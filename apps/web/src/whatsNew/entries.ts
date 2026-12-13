@@ -23,6 +23,210 @@ import type { WhatsNewEntry } from "./logic";
 
 export const WHATS_NEW_ENTRIES: readonly WhatsNewEntry[] = [
   {
+    version: "2.2.0",
+    date: "Dec 13",
+    features: [
+      {
+        id: "build-a-website-in-chat",
+        title: "Build a website in chat",
+        description:
+          "Ask for a self-contained HTML page, open its thumbnail in the right dock and request changes while you preview it. Anyone can save an HTML copy locally, including people using Synara without an account.",
+      },
+      {
+        id: "turn-a-local-page-into",
+        title: "Turn a local page into an Artifact with Alto",
+        description:
+          "Choose Make public on the card or in the dock to create a private draft. Closing the confirmation leaves it private. Without Alto, Keep local returns to your work and Upgrade to Alto opens plan settings.",
+      },
+      {
+        id: "point-to-the-exact-change",
+        title: "Point to the exact change you want",
+        description:
+          "Ask a supported agent for an HTML or React JSX Artifact. Select an element in the preview and send a comment from the composer. For example, pick a chart legend and ask the agent to move it below the plot.",
+      },
+      {
+        id: "share-one-revision-at-a",
+        title: "Share one revision at a time",
+        description:
+          "Choose Share → Publish page to share the displayed revision. Anyone with the link can interact without signing in. Visitors cannot edit the page or see the chat. Further changes stay private until you choose Update public page, which keeps the link.",
+      },
+      {
+        id: "control-how-long-a-link",
+        title: "Control how long a link works",
+        description:
+          "Revoke link disables the current URL. Publishing again creates a fresh one. Revoke before deleting the chat, since deleting a chat leaves its published page online. Signed-in creators can still revoke links and export HTML after Alto expires.",
+      },
+      {
+        id: "design-for-a-self-contained",
+        title: "Design for a self-contained page",
+        description:
+          "Bundle the data and code your page needs. Published pages block external dependencies and network requests, and visitor changes reset on reload. Hosting pauses after the Alto renewal grace period and resumes on renewal for links you kept.",
+      },
+      {
+        id: "work-directly-with-a-mate",
+        title: "Work directly with a Mate",
+        description:
+          "A Mate can check the linked checkout, inspect the branch and local changes, edit files and run checks in the current chat. It can continue an existing task or delegate work that needs its own workspace. Provider permissions still apply.",
+      },
+      {
+        id: "run-up-to-12-tasks",
+        title: "Run up to 12 tasks across Mates",
+        description:
+          "One Mate can now run several delegated tasks at once. The shared default rises from 3 to 8. A saved value of 3 also becomes 8 on upgrade. Choose 1–12 in Settings → Mates → Parallel tasks to adjust it. Ordinary Hubs keep their limit of 8. Paired clients can read the host’s ceiling.",
+      },
+      {
+        id: "add-context-while-a-task",
+        title: "Add context while a task runs",
+        description:
+          "A Mate or Hub coordinator can pass a correction to a running Codex, Claude or Pi worker in the same task slot. Other engines queue the message. Retrying delivery after the turn ends no longer sends the same instruction twice.",
+      },
+      {
+        id: "keep-cursor-working-through-follow",
+        title: "Keep Cursor working through follow-ups",
+        description:
+          "Send another message while a Cursor Mate starts or works. Messages wait in the composer and go out in order as turns finish, so typing a follow-up no longer restarts the running turn. You can still choose Steer or Stop yourself.",
+      },
+      {
+        id: "follow-a-task-to-completion",
+        title: "Follow a task to completion",
+        description:
+          "See live activity in the Mate chat and get a recap tied to the completed turn. If the recap fails, the Mate can still report observed results and link the task or pull request. An unrelated reply no longer hides the update.",
+      },
+      {
+        id: "reuse-watches-and-catch-delayed",
+        title: "Reuse watches and catch delayed reminders",
+        description:
+          "Asking for the same active schedule again reuses it. If the chat is busy when a one-time check comes due, the check can wait up to an hour for the conversation to free up.",
+      },
+      {
+        id: "state-a-preference-once",
+        title: "State a preference once",
+        description:
+          "An explicit preference in English or Italian can qualify for Mate memory in a single message. Memory settings and filters for credentials and requests to forget still apply.",
+      },
+      {
+        id: "decide-when-to-open-a",
+        title: "Decide when to open a pull request",
+        description:
+          "Review the branch and project on the task card. Yes now opens the PR and Not now leaves it unpublished. Mates reuse existing PRs, preserve draft status and wait until the PR is ready before asking about a merge.",
+      },
+      {
+        id: "create-a-mate-from-scratch",
+        title: "Create a Mate from scratch",
+        description:
+          "New mate starts blank. Set the name, role, appearance, instructions, projects and engine on one screen. Choose “Use a preset” to fill untouched fields. Choose Blank to remove just the preset’s contributions. Create points out any missing fields.",
+      },
+      {
+        id: "open-connectors-from-the-mates",
+        title: "Open Connectors from the Mates sidebar",
+        description:
+          "The footer reads MCP connected when at least one connector is connected. Select it to manage connectors on this computer. Stop all remains in the app menu and each Mate’s menu.",
+      },
+      {
+        id: "open-images-below-a-mate",
+        title: "Open images below a Mate reply",
+        description:
+          "Attachments, Markdown images and local image links appear together under the message. Click a preview or press Enter to open the viewer. If a preview is unavailable, the original link remains usable.",
+      },
+      {
+        id: "reopen-a-delegated-task-in",
+        title: "Reopen a delegated task in its project",
+        description:
+          "Opening Synara on a delegated Mate thread keeps the sidebar in the right project without briefly switching to Hubs or listing the task twice. In WebKit, mascot eyes follow the curved face while idle and working, respecting reduced motion.",
+      },
+      {
+        id: "keep-mate-conversations-in-synara",
+        title: "Keep Mate conversations in Synara’s Codex history",
+        description:
+          "SynMate and custom Mate coordinator chats resume in Synara’s private Codex store. Existing chats carry context into a private thread on the next turn. Earlier Codex entries stay untouched. Ordinary chats, Hubs and delegated tasks keep their usual history.",
+      },
+      {
+        id: "play-a-local-video-directly",
+        title: "Play a local video directly in a reply",
+        description:
+          "Supported video links and file references in assistant replies now include a player. Playback starts when you choose it. The filename still opens the file and its menu, and hosts without streaming support offer a download.",
+      },
+      {
+        id: "seek-through-a-render-while",
+        title: "Seek through a render while work continues",
+        description:
+          "If a render replaces a video while you watch, Synara checks that each requested range belongs to the same file revision. This prevents a seek from stitching together frames from different exports, including over a remote connection.",
+      },
+      {
+        id: "archive-finished-child-threads-together",
+        title: "Archive finished child threads together",
+        description:
+          "With Nest agent-created threads enabled, archive a parent from the sidebar to include its finished nested work. Restore it to bring back just the threads archived with it. Drafts, pinned or snoozed threads, active work and tasks waiting for input or usage recovery stay separate.",
+      },
+      {
+        id: "clear-activity-in-one-click",
+        title: "Clear Activity in one click",
+        description:
+          "Use the double check mark beside the Activity filters to mark everything as read. It applies across projects even when a project filter is active. The same action remains in the menu.",
+      },
+      {
+        id: "see-progress-on-a-slow",
+        title: "See progress on a slow launch",
+        description:
+          "A progress indicator appears below the logo after 1.5 seconds. On macOS, Synara reuses memory while checking the database backup after an update. Recovery reads the affected threads first and can fall back to the full history.",
+      },
+      {
+        id: "recover-from-a-temporary-alto",
+        title: "Recover from a temporary Alto check failure",
+        description:
+          "Mates, Hubs and Inbox distinguish an unavailable check from a confirmed refusal. A previously verified account keeps its existing paid period and offline grace while Synara retries. Mates and Inbox can refresh without reconnecting the whole session or repeating your actions.",
+      },
+      {
+        id: "track-costs-across-model-switches",
+        title: "Track costs across model switches",
+        description:
+          "Usage now assigns reported costs to the turn and provider that produced them, reconciles Claude response blocks and estimates uncovered requests individually. Long-prompt rates apply only when request size is known. Consented daily reports group trends by provider and model, with custom names grouped under Other.",
+      },
+      {
+        id: "resume-codex-conversations-more-reliably",
+        title: "Resume Codex conversations more reliably",
+        description:
+          "When two sessions try to continue the same conversation, Synara now records ownership before making the lock visible. A second session can no longer mistake a lock still being created for an abandoned one.",
+      },
+      {
+        id: "check-the-current-idle-provider",
+        title: "Check the current idle provider defaults",
+        description:
+          "The provider guide now reflects the existing behavior. By default Synara keeps at most one idle provider process warm and stops it after 90 seconds of inactivity.",
+      },
+      {
+        id: "reduce-background-subscription-checks",
+        title: "Reduce background subscription checks",
+        description:
+          "Desktop refreshes now ask only for access status. Opening Settings still fetches the full plan catalog, and checkout checks remain independent. Overlapping refreshes can share a successful lookup after checking the account again.",
+      },
+      {
+        id: "keep-live-activity-updates-in",
+        title: "Keep Live Activity updates in sync",
+        description:
+          "The account service now reads watched turns and completion preview recipients together. Both lists reflect the same moment in time. Polling frequency and notification delivery stay the same.",
+      },
+      {
+        id: "store-published-pages-in-a",
+        title: "Store published pages in a private R2 bucket",
+        description:
+          "Operators can opt into private object storage without changing share links. Synara checks access on each view and verifies copied pages before switching storage. SQL-only deployments remain supported. Back up both stores before migrating.",
+      },
+      {
+        id: "check-artifact-limits-in-the",
+        title: "Check Artifact limits in the web build",
+        description:
+          "A new build check verifies that the web app reads the same Artifact size limit as the shared contracts. This catches packaging mistakes before they reach a release.",
+      },
+      {
+        id: "read-usage-summaries-with-fewer",
+        title: "Read usage summaries with fewer queries",
+        description:
+          "The account API can now fetch your usage summary in two database queries. The activity grid still covers 366 days, while lifetime totals include older activity. Existing databases retain their secondary index until operators verify the new queries.",
+      },
+    ],
+  },
+  {
     version: "2.1.0",
     date: "Dec 12",
     features: [
