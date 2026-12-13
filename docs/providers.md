@@ -86,11 +86,11 @@ whole number of milliseconds. Unset or invalid values use the 30-minute default.
 Set it to `0` to disable the sweep.
 
 The separate runtime idle timer still uses `SYNARA_PROVIDER_RUNTIME_IDLE_STOP_MS`
-and defaults to ten minutes. To turn off both idle cleanup mechanisms, set both
+and defaults to 90 seconds. To turn off both idle cleanup mechanisms, set both
 environment variables to `0` before starting the server. Idle provider processes
 can then continue to hold memory until they stop for another reason.
 
-At most two idle provider processes stay warm (`SYNARA_MAX_IDLE_PROVIDER_RUNTIMES`);
+At most one idle provider process stays warm (`SYNARA_MAX_IDLE_PROVIDER_RUNTIMES`);
 the oldest idle one stops when another becomes idle. A process that has just
 started and has not run a turn yet is exempt for 30 seconds, so a batch of new
 threads is not restarted while each waits for its first turn. When that grace
@@ -679,7 +679,7 @@ the rejection of stale tool requests. It still reloads the native conversation a
 If additional native threads remain loaded, native unloading or resume cannot be verified, or
 a turn was interrupted, failed, or aborted for inactivity, Synara uses the full process-restart
 recovery path. You can continue in the same task. Idle provider processes still shut down after
-10 minutes by default.
+90 seconds by default.
 
 Codex runtime preparation preserves an unchanged private configuration file so repeated
 session starts do not generate unnecessary config-change notifications. Changed content,
