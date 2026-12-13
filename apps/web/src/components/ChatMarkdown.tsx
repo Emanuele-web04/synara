@@ -18,7 +18,8 @@ import {
   ThreadId,
   type ProviderMentionReference,
 } from "@synara/contracts";
-import { isLocalAbsolutePath } from "@synara/shared/path";
+import { isSupportedLocalVideoPath } from "@synara/shared/localPreviewFiles";
+import { isLocalAbsolutePath, isUncPath } from "@synara/shared/path";
 import type { ChatAttachment } from "~/types";
 import { matchWikiLinkAt, remarkWikiLinks } from "../lib/remarkWikiLinks";
 import { remarkGithubAlerts, type GithubAlertKind } from "../lib/remarkGithubAlerts";
@@ -161,6 +162,8 @@ interface ChatMarkdownProps {
   text: string;
   cwd: string | undefined;
   threadId?: string | null | undefined;
+  /** Only assistant transcript rows opt into loading media from ordinary file links. */
+  previewVideoLinks?: boolean;
   /** Attachments belong only to this message; source aliases never cross transcript rows. */
   imageAttachments?: ReadonlyArray<ChatAttachment> | undefined;
   wikiLinkRoot?: string | undefined;
@@ -1230,9 +1233,10 @@ function OpenableFileChip(props: {
   href?: string;
 }) {
   const opener = useWorkspaceFileOpener();
+  const { previewVideoLinks, cwd, threadId } = useContext(MarkdownRenderContext)!;
   const chipPath = props.targetPath.replace(MARKDOWN_LINK_POSITION_SUFFIX_PATTERN, "");
   const revealPath = isLocalAbsolutePath(chipPath) ? chipPath : undefined;
-  return (
+  const chip = (
     <InlineMentionChip
       path={chipPath}
       theme={props.theme}
@@ -1261,6 +1265,33 @@ function OpenableFileChip(props: {
         : {})}
       {...(props.label !== undefined ? { label: props.label } : {})}
     />
+  );
+  if (
+    !previewVideoLinks ||
+    !isSupportedLocalVideoPath(chipPath) ||
+    chipPath.startsWith("//") ||
+    isUncPath(chipPath)
+  ) {
+    return chip;
+  }
+
+  // An image used as a link label already owns its preview. Keep the player
+  // outside text links so its controls never activate the file opener.
+  const label = nodeToPlainText(props.label);
+  if (props.href && !label.trim()) return chip;
+  return (
+    <>
+      {chip}
+      <span className={MARKDOWN_IMAGE_ROW_CLASS_NAME}>
+        {/* File targets are already decoded. Protect literal escapes like %20. */}
+        <GeneratedMarkdownVideo
+          src={encodeURI(chipPath)}
+          alt={label}
+          cwd={cwd}
+          threadId={threadId}
+        />
+      </span>
+    </>
   );
 }
 
@@ -1596,6 +1627,7 @@ function AsyncShikiCodeBlock({
 
 interface MarkdownRenderContextValue {
   isInsideLink: boolean;
+  previewVideoLinks: boolean;
   cwd: ChatMarkdownProps["cwd"];
   threadId: ChatMarkdownProps["threadId"];
   imageAttachmentIdsBySource: ReadonlyMap<string, string>;
@@ -2059,6 +2091,7 @@ function ChatMarkdown({
   text,
   cwd,
   threadId,
+  previewVideoLinks,
   imageAttachments,
   directionMode: directionModeProp,
   wikiLinkRoot,
@@ -2265,6 +2298,7 @@ function ChatMarkdown({
   const renderContext = useMemo<MarkdownRenderContextValue>(
     () => ({
       isInsideLink: false,
+      previewVideoLinks: !isUserVariant && !!previewVideoLinks,
       cwd,
       threadId,
       imageAttachmentIdsBySource,
@@ -2284,6 +2318,7 @@ function ChatMarkdown({
     [
       cwd,
       threadId,
+      previewVideoLinks,
       imageAttachmentIdsBySource,
       knownAbsoluteFilePaths,
       diffThemeName,

@@ -13,6 +13,7 @@ import {
   MateMascotColor,
   MateScope,
   MATE_MASCOT_SHAPES,
+  MATE_MAX_CONCURRENT_WORKERS,
   MATE_REPORT_MESSAGE_PREFIX,
   DEFAULT_PROJECT_AGENT_LIMITS,
   DEFAULT_SERVER_SETTINGS,
@@ -62,6 +63,7 @@ import { ProviderHealth } from "../../provider/Services/ProviderHealth.ts";
 import { PullRequestService } from "../../pullRequests/Services/PullRequestService.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import { MateService, type MateServiceShape } from "../Services/MateService.ts";
+import { SHIP_CARD_WAITING_NOTE } from "../taskPullRequest.ts";
 import { MateServiceLive } from "./MateService.ts";
 
 /**
@@ -89,6 +91,15 @@ vi.mock("../matesGate.ts", async (importOriginal) => {
     onServerAltoAccessRevoked: (listener: () => void) => {
       gate.listeners.add(listener);
       return () => gate.listeners.delete(listener);
+    },
+    altoRefusal: (
+      message: string,
+      reason: import("../matesGate").AltoDecision = gate.granted ? "signed-out" : "not-subscribed",
+    ) => actual.altoRefusal(message, reason),
+    checkServerAltoDecision: async () => {
+      gate.checks += 1;
+      if (gate.hold) await gate.hold;
+      return gate.granted ? "pro" : "not-subscribed";
     },
     checkServerAltoAccess: async () => {
       if (!gate.requiresAlto) return true;
@@ -503,7 +514,10 @@ const seed = Effect.gen(function* () {
       coordinatorThreadId: fixture.threadId,
       coordinatorName: fixture.name,
       coordinatorModelSelection: model,
-      limits: { ...DEFAULT_PROJECT_AGENT_LIMITS, maxConcurrentWorkers: 1 },
+      limits: {
+        ...DEFAULT_PROJECT_AGENT_LIMITS,
+        maxConcurrentWorkers: MATE_MAX_CONCURRENT_WORKERS,
+      },
       captureEnabled: true,
       // As every mate is created: its Hub's memory on.
       autoMemoryEnabled: true,
@@ -1900,7 +1914,7 @@ it.effect("stopping a task this host does not have, or another mate's, is refuse
   }).pipe(Effect.provide(makeLayer(world)));
 });
 
-it.effect("an open SynMate stream ends with SUBSCRIPTION_REQUIRED once Alto access is gone", () => {
+it.effect("an open SynMate stream distinguishes sign-out from loss of Alto", () => {
   const world = makeWorld();
   return Effect.gen(function* () {
     yield* seed;
@@ -1923,7 +1937,7 @@ it.effect("an open SynMate stream ends with SUBSCRIPTION_REQUIRED once Alto acce
     gate.revoke();
     assert.deepStrictEqual(yield* Fiber.join(signedOut), {
       ok: false,
-      code: "subscription-required",
+      code: "sign-in-required",
     });
 
     // So does a lapse found by its periodic re-check.
@@ -3257,6 +3271,12 @@ it.effect("asks before pushing a finished task and pushes nothing without a Yes"
   const world = makeWorld();
   return Effect.gen(function* () {
     yield* finishedTask(world);
+    world.projects.set(FRONTEND.projectId, {
+      id: FRONTEND.projectId,
+      title: "synara",
+      workspaceRoot: "/work/synara",
+      kind: "project",
+    });
     const mates = yield* MateService;
     yield* mates.shipFinishedTasks();
     yield* mates.shipFinishedTasks();
@@ -3265,19 +3285,24 @@ it.effect("asks before pushing a finished task and pushes nothing without a Yes"
     const cards = shipCards(world);
     assert.lengthOf(cards, 1);
     assert.strictEqual(cards[0]!.kind, "ship-pr");
-    assert.strictEqual(cards[0]!.title, "Push fix-picker and open a pull request?");
+    assert.strictEqual(cards[0]!.title, "Open a pull request for fix-picker in synara?");
     assert.deepStrictEqual(
-      cards[0]!.options.map((option) => option.label),
-      ["Yes, open PR", "Not now"],
+      cards[0]!.options.map((option) => [option.id, option.label]),
+      [
+        ["ship", "Yes now"],
+        ["not-now", "Not now"],
+      ],
     );
     assert.deepStrictEqual(cards[0]!.task, {
       id: "work-a",
       threadId: TASK_THREAD,
       branch: "fix-picker",
+      projectName: "synara",
     });
+    // The card asks: the mate is told not to ask again in text.
     assert.include(
       yield* mates.formatContextForTurn({ threadId: FRONTEND.threadId, messageId: "msg-next" }),
-      "no PR (waiting for the user's OK to push it and open a PR)",
+      `no PR (${SHIP_CARD_WAITING_NOTE})`,
     );
 
     // Not now pushes nothing, and later sweeps do not ask again.

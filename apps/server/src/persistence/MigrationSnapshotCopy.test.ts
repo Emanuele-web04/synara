@@ -159,6 +159,22 @@ describe("copied migration snapshots", () => {
     expect(await backupNames(dbPath)).toEqual(names);
   });
 
+  it("checks a copied database larger than one read buffer including its final partial chunk", async () => {
+    const dbPath = await makeDbPath();
+    await withSeededDatabase(dbPath, (sql) =>
+      Effect.gen(function* () {
+        yield* sql`CREATE TABLE large_probe(data BLOB)`;
+        yield* sql`INSERT INTO large_probe VALUES (zeroblob(5242880))`;
+        yield* runWithPreMigrationBackup(dbPath, Effect.void, { snapshotCopier: copyWholeFile });
+      }),
+    );
+    const names = await backupNames(dbPath);
+    expect(names).toEqual([expect.stringMatching(/\.sqlite$/u)]);
+    const backup = path.join(migrationBackupDirectory(dbPath), names[0]!);
+    expect(readProbe(backup)).toEqual({ value: "before-upgrade" });
+    expect((await fs.stat(backup)).size).toBe((await fs.stat(dbPath)).size);
+  });
+
   it.each<[string, MigrationSnapshotCopier]>([
     ["rejects", () => Promise.reject(new Error("injected copy failure"))],
     [

@@ -91,8 +91,12 @@ A window closed on the Mates page reopens there, on the same mate.
 1. You ask SynMate (or any mate) in its chat.
 2. It answers, starts tasks, or hands work to the mate that fits (`→ Frontend is on it`). Mates
    may hand work on to other mates: a chain is at most 3 mates deep, a mate in the chain cannot be
-   asked again, a turn hands out at most 4 pieces of work, each mate runs one task at a time, and
-   at most 3 tasks run at once across all mates (Settings → Mates → Parallel tasks, 1–8).
+   asked again, and a turn hands out at most 4 pieces of work. A mate's independent tasks run in
+   parallel, each in its own chat and usually its own worktree: up to 8 at once across all mates
+   by default (Settings → Mates → Parallel tasks, 1–12). Tasks beyond that wait in the queue and
+   start, in order, as running ones finish. One task-creation call starts at most 8 tasks; a
+   larger plan goes out as more calls. Upgrading moves a stored Parallel tasks of 3 (the old
+   default, saved with any other Mates setting) to 8; every other value is kept.
    A hand-off is a message: the brief (with your original request, and the project and branch the
    asking mate names) lands in the other mate's chat as **Message from \<mate\>**, and that mate
    reads it and starts the work itself, in its own tasks. A mate that asks before starting shows

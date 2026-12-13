@@ -125,15 +125,16 @@ export function MatesSettingsPanel() {
 
   useEffect(() => {
     const current = useMatesStore.getState().status;
-    if (current === "subscription_required") restartMatesLiveSync();
+    if (current === "subscription_required" || current === "sign_in_required")
+      restartMatesLiveSync();
     else if (current === "idle") startMatesLiveSync();
   }, []);
 
-  if (status === "subscription_required") {
+  if (status === "subscription_required" || status === "sign_in_required") {
     return (
       <SettingsCard>
         <div className="px-4 py-8">
-          <MatesAltoGate />
+          <MatesAltoGate needsSignIn={status === "sign_in_required"} />
         </div>
       </SettingsCard>
     );

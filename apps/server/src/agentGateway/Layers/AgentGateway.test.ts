@@ -16,6 +16,7 @@ vi.mock("../../mates/matesGate.ts", async (importOriginal) => {
     isServerMatesEnabled: () => true,
     requiresServerAlto: () => !matesHost.altoGranted,
     checkServerAltoAccess: async () => matesHost.altoGranted,
+    checkServerAltoDecision: async () => (matesHost.altoGranted ? "pro" : "not-subscribed"),
   };
 });
 afterEach(() => {

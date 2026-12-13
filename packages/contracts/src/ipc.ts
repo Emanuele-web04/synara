@@ -1795,14 +1795,20 @@ export interface NativeApi {
     markRead: (input: MatesMarkReadInput) => Promise<Mate>;
     addRule: (input: MatesAddRuleInput) => Promise<Mate>;
     removeRule: (input: MatesRemoveRuleInput) => Promise<Mate>;
-    onEvent: (callback: (event: MateStreamEvent) => void) => () => void;
+    onEvent: (
+      callback: (event: MateStreamEvent) => void,
+      onAccessError?: (error: unknown) => void,
+    ) => () => void;
   };
   /** Inbox chat recaps (Beta). Every call fails with FEATURE_UNAVAILABLE on hosts without them. */
   inboxRecaps: {
     list: (input?: ChatRecapsListInput) => Promise<ChatRecapsListResult>;
     markRead: (input: ChatRecapsMarkReadInput) => Promise<ChatRecapsMarkReadResult>;
     markAllRead: () => Promise<ChatRecapsMarkReadResult>;
-    onEvent: (callback: (event: ChatRecapStreamEvent) => void) => () => void;
+    onEvent: (
+      callback: (event: ChatRecapStreamEvent) => void,
+      onAccessError?: (error: unknown) => void,
+    ) => () => void;
   };
   automation: {
     list: (input?: AutomationListInput) => Promise<AutomationListResult>;

@@ -17,7 +17,7 @@ import {
 } from "./desktopUpdateRpc";
 import { QueuedTurnPromotionRepository } from "./persistence/Services/QueuedTurnPromotions";
 import { AutomationRepository } from "./persistence/Services/AutomationRepository";
-import { RemoteAgentResult } from "@synara/contracts";
+import { ALTO_ACCESS_ERROR_CODES, RemoteAgentResult } from "@synara/contracts";
 import { parseComputerInvocation } from "@synara/shared/computerInvocation";
 import { superviseHostConnections } from "./hostConnections/supervisor";
 import { remoteConnectionsUnavailableReason } from "./remoteFeaturePolicy";
@@ -500,16 +500,21 @@ export function toWsRpcError(cause: unknown, fallbackMessage: string) {
       cause,
     });
   }
-  if (
-    (cause instanceof MateServiceError || cause instanceof ChatRecapServiceError) &&
-    cause.code === "subscription-required"
-  ) {
-    return new WsRpcError({
-      message: cause.message,
-      code: "SUBSCRIPTION_REQUIRED",
-      retryable: false,
-      cause,
-    });
+  if (cause instanceof MateServiceError || cause instanceof ChatRecapServiceError) {
+    const { code, message } = cause;
+    if (
+      code === "subscription-required" ||
+      code === "sign-in-required" ||
+      code === "billing-pending" ||
+      code === "billing-unavailable"
+    ) {
+      return new WsRpcError({
+        message,
+        code: ALTO_ACCESS_ERROR_CODES[code],
+        retryable: code === "billing-pending" || code === "billing-unavailable",
+        cause,
+      });
+    }
   }
   // Missing projector cursors make the snapshot fence underivable. Mark the
   // failure non-retryable with its own code so clients surface a diagnosable

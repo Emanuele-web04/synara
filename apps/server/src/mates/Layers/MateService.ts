@@ -22,6 +22,7 @@ import {
   MATE_DELEGATION_TERMINAL_STATES,
   MATE_DELEGATIONS_PER_TURN,
   MATE_SELF_STEPS_PER_REQUEST,
+  MATE_MAX_CONCURRENT_WORKERS,
   MATE_MESSAGE_REACTIONS_MAX,
   MATE_REPORT_ACTIVITY_KIND,
   MATE_REPORT_MESSAGE_PREFIX,
@@ -157,6 +158,7 @@ import {
   mergeCardId,
   pullRequestTextFor,
   SHIP_CARD_OPTION_ID,
+  SHIP_CARD_WAITING_NOTE,
   shipCandidate,
   shipCardFor,
   shipCardId,
@@ -173,6 +175,8 @@ import {
   MATES_SUBSCRIPTION_REQUIRED_MESSAGE,
   MATES_UNAVAILABLE_MESSAGE,
   checkServerAltoAccess,
+  checkServerAltoDecision,
+  altoRefusal,
   isServerMatesEnabled,
   onServerAltoAccessRevoked,
   requiresServerAlto,
@@ -353,10 +357,10 @@ const make = Effect.gen(function* () {
   const requireEnabled = Effect.gen(function* () {
     yield* requireAvailable;
     if (requiresServerAlto()) {
-      const granted = yield* Effect.promise(() => checkServerAltoAccess());
-      if (!granted) {
+      const decision = yield* Effect.promise(checkServerAltoDecision);
+      if (decision !== "pro") {
         return yield* Effect.fail(
-          fail(MATES_SUBSCRIPTION_REQUIRED_MESSAGE, "subscription-required"),
+          new MateServiceError(altoRefusal(MATES_SUBSCRIPTION_REQUIRED_MESSAGE, decision)),
         );
       }
     }
@@ -945,7 +949,11 @@ const make = Effect.gen(function* () {
                 ...(spec.taskModelSelection ? { modelSelection: spec.taskModelSelection } : {}),
                 runtimeMode: "full-access",
               },
-              limits: { ...DEFAULT_PROJECT_AGENT_LIMITS, maxConcurrentWorkers: 1 },
+              // The shared Parallel tasks setting caps a mate's tasks; its own cap stays at the ceiling.
+              limits: {
+                ...DEFAULT_PROJECT_AGENT_LIMITS,
+                maxConcurrentWorkers: MATE_MAX_CONCURRENT_WORKERS,
+              },
               captureEnabled: true,
               ...(spec.instructions.trim()
                 ? { importedInstructions: `# Instructions\n\n${spec.instructions.trim()}\n` }
@@ -2498,8 +2506,8 @@ const make = Effect.gen(function* () {
     );
 
   /**
-   * Posts "Push <branch> and open a pull request?" in the owning mate's chat, once per task.
-   * Nothing leaves the machine until the user answers Yes.
+   * Posts "Open a pull request for <branch> in <project>?" in the owning mate's chat, once per
+   * task. Nothing leaves the machine until the user answers Yes now on that card.
    */
   const postShipCard = (mate: Mate, item: HubWorkRecord, shell: OrchestrationThreadShell) =>
     Effect.gen(function* () {
@@ -2513,16 +2521,20 @@ const make = Effect.gen(function* () {
         ),
       );
       if (!posted) {
+        const project = yield* requireProjectShell(shell.projectId).pipe(
+          Effect.orElseSucceed(() => null),
+        );
         const card = shipCardFor({
           taskId: item.id,
           taskThreadId: shell.id,
           mateId: mate.id,
           branch: shell.branch,
+          projectName: project?.title ?? null,
           taskTitle: item.title,
           createdAt: isoNow(),
         });
         yield* postCard({ threadId: mate.threadId, card, summary: card.title });
-        shipNotes.set(shell.id, "waiting for the user's OK to push it and open a PR");
+        shipNotes.set(shell.id, SHIP_CARD_WAITING_NOTE);
       }
       mergeCardsPosted.add(cardId);
     }).pipe(
@@ -4445,7 +4457,7 @@ const make = Effect.gen(function* () {
         const revoke = () =>
           Deferred.doneUnsafe(
             revoked,
-            Effect.fail(fail(MATES_SUBSCRIPTION_REQUIRED_MESSAGE, "subscription-required")),
+            Effect.fail(new MateServiceError(altoRefusal(MATES_SUBSCRIPTION_REQUIRED_MESSAGE))),
           );
         if (requiresServerAlto()) {
           // Listen before the admission check, so a sign-out during it is not missed. The

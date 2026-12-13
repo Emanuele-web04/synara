@@ -9,7 +9,7 @@ import {
   type SpaceId,
   type ThreadId,
 } from "@synara/contracts";
-import { isGroupThreadRoute } from "./SidebarGroupsSurface.logic";
+import { isGroupThreadRoute, isMateTaskThread } from "./SidebarGroupsSurface.logic";
 import { isSidechatThread } from "@synara/shared/sidechatThread";
 import { t } from "~/i18n";
 import { collectSubagentDescendants } from "@synara/shared/threadHierarchy";
@@ -1622,6 +1622,11 @@ export function groupSidebarThreadsByProjectId(
   return byProjectId;
 }
 
+/**
+ * Splits threads into Hub threads and the ones the Chats lists show. A mate's task running in an
+ * ordinary project (`mateProjectIds`: the mates' Hubs, null while unknown) is listed there, as
+ * the mates' Hubs are not in Hubs; `mateTaskThreadIds` names those, for lists that leave them out.
+ */
 export function partitionSidebarThreadsByProjectIds<
   T extends Pick<SidebarThreadSummary, "id" | "projectId">,
 >(
@@ -1631,27 +1636,33 @@ export function partitionSidebarThreadsByProjectIds<
     ProjectId,
     Pick<ProjectAgentSummary, "memberThreadIds">
   > = new Map(),
+  mateProjectIds: ReadonlySet<ProjectId> | null = null,
 ): {
   readonly groupThreads: T[];
   readonly nonGroupThreads: T[];
+  readonly mateTaskThreadIds: ReadonlySet<ThreadId>;
 } {
   const groupThreads: T[] = [];
   const nonGroupThreads: T[] = [];
+  const mateTaskThreadIds = new Set<ThreadId>();
+  // Keep all indexed members out of Chats and Inbox until a snapshot confirms a Mate task.
+  const knownMateIds = mateProjectIds ?? new Set<ProjectId>();
   for (const thread of threads) {
-    if (
-      isGroupThreadRoute({
-        threadId: thread.id,
-        projectId: thread.projectId,
-        groupProjectIds,
-        summariesByProjectId,
-      })
-    ) {
+    const membership = {
+      threadId: thread.id,
+      projectId: thread.projectId,
+      groupProjectIds,
+      summariesByProjectId,
+      mateProjectIds: knownMateIds,
+    };
+    if (isGroupThreadRoute(membership)) {
       groupThreads.push(thread);
-    } else {
-      nonGroupThreads.push(thread);
+      continue;
     }
+    nonGroupThreads.push(thread);
+    if (isMateTaskThread(membership)) mateTaskThreadIds.add(thread.id);
   }
-  return { groupThreads, nonGroupThreads };
+  return { groupThreads, nonGroupThreads, mateTaskThreadIds };
 }
 
 /**

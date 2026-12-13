@@ -21,7 +21,8 @@ import type { QueuedTurnPromotionRepositoryShape } from "../persistence/Services
 import type { ServerConfigShape } from "../config";
 import { LOCAL_LOOPBACK_ATTACHMENT_PRINCIPAL } from "../managedAttachmentPrincipal";
 import {
-  checkServerAltoAccess,
+  checkServerAltoDecision,
+  altoRefusal,
   isServerMatesEnabled,
   MATES_SUBSCRIPTION_REQUIRED_MESSAGE,
   MATES_UNAVAILABLE_MESSAGE,
@@ -102,10 +103,13 @@ export function makeHubWorkGateway(dependencies: {
           new ProjectAgentServiceError({ message: MATES_UNAVAILABLE_MESSAGE, code: "forbidden" }),
         );
       }
-      if (requiresServerAlto() && !(yield* Effect.promise(checkServerAltoAccess))) {
+      const decision = requiresServerAlto()
+        ? yield* Effect.promise(checkServerAltoDecision)
+        : "pro";
+      if (decision !== "pro") {
         return yield* Effect.fail(
           new ProjectAgentServiceError({
-            message: MATES_SUBSCRIPTION_REQUIRED_MESSAGE,
+            message: altoRefusal(MATES_SUBSCRIPTION_REQUIRED_MESSAGE, decision).message,
             code: "forbidden",
           }),
         );
