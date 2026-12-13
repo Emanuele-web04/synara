@@ -4,6 +4,7 @@
 // Exports: MessagesTimeline
 
 import {
+  MATE_DELEGATION_MESSAGE_PREFIX,
   type EditorId,
   type HubWorkItem,
   type MessageId,
@@ -16,6 +17,8 @@ import {
 import { pluralize } from "~/i18n/pluralize";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import {
+  Suspense,
+  lazy,
   memo,
   useCallback,
   useEffect,
@@ -91,14 +94,19 @@ import { ThreadErrorBanner } from "./ThreadErrorBanner";
 import { SynaraThreadCreationCard } from "./SynaraThreadCreationCard";
 import { CanvasTurnCard } from "../canvas/CanvasTurnCard";
 import { WorkerMonitorNoticePill } from "./WorkerMonitorNoticePill";
-import {
-  MatesHubBriefRow,
-  MatesMessageFromRow,
-  MatesNoticeRow,
-  hubWorkBriefFromPrompt,
-  isMatesDelegationMessageId,
-  useMatesSourceMate,
-} from "../mates/MatesNoticeRow";
+import { hubWorkBriefFromPrompt } from "~/mates/mateThread.logic";
+import { mateByThreadId } from "~/mates/matesState.logic";
+import { useMatesStore } from "~/mates/matesStore";
+
+const LazyMatesNoticeRow = lazy(() =>
+  import("../mates/MatesNoticeRow").then((mod) => ({ default: mod.MatesNoticeRow })),
+);
+const LazyMatesMessageFromRow = lazy(() =>
+  import("../mates/MatesNoticeRow").then((mod) => ({ default: mod.MatesMessageFromRow })),
+);
+const LazyMatesHubBriefRow = lazy(() =>
+  import("../mates/MatesNoticeRow").then((mod) => ({ default: mod.MatesHubBriefRow })),
+);
 import { buildExpandedImagePreview, ExpandedImagePreview } from "./ExpandedImagePreview";
 import { ProposedPlanCard } from "./ProposedPlanCard";
 import { InlineVisual } from "./InlineVisual";
@@ -140,7 +148,7 @@ import {
   isFoldedWorkEntryChunk,
   chunkCollapsedTurnItems,
   computeStableMessagesTimelineRows,
-  deriveMessagesTimelineRowsIncremental,
+  deriveMessagesTimelineRows,
   formatTurnHeaderLabel,
   inlineWorkGroupListEntries,
   isPinnedSubagentRunEntry,
@@ -157,7 +165,6 @@ import {
   resolveLiveTailClaim,
   standaloneWorkGroupListEntries,
   synaraThreadCreationsOf,
-  type MessagesTimelineRowsCache,
   type MessagesTimelineRowsInput,
   type StableMessagesTimelineRowsState,
   type TurnTiming,
@@ -744,7 +751,10 @@ export const MessagesTimeline = memo(function MessagesTimeline({
   }, []);
   const crossTaskOrigin = crossTaskOriginProp ?? null;
   // A task thread a mate started shows its brief from that mate, not the Hub protocol.
-  const matesSourceMate = useMatesSourceMate(crossTaskOrigin?.sourceThreadId ?? null);
+  const matesSourceThreadId = crossTaskOrigin?.sourceThreadId ?? null;
+  const matesSourceMate = useMatesStore((store) =>
+    matesSourceThreadId ? mateByThreadId(store.data, matesSourceThreadId) : null,
+  );
   const subagentThread = subagentThreadProp ?? null;
   const normalizedChatFontSizePx = normalizeChatFontSizePx(
     chatFontSizePxProp ?? DEFAULT_CHAT_FONT_SIZE_PX,
@@ -952,7 +962,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       inlineVisualOwners,
     ],
   );
-  const rows = useTimelineRows(rowsInput, heightCacheScope);
+  const rows = useTimelineRows(rowsInput);
   const canRenderForkSourceDivider = forkSource !== null && onOpenThread !== undefined;
   const forkSourceDivider = useMemo(
     () =>
@@ -2058,14 +2068,16 @@ export const MessagesTimeline = memo(function MessagesTimeline({
           }
           return (
             <div className="chat-message-segment flex w-full flex-col items-start gap-1.5 pl-[2px] pr-[2px]">
-              {matesNotices.map(({ entry, notice }) => (
-                <MatesNoticeRow
-                  key={`mates:${entry.id}`}
-                  entryId={entry.id}
-                  notice={notice}
-                  threadId={threadId ? ThreadId.makeUnsafe(threadId) : null}
-                />
-              ))}
+              <Suspense fallback={null}>
+                {matesNotices.map(({ entry, notice }) => (
+                  <LazyMatesNoticeRow
+                    key={`mates:${entry.id}`}
+                    entryId={entry.id}
+                    notice={notice}
+                    threadId={threadId ? ThreadId.makeUnsafe(threadId) : null}
+                  />
+                ))}
+              </Suspense>
             </div>
           );
         })()}
@@ -2136,8 +2148,12 @@ export const MessagesTimeline = memo(function MessagesTimeline({
         row.message.role === "user" &&
         (() => {
           // A mate's delegation arrives as a long prompt; show who asked and the brief instead.
-          if (isMatesDelegationMessageId(row.message.id)) {
-            return <MatesMessageFromRow messageId={row.message.id} />;
+          if (row.message.id.startsWith(MATE_DELEGATION_MESSAGE_PREFIX)) {
+            return (
+              <Suspense fallback={null}>
+                <LazyMatesMessageFromRow messageId={row.message.id} />
+              </Suspense>
+            );
           }
           const userImages = (row.message.attachments ?? []).filter(
             (
@@ -2212,12 +2228,14 @@ export const MessagesTimeline = memo(function MessagesTimeline({
               : null;
           if (matesSourceMate && matesHubBrief !== null) {
             return (
-              <MatesHubBriefRow
-                mate={matesSourceMate}
-                brief={matesHubBrief}
-                sentAt={row.message.createdAt}
-                threadId={threadId ? ThreadId.makeUnsafe(threadId) : null}
-              />
+              <Suspense fallback={null}>
+                <LazyMatesHubBriefRow
+                  mate={matesSourceMate}
+                  brief={matesHubBrief}
+                  sentAt={row.message.createdAt}
+                  threadId={threadId ? ThreadId.makeUnsafe(threadId) : null}
+                />
+              </Suspense>
             );
           }
           // A subagent's brief (and later messages from its parent) came from the
@@ -3494,39 +3512,25 @@ type SettledTurnCollapseTimer = {
 
 // Derives the transcript's rows, then reuses stable row references so a streaming
 // update only forces React work for rows whose visible content changed.
-function useTimelineRows(
-  input: MessagesTimelineRowsInput,
-  scopeKey: string | undefined,
-): MessagesTimelineRow[] {
-  const rowsCacheRef = useRef<TimelineRowsCache>({
-    derivation: null,
-    stable: { byId: new Map<string, MessagesTimelineRow>(), result: [] },
+function useTimelineRows(input: MessagesTimelineRowsInput): MessagesTimelineRow[] {
+  const stableRowsRef = useRef<StableMessagesTimelineRowsState>({
+    byId: new Map<string, MessagesTimelineRow>(),
+    result: [],
   });
 
-  return useMemo(() => reconcileTimelineRows(rowsCacheRef, input, scopeKey), [input, scopeKey]);
+  return useMemo(() => reconcileTimelineRows(stableRowsRef, input), [input]);
 }
 
-type TimelineRowsCache = {
-  derivation: MessagesTimelineRowsCache | null;
-  stable: StableMessagesTimelineRowsState;
-};
-
-// The derivation caches and the previous-state reconciliation both read and
-// rewrite their ref during the memo, which the compiler rejects; keeping them in
-// one module helper (module functions aren't compiled) holds that cost to this
-// hook. The prefix cache lives beside the rows it produced, so a thread switch —
-// a new scope or a remount — drops it, and the derivation re-validates every
-// input the prefix was built from before reusing a single row.
+// Reconciling against the previous stable state reads and rewrites the ref
+// during the memo, which the compiler rejects; keeping it in a module helper
+// (module functions aren't compiled) holds that cost to this hook.
 function reconcileTimelineRows(
-  rowsCacheRef: RefObject<TimelineRowsCache>,
+  stableRowsRef: RefObject<StableMessagesTimelineRowsState>,
   input: MessagesTimelineRowsInput,
-  scopeKey: string | undefined,
 ): MessagesTimelineRow[] {
-  const cache = rowsCacheRef.current;
-  const derivation = deriveMessagesTimelineRowsIncremental(input, cache.derivation, scopeKey);
-  const stable = computeStableMessagesTimelineRows(derivation.rows, cache.stable);
-  cache.derivation = derivation.cache;
-  cache.stable = stable;
+  const nextRows = deriveMessagesTimelineRows(input);
+  const stable = computeStableMessagesTimelineRows(nextRows, stableRowsRef.current);
+  stableRowsRef.current = stable;
   return stable.result;
 }
 

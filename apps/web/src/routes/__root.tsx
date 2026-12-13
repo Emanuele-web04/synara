@@ -1432,10 +1432,10 @@ function EventRouter() {
     strict: false,
     select: (search) => (typeof search.task === "string" ? search.task : null),
   });
-  const matesData = useMatesStore((store) => store.data);
+  const matesData = useMatesStore((store) => (isMatesRoute ? store.data : null));
   const matesPageThreads = useMemo(
     () =>
-      isMatesRoute
+      isMatesRoute && matesData
         ? matesPageThreadIds(matesData, { mate: matesSearchMate, task: matesSearchTask })
         : EMPTY_THREAD_IDS,
     [isMatesRoute, matesData, matesSearchMate, matesSearchTask],

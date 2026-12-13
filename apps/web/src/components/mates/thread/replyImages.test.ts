@@ -81,6 +81,13 @@ describe("splitReplyImages", () => {
     expect(split.images.map((image) => image.src)).toEqual(["/tmp/actual.png"]);
   });
 
+  it("does not let a 4-space indented fence swallow later images", () => {
+    const reply = "    ```md\n    ![Indented](/tmp/indented.png)\n\n![After](/tmp/after.png)";
+    const split = splitReplyImages(reply);
+    expect(split.text).toBe("    ```md\n    ![Indented](/tmp/indented.png)");
+    expect(split.images.map((image) => image.src)).toEqual(["/tmp/after.png"]);
+  });
+
   it("keeps distinct encoded remote URLs while deduplicating repeated ones", () => {
     const escaped = "https://example.test/image?name=a%26b";
     const delimiter = "https://example.test/image?name=a&b";

@@ -3,7 +3,7 @@
 //          interactive cards in mate threads, merge proof, and the `mates.*` stream.
 // Layer: Contracts (schemas only, no runtime orchestration)
 // Notes: A mate is a Hub (project kind "group") plus a mate profile. `Mate.id` is that Hub's
-//        project id and `Mate.threadId` its coordinator thread. See docs/plans/mates.md.
+//        project id and `Mate.threadId` its coordinator thread. See docs/mates.md.
 
 import { Schema } from "effect";
 

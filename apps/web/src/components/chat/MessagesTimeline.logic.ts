@@ -18,7 +18,6 @@ import { type TimelineEntry, type WorkLogEntry, formatElapsed } from "../../sess
 import {
   isCodexRuntimeWarningType,
   isFileChangeWorkLogEntry,
-  startsNewUserTurn,
   type WorkLogUserInputExchangeItem,
 } from "../../workLog";
 import { normalizeCompactToolLabel as normalizeCompactToolLabelValue } from "../../lib/toolCallLabel";
@@ -1805,11 +1804,7 @@ function buildTimelineRowsForRange(
 }
 
 type TimelineRowsFinishOptions = {
-  /** First row this pass owns; rows below it are settled and already final. */
-  collapseFrom: number;
   terminalAssistantMessageIds: ReadonlySet<string>;
-  /** Terminal answer of the whole list when the derived range has none. */
-  carriedTailTerminalAssistantMessageId?: string | null;
 };
 
 // Applies the passes that read the transcript as a whole: the live boundary,
@@ -1819,14 +1814,11 @@ function finishTimelineRows(
   input: MessagesTimelineRowsInput,
   options: TimelineRowsFinishOptions,
 ): MessagesTimelineRow[] {
-  const { collapseFrom } = options;
   const nextRows = rawRows;
 
   const liveBoundary = findLiveTurnHeaderInsertion(nextRows, input.activeTurnId ?? null);
   if (liveBoundary.resumedStartedAt) {
-    // Only live rows can carry `assistantTurnInProgress`, and a settled prefix
-    // is never live, so a reused prefix is left untouched.
-    for (let index = collapseFrom; index < nextRows.length; index += 1) {
+    for (let index = 0; index < nextRows.length; index += 1) {
       const row = nextRows[index]!;
       if (
         row.kind === "message" &&
@@ -1860,12 +1852,8 @@ function finishTimelineRows(
   }
 
   if (input.conversationOnly !== true) {
-    const carriedTailTerminal = options.carriedTailTerminalAssistantMessageId ?? null;
-    const terminalIdsForFold = carriedTailTerminal
-      ? new Set([...options.terminalAssistantMessageIds, carriedTailTerminal])
-      : options.terminalAssistantMessageIds;
     collapseSettledTurns(nextRows, {
-      terminalAssistantMessageIds: terminalIdsForFold,
+      terminalAssistantMessageIds: options.terminalAssistantMessageIds,
       collapseWork: input.collapseFinishedTurns !== false,
       // A turn folds when the agent's own turn ends. Background subagents that
       // outlive it fold too; live ones stay at the end of the answer.
@@ -1873,17 +1861,11 @@ function finishTimelineRows(
       activeTurnId: input.activeTurnId ?? null,
       activeResponseStartedAt: liveBoundary.resumedStartedAt,
       turnTimingByTurnId: input.turnTimingByTurnId,
-      fromIndex: collapseFrom,
     });
   }
 
   if (input.conversationOnly !== true && input.turnTimingByTurnId) {
-    // Per-turn bookkeeping: every turn's rows are inside one range, so the
-    // settled prefix carries the markers its own pass already placed.
-    markInterruptedTurnsWithoutHeader(
-      collapseFrom === 0 ? nextRows : nextRows.slice(collapseFrom),
-      input.turnTimingByTurnId,
-    );
+    markInterruptedTurnsWithoutHeader(nextRows, input.turnTimingByTurnId);
   }
 
   // The live turn wears a "Working 12s" header + hairline — the counting-up
@@ -1937,8 +1919,7 @@ function applyTimelineTailChrome(
   return rows;
 }
 
-// Derives the whole transcript: the reference implementation every incremental
-// derivation has to match row for row.
+// Derives the whole transcript in one pass.
 export function deriveMessagesTimelineRows(
   input: MessagesTimelineRowsInput,
 ): MessagesTimelineRow[] {
@@ -1953,7 +1934,6 @@ export function deriveMessagesTimelineRows(
   });
   const result = applyTimelineTailChrome(
     finishTimelineRows(built.rows, input, {
-      collapseFrom: 0,
       terminalAssistantMessageIds: built.terminalAssistantMessageIds,
     }),
     input,
@@ -1965,390 +1945,6 @@ function findLastUserMessageEntryIndex(entries: ReadonlyArray<TimelineEntry>): n
   return entries.findLastIndex(
     (entry) => entry.kind === "message" && entry.message.role === "user",
   );
-}
-
-// Where the settled prefix ends and the live tail starts: the last request, or
-// the live turn's own request when a queued message already follows it. The
-// live turn's chrome anchors to its request, so it must sit in the tail.
-function findSettledPrefixLength(
-  entries: ReadonlyArray<TimelineEntry>,
-  activeTurnId: TurnId | null,
-  lastRequestIndex: number,
-): number {
-  if (activeTurnId == null) return findTurnOpeningRequestIndex(entries, lastRequestIndex);
-  const activeRequestIndex = entries.findLastIndex(
-    (entry) =>
-      entry.kind === "message" &&
-      entry.message.role === "user" &&
-      entry.message.turnId === activeTurnId,
-  );
-  return findTurnOpeningRequestIndex(
-    entries,
-    activeRequestIndex >= 0 ? Math.min(lastRequestIndex, activeRequestIndex) : lastRequestIndex,
-  );
-}
-
-// A native steer is a user message inside the turn it steers. Splitting there
-// would leave that turn's rows on both sides of the boundary, and the per-turn
-// passes (stop markers, folding) read a turn from one range only. Walk back to
-// the request that opened the turn.
-function findTurnOpeningRequestIndex(
-  entries: ReadonlyArray<TimelineEntry>,
-  requestIndex: number,
-): number {
-  let openingIndex = requestIndex;
-  while (openingIndex > 0) {
-    const request = entries[openingIndex];
-    if (request?.kind !== "message" || request.message.role !== "user") break;
-    let previousRequestIndex = openingIndex - 1;
-    while (previousRequestIndex >= 0) {
-      const candidate = entries[previousRequestIndex]!;
-      if (candidate.kind === "message" && candidate.message.role === "user") break;
-      previousRequestIndex -= 1;
-    }
-    if (previousRequestIndex < 0) break;
-    const previousRequest = entries[previousRequestIndex]!;
-    const sameTurn =
-      request.message.turnId != null &&
-      previousRequest.kind === "message" &&
-      previousRequest.message.turnId === request.message.turnId;
-    if (!sameTurn && startsNewUserTurn(request.message)) break;
-    openingIndex = previousRequestIndex;
-  }
-  return openingIndex;
-}
-
-/**
- * Rows for the settled prefix of one transcript, kept between store flushes.
- *
- * Invariant: `rows` are exactly the rows `deriveMessagesTimelineRows` produces
- * for `entries` while the live tail keeps the shape it had when the cache was
- * written. A flush reuses them only after `timelinePrefixStillMatches` re-checks
- * every input the derivation read: the entries themselves, the turn diff and
- * revert counts travelling on the rows, per-turn timing, the flags that gate
- * live chrome, and the tail facts (which turn terminal is last, where the live
- * response clock starts). Anything that changes a settled row invalidates the
- * cache, and the prefix is derived again rather than patched.
- */
-export type MessagesTimelineRowsCache = {
-  /** Transcript the rows belong to; a different scope drops the cache. */
-  scopeKey: string | undefined;
-  /** Entries the cached rows cover; they are where the live tail starts. */
-  settledCount: number;
-  entries: ReadonlyArray<TimelineEntry>;
-  rows: MessagesTimelineRow[];
-  turnTimings: ReadonlyMap<TurnId, TurnTiming | undefined>;
-  /**
-   * Whether any cached row carries a turn diff summary or revert count. When
-   * none does, the maps can only add chrome, which cannot be served from the
-   * cache — but a row that had chrome and is now gone must still be re-checked,
-   * so the fast path in `timelinePrefixStillMatches` is gated on this.
-   */
-  hasChrome: boolean;
-  /** The last-answer terminal the prefix was folded against. */
-  foldedWithTerminalAssistantMessageId: string | null;
-  tailTerminalAssistantMessageId: string | null;
-  embeddedVisualOwners: ReadonlyMap<string, string>;
-  flags: TimelineRowsDerivationFlags;
-};
-
-type TimelineRowsDerivationFlags = {
-  isWorking: boolean;
-  activeTurnInProgress: boolean;
-  activeTurnId: TurnId | null;
-  activeTurnStartedAt: string | null;
-  worktreeSetup: WorktreeSetupSnapshot | null;
-  worktreeSetupOpen: boolean;
-  collapseFinishedTurns: boolean;
-  conversationOnly: boolean;
-};
-
-export type MessagesTimelineRowsDerivation = {
-  rows: MessagesTimelineRow[];
-  cache: MessagesTimelineRowsCache | null;
-};
-
-/**
- * Derives rows for a transcript that grows by a streaming tail, rebuilding only
- * the live response and reusing the settled prefix.
- *
- * The prefix is the entries before the last user message. A response boundary
- * restarts reply grouping, duration clocks, continuation chains and terminal
- * answers, so a prefix derived on its own produces the same rows it produces
- * inside the full list. Folding, turn markers and live chrome still run over the
- * assembled list; they start at the first live row.
- */
-export function deriveMessagesTimelineRowsIncremental(
-  input: MessagesTimelineRowsInput,
-  cache: MessagesTimelineRowsCache | null,
-  scopeKey?: string,
-): MessagesTimelineRowsDerivation {
-  const entries = input.timelineEntries;
-  const lastUserMessageEntryIndex = findLastUserMessageEntryIndex(entries);
-  const settledCount = findSettledPrefixLength(
-    entries,
-    input.activeTurnId ?? null,
-    lastUserMessageEntryIndex,
-  );
-  const flags: TimelineRowsDerivationFlags = {
-    isWorking: input.isWorking,
-    activeTurnInProgress: input.activeTurnInProgress === true,
-    activeTurnId: input.activeTurnId ?? null,
-    activeTurnStartedAt: input.activeTurnStartedAt,
-    worktreeSetup: input.worktreeSetup,
-    worktreeSetupOpen: input.worktreeSetupOpen,
-    collapseFinishedTurns: input.collapseFinishedTurns !== false,
-    conversationOnly: input.conversationOnly === true,
-  };
-  if (settledCount <= 0) {
-    return { rows: deriveMessagesTimelineRows(input), cache: null };
-  }
-
-  const embeddedVisualOwners =
-    input.embeddedVisualOwners ?? collectInlineVisualEmbedOwners(entries);
-  const tailBuilt = buildTimelineRowsForRange(input, {
-    entries: entries.slice(settledCount),
-    startIndex: settledCount,
-    lastUserMessageEntryIndex,
-    embeddedVisualOwners,
-  });
-  const tailTerminalAssistantMessageId = findTailTerminalAssistantMessageId(
-    tailBuilt.rows,
-    tailBuilt.terminalAssistantMessageIds,
-  );
-  // Adding or removing the tail's terminal can change how the last prefix turn folds.
-  if (
-    cache &&
-    cache.tailTerminalAssistantMessageId === tailTerminalAssistantMessageId &&
-    cacheMatchesFlush(cache, input, settledCount, flags, scopeKey, embeddedVisualOwners)
-  ) {
-    const assembled = [...cache.rows, ...tailBuilt.rows];
-    const finished = finishTimelineRows(assembled, input, {
-      collapseFrom: cache.rows.length,
-      terminalAssistantMessageIds: tailBuilt.terminalAssistantMessageIds,
-      carriedTailTerminalAssistantMessageId: cache.foldedWithTerminalAssistantMessageId,
-    });
-    return { rows: applyTimelineTailChrome(finished, input), cache };
-  }
-
-  const prefixBuilt = buildTimelineRowsForRange(input, {
-    entries: entries.slice(0, settledCount),
-    startIndex: 0,
-    lastUserMessageEntryIndex,
-    embeddedVisualOwners,
-  });
-  const finished = finishTimelineRows([...prefixBuilt.rows, ...tailBuilt.rows], input, {
-    collapseFrom: 0,
-    terminalAssistantMessageIds: new Set([
-      ...prefixBuilt.terminalAssistantMessageIds,
-      ...tailBuilt.terminalAssistantMessageIds,
-    ]),
-  });
-  // The live tail starts at its first entry's row, which no fold ever removes.
-  const firstTailRow = tailBuilt.rows[0];
-  const tailStart = firstTailRow ? finished.findIndex((row) => row === firstTailRow) : -1;
-  const prefixRows = tailStart > 0 ? finished.slice(0, tailStart) : null;
-  // Live chrome that reached back into the prefix would be folded into the
-  // cache and painted twice; keep the rows and drop the cache instead.
-  const cacheable =
-    prefixRows !== null &&
-    !prefixRows.some((row) => row.kind === "working" || row.kind === "working-header");
-  return {
-    rows: applyTimelineTailChrome(finished, input),
-    cache: cacheable
-      ? {
-          scopeKey,
-          settledCount,
-          entries,
-          rows: prefixRows,
-          turnTimings: collectPrefixTurnTimings(entries, settledCount, input.turnTimingByTurnId),
-          hasChrome: prefixRows.some(
-            (row) =>
-              row.kind === "message" &&
-              (row.assistantTurnDiffSummary !== undefined || row.revertTurnCount !== undefined),
-          ),
-          foldedWithTerminalAssistantMessageId:
-            tailTerminalAssistantMessageId ??
-            findTailTerminalAssistantMessageId(
-              prefixBuilt.rows,
-              prefixBuilt.terminalAssistantMessageIds,
-            ),
-          tailTerminalAssistantMessageId,
-          embeddedVisualOwners,
-          flags,
-        }
-      : null,
-  };
-}
-
-function cacheMatchesFlush(
-  cache: MessagesTimelineRowsCache,
-  input: MessagesTimelineRowsInput,
-  settledCount: number,
-  flags: TimelineRowsDerivationFlags,
-  scopeKey: string | undefined,
-  embeddedVisualOwners: ReadonlyMap<string, string>,
-): boolean {
-  const cachedFlags = cache.flags;
-  if (
-    // Rows derived for another transcript can never be served for this one,
-    // even when an identical entry list arrives (a sidechat copy, a fork).
-    cache.scopeKey !== scopeKey ||
-    cache.settledCount !== settledCount ||
-    cache.entries[settledCount]?.createdAt !== input.timelineEntries[settledCount]?.createdAt ||
-    cachedFlags.isWorking !== flags.isWorking ||
-    cachedFlags.activeTurnInProgress !== flags.activeTurnInProgress ||
-    cachedFlags.activeTurnId !== flags.activeTurnId ||
-    cachedFlags.activeTurnStartedAt !== flags.activeTurnStartedAt ||
-    cachedFlags.worktreeSetup !== flags.worktreeSetup ||
-    cachedFlags.worktreeSetupOpen !== flags.worktreeSetupOpen ||
-    cachedFlags.collapseFinishedTurns !== flags.collapseFinishedTurns ||
-    cachedFlags.conversationOnly !== flags.conversationOnly
-  ) {
-    return false;
-  }
-  return timelinePrefixStillMatches(cache, input, settledCount, embeddedVisualOwners);
-}
-
-// Re-checks every input the cached prefix rows were derived from.
-function timelinePrefixStillMatches(
-  cache: MessagesTimelineRowsCache,
-  input: MessagesTimelineRowsInput,
-  settledCount: number,
-  embeddedVisualOwners: ReadonlyMap<string, string>,
-): boolean {
-  const entries = input.timelineEntries;
-  for (let index = 0; index < settledCount; index += 1) {
-    const entry = entries[index];
-    if (!sameTimelineEntry(cache.entries[index], entry)) return false;
-    if (entry?.kind === "work" && entry.entry.inlineVisual) {
-      const { visualId } = entry.entry.inlineVisual;
-      if (cache.embeddedVisualOwners.has(visualId) !== embeddedVisualOwners.has(visualId)) {
-        return false;
-      }
-    }
-    // A live turn reaching back into the prefix owns rows there, and its live
-    // chrome would change under the cache.
-    if (
-      entry?.kind === "message" &&
-      input.activeTurnId != null &&
-      entry.message.turnId === input.activeTurnId
-    ) {
-      return false;
-    }
-  }
-  const diffSummaries = input.turnDiffSummaryByAssistantMessageId;
-  const revertCounts = input.revertTurnCountByUserMessageId;
-  // Both sides have to be empty to skip the re-read: a prefix that never carried
-  // chrome still gains one when a summary or revert count arrives, and a prefix
-  // that did carry chrome loses it when the maps empty out. Skipping on either
-  // condition alone serves a row the full derivation would not produce.
-  if (!cache.hasChrome && diffSummaries.size === 0 && revertCounts.size === 0) {
-    return prefixTimingsStillMatch(cache, input);
-  }
-  for (const row of cache.rows) {
-    if (row.kind !== "message") continue;
-    const message = row.message;
-    if (message.role === "assistant") {
-      // A turn diff summary can land after the turn settled, and a revert
-      // rewrites the count on a request; both travel on the row.
-      if (diffSummaries.get(message.id) !== row.assistantTurnDiffSummary) {
-        return false;
-      }
-    } else if (revertCounts.get(message.id) !== row.revertTurnCount) {
-      return false;
-    }
-  }
-  return prefixTimingsStillMatch(cache, input);
-}
-
-function prefixTimingsStillMatch(
-  cache: MessagesTimelineRowsCache,
-  input: MessagesTimelineRowsInput,
-): boolean {
-  for (const [turnId, timing] of cache.turnTimings) {
-    if (!sameTurnTiming(input.turnTimingByTurnId?.get(turnId), timing)) return false;
-  }
-  return true;
-}
-
-function collectPrefixTurnTimings(
-  entries: ReadonlyArray<TimelineEntry>,
-  settledCount: number,
-  turnTimingByTurnId: ReadonlyMap<TurnId, TurnTiming> | undefined,
-): ReadonlyMap<TurnId, TurnTiming | undefined> {
-  const turnTimings = new Map<TurnId, TurnTiming | undefined>();
-  for (let index = 0; index < settledCount; index += 1) {
-    const entry = entries[index];
-    const turnId =
-      entry?.kind === "message"
-        ? entry.message.turnId
-        : entry?.kind === "work"
-          ? entry.entry.turnId
-          : undefined;
-    if (turnId != null && !turnTimings.has(turnId)) {
-      turnTimings.set(turnId, turnTimingByTurnId?.get(turnId));
-    }
-  }
-  return turnTimings;
-}
-
-function sameTurnTiming(left: TurnTiming | undefined, right: TurnTiming | undefined): boolean {
-  if (left === right) return true;
-  if (!left || !right) return false;
-  return (
-    left.startedAt === right.startedAt &&
-    left.completedAt === right.completedAt &&
-    left.interrupted === right.interrupted &&
-    left.stoppedByUser === right.stoppedByUser &&
-    left.failed === right.failed &&
-    left.failureReason === right.failureReason
-  );
-}
-
-// Identity first: entries are rebuilt every flush but keep the message and work
-// records they wrap. A record that changed shape fails the walk, so the prefix
-// is derived again instead of being reused against a changed row.
-function sameTimelineEntry(
-  cached: TimelineEntry | undefined,
-  next: TimelineEntry | undefined,
-): boolean {
-  if (cached === next) return true;
-  if (
-    !cached ||
-    !next ||
-    cached.kind !== next.kind ||
-    cached.id !== next.id ||
-    cached.createdAt !== next.createdAt
-  )
-    return false;
-  if (cached.kind === "message" && next.kind === "message") {
-    return sameShallowRecord(cached.message, next.message);
-  }
-  if (cached.kind === "message-segment" && next.kind === "message-segment") {
-    return (
-      cached.segmentIndex === next.segmentIndex && sameShallowRecord(cached.message, next.message)
-    );
-  }
-  if (cached.kind === "work" && next.kind === "work") {
-    return sameShallowRecord(cached.entry, next.entry);
-  }
-  if (cached.kind === "proposed-plan" && next.kind === "proposed-plan") {
-    return sameShallowRecord(cached.proposedPlan, next.proposedPlan);
-  }
-  return false;
-}
-
-function sameShallowRecord(left: object, right: object): boolean {
-  if (left === right) return true;
-  const leftRecord = left as Record<string, unknown>;
-  const rightRecord = right as Record<string, unknown>;
-  const leftKeys = Object.keys(leftRecord);
-  if (leftKeys.length !== Object.keys(rightRecord).length) return false;
-  for (const key of leftKeys) {
-    if (!Object.hasOwn(rightRecord, key) || leftRecord[key] !== rightRecord[key]) return false;
-  }
-  return true;
 }
 
 // A stopped turn opens with a "Stopped by you after Xs" header when it has a

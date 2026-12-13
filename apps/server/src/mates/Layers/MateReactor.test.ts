@@ -1,7 +1,7 @@
 import type { OrchestrationEvent } from "@synara/contracts";
 import { describe, expect, it } from "vitest";
 
-import { ruleEventOf } from "./MateReactor.ts";
+import { IDLE_SWEEP_INTERVAL_MS, nextSweepDelayMs, ruleEventOf } from "./MateReactor.ts";
 
 const appended = (activity: Record<string, unknown>) =>
   ({
@@ -64,5 +64,15 @@ describe("ruleEventOf", () => {
     expect(
       ruleEventOf({ type: "project.created", payload: {} } as unknown as OrchestrationEvent),
     ).toBeNull();
+  });
+});
+
+describe("nextSweepDelayMs", () => {
+  it("uses the active cadence when mates are active and backs off when idle", () => {
+    expect(nextSweepDelayMs(true, 10_000)).toBe(10_000);
+    expect(nextSweepDelayMs(true, 30_000)).toBe(30_000);
+    expect(nextSweepDelayMs(false, 10_000)).toBe(IDLE_SWEEP_INTERVAL_MS);
+    expect(nextSweepDelayMs(false, 30_000)).toBe(IDLE_SWEEP_INTERVAL_MS);
+    expect(nextSweepDelayMs(false, 240_000)).toBe(240_000);
   });
 });

@@ -5,7 +5,7 @@
 //          Hub work, reports back once, posts cards, pushes finished tasks and opens their pull
 //          requests (then asks to merge them), computes the merge proof and runs Stop all.
 // Layer: Server domain service
-// See: docs/plans/mates.md, ../Services/MateService.ts
+// See: docs/mates.md, ../Services/MateService.ts
 
 import * as nodePath from "node:path";
 
@@ -27,9 +27,6 @@ import {
   MATE_MESSAGE_REACTIONS_MAX,
   MATE_REPORT_ACTIVITY_KIND,
   MATE_REPORT_MESSAGE_PREFIX,
-  MATE_RULE_ALLOWED_ACTIVITY_KIND,
-  MATE_RULES_MAX,
-  ApprovalRequestId,
   MateCard,
   CommandId,
   DEFAULT_MODEL_BY_PROVIDER,
@@ -47,16 +44,13 @@ import {
   type MateCardOutcome,
   type MateCardPullRequest,
   type MateCardTask,
-  type MatesMergeInput,
   type MateCardResolution,
   type MateDelegation,
   type MateDelegationNotice,
   type MateDraft,
   type MateMascot,
-  type MateMergeProof,
   type MateMessageReactions,
   type MateReportNotice,
-  type MateRuleAllowedNotice,
   type MateScope,
   type MateSettings,
   type MateStreamEvent,
@@ -145,13 +139,12 @@ import {
   ownRecapSourceMessageId,
   type OwnRecapGroup,
 } from "../ownTaskRecap.ts";
-import { ruleCommandOf } from "../mateApprovalRules.ts";
 import { rankMateProviders } from "../mateEngines.ts";
 import { isReactionEmoji, toggleReaction } from "../mateReactions.ts";
 import { ACTIVE_ITEM_STATES, evaluateDelegationSettlement } from "../delegationSettle.ts";
 import { briefWithPlacement } from "../delegationPlan.ts";
 import { projectsOwnedBy, resolveMateOwner } from "../mateRouting.ts";
-import { evaluateMergeProof, summarizeChecks } from "../mergeProof.ts";
+import { summarizeChecks } from "../mergeProof.ts";
 import {
   decideDirectMerge,
   MERGE_CARD_OPTION_ID,
@@ -183,7 +176,9 @@ import {
   onServerAltoAccessRevoked,
   requiresServerAlto,
 } from "../matesGate.ts";
+import { makeMateApprovalRulesRuntime } from "./mateApprovalRulesRuntime.ts";
 import { makeMateMemory } from "./mateMemory.ts";
+import { makeMateMergeAndApply } from "./mateMergeAndApply.ts";
 
 const USER = { kind: "user" } as const;
 const MAIN_ROLE = "Routes work to the right mate";
@@ -197,13 +192,6 @@ const OBSERVED_CHECKS_TIMEOUT_MS = 5_000;
 const PENDING_TURN_START_MAX_POLLS = 100;
 /** How often a host that requires Alto, with SynMate streams open, confirms the access they opened with. */
 const STREAM_ALTO_RECHECK_MS = 5 * 60_000;
-/**
- * How many approval requests the rule matcher remembers at once (mate command requests waiting
- * for the user, and command requests whose provider event has not arrived yet); the oldest go.
- */
-const PENDING_RULE_REQUESTS_MAX = 512;
-/** One approval request's key in the rule matcher: its thread and its request id. */
-const ruleRequestKey = (threadId: string, requestId: string) => `${threadId}\u0000${requestId}`;
 /** The answers that turn a card down without doing anything. */
 const DISMISS_OPTION_IDS = new Set(["dismiss", "not-now"]);
 /** A task whose worker these states hold is stopped by interrupting that worker's turn; a
@@ -339,6 +327,17 @@ const make = Effect.gen(function* () {
     snapshotQuery,
   });
   const lastPublishedStatus = new Map<ProjectId, string>();
+  /** Cached presence of persisted mate profiles so idle sweeps avoid repeated SQLite reads. */
+  let knownHasProfiles: boolean | null = null;
+  const listProfilesCached = () =>
+    Effect.gen(function* () {
+      if (knownHasProfiles === false) return [] as readonly MateProfileRecord[];
+      const profiles = yield* repository
+        .listProfiles()
+        .pipe(Effect.orElseSucceed(() => [] as readonly MateProfileRecord[]));
+      knownHasProfiles = profiles.length > 0;
+      return profiles;
+    });
   /** Ends each open SynMate stream on a host that requires Alto; one entry per stream. */
   const openStreamRevokers = new Set<() => void>();
   const hasMatesAccess = Effect.suspend(() => {
@@ -1003,6 +1002,7 @@ const make = Effect.gen(function* () {
             updatedAt: now,
           })
           .pipe(Effect.mapError(toServiceError("Could not save the mate.")));
+        knownHasProfiles = true;
         yield* syncScopeLinks(projectId, spec.scope);
         yield* publishMate(projectId);
         return yield* requireMate(projectId);
@@ -1191,6 +1191,7 @@ const make = Effect.gen(function* () {
           updatedAt: isoNow(),
         })
         .pipe(Effect.mapError(toServiceError("Could not save the mate.")));
+      knownHasProfiles = true;
       if (input.scope !== undefined && profile.kind !== "main")
         yield* syncScopeLinks(input.id, scope);
       yield* publishMate(input.id);
@@ -1244,6 +1245,7 @@ const make = Effect.gen(function* () {
       yield* repository
         .deleteProfile(input.id)
         .pipe(Effect.mapError(toServiceError("Could not remove the mate.")));
+      knownHasProfiles = null;
       // Its chat's reactions and read mark go with it; failing to drop them only leaves rows
       // no mate refers to, which the snapshot already skips.
       if (removedThreadId) {
@@ -2952,12 +2954,18 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  const hasActiveProfiles: MateServiceShape["hasActiveProfiles"] = () =>
+    Effect.gen(function* () {
+      if (!isServerMatesEnabled()) return false;
+      const profiles = yield* listProfilesCached();
+      if (profiles.length === 0) return false;
+      return yield* hasMatesAccess;
+    });
+
   const shipFinishedTasks: MateServiceShape["shipFinishedTasks"] = () =>
     Effect.gen(function* () {
       if (!isServerMatesEnabled()) return;
-      const profiles = yield* repository
-        .listProfiles()
-        .pipe(Effect.orElseSucceed(() => [] as readonly MateProfileRecord[]));
+      const profiles = yield* listProfilesCached();
       if (profiles.length === 0 || !(yield* hasMatesAccess)) return;
       const nowMs = Date.now();
       for (const profile of profiles) {
@@ -3052,9 +3060,7 @@ const make = Effect.gen(function* () {
   const captureMemory: MateServiceShape["captureMemory"] = () =>
     Effect.gen(function* () {
       if (!isServerMatesEnabled() || Option.isNone(textGeneration)) return;
-      const profiles = yield* repository
-        .listProfiles()
-        .pipe(Effect.orElseSucceed(() => [] as readonly MateProfileRecord[]));
+      const profiles = yield* listProfilesCached();
       if (profiles.length === 0 || !(yield* hasMatesAccess)) return;
       for (const profile of profiles) {
         const mate = yield* assembleMate(profile).pipe(Effect.orElseSucceed(() => null));
@@ -3065,9 +3071,7 @@ const make = Effect.gen(function* () {
   const evaluateOwnTasks: MateServiceShape["evaluateOwnTasks"] = () =>
     Effect.gen(function* () {
       if (!isServerMatesEnabled()) return;
-      const profiles = yield* repository
-        .listProfiles()
-        .pipe(Effect.orElseSucceed(() => [] as readonly MateProfileRecord[]));
+      const profiles = yield* listProfilesCached();
       if (profiles.length === 0 || !(yield* hasMatesAccess)) return;
       const nowMs = Date.now();
       for (const profile of profiles) {
@@ -4153,221 +4157,22 @@ const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => false),
     );
 
-  // ── Merge proof ────────────────────────────────────────────────────
+  // ── Merge proof & local apply ──────────────────────────────────────
 
-  const requirePullRequest = (threadId: ThreadId) =>
-    Effect.gen(function* () {
-      const settings = yield* getSettings();
-      if (!settings.mergeProofEnabled) {
-        return yield* Effect.fail(
-          fail("Turn on the merge proof in Settings → Mates first.", "forbidden"),
-        );
-      }
-      if (Option.isNone(pullRequests))
-        return yield* Effect.fail(fail("Pull requests are unavailable.", "unavailable"));
-      const shell = yield* requireTaskShell(threadId);
-      const pr = shell.lastKnownPr;
-      const repositorySlug = pr ? repositoryFromPrUrl(pr.url) : null;
-      if (!pr || !repositorySlug)
-        return yield* Effect.fail(fail("This task has no pull request yet.", "invalid"));
-      return {
-        service: pullRequests.value,
-        input: { projectId: shell.projectId, repository: repositorySlug, number: pr.number },
-      };
-    });
-
-  const computeProof = (threadId: ThreadId) =>
-    Effect.gen(function* () {
-      const { service, input } = yield* requirePullRequest(threadId);
-      const detail = yield* service
-        .detail({ ...input, forceRefresh: true })
-        .pipe(Effect.mapError(toServiceError("Could not read the pull request.", "unavailable")));
-      const diff = yield* service.diff(input).pipe(Effect.orElseSucceed(() => null));
-      const owned = yield* hubWorkRepository
-        .findByWorker(threadId)
-        .pipe(Effect.orElseSucceed(() => null));
-      const profile = owned
-        ? yield* repository.getProfile(owned.projectId).pipe(Effect.orElseSucceed(() => null))
-        : null;
-      return {
-        service,
-        input,
-        detail,
-        proof: evaluateMergeProof({
-          threadId,
-          detail,
-          patch: diff?.patch ?? "",
-          patchComplete: diff !== null && !diff.truncated,
-          ...(profile && profile.scope.paths.length > 0 ? { scopePaths: profile.scope.paths } : {}),
-          checkedAt: isoNow(),
-        }),
-      };
-    });
-
-  const mergeProof: MateServiceShape["mergeProof"] = (input) =>
-    requireEnabled.pipe(
-      Effect.andThen(computeProof(input.threadId)),
-      Effect.map(({ proof }) => proof),
-    );
-
-  /**
-   * The merge proof's merge. `expected` pins it to the pull request a merge card asked about:
-   * a task relinked to another pull request (or retargeted) since is refused, never merged.
-   */
-  const mergeWithProof = (
-    input: MatesMergeInput,
-    expected?: {
-      readonly repository: string;
-      readonly number: number;
-      readonly baseBranch: string;
-    },
-  ) =>
-    Effect.gen(function* () {
-      yield* requireEnabled;
-      const { service, input: prInput, detail, proof } = yield* computeProof(input.threadId);
-      if (
-        expected &&
-        (prInput.number !== expected.number ||
-          prInput.repository.toLowerCase() !== expected.repository.toLowerCase())
-      ) {
-        return {
-          outcome: "refused" as const,
-          message: `The task's pull request is now #${prInput.number}, not #${expected.number}. Look at it first.`,
-          proof,
-        };
-      }
-      if (expected && detail.baseBranch !== expected.baseBranch) {
-        return {
-          outcome: "refused" as const,
-          message: `The pull request now targets ${detail.baseBranch}, not ${expected.baseBranch}. Look at it first.`,
-          proof,
-        };
-      }
-      if (!proof.ready) {
-        return {
-          outcome: "refused" as const,
-          message: "The proof is not green; Merge stays off.",
-          proof,
-        };
-      }
-      if (proof.headSha !== input.headSha) {
-        return {
-          outcome: "refused" as const,
-          message: "The pull request changed since you looked. Check the new proof.",
-          proof,
-        };
-      }
-      const capabilities = detail.mergeCapabilities;
-      const method =
-        input.method ?? (capabilities.squash ? "squash" : capabilities.merge ? "merge" : "rebase");
-      const result = yield* service
-        .action({ ...prInput, action: "merge", mergeMethod: method })
-        .pipe(Effect.mapError(toServiceError("GitHub refused the merge.", "conflict")));
-      const after: MateMergeProof = {
-        ...proof,
-        state: result.mergeOutcome === "merged" ? "merged" : proof.state,
-        ready: false,
-      };
-      return {
-        outcome: result.mergeOutcome === "enqueued" ? ("enqueued" as const) : ("merged" as const),
-        proof: after,
-      };
-    });
-
-  const merge: MateServiceShape["merge"] = (input) => mergeWithProof(input);
-
-  const updateBranch: MateServiceShape["updateBranch"] = (input) =>
-    Effect.gen(function* () {
-      yield* requireEnabled;
-      const { service, input: prInput } = yield* requirePullRequest(input.threadId);
-      yield* service
-        .updateBranch(prInput)
-        .pipe(Effect.mapError(toServiceError("GitHub could not update the branch.", "conflict")));
-      return (yield* computeProof(input.threadId)).proof;
-    });
-
-  // ── Local apply ────────────────────────────────────────────────────
-
-  // A task on a project without a pull request (no remote, local-only work) still owes the
-  // user a way into the checkout. The merge runs in the main checkout, never the worktree,
-  // and refuses anything ambiguous — a dirty tree, a running turn, conflicts — instead of
-  // improvising around the user's uncommitted state.
-  const applyLocal: MateServiceShape["applyLocal"] = (input) =>
-    Effect.gen(function* () {
-      yield* requireEnabled;
-      const thread = yield* requireTaskShell(input.threadId);
-      const branch = thread.branch;
-      if (!branch) {
-        return {
-          outcome: "refused" as const,
-          message: "This task has no branch to apply.",
-        };
-      }
-      if (thread.session?.activeTurnId) {
-        return {
-          outcome: "refused" as const,
-          message: "The task is still running; wait for it to finish.",
-        };
-      }
-      if (thread.lastKnownPr) {
-        return {
-          outcome: "refused" as const,
-          message: "This task has a pull request; merge it through the proof instead.",
-        };
-      }
-      const project = yield* requireProjectShell(thread.projectId);
-      const cwd = project.workspaceRoot;
-      const run = (operation: string, args: string[], allowNonZeroExit = false) =>
-        git
-          .execute({ operation, cwd, args, allowNonZeroExit, timeoutMs: 30_000 })
-          .pipe(Effect.mapError(toServiceError("Git could not apply the task.")));
-
-      const dirty = yield* run("mates.applyLocal.status", ["status", "--porcelain"]);
-      if (dirty.stdout.trim().length > 0) {
-        return {
-          outcome: "refused" as const,
-          message:
-            "The project checkout has uncommitted changes. Commit or stash them before applying.",
-        };
-      }
-      const ancestry = yield* run(
-        "mates.applyLocal.ancestry",
-        ["merge-base", "--is-ancestor", branch, "HEAD"],
-        true,
-      );
-      if (ancestry.code === 0) {
-        return { outcome: "uptodate" as const, message: "The branch is already applied." };
-      }
-      const verify = yield* run("mates.applyLocal.verify", ["rev-parse", "--verify", branch], true);
-      if (verify.code !== 0) {
-        return { outcome: "refused" as const, message: `Branch ${branch} no longer exists.` };
-      }
-      const merged = yield* run("mates.applyLocal.merge", ["merge", "--no-edit", branch], true);
-      if (merged.code === 0) {
-        return { outcome: "merged" as const };
-      }
-      // Leave the checkout exactly as found: a conflicted merge in progress is worse than none.
-      const conflicts = yield* run(
-        "mates.applyLocal.conflicts",
-        ["diff", "--name-only", "--diff-filter=U"],
-        true,
-      );
-      const conflictingFiles = conflicts.stdout
-        .split("\n")
-        .map((line) => line.trim())
-        .filter((line) => line.length > 0);
-      yield* run("mates.applyLocal.abort", ["merge", "--abort"], true).pipe(
-        Effect.catch(() => Effect.void),
-      );
-      return {
-        outcome: "refused" as const,
-        message:
-          conflictingFiles.length > 0
-            ? `The branch conflicts with the project in ${conflictingFiles.length} file${conflictingFiles.length === 1 ? "" : "s"}.`
-            : "Git refused the merge.",
-        ...(conflictingFiles.length > 0 ? { conflictingFiles } : {}),
-      };
-    });
+  const { mergeProof, mergeWithProof, merge, updateBranch, applyLocal } = makeMateMergeAndApply({
+    git,
+    pullRequests,
+    hubWorkRepository,
+    repository,
+    requireEnabled,
+    getSettings,
+    requireTaskShell,
+    requireProjectShell,
+    repositoryFromPrUrl,
+    isoNow,
+    fail,
+    toServiceError,
+  });
 
   // ── Stop all ───────────────────────────────────────────────────────
 
@@ -4589,216 +4394,32 @@ const make = Effect.gen(function* () {
     });
 
   // ── Approval rules ─────────────────────────────────────────────────
-  //
-  // "Always allow for <mate>" (docs/plans/mates.md): a rule is one exact command of one mate. A
-  // command approval in the mate's chat or one of its task threads whose command equals a rule
-  // (after trimming, nothing else) is approved once without asking, with a line in the thread.
-  // The exact command comes from the provider's `request.opened` event, never from the client
-  // or the activity's display text; the request reaches the thread as its `approval.requested`
-  // activity, which may come first or second. Both are joined here, in memory: a request
-  // pending across a server restart has no live provider callback left to answer anyway.
 
-  interface PendingRuleRequest {
-    /** The mate whose thread asked, once the provider event said it is a rule's kind. */
-    mateId: ProjectId | null;
-    /** The exact (trimmed) command, from the provider event. */
-    command: string | null;
-    /** The request is in the thread (its pending interaction exists), so it can be answered. */
-    requested: boolean;
-    turnId: TurnId | null;
-    lifecycleGeneration: string | undefined;
-    /** A rule answered it, or the user made it a rule: never answered here again. */
-    claimed: boolean;
-  }
-  const ruleRequests = new Map<string, PendingRuleRequest>();
-  const ruleRequestEntry = (key: string): PendingRuleRequest => {
-    const existing = ruleRequests.get(key);
-    if (existing) return existing;
-    const entry: PendingRuleRequest = {
-      mateId: null,
-      command: null,
-      requested: false,
-      turnId: null,
-      lifecycleGeneration: undefined,
-      claimed: false,
-    };
-    ruleRequests.set(key, entry);
-    while (ruleRequests.size > PENDING_RULE_REQUESTS_MAX) {
-      const oldest = ruleRequests.keys().next().value;
-      if (oldest === undefined) break;
-      ruleRequests.delete(oldest);
-    }
-    return entry;
-  };
-  const forgetRuleRequestsOf = (mateId: ProjectId) => {
-    for (const [key, entry] of ruleRequests) {
-      if (entry.mateId === mateId) ruleRequests.delete(key);
-    }
-  };
-
-  /** The mate whose chat, or whose task's worker thread, `threadId` is; null otherwise. */
-  const ruleMateForThread = (threadId: ThreadId) =>
-    Effect.gen(function* () {
-      if (!isServerMatesEnabled()) return null;
-      const coordinator = yield* coordinatorConfigOption(threadId);
-      const projectId = Option.isSome(coordinator)
-        ? coordinator.value.projectId
-        : ((yield* hubWorkRepository.findByWorker(threadId).pipe(Effect.orElseSucceed(() => null)))
-            ?.projectId ?? null);
-      if (projectId === null) return null;
-      const profile = yield* repository
-        .getProfile(projectId)
-        .pipe(Effect.orElseSucceed(() => null));
-      return profile ? profile.projectId : null;
-    });
-
-  /** Answers the request once when both halves arrived and the mate has a rule for its command. */
-  const applyRule = (threadId: ThreadId, requestId: string) =>
-    Effect.gen(function* () {
-      const key = ruleRequestKey(threadId, requestId);
-      const entry = ruleRequests.get(key);
-      if (!entry || entry.claimed || !entry.requested) return;
-      const { mateId, command } = entry;
-      if (mateId === null || command === null) return;
-      // Claimed before anything waits, so the other half arriving meanwhile does not answer too.
-      entry.claimed = true;
-      if (!isServerMatesEnabled() || !(yield* hasMatesAccess)) {
-        entry.claimed = false;
-        return;
-      }
-      const allowed = yield* repository
-        .hasRule({ projectId: mateId, kind: "command", command })
-        .pipe(Effect.orElseSucceed(() => false));
-      if (!allowed) {
-        // Asks the user. "Always allow" on this card still finds the request.
-        entry.claimed = false;
-        return;
-      }
-      const createdAt = isoNow();
-      const answered = yield* orchestrationEngine
-        .dispatch({
-          type: "thread.approval.respond",
-          commandId: CommandId.makeUnsafe(`mates:rule:${threadId}:${requestId}`),
-          threadId,
-          requestId: ApprovalRequestId.makeUnsafe(requestId),
-          ...(entry.lifecycleGeneration !== undefined
-            ? { lifecycleGeneration: entry.lifecycleGeneration }
-            : {}),
-          decision: "accept",
-          createdAt,
-        })
-        .pipe(
-          Effect.as(true),
-          // Already answered (the user was faster) or gone: nothing to say in the thread.
-          Effect.catch(() => Effect.succeed(false)),
-        );
-      if (!answered) return;
-      const config = yield* configOption(mateId);
-      const mateName = Option.isSome(config) ? config.value.coordinatorName : "The mate";
-      const notice: MateRuleAllowedNotice = {
-        mateId,
-        mateName,
-        command,
-        requestId: ApprovalRequestId.makeUnsafe(requestId),
-        createdAt,
-      };
-      yield* appendActivity({
-        threadId,
-        id: `mates:rule:${threadId}:${requestId}`,
-        kind: MATE_RULE_ALLOWED_ACTIVITY_KIND,
-        summary: `Allowed by a rule: ${command}`,
-        payload: notice,
-        turnId: entry.turnId,
-      }).pipe(Effect.catch(() => Effect.void));
-    });
-
-  const noteApprovalOpened: MateServiceShape["noteApprovalOpened"] = (input) =>
-    Effect.gen(function* () {
-      if (!isServerMatesEnabled()) return;
-      const command = ruleCommandOf(input);
-      if (command === null) return;
-      const mateId = yield* ruleMateForThread(input.threadId);
-      if (mateId === null) return;
-      const entry = ruleRequestEntry(ruleRequestKey(input.threadId, input.requestId));
-      entry.mateId = mateId;
-      entry.command = command;
-      yield* applyRule(input.threadId, input.requestId);
-    }).pipe(Effect.catchCause(() => Effect.void));
-
-  const noteApprovalRequested: MateServiceShape["noteApprovalRequested"] = (input) =>
-    Effect.gen(function* () {
-      if (!isServerMatesEnabled()) return;
-      const entry = ruleRequestEntry(ruleRequestKey(input.threadId, input.requestId));
-      entry.requested = true;
-      entry.turnId = input.turnId;
-      entry.lifecycleGeneration = input.lifecycleGeneration;
-      yield* applyRule(input.threadId, input.requestId);
-    }).pipe(Effect.catchCause(() => Effect.void));
-
-  const noteApprovalResolved: MateServiceShape["noteApprovalResolved"] = (input) =>
-    Effect.gen(function* () {
-      ruleRequests.delete(ruleRequestKey(input.threadId, input.requestId));
-      if (!input.declinedTurnId) return;
-      const config = yield* coordinatorConfigOption(input.threadId);
-      if (Option.isSome(config) && (yield* isMateProject(config.value.projectId))) {
-        declinedTurns.set(input.threadId, input.declinedTurnId);
-      }
-    });
-
-  const addRule: MateServiceShape["addRule"] = (input) =>
-    Effect.gen(function* () {
-      yield* requireEnabled;
-      const entry = ruleRequests.get(ruleRequestKey(input.threadId, input.requestId));
-      if (!entry || entry.mateId === null || entry.command === null) {
-        return yield* Effect.fail(
-          fail(
-            "Only a command a mate is waiting to run can become a rule. Approve or deny it instead.",
-            "invalid",
-          ),
-        );
-      }
-      // The thread must still be that mate's (a removed mate leaves nothing to allow).
-      const mateId = yield* ruleMateForThread(input.threadId);
-      if (mateId !== entry.mateId) {
-        return yield* Effect.fail(fail("This thread no longer belongs to the mate.", "conflict"));
-      }
-      const current = yield* requireMate(mateId);
-      const rules = current.rules ?? [];
-      if (
-        rules.length >= MATE_RULES_MAX &&
-        !rules.some((rule) => rule.kind === "command" && rule.command === entry.command)
-      ) {
-        return yield* Effect.fail(
-          fail(`A mate can hold ${MATE_RULES_MAX} rules. Remove one first.`, "limit"),
-        );
-      }
-      // The user answers this request themselves now; a rule never answers it as well.
-      entry.claimed = true;
-      return yield* writeThenPublishMate(
-        mateId,
-        repository
-          .addRule({
-            projectId: mateId,
-            kind: "command",
-            command: entry.command,
-            createdAt: isoNow(),
-          })
-          .pipe(Effect.mapError(toServiceError("Could not save the rule."))),
-      );
-    });
-
-  const removeRule: MateServiceShape["removeRule"] = (input) =>
-    Effect.gen(function* () {
-      // Taking a permission back never needs an entitlement.
-      yield* requireAvailable;
-      yield* requireMate(input.mateId);
-      return yield* writeThenPublishMate(
-        input.mateId,
-        repository
-          .removeRule({ projectId: input.mateId, kind: "command", command: input.command })
-          .pipe(Effect.mapError(toServiceError("Could not remove the rule."))),
-      );
-    });
+  const {
+    forgetRuleRequestsOf,
+    noteApprovalOpened,
+    noteApprovalRequested,
+    noteApprovalResolved,
+    addRule,
+    removeRule,
+  } = makeMateApprovalRulesRuntime({
+    repository,
+    hubWorkRepository,
+    orchestrationEngine,
+    coordinatorConfigOption,
+    configOption,
+    isMateProject,
+    hasMatesAccess,
+    requireAvailable,
+    requireEnabled,
+    requireMate,
+    writeThenPublishMate,
+    appendActivity,
+    declinedTurns,
+    isoNow,
+    fail,
+    toServiceError,
+  });
 
   // ── Stream ─────────────────────────────────────────────────────────
 
@@ -4913,6 +4534,7 @@ const make = Effect.gen(function* () {
     delegatedSources,
     ownerNote,
     isMateProject,
+    hasActiveProfiles,
     evaluateDelegations,
     evaluateOwnTasks,
     captureMemory,

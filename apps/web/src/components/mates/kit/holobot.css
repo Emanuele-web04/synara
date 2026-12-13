@@ -562,7 +562,6 @@
 .hb .mate-sheet__swatch:focus-visible,
 .hb .bubble__more:focus-visible,
 .hb .bubble__quote:focus-visible,
-.hb .choice__link:focus-visible,
 .hb .earlier__toggle:focus-visible,
 .hb .from-line:focus-visible,
 .hb .message-image:focus-visible,
@@ -589,7 +588,6 @@
 }
 .hb .mate-row:focus-visible,
 .hb .bubble__more:focus-visible,
-.hb .choice__link:focus-visible,
 .hb .proof-card__meta a:focus-visible,
 .hb .task-bar__pr:focus-visible,
 .hb .task-card__head:focus-visible,
