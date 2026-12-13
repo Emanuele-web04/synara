@@ -194,7 +194,7 @@ export interface OpenPaneInput {
   canvasPageId?: string | null;
 }
 
-function createPane(input: OpenPaneInput): RightDockPane {
+export function createRightDockPane(input: OpenPaneInput): RightDockPane {
   return {
     id: input.paneId,
     kind: input.kind,
@@ -287,7 +287,7 @@ export function openPaneInState(
     }
   }
 
-  const pane = createPane(input);
+  const pane = createRightDockPane(input);
   return {
     open: true,
     panes: [...state.panes, pane],
@@ -425,7 +425,11 @@ export function setSidechatPaneThreadInState(
   if (existing) {
     return updatePaneInState(state, existing.id, { threadId: input.threadId });
   }
-  const pane = createPane({ paneId: input.paneId, kind: "sidechat", threadId: input.threadId });
+  const pane = createRightDockPane({
+    paneId: input.paneId,
+    kind: "sidechat",
+    threadId: input.threadId,
+  });
   return { open: state.open, panes: [...state.panes, pane], activePaneId: pane.id };
 }
 

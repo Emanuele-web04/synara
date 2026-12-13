@@ -1363,5 +1363,11 @@
   "inboxChatRecapsAria": "Write chat recaps in the Inbox",
   "quit_askBeforeQuitting": "Ask before quitting",
   "quit_askBeforeQuittingDescription": "Show the quit question while chats are running. When this is off, quitting never asks.",
-  "quit_askBeforeQuittingReset": "ask before quitting"
+  "quit_askBeforeQuittingReset": "ask before quitting",
+  "terminalSection": "Terminal",
+  "compactBottomTerminal": "Compact bottom terminal",
+  "compactBottomTerminalDescription": "Replace the right-sidebar terminal with a compact, tileable drawer at the bottom of the chat.",
+  "compactBottomTerminalReset": "compact bottom terminal",
+  "compactBottomTerminalAria": "Use the compact bottom terminal instead of the right sidebar terminal",
+  "compactBottomTerminalKeywords": "bottom terminal drawer split tile linux fast compact sidebar"
 }

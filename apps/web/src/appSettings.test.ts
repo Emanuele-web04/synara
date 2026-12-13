@@ -148,6 +148,15 @@ describe("git attribution setting", () => {
   });
 });
 
+describe("compact bottom terminal layout", () => {
+  it("defaults on for installs that have not saved a layout preference", () => {
+    expect(Schema.decodeSync(AppSettingsSchema)({}).compactBottomTerminal).toBe(true);
+    expect(
+      Schema.decodeSync(AppSettingsSchema)({ compactBottomTerminal: false }).compactBottomTerminal,
+    ).toBe(false);
+  });
+});
+
 describe("computer control defaults", () => {
   it("leaves computer control off until a preference is explicitly saved", () => {
     expect(AppSettingsSchema.makeUnsafe({}).computerControlEnabled).toBe(false);
