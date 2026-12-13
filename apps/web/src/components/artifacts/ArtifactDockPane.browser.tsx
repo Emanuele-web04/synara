@@ -1,4 +1,6 @@
 import "../../index.css";
+import "../mates/kit/holobot.css";
+import "../mates/thread/thread.css";
 import {
   EventId,
   MessageId,
@@ -20,6 +22,7 @@ import {
   extractTrailingBrowserAnnotations,
 } from "~/lib/browserAnnotations";
 import { createArtifactPaneOpener } from "./artifactPane";
+import { MateBubble } from "../mates/thread/MateBubble";
 import { ArtifactTurnCard } from "./ArtifactTurnCard";
 import ArtifactDockPane from "./ArtifactDockPane";
 
@@ -28,6 +31,12 @@ vi.mock("~/lib/hosts/workspacePresentation", async (original) => ({
   isDesktopPresentation: true,
 }));
 const openPlan = vi.hoisted(() => vi.fn());
+const navigate = vi.hoisted(() => vi.fn());
+vi.mock("@tanstack/react-router", async (original) => ({
+  ...(await original<typeof import("@tanstack/react-router")>()),
+  useNavigate: () => navigate,
+}));
+vi.mock("../mates/thread/chatLinks", () => ({ useOpenThreadLink: () => () => {} }));
 vi.mock("../settings/BillingSettingsPanel", () => ({ useOpenSynaraPlan: () => openPlan }));
 const rpc = vi.hoisted(() => vi.fn());
 vi.mock("~/nativeApi", async (original) => ({
@@ -63,6 +72,7 @@ const activity: OrchestrationThreadActivity = {
   },
 };
 beforeEach(() => {
+  navigate.mockReset();
   openPlan.mockReset();
   rpc.mockReset().mockImplementation(async (request: ArtifactRequest) => {
     if (request.action === "preview" || request.action === "export")
@@ -102,6 +112,43 @@ async function mount(granted = true, signedIn = granted) {
     </QueryClientProvider>,
   );
 }
+
+it("renders a mate's artifact in the reply and opens its own thread only on click", async () => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+  });
+  client.setQueryData(["server", "config"], {
+    artifacts: { access: "granted", signedIn: true, ownerScope },
+  });
+  const text = ["Here’s your report.", "", "```synara-visual", revision, "```"].join("\n");
+  const view = (artifacts?: InlineVisualActivityPayload[]) => (
+    <QueryClientProvider client={client}>
+      <div className="hb">
+        <MateBubble
+          threadId={threadId}
+          text={text}
+          artifacts={artifacts}
+          onExpandImage={() => {}}
+        />
+      </div>
+    </QueryClientProvider>
+  );
+  const screen = await render(view());
+  await expect.element(page.getByText(revision)).toBeVisible();
+  await screen.rerender(view([activity.payload as InlineVisualActivityPayload]));
+  const open = page.getByRole("button", { name: "Open Report" });
+  await expect.element(open).toBeVisible();
+  expect(document.body.textContent).not.toContain(revision);
+  expect(navigate).not.toHaveBeenCalled();
+  await vi.waitFor(() => expect(document.querySelector("iframe")).not.toBeNull());
+  expect(rpc.mock.calls.map(([request]) => request.action)).not.toContain("publish");
+  await open.click();
+  expect(selectRightDockState(threadId)(useRightDockStore.getState()).panes[0]).toMatchObject({
+    kind: "artifact",
+    artifactId,
+  });
+  expect(navigate).toHaveBeenCalledWith({ to: "/$threadId", params: { threadId }, search: {} });
+});
 
 it("opens once on its own chat, and leaves a closed pane closed for the rest of the turn", () => {
   const receive = createArtifactPaneOpener();

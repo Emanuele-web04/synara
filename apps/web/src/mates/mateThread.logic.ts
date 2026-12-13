@@ -26,6 +26,7 @@ import {
   MATE_RULE_ALLOWED_ACTIVITY_KIND,
   type MateDelegationState,
   type HubWorkItem,
+  type InlineVisualActivityPayload,
   type OrchestrationThreadActivity,
   type TurnId,
 } from "@synara/contracts";
@@ -35,6 +36,7 @@ import {
   isSilentCoordinatorCheckinReply,
 } from "@synara/shared/coordinatorCheckin";
 
+import { collectInlineVisualEmbedOwners } from "../components/chat/MessagesTimeline.logic";
 import { textSegmentsCoverText } from "../messageTextSegments";
 import { deriveAnsweredApprovals, type AnsweredApproval } from "../pendingInteractionDerivation";
 import type { ChatMessage } from "../types";
@@ -55,6 +57,7 @@ export type MateThreadRow =
       readonly kind: "message";
       readonly key: string;
       readonly message: ChatMessage;
+      readonly artifacts?: readonly InlineVisualActivityPayload[];
       readonly groupStart: boolean;
       readonly joinedBelow?: boolean;
     }
@@ -73,6 +76,13 @@ export type MateThreadRow =
       readonly key: string;
       readonly entryId: string;
       readonly notice: WorkLogMatesNotice;
+    }
+  /** An artifact the mate did not place inside its reply. */
+  | {
+      readonly kind: "artifact";
+      readonly key: string;
+      readonly visual: InlineVisualActivityPayload;
+      readonly at: string;
     }
   /** A worker status row (a worker notice no task card stands for). */
   | { readonly kind: "system"; readonly key: string; readonly entry: WorkLogEntry }
@@ -232,6 +242,7 @@ function noticeBriefs(entries: readonly TimelineEntry[]): ReadonlyMap<string, st
  */
 export function buildMateThreadRows(input: {
   readonly entries: readonly TimelineEntry[];
+  readonly activeTurnId?: TurnId | null;
   readonly tasks: readonly HubWorkItem[];
   readonly briefOf?: (delegationId: string) => string | null;
   /** The approvals the user answered in this thread (answeredApprovalsOf). */
@@ -242,6 +253,8 @@ export function buildMateThreadRows(input: {
     if (task.workerThreadId) tasksByWorker.set(task.workerThreadId, task);
   }
   const briefs = noticeBriefs(input.entries);
+  const owners = collectInlineVisualEmbedOwners(input.entries);
+  const artifacts = new Map<string, InlineVisualActivityPayload[]>();
   // Where each task's card goes: its latest folded notice, else when it was created.
   const taskAt = new Map<string, { at: number; iso: string }>(
     input.tasks.map((task) => [task.id, { at: parse(task.createdAt, 0), iso: task.createdAt }]),
@@ -305,6 +318,23 @@ export function buildMateThreadRows(input: {
       continue;
     }
     const work = entry.entry;
+    const visual = work.inlineVisual;
+    if (visual?.artifactId && (visual.format === "artifact" || visual.format === "website")) {
+      const owner = owners.get(visual.visualId);
+      if (owner) {
+        const group = artifacts.get(owner) ?? [];
+        group.push(visual);
+        artifacts.set(owner, group);
+      } else if (!work.turnId || work.turnId !== input.activeTurnId) {
+        // Give the running reply a chance to place its card before showing a standalone one.
+        placed.push({
+          row: { kind: "artifact", key: `artifact:${work.id}`, visual, at: entry.createdAt },
+          at,
+          iso: entry.createdAt,
+        });
+      }
+      continue;
+    }
     if (work.matesNotice) {
       const notice = work.matesNotice;
       // The target chat shows a delegation as its "Message from" line instead.
@@ -392,7 +422,8 @@ export function buildMateThreadRows(input: {
         before.kind !== "message" ||
         isUserSide(before) !== isUserSide(item.row) ||
         item.at - (previous?.at ?? 0) >= GROUP_MS;
-      rows.push({ ...item.row, groupStart });
+      const embedded = artifacts.get(item.row.message.id);
+      rows.push({ ...item.row, groupStart, ...(embedded ? { artifacts: embedded } : {}) });
     } else {
       rows.push(item.row);
     }

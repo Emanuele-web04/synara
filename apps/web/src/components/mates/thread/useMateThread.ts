@@ -95,11 +95,12 @@ export function useMateThread(mate: Mate, hasPendingTurn = false) {
     () =>
       buildMateThreadRows({
         entries,
+        activeTurnId,
         tasks,
         briefOf: (id) => delegationBrief(delegations, id),
         answered,
       }),
-    [answered, delegations, entries, tasks],
+    [activeTurnId, answered, delegations, entries, tasks],
   );
 
   // Some adapters briefly announce "ready" between connecting and starting the turn.
