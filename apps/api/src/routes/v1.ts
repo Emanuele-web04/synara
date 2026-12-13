@@ -44,14 +44,9 @@ import {
   OtpAuthenticateRequest,
   OtpSendRequest,
   type PublicProfile,
-  type PublicProfileHeatmapDay,
-  type PublicProfileModelUsage,
   PushUsageRequest,
   type PushUsageResponse,
   type UsageSummary,
-  type UsageSummaryDay,
-  type UsageSummaryEnvironment,
-  type UsageSummaryHour,
   type UsageSummarySkill,
   RegisterDeviceRequest,
   type RegisterDeviceResponse,
@@ -96,6 +91,7 @@ import {
   sanitizeForwardableIp,
   sanitizeForwardableUserAgent,
 } from "../clientIp";
+import { publicPeakDay, readUsageStats } from "../usageStats";
 import type * as schema from "../db/schema";
 import {
   deviceRevocationDeliveries,
@@ -2859,52 +2855,12 @@ export function createV1Routes(deps: {
     // that hides the whole dashboard.
     const rawOffset = Number.parseInt(c.req.query("utcOffsetMinutes") ?? "0", 10);
     const offsetMinutes = Number.isFinite(rawOffset) ? Math.max(-720, Math.min(840, rawOffset)) : 0;
-    // Interval arithmetic instead of a timezone name: the client knows its
-    // offset, and Postgres shifting by a fixed interval is DST-agnostic in
-    // exactly the way the local dashboard's own bucketing is. Inlined rather
-    // than parameterized — safe because the value is a clamped integer, and
-    // necessary because a placeholder appears as DIFFERENT params in SELECT
-    // and GROUP BY, which Postgres refuses to unify.
-    const localMinute = sql`(${usageModelStats.minute} + make_interval(mins => ${sql.raw(String(offsetMinutes))}))`;
-
-    const models = await db
-      .select({
-        provider: usageModelStats.provider,
-        model: usageModelStats.model,
-        reasoning: usageModelStats.reasoning,
-        tokens: sql<string>`COALESCE(SUM(${usageModelStats.tokens}), 0)`,
-        turns: sql<string>`COALESCE(SUM(${usageModelStats.turns}), 0)`,
-        prompts: sql<string>`COALESCE(SUM(${usageModelStats.prompts}), 0)`,
-      })
-      .from(usageModelStats)
-      .where(eq(usageModelStats.userId, session.userId))
-      .groupBy(usageModelStats.provider, usageModelStats.model, usageModelStats.reasoning)
-      .orderBy(sql`SUM(${usageModelStats.tokens}) DESC`);
-
-    const days = await db
-      .select({
-        day: sql<string>`to_char(${localMinute} AT TIME ZONE 'UTC', 'YYYY-MM-DD')`,
-        tokens: sql<string>`COALESCE(SUM(${usageModelStats.tokens}), 0)`,
-        prompts: sql<string>`COALESCE(SUM(${usageModelStats.prompts}), 0)`,
-        turns: sql<string>`COALESCE(SUM(${usageModelStats.turns}), 0)`,
-      })
-      .from(usageModelStats)
-      .where(
-        and(
-          eq(usageModelStats.userId, session.userId),
-          sql`${usageModelStats.minute} >= now() - interval '366 days'`,
-        ),
-      )
-      .groupBy(sql`to_char(${localMinute} AT TIME ZONE 'UTC', 'YYYY-MM-DD')`);
-
-    const hours = await db
-      .select({
-        hour: sql<string>`extract(hour from ${localMinute} AT TIME ZONE 'UTC')`,
-        prompts: sql<string>`COALESCE(SUM(${usageModelStats.prompts}), 0)`,
-      })
-      .from(usageModelStats)
-      .where(eq(usageModelStats.userId, session.userId))
-      .groupBy(sql`extract(hour from ${localMinute} AT TIME ZONE 'UTC')`);
+    const {
+      models: modelRows,
+      days: dayRows,
+      hours: hourRows,
+      environments: environmentRows,
+    } = await readUsageStats(db, session.userId, offsetMinutes, "owner");
 
     const skills = await db
       .select({
@@ -2917,46 +2873,11 @@ export function createV1Routes(deps: {
       .groupBy(usageSkillStats.name, usageSkillStats.kind)
       .orderBy(sql`SUM(${usageSkillStats.runs}) DESC`);
 
-    const environments = await db
-      .select({
-        environmentId: usageModelStats.environmentId,
-        tokens: sql<string>`COALESCE(SUM(${usageModelStats.tokens}), 0)`,
-        prompts: sql<string>`COALESCE(SUM(${usageModelStats.prompts}), 0)`,
-      })
-      .from(usageModelStats)
-      .where(eq(usageModelStats.userId, session.userId))
-      .groupBy(usageModelStats.environmentId)
-      .orderBy(sql`SUM(${usageModelStats.tokens}) DESC`);
-
-    const modelRows = models.map((entry) => ({
-      provider: entry.provider,
-      model: entry.model,
-      reasoning: entry.reasoning === "" ? null : entry.reasoning,
-      tokens: Number(entry.tokens),
-      turns: Number(entry.turns),
-      prompts: Number(entry.prompts),
-    }));
-    const dayRows: UsageSummaryDay[] = days.map((entry) => ({
-      day: entry.day,
-      tokens: Number(entry.tokens),
-      prompts: Number(entry.prompts),
-      turns: Number(entry.turns),
-    }));
-    const hourRows: UsageSummaryHour[] = hours.map((entry) => ({
-      hour: Number(entry.hour),
-      prompts: Number(entry.prompts),
-    }));
     const skillRows: UsageSummarySkill[] = skills.map((entry) => ({
       name: entry.name,
       kind: entry.kind,
       runs: Number(entry.runs),
     }));
-    const environmentRows: UsageSummaryEnvironment[] = environments.map((entry) => ({
-      environmentId: entry.environmentId,
-      tokens: Number(entry.tokens),
-      prompts: Number(entry.prompts),
-    }));
-
     const body: UsageSummary = {
       lifetimeTokens: modelRows.reduce((total, entry) => total + entry.tokens, 0),
       lifetimePrompts: modelRows.reduce((total, entry) => total + entry.prompts, 0),
@@ -3030,81 +2951,18 @@ export function createV1Routes(deps: {
       return errorResponse(c, 404, "profile_not_found", "No public profile by that handle");
     }
 
-    // The OWNER's offset, stored at profile save — inlined for the same
-    // SELECT/GROUP BY reason as the summary route, safe because it is a
-    // clamped integer column.
-    const ownerLocalMinute = sql`(${usageModelStats.minute} + make_interval(mins => ${sql.raw(
-      String(row.utcOffsetMinutes),
-    )}))`;
-
-    const models = await db
-      .select({
-        provider: usageModelStats.provider,
-        model: usageModelStats.model,
-        reasoning: usageModelStats.reasoning,
-        tokens: sql<string>`COALESCE(SUM(${usageModelStats.tokens}), 0)`,
-        turns: sql<string>`COALESCE(SUM(${usageModelStats.turns}), 0)`,
-        prompts: sql<string>`COALESCE(SUM(${usageModelStats.prompts}), 0)`,
-      })
-      .from(usageModelStats)
-      .where(eq(usageModelStats.userId, row.userId))
-      .groupBy(usageModelStats.provider, usageModelStats.model, usageModelStats.reasoning)
-      .orderBy(sql`SUM(${usageModelStats.tokens}) DESC`);
-
-    const heatmap = await db
-      .select({
-        day: sql<string>`to_char(${ownerLocalMinute} AT TIME ZONE 'UTC', 'YYYY-MM-DD')`,
-        tokens: sql<string>`COALESCE(SUM(${usageModelStats.tokens}), 0)`,
-        prompts: sql<string>`COALESCE(SUM(${usageModelStats.prompts}), 0)`,
-      })
-      .from(usageModelStats)
-      .where(
-        and(
-          eq(usageModelStats.userId, row.userId),
-          // A year of days bounds the payload however long the account lives.
-          sql`${usageModelStats.minute} >= now() - interval '366 days'`,
-        ),
-      )
-      .groupBy(sql`to_char(${ownerLocalMinute} AT TIME ZONE 'UTC', 'YYYY-MM-DD')`);
-
-    const hours = await db
-      .select({
-        hour: sql<string>`extract(hour from ${ownerLocalMinute} AT TIME ZONE 'UTC')`,
-        prompts: sql<string>`COALESCE(SUM(${usageModelStats.prompts}), 0)`,
-      })
-      .from(usageModelStats)
-      .where(eq(usageModelStats.userId, row.userId))
-      .groupBy(sql`extract(hour from ${ownerLocalMinute} AT TIME ZONE 'UTC')`);
-
-    const modelRows: PublicProfileModelUsage[] = models.map((entry) => ({
-      provider: entry.provider,
-      model: entry.model,
-      // '' is the stored spelling of "no reasoning setting"; the wire says null.
-      reasoning: entry.reasoning === "" ? null : entry.reasoning,
-      tokens: Number(entry.tokens),
-      turns: Number(entry.turns),
-      prompts: Number(entry.prompts),
-    }));
-    const heatmapRows: PublicProfileHeatmapDay[] = heatmap.map((entry) => ({
-      day: entry.day,
-      tokens: Number(entry.tokens),
-      prompts: Number(entry.prompts),
-    }));
-    const hourRows = hours.map((entry) => ({
-      hour: Number(entry.hour),
-      prompts: Number(entry.prompts),
-    }));
+    const {
+      models: modelRows,
+      days,
+      hours: hourRows,
+    } = await readUsageStats(db, row.userId, row.utcOffsetMinutes, "public");
+    // Only the owner summary includes day-level turn counts.
+    const heatmapRows = days.map(({ day, tokens, prompts }) => ({ day, tokens, prompts }));
 
     // Peak day and streaks derive from the (owner-local) heatmap days. The
     // current streak is anchored on the owner's local today; an active
     // yesterday keeps it alive, matching the in-app derivation.
-    const peak = heatmapRows.reduce<PublicProfile["peakDay"]>(
-      (best, entry) =>
-        entry.tokens > 0 && (best === null || entry.tokens > best.tokens)
-          ? { day: entry.day, tokens: entry.tokens }
-          : best,
-      null,
-    );
+    const peak = await publicPeakDay(db, row.userId, row.utcOffsetMinutes, days);
     const activeDays = heatmapRows
       .filter((entry) => entry.tokens > 0 || entry.prompts > 0)
       .map((entry) => entry.day)

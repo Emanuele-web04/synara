@@ -453,7 +453,6 @@ export const usageModelStats = pgTable(
       table.model,
       table.reasoning,
     ),
-    index("usage_model_stats_user_minute").on(table.userId, table.minute),
   ],
 ).enableRLS();
 
