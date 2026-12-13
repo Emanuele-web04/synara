@@ -109,7 +109,9 @@ A window closed on the Mates page reopens there, on the same mate.
    do it itself.
 4. Mate chats are read-only: edits happen in tasks, which run in their own worktree.
    Writing to a mate while it works steers its running turn (where the provider cannot steer
-   natively, that turn stops and continues with your message). When you add
+   natively, that turn stops and continues with your message). On Cursor your messages wait
+   in the composer's queue instead and go out one by one, in order, when the turn ends; Stop
+   still ends the turn. When you add
    details for a task that is still running, the mate sends them to that task: they join the
    task's running turn where its provider steers natively (Codex, Claude) and otherwise arrive
    right after that turn. Either way the task keeps its slot, with no new task, even when every

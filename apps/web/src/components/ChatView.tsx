@@ -312,6 +312,7 @@ import {
   resolveEnvironmentPanelPreferenceUpdate,
   resolveEnvironmentPanelVisible,
   resolveGitRepoUiState,
+  resolveMateFollowUpMode,
   resolveSettledThreadBranchMismatch,
   resolveThreadArtifactWorkspaceRoot,
   resolveThreadDetailHydration,
@@ -1602,8 +1603,8 @@ export default function ChatView({
     activeThread && coordinatorThreadIds.has(activeThread.id),
   );
   // A mate changes engine only while its chat is idle (the same rule its send applies below
-  // with this client's busy and pending state): a follow-up during a turn steers that turn,
-  // which a switch of provider would restart.
+  // with this client's busy and pending state): a follow-up during a turn steers that turn (or
+  // waits in the queue for it), which a switch of provider would restart.
   const mateEngineSwitchable =
     mateEngine != null &&
     activeThread != null &&
@@ -4943,6 +4944,12 @@ export default function ChatView({
     },
   );
 
+  // The live session's engine decides (a steer goes to it), else the thread's.
+  const mateFollowUpMode = isMateChat
+    ? resolveMateFollowUpMode(
+        activeThread?.session?.provider ?? activeThread?.modelSelection.provider ?? "",
+      )
+    : null;
   const composerReplyQuoteRef = useRef<string | null>(null);
   useLayoutEffect(() => {
     composerReplyQuoteRef.current = composerReply?.quote ?? null;
@@ -4951,8 +4958,9 @@ export default function ChatView({
     threadId,
     composerReplyQuoteRef,
     hasLiveTurn,
-    // A mate's chat has no queue: what is sent while it works steers the running turn.
-    steerFollowUps: isMateChat,
+    // A mate's chat: what is sent while it works steers the running turn, or waits in the
+    // queue on an engine whose steer would restart it (Cursor).
+    ...(mateFollowUpMode ? { mateFollowUpMode } : {}),
     canSendWithProviderHandoff,
     prepareProviderHandoffForSend,
     lateComposerSendHandlersRef,
@@ -7178,7 +7186,8 @@ export default function ChatView({
                     onInterrupt: onInterruptFromStopControl,
                     onImplementInNewThread: onImplementPlanInNewThread,
                     // A mate's chat: one round button, Send while there are words (they steer
-                    // the running turn), else Stop while it works; never Resume.
+                    // the running turn, or queue on Cursor), else Stop while it works; never
+                    // Resume.
                     ...(isMateChat ? { sendsWhileRunning: true } : {}),
                     ...(showComposerResume && !isMateChat
                       ? { onResume: onResumeFromComposer }
