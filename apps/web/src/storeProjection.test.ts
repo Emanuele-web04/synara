@@ -530,6 +530,7 @@ describe("store projection", () => {
     expect(getThreadFromState(restored, threadId)?.claudeCacheReview).toEqual(
       incoming.claudeCacheReview,
     );
+    expect(restored.sidebarThreadSummaryById[threadId]?.hasClaudeCacheReview).toBe(true);
 
     const hydrated = syncServerThreadDetailHotPath(restored, incoming);
     const evicted = evictThreadDetailFromClientState(hydrated, threadId);
@@ -543,6 +544,7 @@ describe("store projection", () => {
       thread: { ...incoming, claudeCacheReview: null },
     });
     expect(getThreadFromState(cleared, threadId)?.claudeCacheReview).toBeNull();
+    expect(cleared.sidebarThreadSummaryById[threadId]?.hasClaudeCacheReview).toBe(false);
   });
 
   it("restores a failed cache review and clears it from an authoritative full snapshot", () => {

@@ -115,6 +115,8 @@ export interface ArchiveCascadeThread extends HierarchyThread {
   readonly snoozedUntil?: string | null | undefined;
   readonly usageLimitRecovery?: unknown;
   readonly hasUsageLimitRecovery?: boolean | undefined;
+  readonly claudeCacheReview?: unknown;
+  readonly hasClaudeCacheReview?: boolean | undefined;
   readonly session: GroupThreadSessionView | null | undefined;
   readonly latestTurn: Pick<GroupThreadLatestTurnView, "state"> | null | undefined;
   readonly hasPendingApprovals?: boolean | undefined;
@@ -144,6 +146,8 @@ export function canArchiveWithCreator(
     child.snoozedUntil == null &&
     child.usageLimitRecovery == null &&
     child.hasUsageLimitRecovery !== true &&
+    child.claudeCacheReview == null &&
+    child.hasClaudeCacheReview !== true &&
     !threadHasInFlightTurn(child) &&
     child.hasPendingApprovals !== true &&
     child.hasPendingUserInput !== true &&

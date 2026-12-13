@@ -14,6 +14,7 @@ import { useComposerDraftStore } from "../composerDraftStore";
 import { showConfirmDialogFallback } from "../confirmDialogFallback";
 import {
   collectChildThreadsArchivedWith,
+  collectNestedChildThreads,
   getFallbackThreadIdAfterDelete,
   getFallbackThreadIdAfterSnooze,
   derivePinnedThreadIdsForSidebar,
@@ -73,6 +74,7 @@ import { getThreadFromState } from "../threadDerivation";
 import { useThreadSelectionStore } from "../threadSelectionStore";
 import type { Project, SidebarThreadSummary } from "../types";
 import { t, useTranslation } from "~/i18n";
+import { requestShellSnapshotRefresh } from "~/routeRestoreRefreshCoordinator";
 
 /**
  * How long a confirmed settle override may outlive its projection push. Well
@@ -894,15 +896,21 @@ export function useSidebarThreadActions(input: {
       if (!thread) return false;
       const pendingThreadIds = archivePendingThreadIdsRef.current;
       if (pendingThreadIds.has(threadId)) return false;
-      const routeVersionAtDispatch =
-        closeNavigationInputRef.current.routeThreadId === threadId
-          ? closeNavigationInputRef.current.routeVersion
-          : null;
+      const { routeThreadId: openThreadId, routeVersion: routeVersionAtDispatch } =
+        closeNavigationInputRef.current;
 
       // Idle children nested under the thread leave with it. Until the archive
       // reaches the sidebar, none of them may become the focus fallback.
       const includeAgentCreatedChildren = appSettings.nestAgentCreatedThreads;
       const childThreadIds = collectChildThreadIdsArchivedWith(threadId);
+      // A child can become eligible while the archive command is in flight.
+      const potentialChildThreadIds =
+        includeAgentCreatedChildren && openThreadId && openThreadId !== threadId
+          ? collectNestedChildThreads(
+              threadId,
+              closeNavigationInputRef.current.sidebarTreeThreads,
+            ).map((child) => child.id)
+          : [];
 
       pendingThreadIds.add(threadId);
       const runArchive = async (): Promise<boolean> => {
@@ -921,11 +929,36 @@ export function useSidebarThreadActions(input: {
             ARCHIVE_UNDO_TOAST_DURATION_MS,
           );
         }
-        await navigateAfterThreadClosed(
-          threadId,
-          routeVersionAtDispatch,
-          options?.excludedThreadIds,
-        );
+        if (openThreadId === threadId) {
+          await navigateAfterThreadClosed(
+            threadId,
+            routeVersionAtDispatch,
+            options?.excludedThreadIds,
+          );
+        } else if (
+          openThreadId &&
+          potentialChildThreadIds.includes(openThreadId) &&
+          closeNavigationInputRef.current.routeVersion === routeVersionAtDispatch
+        ) {
+          // A child can start work before the server decides the cascade. Leave its
+          // route only once the accepted archive is visible in the shell projection.
+          const isCurrent =
+            (useStore.getState().shellSnapshotSequence ?? 0) >= archiveSequence ||
+            (await requestShellSnapshotRefresh(archiveSequence).catch(() => false));
+          if (isCurrent) {
+            const state = useStore.getState();
+            const archivedChildren = potentialChildThreadIds.filter(
+              (id) => getThreadFromState(state, id)?.archivedAt != null,
+            );
+            if (archivedChildren.includes(openThreadId)) {
+              await navigateAfterThreadClosed(
+                openThreadId,
+                routeVersionAtDispatch,
+                new Set([...(options?.excludedThreadIds ?? []), threadId, ...archivedChildren]),
+              );
+            }
+          }
+        }
         return true;
       };
       return runArchive().finally(() => {

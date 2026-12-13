@@ -392,6 +392,7 @@ export interface SidebarThreadSummary {
   hasLiveTailWork: boolean;
   pendingBackgroundWorkCount: number;
   hasUsageLimitRecovery?: boolean;
+  hasClaudeCacheReview?: boolean;
   forkSourceThreadId?: ThreadId | null;
   sidechatSourceThreadId?: ThreadId | null;
   sidechatContext?: ThreadSidechatContext | null;

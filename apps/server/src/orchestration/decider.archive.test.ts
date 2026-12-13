@@ -1,6 +1,7 @@
 import {
   CommandId,
   DEFAULT_PROVIDER_INTERACTION_MODE,
+  MessageId,
   ProjectId,
   ThreadId,
   TurnId,
@@ -274,6 +275,16 @@ describe("decider thread archive cascade", () => {
           // Never ran a turn: a Kanban draft waiting on the board.
           makeCreatedThread("created-kanban-draft", { latestTurn: null }),
           makeCreatedThread("created-approval", { hasPendingApprovals: true }),
+          makeCreatedThread("created-cache-review", {
+            claudeCacheReview: {
+              reviewId: "cache-review-1",
+              messageId: MessageId.makeUnsafe("held-message"),
+              sourceEventSequence: 8,
+              assessment: { observedAt: NOW, state: "likely-expired", source: "session-start" },
+              status: "pending",
+              createdAt: NOW,
+            },
+          }),
           makeCreatedThread("created-input", { hasPendingUserInput: true }),
           makeCreatedThread("created-other-project", {
             projectId: ProjectId.makeUnsafe("project-elsewhere"),

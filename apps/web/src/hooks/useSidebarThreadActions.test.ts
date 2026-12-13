@@ -116,6 +116,8 @@ const harness = vi.hoisted(() => ({
   resolveSplitViewFocusedThreadId: vi.fn(),
   splitViewsById: {} as Record<string, unknown>,
   shellSnapshotSequence: 0,
+  archivedThreadIds: new Set<ThreadId>(),
+  refreshShellSnapshot: vi.fn(),
   reconcileSpaceMoves: vi.fn(),
 }));
 
@@ -133,6 +135,9 @@ vi.mock("@tanstack/react-query", () => ({
 }));
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => harness.navigate }));
 vi.mock("../lib/gitReactQuery", () => ({ gitRemoveWorktreeMutationOptions: () => ({}) }));
+vi.mock("~/routeRestoreRefreshCoordinator", () => ({
+  requestShellSnapshotRefresh: harness.refreshShellSnapshot,
+}));
 vi.mock("../lib/spaces", () => ({
   reconcilePendingProjectSpaceMoves: harness.reconcileSpaceMoves,
 }));
@@ -202,7 +207,10 @@ vi.mock("../store", () => {
   return { useStore };
 });
 vi.mock("../threadDerivation", () => ({
-  getThreadFromState: (_state: unknown, threadId: ThreadId) => ({ id: threadId }),
+  getThreadFromState: (_state: unknown, threadId: ThreadId) => ({
+    id: threadId,
+    archivedAt: harness.archivedThreadIds.has(threadId) ? "2026-07-24T00:00:00.000Z" : null,
+  }),
 }));
 
 import type { Project, SidebarThreadSummary } from "../types";
@@ -326,6 +334,8 @@ beforeEach(() => {
   harness.alreadyUnarchived = false;
   harness.splitViewsById = {};
   harness.reconcileSpaceMoves.mockReset().mockResolvedValue(true);
+  harness.refreshShellSnapshot.mockReset().mockResolvedValue(false);
+  harness.archivedThreadIds.clear();
   for (const mock of [
     harness.pinThread,
     harness.unpinThread,
@@ -1278,6 +1288,41 @@ describe("useSidebarThreadActions", () => {
         expect.objectContaining({ params: { threadId: FALLBACK_ID } }),
       );
     });
+
+    it.each([
+      [true, true],
+      [true, false],
+      [false, true],
+    ] as const)(
+      "navigates using the archive result when open-child eligibility changes (%s → %s)",
+      async (predicted, archived) => {
+        sidebarThreads = [
+          makeThread(THREAD_ID),
+          makeThread(FALLBACK_ID),
+          createdBy(CHILD_ID, THREAD_ID, { pendingBackgroundWorkCount: predicted ? 0 : 1 }),
+        ];
+        harness.refreshShellSnapshot.mockImplementation(async (sequence: number) => {
+          expect(sequence).toBe(1);
+          harness.archivedThreadIds.add(THREAD_ID);
+          if (archived) harness.archivedThreadIds.add(CHILD_ID);
+          return true;
+        });
+
+        await render({ routeThreadId: CHILD_ID, nestAgentCreatedThreads: true }).archiveThread(
+          THREAD_ID,
+        );
+
+        expect(harness.refreshShellSnapshot).toHaveBeenCalledOnce();
+        if (archived) {
+          expect(harness.navigate).toHaveBeenCalledWith(
+            expect.objectContaining({ params: { threadId: FALLBACK_ID } }),
+          );
+        } else {
+          expect(harness.navigate).not.toHaveBeenCalled();
+          expect(harness.handleNewChat).not.toHaveBeenCalled();
+        }
+      },
+    );
 
     it("leaves children alone when the sidebar does not nest them", async () => {
       sidebarThreads = [

@@ -2493,6 +2493,7 @@ describe("nestAgentCreatedThreadEntries", () => {
       mk("draft", "p"),
       { ...mk("waiting", "p"), latestTurn: finished, hasPendingUserInput: true },
       { ...mk("recovering", "p"), latestTurn: finished, hasUsageLimitRecovery: true },
+      { ...mk("cache-review", "p"), latestTurn: finished, hasClaudeCacheReview: true },
       { ...mk("background", "p"), latestTurn: finished, pendingBackgroundWorkCount: 1 },
       { ...mk("under-background", "background"), latestTurn: finished },
     ];
