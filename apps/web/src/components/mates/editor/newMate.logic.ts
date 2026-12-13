@@ -1,10 +1,12 @@
 // FILE: newMate.logic.ts
-// Purpose: Pure rules of the New mate steps: which steps show (Computer only when there is more
-//          than one computer), what keeps a step's Continue or Create disabled, the projects
-//          row's value, and how picking a project changes where the mate starts.
+// Purpose: Pure rules of New mate: which steps show (Computer only when there is more than one
+//          computer), what a step's Continue or Create still needs, how a preset fills only the
+//          fields the user has not changed, the projects row's value, and how picking a project
+//          changes where the mate starts.
 // Layer: Web domain logic (no React, no I/O)
-// Exports: NewMateStep, newMateSteps, newMateStepIssue, projectsSummary, toggleMateProject,
-//          chooseAllProjects, newMateEngineProvider, availableMateProviders
+// Exports: NewMateStep, newMateSteps, newMateStepIssue, MateIdentity, mateIdentity,
+//          fillMateIdentity, projectsSummary, toggleMateProject, chooseAllProjects,
+//          newMateEngineProvider, availableMateProviders
 
 import type { ProjectId, ProviderKind } from "@synara/contracts";
 
@@ -69,18 +71,56 @@ export function newMateEngineProvider(input: {
   return availableMateProviders(input).find(input.hasDefaultModel) ?? input.preferred;
 }
 
-export type NewMateStep = "computer" | "mate" | "start";
+export type NewMateStep = "computer" | "mate";
 
-/** Computer, Mate, Where it starts; without Computer when there is only this one. */
+/** Computer, then the mate itself; only the mate when there is just this computer. */
 export function newMateSteps(chooseComputer: boolean): readonly NewMateStep[] {
-  return chooseComputer ? ["computer", "mate", "start"] : ["mate", "start"];
+  return chooseComputer ? ["computer", "mate"] : ["mate"];
 }
 
-/** The Mate step needs a name; the last step needs everything a create needs. */
+/** The Computer step always goes on; the mate step needs everything a create needs. */
 export function newMateStepIssue(step: NewMateStep, form: MateEditorForm): MateEditorIssue | null {
-  if (step === "computer") return null;
-  const issue = mateEditorIssue(form);
-  return step === "mate" && issue !== "name-required" ? null : issue;
+  return step === "computer" ? null : mateEditorIssue(form);
+}
+
+/** What a preset fills: who the mate is. Projects, engine and new work are never a preset's. */
+export type MateIdentity = Pick<MateEditorForm, "name" | "role" | "mascot" | "instructions">;
+
+export function mateIdentity(source: MateIdentity): MateIdentity {
+  return {
+    name: source.name,
+    role: source.role,
+    mascot: source.mascot,
+    instructions: source.instructions,
+  };
+}
+
+const sameIdentityValue = (left: MateIdentity, right: MateIdentity, key: keyof MateIdentity) =>
+  key === "mascot"
+    ? left.mascot.shape === right.mascot.shape && left.mascot.color === right.mascot.color
+    : left[key] === right[key];
+
+/**
+ * Fills the form from a preset (or back to blank) without losing what the user changed.
+ * `filled` is what the blank form or the last preset put in each field: a field still equal to
+ * it takes `next`'s value, a field the user changed keeps theirs. Returns the form and what is
+ * filled now, for the next pick.
+ */
+export function fillMateIdentity<Form extends MateIdentity>(
+  form: Form,
+  filled: MateIdentity,
+  next: MateIdentity,
+): { readonly form: Form; readonly filled: MateIdentity } {
+  const changed = (key: keyof MateIdentity) => !sameIdentityValue(form, filled, key);
+  const pick = <Key extends keyof MateIdentity>(key: Key, kept: MateIdentity): MateIdentity[Key] =>
+    changed(key) ? kept[key] : next[key];
+  const fill = (kept: MateIdentity): MateIdentity => ({
+    name: pick("name", kept),
+    role: pick("role", kept),
+    mascot: pick("mascot", kept),
+    instructions: pick("instructions", kept),
+  });
+  return { form: { ...form, ...fill(form) }, filled: fill(filled) };
 }
 
 /** The projects row: every project, or the chosen ones in the list's order. */
