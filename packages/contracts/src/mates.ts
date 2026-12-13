@@ -29,9 +29,15 @@ export const MATE_DELEGATIONS_PER_TURN = 4;
 /** Steps a mate may start on its own (from a wake or report turn, not a user message) for one
  * user request: HoloBot's roll-up cap. A user message resets nothing; it is its own request. */
 export const MATE_SELF_STEPS_PER_REQUEST = 2;
+/** Settings → Mates → Parallel tasks: tasks that run at once across every mate. Mates exist to
+ * delegate, so the default fills a typical plan in one wave; the ceiling bounds real resources
+ * (one provider session and usually one worktree per task). */
 export const MATE_PARALLEL_TASKS_MIN = 1;
-export const MATE_PARALLEL_TASKS_MAX = 8;
-export const MATE_PARALLEL_TASKS_DEFAULT = 3;
+export const MATE_PARALLEL_TASKS_MAX = 12;
+export const MATE_PARALLEL_TASKS_DEFAULT = 8;
+/** A mate's own Hub cap. It equals the ceiling so the shared Parallel tasks setting is the
+ * one knob that decides how many of a mate's tasks run at once. */
+export const MATE_MAX_CONCURRENT_WORKERS = MATE_PARALLEL_TASKS_MAX;
 
 export const MATE_NAME_MAX_LENGTH = 80;
 export const MATE_ROLE_MAX_LENGTH = 120;
