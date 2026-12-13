@@ -211,6 +211,13 @@
       "when": 1797182872102,
       "tag": "0029_artifact_objects",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1797188712907,
+      "tag": "0030_usage_bucket_index",
+      "breakpoints": true
     }
   ]
 }

@@ -996,6 +996,33 @@ the caller's machine; `bun run scripts/measure-perf.ts tail` aggregates live
 requests per route from `wrangler tail` (needs `wrangler login`). Both are
 read-only.
 
+### Usage statistics and index rollout
+
+The account summary reads models, hours, days and environments in one grouped
+query, plus a separate skill read. Public profiles skip environments and skills.
+Only positive peak ties consult the previous day order. The 366-day cutoff
+applies to the heatmap alone. Ingestion still replaces minutes atomically.
+
+Migration 0030 keeps the optional user/minute index on populated installations.
+Deploy the API first. Compare usage results, write latency (especially 1–4
+minute replacements), read latency and plans on representative account sizes.
+Check for other range queries and confirm that the six-column unique bucket
+index is valid. Keep the optional index if there is a regression. With enough
+space to rebuild it, an operator can retire it in a standalone session outside
+a transaction and check plans and latency again.
+
+```sql
+DROP INDEX CONCURRENTLY IF EXISTS public.usage_model_stats_user_minute;
+```
+
+To roll back, first confirm the index is absent, then run separately and
+verify the rebuilt index is valid before reverting the API.
+
+```sql
+CREATE INDEX CONCURRENTLY usage_model_stats_user_minute
+  ON public.usage_model_stats (user_id, minute);
+```
+
 ## Build and run
 
 The server has **no bundle step**. It runs TypeScript directly under Bun, in
