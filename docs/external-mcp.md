@@ -140,6 +140,15 @@ The advertised catalog is filtered by the integration's granted scopes. It expos
 - `synara_wait_for_task` — wait for an authorized task without changing it.
 - `synara_read_task` — read tasks created by the integration. Reading other tasks requires the
   separate `tasks:read-project` scope.
+- `synara_send_message` queues a follow-up behind the current turn or starts an idle task.
+  Enable **Send follow-up messages** (`tasks:message`, off by default) when creating the
+  integration. It requires `tasks:read` and respects task ownership, project and runtime
+  permissions. Archived tasks, subagents and auto execution are excluded.
+
+Pass `threadId` and `message` (up to 100,000 characters). Supply an optional `requestId` (up to
+256 characters) to retry safely. The same integration, thread and key return the original
+`threadId` and `messageId` even if the message text changes. Use `synara_read_task` to confirm
+the message. Acceptance does not mean the turn has finished.
 
 Creation requires an explicit `projectId`, `provider`, `model`, `prompt`, and stable `requestId`.
 The default environment is a managed worktree and the default runtime is approval-required. Local

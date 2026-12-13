@@ -183,6 +183,13 @@ export const makeExternalMcpService = Effect.gen(function* () {
           400,
         );
       }
+      if (capabilities.includes("tasks:message") && !capabilities.includes("tasks:read")) {
+        return yield* toExternalMcpError(
+          "invalid_scope",
+          'The "tasks:message" capability requires "tasks:read".',
+          400,
+        );
+      }
       const now = new Date();
       const createdAt = now.toISOString();
       const expiresAt = new Date(
