@@ -327,6 +327,8 @@ export const MateCardTask = Schema.Struct({
   /** The task's thread, which the pull request will be linked to. */
   threadId: ThreadId,
   branch: TrimmedNonEmptyString,
+  /** The project the branch belongs to, so the question names where it pushes. */
+  projectName: Schema.optional(TrimmedNonEmptyString),
 });
 export type MateCardTask = typeof MateCardTask.Type;
 

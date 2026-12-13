@@ -157,6 +157,7 @@ import {
   mergeCardId,
   pullRequestTextFor,
   SHIP_CARD_OPTION_ID,
+  SHIP_CARD_WAITING_NOTE,
   shipCandidate,
   shipCardFor,
   shipCardId,
@@ -2498,8 +2499,8 @@ const make = Effect.gen(function* () {
     );
 
   /**
-   * Posts "Push <branch> and open a pull request?" in the owning mate's chat, once per task.
-   * Nothing leaves the machine until the user answers Yes.
+   * Posts "Open a pull request for <branch> in <project>?" in the owning mate's chat, once per
+   * task. Nothing leaves the machine until the user answers Yes now on that card.
    */
   const postShipCard = (mate: Mate, item: HubWorkRecord, shell: OrchestrationThreadShell) =>
     Effect.gen(function* () {
@@ -2513,16 +2514,20 @@ const make = Effect.gen(function* () {
         ),
       );
       if (!posted) {
+        const project = yield* requireProjectShell(shell.projectId).pipe(
+          Effect.orElseSucceed(() => null),
+        );
         const card = shipCardFor({
           taskId: item.id,
           taskThreadId: shell.id,
           mateId: mate.id,
           branch: shell.branch,
+          projectName: project?.title ?? null,
           taskTitle: item.title,
           createdAt: isoNow(),
         });
         yield* postCard({ threadId: mate.threadId, card, summary: card.title });
-        shipNotes.set(shell.id, "waiting for the user's OK to push it and open a PR");
+        shipNotes.set(shell.id, SHIP_CARD_WAITING_NOTE);
       }
       mergeCardsPosted.add(cardId);
     }).pipe(

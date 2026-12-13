@@ -87,13 +87,33 @@ describe("ship card", () => {
     });
     expect(card.id).toBe(shipCardId("worker-a"));
     expect(card.kind).toBe("ship-pr");
-    expect(card.title).toBe("Push fix-picker and open a pull request?");
+    expect(card.title).toBe("Open a pull request for fix-picker?");
     expect(card.body).toBe("Fix the picker");
     expect(card.options.map((option) => [option.id, option.label, option.tone])).toEqual([
-      ["ship", "Yes, open PR", "primary"],
+      ["ship", "Yes now", "primary"],
       ["not-now", "Not now", "dismiss"],
     ]);
     expect(card.task).toEqual({ id: "work-a", threadId: "worker-a", branch: "fix-picker" });
+    expect(Option.isSome(Schema.decodeUnknownOption(MateCard)(card))).toBe(true);
+  });
+
+  it("names the project with the branch when it is known", () => {
+    const card = shipCardFor({
+      taskId: "work-a",
+      taskThreadId: ThreadId.makeUnsafe("worker-a"),
+      mateId: ProjectId.makeUnsafe("mate-frontend"),
+      branch: "fix-picker",
+      projectName: " synara ",
+      taskTitle: "Fix the picker",
+      createdAt: ago(0),
+    });
+    expect(card.title).toBe("Open a pull request for fix-picker in synara?");
+    expect(card.task).toEqual({
+      id: "work-a",
+      threadId: "worker-a",
+      branch: "fix-picker",
+      projectName: "synara",
+    });
     expect(Option.isSome(Schema.decodeUnknownOption(MateCard)(card))).toBe(true);
   });
 });
