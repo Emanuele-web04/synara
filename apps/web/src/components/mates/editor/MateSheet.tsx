@@ -362,7 +362,6 @@ function MateSheet({
                 key={template.name}
                 template={template}
                 chosen={!crewMode && form.name === template.name}
-                size="small"
                 onPick={() => {
                   if (crewMode) useMateEditor.getState().openCreate({ template: template.name });
                   else update(applyMateTemplate(form, template));
