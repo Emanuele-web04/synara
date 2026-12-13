@@ -23,6 +23,7 @@ import {
   MATE_DELEGATIONS_PER_TURN,
   MATE_SELF_STEPS_PER_REQUEST,
   MATE_MAX_CONCURRENT_WORKERS,
+  MATE_PARALLEL_TASKS_MAX,
   MATE_MESSAGE_REACTIONS_MAX,
   MATE_REPORT_ACTIVITY_KIND,
   MATE_REPORT_MESSAGE_PREFIX,
@@ -1308,7 +1309,14 @@ const make = Effect.gen(function* () {
           mateThreads.has(record.threadId),
         ),
       );
-      return { mates, settings, delegations: delegations.map(toDelegation), tasks, reactions };
+      return {
+        mates,
+        settings,
+        parallelTasksMaximum: MATE_PARALLEL_TASKS_MAX,
+        delegations: delegations.map(toDelegation),
+        tasks,
+        reactions,
+      };
     });
 
   // ── Callers and delegation ─────────────────────────────────────────
