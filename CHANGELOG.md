@@ -2,6 +2,57 @@
 
 ## Unreleased
 
+## 2.2.0 — 2026-12-13
+
+**Build and share interactive pages, work directly with a Mate and run several tasks in parallel.** This release includes 24 merged pull requests since 2.1.0.
+
+### Websites and Synara Artifacts
+
+- **Build a website in chat.** Ask for a self-contained HTML page, open its thumbnail in the right dock and request changes while you preview it. Anyone can save an HTML copy locally, including people using Synara without an account. [#2634](https://github.com/Emanuele-web04/synara/pull/2634)
+- **Turn a local page into an Artifact with Alto.** Choose Make public on the card or in the dock to create a private draft. Closing the confirmation leaves it private. Without Alto, Keep local returns to your work and Upgrade to Alto opens plan settings. [#2634](https://github.com/Emanuele-web04/synara/pull/2634)
+- **Point to the exact change you want.** Ask a supported agent for an HTML or React JSX Artifact. Select an element in the preview and send a comment from the composer. For example, pick a chart legend and ask the agent to move it below the plot. [#2634](https://github.com/Emanuele-web04/synara/pull/2634)
+- **Share one revision at a time.** Choose Share → Publish page to share the displayed revision. Anyone with the link can interact without signing in. Visitors cannot edit the page or see the chat. Further changes stay private until you choose Update public page, which keeps the link. [#2634](https://github.com/Emanuele-web04/synara/pull/2634)
+- **Control how long a link works.** Revoke link disables the current URL. Publishing again creates a fresh one. Revoke before deleting the chat, since deleting a chat leaves its published page online. Signed-in creators can still revoke links and export HTML after Alto expires. [#2634](https://github.com/Emanuele-web04/synara/pull/2634)
+- **Design for a self-contained page.** Bundle the data and code your page needs. Published pages block external dependencies and network requests, and visitor changes reset on reload. Hosting pauses after the Alto renewal grace period and resumes on renewal for links you kept. [#2634](https://github.com/Emanuele-web04/synara/pull/2634)
+
+### Mates (Beta)
+
+- **Work directly with a Mate.** A Mate can check the linked checkout, inspect the branch and local changes, edit files and run checks in the current chat. It can continue an existing task or delegate work that needs its own workspace. Provider permissions still apply. [#2663](https://github.com/Emanuele-web04/synara/pull/2663)
+- **Run up to 12 tasks across Mates.** One Mate can now run several delegated tasks at once. The shared default rises from 3 to 8. A saved value of 3 also becomes 8 on upgrade. Choose 1–12 in Settings → Mates → Parallel tasks to adjust it. Ordinary Hubs keep their limit of 8. Paired clients can read the host’s ceiling. [#2656](https://github.com/Emanuele-web04/synara/pull/2656) [#2669](https://github.com/Emanuele-web04/synara/pull/2669)
+- **Add context while a task runs.** A Mate or Hub coordinator can pass a correction to a running Codex, Claude or Pi worker in the same task slot. Other engines queue the message. Retrying delivery after the turn ends no longer sends the same instruction twice. [#2657](https://github.com/Emanuele-web04/synara/pull/2657)
+- **Keep Cursor working through follow-ups.** Send another message while a Cursor Mate starts or works. Messages wait in the composer and go out in order as turns finish, so typing a follow-up no longer restarts the running turn. You can still choose Steer or Stop yourself. [#2662](https://github.com/Emanuele-web04/synara/pull/2662)
+- **Follow a task to completion.** See live activity in the Mate chat and get a recap tied to the completed turn. If the recap fails, the Mate can still report observed results and link the task or pull request. An unrelated reply no longer hides the update. [#2663](https://github.com/Emanuele-web04/synara/pull/2663)
+- **Reuse watches and catch delayed reminders.** Asking for the same active schedule again reuses it. If the chat is busy when a one-time check comes due, the check can wait up to an hour for the conversation to free up. [#2663](https://github.com/Emanuele-web04/synara/pull/2663)
+- **State a preference once.** An explicit preference in English or Italian can qualify for Mate memory in a single message. Memory settings and filters for credentials and requests to forget still apply. [#2663](https://github.com/Emanuele-web04/synara/pull/2663)
+- **Decide when to open a pull request.** Review the branch and project on the task card. Yes now opens the PR and Not now leaves it unpublished. Mates reuse existing PRs, preserve draft status and wait until the PR is ready before asking about a merge. [#2652](https://github.com/Emanuele-web04/synara/pull/2652) [#2663](https://github.com/Emanuele-web04/synara/pull/2663)
+- **Create a Mate from scratch.** New mate starts blank. Set the name, role, appearance, instructions, projects and engine on one screen. Choose “Use a preset” to fill untouched fields. Choose Blank to remove just the preset’s contributions. Create points out any missing fields. [#2661](https://github.com/Emanuele-web04/synara/pull/2661)
+- **Open Connectors from the Mates sidebar.** The footer reads MCP connected when at least one connector is connected. Select it to manage connectors on this computer. Stop all remains in the app menu and each Mate’s menu. [#2660](https://github.com/Emanuele-web04/synara/pull/2660)
+- **Open images below a Mate reply.** Attachments, Markdown images and local image links appear together under the message. Click a preview or press Enter to open the viewer. If a preview is unavailable, the original link remains usable. [#2654](https://github.com/Emanuele-web04/synara/pull/2654)
+- **Reopen a delegated task in its project.** Opening Synara on a delegated Mate thread keeps the sidebar in the right project without briefly switching to Hubs or listing the task twice. In WebKit, mascot eyes follow the curved face while idle and working, respecting reduced motion. [#2658](https://github.com/Emanuele-web04/synara/pull/2658) [#2653](https://github.com/Emanuele-web04/synara/pull/2653)
+- **Keep Mate conversations in Synara’s Codex history.** SynMate and custom Mate coordinator chats resume in Synara’s private Codex store. Existing chats carry context into a private thread on the next turn. Earlier Codex entries stay untouched. Ordinary chats, Hubs and delegated tasks keep their usual history. [#2667](https://github.com/Emanuele-web04/synara/pull/2667)
+
+### Chat, media and organization
+
+- **Play a local video directly in a reply.** Supported video links and file references in assistant replies now include a player. Playback starts when you choose it. The filename still opens the file and its menu, and hosts without streaming support offer a download. [#2646](https://github.com/Emanuele-web04/synara/pull/2646)
+- **Seek through a render while work continues.** If a render replaces a video while you watch, Synara checks that each requested range belongs to the same file revision. This prevents a seek from stitching together frames from different exports, including over a remote connection. [#2669](https://github.com/Emanuele-web04/synara/pull/2669)
+- **Archive finished child threads together.** With Nest agent-created threads enabled, archive a parent from the sidebar to include its finished nested work. Restore it to bring back just the threads archived with it. Drafts, pinned or snoozed threads, active work and tasks waiting for input or usage recovery stay separate. [#2664](https://github.com/Emanuele-web04/synara/pull/2664)
+- **Clear Activity in one click.** Use the double check mark beside the Activity filters to mark everything as read. It applies across projects even when a project filter is active. The same action remains in the menu. [#2648](https://github.com/Emanuele-web04/synara/pull/2648)
+
+### Startup, recovery and usage
+
+- **See progress on a slow launch.** A progress indicator appears below the logo after 1.5 seconds. On macOS, Synara reuses memory while checking the database backup after an update. Recovery reads the affected threads first and can fall back to the full history. [#2647](https://github.com/Emanuele-web04/synara/pull/2647)
+- **Recover from a temporary Alto check failure.** Mates, Hubs and Inbox distinguish an unavailable check from a confirmed refusal. A previously verified account keeps its existing paid period and offline grace while Synara retries. Mates and Inbox can refresh without reconnecting the whole session or repeating your actions. [#2665](https://github.com/Emanuele-web04/synara/pull/2665)
+- **Track costs across model switches.** Usage now assigns reported costs to the turn and provider that produced them, reconciles Claude response blocks and estimates uncovered requests individually. Long-prompt rates apply only when request size is known. Consented daily reports group trends by provider and model, with custom names grouped under Other. [#2668](https://github.com/Emanuele-web04/synara/pull/2668)
+- **Resume Codex conversations more reliably.** When two sessions try to continue the same conversation, Synara now records ownership before making the lock visible. A second session can no longer mistake a lock still being created for an abandoned one. [#2651](https://github.com/Emanuele-web04/synara/pull/2651)
+- **Check the current idle provider defaults.** The provider guide now reflects the existing behavior. By default Synara keeps at most one idle provider process warm and stops it after 90 seconds of inactivity. [#2659](https://github.com/Emanuele-web04/synara/pull/2659)
+- **Reduce background subscription checks.** Desktop refreshes now ask only for access status. Opening Settings still fetches the full plan catalog, and checkout checks remain independent. Overlapping refreshes can share a successful lookup after checking the account again. [#2672](https://github.com/Emanuele-web04/synara/pull/2672)
+- **Keep Live Activity updates in sync.** The account service now reads watched turns and completion preview recipients together. Both lists reflect the same moment in time. Polling frequency and notification delivery stay the same. [#2672](https://github.com/Emanuele-web04/synara/pull/2672)
+
+### For operators and contributors
+
+- **Store published pages in a private R2 bucket.** Operators can opt into private object storage without changing share links. Synara checks access on each view and verifies copied pages before switching storage. SQL-only deployments remain supported. Back up both stores before migrating. [#2670](https://github.com/Emanuele-web04/synara/pull/2670)
+- **Check Artifact limits in the web build.** A new build check verifies that the web app reads the same Artifact size limit as the shared contracts. This catches packaging mistakes before they reach a release. [#2671](https://github.com/Emanuele-web04/synara/pull/2671)
+
 ## 2.1.0 — 2026-12-12
 
 **Mates report back as they work, Hubs bring decisions into one view, and a single terminal command pairs a phone with a headless server.** This release includes 97 merged pull requests since 2.0.0.
