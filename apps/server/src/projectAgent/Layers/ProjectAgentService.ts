@@ -5652,6 +5652,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
           workerLines.push(
             formatWorkerWatchLine({
               title: shell?.title ?? "Worker thread",
+              threadId: workerThreadId,
               status: shell?.session?.status ?? "missing",
               lastError: shell?.session?.lastError ?? "thread is gone",
             }),
