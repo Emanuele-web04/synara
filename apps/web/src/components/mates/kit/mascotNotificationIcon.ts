@@ -8,6 +8,7 @@
 
 import type { Mate, MateMascotShape } from "@synara/contracts";
 
+import { mascotEyePath } from "./mascotEyes";
 import { FIGURE_DROP, FIGURE_SCALE, MASCOT_FACES } from "./mascotFaces.generated";
 import { mascotImageUrl } from "./mascotImages";
 import { MASCOT_EYES, MATES_TONES, mascotToneKey } from "./mascotTones";
@@ -80,15 +81,13 @@ function drawMascot(
   context.scale(FIGURE_SCALE * face.fit, FIGURE_SCALE * face.fit);
   context.translate(-50, -50);
   context.fillStyle = spec.eyes;
-  for (const eye of face.eyes) {
+  face.eyes.forEach((eye, index) => {
     context.save();
     context.translate(eye.x, eye.y);
     context.rotate((eye.turn * Math.PI) / 180);
-    context.beginPath();
-    context.ellipse(eye.cx, eye.cy, eye.rx, eye.ry, 0, 0, Math.PI * 2);
-    context.fill();
+    context.fill(new Path2D(mascotEyePath(eye, index as 0 | 1)));
     context.restore();
-  }
+  });
   context.restore();
 }
 
