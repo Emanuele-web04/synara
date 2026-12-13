@@ -190,6 +190,8 @@
   "you": "You",
   "yourself": "yourself",
   "showQuoted": "Show the message this replies to",
+  "replyImages": "Images in this reply",
+  "imageUnavailable": "{{name}} (unavailable)",
   "react": "React",
   "reactWith": "React with {{emoji}}",
   "takeBackReaction": "Take back {{emoji}}",

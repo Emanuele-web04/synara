@@ -3,7 +3,8 @@
 //          MessageRow.tsx and Typing.tsx): date separators, the user's bubble on the right in
 //          the mate's color (gray in SynMate's own thread) with its images (they open in the
 //          chat's image viewer), the mate's gray bubbles on the left (no face or name: it is the
-//          mate you are talking to; Copy shows on hover), Reply and React on every message (React
+//          mate you are talking to; Copy shows on hover; the pictures a reply links or embeds as
+//          small previews under it, MateBubble), Reply and React on every message (React
 //          picks one of five quick emoji; the user's emoji sit under the bubble with the mate's,
 //          and a tap on one takes it back), the same on a right-click (MessageMenu: the emoji
 //          row, Reply, Copy of the selection or the whole message), SynMate cards, task cards,
@@ -588,6 +589,8 @@ const Row = memo(function Row({
                 text={row.message.text}
                 threadId={thread}
                 streaming={row.message.streaming}
+                attachments={row.message.attachments}
+                onExpandImage={onExpandImage}
               />
               {settled ? (
                 <div className="mate__actions">
