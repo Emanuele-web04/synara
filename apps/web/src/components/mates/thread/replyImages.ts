@@ -13,8 +13,15 @@
 
 import type { Nodes } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
+import { gfmTableFromMarkdown } from "mdast-util-gfm-table";
+import { gfmTable } from "micromark-extension-gfm-table";
+import { decodeString } from "micromark-util-decode-string";
 
-import { isLocalImageMarkdownSrc, normalizeMarkdownImagePath } from "~/lib/localImageUrls";
+import {
+  isLocalImageMarkdownSrc,
+  localImageFileName,
+  normalizeMarkdownImagePath,
+} from "~/lib/localImageUrls";
 import type { ChatAttachment } from "~/types";
 
 export interface ReplyImage {
@@ -57,12 +64,6 @@ interface Found {
   readonly start: number;
   readonly end: number;
   readonly image: ReplyImage;
-}
-
-function fileName(path: string): string {
-  const normalized = normalizeMarkdownImagePath(path);
-  const slash = Math.max(normalized.lastIndexOf("/"), normalized.lastIndexOf("\\"));
-  return slash >= 0 ? normalized.slice(slash + 1) : normalized;
 }
 
 /** The end of a `[label]` that opens at `open` (its closing bracket), or -1. */
@@ -126,7 +127,7 @@ function destination(
     while (line[index] === " ") index += 1;
   }
   if (line[index] !== ")" || !dest) return null;
-  return { dest: dest.replace(/\\(.)/g, "$1"), end: index + 1 };
+  return { dest: decodeString(dest), end: index + 1 };
 }
 
 function plainLabel(label: string): string {
@@ -175,7 +176,7 @@ function findOnLine(line: string, attachmentIds: ReadonlyMap<string, string>): r
     const local = attachmentId !== undefined || localFile;
     const remote = isImage && !local && REMOTE_IMAGE.test(dest.trim());
     if (local || remote) {
-      const name = plainLabel(label) || fileName(target.dest);
+      const name = plainLabel(label) || localImageFileName(target.dest);
       found.push({
         start,
         end: target.end,
@@ -225,13 +226,12 @@ function removeFromLine(line: string, found: readonly Found[]): string {
   return result + line.slice(cursor);
 }
 
-// Only parse replies that could contain fenced or indented code. The AST supplies the container
-// boundaries, so fences inside lists and blockquotes use the same CommonMark rules as ChatText.
-function markdownCodeLines(text: string): ReadonlySet<number> | null {
-  if (!/`{3,}|~{3,}| {4}|\t/.test(text)) return null;
+// Match ChatText's code and GFM table boundaries before the line scanner extracts pictures.
+function markdownProtectedLines(text: string): ReadonlySet<number> | null {
+  if (!/`{3,}|~{3,}| {4}|\t|\|/.test(text)) return null;
   const lines = new Set<number>();
   const visit = (node: Nodes) => {
-    if (node.type === "code" && node.position) {
+    if ((node.type === "code" || node.type === "table") && node.position) {
       for (let index = node.position.start.line - 1; index < node.position.end.line; index++) {
         lines.add(index);
       }
@@ -239,7 +239,9 @@ function markdownCodeLines(text: string): ReadonlySet<number> | null {
       for (const child of node.children) visit(child);
     }
   };
-  visit(fromMarkdown(text));
+  visit(
+    fromMarkdown(text, { extensions: [gfmTable()], mdastExtensions: [gfmTableFromMarkdown()] }),
+  );
   return lines;
 }
 
@@ -265,10 +267,10 @@ export function splitReplyImages(
   const mayHavePictures = text.includes("](");
   const lines = mayHavePictures ? text.split("\n") : [];
   const kept: string[] = [];
-  const codeLines = mayHavePictures ? markdownCodeLines(text) : null;
+  const protectedLines = mayHavePictures ? markdownProtectedLines(text) : null;
   let dropped = false;
   for (const [index, line] of lines.entries()) {
-    if (codeLines?.has(index)) {
+    if (protectedLines?.has(index)) {
       kept.push(line);
       dropped = false;
       continue;

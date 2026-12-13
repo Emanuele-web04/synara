@@ -185,6 +185,18 @@ describe("MateBubble pictures", () => {
     await expect.element(page.getByRole("button", { name: "Preview Dark" })).toBeVisible();
   });
 
+  it("keeps the original destination when an embedded remote picture fails", async () => {
+    const source = `${window.location.origin}/missing-reply-image?name=a&copy;&limit=%3E`;
+    const markdown = source.replaceAll("&", "&amp;");
+    worker.use(http.get("*/missing-reply-image", () => new HttpResponse(null, { status: 404 })));
+    await render(
+      inThread(
+        <MateBubble text={`![Chart](<${markdown}>)`} threadId={THREAD} onExpandImage={vi.fn()} />,
+      ),
+    );
+    await expect.element(page.getByRole("link", { name: "Chart" })).toHaveAttribute("href", source);
+  });
+
   it("loads an unnamed Remote attachment through the owner and expands the original", async () => {
     const full = "/api/remote/resource/host?reference=full";
     const thumbnail = "/api/remote/resource/host?reference=thumb";

@@ -88,6 +88,22 @@ describe("splitReplyImages", () => {
     expect(split.images.map((image) => image.src)).toEqual([escaped, delimiter]);
   });
 
+  it("leaves image cells in a GFM table without leading pipes", () => {
+    const table = [
+      "Before | After",
+      "--- | ---",
+      "![Before](/tmp/before.png) | ![After](/tmp/after.png)",
+    ].join("\n");
+    const split = splitReplyImages(`${table}\n\n![Summary](/tmp/summary.png)`);
+    expect(split.text).toBe(table);
+    expect(split.images.map((image) => image.src)).toEqual(["/tmp/summary.png"]);
+  });
+
+  it("decodes Markdown entities in image destinations without decoding URL escapes", () => {
+    const split = splitReplyImages("![Chart](https://example.test/chart?name=a%26b&amp;size=2)");
+    expect(split.images[0]?.src).toBe("https://example.test/chart?name=a%26b&size=2");
+  });
+
   it("shows each picture once under its first label, and names unlabeled ones by file", () => {
     const split = splitReplyImages(
       '[First](/tmp/same.png), ![](/tmp/same.png) and ![](</tmp/with space.png> "t")',

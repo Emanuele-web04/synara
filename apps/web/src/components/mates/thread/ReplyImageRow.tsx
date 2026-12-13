@@ -21,8 +21,14 @@ import type { ReplyImage } from "./replyImages";
 /** The reply's own link to a picture, in Markdown, drawn by the chat when the picture fails. */
 function linkMarkdown(image: ReplyImage): string {
   const label = image.label.replace(/[\\[\]*_`]/g, "\\$&");
-  // The angle form keeps a source's spaces; one it cannot hold stays the label alone.
-  return /[<>\n]/.test(image.src) ? label : `[${label}](<${image.src}>)`;
+  // The destination is already decoded. Encode delimiters before Markdown parses the fallback.
+  if (/[\r\n]/.test(image.src)) return label;
+  const destination = image.src
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll("\\", "&#92;");
+  return `[${label}](<${destination}>)`;
 }
 
 function Fallback({
