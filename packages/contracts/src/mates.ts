@@ -488,6 +488,8 @@ export type MateMessageReactions = typeof MateMessageReactions.Type;
 export const MatesSnapshot = Schema.Struct({
   mates: Schema.Array(Mate),
   settings: MateSettings,
+  /** Host ceiling for settings.maxParallelTasks; absent on older hosts. */
+  parallelTasksMaximum: Schema.optional(PositiveInt),
   delegations: Schema.Array(MateDelegation),
   /** Non-terminal and recent tasks of every mate. */
   tasks: Schema.Array(

@@ -15,6 +15,8 @@ import {
   MateScope,
   MATE_MASCOT_SHAPES,
   MATE_MAX_CONCURRENT_WORKERS,
+  MATE_PARALLEL_TASKS_MAX,
+  MatesSnapshot,
   MATE_REPORT_MESSAGE_PREFIX,
   DEFAULT_PROJECT_AGENT_LIMITS,
   DEFAULT_SERVER_SETTINGS,
@@ -1048,6 +1050,25 @@ const interruptedThreads = (world: World) =>
   world.dispatched.flatMap((command) =>
     command.type === "thread.turn.interrupt" ? [command.threadId] : [],
   );
+
+it.effect("advertises the shared task ceiling in list and subscription snapshots", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    const mates = yield* MateService;
+    yield* mates.updateSettings({ maxParallelTasks: 3 });
+
+    const list = Schema.encodeSync(MatesSnapshot)(yield* mates.snapshot());
+    assert.strictEqual(list.settings.maxParallelTasks, 3);
+    assert.strictEqual(list.parallelTasksMaximum, MATE_PARALLEL_TASKS_MAX);
+    assert.deepStrictEqual(list.mates, []);
+
+    const [initial] = yield* mates.streamEvents().pipe(Stream.take(1), Stream.runCollect);
+    assert.strictEqual(initial?.type, "snapshot");
+    if (initial?.type === "snapshot") {
+      assert.strictEqual(initial.snapshot.parallelTasksMaximum, MATE_PARALLEL_TASKS_MAX);
+    }
+  }).pipe(Effect.provide(makeLayer(world)));
+});
 
 it.effect("stops active tasks, including approvals, and preserves finished worker chats", () => {
   const world = makeWorld();
