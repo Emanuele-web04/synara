@@ -375,32 +375,16 @@
     transform: scale(1, 0.99);
   }
 }
-/* WebKit has no CSS `d`, so it cannot move between the looks: there the eyes keep reading around
-   flat, as far as the looks reach. */
+/* WebKit has no CSS `d`: there Mascot.tsx plays the glance and the looks through SMIL instead
+   (mascotEyeMotion.ts), stroke width included, so CSS keeps only the blink. */
 @supports not (d: path("M 0 0")) {
-  .hb-mate--alive[data-mood="working"] .hb-mate__eyes {
-    animation-name: hb-mate-look;
-    animation-duration: 7.2s;
+  .hb-mate--alive[data-mood="idle"] .hb-mate__eye {
+    animation-name: hb-mate-blink;
+    animation-duration: 4.2s;
+    animation-timing-function: linear;
   }
-}
-@keyframes hb-mate-look {
-  0%,
-  6%,
-  94%,
-  100% {
-    translate: 0 0;
-  }
-  16%,
-  32% {
-    translate: -8px 7px;
-  }
-  42%,
-  55% {
-    translate: 1px 5px;
-  }
-  67%,
-  81% {
-    translate: -6px -1px;
+  .hb-mate--alive[data-mood="working"] .hb-mate__eye {
+    animation-name: none;
   }
 }
 /* As specific as the mood rules above (and after them), so it wins over every mood. */
