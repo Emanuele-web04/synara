@@ -469,13 +469,11 @@ tests("Hub work provenance, ownership and lifecycle", (it) => {
         const replay = yield* h.service.admitFollowup(command);
         assert.equal(replay?.revision, admission?.revision);
         assert.equal(replay?.admittedAt, admission?.admittedAt);
-        assert.equal(
-          Exit.isFailure(
-            yield* Effect.exit(h.service.admitFollowup({ ...command, commandId: "another" })),
-          ),
-          true,
-        );
-        yield* h.service.recoverFollowupAdmissions(h.projectId);
+        // Another send shares the live slot and can still recover if it never dispatches.
+        yield* h.service.admitFollowup({ ...command, commandId: "another" });
+        const pending = yield* h.repository.get(claimed!.id);
+        assert.equal(pending?.admissionCommandId, "followup-command");
+        yield* h.restart().recoverFollowupAdmissions(h.projectId);
         const restored = yield* h.repository.get(claimed!.id);
         assert.equal(restored?.state, "working");
         assert.equal(restored?.slotHeld, true);
@@ -484,6 +482,13 @@ tests("Hub work provenance, ownership and lifecycle", (it) => {
           ...command,
           commandId: "idle-command",
         });
+        // An idle task's admission reserved a fresh slot: a second start must not share it.
+        assert.equal(
+          Exit.isFailure(
+            yield* Effect.exit(h.service.admitFollowup({ ...command, commandId: "idle-another" })),
+          ),
+          true,
+        );
         yield* h.service.updateProgress({
           callerThreadId: h.workerId,
           workItemId: claimed!.id,
@@ -624,6 +629,75 @@ tests("Hub work provenance, ownership and lifecycle", (it) => {
       const settled = yield* h.repository.get(claimed!.id);
       assert.equal(settled?.slotHeld, false);
       assert.equal(settled?.state, "idle");
+      assert.isNotNull(yield* h.service.claimNext(h.projectId));
+    }),
+  );
+
+  it.effect("holds the worker slot while a second follow-up is still dispatching", () =>
+    Effect.gen(function* () {
+      const h = yield* harness("overlapping-steers");
+      yield* h.service.submit(h.input);
+      const claimed = yield* h.service.claimNext(h.projectId);
+      yield* h.service.attachWorker({ workItemId: claimed!.id, workerThreadId: h.workerId });
+      const commandId = CommandId.makeUnsafe("first-steer:send");
+      const messageId = MessageId.makeUnsafe("first-steer:message");
+      const first = yield* h.service.admitFollowup({ threadId: h.workerId, commandId, messageId });
+      const next = {
+        threadId: h.workerId,
+        commandId: CommandId.makeUnsafe("second-steer:send"),
+        messageId: MessageId.makeUnsafe("second-steer:message"),
+      };
+      const second = yield* h.service.admitFollowup(next);
+      yield* h.commandReceipts.insert({
+        commandId,
+        aggregateKind: "thread",
+        aggregateId: h.workerId,
+        acceptedAt: first!.admittedAt!,
+        resultSequence: 1,
+        status: "accepted",
+        error: null,
+        fingerprintVersion: 1,
+        commandFingerprint: "a".repeat(64),
+      });
+      yield* h.messages.upsert({
+        threadId: h.workerId,
+        messageId,
+        turnId: null,
+        role: "user",
+        text: "First steer",
+        startsNewTurn: false,
+        isStreaming: false,
+        source: "native",
+        createdAt: first!.admittedAt!,
+        updatedAt: first!.admittedAt!,
+      });
+      h.setShells([
+        {
+          id: h.workerId,
+          archivedAt: null,
+          session: null,
+          latestTurn: {
+            turnId: TurnId.makeUnsafe("original-provider-turn"),
+            state: "completed",
+            requestedAt: now,
+            startedAt: now,
+            completedAt: new Date(Date.parse(first!.admittedAt!) + 1_000).toISOString(),
+            assistantMessageId: null,
+          },
+        } as unknown as OrchestrationThreadShell,
+      ]);
+      yield* h.service.reconcile(h.projectId);
+      assert.isNull(yield* h.service.claimNext(h.projectId));
+      assert.isNotNull(second);
+      assert.equal((yield* h.service.admitFollowup(next))?.admittedAt, second?.admittedAt);
+
+      yield* h.service.releaseFailedFollowup({
+        workItemId: claimed!.id,
+        commandId: next.commandId,
+        admittedAt: second!.admittedAt,
+        expectedRevision: second!.revision,
+      });
+      yield* h.service.reconcile(h.projectId);
       assert.isNotNull(yield* h.service.claimNext(h.projectId));
     }),
   );

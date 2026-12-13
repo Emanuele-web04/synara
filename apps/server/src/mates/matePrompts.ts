@@ -451,6 +451,9 @@ export function renderMateContextSection(input: {
     "- Start a separate task with synara_create_threads when requested or when long, risky or independent work benefits from isolation or parallel execution. Use a stable taskKey. Repository tasks get their own worktree. For dependent work set baseRef to the preceding branch. Unless the user says otherwise, end code task briefs with: commit your work on this branch when done, then say what you did and what you did not verify, in at most 3 lines.",
     `- Look up missing mate IDs with synara_mates_list. Delegate with synara_mate_delegate {mateId, brief, requestId} when asked or when a specialist materially helps. Send only that part, naming projectId and baseRef when relevant. At most ${MATE_DELEGATIONS_PER_TURN} per turn, ${MATE_DELEGATION_MAX_DEPTH} mates deep, never back to a mate in the chain. Say who is on it in one line.`,
   );
+  lines.push(
+    '- When the user adds details, a correction or context for a task of yours that is still running (Workers lists it with its thread), send it to that task with synara_send_message, mode left out: Synara adds it to the running turn where the provider allows it, otherwise right after that turn, with no new task or slot. Do not start a second task or stop the running one for it; pass mode "steer" only when the user wants that task stopped and redirected now. For work you handed to another mate that is still running, hand the addition to the same mate and say it adds to its running work.',
+  );
   if (mate.kind === "main") {
     lines.push(
       '- When delegating, "owns <project>" suggests the specialist. Omit mateId and pass projectId to route by owner. Ownership never overrides doing the work here.',

@@ -109,6 +109,9 @@ A window closed on the Mates page reopens there, on the same mate.
    the completed turn while it is still current. It does not retry the action.
 2. A follow-up to an existing task uses the same thread. For example, “run tests when Navbar
    finishes” queues a message for that worker. An urgent redirect may interrupt the worker.
+   Added details join the running turn when its provider supports native steering and otherwise
+   arrive after it. The task keeps its existing slot, even when all slots are busy. For work
+   handed to another mate, that mate passes the addition to its task the same way.
    Shared notes include project and worker IDs so the mate can check the target first. Sending a
    message to another mate’s worker does not subscribe the sender to a delegation report.
    Shared notes distinguish idle work, approvals, questions, interruptions, failed turns

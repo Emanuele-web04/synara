@@ -1241,8 +1241,11 @@ refused; the agent delegates and waits within its own turn.
 `synara_send_message` takes a `mode`. The default `auto` never interrupts: it starts an idle
 thread, steers a running turn where the provider supports native steering, and otherwise waits
 for that turn. `queue` always waits for the running turn. `steer` may stop a running turn on
-providers without native steering so the message runs next. Hub follow-ups sent with `auto` are
-queued. The result's `dispatched` reports the mode used.
+providers without native steering so the message runs next. Hub and mate follow-ups sent with
+`auto` to a worker that is mid-turn follow the same rule: they join its running turn where the
+provider steers natively and keep the worker's slot, so adding context never takes another slot,
+even when every slot is busy. A message a thread sends itself always waits for its next turn.
+The result's `dispatched` reports the mode used.
 
 Delivery survives restart and duplicate events. An archived or deleted creator
 is not reopened; the result remains in the child and delivery is recorded as
