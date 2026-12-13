@@ -618,30 +618,33 @@ export function makeAgentGatewayAutomationTools(
         if (fastSchedule) acknowledgedRisks.push("fast-interval");
 
         const definition = yield* automationService
-          .create({
-            projectId,
-            sourceThreadId: ThreadId.makeUnsafe(context.callerThreadId),
-            name,
-            prompt,
-            schedule,
-            enabled,
-            modelSelection,
-            runtimeMode: executionThread.runtimeMode,
-            interactionMode: executionThread.interactionMode === "plan" ? "plan" : "default",
-            mode,
-            targetThreadId,
-            proposalState: suggested ? "pending" : null,
-            notificationPolicy,
-            heartbeatCooldownSeconds,
-            maxIterations,
-            stopAfterConsecutiveFailures,
-            completionPolicy,
-            worktreeMode,
-            acknowledgedRisks,
-            ...(watchGate ? { watchGate } : {}),
-          })
+          .create(
+            {
+              projectId,
+              sourceThreadId: ThreadId.makeUnsafe(context.callerThreadId),
+              name,
+              prompt,
+              schedule,
+              enabled,
+              modelSelection,
+              runtimeMode: executionThread.runtimeMode,
+              interactionMode: executionThread.interactionMode === "plan" ? "plan" : "default",
+              mode,
+              targetThreadId,
+              proposalState: suggested ? "pending" : null,
+              notificationPolicy,
+              heartbeatCooldownSeconds,
+              maxIterations,
+              stopAfterConsecutiveFailures,
+              completionPolicy,
+              worktreeMode,
+              acknowledgedRisks,
+              ...(watchGate ? { watchGate } : {}),
+            },
+            { reuseMatchingHeartbeat: true },
+          )
           .pipe(Effect.mapError((error) => new ToolInputError(errorText(error))));
-        if (suggested) {
+        if (definition.proposalState === "pending") {
           yield* surfaceAutomationProposal({
             callerThreadId: caller.id,
             definition,
@@ -657,6 +660,7 @@ export function makeAgentGatewayAutomationTools(
         return mcpToolResultJson({
           automationId: definition.id,
           name: definition.name,
+          ...(definition.reused ? { reused: true } : {}),
           mode: definition.mode,
           schedule: definition.schedule,
           targetThreadId: definition.targetThreadId,

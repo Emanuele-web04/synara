@@ -1,6 +1,7 @@
-import { ThreadId } from "@synara/contracts";
+import { ChatRecapId, ThreadId } from "@synara/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { deferred } from "../lib/pullRequestReactQuery.testUtils";
 import { useStore } from "../store";
 import type { ThreadShell } from "../types";
 
@@ -17,8 +18,13 @@ vi.mock("../nativeApi", () => ({
       : undefined,
 }));
 
-const { inboxChatOpens, replyToChat, startChatRecapsLiveSync, useChatRecapsStore } =
-  await import("./chatRecapsStore");
+const {
+  inboxChatOpens,
+  loadOlderChatRecaps,
+  replyToChat,
+  startChatRecapsLiveSync,
+  useChatRecapsStore,
+} = await import("./chatRecapsStore");
 
 const THREAD = ThreadId.makeUnsafe("thread-1");
 
@@ -72,6 +78,27 @@ describe("chat recaps on a host that asks for Synara Alto", () => {
   });
   afterEach(() => {
     useChatRecapsStore.setState(useChatRecapsStore.getInitialState(), true);
+  });
+
+  it("keeps a fresh recap snapshot when a previous page returns a late denial", async () => {
+    const old = deferred<never>();
+    listRecaps.mockReturnValueOnce(old.promise);
+    useChatRecapsStore.setState({
+      status: "ready",
+      data: {
+        byId: {},
+        unreadCount: 0,
+        nextCursor: {
+          createdAt: "2026-01-01T00:00:00Z",
+          id: ChatRecapId.makeUnsafe("recap"),
+        },
+      },
+    });
+    const pending = loadOlderChatRecaps();
+    useChatRecapsStore.setState({ data: { byId: {}, unreadCount: 1, nextCursor: null } });
+    old.reject({ code: "SUBSCRIPTION_REQUIRED" });
+    await pending;
+    expect(useChatRecapsStore.getState()).toMatchObject({ status: "ready", loadingOlder: false });
   });
 
   it("locks the Inbox chat when the host refuses for a subscription", async () => {

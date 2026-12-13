@@ -86,11 +86,11 @@ whole number of milliseconds. Unset or invalid values use the 30-minute default.
 Set it to `0` to disable the sweep.
 
 The separate runtime idle timer still uses `SYNARA_PROVIDER_RUNTIME_IDLE_STOP_MS`
-and defaults to ten minutes. To turn off both idle cleanup mechanisms, set both
+and defaults to 90 seconds. To turn off both idle cleanup mechanisms, set both
 environment variables to `0` before starting the server. Idle provider processes
 can then continue to hold memory until they stop for another reason.
 
-At most two idle provider processes stay warm (`SYNARA_MAX_IDLE_PROVIDER_RUNTIMES`);
+At most one idle provider process stays warm (`SYNARA_MAX_IDLE_PROVIDER_RUNTIMES`);
 the oldest idle one stops when another becomes idle. A process that has just
 started and has not run a turn yet is exempt for 30 seconds, so a batch of new
 threads is not restarted while each waits for its first turn. When that grace
@@ -679,7 +679,7 @@ the rejection of stale tool requests. It still reloads the native conversation a
 If additional native threads remain loaded, native unloading or resume cannot be verified, or
 a turn was interrupted, failed, or aborted for inactivity, Synara uses the full process-restart
 recovery path. You can continue in the same task. Idle provider processes still shut down after
-10 minutes by default.
+90 seconds by default.
 
 Codex runtime preparation preserves an unchanged private configuration file so repeated
 session starts do not generate unnecessary config-change notifications. Changed content,
@@ -787,6 +787,59 @@ after a matching native compaction boundary and successful completion. Failure o
 keeps the message on hold. If delivery is uncertain, Synara does not automatically repeat the send.
 See [cache recovery behavior and verification](claude-cache-recovery.md) for the implementation
 boundaries and remaining live validation.
+
+### Claude client identity
+
+Synara tells Claude Code which app is driving it. Eligible Claude processes start with
+`CLAUDE_AGENT_SDK_CLIENT_APP=synara/<version>`, which the
+[Agent SDK reference](https://code.claude.com/docs/en/agent-sdk/typescript#options) documents for
+identifying an app, and with `CLAUDE_CODE_ENTRYPOINT=synara`, which Anthropic does not document.
+The SDK version stays visible in every request. Model, effort, prompt, tools and approvals are
+unchanged.
+
+The Agent SDK otherwise labels its processes `sdk-ts`, and `claude -p` labels them `sdk-cli`.
+Users of several Claude Code front ends have measured those labels using the five-hour usage
+window faster than the Claude Code terminal for the same tokens
+([anthropics/claude-code#97074](https://github.com/anthropics/claude-code/issues/97074)).
+Anthropic has not confirmed the cause or said whether a custom entrypoint is supported, so the
+effect on usage is not guaranteed and may change.
+
+The identity applies to chat turns and to auxiliary text generation (titles, commit messages,
+pull request text, recaps and similar) in every Synara flavor when all of these hold:
+
+- The default Claude CLI and account are in use on macOS or Linux, with a Pro, Max or Team login.
+- The most recent live CLI account check matches the local Claude profile. This comparison makes
+  no extra sign-in or usage request. The on-disk readiness cache omits account identifiers, so
+  after a server restart Claude keeps the SDK defaults until a live provider check succeeds.
+  **Settings → Providers → Refresh status** runs one.
+- No custom account route is configured: no provider-instance home, environment or binary path,
+  no API key or token in the environment, and no conflicting entry in Claude settings.
+
+Chat turns also keep the SDK defaults in Auto mode, in multi-folder projects and for launches the
+user did not send, such as goal continuations, reviews and usage-limit recovery. A launch the user
+asked for outside an ordinary send (`/compact`, a handoff to the default Claude account, resuming
+their own message from a summary, opening an idle chat) counts as a chat launch, because later
+turns reuse that process. A running process keeps the identity it started with. For a linked
+worktree, the Git pointer must name the checkout that holds the server's project root, compared
+after resolving symlinks, and both checkouts must pass the settings check. The main checkout is
+never added as a tool directory.
+
+Outside the SDK entrypoints Claude Code changes some defaults. Synara pins them so the identity
+adds no requests: the Artifacts opt-in in Settings stays authoritative, background memory
+consolidation stays off, and auxiliary generation supplies a session name so Claude Code does not
+spend a request naming it. Auxiliary generation still sends a few hundred more prompt tokens per
+call than under `sdk-cli`.
+
+To restore the SDK defaults, start Synara with `SYNARA_CLAUDE_CHAT_IDENTITY=0` in its environment.
+No profile or database edits are needed. The server logs `claude.chat_identity_enabled` at startup
+while the identity is on, and `claude.session.synara_chat_identity` for each chat session that
+uses it.
+
+To compare usage yourself, run blocks of equivalent tasks with distinct inputs of the same size
+with the switch on and off, alternating the order across windows. Keep the account, CLI version,
+model, effort and tools matched, avoid other usage on the account, and read the five-hour and
+weekly percentages from the same source at block boundaries. The meter moves in whole points, so
+a block must move it by several points before the rates can be compared.
 
 ### OpenCode
 
@@ -1188,8 +1241,11 @@ refused; the agent delegates and waits within its own turn.
 `synara_send_message` takes a `mode`. The default `auto` never interrupts: it starts an idle
 thread, steers a running turn where the provider supports native steering, and otherwise waits
 for that turn. `queue` always waits for the running turn. `steer` may stop a running turn on
-providers without native steering so the message runs next. Hub follow-ups sent with `auto` are
-queued. The result's `dispatched` reports the mode used.
+providers without native steering so the message runs next. Hub and mate follow-ups sent with
+`auto` to a worker that is mid-turn follow the same rule: they join its running turn where the
+provider steers natively and keep the worker's slot, so adding context never takes another slot,
+even when every slot is busy. A message a thread sends itself always waits for its next turn.
+The result's `dispatched` reports the mode used.
 
 Delivery survives restart and duplicate events. An archived or deleted creator
 is not reopened; the result remains in the child and delivery is recorded as

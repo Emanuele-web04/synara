@@ -1,5 +1,5 @@
 // Stable after Alto ends, and while the Account API is gone. The server's Alto decision is the
-// shared Synara Pro monitor's: a gate check never reads billing itself, so a cancellation reaches
+// shared Synara Pro monitor's: a gate check never reads billing itself, so a revocation reaches
 // SynMate on the next billing read (Settings, sign-in, the monitor's own poll), and the next
 // request after it is refused. Sign-out locks at once. An Account API outage keeps a confirmed plan
 // unlocked (until its paid period ends plus 72 h), so SynMate keeps working offline, and sign-out
@@ -13,6 +13,8 @@ import { expect } from "e2e";
 import { STABLE } from "../paths.ts";
 import {
   matesAccess,
+  probe,
+  recordMatesStatuses,
   call,
   navigate,
   openApp,
@@ -35,7 +37,7 @@ async function onAlto(browser: Parameters<typeof matesAccess>[0]) {
   await expect.poll(() => matesAccess(browser), { timeout: 20_000 }).toBe("ok");
 }
 
-test("Stable: a cancelled plan locks SynMate on the next billing read, and sign-out locks it at once", async ({
+test("Stable: a revoked plan locks SynMate on the next billing read, and sign-out locks it at once", async ({
   app,
   browser,
   screen,
@@ -45,7 +47,7 @@ test("Stable: a cancelled plan locks SynMate on the next billing read, and sign-
   await onAlto(browser);
   expect((await call(browser, "mates.ensureMain", {})).ok).toBe(true);
 
-  // Cancelled at the Account API; Settings reads the subscription. The very next request is
+  // Revoked at the Account API; Settings reads the subscription. The very next request is
   // refused, with no wait.
   await setBilling("free");
   expect((await call(browser, "account.billingStatus")).ok).toBe(true);
@@ -56,7 +58,7 @@ test("Stable: a cancelled plan locks SynMate on the next billing read, and sign-
   await reload(app, browser);
   await navigate(browser, "/mates");
   await expect(screen.getByText(GATE).first()).toBeVisible({ timeout: 30_000 });
-  await app.screenshot("cancelled-gate");
+  await app.screenshot("revoked-gate");
 
   // Renewed: the next request after the billing read is allowed again, without a restart.
   await setBilling("alto");
@@ -64,7 +66,7 @@ test("Stable: a cancelled plan locks SynMate on the next billing read, and sign-
   expect(await matesAccess(browser)).toBe("ok");
   // Sign-out locks at once.
   expect((await call(browser, "account.signOut")).ok).toBe(true);
-  expect(await matesAccess(browser)).toBe("SUBSCRIPTION_REQUIRED");
+  expect(await matesAccess(browser)).toBe("SIGN_IN_REQUIRED");
 
   await reset(browser);
 });
@@ -113,15 +115,50 @@ test("Stable: with the Account API offline a confirmed Alto plan keeps SynMate u
 
   // Signing out while offline still locks at once.
   expect((await call(browser, "account.signOut")).ok).toBe(true);
-  expect(await matesAccess(browser)).toBe("SUBSCRIPTION_REQUIRED");
+  expect(await matesAccess(browser)).toBe("SIGN_IN_REQUIRED");
   await reload(app, browser);
   await navigate(browser, "/mates");
-  await expect(screen.getByText(GATE).first()).toBeVisible({ timeout: 30_000 });
+  await expect(
+    screen.getByText("Sign in to Synara on the computer running Mates.").first(),
+  ).toBeVisible({ timeout: 30_000 });
   await app.screenshot("offline-signed-out-gate");
 
   // The network returns: signing in on Alto unlocks SynMate again.
   await setNetwork(true);
   await onAlto(browser);
 
+  await reset(browser);
+});
+
+test("Stable recovers an unverified plan without offering another purchase or reloading", async ({
+  app,
+  browser,
+  screen,
+}) => {
+  await openApp(app, browser);
+  await reset(browser);
+  // This scenario shares a synthetic identity with the offline test. Confirm Free
+  // first so it has no usable grant on disk when the next session starts.
+  await signIn(browser);
+  expect(await matesAccess(browser)).toBe("SUBSCRIPTION_REQUIRED");
+  expect((await call(browser, "account.signOut")).ok).toBe(true);
+  await setBilling("error");
+  await signIn(browser);
+  await reload(app, browser);
+  await recordMatesStatuses(browser);
+  await navigate(browser, "/mates");
+  await expect.poll(() => matesAccess(browser)).toBe("BILLING_UNAVAILABLE");
+  await expect(screen.getByText(GATE)).toHaveCount(0);
+  await expect(
+    screen.getByText("This computer could not verify access. Try again shortly.").first(),
+  ).toBeVisible();
+  await app.screenshot("verification-unavailable");
+  const before = await probe(browser);
+  await setBilling("alto");
+  await expect(screen.getByTestId("composer-editor")).toBeVisible({ timeout: 30000 });
+  const after = await probe(browser);
+  expect(after.statuses).not.toContain("subscription_required");
+  expect(after.sockets).toBe(before.sockets);
+  await app.screenshot("verification-recovered");
   await reset(browser);
 });

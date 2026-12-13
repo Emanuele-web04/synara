@@ -499,6 +499,79 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (layerIt) => {
     }),
   );
 
+  it.effect("reads restart state without transcript history or mixing sequence counters", () =>
+    Effect.gen(function* () {
+      const query = yield* ProjectionSnapshotQuery;
+      const sql = yield* SqlClient.SqlClient;
+      const threadId = asThreadId("thread-restart");
+      const now = "2026-10-13T10:00:00.000Z";
+      yield* seedProjectThread(sql, "restart");
+      yield* sql`INSERT INTO projection_thread_messages
+        (message_id, thread_id, role, text, is_streaming, sequence, created_at, updated_at)
+        VALUES ('partial', ${threadId}, 'assistant', 'partial', 1, 3, ${now}, ${now}),
+               ('done', ${threadId}, 'assistant', 'done', 0, 2, ${now}, ${now}),
+               ('prompt', ${threadId}, 'user', 'hello', 0, 1, ${now}, ${now})`;
+      yield* insertActivity(sql, {
+        threadId,
+        id: "old-notice",
+        sequence: 1,
+        kind: "runtime.warning",
+        payload: {
+          nativeEventType: "background_tasks_changed",
+          data: { tasks: [{ task_id: "old" }] },
+        },
+      });
+      yield* insertActivity(sql, {
+        threadId,
+        id: "revert",
+        sequence: 2,
+        kind: "checkpoint.revert.started",
+      });
+      yield* sql`WITH RECURSIVE filler(n) AS (
+        SELECT 1 UNION ALL SELECT n + 1 FROM filler WHERE n < 2001
+      ) INSERT INTO projection_thread_activities
+        (activity_id, thread_id, tone, kind, summary, payload_json, sequence, created_at)
+        SELECT 'work-' || n, ${threadId}, 'tool', 'tool.completed', 'Done', '{}', n + 2, ${now} FROM filler`;
+      yield* insertActivity(sql, {
+        threadId,
+        id: "server-task",
+        sequence: 3000,
+        kind: "task.completed",
+        payload: { taskId: "other" },
+      });
+      yield* sql`INSERT INTO orchestration_events
+        (sequence, event_id, aggregate_kind, stream_id, stream_version, event_type,
+         occurred_at, actor_kind, payload_json, metadata_json)
+        VALUES (3000, 'event', 'thread', ${threadId}, 1, 'thread.activity-appended',
+          ${now}, 'server', '{"activity":{"id":"server-task"}}', '{}')`;
+
+      const restart = Option.getOrThrow(yield* query.getThreadRestartContextById(threadId));
+      assert.deepEqual(
+        restart.messages.map((row) => row.id),
+        ["partial"],
+      );
+      assert.deepEqual(restart.activities.map((row) => row.id).toSorted(), [
+        "old-notice",
+        "revert",
+        "server-task",
+        "work-2001",
+      ]);
+      assert.equal(
+        restart.activities.find((row) => row.id === "server-task")?.sequenceSource,
+        "orchestration",
+      );
+      assert.deepEqual(findRestartOrphanedTasks(restart.activities, now), [
+        { taskId: "old", turnId: null },
+      ]);
+      const detail = Option.getOrThrow(yield* query.getThreadDetailById(threadId));
+      assert.equal(detail.messages.length, 3);
+      assert.equal(
+        detail.activities.find((row) => row.id === "server-task")?.sequenceSource,
+        "orchestration",
+      );
+    }),
+  );
+
   it.effect("keeps only the newest value of each task patch field across many updates", () =>
     Effect.gen(function* () {
       const query = yield* ProjectionSnapshotQuery;

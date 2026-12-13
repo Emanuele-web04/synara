@@ -15,6 +15,7 @@ import {
 import { LIBRARY_UPLOAD_ROUTE_PATH } from "@synara/shared/binaryTransfer";
 import { useEffect, useRef, useState } from "react";
 
+import { DEFAULT_EXPANDED_DIRECTORIES } from "./libraryPanel.logic";
 import { resolveWsHttpUrl } from "~/lib/wsHttpUrl";
 import { readNativeApi } from "~/nativeApi";
 
@@ -124,9 +125,12 @@ export function useGroupLibrary(input: {
           api.projectAgent.library.list({ projectId }),
           api.projectAgent.library.status({ projectId }),
         ]);
-        // Eagerly list root directories so seeded-expanded folders (Artifacts)
+        // Only fetch default-expanded directories so seeded-expanded folders (Artifacts)
         // render their contents on first open instead of an empty expander.
-        const rootDirs = listed.entries.filter((entry) => entry.kind === "directory");
+        const rootDirs = listed.entries.filter(
+          (entry) =>
+            entry.kind === "directory" && DEFAULT_EXPANDED_DIRECTORIES.has(entry.relativePath),
+        );
         const childListings = await Promise.all(
           rootDirs.map((entry) =>
             api.projectAgent.library.list({
@@ -328,4 +332,110 @@ export function useGroupLibrary(input: {
     upload,
     setError,
   };
+}
+
+// Results belong to one project and query. A directory refresh re-runs the search in the
+// background and swaps the result in when it lands, covering as many rows as were loaded,
+// so the visible results and the pages already fetched survive it.
+export function useLibrarySearch(
+  projectId: ProjectId | null,
+  query: string,
+  listing: ReadonlyMap<string, readonly LibraryEntry[]>,
+) {
+  const api = readNativeApi()?.projectAgent.library;
+  type SearchPage = {
+    projectId: ProjectId;
+    query: string;
+    entries: readonly LibraryEntry[];
+    cursor: number | null;
+    partial: boolean;
+    legacy: boolean;
+    error: boolean;
+    busy: boolean;
+  };
+  const [page, setPage] = useState<SearchPage | null>(null);
+  const current = page && page.projectId === projectId && page.query === query ? page : null;
+  const latest = useRef<SearchPage | null>(null);
+  useEffect(() => {
+    latest.current = page;
+  }, [page]);
+  const generation = useRef(0);
+  useEffect(() => {
+    const request = ++generation.current;
+    if (!projectId || !query || !api) {
+      setPage(null);
+      return;
+    }
+    const owner = { projectId, query };
+    const shown = () => {
+      const page = latest.current;
+      return page && page.projectId === projectId && page.query === query ? page : null;
+    };
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        const wanted = shown()?.entries.length ?? 0;
+        const found = new Map<string, LibraryEntry>();
+        let cursor: number | null | undefined;
+        let partial = false;
+        do {
+          const result = await api.list(
+            typeof cursor === "number" ? { projectId, query, cursor } : { projectId, query },
+          );
+          if (generation.current !== request) return;
+          for (const entry of result.entries) found.set(entry.relativePath, entry);
+          partial = partial || result.truncated === true;
+          cursor = result.nextCursor;
+        } while (typeof cursor === "number" && found.size < wanted);
+        setPage({
+          ...owner,
+          entries: [...found.values()],
+          cursor: cursor ?? null,
+          partial,
+          legacy: cursor === undefined,
+          error: false,
+          busy: false,
+        });
+      })().catch(() => {
+        // A failed background refresh leaves the results already on screen alone.
+        if (generation.current !== request || shown()) return;
+        setPage({
+          ...owner,
+          entries: [],
+          cursor: null,
+          partial: false,
+          legacy: true,
+          error: true,
+          busy: false,
+        });
+      });
+    }, 250);
+    return () => {
+      ++generation.current;
+      window.clearTimeout(timer);
+    };
+  }, [projectId, query, listing, api]);
+  const more = async () => {
+    if (!projectId || !api || !current || current.busy || current.cursor === null) return;
+    const busy = { ...current, busy: true };
+    setPage(busy);
+    // Applied only while this exact page is still shown: a refresh that landed meanwhile wins.
+    const settle = (next: SearchPage) => setPage((shown) => (shown === busy ? next : shown));
+    await api.list({ projectId, query, cursor: current.cursor }).then(
+      (result) => {
+        const unique = new Map(
+          [...current.entries, ...result.entries].map((entry) => [entry.relativePath, entry]),
+        );
+        settle({
+          ...current,
+          entries: [...unique.values()],
+          cursor: result.nextCursor ?? null,
+          busy: false,
+          error: false,
+          partial: current.partial || result.truncated === true,
+        });
+      },
+      () => settle({ ...current, busy: false, error: true }),
+    );
+  };
+  return { page: current, more };
 }

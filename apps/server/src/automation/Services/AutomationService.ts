@@ -30,9 +30,11 @@ export interface AutomationServiceShape {
   readonly list: (
     input?: AutomationListInput,
   ) => Effect.Effect<AutomationListResult, AutomationServiceError>;
+  /** Agent callers may reuse an equivalent Mate heartbeat. The result marker is transient. */
   readonly create: (
     input: AutomationCreateInput,
-  ) => Effect.Effect<AutomationDefinition, AutomationServiceError>;
+    options?: { readonly reuseMatchingHeartbeat?: boolean },
+  ) => Effect.Effect<AutomationDefinition & { readonly reused?: true }, AutomationServiceError>;
   readonly createProjectManaged: (
     input: AutomationCreateInput,
   ) => Effect.Effect<AutomationDefinition, AutomationServiceError>;

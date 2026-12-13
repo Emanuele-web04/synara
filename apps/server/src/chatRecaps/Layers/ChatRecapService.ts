@@ -45,7 +45,9 @@ import { resolveThreadWorkspaceCwd } from "../../checkpointing/Utils.ts";
 import { TextGeneration } from "../../git/Services/TextGeneration.ts";
 import { resolveSettingsTextGenerationInput } from "../../git/textGenerationSelection.ts";
 import {
-  checkServerAltoAccess,
+  type AltoDecision,
+  checkServerAltoDecision,
+  altoRefusal,
   onServerAltoAccessRevoked,
   requiresServerAlto,
 } from "../../mates/matesGate.ts";
@@ -148,7 +150,7 @@ export const makeChatRecapService = (options?: {
   readonly enabled?: boolean;
   readonly debounceMs?: number;
   /** Whether this host's plan allows recaps right now. Default: always. */
-  readonly hasAccess?: Effect.Effect<boolean>;
+  readonly access?: Effect.Effect<AltoDecision>;
   /** Calls `listener` when this host learns its access is gone. Returns the unsubscribe. */
   readonly onAccessRevoked?: (listener: () => void) => () => void;
 }) =>
@@ -170,13 +172,10 @@ export const makeChatRecapService = (options?: {
       { readonly turnId: TurnId; readonly paths: ReadonlyArray<string> }
     >();
 
-    const hasAccess = options?.hasAccess ?? Effect.succeed(true);
+    const access = options?.access ?? Effect.succeed("pro" as const);
     const onAccessRevoked = options?.onAccessRevoked ?? (() => () => undefined);
-    const subscriptionRequired = () =>
-      new ChatRecapServiceError({
-        message: CHAT_RECAPS_SUBSCRIPTION_REQUIRED_MESSAGE,
-        code: "subscription-required",
-      });
+    const accessError = (reason?: AltoDecision) =>
+      new ChatRecapServiceError(altoRefusal(CHAT_RECAPS_SUBSCRIPTION_REQUIRED_MESSAGE, reason));
     const requireEnabled = Effect.gen(function* () {
       if (!enabled) {
         return yield* Effect.fail(
@@ -186,7 +185,8 @@ export const makeChatRecapService = (options?: {
           }),
         );
       }
-      if (!(yield* hasAccess)) return yield* Effect.fail(subscriptionRequired());
+      const decision = yield* access;
+      if (decision !== "pro") return yield* Effect.fail(accessError(decision));
     });
     const publish = (event: ChatRecapStreamEvent) =>
       PubSub.publish(events, event).pipe(Effect.asVoid);
@@ -269,7 +269,7 @@ export const makeChatRecapService = (options?: {
       Effect.gen(function* () {
         const settings = yield* serverSettings.getSettings;
         if (!settings.inboxChatRecapsEnabled) return;
-        if (!(yield* hasAccess)) return;
+        if ((yield* access) !== "pro") return;
         const thread = yield* readThread(threadId);
         const existing = yield* readLatest(threadId);
         const context = yield* snapshotQuery.getThreadMentionContextById(threadId, {
@@ -450,7 +450,7 @@ export const makeChatRecapService = (options?: {
           // Listen before the admission check, so losing access during it is not missed.
           const revoked = yield* Deferred.make<void, ChatRecapServiceError>();
           const unsubscribe = onAccessRevoked(() =>
-            Deferred.doneUnsafe(revoked, Effect.fail(subscriptionRequired())),
+            Deferred.doneUnsafe(revoked, Effect.fail(accessError())),
           );
           yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
           yield* requireEnabled;
@@ -503,10 +503,12 @@ export const makeChatRecapService = (options?: {
 export const ChatRecapServiceLive = Layer.effect(
   ChatRecapService,
   Effect.gen(function* () {
-    // Alto on Stable, free on Beta, Canary and Dev: the same gate and flavors as Mates.
+    // Use the same Alto gate and flavor exceptions as Mates.
     const service = yield* makeChatRecapService({
-      hasAccess: Effect.suspend(() =>
-        requiresServerAlto() ? Effect.promise(checkServerAltoAccess) : Effect.succeed(true),
+      access: Effect.suspend(() =>
+        requiresServerAlto()
+          ? Effect.promise(checkServerAltoDecision)
+          : Effect.succeed("pro" as const),
       ),
       onAccessRevoked: (listener) =>
         requiresServerAlto() ? onServerAltoAccessRevoked(listener) : () => undefined,

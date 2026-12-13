@@ -279,15 +279,20 @@
     opacity: 0;
   }
 
-  /* Rail layout, modeled on Codex. Three tones: the shell (top band + rail) is the lightest
-     in dark and a soft grey in light, the thread panel sits a step toward the surface, and
-     the route body is the surface itself. Panel, route body, and right dock form one inset
-     block under the top band: a hairline border, rounded corners, and a
+  /* Rail layout, modeled on Codex. The shell (top band + rail) is the lightest in dark and a
+     soft grey in light, and the route body is the surface itself. The thread panel belongs to
+     the frame, not to the content: in dark it takes the shell tone, in light a softer step
+     halfway to the surface so it reads as dimmed white rather than a grey slab. Panel, route
+     body, and right dock form one inset block under the top band: a hairline border, rounded corners, and a
      small shell gap to the window's right and bottom edges. Route headers keep rendering
      their titles and actions, now on the shell band above the block. */
   [data-sidebar-layout="rail"] {
     --app-rail-shell-tone: color-mix(in srgb, var(--color-background-surface) 97%, black);
-    --app-rail-panel-background: var(--color-background-surface);
+    --app-rail-panel-background: color-mix(
+      in srgb,
+      var(--app-rail-shell-tone) 50%,
+      var(--color-background-surface)
+    );
     --app-rail-shell-background: color-mix(
       in srgb,
       var(--app-rail-shell-tone) var(--app-rail-shell-opacity, 100%),
@@ -304,7 +309,7 @@
 
   .dark [data-sidebar-layout="rail"] {
     --app-rail-shell-tone: color-mix(in srgb, var(--color-background-surface) 95%, white);
-    --app-rail-panel-background: color-mix(in srgb, var(--color-background-surface) 98.3%, white);
+    --app-rail-panel-background: var(--app-rail-shell-tone);
     --app-rail-inset-border: color-mix(in srgb, white 9%, transparent);
     --app-rail-inset-border-hover: color-mix(in srgb, white 18%, transparent);
   }

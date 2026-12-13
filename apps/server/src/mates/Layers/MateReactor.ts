@@ -62,7 +62,12 @@ type RuleEvent =
       readonly turnId: TurnId | null;
       readonly lifecycleGeneration?: string;
     }
-  | { readonly type: "resolved"; readonly threadId: ThreadId; readonly requestId: string };
+  | {
+      readonly type: "resolved";
+      readonly threadId: ThreadId;
+      readonly requestId: string;
+      readonly declinedTurnId?: TurnId;
+    };
 
 const nonEmptyString = (value: unknown) =>
   typeof value === "string" && value.trim().length > 0 ? value : undefined;
@@ -78,7 +83,16 @@ export const ruleEventOf = (event: OrchestrationEvent): RuleEvent | null => {
       : {};
   const requestId = nonEmptyString(payload.requestId);
   if (requestId === undefined) return null;
-  if (activity.kind === "approval.resolved") return { type: "resolved", threadId, requestId };
+  if (activity.kind === "approval.resolved") {
+    return {
+      type: "resolved",
+      threadId,
+      requestId,
+      ...(payload.decision === "decline" && activity.turnId
+        ? { declinedTurnId: activity.turnId }
+        : {}),
+    };
+  }
   if (payload.requestKind !== "command") return null;
   const lifecycleGeneration = nonEmptyString(payload.lifecycleGeneration);
   return {

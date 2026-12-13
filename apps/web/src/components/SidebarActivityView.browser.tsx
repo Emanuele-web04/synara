@@ -1393,6 +1393,30 @@ describe("SidebarActivityView", () => {
     }
   });
 
+  it("marks every unread chat from the header without opening the filter menu", async () => {
+    const unread = makeThread(110, { lastVisitedAt: "2026-08-02T09:00:00.000Z" });
+    const read = makeThread(111);
+    const onMarkThreadRead = vi.fn();
+    const mounted = await render(renderActivity({ threads: [unread, read], onMarkThreadRead }));
+    try {
+      const button = page.getByRole("button", { name: "Mark all as read", exact: true });
+      await expect.element(button).not.toHaveAttribute("aria-disabled");
+      await button.click();
+      expect(onMarkThreadRead.mock.calls).toEqual([[unread.id, unread.latestTurn?.completedAt]]);
+      expect(page.getByRole("menu").elements()).toHaveLength(0);
+
+      // Nothing left to read: the button stays put and focusable, but does nothing.
+      onMarkThreadRead.mockClear();
+      await mounted.rerender(renderActivity({ threads: [read], onMarkThreadRead }));
+      await expect.element(button).toHaveAttribute("aria-disabled", "true");
+      button.element().focus();
+      await userEvent.keyboard("{Enter}");
+      expect(onMarkThreadRead).not.toHaveBeenCalled();
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
   it("clears a project scope after that project disappears instead of reviving it later", async () => {
     const projectA = makeProject(PROJECT_A, "Project A");
     const projectB = makeProject(PROJECT_B, "Project B");

@@ -74,6 +74,20 @@ afterEach(() => {
 });
 
 describe("ApprovalCard", () => {
+  it("uses compact squircle bubbles for pending and answered chat approvals", async () => {
+    const view = await render(card());
+    for (const answer of [undefined, "accept"] as const) {
+      if (answer) await view.rerender(card({ answer }));
+      const frame = page.getByTestId("mates-approval-card").element();
+      expect(frame.classList.contains("squircle")).toBe(true);
+      const style = getComputedStyle(frame);
+      expect(style.rowGap).toBe(style.getPropertyValue("--hb-gap-sm").trim());
+      if (CSS.supports("corner-shape: squircle")) {
+        expect(style.getPropertyValue("corner-shape")).toBe("squircle");
+      }
+    }
+  });
+
   it("asks in plain words and shows the command as a person would type it", async () => {
     await render(card({ pendingCount: 2 }));
     await expect.element(page.getByText("Frontend QA wants to run:")).toBeVisible();

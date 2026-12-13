@@ -836,12 +836,19 @@ export const makeAgentGateway = Effect.gen(function* () {
         const dispatchMode: TurnDispatchMode = resolveFollowUpDispatchMode({
           requested: modeArg,
           target,
-          hubFollowUp: sourceMessages.length > 0 && hubGateway != null,
           selfSend: !context.remoteCaller && target.id === context.callerThreadId,
         });
+        // The id must not depend on live state: `auto` resolves to steer or queue by whether
+        // the target is mid-turn, and a retry after that turn ended must still find the first
+        // delivery. `auto` keeps the "queue" token it always resolved to for Hub follow-ups.
         const suffix = sourceMessages.length
           ? stableGatewayDigest(
-              { sourceMessages, targetThreadId: target.id, message, dispatchMode },
+              {
+                sourceMessages,
+                targetThreadId: target.id,
+                message,
+                dispatchMode: modeArg === "auto" ? "queue" : modeArg,
+              },
               40,
             )
           : randomUUID();
@@ -1334,17 +1341,16 @@ export const makeAgentGateway = Effect.gen(function* () {
     assertCallerMayDriveThread,
     resolveAutomationTarget,
     surfaceAutomationProposal: ({ callerThreadId, definition }) => {
-      const createdAt = isoNow();
       return orchestrationEngine
         .dispatch({
           type: "thread.activity.append",
-          commandId: CommandId.makeUnsafe(`agent:${randomUUID()}:automation-proposal`),
+          commandId: CommandId.makeUnsafe(`agent:${definition.id}:automation-proposal`),
           threadId: callerThreadId,
           activity: buildAutomationProposalActivity({
             definition,
             proposalState: "pending",
           }),
-          createdAt,
+          createdAt: definition.createdAt,
         })
         .pipe(Effect.asVoid);
     },

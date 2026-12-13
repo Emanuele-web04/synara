@@ -312,6 +312,7 @@ import {
   resolveEnvironmentPanelPreferenceUpdate,
   resolveEnvironmentPanelVisible,
   resolveGitRepoUiState,
+  resolveMateFollowUpMode,
   resolveSettledThreadBranchMismatch,
   resolveThreadArtifactWorkspaceRoot,
   resolveThreadDetailHydration,
@@ -406,6 +407,7 @@ import {
   subagentRunPhaseStatusKind,
   summarizeRunningAgents,
 } from "./chat/SubagentRunCard.logic";
+import { collectLeaves } from "../splitView.logic";
 import { useOpenSubagentThread } from "./chat/useOpenSubagentThread";
 import { useSubagentRunControls } from "./chat/useSubagentRunControls";
 import type { SubagentThreadPresentation } from "./chat/SubagentThreadIntro";
@@ -461,7 +463,7 @@ import { useProjectInstructionsSource } from "./chat/project/useProjectInstructi
 import { resolveProjectPanelEnabled } from "./chat/auxiliary/auxiliaryPanel.logic";
 import { useAuxiliarySurface } from "./chat/auxiliary/useAuxiliarySurface";
 import {
-  createGroupNeedsAttentionSelector,
+  createGroupAttentionCountSelector,
   type GroupNeedsAttentionGroup,
 } from "./chat/project/groupOverview.logic";
 import { usePinnedMessageActions } from "./chat/environment/usePinnedMessageActions";
@@ -1601,8 +1603,8 @@ export default function ChatView({
     activeThread && coordinatorThreadIds.has(activeThread.id),
   );
   // A mate changes engine only while its chat is idle (the same rule its send applies below
-  // with this client's busy and pending state): a follow-up during a turn steers that turn,
-  // which a switch of provider would restart.
+  // with this client's busy and pending state): a follow-up during a turn steers that turn (or
+  // waits in the queue for it), which a switch of provider would restart.
   const mateEngineSwitchable =
     mateEngine != null &&
     activeThread != null &&
@@ -3574,6 +3576,8 @@ export default function ChatView({
     },
     [chooseAuxiliarySurface, setGroupPanelClosed, closeEnvironmentPanelAfterAction],
   );
+  const libraryReturnHub = useRef<ProjectId | null>(null);
+  const [activityVisit, setActivityVisit] = useState(0);
   const setLibraryFromAuxiliary = useCallback(
     (open: boolean) => {
       chooseAuxiliarySurface(open ? "library" : null);
@@ -4940,6 +4944,12 @@ export default function ChatView({
     },
   );
 
+  // The live session's engine decides (a steer goes to it), else the thread's.
+  const mateFollowUpMode = isMateChat
+    ? resolveMateFollowUpMode(
+        activeThread?.session?.provider ?? activeThread?.modelSelection.provider ?? "",
+      )
+    : null;
   const composerReplyQuoteRef = useRef<string | null>(null);
   useLayoutEffect(() => {
     composerReplyQuoteRef.current = composerReply?.quote ?? null;
@@ -4948,8 +4958,9 @@ export default function ChatView({
     threadId,
     composerReplyQuoteRef,
     hasLiveTurn,
-    // A mate's chat has no queue: what is sent while it works steers the running turn.
-    steerFollowUps: isMateChat,
+    // A mate's chat: what is sent while it works steers the running turn, or waits in the
+    // queue on an engine whose steer would restart it (Cursor).
+    ...(mateFollowUpMode ? { mateFollowUpMode } : {}),
     canSendWithProviderHandoff,
     prepareProviderHandoffForSend,
     lateComposerSendHandlersRef,
@@ -5137,6 +5148,12 @@ export default function ChatView({
   const onResumeFromComposer = useCallback(() => {
     void onResumeTurn();
   }, [onResumeTurn]);
+  // Provider checks on a cold first send can take seconds before local dispatch starts.
+  // Signal only the mate transcript. Turn state and the composer's send gates stay unchanged.
+  const [submittingMateThread, setSubmittingMateThread] = useState<ThreadId | null>(null);
+  const canStartMateSubmission = useStableCallback(
+    () => isMateChat && !hasPendingThreadWork && !sendPreflightInFlightRef.current,
+  );
   const onSend = useCallback(
     async (...args: Parameters<typeof submitComposerTurn>) => {
       if (isNativeSubagentMessagingUnavailable) {
@@ -5150,7 +5167,14 @@ export default function ChatView({
       // Keep the choice captured for this send: later picker changes belong to the
       // next message. Automatic queue drains must not acknowledge a new draft choice.
       const switchKeyForSend = claudeSwitchKey;
-      const accepted = await submitComposerTurn(...args);
+      const startMate = args[2] === undefined && canStartMateSubmission();
+      if (startMate) setSubmittingMateThread(threadId);
+      const submission = submitComposerTurn(...args);
+      const accepted = await (startMate
+        ? submission.finally(() => {
+            setSubmittingMateThread((current) => (current === threadId ? null : current));
+          })
+        : submission);
       if (accepted && switchKeyForSend !== null && args[2] === undefined) {
         setSubmittedClaudeSwitchKey(switchKeyForSend);
       }
@@ -5159,12 +5183,14 @@ export default function ChatView({
       return accepted;
     },
     [
+      canStartMateSubmission,
       claudeSwitchKey,
       composerReply,
       isNativeSubagentMessagingUnavailable,
       onResumeTurn,
       showComposerResume,
       submitComposerTurn,
+      threadId,
     ],
   );
   const showClaudeModelSwitchNote =
@@ -5728,6 +5754,45 @@ export default function ChatView({
     splitViewId: rawSearch.splitViewId ?? null,
     onNavigate: onNavigateToThread,
   });
+  const hubMembers = useMemo(() => new Set(hubApprovalThreadIds), [hubApprovalThreadIds]);
+  // An explicit full-screen request leaves any pane, including a split
+  // opened from this Hub. Back can still return to the original layout.
+  const openFullHubThread = useCallback(
+    (id: ThreadId) => {
+      storeOpenChatThreadPage(id);
+      return navigate({ to: "/$threadId", params: { threadId: id }, search: {} });
+    },
+    [navigate, storeOpenChatThreadPage],
+  );
+  const openHubDetail = useOpenSubagentThread({
+    hostThreadId: activeThreadIdForSubagentRuns,
+    splitViewId: rawSearch.splitViewId ?? null,
+    hubMemberIds: hubMembers,
+    onNavigate: onNavigateToThread,
+  });
+  const openHubThread = useCallback(
+    (id: ThreadId) => {
+      if (!isCoordinatorConversation || isMobileViewport || isMateChat || !hubMembers.has(id))
+        return onNavigateToThread(id);
+      openHubDetail(id);
+      return Promise.resolve();
+    },
+    [
+      isCoordinatorConversation,
+      isMobileViewport,
+      isMateChat,
+      hubMembers,
+      onNavigateToThread,
+      openHubDetail,
+    ],
+  );
+  const visibleHubThreads = useMemo(
+    () =>
+      activeSplitView
+        ? new Set(collectLeaves(activeSplitView.root).map((leaf) => leaf.threadId))
+        : undefined,
+    [activeSplitView],
+  );
   const subagentRunContext = useMemo(
     () =>
       activeThreadIdForSubagentRuns
@@ -5957,21 +6022,21 @@ export default function ChatView({
   // Only built when the Group panel applies — in every other chat view the
   // needs-attention selector has no consumer and stays empty. No manual
   // useMemo: the compiler owns this scope (see chatHotPath.compiler.test.ts).
-  const projectPanelAttentionGroups = new Map<ProjectId, GroupNeedsAttentionGroup>();
-  if (projectPanelEnabled && activeProject) {
-    const summary = summariesByProjectId.get(activeProject.id);
-    projectPanelAttentionGroups.set(activeProject.id, {
-      projectId: activeProject.id,
-      coordinatorThreadId: summary?.coordinatorThreadId ?? null,
-      memberThreadIds: new Set(summary?.memberThreadIds ?? []),
-      needsYouThreadIds: new Set(summary?.needsYouThreadIds ?? []),
-    });
-  }
-  const projectPanelNeedsAttention = useStore(
-    createGroupNeedsAttentionSelector({
-      groups: projectPanelAttentionGroups,
-    }),
-  );
+  const projectPanelGroup: GroupNeedsAttentionGroup | undefined =
+    projectPanelEnabled && activeProject
+      ? {
+          projectId: activeProject.id,
+          coordinatorThreadId:
+            summariesByProjectId.get(activeProject.id)?.coordinatorThreadId ?? null,
+          memberThreadIds: isCoordinatorConversation
+            ? hubMembers
+            : new Set(summariesByProjectId.get(activeProject.id)?.memberThreadIds ?? []),
+          needsYouThreadIds: new Set(
+            summariesByProjectId.get(activeProject.id)?.needsYouThreadIds ?? [],
+          ),
+        }
+      : undefined;
+  const attentionCount = useStore(createGroupAttentionCountSelector(projectPanelGroup));
   // "Use default" in group settings means the app default — the project's default
   // model first, then the user's default provider, never the active thread's model.
   const groupPanelDefaultModelSelection = useMemo<ModelSelection>(
@@ -6434,7 +6499,7 @@ export default function ChatView({
     onToggleDiff,
     onOpenAutomation: (definition: AutomationDefinition) => onOpenAutomation(definition.id),
     onOpenGithubRepository: openBrowserUrl,
-    onOpenThread: onNavigateToThread,
+    onOpenThread: openHubThread,
     onJumpToPinnedMessage: handleJumpToPinnedMessage,
     onTogglePinnedMessageDone: handleTogglePinnedMessageDone,
     onUnpinMessage: handleUnpinMessage,
@@ -6480,15 +6545,22 @@ export default function ChatView({
   const projectHeaderState = projectPanelEnabled
     ? {
         open: projectPanelVisible,
-        onOpenChange: setProjectFromAuxiliary,
-        attention:
-          activeProject === undefined ? false : projectPanelNeedsAttention.has(activeProject.id),
+        onOpenChange: (open: boolean) => {
+          libraryReturnHub.current = null;
+          if (open) setActivityVisit((visit) => visit + 1);
+          setProjectFromAuxiliary(open);
+        },
+        attention: attentionCount > 0,
+        attentionCount,
       }
     : null;
   const libraryHeaderState = projectPanelEnabled
     ? {
         open: libraryPanelVisible,
-        onOpenChange: setLibraryFromAuxiliary,
+        onOpenChange: (open: boolean) => {
+          libraryReturnHub.current = null;
+          setLibraryFromAuxiliary(open);
+        },
       }
     : null;
   const showComposerLiveChangesHeader = latestTurnLive && activeTurnLiveDiffState.hasChanges;
@@ -6618,7 +6690,7 @@ export default function ChatView({
               {workflowRunState ? (
                 <WorkflowRunCapsule
                   workflowRun={workflowRunState}
-                  onOpenThread={onNavigateToThread}
+                  onOpenThread={openHubThread}
                   onStop={onStopWorkflowRun}
                   onPause={onPauseWorkflowRun}
                   onResume={onResumeWorkflowRun}
@@ -6647,7 +6719,7 @@ export default function ChatView({
               {isServerThread ? (
                 <ComposerDelegatedThreadsCapsule
                   creatorThreadId={activeThread.id}
-                  onOpenThread={onNavigateToThread}
+                  onOpenThread={openHubThread}
                 />
               ) : null}
               {showComposerComputerControlEffortHint ? (
@@ -6733,15 +6805,16 @@ export default function ChatView({
                   hubProjectId: activeThread.projectId,
                   coordinatorThreadId: activeThread.id,
                   openWorkerThreadId: openHubWorkerThreadId ?? null,
-                  onOpenThread: onNavigateToThread,
+                  onOpenThread: openHubThread,
                 })
               ) : (
                 <HubPendingApprovals
+                  visibleThreads={visibleHubThreads}
                   threadIds={hubApprovalThreadIds}
                   hubProjectId={activeThread.projectId}
                   coordinatorThreadId={activeThread.id}
                   openWorkerThreadId={openHubWorkerThreadId ?? null}
-                  onOpenThread={onNavigateToThread}
+                  onOpenThread={openHubThread}
                 />
               )
             ) : null}
@@ -7128,7 +7201,8 @@ export default function ChatView({
                     onInterrupt: onInterruptFromStopControl,
                     onImplementInNewThread: onImplementPlanInNewThread,
                     // A mate's chat: one round button, Send while there are words (they steer
-                    // the running turn), else Stop while it works; never Resume.
+                    // the running turn, or queue on Cursor), else Stop while it works; never
+                    // Resume.
                     ...(isMateChat ? { sendsWhileRunning: true } : {}),
                     ...(showComposerResume && !isMateChat
                       ? { onResume: onResumeFromComposer }
@@ -7463,6 +7537,9 @@ export default function ChatView({
                 <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
                   {renderTranscript ? (
                     renderTranscript({
+                      hasPendingTurn:
+                        (hasPendingThreadWork || submittingMateThread === threadId) &&
+                        !isRevertingCheckpoint,
                       contentInsetBottomPx: composerTranscriptInsetPx,
                       threadDetailHydration,
                       onRetryThreadDetailSync: handleRetryThreadDetailSync,
@@ -7554,7 +7631,7 @@ export default function ChatView({
                       onDismissThreadError={dismissActiveThreadError}
                       onUnblockThread={unblockThread}
                       onOpenTurnDiff={onOpenTurnDiff}
-                      onOpenThread={onNavigateToThread}
+                      onOpenThread={openHubThread}
                       onOpenAutomation={onOpenAutomation}
                       computerControlEnabled={enableComputerControl}
                       onEnableComputerControl={handleEnableComputerControlFromDenial}
@@ -7729,6 +7806,11 @@ export default function ChatView({
           ) : null}
           {projectPanelEnabled ? (
             <ProjectPanel
+              key={String(activeProjectId) + ":" + activityVisit}
+              onOpenLibrary={() => {
+                libraryReturnHub.current = activeProjectId;
+                setLibraryFromAuxiliary(true);
+              }}
               open={projectPanelVisible}
               variant={environmentOverlayVariant}
               projectId={activeProjectId}
@@ -7739,7 +7821,8 @@ export default function ChatView({
               defaultModelSelection={groupPanelDefaultModelSelection}
               importedInstructions={projectInstructions}
               onOpenCoordinator={(threadId) => onNavigateToThread(threadId)}
-              onOpenThread={(threadId) => onNavigateToThread(threadId)}
+              onOpenThread={openHubThread}
+              onOpenFullThread={openFullHubThread}
               onOpenThreadSplit={onOpenThreadSplit}
               onOpenAutomation={onOpenAutomation}
               onClose={() => setProjectFromAuxiliary(false)}
@@ -7755,10 +7838,16 @@ export default function ChatView({
           {projectPanelEnabled && (libraryPanelVisible || hasOpenedLibrary) ? (
             <Suspense fallback={null}>
               <LibraryPanel
+                key={activeProjectId}
+                memberThreadIds={hubApprovalThreadIds}
                 open={libraryPanelVisible}
                 variant={environmentOverlayVariant}
                 projectId={activeProjectId}
-                onClose={() => setLibraryFromAuxiliary(false)}
+                onClose={() => {
+                  if (libraryReturnHub.current === activeProjectId) setProjectFromAuxiliary(true);
+                  else setLibraryFromAuxiliary(false);
+                  libraryReturnHub.current = null;
+                }}
               />
             </Suspense>
           ) : null}

@@ -8,6 +8,7 @@ import {
 import {
   activateThreadWhenHydrated,
   isGroupThreadRoute,
+  isMateTaskThread,
   resolveGroupChatTargetProjectId,
   resolveGroupCoordinatorRowLabel,
   resolveGroupsListEmptyState,
@@ -41,6 +42,38 @@ describe("isGroupThreadRoute", () => {
       false,
     );
     expect(isGroupThreadRoute({ ...input, threadId: null, projectId: null })).toBe(false);
+  });
+
+  it("lists a mate's task in its linked repository instead of under the mate's Hub", () => {
+    const mateInput = { ...input, mateProjectIds: new Set([GROUP_A]) };
+    expect(isGroupThreadRoute(mateInput)).toBe(false);
+    expect(isMateTaskThread(mateInput)).toBe(true);
+  });
+
+  it("keeps mate threads in Hubs when an ordinary Hub also has them or the mate's Hub is their project", () => {
+    const bothHubs = {
+      ...input,
+      groupProjectIds: new Set([GROUP_A, GROUP_B]),
+      summariesByProjectId: new Map([
+        [GROUP_A, { memberThreadIds: [memberId] }],
+        [GROUP_B, { memberThreadIds: [memberId] }],
+      ]),
+      mateProjectIds: new Set([GROUP_A]),
+    };
+    expect(isGroupThreadRoute(bothHubs)).toBe(true);
+    expect(isMateTaskThread(bothHubs)).toBe(false);
+    const inMateHub = { ...input, projectId: GROUP_A, mateProjectIds: new Set([GROUP_A]) };
+    expect(isGroupThreadRoute(inMateHub)).toBe(true);
+    expect(isMateTaskThread(inMateHub)).toBe(false);
+  });
+
+  it("waits for the mate snapshot before switching a linked worker to Hubs", () => {
+    const loading = { ...input, mateProjectIds: null };
+    expect(isGroupThreadRoute(loading)).toBe(false);
+    expect(isMateTaskThread(loading)).toBe(false);
+    expect(isGroupThreadRoute({ ...loading, projectId: GROUP_A })).toBe(true);
+    expect(isGroupThreadRoute({ ...input, mateProjectIds: new Set([GROUP_A]) })).toBe(false);
+    expect(isGroupThreadRoute({ ...input, mateProjectIds: new Set() })).toBe(true);
   });
 
   it("ignores member indexes for deleted, non-container, or disabled hubs", () => {

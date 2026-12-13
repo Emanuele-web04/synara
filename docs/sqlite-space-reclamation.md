@@ -36,6 +36,22 @@ time is inferred from temporary-fixture tests.
 SQLite documents the [mode-conversion requirement](https://www.sqlite.org/pragma.html#pragma_auto_vacuum)
 and [VACUUM scratch-space requirement](https://www.sqlite.org/lang_vacuum.html).
 
+## First launch after an upgrade
+
+When a migration needs a backup, Synara waits for a durable snapshot before
+changing the database. On macOS, Synara checkpoints the WAL and tries to clone
+the database. It reads the copy sequentially with one reusable buffer of at
+most 4 MiB before SQLite runs `quick_check`. The standalone copy must pass
+validation before publication. Compression can then run in the background.
+If the copy cannot be verified, Synara falls back to the same `VACUUM INTO`
+backup used on Linux and Windows.
+
+During restart recovery the server reads unfinished assistant replies, task
+and checkpoint revert events, and the last provider sequence for affected
+chats. It can fall back to the full thread detail if this read fails. The
+startup screen shows an indicator below the logo after 1.5 seconds while
+Synara waits for the server and the initial chat list.
+
 ## Interrupted upgrades
 
 Synara retries an interrupted migration up to twice using the original backup.

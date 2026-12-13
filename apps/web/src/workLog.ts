@@ -305,6 +305,8 @@ export type WorkLogLiveActivityState =
 
 export interface WorkLogLiveActivity {
   state: WorkLogLiveActivityState;
+  /** Structured ACP operation when the provider only supplies a generic display title. */
+  inspection?: { kind: "read" } | { kind: "search"; pattern: string | null };
   label: string;
   startedAt?: string;
   lastActivityAt: string;
@@ -2818,9 +2820,19 @@ function deriveWorkLogLiveActivity(
   const updatedAt = asTrimmedString(payload?.lastActivityAt);
   const lastActivityAt =
     updatedAt !== null && !Number.isNaN(Date.parse(updatedAt)) ? updatedAt : activity.createdAt;
+  const inspection: WorkLogLiveActivity["inspection"] =
+    data?.kind === "read"
+      ? { kind: "read" }
+      : data?.kind === "search"
+        ? {
+            kind: "search",
+            pattern: asTrimmedString(asRecord(data.rawInput)?.pattern)?.slice(0, 120) ?? null,
+          }
+        : undefined;
 
   return {
     state,
+    ...(inspection ? { inspection } : {}),
     label: entry.toolTitle ?? entry.label,
     lastActivityAt,
     ...(activity.kind === "tool.started" ? { startedAt: activity.createdAt } : {}),
@@ -3322,6 +3334,9 @@ function mergeWorkLogLiveActivity(
   return {
     state: next.state,
     label: next.label || previous.label,
+    ...(next.inspection || previous.inspection
+      ? { inspection: next.inspection ?? previous.inspection }
+      : {}),
     lastActivityAt: next.lastActivityAt,
     ...(startedAt ? { startedAt } : {}),
     ...(next.detail || previous.detail ? { detail: next.detail ?? previous.detail } : {}),
@@ -4775,7 +4790,8 @@ function coalesceAdjacentMessageSegments(entries: TimelineEntry[]): TimelineEntr
   return runs.map((run) => (Array.isArray(run) ? (replacements.get(run) ?? run[0]!) : run));
 }
 
-function startsNewUserTurn(message: ChatMessage): boolean {
+/** Whether a user message opens a turn of its own; a steer continues the running one. */
+export function startsNewUserTurn(message: ChatMessage): boolean {
   return (
     message.role === "user" &&
     // Effective dispatch semantics are recorded before an emulated steer waits

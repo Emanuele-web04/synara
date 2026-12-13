@@ -3,7 +3,8 @@
 //          MessageRow.tsx and Typing.tsx): date separators, the user's bubble on the right in
 //          the mate's color (gray in SynMate's own thread) with its images (they open in the
 //          chat's image viewer), the mate's gray bubbles on the left (no face or name: it is the
-//          mate you are talking to; Copy shows on hover), Reply and React on every message (React
+//          mate you are talking to; Copy shows on hover; the pictures a reply links or embeds as
+//          small previews under it, MateBubble), Reply and React on every message (React
 //          picks one of five quick emoji; the user's emoji sit under the bubble with the mate's,
 //          and a tap on one takes it back), the same on a right-click (MessageMenu: the emoji
 //          row, Reply, Copy of the selection or the whole message), SynMate cards, task cards,
@@ -292,9 +293,15 @@ function ReactButton({
 }
 
 /** A card on the mate's side of the thread: a proposal, an approval, a question. */
-function MateCardRow({ children }: { readonly children: ReactNode }) {
+function MateCardRow({
+  children,
+  close,
+}: {
+  readonly children: ReactNode;
+  readonly close?: boolean;
+}) {
   return (
-    <div className="row row--group row--mate">
+    <div className={close ? "row row--group row--mate row--close" : "row row--group row--mate"}>
       <div className="mate mate--card">{children}</div>
     </div>
   );
@@ -482,7 +489,7 @@ const Row = memo(function Row({
     case "approval":
       // An approval the user answered: its card settled on the answer.
       return (
-        <MateCardRow>
+        <MateCardRow close={close}>
           <ApprovalCard
             approval={row.answered.approval}
             place="chat"
@@ -588,6 +595,8 @@ const Row = memo(function Row({
                 text={row.message.text}
                 threadId={thread}
                 streaming={row.message.streaming}
+                attachments={row.message.attachments}
+                onExpandImage={onExpandImage}
               />
               {settled ? (
                 <div className="mate__actions">
@@ -616,11 +625,14 @@ const Row = memo(function Row({
   }
 });
 
-/** A mate's bubble right under an "earlier messages" capsule or a hand-off's "Message from" line
- * (and its brief): it belongs to that row, so it sits close under it. */
+/** Keep consecutive requests together as a pending approval settles into the transcript. */
+function approvalSitsClose(above: MateThreadRow | null): boolean {
+  return above?.kind === "approval" || above?.kind === "earlier";
+}
 function sitsClose(above: MateThreadRow | null, row: MateThreadRow): boolean {
+  if (row.kind === "approval") return approvalSitsClose(above);
   if (row.kind !== "message" || row.message.role === "user" || above === null) return false;
-  return above.kind === "earlier" || above.kind === "from";
+  return approvalSitsClose(above) || above.kind === "from";
 }
 
 /** The replies a settled turn said before its last one: one quiet capsule on the mate's side,
@@ -772,8 +784,17 @@ export function MessageList({
   readonly bannerTarget: HTMLElement | null;
   readonly onEdges: (edges: TranscriptEdges) => void;
 }) {
-  const { rows, entryAt, answering, step, runningTurnId, stoppedTurnIds, threadId } =
-    useMateThread(mate);
+  const {
+    rows,
+    entryAt,
+    answering,
+    step,
+    activity,
+    continuing,
+    runningTurnId,
+    stoppedTurnIds,
+    threadId,
+  } = useMateThread(mate, slot.hasPendingTurn);
   // The user's bubbles take the mate's colour; SynMate's chat keeps the app's grey bubble.
   const tint = userBubbleTint(mate);
   const approval = slot.pendingApprovals[0] ?? null;
@@ -924,7 +945,7 @@ export function MessageList({
           return row.key === newKey ? [<NewDivider key="new-divider" />, shown] : [shown];
         })}
         {approval ? (
-          <MateCardRow>
+          <MateCardRow close={approvalSitsClose(previousShown)}>
             <ApprovalCard
               key={approval.requestId}
               approval={approval}
@@ -944,7 +965,15 @@ export function MessageList({
             <QuestionCard pending={slot.pendingUserInput} />
           </MateCardRow>
         ) : null}
-        {answering && approval === null && !asking ? <Typing mate={mate} step={step} /> : null}
+        {answering && approval === null && !asking ? (
+          <Typing
+            key={threadId}
+            mate={mate}
+            step={step}
+            activity={activity}
+            continuing={continuing}
+          />
+        ) : null}
       </Transcript>
       {messageMenu.target ? (
         <MessageMenu

@@ -18,6 +18,7 @@ import { Input } from "./ui/input";
 import { useTranslation } from "~/i18n";
 
 export interface RenameDialogProps {
+  children?: React.ReactNode;
   open: boolean;
   title: string;
   description?: string | undefined;
@@ -52,6 +53,7 @@ export function RenameDialog({
   inputType,
   isValueValid,
   onOpenChange,
+  children,
   onSave,
 }: RenameDialogProps) {
   const { t } = useTranslation();
@@ -79,7 +81,9 @@ export function RenameDialog({
           isValueValid={isValueValid}
           onOpenChange={onOpenChange}
           onSave={onSave}
-        />
+        >
+          {children}
+        </RenameDialogForm>
       </DialogPopup>
     </Dialog>
   );
@@ -95,8 +99,10 @@ function RenameDialogForm({
   inputType,
   isValueValid,
   onOpenChange,
+  children,
   onSave,
 }: {
+  children?: React.ReactNode;
   inputLabel: string;
   initialValue: string;
   allowEmpty: boolean;
@@ -165,6 +171,7 @@ function RenameDialogForm({
               }
             }}
           />
+          {children}
         </form>
       </DialogPanel>
       <DialogFooter>

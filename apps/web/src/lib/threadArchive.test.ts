@@ -18,6 +18,16 @@ describe("threadArchive client helpers", () => {
     expect(dispatchCommand).toHaveBeenCalledWith(
       expect.objectContaining({ type: "thread.archive", threadId: THREAD_ID }),
     );
+    expect(dispatchCommand.mock.calls[0]).not.toHaveProperty([0, "includeAgentCreatedChildren"]);
+  });
+  it("asks the server to take agent-created children along only when requested", async () => {
+    const dispatchCommand = vi.fn(async () => ({ sequence: 7 }));
+    await archiveThreadFromClient({ dispatchCommand }, THREAD_ID, {
+      includeAgentCreatedChildren: true,
+    });
+    expect(dispatchCommand).toHaveBeenCalledWith(
+      expect.objectContaining({ threadId: THREAD_ID, includeAgentCreatedChildren: true }),
+    );
   });
   it("recognizes the already-unarchived invariant returned by the server", () => {
     // Build the message from the shared marker so this stays coupled to the

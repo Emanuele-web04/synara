@@ -1,6 +1,5 @@
-// The main SynMate routes instead of working: its prompt tells it to hand fitting work to a mate
-// and say who is on it in one line, and the report it gets back asks for one short recap. The
-// chat then reads in order: the request, the one-line status, the hand-off, the report, the recap.
+// A named hand-off gets one status and one recap in SynMate. The original answer lives in
+// the specialist's chat, and its report reaches SynMate as internal context.
 import { REPORT, expect, test } from "./mates.ts";
 
 test("The main SynMate hands the work to a mate, posts a one-line status, then one recap", async ({
@@ -35,7 +34,7 @@ test("The main SynMate hands the work to a mate, posts a one-line status, then o
   });
 
   await mates.open();
-  await mates.send("ROUTE-1 add a button to the web app");
+  await mates.send(`ROUTE-1 add a button to the web app. Ask ${frontend.name} to do it.`);
   const recap = screen.getByText("Recap: ROUTE-1 button added, ready for review.").last();
   await expect(recap).toBeVisible({ timeout: 120_000 });
   await app.screenshot("main-routes");
@@ -51,8 +50,8 @@ test("The main SynMate hands the work to a mate, posts a one-line status, then o
     );
   expect(request, "the main SynMate never saw the request").toBeTruthy();
   const contract = request!.text ?? "";
-  expect(contract).toContain("hand it to that mate with synara_mate_delegate");
-  expect(contract).toContain("do not start that work as your own task");
+  expect(contract).toContain("Act in this chat by default");
+  expect(contract).toContain("Delegate with synara_mate_delegate");
   expect(contract).toContain("Say who is on it in one line");
   expect(contract).toContain(`${frontend.id} · ${frontend.name} · Builds the web UI`);
 
@@ -77,14 +76,16 @@ test("The main SynMate hands the work to a mate, posts a one-line status, then o
   expect(reports[0]!.text).toContain("ROUTE-1 result: the button is in place.");
   expect(reports[0]!.text).toContain("one short recap of the outcome (at most 3 lines");
 
-  // The chat reads top to bottom: status, hand-off, report, recap.
+  // SynMate shows the hand-off and recap. The report itself is internal.
   const status = screen.getByText(`${frontend.name} is on it.`).last();
   const baton = browser.locator(".handoff").filter({ hasText: frontend.name }).last();
-  const report = browser.locator(".report-reply").filter({ hasText: frontend.name });
-  await expect(report).toHaveCount(1);
+  const answer = browser
+    .locator(".thread [data-message]")
+    .filter({ hasText: "ROUTE-1 result: the button is in place." });
+  await expect(answer).toHaveCount(0);
   // Document order of the first element matching each [selector, text]; a null selector means
   // the innermost element holding the text (a mate's name is its own element inside the line).
-  const [statusAt, batonAt, reportAt, recapAt] = (await browser.evaluate(
+  const [statusAt, batonAt, recapAt] = (await browser.evaluate(
     (targets: Array<[string | null, string]>) => {
       const all = [...document.querySelectorAll("body *")];
       return targets.map(([selector, text]) =>
@@ -100,17 +101,17 @@ test("The main SynMate hands the work to a mate, posts a one-line status, then o
     [
       [null, `${frontend.name} is on it.`],
       [".handoff", frontend.name],
-      [".report-reply", frontend.name],
       [null, "Recap: ROUTE-1 button added"],
     ] as never,
   )) as number[];
-  const order = { status: statusAt!, baton: batonAt!, report: reportAt!, recap: recapAt! };
+  const order = { status: statusAt!, baton: batonAt!, recap: recapAt! };
   await expect(status).toBeVisible();
   await expect(baton).toBeVisible();
   expect(order.status).toBeGreaterThanOrEqual(0);
   expect(order.status).toBeLessThan(order.baton);
-  expect(order.baton).toBeLessThan(order.report);
-  expect(order.report).toBeLessThan(order.recap);
+  expect(order.baton).toBeLessThan(order.recap);
   // The recap is the last thing SynMate said, and it said it once.
   await expect(screen.getByText("Recap: ROUTE-1 button added, ready for review.")).toHaveCount(1);
+  await mates.open(frontend);
+  await expect(answer).toBeVisible();
 });

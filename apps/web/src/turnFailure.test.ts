@@ -6,6 +6,7 @@ import {
 import { describe, expect, it } from "vitest";
 import { applyOrchestrationEvents } from "./storeEventReducer";
 import { normalizeThreadFromReadModel } from "./storeNormalization";
+import { applyShellEvent } from "./storeProjection";
 import {
   makeActivity,
   makeDomainEvent,
@@ -344,5 +345,30 @@ describe("edit-and-resend after a turn fails before output", () => {
       assistantMessageId: null,
       pendingMessageId: promptId,
     });
+  });
+
+  it("takes the request link from a shell update that changes nothing else on the turn", () => {
+    // A client that attached after the turn-start request saw the turn start and
+    // fail live, so its latestTurn has no link until the shell stream brings it.
+    const latestTurn = {
+      turnId,
+      state: "error" as const,
+      requestedAt: failure.createdAt,
+      startedAt: failure.createdAt,
+      completedAt: completed.createdAt,
+      assistantMessageId: null,
+    };
+    const initial = makeThread({ messages: [prompt], latestTurn });
+    const state = applyShellEvent(makeState(initial), {
+      kind: "thread-upserted",
+      thread: makeReadModelThread({
+        messages: [prompt],
+        latestTurn: { ...latestTurn, pendingMessageId: promptId },
+      }),
+      sequence: 20,
+    });
+    const thread = threadsOf(state)[0]!;
+    expect(thread.latestTurn?.pendingMessageId).toBe(promptId);
+    expect(editTarget(thread)).toMatchObject({ editable: true, removedTurnIds: [turnId] });
   });
 });
