@@ -2,7 +2,7 @@
 // Purpose: Covers Sidebar pin races, archive/Done navigation, undo, and batch deletion.
 // Layer: Web hook tests
 
-import { ProjectId, ThreadId } from "@synara/contracts";
+import { ProjectId, ThreadId, TurnId } from "@synara/contracts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // These fixtures invoke the hook directly with a slot-based React harness.
@@ -256,6 +256,8 @@ function render(
     threadsHydrated?: boolean;
     archiveDeletesOrphanedWorktree?: boolean;
     confirmThreadArchive?: boolean;
+    confirmThreadDelete?: boolean;
+    nestAgentCreatedThreads?: boolean;
     sidebarTreeThreads?: readonly SidebarThreadSummary[];
     filterThreadsToActiveSpace?: Parameters<
       typeof useSidebarThreadActions
@@ -268,7 +270,8 @@ function render(
     appSettings: {
       archiveDeletesOrphanedWorktree: overrides.archiveDeletesOrphanedWorktree ?? false,
       confirmThreadArchive: overrides.confirmThreadArchive ?? false,
-      confirmThreadDelete: false,
+      confirmThreadDelete: overrides.confirmThreadDelete ?? false,
+      nestAgentCreatedThreads: overrides.nestAgentCreatedThreads ?? false,
       sidebarThreadAttentionFirst: true,
       sidebarThreadSortOrder: "updated_at",
     },
@@ -1226,6 +1229,186 @@ describe("useSidebarThreadActions", () => {
     expect(harness.navigate).toHaveBeenCalledWith(
       expect.objectContaining({ params: { threadId: outsideId } }),
     );
+  });
+
+  describe("agent-created children", () => {
+    const CHILD_ID = ThreadId.makeUnsafe("thread-created-child");
+    const GRANDCHILD_ID = ThreadId.makeUnsafe("thread-created-grandchild");
+
+    // A finished thread `creatorId` created through Synara tools.
+    function createdBy(
+      id: ThreadId,
+      creatorId: ThreadId,
+      overrides: Partial<SidebarThreadSummary> = {},
+    ) {
+      return makeThread(id, {
+        creationSource: "synara_mcp",
+        sourceThreadId: creatorId,
+        latestTurn: {
+          turnId: TurnId.makeUnsafe(`turn-${id}`),
+          state: "completed",
+          requestedAt: "2026-07-24T00:00:00.000Z",
+          startedAt: "2026-07-24T00:00:00.000Z",
+          completedAt: "2026-07-24T00:00:00.000Z",
+          assistantMessageId: null,
+        },
+        // More recent than the fallback, so only the cascade keeps focus off it.
+        latestHumanMessageAt: "2026-07-24T00:00:00.000Z",
+        latestUserMessageAt: "2026-07-24T00:00:00.000Z",
+        ...overrides,
+      });
+    }
+
+    it("archives nested children with their creator and keeps focus off them", async () => {
+      sidebarThreads = [
+        makeThread(THREAD_ID),
+        makeThread(FALLBACK_ID),
+        createdBy(CHILD_ID, THREAD_ID),
+        createdBy(GRANDCHILD_ID, CHILD_ID),
+      ];
+
+      await render({ routeThreadId: THREAD_ID, nestAgentCreatedThreads: true }).archiveThread(
+        THREAD_ID,
+      );
+
+      expect(harness.archiveThread).toHaveBeenCalledWith(expect.anything(), THREAD_ID, {
+        includeAgentCreatedChildren: true,
+      });
+      expect(harness.navigate).toHaveBeenCalledWith(
+        expect.objectContaining({ params: { threadId: FALLBACK_ID } }),
+      );
+    });
+
+    it("leaves children alone when the sidebar does not nest them", async () => {
+      sidebarThreads = [
+        makeThread(THREAD_ID),
+        makeThread(FALLBACK_ID),
+        createdBy(CHILD_ID, THREAD_ID),
+      ];
+
+      await render({ routeThreadId: THREAD_ID }).archiveThread(THREAD_ID);
+
+      expect(harness.archiveThread).toHaveBeenCalledWith(expect.anything(), THREAD_ID, {
+        includeAgentCreatedChildren: false,
+      });
+      expect(harness.navigate).toHaveBeenCalledWith(
+        expect.objectContaining({ params: { threadId: CHILD_ID } }),
+      );
+    });
+
+    it("counts the children the archive takes in its confirmation and Undo toast", async () => {
+      sidebarThreads = [
+        makeThread(THREAD_ID),
+        createdBy(CHILD_ID, THREAD_ID),
+        createdBy(GRANDCHILD_ID, CHILD_ID),
+        // Stays out of the archive: a Kanban draft never ran a turn.
+        createdBy(ThreadId.makeUnsafe("thread-kanban-draft"), THREAD_ID, { latestTurn: null }),
+        makeThread(FALLBACK_ID),
+      ];
+
+      await render({
+        confirmThreadArchive: true,
+        nestAgentCreatedThreads: true,
+      }).confirmAndArchiveThread(THREAD_ID);
+
+      expect(harness.confirm.mock.calls[0]?.[0]).toContain(
+        `Archive thread "${THREAD_ID}" and its 2 child threads?`,
+      );
+      expect(harness.toast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            archiveUndo: expect.objectContaining({ message: "Archived with 2 child threads" }),
+          }),
+        }),
+      );
+    });
+
+    it("keeps the plain confirmation and Undo toast when no child goes along", async () => {
+      sidebarThreads = [
+        makeThread(THREAD_ID),
+        createdBy(CHILD_ID, THREAD_ID, { isPinned: true }),
+        makeThread(FALLBACK_ID),
+      ];
+
+      await render({
+        confirmThreadArchive: true,
+        nestAgentCreatedThreads: true,
+      }).confirmAndArchiveThread(THREAD_ID);
+
+      expect(harness.confirm.mock.calls[0]?.[0]).toContain(`Archive thread "${THREAD_ID}"?`);
+      const undoToast = harness.toast.mock.calls.at(-1)?.[0] as {
+        data: { archiveUndo: { message?: string } };
+      };
+      expect(undoToast.data.archiveUndo.message).toBeUndefined();
+    });
+
+    it("deletes the chosen children deepest first, then their creator", async () => {
+      sidebarThreads = [
+        makeThread(THREAD_ID),
+        createdBy(CHILD_ID, THREAD_ID),
+        createdBy(GRANDCHILD_ID, CHILD_ID),
+        makeThread(FALLBACK_ID),
+      ];
+      const controller = render();
+      // Bypasses the shared harness, which always reports THREAD_ID as deleted.
+      harness.activeThreadDelete.mockImplementation(async () => {});
+
+      await controller.confirmAndDeleteThread(THREAD_ID, {
+        childThreadIds: [CHILD_ID, GRANDCHILD_ID],
+      });
+
+      const deletions = harness.activeThreadDelete.mock.calls.map(
+        (call) =>
+          call[0] as {
+            threadId: ThreadId;
+            deletedThreadIds: ReadonlySet<ThreadId>;
+            reconcileDeletedThread: boolean;
+          },
+      );
+      expect(deletions.map((input) => input.threadId)).toEqual([
+        GRANDCHILD_ID,
+        CHILD_ID,
+        THREAD_ID,
+      ]);
+      expect(deletions.every((input) => input.reconcileDeletedThread === false)).toBe(true);
+      expect([...deletions[0]!.deletedThreadIds]).toEqual([GRANDCHILD_ID, CHILD_ID, THREAD_ID]);
+      expect(harness.reconcileDeletedThreads).toHaveBeenCalledWith(
+        expect.objectContaining({ threadIds: [GRANDCHILD_ID, CHILD_ID, THREAD_ID] }),
+      );
+    });
+
+    it("names the children in the delete confirmation", async () => {
+      sidebarThreads = [makeThread(THREAD_ID), createdBy(CHILD_ID, THREAD_ID)];
+      harness.confirm.mockResolvedValue(false);
+
+      await render({ confirmThreadDelete: true }).confirmAndDeleteThread(THREAD_ID, {
+        childThreadIds: [CHILD_ID],
+      });
+
+      expect(harness.confirm.mock.calls[0]?.[0]).toContain(
+        `Delete thread "${THREAD_ID}" and its 1 child thread?`,
+      );
+      expect(harness.activeThreadDelete).not.toHaveBeenCalled();
+    });
+
+    it("archives children before their creators in a project bulk archive", async () => {
+      sidebarThreads = [
+        makeThread(THREAD_ID),
+        createdBy(CHILD_ID, THREAD_ID),
+        createdBy(GRANDCHILD_ID, CHILD_ID),
+        makeThread(FALLBACK_ID),
+      ];
+
+      await render({ nestAgentCreatedThreads: true }).archiveAllThreadsInProject(PROJECT_ID);
+
+      expect(harness.archiveThread.mock.calls.map((call) => call[1])).toEqual([
+        GRANDCHILD_ID,
+        CHILD_ID,
+        THREAD_ID,
+        FALLBACK_ID,
+      ]);
+      expect(harness.toast).toHaveBeenCalledWith(expect.objectContaining({ type: "success" }));
+    });
   });
 
   it.each(["archive", "done"] as const)(

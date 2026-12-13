@@ -32,7 +32,10 @@ import {
   deriveAssociatedWorktreeMetadataPatch,
   workspaceRootsEqual,
 } from "@synara/shared/threadWorkspace";
-import { collectSubagentDescendants } from "@synara/shared/threadHierarchy";
+import {
+  collectArchivedWithThread,
+  collectRestoredWithThread,
+} from "@synara/shared/threadHierarchy";
 import {
   findPullRequestLink,
   linkPullRequest,
@@ -1935,12 +1938,16 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
       });
       const occurredAt = nowIso();
       // Subagent threads are only reachable through their parent, so archiving a
-      // thread archives its still-active subagent subtree with it. The commanded
-      // thread goes last: the command receipt records the final event's aggregate.
-      const subagentThreadIds = collectSubagentDescendants(readModel.threads, command.threadId)
-        .filter((thread) => thread.deletedAt === null && (thread.archivedAt ?? null) === null)
-        .map((thread) => thread.id);
-      return [...subagentThreadIds, command.threadId].flatMap(
+      // thread archives its still-active subagent subtree with it. A user archive
+      // also takes the idle agent-created children the sidebar nests under it. The
+      // commanded thread goes last: the command receipt records the final event's
+      // aggregate.
+      const familyThreadIds = collectArchivedWithThread(
+        readModel.threads,
+        command.threadId,
+        command.includeAgentCreatedChildren === true,
+      ).map((thread) => thread.id);
+      return [...familyThreadIds, command.threadId].flatMap(
         (threadId): Array<Omit<OrchestrationEvent, "sequence">> => {
           const review = readModel.threads.find(
             (entry) => entry.id === threadId,
@@ -1985,12 +1992,12 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
       });
       const occurredAt = nowIso();
       // Restoring a parent brings back the subagent subtree that was archived with
-      // it. The commanded thread goes last: the command receipt records the final
-      // event's aggregate.
-      const subagentThreadIds = collectSubagentDescendants(readModel.threads, command.threadId)
-        .filter((thread) => thread.deletedAt === null && (thread.archivedAt ?? null) !== null)
-        .map((thread) => thread.id);
-      return [...subagentThreadIds, command.threadId].map(
+      // it, and the agent-created children its archive took along. The commanded
+      // thread goes last: the command receipt records the final event's aggregate.
+      const familyThreadIds = collectRestoredWithThread(readModel.threads, command.threadId).map(
+        (thread) => thread.id,
+      );
+      return [...familyThreadIds, command.threadId].map(
         (threadId): Omit<OrchestrationEvent, "sequence"> => ({
           ...withEventBase({
             aggregateKind: "thread",

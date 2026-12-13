@@ -7,6 +7,7 @@ import {
   isThreadActivelyWorking,
   resolveGroupCoordinatorStatus,
   resolveGroupThreadState,
+  threadHasInFlightTurn,
   type GroupThreadStateThread,
 } from "./groupThreadState";
 
@@ -251,6 +252,28 @@ describe("resolveGroupCoordinatorStatus", () => {
 });
 
 describe("session helpers", () => {
+  it("reads an in-flight turn from server sessions and from the web's display sessions", () => {
+    const idle = { session: { status: "ready" }, latestTurn: { state: "completed" } };
+    expect(threadHasInFlightTurn(idle)).toBe(false);
+    expect(threadHasInFlightTurn({ ...idle, session: { status: "starting" } })).toBe(true);
+    expect(threadHasInFlightTurn({ ...idle, latestTurn: { state: "running" } })).toBe(true);
+    expect(
+      threadHasInFlightTurn({ ...idle, session: { status: "ready", activeTurnId: "turn-1" } }),
+    ).toBe(true);
+    // An errored session keeps its failed turn id for attribution only.
+    expect(
+      threadHasInFlightTurn({ ...idle, session: { status: "error", activeTurnId: "turn-1" } }),
+    ).toBe(false);
+    // The web's display phase defers to the orchestration status it carries.
+    expect(
+      threadHasInFlightTurn({
+        ...idle,
+        session: { status: "ready", orchestrationStatus: "running" },
+      }),
+    ).toBe(true);
+    expect(threadHasInFlightTurn({ session: null, latestTurn: null })).toBe(false);
+  });
+
   it("lets a missing session answer pending requests", () => {
     expect(canSessionAnswerPendingRequests(null)).toBe(true);
     expect(canSessionAnswerPendingRequests({ status: "closed" })).toBe(false);

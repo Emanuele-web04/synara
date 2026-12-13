@@ -12,7 +12,12 @@ import {
 import { isGroupThreadRoute } from "./SidebarGroupsSurface.logic";
 import { isSidechatThread } from "@synara/shared/sidechatThread";
 import { t } from "~/i18n";
-import { collectSubagentDescendants } from "@synara/shared/threadHierarchy";
+import {
+  collectArchivedWithThread,
+  collectSubagentDescendants,
+  collectThreadFamilyDescendants,
+  isAgentCreatedChildThread,
+} from "@synara/shared/threadHierarchy";
 import { resolveThreadEnvironmentMode } from "@synara/shared/threadEnvironment";
 import { isWorkspaceRootWithin, workspaceRootsEqual } from "@synara/shared/threadWorkspace";
 import type { SidebarProjectSortOrder, SidebarThreadSortOrder } from "../appSettings";
@@ -357,14 +362,7 @@ export type SidebarProjectEntry = {
   guideContinues?: readonly boolean[];
 };
 
-function isAgentCreatedChild(thread: SidebarThreadSummary): boolean {
-  return (
-    thread.creationSource === "synara_mcp" &&
-    thread.sourceThreadId !== null &&
-    thread.sourceThreadId !== undefined &&
-    thread.sourceThreadId !== thread.id
-  );
-}
+const isAgentCreatedChild = isAgentCreatedChildThread;
 
 /** Splits nested entries into runs of a top-level row plus its visible descendants. */
 export function groupSidebarThreadFamilies(
@@ -533,6 +531,47 @@ export function agentCreatedAncestorIds(
     current = byId.get(parentId);
   }
   return ancestors;
+}
+
+/**
+ * Agent-created descendants the sidebar nests under a thread, nearest first: in their
+ * creator's project and not in `detachedIds` (pinned rows sit in Pinned instead).
+ */
+export function collectNestedChildThreads(
+  threadId: ThreadId,
+  threads: readonly SidebarThreadSummary[],
+  detachedIds: ReadonlySet<ThreadId> = new Set(),
+): SidebarThreadSummary[] {
+  return collectThreadFamilyDescendants(
+    threads,
+    threadId,
+    (child, creator) => child.projectId === creator.projectId && !detachedIds.has(child.id),
+  ).filter(isAgentCreatedChild);
+}
+
+/** Nested child threads a user archive of `threadId` takes along, by the server's own rule. */
+export function collectChildThreadsArchivedWith(
+  threadId: ThreadId,
+  threads: readonly SidebarThreadSummary[],
+): SidebarThreadSummary[] {
+  return collectArchivedWithThread(threads, threadId, true).filter(isAgentCreatedChild);
+}
+
+/**
+ * Orders thread ids so each agent-created child comes before the threads that created it.
+ * A creator's archive takes its idle children along, so a batch that archives the creator
+ * first would then fail on children that are already archived.
+ */
+export function orderAgentCreatedChildrenFirst(
+  threadIds: readonly ThreadId[],
+  threads: readonly SidebarThreadSummary[],
+): ThreadId[] {
+  const depthById = new Map(
+    threadIds.map((threadId) => [threadId, agentCreatedAncestorIds(threadId, threads).length]),
+  );
+  return threadIds.toSorted(
+    (left, right) => (depthById.get(right) ?? 0) - (depthById.get(left) ?? 0),
+  );
 }
 
 export type SidebarThreadHoverAnchorScope = "pinned" | "chat" | "project" | "activity";
