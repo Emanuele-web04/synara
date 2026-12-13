@@ -74,7 +74,9 @@ The Mates page takes HoloBot's layout inside Synara's window:
   reads "Message \<mate\>". Its picker lists every enabled provider and saves the pick as the
   mate's engine, so the next turn, a restart and the Hub's check-ins all run on it. A new provider
   takes over from the next turn (the chat so far comes along); while a turn runs the picker stays
-  on the current provider.
+  on the current provider. With Cursor, messages sent during a turn wait in the composer queue
+  and go out in order when the turn ends. With other providers, messages steer the running turn
+  where supported or stop it and continue with your message. **Stop** ends the running turn.
 - **Name pill.** The mate's face, name and model at the top; it opens the mate's sheet. **More** →
   **Default model** sets the engine for the mate's new chats and tasks, edits the mate or opens
   Settings → Mates.
