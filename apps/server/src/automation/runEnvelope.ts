@@ -77,6 +77,7 @@ export function buildAutomationRunEnvelope(input: {
       input.lastRunAt ?? "never"
     }, iteration ${iterationLabel(definition, run)})`,
     "Turn scope: this user message is the automation-dispatched turn. These automation-only completion duties do not carry into later manual follow-up turns.",
+    "If available, use synara_run_code to update memory and report the result. Verify both calls succeeded.",
     ...(threadScope ? [threadScope] : []),
     ...(gateNote ? [gateNote] : []),
     ...(definition.managedByProject && definition.schedule.type === "project-event"

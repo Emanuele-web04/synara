@@ -46,6 +46,7 @@ export class SecretRequestGate {
     readonly threadId: string;
     readonly useSecret: UseSecret;
     readonly timeoutMs: number;
+    readonly onApprovalWait?: ((decision: Promise<unknown>) => void) | undefined;
     readonly signal: AbortSignal;
     readonly publish: (requestId: string) => Promise<void>;
     readonly onSettled: (requestId: string, status: SecretRequestStatus) => Promise<void>;
@@ -90,6 +91,7 @@ export class SecretRequestGate {
     let outcome: SecretRequestOutcome = { status: "cancelled" };
     try {
       await input.publish(requestId);
+      input.onApprovalWait?.(answered);
       outcome = await answered;
       return outcome;
     } finally {

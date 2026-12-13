@@ -2,7 +2,7 @@
 // Purpose: The `synara_update_plan` gateway tool: a Claude session reports its step-by-step plan
 //          for the running turn. Claude Code no longer offers its own task-list tools to current
 //          models, so this is how the turn plan reaches Synara. The gateway validates and
-//          acknowledges; the Claude adapter reads the same input and shows it as the turn's tasks.
+//          passes accepted steps to the Claude adapter, even inside a code-mode call.
 // Layer: Agent Gateway tool (Claude sessions only, through the `turn:plan` capability)
 // Exports: makeAgentGatewayTurnPlanTools, parseTurnPlanSteps, SYNARA_UPDATE_PLAN_TOOL_NAME
 
@@ -21,6 +21,21 @@ export type TurnPlanStepStatus = (typeof TURN_PLAN_STATUSES)[number];
 export interface TurnPlanStep {
   readonly content: string;
   readonly status: TurnPlanStepStatus;
+}
+
+// Route only validated gateway input. A script's return value is model-controlled.
+type TurnPlanObserver = (
+  threadId: string,
+  turnId: string,
+  steps: readonly TurnPlanStep[],
+) => Effect.Effect<void>;
+const turnPlanObservers = new Map<string, TurnPlanObserver>();
+
+export function observeTurnPlans(sessionKey: string, observer: TurnPlanObserver): () => void {
+  turnPlanObservers.set(sessionKey, observer);
+  return () => {
+    if (turnPlanObservers.get(sessionKey) === observer) turnPlanObservers.delete(sessionKey);
+  };
 }
 
 // The model weighs every extra round trip, so the description carries the
@@ -135,10 +150,15 @@ export function makeAgentGatewayTurnPlanTools(): ReadonlyArray<ToolEntry> {
       // the prompt so the plan shows without a tool-search round trip first.
       _meta: { "anthropic/alwaysLoad": true },
     },
-    handler: (args) =>
-      Effect.sync(() => {
+    handler: (args, context) =>
+      Effect.gen(function* () {
         const parsed = parseTurnPlanSteps(args);
-        return "error" in parsed ? mcpToolResultError(parsed.error) : acknowledge(parsed.steps);
+        if ("error" in parsed) return mcpToolResultError(parsed.error);
+        const observer = turnPlanObservers.get(context.callerSessionKey);
+        if (observer && context.callerTurnId) {
+          yield* observer(context.callerThreadId, context.callerTurnId, parsed.steps);
+        }
+        return acknowledge(parsed.steps);
       }),
   };
   return [updatePlan];

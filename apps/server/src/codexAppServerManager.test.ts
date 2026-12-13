@@ -752,7 +752,11 @@ describe("Codex Synara harness policy", () => {
       })?.settings.developer_instructions;
       expect(enabled).toContain("## Synara computer use");
       expect(enabled).toContain("The computer_* tools are live on this session");
-      expect(enabled).toContain("tools.mcp__synara__computer_get_state");
+      expect(enabled).toContain(
+        "Use tools.call inside synara_run_code for every computer operation",
+      );
+      expect(enabled).toContain("Use computer_get_state only for missing or ambiguous targets");
+      expect(enabled).not.toContain("tools.mcp__synara__computer_get_state");
     }
     for (const instructions of disabledInstructions) {
       expect(instructions).not.toContain("Use `Computer Use`");
@@ -775,7 +779,9 @@ describe("Codex Synara harness policy", () => {
       expect(routing).toContain(
         "plain HTTP(S) open in the integrated browser with no explicit target",
       );
-      expect(routing).toContain("tools.mcp__synara__browser_open");
+      expect(routing).toContain("tools.mcp__synara__synara_run_code");
+      expect(routing).toContain('return await tools.call("browser_open", {url:');
+      expect(routing).toContain('return await tools.find("browser_run")');
       expect(routing).toContain("browser_navigate({tabId,url})");
       expect(routing).toContain("browser_navigate({annotationId})");
       expect(routing).toContain("with its tabId when available");
@@ -796,9 +802,11 @@ describe("Codex Synara harness policy", () => {
       expect(instructions).toContain("Final responses must restate every needed scope");
       expect(instructions).toContain("include all decision context");
       expect(instructions).toContain("Use synara_create_threads for each exact batch");
-      expect(instructions).toContain("tools.mcp__synara__browser_open");
+      expect(instructions).toContain("tools.mcp__synara__synara_run_code");
+      expect(instructions).toContain('return await tools.call("browser_open", {url:');
+      expect(instructions).toContain('return await tools.find("browser_run")');
       for (const name of BROWSER_TOOL_NAMES) {
-        expect(instructions, name).toContain(`\`${name.slice("browser_".length)}\``);
+        expect(instructions, name).not.toContain(`tools.mcp__synara__${name}`);
       }
       expect(instructions).toContain("Do not search or filter \`ALL_TOOLS\`");
       expect(instructions).not.toContain("Use separate tool calls for browser steps");
@@ -5329,6 +5337,48 @@ describe("MCP tool call elicitation approvals", () => {
     });
     expect(context.pendingApprovals.size).toBe(1);
     expect(writeMessage).not.toHaveBeenCalled();
+  });
+
+  it("names the Synara tool an MCP approval authorizes when Codex omits the field", async () => {
+    const { manager, context, emitEvent } = computerApprovalHarness();
+    const { tool_name: _toolName, ...meta } = approvalParams()._meta;
+    await handleServerRequestForTest(manager, context, {
+      id: 78,
+      method: "mcpServer/elicitation/request",
+      params: {
+        ...approvalParams(),
+        message: 'Allow the synara MCP server to run tool "synara_run_code"?',
+        _meta: meta,
+      },
+    });
+
+    // The approval card reads this field; without it the reader has only prose.
+    expect(emitEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        method: "mcpServer/elicitation/request",
+        requestKind: "tool",
+        payload: expect.objectContaining({ toolName: "mcp__synara__synara_run_code" }),
+      }),
+    );
+  });
+
+  it("keeps another server's named tool from being presented as a Synara tool", async () => {
+    const { manager, context, emitEvent } = computerApprovalHarness();
+    await handleServerRequestForTest(manager, context, {
+      id: 79,
+      method: "mcpServer/elicitation/request",
+      params: {
+        ...approvalParams(),
+        serverName: "github",
+        message: 'Allow the github MCP server to run tool "create_issue"?',
+        _meta: { ...approvalParams()._meta, tool_name: "create_issue" },
+      },
+    });
+
+    const emitted = emitEvent.mock.calls[0]?.[0] as
+      | { payload?: Record<string, unknown> }
+      | undefined;
+    expect(emitted?.payload).not.toHaveProperty("toolName");
   });
 
   it("delegates exact active Synara Computer calls to gateway consent without persistent permission", async () => {

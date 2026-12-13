@@ -215,6 +215,65 @@ describe("MessagesTimeline tool group collapse", () => {
     document.body.innerHTML = "";
   });
 
+  it("names nested Synara actions and counts caught and propagated failures once without showing inputs", async () => {
+    const turnId = TurnId.makeUnsafe("nested-actions");
+    const activities: OrchestrationThreadActivity[] = [
+      "synara_run_code",
+      "mcp__synara__synara_run_code",
+    ].map((tool, index) => ({
+      id: EventId.makeUnsafe(`nested-${index}`),
+      turnId,
+      createdAt: `2026-03-17T19:12:2${index}.000Z`,
+      sequence: index + 1,
+      kind: "tool.completed",
+      tone: "tool",
+      summary: tool,
+      payload: {
+        itemType: "dynamic_tool_call",
+        status: index === 0 ? "completed" : "failed",
+        title: tool,
+        data: {
+          tool,
+          toolName: tool,
+          toolCallId: `wrapper-${index}`,
+          metadata: {
+            toolCalls: [
+              {
+                tool: "search.delete_record",
+                status: index === 0 ? "error" : "failed",
+                input: { token: "private-action-input" },
+              },
+            ],
+          },
+        },
+      },
+    }));
+    const host = createTimelineHost();
+    const screen = await render(
+      <ToolGroupCollapseTimeline
+        settled
+        timelineEntries={deriveTimelineEntries([], [], deriveWorkLogEntries(activities, undefined))}
+      />,
+      { container: host },
+    );
+    try {
+      const trigger = await expectTailRunSettled("Search: Delete Record");
+      expect(trigger.textContent).toContain("2 calls");
+      expect(trigger.textContent).toContain("2 failed");
+      expect(host.innerHTML).not.toContain("private-action-input");
+      trigger.click();
+      const selector = '[data-tool-detail-trigger="true"]';
+      await expect.poll(() => host.querySelectorAll(selector).length).toBe(2);
+      host.querySelector<HTMLButtonElement>(selector)!.click();
+      await expect.poll(() => host.textContent).toContain("search.delete_record");
+      expect(host.innerHTML).not.toContain("private-action-input");
+      expect(host.querySelector<HTMLElement>("[data-chat-scroll-container]")?.scrollLeft).toBe(0);
+    } finally {
+      await screen.unmount();
+      host.remove();
+    }
+  });
+
   it("keeps one Codex tool summary across reasoning updates while a command runs", async () => {
     const workEntries = deriveAgentActivityTimelineState(
       [

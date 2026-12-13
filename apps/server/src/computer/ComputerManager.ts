@@ -476,6 +476,10 @@ export class ComputerManager {
     return this.backend.agentDialect ?? "linux";
   }
 
+  get aimedWindowId(): string | undefined {
+    return this.backend.aimedWindowId;
+  }
+
   get supportsFocusNeutralSemanticText(): boolean {
     return this.backend.focusNeutralSemanticText === true;
   }

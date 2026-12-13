@@ -89,12 +89,14 @@ export function makeComputerForegroundConsent(options: ComputerForegroundConsent
     const before = await options.loadMessages(context.callerThreadId);
     if (before === undefined) return "cancelled";
     const beforeMessageId = lastUserRowId(before);
-    const outcome = await options.gate.requestForegroundTask({
+    const decision = options.gate.requestForegroundTask({
       threadId: context.callerThreadId,
       turnId: context.callerTurnId,
       signal,
       publish: options.publish(name, args, context),
     });
+    context.onApprovalWait?.(decision);
+    const outcome = await decision;
     if (outcome !== "accept") return outcome === "decline" ? "declined" : "cancelled";
     const messages = await options.loadMessages(context.callerThreadId);
     if (messages === undefined || computerForegroundScopeChangedSince(messages, beforeMessageId))

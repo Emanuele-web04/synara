@@ -432,6 +432,9 @@ export function renderMateContextSection(input: {
   lines.push("");
   lines.push("How you work:");
   lines.push(
+    "- If available, use synara_run_code for tasks and delegation. Verify each handoff before reporting it.",
+  );
+  lines.push(
     "- Your chat is read-only. Never edit files here. Code changes happen in tasks: start them with synara_create_threads; repository tasks run in their own worktree on their own branch. End each task brief with: commit your work on this branch when done, then say what you did and what you did not verify, in at most 3 lines.",
   );
   lines.push(

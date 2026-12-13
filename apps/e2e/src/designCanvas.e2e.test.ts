@@ -66,6 +66,28 @@ async function startAgentThread(rpc: WorkspaceRpc, home: string) {
       .split("\n")
       .filter((line) => line.includes('"kind":"completed"')).length;
   const completedBefore = await completedTurns();
+  const canvasTools = [
+    "synara_canvas_guide",
+    "synara_put_canvas_view",
+    "synara_edit_design_layers",
+    "synara_screenshot_canvas",
+    "synara_list_canvas_comments",
+    "synara_reply_canvas_comment",
+    "synara_add_canvas_font",
+  ];
+  const discoverCanvas = {
+    name: "synara_run_code",
+    arguments: {
+      code: `
+        const names = [];
+        for (const name of ${JSON.stringify(canvasTools)}) {
+          const found = await tools.find(name);
+          names.push(found.value.tools[0].name);
+        }
+        return names;
+      `,
+    },
+  };
   let turns = 0;
   /** One real agent turn whose fixture provider calls the given MCP tools in order. */
   const turn = async (steps: Step[]): Promise<McpResult[]> => {
@@ -79,6 +101,7 @@ async function startAgentThread(rpc: WorkspaceRpc, home: string) {
         completeTurn: true,
         steps: [
           { method: "tools/list", params: {} },
+          ...(turns === 0 ? [discoverCanvas] : []),
           ...steps.map(({ name, arguments: args }) => ({ name, arguments: args })),
         ],
       }),
@@ -115,18 +138,14 @@ async function startAgentThread(rpc: WorkspaceRpc, home: string) {
       .poll(completedTurns, { timeout: 15_000 })
       .toBeGreaterThanOrEqual(completedBefore + turns);
     await new Promise((resolve) => setTimeout(resolve, 500));
+    if (turns === 1) {
+      const [discovery] = results.splice(1, 1);
+      expect(discovery!.status).toBe(200);
+      expect(discovery!.body.result.isError, JSON.stringify(discovery!.body)).not.toBe(true);
+      expect(json(discovery!).value).toEqual(canvasTools);
+    }
     expect(results).toHaveLength(steps.length + 1);
-    expect(results[0]!.body.result.tools!.map((tool) => tool.name)).toEqual(
-      expect.arrayContaining([
-        "synara_canvas_guide",
-        "synara_put_canvas_view",
-        "synara_edit_design_layers",
-        "synara_screenshot_canvas",
-        "synara_list_canvas_comments",
-        "synara_reply_canvas_comment",
-        "synara_add_canvas_font",
-      ]),
-    );
+    expect(results[0]!.body.result.tools!.map((tool) => tool.name)).toEqual(["synara_run_code"]);
     for (const [index, step] of steps.entries()) {
       const result = results[index + 1]!;
       expect(result.status).toBe(200);
@@ -166,6 +185,45 @@ function requireIsolatedEnvironment() {
   return { home, web };
 }
 
+it.skipIf(!origin)("keeps code execution agent-only when opening an old code link", async () => {
+  const { home, web } = requireIsolatedEnvironment();
+  await using rpc = await workspaceRpc(origin!);
+  const { threadId, turn } = await startAgentThread(rpc, home);
+  const [, execution] = await turn([
+    {
+      name: "synara_run_code",
+      arguments: {
+        code: `
+          const result = await tools.call("synara_read_thread", { threadId: ${JSON.stringify(threadId)} });
+          return result.value.threadId;
+        `,
+      },
+    },
+  ]);
+  expect(json(execution!).value).toBe(threadId);
+
+  const { browser, page, errors } = await launchCanvasBrowser(home);
+  try {
+    await page.goto(`${web}/code`);
+    await page.getByTestId("composer-editor").waitFor({ timeout: 45_000 });
+    expect(new URL(page.url()).pathname).not.toBe("/code");
+    expect(await page.locator('[data-app-tour="code"], a[href="/code"]').count()).toBe(0);
+    expect(await page.getByRole("textbox", { name: "Program", exact: true }).count()).toBe(0);
+    expect(await page.getByRole("button", { name: /^Run (⌘↵|Ctrl\+Enter)$/ }).count()).toBe(0);
+    expect(
+      await page.getByRole("heading", { name: /^(Code mode|Host functions|History)$/ }).count(),
+    ).toBe(0);
+
+    await page.keyboard.press("ControlOrMeta+k");
+    await page.getByPlaceholder("Search chats or run a command").fill("Go to");
+    await page.getByRole("option", { name: "Go to Automations", exact: true }).waitFor();
+    expect(await page.getByRole("option", { name: "Go to Code", exact: true }).count()).toBe(0);
+    expect(errors).toEqual([]);
+  } finally {
+    await browser.close();
+  }
+});
+
 it.skipIf(!origin)(
   "agents design on a native canvas the user edits beside the chat, isolated and recoverable",
   async () => {
@@ -203,13 +261,24 @@ it.skipIf(!origin)(
       x: 1200,
       html: `<div style="position:fixed;inset:0;z-index:2147483647;background:rgb(255,0,0);background-image:url(${probe}/css)" data-probe="overlay">Overlay</div><img src="${probe}/img"><a href="${probe}/link">link</a><button onclick="window.__pwned=1">x</button><script>window.__pwned=1</script><p style="color:var(--background)">vars</p><iframe src="${probe}/frame"></iframe>`,
     };
+    const guideSteps = ["guide-1", "guide-2", "guide-3"].map((topic) => ({
+      name: "synara_run_code",
+      arguments: {
+        code: `return await tools.call("synara_canvas_guide", {topic: ${JSON.stringify(topic)}});`,
+      },
+    }));
     const created = await turn([
+      ...guideSteps,
       { name: "synara_canvas_guide", arguments: {} },
       { name: "synara_create_canvas", arguments: { id: workId, title: "Reading room" } },
       { name: "synara_put_canvas_view", arguments: { workId, pageId, frame: landing } },
       { name: "synara_put_canvas_view", arguments: { workId, pageId, frame: hostile } },
     ]);
-    expect(created[1]!.body.result.content[0]!.text).toContain("Synara Design design guide");
+    const parts = created.splice(1, guideSteps.length).map((result) => json(result).value);
+    const guide = created[1]!.body.result.content[0]!.text;
+    expect(guide).toContain("Synara Design design guide");
+    expect(parts.every((part) => part.ok)).toBe(true);
+    expect(parts.map((part) => part.value).join("")).toBe(guide);
     const put = json(created[3]!);
     expect(put.dropped.join("\n")).toContain(":hover");
     let work = await readWork(workId);
@@ -312,6 +381,8 @@ it.skipIf(!origin)(
       await page_.mouse.click(h1Box.x, h1Box.y);
       await page_.keyboard.up(mod);
       await page_.getByText("Made by an agent", { exact: false }).first().waitFor();
+      // Separate the selection click from the 500 ms double-click gesture.
+      await page_.waitForTimeout(600);
       await page_.mouse.dblclick(h1Box.x, h1Box.y);
       await expect
         .poll(() =>
@@ -460,7 +531,7 @@ it.skipIf(!origin)(
       await page_.mouse.click(h1Point.x, h1Point.y);
       await page_.keyboard.up(mod);
       await page_.mouse.click(h1Point.x, h1Point.y, { button: "right" });
-      await page_.getByRole("button", { name: "Duplicate", exact: true }).click();
+      await page_.getByText("Duplicate", { exact: true }).click();
       await expect.poll(headingCount).toBe(2);
       await viewport.focus();
       await page_.keyboard.press(process.platform === "darwin" ? "Meta+Z" : "Control+Z");
@@ -752,8 +823,18 @@ it.skipIf(!origin)(
         },
         { name: "synara_read_design_layers", arguments: { ...page, frameId: "card" } },
         {
-          name: "synara_screenshot_canvas",
-          arguments: { ...page, frameId: "card", layerId: primary.id, scale: 2 },
+          name: "synara_run_code",
+          arguments: {
+            code: `
+              const shot = await tools.call("synara_screenshot_canvas", ${JSON.stringify({
+                ...page,
+                frameId: "card",
+                layerId: primary.id,
+                scale: 2,
+              })});
+              return shot.images;
+            `,
+          },
         },
       ]);
       const treeOf = (result: McpResult) => result.body.result.content[0]!.text!;
@@ -773,6 +854,13 @@ it.skipIf(!origin)(
       expect(json(edited[4]!)).toMatchObject({ revision: 3, createdNodeIds: [], dropped: [] });
       const image = edited[6]!.body.result.content.find((item) => item.type === "image");
       expect(image?.data?.length ?? 0).toBeGreaterThan(500);
+      expect(json(edited[6]!).value).toEqual([
+        {
+          imageId: expect.any(String),
+          mimeType: "image/png",
+          byteLength: Buffer.byteLength(image!.data!, "base64"),
+        },
+      ]);
       await fs.writeFile(
         path.join(home, "golden-primary@2x.png"),
         Buffer.from(image!.data!, "base64"),

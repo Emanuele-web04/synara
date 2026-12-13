@@ -61,7 +61,9 @@ export function buildGoalContinuationInput(): string {
 
 The goal persists across turns. Make concrete progress toward the full objective and do not redefine success around a smaller task that fits this turn.
 
-Before claiming completion, inspect the current state and verify every requirement against authoritative evidence. When the full objective is complete, call synara_set_thread_goal with achieved: true before ending the turn so Synara can stop the continuation loop and record the achievement.
+On older connections without synara_run_code, use the advertised goal tool directly.
 
-If the same external blocker prevents meaningful progress for three consecutive goal turns, call synara_set_thread_goal with blocked: true so Synara pauses the goal instead of looping. Do not mark the goal blocked merely because the work is difficult, incomplete, or would benefit from clarification.`;
+Before claiming completion, inspect the current state and verify every requirement against authoritative evidence. When the full objective is complete, use synara_run_code with \`return await tools.call("synara_set_thread_goal", {achieved: true})\` before ending the turn so Synara can stop the continuation loop and record the achievement.
+
+If the same external blocker prevents meaningful progress for three consecutive goal turns, use synara_run_code with \`return await tools.call("synara_set_thread_goal", {blocked: true})\` so Synara pauses the goal instead of looping. Do not mark the goal blocked merely because the work is difficult, incomplete, or would benefit from clarification.`;
 }

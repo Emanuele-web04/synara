@@ -1072,6 +1072,10 @@ export class CuaComputerBackend implements ComputerBackend {
       baseline: this.desktopEpoch,
     };
   }
+  get aimedWindowId(): string | undefined {
+    return this.selectedWindow;
+  }
+
   async focusWindow(windowId: string): Promise<void> {
     // Selection sends no input. The actual actuator revalidates the exact
     // window immediately before dispatch; reuse the just-observed identity here.

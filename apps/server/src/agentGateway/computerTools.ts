@@ -1840,6 +1840,17 @@ export function makeAgentGatewayComputerTools(
   const readTarget = (args: Record<string, unknown>, context: ToolContext): ComputerTarget =>
     resolveTarget(readScreenshotTarget(args), context.callerThreadId);
 
+  const keyboardTarget = (target: ComputerTarget, context: ToolContext): ComputerTarget => {
+    if (target.windowId || !context.codeModeKeyboard) return target;
+    const { windowId } = context.codeModeKeyboard;
+    if (!windowId || windowId !== manager.aimedWindowId) {
+      throw new ToolInputError(
+        "The keyboard target changed or was not set. Observe the window and pass window_id.",
+      );
+    }
+    return { ...target, windowId };
+  };
+
   const readNestedTarget = (
     args: Record<string, unknown>,
     name: string,
@@ -1993,6 +2004,9 @@ export function makeAgentGatewayComputerTools(
           ...(outcome.layer ? { layer: outcome.layer } : {}),
         });
       };
+      // Capture only the agent seat's existing aim. No native observations
+      // are allowed while the program is waiting for consent.
+      if (context.codeModeKeyboard) context.codeModeKeyboard.windowId = manager.aimedWindowId;
       const mutating = isMutatingToolCall(name, args);
       const actionKey = mutating ? repeatedActionKey(name, args) : "";
       let progressAction: ComputerProgressAction | undefined;
@@ -2849,20 +2863,25 @@ export function makeAgentGatewayComputerTools(
       }
       case "type_text": {
         const text = readRequiredText(step);
-        const target = readTarget(step, context);
-        return () =>
-          target.label !== undefined || target.role !== undefined
+        const resolved = readTarget(step, context);
+        return () => {
+          const target = keyboardTarget(resolved, context);
+          return target.label !== undefined || target.role !== undefined
             ? manager.typeTextAt(threadId, text, target)
             : manager.typeText(threadId, text, target.windowId);
+        };
       }
       case "press_key": {
         const { key, chord } = readKeyOrChord(step);
-        const target = readTarget(step, context);
-        const exact = target.label !== undefined || target.role !== undefined ? target : undefined;
-        return () =>
-          chord === undefined
+        const resolved = readTarget(step, context);
+        return () => {
+          const target = keyboardTarget(resolved, context);
+          const exact =
+            target.label !== undefined || target.role !== undefined ? target : undefined;
+          return chord === undefined
             ? manager.pressKey(threadId, key, target.windowId, exact)
             : manager.hotkey(threadId, chord, target.windowId, exact);
+        };
       }
       case "set_value": {
         const target = readTarget(step, context);
@@ -2978,7 +2997,8 @@ export function makeAgentGatewayComputerTools(
           options.resolveWorkspaceRoot,
         );
         const windowId = readWindowIdArg(step);
-        return () => manager.paste(threadId, payload, windowId);
+        return () =>
+          manager.paste(threadId, payload, windowId ?? keyboardTarget({}, context).windowId);
       }
       case "set_window_frame": {
         const windowId = readWindowIdArg(step);
@@ -3439,6 +3459,9 @@ export function makeAgentGatewayComputerTools(
           typeof (value as { windowId?: unknown }).windowId === "string"
         ) {
           lastWindowId = (value as { windowId: string }).windowId;
+          if (context.codeModeKeyboard && !READ_ONLY_RUN_STEP_TYPES.has(preparedStep.type)) {
+            context.codeModeKeyboard.windowId = lastWindowId;
+          }
           menuObservationBundle = undefined;
         } else if (isMacMenu) {
           menuObservationBundle = stepMenuBundle;
@@ -4925,7 +4948,7 @@ export function makeAgentGatewayComputerTools(
             { exactLabel: true },
           );
         }
-        const target = readTarget(args, context);
+        const target = keyboardTarget(readTarget(args, context), context);
         return target.label !== undefined || target.role !== undefined
           ? manager.typeTextAt(context.callerThreadId, readRequiredText(args), target)
           : manager.typeText(context.callerThreadId, readRequiredText(args), target.windowId);
@@ -4949,7 +4972,7 @@ export function makeAgentGatewayComputerTools(
       },
       async (args, context) => {
         const { key, chord } = readKeyOrChord(args);
-        const target = readTarget(args, context);
+        const target = keyboardTarget(readTarget(args, context), context);
         const exact = target.label !== undefined || target.role !== undefined ? target : undefined;
         return chord === undefined
           ? manager.pressKey(context.callerThreadId, key, target.windowId, exact)
@@ -5001,7 +5024,11 @@ export function makeAgentGatewayComputerTools(
           desktopOperationSignal(),
           options.resolveWorkspaceRoot,
         );
-        return manager.paste(context.callerThreadId, payload, readWindowIdArg(args));
+        return manager.paste(
+          context.callerThreadId,
+          payload,
+          readWindowIdArg(args) ?? keyboardTarget({}, context).windowId,
+        );
       },
     ),
     actionEntry(

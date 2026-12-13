@@ -78,5 +78,5 @@ const ROLE_INTRO: Readonly<Record<HubContextPacketRole, string>> = {
 };
 
 export function hubContextPacketRoleIntro(role: HubContextPacketRole): string {
-  return ROLE_INTRO[role];
+  return `${ROLE_INTRO[role]} If available, use synara_run_code for Hub actions within your role.`;
 }
