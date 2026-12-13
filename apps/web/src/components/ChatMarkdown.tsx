@@ -1730,7 +1730,7 @@ const MARKDOWN_COMPONENTS: Components = {
       return (
         <button
           type="button"
-          className="inline p-0 text-inherit underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground/70"
+          className="chat-markdown-thread-link inline p-0 text-inherit underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground/70"
           onClick={() => onOpenThread(ThreadId.makeUnsafe(threadHref))}
         >
           {linkedChildren}

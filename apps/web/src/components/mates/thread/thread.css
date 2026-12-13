@@ -654,13 +654,16 @@
 .hb .bubble .chat-markdown ol > li::marker {
   font-variant-numeric: tabular-nums;
 }
-.hb .bubble .chat-markdown a {
-  color: var(--hb-tone-active-text);
-  text-decoration: underline dotted;
-  text-decoration-thickness: from-font;
-  text-underline-offset: 0.2em;
+/* File and web links are anchors. A task link opens its thread with a button. */
+.hb .bubble .chat-markdown :is(a, .chat-markdown-thread-link) {
+  color: var(--mate-link-accent, var(--mates-accent));
+  text-decoration: none;
+  font-weight: var(--hb-weight-medium);
 }
-.hb .bubble--user .chat-markdown a {
+.hb .bubble--user .chat-markdown :is(a, .chat-markdown-thread-link) {
+  color: inherit;
+}
+.hb .bubble .chat-markdown :is(a, .chat-markdown-thread-link) code {
   color: inherit;
 }
 
@@ -979,6 +982,10 @@
 /* SynMate's one approval card (ApprovalCard): the question in plain words, the command as a
    clean code block, the answers as capsules; "× Cancel turn" a labelled ghost capsule in its
    head. Answered, it dims (choice--done) and keeps its question, command and answer. */
+.hb .approval--chat {
+  gap: var(--hb-gap-sm);
+  padding-block: 10px;
+}
 .hb .approval .choice__head {
   align-items: center;
 }
@@ -1702,8 +1709,4 @@
   display: inline-block;
   margin-right: 3px;
   vertical-align: -0.2em;
-}
-.hb .mention:hover .mention__name {
-  text-decoration: underline;
-  text-underline-offset: 2px;
 }

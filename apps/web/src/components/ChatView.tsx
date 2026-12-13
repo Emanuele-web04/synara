@@ -5140,6 +5140,9 @@ export default function ChatView({
   const onResumeFromComposer = useCallback(() => {
     void onResumeTurn();
   }, [onResumeTurn]);
+  // Provider checks on a cold first send can take seconds before local dispatch starts.
+  // Signal only the mate transcript. Turn state and the composer's send gates stay unchanged.
+  const [submittingMateThread, setSubmittingMateThread] = useState<ThreadId | null>(null);
   const onSend = useCallback(
     async (...args: Parameters<typeof submitComposerTurn>) => {
       if (isNativeSubagentMessagingUnavailable) {
@@ -5153,7 +5156,19 @@ export default function ChatView({
       // Keep the choice captured for this send: later picker changes belong to the
       // next message. Automatic queue drains must not acknowledge a new draft choice.
       const switchKeyForSend = claudeSwitchKey;
-      const accepted = await submitComposerTurn(...args);
+      const startMate =
+        isMateChat &&
+        !hasPendingThreadWork &&
+        !sendPreflightInFlightRef.current &&
+        args[2] === undefined;
+      if (startMate) setSubmittingMateThread(threadId);
+      let accepted: boolean;
+      try {
+        accepted = await submitComposerTurn(...args);
+      } finally {
+        if (startMate)
+          setSubmittingMateThread((current) => (current === threadId ? null : current));
+      }
       if (accepted && switchKeyForSend !== null && args[2] === undefined) {
         setSubmittedClaudeSwitchKey(switchKeyForSend);
       }
@@ -5164,10 +5179,14 @@ export default function ChatView({
     [
       claudeSwitchKey,
       composerReply,
+      hasPendingThreadWork,
+      isMateChat,
       isNativeSubagentMessagingUnavailable,
       onResumeTurn,
+      sendPreflightInFlightRef,
       showComposerResume,
       submitComposerTurn,
+      threadId,
     ],
   );
   const showClaudeModelSwitchNote =
@@ -7513,6 +7532,9 @@ export default function ChatView({
                 <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
                   {renderTranscript ? (
                     renderTranscript({
+                      hasPendingTurn:
+                        (hasPendingThreadWork || submittingMateThread === threadId) &&
+                        !isRevertingCheckpoint,
                       contentInsetBottomPx: composerTranscriptInsetPx,
                       threadDetailHydration,
                       onRetryThreadDetailSync: handleRetryThreadDetailSync,

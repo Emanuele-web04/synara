@@ -22,6 +22,8 @@ import type { ThreadDetailHydration } from "../ChatView.logic";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 
 export interface ChatTranscriptSlotInput {
+  /** ChatView's send and turn state, including the gap before the provider starts. */
+  readonly hasPendingTurn?: boolean;
   /** The floating composer's height: the rows keep their end clear of it. */
   readonly contentInsetBottomPx: number;
   /** "ready" once the thread's history has loaded: an empty thread before that is not new. */

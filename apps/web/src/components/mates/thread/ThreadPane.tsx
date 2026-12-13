@@ -203,6 +203,7 @@ export function ThreadPane({
       <section
         ref={pane}
         className="hb-pane hb-pane--fill thread-pane"
+        style={{ ["--mate-link-accent" as string]: accent }}
         data-under-top={edges.top || undefined}
         data-under-bottom={edges.bottom || undefined}
       >
