@@ -329,6 +329,7 @@ export async function teardownProviderProcessTree(
     }
     return inspectProcessTree(tree, {
       platform,
+      posixInspectionTimeoutMs: timeoutMs,
       ...(windowsObserver
         ? { captureWindowsChildren: () => windowsObserver.captureWithin(timeoutMs) }
         : {}),

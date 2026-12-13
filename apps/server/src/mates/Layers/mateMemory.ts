@@ -30,6 +30,7 @@ import type { ProjectAgentServiceShape } from "../../projectAgent/Services/Proje
 import {
   MEMORY_CAPTURE_RETRY_MS,
   acceptCapturedNotes,
+  canReviewForMemory,
   captureNoteBody,
   pendingCaptureMessages,
   planMemoryCapture,
@@ -58,6 +59,7 @@ export interface MateMemoryDeps {
     projectIds: readonly ProjectId[],
   ) => Effect.Effect<readonly OrchestrationProjectShell[]>;
   readonly threadMessages: (threadId: ThreadId) => Effect.Effect<readonly OrchestrationMessage[]>;
+  readonly deniedTurns: (threadId: ThreadId) => Effect.Effect<ReadonlySet<string>, unknown>;
   readonly readMemoryIndex: (projectId: ProjectId) => Effect.Effect<string>;
   readonly configOption: (projectId: ProjectId) => Effect.Effect<Option.Option<ProjectAgentConfig>>;
 }
@@ -116,6 +118,20 @@ export function makeMateMemory(deps: MateMemoryDeps) {
             title: item.title,
             state: item.state,
             updatedAt: item.updatedAt,
+            threadId: shell?.id ?? null,
+            attention: shell?.hasPendingApprovals
+              ? "approval"
+              : shell?.hasPendingUserInput
+                ? "question"
+                : shell?.usageLimitRecovery
+                  ? shell.usageLimitRecovery.state === "resuming"
+                    ? "resuming"
+                    : "limit"
+                  : shell?.latestTurn?.state === "interrupted"
+                    ? "interrupted"
+                    : shell?.latestTurn?.state === "error"
+                      ? "error"
+                      : undefined,
             branch: shell?.branch ?? null,
             pr: pr ? { number: pr.number, state: pr.state, isDraft: pr.isDraft } : null,
             resultSummary: item.resultSummary,
@@ -183,12 +199,40 @@ export function makeMateMemory(deps: MateMemoryDeps) {
         if (plan.kind === "wait") return 0;
         const routing = resolveSettingsTextGenerationInput(yield* deps.getServerSettings);
         if (!routing) return 0;
+        // A provider can end its turn directly after the user declines a memory write.
+        // Never let the later background pass silently perform that rejected action.
+        const denied = yield* deps.deniedTurns(mate.threadId);
+        const excluded = new Set(
+          messages.filter((m) => m.turnId && denied.has(m.turnId)).map((m) => String(m.id)),
+        );
+        // A busy batch must not pass a message whose tool approval is still undecided.
+        const active =
+          shell?.session?.activeTurnId ??
+          (shell?.latestTurn?.state === "running" ? shell.latestTurn.turnId : null);
+        if (
+          active &&
+          messages.some((m) => m.turnId === active && plan.batch.some((entry) => entry.id === m.id))
+        )
+          return 0;
+        const review = plan.batch.filter(
+          (message) => !excluded.has(message.id) && canReviewForMemory(message.text),
+        );
+        const advance = deps.repository.putMemoryCaptureCursor({
+          projectId: mate.id,
+          messageId: plan.cursor.messageId,
+          messageCreatedAt: plan.cursor.createdAt,
+          reviewedAt: new Date(nowMs).toISOString(),
+        });
+        if (review.length === 0) {
+          yield* advance;
+          return 0;
+        }
         const memoryIndex = yield* deps.readMemoryIndex(mate.id);
         const [project] = yield* deps.projectShellsByIds([mate.id]);
         const generated = yield* deps.textGeneration.value
           .extractMemoryNotes({
             cwd: project?.workspaceRoot ?? process.cwd(),
-            messages: plan.batch.map((message) => message.text),
+            messages: review.map((message) => message.text),
             memoryIndex,
             ...(routing.codexHomePath ? { codexHomePath: routing.codexHomePath } : {}),
             modelSelection: routing.modelSelection,
@@ -200,7 +244,7 @@ export function makeMateMemory(deps: MateMemoryDeps) {
         }
         const notes = acceptCapturedNotes({
           candidates: Array.isArray(generated.value.notes) ? generated.value.notes : [],
-          messages: plan.batch,
+          messages: review,
           memoryIndex,
         });
         for (const note of notes) {
@@ -217,12 +261,7 @@ export function makeMateMemory(deps: MateMemoryDeps) {
             { kind: "coordinator", threadId: mate.threadId, projectId: mate.id },
           );
         }
-        yield* deps.repository.putMemoryCaptureCursor({
-          projectId: mate.id,
-          messageId: plan.cursor.messageId,
-          messageCreatedAt: plan.cursor.createdAt,
-          reviewedAt: new Date(nowMs).toISOString(),
-        });
+        yield* advance;
         retryAfter.delete(mate.id);
         if (notes.length > 0) {
           yield* Effect.logInfo("mates.memory_capture.saved", {

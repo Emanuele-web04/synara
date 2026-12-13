@@ -66,8 +66,8 @@ describe("shipCandidate", () => {
     });
   });
 
-  it("holds an approved task to every rule but the window", () => {
-    const stale = { ...base, updatedAt: ago(SHIP_WINDOW_MS + 1_000), approved: true };
+  it("holds an explicitly requested task to every rule but the window", () => {
+    const stale = { ...base, updatedAt: ago(SHIP_WINDOW_MS + 1_000), requested: true };
     expect(shipCandidate(stale)).toEqual({ ship: true });
     expect(shipCandidate({ ...stale, hasPullRequest: true })).toMatchObject({ ship: false });
     expect(shipCandidate({ ...stale, lastTurnCompleted: false })).toMatchObject({ ship: false });

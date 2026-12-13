@@ -15,16 +15,16 @@ accept the prompt; release homes are at 147 or below and unaffected.
 
 ## Product
 
-Mates are an orchestration layer above every chat: mates with memory that delegate to each other,
-spawn tasks in isolated worktrees, report back when the work is done, and give one recap.
+Mates work directly in chat, reuse existing threads, start isolated tasks or delegate to each
+other. The mate that received the request gives one recap.
 
 - **Mate**: a role with a scope. Name, mascot (shape + color), role line, instructions, scope
   (projects: all or a list; optional path globs), engine (any provider that can mount the Synara
   gateway, plus model and options), autonomy (`auto` | `ask`), pinned skills, pinned tile.
 - **SynMate**: the main mate. Seeded once, scope all projects, cannot be removed, uses the Synara
-  logo as its mascot, runs on a strong model the user picks. It routes work to mates.
-- **Mate chat**: a persistent conversation, read-only plus the mate tools. All edits happen in
-  tasks (worker threads), in a worktree by default.
+  logo as its mascot, runs on a strong model the user picks. It can involve specialists.
+- **Mate chat**: a persistent conversation with approval-required access. It can use its tools
+  directly in a verified workspace. Separate repository tasks run in their own worktrees.
 - **Task**: a worker thread a mate started. Opens in the right dock.
 
 ## Decisions
@@ -46,7 +46,7 @@ spawn tasks in isolated worktrees, report back when the work is done, and give o
 | Autonomy                 | Per mate, default `auto`. `ask` turns an incoming delegation into a Start / Not now card.                                                                                                                                                                                                                                                                                                                     |
 | Approval rules           | "Always allow for <mate>" on a command approval keeps that exact command (trimmed only) for the mate; later requests in its chat or tasks are approved once, with a line in the thread. Codex and Claude command approvals only, never file, network, MCP or tool requests. Removed from the mate sheet.                                                                                                      |
 | Merge proof              | Off by default (Settings). When on: Merge enabled only with required checks green on the current head and the PR up to date with its base (behind → update branch, wait, ask); red flags always shown; merge only from the user's press.                                                                                                                                                                      |
-| Periodic check-ins       | Out of v1. Wakes are event-driven only (the Hubs machinery).                                                                                                                                                                                                                                                                                                                                                  |
+| Periodic check-ins       | Hub events, explicit timed check-backs and watches in the mate chat.                                                                                                                                                                                                                                                                                                                                          |
 | Long threads             | Provider compaction.                                                                                                                                                                                                                                                                                                                                                                                          |
 | Desktop UI               | HoloBot layout and components, Synara skin (`text-ui` tokens, themes). Mascots ported; no WebGL rim or dither. Rail item `mates` has a Beta label. Panel: pinned tiles, My mates rows with status dots. Main: mate thread. Task opens its worker thread in the right dock.                                                                                                                                    |
 | Transcript               | HoloBot transcript shell (bubbles, cards, live line, folded work) with Synara internals (ChatMarkdown, end-follow scroll). Mate threads show replies, delegation lines, task cards, choice cards and recaps; no tool rows.                                                                                                                                                                                    |
@@ -81,7 +81,8 @@ result_summary, created_at, started_at, settled_at)`.
 - `apps/server/src/mates/`: `MateService` (profiles, roster, settings, delegations, cards,
   merge proof) built on `ProjectAgentService` (the Hub engine).
 - Gateway tools (mate chats only): `synara_mates_list`, `synara_mate_delegate`,
-  `synara_mate_delegations`, `synara_mate_propose`, `synara_mate_suggest`, `synara_mate_add_project`.
+  `synara_mate_delegations`, `synara_mate_propose`, `synara_mate_suggest`, `synara_mate_add_project`,
+  `synara_mate_workspace` (linked project status) and `synara_mate_request_pr` (existing worker).
   Existing thread tools gain the full-control rule for mate principals.
 - Provenance: a delegation message resolves to the original human messages when the target mate
   starts Hub work from it.

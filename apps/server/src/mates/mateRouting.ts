@@ -123,7 +123,7 @@ export function resolveMateOwner(input: {
 
 /**
  * For each mate, the projects of `projectIds` it owns as a whole (work naming no path), in the
- * order given. SynMate's roster marks these and its own tasks there get a hint to hand them over.
+ * order given. SynMate's roster marks these as suggestions for delegation.
  */
 export function projectsOwnedBy(input: {
   readonly mates: readonly RoutableMate[];
