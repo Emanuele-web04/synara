@@ -1596,7 +1596,9 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
       FROM projection_thread_activities
       WHERE thread_id = ${threadId}
         ${activityId ? sql`AND activity_id = ${activityId}` : sql` `}
-        AND thread_id IN (SELECT thread_id FROM projection_threads WHERE deleted_at IS NULL)
+        AND EXISTS (
+          SELECT 1 FROM projection_threads WHERE thread_id = ${threadId} AND deleted_at IS NULL
+        )
         AND kind = 'visual.shown'
         AND json_extract(payload_json, '$.format') IN ('website', 'artifact')
       ORDER BY sequence ASC, created_at ASC, activity_id ASC
