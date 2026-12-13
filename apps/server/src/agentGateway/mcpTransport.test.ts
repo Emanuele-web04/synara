@@ -144,7 +144,13 @@ function makeTransport(input: {
   /** Computer family names threaded to the transport (absent from tools). */
   readonly computerToolNames?: ReadonlyArray<string>;
   readonly onCapabilityDenied?: (denial: McpTransportTestDenial) => Effect.Effect<void>;
+  readonly resolveCatalogCapabilities?: NonNullable<
+    Parameters<typeof makeAgentGatewayMcpTransport>[0]["resolveCatalogCapabilities"]
+  >;
   readonly provider?: ProviderKind;
+  readonly initializeInstructions?: NonNullable<
+    Parameters<typeof makeAgentGatewayMcpTransport>[0]["initializeInstructions"]
+  >;
 }) {
   const threads = new Map(input.threads.map((thread) => [String(thread.id), thread]));
   let nextSession = 0;
@@ -235,11 +241,17 @@ function makeTransport(input: {
       return thread ? Effect.succeed(thread) : Effect.fail(new Error("missing thread"));
     },
     ...(input.onCapabilityDenied ? { onCapabilityDenied: input.onCapabilityDenied } : {}),
+    ...(input.resolveCatalogCapabilities
+      ? { resolveCatalogCapabilities: input.resolveCatalogCapabilities }
+      : {}),
     ...(input.computerToolNames
       ? {
           isComputerToolName: (toolName: string) => input.computerToolNames!.includes(toolName),
           computerControlCapability: "computer:control" as const,
         }
+      : {}),
+    ...(input.initializeInstructions
+      ? { initializeInstructions: input.initializeInstructions }
       : {}),
   });
   return Object.assign(transport, {
@@ -1134,6 +1146,49 @@ describe("makeAgentGatewayMcpTransport find-and-call fallback", () => {
     }),
   );
 
+  it.effect("uses current project settings for both catalog discovery routes", () =>
+    Effect.gen(function* () {
+      let enabled = false;
+      const name = "synara_recall_memories";
+      const transport = makeTransport({
+        threads: [makeThread("thread-project-settings")],
+        tools: [
+          {
+            definition: { name, description: "Recall memory", inputSchema: { type: "object" } },
+            requiredCapability: "memory:use",
+            handler: () => Effect.succeed({ content: [] }),
+          },
+        ],
+        resolveCatalogCapabilities: ({ callerCapabilities }) =>
+          Effect.sync(() => {
+            const capabilities = new Set(callerCapabilities);
+            if (!enabled) capabilities.delete("memory:use");
+            return capabilities;
+          }),
+      });
+      const find = toolCallBody(FIND_TOOLS_TOOL_NAME);
+      assert.deepEqual(listedTools((yield* post(transport, "token-1", listBody)).body), []);
+      assert.deepEqual(
+        JSON.parse(textOf(yield* post(transport, "token-1", find)).content[0]!.text),
+        {
+          names: [],
+        },
+      );
+
+      enabled = true;
+      assert.deepEqual(
+        listedTools((yield* post(transport, "token-1", listBody)).body).map((tool) => tool.name),
+        [name],
+      );
+      assert.deepEqual(
+        JSON.parse(textOf(yield* post(transport, "token-1", find)).content[0]!.text),
+        {
+          names: [name],
+        },
+      );
+    }),
+  );
+
   it.effect("dispatches by name through the ordinary gates", () =>
     Effect.gen(function* () {
       handled.length = 0;
@@ -1205,6 +1260,46 @@ describe("makeAgentGatewayMcpTransport find-and-call fallback", () => {
         (toolResultErrorOf(response).error as { code: string }).code,
         "caller_turn_inactive",
       );
+    }),
+  );
+});
+
+describe("makeAgentGatewayMcpTransport initialize instructions", () => {
+  const initializeBody = {
+    jsonrpc: "2.0",
+    id: 1,
+    method: "initialize",
+    params: { protocolVersion: "2025-06-18" },
+  };
+  const instructionsOf = (body: unknown) =>
+    String((body as { result: { instructions: string } }).result.instructions);
+
+  it.effect("appends the hook's text after its own instructions and recomputes per request", () =>
+    Effect.gen(function* () {
+      let extra = "FIRST DIGEST";
+      const transport = makeTransport({
+        tools: [],
+        threads: [makeThread("thread-initialize")],
+        initializeInstructions: () => Effect.succeed(extra),
+      });
+      const first = yield* post(transport, "token-1", initializeBody);
+      assert.strictEqual(instructionsOf(first.body), "test\n\nFIRST DIGEST");
+      extra = "SECOND DIGEST";
+      const second = yield* post(transport, "token-1", initializeBody);
+      // A digest captured at construction would still answer FIRST DIGEST.
+      assert.strictEqual(instructionsOf(second.body), "test\n\nSECOND DIGEST");
+    }),
+  );
+
+  it.effect("keeps the plain instructions when the hook yields nothing", () =>
+    Effect.gen(function* () {
+      const transport = makeTransport({
+        tools: [],
+        threads: [makeThread("thread-initialize-empty")],
+        initializeInstructions: () => Effect.succeed(""),
+      });
+      const response = yield* post(transport, "token-1", initializeBody);
+      assert.strictEqual(instructionsOf(response.body), "test");
     }),
   );
 });

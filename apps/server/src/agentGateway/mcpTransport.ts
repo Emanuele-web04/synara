@@ -19,6 +19,7 @@ import {
   type JsonRpcId,
   type JsonRpcRequest,
 } from "./protocol.ts";
+import { appendMindContext } from "./mindContextDigest.ts";
 import { sanitizeToolInputSchema } from "./sanitizeToolInputSchema.ts";
 import {
   filterToolsByCapability,
@@ -108,6 +109,18 @@ export function makeAgentGatewayMcpTransport(input: {
   readonly requireThreadShell: (
     threadId: string,
   ) => Effect.Effect<OrchestrationThreadShell, unknown>;
+  readonly resolveCatalogCapabilities?: (
+    context: Omit<ToolContext, "jsonRpcRequestId">,
+  ) => Effect.Effect<ReadonlySet<AgentGatewayCapability>>;
+  /**
+   * Extra text appended to this caller's initialize.instructions, after the
+   * transport's own instructions, without a blank line of its own. Computed per
+   * request rather than once per transport, so a re-initialize sees current
+   * data; "" appends nothing. Must not fail — the transport degrades to "".
+   */
+  readonly initializeInstructions?: (
+    context: Omit<ToolContext, "jsonRpcRequestId">,
+  ) => Effect.Effect<string>;
   // Lets the gateway surface a capability denial to the user (e.g. as a thread
   // activity). Must not fail; the denial response is returned regardless.
   // Fires only for tool-call denials — never for authority 401s, which carry
@@ -150,15 +163,21 @@ export function makeAgentGatewayMcpTransport(input: {
     };
   // Both discovery methods honor caller visibility and current host entitlements.
   const listableDefinitions = (context: Omit<ToolContext, "jsonRpcRequestId">) =>
-    Effect.filter(
-      filterToolsByCapability(input.tools, context.callerCapabilities).filter(
-        (tool) => tool.discoveryOnly !== true && tool.unavailable?.() == null,
-      ),
-      (tool) =>
-        tool.advertisedTo
-          ? tool.advertisedTo(context).pipe(Effect.orElseSucceed(() => false))
-          : Effect.succeed(true),
-    ).pipe(Effect.map((tools) => tools.map(servedDefinition)));
+    Effect.gen(function* () {
+      const capabilities = yield* (
+        input.resolveCatalogCapabilities?.(context) ?? Effect.succeed(context.callerCapabilities)
+      );
+      const tools = yield* Effect.filter(
+        filterToolsByCapability(input.tools, capabilities).filter(
+          (tool) => tool.discoveryOnly !== true && tool.unavailable?.() == null,
+        ),
+        (tool) =>
+          tool.advertisedTo
+            ? tool.advertisedTo(context).pipe(Effect.orElseSucceed(() => false))
+            : Effect.succeed(true),
+      );
+      return tools.map(servedDefinition);
+    });
   const findTools = Effect.fnUntraced(function* (
     args: Record<string, unknown>,
     context: Omit<ToolContext, "jsonRpcRequestId">,
@@ -185,19 +204,25 @@ export function makeAgentGatewayMcpTransport(input: {
   ): Effect.Effect<McpJsonRpcResponse, unknown> =>
     Effect.gen(function* () {
       switch (request.method) {
-        case "initialize":
+        case "initialize": {
           yield* Effect.logDebug("agent_gateway.mcp.initialized", {
             provider: context.callerProvider,
             threadId: context.callerThreadId,
           });
+          // Resolved per request: caching it here would freeze a session's
+          // memory at gateway construction.
+          const extra = input.initializeInstructions
+            ? yield* input.initializeInstructions(context).pipe(Effect.orElseSucceed(() => ""))
+            : "";
           return jsonRpcResult(
             request.id,
             buildMcpInitializeResult({
               requestedProtocolVersion: request.params.protocolVersion,
               serverVersion: "1.0.0",
-              instructions: input.instructions,
+              instructions: appendMindContext(input.instructions, extra),
             }),
           );
+        }
         case "ping":
           return jsonRpcResult(request.id, {});
         case "tools/list": {

@@ -1481,6 +1481,7 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
   yield* stageDesktopRuntimeResources(
     stageResourcesDir,
     path.join(stageAppDir, "apps/desktop/prod-resources"),
+    repoRoot,
   );
 
   const resolvedBuildConfig = yield* createBuildConfig(

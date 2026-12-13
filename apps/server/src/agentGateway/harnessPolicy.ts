@@ -31,6 +31,7 @@ export function renderSynaraHarnessPolicy(capabilities: SynaraHarnessCapabilitie
   const controlPolicy = capabilities.gatewayControlAvailable
     ? [
         "Use the synara_* tools for threads, projects, and automations.",
+        "When synara_recall_memories is available, use it before relying on saved project conventions, preferences, or decisions. Omit the query for a broad digest.",
         "Give a completion report: outcome, checks, limitations. Inspect browser_screenshot({kind:'proof'}); embed artifactPath as ![Result description](/absolute/path.png) (also for generated images). No secrets or invented proof; skip open-only proof.",
         "Verify with the checks that cover your change; run a whole suite only when the user or the repository's instructions ask for it.",
         "When explicitly asked for E2E/end-to-end tests, call synara_e2e_review. Do not load it for unrelated work.",

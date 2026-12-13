@@ -717,6 +717,8 @@ it("shows its panes as content tabs that close, keep their width, and reorder", 
   source.dispatchEvent(mousePointerEvent("pointerdown", from.left + from.width / 2, y));
   document.dispatchEvent(mousePointerEvent("pointermove", from.left + from.width / 2 + 8, y));
   await nextFrame();
+  document.dispatchEvent(mousePointerEvent("pointermove", from.left + from.width / 2 + 12, y));
+  await nextFrame();
   document.dispatchEvent(mousePointerEvent("pointermove", targetX, y));
   // Release only after the drag has taken the neighbour's slot, which slides it out of the
   // way. React renders these moves later than a frame on a busy runner, and releasing

@@ -64,6 +64,8 @@ export const WS_USAGE_LIMIT_RECOVERY_CAPABILITY = "orchestration.usage-limit-rec
 export const WS_THREAD_GOAL_VISIBLE_START_CAPABILITY = "orchestration.thread-goal-visible-start";
 export const WS_SERVER_RUNTIME_STATUS_CAPABILITY = "server.runtime-status";
 export const WS_CANVAS_LIBRARY_CAPABILITY = "canvas.library";
+export const WS_MIND_CAPABILITY = "mind.project-memory";
+export const WS_MIND_ADD_CAPABILITY = "mind.owner-add";
 export const WS_PROJECT_IMPORT_LOOKUP_CAPABILITY = "orchestration.project-import-lookup";
 export const WS_GIT_ACTION_RECOVERY_CAPABILITY = "git.action-recovery";
 // Project summaries, Hub actions and paged Library search are available.
@@ -105,6 +107,8 @@ export const WS_SERVER_CAPABILITIES = [
   WS_THREAD_GOAL_VISIBLE_START_CAPABILITY,
   WS_USAGE_LIMIT_RECOVERY_CAPABILITY,
   WS_GIT_ACTION_RECOVERY_CAPABILITY,
+  WS_MIND_CAPABILITY,
+  WS_MIND_ADD_CAPABILITY,
   WS_PROJECT_IMPORT_LOOKUP_CAPABILITY,
   WS_SERVER_RUNTIME_STATUS_CAPABILITY,
   WS_HUB_WORKSPACE_CAPABILITY,

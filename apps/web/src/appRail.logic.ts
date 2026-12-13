@@ -48,6 +48,7 @@ export const RAIL_ORDERABLE_ITEM_IDS = [
   "tasks",
   "pullRequests",
   "automations",
+  "mind",
   "studio",
   // Mates (Beta), next to Hubs.
   "mates",
@@ -216,6 +217,7 @@ export function railItemForPathname(pathname: string): RailRouteItemId | null {
   if (matchesRoute(pathname, "/pull-requests")) return "pullRequests";
   if (matchesRoute(pathname, "/automations")) return "automations";
   if (matchesRoute(pathname, "/mates")) return "mates";
+  if (matchesRoute(pathname, "/mind")) return "mind";
   // The rail item keeps its stored id "studio"; Hubs live at /hubs with legacy redirects.
   if (
     matchesRoute(pathname, "/hubs") ||

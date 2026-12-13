@@ -149,6 +149,20 @@ import {
   ChatRecapsSubscribeInput,
 } from "./chatRecaps";
 import {
+  MindAddInput,
+  MindAffirmInput,
+  MindForgetInput,
+  MindHistoryInput,
+  MindListInput,
+  MindProfileGetInput,
+  MindProfileSetInput,
+  MindProjectSettings,
+  MindProjectSettingsGetInput,
+  MindSearchInput,
+  MindSetPinnedInput,
+  MindUpdateInput,
+} from "./mind";
+import {
   ClientOrchestrationCommand,
   OrchestrationEvent,
   OrchestrationImportThreadInput,
@@ -654,7 +668,38 @@ export const WS_METHODS = {
   inboxRecapsMarkRead: "inbox.recaps.markRead",
   inboxRecapsMarkAllRead: "inbox.recaps.markAllRead",
   subscribeInboxRecapsEvents: "inbox.recaps.subscribe",
+
+  // Mind methods
+  mindList: "mind.list",
+  mindSearch: "mind.search",
+  mindAdd: "mind.add",
+  mindForget: "mind.forget",
+  mindSetPinned: "mind.setPinned",
+  mindAffirm: "mind.affirm",
+  mindUpdate: "mind.update",
+  mindHistory: "mind.history",
+  mindProfileGet: "mind.profileGet",
+  mindProfileSet: "mind.profileSet",
+  mindProjectSettingsGet: "mind.projectSettingsGet",
+  mindProjectSettingsSet: "mind.projectSettingsSet",
 } as const;
+
+export const MIND_RPC_FAILURE_MESSAGES = {
+  [WS_METHODS.mindList]: "Failed to list memories",
+  [WS_METHODS.mindSearch]: "Failed to search memories",
+  [WS_METHODS.mindAdd]: "Failed to add memory",
+  [WS_METHODS.mindForget]: "Failed to forget memory",
+  [WS_METHODS.mindSetPinned]: "Failed to update memory pin",
+  [WS_METHODS.mindAffirm]: "Failed to affirm memory",
+  [WS_METHODS.mindUpdate]: "Failed to update memory",
+  [WS_METHODS.mindHistory]: "Failed to load memory history",
+  [WS_METHODS.mindProfileGet]: "Failed to load project profile",
+  [WS_METHODS.mindProfileSet]: "Failed to save project profile",
+  [WS_METHODS.mindProjectSettingsGet]: "Failed to load project memory settings",
+  [WS_METHODS.mindProjectSettingsSet]: "Failed to save project memory settings",
+} as const;
+
+export type MindWsMethod = keyof typeof MIND_RPC_FAILURE_MESSAGES;
 
 // ── Push Event Channels ──────────────────────────────────────────────
 
@@ -1059,6 +1104,20 @@ const WebSocketRequestBody = Schema.Union([
   tagRequestBody(WS_METHODS.inboxRecapsMarkRead, ChatRecapsMarkReadInput),
   tagRequestBody(WS_METHODS.inboxRecapsMarkAllRead, ChatRecapsMarkAllReadInput),
   tagRequestBody(WS_METHODS.subscribeInboxRecapsEvents, ChatRecapsSubscribeInput),
+
+  // Mind methods
+  tagRequestBody(WS_METHODS.mindList, MindListInput),
+  tagRequestBody(WS_METHODS.mindSearch, MindSearchInput),
+  tagRequestBody(WS_METHODS.mindAdd, MindAddInput),
+  tagRequestBody(WS_METHODS.mindForget, MindForgetInput),
+  tagRequestBody(WS_METHODS.mindSetPinned, MindSetPinnedInput),
+  tagRequestBody(WS_METHODS.mindAffirm, MindAffirmInput),
+  tagRequestBody(WS_METHODS.mindUpdate, MindUpdateInput),
+  tagRequestBody(WS_METHODS.mindHistory, MindHistoryInput),
+  tagRequestBody(WS_METHODS.mindProfileGet, MindProfileGetInput),
+  tagRequestBody(WS_METHODS.mindProfileSet, MindProfileSetInput),
+  tagRequestBody(WS_METHODS.mindProjectSettingsGet, MindProjectSettingsGetInput),
+  tagRequestBody(WS_METHODS.mindProjectSettingsSet, MindProjectSettings),
 ]);
 
 export const WebSocketRequest = Schema.Struct({

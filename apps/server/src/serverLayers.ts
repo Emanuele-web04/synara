@@ -37,6 +37,7 @@ import { DeviceServiceLive } from "./device/Layers/DeviceService";
 import type { DeviceService } from "./device/Services/DeviceService";
 import { ComputerServiceLive } from "./computer/Layers/ComputerService";
 import { KeybindingsLive } from "./keybindings";
+import { MindServiceLive } from "./mind/Layers/MindService";
 import { GitCoreLive } from "./git/Layers/GitCore";
 import { GitLayerLive, TextGenerationLayerLive } from "./git/runtimeLayer";
 import { TerminalLayerLive } from "./terminal/runtimeLayer";
@@ -67,6 +68,7 @@ import { AutomationRepositoryLive } from "./persistence/Layers/AutomationReposit
 import { TodoRepositoryLive } from "./persistence/Layers/TodoRepository";
 import { TodoServiceLive } from "./todo/Layers/TodoService";
 import { ProjectAgentRepositoryLive } from "./persistence/Layers/ProjectAgentRepository";
+import { MindRepositoryLive } from "./persistence/Layers/MindRepository";
 import { ProjectAgentReactorLive } from "./projectAgent/Layers/ProjectAgentReactor";
 import { ProjectAgentServiceLive } from "./projectAgent/Layers/ProjectAgentService";
 import { MateReactorLive } from "./mates/Layers/MateReactor";
@@ -170,6 +172,7 @@ export function makeServerRuntimeServicesLayer(
     ProjectPullRequestPinsLive,
     PullRequestAutoFixRepositoryLive,
     ThreadDiagnosticsQueryLive,
+    MindRepositoryLive,
   ).pipe(Layer.provideMerge(NodeServices.layer));
 
   // Tier 2: Services depending on Tier 1.
@@ -193,6 +196,8 @@ export function makeServerRuntimeServicesLayer(
     // Inbox chat recaps (Beta): listens for finished turns; inert on Stable.
     ChatRecapServiceLive,
     AutomationServiceLive,
+    // Mind domain service over its repository; the SQL client is provided upstream.
+    MindServiceLive,
   ).pipe(Layer.provideMerge(tier1));
 
   // Tier 3: Services depending on Tier 2 (CheckpointStore, SessionCredential, Automation, GitHubInbox, ExternalMcpService).

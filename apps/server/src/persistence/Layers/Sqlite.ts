@@ -84,6 +84,8 @@ interface MigratedSchemaSnapshot {
     readonly rows: ReadonlyArray<Record<string, unknown>>;
   }>;
   readonly dependents: ReadonlyArray<string>;
+  /** FTS5 tables whose index must be rebuilt after their content rows restore. */
+  readonly ftsTables: ReadonlyArray<string>;
 }
 
 /**
@@ -96,15 +98,23 @@ let migratedMemorySnapshot: MigratedSchemaSnapshot | undefined;
 
 const captureMigratedSchema = (sql: SqlClient.SqlClient) =>
   Effect.gen(function* () {
-    const schema = yield* sql<{
+    // Shadow tables belong to their virtual table: SQLite recreates them from
+    // the virtual table's DDL, and rejects the captured DDL on replay
+    // ("object name reserved for internal use"). FTS indexes are rebuilt from
+    // their content tables after the rows restore instead.
+    const shadowTables = yield* sql<{ readonly name: string }>`
+      SELECT name FROM pragma_table_list WHERE type = 'shadow'
+    `;
+    const shadowNames = new Set(shadowTables.map((row) => row.name));
+    const schema = (yield* sql<{
       readonly type: string;
       readonly name: string;
       readonly sql: string;
     }>`
-      SELECT type, name, sql FROM sqlite_schema
-      WHERE sql IS NOT NULL AND name NOT GLOB 'sqlite_*'
-      ORDER BY rowid ASC
-    `;
+        SELECT type, name, sql FROM sqlite_schema
+        WHERE sql IS NOT NULL AND name NOT GLOB 'sqlite_*'
+        ORDER BY rowid ASC
+      `).filter((row) => !shadowNames.has(row.name));
     const tableNames = schema.filter((row) => row.type === "table").map((row) => row.name);
     const rows = [];
     for (const table of [...tableNames, "sqlite_sequence"]) {
@@ -118,6 +128,9 @@ const captureMigratedSchema = (sql: SqlClient.SqlClient) =>
       tables: schema.filter((row) => row.type === "table").map((row) => row.sql),
       rows,
       dependents: schema.filter((row) => row.type !== "table").map((row) => row.sql),
+      ftsTables: schema
+        .filter((row) => row.type === "table" && /\bUSING\s+fts5\b/i.test(row.sql))
+        .map((row) => row.name),
     } satisfies MigratedSchemaSnapshot;
   });
 
@@ -139,6 +152,11 @@ const restoreMigratedSchema = (sql: SqlClient.SqlClient, snapshot: MigratedSchem
           }
         }
         for (const statement of snapshot.dependents) yield* sql.unsafe(statement);
+        // Shadow tables restored empty above; rebuild each FTS index from the
+        // content rows so a warmed client searches exactly like the migrated one.
+        for (const table of snapshot.ftsTables) {
+          yield* sql.unsafe(`INSERT INTO "${table}" ("${table}") VALUES ('rebuild')`);
+        }
       }),
     );
     yield* sql`PRAGMA foreign_keys = ON;`;
