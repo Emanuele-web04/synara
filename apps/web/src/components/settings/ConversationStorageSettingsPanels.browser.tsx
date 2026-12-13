@@ -76,6 +76,11 @@ function thread(overrides: Record<string, unknown>) {
   };
 }
 
+// Linkage of a thread an agent created through Synara tools.
+function createdBy(sourceThreadId: string) {
+  return { creationSource: "synara_mcp", sourceThreadId };
+}
+
 describe("ConversationStorageSettingsPanels", () => {
   afterEach(() => {
     document.body.innerHTML = "";
@@ -192,6 +197,45 @@ describe("ConversationStorageSettingsPanels", () => {
     expect(harness.confirm.mock.calls[0]?.[0]).toContain("all 2 archived threads");
     expect(harness.deleteArchivedThreadsFromClient.mock.calls[0]?.[0]).toMatchObject({
       threadIds: ["first-child", "first", "second"],
+    });
+  });
+
+  it("rolls children archived with their creator into its row and deletes them with it", async () => {
+    harness.threadShells = [
+      thread({ id: "creator", title: "Coordinator", archivedAt: "2026-01-03T00:00:00.000Z" }),
+      thread({
+        id: "with-creator",
+        title: "Worker archived with it",
+        archivedAt: "2026-01-03T00:00:00.000Z",
+        ...createdBy("creator"),
+      }),
+      thread({
+        id: "alone",
+        title: "Worker archived alone",
+        archivedAt: "2026-01-02T00:00:00.000Z",
+        ...createdBy("creator"),
+      }),
+    ];
+
+    const screen = await render(<ArchivedSettingsPanel active />);
+
+    await expect.element(screen.getByText("3 archived threads")).toBeVisible();
+    await expect.element(screen.getByText(/with 1 child thread$/)).toBeVisible();
+    expect(document.body.textContent).not.toContain("Worker archived with it");
+    expect(document.body.textContent).toContain("Worker archived alone");
+
+    // A child's title finds the row that carries it.
+    await screen.getByRole("searchbox").fill("archived with it");
+    await expect.element(screen.getByText("Coordinator")).toBeVisible();
+    expect(document.body.textContent).not.toContain("Worker archived alone");
+
+    await screen.getByRole("button", { name: "Delete", exact: true }).click();
+    await vi.waitFor(() => expect(harness.deleteArchivedThreadsFromClient).toHaveBeenCalledOnce());
+    expect(harness.confirm.mock.calls[0]?.[0]).toContain(
+      'Permanently delete "Coordinator" and its 1 child thread?',
+    );
+    expect(harness.deleteArchivedThreadsFromClient.mock.calls[0]?.[0]).toMatchObject({
+      threadIds: ["with-creator", "creator"],
     });
   });
 

@@ -3778,8 +3778,8 @@ describe("AgentGateway", () => {
         [
           {
             type: "thread.delete",
-            commandId: "agent:restart-child:compensate-delete",
-            threadId: "agent:restart-child",
+            commandId: CommandId.makeUnsafe("agent:restart-child:compensate-delete"),
+            threadId: ThreadId.makeUnsafe("agent:restart-child"),
           },
         ],
       );

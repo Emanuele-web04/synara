@@ -1576,12 +1576,20 @@ const ThreadDeleteCommand = Schema.Struct({
   type: Schema.Literal("thread.delete"),
   commandId: CommandId,
   threadId: ThreadId,
+  /** Sidebar family deletion only covers active rows. */
+  requireActive: Schema.optional(Schema.Boolean),
 });
 
 const ThreadArchiveCommand = Schema.Struct({
   type: Schema.Literal("thread.archive"),
   commandId: CommandId,
   threadId: ThreadId,
+  /**
+   * Also archive the idle threads this thread created through Synara tools
+   * (synara_create_thread(s)) in its project. Set by user archives; automated
+   * archives (retention, agents) leave it off.
+   */
+  includeAgentCreatedChildren: Schema.optional(Schema.Boolean),
 });
 
 const ThreadUnarchiveCommand = Schema.Struct({

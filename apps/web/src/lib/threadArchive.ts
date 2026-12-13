@@ -14,15 +14,19 @@ import { newCommandId } from "./utils";
 type ThreadCommandDispatcher = Pick<NativeApi["orchestration"], "dispatchCommand">;
 
 // Archives a thread on the server. Archived threads are hidden from the sidebar
-// but can be restored later via {@link unarchiveThreadFromClient}.
+// but can be restored later via {@link unarchiveThreadFromClient}. With
+// `includeAgentCreatedChildren`, the idle threads it created through Synara
+// tools go with it, and a restore brings them back with it.
 export async function archiveThreadFromClient(
   api: ThreadCommandDispatcher,
   threadId: ThreadId,
+  options?: { readonly includeAgentCreatedChildren?: boolean },
 ): Promise<number> {
   const receipt = await api.dispatchCommand({
     type: "thread.archive",
     commandId: newCommandId(),
     threadId,
+    ...(options?.includeAgentCreatedChildren ? { includeAgentCreatedChildren: true } : {}),
   });
   return receipt.sequence;
 }

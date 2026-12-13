@@ -8,7 +8,7 @@
 // Exports: GroupThreadStateId, GroupThreadSectionId, GROUP_THREAD_STATES,
 //          GROUP_THREAD_STATE_LABELS, groupThreadStateLabel,
 //          canSessionAnswerPendingRequests, isLatestTurnSettled,
-//          hasLiveLatestTurn, isThreadActivelyWorking,
+//          hasLiveLatestTurn, isThreadActivelyWorking, threadHasInFlightTurn,
 //          groupThreadNeedsAttention, resolveGroupThreadState,
 //          GroupCoordinatorStatusId, resolveGroupCoordinatorStatus
 
@@ -123,6 +123,29 @@ export function hasLiveLatestTurn(
     return false;
   }
   return !isLatestTurnSettled(latestTurn, session);
+}
+
+/**
+ * True when the thread still has an in-flight / unsettled turn: session
+ * mid-lifecycle ("starting"/"running"), a non-error session with an
+ * activeTurnId, or a latestTurn still projected as "running". The server's
+ * command invariants decide on this, and the web reuses it to predict them.
+ *
+ * Runtime errors can retain the failed turn id for attribution even though the
+ * session and turn are terminal, so an errored session's activeTurnId is stale.
+ */
+export function threadHasInFlightTurn(thread: {
+  readonly session: GroupThreadSessionView | null | undefined;
+  readonly latestTurn: Pick<GroupThreadLatestTurnView, "state"> | null | undefined;
+}): boolean {
+  const session = thread.session ?? null;
+  const status = session === null ? null : resolveGroupSessionStatus(session);
+  return (
+    (status !== "error" && session?.activeTurnId != null) ||
+    status === "starting" ||
+    status === "running" ||
+    thread.latestTurn?.state === "running"
+  );
 }
 
 /**
