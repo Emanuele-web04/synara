@@ -56,6 +56,12 @@ other. The mate that received the request gives one recap.
 Out of v1: proactive GitHub (guardian), limit hand-off / copy mate, periodic check-ins, Live
 Activity, WebGL rim and dither.
 
+Only a confirmed missing plan returns `SUBSCRIPTION_REQUIRED`. A signed-out host returns
+`SIGN_IN_REQUIRED`. If the host has no usable confirmation and billing is still pending or
+unreachable, Mates and Inbox recaps return `BILLING_PENDING` or `BILLING_UNAVAILABLE`.
+Clients can retry the list and stream without replaying user actions. An outage never extends
+the last confirmed period. Turning off renewal alone leaves access through the paid period.
+
 ## Architecture
 
 ### Storage (additive)

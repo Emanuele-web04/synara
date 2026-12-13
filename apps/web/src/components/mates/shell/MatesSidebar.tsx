@@ -19,14 +19,16 @@
 //          button. Rows and tiles take the main sidebar's row styles (sidebarRowStyles.ts) and
 //          hover strip (RowHoverActions); another computer's name is its meta chip
 //          (SidebarMetaChip), the "Needs you" label the sidebar's section label
-//          (SidebarSectionLabel). New mate is the + beside the title; the foot shows Stop all (the
-//          composer's stop button and how much runs) only while there is something to stop. While
-//          the mates load it shows placeholder rows; a failed load offers Retry.
+//          (SidebarSectionLabel). New mate is the + beside the title; the foot is one row that
+//          opens Settings › Connectors on this computer, reading "MCP connected" only while a
+//          connector is connected. While the mates load it shows placeholder rows; a failed load
+//          offers Retry.
 // Layer: SynMate UI (rendered by Sidebar while the SynMate route is active)
 // Exports: MatesSidebar
 
 import type { Mate, ContextMenuItem } from "@synara/contracts";
-import { useLocation, useSearch } from "@tanstack/react-router";
+import { useQuery } from "@tanstack/react-query";
+import { useLocation, useNavigate, useSearch } from "@tanstack/react-router";
 import {
   memo,
   useCallback,
@@ -42,6 +44,7 @@ import {
 
 import { toastManager } from "~/components/ui/toast";
 import { useTranslation } from "~/i18n";
+import { CentralIcon } from "~/lib/central-icons";
 import { THREAD_CONTEXT_MENU_ICONS } from "~/lib/contextMenuIcons";
 import { AddPlusIcon, EllipsisIcon, GlobeIcon } from "~/lib/icons";
 import type { WorkspaceMateNotice } from "~/lib/hosts/workspaceFrame";
@@ -50,10 +53,12 @@ import {
   useWorkspaceSessions,
 } from "~/lib/hosts/workspaceSessions";
 import { POPOVER_ENTER_MOTION_CLASS } from "~/lib/disclosureMotion";
+import { mcpConnectorsQueryOptions } from "~/lib/mcpConnectorsReactQuery";
 import { cn } from "~/lib/utils";
 import { formatRelativeTime } from "~/lib/relativeTime";
 import { readNativeApi } from "~/nativeApi";
 import { useNowMs } from "~/hooks/useNowMs";
+import { isSettingsSectionAvailable } from "~/settingsNavigation";
 import {
   SIDEBAR_ROW_ACTIVE_CLASS_NAME,
   SIDEBAR_ROW_FOCUS_CLASS_NAME,
@@ -70,20 +75,13 @@ import {
   sidebarMateOrder,
 } from "~/mates/remoteMates.logic";
 import { isMateUnread, latestMateReplyAt } from "~/mates/mateUnread.logic";
-import {
-  askToRemoveMate,
-  askToStopAllMates,
-  setMatePinned,
-  setMateUnread,
-  stopMates,
-} from "~/mates/matesActions";
+import { askToRemoveMate, setMatePinned, setMateUnread, stopMates } from "~/mates/matesActions";
 import {
   delegationBrief,
   orderedMates,
   selectedMate,
   sidebarRowLine,
   sidebarRowMark,
-  matesRunningCount,
   tasksForMate,
 } from "~/mates/matesState.logic";
 import { retryMatesLoad, useMatesStore } from "~/mates/matesStore";
@@ -96,7 +94,6 @@ import { SidebarSectionLabel } from "../../SidebarListSection";
 import { SidebarMetaChipStack } from "../../SidebarMetaChip";
 import { SidebarPanelTitle } from "../../SidebarPanelTitle";
 import { SidebarUnreadCompletionGlyph } from "../../SidebarStatusTrailingGlyph";
-import { ComposerStopButton } from "../../chat/ComposerStopButton";
 import { Badge } from "../../ui/badge";
 import { Button } from "../../ui/button";
 import { Skeleton } from "../../ui/skeleton";
@@ -113,6 +110,9 @@ import "./shell.css";
 
 /** Placeholder rows while the mates load. */
 const SKELETON_ROWS = 3;
+
+/** Whether this build offers Connectors at all; without them the foot has nothing to open. */
+const CONNECTORS_AVAILABLE = isSettingsSectionAvailable("connectors");
 
 type MateMenuAction = "open" | "edit" | "toggle-pin" | "toggle-unread" | "stop" | "remove";
 
@@ -839,6 +839,35 @@ function RemoteMateRow({
   );
 }
 
+/** The foot: one row opening Settings › Connectors on this computer, where the mates run and
+ * their connectors live. It reads "MCP connected" only while a connector really is connected;
+ * with none, or while the list loads or fails, it names Connectors instead. */
+function ConnectorsFoot() {
+  const { t } = useTranslation();
+  const navigate = useNavigate();
+  const connectors = useQuery({ ...mcpConnectorsQueryOptions(), enabled: CONNECTORS_AVAILABLE });
+  const connected = (connectors.data ?? []).some((connector) => connector.status === "connected");
+  if (!CONNECTORS_AVAILABLE) return null;
+  return (
+    <footer className="sidebar__foot">
+      <Button
+        variant="ghost"
+        size="sm"
+        className="h-auto w-full justify-between py-1.5 ps-2 pe-1.5"
+        onClick={() =>
+          void navigate({ to: "/settings", search: { section: "connectors", computer: "local" } })
+        }
+      >
+        {/* Muted like any ghost row until a connector is connected; hover brightens either. */}
+        <span className={connected ? "text-foreground" : undefined}>
+          {connected ? t("mates:mcpConnected") : t("settings:connectors")}
+        </span>
+        <CentralIcon name="connectors-1" className="size-4" />
+      </Button>
+    </footer>
+  );
+}
+
 export function MatesSidebar() {
   const { t } = useTranslation();
   const root = useFillScrollView();
@@ -864,7 +893,6 @@ export function MatesSidebar() {
   const sessions = useWorkspaceSessions();
   const order = useMemo(() => sidebarMateOrder(data.mates, sessions), [data.mates, sessions]);
   const remoteTiles = order.tiles.filter(isRemote);
-  const running = matesRunningCount(data);
   const clockMs = useNowMs(order.rows.length > 0, ROW_CLOCK_MS);
   const now = Math.floor(clockMs / ROW_CLOCK_MS) * ROW_CLOCK_MS;
   const renderRow = (entry: SidebarMateEntry) =>
@@ -887,8 +915,12 @@ export function MatesSidebar() {
     );
 
   let body: ReactNode;
-  if (status === "subscription_required") {
-    body = <p className="conversations__none">{t("mates:altoSidebarNote")}</p>;
+  if (status === "subscription_required" || status === "sign_in_required") {
+    body = (
+      <p className="conversations__none">
+        {status === "sign_in_required" ? t("mates:hostSignIn") : t("mates:altoSidebarNote")}
+      </p>
+    );
   } else if (status === "unavailable") {
     body = <p className="conversations__none">{t("mates:unavailable")}</p>;
   } else if (status === "error" && data.mates.length === 0) {
@@ -972,23 +1004,7 @@ export function MatesSidebar() {
             {t("mates:moreUnreads")}
           </button>
         ) : null}
-        {running > 0 ? (
-          <footer className="sidebar__foot">
-            {/* The composer's own stop button, then how much runs; the whole row asks first. */}
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-auto gap-2 py-1 ps-1"
-              onClick={askToStopAllMates}
-            >
-              <ComposerStopButton render={<span />} aria-hidden tabIndex={-1} />
-              <span>{t("mates:stopAll")}</span>
-              <span className="text-muted-foreground">
-                {t("mates:stopAllRunning", { count: running })}
-              </span>
-            </Button>
-          </footer>
-        ) : null}
+        <ConnectorsFoot />
       </>
     );
   }

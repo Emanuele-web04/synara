@@ -14,6 +14,7 @@ import {
 import { recordRendererActivity, rendererRpcActivity } from "./lib/rendererErrorDiagnostics";
 
 import {
+  ALTO_ACCESS_ERROR_CODES,
   ORCHESTRATION_STREAM_OVERFLOW_CODE,
   ORCHESTRATION_WS_CHANNELS,
   ORCHESTRATION_WS_METHODS,
@@ -817,7 +818,7 @@ const STREAM_ADMISSION_ERROR_CODES = new Set([
   // stream for good; reconnecting the socket would only be refused again.
   TASKS_UNAVAILABLE_ERROR_CODE,
   "FEATURE_UNAVAILABLE",
-  "SUBSCRIPTION_REQUIRED",
+  ...Object.values(ALTO_ACCESS_ERROR_CODES),
 ]);
 
 const RESNAPSHOT_REQUIRED_ERROR_CODE = "ORCHESTRATION_RESNAPSHOT_REQUIRED";
@@ -1198,6 +1199,7 @@ export class WsTransport {
   private readonly explicitUrl: string | null;
   private readonly productTurns = new ProductTurnObserver();
   private readonly analyticsMode: "local" | "remote";
+  private readonly accessErrorListeners = new Map<WsPushChannel, Set<(error: unknown) => void>>();
   private readonly listeners = new Map<string, Set<(message: WsPush) => void>>();
   private readonly stateListeners = new Set<(state: WsTransportState) => void>();
   private readonly compatibilityListeners = new Set<(issue: WsCompatibilityError | null) => void>();
@@ -1847,7 +1849,10 @@ export class WsTransport {
   subscribe<C extends WsPushChannel>(
     channel: C,
     listener: PushListener<C>,
-    options?: { readonly replayLatest?: boolean },
+    options?: {
+      readonly replayLatest?: boolean;
+      readonly onAccessError?: ((error: unknown) => void) | undefined;
+    },
   ): () => void {
     let channelListeners = this.listeners.get(channel);
     if (!channelListeners) {
@@ -1858,6 +1863,13 @@ export class WsTransport {
 
     const wrappedListener = (message: WsPush) => listener(message as WsPushMessage<C>);
     channelListeners.add(wrappedListener);
+    const onAccessError = options?.onAccessError;
+    if (onAccessError) {
+      const listeners =
+        this.accessErrorListeners.get(channel) ?? new Set<(error: unknown) => void>();
+      listeners.add(onAccessError);
+      this.accessErrorListeners.set(channel, listeners);
+    }
 
     if (options?.replayLatest) {
       const latest = this.latestPushByChannel.get(channel);
@@ -1865,6 +1877,7 @@ export class WsTransport {
     }
 
     return () => {
+      if (onAccessError) this.accessErrorListeners.get(channel)?.delete(onAccessError);
       channelListeners?.delete(wrappedListener);
       if (channelListeners?.size === 0) {
         this.listeners.delete(channel);
@@ -3404,6 +3417,22 @@ export class WsTransport {
           }
           if (Exit.isFailure(exit)) {
             this.resetStreamRetries(key, "streamFailure");
+            // Deliver access changes even after the initial list succeeded. A local
+            // refusal must never reconnect other streams or replay a write.
+            const channel =
+              key === "mates.events"
+                ? WS_CHANNELS.matesEvent
+                : key === "inbox.recaps.events"
+                  ? WS_CHANNELS.inboxRecapsEvent
+                  : null;
+            if (channel) {
+              const code = getStreamFailureCode(exit.cause);
+              if (Object.values(ALTO_ACCESS_ERROR_CODES).some((value) => value === code)) {
+                const error = Cause.squash(exit.cause);
+                for (const notify of this.accessErrorListeners.get(channel) ?? []) notify(error);
+                return;
+              }
+            }
           }
           if (restart && Exit.isFailure(exit)) {
             const admissionRetry = resolveStreamAdmissionRetry(

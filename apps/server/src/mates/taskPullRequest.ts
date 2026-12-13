@@ -1,12 +1,13 @@
 // FILE: taskPullRequest.ts
 // Purpose: HoloBot's end of a task, as pure decisions: whether a finished task's branch may be
 //          pushed and get a pull request (never the default branch, never onto another branch's
-//          upstream), the "Push <branch> and open a pull request?" card that asks the user first
-//          (nothing is pushed without their Yes), the "Merge PR #N into <base>?" card that follows
+//          upstream), the "Open a pull request for <branch> in <project>?" card that asks the
+//          user first (nothing is pushed without their Yes now), the "Merge PR #N into <base>?" card that follows
 //          in the owning mate's chat, and what Yes may do with the pull request as GitHub reports
 //          it when the merge proof is off (the head the card asked about, a mergeable PR).
 // Layer: Pure domain logic (no I/O)
 // Exports: SHIP_WINDOW_MS, SHIP_CARD_OPTION_ID, MERGE_CARD_OPTION_ID, MERGE_CARD_DISMISS_ID,
+//          SHIP_CARD_WAITING_NOTE,
 //          withinShipWindow, shipCandidate, shipReadiness, pullRequestTextFor, shipCardId,
 //          shipCardFor, mergeCardId, mergeCardFor, mergeCardDue, decideDirectMerge
 
@@ -28,6 +29,12 @@ export const SHIP_CARD_OPTION_ID = "ship";
 /** The answers of a merge card. "not-now" is one of the service's dismiss ids. */
 export const MERGE_CARD_OPTION_ID = "merge";
 export const MERGE_CARD_DISMISS_ID = "not-now";
+/**
+ * The task's observed note while its ship card waits. The card already asks: the mate must not
+ * ask again in text, and a "yes" typed in the chat never stands in for the card's Yes now.
+ */
+export const SHIP_CARD_WAITING_NOTE =
+  "a card in your chat asks the user whether to open it, with Not now and Yes now; do not ask again in text, only their Yes now on that card opens it";
 
 /** Settled without failing: the worker finished its turn (idle) or the Hub accepted it. */
 const SHIPPABLE_STATES: ReadonlySet<HubWorkState> = new Set(["idle", "completed"]);
@@ -186,28 +193,40 @@ export function shipCardId(taskThreadId: string): string {
 }
 
 /**
- * "Push fix-picker and open a pull request?" with Yes, open PR and Not now. Synara pushes the
- * branch and opens the pull request only on Yes; the merge card follows.
+ * "Open a pull request for fix-picker in synara?" with Not now and Yes now. Synara pushes the
+ * branch and opens the pull request only on Yes now; the merge card follows. The answers are
+ * the card's structured options: a mate's text never stands in for them.
  */
 export function shipCardFor(input: {
   readonly taskId: string;
   readonly taskThreadId: ThreadId;
   readonly mateId: ProjectId;
   readonly branch: string;
+  /** The project's name, shown with the branch; omitted when unknown. */
+  readonly projectName?: string | null;
   readonly taskTitle: string;
   readonly createdAt: string;
 }): MateCard {
+  const projectName = input.projectName?.trim() || null;
+  const title = projectName
+    ? `Open a pull request for ${input.branch} in ${projectName}?`
+    : `Open a pull request for ${input.branch}?`;
   return {
     id: shipCardId(input.taskThreadId),
     kind: "ship-pr",
     mateId: input.mateId,
-    title: `Push ${input.branch} and open a pull request?`.slice(0, MATE_CARD_TITLE_MAX_LENGTH),
+    title: title.slice(0, MATE_CARD_TITLE_MAX_LENGTH),
     body: input.taskTitle.trim().slice(0, 300),
     options: [
-      { id: SHIP_CARD_OPTION_ID, label: "Yes, open PR", tone: "primary" },
+      { id: SHIP_CARD_OPTION_ID, label: "Yes now", tone: "primary" },
       { id: MERGE_CARD_DISMISS_ID, label: "Not now", tone: "dismiss" },
     ],
-    task: { id: input.taskId, threadId: input.taskThreadId, branch: input.branch },
+    task: {
+      id: input.taskId,
+      threadId: input.taskThreadId,
+      branch: input.branch,
+      ...(projectName ? { projectName: projectName.slice(0, 200) } : {}),
+    },
     createdAt: input.createdAt,
   };
 }

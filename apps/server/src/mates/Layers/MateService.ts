@@ -158,6 +158,7 @@ import {
   mergeCardId,
   pullRequestTextFor,
   SHIP_CARD_OPTION_ID,
+  SHIP_CARD_WAITING_NOTE,
   shipCandidate,
   shipCardFor,
   shipCardId,
@@ -174,6 +175,8 @@ import {
   MATES_SUBSCRIPTION_REQUIRED_MESSAGE,
   MATES_UNAVAILABLE_MESSAGE,
   checkServerAltoAccess,
+  checkServerAltoDecision,
+  altoRefusal,
   isServerMatesEnabled,
   onServerAltoAccessRevoked,
   requiresServerAlto,
@@ -354,10 +357,10 @@ const make = Effect.gen(function* () {
   const requireEnabled = Effect.gen(function* () {
     yield* requireAvailable;
     if (requiresServerAlto()) {
-      const granted = yield* Effect.promise(() => checkServerAltoAccess());
-      if (!granted) {
+      const decision = yield* Effect.promise(checkServerAltoDecision);
+      if (decision !== "pro") {
         return yield* Effect.fail(
-          fail(MATES_SUBSCRIPTION_REQUIRED_MESSAGE, "subscription-required"),
+          new MateServiceError(altoRefusal(MATES_SUBSCRIPTION_REQUIRED_MESSAGE, decision)),
         );
       }
     }
@@ -2805,7 +2808,10 @@ const make = Effect.gen(function* () {
           error.code === "not-found" ? Effect.succeed(null) : Effect.fail(error),
         ),
       );
-      // Git checks and concurrent requests can outlive a stopped turn.
+      const project = existing
+        ? null
+        : yield* requireProjectShell(shell.projectId).pipe(Effect.orElseSucceed(() => null));
+      // Finish the lookups before rechecking a request from a turn that may have stopped.
       if (request) {
         yield* request
           .assertActive()
@@ -2826,6 +2832,7 @@ const make = Effect.gen(function* () {
           taskThreadId: shell.id,
           mateId: mate.id,
           branch,
+          projectName: project?.title ?? null,
           taskTitle: item.title,
           createdAt: isoNow(),
         });
@@ -2835,7 +2842,7 @@ const make = Effect.gen(function* () {
           summary: card.title,
         });
       }
-      shipNotes.set(shell.id, "waiting for the user's OK to push it and open a PR");
+      shipNotes.set(shell.id, SHIP_CARD_WAITING_NOTE);
       return { status: "awaiting-approval", mateName: mate.name, branch } as const;
     }).pipe(shipCardLock.withPermits(1));
 
@@ -4794,7 +4801,7 @@ const make = Effect.gen(function* () {
         const revoke = () =>
           Deferred.doneUnsafe(
             revoked,
-            Effect.fail(fail(MATES_SUBSCRIPTION_REQUIRED_MESSAGE, "subscription-required")),
+            Effect.fail(new MateServiceError(altoRefusal(MATES_SUBSCRIPTION_REQUIRED_MESSAGE))),
           );
         if (requiresServerAlto()) {
           // Listen before the admission check, so a sign-out during it is not missed. The

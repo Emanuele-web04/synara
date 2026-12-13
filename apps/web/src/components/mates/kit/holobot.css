@@ -175,7 +175,8 @@
   height: var(--hb-avatar-card, 18px);
 }
 /* A mate: a baked soft 3D body (an image), and its live face on top. CSS moves the figure
-   and reshapes the working eyes without any per-frame script.
+   and reshapes the eyes without any per-frame script: the eyes are the logo's (mascotEyes.ts),
+   and a glance turns the round head they sit on, so they narrow and lean toward its rim.
    Every body carries pale eyes; SynMate is the page's inverse, ink with pale eyes on a light page
    and paper with dark eyes on a dark one. */
 .hb-mate {
@@ -227,8 +228,8 @@
 }
 
 /* Moods. Eyes hold the mood even when still; motion is only for mates at row size and up.
-   - idle: blinks, glances aside now and then.
-   - working: the eyes glance around and change size while the head stays still.
+   - idle: blinks, turns its head aside now and then (the eyes move over it).
+   - working: the eyes read around over the round head, bending along it, and change size.
    - waiting for you: leans in toward you, eyes widening.
    - done: a slow happy bounce, eyes in a content squint.
    - paused: tilted and drowsy, eyes nearly shut, colours dimmed.
@@ -260,24 +261,16 @@
   animation-timing-function: ease-in-out;
   animation-iteration-count: infinite;
 }
-.hb-mate--alive[data-mood="idle"] .hb-mate__eyes {
-  animation-name: hb-mate-glance;
-  animation-duration: 6s;
-}
+/* The eye's two poses come from Mascot.tsx (`--hb-mate-eye-ahead`, `--hb-mate-eye-aside`). */
 .hb-mate--alive[data-mood="idle"] .hb-mate__eye {
-  animation-name: hb-mate-blink;
-  animation-duration: 4.2s;
-  animation-timing-function: linear;
+  animation-name: hb-mate-blink, hb-mate-turn;
+  animation-duration: 4.2s, 6s;
+  animation-timing-function: linear, ease-in-out;
 }
-.hb-mate--alive[data-mood="working"] .hb-mate__eyes,
+/* Its looks come from Mascot.tsx (`--hb-mate-eye-look-1` to `-3`), laid on the head. */
 .hb-mate--alive[data-mood="working"] .hb-mate__eye {
+  animation-name: hb-mate-work;
   animation-duration: 7.2s;
-}
-.hb-mate--alive[data-mood="working"] .hb-mate__eyes {
-  animation-name: hb-mate-look;
-}
-.hb-mate--alive[data-mood="working"] .hb-mate__eye {
-  animation-name: hb-mate-focus;
 }
 .hb-mate--alive[data-mood="waiting"] .hb-mate__body {
   animation-name: hb-mate-lean;
@@ -308,16 +301,16 @@
     transform: scaleY(0.1);
   }
 }
-@keyframes hb-mate-glance {
+@keyframes hb-mate-turn {
   0%,
   40%,
   78%,
   100% {
-    translate: 0 0;
+    d: var(--hb-mate-eye-ahead);
   }
   48%,
   70% {
-    translate: 2.6px -0.6px;
+    d: var(--hb-mate-eye-aside);
   }
 }
 @keyframes hb-mate-bounce {
@@ -329,40 +322,29 @@
     transform: translateY(-5%) scale(0.98, 1.02);
   }
 }
-@keyframes hb-mate-look {
+/* Reads around: ahead, then a dot down and to the left, a shorter bow lower down, a straight
+   line to the left, and back ahead. */
+@keyframes hb-mate-work {
   0%,
   6%,
   94%,
   100% {
-    translate: 0 0;
+    d: var(--hb-mate-eye-ahead);
+    stroke-width: var(--hb-mate-eye-stroke);
   }
   16%,
   32% {
-    translate: -8px 7px;
-  }
-  42%,
-  55% {
-    translate: 1px 5px;
-  }
-  67%,
-  81% {
-    translate: -6px -1px;
-  }
-}
-@keyframes hb-mate-focus {
-  18%,
-  29% {
-    d: path("M 0 0 Q 0 0 0 0");
+    d: var(--hb-mate-eye-look-1);
     stroke-width: 10px;
   }
   42%,
   55% {
-    d: path("M -0.5 -4.5 Q 1.5 0 -0.5 4.5");
+    d: var(--hb-mate-eye-look-2);
     stroke-width: 9px;
   }
-  68%,
-  78% {
-    d: path("M 0 -5.5 Q 0 0 0 5.5");
+  67%,
+  81% {
+    d: var(--hb-mate-eye-look-3);
     stroke-width: 11px;
   }
 }
@@ -391,6 +373,18 @@
   }
   50% {
     transform: scale(1, 0.99);
+  }
+}
+/* WebKit has no CSS `d`: there Mascot.tsx plays the glance and the looks through SMIL instead
+   (mascotEyeMotion.ts), stroke width included, so CSS keeps only the blink. */
+@supports not (d: path("M 0 0")) {
+  .hb-mate--alive[data-mood="idle"] .hb-mate__eye {
+    animation-name: hb-mate-blink;
+    animation-duration: 4.2s;
+    animation-timing-function: linear;
+  }
+  .hb-mate--alive[data-mood="working"] .hb-mate__eye {
+    animation-name: none;
   }
 }
 /* As specific as the mood rules above (and after them), so it wins over every mood. */

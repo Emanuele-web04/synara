@@ -57,15 +57,15 @@ The default run names the Dev desktop flavor, where Mates are free. `e2e.cli.con
 Each runs its own isolated app in its own folder next to the default run's; keep them out of the
 default run.
 
-| Config                      | Starts                            | Scenarios      | Covers                                                                                                                                                   |
-| --------------------------- | --------------------------------- | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `e2e.stable-alto.config.ts` | `start-app.ts --stable --alto-ui` | `stable-alto/` | Paywall signed out and on Free, View Alto plans, checkout and Refresh unlocking Mates, cancellation, sign-out, a confirmed plan staying unlocked offline |
-| `e2e.canary.config.ts`      | `start-app.ts --canary`           | `canary/`      | Canary out of the box: no account, no billing                                                                                                            |
-| `e2e.old-host.config.ts`    | `start-app.ts --old-host`         | `old-host/`    | A host built before Mates (cross-version remote host)                                                                                                    |
+| Config                      | Starts                            | Scenarios      | Covers                                                                                                                                                                                                        |
+| --------------------------- | --------------------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `e2e.stable-alto.config.ts` | `start-app.ts --stable --alto-ui` | `stable-alto/` | Sign-in when signed out, paywall on Free, automatic recovery after a billing outage, View Alto plans, checkout and Refresh unlocking Mates, cancellation, sign-out, a confirmed plan staying unlocked offline |
+| `e2e.canary.config.ts`      | `start-app.ts --canary`           | `canary/`      | Canary out of the box: no account, no billing                                                                                                                                                                 |
+| `e2e.old-host.config.ts`    | `start-app.ts --old-host`         | `old-host/`    | A host built before Mates (cross-version remote host)                                                                                                                                                         |
 
 - `--alto-ui` turns on the sandbox billing UI and puts `fake-account-switch.ts` in front of the fake
   Account API: it adds checkout links (a fixed Polar sandbox URL the page never loads; `window.open`
-  is stubbed) and a network switch, `POST /__scenario/network {"up": false}`. A cancellation locks
+  is stubbed) and a network switch, `POST /__scenario/network {"up": false}`. A confirmed revocation locks
   on the next billing read; with the network down a confirmed Alto plan stays unlocked (until its
   paid period ends plus 72 h) and sign-out still locks.
 - `--old-host` puts `old-host-proxy.ts` (run with Bun) between the web app and the server. It

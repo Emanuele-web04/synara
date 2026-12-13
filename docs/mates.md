@@ -149,12 +149,13 @@ A window closed on the Mates page reopens there, on the same mate.
    recaps still owed for tasks that had already ended. Stopping a recap turn ends that recap: no
    second try and no message from Synara.
 7. When a task finishes (its worker is done, not failed or stopped by you, in the last hour) and its worktree branch
-   has commits, the mate's chat asks **Push \<branch\> and open a pull request?** with **Yes, open
-   PR** and **Not now**. The automatic question appears once per task. You can also ask a mate
+   has commits, the mate's chat asks **Open a pull request for \<branch\> in \<project\>?** with
+   **Yes now** and **Not now**. The automatic question appears once per task. You can also ask a mate
    to open a PR for an existing task, even after the first hour. It returns a linked PR or uses
    the same question in the owning mate's chat. After **Not now**, a later user request can
-   ask again. No new task is needed. Nothing is pushed until you answer Yes. Yes checks the task
-   again, pushes the branch and opens its pull request, linked to the task's chat; if it cannot, it
+   ask again. No new task is needed. Nothing is pushed until you choose **Yes now** on the
+   card. A reply in chat cannot authorize it. **Yes now** checks the task again, pushes the branch
+   and opens its pull request, linked to the task's chat; if it cannot, it
    says why and the card stays open. Synara never pushes the default branch, a branch that tracks
    another branch, or a worktree with uncommitted changes, and does not ask for projects without a
    remote or a signed-in GitHub CLI; the mate sees why next to the task. Once the pull request is
