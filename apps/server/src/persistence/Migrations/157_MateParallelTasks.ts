@@ -5,7 +5,7 @@
 //          move: a mate cap of 1 becomes the mate ceiling (12) and a stored Parallel tasks of 3
 //          becomes the new default (8). Any other stored value is kept. Ordinary Hubs and
 //          damaged JSON are left untouched, and running the statements again changes nothing.
-//          Older builds read the new values safely: they clamp the mate cap to 8 and accept 8.
+//          Builds that support at most migration 156 require a compatible backup to roll back.
 // Layer: Persistence migration
 
 import { Effect } from "effect";
