@@ -108,7 +108,7 @@ describe("product-consent host usage", () => {
         const usage = { "gpt-6.3-astra": { inputTokens: 7 } };
         yield* seedTurn("t1", { usage });
         yield* seedTurn("t2", { usage: { ...usage, private: { inputTokens: 1 } } });
-        yield* seedTurn("t3", { usage: { private: { inputTokens: 2 } } });
+        yield* seedTurn("turn3", { usage: { private: { inputTokens: 2 } } });
         yield* seedTurn("t4", { usage });
         yield* sql`UPDATE projection_turns SET pending_message_id = NULL WHERE turn_id != 't4'`;
         yield* sql`UPDATE projection_thread_activities SET payload_json =
