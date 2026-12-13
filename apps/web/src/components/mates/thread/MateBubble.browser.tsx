@@ -11,8 +11,10 @@ import { page, userEvent } from "vitest/browser";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 
+import { fetchExecutionImageResourceUrl, isDesktopFrameResourceUrl } from "~/lib/wsHttpUrl";
 import { useMatesStore } from "~/mates/matesStore";
 
+vi.mock("~/lib/wsHttpUrl", { spy: true });
 vi.mock("./chatLinks", () => ({ useOpenThreadLink: () => () => {} }));
 
 import { MateBubble } from "./MateBubble";
@@ -181,6 +183,54 @@ describe("MateBubble pictures", () => {
     const label = fallback.parentElement!.querySelector(".reply-image__label")!;
     expect(getComputedStyle(label).display).toBe("none");
     await expect.element(page.getByRole("button", { name: "Preview Dark" })).toBeVisible();
+  });
+
+  it("loads an unnamed Remote attachment through the owner and expands the original", async () => {
+    const full = "/api/remote/resource/host?reference=full";
+    const thumbnail = "/api/remote/resource/host?reference=thumb";
+    const onExpandImage = vi.fn();
+    vi.mocked(isDesktopFrameResourceUrl).mockImplementation((source) => source === thumbnail);
+    vi.mocked(fetchExecutionImageResourceUrl).mockImplementation(
+      async () => new Response(png.slice(), { headers: { "Content-Type": "image/png" } }),
+    );
+    try {
+      await render(
+        inThread(
+          <MateBubble
+            text="The screenshot is attached."
+            threadId={THREAD}
+            onExpandImage={onExpandImage}
+            attachments={[
+              {
+                type: "image",
+                id: "remote-image",
+                name: "shot.png",
+                mimeType: "image/png",
+                sizeBytes: png.length,
+                previewUrl: full,
+                thumbnailUrl: thumbnail,
+              },
+            ]}
+          />,
+        ),
+      );
+      await vi.waitFor(() => {
+        const image = page.getByRole("img", { name: "shot.png" }).element() as HTMLImageElement;
+        expect(image.naturalWidth).toBe(320);
+      });
+      expect(fetchExecutionImageResourceUrl).toHaveBeenCalledWith(
+        thumbnail,
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      );
+      await page.getByRole("button", { name: "Preview shot.png" }).click();
+      expect(onExpandImage).toHaveBeenCalledWith({
+        images: [{ src: full, name: "shot.png" }],
+        index: 0,
+      });
+    } finally {
+      vi.mocked(isDesktopFrameResourceUrl).mockReset();
+      vi.mocked(fetchExecutionImageResourceUrl).mockReset();
+    }
   });
 
   it("keeps the words as written where the thread cannot open images", async () => {

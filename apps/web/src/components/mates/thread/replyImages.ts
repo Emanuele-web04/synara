@@ -11,6 +11,9 @@
 // Layer: SynMate thread logic
 // Exports: splitReplyImages, ReplyImage, ReplyImages
 
+import type { Nodes } from "mdast";
+import { fromMarkdown } from "mdast-util-from-markdown";
+
 import { isLocalImageMarkdownSrc, normalizeMarkdownImagePath } from "~/lib/localImageUrls";
 import type { ChatAttachment } from "~/types";
 
@@ -39,7 +42,6 @@ export interface ReplyImages {
 
 type ImageAttachment = Extract<ChatAttachment, { type: "image" }>;
 
-const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 const TABLE_ROW = /^\s*\|/;
 /** Marks that only separate pictures ("Prima · Dopo · Dark", "a, b", "a | b"). */
 const SEPARATOR_GAP = /^[\s·•|,/–—]*$/;
@@ -178,7 +180,7 @@ function findOnLine(line: string, attachmentIds: ReadonlyMap<string, string>): r
         start,
         end: target.end,
         image: {
-          key: attachmentId ? `attachment:${attachmentId}` : normalized,
+          key: attachmentId ? `attachment:${attachmentId}` : remote ? dest : normalized,
           src: target.dest,
           label: name,
           kind: local ? "local" : "remote",
@@ -223,6 +225,24 @@ function removeFromLine(line: string, found: readonly Found[]): string {
   return result + line.slice(cursor);
 }
 
+// Only parse replies that could contain fenced or indented code. The AST supplies the container
+// boundaries, so fences inside lists and blockquotes use the same CommonMark rules as ChatText.
+function markdownCodeLines(text: string): ReadonlySet<number> | null {
+  if (!/`{3,}|~{3,}| {4}|\t/.test(text)) return null;
+  const lines = new Set<number>();
+  const visit = (node: Nodes) => {
+    if (node.type === "code" && node.position) {
+      for (let index = node.position.start.line - 1; index < node.position.end.line; index++) {
+        lines.add(index);
+      }
+    } else if ("children" in node) {
+      for (const child of node.children) visit(child);
+    }
+  };
+  visit(fromMarkdown(text));
+  return lines;
+}
+
 /**
  * Splits a mate's reply into its words and its pictures. `attachments` are the reply's own: an
  * image attachment whose source path the reply writes stands for that path, and one the reply
@@ -245,24 +265,12 @@ export function splitReplyImages(
   const mayHavePictures = text.includes("](");
   const lines = mayHavePictures ? text.split("\n") : [];
   const kept: string[] = [];
-  let fence: string | null = null;
+  const codeLines = mayHavePictures ? markdownCodeLines(text) : null;
   let dropped = false;
-  for (const line of lines) {
-    const fenceMatch = FENCE.exec(line);
-    if (fence !== null) {
-      if (
-        fenceMatch &&
-        fenceMatch[1]!.startsWith(fence[0]!) &&
-        fenceMatch[1]!.length >= fence.length
-      ) {
-        fence = null;
-      }
+  for (const [index, line] of lines.entries()) {
+    if (codeLines?.has(index)) {
       kept.push(line);
-      continue;
-    }
-    if (fenceMatch) {
-      fence = fenceMatch[1]!;
-      kept.push(line);
+      dropped = false;
       continue;
     }
     const found = TABLE_ROW.test(line) ? [] : findOnLine(line, attachmentIds);
@@ -288,6 +296,7 @@ export function splitReplyImages(
     dropped = false;
     kept.push(rest);
   }
+  const hasWrittenImages = images.length > 0;
   for (const attachment of imageAttachments) {
     const key = `attachment:${attachment.id}`;
     const src = attachment.previewUrl ?? attachment.thumbnailUrl;
@@ -302,11 +311,11 @@ export function splitReplyImages(
     });
   }
   if (images.length === 0) return { text, images };
-  const words = mayHavePictures
+  const words = hasWrittenImages
     ? kept
         .join("\n")
         .replace(/^\s*\n/, "")
-        .trimEnd()
+        .replace(/(?:\n[\t \r]*)+$/, "")
     : text;
   return { text: words, images };
 }

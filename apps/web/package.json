@@ -55,6 +55,7 @@
     "i18next": "^26.4.4",
     "katex": "^0.18.2",
     "lexical": "^0.41.0",
+    "mdast-util-from-markdown": "^2.0.3",
     "micromark-util-decode-string": "2.0.1",
     "monaco-editor": "0.57.0",
     "pdf-lib": "1.17.1",

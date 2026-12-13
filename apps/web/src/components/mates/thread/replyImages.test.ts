@@ -62,6 +62,32 @@ describe("splitReplyImages", () => {
     expect(splitReplyImages(reply)).toEqual({ text: reply, images: [] });
   });
 
+  it("preserves indented and quoted code examples while extracting actual pictures", () => {
+    const code = [
+      "    ![Indented](/tmp/indented.png)",
+      "",
+      "> ```md",
+      "> ![Quoted](/tmp/quoted.png)",
+      "> ```",
+      "",
+      "- A list item",
+      "",
+      "  ~~~md",
+      "  ![Nested](/tmp/nested.png)",
+      "  ~~~",
+    ].join("\n");
+    const split = splitReplyImages(`${code}\n\n![Actual](/tmp/actual.png)`);
+    expect(split.text).toBe(code);
+    expect(split.images.map((image) => image.src)).toEqual(["/tmp/actual.png"]);
+  });
+
+  it("keeps distinct encoded remote URLs while deduplicating repeated ones", () => {
+    const escaped = "https://example.test/image?name=a%26b";
+    const delimiter = "https://example.test/image?name=a&b";
+    const split = splitReplyImages(`![One](${escaped}) ![Two](${delimiter}) ![Repeat](${escaped})`);
+    expect(split.images.map((image) => image.src)).toEqual([escaped, delimiter]);
+  });
+
   it("shows each picture once under its first label, and names unlabeled ones by file", () => {
     const split = splitReplyImages(
       '[First](/tmp/same.png), ![](/tmp/same.png) and ![](</tmp/with space.png> "t")',

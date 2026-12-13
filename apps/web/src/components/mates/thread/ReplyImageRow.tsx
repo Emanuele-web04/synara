@@ -10,6 +10,7 @@
 import type { ThreadId } from "@synara/contracts";
 import { memo, useState } from "react";
 
+import { useExecutionImageSource } from "~/hooks/useExecutionImageSource";
 import { useTranslation } from "~/i18n";
 
 import type { ExpandedImagePreview } from "../../chat/ExpandedImagePreview";
@@ -56,8 +57,10 @@ function PlainImage({
   readonly onExpandImage: (preview: ExpandedImagePreview) => void;
 }) {
   const { t } = useTranslation();
-  const [failed, setFailed] = useState(false);
-  if (failed) return <Fallback image={image} threadId={threadId} />;
+  const tileUrl = image.thumbnailSrc ?? image.src;
+  const { ref, src, error, intrinsicProps, onLoad, onError } = useExecutionImageSource(tileUrl);
+  const [failedSrc, setFailedSrc] = useState<string>();
+  if (error || failedSrc === tileUrl) return <Fallback image={image} threadId={threadId} />;
   return (
     <button
       type="button"
@@ -67,10 +70,16 @@ function PlainImage({
       onClick={() => onExpandImage({ images: [{ src: image.src, name: image.label }], index: 0 })}
     >
       <img
-        src={image.thumbnailSrc ?? image.src}
+        ref={ref}
+        src={src}
         alt={image.label}
         loading="lazy"
-        onError={() => setFailed(true)}
+        width={intrinsicProps.width}
+        height={intrinsicProps.height}
+        onLoad={onLoad}
+        onError={(event) => {
+          if (onError(event)) setFailedSrc(tileUrl);
+        }}
       />
     </button>
   );
