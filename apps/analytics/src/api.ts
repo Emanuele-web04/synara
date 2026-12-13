@@ -211,6 +211,7 @@ export interface ProductFilters {
 export interface ProductData {
   /** Completed UTC-day host windows; separate from renderer observations and legacy samples. */
   hostExecutions?: {
+    modelTrends?: import("../hostUsage").ModelTrends;
     rows: UsageTurnBreakdown[];
     coverage: {
       reportWindows: number;

@@ -1011,20 +1011,6 @@ Antigravity account limits appear in **Settings → Usage**. Synara runs the off
 report in the background with the selected account, using the sign-in already managed by Antigravity:
 `agy usage --json` on agy 1.5.22 or newer, and `/usage` in print mode on older releases.
 
-**Settings → Usage → Analytics** counts Antigravity from the conversation databases agy keeps
-under `~/.gemini/antigravity-cli/conversations`, read-only, including the homes Synara keeps for
-other accounts. Each request's input, cache-read and output tokens and its model come from there:
-agy only reports its context size to Synara, which undercounts. Both scopes count Synara's own
-Antigravity chats this way; a chat whose conversation is not on this machine, such as one from an
-account with a custom home folder, keeps Synara's figure. **This Mac** also adds the agy sessions
-Synara did not start, such as ones run in a terminal. agy reports no cost, so tokens are priced at
-Google's API list prices (LiteLLM) and shown as estimated; a model without a list price shows
-**No price** in the Cost view. The database format is agy's own and undocumented; a format Synara
-cannot read leaves Synara's own figures in place. When Synara purges a chat, its archived usage
-keeps only a local digest to avoid counting the same agy conversation twice. For date ranges
-with older archives that lack this association, This Mac keeps Synara's Antigravity counts and
-omits additional standalone agy sessions to avoid counting the same work twice.
-
 On macOS, managed Claude accounts keep the system home and username for Keychain access.
 Separate `CLAUDE_CONFIG_DIR` and `CLAUDE_SECURESTORAGE_CONFIG_DIR` values isolate each account;
 login, chats, health checks, and usage use the same resolved account directories. Explicit home
@@ -1060,6 +1046,40 @@ Entry points checked against provider documentation and the installed Pi CLI sou
 [Oh My Pi](https://github.com/can1357/oh-my-pi/blob/main/docs/providers.md).
 Actual provider authentication and packaged Windows behavior require separate qualification; the
 launch tests use disposable CLI fixtures and do not authenticate personal accounts.
+
+### Usage analytics
+
+**Settings → Usage → Analytics** starts with the last 30 local calendar days. The open
+panel refreshes every five minutes. Cost is an API equivalent, not a subscription bill.
+Changing the period also changes the comparison window. Neither window determines whether
+a different turn gets a price.
+
+- **Synara** counts its own turns. A reported cost covers only that provider's turn.
+  Otherwise a known input/output split and a matching price allow an estimate. Codex
+  uses session counter differences, including cache reads and writes. A long-prompt
+  rate requires a verified request size. Claude can use several models in one turn.
+  Per-model costs are used when they reconcile with the total. Older multi-model results
+  retain the turn cost under the selected model, or unknown if it cannot be identified.
+- **This Mac** includes sessions run outside Synara. For Claude and Codex, readable
+  usage replaces that provider's projected counts to avoid counting the same work twice.
+  Claude includes managed accounts in the current app's state directory. Repeated
+  response blocks contribute once. Codex uses identified requests when available and
+  falls back to older token snapshots. Deleted files and custom homes outside these
+  locations can leave gaps. These files are local to the analytics view.
+
+Both scopes count Antigravity from the conversation databases agy keeps
+under `~/.gemini/antigravity-cli/conversations`, read-only, including the homes Synara keeps for
+other accounts. Each request's input, cache-read and output tokens and its model come from there:
+agy only reports its context size to Synara, which undercounts. Both scopes count Synara's own
+Antigravity chats this way; a chat whose conversation is not on this machine, such as one from an
+account with a custom home folder, keeps Synara's figure. **This Mac** also adds the agy sessions
+Synara did not start, such as ones run in a terminal. agy reports no cost, so tokens are priced at
+Google's API list prices (LiteLLM) and shown as estimated; a model without a list price shows
+**No price** in the Cost view. The database format is agy's own and undocumented; a format Synara
+cannot read leaves Synara's own figures in place. When Synara purges a chat, its archived usage
+keeps only a local digest to avoid counting the same agy conversation twice. For date ranges
+with older archives that lack this association, This Mac keeps Synara's Antigravity counts and
+omits additional standalone agy sessions to avoid counting the same work twice.
 
 ## Switching providers
 
