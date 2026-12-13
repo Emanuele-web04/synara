@@ -1333,17 +1333,16 @@ export const makeAgentGateway = Effect.gen(function* () {
     assertCallerMayDriveThread,
     resolveAutomationTarget,
     surfaceAutomationProposal: ({ callerThreadId, definition }) => {
-      const createdAt = isoNow();
       return orchestrationEngine
         .dispatch({
           type: "thread.activity.append",
-          commandId: CommandId.makeUnsafe(`agent:${randomUUID()}:automation-proposal`),
+          commandId: CommandId.makeUnsafe(`agent:${definition.id}:automation-proposal`),
           threadId: callerThreadId,
           activity: buildAutomationProposalActivity({
             definition,
             proposalState: "pending",
           }),
-          createdAt,
+          createdAt: definition.createdAt,
         })
         .pipe(Effect.asVoid);
     },

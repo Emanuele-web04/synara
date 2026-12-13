@@ -168,6 +168,16 @@ export const makeHubWorkRepository = Effect.gen(function* () {
         Effect.mapError(storageError),
       ),
 
+    countActiveWorkersForTarget: (targetProjectId) =>
+      sql<{ readonly count: number }>`
+        SELECT COUNT(*) AS count FROM project_agent_work_items
+        WHERE state IN ('starting', 'working', 'waiting')
+          AND json_extract(record_json, '$.targetProjectId') = ${targetProjectId}
+      `.pipe(
+        Effect.map((rows) => rows[0]?.count ?? 0),
+        Effect.mapError(storageError),
+      ),
+
     claimNext: (projectId) => {
       const now = new Date().toISOString();
       return sql<RecordRow>`

@@ -52,13 +52,13 @@ export type ShipCandidate =
 /**
  * Whether a task is worth reading the git state of: settled without failing, recent, with a
  * worktree branch and no pull request yet, and no turn running in its chat. A task the user
- * approved on its ship card is no longer held to the window: they asked for it.
+ * asks about explicitly is no longer held to the automatic window. This never grants approval.
  */
 export function shipCandidate(input: {
   readonly state: HubWorkState;
   readonly updatedAt: string;
   readonly nowMs: number;
-  readonly approved?: boolean;
+  readonly requested?: boolean;
   readonly worktreePath: string | null;
   readonly branch: string | null;
   readonly hasPullRequest: boolean;
@@ -71,7 +71,7 @@ export function shipCandidate(input: {
   }
   const settledAt = Date.parse(input.updatedAt);
   if (
-    !input.approved &&
+    !input.requested &&
     (!Number.isFinite(settledAt) || input.nowMs - settledAt > SHIP_WINDOW_MS)
   ) {
     return { ship: false, reason: "settled too long ago", retry: false };
