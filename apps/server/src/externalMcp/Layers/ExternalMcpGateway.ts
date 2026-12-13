@@ -752,6 +752,16 @@ export const makeExternalMcpGateway = Effect.gen(function* () {
     },
     handler: (args, context) =>
       Effect.gen(function* () {
+        if (
+          typeof args.message === "string" &&
+          args.message.length > EXTERNAL_MCP_MAX_PROMPT_CHARS
+        ) {
+          return yield* Effect.fail(
+            new ToolInputError(
+              `Argument "message" must be at most ${EXTERNAL_MCP_MAX_PROMPT_CHARS} characters.`,
+            ),
+          );
+        }
         const { threadId, message, requestId } = yield* decodeExternalSendMessage(args).pipe(
           Effect.mapError((cause) => new ToolInputError(errorText(cause))),
         );

@@ -12,7 +12,14 @@ import type {
   OrchestrationThreadShell,
   ServerProviderStatus,
 } from "@synara/contracts";
-import { CommandId, MessageId, ProjectId, ThreadId, TurnId } from "@synara/contracts";
+import {
+  CommandId,
+  EXTERNAL_MCP_MAX_PROMPT_CHARS,
+  MessageId,
+  ProjectId,
+  ThreadId,
+  TurnId,
+} from "@synara/contracts";
 import { Effect, Fiber, Layer, Option, Stream } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 import { afterEach, describe, expect, it } from "vitest";
@@ -898,6 +905,13 @@ describe("external MCP gateway stdio flow", () => {
         expect((yield* send(sender, { ...input, mode: "steer" })).body).toMatchObject({
           result: { isError: true },
         });
+        const message = "private event".padEnd(EXTERNAL_MCP_MAX_PROMPT_CHARS + 1, "x");
+        const oversized = yield* send(sender, { ...input, message });
+        expect(oversized.body).toMatchObject({ result: { isError: true } });
+        const error = JSON.stringify(oversized.body);
+        expect(error.length).toBeLessThan(256);
+        expect(error).not.toContain("private event");
+        expect(error).toContain(`at most ${EXTERNAL_MCP_MAX_PROMPT_CHARS} characters`);
         const [first, retry] = yield* Effect.all([send(sender), send(sender)], { concurrency: 2 });
         const result = toolPayload(first.body as Record<string, unknown>);
         expect(result).toEqual({ threadId, messageId: expect.any(String) });

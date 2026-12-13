@@ -1206,7 +1206,7 @@
   "externalPermission_ownTasks": "Create and follow its own tasks",
   "externalPermission_readProject": "Read other tasks in selected projects",
   "externalPermission_sendMessages": "Send follow-up messages",
-  "externalPermission_sendMessagesDescription": "The agent can start a new turn in tasks it can read. Messages wait for the current turn to finish.",
+  "externalPermission_sendMessagesDescription": "The agent can message tasks it creates. “Read other project tasks” adds all eligible tasks in allowed projects, or every project if “Access all of Synara” is on.",
   "externalPermission_local": "Use the shared local checkout",
   "externalPermission_fullAccess": "Run without approval prompts",
   "externalPermission_computer": "Control this Mac (per-action approval still applies)",
