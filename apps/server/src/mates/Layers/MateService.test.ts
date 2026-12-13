@@ -90,6 +90,15 @@ vi.mock("../matesGate.ts", async (importOriginal) => {
       gate.listeners.add(listener);
       return () => gate.listeners.delete(listener);
     },
+    altoRefusal: (
+      message: string,
+      reason: import("../matesGate").AltoDecision = gate.granted ? "signed-out" : "not-subscribed",
+    ) => actual.altoRefusal(message, reason),
+    checkServerAltoDecision: async () => {
+      gate.checks += 1;
+      if (gate.hold) await gate.hold;
+      return gate.granted ? "pro" : "not-subscribed";
+    },
     checkServerAltoAccess: async () => {
       if (!gate.requiresAlto) return true;
       gate.checks += 1;
@@ -1900,7 +1909,7 @@ it.effect("stopping a task this host does not have, or another mate's, is refuse
   }).pipe(Effect.provide(makeLayer(world)));
 });
 
-it.effect("an open SynMate stream ends with SUBSCRIPTION_REQUIRED once Alto access is gone", () => {
+it.effect("an open SynMate stream distinguishes sign-out from loss of Alto", () => {
   const world = makeWorld();
   return Effect.gen(function* () {
     yield* seed;
@@ -1923,7 +1932,7 @@ it.effect("an open SynMate stream ends with SUBSCRIPTION_REQUIRED once Alto acce
     gate.revoke();
     assert.deepStrictEqual(yield* Fiber.join(signedOut), {
       ok: false,
-      code: "subscription-required",
+      code: "sign-in-required",
     });
 
     // So does a lapse found by its periodic re-check.

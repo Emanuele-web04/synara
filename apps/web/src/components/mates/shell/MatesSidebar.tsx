@@ -887,8 +887,12 @@ export function MatesSidebar() {
     );
 
   let body: ReactNode;
-  if (status === "subscription_required") {
-    body = <p className="conversations__none">{t("mates:altoSidebarNote")}</p>;
+  if (status === "subscription_required" || status === "sign_in_required") {
+    body = (
+      <p className="conversations__none">
+        {status === "sign_in_required" ? t("mates:hostSignIn") : t("mates:altoSidebarNote")}
+      </p>
+    );
   } else if (status === "unavailable") {
     body = <p className="conversations__none">{t("mates:unavailable")}</p>;
   } else if (status === "error" && data.mates.length === 0) {

@@ -173,6 +173,8 @@ import {
   MATES_SUBSCRIPTION_REQUIRED_MESSAGE,
   MATES_UNAVAILABLE_MESSAGE,
   checkServerAltoAccess,
+  checkServerAltoDecision,
+  altoRefusal,
   isServerMatesEnabled,
   onServerAltoAccessRevoked,
   requiresServerAlto,
@@ -353,10 +355,10 @@ const make = Effect.gen(function* () {
   const requireEnabled = Effect.gen(function* () {
     yield* requireAvailable;
     if (requiresServerAlto()) {
-      const granted = yield* Effect.promise(() => checkServerAltoAccess());
-      if (!granted) {
+      const decision = yield* Effect.promise(checkServerAltoDecision);
+      if (decision !== "pro") {
         return yield* Effect.fail(
-          fail(MATES_SUBSCRIPTION_REQUIRED_MESSAGE, "subscription-required"),
+          new MateServiceError(altoRefusal(MATES_SUBSCRIPTION_REQUIRED_MESSAGE, decision)),
         );
       }
     }
@@ -4445,7 +4447,7 @@ const make = Effect.gen(function* () {
         const revoke = () =>
           Deferred.doneUnsafe(
             revoked,
-            Effect.fail(fail(MATES_SUBSCRIPTION_REQUIRED_MESSAGE, "subscription-required")),
+            Effect.fail(new MateServiceError(altoRefusal(MATES_SUBSCRIPTION_REQUIRED_MESSAGE))),
           );
         if (requiresServerAlto()) {
           // Listen before the admission check, so a sign-out during it is not missed. The
