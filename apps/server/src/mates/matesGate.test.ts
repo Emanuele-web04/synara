@@ -20,7 +20,13 @@ vi.mock("../projectAgent/groupsBetaGate", () => ({
   isServerGroupsEnabled: () => true,
 }));
 
-import { checkServerAltoAccess, onServerAltoAccessRevoked, requiresServerAlto } from "./matesGate";
+import {
+  altoRefusal,
+  checkServerAltoDecision,
+  checkServerAltoAccess,
+  onServerAltoAccessRevoked,
+  requiresServerAlto,
+} from "./matesGate";
 
 const PRO: ProEntitlement = { pro: true, reason: "pro", validUntil: "2026-12-31T00:00:00.000Z" };
 const LOCKED: ProEntitlement = { pro: false, reason: "not-subscribed", validUntil: null };
@@ -106,6 +112,28 @@ describe("matesGate on the shared Pro decision", () => {
     expect(answered).toBe(false);
     finish();
     expect(await check).toBe(true);
+  });
+
+  it("a slow verification supersedes an earlier denial, regardless of renewal", async () => {
+    const monitor = fakeMonitor(LOCKED);
+    const finish = monitor.read(PRO);
+    vi.useFakeTimers();
+    try {
+      const decision = checkServerAltoDecision();
+      await vi.advanceTimersByTimeAsync(10000);
+      expect(altoRefusal("buy", await decision).code).toBe("billing-pending");
+      finish();
+      expect(await checkServerAltoAccess()).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("only requests payment on confirmed absence", () => {
+    expect(altoRefusal("buy", "not-subscribed").code).toBe("subscription-required");
+    expect(altoRefusal("buy", "signed-out").code).toBe("sign-in-required");
+    expect(altoRefusal("buy", "expired").code).toBe("billing-unavailable");
+    expect(altoRefusal("buy", "unverified").code).toBe("billing-unavailable");
   });
 
   it("tells listeners when access is lost, not when it is granted", () => {
