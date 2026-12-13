@@ -94,7 +94,7 @@ export function registerArtifactRoutes(
     }
     const denied = await deps.requireAlto(c, userId);
     if (denied) return denied;
-    const { html, title, revision } = snapshot;
+    const { html, title, revision, expectedPublicationUrl } = snapshot;
     return db.transaction(async (tx) => {
       // Serialize with the account erasure fence and concurrent creates. Recheck
       // after the external billing round-trip, without holding a lock across it.
@@ -106,25 +106,38 @@ export function registerArtifactRoutes(
         .from(accountDeletions)
         .where(eq(accountDeletions.userId, userId));
       if (deleting) return c.json({ error: "unauthorized", message: "Account unavailable" }, 401);
-      const [total] = await tx.select({ n: count() }).from(sites).where(eq(sites.userId, userId));
-      if ((total?.n ?? 0) >= MAX_PUBLICATIONS_PER_USER) {
-        const [existing] = await tx.select(fields).from(sites).where(owned);
-        if (!existing)
-          return c.json(
-            {
-              error: "validation_failed",
-              message: "Revoke an existing link before publishing another page.",
-            },
-            409,
-          );
+      const stalePublication = () =>
+        c.json(
+          { error: "validation_failed", message: "The publication changed. Refresh and retry." },
+          409,
+        );
+      const [existing] = await tx.select(fields).from(sites).where(owned);
+      if (expectedPublicationUrl !== (existing ? url(existing.id) : null))
+        return stalePublication();
+
+      if (existing) {
+        // A DELETE after the check must win over an in-flight update.
+        const [updated] = await tx
+          .update(sites)
+          .set({ html, title, revision })
+          .where(and(owned, eq(sites.id, existing.id)))
+          .returning(fields);
+        return updated ? c.json(describe(updated)) : stalePublication();
       }
+
+      const [total] = await tx.select({ n: count() }).from(sites).where(eq(sites.userId, userId));
+      if ((total?.n ?? 0) >= MAX_PUBLICATIONS_PER_USER)
+        return c.json(
+          {
+            error: "validation_failed",
+            message: "Revoke an existing link before publishing another page.",
+          },
+          409,
+        );
+
       const [saved] = await tx
         .insert(sites)
         .values({ userId, artifactId, html, title, revision })
-        .onConflictDoUpdate({
-          target: [sites.userId, sites.artifactId],
-          set: { html, title, revision },
-        })
         .returning(fields);
       return c.json(describe(saved));
     });

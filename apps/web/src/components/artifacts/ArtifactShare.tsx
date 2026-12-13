@@ -22,8 +22,17 @@ export function useArtifactPublication(
   enabled: boolean,
 ) {
   const queryKey = ["account", "artifactShare", scope, target.threadId, target.artifactId] as const;
-  const request = async (action: "status" | "publish" | "revoke"): Promise<ArtifactShareResult> => {
-    const result = await ensureNativeApi().orchestration.artifact({ ...target, action });
+  const request = async (
+    action: "status" | "publish" | "revoke",
+    expectedPublicationUrl?: string | null,
+  ): Promise<ArtifactShareResult> => {
+    const result = await ensureNativeApi().orchestration.artifact({
+      ...target,
+      action,
+      ...(action === "publish" && expectedPublicationUrl !== undefined
+        ? { expectedPublicationUrl }
+        : {}),
+    });
     if (result.publication === undefined) throw new Error("Missing publication state");
     return { publication: result.publication };
   };
@@ -58,7 +67,8 @@ function PublishPopover({ page }: { page: ArtifactPage }) {
     retry: false,
   });
   const update = useMutation({
-    mutationFn: (action: "publish" | "revoke") => request(action),
+    mutationFn: (action: "publish" | "revoke") =>
+      request(action, status.data?.publication?.url ?? null),
     onMutate: () => client.cancelQueries({ queryKey }),
     onSuccess: (result) => client.setQueryData(queryKey, result),
     onError: () => void status.refetch(),

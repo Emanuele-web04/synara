@@ -1,27 +1,44 @@
 import type { InlineVisualActivityPayload, ThreadId } from "@synara/contracts";
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "~/i18n";
 import { isDesktopPresentation } from "~/lib/hosts/workspacePresentation";
+import { serverConfigQueryOptions } from "~/lib/serverReactQuery";
 import { GlobeIcon } from "~/lib/icons";
 import { useStore } from "~/store";
 import { HtmlFilePreview } from "../HtmlFilePreview";
 import { TurnPreviewCard } from "../chat/TurnPreviewCard";
 import { Button } from "../ui/button";
 import { ArtifactShare, useArtifactPublication } from "./ArtifactShare";
-import { artifactPageKey, latestArtifact, openArtifactPane } from "./artifactPane";
+import {
+  artifactPageKey,
+  artifactVisibleToOwner,
+  latestArtifact,
+  openArtifactPane,
+} from "./artifactPane";
 import { useArtifactPage } from "./useArtifactPage";
 
-export function ArtifactTurnCard({
-  threadId,
-  visual,
-  artifactId,
-}: {
+interface ArtifactTurnCardProps {
   threadId: ThreadId;
   visual: InlineVisualActivityPayload;
   artifactId: string;
-}) {
+}
+
+export function ArtifactTurnCard(props: ArtifactTurnCardProps) {
+  const { data: config } = useQuery(serverConfigQueryOptions());
+  const ownerScope = config?.artifacts?.ownerScope;
+  if (!artifactVisibleToOwner(props.visual, ownerScope)) return null;
+  return <OwnedArtifactTurnCard {...props} ownerScope={ownerScope} />;
+}
+
+function OwnedArtifactTurnCard({
+  threadId,
+  visual,
+  artifactId,
+  ownerScope,
+}: ArtifactTurnCardProps & { ownerScope: string | undefined }) {
   const { t } = useTranslation();
-  const latest = useStore((state) => latestArtifact(state, threadId, artifactId));
+  const latest = useStore((state) => latestArtifact(state, threadId, artifactId, ownerScope));
   const site = latest ?? visual;
   const open = () => openArtifactPane(threadId, artifactId);
   const host = useRef<HTMLDivElement>(null);
@@ -36,7 +53,7 @@ export function ArtifactTurnCard({
     return () => observer.disconnect();
   }, []);
   const page = useArtifactPage(threadId, artifactId, site, visible);
-  const { target, preview, local, granted, scope, signedIn } = page;
+  const { target, preview, local, granted, scope, signedIn, title } = page;
   const { status } = useArtifactPublication(scope, target, visible && !local && signedIn);
   const published = status.data?.publication;
   const summary = local
@@ -52,7 +69,7 @@ export function ArtifactTurnCard({
             : t("workspace:artifactChanges");
   return (
     <TurnPreviewCard
-      title={site.title}
+      title={title}
       summary={summary}
       className="max-w-[360px] rounded-[13px] shadow-xs"
       footerClassName="h-auto min-h-14 py-2.5 pe-2.5 ps-3.5"
@@ -75,7 +92,7 @@ export function ArtifactTurnCard({
               className="pointer-events-none absolute start-0 top-0 flex h-[300%] w-[300%] origin-top-left scale-[0.333333] flex-col rtl:origin-top-right"
             >
               <HtmlFilePreview
-                title={site.title}
+                title={title}
                 html={preview.data}
                 truncated={false}
                 reloadNonce={0}
@@ -90,7 +107,7 @@ export function ArtifactTurnCard({
             type="button"
             className="absolute inset-0 cursor-pointer bg-transparent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
             onClick={open}
-            aria-label={t("workspace:artifactOpenTitle", { title: site.title })}
+            aria-label={t("workspace:artifactOpenTitle", { title })}
           />
         </div>
       }

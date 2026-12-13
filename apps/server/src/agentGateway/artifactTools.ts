@@ -13,6 +13,8 @@ import { Effect, Schema, Semaphore } from "effect";
 import {
   ARTIFACT_PRO_MESSAGE,
   artifactOwner,
+  artifactOwnerScope,
+  ownedArtifactActivity,
   readArtifact,
   requireArtifactOwner,
 } from "../artifacts";
@@ -40,18 +42,14 @@ const artifactIdProperty = {
 };
 const checkOwner = (expected?: string) =>
   Effect.try({ try: () => requireArtifactOwner(expected), catch: (error) => error });
-const latest = (input: VisualInputs, threadId: string) =>
+const latest = (input: VisualInputs, threadId: string, owner: string) =>
   input.activities(threadId).pipe(
     Effect.map((activities) => {
       const byId = new Map<string, InlineVisualActivityPayload>();
-      for (const { kind, payload } of activities) {
-        if (
-          kind === INLINE_VISUAL_ACTIVITY_KIND &&
-          isVisual(payload) &&
-          payload.format === "artifact" &&
-          payload.artifactId
-        )
-          byId.set(payload.artifactId, payload);
+      const ownerScope = artifactOwnerScope(owner);
+      for (const activity of activities) {
+        const payload = ownedArtifactActivity(activity, ownerScope);
+        if (payload?.artifactId) byId.set(payload.artifactId, payload);
       }
       return byId;
     }),
@@ -93,7 +91,7 @@ function storeDraft(
       title: draft.title,
       visibility: "private draft",
     });
-    const current = (yield* latest(input, threadId)).get(artifactId);
+    const current = (yield* latest(input, threadId, owner)).get(artifactId);
     if (current?.visualId === visualId) return result();
     if (editing || current) {
       if (!current || base !== current.visualId)
@@ -101,7 +99,14 @@ function storeDraft(
           new Error("Read the current artifact and retry with its latest revision."),
         );
       yield* Effect.tryPromise(() =>
-        readArtifact(input.attachmentsDir, threadId, artifactId, current.visualId, owner),
+        readArtifact(
+          input.attachmentsDir,
+          threadId,
+          artifactId,
+          current.visualId,
+          owner,
+          current.sha256,
+        ),
       );
     }
     if (draft.language === "jsx")
@@ -129,7 +134,8 @@ function storeDraft(
         payload: {
           artifactId,
           visualId,
-          title: draft.title,
+          title: "Artifact",
+          artifactOwnerScope: artifactOwnerScope(owner),
           format: "artifact",
           ...(converted ? { converted: true } : {}),
           byteLength,
@@ -256,16 +262,34 @@ export function makeArtifactTools(input: VisualInputs): readonly ToolEntry[] {
     handler: (args, ctx) =>
       Effect.gen(function* () {
         const owner = yield* checkOwner();
-        const sites = yield* latest(input, ctx.callerThreadId);
+        const sites = yield* latest(input, ctx.callerThreadId, owner);
         yield* checkOwner(owner);
-        if (args.artifactId === undefined)
-          return mcpToolResultJson({
-            artifacts: [...sites.values()].map(({ artifactId, title, visualId }) => ({
-              artifactId,
-              title,
-              revision: visualId,
-            })),
-          });
+        if (args.artifactId === undefined) {
+          const artifacts = yield* Effect.forEach(
+            [...sites.entries()],
+            ([artifactId, site]) =>
+              Effect.tryPromise(() =>
+                readArtifact(
+                  input.attachmentsDir,
+                  ctx.callerThreadId,
+                  artifactId,
+                  site.visualId,
+                  owner,
+                  site.sha256,
+                ),
+              ).pipe(
+                Effect.map((draft) => ({
+                  artifactId,
+                  revision: site.visualId,
+                  title: draft.title,
+                })),
+                Effect.catch(() => Effect.succeed(undefined)),
+              ),
+            { concurrency: 4 },
+          );
+          yield* checkOwner(owner);
+          return mcpToolResultJson({ artifacts: artifacts.filter((item) => item !== undefined) });
+        }
         const site = typeof args.artifactId === "string" ? sites.get(args.artifactId) : undefined;
         if (!site?.artifactId) return mcpToolResultError("Artifact not found in this chat.");
         const draft = yield* Effect.tryPromise(() =>
@@ -275,6 +299,7 @@ export function makeArtifactTools(input: VisualInputs): readonly ToolEntry[] {
             site.artifactId!,
             site.visualId,
             owner,
+            site.sha256,
           ),
         );
         return mcpToolResultJson({ ...draft, revision: site.visualId });

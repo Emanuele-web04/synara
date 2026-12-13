@@ -42,6 +42,7 @@ vi.mock("~/nativeApi", async (original) => ({
 
 const threadId = ThreadId.makeUnsafe("artifact-test");
 const artifactId = "a".repeat(32);
+const ownerScope = "b".repeat(64);
 const revision = "vis_" + "1".repeat(32);
 const activity: OrchestrationThreadActivity = {
   id: EventId.makeUnsafe("art"),
@@ -53,6 +54,7 @@ const activity: OrchestrationThreadActivity = {
   payload: {
     title: "Report",
     format: "artifact",
+    artifactOwnerScope: ownerScope,
     artifactId,
     visualId: revision,
     height: 320,
@@ -90,7 +92,7 @@ async function mount(granted = true, signedIn = granted) {
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   });
   client.setQueryData(["server", "config"], {
-    artifacts: { access: granted ? "granted" : "locked", signedIn },
+    artifacts: { access: granted ? "granted" : "locked", signedIn, ownerScope },
   });
   return render(
     <QueryClientProvider client={client}>
@@ -104,12 +106,12 @@ async function mount(granted = true, signedIn = granted) {
 it("opens once on its own chat, and leaves a closed pane closed for the rest of the turn", () => {
   const receive = createArtifactPaneOpener();
   const dock = () => selectRightDockState(threadId)(useRightDockStore.getState());
-  receive(threadId, activity);
+  receive(threadId, activity, ownerScope);
   expect(dock().panes[0]).toMatchObject({ kind: "artifact", artifactId });
   useRightDockStore.getState().closePane(threadId, dock().panes[0]!.id);
-  receive(threadId, activity);
+  receive(threadId, activity, ownerScope);
   expect(dock().panes).toHaveLength(0);
-  receive(threadId, { ...activity, turnId: TurnId.makeUnsafe("t2") });
+  receive(threadId, { ...activity, turnId: TurnId.makeUnsafe("t2") }, ownerScope);
   expect(dock().open).toBe(true);
 });
 
@@ -140,7 +142,13 @@ it("requires a deliberate publication, shares the precise revision and revokes i
   expect(rpc.mock.calls.map(([r]) => r.action)).toEqual(["preview", "status"]);
   await page.getByRole("button", { name: "Publish page" }).click();
   await expect.element(page.getByText("https://site.example/report")).toBeVisible();
-  expect(rpc).toHaveBeenCalledWith({ threadId, artifactId, revision, action: "publish" });
+  expect(rpc).toHaveBeenCalledWith({
+    threadId,
+    artifactId,
+    revision,
+    action: "publish",
+    expectedPublicationUrl: null,
+  });
   await page.getByRole("button", { name: "Revoke link" }).click();
   await expect.element(page.getByRole("button", { name: "Publish page" })).toBeVisible();
   expect(rpc).toHaveBeenLastCalledWith({ threadId, artifactId, revision, action: "revoke" });
@@ -160,7 +168,12 @@ async function mountCard(granted: boolean, shareRequested = false) {
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   });
   client.setQueryData(["server", "config"], {
-    artifacts: { access: granted ? "granted" : "locked", signedIn: true, scope: "card" },
+    artifacts: {
+      access: granted ? "granted" : "locked",
+      signedIn: true,
+      scope: "card",
+      ownerScope,
+    },
   });
   const visual = {
     ...(activity.payload as InlineVisualActivityPayload),
@@ -232,6 +245,34 @@ it("shows a local-only message after an explicit sharing request without Alto", 
   await expect.element(page.getByText(/Your website stays local/)).toBeVisible();
   expect(rpc).not.toHaveBeenCalled();
 });
+it("keeps the original local card after switching to a different Alto account", async () => {
+  const local = {
+    ...activity,
+    id: EventId.makeUnsafe("local"),
+    payload: {
+      ...(activity.payload as Record<string, string>),
+      format: "website",
+      title: "Local original",
+    },
+  };
+  useStore.setState({
+    activityByThreadId: { [threadId]: { local, art: activity } },
+    activityIdsByThreadId: { [threadId]: ["local", "art"] },
+  });
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+  });
+  client.setQueryData(["server", "config"], {
+    artifacts: { access: "granted", signedIn: true, scope: "changed", ownerScope: "c".repeat(64) },
+  });
+  await render(
+    <QueryClientProvider client={client}>
+      <ArtifactDockPane threadId={threadId} artifactId={artifactId} onClose={() => {}} />
+    </QueryClientProvider>,
+  );
+  await expect.element(page.getByText("Local original")).toBeVisible();
+  expect(rpc).not.toHaveBeenCalled();
+});
 it("converts in place and shows published status only after Publish page", async () => {
   await mountCard(true);
   await page.getByRole("button", { name: "Make public" }).click();
@@ -261,6 +302,7 @@ it("converts in place and shows published status only after Publish page", async
     artifactId,
     revision: convertedRevision,
     action: "publish",
+    expectedPublicationUrl: null,
   });
   await page.getByRole("button", { name: "Revoke link" }).click();
   await expect.element(page.getByText("Artifact · Private")).toBeVisible();

@@ -79,6 +79,7 @@ it("limits paired reads to a live development process in the selected workspace"
       { cwd: tmpdir() },
       { isStoppable: false },
       { addresses: [] },
+      { addresses: [{ host: "*", port, family: "tcp" as const, url: null }] },
     ]) {
       scan.mockResolvedValueOnce([{ ...listener, ...overrides }]);
       await expect(read("/other")).rejects.toThrow();

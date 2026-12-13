@@ -153,7 +153,7 @@ function execFileText(command: string, args: readonly string[]): Promise<string>
 
 function parseLsofEndpoint(
   name: string,
-  protocol: ParsedLsofListener["protocol"],
+  wildcardFamily: ParsedLsofListener["family"],
 ): Pick<ParsedLsofListener, "host" | "port" | "family"> | null {
   const cleaned = name.replace(/\s+\(LISTEN\)$/i, "").trim();
   const bracketMatch = /^\[([^\]]+)\]:(\d+)$/.exec(cleaned);
@@ -180,16 +180,16 @@ function parseLsofEndpoint(
   return {
     host,
     port,
-    family: host.includes(":") ? "tcp6" : protocol === "tcp" && host === "*" ? "tcp" : "tcp4",
+    family: host === "*" ? wildcardFamily : host.includes(":") ? "tcp6" : "tcp4",
   };
 }
 
-// Parses `lsof -F pcPn` listener records into one row per listening address.
+// Parses `lsof -F pcftPn` listener records into one row per listening address.
 export function parseLsofTcpListenOutput(output: string): ParsedLsofListener[] {
   const listeners: ParsedLsofListener[] = [];
   let currentPid: number | null = null;
   let currentCommand = "";
-  let currentProtocol: ParsedLsofListener["protocol"] = "tcp";
+  let wildcardFamily: ParsedLsofListener["family"] = "tcp";
 
   for (const rawLine of output.split(/\r?\n/g)) {
     const line = rawLine.trim();
@@ -203,29 +203,33 @@ export function parseLsofTcpListenOutput(output: string): ParsedLsofListener[] {
       const pid = Number(value);
       currentPid = Number.isInteger(pid) && pid > 0 ? pid : null;
       currentCommand = "";
-      currentProtocol = "tcp";
+      wildcardFamily = "tcp";
       continue;
     }
     if (field === "c") {
       currentCommand = value.trim();
       continue;
     }
-    if (field === "P") {
-      currentProtocol = "tcp";
+    if (field === "f") {
+      wildcardFamily = "tcp";
+      continue;
+    }
+    if (field === "t") {
+      wildcardFamily = value === "IPv4" ? "tcp4" : value === "IPv6" ? "tcp6" : "tcp";
       continue;
     }
     if (field !== "n" || currentPid === null) {
       continue;
     }
 
-    const endpoint = parseLsofEndpoint(value, currentProtocol);
+    const endpoint = parseLsofEndpoint(value, wildcardFamily);
     if (!endpoint) {
       continue;
     }
     listeners.push({
       pid: currentPid,
       command: currentCommand || "unknown",
-      protocol: currentProtocol,
+      protocol: "tcp",
       ...endpoint,
     });
   }
@@ -894,7 +898,7 @@ async function readLsofListeners(): Promise<ParsedLsofListener[]> {
   if (process.platform === "win32") {
     return [];
   }
-  const output = await execFileText("lsof", ["-nP", "-iTCP", "-sTCP:LISTEN", "-F", "pcPn"]).catch(
+  const output = await execFileText("lsof", ["-nP", "-iTCP", "-sTCP:LISTEN", "-F", "pcftPn"]).catch(
     () => "",
   );
   return parseLsofTcpListenOutput(output);

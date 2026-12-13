@@ -1770,11 +1770,11 @@ function EventRouter() {
       if (
         source === "stream" &&
         event.type === "thread.activity-appended" &&
-        event.payload.activity.kind === "visual.shown" &&
-        queryClient.getQueryData(serverConfigQueryOptions().queryKey)?.artifacts?.access ===
-          "granted"
+        event.payload.activity.kind === "visual.shown"
       ) {
-        openLiveArtifact(threadId, event.payload.activity);
+        const access = queryClient.getQueryData(serverConfigQueryOptions().queryKey)?.artifacts;
+        if (access?.access === "granted")
+          openLiveArtifact(threadId, event.payload.activity, access.ownerScope);
       }
       // Catch-up replay can advance a dead stream's cursor; only that stream's
       // own delivery proves recovery and can dismiss its exhausted failure.

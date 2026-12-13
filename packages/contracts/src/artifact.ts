@@ -21,6 +21,7 @@ export const ArtifactSnapshot = Schema.Struct({
   title: ArtifactTitle,
   html: TrimmedNonEmptyString.check(Schema.isMaxLength(ARTIFACT_MAX_HTML_BYTES)),
   revision: InlineVisualId,
+  expectedPublicationUrl: Schema.NullOr(Schema.String),
 });
 export type ArtifactSnapshot = typeof ArtifactSnapshot.Type;
 
@@ -42,10 +43,12 @@ export const ArtifactRequest = Schema.Struct({
   artifactId: ArtifactId,
   revision: InlineVisualId,
   scope: Schema.optional(Schema.String),
+  expectedPublicationUrl: Schema.optional(Schema.NullOr(Schema.String)),
   action: Schema.Literals(["preview", "status", "publish", "revoke", "convert", "export"]),
 });
 export type ArtifactRequest = typeof ArtifactRequest.Type;
 export const ArtifactResult = Schema.Struct({
+  title: Schema.optional(ArtifactTitle),
   revision: Schema.optional(InlineVisualId),
   html: Schema.optional(Schema.String),
   publication: Schema.optional(Schema.NullOr(ArtifactPublication)),

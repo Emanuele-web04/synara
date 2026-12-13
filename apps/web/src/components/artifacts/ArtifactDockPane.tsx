@@ -26,8 +26,9 @@ export default function ArtifactDockPane({
   artifactId: string;
   onClose: () => void;
 }) {
-  const site = useStore((state) => latestArtifact(state, threadId, artifactId));
   const { data: config } = useQuery(serverConfigQueryOptions());
+  const ownerScope = config?.artifacts?.ownerScope;
+  const site = useStore((state) => latestArtifact(state, threadId, artifactId, ownerScope));
   const { t } = useTranslation();
   if (!site || !config)
     return (
@@ -62,7 +63,7 @@ function ArtifactDocument({
   const [commenting, setCommenting] = useState(false);
   const [generation, setGeneration] = useState(0);
   const page = useArtifactPage(threadId, artifactId, site);
-  const { target, preview, local, granted, signedIn } = page;
+  const { target, preview, local, granted, signedIn, title } = page;
   const html = preview.data;
   const editable = granted && !local;
   const locked = !local && !signedIn;
@@ -70,8 +71,8 @@ function ArtifactDocument({
     <>
       <DockPaneHeader
         title={
-          <span className="truncate" title={site.title}>
-            {site.title}
+          <span className="truncate" title={title}>
+            {title}
           </span>
         }
         onClose={onClose}
@@ -95,7 +96,7 @@ function ArtifactDocument({
                   onClick={() =>
                     downloadBlob(
                       new Blob([html], { type: "text/html;charset=utf-8" }),
-                      site.title.replace(/[^\p{L}\p{N} _-]/gu, "_") + ".html",
+                      title.replace(/[^\p{L}\p{N} _-]/gu, "_") + ".html",
                     )
                   }
                 >
@@ -139,7 +140,7 @@ function ArtifactDocument({
           <ArtifactPreview
             key={generation}
             {...target}
-            title={site.title}
+            title={title}
             html={html}
             commenting={editable && commenting}
             stopCommenting={() => setCommenting(false)}

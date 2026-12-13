@@ -32,7 +32,7 @@ export function useArtifactPage(
         action: granted ? "preview" : "export",
       });
       if (!result.html) throw new Error("Missing artifact");
-      return result.html;
+      return { html: result.html, title: result.title };
     },
     enabled: enabled && !local && (granted || !!access?.signedIn),
     gcTime: 0,
@@ -41,7 +41,8 @@ export function useArtifactPage(
   });
   return {
     target,
-    preview: local ? file : managed,
+    preview: local ? file : { ...managed, data: managed.data?.html },
+    title: local ? site.title : (managed.data?.title ?? site.title),
     local,
     granted,
     scope,

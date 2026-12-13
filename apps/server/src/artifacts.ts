@@ -1,6 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
   ArtifactSource,
+  INLINE_VISUAL_ACTIVITY_KIND,
+  InlineVisualActivityPayload,
+  type OrchestrationThreadActivity,
   type ArtifactRequest,
   type ArtifactResult,
   type ServerArtifactAccess,
@@ -22,12 +25,36 @@ export function artifactOwner() {
     .digest("hex");
 }
 
+const isVisualActivityPayload = Schema.is(InlineVisualActivityPayload);
+
+export function artifactOwnerScope(owner: string): string {
+  return createHash("sha256").update(`artifact-activity:${owner}`).digest("hex");
+}
+
+export function ownedArtifactActivity(activity: OrchestrationThreadActivity, ownerScope: string) {
+  const { payload } = activity;
+  return activity.kind === INLINE_VISUAL_ACTIVITY_KIND &&
+    isVisualActivityPayload(payload) &&
+    payload.format === "artifact" &&
+    payload.artifactOwnerScope === ownerScope
+    ? payload
+    : undefined;
+}
+
 let lastScope: { owner: string | null; access: ServerArtifactAccess } | undefined;
 export function artifactAccess(): ServerArtifactAccess {
   const owner = artifactOwner();
   const access = owner && currentProEntitlement().pro ? "granted" : "locked";
   if (!lastScope || lastScope.owner !== owner || lastScope.access.access !== access) {
-    lastScope = { owner, access: { access, signedIn: !!owner, scope: randomUUID() } };
+    lastScope = {
+      owner,
+      access: {
+        access,
+        signedIn: !!owner,
+        scope: randomUUID(),
+        ...(owner ? { ownerScope: artifactOwnerScope(owner) } : {}),
+      },
+    };
   }
   return lastScope.access;
 }
@@ -50,6 +77,7 @@ export async function readArtifact(
   artifactId: string,
   revision: string,
   owner: string,
+  expectedSha256: string,
   allowLocalCopy = false,
 ) {
   const stored = await readInlineVisual({
@@ -59,7 +87,8 @@ export async function readArtifact(
     artifactOwner: owner,
   });
   requireArtifactOwner(owner, allowLocalCopy);
-  if (!stored) throw new Error("Artifact revision unavailable.");
+  if (!stored || createHash("sha256").update(stored).digest("hex") !== expectedSha256)
+    throw new Error("Artifact revision unavailable.");
   const draft: unknown = JSON.parse(stored);
   if (!Schema.is(ArtifactSource)(draft) || draft.artifactId !== artifactId)
     throw new Error("Invalid artifact revision.");
@@ -72,6 +101,7 @@ export async function handleArtifactRequest(
   input: ArtifactRequest,
   attachmentsDir: string,
   account: Pick<AccountSession, "artifactShare">,
+  activities: () => Promise<readonly OrchestrationThreadActivity[]>,
 ): Promise<ArtifactResult> {
   const identity = currentAccountIdentity();
   if (!identity) throw new WsRpcError({ message: ARTIFACT_PRO_MESSAGE, code: "PRO_REQUIRED" });
@@ -83,21 +113,39 @@ export async function handleArtifactRequest(
   // Signed-in creators retain a local copy after expiry. This path cannot publish.
   const localCopy = action === "export";
   const owner = requireArtifactOwner(undefined, localCopy);
+  const ownerScope = artifactOwnerScope(owner);
+  const recorded = (await activities())
+    .map((activity) => ownedArtifactActivity(activity, ownerScope))
+    .find(
+      (activity) => activity?.artifactId === artifactId && activity.visualId === input.revision,
+    );
+  if (!recorded) throw new Error("Artifact revision unavailable.");
   const draft = await readArtifact(
     attachmentsDir,
     input.threadId,
     artifactId,
     input.revision,
     owner,
+    recorded.sha256,
     localCopy,
   );
   const { renderArtifact } = await import("./artifactRenderer");
   const html = await renderArtifact(draft);
   requireArtifactOwner(owner, localCopy);
-  if (action === "preview" || action === "export") return { html };
-  if (action !== "publish") throw new Error("Unknown artifact action.");
+  if (action === "preview" || action === "export") return { html, title: draft.title };
+  if (action !== "publish" || input.expectedPublicationUrl === undefined)
+    throw new Error("Missing publication state.");
   return account.artifactShare(
-    { action, artifactId, snapshot: { html, title: draft.title, revision: input.revision } },
+    {
+      action,
+      artifactId,
+      snapshot: {
+        html,
+        title: draft.title,
+        revision: input.revision,
+        expectedPublicationUrl: input.expectedPublicationUrl,
+      },
+    },
     identity,
   );
 }

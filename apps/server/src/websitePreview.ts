@@ -29,15 +29,16 @@ export async function previewWebsite(
     const directory = await realpath(server.cwd).catch(() => undefined);
     if (!directory || !isWorkspaceRootWithin(directory, root)) continue;
     for (const { host, port, family } of server.addresses) {
-      if (port < 1024 || !["127.0.0.1", "::1", "0.0.0.0", "::", "*"].includes(host)) continue;
+      const ipv4 = family === "tcp4" && ["127.0.0.1", "0.0.0.0", "*"].includes(host);
+      const ipv6 = family === "tcp6" && ["::1", "::", "*"].includes(host);
+      if (port < 1024 || (!ipv4 && !ipv6)) continue;
       if (!resource) {
         if (!servers.some((s) => s.port === port && s.pid === server.pid))
           servers.push({ pid: server.pid, port, name: server.displayName });
         continue;
       }
       if (resource.port !== port) continue;
-      const origin =
-        "http://" + (family === "tcp6" || host === "::1" ? "[::1]" : "127.0.0.1") + ":" + port;
+      const origin = `http://${ipv6 ? "[::1]" : "127.0.0.1"}:${port}`;
       const target = resource.path;
       if (
         !target.startsWith("/") ||

@@ -439,6 +439,12 @@ export interface ProjectionSnapshotQueryShape {
     threadId: ThreadId,
   ) => Effect.Effect<Option.Option<OrchestrationThread>, ProjectionRepositoryError>;
 
+  /** Durable website and artifact activity independent of the transcript window. */
+  readonly listThreadWebsiteActivities: (
+    threadId: ThreadId,
+    activityId?: EventId,
+  ) => Effect.Effect<readonly OrchestrationThreadActivity[], ProjectionRepositoryError>;
+
   /**
    * Read the same active thread detail as `getThreadDetailById` (messages,
    * plans, pending interactions, checkpoints, session, latest turn and summary

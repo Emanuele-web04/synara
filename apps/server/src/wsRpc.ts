@@ -7,7 +7,7 @@ import {
 } from "./chatRecaps/Services/ChatRecapService";
 import { MATES_UNAVAILABLE_MESSAGE } from "./mates/matesGate";
 import { convertLocalWebsite } from "./agentGateway/artifactTools";
-import { makeVisualInputs } from "./agentGateway/visualInputs";
+import { inlineVisualActivityId, makeVisualInputs } from "./agentGateway/visualInputs";
 import {
   artifactDeviceForSession,
   artifactDeviceAllowed,
@@ -1984,7 +1984,15 @@ const makeWsRpcHandlersLayer = () =>
                     "Unable to make an artifact from this website.",
                   )
                 : Effect.tryPromise({
-                    try: () => handleArtifactRequest(input, config.attachmentsDir, accountSession),
+                    try: () =>
+                      handleArtifactRequest(input, config.attachmentsDir, accountSession, () =>
+                        Effect.runPromise(
+                          projectionReadModelQuery.listThreadWebsiteActivities(
+                            input.threadId,
+                            inlineVisualActivityId(input.revision),
+                          ),
+                        ),
+                      ),
                     catch: (cause) =>
                       cause instanceof WsRpcError
                         ? cause

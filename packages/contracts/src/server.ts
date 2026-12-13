@@ -239,6 +239,7 @@ export type ServerDesignCanvasAccess = typeof ServerDesignCanvasAccess.Type;
 
 /** Opaque per-session cache scope. A switch between two subscribers also clears the preview. */
 export const ServerArtifactAccess = Schema.Struct({
+  ownerScope: Schema.optional(Schema.String),
   canManage: Schema.optional(Schema.Boolean),
   signedIn: Schema.optional(Schema.Boolean),
   access: Schema.Literals(["granted", "locked"]),

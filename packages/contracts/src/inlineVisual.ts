@@ -34,6 +34,8 @@ export const InlineVisualActivityPayload = Schema.Struct({
   format: Schema.optional(InlineVisualFormat),
   /** Stable across private revisions of a shareable site. */
   artifactId: Schema.optional(Schema.String.check(Schema.isPattern(/^[0-9a-f]{32}$/))),
+  /** Opaque selector for private revisions. This is not an authorization token. */
+  artifactOwnerScope: Schema.optional(Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/))),
   /** A website made in response to an explicit request to share. */
   shareRequested: Schema.optional(Schema.Boolean),
   /** A desktop conversion updates the local card in place. */

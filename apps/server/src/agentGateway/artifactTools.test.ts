@@ -1,17 +1,17 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { EventId, ThreadId, TurnId, type OrchestrationThreadActivity } from "@synara/contracts";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { artifactAccess, handleArtifactRequest } from "../artifacts";
+import { artifactAccess, artifactOwner, handleArtifactRequest } from "../artifacts";
 import {
   artifactDeviceAllowed,
   artifactDeviceForSession,
   bindArtifactDevice,
   CurrentArtifactDevice,
 } from "../artifactSessions";
-import { readInlineVisual } from "../inlineVisualStore";
+import { inlineVisualFilePath, readInlineVisual } from "../inlineVisualStore";
 import { registerProEntitlement } from "../proEntitlementRegistry";
 import { makeArtifactTools, convertLocalWebsite } from "./artifactTools";
 import { makeAgentGatewayInlineVisualTools } from "./inlineVisualTools";
@@ -110,6 +110,7 @@ function fixture() {
   };
   return {
     inputs,
+    getActivities: async () => activities,
     website,
     localRead: localRead!,
     activities,
@@ -193,10 +194,20 @@ describe("private artifact revisions", () => {
     const account = { artifactShare: vi.fn() };
     pro = false;
     const copy = () =>
-      handleArtifactRequest({ ...target, action: "export" }, attachmentsDir, account);
+      handleArtifactRequest(
+        { ...target, action: "export" },
+        attachmentsDir,
+        account,
+        f.getActivities,
+      );
     expect((await copy()).html).toBe(f.draft.source);
     await expect(
-      handleArtifactRequest({ ...target, action: "publish" }, attachmentsDir, account),
+      handleArtifactRequest(
+        { ...target, action: "publish", expectedPublicationUrl: null },
+        attachmentsDir,
+        account,
+        f.getActivities,
+      ),
     ).rejects.toThrow();
     userId = "someone else";
     await expect(copy()).rejects.toThrow();
@@ -221,10 +232,22 @@ describe("private artifact revisions", () => {
     const account = { artifactShare: vi.fn(async () => ({ publication: null })) };
     const input = { ...first, threadId };
     expect(
-      (await handleArtifactRequest({ ...input, action: "preview" }, attachmentsDir, account)).html,
+      (
+        await handleArtifactRequest(
+          { ...input, action: "preview" },
+          attachmentsDir,
+          account,
+          f.getActivities,
+        )
+      ).html,
     ).toBe(f.draft.source);
     expect(account.artifactShare).not.toHaveBeenCalled();
-    await handleArtifactRequest({ ...input, action: "publish" }, attachmentsDir, account);
+    await handleArtifactRequest(
+      { ...input, action: "publish", expectedPublicationUrl: null },
+      attachmentsDir,
+      account,
+      f.getActivities,
+    );
     expect(account.artifactShare).toHaveBeenCalledExactlyOnceWith(
       {
         action: "publish",
@@ -233,6 +256,7 @@ describe("private artifact revisions", () => {
           title: "Report",
           revision: first.revision,
           html: f.draft.source,
+          expectedPublicationUrl: null,
         },
       },
       { userId: "creator", apiIssuer: "https://example.test", organizationId: null },
@@ -258,18 +282,23 @@ describe("private artifact revisions", () => {
     pro = false;
     expect(f.read.unavailable?.()?.code).toBe("pro_required");
     expect(f.write.unavailable?.()?.code).toBe("pro_required");
-    await expect(handleArtifactRequest(target, attachmentsDir, account)).rejects.toMatchObject({
+    await expect(
+      handleArtifactRequest(target, attachmentsDir, account, f.getActivities),
+    ).rejects.toMatchObject({
       code: "PRO_REQUIRED",
     });
     pro = true;
     userId = "someone else";
-    await expect(handleArtifactRequest(target, attachmentsDir, account)).rejects.toThrow();
+    await expect(
+      handleArtifactRequest(target, attachmentsDir, account, f.getActivities),
+    ).rejects.toThrow();
     userId = "creator";
     await expect(
       handleArtifactRequest(
         { ...target, threadId: ThreadId.makeUnsafe("other") },
         attachmentsDir,
         account,
+        f.getActivities,
       ),
     ).rejects.toThrow();
     const stopped = await Effect.runPromise(
@@ -284,6 +313,73 @@ describe("private artifact revisions", () => {
     expect(stopped.isError).toBe(true);
     expect(f.activities).toHaveLength(1);
   });
+  it("keeps local websites and private conversions separate across accounts", async () => {
+    const f = fixture();
+    const local = await f.website();
+    const original = await Effect.runPromise(convertLocalWebsite(f.inputs, local));
+    expect(f.activities.at(-1)?.summary).not.toContain(f.draft.title);
+    expect(f.activities.at(-1)?.payload).toMatchObject({ title: "Artifact" });
+
+    userId = "second";
+    const list = () => Effect.runPromise(f.read.handler({}, f.context));
+    expect(JSON.parse(resultText(await list()))).toEqual({ artifacts: [] });
+    const copied = await Effect.runPromise(convertLocalWebsite(f.inputs, local));
+    expect(copied.revision).not.toBe(original.revision);
+    expect(JSON.parse(resultText(await list()))).toEqual({
+      artifacts: [
+        { artifactId: local.artifactId, revision: copied.revision, title: f.draft.title },
+      ],
+    });
+
+    userId = "creator";
+    expect(JSON.parse(resultText(await list()))).toEqual({
+      artifacts: [
+        { artifactId: local.artifactId, revision: original.revision, title: f.draft.title },
+      ],
+    });
+  });
+  it("rejects changed draft bytes even when the file still decodes", async () => {
+    const f = fixture();
+    const { artifactId, revision } = await f.create();
+    const file = inlineVisualFilePath({
+      attachmentsDir,
+      threadId,
+      visualId: revision,
+      artifactOwner: artifactOwner()!,
+    });
+    if (!file) throw new Error("Missing draft path");
+    await writeFile(file, JSON.stringify({ ...f.draft, artifactId, source: "<h1>Changed</h1>" }));
+    const account = { artifactShare: vi.fn() };
+    await expect(
+      handleArtifactRequest(
+        { artifactId, revision, threadId, action: "publish", expectedPublicationUrl: null },
+        attachmentsDir,
+        account,
+        f.getActivities,
+      ),
+    ).rejects.toThrow("Artifact revision unavailable");
+    expect(account.artifactShare).not.toHaveBeenCalled();
+  });
+
+  it("keeps discoverable drafts in the list when one file is missing", async () => {
+    const f = fixture();
+    const missing = await f.create();
+    const intact = await f.save({ ...f.draft, title: "Intact" });
+    expect(intact.isError).not.toBe(true);
+    const file = inlineVisualFilePath({
+      attachmentsDir,
+      threadId,
+      visualId: missing.revision,
+      artifactOwner: artifactOwner()!,
+    });
+    if (!file) throw new Error("Missing draft path");
+    await rm(file);
+    const listed = await Effect.runPromise(f.read.handler({}, f.context));
+    expect(
+      JSON.parse(resultText(listed)).artifacts.map((item: { title: string }) => item.title),
+    ).toEqual(["Intact"]);
+  });
+
   it("transpiles a self-contained React page without running submitted code on the server", async () => {
     const f = fixture();
     const result = await f.save({
@@ -298,6 +394,7 @@ describe("private artifact revisions", () => {
       { ...target, threadId, action: "preview" },
       attachmentsDir,
       { artifactShare: vi.fn() },
+      f.getActivities,
     );
     expect(html).toContain("React.createElement");
     expect(html).not.toContain("<script src=");

@@ -117,7 +117,12 @@ describe.skipIf(!url)("authenticated sandbox billing API", () => {
           : null,
       );
       const path = "/api/v1/artifacts/" + "a".repeat(32);
-      const request = (method: string, headers: Record<string, string>, content = "First draft") =>
+      const request = (
+        method: string,
+        headers: Record<string, string>,
+        content = "First draft",
+        expectedPublicationUrl: string | null = null,
+      ) =>
         app.request(path, {
           method,
           headers,
@@ -127,14 +132,26 @@ describe.skipIf(!url)("authenticated sandbox billing API", () => {
                   title: "Report",
                   revision: "vis_" + "1".repeat(32),
                   html: content,
+                  expectedPublicationUrl,
                 }),
               }
             : {}),
         });
       expect((await request("PUT", {})).status).toBe(401);
       expect((await request("PUT", other.headers)).status).toBe(403);
+      const currentPublicationUrl = async () => {
+        const { publication } = (await (await request("GET", creator.headers)).json()) as {
+          publication: { url: string } | null;
+        };
+        return publication?.url ?? null;
+      };
       const publish = async (content: string) => {
-        const result = await request("PUT", creator.headers, content);
+        const result = await request(
+          "PUT",
+          creator.headers,
+          content,
+          await currentPublicationUrl(),
+        );
         expect(result.status).toBe(200);
         const { publication } = (await result.json()) as { publication: { url: string } };
         const url = new URL(publication.url);
@@ -146,6 +163,7 @@ describe.skipIf(!url)("authenticated sandbox billing API", () => {
         return url.pathname;
       };
       const link = await publish("First public page");
+      const firstPublicationUrl = await currentPublicationUrl();
       expect(await (await request("GET", other.headers)).json()).toEqual({ publication: null });
       expect(await (await request("DELETE", other.headers)).json()).toEqual({ publication: null });
       expect((await app.request(link, { method: "PUT" })).status).toBe(404);
@@ -172,13 +190,22 @@ describe.skipIf(!url)("authenticated sandbox billing API", () => {
         "UPDATE billing_accounts SET access_granted=true WHERE user_id=$1",
         [creator.user.id],
       );
+      expect(
+        (await request("PUT", creator.headers, "Stale update", firstPublicationUrl)).status,
+      ).toBe(409);
+      expect(await currentPublicationUrl()).toBeNull();
       expect(await publish("New link")).not.toBe(link);
+      expect(
+        (await request("PUT", creator.headers, "Stale update", firstPublicationUrl)).status,
+      ).toBe(409);
       expect((await app.request(link)).status).toBe(404);
       await database.pool.query(
         "INSERT INTO artifact_publications (user_id,artifact_id,title,html,revision) SELECT $1, md5(n::text), 'Title','page','rev' FROM generate_series(1,99) n",
         [creator.user.id],
       );
-      expect((await request("PUT", creator.headers, "At limit")).status).toBe(200);
+      expect(
+        (await request("PUT", creator.headers, "At limit", await currentPublicationUrl())).status,
+      ).toBe(200);
       expect((await request("DELETE", creator.headers)).status).toBe(200);
       await database.pool.query(
         "INSERT INTO artifact_publications (user_id,artifact_id,title,html,revision) VALUES ($1,md5('extra'),'Title','page','rev')",
