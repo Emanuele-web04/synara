@@ -24,7 +24,8 @@ interface GroupMembershipInput {
 /**
  * A hub worker can belong to the hub while running in a linked repository. A mate's Hub is
  * not listed in Hubs, so its task threads in a linked repository are listed in that project
- * instead: pass the mates' Hub ids as `mateProjectIds` to leave them out.
+ * instead. Omit mateProjectIds to check membership in any Hub. An explicit null means
+ * the sidebar is waiting for the first snapshot and cannot yet route linked workers.
  */
 export function isGroupThreadRoute(
   input: GroupMembershipInput & { readonly mateProjectIds?: ReadonlySet<ProjectId> | null },
@@ -32,7 +33,7 @@ export function isGroupThreadRoute(
   if (input.projectId !== null && input.groupProjectIds.has(input.projectId)) {
     return true;
   }
-  if (input.threadId === null) {
+  if (input.threadId === null || input.mateProjectIds === null) {
     return false;
   }
   for (const projectId of input.groupProjectIds) {

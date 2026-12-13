@@ -67,9 +67,13 @@ describe("isGroupThreadRoute", () => {
     expect(isMateTaskThread(inMateHub)).toBe(false);
   });
 
-  it("keeps a mate's task in Hubs until the mates are known", () => {
-    expect(isGroupThreadRoute({ ...input, mateProjectIds: null })).toBe(true);
-    expect(isMateTaskThread({ ...input, mateProjectIds: null })).toBe(false);
+  it("waits for the mate snapshot before switching a linked worker to Hubs", () => {
+    const loading = { ...input, mateProjectIds: null };
+    expect(isGroupThreadRoute(loading)).toBe(false);
+    expect(isMateTaskThread(loading)).toBe(false);
+    expect(isGroupThreadRoute({ ...loading, projectId: GROUP_A })).toBe(true);
+    expect(isGroupThreadRoute({ ...input, mateProjectIds: new Set([GROUP_A]) })).toBe(false);
+    expect(isGroupThreadRoute({ ...input, mateProjectIds: new Set() })).toBe(true);
   });
 
   it("ignores member indexes for deleted, non-container, or disabled hubs", () => {

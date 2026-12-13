@@ -1645,13 +1645,15 @@ export function partitionSidebarThreadsByProjectIds<
   const groupThreads: T[] = [];
   const nonGroupThreads: T[] = [];
   const mateTaskThreadIds = new Set<ThreadId>();
+  // Keep all indexed members out of Chats and Inbox until a snapshot confirms a Mate task.
+  const knownMateIds = mateProjectIds ?? new Set<ProjectId>();
   for (const thread of threads) {
     const membership = {
       threadId: thread.id,
       projectId: thread.projectId,
       groupProjectIds,
       summariesByProjectId,
-      mateProjectIds,
+      mateProjectIds: knownMateIds,
     };
     if (isGroupThreadRoute(membership)) {
       groupThreads.push(thread);
