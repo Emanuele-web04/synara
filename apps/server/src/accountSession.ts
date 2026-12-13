@@ -229,7 +229,7 @@ export interface AccountSessionOptions {
 export interface AccountSession {
   status(): Promise<AccountStatus>;
   recordOpening(): Promise<void>;
-  billingStatus(): Promise<AccountBillingStatus>;
+  billingStatus(view?: "entitlement"): Promise<AccountBillingStatus>;
   /** Remote access entitlement for desktop-managed SSH hosts (ADR 0017). */
   remoteEntitlement(): Promise<{ readonly leaseSeconds: number }>;
   billingCheckout(input: AccountBillingCheckoutRequest): Promise<AccountBillingRedirect>;
@@ -1292,8 +1292,8 @@ export function createAccountSession(
     },
 
     recordOpening,
-    async billingStatus() {
-      const status = await withBillingSession((token, client) => client.billingStatus(token));
+    async billingStatus(view) {
+      const status = await withBillingSession((token, client) => client.billingStatus(token, view));
       // A host refused for lack of access may retry its own authorization now.
       const granted = status.access === "granted";
       if (granted) {

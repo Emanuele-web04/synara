@@ -285,6 +285,37 @@ describe.skipIf(!url)("authenticated sandbox billing API", () => {
       ).status,
     ).toBe(503);
   });
+  it("uses the same authenticated no-store route for background checks and full prices by default", async () => {
+    const { app, provider } = fixture();
+    const { headers } = await login();
+    const path = "/api/v1/billing/status";
+    const poll = path + "?view=entitlement";
+    expect((await app.request(poll)).status).toBe(401);
+    const light = await app.request(poll, { headers });
+    expect(light.status).toBe(200);
+    expect(light.headers.get("cache-control")).toBe("private, no-store");
+    expect(await light.json()).toMatchObject({
+      available: true,
+      access: "none",
+      canCheckout: false,
+      plans: [],
+    });
+    expect(provider.state).toHaveBeenCalledOnce();
+    expect(provider.plans).not.toHaveBeenCalled();
+    for (const suffix of ["", "?view=unknown"]) {
+      const full = await app.request(path + suffix, { headers });
+      expect(await full.json()).toMatchObject({
+        canCheckout: true,
+        plans: [{ amountMinor: 1500 }],
+      });
+    }
+    expect(provider.plans).toHaveBeenCalledTimes(2);
+    vi.mocked(provider.state).mockRejectedValueOnce(new Error("private provider error"));
+    const failed = await app.request(poll, { headers });
+    expect(failed.status).toBe(503);
+    expect(await failed.text()).not.toContain("private provider error");
+  });
+
   it("preserves paid access and management while rejecting checkout on catalog failure", async () => {
     const { app, provider } = fixture();
     const subscriber = await login();
