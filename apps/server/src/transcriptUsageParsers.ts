@@ -25,6 +25,7 @@ export type TranscriptRecord =
   | {
       readonly kind: "usage";
       readonly provider: TranscriptProvider;
+      readonly codexTurnId?: string;
       readonly timestampMs: number;
       readonly model: string;
       /** The model whose API price applies, when it differs from `model`. */
@@ -279,12 +280,13 @@ export function parseCodexTranscriptLine(
     if (typeof payload.model === "string") state.model = payload.model;
     if (typeof payload.cwd === "string" && payload.cwd) state.cwd = payload.cwd;
   }
-  if (state.suppressingForkCopies) {
-    if (timestampMs - state.forkCopyAnchorMs < FORK_COPY_MAX_GAP_MS) {
-      state.forkCopyAnchorMs = timestampMs;
-      return null;
-    }
-    state.suppressingForkCopies = false;
+  const isForkCopy =
+    state.suppressingForkCopies && timestampMs - state.forkCopyAnchorMs < FORK_COPY_MAX_GAP_MS;
+  state.suppressingForkCopies = isForkCopy;
+  if (isForkCopy) {
+    state.forkCopyAnchorMs = timestampMs;
+    // Copied snapshots still establish the baseline for later re-emissions.
+    if (isContext || isRequest) return null;
   }
 
   if (isContext) {
@@ -306,7 +308,7 @@ export function parseCodexTranscriptLine(
   const last = record(isRequest ? payload.usage : info?.last_token_usage);
   const responseId = text(payload.response_id);
   const model = (isRequest && text(payload.model)) || state.model;
-  if (!last || !model || (isRequest && !responseId)) return null;
+  if (!last || (!model && !isForkCopy) || (isRequest && !responseId)) return null;
   const input = count(last.input_tokens);
   const cacheRead = count(last.cached_input_tokens);
   const cacheWrite = count(last.cache_write_input_tokens);
@@ -328,7 +330,7 @@ export function parseCodexTranscriptLine(
   if (!isRequest) {
     const replay = state.lastUsageSignature === signature;
     state.lastUsageSignature = signature;
-    if (state.ledgerTurn || replay) return null;
+    if (isForkCopy || state.ledgerTurn || replay) return null;
   } else {
     state.ledgerTurn = true;
   }
@@ -341,9 +343,11 @@ export function parseCodexTranscriptLine(
     outputTokens: output,
   };
 
+  const turnId = text(payload.turn_id) || state.turnId;
   return {
     kind: "usage",
     provider: "codex",
+    ...(turnId ? { codexTurnId: turnId } : {}),
     timestampMs,
     model,
     cwd: state.cwd,

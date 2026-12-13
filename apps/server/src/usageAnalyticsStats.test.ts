@@ -17,7 +17,11 @@ import {
   UsageAnalyticsQuery,
 } from "./usageAnalyticsStats";
 import type { TranscriptUsageReader } from "./transcriptUsage";
-import type { TranscriptRecord } from "./transcriptUsageParsers";
+import {
+  initialCodexTranscriptState,
+  parseCodexTranscriptLine,
+  type TranscriptRecord,
+} from "./transcriptUsageParsers";
 import type { StatsGetUsageAnalyticsResult } from "@synara/contracts";
 import type { UsagePricingSource } from "./usagePricing";
 import { antigravitySessionDigest } from "./provider/antigravityCli";
@@ -364,6 +368,41 @@ describe("UsageAnalyticsQuery estimates", () => {
     );
   });
 
+  it("leaves model attribution unknown for an unlinked, ambiguous completion from the same provider", async () => {
+    const result = await runTest(
+      Effect.gen(function* () {
+        yield* seedCodexWithoutCost;
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`
+          INSERT INTO projection_turns (thread_id, turn_id, state, requested_at, checkpoint_files_json)
+          VALUES ('thread-priced', 'unlinked', 'completed', '2026-09-30T06:00:00.000Z', '[]')
+        `;
+        yield* sql`
+          INSERT INTO projection_thread_activities
+            (activity_id, thread_id, turn_id, tone, kind, summary, payload_json, sequence, created_at)
+          VALUES ('unlinked', 'thread-priced', 'unlinked', 'info', 'turn.completed', 'done',
+            '{"provider":"codex","totalCostUsd":2,"modelUsage":{"gpt-6.3-astra":{"totalTokens":100},"gpt-6.2-sol":{"totalTokens":50}}}',
+            0, '2026-09-30T06:01:00.000Z')
+        `;
+        yield* sql`
+          INSERT INTO projection_thread_activities
+            (activity_id, thread_id, turn_id, tone, kind, summary, payload_json, sequence, created_at)
+          VALUES ('unlinked-tokens', 'thread-priced', 'unlinked', 'info', 'context-window.updated', 'usage',
+            '{"provider":"codex","usageSessionId":"historical","usedTokens":75,"cumulativeUsage":{"inputTokens":60,"outputTokens":15}}',
+            1, '2026-09-30T06:00:30.000Z')
+        `;
+        return yield* (yield* UsageAnalyticsQuery).getUsageAnalytics(WINDOW);
+      }),
+    );
+    expect(result.turns).toMatchObject([{ provider: "codex", model: "unknown", turns: 1 }]);
+    expect(result.tokens.filter((row) => row.hour === "2026-09-30T06:00:00.000Z")).toMatchObject([
+      { provider: "codex", model: "unknown", tokens: 75 },
+    ]);
+    expect(result.costs.filter((row) => row.source === "reported")).toMatchObject([
+      { provider: "codex", model: "unknown", costUsd: 2 },
+    ]);
+  });
+
   it("only replaces the estimate of the reported turn, across quarter hours and model switches", async () => {
     const result = await runTest(
       Effect.gen(function* () {
@@ -596,6 +635,73 @@ describe("UsageAnalyticsQuery estimates", () => {
 });
 
 describe("UsageAnalyticsQuery on this Mac", () => {
+  it("reconciles an earlier Codex snapshot with the later request in the same turn", async () => {
+    const state = initialCodexTranscriptState();
+    const timestamp = "2026-09-30T10:00:00.000Z";
+    const snapshot = (total_tokens: number) => ({
+      type: "event_msg",
+      payload: {
+        type: "token_count",
+        info: {
+          last_token_usage: { input_tokens: 100, output_tokens: 10 },
+          total_token_usage: { total_tokens },
+        },
+      },
+    });
+    const context = (turn_id: string) => ({
+      type: "turn_context",
+      payload: { turn_id, model: "gpt-5-codex" },
+    });
+    const records = [
+      context("ledger"),
+      snapshot(110),
+      {
+        type: "token_usage_record",
+        payload: {
+          response_id: "one",
+          session_id: "session",
+          model: "gpt-5-codex",
+          usage: { input_tokens: 100, output_tokens: 10 },
+        },
+      },
+      context("legacy"),
+      snapshot(220),
+    ]
+      .map((line) => parseCodexTranscriptLine(JSON.stringify({ timestamp, ...line }), state))
+      .filter((record) => record !== null);
+    const result = buildTranscriptRows({
+      scan: { files: [records] },
+      window: WINDOW,
+      prices: await PRICING.load(),
+      projectRoots: [],
+    });
+    expect(result.tokens).toMatchObject([{ provider: "codex", tokens: 220 }]);
+    expect(result.turns).toMatchObject([{ provider: "codex", turns: 2 }]);
+  });
+
+  it("counts a Claude API failure after the turn's first assistant response exactly once", async () => {
+    const prompt = SESSION_FILES.scan(0);
+    const first = (await prompt).files[0]!;
+    const result = buildTranscriptRows({
+      scan: {
+        files: [
+          [
+            ...first,
+            usage({ model: "<synthetic>", failed: true, dedupeKey: "later-error-1" }),
+            usage({ model: "<synthetic>", failed: true, dedupeKey: "later-error-2" }),
+          ],
+        ],
+      },
+      window: WINDOW,
+      prices: await PRICING.load(),
+      projectRoots: [],
+    });
+    expect(result.turns).toMatchObject([
+      { provider: "claudeAgent", model: "claude-sonnet-5-5", turns: 1, failedTurns: 1 },
+    ]);
+    expect(result.tokens).toMatchObject([{ provider: "claudeAgent", tokens: 1100 }]);
+  });
+
   it("combines partial Claude blocks across files without billing cache writes twice", async () => {
     const first = usage({
       dedupeKey: "one",

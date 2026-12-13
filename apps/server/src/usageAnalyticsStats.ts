@@ -500,14 +500,19 @@ export function buildTranscriptRows(input: {
   const toMs = Date.parse(input.window.to);
   const seen = new Set<string>();
   const claudeResponses = new Map<string, TranscriptUsageRecord>();
-  // Claude streams cumulative counters on successive blocks of the same
-  // response. Preserve the first timestamp/project, including across resumes.
-  for (const file of input.scan.files) {
+  const codexLedgerTurns = new Map<number, Set<string>>();
+  for (const [fileIndex, file] of input.scan.files.entries()) {
     for (const row of file) {
-      if (row.kind !== "usage" || row.provider !== "claudeAgent" || row.dedupeKey === null)
-        continue;
-      const first = claudeResponses.get(row.dedupeKey);
-      claudeResponses.set(row.dedupeKey, first ? mergeClaudeResponse(first, row) : row);
+      if (row.kind !== "usage" || row.dedupeKey === null) continue;
+      if (row.provider === "claudeAgent") {
+        // Streamed blocks are cumulative and may be repeated after resume.
+        const first = claudeResponses.get(row.dedupeKey);
+        claudeResponses.set(row.dedupeKey, first ? mergeClaudeResponse(first, row) : row);
+      } else if (row.provider === "codex" && row.codexTurnId) {
+        const turns = codexLedgerTurns.get(fileIndex) ?? new Set<string>();
+        turns.add(row.codexTurnId);
+        codexLedgerTurns.set(fileIndex, turns);
+      }
     }
   }
   const projects = new Map<string, StatsUsageAnalyticsProject>();
@@ -547,15 +552,34 @@ export function buildTranscriptRows(input: {
     const projectOf = (cwd: string) =>
       context ? (context.project?.projectId ?? null) : projectIdFor(cwd);
     // A Claude prompt names no model; it takes the model of the response after it.
-    let waiting: Array<{ hour: string; cwd: string }> = [];
+    type ClaudeTurn = {
+      hour: string;
+      cwd: string;
+      row?: Mutable<StatsUsageAnalyticsTurnRow>;
+      failed?: boolean;
+    };
+    let waiting: ClaudeTurn[] = [];
+    let activeClaudeTurn: ClaudeTurn | undefined;
     let lastModel = "unknown";
     const settle = (rawModel: string) => {
       const model = recapModelName("claudeAgent", rawModel);
-      for (const turn of waiting)
-        turnRow(turn.hour, "claudeAgent", model, projectOf(turn.cwd)).turns += 1;
+      for (const turn of waiting) {
+        turn.row = turnRow(turn.hour, "claudeAgent", model, projectOf(turn.cwd));
+        turn.row.turns += 1;
+      }
       waiting = [];
     };
+    const ledgerTurns = codexLedgerTurns.get(fileIndex);
     for (const original of file) {
+      // A late ledger record supersedes the earlier snapshot in this same turn.
+      if (
+        original.kind === "usage" &&
+        original.provider === "codex" &&
+        original.dedupeKey === null &&
+        original.codexTurnId &&
+        ledgerTurns?.has(original.codexTurnId)
+      )
+        continue;
       const record =
         original.kind === "usage" && original.provider === "claudeAgent" && original.dedupeKey
           ? (claudeResponses.get(original.dedupeKey) ?? original)
@@ -569,10 +593,10 @@ export function buildTranscriptRows(input: {
         record.provider === "claudeAgent" &&
         record.model === "<synthetic>"
       ) {
-        if (record.failed && waiting.length > 0) {
-          const prompt = waiting.at(-1)!;
-          turnRow(prompt.hour, record.provider, "unknown", projectOf(prompt.cwd)).failedTurns += 1;
-          settle("unknown");
+        if (record.failed && activeClaudeTurn && !activeClaudeTurn.failed) {
+          if (!activeClaudeTurn.row) settle("unknown");
+          if (activeClaudeTurn.row) activeClaudeTurn.row.failedTurns += 1;
+          activeClaudeTurn.failed = true;
         }
         continue;
       }
@@ -580,17 +604,23 @@ export function buildTranscriptRows(input: {
       if (record.kind === "usage" && record.provider === "claudeAgent" && waiting.length > 0) {
         settle(record.model || lastModel);
       }
+      if (record.kind === "turn" && record.provider === "claudeAgent") {
+        activeClaudeTurn =
+          record.timestampMs >= fromMs && record.timestampMs < toMs
+            ? { hour: utcHour(record.timestampMs), cwd: record.cwd }
+            : undefined;
+        if (activeClaudeTurn) waiting.push(activeClaudeTurn);
+        continue;
+      }
       if (record.timestampMs < fromMs || record.timestampMs >= toMs) continue;
       const hour = utcHour(record.timestampMs);
       if (record.kind === "turn") {
-        if (record.provider === "claudeAgent") waiting.push({ hour, cwd: record.cwd });
-        else
-          turnRow(
-            hour,
-            record.provider,
-            recapModelName(record.provider, record.model),
-            projectOf(record.cwd),
-          ).turns += 1;
+        turnRow(
+          hour,
+          record.provider,
+          recapModelName(record.provider, record.model),
+          projectOf(record.cwd),
+        ).turns += 1;
         continue;
       }
       const model = recapModelName(record.provider, record.model);
@@ -928,8 +958,12 @@ export const makeUsageAnalyticsQuery = (
       reported_costs AS (
         SELECT c.thread_id, c.turn_id, c.created_at, c.cost, th.project_id,
           COALESCE(c.payload_provider, ${providerColumn}) AS provider,
-          CASE WHEN c.payload_provider IS NULL OR c.payload_provider = ${providerColumn}
-            THEN ${modelColumn} END AS model,
+          CASE
+            WHEN tm.turn_id IS NOT NULL AND (c.payload_provider IS NULL OR c.payload_provider = ${providerColumn})
+              THEN tm.model
+            WHEN tm.turn_id IS NULL AND c.model_usage IS NOT NULL
+              THEN (SELECT CASE WHEN COUNT(*) = 1 THEN MAX(key) END FROM json_each(c.model_usage))
+          END AS model,
           CASE WHEN COALESCE(c.payload_provider, ${providerColumn}) = 'claudeAgent'
             THEN c.model_usage END AS model_usage
         FROM cost_rows c
@@ -947,6 +981,18 @@ export const makeUsageAnalyticsQuery = (
       covered_turns AS (
         SELECT DISTINCT thread_id, turn_id, provider
         FROM reported_costs WHERE turn_id IS NOT NULL
+      ),
+      -- Historical turns can be missing their start event. Attribute their
+      -- tokens using only model evidence from that turn's completion.
+      unlinked_completions AS (
+        SELECT c.thread_id, c.turn_id, MIN(c.payload_provider) AS provider,
+          CASE WHEN COUNT(DISTINCT c.payload_provider) <= 1 AND COUNT(DISTINCT m.key) = 1
+            THEN MIN(m.key) END AS model
+        FROM completed c
+        LEFT JOIN turn_model tm ON tm.thread_id = c.thread_id AND tm.turn_id = c.turn_id
+        LEFT JOIN json_each(c.model_usage) m
+        WHERE c.turn_id IS NOT NULL AND tm.turn_id IS NULL
+        GROUP BY c.thread_id, c.turn_id
       ),
       -- An Antigravity thread's resume cursor is its agy conversation ID: a JSON
       -- string, or an object in older rows (see readAntigravityResumeSessionId).
@@ -972,7 +1018,12 @@ export const makeUsageAnalyticsQuery = (
           r.created_at AS created_at,
           r.dispatch_origin AS origin,
           r.provider AS provider,
-          r.model AS model,
+          CASE
+            WHEN completion.turn_id IS NULL THEN r.model
+            WHEN completion.provider IS NULL OR completion.provider = r.provider
+              THEN COALESCE(completion.model, 'unknown')
+            ELSE 'unknown'
+          END AS model,
           t.project_id AS project_id,
           r.tokens AS tokens,
           r.cache_tokens AS cache_tokens,
@@ -988,6 +1039,8 @@ export const makeUsageAnalyticsQuery = (
         JOIN projection_threads t ON t.thread_id = r.thread_id
         LEFT JOIN covered_turns covered ON covered.thread_id = r.thread_id
           AND covered.turn_id = r.turn_id AND covered.provider = r.provider
+        LEFT JOIN unlinked_completions completion ON completion.thread_id = r.thread_id
+          AND completion.turn_id = r.turn_id
         LEFT JOIN agy_conversations agy ON agy.thread_id = r.thread_id
         WHERE r.created_at >= ${window.from} AND r.created_at < ${window.to}
         UNION ALL
@@ -1096,8 +1149,7 @@ export const makeUsageAnalyticsQuery = (
         SELECT
           ${sql.literal(QUARTER_HOUR("pt.requested_at"))} AS hour,
           COALESCE(f.provider, ${providerColumn}) AS provider,
-          COALESCE(f.model, CASE WHEN f.provider IS NULL OR f.provider = ${providerColumn}
-            THEN ${modelColumn} END) AS model,
+          CASE WHEN f.turn_id IS NOT NULL THEN f.model ELSE ${modelColumn} END AS model,
           p.project_id AS projectId,
           p.title AS title,
           pt.state AS state

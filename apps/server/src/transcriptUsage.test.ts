@@ -215,6 +215,45 @@ describe("parseCodexTranscriptLine", () => {
     expect(rows.map(Boolean)).toEqual([true, false, true]);
   });
 
+  it.each([true, false])(
+    "keeps the fork's copied snapshot as the baseline (copied model=%s)",
+    (hasCopiedModel) => {
+      const state = initialCodexTranscriptState();
+      const snapshot = (total_tokens: number, at: string) =>
+        codex(
+          "event_msg",
+          {
+            type: "token_count",
+            info: {
+              last_token_usage: { input_tokens: 100, output_tokens: 10 },
+              total_token_usage: { total_tokens },
+            },
+          },
+          at,
+        );
+      const lines = [
+        codex("session_meta", { id: "fork", forked_from_id: "c1" }, "2026-10-01T11:00:00.000Z"),
+        codex(
+          "turn_context",
+          { turn_id: "parent", ...(hasCopiedModel ? { model: "gpt-6.1-sol" } : {}) },
+          "2026-10-01T11:00:00.010Z",
+        ),
+        snapshot(110, "2026-10-01T11:00:00.020Z"),
+        codex("turn_context", { turn_id: "new", model: "gpt-6.1-sol" }, "2026-10-01T11:00:07.000Z"),
+        snapshot(110, "2026-10-01T11:00:08.000Z"),
+        snapshot(220, "2026-10-01T11:00:09.000Z"),
+      ];
+      expect(lines.map((line) => Boolean(parseCodexTranscriptLine(line, state)))).toEqual([
+        false,
+        false,
+        false,
+        true,
+        false,
+        true,
+      ]);
+    },
+  );
+
   it("drops the parent history a fork copies in at its start", () => {
     const state = initialCodexTranscriptState();
     const lines = [
