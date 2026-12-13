@@ -504,11 +504,13 @@ renewal fault does not fail unrelated requests on the connection.
 ## Artifact publications
 
 The [Artifacts pane](../../docs/core-concepts.md#artifacts) uses migration
-`0028_artifact_publications`. Apply it before enabling this API version. The
-table is additive, has row-level security enabled and stores one current
-snapshot per user and artifact. Account deletion removes these snapshots.
-Back up the database before migrating. An older API can run with the new table
-in place. Preserve revocations if restoring from a backup.
+`0028_artifact_publications` and the additive storage fields and cleanup queue in
+`0029_artifact_objects`. Both tables have row-level security enabled. Each
+publication keeps its UUID, owner, title and revision in Postgres. HTML stays
+there by default. To enable private R2 storage, follow the [staged migration and
+recovery procedure](cloudflare/README.md#private-artifact-storage) before
+removing SQL bodies. After cutover, restore those bodies before downgrading
+the API. Account erasure removes publications and queues object deletion.
 
 | Route                                  | Access and effect                                                                                                                                 |
 | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -519,7 +521,9 @@ in place. Preserve revocations if restoring from a backup.
 
 Synara’s hosted account API sets `ARTIFACT_PUBLIC_ORIGIN` to
 `https://artifacts.trysynara.com`. It returns a share URL under `/a/<uuid>`
-and serves only the title and HTML as JSON to readers. The [viewer
+and returns the title and HTML as JSON by default. A viewer with the private
+bucket binding negotiates an object reference with `x-synara-artifact-format: r2-v1`
+after the same live authorization check. The [viewer
 Worker](cloudflare/README.md#artifact-viewer) renders this data in a sandbox.
 With no separate origin configured, a local instance renders the sandboxed
 viewer at its own `/api/v1/a/<uuid>` URL. Keep that origin reachable by viewers.

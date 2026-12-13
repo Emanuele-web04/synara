@@ -21,6 +21,10 @@ on:
         description: Include the read-only artifacts.trysynara.com/a/* viewer with this deployment
         type: boolean
         default: false
+      artifacts_r2:
+        description: Bind the viewer to the pre-provisioned private artifact bucket (requires deploy_artifacts)
+        type: boolean
+        default: false
       bootstrap_secrets:
         description: Provision base Worker secrets from GitHub for initial setup or credential changes
         type: boolean
@@ -69,7 +73,9 @@ jobs:
         env:
           TEST_DATABASE_URL: postgres://synara_test:local-ci-only@localhost:5432/synara_api_test
       - name: Bundle the public artifact viewer without deploying
-        run: bun run --cwd apps/api cf:artifacts --dry-run
+        run: |
+          bun run --cwd apps/api cf:artifacts --dry-run --env=""
+          bun run --cwd apps/api cf:artifacts --dry-run --env r2
       - name: Build and smoke-test the actual container
         run: |
           docker build --platform linux/amd64 -f apps/api/Dockerfile -t synara-account-api:check .
@@ -137,7 +143,13 @@ jobs:
         if: inputs.deploy_artifacts
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: bun run --cwd apps/api cf:artifacts
+          ARTIFACTS_R2: ${{ inputs.artifacts_r2 }}
+        run: |
+          if [ "$ARTIFACTS_R2" = true ]; then
+            bun run --cwd apps/api cf:artifacts --env r2
+          else
+            bun run --cwd apps/api cf:artifacts --env=""
+          fi
       - name: Deploy Worker and container
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

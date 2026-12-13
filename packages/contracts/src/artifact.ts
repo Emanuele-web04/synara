@@ -1,12 +1,14 @@
 import { Schema } from "effect";
+import { ARTIFACT_MAX_HTML_BYTES } from "./artifactLimits";
 import { ThreadId, TrimmedNonEmptyString } from "./baseSchemas";
 import { InlineVisualId, INLINE_VISUAL_MAX_TITLE_LENGTH } from "./inlineVisual";
+
+export { ARTIFACT_MAX_HTML_BYTES } from "./artifactLimits";
 
 export const ArtifactId = Schema.String.check(Schema.isPattern(/^[0-9a-f]{32}$/));
 export const ArtifactTitle = TrimmedNonEmptyString.check(
   Schema.isMaxLength(INLINE_VISUAL_MAX_TITLE_LENGTH),
 );
-export const ARTIFACT_MAX_HTML_BYTES = 640 * 1024;
 export const ArtifactSource = Schema.Struct({
   artifactId: ArtifactId,
   title: ArtifactTitle,

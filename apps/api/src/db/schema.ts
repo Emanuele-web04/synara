@@ -52,9 +52,31 @@ export const artifactPublications = pgTable(
     artifactId: text("artifact_id").notNull(),
     revision: text("revision").notNull(),
     title: text("title").notNull(),
-    html: text("html").notNull(),
+    html: text("html"),
+    objectKey: text("object_key"),
+    storageAttemptAt: timestamp("storage_attempt_at", { withTimezone: true }),
   },
-  (t) => [uniqueIndex("artifact_publications_owner_idx").on(t.userId, t.artifactId)],
+  (t) => [
+    uniqueIndex("artifact_publications_owner_idx").on(t.userId, t.artifactId),
+    index("artifact_publications_pending_idx")
+      .on(t.storageAttemptAt, t.id)
+      .where(sql`${t.html} IS NOT NULL`),
+    check(
+      "artifact_publications_has_body",
+      sql`${t.html} IS NOT NULL OR ${t.objectKey} IS NOT NULL`,
+    ),
+  ],
+).enableRLS();
+
+// One durable cleanup record per in-flight or retired immutable object.
+export const artifactObjectCleanup = pgTable(
+  "artifact_object_cleanup",
+  {
+    key: text("key").primaryKey(),
+    uploading: boolean("uploading").notNull().default(false),
+    deleteAfter: timestamp("delete_after", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("artifact_object_cleanup_due_idx").on(t.deleteAfter)],
 ).enableRLS();
 
 // Account-owned history survives host deletion; provenance is a snapshot, not a FK.

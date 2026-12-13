@@ -19,6 +19,10 @@
       "import": "./src/index.ts",
       "require": "./dist/index.cjs"
     },
+    "./artifactLimits": {
+      "types": "./src/artifactLimits.ts",
+      "import": "./src/artifactLimits.ts"
+    },
     "./uiLocale": {
       "types": "./src/uiLocale.ts",
       "import": "./src/uiLocale.ts"

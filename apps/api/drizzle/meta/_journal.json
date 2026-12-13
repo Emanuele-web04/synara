@@ -204,6 +204,13 @@
       "when": 1797091247062,
       "tag": "0028_artifact_publications",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1797182872102,
+      "tag": "0029_artifact_objects",
+      "breakpoints": true
     }
   ]
 }

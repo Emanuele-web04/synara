@@ -405,6 +405,31 @@ describe("Cloudflare account API container configuration", () => {
     },
   );
 
+  it("forwards only configured private R2 bindings, including empty values for validation", () => {
+    const { env } = setup();
+    const base = { ...env, API_SIGNING_KEY: Buffer.alloc(32, 1).toString("base64url") };
+    expect(loadApiConfig(new AccountApi(ctx, base).envVars).artifactStorage).toBeUndefined();
+    const bindings = {
+      ARTIFACT_R2_MODE: "copy",
+      ARTIFACT_R2_ENDPOINT: `https://${"a".repeat(32)}.r2.cloudflarestorage.com`,
+      ARTIFACT_R2_BUCKET: "private-artifacts",
+      ARTIFACT_R2_ACCESS_KEY_ID: "test-access",
+      ARTIFACT_R2_SECRET_ACCESS_KEY: "test-secret",
+    };
+    const container = new AccountApi(ctx, { ...base, ...bindings });
+    expect(container.envVars).toMatchObject(bindings);
+    expect(loadApiConfig(container.envVars).artifactStorage).toEqual({
+      mode: "copy",
+      endpoint: bindings.ARTIFACT_R2_ENDPOINT,
+      bucket: bindings.ARTIFACT_R2_BUCKET,
+      accessKeyId: bindings.ARTIFACT_R2_ACCESS_KEY_ID,
+      secretAccessKey: bindings.ARTIFACT_R2_SECRET_ACCESS_KEY,
+    });
+    const invalid = new AccountApi(ctx, { ...base, ...bindings, ARTIFACT_R2_MODE: "" });
+    expect(invalid.envVars).toMatchObject({ ARTIFACT_R2_MODE: "" });
+    expect(() => loadApiConfig(invalid.envVars)).toThrow("ARTIFACT_R2_MODE");
+  });
+
   it("keeps billing off by default and preserves invalid or partial policy for fail-closed validation", () => {
     const { env } = setup();
     const base = { ...env, API_SIGNING_KEY: Buffer.alloc(32, 1).toString("base64url") };

@@ -25,6 +25,13 @@ const POLAR_BINDINGS = [
   "POLAR_EXPECTED_YEARLY_AMOUNT_MINOR",
   "POLAR_EXPECTED_TAX_BEHAVIOR",
 ] as const;
+const ARTIFACT_R2_BINDINGS = [
+  "ARTIFACT_R2_MODE",
+  "ARTIFACT_R2_ENDPOINT",
+  "ARTIFACT_R2_BUCKET",
+  "ARTIFACT_R2_ACCESS_KEY_ID",
+  "ARTIFACT_R2_SECRET_ACCESS_KEY",
+] as const;
 const RUNTIME_CONFIG_KEY = "account-api-runtime-config-sha256";
 const RUNTIME_STOP_TIMEOUT_MS = 15_000;
 const CONTAINER_RETRY_HEADER = "x-synara-container-retry";
@@ -36,6 +43,7 @@ const INSTANCE_PATH = "/api/v1/instance";
 type OptionalSecrets = Partial<
   Record<
     | (typeof POLAR_BINDINGS)[number]
+    | (typeof ARTIFACT_R2_BINDINGS)[number]
     | "API_SIGNING_KEY_PREVIOUS"
     | "WORKOS_IDENTITY_MAP"
     | "PROFILE_PROXY_SECRET"
@@ -94,7 +102,9 @@ export class AccountApi extends Container<Cloudflare.Env & OptionalSecrets> {
     POLAR_PROFILE_ACCESS_ENFORCED: this.env.POLAR_PROFILE_ACCESS_ENFORCED ?? "false",
     ...Object.fromEntries(
       // Empty configured values must reach the API's strict parser, not become defaults.
-      POLAR_BINDINGS.flatMap((key) => (this.env[key] !== undefined ? [[key, this.env[key]]] : [])),
+      [...POLAR_BINDINGS, ...ARTIFACT_R2_BINDINGS].flatMap((key) =>
+        this.env[key] !== undefined ? [[key, this.env[key]]] : [],
+      ),
     ),
     ...Object.fromEntries(
       (
