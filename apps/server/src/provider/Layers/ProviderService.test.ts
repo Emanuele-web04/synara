@@ -967,6 +967,96 @@ const stoppedOpenCodeDisabledRouting = makeProviderServiceLayer(
   { includeOpenCode: true },
 );
 
+const privateMateHome = path.join(routingImportRoot, "mate-history");
+const mateRouting = makeProviderServiceLayer({
+  codexImportHome: privateMateHome,
+  isMateCoordinator: (id) =>
+    id === "lookup-error"
+      ? Effect.fail(new Error("storage unavailable"))
+      : Effect.succeed(id === "mate"),
+});
+
+mateRouting.layer("Codex Mate history", (it) => {
+  it.effect("keeps a private native cursor across restarts without changing ordinary chats", () =>
+    Effect.gen(function* () {
+      const service = yield* ProviderService;
+      const threadId = asThreadId("mate");
+      const input = { provider: "codex", threadId, runtimeMode: "full-access" } as const;
+      // The fake adapter does not create the real app-server's overlay.
+      yield* Effect.promise(() => prepareCodexHomeOverlay({ codexImportHome: privateMateHome }));
+      const first = yield* service.startSession(threadId, input);
+      assert.equal(
+        mateRouting.codex.startSession.mock.lastCall?.[0].codexImportHome,
+        privateMateHome,
+      );
+      yield* service.stopRuntimeSession!({ threadId });
+      yield* service.startSession(threadId, input);
+      const resumed = mateRouting.codex.startSession.mock.lastCall?.[0];
+      assert.deepEqual(resumed?.resumeCursor, first.resumeCursor);
+      assert.equal(resumed?.codexImportHome, privateMateHome);
+      assert.isString(resumed?.expectedCodexContinuationGeneration);
+
+      const ordinary = asThreadId("ordinary");
+      assert.isNull(
+        yield* service.forkThread!({
+          sourceThreadId: threadId,
+          threadId: ordinary,
+          runtimeMode: input.runtimeMode,
+        }),
+      );
+      yield* service.startSession(ordinary, { ...input, threadId: ordinary });
+      assert.isUndefined(mateRouting.codex.startSession.mock.lastCall?.[0].codexImportHome);
+    }),
+  );
+
+  it.effect("fails closed when ownership cannot be checked and leaves other providers alone", () =>
+    Effect.gen(function* () {
+      const service = yield* ProviderService;
+      const threadId = asThreadId("lookup-error");
+      const calls = mateRouting.codex.startSession.mock.calls.length;
+      const input = { threadId, runtimeMode: "full-access" } as const;
+      const outcome = yield* Effect.result(
+        service.startSession(threadId, { ...input, provider: "codex" }),
+      );
+      assert.equal(outcome._tag, "Failure");
+      assert.equal(mateRouting.codex.startSession.mock.calls.length, calls);
+      yield* service.startSession(threadId, { ...input, provider: "claudeAgent" });
+      assert.isUndefined(mateRouting.claude.startSession.mock.lastCall?.[0].codexImportHome);
+    }),
+  );
+});
+
+it.effect("moves an existing Mate off shared Codex history with one transcript bootstrap", () => {
+  let isMate = false;
+  const codexImportHome = path.join(routingImportRoot, "legacy-mate");
+  const legacy = makeProviderServiceLayer({
+    codexImportHome,
+    isMateCoordinator: () => Effect.succeed(isMate),
+  });
+  return Effect.gen(function* () {
+    const service = yield* ProviderService;
+    const threadId = asThreadId("legacy-mate");
+    const input = { provider: "codex", threadId, runtimeMode: "full-access" } as const;
+    const shared = yield* service.startSession(threadId, input);
+    yield* service.stopRuntimeSession!({ threadId });
+    isMate = true;
+    yield* Effect.promise(() => prepareCodexHomeOverlay({ codexImportHome }));
+    const first = yield* service.startSessionWithOutcome!(threadId, {
+      ...input,
+      resumeCursor: shared.resumeCursor,
+    });
+    assert.isTrue(first.priorTranscriptBootstrapPending);
+    assert.isFalse(first.nativeResumeAttempted);
+    assert.isUndefined(legacy.codex.startSession.mock.lastCall?.[0].resumeCursor);
+    assert.equal(legacy.codex.startSession.mock.lastCall?.[0].codexImportHome, codexImportHome);
+    yield* service.completePriorTranscriptBootstrap!({ threadId });
+    yield* service.stopRuntimeSession!({ threadId });
+    const next = yield* service.startSessionWithOutcome!(threadId, input);
+    assert.isTrue(next.nativeResumeSucceeded);
+    assert.isFalse(next.priorTranscriptBootstrapPending);
+  }).pipe(Effect.provide(legacy.rawLayer));
+});
+
 routing.layer("ProviderServiceLive native forks", (it) => {
   it.effect("forks across Codex account instances sharing continuation storage", () =>
     Effect.gen(function* () {

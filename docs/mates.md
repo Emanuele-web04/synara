@@ -31,6 +31,13 @@ propose one ("Save … as a mate?"); a mate exists only after you press Create.
 Every mate is built on a [Hub](hubs.md): the mate's chat is the Hub's coordinator, its tasks are the
 Hub's threads, and it has the Hub's memory and Library.
 
+When you use Codex, Synara keeps the native history for SynMate and custom Mate chats in its
+own persistent store. A restart resumes the private conversation. For an existing Mate, the
+first turn after the update starts a private thread with context from the Synara transcript.
+Older entries already visible in Codex stay there. Ordinary chats, Hub coordinators without
+a Mate profile and delegated task threads keep their usual history settings. This changes
+local history only. Codex still processes your requests.
+
 A mate follows the Mates rules, not the Hub coordinator's. Its chat gets the Hub's id, memory,
 decisions and task reports, but not the Hub playbook or watch rules (a playbook you wrote yourself
 still applies). The Hub's wake-up that runs in the mate's chat when a task ends has a mate prompt:
