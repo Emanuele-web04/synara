@@ -5143,6 +5143,9 @@ export default function ChatView({
   // Provider checks on a cold first send can take seconds before local dispatch starts.
   // Signal only the mate transcript. Turn state and the composer's send gates stay unchanged.
   const [submittingMateThread, setSubmittingMateThread] = useState<ThreadId | null>(null);
+  const canStartMateSubmission = useStableCallback(
+    () => isMateChat && !hasPendingThreadWork && !sendPreflightInFlightRef.current,
+  );
   const onSend = useCallback(
     async (...args: Parameters<typeof submitComposerTurn>) => {
       if (isNativeSubagentMessagingUnavailable) {
@@ -5156,19 +5159,14 @@ export default function ChatView({
       // Keep the choice captured for this send: later picker changes belong to the
       // next message. Automatic queue drains must not acknowledge a new draft choice.
       const switchKeyForSend = claudeSwitchKey;
-      const startMate =
-        isMateChat &&
-        !hasPendingThreadWork &&
-        !sendPreflightInFlightRef.current &&
-        args[2] === undefined;
+      const startMate = args[2] === undefined && canStartMateSubmission();
       if (startMate) setSubmittingMateThread(threadId);
-      let accepted: boolean;
-      try {
-        accepted = await submitComposerTurn(...args);
-      } finally {
-        if (startMate)
-          setSubmittingMateThread((current) => (current === threadId ? null : current));
-      }
+      const submission = submitComposerTurn(...args);
+      const accepted = await (startMate
+        ? submission.finally(() => {
+            setSubmittingMateThread((current) => (current === threadId ? null : current));
+          })
+        : submission);
       if (accepted && switchKeyForSend !== null && args[2] === undefined) {
         setSubmittedClaudeSwitchKey(switchKeyForSend);
       }
@@ -5177,13 +5175,11 @@ export default function ChatView({
       return accepted;
     },
     [
+      canStartMateSubmission,
       claudeSwitchKey,
       composerReply,
-      hasPendingThreadWork,
-      isMateChat,
       isNativeSubagentMessagingUnavailable,
       onResumeTurn,
-      sendPreflightInFlightRef,
       showComposerResume,
       submitComposerTurn,
       threadId,
