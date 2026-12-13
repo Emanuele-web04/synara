@@ -106,6 +106,27 @@ function eventThreadIds(result: unknown): ThreadId[] {
 }
 
 describe("decider thread archive cascade", () => {
+  it("rejects deleting a child archived while a sidebar family delete was in flight", async () => {
+    const command = {
+      type: "thread.delete" as const,
+      commandId: CommandId.makeUnsafe("delete-child"),
+      threadId: CHILD_THREAD_ID,
+    };
+    const readModel = makeReadModel([makeThread({ id: CHILD_THREAD_ID, archivedAt: NOW })]);
+
+    await expect(
+      Effect.runPromise(
+        decideOrchestrationCommand({
+          command: { ...command, requireActive: true },
+          readModel,
+        }),
+      ),
+    ).rejects.toThrow("already archived");
+    await expect(
+      Effect.runPromise(decideOrchestrationCommand({ command, readModel })),
+    ).resolves.toMatchObject({ type: "thread.deleted" });
+  });
+
   it("archives the subagent subtree together with the parent", async () => {
     const result = await Effect.runPromise(
       decideOrchestrationCommand({

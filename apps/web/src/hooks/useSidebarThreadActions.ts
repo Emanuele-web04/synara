@@ -691,10 +691,15 @@ export function useSidebarThreadActions(input: {
         deletedThreadIds?: ReadonlySet<ThreadId>;
         reconcileDeletedThread?: boolean;
         worktreeCleanupMode?: "prompt" | "skip";
+        deferredWorktreeRemovals?: Map<string, (() => Promise<void>) | null>;
+        onThreadDeleted?: (id: ThreadId) => void;
       } = {},
     ): Promise<void> => {
       await deleteActiveThreadFromClient({
         threadId,
+        ...(opts.deferredWorktreeRemovals
+          ? { deferredWorktreeRemovals: opts.deferredWorktreeRemovals }
+          : {}),
         ...(opts.deletedThreadIds !== undefined ? { deletedThreadIds: opts.deletedThreadIds } : {}),
         ...(opts.reconcileDeletedThread !== undefined
           ? { reconcileDeletedThread: opts.reconcileDeletedThread }
@@ -716,6 +721,7 @@ export function useSidebarThreadActions(input: {
             : null,
         }),
         onDeleted: ({ thread, prepared }) => {
+          opts.onThreadDeleted?.(thread.id);
           unpinThread(threadId);
           clearComposerDraftForThread(threadId);
           clearProjectDraftThreadById(thread.projectId, thread.id);
@@ -815,11 +821,21 @@ export function useSidebarThreadActions(input: {
       const deletionOrder = [...childThreadIds.toReversed(), threadId];
       const deletedThreadIds = new Set(deletionOrder);
       const successfullyDeletedIds: ThreadId[] = [];
+      const deferredWorktreeRemovals = new Map<string, (() => Promise<void>) | null>();
       // `.finally` instead of try/finally: React Compiler skips hooks that use it.
       await (async () => {
         for (const id of deletionOrder) {
-          await deleteThread(id, { deletedThreadIds, reconcileDeletedThread: false });
-          successfullyDeletedIds.push(id);
+          await deleteThread(id, {
+            deletedThreadIds,
+            reconcileDeletedThread: false,
+            deferredWorktreeRemovals,
+            onThreadDeleted: (deletedId) => successfullyDeletedIds.push(deletedId),
+          });
+        }
+        if (successfullyDeletedIds.length === deletedThreadIds.size) {
+          for (const removeWorktree of deferredWorktreeRemovals.values()) {
+            await removeWorktree?.();
+          }
         }
       })().finally(() => {
         removeFromSelection(successfullyDeletedIds);

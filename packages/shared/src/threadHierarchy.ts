@@ -105,8 +105,7 @@ export function collectThreadFamilyDescendants<T extends HierarchyThread>(
 
 /**
  * What the archive cascade reads about a thread. The server read model fits it
- * directly; the web's sidebar summaries fit it too (without `deletedAt` and
- * `usageLimitRecovery`), so its counts match what the server will archive.
+ * directly; the web sidebar uses the same eligibility rules for prediction.
  */
 export interface ArchiveCascadeThread extends HierarchyThread {
   readonly projectId: string;
@@ -115,10 +114,12 @@ export interface ArchiveCascadeThread extends HierarchyThread {
   readonly isPinned?: boolean | undefined;
   readonly snoozedUntil?: string | null | undefined;
   readonly usageLimitRecovery?: unknown;
+  readonly hasUsageLimitRecovery?: boolean | undefined;
   readonly session: GroupThreadSessionView | null | undefined;
   readonly latestTurn: Pick<GroupThreadLatestTurnView, "state"> | null | undefined;
   readonly hasPendingApprovals?: boolean | undefined;
   readonly hasPendingUserInput?: boolean | undefined;
+  readonly pendingBackgroundWorkCount?: number | undefined;
 }
 
 /**
@@ -132,6 +133,7 @@ export interface ArchiveCascadeThread extends HierarchyThread {
 export function canArchiveWithCreator(
   child: ArchiveCascadeThread,
   creator: ArchiveCascadeThread,
+  backgroundTaskThreadIds?: ReadonlySet<string>,
 ): boolean {
   return (
     child.projectId === creator.projectId &&
@@ -141,9 +143,12 @@ export function canArchiveWithCreator(
     child.isPinned !== true &&
     child.snoozedUntil == null &&
     child.usageLimitRecovery == null &&
+    child.hasUsageLimitRecovery !== true &&
     !threadHasInFlightTurn(child) &&
     child.hasPendingApprovals !== true &&
-    child.hasPendingUserInput !== true
+    child.hasPendingUserInput !== true &&
+    (child.pendingBackgroundWorkCount ?? 0) === 0 &&
+    backgroundTaskThreadIds?.has(child.id) !== true
   );
 }
 
@@ -157,11 +162,13 @@ export function collectArchivedWithThread<T extends ArchiveCascadeThread>(
   threads: readonly T[],
   rootThreadId: T["id"],
   includeAgentCreatedChildren: boolean,
+  backgroundTaskThreadIds?: ReadonlySet<string>,
 ): T[] {
   return collectThreadFamilyDescendants(
     threads,
     rootThreadId,
-    (child, creator) => includeAgentCreatedChildren && canArchiveWithCreator(child, creator),
+    (child, creator) =>
+      includeAgentCreatedChildren && canArchiveWithCreator(child, creator, backgroundTaskThreadIds),
   ).filter((thread) => thread.deletedAt == null && thread.archivedAt == null);
 }
 

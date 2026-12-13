@@ -1350,8 +1350,20 @@ describe("useSidebarThreadActions", () => {
         makeThread(FALLBACK_ID),
       ];
       const controller = render();
-      // Bypasses the shared harness, which always reports THREAD_ID as deleted.
-      harness.activeThreadDelete.mockImplementation(async () => {});
+      const removeWorktree = vi.fn();
+      harness.activeThreadDelete.mockImplementation(
+        async (input: {
+          threadId: ThreadId;
+          deferredWorktreeRemovals: Map<string, () => Promise<void>>;
+          onDeleted: (input: { thread: { id: ThreadId } }) => void;
+        }) => {
+          expect(removeWorktree).not.toHaveBeenCalled();
+          if (input.threadId === GRANDCHILD_ID) {
+            input.deferredWorktreeRemovals.set("/shared", removeWorktree);
+          }
+          input.onDeleted({ thread: { id: input.threadId } });
+        },
+      );
 
       await controller.confirmAndDeleteThread(THREAD_ID, {
         childThreadIds: [CHILD_ID, GRANDCHILD_ID],
@@ -1372,8 +1384,36 @@ describe("useSidebarThreadActions", () => {
       ]);
       expect(deletions.every((input) => input.reconcileDeletedThread === false)).toBe(true);
       expect([...deletions[0]!.deletedThreadIds]).toEqual([GRANDCHILD_ID, CHILD_ID, THREAD_ID]);
+      expect(removeWorktree).toHaveBeenCalledOnce();
       expect(harness.reconcileDeletedThreads).toHaveBeenCalledWith(
         expect.objectContaining({ threadIds: [GRANDCHILD_ID, CHILD_ID, THREAD_ID] }),
+      );
+    });
+
+    it("keeps the worktree when the creator delete fails after deleting a child", async () => {
+      sidebarThreads = [makeThread(THREAD_ID), createdBy(CHILD_ID, THREAD_ID)];
+      const removeWorktree = vi.fn();
+      harness.activeThreadDelete.mockImplementation(
+        async (input: {
+          threadId: ThreadId;
+          deferredWorktreeRemovals: Map<string, () => Promise<void>>;
+          onDeleted: (input: { thread: { id: ThreadId } }) => void;
+        }) => {
+          if (input.threadId === THREAD_ID) throw new Error("checkpoint revert in progress");
+          input.deferredWorktreeRemovals.set("/shared", removeWorktree);
+          input.onDeleted({ thread: { id: input.threadId } });
+        },
+      );
+
+      await expect(
+        render().confirmAndDeleteThread(THREAD_ID, {
+          childThreadIds: [CHILD_ID],
+        }),
+      ).rejects.toThrow("checkpoint revert in progress");
+
+      expect(removeWorktree).not.toHaveBeenCalled();
+      expect(harness.reconcileDeletedThreads).toHaveBeenCalledWith(
+        expect.objectContaining({ threadIds: [CHILD_ID] }),
       );
     });
 

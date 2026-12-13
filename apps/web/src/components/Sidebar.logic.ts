@@ -543,7 +543,7 @@ export function collectNestedChildThreads(
   detachedIds: ReadonlySet<ThreadId> = new Set(),
 ): SidebarThreadSummary[] {
   return collectThreadFamilyDescendants(
-    threads,
+    threads.filter((thread) => thread.archivedAt == null),
     threadId,
     (child, creator) => child.projectId === creator.projectId && !detachedIds.has(child.id),
   ).filter(isAgentCreatedChild);

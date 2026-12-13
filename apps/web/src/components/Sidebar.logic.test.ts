@@ -2460,6 +2460,14 @@ describe("nestAgentCreatedThreadEntries", () => {
       mk("g", "c"),
       mk("pinned", "p"),
       mk("under-pinned", "pinned"),
+      { ...mk("archived", "p"), archivedAt: "2026-07-24T00:00:00.000Z" },
+      mk("under-archived", "archived"),
+      {
+        ...mk("native-archived"),
+        parentThreadId: tid("p"),
+        archivedAt: "2026-07-24T00:00:00.000Z",
+      },
+      mk("under-native-archived", "native-archived"),
       { ...mk("elsewhere", "p"), projectId: ProjectId.makeUnsafe("project-elsewhere") },
     ];
     expect(
@@ -2484,6 +2492,9 @@ describe("nestAgentCreatedThreadEntries", () => {
       // A Kanban draft never ran a turn and stays on the board.
       mk("draft", "p"),
       { ...mk("waiting", "p"), latestTurn: finished, hasPendingUserInput: true },
+      { ...mk("recovering", "p"), latestTurn: finished, hasUsageLimitRecovery: true },
+      { ...mk("background", "p"), latestTurn: finished, pendingBackgroundWorkCount: 1 },
+      { ...mk("under-background", "background"), latestTurn: finished },
     ];
     expect(collectChildThreadsArchivedWith(tid("p"), threads).map((thread) => thread.id)).toEqual([
       tid("done"),

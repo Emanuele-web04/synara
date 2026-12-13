@@ -10,6 +10,7 @@ import type {
   OrchestrationThreadPullRequestLink,
   ProjectKind,
   ThreadGoalAchievement,
+  ThreadId,
 } from "@synara/contracts";
 import {
   ASYNC_USER_INPUT_ALREADY_ANSWERED,
@@ -707,8 +708,10 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
   command,
   readModel,
   workspacePaths,
+  backgroundTaskThreadIds,
 }: {
   readonly command: OrchestrationCommand;
+  readonly backgroundTaskThreadIds?: ReadonlySet<ThreadId> | undefined;
   readonly readModel: OrchestrationReadModel;
   /** Reserved container roots; when provided, space assignment rejects legacy chat containers. */
   readonly workspacePaths?: SpaceAssignmentWorkspacePaths | undefined;
@@ -1888,7 +1891,8 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
     }
 
     case "thread.delete": {
-      const thread = yield* requireThread({
+      const getThreadForDelete = command.requireActive ? requireThreadNotArchived : requireThread;
+      const thread = yield* getThreadForDelete({
         readModel,
         command,
         threadId: command.threadId,
@@ -1946,6 +1950,7 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
         readModel.threads,
         command.threadId,
         command.includeAgentCreatedChildren === true,
+        backgroundTaskThreadIds,
       ).map((thread) => thread.id);
       return [...familyThreadIds, command.threadId].flatMap(
         (threadId): Array<Omit<OrchestrationEvent, "sequence">> => {
