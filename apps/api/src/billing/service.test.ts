@@ -259,6 +259,44 @@ describe.skipIf(!url)("sandbox billing durable PostgreSQL ledger", () => {
       connect.mockRestore();
     }
   });
+  it("locks an existing account and writes only the refreshed snapshot", async () => {
+    const { service, provider, paid } = fixture();
+    const userId = randomUUID();
+    paid(userId);
+    await service.status(userId, "entitlement");
+    const query = vi.spyOn(pg.Client.prototype, "query");
+    try {
+      expect(await service.status(userId, "entitlement")).toMatchObject({ access: "granted" });
+      const statements = query.mock.calls.map(([sql]) => String(sql));
+      expect(statements.some((sql) => /INSERT INTO billing_accounts/i.test(sql))).toBe(false);
+      expect(statements.filter((sql) => /UPDATE billing_accounts SET/i.test(sql))).toHaveLength(1);
+      expect(statements.some((sql) => /FROM billing_accounts[\s\S]*FOR UPDATE/i.test(sql))).toBe(
+        true,
+      );
+      expect(provider.state).toHaveBeenCalledTimes(2);
+    } finally {
+      query.mockRestore();
+    }
+  });
+  it("reinitializes a row removed between the probe and the locked refresh", async () => {
+    const { service, provider, paid, states } = fixture();
+    const userId = randomUUID();
+    paid(userId);
+    await service.status(userId, "entitlement");
+    vi.mocked(provider.state).mockImplementationOnce(async () => {
+      await deletionPool.query("DELETE FROM billing_accounts WHERE user_id=$1", [userId]);
+      const stale = states.get(userId)!;
+      states.delete(userId);
+      return stale;
+    });
+    expect(await service.status(userId, "entitlement")).toMatchObject({ access: "none" });
+    expect(provider.state).toHaveBeenCalledTimes(3);
+    const { rows } = await pool.query(
+      "SELECT access_granted FROM billing_accounts WHERE user_id=$1",
+      [userId],
+    );
+    expect(rows).toEqual([{ access_granted: false }]);
+  });
   it("re-decides a missing ledger row under the lock", async () => {
     const { service, provider, paid } = fixture();
     const userId = randomUUID();

@@ -967,8 +967,11 @@ connection while a provider answers:
   never causes a provider call.
 - **Billing reconcile**: the stored authorization is one read-only statement
   for 30 seconds. After that the provider is asked first, outside any
-  transaction; the ledger row is then locked and the snapshot written only if
-  the row is unchanged, otherwise it is re-decided under the lock. Concurrent
+  transaction. Under the per-user lock, a refresh locks an existing ledger row
+  directly and checks for erasure again. A missing row or erasure intent goes
+  through initialization so the deletion fence is preserved. The snapshot is
+  applied only if its inputs still match, otherwise the service re-evaluates
+  access under the lock. Concurrent
   checks for one user queue in the process and share the result. Webhook
   flush, checkout, portal and erasure cleanup take the same queue; they still
   call the provider under the lock.
