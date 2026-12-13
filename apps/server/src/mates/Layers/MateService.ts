@@ -22,6 +22,7 @@ import {
   MATE_DELEGATION_TERMINAL_STATES,
   MATE_DELEGATIONS_PER_TURN,
   MATE_SELF_STEPS_PER_REQUEST,
+  MATE_MAX_CONCURRENT_WORKERS,
   MATE_MESSAGE_REACTIONS_MAX,
   MATE_REPORT_ACTIVITY_KIND,
   MATE_REPORT_MESSAGE_PREFIX,
@@ -969,7 +970,11 @@ const make = Effect.gen(function* () {
                 ...(spec.taskModelSelection ? { modelSelection: spec.taskModelSelection } : {}),
                 runtimeMode: "full-access",
               },
-              limits: { ...DEFAULT_PROJECT_AGENT_LIMITS, maxConcurrentWorkers: 1 },
+              // The shared Parallel tasks setting caps a mate's tasks; its own cap stays at the ceiling.
+              limits: {
+                ...DEFAULT_PROJECT_AGENT_LIMITS,
+                maxConcurrentWorkers: MATE_MAX_CONCURRENT_WORKERS,
+              },
               captureEnabled: true,
               ...(spec.instructions.trim()
                 ? { importedInstructions: `# Instructions\n\n${spec.instructions.trim()}\n` }

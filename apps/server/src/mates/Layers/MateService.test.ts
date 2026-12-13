@@ -14,6 +14,7 @@ import {
   MateMascotColor,
   MateScope,
   MATE_MASCOT_SHAPES,
+  MATE_MAX_CONCURRENT_WORKERS,
   MATE_REPORT_MESSAGE_PREFIX,
   DEFAULT_PROJECT_AGENT_LIMITS,
   DEFAULT_SERVER_SETTINGS,
@@ -537,7 +538,10 @@ const seed = Effect.gen(function* () {
       coordinatorThreadId: fixture.threadId,
       coordinatorName: fixture.name,
       coordinatorModelSelection: model,
-      limits: { ...DEFAULT_PROJECT_AGENT_LIMITS, maxConcurrentWorkers: 1 },
+      limits: {
+        ...DEFAULT_PROJECT_AGENT_LIMITS,
+        maxConcurrentWorkers: MATE_MAX_CONCURRENT_WORKERS,
+      },
       captureEnabled: true,
       // As every mate is created: its Hub's memory on.
       autoMemoryEnabled: true,

@@ -117,8 +117,10 @@ A window closed on the Mates page reopens there, on the same mate.
    timed update should report even if nothing changed. A request to monitor CI uses a watch
    that reports changes. Neither needs a new task.
 3. A mate can start its own task when you ask or when a long or independent job benefits from
-   isolation or parallel work. Repository tasks use separate worktrees. Each mate runs one task
-   at a time, with up to 3 across all mates by default (Settings → Mates → Parallel tasks, 1–8).
+   isolation or parallel work. Repository tasks use separate worktrees. A mate's independent tasks
+   run in parallel, up to 8 across all mates by default (Settings → Mates → Parallel tasks, 1–12).
+   Tasks beyond that wait in order as running ones finish. A task-creation call starts at most
+   8 tasks. Upgrading moves the stored Parallel tasks setting from 3 to 8 and keeps other values.
 4. A mate hands off work when you request it or a specialist can help. The recipient gets the
    brief, original request, project and branch, and can act directly too. A mate that asks
    before starting shows Start / Not now. A chain can reach 3 mates deep, cannot revisit a
