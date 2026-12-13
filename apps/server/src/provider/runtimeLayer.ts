@@ -4,6 +4,7 @@ import { AgentGatewayCredentialsWithSecretsLive } from "../agentGateway/Layers/A
 import { ServerSecretStoreLive } from "../auth/Layers/ServerSecretStore";
 import { resolveCodexImportHome } from "../codexHomePaths";
 import { ServerConfig } from "../config";
+import { makeMateCoordinatorLookup } from "../persistence/Layers/MateRepository";
 import {
   makeProviderServerPasswordResolver,
   ProviderCredentials,
@@ -98,6 +99,7 @@ export function makeServerProviderLayer(
     );
     const providerServiceLayer = makeDurableProviderServiceLive({
       codexImportHome: resolveCodexImportHome(stateDir),
+      isMateCoordinator: yield* makeMateCoordinatorLookup,
       ...(canonicalEventLogger ? { canonicalEventLogger } : {}),
     }).pipe(
       Layer.provide(

@@ -46,7 +46,10 @@ import {
 } from "../../git/Services/TextGeneration.ts";
 import { OrchestrationEngineService } from "../../orchestration/Services/OrchestrationEngine.ts";
 import { ProjectionSnapshotQuery } from "../../orchestration/Services/ProjectionSnapshotQuery.ts";
-import { MateRepositoryLive } from "../../persistence/Layers/MateRepository.ts";
+import {
+  makeMateCoordinatorLookup,
+  MateRepositoryLive,
+} from "../../persistence/Layers/MateRepository.ts";
 import { HubWorkRepositoryLive } from "../../persistence/Layers/HubWorkRepository.ts";
 import { ProjectAgentRepositoryLive } from "../../persistence/Layers/ProjectAgentRepository.ts";
 import { QueuedTurnPromotionRepositoryLive } from "../../persistence/Layers/QueuedTurnPromotions.ts";
@@ -603,6 +606,18 @@ const turnStarts = (world: World, threadId: ThreadId) =>
     (command): command is Extract<OrchestrationCommand, { type: "thread.turn.start" }> =>
       command.type === "thread.turn.start" && command.threadId === threadId,
   );
+
+it.effect("recognizes SynMate and custom Mate coordinators only while their profile exists", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    const isMateCoordinator = yield* makeMateCoordinatorLookup;
+    assert.strictEqual(yield* isMateCoordinator(MAIN.threadId), true);
+    assert.strictEqual(yield* isMateCoordinator(FRONTEND.threadId), true);
+    assert.strictEqual(yield* isMateCoordinator(ThreadId.makeUnsafe("thread-worker")), false);
+    yield* (yield* MateRepository).deleteProfile(FRONTEND.projectId);
+    assert.strictEqual(yield* isMateCoordinator(FRONTEND.threadId), false);
+  }).pipe(Effect.provide(makeLayer(makeWorld()))),
+);
 
 it.effect("delegates from a user request with provenance, then settles and reports once", () => {
   const world = makeWorld();
