@@ -1,3 +1,5 @@
+import { createArtifactStorage } from "./artifactStorage";
+import { sweepArtifactStorage } from "./artifactMigration";
 import { createBillingService } from "./billing/service";
 import { decideRemoteBillingAccess } from "./billing/accessPolicy";
 import { createPolarBillingProvider } from "./billing/polar";
@@ -49,11 +51,14 @@ export async function createApp(
   tunnels?: ReturnType<typeof createTunnelCoordinator>;
   cleanup: () => Promise<void>;
   flushLiveActivities: () => Promise<void>;
+  flushArtifacts?: () => Promise<void>;
   flushBilling?: () => Promise<void>;
 }> {
   const { db, pool } = createDb(config.databaseUrl);
   dependencies.perf?.instrumentPool(pool);
   const identity = await createIdentityAdapters(config, db);
+  const artifactConfig = config.artifactStorage;
+  const artifactStorage = artifactConfig ? createArtifactStorage(artifactConfig) : undefined;
   const avatarStorage = config.avatarStorage
     ? createAvatarStorage(config.avatarStorage)
     : undefined;
@@ -167,6 +172,7 @@ export async function createApp(
       hostSecrets: identity.hostSecrets,
       accountBaseUrl: config.baseUrl,
       apiIssuer: config.apiPublicUrl,
+      ...(artifactStorage ? { artifactStorage } : {}),
       ...(config.artifactPublicOrigin ? { artifactPublicOrigin: config.artifactPublicOrigin } : {}),
       db,
       ...(avatarStorage ? { avatarStorage } : {}),
@@ -222,6 +228,9 @@ export async function createApp(
     identity,
     pool,
     ...(tunnels ? { tunnels } : {}),
+    ...(artifactStorage && artifactConfig
+      ? { flushArtifacts: () => sweepArtifactStorage(db, artifactStorage, artifactConfig.mode) }
+      : {}),
     flushLiveActivities: () => liveActivities?.flush() ?? Promise.resolve(),
     ...(billing ? { flushBilling: () => billing.flush() } : {}),
     cleanup: async () => {

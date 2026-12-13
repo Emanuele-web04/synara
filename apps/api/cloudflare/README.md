@@ -215,20 +215,98 @@ The viewer calls the account API through a service binding for each view.
 It rejects writes, drops credentials and query strings, and returns a fresh
 sandboxed page with no-store headers. Never cache snapshots or log URLs.
 
-**First rollout after merge** — Before tagging the desktop release, review
-[migration 0028](../drizzle/0028_artifact_publications.sql), confirm the
-production backup and verify that the deployment token can edit Workers
-and routes on the `trysynara.com` zone. In **Verify and deploy account API
-to Cloudflare** on `main`, select both `deploy` and `deploy_artifacts`.
-Leave `bootstrap_secrets` off. This deploys the viewer before the account
-API starts issuing branded links. The API applies the additive migration
-on startup. PR checks only build and test. Neither merging nor tagging a
-desktop release starts this production workflow.
+### Private artifact storage
 
-Verify with a disposable Alto report. Open its link signed out, publish a
-revision at that same URL, revoke it, and confirm a fresh request returns 404. Check the existing sample separately. Roll back the viewer and API
-to their previous versions if needed, retaining the table and revocations.
-For local verification use `bun run --cwd apps/api cf:artifacts --dry-run`.
+Merging and tagging never deploy the account API. The workflow **Verify and
+deploy account API to Cloudflare** can verify both viewer builds with all
+deployment inputs off. Keep the existing hostname, route and publication IDs.
+The API still enforces the stored Alto grant and deletion state in one joined
+query on every view. The optional viewer binding fetches verified HTML directly
+from R2. Legacy viewers and self-hosted links can read through the API.
+
+1. **Prepare and back up.** Review [0029](../drizzle/0029_artifact_objects.sql)
+   and test a consistent, encrypted Postgres backup in an isolated database.
+   Record the publication counts below. Keep a recoverable record of subsequent
+   updates, revocations and erasures. Before cutover establish and test a private
+   backup of referenced object generations coordinated with the database snapshot.
+   Continuously protect new generations after cutover, including replacements between snapshots.
+   Keep the same retention and erasure policy across backups. A database backup
+   alone cannot restore R2-only pages.
+2. **Provision.** Create the Standard bucket `synara-artifacts-private` in the
+   viewer account. Disable public access, r2.dev and custom domains. No lifecycle
+   rule may expire live objects. Give the API a dedicated object read/write token
+   scoped to that bucket only. Never reuse the public avatar bucket. Supply the
+   following Worker secrets together via a secure bulk update, keeping values
+   out of shell history, logs and Git. Leave `bootstrap_secrets` off.
+
+   | Variable                        | Value                                                  |
+   | ------------------------------- | ------------------------------------------------------ |
+   | `ARTIFACT_R2_ENDPOINT`          | `https://<32-hex-account-id>.r2.cloudflarestorage.com` |
+   | `ARTIFACT_R2_BUCKET`            | `synara-artifacts-private`                             |
+   | `ARTIFACT_R2_ACCESS_KEY_ID`     | Bucket-scoped key ID                                   |
+   | `ARTIFACT_R2_SECRET_ACCESS_KEY` | Corresponding secret                                   |
+   | `ARTIFACT_R2_MODE`              | Start with `read`                                      |
+
+3. **Deploy readers first.** On main select `deploy`, `deploy_artifacts` and
+   `artifacts_r2`. This binds the viewer to the private bucket before the API
+   starts. The old API ignores the new header. The new API applies migrations
+   on startup. Reconfirm the binding on future viewer deploys. With
+   `artifacts_r2` unchecked the API serves the complete page to the older viewer.
+   Check a preexisting link, a signed-out browser and the separate /s/ sample.
+4. **Copy.** Change the mode to `copy`, refresh the container configuration and
+   confirm the previous instance has drained. SQL remains authoritative and
+   covers missing or corrupt shadow objects. Every 30 seconds a running API
+   instance claims up to eight snapshots. It uploads unique generations and
+   reads each back before attaching it. Failed work retries after five minutes.
+   While the container sleeps the queue is durable. Track progress with the
+   aggregate queries below. Investigate stalled counts or storage warnings.
+   Verify the viewer binding with a disposable publication and R2 read telemetry.
+   Test replace at the same link, revoke, 404, republish at a different link
+   and signed-out viewing. Never print customer URLs, keys or HTML.
+5. **Cut over.** After verifying both backups and shadow copies, drain old
+   writers and switch to `migrate`. Only this mode clears SQL bodies, after
+   reading and checking the content again. New publications and updates are
+   immediately readable from SQL while awaiting transfer. Allow roughly 16 pages
+   per minute per active instance. Monitor queue growth, storage warnings, R2
+   failures and 503s. An object key alone grants no read access. Revocation
+   removes the publication immediately. Account erasure fences access first
+   and removes publications in the background purge. Each removal queues
+   cleanup in the same transaction. Replaced generations stay private for
+   two minutes to finish in-flight reads. Failed deletes retry after five
+   minutes. Unattached upload tickets expire after one hour. Recheck the
+   same links and browser behavior after cutover.
+
+```sql
+SELECT count(*) AS total,
+       count(*) FILTER (WHERE object_key IS NULL) AS sql_only,
+       count(*) FILTER (WHERE object_key IS NOT NULL AND html IS NOT NULL) AS copied,
+       count(*) FILTER (WHERE html IS NULL) AS r2_only
+FROM artifact_publications;
+SELECT count(*) AS tickets, count(*) FILTER (WHERE delete_after <= now()) AS due
+FROM artifact_object_cleanup;
+```
+
+**Stop or roll back.** Set `read` to stop transfers while retaining both readers
+and cleanup. During copy, redeploying the default viewer bypasses R2. After
+cutover keep the bucket and API credentials available. Drain all copying and migrating
+instances and wait for their in-flight sweeps to finish. Set `restore` and
+verify that every live page has SQL HTML and zero
+references remain. Restore validates R2-only bodies before detaching keys.
+Keep cleanup running until all tickets drain, including expired uploads. Only
+then remove the configuration or roll back to an older API. Keep migration 0029
+in place. Never drop the table or recreate public UUIDs.
+
+**Recovery.** Missing or corrupt R2-only bodies return 503. Stop transfers.
+Recover the exact generation from the matching private backup and verify its
+SHA-256 against the key. For database recovery, restore into isolation with
+maintenance and public access disabled. Replay changes through the recovery
+point including all later revocations and account deletions before enabling
+traffic. Reconcile live keys against the private backup and cleanup tickets
+before allowing any deletion. Never promote an older snapshot over newer
+revocations. If a valid copy is unavailable keep the affected link closed.
+
+For local verification use `bun run --cwd apps/api cf:artifacts --dry-run --env r2`
+and repeat with `--env=""` for the default viewer.
 
 ## Verification limits
 

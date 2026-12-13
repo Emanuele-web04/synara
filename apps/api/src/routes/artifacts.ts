@@ -1,12 +1,19 @@
 import { ArtifactId, ArtifactSnapshot, ARTIFACT_MAX_HTML_BYTES } from "@synara/contracts";
-import { and, count, eq, sql } from "drizzle-orm";
+import { and, count, eq, isNull, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { Schema } from "effect";
 import type { Context, Hono } from "hono";
 import { publicArtifactResponse } from "../artifactPage";
-import { isProfileBillingEntitled, type StoredBillingAccess } from "../billing/accessPolicy";
+import { readArtifactObject } from "../artifactMigration";
+import { isArtifactObjectKey } from "../artifactObject";
+import type { ArtifactStorage } from "../artifactStorage";
+import { isProfileBillingEntitled } from "../billing/accessPolicy";
 import type * as schema from "../db/schema";
-import { accountDeletions, artifactPublications as sites } from "../db/schema";
+import {
+  accountDeletions,
+  artifactPublications as sites,
+  billingAccounts as accounts,
+} from "../db/schema";
 import { createRateLimiter } from "../rateLimit";
 
 const MAX_PUBLICATIONS_PER_USER = 100;
@@ -22,7 +29,8 @@ export function registerArtifactRoutes(
     publicOrigin?: string;
     session: (c: Context) => Promise<{ userId: string } | Response>;
     requireAlto: (c: Context, userId: string) => Promise<Response | null>;
-    storedAccess: (userId: string) => Promise<StoredBillingAccess | null>;
+    initializeBilling?: () => Promise<void>;
+    storage?: ArtifactStorage;
     callerIp: (c: Context) => string;
   },
 ) {
@@ -46,23 +54,53 @@ export function registerArtifactRoutes(
     if (!views.tryConsume(deps.callerIp(c))) return limited(c);
     c.header("Cache-Control", "no-store");
     if (!validPublicId(id)) return c.notFound();
-    const [site] = await db.select().from(sites).where(eq(sites.id, id)).limit(1);
-    // Public reads never trigger a billing provider request.
+    if (!deps.initializeBilling) return c.notFound();
+    await deps.initializeBilling();
+    // Read the live grant and the publication in a single database snapshot.
+    // The viewer never calls Polar or authorizes using a cached object.
+    const [site] = await db
+      .select({
+        id: sites.id,
+        title: sites.title,
+        html: sites.html,
+        objectKey: sites.objectKey,
+        accessGranted: accounts.accessGranted,
+        validUntil: accounts.validUntil,
+      })
+      .from(sites)
+      .innerJoin(accounts, eq(accounts.userId, sites.userId))
+      .where(and(eq(sites.id, id), isNull(accounts.deletedAt)))
+      .limit(1);
     if (
       !site ||
       !isProfileBillingEntitled({
         enforcementEnabled: true,
-        stored: await deps.storedAccess(site.userId),
+        stored: {
+          accessGranted: site.accessGranted,
+          validUntil: site.validUntil?.toISOString() ?? null,
+        },
       })
     )
       return c.notFound();
-    // Hosted accounts serve data only. Only the isolated viewer renders HTML.
+
+    const { title, objectKey } = site;
     if (deps.publicOrigin) {
       c.header("X-Content-Type-Options", "nosniff");
       c.header("X-Robots-Tag", "noindex, nofollow");
-      return c.json({ title: site.title, html: site.html });
+      if (
+        c.req.header("x-synara-artifact-format") === "r2-v1" &&
+        isArtifactObjectKey(objectKey, site.id)
+      ) {
+        return c.json({ title, objectKey, ...(site.html === null ? {} : { html: site.html }) });
+      }
     }
-    return publicArtifactResponse(site);
+    // Older viewers and self-hosted links retain their original contract.
+    let html = site.html;
+    if (html === null && objectKey && deps.storage) {
+      html = await readArtifactObject(deps.storage, site.id, objectKey).catch(() => null);
+    }
+    if (html === null) return c.body(null, 503);
+    return deps.publicOrigin ? c.json({ title, html }) : publicArtifactResponse({ title, html });
   });
 
   v1.on(["GET", "PUT", "DELETE"], "/artifacts/:artifactId", async (c) => {
@@ -119,7 +157,7 @@ export function registerArtifactRoutes(
         // A DELETE after the check must win over an in-flight update.
         const [updated] = await tx
           .update(sites)
-          .set({ html, title, revision })
+          .set({ html, title, revision, objectKey: null, storageAttemptAt: null })
           .where(and(owned, eq(sites.id, existing.id)))
           .returning(fields);
         return updated ? c.json(describe(updated)) : stalePublication();

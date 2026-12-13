@@ -13,4 +13,16 @@
   "ratelimits": [
     { "name": "VIEWS", "namespace_id": "9828", "simple": { "limit": 120, "period": 60 } },
   ],
+  "env": {
+    "r2": {
+      // Deploy the same Worker and route after provisioning the private bucket.
+      "name": "synara-artifacts",
+      "routes": [{ "pattern": "artifacts.trysynara.com/a/*", "zone_name": "trysynara.com" }],
+      "services": [{ "binding": "ACCOUNT", "service": "synara-account-api-trial" }],
+      "ratelimits": [
+        { "name": "VIEWS", "namespace_id": "9828", "simple": { "limit": 120, "period": 60 } },
+      ],
+      "r2_buckets": [{ "binding": "ARTIFACTS", "bucket_name": "synara-artifacts-private" }],
+    },
+  },
 }

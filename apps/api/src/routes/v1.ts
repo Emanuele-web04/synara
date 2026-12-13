@@ -1,3 +1,4 @@
+import type { ArtifactStorage } from "../artifactStorage";
 import { registerArtifactRoutes } from "./artifacts";
 import { AccountBillingCheckoutRequest, AccountWebCheckoutRequest } from "@synara/contracts";
 import { decideRemoteBillingAccess, isProfileBillingEntitled } from "../billing/accessPolicy";
@@ -402,6 +403,7 @@ export function createV1Routes(deps: {
   tunnels?: TunnelCoordinator;
   apiIssuer?: string;
   artifactPublicOrigin?: string;
+  artifactStorage?: ArtifactStorage;
   remoteTestUserIds?: readonly string[];
   remoteBetaAccessEnabled?: boolean;
   remoteBillingEnforced?: boolean;
@@ -989,7 +991,8 @@ export function createV1Routes(deps: {
         subscriptionRequired: "Publishing artifacts requires Synara Alto.",
         unavailable: "Unable to verify Synara Alto right now.",
       }),
-    storedAccess: (userId) => deps.billing?.storedAccess(userId) ?? Promise.resolve(null),
+    ...(deps.billing ? { initializeBilling: deps.billing.initialize } : {}),
+    ...(deps.artifactStorage ? { storage: deps.artifactStorage } : {}),
   });
   v1.get("/billing/status", (c) =>
     billingRequest(
