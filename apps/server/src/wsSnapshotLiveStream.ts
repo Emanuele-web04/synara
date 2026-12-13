@@ -1,5 +1,5 @@
 import { WsRpcError, type OrchestrationEvent } from "@synara/contracts";
-import { Deferred, Effect, Exit, Scope, Stream } from "effect";
+import { Deferred, Effect, Exit, Option, Scope, Stream } from "effect";
 
 import { makeFailingLiveUiStream, type BufferLiveUiStreamOptions } from "./wsStreamBackpressure";
 
@@ -111,9 +111,14 @@ class ResumeReplayLimitExceeded extends Error {}
 const resumeReplayLimitExceeded = new ResumeReplayLimitExceeded();
 
 export type SnapshotLiveStreamItem<Snapshot> =
+  | { readonly kind: "preview"; readonly snapshot: Snapshot }
   | { readonly kind: "snapshot"; readonly snapshot: Snapshot }
   | { readonly kind: "event"; readonly event: OrchestrationEvent }
-  | { readonly kind: "replay"; readonly events: ReadonlyArray<OrchestrationEvent> };
+  | {
+      readonly kind: "replay";
+      readonly events: ReadonlyArray<OrchestrationEvent>;
+      readonly highWaterSequence: number;
+    };
 
 // Each subscription builds its own finite prelude. The live tail can retain
 // its stream object indefinitely, so transfer the value on the only pull.
@@ -198,6 +203,11 @@ export function makeCursorSafeSnapshotLiveStream<Snapshot, E>(input: {
     "overflowStrategy" | "serializedBytes" | "sharedBudget" | "retentionKey"
   >;
   readonly snapshot: Effect.Effect<Snapshot, E>;
+  /**
+   * Optional lightweight preview emitted before loading the full `snapshot` on
+   * cold opens so large threads can paint their newest messages immediately.
+   */
+  readonly preview?: Effect.Effect<Option.Option<Snapshot>, E>;
   readonly snapshotSequence: (snapshot: Snapshot) => number;
   readonly getHighWaterSequence: Effect.Effect<number, E>;
   readonly replay: (
@@ -206,6 +216,8 @@ export function makeCursorSafeSnapshotLiveStream<Snapshot, E>(input: {
   ) => Stream.Stream<OrchestrationEvent, E>;
   readonly resumeFromSequence?: number | undefined;
   readonly batchReplay?: boolean | undefined;
+  /** Emit `{ kind: "replay", events: [], highWaterSequence }` even when the resume gap is empty. */
+  readonly emitEmptyBatchReplay?: boolean | undefined;
   /** Check a scoped replay's event budget when the global distance exceeds it. */
   readonly resumeReplayFits?: (
     fromSequenceExclusive: number,
@@ -350,11 +362,12 @@ export function makeCursorSafeSnapshotLiveStream<Snapshot, E>(input: {
             // client can apply the whole catch-up in a single store update.
             const replayItems: Stream.Stream<SnapshotLiveStreamItem<Snapshot>> =
               input.batchReplay === true
-                ? resumeRows.length === 0
+                ? resumeRows.length === 0 && input.emitEmptyBatchReplay !== true
                   ? Stream.empty
                   : emitBootstrapOnce<SnapshotLiveStreamItem<Snapshot>>({
                       kind: "replay",
                       events: [...resumeRows],
+                      highWaterSequence,
                     })
                 : Stream.fromIterable(resumeRows).pipe(
                     Stream.map(
@@ -366,59 +379,88 @@ export function makeCursorSafeSnapshotLiveStream<Snapshot, E>(input: {
           }
         }
       }
-      const snapshot = yield* duringLive(input.snapshot);
-      const snapshotSequence = input.snapshotSequence(snapshot);
-      const highWaterSequence = yield* duringLive(input.getHighWaterSequence);
-      yield* bufferedLive.retainAfter((event) => event.sequence > highWaterSequence);
-      const replayCount = Math.max(0, highWaterSequence - snapshotSequence);
-      if (replayCount > ORCHESTRATION_SNAPSHOT_REPLAY_LIMIT) {
-        const report: ResnapshotReport = {
-          snapshotSequence,
-          highWaterSequence,
-          replayCount,
-          replayLimit: ORCHESTRATION_SNAPSHOT_REPLAY_LIMIT,
-        };
-        if (input.onResnapshotRequired) {
-          yield* input.onResnapshotRequired(report);
-        }
-        const escalate =
-          input.resnapshotEscalation?.tracker.shouldEscalate(
-            input.resnapshotEscalation.streamKey,
-            report,
-          ) === true;
-        if (escalate) {
-          return yield* new WsRpcError({
-            message:
-              `Orchestration snapshot is still ${replayCount} events behind after a restart; ` +
-              "the snapshot fence is not advancing (a projection is stalled or missing). " +
-              "Restart the server or run repair local state.",
-            code: "ORCHESTRATION_SNAPSHOT_STALLED",
-            retryable: false,
-          });
-        }
-        return yield* new WsRpcError({
-          message: `Orchestration snapshot is ${replayCount} events behind; restart the stream for a fresh snapshot.`,
-          code: "ORCHESTRATION_RESNAPSHOT_REQUIRED",
-          retryable: true,
-        });
-      }
-      input.resnapshotEscalation?.tracker.recordHealthyStart(input.resnapshotEscalation.streamKey);
+      const loadFullSnapshotStream = (): Stream.Stream<
+        SnapshotLiveStreamItem<Snapshot>,
+        E | WsRpcError
+      > =>
+        Stream.unwrap(
+          Effect.gen(function* () {
+            const snapshot = yield* duringLive(input.snapshot);
+            const snapshotSequence = input.snapshotSequence(snapshot);
+            const highWaterSequence = yield* duringLive(input.getHighWaterSequence);
+            yield* bufferedLive.retainAfter((event) => event.sequence > highWaterSequence);
+            const replayCount = Math.max(0, highWaterSequence - snapshotSequence);
+            if (replayCount > ORCHESTRATION_SNAPSHOT_REPLAY_LIMIT) {
+              const report: ResnapshotReport = {
+                snapshotSequence,
+                highWaterSequence,
+                replayCount,
+                replayLimit: ORCHESTRATION_SNAPSHOT_REPLAY_LIMIT,
+              };
+              if (input.onResnapshotRequired) {
+                yield* input.onResnapshotRequired(report);
+              }
+              const escalate =
+                input.resnapshotEscalation?.tracker.shouldEscalate(
+                  input.resnapshotEscalation.streamKey,
+                  report,
+                ) === true;
+              if (escalate) {
+                return yield* new WsRpcError({
+                  message:
+                    `Orchestration snapshot is still ${replayCount} events behind after a restart; ` +
+                    "the snapshot fence is not advancing (a projection is stalled or missing). " +
+                    "Restart the server or run repair local state.",
+                  code: "ORCHESTRATION_SNAPSHOT_STALLED",
+                  retryable: false,
+                });
+              }
+              return yield* new WsRpcError({
+                message: `Orchestration snapshot is ${replayCount} events behind; restart the stream for a fresh snapshot.`,
+                code: "ORCHESTRATION_RESNAPSHOT_REQUIRED",
+                retryable: true,
+              });
+            }
+            input.resnapshotEscalation?.tracker.recordHealthyStart(
+              input.resnapshotEscalation.streamKey,
+            );
 
-      const replay = input.replay(snapshotSequence, highWaterSequence).pipe(
-        Stream.filter(
-          (event) => event.sequence > snapshotSequence && event.sequence <= highWaterSequence,
-        ),
-        Stream.map((event): SnapshotLiveStreamItem<Snapshot> => ({ kind: "event", event })),
-      );
-      return Stream.concat(
-        finite(
-          Stream.concat(
-            emitBootstrapOnce<SnapshotLiveStreamItem<Snapshot>>({ kind: "snapshot", snapshot }),
-            replay,
-          ),
-        ),
-        liveAfterFence,
-      );
+            const replay = input.replay(snapshotSequence, highWaterSequence).pipe(
+              Stream.filter(
+                (event) => event.sequence > snapshotSequence && event.sequence <= highWaterSequence,
+              ),
+              Stream.map((event): SnapshotLiveStreamItem<Snapshot> => ({ kind: "event", event })),
+            );
+            return Stream.concat(
+              finite(
+                Stream.concat(
+                  emitBootstrapOnce<SnapshotLiveStreamItem<Snapshot>>({
+                    kind: "snapshot",
+                    snapshot,
+                  }),
+                  replay,
+                ),
+              ),
+              liveAfterFence,
+            );
+          }),
+        );
+
+      if (input.preview) {
+        const previewOption = yield* duringLive(input.preview);
+        if (Option.isSome(previewOption)) {
+          return Stream.concat(
+            finite(
+              emitBootstrapOnce<SnapshotLiveStreamItem<Snapshot>>({
+                kind: "preview",
+                snapshot: previewOption.value,
+              }),
+            ),
+            loadFullSnapshotStream(),
+          );
+        }
+      }
+      return loadFullSnapshotStream();
     }),
   );
 }

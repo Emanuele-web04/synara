@@ -53,6 +53,7 @@ export interface MintedSessionCredential {
   readonly credential: string;
   readonly userId: string;
   readonly deviceJkt: string;
+  readonly trustGeneration: number;
   readonly expiresAtSeconds: number;
 }
 
@@ -140,6 +141,6 @@ export class HostMintService {
       .setExpirationTime(expiresAtSeconds)
       .setJti(randomUUID())
       .sign(await importPKCS8(this.options.identity.privateKeyPem, "EdDSA"));
-    return { credential, userId: grant.sub, deviceJkt, expiresAtSeconds };
+    return { credential, userId: grant.sub, deviceJkt, trustGeneration, expiresAtSeconds };
   }
 }
