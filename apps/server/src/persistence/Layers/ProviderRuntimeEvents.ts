@@ -117,6 +117,17 @@ const encodePersistableEvent = (event: ProviderRuntimeEvent) =>
         originalBytes,
       },
     };
+    // A large diagnostic copy alone can push a valid reply over budget.
+    // Try dropping just that copy before touching any canonical fields.
+    if (raw) {
+      const canonical = { ...event, raw };
+      const json = yield* encodeEvent(canonical).pipe(
+        Effect.mapError(toPersistenceDecodeError("ProviderRuntimeEvent.append.compact")),
+      );
+      if (Buffer.byteLength(json, "utf8") <= PROVIDER_RUNTIME_EVENT_MAX_BYTES) {
+        return { event: canonical, eventJson: json };
+      }
+    }
     // Preserve approval arguments when trimming the detail alone suffices.
     if (event.type === "request.opened") {
       const { detail } = event.payload;

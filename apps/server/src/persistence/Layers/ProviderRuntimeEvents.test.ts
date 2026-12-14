@@ -743,7 +743,7 @@ layer("ProviderRuntimeEventRepository", (it) => {
     Effect.gen(function* () {
       const repository = yield* ProviderRuntimeEventRepository;
       const oversized = {
-        ...runtimeEvent("runtime-event-oversized-raw", "terminal-safe"),
+        ...runtimeEvent("runtime-event-oversized-raw", "é".repeat(40_000)),
         raw: {
           source: "codex.eventmsg" as const,
           method: "codex/event/task_complete",
@@ -762,6 +762,7 @@ layer("ProviderRuntimeEventRepository", (it) => {
 
       assert.strictEqual(persisted.event.eventId, oversized.eventId);
       assert.deepStrictEqual(persisted.event.payload, oversized.payload);
+      assert.deepStrictEqual(rows[0]?.event.payload, oversized.payload);
       const compactedRaw = rows[0]?.event.raw?.payload as
         | {
             readonly synaraTruncated?: unknown;
