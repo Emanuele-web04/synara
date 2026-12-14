@@ -26,6 +26,10 @@ is cancelled, the task and its prompt remain available for retry. Pressing Send 
 message for the same task is still being sent shows a notice and keeps the new text in the
 composer; it is not sent twice.
 
+If another client already created the chat, a rejected first send keeps the chat and restores
+the prompt. Leaving a temporary chat starts cleanup. Returning to it or making it permanent
+before deletion is requested cancels that deletion.
+
 Empty chats show an animated ASCII background by default. Turn it off in **Settings →
 Appearance → ASCII background**. With reduced motion enabled, the field stays still; deliberate
 clicks can still trigger a ripple. The composer keeps its own surface over the pattern. The
@@ -420,6 +424,11 @@ deletes its visuals, and undoing a turn removes that turn's visuals from the con
 Visuals are not included in thread exports; an exported answer shows the `synara-visual` block
 that placed one. Far-off HTML pages are unloaded as you scroll, so an interactive page restarts
 when you come back to it.
+
+The transcript shows **Starting** with the provider name for a first connection and
+**Reconnecting to** with the provider name when resuming a conversation. If an automation
+reaches its consecutive failure limit, the run history records why it stopped. The chat
+also shows the stop notice when finished work is collapsed.
 
 If a connection drops while sending, Synara shows **Checking message delivery…** while it checks the original
 command's durable receipt. An accepted message is retained without resending it to the provider.
