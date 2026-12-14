@@ -84,12 +84,13 @@ export function isComposerPredictionTurnCurrent(
 
 type ComposerPredictionMessage = Pick<
   OrchestrationMessage,
-  "id" | "role" | "text" | "streaming" | "attachments"
+  "id" | "role" | "text" | "streaming" | "attachments" | "turnId"
 >;
 
 interface ComposerPredictionExchange {
   readonly requests: string[];
   reply: string | null;
+  replyTurnId?: TurnId | null;
 }
 
 const OMITTED_MARKER = "[...]";
@@ -171,8 +172,20 @@ export function buildComposerPredictionConversation(input: {
       if (current && current.reply === null) current.requests.push(text);
       else exchanges.push({ requests: [text], reply: null });
     } else if (message.role === "assistant" && current) {
-      // The last assistant message of an exchange is the reply that closed it.
-      current.reply = text;
+      // The last assistant message of a turn is the reply that closed it. A message
+      // from a later turn without a request (a background-task update) stands alone
+      // instead of replacing that reply. Without turn ids, keep the last message.
+      const sameTurn =
+        current.reply === null ||
+        current.replyTurnId == null ||
+        message.turnId == null ||
+        message.turnId === current.replyTurnId;
+      if (sameTurn) {
+        current.reply = text;
+        current.replyTurnId = message.turnId;
+      } else {
+        exchanges.push({ requests: [], reply: text, replyTurnId: message.turnId });
+      }
     }
   }
   const latest = exchanges.at(-1);

@@ -112,6 +112,7 @@ function message(role: Message["role"], text: string, overrides: Partial<Message
     role,
     text,
     streaming: false,
+    turnId: null,
     ...overrides,
   };
 }
@@ -173,6 +174,49 @@ describe("buildComposerPredictionConversation", () => {
         "Assistant: The fixture is stale; `parser.test.ts` fails.",
         "User: Why is it stale?",
         "Assistant: It still encodes the old schema.",
+      ].join("\n\n"),
+    );
+  });
+
+  it("keeps a reply when a later turn posts a status update without a request", () => {
+    const turn = (id: string) => ({ turnId: TurnId.makeUnsafe(id) });
+    const messages = [
+      message("user", "Does the parser handle BOM?"),
+      message("assistant", "Checking...", turn("turn-a")),
+      message("assistant", "Yes, it strips a leading BOM.", turn("turn-a")),
+      message("assistant", "Background clone finished.", turn("turn-b")),
+      message("user", "Add a test for it"),
+      finalReply("Added `bom.test.ts`.", turn("turn-c")),
+    ];
+
+    expect(
+      buildComposerPredictionConversation({ finalReplyMessageId: FINAL_REPLY, messages }),
+    ).toBe(
+      [
+        "User: Does the parser handle BOM?",
+        "Assistant: Yes, it strips a leading BOM.",
+        "Assistant: Background clone finished.",
+        "User: Add a test for it",
+        "Assistant: Added `bom.test.ts`.",
+      ].join("\n\n"),
+    );
+  });
+
+  it("predicts after a status-only turn from the earlier exchange plus the status line", () => {
+    const conversation = buildComposerPredictionConversation({
+      finalReplyMessageId: FINAL_REPLY,
+      messages: [
+        message("user", "Does the parser handle BOM?"),
+        message("assistant", "Yes, it strips a leading BOM.", { turnId: TURN }),
+        finalReply("Background clone finished.", { turnId: TurnId.makeUnsafe("turn-3") }),
+      ],
+    });
+
+    expect(conversation).toBe(
+      [
+        "User: Does the parser handle BOM?",
+        "Assistant: Yes, it strips a leading BOM.",
+        "Assistant: Background clone finished.",
       ].join("\n\n"),
     );
   });
