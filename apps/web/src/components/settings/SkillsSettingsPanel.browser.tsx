@@ -235,6 +235,24 @@ it("renders the inventory, toggles visibility, opens details, and creates a skil
   });
 });
 
+it("updates validation as a rejected skill name and description are corrected", async () => {
+  await page.viewport(1280, 900);
+  await render(<Harness />);
+  await page.getByRole("button", { name: "Add skill" }).click();
+  const name = page.getByLabelText("Name");
+  const description = page.getByLabelText("Description");
+  await name.fill("Invalid name");
+  await description.fill("x".repeat(4097));
+  await page.getByRole("button", { name: "Save" }).click();
+  const error = page.getByRole("alert");
+  await expect.element(error).toHaveTextContent("Use lowercase letters, numbers, and dashes.");
+  await name.fill("valid-name");
+  await expect.element(error).toHaveTextContent("Use 4,096 characters or fewer.");
+  await description.fill("Valid description");
+  await expect.element(error).not.toBeInTheDocument();
+  expect(api.skills.create).not.toHaveBeenCalled();
+});
+
 it("fits a narrow viewport without horizontal overflow", async () => {
   await page.viewport(360, 800);
   await render(<Harness />);

@@ -56,6 +56,28 @@ afterEach(() => {
 });
 
 describe("buildSkillsInventory", () => {
+  it("counts a home folder reached through a project ancestor alias only once", async () => {
+    const skills = path.join(synaraBaseDir, "skills");
+    await writeSkill(path.join(skills, "release"), "release", "Home copy");
+    await mkdir(path.join(skills, "incomplete"));
+    const alias = path.join(root, "alias");
+    await symlink(homeDir, alias, "junction");
+    const input = {
+      homeDir: await realpath(homeDir),
+      synaraBaseDir: path.join(alias, ".synara"),
+      cwd: await realpath(homeDir),
+    };
+
+    const inventory = await buildSkillsInventory(input);
+    const release = inventory.entries.find((entry) => entry.name === "release");
+    expect(release?.copies.map((copy) => copy.scope)).toEqual(["global"]);
+    expect(
+      inventory.diagnostics.filter((issue) => issue.code === "unrecognized-folder"),
+    ).toHaveLength(1);
+    const catalog = await discoverSkillsCatalog(input);
+    expect(catalog.find((skill) => skill.name === "release")?.scope).toBe("synara");
+  });
+
   it("groups copies, keeps every origin, and marks the provider-active copy", async () => {
     await writeSkill(path.join(synaraBaseDir, "skills", "shared"), "shared", "Synara copy");
     await writeSkill(path.join(homeDir, ".codex", "skills", "shared"), "shared", "Codex copy");

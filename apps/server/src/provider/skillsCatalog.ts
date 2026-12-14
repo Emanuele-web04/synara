@@ -724,8 +724,20 @@ function rootsForOrderedOrigins(
   return [...projectRoots, ...homeRoots];
 }
 
+// A canonical workspace can reach the same home folder under a different
+// spelling (e.g. /private/tmp vs /tmp). Compare physical paths only for
+// identity, keeping the configured path and permissions on the home root.
+async function excludeProjectAliasesOfHome(roots: SkillRoot[]): Promise<SkillRoot[]> {
+  if (!roots.some((root) => root.kind === "project")) return roots;
+  const paths = await Promise.all(
+    roots.map((root) => fs.realpath(root.path).catch(() => nodePath.resolve(root.path))),
+  );
+  const homePaths = new Set(paths.filter((_, index) => roots[index]?.kind === "home"));
+  return roots.filter((root, index) => root.kind !== "project" || !homePaths.has(paths[index]!));
+}
+
 async function catalogRootsWithPlugins(input: SkillsCatalogDiscoveryInput): Promise<SkillRoot[]> {
-  const roots = skillsCatalogRoots(input);
+  const roots = await excludeProjectAliasesOfHome(skillsCatalogRoots(input));
   const pluginRoots = (
     await discoverClaudePluginSkillRoots({
       homeDir: input.homeDir,

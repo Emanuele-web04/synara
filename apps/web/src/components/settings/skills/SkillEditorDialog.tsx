@@ -47,7 +47,8 @@ export function SkillEditorDialog(props: {
   const [instructions, setInstructions] = useState("");
   // Keep the version the user edited, even if the query refreshes before Save.
   const [draft, setDraft] = useState<{ contents: string; expectedVersion: string } | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [showValidation, setShowValidation] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   const path = props.entry?.actionCopy?.path ?? props.entry?.primaryCopy?.path ?? null;
@@ -60,6 +61,10 @@ export function SkillEditorDialog(props: {
   );
 
   const isEdit = props.mode === "edit";
+  const validationError = isEdit
+    ? null
+    : (validateSkillName(name) ?? validateSkillDescription(description));
+  const error = (showValidation && validationError) || saveError;
   const contents = draft?.contents ?? contentQuery.data?.contents ?? "";
   const canSubmit =
     !saving &&
@@ -74,15 +79,10 @@ export function SkillEditorDialog(props: {
 
   const submit = async () => {
     if (!canSubmit) return;
-    if (!isEdit) {
-      const invalid = validateSkillName(name) ?? validateSkillDescription(description);
-      if (invalid) {
-        setError(invalid);
-        return;
-      }
-    }
+    setShowValidation(true);
+    setSaveError(null);
+    if (validationError) return;
     setSaving(true);
-    setError(null);
     try {
       if (isEdit) {
         if (draft) await props.onSave(draft);
@@ -91,7 +91,7 @@ export function SkillEditorDialog(props: {
       }
       props.onOpenChange(false);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t("settings:skillsManager_saveFailed"));
+      setSaveError(cause instanceof Error ? cause.message : t("settings:skillsManager_saveFailed"));
     } finally {
       setSaving(false);
     }
@@ -129,7 +129,10 @@ export function SkillEditorDialog(props: {
           </div>
 
           {error ? (
-            <p className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-ui-sm text-destructive">
+            <p
+              role="alert"
+              className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-ui-sm text-destructive"
+            >
               {error}
             </p>
           ) : null}

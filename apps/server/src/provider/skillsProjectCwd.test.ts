@@ -5,7 +5,7 @@
 //          keeps its own path.
 // Layer: Server provider tests
 
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 
@@ -17,7 +17,7 @@ let root: string;
 let project: string;
 
 beforeEach(async () => {
-  root = await mkdtemp(path.join(os.tmpdir(), "synara-skills-project-cwd-"));
+  root = await mkdtemp(path.join(await realpath(os.tmpdir()), "synara-skills-project-cwd-"));
   project = path.join(root, "repo");
   await mkdir(path.join(project, ".git", "worktrees"), { recursive: true });
 });
