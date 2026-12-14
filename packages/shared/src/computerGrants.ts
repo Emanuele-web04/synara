@@ -19,7 +19,7 @@ import type {
 } from "@synara/contracts";
 
 /**
- * Fixed setup order, shared with the native permission guide.
+ * Display order. The native setup checks Input Monitoring before Screen Recording.
  */
 export const COMPUTER_PERMISSIONS: readonly ComputerPermission[] = [
   "accessibility",
@@ -77,17 +77,9 @@ export function computerGrantsBlockControl(permissions: readonly ComputerPermiss
   return COMPUTER_BLOCKING_PERMISSIONS.some((permission) => permissions.includes(permission));
 }
 
-/** Which page holds a grant on a macOS; the i18n key for its name is `settings:<key>`. */
-export type ComputerPermissionPaneKey =
-  | "accessibility"
-  | "deviceControlAndDataAccess"
-  | "systemAndAppProtectionOverride"
-  | "screenRecording"
-  | "screenAndSystemAudioRecording"
-  | "inputMonitoring";
+export type ComputerPermissionPaneKey = keyof typeof COMPUTER_PERMISSION_PAGE_LABELS;
 
-/** The page names System Settings shows in English; they mirror the `settings:` keys. */
-const COMPUTER_PERMISSION_PAGE_LABELS: Readonly<Record<ComputerPermissionPaneKey, string>> = {
+const COMPUTER_PERMISSION_PAGE_LABELS = {
   accessibility: "Accessibility",
   deviceControlAndDataAccess: "Device Control and Data Access",
   systemAndAppProtectionOverride: "System & App Protection Override",
@@ -106,11 +98,7 @@ function macOsVersion(version: string | null | undefined): { major: number; mino
   return { major, minor };
 }
 
-/**
- * Which System Settings page holds Synara's grant on this macOS, or null when
- * the version cannot be read — naming a page then would name one that may not
- * exist on the reader's Mac, so callers fall back to the grant's own name.
- */
+/** Unknown versions fall back to grant names. */
 export function computerPermissionPaneKey(
   permission: ComputerPermission,
   osVersion?: string | null,
@@ -145,26 +133,16 @@ export function computerPermissionPaneMessageKey(
   return paneKey ? `settings:${paneKey}` : null;
 }
 
-/**
- * The grant a System Settings pane holds, for surfaces that hold a pane id —
- * the settings rows and the guide — rather than a grant.
- */
+const PERMISSION_FOR_PANE = {
+  accessibility: "accessibility",
+  "input-monitoring": "inputMonitoring",
+  "screen-recording": "screenRecording",
+} satisfies Record<DesktopAppSnapSettingsPane, ComputerPermission>;
+
 export function computerPermissionForPane(pane: DesktopAppSnapSettingsPane): ComputerPermission {
-  switch (pane) {
-    case "accessibility":
-      return "accessibility";
-    case "input-monitoring":
-      return "inputMonitoring";
-    case "screen-recording":
-      return "screenRecording";
-  }
+  return PERMISSION_FOR_PANE[pane];
 }
 
-/**
- * The `settings:` message naming the grant a pane holds, for prose about the
- * grant itself — a toast that reports a grant is ready, not the page it is
- * listed on.
- */
 export function computerPermissionGrantMessageKey(
   pane: DesktopAppSnapSettingsPane,
   osVersion?: string | null,
@@ -208,8 +186,7 @@ export function sortComputerPermissions(
 /**
  * "Accessibility", or "Accessibility and Screen Recording" — the grants as this
  * macOS names them, for prose about the grant itself. Copy that names a page
- * asks `computerPermissionPaneMessageKey`. With no version it keeps the names
- * every macOS before 27 uses, which is the only thing true on all of them.
+ * uses the version-specific page name when available.
  */
 export function listComputerPermissions(
   permissions: readonly ComputerPermission[],
@@ -286,7 +263,8 @@ export function computerPermissionSetupMessage(
   // for one that is not there, while a grant name is true on every version.
   // Either way no sub-path, because pages are renamed between minors.
   const labels =
-    listComputerPermissionPages(permissions, osVersion) ?? listComputerPermissions(permissions);
+    listComputerPermissionPages(permissions, osVersion) ??
+    listComputerPermissions(permissions, osVersion);
   const base =
     labels.length > 0
       ? `Synara needs ${labels} to control this Mac. Turn Synara on in System Settings › Privacy & Security, then try again.`

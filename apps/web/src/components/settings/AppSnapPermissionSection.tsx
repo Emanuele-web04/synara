@@ -209,7 +209,7 @@ export function AppSnapPermissionSection({
 }) {
   const { t } = useTranslation();
 
-  const osVersion = typeof window === "undefined" ? undefined : window.desktopBridge?.systemVersion;
+  const osVersion = globalThis.window?.desktopBridge?.systemVersion;
   const [recheckPending, setRecheckPending] = useState(false);
   const [requestGuard] = useState(createLatestAppSnapRequestGuard);
   const onStateChangeRef = useRef(onStateChange);
@@ -240,27 +240,13 @@ export function AppSnapPermissionSection({
     };
   }, [guidePane, permissionKinds]);
 
-  // The floating permission coach lives for exactly as long as the inline guide.
-  // Only hide what this surface showed: mounting with no guide must not close a
-  // coach a startPermissionSetup session is still driving. Unmounting with a
-  // shown guide hides it, so navigating away cannot strand the coach on screen;
-  // pressing Grant again re-shows it.
-  const shownGuidePaneRef = useRef<DesktopAppSnapSettingsPane | null>(null);
+  // Only close the coach this section opened. Setup can also own a separate session.
   useEffect(() => {
     const bridge = window.desktopBridge?.appSnap;
-    if (!bridge) return;
-    if (guidePane) {
-      shownGuidePaneRef.current = guidePane;
-      void bridge.showPermissionGuide(guidePane).catch(() => undefined);
-    } else if (shownGuidePaneRef.current) {
-      shownGuidePaneRef.current = null;
-      void bridge.hidePermissionGuide?.();
-    }
+    if (!bridge || !guidePane) return;
+    void bridge.showPermissionGuide(guidePane).catch(() => undefined);
     return () => {
-      if (shownGuidePaneRef.current) {
-        shownGuidePaneRef.current = null;
-        void window.desktopBridge?.appSnap?.hidePermissionGuide?.();
-      }
+      void bridge.hidePermissionGuide?.();
     };
   }, [guidePane]);
 

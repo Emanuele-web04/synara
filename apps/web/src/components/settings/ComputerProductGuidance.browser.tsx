@@ -93,9 +93,17 @@ it.each<{
   supported: boolean;
   endpoint: string;
   showSetup: boolean;
+  systemVersion?: string;
   setupError?: string;
   unrelatedAppSnapError?: string;
 }>([
+  {
+    platform: "macos",
+    supported: true,
+    endpoint: "ws://127.0.0.1:4111",
+    showSetup: true,
+    systemVersion: "27.3",
+  },
   { platform: "macos" as const, supported: true, endpoint: "ws://127.0.0.1:4111", showSetup: true },
   {
     platform: "linux" as const,
@@ -126,7 +134,15 @@ it.each<{
   },
 ])(
   "uses local supported grant evidence in Computer settings: $platform/$endpoint",
-  async ({ platform, supported, endpoint, showSetup, setupError, unrelatedAppSnapError }) => {
+  async ({
+    platform,
+    supported,
+    endpoint,
+    showSetup,
+    setupError,
+    unrelatedAppSnapError,
+    systemVersion,
+  }) => {
     const appSnapState: DesktopAppSnapState = {
       platform,
       supported,
@@ -144,10 +160,13 @@ it.each<{
     };
     const appSnap = {
       getState: vi.fn(async () => appSnapState),
+      openPermissionSettings: vi.fn(async () => true),
+      showPermissionGuide: vi.fn(async () => {}),
+      hidePermissionGuide: vi.fn(),
       onState: vi.fn(() => () => {}),
       onPermissionGuideState: vi.fn(() => () => {}),
     };
-    vi.stubGlobal("desktopBridge", { getWsUrl: () => endpoint, appSnap });
+    vi.stubGlobal("desktopBridge", { getWsUrl: () => endpoint, appSnap, systemVersion });
     const idleStatus: ComputerStatusResult = {
       computerId: "desktop",
       availability: { kind: "available", backend: "cua" },
@@ -208,13 +227,29 @@ it.each<{
         await expect
           .element(
             screen.getByText(
-              "Computer control needs Accessibility, Screen Recording and Input Monitoring",
+              systemVersion
+                ? "Computer control needs System & App Protection Override, Screen & System Audio Recording and Input Monitoring"
+                : "Computer control needs Accessibility, Screen Recording and Input Monitoring",
             ),
           )
           .toBeVisible();
       }
       await screen.getByRole("button", { name: "Show", exact: true }).click();
       await expect.element(screen.getByText("Input Monitoring", { exact: true })).toBeVisible();
+      if (systemVersion) {
+        await screen.getByRole("button", { name: "Grant" }).first().click();
+        await expect
+          .element(screen.getByRole("button", { name: "Open Privacy & Security settings" }))
+          .toBeVisible();
+        const steps = screen.getByRole("list");
+        await expect.element(steps.getByText(/Choose Apps/)).toBeVisible();
+        await expect.element(steps.getByText(/Add \(\+\)/)).toBeVisible();
+        await expect.element(steps.getByText(/drag/i)).not.toBeInTheDocument();
+        expect(appSnap.openPermissionSettings).toHaveBeenCalledWith("accessibility");
+        expect(appSnap.showPermissionGuide).toHaveBeenCalledWith("accessibility");
+        await screen.getByRole("button", { name: "Hide steps" }).click();
+        await expect.poll(() => appSnap.hidePermissionGuide.mock.calls.length).toBe(1);
+      }
     } else {
       await expect
         .element(screen.getByRole("button", { name: "Set up", exact: true }))

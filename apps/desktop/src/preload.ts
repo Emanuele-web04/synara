@@ -22,6 +22,7 @@ const IPC = DESKTOP_IPC_CHANNELS;
 let computerPreviewListenerCount = 0;
 
 interface PreloadBootConfig {
+  readonly systemVersion: string | undefined;
   readonly windowTranslucency: DesktopWindowTranslucency | null;
   readonly betaDiagnosticsEnabled: boolean;
   readonly hasStorageMigrationSnapshot: boolean;
@@ -41,6 +42,7 @@ function readPreloadBootConfig(): PreloadBootConfig | null {
         ? parsed.windowTranslucency
         : null;
     return {
+      systemVersion: typeof parsed.systemVersion === "string" ? parsed.systemVersion : undefined,
       windowTranslucency: translucency,
       betaDiagnosticsEnabled: parsed.betaDiagnosticsEnabled === true,
       hasStorageMigrationSnapshot: parsed.hasStorageMigrationSnapshot === true,
@@ -301,7 +303,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   ...(betaDiagnosticsBridge ? { betaDiagnostics: betaDiagnosticsBridge } : {}),
   memoryReclamation: memoryReclamationBridge,
   getWsUrl: getDesktopWsUrl,
-  systemVersion: process.getSystemVersion(),
+  ...(preloadBootConfig?.systemVersion ? { systemVersion: preloadBootConfig.systemVersion } : {}),
   whenBackendReady: () => ipcRenderer.invoke(IPC.backendReady),
   remoteResourceUrl: (hostId, reference) =>
     ipcRenderer.sendSync(IPC.remoteResourceUrl, hostId, reference),

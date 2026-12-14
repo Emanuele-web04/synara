@@ -18,6 +18,7 @@ import {
 } from "@synara/contracts";
 import {
   COMPUTER_PERMISSION_KINDS,
+  computerPermissionPaneMessageKey,
   computerPermissionSetupMessage,
   missingComputerAppSnapPermissions,
 } from "@synara/shared/computerGrants";
@@ -48,8 +49,6 @@ import { Input } from "~/components/ui/input";
 import { Switch } from "~/components/ui/switch";
 import { useProvisionComputer } from "~/hooks/useProvisionComputer";
 import { useRefreshOnWindowReturn } from "~/hooks/useRefreshOnWindowReturn";
-import { computerPermissionPaneMessageKey } from "@synara/shared/computerGrants";
-
 import {
   AppSnapPermissionSection,
   COMPUTER_PERMISSION_PANES,
@@ -195,9 +194,7 @@ function LocalComputerSettingsPanel({
   active,
 }: AppSettingsBinding & { readonly active: boolean }) {
   const { t } = useTranslation();
-  // The macOS the copy must follow: pages are renamed by version, and a browser
-  // tab has no version to trust, so the copy names no page there.
-  const osVersion = typeof window === "undefined" ? undefined : window.desktopBridge?.systemVersion;
+  const osVersion = globalThis.window?.desktopBridge?.systemVersion;
 
   const statusQuery = useQuery({
     ...computerStatusQueryOptions(),

@@ -69,9 +69,7 @@ export function ComputerSetupRequiredCard({
   readonly onRecheck?: () => void;
 }) {
   const { t } = useTranslation();
-  // macOS renames these pages and grants by version, and this card is the first
-  // screen a blocked user reads, so it names what their System Settings shows.
-  const osVersion = typeof window === "undefined" ? undefined : window.desktopBridge?.systemVersion;
+  const osVersion = globalThis.window?.desktopBridge?.systemVersion;
 
   const ready =
     !statusError &&

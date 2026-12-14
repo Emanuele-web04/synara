@@ -153,19 +153,17 @@ do {
         _ = NSApplication.shared.setActivationPolicy(.accessory)
 
         let (coach, parentProcessMonitor): (GrantCoach, ParentProcessMonitor) = MainActor.assumeIsolated {
-            let coach = GrantCoach(appName: appName, pane: pane)
+            let coach = GrantCoach(
+                appName: appName,
+                appPath: appPath,
+                pane: pane
+            )
             let parentProcessMonitor = ParentProcessMonitor()
             parentProcessMonitor.start()
-            coach.present(
-                onGranted: {
-                    emitter.emitPermissionGuide(state: "granted")
-                    exit(0)
-                },
-                onDismissed: {
-                    emitter.emitPermissionGuide(state: "closed")
-                    exit(0)
-                }
-            )
+            coach.present {
+                emitter.emitPermissionGuide(state: "closed")
+                exit(0)
+            }
             return (coach, parentProcessMonitor)
         }
 
@@ -187,7 +185,7 @@ do {
         }
 
         // NSApplication.run() is what pumps NSEvents; a bare RunLoop.main.run()
-        // never dispatches the close button's clicks.
+        // never dispatches mouse events, which left the drag chip dead.
         withExtendedLifetime((coach, parentProcessMonitor)) {
             NSApplication.shared.run()
         }

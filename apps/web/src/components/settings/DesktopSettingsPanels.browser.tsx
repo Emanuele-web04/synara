@@ -305,11 +305,15 @@ describe("AppSnapSettingsPanel", () => {
     await expect
       .element(mounted.getByRole("button", { name: "Open Input Monitoring settings" }))
       .toBeVisible();
-    expect(
-      mounted.getByText(
-        "Turn Synara (Dev) on in the list. If Synara (Dev) is not listed, press Add and choose it from Applications.",
-      ),
-    ).toBeTruthy();
+    await expect
+      .element(
+        mounted
+          .getByRole("list")
+          .getByText(
+            "Turn Synara (Dev) on in the list. If it’s missing, drag it from the floating guide or press Add and choose it from Applications.",
+          ),
+      )
+      .toBeVisible();
 
     await vi.waitFor(() => {
       expect(openPermissionSettings).toHaveBeenCalledWith("input-monitoring");

@@ -6512,6 +6512,7 @@ function createWindow(): BrowserWindow {
     process.env.SYNARA_RENDERER_IDLE_MEMORY_RECLAMATION !== "off";
   const preloadBootConfig = Buffer.from(
     JSON.stringify({
+      systemVersion: process.platform === "darwin" ? process.getSystemVersion() : undefined,
       windowTranslucency: desktopWindowTranslucency ?? null,
       betaDiagnosticsEnabled: betaDiagnostics !== null,
       hasStorageMigrationSnapshot: FS.existsSync(

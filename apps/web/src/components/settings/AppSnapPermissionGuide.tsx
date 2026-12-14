@@ -26,80 +26,56 @@ export function AppSnapPermissionGuide(props: {
 
   const app = props.appDisplayName;
   const permission = computerPermissionForPane(props.pane);
-  // Null when the macOS is unknown: the guide then names no page, because no
-  // page name is true on every supported version.
   const paneKey = computerPermissionPaneKey(permission, props.osVersion);
   const paneLabel = paneKey ? t(`settings:${paneKey}`) : null;
   const opensPrivacySettings = paneKey === "systemAndAppProtectionOverride";
-  const actionClassName = "h-auto min-h-7 max-w-full whitespace-normal py-1 sm:h-auto sm:min-h-6";
+  const controlPane = computerPermissionPaneKey("accessibility", props.osVersion);
+  const canDrag = controlPane === "accessibility" || controlPane === "deviceControlAndDataAccess";
   const steps = [
-    <Button
-      key="open-settings"
-      type="button"
-      size="xs"
-      variant="outline"
-      className={actionClassName}
-      onClick={props.onOpenSettings}
-    >
-      {paneLabel && !opensPrivacySettings
-        ? t("settings:openSettings", { value0: paneLabel })
-        : t("settings:permissionGuideOpenPrivacySettings")}
-    </Button>,
-    ...(opensPrivacySettings && paneLabel
+    ...(opensPrivacySettings
       ? [t("settings:permissionGuideSelectPane", { value0: paneLabel })]
       : []),
-    t("settings:permissionGuideEnableInstalledApp", { app }),
+    t(canDrag ? "settings:permissionGuideDragApp" : "settings:permissionGuideEnableInstalledApp", {
+      app,
+    }),
     ...(opensPrivacySettings ? [t("settings:permissionGuideChooseApps", { app })] : []),
-    t("settings:permissionGuideCompleteAuthentication"),
+    t("settings:permissionGuideCompleteAuthentication", { app }),
   ];
 
   return (
-    <div className="space-y-3 rounded-lg border border-[color:var(--color-border)] bg-[color:var(--color-background)] p-4">
-      <ol className="space-y-2.5">
-        {steps.map((step, index) => (
-          <li
-            key={typeof step === "string" ? step : "open-settings"}
-            className="flex items-start gap-2.5"
-          >
-            <span
-              aria-hidden
-              className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full border border-[color:var(--color-border)] text-ui-xs font-medium text-muted-foreground"
-            >
-              {index + 1}
-            </span>
-            <span className="min-h-6 min-w-0 text-ui leading-6 text-muted-foreground">{step}</span>
+    <div className="space-y-3 text-ui">
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        className="h-auto max-w-full whitespace-normal py-1.5"
+        onClick={props.onOpenSettings}
+      >
+        {paneLabel && !opensPrivacySettings
+          ? t("settings:openSettings", { value0: paneLabel })
+          : t("settings:permissionGuideOpenPrivacySettings")}
+      </Button>
+      <ol className="list-decimal space-y-2 pl-5 leading-relaxed marker:text-muted-foreground">
+        {steps.map((step) => (
+          <li key={step} className="pl-1">
+            {step}
           </li>
         ))}
       </ol>
-      <div
-        role="status"
-        className="flex items-center gap-2 border-t border-[color:var(--color-border)] pt-3"
-      >
-        {props.waiting ? (
-          <>
-            <Spinner aria-hidden className="size-3.5" />
-            <span className="text-ui-sm text-muted-foreground">
-              {t("settings:watchingForTheChangeThisPageUpdatesAutomatically")}
-            </span>
-          </>
-        ) : (
-          <span className="text-ui-sm font-medium text-emerald-600">
-            {t("settings:permissionGranted2")}
-          </span>
-        )}
+      <div role="status" className="flex items-center gap-2 text-ui-sm text-muted-foreground">
+        {props.waiting && <Spinner aria-hidden className="size-3.5 shrink-0" />}
+        {props.waiting
+          ? t("settings:watchingForTheChangeThisPageUpdatesAutomatically")
+          : t("settings:permissionGranted2")}
       </div>
-      <p className="text-ui-sm text-muted-foreground">
-        {t("settings:stillDeniedAfterAnUpdateOrRebuildRemoveThis")}
-      </p>
-      <Button
-        type="button"
-        size="xs"
-        variant="outline"
-        className={actionClassName}
-        onClick={props.onRestart}
-      >
-        {t("settings:restart", { value0: app })}
-      </Button>
+      <div className="flex flex-wrap items-center gap-2 border-t pt-3 text-ui-sm text-muted-foreground">
+        <p className="min-w-0 flex-[1_1_16rem]">
+          {t("settings:stillDeniedAfterAnUpdateOrRebuildRemoveThis")}
+        </p>
+        <Button type="button" size="xs" variant="outline" onClick={props.onRestart}>
+          {t("settings:restart", { value0: app })}
+        </Button>
+      </div>
     </div>
   );
 }

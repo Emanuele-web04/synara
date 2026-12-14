@@ -598,10 +598,7 @@ export class DesktopAppSnapManager {
   #guideProcess: AppSnapHelperProcess | null = null;
   #guideOutputLines: Readline.Interface | null = null;
   #lastGuideState: DesktopAppSnapPermissionGuideState | null = null;
-  // The coach's own grant check runs inside the long-lived guide helper, and
-  // macOS never lets a running process observe a fresh Accessibility grant —
-  // so the manager re-checks through a newly spawned helper on a timer and
-  // closes the coach itself when the pane flips.
+  // A long-running helper can miss new grants. Only fresh probes advance setup.
   #activeGuidePane: DesktopAppSnapSettingsPane | null = null;
   #guideGrantWatch: {
     child: AppSnapHelperProcess;
@@ -768,8 +765,7 @@ export class DesktopAppSnapManager {
    *
    * No macOS permission prompt is raised here on purpose: the prompt adds the
    * app with its switch off and cannot be re-raised once denied, while the
-   * guide uses the pane's own switch, or its Add button when macOS never filed
-   * a row for this app. Registration must first resolve this exact running app.
+   * guide uses the Settings list. Registration must resolve the running app.
    * Prompt args from tools never reach a request path either.
    */
   async startPermissionSetup(
@@ -791,13 +787,9 @@ export class DesktopAppSnapManager {
       generation,
     );
     if (prepared && !this.#disposed && generation === this.#guideSessionGeneration) {
-      this.#guidePaneQueue = [...new Set(permissions)]
-        .sort(
-          (left, right) =>
-            APP_SNAP_PERMISSION_SETUP_ORDER.indexOf(left) -
-            APP_SNAP_PERMISSION_SETUP_ORDER.indexOf(right),
-        )
-        .map((kind) => APP_SNAP_PERMISSION_KIND_GUIDE_PANES[kind]);
+      this.#guidePaneQueue = APP_SNAP_PERMISSION_SETUP_ORDER.filter((kind) =>
+        permissions.includes(kind),
+      ).map((kind) => APP_SNAP_PERMISSION_KIND_GUIDE_PANES[kind]);
       this.#guideSessionKinds = [...permissions];
       this.#guideSessionOpensSettings = true;
       this.#guideSessionOpenedSettings = false;
@@ -971,23 +963,7 @@ export class DesktopAppSnapManager {
           this.#finishGuideSession(false);
           return;
         }
-        // Recheck before advancing so a pane the user already flipped while the
-        // last coach was up never shows a stale guide of its own. A failed
-        // recheck ends the session rather than advancing on stale fields.
-        const sessionKinds = this.#guideSessionKinds;
-        const generation = this.#guideSessionGeneration;
-        void this.#runPermissionCommand("--check-permissions", sessionKinds)
-          .then((ok) => {
-            if (generation !== this.#guideSessionGeneration || this.#disposed) return;
-            if (ok) {
-              this.#advancePermissionGuide();
-              return;
-            }
-            this.#finishGuideSession(false);
-          })
-          .catch(() => {
-            if (generation === this.#guideSessionGeneration) this.#finishGuideSession(false);
-          });
+        this.#recheckGuideSession();
       });
     } catch {
       // The guide is best-effort; the inline steps remain usable without it.
@@ -1057,8 +1033,6 @@ export class DesktopAppSnapManager {
 
   /**
    * Polls the guide pane's grant through a freshly spawned helper on each tick:
-   * the coach's own in-process check can never see a new Accessibility grant,
-   * so without this the coach would stay up after the user flips the toggle.
    * Every tick also re-emits the permission snapshot, which keeps the renderer
    * badges live while a guide is on screen.
    * The grant watch polls every 800ms; dedupe keeps a steady-state guide from
@@ -1125,6 +1099,10 @@ export class DesktopAppSnapManager {
     this.#lastGuideState = "granted";
     this.#options.onPermissionGuideState("granted");
     this.#stopGuideProcess();
+    this.#recheckGuideSession();
+  }
+
+  #recheckGuideSession(): void {
     if (this.#guidePaneQueue.length === 0) return;
     const sessionKinds = this.#guideSessionKinds;
     const generation = this.#guideSessionGeneration;

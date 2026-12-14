@@ -233,7 +233,8 @@ Security and select only the apps you want Synara to control. On macOS 14.4
 and later, look for **Screen & System Audio Recording** for capture.
 
 Turn on the running copy of Synara. If missing, use **Add** to select it from
-Applications. The guide advances when the helper confirms the grant. It stops
+Applications. Before 27.3, you can also drag the app from the guide into the list.
+The guide advances when a fresh helper confirms the grant. It stops
 on completion, dismissal or timeout. Setup makes no model calls and sends no
 screenshots.
 
