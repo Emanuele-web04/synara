@@ -8,6 +8,7 @@ const harness = vi.hoisted(() => ({
   state: {} as AppState,
   coordinatorIds: new Set<string>(),
   summaries: new Map<ProjectId, Pick<ProjectAgentSummary, "memberThreadIds">>(),
+  mateIds: new Set<ProjectId>() as ReadonlySet<ProjectId> | null,
 }));
 
 // Exercise the hook's real selectors and derivation without mounting unrelated UI.
@@ -31,6 +32,10 @@ vi.mock("../components/chat/project/useProjectAgentSummaries", () => ({
   useCoordinatorThreadIds: () => harness.coordinatorIds,
   useProjectAgentSummariesStore: (selector: (state: unknown) => unknown) =>
     selector({ summariesByProjectId: harness.summaries }),
+}));
+
+vi.mock("../mates/mateHubs", () => ({
+  useMateProjectIds: () => harness.mateIds,
 }));
 
 vi.mock("../betaFeatures", async (importOriginal) => ({
@@ -76,6 +81,7 @@ function setThreads(threads: SidebarThreadSummary[]) {
 beforeEach(() => {
   harness.coordinatorIds = new Set();
   harness.summaries = new Map();
+  harness.mateIds = new Set();
 });
 
 describe("useActivityThreads snooze visibility", () => {
@@ -123,4 +129,20 @@ it("updates Home candidates when a repository thread becomes a hub member", () =
   expect(after.visibleNonGroupThreads).toEqual([ordinary]);
   expect(after.activityNonGroupThreads).toEqual([ordinary]);
   expect(after.groupThreads).toEqual([worker]);
+});
+
+it("lists a mate's task in Activity but leaves it out of the bell, Inbox and Home", () => {
+  const mateId = ProjectId.makeUnsafe("mate");
+  const task = makeThread("task");
+  const ordinary = makeThread("ordinary");
+  setThreads([task, ordinary]);
+  harness.state.projects = [
+    { id: mateId, kind: "group", cwd: "/tmp/mate" },
+  ] as AppState["projects"];
+  harness.summaries = new Map([[mateId, { memberThreadIds: [task.id] }]]);
+  harness.mateIds = new Set([mateId]);
+  const result = useActivityThreads({ hideAutomationRunThreads: true });
+  expect(result.activityNonGroupThreads).toEqual([task, ordinary]);
+  expect(result.visibleNonGroupThreads).toEqual([ordinary]);
+  expect(result.groupThreads).toEqual([]);
 });

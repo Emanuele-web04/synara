@@ -81,20 +81,19 @@ export const makeBoundedCallbackIngress = <A, E, R, P = never>(
     const normalCapacity = Math.max(0, capacity - terminalReserve);
     const buffer: Array<BufferedItem<A, P>> = [];
     let queuedBytes = 0;
-    let accepting = true;
+    let phase: "accepting" | "draining" | "aborted" = "accepting";
     let waiter: ResumeTake<A, P> | undefined;
     let accepted = 0;
     let dropped = 0;
     let evictedForTerminal = 0;
     let terminalOverflow = 0;
-    let aborted = false;
     const preparing = new Set<Preparation<A, P>>();
     const waitingPreparation = new Set<Preparation<A, P>>();
     const pendingByKey = new Map<object, Preparation<A, P>>();
     const activeKeys = new Set<object>();
     const prepareConcurrency = normalizedPositiveInt(options.prepareConcurrency ?? 1, 1);
     const pumpPreparation = () => {
-      if (!options.prepare || aborted) return;
+      if (!options.prepare || phase === "aborted") return;
       for (const group of waitingPreparation) {
         if (preparing.size >= prepareConcurrency) break;
         if (group.key && activeKeys.has(group.key)) continue;
@@ -107,7 +106,7 @@ export const makeBoundedCallbackIngress = <A, E, R, P = never>(
             // events were admitted before this point; later arrivals need a new check.
             if (group.key && pendingByKey.get(group.key) === group) pendingByKey.delete(group.key);
             const buffered = group.items.values().next().value;
-            if (aborted || !buffered || buffered.discarded) return;
+            if (phase === "aborted" || !buffered || buffered.discarded) return;
             try {
               const metadata = await options.prepare!(buffered.item as A);
               group.resolve({ metadata });
@@ -162,7 +161,7 @@ export const makeBoundedCallbackIngress = <A, E, R, P = never>(
         resume(Effect.succeed(Option.some(buffered)));
         return;
       }
-      if (!accepting) {
+      if (phase !== "accepting") {
         resume(Effect.succeed(Option.none()));
         return;
       }
@@ -208,7 +207,7 @@ export const makeBoundedCallbackIngress = <A, E, R, P = never>(
     const worker = yield* Effect.forkScoped(run);
 
     const offer = (item: A): BoundedCallbackIngressOfferResult => {
-      if (!accepting) {
+      if (phase !== "accepting") {
         return "closed";
       }
 
@@ -269,24 +268,22 @@ export const makeBoundedCallbackIngress = <A, E, R, P = never>(
       return evicted ? "evicted-for-terminal" : "accepted";
     };
 
-    let stopRequested = false;
     const stop = Effect.suspend(() => {
-      if (!stopRequested) {
-        stopRequested = true;
-        accepting = false;
+      if (phase === "accepting") {
+        phase = "draining";
         if (buffer.length === 0 && waiter !== undefined) {
           const resume = waiter;
           waiter = undefined;
           resume(Effect.succeed(Option.none()));
         }
       }
-      return Fiber.join(worker).pipe(Effect.asVoid);
+      // Deliver the exit as a value before propagating interruption. Joining directly
+      // can unregister a waiter during abort and skip the next stop observer.
+      return Fiber.await(worker).pipe(Effect.flatten);
     });
 
     const abort = Effect.suspend(() => {
-      accepting = false;
-      aborted = true;
-      stopRequested = true;
+      phase = "aborted";
       for (const buffered of buffer) discard(buffered);
       for (const group of preparing) for (const buffered of group.items) discard(buffered);
       waitingPreparation.clear();
@@ -303,7 +300,7 @@ export const makeBoundedCallbackIngress = <A, E, R, P = never>(
       stop,
       abort,
       status: () => ({
-        accepting,
+        accepting: phase === "accepting",
         queued: buffer.length,
         queuedBytes,
         accepted,

@@ -29,6 +29,7 @@ import {
   deleteLibraryEntry,
   ensureLibraryRepo,
   listLibraryEntries,
+  searchLibraryEntries,
   moveLibraryRoot,
   normalizeLibraryRelativePath,
   renameLibraryEntry,
@@ -100,6 +101,30 @@ describe("resolveLibraryRoot", () => {
 });
 
 it.layer(TestLayer)("hub library", (it) => {
+  it.effect("searches unopened folders, pages safely and reports partial scans", () =>
+    Effect.gen(function* () {
+      const root = yield* makeTmpDir;
+      yield* Effect.promise(async () => {
+        await fs.mkdir(path.join(root, "nested"));
+        await fs.mkdir(path.join(root, ".git"));
+        for (const file of ["nested/guide.md", "nested/Guide.txt", ".git/guide"]) {
+          await fs.writeFile(path.join(root, file), "");
+        }
+        await fs.symlink(path.join(root, "nested"), path.join(root, "guide-link"), "junction");
+      });
+      const first = yield* searchLibraryEntries(root, { query: "guide" }, 1);
+      expect(first.nextCursor).toBe(1);
+      const second = yield* searchLibraryEntries(root, { query: "guide", cursor: 1 }, 1);
+      expect(second.nextCursor).toBeNull();
+      expect(
+        [...first.entries, ...second.entries].map((entry) => entry.relativePath).sort(),
+      ).toEqual(["nested/Guide.txt", "nested/guide.md"]);
+      expect((yield* searchLibraryEntries(root, { query: "guide" }, 50, 1)).truncated).toBe(true);
+      yield* renameLibraryEntry(root, "nested/guide.md", "nested/readme.md");
+      yield* deleteLibraryEntry(root, "nested/Guide.txt");
+      expect((yield* searchLibraryEntries(root, { query: "guide" })).entries).toEqual([]);
+    }),
+  );
   it.effect("initializes a git repo with Artifacts/ and an initial commit on first use", () =>
     Effect.gen(function* () {
       const root = yield* makeTmpDir;

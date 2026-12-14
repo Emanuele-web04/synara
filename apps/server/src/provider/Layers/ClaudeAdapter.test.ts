@@ -65,6 +65,7 @@ import {
   type ClaudeOwnedProcess,
 } from "./ClaudeAdapter.ts";
 import { claudeIsolatedHomePath } from "../claudeEnvironment.ts";
+import { claudeConfigDirForEnvironment } from "../claudeSessionStore.ts";
 
 vi.mock("effect", async (importOriginal) => {
   const actual = await importOriginal<typeof import("effect")>();
@@ -870,7 +871,12 @@ describe("ClaudeAdapterLive", () => {
 
       const createInput = harness.getLastCreateQueryInput();
       assert.equal(createInput?.options.env?.ANTHROPIC_AUTH_TOKEN, "work-token");
-      assert.equal(createInput?.options.env?.HOME, "/tmp/claude-home-work");
+      const discoveryEnv = createInput?.options.env;
+      assert.ok(discoveryEnv);
+      assert.equal(
+        claudeConfigDirForEnvironment(discoveryEnv),
+        path.resolve("/tmp/claude-home-work/.claude"),
+      );
     }).pipe(
       Effect.provideService(Random.Random, makeDeterministicRandomService()),
       Effect.provide(harness.layer),

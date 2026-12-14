@@ -83,12 +83,25 @@ describe("glass overlay content cutouts", () => {
       return document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
     };
     toggle.click();
-    await frames();
-    expect(Number(getComputedStyle(surface).opacity)).toBeGreaterThan(0.5);
-    expect(content.style.clipPath).not.toBe("");
-    expect(point()).not.toBe(content);
-    await new Promise((resolve) => setTimeout(resolve, 750));
-    expect(content.style.clipPath).toBe("");
+    // Check the rule on every frame of the close instead of at a fixed moment: how far the
+    // fade has got after a given number of frames depends on how fast the machine paints.
+    for (;;) {
+      await frames(1);
+      if (Number(getComputedStyle(surface).opacity) < 0.5) break;
+      expect(content.style.clipPath).not.toBe("");
+      expect(point()).not.toBe(content);
+    }
+    await expect.poll(() => content.style.clipPath).toBe("");
+    // The loop keeps running for a few frames after the cutout clears; wait until it stops.
+    await expect
+      .poll(async () => {
+        const scheduled = vi.spyOn(window, "requestAnimationFrame");
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        const count = scheduled.mock.calls.length;
+        scheduled.mockRestore();
+        return count;
+      })
+      .toBe(0);
     const requestFrame = vi.spyOn(window, "requestAnimationFrame");
     try {
       content.append(document.createTextNode("More transcript content"));

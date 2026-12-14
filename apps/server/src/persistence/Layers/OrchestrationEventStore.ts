@@ -20,6 +20,7 @@ import { Effect, Layer, Option, Schema, Stream } from "effect";
 import {
   PersistenceDecodeError,
   toPersistenceDecodeError,
+  toPersistenceSqlError,
   toPersistenceSqlOrDecodeError,
   type OrchestrationEventStoreError,
 } from "../Errors.ts";
@@ -844,6 +845,26 @@ const makeEventStore = Effect.gen(function* () {
       Effect.map((row) => row.highWaterSequence),
     );
 
+  const hasCompleteShellReplaySuffix: OrchestrationEventStoreShape["hasCompleteShellReplaySuffix"] =
+    (sequenceExclusive, limit) =>
+      sql<{ readonly complete: number }>`
+        WITH watermark(seq) AS (
+          SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'orchestration_events'), 0)
+        )
+        SELECT CASE
+          WHEN seq - ${sequenceExclusive} BETWEEN 0 AND ${limit}
+            THEN (SELECT COUNT(*) FROM orchestration_events
+              WHERE sequence > ${sequenceExclusive} AND sequence <= seq) = seq - ${sequenceExclusive}
+          ELSE 0
+        END AS complete
+        FROM watermark
+      `.pipe(
+        Effect.mapError(
+          toPersistenceSqlError("OrchestrationEventStore.hasCompleteShellReplaySuffix:query"),
+        ),
+        Effect.map((rows) => rows[0]?.complete === 1),
+      );
+
   const canReplayThreadEventsInRange: OrchestrationEventStoreShape["canReplayThreadEventsInRange"] =
     (input) =>
       readThreadReplayAdmission(input).pipe(
@@ -926,6 +947,7 @@ const makeEventStore = Effect.gen(function* () {
   return {
     append,
     getHighWaterSequence,
+    hasCompleteShellReplaySuffix,
     getThreadHighWaterSequence,
     hasThreadStopAfter,
     getThreadTitleHighWaterSequence,

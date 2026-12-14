@@ -85,7 +85,7 @@ export function isolatedEnvironment({ buildDir, home, profile }) {
   return {
     ...environment,
     SYNARA_HOME: home,
-    SYNARA_DESKTOP_FLAVOR: "dev",
+    SYNARA_DESKTOP_FLAVOR: "development",
     SYNARA_DESKTOP_SMOKE_USER_DATA: profile,
     SYNARA_SOURCE_DESKTOP_BUILD_MARKER: sourceBuildMarker(buildDir),
     SYNARA_DISABLE_AUTO_UPDATE: "1",
@@ -230,10 +230,19 @@ export async function attachMainPage(app, { timeoutMs = 60_000 } = {}) {
 }
 
 /** Normal quit (SIGTERM is the app's own quit path), then waits for the whole tree to leave. */
-export async function quitDesktop(app, { timeoutMs = 30_000 } = {}) {
+export async function quitDesktop(app, { timeoutMs = 30_000, requestQuit } = {}) {
   const before = processTree(app.pid).map((row) => row.pid);
-  if (!app.exited()) app.child.kill("SIGTERM");
-  const startedAt = Date.now();
+  let startedAt = Date.now();
+  let failed = null;
+  if (app.exited()) failed = "app exited before quit was requested";
+  else if (requestQuit) {
+    try {
+      startedAt = requestQuit();
+    } catch (error) {
+      failed = error.message.split("\n")[0];
+      app.child.kill("SIGTERM");
+    }
+  } else app.child.kill("SIGTERM");
   let survivors = before;
   while (Date.now() - startedAt < timeoutMs) {
     survivors = before.filter((pid) => {
@@ -244,16 +253,25 @@ export async function quitDesktop(app, { timeoutMs = 30_000 } = {}) {
         return false;
       }
     });
-    if (survivors.length === 0 && app.exited())
-      return { quitMs: Date.now() - startedAt, survivors: [], forced: false };
-    await sleep(100);
+    if (survivors.length === 0 && app.exited()) {
+      const { code, signal } = app.exited();
+      if (code !== 0 || signal) failed ??= `unclean app exit: ${signal ?? code}`;
+      return { quitMs: Date.now() - startedAt, survivors: [], forced: false, failed };
+    }
+    await sleep(8);
   }
+  const quitMs = Date.now() - startedAt;
   for (const pid of survivors) {
     try {
       process.kill(pid, "SIGKILL");
     } catch {}
   }
-  return { quitMs: Date.now() - startedAt, survivors, forced: true };
+  return {
+    quitMs,
+    survivors,
+    forced: true,
+    failed: failed ?? `quit timed out with ${survivors.length} surviving processes`,
+  };
 }
 
 /**

@@ -38,7 +38,7 @@ type Loader = {
   layer: (config: RuntimeSqliteLayerConfig) => Layer.Layer<SqlClient.SqlClient>;
 };
 const defaultSqliteClientLoaders = {
-  bun: () => import("@effect/sql-sqlite-bun/SqliteClient"),
+  bun: () => import("../BunSqliteClient.ts"),
   node: () => import("../NodeSqliteClient.ts"),
 } satisfies Record<string, () => Promise<Loader>>;
 
@@ -279,7 +279,8 @@ const makeSetup = ({
         yield* Effect.forkScoped(
           Effect.gen(function* () {
             while (true) {
-              yield* Effect.sleep("30 seconds");
+              // Avoid evicting SQLite's hot page cache every 30s during active turns.
+              yield* Effect.sleep("5 minutes");
               yield* (
                 incrementalVacuumEnabled ? reclaimFreedSqlitePages(sql) : shrinkSqliteMemory(sql)
               ).pipe(

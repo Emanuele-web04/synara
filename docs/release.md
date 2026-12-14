@@ -25,10 +25,10 @@ version, release notes and lockfile are final.
   compile) and native artifact jobs.
 - Builds portable JavaScript once, verifies its source/lockfile/settings and
   output checksums on each consumer, and stages native dependencies per platform.
-  On macOS and Linux, `build-desktop-artifact.ts --prepare-only --stage-dir DIR`
-  stages Cua, the native helpers, cloudflared and the production install while
-  the job still waits for the portable build and the icon catalog; packaging
-  then continues from that stage with `--stage-dir DIR` (see
+  On every platform, `build-desktop-artifact.ts --prepare-only --stage-dir DIR`
+  stages cloudflared, production dependencies and platform-specific resources
+  while the job waits for the portable build and any macOS icon catalog.
+  Packaging then continues from that stage with `--stage-dir DIR` (see
   [CI setup](../.github/CI.md#desktop-stage-prepared-during-the-waits)).
   The prepare phase receives no signing input. Local builds keep using one
   invocation.
@@ -287,6 +287,13 @@ artifact with the same key) in GitHub Actions and
 rerun the producer, or intentionally bump the `cua-v1` key schema when invalidating
 the whole cache. Never edit provenance to make a hit pass. Packaging re-signs a
 separate staged copy, preserving cached bytes.
+
+The same default-branch workflow prepares the ad-hoc signed AppSnap helper
+on each Mac architecture. Its exact cache key covers Swift sources, build
+scripts, the cache action, architecture, Xcode, Swift and SDK build. A miss
+compiles locally without consulting retained artifacts. A hit must pass
+checksum, build fingerprint, code signature and architecture checks before
+staging. Packaging signs the staged copy with the release identity.
 
 Portable JavaScript, the icon catalog, quality checks and every packaging leg
 start after exact-source preflight. Each macOS and Linux packaging runner

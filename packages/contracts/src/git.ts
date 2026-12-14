@@ -651,6 +651,7 @@ export const GitRunStackedActionResult = Schema.Struct({
     baseBranch: Schema.optional(TrimmedNonEmptyStringSchema),
     headBranch: Schema.optional(TrimmedNonEmptyStringSchema),
     title: Schema.optional(TrimmedNonEmptyStringSchema),
+    isDraft: Schema.optional(Schema.Boolean),
   }),
 });
 export type GitRunStackedActionResult = typeof GitRunStackedActionResult.Type;

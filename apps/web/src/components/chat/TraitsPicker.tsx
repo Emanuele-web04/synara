@@ -97,20 +97,20 @@ export function resolveTraitsTriggerSummary(
     runtimeAgents: ReadonlyArray<ProviderAgentDescriptor> | null | undefined;
   },
   translate: typeof t = t,
-): {
-  contextWindowLabel: string | null;
-  primaryLabel: string | null;
-  showsFastBadge: boolean;
-  summaryText: string;
-} {
-  const selection = getComposerTraitSelection(
+  selection = getComposerTraitSelection(
     options.provider,
     options.model,
     options.prompt,
     options.modelOptions,
     options.runtimeModel,
     translate,
-  );
+  ),
+): {
+  contextWindowLabel: string | null;
+  primaryLabel: string | null;
+  showsFastBadge: boolean;
+  summaryText: string;
+} {
   const {
     effortLevels,
     thinkingEnabled,
@@ -585,12 +585,15 @@ export const TraitsPicker = memo(function TraitsPicker({
     setMenuOpen(false);
     scheduleSelectionCommitted();
   }, [scheduleSelectionCommitted, setMenuOpen]);
-  const { caps, effortLevels, thinkingEnabled, contextWindowOptions, fastModeDescriptor } =
-    getComposerTraitSelection(provider, model, prompt, modelOptions, runtimeModel, t);
-  const hasVisibleControls = hasVisibleComposerTraitControls(
-    { caps, effortLevels, thinkingEnabled, contextWindowOptions, fastModeDescriptor },
-    { includeFastMode },
+  const selection = getComposerTraitSelection(
+    provider,
+    model,
+    prompt,
+    modelOptions,
+    runtimeModel,
+    t,
   );
+  const hasVisibleControls = hasVisibleComposerTraitControls(selection, { includeFastMode });
   const agentOptions = getAgentOptions(provider, runtimeAgents);
   const defaultAgent = defaultAgentForProvider(provider);
   const hasAgentControls = agentOptions.length > 0 && defaultAgent !== null;
@@ -614,6 +617,7 @@ export const TraitsPicker = memo(function TraitsPicker({
       runtimeAgents,
     },
     t,
+    selection,
   );
 
   const isCodexStyle = provider === "codex";

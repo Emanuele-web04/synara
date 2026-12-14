@@ -172,7 +172,7 @@ const MODEL_IDS: Readonly<Record<number, string>> = {
 /** The model whose API price a record takes: effort and routing variants share it. */
 export function antigravityRateModel(model: string): string {
   const base = model.replace(
-    /-(?:extra-low|low|medium|high|tiered|control|thinking|agent|orchestrator|trial|n|r)$/u,
+    /(?:-(?:extra-low|low|medium|high|tiered|control|thinking|agent|orchestrator|trial|n|r))+$/u,
     "",
   );
   if (/^gemini-3-flash-(?:agent(?:-[ab])?|[ab])$/u.test(model)) return "gemini-3.5-flash";
@@ -190,18 +190,20 @@ export function antigravityRateModel(model: string): string {
 const CONCRETE_MODEL = /^(?:gemini-\d|claude-(?:sonnet|opus|haiku)-\d|gpt-)/u;
 
 /** `Gemini 4 Neon (High)` → `gemini-4-neon-high`. */
-function slugFromDisplayName(name: string): string {
-  return name
+export function antigravityUsageModel(name: string): string {
+  const slug = name
+    .trim()
     .toLowerCase()
     .replace(/\s*\(([^)]*)\)\s*$/u, "-$1")
     .replace(/\s+/gu, "-");
+  return CONCRETE_MODEL.test(slug) ? slug : name;
 }
 
 /** The model a generation names: its ID when concrete, else its display name. */
 function generationModel(generation: Fields): string {
   const id = textAt(generation, 19);
   if (CONCRETE_MODEL.test(id)) return id;
-  const display = slugFromDisplayName(textAt(generation, 21));
+  const display = antigravityUsageModel(textAt(generation, 21));
   return CONCRETE_MODEL.test(display) ? display : "";
 }
 

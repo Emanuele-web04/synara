@@ -47,9 +47,12 @@ export interface OwnRecapItem {
   readonly updatedAt: string;
   /** The user's message in the mate's chat that asked for it; null when none is known. */
   readonly sourceMessageId: string | null;
-  /** When its worker's latest turn was admitted: a follow-up in the task's chat reuses the
-   * record, so this tells its new completion from the one already recapped. */
+  /** Previous recap IDs used the admission time when it was still available. */
   readonly admittedAt?: string | null;
+  /** The worker's terminal turn survives the Hub clearing its admission fields. */
+  readonly workerCompletion?: { readonly turnId: string; readonly at: string } | null;
+  /** Durable links that can identify this work in an ordinary chat reply. */
+  readonly outcomeLinks?: readonly string[];
   /** The user stopped the run this record describes (Stop or Stop all): it did not finish, so
    * it is never reported as an ended task. */
   readonly stopped?: boolean;
@@ -62,6 +65,8 @@ export interface OwnRecapTurn {
   readonly requestedAt: string;
   /** The user pressed Stop on this turn. */
   readonly stoppedByUser?: boolean;
+  /** This turn was dispatched by the mate's Hub wake. */
+  readonly hubWake?: boolean;
 }
 
 export interface OwnRecapMessage {
@@ -79,15 +84,15 @@ export interface OwnRecapGroup {
   readonly sourceMessageId: string | null;
   readonly ended: readonly OwnRecapItem[];
   readonly open: readonly OwnRecapItem[];
-  /** The mate wrote a visible message in a turn that started after the last of these ended
-   * (so that turn's context already told it they had ended), or Synara wrote this group's own
-   * fallback message. */
+  /** A visible reply acknowledged this completion, or Synara wrote its fallback. */
   readonly spoken: boolean;
   /** The mate must say something this turn: nothing else for the request is still running, or
    * a task failed. Otherwise it may stay silent until the rest ends. */
   readonly mustSpeak: boolean;
   /** Recap turns already started for this set of ended tasks. */
   readonly attempt: number;
+  /** Request time of the latest attempt if it has no provider turn yet. */
+  readonly pendingStartAt: string | null;
   /** The user stopped one of this set's recap turns: no further turn and no fallback message. */
   readonly declined: boolean;
   /** The server should start a recap turn now. */
@@ -171,43 +176,24 @@ export function evaluateOwnTaskRecap(input: {
       input.recapMode === "task" ? `task:${item.id}` : `source:${item.sourceMessageId ?? item.id}`;
     groups.set(key, [...(groups.get(key) ?? []), item]);
   }
-  const turnStartMs = new Map(
-    input.turns.flatMap((turn) =>
-      turn.turnId === null ? [] : [[turn.turnId, time(turn.requestedAt)] as const],
-    ),
+  const turnsById = new Map(
+    input.turns.flatMap((turn) => (turn.turnId === null ? [] : [[turn.turnId, turn] as const])),
   );
-  // A recap turn's report names one group's tasks only, so its reply settles that group alone.
-  const recapMessageIdByTurn = new Map(
-    input.turns.flatMap((turn) =>
-      turn.turnId !== null && turn.pendingMessageId?.startsWith(OWN_RECAP_MESSAGE_PREFIX)
-        ? [[turn.turnId, turn.pendingMessageId] as const]
-        : [],
-    ),
-  );
-  const recapMessageIdOf = (message: OwnRecapMessage) =>
-    message.turnId !== null ? recapMessageIdByTurn.get(message.turnId) : undefined;
   // A fallback message describes only its own group too.
-  const visibleReplies = input.messages.filter(
-    (message) => isVisibleReply(message) && !isFallbackMessage(message),
-  );
-  // When the turn of each other visible reply started (the reply's own time when its turn is
-  // unknown): those turns had every finished group in their context.
-  const lastVisibleReplyMs = Math.max(
-    0,
-    ...visibleReplies
-      .filter((message) => recapMessageIdOf(message) === undefined)
-      .map((message) =>
-        Math.min(
-          time(message.createdAt),
-          (message.turnId !== null ? turnStartMs.get(message.turnId) : undefined) ??
-            time(message.createdAt),
-        ),
-      ),
-  );
-  const fallbackIds = new Set(
+  const visibleReplies = input.messages
+    .filter((message) => isVisibleReply(message) && !isFallbackMessage(message))
+    .map((message) => {
+      const turn = message.turnId === null ? undefined : turnsById.get(message.turnId);
+      const replyAt = Math.min(
+        time(message.createdAt),
+        time(turn?.requestedAt ?? message.createdAt),
+      );
+      return { turn, replyAt, text: message.text };
+    });
+  const fallbacks = new Map(
     input.messages.flatMap((message) =>
       message.id !== undefined && isFallbackMessage(message) && isVisibleReply(message)
-        ? [message.id]
+        ? [[message.id, time(message.createdAt)] as const]
         : [],
     ),
   );
@@ -222,20 +208,76 @@ export function evaluateOwnTaskRecap(input: {
     if (input.nowMs - lastEndedMs > maxAgeMs) continue;
     const open = items.filter((item) => OPEN_STATES.has(item.state));
     const sourceMessageId = ended[0]!.sourceMessageId;
-    // Each completion is its own set: a follow-up's new admission gives the task new recap ids.
-    const endedIds = ended.map((item) =>
+    const completionMs = Math.max(
+      ...ended.map((item) => time(item.workerCompletion?.at ?? item.updatedAt)),
+    );
+    const identitySince = ended.some((item) => item.workerCompletion)
+      ? completionMs
+      : Number.NEGATIVE_INFINITY;
+    const hasFallback = (id: string) => {
+      const writtenAt = fallbacks.get(id);
+      return writtenAt !== undefined && writtenAt >= identitySince;
+    };
+    const legacyEndedIds = ended.map((item) =>
       item.admittedAt ? `${item.id}@${item.admittedAt}` : item.id,
     );
+    const legacyPrefix = ownRecapMessageId({
+      sourceMessageId,
+      endedIds: legacyEndedIds,
+      attempt: 0,
+    }).slice(0, -1);
+    const legacyFallbackId = ownRecapFallbackMessageId({
+      sourceMessageId,
+      endedIds: legacyEndedIds,
+    });
+    // Continue an existing recap for this completion after an upgrade. History from an earlier
+    // turn of the same worker cannot settle its new work or consume its recap attempts.
+    const hasLegacyHistory =
+      hasFallback(legacyFallbackId) ||
+      input.turns.some(
+        (turn) =>
+          turn.pendingMessageId?.startsWith(legacyPrefix) &&
+          time(turn.requestedAt) >= identitySince,
+      );
+    const endedIds = hasLegacyHistory
+      ? legacyEndedIds
+      : ended.map((item, index) =>
+          item.workerCompletion
+            ? `${item.id}@turn:${item.workerCompletion.turnId}`
+            : legacyEndedIds[index]!,
+        );
     const attemptPrefix = ownRecapMessageId({ sourceMessageId, endedIds, attempt: 0 }).slice(0, -1);
-    const attempts = input.turns.filter((turn) => turn.pendingMessageId?.startsWith(attemptPrefix));
+    const attempts = input.turns.filter(
+      (turn) =>
+        turn.pendingMessageId?.startsWith(attemptPrefix) && time(turn.requestedAt) >= identitySince,
+    );
     const attempt = attempts.length;
+    const latest = input.turns.at(-1);
+    const pendingStartAt =
+      latest?.state === "pending" &&
+      latest.turnId === null &&
+      attempts.includes(latest) &&
+      input.sessionActiveTurnId === null
+        ? latest.requestedAt
+        : null;
     const declined = attempts.some((turn) => turn.stoppedByUser === true);
     const fallbackMessageId = ownRecapFallbackMessageId({ sourceMessageId, endedIds });
-    const recapReplied = visibleReplies.some((message) =>
-      recapMessageIdOf(message)?.startsWith(attemptPrefix),
-    );
-    const spoken =
-      lastVisibleReplyMs >= lastEndedMs || recapReplied || fallbackIds.has(fallbackMessageId);
+    const recapReplied = visibleReplies.some(({ turn, replyAt, text }) => {
+      // A dedicated recap answers only the group in its prompt.
+      const recapMessageId = turn?.pendingMessageId;
+      if (recapMessageId?.startsWith(OWN_RECAP_MESSAGE_PREFIX)) {
+        return replyAt >= identitySince && recapMessageId.startsWith(attemptPrefix);
+      }
+      if (replyAt < completionMs) return false;
+      if (turn?.hubWake) return true;
+      const links = new Set(
+        (text.match(/(?:https?:\/\/|thread:\/\/)[^\s<>()[\]"'`]+/gu) ?? []).map((link) =>
+          link.replace(/[,.;!?]+$/u, ""),
+        ),
+      );
+      return ended.every((item) => item.outcomeLinks?.some((link) => links.has(link)));
+    });
+    const spoken = recapReplied || hasFallback(fallbackMessageId);
     const failed = ended.some((item) => item.state === "failed");
     const mustSpeak = !spoken && !declined && (open.length === 0 || failed);
     const settled = mustSpeak && !busy && input.nowMs - lastEndedMs >= graceMs;
@@ -249,6 +291,7 @@ export function evaluateOwnTaskRecap(input: {
       spoken,
       mustSpeak,
       attempt,
+      pendingStartAt,
       declined,
       due,
       fallbackDue,

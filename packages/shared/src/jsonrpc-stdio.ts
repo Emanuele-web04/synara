@@ -456,11 +456,11 @@ export class JsonRpcStdioRequestRegistry {
 
     return new Promise<unknown>((resolve, reject) => {
       const timeout = setTimeout(() => {
-        this.pending.delete(key);
-        reject(this.timeoutError(method));
+        if (this.takePending(key, request)) reject(this.timeoutError(method));
       }, timeoutMs);
       timeout.unref?.();
-      this.pending.set(key, { method, timeout, resolve, reject });
+      const request = { method, timeout, resolve, reject };
+      this.pending.set(key, request);
       const message = {
         ...(this.includeJsonRpcVersion ? { jsonrpc: "2.0" as const } : {}),
         id,
@@ -468,10 +468,7 @@ export class JsonRpcStdioRequestRegistry {
         params,
       };
       const rejectPending = (cause: unknown) => {
-        const request = this.pending.get(key);
-        if (!request) return;
-        this.pending.delete(key);
-        clearTimeout(request.timeout);
+        if (!this.takePending(key, request)) return;
         reject(cause instanceof Error ? cause : new Error(String(cause)));
       };
       try {
@@ -482,13 +479,23 @@ export class JsonRpcStdioRequestRegistry {
     });
   }
 
-  /** Resolve a response. Returns false for an unknown or notification-shaped id. */
-  handleResponse(response: JsonRpcResponse): boolean {
-    const key = String(response.id);
+  // Wire responses carry only the id. Local callbacks also know their original
+  // request and must never retire a newer owner of the same id.
+  private takePending(
+    key: string,
+    owner?: JsonRpcPendingRequest,
+  ): JsonRpcPendingRequest | undefined {
     const request = this.pending.get(key);
-    if (!request) return false;
+    if (!request || (owner !== undefined && owner !== request)) return undefined;
     this.pending.delete(key);
     clearTimeout(request.timeout);
+    return request;
+  }
+
+  /** Resolve a response. Returns false for an unknown or notification-shaped id. */
+  handleResponse(response: JsonRpcResponse): boolean {
+    const request = this.takePending(String(response.id));
+    if (!request) return false;
     if (response.error !== undefined) {
       request.reject(
         this.responseError({

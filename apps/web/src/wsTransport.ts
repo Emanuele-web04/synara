@@ -11,9 +11,12 @@ import {
   trackProductAnalytics,
   trackReliabilityIssue,
 } from "./lib/productAnalytics";
+import { recordFeedbackError } from "./lib/feedbackLog";
+import { diagnosticIssueReason } from "@synara/shared/diagnosticIssue";
 import { recordRendererActivity, rendererRpcActivity } from "./lib/rendererErrorDiagnostics";
 
 import {
+  ALTO_ACCESS_ERROR_CODES,
   ORCHESTRATION_STREAM_OVERFLOW_CODE,
   ORCHESTRATION_WS_CHANNELS,
   ORCHESTRATION_WS_METHODS,
@@ -817,7 +820,7 @@ const STREAM_ADMISSION_ERROR_CODES = new Set([
   // stream for good; reconnecting the socket would only be refused again.
   TASKS_UNAVAILABLE_ERROR_CODE,
   "FEATURE_UNAVAILABLE",
-  "SUBSCRIPTION_REQUIRED",
+  ...Object.values(ALTO_ACCESS_ERROR_CODES),
 ]);
 
 const RESNAPSHOT_REQUIRED_ERROR_CODE = "ORCHESTRATION_RESNAPSHOT_REQUIRED";
@@ -1198,6 +1201,7 @@ export class WsTransport {
   private readonly explicitUrl: string | null;
   private readonly productTurns = new ProductTurnObserver();
   private readonly analyticsMode: "local" | "remote";
+  private readonly accessErrorListeners = new Map<WsPushChannel, Set<(error: unknown) => void>>();
   private readonly listeners = new Map<string, Set<(message: WsPush) => void>>();
   private readonly stateListeners = new Set<(state: WsTransportState) => void>();
   private readonly compatibilityListeners = new Set<(issue: WsCompatibilityError | null) => void>();
@@ -1345,7 +1349,11 @@ export class WsTransport {
   // held (latest snapshot plus the events after it) until the app's first matching subscribe
   // claims them; claimed items are delivered together in one task so the shell and the open
   // thread hydrate in a single render.
-  private shellPrefetch: { items: OrchestrationShellStreamItem[]; claimed: boolean } | null = null;
+  private shellPrefetch: {
+    items: OrchestrationShellStreamItem[];
+    claimed: boolean;
+    coalesceUntil?: number;
+  } | null = null;
   private threadPrefetch: {
     threadId: string;
     input: unknown;
@@ -1466,6 +1474,7 @@ export class WsTransport {
         });
       return result;
     } catch (error) {
+      recordFeedbackError(method, diagnosticIssueReason(error));
       if (activity) recordRendererActivity(activity, "failed");
       if (
         this.analyticsMode === "remote" &&
@@ -1523,11 +1532,7 @@ export class WsTransport {
     try {
       if (method === ORCHESTRATION_WS_METHODS.unsubscribeShell) {
         this.shellSubscribed = false;
-        this.shellPrefetch = null;
-        if (this.prefetchCoalesceTimer != null) {
-          window.clearTimeout(this.prefetchCoalesceTimer);
-          this.prefetchCoalesceTimer = null;
-        }
+        this.dropShellPrefetch();
         await awaitWithAbort(this.stopStream("orchestration.shell"), abortScope.signal);
         return undefined as T;
       }
@@ -1847,7 +1852,10 @@ export class WsTransport {
   subscribe<C extends WsPushChannel>(
     channel: C,
     listener: PushListener<C>,
-    options?: { readonly replayLatest?: boolean },
+    options?: {
+      readonly replayLatest?: boolean;
+      readonly onAccessError?: ((error: unknown) => void) | undefined;
+    },
   ): () => void {
     let channelListeners = this.listeners.get(channel);
     if (!channelListeners) {
@@ -1858,6 +1866,13 @@ export class WsTransport {
 
     const wrappedListener = (message: WsPush) => listener(message as WsPushMessage<C>);
     channelListeners.add(wrappedListener);
+    const onAccessError = options?.onAccessError;
+    if (onAccessError) {
+      const listeners =
+        this.accessErrorListeners.get(channel) ?? new Set<(error: unknown) => void>();
+      listeners.add(onAccessError);
+      this.accessErrorListeners.set(channel, listeners);
+    }
 
     if (options?.replayLatest) {
       const latest = this.latestPushByChannel.get(channel);
@@ -1865,6 +1880,7 @@ export class WsTransport {
     }
 
     return () => {
+      if (onAccessError) this.accessErrorListeners.get(channel)?.delete(onAccessError);
       channelListeners?.delete(wrappedListener);
       if (channelListeners?.size === 0) {
         this.listeners.delete(channel);
@@ -3041,6 +3057,9 @@ export class WsTransport {
       (event: OrchestrationShellStreamItem) => {
         const prefetch = this.shellPrefetch;
         if (prefetch) {
+          // The shell can arrive while the app bundle is still evaluating. That
+          // time already counts toward the wait for a matching thread snapshot.
+          prefetch.coalesceUntil ??= performance.now() + STARTUP_PREFETCH_COALESCE_WAIT_MS;
           if (event.kind === "snapshot") {
             prefetch.items = [event];
           } else if (prefetch.items.length < STARTUP_PREFETCH_MAX_HELD_ITEMS) {
@@ -3048,7 +3067,12 @@ export class WsTransport {
           } else {
             // Too much arrived before delivery: drop the held items and start over with a
             // fresh snapshot, as an explicit resubscribe would.
-            this.shellPrefetch = null;
+            this.dropShellPrefetch();
+            if (!prefetch.claimed) {
+              this.shellSubscribed = false;
+              void this.stopStream("orchestration.shell");
+              return;
+            }
             this.shellSnapshotDelivered = true;
             restartAfterOverflow();
             return;
@@ -3077,6 +3101,7 @@ export class WsTransport {
     if (this.disposed || this.shellSubscribed) return;
     this.shellSubscribed = true;
     this.shellPrefetch = { items: [], claimed: false };
+    const shell = this.shellPrefetch;
     this.resetStreamCapacityRetry("orchestration.shell");
     this.resetStreamCompletionRetry("orchestration.shell");
     let threadInput: unknown;
@@ -3091,9 +3116,7 @@ export class WsTransport {
         // A remembered thread the app does not open must not keep a stream lease.
         expiryTimer: window.setTimeout(() => {
           if (this.threadPrefetch?.threadId !== threadId || this.threadPrefetch.claimed) return;
-          this.dropThreadPrefetch();
-          this.threadSubscriptions.delete(threadId);
-          void this.stopStream(`orchestration.thread:${threadId}`);
+          this.releaseUnclaimedThreadPrefetch();
         }, STARTUP_THREAD_PREFETCH_EXPIRY_MS),
       };
     }
@@ -3107,8 +3130,14 @@ export class WsTransport {
         ]),
       )
       .catch(() => {
-        // The app's own subscribe calls start the streams normally.
-        this.resetStartupPrefetch();
+        // Failure of one speculative stream must not discard a claimed
+        // partner or reset a newer connection's startup buffers.
+        if (this.shellPrefetch === shell && !shell.claimed) {
+          this.dropShellPrefetch();
+          this.shellSubscribed = false;
+          void this.stopStream("orchestration.shell");
+        }
+        if (this.threadPrefetch?.input === threadInput) this.releaseUnclaimedThreadPrefetch();
       });
   }
 
@@ -3117,7 +3146,7 @@ export class WsTransport {
     const prefetch = this.shellPrefetch;
     if (!prefetch || prefetch.claimed) return false;
     if (!this.shellSubscribed || !this.streamCleanups.has("orchestration.shell")) {
-      this.shellPrefetch = null;
+      this.dropShellPrefetch();
       return false;
     }
     prefetch.claimed = true;
@@ -3155,21 +3184,42 @@ export class WsTransport {
     }
   }
 
+  private releaseUnclaimedThreadPrefetch(): void {
+    const prefetch = this.threadPrefetch;
+    if (!prefetch || prefetch.claimed) return;
+    this.dropThreadPrefetch();
+    this.threadSubscriptions.delete(prefetch.threadId);
+    void this.stopStream(`orchestration.thread:${prefetch.threadId}`);
+  }
+
   private resetStartupPrefetch(): void {
+    // Reconnect restores desired subscriptions. Speculative streams lose
+    // their expiry timer here and must not become permanent subscriptions.
+    if (this.shellPrefetch && !this.shellPrefetch.claimed) this.shellSubscribed = false;
+    this.releaseUnclaimedThreadPrefetch();
     this.clearPrefetchTimers();
     this.shellPrefetch = null;
     this.dropThreadPrefetch();
+  }
+
+  // The two startup snapshots wait for each other. Dropping either stream
+  // must release any buffered data for the surviving subscriber.
+  private dropShellPrefetch(): void {
+    this.shellPrefetch = null;
+    this.clearPrefetchTimers();
+    if (this.threadPrefetch?.claimed && this.threadPrefetch.items.length) {
+      this.schedulePrefetchDelivery();
+    }
   }
 
   private dropThreadPrefetch(): void {
     const prefetch = this.threadPrefetch;
     if (!prefetch) return;
     if (prefetch.expiryTimer != null) window.clearTimeout(prefetch.expiryTimer);
-    if (this.prefetchCoalesceTimer != null) {
-      window.clearTimeout(this.prefetchCoalesceTimer);
-      this.prefetchCoalesceTimer = null;
-    }
     this.threadPrefetch = null;
+    if (this.shellPrefetch?.claimed && this.shellPrefetch.items.length) {
+      this.schedulePrefetchDelivery();
+    }
   }
 
   // Claimed held items go out together on the next task: the app's shell and thread
@@ -3199,13 +3249,20 @@ export class WsTransport {
       shell.items.length > 0 &&
       thread?.claimed &&
       thread.items.length === 0 &&
+      // A restored local draft has no server detail snapshot to wait for.
+      !(
+        shell.items[0]?.kind === "snapshot" &&
+        shell.items[0].snapshot.threads?.some((row) => row.id === thread.threadId) === false
+      ) &&
       !force
     ) {
       if (this.prefetchCoalesceTimer == null) {
+        const remaining = (shell.coalesceUntil ?? 0) - performance.now();
+        if (remaining <= 0) return this.deliverClaimedPrefetches(true);
         this.prefetchCoalesceTimer = window.setTimeout(() => {
           this.prefetchCoalesceTimer = null;
           this.deliverClaimedPrefetches(true);
-        }, STARTUP_PREFETCH_COALESCE_WAIT_MS);
+        }, remaining);
       }
       return;
     }
@@ -3296,6 +3353,12 @@ export class WsTransport {
           } else if (prefetch.items.length < STARTUP_PREFETCH_MAX_HELD_ITEMS) {
             prefetch.items.push(event);
           } else {
+            // A speculative stream has no consumer yet. A later subscribe
+            // will request a fresh snapshot instead of missing this prefix.
+            if (!prefetch.claimed) {
+              this.releaseUnclaimedThreadPrefetch();
+              return;
+            }
             // Too much arrived before delivery: hand over what is held, then go live.
             const held = prefetch.items;
             this.dropThreadPrefetch();
@@ -3404,6 +3467,22 @@ export class WsTransport {
           }
           if (Exit.isFailure(exit)) {
             this.resetStreamRetries(key, "streamFailure");
+            // Deliver access changes even after the initial list succeeded. A local
+            // refusal must never reconnect other streams or replay a write.
+            const channel =
+              key === "mates.events"
+                ? WS_CHANNELS.matesEvent
+                : key === "inbox.recaps.events"
+                  ? WS_CHANNELS.inboxRecapsEvent
+                  : null;
+            if (channel) {
+              const code = getStreamFailureCode(exit.cause);
+              if (Object.values(ALTO_ACCESS_ERROR_CODES).some((value) => value === code)) {
+                const error = Cause.squash(exit.cause);
+                for (const notify of this.accessErrorListeners.get(channel) ?? []) notify(error);
+                return;
+              }
+            }
           }
           if (restart && Exit.isFailure(exit)) {
             const admissionRetry = resolveStreamAdmissionRetry(

@@ -260,7 +260,7 @@ describe("ChatRecapService", () => {
 
   it("without Alto writes nothing and refuses every read", async () => {
     const harness = makeHarness();
-    const noAlto = { hasAccess: Effect.succeed(false) };
+    const noAlto = { access: Effect.succeed("not-subscribed" as const) };
     const error = await harness
       .run((service) => service.list({}), noAlto)
       .catch((cause: unknown) => cause);
@@ -296,7 +296,8 @@ describe("ChatRecapService", () => {
         },
       },
     );
-    expect(error).toMatchObject({ code: "subscription-required" });
+    // A revocation signal without an authoritative plan must not request payment.
+    expect(error).toMatchObject({ code: "billing-unavailable" });
   });
 });
 

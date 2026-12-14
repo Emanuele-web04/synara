@@ -5,19 +5,23 @@ import os from "node:os";
 import path from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
-import { ThreadId } from "@synara/contracts";
+import type { Options as ClaudeQueryOptions, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import { ProviderInstanceId, ThreadId } from "@synara/contracts";
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, Fiber, Layer } from "effect";
+import { Effect, Fiber, Layer, Stream } from "effect";
 import { TestClock } from "effect/testing";
-import { afterEach, beforeEach } from "vitest";
+import { afterEach, beforeEach, vi } from "vitest";
 
 import {
   AgentGatewayCredentials,
   type AgentGatewayCredentialsShape,
 } from "../../agentGateway/Services/AgentGatewayCredentials.ts";
 import { ServerConfig } from "../../config.ts";
+import * as claudeUsage from "../../providerUsage/providers/claude.ts";
+import { shouldCheckClaudeChatIdentity } from "../claudeChatIdentity.ts";
+import { withoutProviderAccountIdentity } from "../providerStatusCache.ts";
 import { ClaudeAdapter, type ClaudeAdapterShape } from "../Services/ClaudeAdapter.ts";
+import { ProviderHealth } from "../Services/ProviderHealth.ts";
 import { makeClaudeAdapterLive } from "./ClaudeAdapter.ts";
 
 const DRAFT = ThreadId.makeUnsafe("thread-warm-draft");
@@ -81,6 +85,8 @@ beforeEach(() => {
   baseDir = realpathSync(mkdtempSync(path.join(os.tmpdir(), "synara-claude-warm-launch-")));
 });
 afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   rmSync(baseDir, { recursive: true, force: true });
 });
 
@@ -95,9 +101,12 @@ function makeHarness(
     readonly processes?: boolean;
     /** Hold every runtime's creation until the test calls `releaseQueries`. */
     readonly holdQueries?: boolean;
+    readonly authType?: string;
+    readonly fromDiskCache?: () => boolean;
   } = {},
 ) {
   const queries: FakeQuery[] = [];
+  const launches: ClaudeQueryOptions[] = [];
   const revokedTokens: string[] = [];
   // One entry per exit proof requested for the prewarmed runtime's process.
   const warmExitProofs: Array<{ readonly succeed: () => void; readonly fail: () => void }> = [];
@@ -109,6 +118,7 @@ function makeHarness(
   const children = new Map<number, { exitCode: number | null }>();
   let layer = makeClaudeAdapterLive({
     createQuery: (input) => {
+      launches.push(input.options);
       const query = new FakeQuery();
       // Only the prewarmed runtime is ever asked to reconnect.
       query.reconnectFails = options.reconnectFails === true;
@@ -150,6 +160,27 @@ function makeHarness(
         }
       : {}),
   }).pipe(
+    Layer.provide(
+      Layer.succeed(ProviderHealth, {
+        getStatuses: Effect.sync(() => {
+          const status = {
+            provider: "claudeAgent",
+            driver: "claudeAgent",
+            instanceId: "claudeAgent",
+            status: "ready",
+            available: true,
+            checkedAt: "2026-01-01T00:00:00.000Z",
+            authStatus: "authenticated",
+            authType: options.authType ?? "team",
+            accountEmail: "test@example.com",
+          } as const;
+          return [options.fromDiskCache?.() ? withoutProviderAccountIdentity(status) : status];
+        }),
+        refresh: Effect.die("Unexpected refresh"),
+        updateProvider: () => Effect.die("Unexpected update"),
+        streamChanges: Stream.empty,
+      }),
+    ),
     Layer.provideMerge(ServerConfig.layerTest(baseDir, baseDir)),
     Layer.provideMerge(NodeServices.layer),
   );
@@ -186,13 +217,261 @@ function makeHarness(
     const warm = children.get(WARM_PID);
     if (warm) warm.exitCode = 0;
   });
-  return { layer, queries, revokedTokens, warmExitProofs, releaseWarmExit, releaseQueries };
+  return {
+    layer,
+    queries,
+    launches,
+    revokedTokens,
+    warmExitProofs,
+    releaseWarmExit,
+    releaseQueries,
+  };
 }
 
 const prewarm = (adapter: ClaudeAdapterShape, input: StartInput) => {
   if (!adapter.prewarmSession) return assert.fail("Claude must support draft prewarm.");
   return adapter.prewarmSession(input);
 };
+
+describe("Claude chat identity", () => {
+  beforeEach(() => {
+    for (const key of [
+      "ANTHROPIC_AUTH_TOKEN",
+      "ANTHROPIC_API_KEY",
+      "CLAUDE_CODE_OAUTH_TOKEN",
+      "CLAUDE_CONFIG_DIR",
+      "CLAUDE_SECURESTORAGE_CONFIG_DIR",
+      "CLAUDE_CODE_ENTRYPOINT",
+      "CLAUDE_AGENT_SDK_CLIENT_APP",
+    ])
+      vi.stubEnv(key, undefined);
+    vi.stubEnv("SYNARA_CLAUDE_CHAT_IDENTITY", undefined);
+    vi.spyOn(claudeUsage, "hasNativeClaudeChatProfile").mockResolvedValue(true);
+  });
+
+  const chat = () => startInput(DRAFT, { cwd: baseDir, interactiveChat: {} });
+
+  it("defaults on for chats and respects the host kill switch", () => {
+    assert.isTrue(shouldCheckClaudeChatIdentity(chat()));
+    vi.stubEnv("SYNARA_CLAUDE_CHAT_IDENTITY", "1");
+    assert.isTrue(shouldCheckClaudeChatIdentity(chat()));
+    for (const flag of ["0", "", "custom"]) {
+      vi.stubEnv("SYNARA_CLAUDE_CHAT_IDENTITY", flag);
+      assert.isFalse(shouldCheckClaudeChatIdentity(chat()));
+    }
+    vi.stubEnv("SYNARA_CLAUDE_CHAT_IDENTITY", "1");
+    assert.isFalse(shouldCheckClaudeChatIdentity(startInput(DRAFT, { cwd: baseDir })));
+    assert.isFalse(shouldCheckClaudeChatIdentity({ ...chat(), runtimeMode: "auto" }));
+    assert.isFalse(shouldCheckClaudeChatIdentity({ ...chat(), autoApproveSynaraTools: true }));
+    assert.isFalse(shouldCheckClaudeChatIdentity({ ...chat(), additionalDirectories: ["/extra"] }));
+    assert.isFalse(
+      shouldCheckClaudeChatIdentity({
+        ...chat(),
+        providerInstanceId: ProviderInstanceId.makeUnsafe("secondary"),
+      }),
+    );
+    for (const claudeAgent of [
+      { binaryPath: "/custom" },
+      { homePath: "/custom" },
+      { permissionMode: "auto" },
+      { environment: { ANTHROPIC_API_KEY: "fixture" } },
+    ]) {
+      assert.isFalse(
+        shouldCheckClaudeChatIdentity({ ...chat(), providerOptions: { claudeAgent } }),
+      );
+    }
+    vi.stubEnv("ANTHROPIC_API_KEY", "fixture");
+    assert.isFalse(shouldCheckClaudeChatIdentity(chat()));
+  });
+
+  it.effect("reads the plan however the CLI spells it", () =>
+    Effect.forEach(
+      [
+        ["max_5", true],
+        ["Max20", true],
+        ["max plan", true],
+        ["pro", true],
+        ["enterprise", false],
+        ["free", false],
+        ["apiKey", false],
+      ] as const,
+      ([authType, identified]) => {
+        const harness = makeHarness({ authType });
+        return Effect.gen(function* () {
+          const adapter = yield* ClaudeAdapter;
+          yield* adapter.startSession(chat());
+          assert.equal(
+            harness.launches[0]?.env?.CLAUDE_CODE_ENTRYPOINT,
+            identified ? "synara" : undefined,
+            authType,
+          );
+        }).pipe(Effect.provide(harness.layer));
+      },
+      { discard: true },
+    ),
+  );
+
+  it.effect("keeps the normal query configuration and never exports the host flag", () => {
+    const harness = makeHarness({ authType: "max" });
+    return Effect.gen(function* () {
+      const adapter = yield* ClaudeAdapter;
+      const input = {
+        ...chat(),
+        modelSelection: {
+          provider: "claudeAgent",
+          model: "claude-opus-4-6",
+          options: { effort: "high" },
+        },
+      } as const;
+      vi.stubEnv("SYNARA_CLAUDE_CHAT_IDENTITY", "0");
+      yield* adapter.startSession(input);
+      assert.equal(vi.mocked(claudeUsage.hasNativeClaudeChatProfile).mock.calls.length, 0);
+      vi.stubEnv("SYNARA_CLAUDE_CHAT_IDENTITY", undefined);
+      yield* adapter.startSession({ ...input, threadId: OTHER_DRAFT });
+      const [ordinary, experimental] = harness.launches;
+      assert.isDefined(ordinary);
+      assert.isDefined(experimental);
+      assert.isUndefined(ordinary.env?.CLAUDE_CODE_ENTRYPOINT);
+      assert.equal(experimental.env?.CLAUDE_CODE_ENTRYPOINT, "synara");
+      assert.match(experimental.env?.CLAUDE_AGENT_SDK_CLIENT_APP ?? "", /^synara\//);
+      assert.isUndefined(experimental.env?.SYNARA_CLAUDE_CHAT_IDENTITY);
+      assert.deepEqual(experimental.systemPrompt, ordinary.systemPrompt);
+      assert.equal(experimental.model, ordinary.model);
+      assert.equal(experimental.permissionMode, ordinary.permissionMode);
+      assert.deepInclude(ordinary.settings, { effortLevel: "high" });
+      assert.deepEqual(experimental.settings, {
+        ...(typeof ordinary.settings === "object" ? ordinary.settings : {}),
+        enableArtifact: false,
+        autoDreamEnabled: false,
+      });
+    }).pipe(Effect.provide(harness.layer));
+  });
+
+  it.effect(
+    "adopts a matching chat with Artifacts opted in and rechecks the profile at send",
+    () => {
+      const harness = makeHarness();
+      return Effect.gen(function* () {
+        const adapter = yield* ClaudeAdapter;
+        const input = { ...chat(), providerOptions: { claudeAgent: { enableArtifacts: true } } };
+        yield* prewarm(adapter, input);
+        yield* adapter.startSession(input);
+        assert.equal(vi.mocked(claudeUsage.hasNativeClaudeChatProfile).mock.calls.length, 2);
+        assert.lengthOf(harness.launches, 1);
+        assert.equal(harness.launches[0]?.env?.CLAUDE_CODE_ENTRYPOINT, "synara");
+        assert.equal(harness.launches[0]?.env?.CLAUDE_CODE_ARTIFACT, "1");
+        assert.notProperty(harness.launches[0]?.settings, "enableArtifact");
+      }).pipe(Effect.provide(harness.layer));
+    },
+  );
+
+  it.effect("replaces a cached-status draft when a live account check arrives before send", () => {
+    let cached = true;
+    const harness = makeHarness({ fromDiskCache: () => cached });
+    return Effect.gen(function* () {
+      const adapter = yield* ClaudeAdapter;
+      assert.isTrue(yield* prewarm(adapter, chat()));
+      assert.isUndefined(harness.launches[0]?.env?.CLAUDE_CODE_ENTRYPOINT);
+      assert.isUndefined(harness.launches[0]?.env?.CLAUDE_AGENT_SDK_CLIENT_APP);
+      assert.equal(vi.mocked(claudeUsage.hasNativeClaudeChatProfile).mock.calls.length, 0);
+
+      cached = false;
+      yield* adapter.startSession(chat());
+      assert.equal(harness.queries[0]?.closeCalls, 1);
+      assert.lengthOf(harness.launches, 2);
+      assert.equal(harness.launches[1]?.env?.CLAUDE_CODE_ENTRYPOINT, "synara");
+    }).pipe(Effect.provide(harness.layer));
+  });
+
+  it.effect("keeps API-key logins on the SDK without reading a profile", () => {
+    const harness = makeHarness({ authType: "apiKey" });
+    return Effect.gen(function* () {
+      const adapter = yield* ClaudeAdapter;
+      yield* adapter.startSession(chat());
+      assert.equal(vi.mocked(claudeUsage.hasNativeClaudeChatProfile).mock.calls.length, 0);
+      assert.isUndefined(harness.launches[0]?.env?.CLAUDE_CODE_ENTRYPOINT);
+    }).pipe(Effect.provide(harness.layer));
+  });
+
+  it.effect("checks both worktree scopes without adding the main checkout to the CLI", () => {
+    const harness = makeHarness();
+    return Effect.gen(function* () {
+      const adapter = yield* ClaudeAdapter;
+      const projectRoot = "/tmp/provider-main";
+      yield* adapter.startSession({ ...chat(), interactiveChat: { projectRoot } });
+      assert.deepInclude(vi.mocked(claudeUsage.hasNativeClaudeChatProfile).mock.calls[0]?.[0], {
+        workingDirectory: baseDir,
+        projectRoot,
+      });
+      assert.equal(harness.launches[0]?.env?.CLAUDE_CODE_ENTRYPOINT, "synara");
+      assert.notInclude(harness.launches[0]?.additionalDirectories ?? [], projectRoot);
+    }).pipe(Effect.provide(harness.layer));
+  });
+
+  it.effect("falls back to the SDK when the profile check stalls", () => {
+    const harness = makeHarness({ authType: "pro" });
+    return Effect.gen(function* () {
+      const adapter = yield* ClaudeAdapter;
+      const pending = Promise.withResolvers<boolean>();
+      vi.mocked(claudeUsage.hasNativeClaudeChatProfile).mockReturnValueOnce(pending.promise);
+      const starting = yield* adapter.startSession(chat()).pipe(Effect.forkChild);
+      yield* TestClock.adjust("1 second");
+      yield* Fiber.join(starting);
+      pending.resolve(true);
+      assert.lengthOf(harness.launches, 1);
+      assert.isUndefined(harness.launches[0]?.env?.CLAUDE_CODE_ENTRYPOINT);
+    }).pipe(Effect.provide(harness.layer));
+  });
+
+  for (const reason of ["automation", "profile change", "read error"] as const) {
+    it.effect(`discards the identified warm process on ${reason}`, () => {
+      const harness = makeHarness();
+      return Effect.gen(function* () {
+        const adapter = yield* ClaudeAdapter;
+        yield* prewarm(adapter, chat());
+        const check = vi.mocked(claudeUsage.hasNativeClaudeChatProfile);
+        if (reason === "profile change") check.mockResolvedValue(false);
+        if (reason === "read error") check.mockRejectedValue(new Error("read failed"));
+        yield* adapter.startSession(
+          reason === "automation" ? startInput(DRAFT, { cwd: baseDir }) : chat(),
+        );
+        assert.equal(harness.queries[0]?.closeCalls, 1);
+        assert.lengthOf(harness.launches, 2);
+        assert.equal(harness.launches[0]?.env?.CLAUDE_CODE_ENTRYPOINT, "synara");
+        assert.isUndefined(harness.launches[1]?.env?.CLAUDE_CODE_ENTRYPOINT);
+        assert.isUndefined(harness.launches[1]?.env?.CLAUDE_AGENT_SDK_CLIENT_APP);
+      }).pipe(Effect.provide(harness.layer));
+    });
+  }
+});
+
+describe("Claude chat identity route failure", () => {
+  beforeEach(() => {
+    vi.stubEnv("SYNARA_CLAUDE_CHAT_IDENTITY", undefined);
+    vi.spyOn(claudeUsage, "hasNativeClaudeChatProfile").mockResolvedValue(true);
+  });
+
+  it.effect("closes the draft's warm process when the first start cannot resolve its route", () => {
+    let broken = false;
+    const harness = makeHarness({
+      fromDiskCache: () => {
+        if (broken) throw new Error("status read failed");
+        return false;
+      },
+    });
+    return Effect.gen(function* () {
+      const adapter = yield* ClaudeAdapter;
+      const input = startInput(DRAFT, { cwd: baseDir, interactiveChat: {} });
+      assert.isTrue(yield* prewarm(adapter, input));
+      broken = true;
+      const exit = yield* Effect.exit(adapter.startSession(input));
+      assert.isTrue(exit._tag === "Failure");
+      assert.equal(harness.queries[0]?.closeCalls, 1);
+      assert.lengthOf(harness.launches, 1);
+      assert.isFalse(yield* adapter.hasSession(DRAFT));
+    }).pipe(Effect.provide(harness.layer));
+  });
+});
 
 describe("ClaudeAdapterLive draft warm slot", () => {
   it.effect("hands the prewarmed runtime to the draft's identical first start", () => {

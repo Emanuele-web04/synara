@@ -1,7 +1,6 @@
 // FILE: ComposerStopButton.tsx
-// Purpose: The composer's Stop: the prominent filled circle with a small square, shared by the
-//          composer footer (stop generation) and the Mates sidebar's Stop all, which renders it
-//          as a span inside its own row button (`render`).
+// Purpose: The composer's Stop: the prominent filled circle with a small square in the
+//          composer footer (stop generation); `render` lets a caller draw it inside its own button.
 // Layer: Chat composer UI
 // Exports: ComposerStopButton
 

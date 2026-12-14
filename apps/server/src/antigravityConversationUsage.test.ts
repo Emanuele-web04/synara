@@ -14,6 +14,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   antigravityConversationsDirectory,
   antigravityRateModel,
+  antigravityUsageModel,
   readAntigravityConversation,
 } from "./antigravityConversationUsage";
 import { defaultTranscriptRoots, makeTranscriptUsageReader } from "./transcriptUsage";
@@ -309,6 +310,8 @@ describe("readAntigravityConversation", () => {
 
 describe("antigravityRateModel", () => {
   it("prices effort and routing variants as their model", () => {
+    expect(antigravityUsageModel("Gemini 4 Neon")).toBe("gemini-4-neon");
+    expect(antigravityRateModel("gemini-4-hydrogen-tiered-high")).toBe("gemini-4-hydrogen");
     expect(antigravityRateModel("gemini-3.8-flash-high")).toBe("gemini-3.8-flash");
     expect(antigravityRateModel("gemini-pro-orchestrator-neon")).toBe("gemini-4-neon");
     expect(antigravityRateModel("gemini-3.1-pro")).toBe("gemini-3.1-pro-preview");

@@ -17,7 +17,7 @@ function rowTime(row: MateThreadRow, entryAt: ReadonlyMap<string, string>): numb
       ? row.message.createdAt
       : row.kind === "earlier"
         ? (row.rows[0]?.message.createdAt ?? null)
-        : row.kind === "from"
+        : row.kind === "from" || row.kind === "artifact"
           ? row.at
           : row.kind === "failure" || row.kind === "system"
             ? row.entry.createdAt

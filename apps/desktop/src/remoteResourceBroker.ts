@@ -209,7 +209,8 @@ export function registerRemoteResourceBroker(options: {
       const cors = {
         "Access-Control-Allow-Origin": origin(options.trustedOrigin()),
         "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-        "Access-Control-Allow-Headers": "Content-Type, Range",
+        "Access-Control-Allow-Headers": "Content-Type, Range, If-Range",
+        "Access-Control-Expose-Headers": "ETag, Accept-Ranges, Content-Range",
         "Access-Control-Allow-Credentials": "true",
         "Cache-Control": "no-store",
       };
@@ -225,7 +226,7 @@ export function registerRemoteResourceBroker(options: {
       );
       url.searchParams.set("reference", JSON.stringify(handle.reference));
       const headers = new Headers({ authorization: `Bearer ${token}` });
-      for (const key of ["range", "content-type", "content-length"]) {
+      for (const key of ["range", "if-range", "content-type", "content-length"]) {
         const value = request.headers.get(key);
         if (value) headers.set(key, value);
       }
@@ -243,6 +244,7 @@ export function registerRemoteResourceBroker(options: {
         "content-length",
         "content-range",
         "accept-ranges",
+        "etag",
         "content-disposition",
         "content-security-policy",
         "x-content-type-options",

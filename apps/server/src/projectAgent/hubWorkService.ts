@@ -3,6 +3,7 @@ import {
   DEFAULT_PROJECT_AGENT_LIMITS,
   HubWorkProgress,
   HubWorkRecord,
+  MessageId,
   hubWorkItem,
   type HubWorkItem,
   type HubWorkProgressStep,
@@ -81,6 +82,10 @@ export interface HubWorkService {
     projectId: ProjectId,
   ) => Effect.Effect<HubWorkRecord | null, ProjectAgentServiceError>;
   readonly reconcile: (projectId: ProjectId) => Effect.Effect<void, ProjectAgentServiceError>;
+  /**
+   * Reserves the worker's slot until a follow-up is safe to reconcile.
+   * Only threads outside Hub work return without an admission.
+   */
   readonly admitFollowup: (input: {
     readonly threadId: ThreadId;
     readonly commandId: string;
@@ -134,6 +139,12 @@ const serviceError = (cause: unknown) =>
             : undefined,
         cause,
       });
+const retryAdmissionWrite = {
+  times: 3,
+  while: (error: ProjectAgentServiceError) =>
+    error.cause instanceof HubWorkRepositoryError && error.cause.code === "conflict",
+};
+
 const inactiveStates = new Set<HubWorkState>([
   "queued",
   "idle",
@@ -191,7 +202,10 @@ export function makeHubWorkService(dependencies: HubWorkDependencies): HubWorkSe
       })
       .pipe(Effect.mapError(serviceError), Effect.tap(notify));
 
-  const restoreFollowupAdmission = (record: HubWorkRecord) =>
+  const restoreFollowupAdmission = (
+    record: HubWorkRecord,
+    overlappingFollowups = record.overlappingFollowups,
+  ) =>
     save(record, {
       state: record.admissionPreviousState ?? "idle",
       slotHeld: record.admissionPreviousSlotHeld,
@@ -200,6 +214,7 @@ export function makeHubWorkService(dependencies: HubWorkDependencies): HubWorkSe
       admissionMessageId: null,
       admissionPreviousState: null,
       admissionPreviousSlotHeld: false,
+      ...(overlappingFollowups ? { overlappingFollowups } : {}),
     });
 
   const assertProject = (projectId: ProjectId, principal: ProjectAgentPrincipal) => {
@@ -450,6 +465,11 @@ export function makeHubWorkService(dependencies: HubWorkDependencies): HubWorkSe
           targetProjectId: record.targetProjectId,
         });
         if (record.admissionCommandId === input.commandId) return record;
+        const replay = record.overlappingFollowups?.find(
+          (item) => item.commandId === input.commandId,
+        );
+        if (replay)
+          return { ...record, admissionCommandId: replay.commandId, admittedAt: replay.admittedAt };
         if (dependencies.assertMayAdmitFollowup) {
           yield* dependencies.assertMayAdmitFollowup(record.projectId);
         }
@@ -457,21 +477,54 @@ export function makeHubWorkService(dependencies: HubWorkDependencies): HubWorkSe
         if (!admitted) {
           const current = yield* repository.get(record.id).pipe(Effect.mapError(serviceError));
           if (current?.admissionCommandId === input.commandId) return current;
+          const overlaps = current?.overlappingFollowups ?? [];
+          const replay = overlaps.find((item) => item.commandId === input.commandId);
+          if (current && replay)
+            return {
+              ...current,
+              admissionCommandId: replay.commandId,
+              admittedAt: replay.admittedAt,
+            };
+          if (
+            dependencies.commandReceipts &&
+            dependencies.messages &&
+            current?.state === "starting" &&
+            current.slotHeld &&
+            current.admissionPreviousSlotHeld &&
+            current.admissionCommandId !== null &&
+            current.workerThreadId === input.threadId
+          ) {
+            // Every in-flight send holds the same slot even after the preceding turn settles.
+            const commandId = CommandId.makeUnsafe(input.commandId);
+            const admittedAt = new Date().toISOString();
+            const saved = yield* save(current, {
+              overlappingFollowups: [
+                ...overlaps,
+                { commandId, admittedAt, messageId: MessageId.makeUnsafe(input.messageId) },
+              ],
+            });
+            return { ...saved, admissionCommandId: commandId, admittedAt };
+          }
           return yield* Effect.fail(
             fail("All hub worker slots are busy. Try again when a worker finishes.", "limit"),
           );
         }
         yield* notify(admitted);
         return admitted;
-      }),
+      }).pipe(Effect.retry(retryAdmissionWrite)),
 
     releaseFailedFollowup: (input) =>
       Effect.gen(function* () {
         const record = yield* requireRecord(input.workItemId);
+        const overlaps = record.overlappingFollowups ?? [];
+        const extra = overlaps.find(
+          (item) => item.commandId === input.commandId && item.admittedAt === input.admittedAt,
+        );
         if (
-          record.state !== "starting" ||
-          record.admissionCommandId !== input.commandId ||
-          record.admittedAt !== input.admittedAt
+          !extra &&
+          (record.state !== "starting" ||
+            record.admissionCommandId !== input.commandId ||
+            record.admittedAt !== input.admittedAt)
         )
           return;
         if (dependencies.commandReceipts) {
@@ -480,23 +533,40 @@ export function makeHubWorkService(dependencies: HubWorkDependencies): HubWorkSe
             .pipe(Effect.mapError(serviceError));
           if (Option.isSome(receipt) && receipt.value.status === "accepted") return;
         }
-        yield* restoreFollowupAdmission(record);
-      }),
+        if (extra) {
+          yield* save(record, { overlappingFollowups: overlaps.filter((item) => item !== extra) });
+        } else {
+          yield* restoreFollowupAdmission(record);
+        }
+      }).pipe(Effect.retry(retryAdmissionWrite)),
 
     recoverFollowupAdmissions: (projectId) =>
       Effect.gen(function* () {
-        if (!isServerGroupsEnabled() || !dependencies.commandReceipts) return;
+        const receipts = dependencies.commandReceipts;
+        if (!isServerGroupsEnabled() || !receipts) return;
         yield* requireConfig(projectId);
         const records = yield* repository.list(projectId).pipe(Effect.mapError(serviceError));
         for (const record of records) {
-          if (record.state !== "starting" || !record.workerThreadId || !record.admissionCommandId)
-            continue;
-          const receipt = yield* dependencies.commandReceipts
-            .getByCommandId({ commandId: CommandId.makeUnsafe(record.admissionCommandId) })
-            .pipe(Effect.mapError(serviceError));
-          if (Option.isNone(receipt) || receipt.value.status === "rejected") {
-            yield* restoreFollowupAdmission(record);
+          if (!record.workerThreadId) continue;
+          const overlaps = record.overlappingFollowups ?? [];
+          const keep = yield* Effect.filter(overlaps, ({ commandId }) =>
+            receipts.getByCommandId({ commandId }).pipe(
+              Effect.mapError(serviceError),
+              Effect.map(
+                (receipt) => Option.isSome(receipt) && receipt.value.status === "accepted",
+              ),
+            ),
+          );
+          if (record.state === "starting" && record.admissionCommandId) {
+            const receipt = yield* receipts
+              .getByCommandId({ commandId: CommandId.makeUnsafe(record.admissionCommandId) })
+              .pipe(Effect.mapError(serviceError));
+            if (Option.isNone(receipt) || receipt.value.status === "rejected") {
+              yield* restoreFollowupAdmission(record, keep);
+              continue;
+            }
           }
+          if (keep.length !== overlaps.length) yield* save(record, { overlappingFollowups: keep });
         }
       }),
 
@@ -528,16 +598,15 @@ export function makeHubWorkService(dependencies: HubWorkDependencies): HubWorkSe
               );
           }
         }
-        if (!dependencies.snapshotQuery || !dependencies.queuedTurnPromotions) return;
+        const { snapshotQuery, queuedTurnPromotions: turnPromotions } = dependencies;
+        if (!snapshotQuery || !turnPromotions) return;
         const mapped = records.filter((record) => record.workerThreadId !== null);
         if (mapped.length === 0) return;
-        const shells = yield* dependencies.snapshotQuery
+        const shells = yield* snapshotQuery
           .getThreadShellsByIds(mapped.map((record) => record.workerThreadId!))
           .pipe(Effect.mapError(serviceError));
         const pending = new Set(
-          yield* dependencies.queuedTurnPromotions.listPendingThreadIds.pipe(
-            Effect.mapError(serviceError),
-          ),
+          yield* turnPromotions.listPendingThreadIds.pipe(Effect.mapError(serviceError)),
         );
         const workers = yield* projectAgentRepository
           .listManagedWorkers(projectId)
@@ -568,13 +637,63 @@ export function makeHubWorkService(dependencies: HubWorkDependencies): HubWorkSe
                   })
                   .pipe(Effect.mapError(serviceError), Effect.map(Option.getOrNull))
               : null;
-          const update = resolveHubWorkLifecycle({
+          const lifecycle = {
             record,
             shell: shellById.get(record.workerThreadId!) ?? null,
             worker: workerById.get(record.workerThreadId!) ?? null,
             hasPendingTurn: pending.has(record.workerThreadId!),
             admissionMessage,
-          });
+          };
+          let update = resolveHubWorkLifecycle(lifecycle);
+          const overlaps = record.overlappingFollowups ?? [];
+          const receipts = dependencies.commandReceipts;
+          if (update?.slotHeld === false && overlaps.length && receipts) {
+            if (record.state !== "cancelled" && lifecycle.shell?.archivedAt === null) {
+              const settled = yield* Effect.gen(function* () {
+                const accepted: (typeof overlaps)[number][] = [];
+                for (const admission of overlaps) {
+                  const receipt = yield* receipts
+                    .getByCommandId({ commandId: admission.commandId })
+                    .pipe(Effect.mapError(serviceError));
+                  if (Option.isNone(receipt)) return false;
+                  if (receipt.value.status === "accepted") accepted.push(admission);
+                }
+                if (accepted.length) {
+                  // Observe the thread after the receipt reads. A send may commit after the scan's snapshot.
+                  const pendingThreads = yield* turnPromotions.listPendingThreadIds.pipe(
+                    Effect.mapError(serviceError),
+                  );
+                  const [shell] = yield* snapshotQuery
+                    .getThreadShellsByIds([record.workerThreadId!])
+                    .pipe(Effect.mapError(serviceError));
+                  for (const admission of accepted) {
+                    const message = dependencies.messages
+                      ? yield* dependencies.messages
+                          .getByThreadAndMessageId({
+                            threadId: record.workerThreadId!,
+                            messageId: admission.messageId,
+                          })
+                          .pipe(Effect.mapError(serviceError), Effect.map(Option.getOrNull))
+                      : null;
+                    if (!message) return false;
+                    if (
+                      resolveHubWorkLifecycle({
+                        ...lifecycle,
+                        shell: shell ?? null,
+                        hasPendingTurn: pendingThreads.includes(record.workerThreadId!),
+                        record: { ...record, admittedAt: admission.admittedAt },
+                        admissionMessage: message,
+                      })?.slotHeld !== false
+                    )
+                      return false;
+                  }
+                }
+                return true;
+              });
+              if (!settled) continue;
+            }
+            update = { ...update, overlappingFollowups: [] };
+          }
           if (
             update &&
             Object.entries(update).some(

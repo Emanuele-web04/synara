@@ -17,13 +17,14 @@ import { resolveSubagentOpenPlan, type SubagentOpenPlan } from "./openSubagentTh
 export function useOpenSubagentThread(input: {
   /** The chat whose surface opens the thread. */
   hostThreadId: ThreadId | null;
+  hubMemberIds?: ReadonlySet<ThreadId> | undefined;
   /** The split view on screen (the route's `splitViewId`), if any. */
   splitViewId: string | null;
   /** Plain navigation for threads that are not subagents (defaults to the chat route). */
   onNavigate?: ((threadId: ThreadId) => void) | undefined;
 }): (threadId: ThreadId) => SubagentOpenPlan["kind"] {
   const navigate = useNavigate();
-  const { hostThreadId, splitViewId: routeSplitViewId, onNavigate } = input;
+  const { hubMemberIds, hostThreadId, splitViewId: routeSplitViewId, onNavigate } = input;
 
   return useCallback(
     (threadId: ThreadId) => {
@@ -34,6 +35,7 @@ export function useOpenSubagentThread(input: {
       const shells = useStore.getState().threadShellById;
       const plan = resolveSubagentOpenPlan({
         targetThreadId: threadId,
+        hubMemberIds,
         hostThreadId,
         splitView,
         readThread: (id) => {
@@ -111,6 +113,6 @@ export function useOpenSubagentThread(input: {
         }
       }
     },
-    [hostThreadId, navigate, onNavigate, routeSplitViewId],
+    [hubMemberIds, hostThreadId, navigate, onNavigate, routeSplitViewId],
   );
 }

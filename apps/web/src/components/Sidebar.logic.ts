@@ -9,10 +9,15 @@ import {
   type SpaceId,
   type ThreadId,
 } from "@synara/contracts";
-import { isGroupThreadRoute } from "./SidebarGroupsSurface.logic";
+import { isGroupThreadRoute, isMateTaskThread } from "./SidebarGroupsSurface.logic";
 import { isSidechatThread } from "@synara/shared/sidechatThread";
 import { t } from "~/i18n";
-import { collectSubagentDescendants } from "@synara/shared/threadHierarchy";
+import {
+  collectArchivedWithThread,
+  collectSubagentDescendants,
+  collectThreadFamilyDescendants,
+  isAgentCreatedChildThread,
+} from "@synara/shared/threadHierarchy";
 import { resolveThreadEnvironmentMode } from "@synara/shared/threadEnvironment";
 import { isWorkspaceRootWithin, workspaceRootsEqual } from "@synara/shared/threadWorkspace";
 import type { SidebarProjectSortOrder, SidebarThreadSortOrder } from "../appSettings";
@@ -357,14 +362,7 @@ export type SidebarProjectEntry = {
   guideContinues?: readonly boolean[];
 };
 
-function isAgentCreatedChild(thread: SidebarThreadSummary): boolean {
-  return (
-    thread.creationSource === "synara_mcp" &&
-    thread.sourceThreadId !== null &&
-    thread.sourceThreadId !== undefined &&
-    thread.sourceThreadId !== thread.id
-  );
-}
+const isAgentCreatedChild = isAgentCreatedChildThread;
 
 /** Splits nested entries into runs of a top-level row plus its visible descendants. */
 export function groupSidebarThreadFamilies(
@@ -533,6 +531,47 @@ export function agentCreatedAncestorIds(
     current = byId.get(parentId);
   }
   return ancestors;
+}
+
+/**
+ * Agent-created descendants the sidebar nests under a thread, nearest first: in their
+ * creator's project and not in `detachedIds` (pinned rows sit in Pinned instead).
+ */
+export function collectNestedChildThreads(
+  threadId: ThreadId,
+  threads: readonly SidebarThreadSummary[],
+  detachedIds: ReadonlySet<ThreadId> = new Set(),
+): SidebarThreadSummary[] {
+  return collectThreadFamilyDescendants(
+    threads.filter((thread) => thread.archivedAt == null),
+    threadId,
+    (child, creator) => child.projectId === creator.projectId && !detachedIds.has(child.id),
+  ).filter(isAgentCreatedChild);
+}
+
+/** Nested child threads a user archive of `threadId` takes along, by the server's own rule. */
+export function collectChildThreadsArchivedWith(
+  threadId: ThreadId,
+  threads: readonly SidebarThreadSummary[],
+): SidebarThreadSummary[] {
+  return collectArchivedWithThread(threads, threadId, true).filter(isAgentCreatedChild);
+}
+
+/**
+ * Orders thread ids so each agent-created child comes before the threads that created it.
+ * A creator's archive takes its idle children along, so a batch that archives the creator
+ * first would then fail on children that are already archived.
+ */
+export function orderAgentCreatedChildrenFirst(
+  threadIds: readonly ThreadId[],
+  threads: readonly SidebarThreadSummary[],
+): ThreadId[] {
+  const depthById = new Map(
+    threadIds.map((threadId) => [threadId, agentCreatedAncestorIds(threadId, threads).length]),
+  );
+  return threadIds.toSorted(
+    (left, right) => (depthById.get(right) ?? 0) - (depthById.get(left) ?? 0),
+  );
 }
 
 export type SidebarThreadHoverAnchorScope = "pinned" | "chat" | "project" | "activity";
@@ -1622,6 +1661,11 @@ export function groupSidebarThreadsByProjectId(
   return byProjectId;
 }
 
+/**
+ * Splits threads into Hub threads and the ones the Chats lists show. A mate's task running in an
+ * ordinary project (`mateProjectIds`: the mates' Hubs, null while unknown) is listed there, as
+ * the mates' Hubs are not in Hubs; `mateTaskThreadIds` names those, for lists that leave them out.
+ */
 export function partitionSidebarThreadsByProjectIds<
   T extends Pick<SidebarThreadSummary, "id" | "projectId">,
 >(
@@ -1631,27 +1675,33 @@ export function partitionSidebarThreadsByProjectIds<
     ProjectId,
     Pick<ProjectAgentSummary, "memberThreadIds">
   > = new Map(),
+  mateProjectIds: ReadonlySet<ProjectId> | null = null,
 ): {
   readonly groupThreads: T[];
   readonly nonGroupThreads: T[];
+  readonly mateTaskThreadIds: ReadonlySet<ThreadId>;
 } {
   const groupThreads: T[] = [];
   const nonGroupThreads: T[] = [];
+  const mateTaskThreadIds = new Set<ThreadId>();
+  // Keep all indexed members out of Chats and Inbox until a snapshot confirms a Mate task.
+  const knownMateIds = mateProjectIds ?? new Set<ProjectId>();
   for (const thread of threads) {
-    if (
-      isGroupThreadRoute({
-        threadId: thread.id,
-        projectId: thread.projectId,
-        groupProjectIds,
-        summariesByProjectId,
-      })
-    ) {
+    const membership = {
+      threadId: thread.id,
+      projectId: thread.projectId,
+      groupProjectIds,
+      summariesByProjectId,
+      mateProjectIds: knownMateIds,
+    };
+    if (isGroupThreadRoute(membership)) {
       groupThreads.push(thread);
-    } else {
-      nonGroupThreads.push(thread);
+      continue;
     }
+    nonGroupThreads.push(thread);
+    if (isMateTaskThread(membership)) mateTaskThreadIds.add(thread.id);
   }
-  return { groupThreads, nonGroupThreads };
+  return { groupThreads, nonGroupThreads, mateTaskThreadIds };
 }
 
 /**

@@ -67,16 +67,25 @@ export function resolveChatIndexRestoreRoute(input: {
 }): LastThreadRoute | null {
   const { draftProjectIdByThreadId, landingSpace, sidebarThreadSummaryById, groupProjectIds } =
     input;
+  if (!input.lastThreadRoute) return null;
   const summariesByProjectId = input.summariesByProjectId ?? new Map();
 
   const availableThreadIds = new Set<string>();
-  for (const threadId of [...input.threadIds, ...draftProjectIdByThreadId.keys()]) {
+  // Only the remembered route and, for a Space landing, its split panes can
+  // affect the result. Avoid classifying every chat against every hub on launch.
+  const candidates = new Set([input.lastThreadRoute.threadId]);
+  if (landingSpace && input.lastThreadRoute.splitViewId) {
+    for (const id of input.rememberedSplitViewThreadIds ?? []) candidates.add(id);
+  }
+  for (const threadId of candidates) {
+    const draftProjectId = draftProjectIdByThreadId.get(threadId);
+    if (draftProjectId === undefined && !input.threadIds.includes(threadId as ThreadId)) continue;
     // Fail closed: a thread we can't classify is not restorable from "/". Summaries are built
     // from the same snapshot as threadIds, so this only ever excludes a thread if that invariant
     // breaks — and then a fresh draft beats restoring into the wrong segment.
     const threadSummary = sidebarThreadSummaryById[threadId];
     if (threadSummary && isSidechatThread(threadSummary)) continue;
-    const projectId = threadSummary?.projectId ?? draftProjectIdByThreadId.get(threadId);
+    const projectId = threadSummary?.projectId ?? draftProjectId;
     if (projectId === undefined) continue;
     // Hub members belong to Hubs even when their project is a linked repository;
     // restoring one from "/" would silently

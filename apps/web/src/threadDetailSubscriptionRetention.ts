@@ -9,13 +9,13 @@ import { isSessionOrLatestTurnStartingOrRunning } from "./session-logic";
 import { useStore } from "./store";
 import type { AppState } from "./storeState";
 
-export const THREAD_DETAIL_RETENTION_EVICTION_MS = 90 * 1000;
+export const THREAD_DETAIL_RETENTION_EVICTION_MS = 5 * 60 * 1000;
 // This is a client-side memory cache, not a stream budget: concurrent server
 // subscriptions stay capped at `WS_STREAM_LIMITS.threadPerClient` by
 // `resolveThreadDetailSubscriptionLeaseIds`, so a larger cache never widens
 // admission. Keep it large enough for split-view + recent thread switches +
-// active subagents while tightly bounding idle background thread detail retention.
-export const MAX_CACHED_THREAD_DETAIL_SUBSCRIPTIONS = 6;
+// active subagents while `MAX_CACHED_THREAD_DETAIL_BYTES` bounds memory.
+export const MAX_CACHED_THREAD_DETAIL_SUBSCRIPTIONS = 10;
 
 // Count alone cannot bound memory: the audit measured a mounted 5,000-message thread at
 // ~1.09 KB per message (store + rows + DOM), so twelve of them hold ~65 MB while twelve

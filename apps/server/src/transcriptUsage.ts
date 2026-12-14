@@ -42,13 +42,13 @@ const MAX_CACHED_RECORDS = 400_000;
 export interface TranscriptRoot {
   readonly provider: TranscriptProvider;
   readonly path: string;
-  /** Antigravity only: `path` holds account homes, each with its own conversations. */
+  /** Managed account homes inside this flavor’s state directory. */
   readonly accountHomes?: boolean;
 }
 
 /**
  * Claude Code's projects folder, Codex's session folders and agy's conversations under
- * this home, plus agy's conversations in the homes Synara keeps for other accounts.
+ * this home, including the Claude and agy homes Synara keeps for other accounts.
  */
 export function defaultTranscriptRoots(
   homeDir: string,
@@ -62,6 +62,11 @@ export function defaultTranscriptRoots(
     { provider: "antigravity", path: antigravityConversationsDirectory(homeDir) },
     ...(stateDir
       ? [
+          {
+            provider: "claudeAgent" as const,
+            path: nodePath.join(stateDir, "provider-homes", "claude"),
+            accountHomes: true,
+          },
           {
             provider: "antigravity" as const,
             path: nodePath.join(stateDir, "provider-homes", "gemini"),
@@ -360,12 +365,20 @@ export function makeTranscriptUsageReader(
     const paths: Array<{ provider: TranscriptProvider; path: string }> = [];
     for (const root of roots) {
       if (providers && !providers.has(root.provider)) continue;
-      const found =
-        root.provider === "antigravity"
-          ? await listConversationFiles(root)
-          : await listJsonlFiles(root.path);
-      if (found === null) continue;
-      for (const path of found) paths.push({ provider: root.provider, path });
+      if (root.provider === "antigravity") {
+        for (const path of await listConversationFiles(root))
+          paths.push({ provider: root.provider, path });
+        continue;
+      }
+      const directories = root.accountHomes
+        ? ((await readDirectory(root.path)) ?? [])
+            .filter((entry) => entry.isDirectory())
+            .map((entry) => nodePath.join(root.path, entry.name, ".claude", "projects"))
+        : [root.path];
+      for (const directory of directories) {
+        for (const path of (await listJsonlFiles(directory)) ?? [])
+          paths.push({ provider: root.provider, path });
+      }
     }
     const files = await mapWithConcurrency(paths, 32, async (entry) => {
       const stats = await fileStats(entry.path);

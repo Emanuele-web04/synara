@@ -172,7 +172,10 @@ it.each(["delete", "rename"] as const)(
     );
     try {
       await vi.waitFor(() => expect(hook.result.current.root).toBe("/library"));
+      // Only default-expanded folders load up front; open the ones a refresh must revisit.
+      await hook.result.current.loadDirectory("one");
       await hook.result.current.loadDirectory("one/nested");
+      await hook.result.current.loadDirectory("one-more");
       harness.library.list.mockClear();
       const result =
         operation === "delete"
@@ -180,14 +183,13 @@ it.each(["delete", "rename"] as const)(
           : await hook.result.current.rename("one", "renamed");
       expect(result).toBe(true);
       await vi.waitFor(() => {
-        expect(hook.result.current.entriesByDir.has("one")).toBe(false);
+        expect(Array.from(hook.result.current.entriesByDir.keys())).toEqual(["", "one-more"]);
         expect(hook.result.current.error).toBeNull();
       });
       expect(harness.library.list.mock.calls.map(([input]) => input.relativePath ?? "")).toEqual([
         "",
         "one-more",
       ]);
-      expect(Array.from(hook.result.current.entriesByDir.keys())).toEqual(["", "one-more"]);
       harness.library.list.mockClear();
       expect(await hook.result.current.mkdir("later")).toBe(true);
       expect(harness.library.list.mock.calls.map(([input]) => input.relativePath ?? "")).toEqual([

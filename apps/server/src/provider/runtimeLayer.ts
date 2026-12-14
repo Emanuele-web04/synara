@@ -4,6 +4,7 @@ import { AgentGatewayCredentialsWithSecretsLive } from "../agentGateway/Layers/A
 import { ServerSecretStoreLive } from "../auth/Layers/ServerSecretStore";
 import { resolveCodexImportHome } from "../codexHomePaths";
 import { ServerConfig } from "../config";
+import { makeMateCoordinatorLookup } from "../persistence/Layers/MateRepository";
 import {
   makeProviderServerPasswordResolver,
   ProviderCredentials,
@@ -71,13 +72,16 @@ export function makeServerProviderLayer(
     const agentGatewayCredentialsLayer =
       options.agentGatewayCredentialsLayer ?? AgentGatewayCredentialsWithSecretsLive;
     const settingsLayer = Layer.succeed(ServerSettingsService, serverSettings);
+    const providerHealthLayer = ProviderHealthLive.pipe(Layer.provide(settingsLayer));
     const timedAdapterOptions = {
       ...watchdogOptions,
       ...(nativeEventLogger ? { nativeEventLogger } : {}),
     };
     const adaptersLayer = Layer.mergeAll(
       makeCodexAdapterLive(timedAdapterOptions),
-      makeClaudeAdapterLive(nativeEventLogger ? { nativeEventLogger } : undefined),
+      makeClaudeAdapterLive(nativeEventLogger ? { nativeEventLogger } : undefined).pipe(
+        Layer.provide(providerHealthLayer),
+      ),
       makeCursorAdapterLive({}, timedAdapterOptions),
       makeDevinAdapterLive({}, timedAdapterOptions),
       makeAntigravityAdapterLive(watchdogOptions),
@@ -95,6 +99,7 @@ export function makeServerProviderLayer(
     );
     const providerServiceLayer = makeDurableProviderServiceLive({
       codexImportHome: resolveCodexImportHome(stateDir),
+      isMateCoordinator: yield* makeMateCoordinatorLookup,
       ...(canonicalEventLogger ? { canonicalEventLogger } : {}),
     }).pipe(
       Layer.provide(
@@ -109,13 +114,7 @@ export function makeServerProviderLayer(
       ),
     );
     const providerDiscoveryLayer = ProviderDiscoveryServiceLive.pipe(
-      Layer.provide(
-        Layer.mergeAll(
-          adapterRegistryLayer,
-          ProviderHealthLive.pipe(Layer.provide(settingsLayer)),
-          settingsLayer,
-        ),
-      ),
+      Layer.provide(Layer.mergeAll(adapterRegistryLayer, providerHealthLayer, settingsLayer)),
     );
     return Layer.mergeAll(
       providerServiceLayer,

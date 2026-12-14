@@ -5,7 +5,7 @@
 
 import type { ProviderKind } from "@synara/contracts";
 import { createFileRoute, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
-import { useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
 
 import { XIcon } from "~/lib/icons";
 
@@ -13,7 +13,7 @@ import { useAppSettings } from "../appSettings";
 import { APP_VERSION } from "../branding";
 import { RouteInsetSurface } from "../components/RouteInsetSurface";
 import { IconButton } from "../components/ui/icon-button";
-import ReleaseHistoryDialog from "../components/ReleaseHistoryDialog";
+const LazyReleaseHistoryDialog = lazy(() => import("../components/ReleaseHistoryDialog"));
 import { SidebarHeaderNavigationControls } from "../components/SidebarHeaderNavigationControls";
 import {
   CHAT_SURFACE_HEADER_HEIGHT_CLASS,
@@ -373,11 +373,15 @@ function SettingsRouteView() {
         {/* Mounted at the route level (outside the scrollable panel) so the
           dialog portal can overlay the entire settings view without being
           clipped by the content wrapper's overflow. */}
-        <ReleaseHistoryDialog
-          open={releaseHistoryOpen}
-          onOpenChange={setReleaseHistoryOpen}
-          defaultExpandedVersion={APP_VERSION}
-        />
+        {releaseHistoryOpen ? (
+          <Suspense fallback={null}>
+            <LazyReleaseHistoryDialog
+              open={releaseHistoryOpen}
+              onOpenChange={setReleaseHistoryOpen}
+              defaultExpandedVersion={APP_VERSION}
+            />
+          </Suspense>
+        ) : null}
       </RouteInsetSurface>
     </div>
   );

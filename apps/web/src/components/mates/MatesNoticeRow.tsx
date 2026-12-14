@@ -5,13 +5,12 @@
 //          row; in a task thread a mate started, its Hub brief as "Message from <mate>" and the
 //          brief as that mate's bubble (the delegation protocol never shows). They are the SynMate
 //          page's own cards (thread/MatesCards.tsx, thread/HandoffLine.tsx), kit-scoped.
-// Layer: SynMate UI (rendered by MessagesTimeline)
-// Exports: MatesNoticeRow, MatesMessageFromRow, MatesHubBriefRow, isMatesDelegationMessageId,
-//          useMatesSourceMate, hubWorkBriefFromPrompt
+// Layer: SynMate UI (lazy-loaded by MessagesTimeline only when mate rows render)
+// Exports: MatesNoticeRow, MatesMessageFromRow, MatesHubBriefRow
 
 import { MATE_DELEGATION_MESSAGE_PREFIX, type Mate, type ThreadId } from "@synara/contracts";
 
-import { mateByThreadId, delegationBrief } from "~/mates/matesState.logic";
+import { delegationBrief } from "~/mates/matesState.logic";
 import { useMatesStore } from "~/mates/matesStore";
 import type { WorkLogMatesNotice } from "~/workLog";
 
@@ -19,11 +18,6 @@ import "./kit/holobot.css";
 import "./thread/thread.css";
 import { HandoffMessage } from "./thread/HandoffLine";
 import { MessageFromRow, MatesCard } from "./thread/MatesCards";
-
-export { hubWorkBriefFromPrompt } from "~/mates/mateThread.logic";
-
-export const isMatesDelegationMessageId = (id: string) =>
-  id.startsWith(MATE_DELEGATION_MESSAGE_PREFIX);
 
 /** One SynMate card for a `mates.*` work-log entry (activity id in `entryId`). */
 export function MatesNoticeRow({
@@ -52,12 +46,6 @@ export function MatesMessageFromRow({ messageId }: { readonly messageId: string 
       <MessageFromRow delegationId={delegationId} brief={brief} />
     </div>
   );
-}
-
-/** The SynMate mate whose chat `threadId` is (a worker thread's source), or null: none on a host
- * without SynMate. */
-export function useMatesSourceMate(threadId: ThreadId | null): Mate | null {
-  return useMatesStore((store) => (threadId ? mateByThreadId(store.data, threadId) : null));
 }
 
 /** A mate's Hub delegation at the top of the task thread it started: "Message from <mate>" (it
