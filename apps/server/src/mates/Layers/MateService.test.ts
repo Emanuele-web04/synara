@@ -2023,6 +2023,19 @@ it.effect("an open SynMate stream distinguishes sign-out from loss of Alto", () 
   }).pipe(Effect.provide(makeLayer(world)));
 });
 
+// The user pressed Create mate (recorded as the card's answer; creating the Hub is out of this
+// fixture's reach).
+const recordCreated = (world: ReturnType<typeof makeWorld>, cardId: string) =>
+  world.dispatched.push({
+    type: "thread.activity.append",
+    threadId: MAIN.threadId,
+    activity: {
+      id: `${cardId}:resolved`,
+      kind: MATE_CARD_RESOLVED_ACTIVITY_KIND,
+      payload: { cardId, optionId: "create:0" },
+    },
+  } as never);
+
 it.effect("proposing an accepted mate again answers with the same card, not a second mate", () => {
   const world = makeWorld();
   return Effect.gen(function* () {
@@ -2030,29 +2043,50 @@ it.effect("proposing an accepted mate again answers with the same card, not a se
     userTurn(world);
     const mates = yield* MateService;
     const main = yield* mainCaller(mates);
+    // Frontend is a live mate of the fixture: the accepted proposal's mate still exists.
     const draft = {
-      name: "Docs",
-      role: "Documentation",
+      name: "Frontend",
+      role: "Frontend work",
       scope: { projects: "all" as const, paths: [] },
     };
     const first = yield* mates.propose({ caller: main, draft });
-    // The user pressed Create mate (recorded as the card's answer; creating the Hub is out of
-    // this fixture's reach).
-    world.dispatched.push({
-      type: "thread.activity.append",
-      threadId: MAIN.threadId,
-      activity: {
-        id: `${first.cardId}:resolved`,
-        kind: MATE_CARD_RESOLVED_ACTIVITY_KIND,
-        payload: { cardId: first.cardId, optionId: "create:0" },
-      },
-    } as never);
+    recordCreated(world, first.cardId);
     const again = yield* mates.propose({ caller: main, draft });
     assert.strictEqual(again.cardId, first.cardId);
+    assert.deepStrictEqual(again.existingMate, { id: FRONTEND.projectId, name: "Frontend" });
     const answered = yield* Effect.flip(
       mates.cardAction({ threadId: MAIN.threadId, cardId: again.cardId, optionId: "create:0" }),
     );
     assert.strictEqual(answered.code, "conflict");
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+it.effect("proposing a mate again after the user removed it shows a fresh answerable card", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* seed;
+    userTurn(world);
+    const mates = yield* MateService;
+    const main = yield* mainCaller(mates);
+    const draft = {
+      name: "QA",
+      role: "Quality",
+      scope: { projects: "all" as const, paths: [] },
+    };
+    const first = yield* mates.propose({ caller: main, draft });
+    recordCreated(world, first.cardId);
+    yield* mates.remove({ id: QA.projectId });
+
+    const again = yield* mates.propose({ caller: main, draft });
+    assert.notStrictEqual(again.cardId, first.cardId);
+    assert.isUndefined(again.existingMate);
+    const posted = world.dispatched.filter(
+      (command) =>
+        (command as { type?: string; activity?: { id?: string } }).type ===
+          "thread.activity.append" &&
+        (command as { activity?: { id?: string } }).activity?.id === again.cardId,
+    );
+    assert.lengthOf(posted, 1, "the fresh card is posted to the chat");
   }).pipe(Effect.provide(makeLayer(world)));
 });
 

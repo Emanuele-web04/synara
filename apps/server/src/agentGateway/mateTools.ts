@@ -281,7 +281,7 @@ export function makeMateTools(dependencies: {
     definition: {
       name: "synara_mate_propose",
       description:
-        "Offer the user a new mate (a card with Create / Not now). Use it only when similar work keeps coming back. The mate exists only after the user presses Create.",
+        "Offer the user a new mate (a card with Create / Not now). Use it only when similar work keeps coming back. The mate exists only after the user presses Create. existingMate in the result means a mate with that name already exists.",
       inputSchema: {
         type: "object",
         properties: {

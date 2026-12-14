@@ -3952,10 +3952,16 @@ const make = Effect.gen(function* () {
   const propose: MateServiceShape["propose"] = (input) =>
     Effect.gen(function* () {
       yield* requireEnabled;
+      const draftName = input.draft.name.trim().toLowerCase();
+      const existing = (yield* listMates()).find(
+        (mate) => mate.name.trim().toLowerCase() === draftName,
+      );
+      // A proposal the user accepted stays answered only while its mate exists: once that mate
+      // is removed, the same draft is a new question and gets a fresh card to answer.
       const cardId = yield* nextCardId(
         input.caller.mate.threadId,
         `mates:card:propose:${stableGatewayDigest({ mate: input.caller.mate.id, draft: input.draft }, 20)}`,
-        "dismissed",
+        existing ? "dismissed" : "answered",
       );
       yield* postCard({
         threadId: input.caller.mate.threadId,
@@ -3974,7 +3980,9 @@ const make = Effect.gen(function* () {
           createdAt: isoNow(),
         },
       });
-      return { cardId };
+      return existing
+        ? { cardId, existingMate: { id: existing.id, name: existing.name } }
+        : { cardId };
     });
 
   const registerProject = (workspaceRoot: string) =>
