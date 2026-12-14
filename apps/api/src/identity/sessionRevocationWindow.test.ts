@@ -15,7 +15,7 @@ import {
 
 describe("session revocation window", () => {
   it("outlives every access token a delivered revocation covers", () => {
-    expect(SESSION_FENCE_WINDOW_SECONDS).toBeGreaterThanOrEqual(
+    expect(SESSION_FENCE_WINDOW_SECONDS).toBeGreaterThan(
       ACCESS_TOKEN_MAX_AGE_SECONDS + SESSION_FENCE_CLOCK_SKEW_SECONDS,
     );
 
@@ -25,7 +25,7 @@ describe("session revocation window", () => {
     const deliveredAtSeconds = 1_800_000_000;
     const issuedAt = deliveredAtSeconds + SESSION_FENCE_CLOCK_SKEW_SECONDS;
     const fenceReleasesAtMs = (deliveredAtSeconds + SESSION_FENCE_WINDOW_SECONDS) * 1000;
-    expect(isAccessTokenAgeAcceptable(issuedAt, fenceReleasesAtMs + 1000)).toBe(false);
+    expect(isAccessTokenAgeAcceptable(issuedAt, fenceReleasesAtMs)).toBe(false);
     expect(isAccessTokenAgeAcceptable(issuedAt, fenceReleasesAtMs + 86_400_000)).toBe(false);
   });
 

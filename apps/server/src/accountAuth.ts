@@ -1001,7 +1001,7 @@ async function renewSession(
  */
 export async function withFreshAccessToken<A>(
   options: WithFreshAccessTokenOptions,
-  fn: (accessToken: string) => Promise<A>,
+  fn: (accessToken: string, userId: string | undefined) => Promise<A>,
 ): Promise<A> {
   const { baseDir, client } = options;
   const credentials = options.credentials ?? (await readAccountCredentials(baseDir));
@@ -1018,9 +1018,13 @@ export async function withFreshAccessToken<A>(
       throw identityFenceRefused(baseDir, fence, current, expected);
   };
   assertIdentity(credentials, "expected_identity_before_send");
-  const send = async (accessToken: string, refreshToken: string): Promise<A> => {
+  const send = async (
+    accessToken: string,
+    refreshToken: string,
+    userId: string | undefined,
+  ): Promise<A> => {
     try {
-      return await fn(accessToken);
+      return await fn(accessToken, userId);
     } catch (error) {
       if (!(error instanceof OrganizationRequiredError)) throw error;
       const cleared = await clearStoredSessionIfCurrent(baseDir, refreshToken);
@@ -1035,7 +1039,7 @@ export async function withFreshAccessToken<A>(
   // A token held for its whole lifetime would only come back 401; renew before sending it.
   if (!accessTokenOutlived(baseDir, credentials.accessToken)) {
     try {
-      return await send(credentials.accessToken, credentials.refreshToken);
+      return await send(credentials.accessToken, credentials.refreshToken, credentials.userId);
     } catch (error) {
       if (!isUnauthorized(error)) throw error;
       answeredDuring = renewalCooldowns.get(baseDir);
@@ -1069,7 +1073,7 @@ export async function withFreshAccessToken<A>(
     );
   assertIdentity(current, "expected_identity_after_renewal");
   accessTokenOutlived(baseDir, renewal.accessToken);
-  return send(renewal.accessToken, renewal.refreshToken);
+  return send(renewal.accessToken, renewal.refreshToken, renewal.userId);
 }
 
 /** When this process first held each credential directory's current access token (monotonic). */

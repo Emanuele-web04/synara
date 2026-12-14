@@ -1,9 +1,16 @@
+import { mkdtemp, rm } from "node:fs/promises";
 import http from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  SYNARA_DESKTOP_BUNDLE_ID_ENV,
+  SYNARA_PRODUCTION_BUNDLE_ID,
+} from "@synara/shared/desktopIdentity";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { Effect, Layer } from "effect";
 import { HttpRouter } from "effect/unstable/http";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { ServerConfig, type ServerConfigShape } from "../../config";
 import {
@@ -13,7 +20,10 @@ import {
 import { SessionCredentialService } from "../Services/SessionCredentialService";
 import { authEffectRouteLayer, projectFaviconEffectRouteLayer } from "../../http";
 import { ProjectFaviconResolver } from "../../project/Services/ProjectFaviconResolver";
-import { SqlitePersistenceMemory } from "../../persistence/Layers/Sqlite";
+import {
+  layerConfig as sqliteFromConfig,
+  SqlitePersistenceMemory,
+} from "../../persistence/Layers/Sqlite";
 import { AuthControlPlaneLive } from "./AuthControlPlane";
 import { BootstrapCredentialServiceLive } from "./BootstrapCredentialService";
 import { ServerAuthLive, toBootstrapExchangeAuthError } from "./ServerAuth";
@@ -34,6 +44,7 @@ const authControlPlaneLayer = AuthControlPlaneLive.pipe(
 const makeTestLayer = (
   remoteSessions: RemoteSessionRegistry,
   config: Partial<ServerConfigShape> = {},
+  dataDir?: string,
 ) =>
   ServerAuthLive.pipe(
     Layer.provide(ServerAuthPolicyLive),
@@ -41,12 +52,12 @@ const makeTestLayer = (
     Layer.provideMerge(sessionCredentialLayer),
     Layer.provide(authControlPlaneLayer),
     Layer.provideMerge(Layer.succeed(RemoteSessionRegistryService, remoteSessions)),
-    Layer.provide(SqlitePersistenceMemory),
+    Layer.provide(dataDir ? sqliteFromConfig : SqlitePersistenceMemory),
     Layer.provide(ServerSecretStoreLive),
     Layer.provideMerge(
       ServerConfig.layerTest(
         process.cwd(),
-        {
+        dataDir ?? {
           prefix: "synara-auth-server-test-",
         },
         config,
@@ -88,6 +99,48 @@ const runServerAuthTest = <E>(
   );
 
 describe("ServerAuthLive", () => {
+  it("restores a desktop cookie across port changes and respects revocation after restart", async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), "synara-auth-restart-"));
+    const launch = (port: number) =>
+      makeTestLayer(
+        new RemoteSessionRegistry(),
+        {
+          mode: "desktop",
+          host: "127.0.0.1",
+          port,
+          authToken: `startup-${port}`,
+        },
+        dataDir,
+      );
+    vi.stubEnv(SYNARA_DESKTOP_BUNDLE_ID_ENV, SYNARA_PRODUCTION_BUNDLE_ID);
+    try {
+      const request = await Effect.gen(function* () {
+        const auth = yield* ServerAuth;
+        const sessions = yield* SessionCredentialService;
+        const cookie = yield* auth.exchangeBootstrapCredential("startup-50101", requestMetadata);
+        return makeCookieRequest(cookie.sessionToken, sessions.cookieName);
+      }).pipe(Effect.provide(launch(50101)), Effect.scoped, Effect.runPromise);
+
+      await Effect.gen(function* () {
+        const auth = yield* ServerAuth;
+        const sessions = yield* SessionCredentialService;
+        const session = yield* auth.authenticateHttpRequest(request);
+        expect(session.subject).toBe("desktop-bootstrap");
+        expect(session.accessOrigin).toBe("local");
+        expect(yield* sessions.revoke(session.sessionId)).toBe(true);
+      }).pipe(Effect.provide(launch(50102)), Effect.scoped, Effect.runPromise);
+
+      await Effect.gen(function* () {
+        const auth = yield* ServerAuth;
+        const denied = yield* Effect.flip(auth.authenticateHttpRequest(request));
+        expect(denied.status).toBe(401);
+      }).pipe(Effect.provide(launch(50103)), Effect.scoped, Effect.runPromise);
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(dataDir, { recursive: true, force: true });
+    }
+  });
+
   it.each(["remote", null] as const)(
     "gates verified %s credentials across HTTP and websocket admission",
     async (accessOrigin) => {

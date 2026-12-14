@@ -503,14 +503,15 @@ export function createAccountSession(
    * report or a failure to surface.
    */
   async function withSession<A>(
-    fn: (accessToken: string, client: AccountClient) => Promise<A>,
+    fn: (accessToken: string, client: AccountClient, userId: string | undefined) => Promise<A>,
     snapshot?: AccountCredentials,
   ) {
     const credentials = snapshot ?? (await readAccountCredentials(credentialDir));
     if (!credentials) throw new SessionExpiredError();
     const client = clientFor(credentials.accountUrl);
-    return withFreshAccessToken({ baseDir: credentialDir, client, credentials }, (accessToken) =>
-      fn(accessToken, client),
+    return withFreshAccessToken(
+      { baseDir: credentialDir, client, credentials },
+      (accessToken, userId) => fn(accessToken, client, userId),
     );
   }
 
@@ -978,10 +979,14 @@ export function createAccountSession(
     const credentials = await readAccountCredentials(credentialDir, credentialReadOptions);
     if (!credentials) return SIGNED_OUT;
 
+    // A renewal can backfill a legacy file's user id. Compare the identity
+    // attached to the actual /me request, including that verified backfill.
     let checkedToken = credentials.accessToken;
+    let checkedUserId = credentials.userId;
     try {
-      const me = await withSession(async (token, client) => {
+      const me = await withSession(async (token, client, userId) => {
         checkedToken = token;
+        checkedUserId = userId;
         const verified = await client.me(token);
         // A concurrent refresh may rotate the token while /me is in flight.
         // An already verified identity stays signed in; legacy files may only
@@ -1016,39 +1021,33 @@ export function createAccountSession(
       );
       return await signedInStatus(me);
     } catch (error) {
-      if (isSignedOut(error)) {
-        // Refresh also checks the stored session. If the file is temporarily
-        // unreadable, surface the I/O failure rather than asserting sign-out.
-        await readAccountCredentials(credentialDir, credentialReadOptions);
-        return SIGNED_OUT;
-      }
-      // A rejected token that survived the refresh attempt is a dead session
-      // too — but an unreachable account is not, and reporting it as signed
-      // out would make a network blip look like being logged out.
+      const unauthorized =
+        error instanceof AccountApiError && error.status === 401 && error.code === "unauthorized";
+      if (!unauthorized && !isSignedOut(error)) throw error;
+
+      // Another renderer can win the first renewal of a legacy file before
+      // our renewal starts. The identity fence correctly refuses to use its
+      // token. Require a fresh status query to verify the replacement.
+      const latest = await readAccountCredentials(credentialDir, credentialReadOptions);
       if (
-        error instanceof AccountApiError &&
-        error.status === 401 &&
-        error.code === "unauthorized"
+        latest &&
+        latest.accessToken !== checkedToken &&
+        latest.accountUrl === credentials.accountUrl &&
+        latest.organizationId === credentials.organizationId &&
+        ((unauthorized && latest.userId === checkedUserId) ||
+          (error instanceof WorkspaceAccessChangedError &&
+            checkedUserId === undefined &&
+            latest.userId !== undefined))
       ) {
-        // A second renderer may have renewed again while /me was pending.
-        // Let the status query verify that session instead of declaring it dead.
-        const latest = await readAccountCredentials(credentialDir, credentialReadOptions);
-        if (
-          latest &&
-          latest.accessToken !== checkedToken &&
-          latest.accountUrl === credentials.accountUrl &&
-          latest.userId === credentials.userId &&
-          latest.organizationId === credentials.organizationId
-        ) {
-          throw new Error("The account session changed during verification.");
-        }
+        throw new Error("The account session changed during verification.");
+      }
+      if (unauthorized) {
         logAccountSession(credentialDir, "status_unauthorized", {
           status: error.status,
           code: error.code,
         });
-        return SIGNED_OUT;
       }
-      throw error;
+      return SIGNED_OUT;
     }
   }
 
