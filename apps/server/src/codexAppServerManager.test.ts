@@ -886,6 +886,7 @@ function createSendTurnHarness(runtimeMode: RuntimeMode = "full-access") {
     collabReceiverTurns: new Map(),
     collabReceiverParents: new Map(),
     reviewTurnIds: new Set<string>(),
+    recentParentTurns: new Map<string, string | null>(),
   };
 
   const requireSession = vi
@@ -3025,6 +3026,20 @@ describe("sendTurn", () => {
     );
   });
 
+  it("does not reopen a turn that settled before its start response", async () => {
+    const { manager, context, updateSession } = createSendTurnHarness();
+    // One stdout read can deliver turn/started and turn/completed before the
+    // turn/start response resumes this call.
+    context.recentParentTurns.set("turn_1", "completion-digest");
+
+    await manager.sendTurn({ threadId: asThreadId("thread_1"), input: "Ship it" });
+
+    expect(updateSession).not.toHaveBeenCalledWith(
+      context,
+      expect.objectContaining({ status: "running" }),
+    );
+  });
+
   it("keeps collaboration receiver routing for live children across a new turn", async () => {
     const { manager, context } = createSendTurnHarness();
     context.collabReceiverTurns.set("live-child", "old-turn");
@@ -4869,6 +4884,88 @@ describe("thread checkpoint control", () => {
     });
   });
 
+  it.each(["started", "completed", "replaced", "stopped"] as const)(
+    "does not mistake an early idle interrupt response for a cancelled turn (%s)",
+    async (outcome) => {
+      const { manager, context, sendRequest } = createSendTurnHarness();
+      const threadId = asThreadId("thread_1");
+      const { turnId } = await manager.sendTurn({ threadId, input: "Start" });
+      context.session.activeTurnId = turnId;
+      context.session.status = "running";
+      const emitted: string[] = [];
+      manager.on("event", (event) => {
+        emitted.push(event.method);
+      });
+      const idle = new Error("turn/interrupt failed: no active turn to interrupt");
+      sendRequest.mockRejectedValueOnce(idle);
+      const interrupt = manager.interruptTurn(threadId, turnId);
+      await vi.waitFor(() => expect(sendRequest).toHaveBeenCalledTimes(2));
+      expect(emitted).not.toContain("turn/aborted");
+      if (outcome === "stopped") {
+        (
+          manager as unknown as { rejectPendingRequests(context: unknown, error: Error): void }
+        ).rejectPendingRequests(
+          Object.assign(context, { pending: new Map() }),
+          new Error("stopped"),
+        );
+      } else {
+        if (outcome === "replaced") context.session.activeTurnId = "replacement";
+        handleServerNotificationForTest(manager, context, {
+          method: outcome === "completed" ? "turn/completed" : "turn/started",
+          params: {
+            threadId,
+            turn: { id: turnId, status: outcome === "completed" ? "completed" : "inProgress" },
+          },
+        });
+      }
+      if (outcome === "stopped" || outcome === "replaced") {
+        await expect(interrupt).rejects.toBe(idle);
+      } else {
+        await interrupt;
+      }
+      expect(sendRequest).toHaveBeenCalledTimes(outcome === "started" ? 3 : 2);
+      if (outcome === "started")
+        expect(sendRequest).toHaveBeenLastCalledWith(context, "turn/interrupt", {
+          threadId,
+          turnId,
+        });
+      expect(emitted).not.toContain("turn/aborted");
+    },
+  );
+
+  it("retries and settles interruptTurn after a fatal error arrives during pending native start", async () => {
+    const { manager, context, sendRequest, updateSession } = createSendTurnHarness();
+    const threadId = asThreadId("thread_1");
+    const { turnId } = await manager.sendTurn({ threadId, input: "Start" });
+    context.session.activeTurnId = turnId;
+    context.session.status = "running";
+    const emitted: string[] = [];
+    manager.on("event", (event) => {
+      emitted.push(event.method);
+    });
+    const idle = new Error("turn/interrupt failed: no active turn to interrupt");
+    sendRequest.mockRejectedValueOnce(idle).mockRejectedValueOnce(idle);
+    const interrupt = manager.interruptTurn(threadId, turnId);
+    await vi.waitFor(() => expect(sendRequest).toHaveBeenCalledTimes(2));
+    handleServerNotificationForTest(manager, context, {
+      method: "error",
+      params: {
+        threadId,
+        turnId,
+        willRetry: false,
+        error: { message: "Fatal turn failure" },
+      },
+    });
+    await interrupt;
+    expect(sendRequest).toHaveBeenCalledTimes(3);
+    expect(emitted).toContain("turn/aborted");
+    expect(updateSession).toHaveBeenLastCalledWith(context, {
+      status: "ready",
+      activeTurnId: undefined,
+      lastError: undefined,
+    });
+  });
+
   it("settles a stale local turn when Codex reports that it is already idle", async () => {
     const { manager, context, sendRequest, updateSession, emitEvent } =
       createThreadControlHarness();
@@ -6121,6 +6218,74 @@ describe("collab child conversation routing", () => {
       context,
       expect.objectContaining({ status: "running", activeTurnId: "turn_parent" }),
     );
+  });
+
+  it("drops a repeated start and a replayed completion for a parent turn", () => {
+    const { manager, context, emitEvent, updateSession } = createCollabNotificationHarness();
+    const started = {
+      method: "turn/started",
+      params: { threadId: "provider_parent", turn: { id: "turn_parent" } },
+    };
+    const completed = {
+      method: "turn/completed",
+      params: { threadId: "provider_parent", turn: { id: "turn_parent", status: "completed" } },
+    };
+    const emittedMethods = () =>
+      emitEvent.mock.calls.map(([event]) => (event as { method: string }).method);
+
+    handleServerNotificationForTest(manager, context, started);
+    handleServerNotificationForTest(manager, context, started);
+    handleServerNotificationForTest(manager, context, completed);
+    // A warm resume can replay the same lines on this transport.
+    handleServerNotificationForTest(manager, context, completed);
+    handleServerNotificationForTest(manager, context, started);
+
+    expect(emittedMethods()).toEqual(["turn/started", "turn/completed"]);
+    expect(
+      updateSession.mock.calls.filter(
+        ([, patch]) => (patch as { status?: string }).status === "running",
+      ),
+    ).toHaveLength(1);
+    expect(updateSession).toHaveBeenLastCalledWith(
+      context,
+      expect.objectContaining({ status: "ready" }),
+    );
+  });
+
+  it("settles a parent turn with the completion that follows a fatal error", () => {
+    const { manager, context, updateSession } = createCollabNotificationHarness();
+    const settlingUpdates = () =>
+      updateSession.mock.calls.filter(
+        ([, patch]) =>
+          "activeTurnId" in (patch as object) &&
+          (patch as { activeTurnId?: string }).activeTurnId === undefined,
+      );
+
+    handleServerNotificationForTest(manager, context, {
+      method: "turn/started",
+      params: { threadId: "provider_parent", turn: { id: "turn_parent" } },
+    });
+    handleServerNotificationForTest(manager, context, {
+      method: "error",
+      params: {
+        threadId: "provider_parent",
+        turnId: "turn_parent",
+        error: { message: "The model provider returned an unexpected failure." },
+        willRetry: false,
+      },
+    });
+    expect(updateSession).toHaveBeenLastCalledWith(
+      context,
+      expect.objectContaining({ status: "error" }),
+    );
+    expect(settlingUpdates()).toHaveLength(0);
+
+    handleServerNotificationForTest(manager, context, {
+      method: "turn/completed",
+      params: { threadId: "provider_parent", turn: { id: "turn_parent", status: "failed" } },
+    });
+
+    expect(settlingUpdates()).toHaveLength(1);
   });
 
   it("forwards child lifecycle notifications when only the provider parent is known", () => {

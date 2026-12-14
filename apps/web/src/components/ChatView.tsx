@@ -449,7 +449,17 @@ import {
   shouldShowCoordinatorSuggestions,
   visibleCoordinatorSuggestionChips,
 } from "./chat/project/coordinatorSuggestions.logic";
-import { ProjectPanel } from "./chat/project/ProjectPanel";
+const LazyProjectPanel = lazy(() =>
+  import("./chat/project/ProjectPanel").then((module) => ({ default: module.ProjectPanel })),
+);
+function ProjectPanel(props: React.ComponentProps<typeof LazyProjectPanel>) {
+  return (
+    <Suspense fallback={null}>
+      <LazyProjectPanel {...props} />
+    </Suspense>
+  );
+}
+
 const LibraryPanel = lazy(() =>
   import("./chat/group/LibraryPanel").then((module) => ({
     default: module.LibraryPanel,
@@ -557,6 +567,8 @@ const ThreadTerminalDrawer = lazy(() => import("./ThreadTerminalDrawer"));
 
 const EMPTY_ACTIVITIES: OrchestrationThreadActivity[] = [];
 const EMPTY_MESSAGES: ChatMessage[] = [];
+const EMPTY_THREAD_SOURCES = [] as const;
+const selectNoThreadSources = () => EMPTY_THREAD_SOURCES;
 const EMPTY_PINNED_MESSAGES: readonly PinnedMessage[] = [];
 const EMPTY_GOAL_ACHIEVEMENTS: readonly ThreadGoalAchievement[] = [];
 const EMPTY_PINNED_TEXT: ReadonlyMap<MessageId, string> = new Map();
@@ -895,16 +907,9 @@ export default function ChatView({
   const markWorkflowRunPaused = useWorkflowRunUiStore((store) => store.markPaused);
   const markWorkflowRunDismissed = useWorkflowRunUiStore((store) => store.markDismissed);
   const serverThread = useStore(useMemo(() => createThreadSelector(threadId), [threadId]));
-  const sourceThreadSidechats = useStore(
-    useMemo(() => createSidechatSummariesForSourceSelector(threadId), [threadId]),
-  );
   const threadDetailSyncState = useStore((state) =>
     threadId ? (state.threadDetailSyncById?.[threadId] ?? null) : null,
   );
-  const composerThreadSummaries = useStore(
-    useMemo(() => createComposerThreadMentionSourcesSelector(), []),
-  );
-  const composerThreadProjects = useStore((state) => state.projects);
   const crossTaskSourceThreadId =
     serverThread?.creationSource && serverThread.sourceThreadId
       ? serverThread.sourceThreadId
@@ -1392,12 +1397,14 @@ export default function ChatView({
   const isChatProject = isContainerLandingProject;
   const activeProjectScripts =
     activeProject?.kind === "project" ? activeProject.scripts : undefined;
-  const threadLineageThreads = useStore(
-    useMemo(() => createThreadLineageSelector(activeThread?.id ?? null), [activeThread?.id]),
-  );
   // Read once here so the memo depends on the two fields it uses instead of the thread
   // object, whose identity changes with every streamed token (and re-rendered the header).
   const activeThreadParentId = activeThread?.parentThreadId ?? null;
+  // Only child threads need ancestor activities for their breadcrumbs and title.
+  const lineageThreadId = activeThreadParentId ? activeThreadId : null;
+  const threadLineageThreads = useStore(
+    useMemo(() => createThreadLineageSelector(lineageThreadId), [lineageThreadId]),
+  );
   const threadBreadcrumbs = useMemo(
     () =>
       buildThreadBreadcrumbs(
@@ -2046,7 +2053,7 @@ export default function ChatView({
     setComposerDraftPrompt,
   });
   const {
-    automationProjects,
+    automationProjects: threadProjects,
     automationThreads,
     automationData,
     automationDraftForm,
@@ -2076,9 +2083,9 @@ export default function ChatView({
     isWorking ||
     pendingApprovals.length > 0 ||
     pendingUserInputs.length > 0;
-  const hasStreamingAssistantText =
-    activeThread?.messages.some((message) => message.role === "assistant" && message.streaming) ??
-    false;
+  const hasStreamingAssistantText = Boolean(
+    activeThread?.messages.findLast((message) => message.role === "assistant" && message.streaming),
+  );
   const activeTurnLayoutLive = isWorking || !latestTurnSettled;
   const [keepSettledActiveTurnLayout, setKeepSettledActiveTurnLayout] = useState(false);
   const previousActiveTurnLayoutLiveRef = useRef(activeTurnLayoutLive);
@@ -2198,8 +2205,8 @@ export default function ChatView({
   // so the worker reads as part of that group rather than "another thread".
   const crossTaskOriginGroupName =
     crossTaskSourceThreadId && coordinatorThreadIds.has(crossTaskSourceThreadId)
-      ? (composerThreadProjects.find((project) => project.id === crossTaskSourceThread?.projectId)
-          ?.name ?? null)
+      ? (threadProjects.find((project) => project.id === crossTaskSourceThread?.projectId)?.name ??
+        null)
       : null;
   // A subagent's own thread says whose subagent it is (the launching agent:
   // the main thread, or for a nested one the subagent that launched it), its
@@ -2212,13 +2219,13 @@ export default function ChatView({
       ? resolveSubagentPresentationForThread({ thread: crossTaskSourceThread }).primaryLabel
       : crossTaskSourceThread.title
     : null;
-  const subagentStartedAt =
-    (subagentThreadRunRow?.startedAtMs != null
+  const subagentStartedAt = !subagentParentThreadId
+    ? null
+    : subagentThreadRunRow?.startedAtMs != null
       ? new Date(subagentThreadRunRow.startedAtMs).toISOString()
-      : null) ??
-    serverThread?.messages.find((message) => message.dispatchOrigin === "agent")?.createdAt ??
-    serverThread?.createdAt ??
-    null;
+      : (serverThread?.messages.find((message) => message.dispatchOrigin === "agent")?.createdAt ??
+        serverThread?.createdAt ??
+        null);
   const subagentStatusKind = serverThread?.parentThreadId
     ? subagentThreadRunRow
       ? subagentRunPhaseStatusKind(subagentThreadRunRow.phase)
@@ -2392,13 +2399,13 @@ export default function ChatView({
     [pinnedMessages],
   );
   const pinnedMessageTextById = useMemo(() => {
-    if (pinnedMessageIds.size === 0) return EMPTY_PINNED_TEXT;
+    if (!environmentEnabled || pinnedMessageIds.size === 0) return EMPTY_PINNED_TEXT;
     const textById = new Map<MessageId, string>();
     for (const message of timelineMessages) {
       if (pinnedMessageIds.has(message.id)) textById.set(message.id, message.text);
     }
     return textById;
-  }, [pinnedMessageIds, timelineMessages]);
+  }, [environmentEnabled, pinnedMessageIds, timelineMessages]);
   const {
     handleTogglePinMessage,
     handleTogglePinnedMessageDone,
@@ -2468,6 +2475,16 @@ export default function ChatView({
     void retryThreadDetailSync(threadId).catch(() => undefined);
   }, [threadId]);
   const activeThreadIsSidechat = Boolean(activeThread && isSidechatThread(activeThread));
+  const showSourceSidechats = environmentEnabled && !activeThreadIsSidechat;
+  const sourceThreadSidechats = useStore(
+    useMemo(
+      () =>
+        showSourceSidechats
+          ? createSidechatSummariesForSourceSelector(threadId)
+          : selectNoThreadSources,
+      [showSourceSidechats, threadId],
+    ),
+  );
   // Stable identity: this element is forwarded to the memoized MessagesTimeline, so
   // building it inline in JSX would defeat its `memo()` on every keystroke.
   const transcriptEmptyStateContent = useMemo((): ReactNode => {
@@ -2782,10 +2799,18 @@ export default function ChatView({
         : [],
     [connectorsMentionable, connectorsQuery.data],
   );
+  // A sidebar update can touch thousands of mention candidates. Subscribe only
+  // while the @ menu needs them and read a fresh snapshot for drag and drop.
+  const mentionMenuActive = effectiveComposerTriggerKind === "mention";
+  const composerThreadSummaries = useStore(
+    useMemo(
+      () =>
+        mentionMenuActive ? createComposerThreadMentionSourcesSelector() : selectNoThreadSources,
+      [mentionMenuActive],
+    ),
+  );
   const composerMates = useMatesStore((state) =>
-    effectiveComposerTrigger?.kind === "mention" && state.status === "ready"
-      ? state.data.mates
-      : null,
+    mentionMenuActive && state.status === "ready" ? state.data.mates : null,
   );
   const normalComposerMenuItems = useComposerCommandMenuItems({
     composerTrigger: effectiveComposerTrigger,
@@ -2810,7 +2835,7 @@ export default function ChatView({
     dynamicAgents,
     threadMentionSources: {
       threads: composerThreadSummaries,
-      projects: composerThreadProjects,
+      projects: threadProjects,
       currentThreadId: threadId,
     },
     connectors: mentionableConnectors,
@@ -4597,9 +4622,10 @@ export default function ChatView({
     disabled: isSidechatExpired,
     currentThreadId: threadId,
     onDropThread: (droppedThreadId) => {
+      const state = useStore.getState();
       const mention = resolveThreadMentionForThreadId({
-        threads: composerThreadSummaries,
-        projects: composerThreadProjects,
+        threads: createComposerThreadMentionSourcesSelector()(state),
+        projects: state.projects,
         currentThreadId: threadId,
         threadId: droppedThreadId,
       });
@@ -6463,6 +6489,7 @@ export default function ChatView({
     activeProviderInstanceId: quotaInstanceId,
     rateLimitStatus: enabledRateLimitStatus,
     checkpointBaselineUnavailable:
+      environmentEnabled &&
       Boolean(activeLatestTurnId) &&
       (activeThread.turnDiffSummaries.some(
         (summary) => summary.turnId === activeLatestTurnId && summary.status === "missing",
@@ -7391,7 +7418,7 @@ export default function ChatView({
         <AutomationDialog
           open={automationDraftOpen}
           form={automationDraftForm}
-          projects={automationProjects}
+          projects={threadProjects}
           threads={automationThreads}
           warnings={automationDraftWarnings}
           acknowledgedWarningIds={acknowledgedAutomationWarnings}

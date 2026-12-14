@@ -964,6 +964,9 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     ],
   );
   const rows = useTimelineRows(rowsInput, heightCacheScope);
+  // Navigation and motion only need row structure. A text-only flush must
+  // still reach the list, but needn't rebuild anchors or run layout effects.
+  const structuralRows = useStableValue(rows, sameTimelineStructure);
   const canRenderForkSourceDivider = forkSource !== null && onOpenThread !== undefined;
   const forkSourceDivider = useMemo(
     () =>
@@ -977,14 +980,14 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       return null;
     }
     let lastImportedMessageIndex = -1;
-    for (let index = 0; index < rows.length; index += 1) {
-      const row = rows[index]!;
+    for (let index = 0; index < structuralRows.length; index += 1) {
+      const row = structuralRows[index]!;
       if (row.kind === "message" && row.message.source === "fork-import") {
         lastImportedMessageIndex = index;
       }
     }
-    return rows[lastImportedMessageIndex + 1]?.id ?? null;
-  }, [canRenderForkSourceDivider, rows]);
+    return structuralRows[lastImportedMessageIndex + 1]?.id ?? null;
+  }, [canRenderForkSourceDivider, structuralRows]);
   const forkDividerAtEnd = canRenderForkSourceDivider && forkDividerBeforeRowId === null;
   // Fixed bottom content inset. The variable space that lets a just-sent
   // message anchor at the viewport top is reserved natively by LegendList's
@@ -1017,10 +1020,10 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     if (tailAnchorMessageId === null) {
       return -1;
     }
-    return rows.findIndex(
+    return structuralRows.findIndex(
       (row) => row.kind === "message" && row.message.id === tailAnchorMessageId,
     );
-  }, [rows, tailAnchorMessageId]);
+  }, [structuralRows, tailAnchorMessageId]);
   const [anchorVerticalInsetPx, setAnchorVerticalInsetPx] = useState(0);
   useLayoutEffect(() => {
     if (tailAnchorMessageId === null) {
@@ -1082,13 +1085,13 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     [liveToolCallGroupId, liveToolCallChunkId, liveToolCallEntryOnly],
   );
   const firstUserMessageId = useMemo(() => {
-    for (const row of rows) {
+    for (const row of structuralRows) {
       if (row.kind === "message" && row.message.role === "user") {
         return row.message.id;
       }
     }
     return null;
-  }, [rows]);
+  }, [structuralRows]);
   // On a subagent's thread, the answers to its parent's briefs went back to the
   // parent: the terminal answer after an agent-sent message carries that note.
   // Rows change on every streamed flush, so the Set is kept identity-stable while
@@ -1098,7 +1101,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     if (!subagentThread) return EMPTY_MESSAGE_ID_SET;
     const ids = new Set<MessageId>();
     let answeringParent = false;
-    for (const row of rows) {
+    for (const row of structuralRows) {
       if (row.kind !== "message") continue;
       if (row.message.role === "user") {
         answeringParent = row.message.dispatchOrigin === "agent";
@@ -1107,7 +1110,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       }
     }
     return ids;
-  }, [rows, subagentThread]);
+  }, [structuralRows, subagentThread]);
   const subagentDeliveredMessageIds = useStableValue(derivedSubagentDeliveredMessageIds, setsEqual);
   // The scan rebuilds this set on every work-log change; keep its identity while
   // the live cards stay the same so streaming does not re-render every row.
@@ -1115,8 +1118,11 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     liveSubagentRunEntryIdsProp ?? EMPTY_LIVE_SUBAGENT_RUN_ENTRY_IDS,
     setsEqual,
   );
-  const settledTurnCollapseTransitions = useSettledTurnCollapseTransitions(rows);
-  const enteringMessageRowIds = useMessageSendEnterAnimations(rows, enteringUserMessageIds);
+  const settledTurnCollapseTransitions = useSettledTurnCollapseTransitions(structuralRows);
+  const enteringMessageRowIds = useMessageSendEnterAnimations(
+    structuralRows,
+    enteringUserMessageIds,
+  );
   // Latest rows kept in a ref so the imperative scroll controller can look up a message's
   // index lazily without re-installing the controller on every transcript change.
   const rowsRef = useRef(rows);
@@ -1359,13 +1365,13 @@ export const MessagesTimeline = memo(function MessagesTimeline({
   // doesn't re-subscribe LegendList on every transcript change.
   const userMessageAnchors = useMemo<MessageTrailAnchor[]>(() => {
     const anchors: MessageTrailAnchor[] = [];
-    rows.forEach((row, index) => {
+    structuralRows.forEach((row, index) => {
       if (row.kind === "message" && row.message.role === "user") {
         anchors.push({ id: row.message.id, rowIndex: index });
       }
     });
     return anchors;
-  }, [rows]);
+  }, [structuralRows]);
   const userMessageAnchorsRef = useRef(userMessageAnchors);
   useLayoutEffect(() => {
     userMessageAnchorsRef.current = userMessageAnchors;
@@ -1438,7 +1444,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
         clearTailExpansionScrollTimers();
       }
       onIsAtEndChange?.(state.isAtEnd);
-      if (listScrollFrameRef.current !== null) {
+      if (!onTrailHighlightsChange || listScrollFrameRef.current !== null) {
         return;
       }
       listScrollFrameRef.current = window.requestAnimationFrame(() => {
@@ -1454,6 +1460,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       emitTrailHighlightsForViewport,
       onIsAtEndChange,
       onMessagesScroll,
+      onTrailHighlightsChange,
       resolvedListRef,
       revealChatScrollbar,
     ],
@@ -3549,6 +3556,33 @@ function reconcileTimelineRows(
   return stable.result;
 }
 
+// Deliberately excludes text and tool content. Never use the resulting
+// snapshot to render row bodies or to resolve a find target.
+function sameTimelineStructure(
+  previous: readonly MessagesTimelineRow[],
+  next: readonly MessagesTimelineRow[],
+): boolean {
+  if (previous.length !== next.length) return false;
+  for (let i = 0; i < next.length; i += 1) {
+    const before = previous[i]!;
+    const after = next[i]!;
+    if (before === after) continue;
+    if (before.id !== after.id || before.kind !== after.kind) return false;
+    if (before.kind !== "message" || after.kind !== "message") continue;
+    if (
+      before.message.id !== after.message.id ||
+      before.message.role !== after.message.role ||
+      before.message.source !== after.message.source ||
+      before.message.dispatchOrigin !== after.message.dispatchOrigin ||
+      before.message.streaming !== after.message.streaming ||
+      before.assistantTurnInProgress !== after.assistantTurnInProgress ||
+      before.collapsedTurnItems !== after.collapsedTurnItems
+    )
+      return false;
+  }
+  return true;
+}
+
 // Animates only user rows that ChatView identifies as local optimistic sends;
 // transcript hydration can add rows too, but should not replay send motion.
 function useMessageSendEnterAnimations(
@@ -3599,6 +3633,7 @@ function applyMessageSendEnterAnimation(params: {
   const currentRowIds = new Set(rows.map((row) => row.id));
   const previousRowIds = previousRowIdsRef.current;
   previousRowIdsRef.current = currentRowIds;
+  if (enteringUserMessageIds.size === 0) return;
 
   const freshUserRowIds = rows
     .filter(
@@ -3725,7 +3760,9 @@ function useSettledTurnCollapseTransitions(
 ): Readonly<Record<string, SettledTurnCollapseTransition>> {
   const [transitions, setTransitions] = useState<Record<string, SettledTurnCollapseTransition>>({});
   const previousAssistantMessageIdsRef = useRef<ReadonlySet<string>>(new Set());
-  const previousCollapsedSignaturesRef = useRef<ReadonlyMap<string, string>>(new Map());
+  const previousCollapsedItemsRef = useRef<ReadonlyMap<string, readonly CollapsedTurnItem[]>>(
+    new Map(),
+  );
   const watchedLiveMessageIdsRef = useRef(new Set<string>());
   const timersRef = useRef(new Map<string, SettledTurnCollapseTimer>());
 
@@ -3785,7 +3822,7 @@ function useSettledTurnCollapseTransitions(
     applySettledTurnCollapseTransitions({
       rows,
       previousAssistantMessageIdsRef,
-      previousCollapsedSignaturesRef,
+      previousCollapsedItemsRef,
       watchedLiveMessageIdsRef,
       clearTransitionTimer,
       scheduleTransitionClose,
@@ -3812,7 +3849,7 @@ function useSettledTurnCollapseTransitions(
 function applySettledTurnCollapseTransitions(params: {
   rows: readonly MessagesTimelineRow[];
   previousAssistantMessageIdsRef: RefObject<ReadonlySet<string>>;
-  previousCollapsedSignaturesRef: RefObject<ReadonlyMap<string, string>>;
+  previousCollapsedItemsRef: RefObject<ReadonlyMap<string, readonly CollapsedTurnItem[]>>;
   watchedLiveMessageIdsRef: RefObject<Set<string>>;
   clearTransitionTimer: (messageId: string) => void;
   scheduleTransitionClose: (messageId: string) => void;
@@ -3821,17 +3858,14 @@ function applySettledTurnCollapseTransitions(params: {
   const {
     rows,
     previousAssistantMessageIdsRef,
-    previousCollapsedSignaturesRef,
+    previousCollapsedItemsRef,
     watchedLiveMessageIdsRef,
     clearTransitionTimer,
     scheduleTransitionClose,
     setTransitions,
   } = params;
   const currentAssistantMessageIds = new Set<string>();
-  const currentCollapsed = new Map<
-    string,
-    { signature: string; items: readonly CollapsedTurnItem[] }
-  >();
+  const currentCollapsed = new Map<string, readonly CollapsedTurnItem[]>();
   const watchedLiveMessageIds = watchedLiveMessageIdsRef.current;
 
   for (const row of rows) {
@@ -3847,10 +3881,7 @@ function applySettledTurnCollapseTransitions(params: {
       watchedLiveMessageIds.add(messageId);
     }
     if (row.collapsedTurnItems && row.collapsedTurnItems.length > 0) {
-      currentCollapsed.set(messageId, {
-        signature: collapsedTurnItemsSignature(row.collapsedTurnItems),
-        items: row.collapsedTurnItems,
-      });
+      currentCollapsed.set(messageId, row.collapsedTurnItems);
     }
   }
 
@@ -3861,26 +3892,24 @@ function applySettledTurnCollapseTransitions(params: {
   }
 
   const previousAssistantMessageIds = previousAssistantMessageIdsRef.current;
-  const previousCollapsedSignatures = previousCollapsedSignaturesRef.current;
+  const previousCollapsedItems = previousCollapsedItemsRef.current;
   const startedTransitions: Array<{
     messageId: string;
     items: readonly CollapsedTurnItem[];
   }> = [];
 
-  for (const [messageId, collapsed] of currentCollapsed) {
+  for (const [messageId, items] of currentCollapsed) {
     if (
       watchedLiveMessageIds.has(messageId) &&
       previousAssistantMessageIds.has(messageId) &&
-      !previousCollapsedSignatures.has(messageId)
+      !previousCollapsedItems.has(messageId)
     ) {
-      startedTransitions.push({ messageId, items: collapsed.items });
+      startedTransitions.push({ messageId, items });
     }
   }
 
   previousAssistantMessageIdsRef.current = currentAssistantMessageIds;
-  previousCollapsedSignaturesRef.current = new Map(
-    Array.from(currentCollapsed, ([messageId, collapsed]) => [messageId, collapsed.signature]),
-  );
+  previousCollapsedItemsRef.current = currentCollapsed;
 
   setTransitions((current) => {
     let next: Record<string, SettledTurnCollapseTransition> | null = null;
@@ -3909,10 +3938,6 @@ function applySettledTurnCollapseTransitions(params: {
   for (const transition of startedTransitions) {
     scheduleTransitionClose(transition.messageId);
   }
-}
-
-function collapsedTurnItemsSignature(items: readonly CollapsedTurnItem[]): string {
-  return items.map((item) => `${item.kind}:${item.id}`).join("|");
 }
 
 // useStableCallback for an optional handler: presence still follows the prop, so

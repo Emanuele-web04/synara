@@ -2,6 +2,7 @@ import { NonNegativeInt, ProviderRuntimeEvent } from "@synara/contracts";
 import { Effect, Layer, Schema } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 
+import { normalizeOptionalRuntimeDetail } from "../../provider/providerRuntimeEventDetail.ts";
 import { stripDiagnosticImages } from "../../provider/stripDiagnosticImages.ts";
 import {
   PersistenceDecodeError,
@@ -85,11 +86,10 @@ export const shrinkRuntimeEventStrings = (value: unknown): unknown => {
     return value.map(shrinkRuntimeEventStrings);
   }
   if (value !== null && typeof value === "object") {
-    const shrunk: Record<string, unknown> = {};
-    for (const [key, leaf] of Object.entries(value as Record<string, unknown>)) {
-      shrunk[key] = shrinkRuntimeEventStrings(leaf);
-    }
-    return shrunk;
+    // Preserve provider-supplied keys such as "__proto__" as own data.
+    return Object.fromEntries(
+      Object.entries(value).map(([key, leaf]) => [key, shrinkRuntimeEventStrings(leaf)]),
+    );
   }
   return value;
 };
@@ -105,29 +105,53 @@ const encodePersistableEvent = (event: ProviderRuntimeEvent) =>
       return { event, eventJson };
     }
 
-    // Shrink oversized string leaves so one huge tool output no longer strands
-    // the live item in quarantine. The raw payload is replaced by a forensics
-    // marker (its own copy of the tool output would otherwise re-blow the
-    // budget), while source/method/messageType survive for diagnostics.
+    // Keep the raw envelope for diagnostics, without a second copy of the oversized data.
+    const raw = event.raw && {
+      source: event.raw.source,
+      ...(event.raw.method !== undefined ? { method: event.raw.method } : {}),
+      ...(event.raw.messageType !== undefined ? { messageType: event.raw.messageType } : {}),
+      payload: {
+        synaraTruncated: true,
+        reason: "provider runtime event exceeded the durable journal size limit",
+        originalBytes,
+      },
+    };
+    // A large diagnostic copy alone can push a valid reply over budget.
+    // Try dropping just that copy before touching any canonical fields.
+    if (raw) {
+      const canonical = { ...event, raw };
+      const json = yield* encodeEvent(canonical).pipe(
+        Effect.mapError(toPersistenceDecodeError("ProviderRuntimeEvent.append.compact")),
+      );
+      if (Buffer.byteLength(json, "utf8") <= PROVIDER_RUNTIME_EVENT_MAX_BYTES) {
+        return { event: canonical, eventJson: json };
+      }
+    }
+    // Preserve approval arguments when trimming the detail alone suffices.
+    if (event.type === "request.opened") {
+      const { detail } = event.payload;
+      const request = normalizeOptionalRuntimeDetail({
+        ...event,
+        ...(raw ? { raw } : {}),
+        payload: {
+          ...event.payload,
+          detail: detail && truncateUtf8ToBytes(detail, JOURNAL_STRING_LEAF_BUDGET_BYTES),
+        },
+      });
+      const json = yield* encodeEvent(request).pipe(
+        Effect.mapError(toPersistenceDecodeError("ProviderRuntimeEvent.append.compact")),
+      );
+      if (Buffer.byteLength(json, "utf8") <= PROVIDER_RUNTIME_EVENT_MAX_BYTES)
+        return { event: request, eventJson: json };
+    }
+
+    // Truncation can leave whitespace at the end of a previously valid detail.
     const compactedEvent = {
-      ...event,
-      payload: shrinkRuntimeEventStrings(event.payload),
-      ...(event.raw !== undefined
-        ? {
-            raw: {
-              source: event.raw.source,
-              ...(event.raw.method !== undefined ? { method: event.raw.method } : {}),
-              ...(event.raw.messageType !== undefined
-                ? { messageType: event.raw.messageType }
-                : {}),
-              payload: {
-                synaraTruncated: true,
-                reason: "provider runtime event exceeded the durable journal size limit",
-                originalBytes,
-              },
-            },
-          }
-        : {}),
+      ...normalizeOptionalRuntimeDetail({
+        ...event,
+        payload: shrinkRuntimeEventStrings(event.payload),
+      } as ProviderRuntimeEvent),
+      ...(raw ? { raw } : {}),
     } as ProviderRuntimeEvent;
     const compactedJson = yield* encodeEvent(compactedEvent).pipe(
       Effect.mapError(toPersistenceDecodeError("ProviderRuntimeEvent.append.compact")),
@@ -147,7 +171,7 @@ const make = Effect.gen(function* () {
 
   const append: ProviderRuntimeEventRepositoryShape["append"] = (event) =>
     Effect.gen(function* () {
-      const persistable = yield* encodePersistableEvent(event);
+      const persistable = yield* encodePersistableEvent(normalizeOptionalRuntimeDetail(event));
       const persistedEvent = persistable.event;
       const eventJson = persistable.eventJson;
       const appendResult = yield* sql

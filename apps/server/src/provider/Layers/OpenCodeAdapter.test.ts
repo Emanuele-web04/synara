@@ -1,4 +1,5 @@
-import { ApprovalRequestId, ThreadId, TurnId } from "@synara/contracts";
+import nativeLateRoleTrace from "../testSupport/opencode-native-late-role-trace.json";
+import { ApprovalRequestId, ThreadId, TurnId, type ProviderRuntimeEvent } from "@synara/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { createOpencodeClient } from "@opencode-ai/sdk/v2";
 import type {
@@ -9,8 +10,25 @@ import type {
   Provider,
   QuestionRequest,
 } from "@opencode-ai/sdk/v2";
-import { Cause, Deferred, Effect, Exit, Fiber, Layer, Logger, Option, Scope, Stream } from "effect";
+import {
+  Cause,
+  Deferred,
+  Effect,
+  Exit,
+  Fiber,
+  Layer,
+  Logger,
+  Option,
+  Queue,
+  Scope,
+  Stream,
+} from "effect";
 import { TestClock } from "effect/testing";
+import {
+  assertAdapterCleanupConformance,
+  assertTerminalOutcomeConformance,
+  assertSessionTeardownConformance,
+} from "../testSupport/adapterLifecycleConformance.ts";
 import { describe, it, expect, vi } from "vitest";
 
 import { ServerConfig } from "../../config.ts";
@@ -1108,6 +1126,127 @@ describe("OpenCode host policy delivery", () => {
 });
 
 describe("OpenCodeAdapter runtime lifecycle", () => {
+  it.each(["message.updated", "message.part.updated"])(
+    "discards replayed %s when its turn is interrupted during native logging",
+    async (blockedEventType) => {
+      const queue = createSubscribedEventQueue();
+      const loggingSnapshot = Deferred.makeUnsafe<void>();
+      const releaseSnapshot = Deferred.makeUnsafe<void>();
+      let snapshots: Array<{ info: Record<string, unknown>; parts: Part[] }> = [];
+      const runtime = createMockOpenCodeRuntime({
+        eventSubscriptions: [queue.stream],
+        messages: async () => ({ data: snapshots }),
+      });
+      const threadId = asThreadId("interrupted-snapshot-replay");
+      const { events, interrupted, replacement } = await Effect.runPromise(
+        Effect.gen(function* () {
+          const adapter = yield* OpenCodeAdapter;
+          const collected = yield* adapter.streamEvents.pipe(
+            Stream.takeUntil((event) => event.type === "turn.completed"),
+            Stream.runCollect,
+            Effect.forkChild,
+          );
+          yield* startFullAccess(adapter, threadId);
+          const interrupted = yield* sendTestTurn(adapter, threadId, "First turn");
+          snapshots = [
+            {
+              info: {
+                id: "stale-snapshot-message",
+                role: "assistant",
+                time: { completed: 2 },
+                finish: "stop",
+                tokens: { input: 3, output: 5, reasoning: 0, cache: { read: 0, write: 0 } },
+              },
+              parts: [
+                {
+                  id: "stale-snapshot-part",
+                  messageID: "stale-snapshot-message",
+                  sessionID: "opencode-session-1",
+                  type: "text",
+                  text: "Stale snapshot text",
+                  time: { start: 1, end: 2 },
+                },
+              ],
+            },
+          ];
+          yield* TestClock.adjust("1 second");
+          expect(yield* Deferred.isDone(loggingSnapshot)).toBe(true);
+
+          yield* adapter.interruptTurn(threadId, interrupted.turnId);
+          snapshots = [];
+          const replacement = yield* sendTestTurn(adapter, threadId, "Replacement turn");
+          yield* Deferred.succeed(releaseSnapshot, undefined);
+          yield* TestClock.adjust("1 second");
+
+          queue.push(assistantRoleKnown("replacement-message"));
+          queue.push({
+            type: "message.part.updated",
+            properties: {
+              sessionID: "opencode-session-1",
+              part: {
+                id: "replacement-part",
+                messageID: "replacement-message",
+                sessionID: "opencode-session-1",
+                type: "text",
+                text: "Replacement text",
+                time: { start: 3, end: 4 },
+              },
+            },
+          });
+          queue.push(sessionIdle());
+          const events = Array.from(yield* Fiber.join(collected));
+          yield* adapter.stopSession(threadId);
+          queue.close();
+          return { events, interrupted, replacement };
+        }).pipe(
+          Effect.provide(
+            makeAdapterTestLayer({
+              runtime: runtime.runtime,
+              nativeEventLogger: {
+                filePath: "controlled-native-diagnostics",
+                write: (record) => {
+                  const details = (record as { event: { type: string; payload?: unknown } }).event;
+                  if (
+                    details.type !== blockedEventType ||
+                    !JSON.stringify(details.payload)?.includes("stale-snapshot-message")
+                  )
+                    return Effect.void;
+                  return Deferred.succeed(loggingSnapshot, undefined).pipe(
+                    Effect.andThen(Deferred.await(releaseSnapshot)),
+                  );
+                },
+                close: () => Effect.void,
+              },
+            }),
+          ),
+          Effect.provide(TestClock.layer()),
+          Effect.scoped,
+          Effect.timeout("10 seconds"),
+        ),
+      );
+
+      const abortIndex = events.findIndex(
+        (event) => event.type === "turn.aborted" && event.turnId === interrupted.turnId,
+      );
+      expect(abortIndex).toBeGreaterThanOrEqual(0);
+      expect(
+        events.slice(abortIndex + 1).filter((event) => event.turnId === interrupted.turnId),
+      ).toEqual([]);
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          type: "content.delta",
+          turnId: replacement.turnId,
+          payload: { streamKind: "assistant_text", delta: "Replacement text" },
+        }),
+      );
+      expect(events.at(-1)).toMatchObject({
+        type: "turn.completed",
+        turnId: replacement.turnId,
+        payload: { state: "completed" },
+      });
+    },
+  );
+
   it.each([false, true])(
     "recovers missed V2 tool output before completing a reconnected turn (snapshot retry: %s)",
     async (failFirstSnapshot) => {
@@ -2209,6 +2348,38 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
     );
 
     expect(runtime.abortCalls).toHaveLength(1);
+  });
+
+  it("satisfies shared adapter cleanup conformance", async () => {
+    const runtime = createMockOpenCodeRuntime({
+      sessionCreateId: (index) =>
+        index === 0 ? "conformance-native-first" : "conformance-native-second",
+    });
+
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* OpenCodeAdapter;
+        yield* assertAdapterCleanupConformance(adapter, {
+          provider: "opencode",
+          runtimeMode: "full-access",
+          cwd: "/repo",
+        });
+      }).pipe(
+        Effect.provide(
+          makeOpenCodeAdapterLive({ runtime: runtime.runtime }).pipe(
+            Layer.provideMerge(
+              ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
+            ),
+            Layer.provideMerge(NodeServices.layer),
+          ),
+        ),
+      ),
+    );
+
+    expect(runtime.abortCalls).toEqual([
+      { sessionID: "conformance-native-first" },
+      { sessionID: "conformance-native-second" },
+    ]);
   });
 
   it("reports an interrupted stop as inactive and resumes the thread on the next start", async () => {
@@ -3983,9 +4154,13 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
     const result = await Effect.runPromise(
       Effect.gen(function* () {
         const adapter = yield* OpenCodeAdapter;
-        const eventsFiber = yield* Stream.runCollect(Stream.take(adapter.streamEvents, 4)).pipe(
-          Effect.forkChild,
-        );
+        const eventsFiber = yield* Stream.runCollect(
+          Stream.takeUntil(
+            adapter.streamEvents,
+            (event) =>
+              event.type === "session.exited" && event.threadId === asThreadId("teardown-fence"),
+          ),
+        ).pipe(Effect.forkChild);
 
         yield* adapter.startSession({
           provider: "opencode",
@@ -4012,6 +4187,17 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
         yield* adapter.interruptTurn(asThreadId("thread-1"));
 
         const [readySession] = yield* adapter.listSessions();
+        yield* adapter.interruptTurn(asThreadId("thread-1"));
+        yield* adapter.stopSession(asThreadId("thread-1"));
+        yield* adapter.startSession({
+          provider: "opencode",
+          threadId: asThreadId("teardown-fence"),
+          lifecycleGeneration: "generation-opencode-a",
+          runtimeMode: "full-access",
+        });
+        // Await the replacement context finalizers before ending observation.
+        yield* adapter.stopSession(asThreadId("teardown-fence"));
+        yield* adapter.stopAll();
         const events = Array.from(yield* Fiber.join(eventsFiber));
 
         return { events, readySession, runningSession };
@@ -4033,6 +4219,10 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
     });
     expect(runtime.abortCalls.length).toBeGreaterThanOrEqual(1);
     expect(runtime.abortCalls[0]).toEqual({ sessionID: "opencode-session-1" });
+    assertTerminalOutcomeConformance(result.events);
+    // Ordinary CI observes through the replacement teardown barrier. The live
+    // test separately observes native output through replacement completion.
+    assertSessionTeardownConformance(result.events, asThreadId("thread-1"));
     expect(result.runningSession?.status).toBe("running");
     expect(result.runningSession?.activeTurnId).toBeDefined();
     expect(result.readySession).toMatchObject({
@@ -4046,6 +4236,10 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
       "thread.started",
       "turn.started",
       "turn.aborted",
+      "session.exited",
+      "session.started",
+      "thread.started",
+      "session.exited",
     ]);
     expect(
       result.events.every((event) => event.lifecycleGeneration === "generation-opencode-a"),
@@ -4056,6 +4250,173 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
         reason: "Interrupted by user.",
       },
     });
+  });
+
+  it("fences a stopped generation when the same thread opens a new native session", async () => {
+    const threadId = asThreadId("same-thread-lifecycle");
+    const originalGeneration = "same-thread-original-generation";
+    const replacementGeneration = "same-thread-replacement-generation";
+    const originalSessionId = "same-thread-native-original";
+    const replacementSessionId = "same-thread-native-replacement";
+    const originalEvents = createSubscribedEventQueue();
+    const replacementEvents = createSubscribedEventQueue();
+    const scopeClosed = vi.fn();
+    const runtime = createMockOpenCodeRuntime({
+      sessionCreateId: (index) => (index === 0 ? originalSessionId : replacementSessionId),
+      eventSubscriptions: [originalEvents.stream, replacementEvents.stream],
+      onScopeClose: scopeClosed,
+    });
+    const oldOutput = "output from the original generation";
+    const newOutput = "output from the replacement generation";
+    const lateOldError = "delayed native error from the stopped session";
+
+    const pushText = (queue: SubscribedEventQueue, sessionID: string, text: string) => {
+      const messageID = `${sessionID}-assistant`;
+      queue.push({
+        type: "message.updated",
+        properties: { sessionID, info: { id: messageID, role: "assistant" } },
+      });
+      queue.push({
+        type: "message.part.updated",
+        properties: {
+          sessionID,
+          part: {
+            id: `${messageID}-text`,
+            messageID,
+            type: "text",
+            text,
+            time: { start: 1, end: 2 },
+          },
+        },
+      });
+    };
+
+    try {
+      const result = await Effect.runPromise(
+        Effect.gen(function* () {
+          const adapter = yield* OpenCodeAdapter;
+          const arrivals = yield* Queue.unbounded<ProviderRuntimeEvent>();
+          const waitFor = (matches: (event: ProviderRuntimeEvent) => boolean) =>
+            Effect.gen(function* () {
+              while (true) {
+                const event = yield* Queue.take(arrivals);
+                if (event.threadId === threadId && matches(event)) return;
+              }
+            }).pipe(Effect.timeout("3 seconds"));
+          // The adapter stream has one consumer. Copy its events for phase
+          // barriers while collecting the complete fenced observation.
+          const collected = yield* adapter.streamEvents.pipe(
+            Stream.tap((event) => Queue.offer(arrivals, event)),
+            Stream.takeUntil(
+              (event) =>
+                event.threadId === threadId &&
+                event.lifecycleGeneration === replacementGeneration &&
+                event.type === "session.exited",
+            ),
+            Stream.runCollect,
+            Effect.forkChild,
+          );
+
+          const start = (lifecycleGeneration: string) =>
+            adapter.startSession({
+              provider: "opencode",
+              threadId,
+              lifecycleGeneration,
+              runtimeMode: "full-access",
+            });
+          const original = yield* start(originalGeneration);
+          const firstTurn = yield* sendTestTurn(adapter, threadId, "start in the old session");
+          pushText(originalEvents, originalSessionId, oldOutput);
+          yield* waitFor(
+            (event) =>
+              event.lifecycleGeneration === originalGeneration &&
+              event.type === "content.delta" &&
+              event.payload.delta === oldOutput,
+          );
+          yield* adapter.interruptTurn(threadId, firstTurn.turnId);
+          yield* adapter.stopSession(threadId);
+          yield* waitFor(
+            (event) =>
+              event.lifecycleGeneration === originalGeneration && event.type === "session.exited",
+          );
+          expect(yield* adapter.hasSession(threadId)).toBe(false);
+          expect(scopeClosed).toHaveBeenCalledTimes(1);
+
+          const replacement = yield* start(replacementGeneration);
+          const replacementTurn = yield* sendTestTurn(
+            adapter,
+            threadId,
+            "start after reconnecting",
+          );
+          const delayedNativeEvent = {
+            type: "session.error",
+            properties: { sessionID: originalSessionId, error: { message: lateOldError } },
+          };
+          originalEvents.push(delayedNativeEvent);
+          // The shared provider feed can also deliver old native events to the
+          // new subscription. Its next valid part proves that feed drained.
+          replacementEvents.push(delayedNativeEvent);
+          pushText(replacementEvents, replacementSessionId, newOutput);
+          yield* waitFor(
+            (event) =>
+              event.lifecycleGeneration === replacementGeneration &&
+              event.type === "content.delta" &&
+              event.payload.delta === newOutput,
+          );
+          expect(yield* adapter.listSessions()).toMatchObject([
+            { threadId, status: "running", activeTurnId: replacementTurn.turnId },
+          ]);
+
+          replacementEvents.push({
+            type: "session.status",
+            properties: { sessionID: replacementSessionId, status: { type: "idle" } },
+          });
+          yield* waitFor(
+            (event) =>
+              event.lifecycleGeneration === replacementGeneration &&
+              event.type === "turn.completed",
+          );
+          yield* adapter.stopSession(threadId);
+          const events = Array.from(yield* Fiber.join(collected).pipe(Effect.timeout("3 seconds")));
+          return { events, original, replacement, firstTurn, replacementTurn };
+        }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
+      );
+
+      expect(result.original.resumeCursor).toMatchObject({ openCodeSessionId: originalSessionId });
+      expect(result.replacement.resumeCursor).toMatchObject({
+        openCodeSessionId: replacementSessionId,
+      });
+      expect(result.replacementTurn.turnId).not.toBe(result.firstTurn.turnId);
+      expect(scopeClosed).toHaveBeenCalledTimes(2);
+      expect(runtime.eventSubscribeCallCount).toBe(2);
+      expect(result.events.some((event) => event.type === "runtime.error")).toBe(false);
+      expect(result.events.filter((event) => event.type === "content.delta")).toMatchObject([
+        { lifecycleGeneration: originalGeneration, payload: { delta: oldOutput } },
+        { lifecycleGeneration: replacementGeneration, payload: { delta: newOutput } },
+      ]);
+      expect(
+        result.events.filter(
+          (event) => event.type === "turn.aborted" || event.type === "turn.completed",
+        ),
+      ).toMatchObject([
+        {
+          type: "turn.aborted",
+          lifecycleGeneration: originalGeneration,
+          turnId: result.firstTurn.turnId,
+        },
+        {
+          type: "turn.completed",
+          lifecycleGeneration: replacementGeneration,
+          turnId: result.replacementTurn.turnId,
+          payload: { state: "completed" },
+        },
+      ]);
+      assertTerminalOutcomeConformance(result.events);
+      assertSessionTeardownConformance(result.events, threadId);
+    } finally {
+      originalEvents.close();
+      replacementEvents.close();
+    }
   });
 
   it("cancels only the exact OpenCode gateway turn and awaits its barrier", async () => {
@@ -4188,6 +4549,74 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
       payload: {
         itemType: "assistant_message",
         detail: "Hello",
+      },
+    });
+  });
+
+  it("replays the captured native late-role trace without duplicating cumulative text", async () => {
+    const eventQueue = createSubscribedEventQueue();
+    const runtime = createMockOpenCodeRuntime({
+      sessionCreateId: () => nativeLateRoleTrace[0]!.properties.sessionID,
+    });
+    routeEventsTo(runtime, eventQueue);
+
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* OpenCodeAdapter;
+        const eventsFiber = yield* Stream.runCollect(
+          Stream.takeUntil(adapter.streamEvents, (event) => event.type === "turn.completed"),
+        ).pipe(Effect.forkChild);
+
+        yield* adapter.startSession({
+          provider: "opencode",
+          threadId: asThreadId("thread-ordered-events"),
+          runtimeMode: "full-access",
+        });
+
+        const turn = yield* adapter.sendTurn({
+          threadId: asThreadId("thread-ordered-events"),
+          input: "hello",
+          attachments: [],
+          modelSelection: {
+            provider: "opencode",
+            model: "openai/gpt-5.4",
+          },
+        });
+
+        for (const event of nativeLateRoleTrace) eventQueue.push(event);
+
+        const events = Array.from(yield* Fiber.join(eventsFiber));
+        eventQueue.close();
+
+        return { events, turn };
+      }).pipe(
+        Effect.provide(
+          makeOpenCodeAdapterLive({ runtime: runtime.runtime }).pipe(
+            Layer.provideMerge(
+              ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
+            ),
+            Layer.provideMerge(NodeServices.layer),
+          ),
+        ),
+      ),
+    );
+
+    expect(result.turn.turnId).toBeDefined();
+    const assistantText = result.events
+      .map((event) =>
+        event.type === "content.delta" &&
+        event.turnId === result.turn.turnId &&
+        event.payload.streamKind === "assistant_text"
+          ? event.payload.delta
+          : "",
+      )
+      .join("");
+    expect(assistantText).toBe("NATIVE_PARALLEL_OK");
+    expect(result.events.find((event) => event.type === "item.completed")).toMatchObject({
+      type: "item.completed",
+      payload: {
+        itemType: "assistant_message",
+        detail: "NATIVE_PARALLEL_OK",
       },
     });
   });
