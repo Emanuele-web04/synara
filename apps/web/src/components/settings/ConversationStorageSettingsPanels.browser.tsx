@@ -226,8 +226,8 @@ describe("ConversationStorageSettingsPanels", () => {
 
     // A child's title finds the row that carries it.
     await screen.getByRole("searchbox").fill("archived with it");
+    await expect.element(screen.getByText("Worker archived alone")).not.toBeInTheDocument();
     await expect.element(screen.getByText("Coordinator")).toBeVisible();
-    expect(document.body.textContent).not.toContain("Worker archived alone");
 
     await screen.getByRole("button", { name: "Delete", exact: true }).click();
     await vi.waitFor(() => expect(harness.deleteArchivedThreadsFromClient).toHaveBeenCalledOnce());
