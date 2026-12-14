@@ -132,8 +132,12 @@ import {
   resolvePreferredOpenCodeModelProviders,
 } from "../OpenCodeDiscovery.ts";
 import { nonNegativeFiniteNumber, nonNegativeInteger, positiveInteger } from "../tokenUsage.ts";
-import type { NormalizedOpenCodeEvent } from "../openCodeV2Messages.ts";
-import { isOpenCodeV2Client, openCodeV2ExecutionOutcome } from "../openCodeV2Client.ts";
+import type { NormalizedOpenCodeEvent, OpenCodeShellSettlement } from "../openCodeV2Messages.ts";
+import {
+  isOpenCodeV2Client,
+  openCodeV2ExecutionOutcome,
+  openCodeV2ShellSettlement,
+} from "../openCodeV2Client.ts";
 
 export { flattenOpenCodeCliModels, flattenOpenCodeModels, resolvePreferredOpenCodeModelProviders };
 
@@ -294,6 +298,11 @@ interface OpenCodeSessionContext extends OpenCodeMessageState<Part> {
   // a later id for the same live child aliases to it so either settlement
   // closes the same task instead of opening a second one.
   readonly backgroundTaskIdAliases: Map<string, string>;
+  // A shell can exit before its task row exists: the launch part is recovered
+  // by a snapshot after a reconnect, and the live V2 mapper's own replay only
+  // covers one subscription. Keep the terminal by shell id (bounded) so
+  // registration settles the row instead of leaving it running.
+  readonly pendingShellExits: Map<string, OpenCodeShellSettlement>;
   // The launching call's tool name and input, kept from
   // `session.next.tool.called` until its result arrives: the legacy stream's
   // result event carries neither, and a background subagent row needs both.
@@ -1267,6 +1276,27 @@ function rememberOpenCodeBackgroundTaskAlias(
   context.backgroundTaskIdAliases.set(aliasTaskId, owningTaskId);
 }
 
+// Shell exits are kept only until their launch part is registered. The bound is
+// generous enough for a turn that backgrounds several commands.
+const OPENCODE_PENDING_SHELL_EXIT_LIMIT = 64;
+
+function rememberOpenCodePendingShellExit(
+  context: OpenCodeSessionContext,
+  shellId: string,
+  settlement: OpenCodeShellSettlement,
+): void {
+  if (
+    !context.pendingShellExits.has(shellId) &&
+    context.pendingShellExits.size >= OPENCODE_PENDING_SHELL_EXIT_LIMIT
+  ) {
+    const oldest = context.pendingShellExits.keys().next().value;
+    if (oldest !== undefined) {
+      context.pendingShellExits.delete(oldest);
+    }
+  }
+  context.pendingShellExits.set(shellId, settlement);
+}
+
 // The legacy stream's result events omit the launching input, so the call's
 // input is kept from `session.next.tool.called` until its result arrives. The
 // cache is bounded: only a launch's own brief is ever read from it.
@@ -1585,6 +1615,7 @@ const releaseOpenCodeSessionResources = Effect.fn("releaseOpenCodeSessionResourc
     context.backgroundTasks.clear();
     context.backgroundTaskIdBySessionId.clear();
     context.backgroundTaskIdAliases.clear();
+    context.pendingShellExits.clear();
     context.subagentSessions.clear();
   }).pipe(
     Effect.ensuring(
@@ -2242,6 +2273,50 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
         return true;
       });
 
+      // Only the server keeps a shell's terminal across a reconnect, and only a
+      // V2 server has shell records. A recovered snapshot still reports the
+      // hand-off as running, so this is the authoritative check.
+      const settleOpenCodeBackgroundShellFromServer = Effect.fn(
+        "settleOpenCodeBackgroundShellFromServer",
+      )(function* (context: OpenCodeSessionContext, taskId: string) {
+        if (!isOpenCodeV2Client(context.client)) return false;
+        const settlementExit = yield* Effect.exit(
+          runOpenCodeSdk("shell.get", (signal) =>
+            openCodeV2ShellSettlement(context.client, taskId, signal),
+          ).pipe(Effect.timeout("3 seconds")),
+        );
+        if (Exit.isFailure(settlementExit)) {
+          yield* Effect.logWarning(
+            `${adapterConfig.displayName} background shell reconciliation failed`,
+            Cause.squash(settlementExit.cause),
+          );
+          return false;
+        }
+        const settlement = settlementExit.value;
+        if (settlement === undefined) return false;
+        return yield* settleOpenCodeBackgroundTask(context, {
+          taskId,
+          status: settlement.status,
+          ...(settlement.summary !== undefined ? { summary: settlement.summary } : {}),
+          raw: { source: "synara.opencode.shell.reconciled" },
+        });
+      });
+
+      // Runs on every (re)subscription: an exit that happened while the stream
+      // was down was never delivered, so each live shell row is checked once.
+      const reconcileOpenCodeBackgroundShellTasks = Effect.fn(
+        "reconcileOpenCodeBackgroundShellTasks",
+      )(function* (context: OpenCodeSessionContext) {
+        const liveShellTaskIds = [...context.backgroundTasks]
+          .filter(([, task]) => task.shell === true && !task.settled)
+          .map(([taskId]) => taskId);
+        yield* Effect.forEach(
+          liveShellTaskIds,
+          (taskId) => settleOpenCodeBackgroundShellFromServer(context, taskId),
+          { discard: true },
+        );
+      });
+
       const registerOpenCodeBackgroundShellTask = Effect.fn("registerOpenCodeBackgroundShellTask")(
         function* (
           context: OpenCodeSessionContext,
@@ -2294,6 +2369,24 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
               toolUseId: input.toolUseId,
             },
           });
+          // The launch part can arrive after its shell already exited: a
+          // reconnect drops the exit event, and a recovered snapshot still
+          // reports the hand-off as running. Settle from the retained exit or,
+          // failing that, from the server's own shell record.
+          const pendingShellExit = context.pendingShellExits.get(taskId);
+          if (pendingShellExit !== undefined) {
+            context.pendingShellExits.delete(taskId);
+            yield* settleOpenCodeBackgroundTask(context, {
+              taskId,
+              status: pendingShellExit.status,
+              ...(pendingShellExit.summary !== undefined
+                ? { summary: pendingShellExit.summary }
+                : {}),
+              raw: { source: "synara.opencode.shell.early-exit" },
+            });
+          } else {
+            yield* settleOpenCodeBackgroundShellFromServer(context, taskId);
+          }
           return true;
         },
       );
@@ -3225,14 +3318,21 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
       ) {
         if (event.type === "synara.opencode.shell.ended") {
           const { shellId, status, summary } = event.properties;
-          // The server emits shell events for every session. Accept only shells
-          // this adapter registered from one of its own tool results.
+          // The server emits shell events for every session. This map is shared
+          // with child contexts, so a shell a subagent launched is found too.
           if (rootContext.backgroundTasks.get(shellId)?.shell === true) {
             yield* settleOpenCodeBackgroundTask(rootContext, {
               taskId: shellId,
               status,
               summary,
               raw: event,
+            });
+          } else {
+            // The launch part is not registered yet: keep the terminal so
+            // registration settles the row instead of emitting it as running.
+            rememberOpenCodePendingShellExit(rootContext, shellId, {
+              status,
+              ...(summary !== undefined ? { summary } : {}),
             });
           }
           return;
@@ -4760,6 +4860,16 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                     ),
                   ),
                 );
+                // A shell that exited while this stream was down has no exit
+                // event left to deliver; its row would otherwise stay running.
+                yield* reconcileOpenCodeBackgroundShellTasks(context).pipe(
+                  Effect.catchCause((cause) =>
+                    Effect.logWarning(
+                      `${adapterConfig.displayName} background shell reconciliation failed`,
+                      Cause.squash(cause),
+                    ),
+                  ),
+                );
                 yield* Stream.fromAsyncIterable(
                   subscription.stream,
                   (cause) =>
@@ -5249,6 +5359,7 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                   backgroundTasks: new Map(),
                   backgroundTaskIdBySessionId: new Map(),
                   backgroundTaskIdAliases: new Map(),
+                  pendingShellExits: new Map(),
                   toolInputByCallId: new Map(),
                   subagentSessions: new Map(),
                   modelContextLimitBySlug: started.modelContextLimitBySlug,

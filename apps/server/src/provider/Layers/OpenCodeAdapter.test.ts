@@ -9017,6 +9017,46 @@ describe("OpenCode background subagent tasks", () => {
       });
     },
   );
+
+  it("settles a background shell whose exit arrives before its launch part", async () => {
+    const eventQueue = createSubscribedEventQueue();
+    const runtime = createMockOpenCodeRuntime();
+    const events = await runWithAdapter(runtime, eventQueue, (adapter, threadId) =>
+      Effect.gen(function* () {
+        const eventsFiber = yield* Stream.runCollect(
+          Stream.take(Stream.filter(adapter.streamEvents, onlyTaskEvents), 3),
+        ).pipe(Effect.forkChild);
+
+        yield* adapter.startSession({
+          provider: "opencode",
+          threadId,
+          runtimeMode: "full-access",
+        });
+        yield* sendTestTurn(adapter, threadId, "run the release build");
+        // A reconnect can deliver the shell's terminal before the snapshot that
+        // recovers its launch part; the row must not stay running.
+        eventQueue.push({
+          id: "native-shell-early-exit",
+          type: "synara.opencode.shell.ended",
+          properties: { shellId: "sh_background_test", status: "completed" },
+        });
+        pushOpenCodePart(eventQueue, backgroundShellToolPart());
+
+        const collected = Array.from(yield* Fiber.join(eventsFiber));
+        eventQueue.close();
+        return collected;
+      }),
+    );
+
+    expect(events.map((event) => event.type)).toEqual([
+      "task.started",
+      "task.updated",
+      "task.completed",
+    ]);
+    expect(events[2]).toMatchObject({
+      payload: { taskId: "sh_background_test", status: "completed" },
+    });
+  });
 });
 
 describe("OpenCode legacy tool-event background tasks", () => {
