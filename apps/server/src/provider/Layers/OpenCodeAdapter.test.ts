@@ -7125,6 +7125,35 @@ describe("OpenCode background subagent tasks", () => {
     } as unknown as Part;
   }
 
+  function backgroundShellToolPart(): Part {
+    return {
+      id: "part-shell-background",
+      messageID: "assistant-message-shell",
+      sessionID: "opencode-session-1",
+      type: "tool",
+      tool: "bash",
+      callID: "call-shell-background",
+      state: {
+        status: "completed",
+        title: "bash",
+        input: {
+          background: true,
+          command: "scripts/release.sh",
+          workdir: "/repo/payments-v2",
+        },
+        output:
+          "Command moved to the background (shell ID: sh_background_test).\n" +
+          "Output is streaming to: /tmp/synara-background-shell.out",
+        metadata: {
+          status: "running",
+          truncated: false,
+          shellID: "sh_background_test",
+        },
+        time: { start: 1, end: 2 },
+      },
+    } as unknown as Part;
+  }
+
   async function runWithAdapter<A, E>(
     runtime: ReturnType<typeof createMockOpenCodeRuntime>,
     eventQueue: ReturnType<typeof createSubscribedEventQueue> | undefined,
@@ -8904,6 +8933,90 @@ describe("OpenCode background subagent tasks", () => {
     });
     expect(runtime.abortCalls).toContainEqual({ sessionID: childSessionId });
   });
+
+  it("emits a local_bash task for a backgrounded shell call", async () => {
+    const eventQueue = createSubscribedEventQueue();
+    const runtime = createMockOpenCodeRuntime();
+
+    const events = await runWithAdapter(runtime, eventQueue, (adapter, threadId) =>
+      Effect.gen(function* () {
+        const eventsFiber = yield* Stream.runCollect(
+          Stream.take(Stream.filter(adapter.streamEvents, onlyTaskEvents), 2),
+        ).pipe(Effect.forkChild);
+
+        yield* adapter.startSession({
+          provider: "opencode",
+          threadId,
+          runtimeMode: "full-access",
+        });
+        yield* sendTestTurn(adapter, threadId, "run the release build");
+        pushOpenCodePart(eventQueue, backgroundShellToolPart());
+
+        const collected = Array.from(yield* Fiber.join(eventsFiber));
+        eventQueue.close();
+        return collected;
+      }),
+    );
+
+    expect(events.map((event) => event.type)).toEqual(["task.started", "task.updated"]);
+    expect(events[0]).toMatchObject({
+      payload: {
+        taskId: "sh_background_test",
+        taskType: "local_bash",
+        description: "scripts/release.sh",
+        toolUseId: "call-shell-background",
+      },
+    });
+    expect(events[1]).toMatchObject({
+      payload: {
+        taskId: "sh_background_test",
+        status: "running",
+        isBackgrounded: true,
+        toolUseId: "call-shell-background",
+      },
+    });
+  });
+
+  it.each(["completed", "failed", "stopped"] as const)(
+    "settles a background shell as %s from OpenCode's exit",
+    async (status) => {
+      const eventQueue = createSubscribedEventQueue();
+      const runtime = createMockOpenCodeRuntime();
+      const events = await runWithAdapter(runtime, eventQueue, (adapter, threadId) =>
+        Effect.gen(function* () {
+          const eventsFiber = yield* Stream.runCollect(
+            Stream.take(Stream.filter(adapter.streamEvents, onlyTaskEvents), 3),
+          ).pipe(Effect.forkChild);
+
+          yield* adapter.startSession({
+            provider: "opencode",
+            threadId,
+            runtimeMode: "full-access",
+          });
+          yield* sendTestTurn(adapter, threadId, "run the release build");
+          pushOpenCodePart(eventQueue, backgroundShellToolPart());
+          eventQueue.push({
+            id: "native-shell-exit",
+            type: "synara.opencode.shell.ended",
+            properties: { shellId: "sh_background_test", status },
+          });
+
+          const collected = Array.from(yield* Fiber.join(eventsFiber));
+          eventQueue.close();
+          return collected;
+        }),
+      );
+
+      expect(events.map((event) => event.type)).toEqual([
+        "task.started",
+        "task.updated",
+        "task.completed",
+      ]);
+      expect(events[2]).toMatchObject({
+        payload: { taskId: "sh_background_test", status },
+      });
+    },
+  );
 });
 
 describe("OpenCode legacy tool-event background tasks", () => {

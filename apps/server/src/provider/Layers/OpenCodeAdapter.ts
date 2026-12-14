@@ -112,9 +112,12 @@ import { canUseDefaultOpenCodeServerPassword } from "../openCodeServerPassword.t
 import { extractProposedPlanMarkdown, withProviderPlanModePrompt } from "../planMode.ts";
 import { makeRuntimeTaskListItem, nonEmptyRuntimeTaskListPayload } from "../runtimeTaskList.ts";
 import {
+  detectOpenCodeBackgroundShell,
+  detectOpenCodeBackgroundShellFromToolResult,
   detectOpenCodeBackgroundTaskSettlement,
   detectOpenCodeBackgroundTaskStart,
   detectOpenCodeBackgroundTaskStartFromToolResult,
+  type OpenCodeBackgroundShellStart,
   type OpenCodeBackgroundTaskStart,
 } from "../openCodeBackgroundTasks.ts";
 import {
@@ -280,6 +283,7 @@ interface OpenCodeSessionContext extends OpenCodeMessageState<Part> {
       // recorded for this work, so a later authoritative failure can correct the
       // child's outcome.
       readonly childTurnId?: TurnId | undefined;
+      readonly shell?: true;
       settled: boolean;
       settlementStatus?: "completed" | "failed" | "stopped";
     }
@@ -2238,6 +2242,62 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
         return true;
       });
 
+      const registerOpenCodeBackgroundShellTask = Effect.fn("registerOpenCodeBackgroundShellTask")(
+        function* (
+          context: OpenCodeSessionContext,
+          input: {
+            readonly shell: OpenCodeBackgroundShellStart;
+            readonly toolUseId: string;
+            readonly turnId: TurnId | undefined;
+            readonly raw: unknown;
+          },
+        ) {
+          const taskId = input.shell.taskId;
+          const existing = context.backgroundTasks.get(taskId);
+          if (existing !== undefined) {
+            return false;
+          }
+          context.backgroundTasks.set(taskId, {
+            childSessionId: null,
+            toolUseId: input.toolUseId,
+            launchContext: context,
+            launchTurnId: input.turnId,
+            shell: true,
+            settled: false,
+          });
+          const runtimeTaskId = RuntimeTaskId.makeUnsafe(taskId);
+          yield* emit(context, {
+            ...buildEventBase({
+              threadId: context.session.threadId,
+              turnId: input.turnId,
+              raw: input.raw,
+            }),
+            type: "task.started",
+            payload: {
+              taskId: runtimeTaskId,
+              description: input.shell.command,
+              taskType: "local_bash",
+              toolUseId: input.toolUseId,
+            },
+          });
+          yield* emit(context, {
+            ...buildEventBase({
+              threadId: context.session.threadId,
+              turnId: input.turnId,
+              raw: input.raw,
+            }),
+            type: "task.updated",
+            payload: {
+              taskId: runtimeTaskId,
+              status: "running",
+              isBackgrounded: true,
+              toolUseId: input.toolUseId,
+            },
+          });
+          return true;
+        },
+      );
+
       const settleAllOpenCodeBackgroundTasks = (
         context: OpenCodeSessionContext,
         input: { readonly status: "stopped" | "failed"; readonly raw?: unknown },
@@ -3163,6 +3223,21 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
         event: OpenCodeSubscribedEvent,
         snapshotTurnId?: TurnId,
       ) {
+        if (event.type === "synara.opencode.shell.ended") {
+          const { shellId, status, summary } = event.properties;
+          // The server emits shell events for every session. Accept only shells
+          // this adapter registered from one of its own tool results.
+          if (rootContext.backgroundTasks.get(shellId)?.shell === true) {
+            yield* settleOpenCodeBackgroundTask(rootContext, {
+              taskId: shellId,
+              status,
+              summary,
+              raw: event,
+            });
+          }
+          return;
+        }
+
         const eventSessionId = subscribedEventSessionId(event);
         if (!shouldHandleSubscribedEvent(rootContext, event)) {
           const canBelongToUndiscoveredChild =
@@ -3514,6 +3589,15 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                 if (backgroundTaskStart !== null) {
                   yield* registerOpenCodeBackgroundTask(context, {
                     start: backgroundTaskStart,
+                    toolUseId: part.callID,
+                    turnId,
+                    raw: event,
+                  });
+                }
+                const backgroundShell = detectOpenCodeBackgroundShell(part);
+                if (backgroundShell !== null) {
+                  yield* registerOpenCodeBackgroundShellTask(context, {
+                    shell: backgroundShell,
                     toolUseId: part.callID,
                     turnId,
                     raw: event,
@@ -4117,6 +4201,20 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
               if (backgroundTaskStart !== null) {
                 yield* registerOpenCodeBackgroundTask(context, {
                   start: backgroundTaskStart,
+                  toolUseId: toolCallId,
+                  turnId,
+                  raw: event,
+                });
+              }
+              const backgroundShell = detectOpenCodeBackgroundShellFromToolResult({
+                tool: toolLaunch?.tool,
+                input: toolLaunch?.input,
+                structured: event.properties.structured,
+                outputText: detail,
+              });
+              if (backgroundShell !== null) {
+                yield* registerOpenCodeBackgroundShellTask(context, {
+                  shell: backgroundShell,
                   toolUseId: toolCallId,
                   turnId,
                   raw: event,
