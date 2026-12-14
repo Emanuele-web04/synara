@@ -368,7 +368,7 @@ import {
   readSynaraStorageSnapshot,
   resolveSynaraStorageSnapshotPath,
 } from "./desktopStorageMigration";
-import { DESKTOP_IPC_CHANNELS } from "./ipcChannels";
+import { DESKTOP_IPC_CHANNELS, POINT_ASK_IPC_CHANNELS } from "./ipcChannels";
 import { DesktopAppSnapManager } from "./appSnapManager";
 import { notifyBackendComputerEmergencyStop } from "./computerEmergencyStopNotice";
 import { EscapeKillSwitchMonitor } from "./escapeKillSwitchMonitor";
@@ -392,6 +392,7 @@ import {
   sendAppSnapPermissionGuideState,
   sendAppSnapState,
 } from "./appSnapIpc";
+import { DesktopPointAsk, pointAskPanelWindowOptions } from "./pointAsk";
 
 const requestedSourceBuildMarker = process.env.SYNARA_SOURCE_DESKTOP_BUILD_MARKER;
 if (
@@ -725,6 +726,7 @@ const browserManager = new DesktopBrowserManager({
 });
 let browserHostPipeServer: BrowserHostPipeServer | null = null;
 let appSnapManager: DesktopAppSnapManager | null = null;
+let pointAsk: DesktopPointAsk | null = null;
 let configuredUpdaterCacheDirName: string | null = null;
 
 browserManager.subscribe((state) => {
@@ -2424,6 +2426,68 @@ function ensureMainWindowForAppSnap(): BrowserWindow | null {
   if (!mainWindow || mainWindow.isDestroyed()) return null;
   focusMainWindow({ stealAppFocus: true });
   return mainWindow;
+}
+
+// Point and ask SynMate (macOS): lazily built on the first IPC call, sharing the AppSnap helper.
+function getPointAsk(): DesktopPointAsk | null {
+  if (process.platform !== "darwin") return null;
+  if (pointAsk) return pointAsk;
+  initializeDesktopAppSnap();
+  const manager = appSnapManager;
+  if (!manager) return null;
+  pointAsk = new DesktopPointAsk({
+    shortcuts: globalShortcut,
+    cursor: () => screen.getCursorScreenPoint(),
+    workAreaAt: (point) => screen.getDisplayNearestPoint(point).workArea,
+    capture: (requestId, pointer) => manager.captureCurrentApp(requestId, pointer),
+    cancelCapture: (requestId) => manager.cancelCapture(requestId),
+    send: (event) =>
+      sendAppSnapEvent(mainWindow, (webContents) =>
+        webContents.send(POINT_ASK_IPC_CHANNELS.event, event),
+      ),
+    // The main renderer draws the panel; a hidden or covered window must keep rendering it.
+    setRendererAwake: (awake) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.setBackgroundThrottling(!awake);
+      }
+    },
+    showSynara: () => focusMainWindow({ stealAppFocus: true }),
+    onError: (message) => safeConsoleError(`[desktop] Point and ask: ${message}`),
+  });
+  app.once("will-quit", () => pointAsk?.dispose());
+  return pointAsk;
+}
+
+function isPointAskRequestId(value: unknown): value is string {
+  return typeof value === "string" && /^[a-zA-Z0-9-]{1,128}$/.test(value);
+}
+
+function registerPointAskIpcHandlers(): void {
+  const channels = POINT_ASK_IPC_CHANNELS;
+  ipcMain.removeHandler(channels.setEnabled);
+  ipcMain.handle(channels.setEnabled, (event, enabled: unknown) => {
+    if (event.sender !== mainWindow?.webContents) throw new Error("Point and ask is unavailable.");
+    const service = getPointAsk();
+    if (!service) throw new Error("Point and ask is unavailable.");
+    return service.setEnabled(enabled === true);
+  });
+  ipcMain.removeHandler(channels.present);
+  ipcMain.handle(channels.present, (event, input: unknown) => {
+    if (event.sender !== mainWindow?.webContents || !input || typeof input !== "object") return;
+    const { requestId, height } = input as { requestId?: unknown; height?: unknown };
+    if (!isPointAskRequestId(requestId) || typeof height !== "number") return;
+    pointAsk?.present(requestId, height);
+  });
+  ipcMain.removeHandler(channels.dismiss);
+  ipcMain.handle(channels.dismiss, (event, requestId: unknown) => {
+    if (event.sender !== mainWindow?.webContents || !isPointAskRequestId(requestId)) return;
+    pointAsk?.dismiss(requestId);
+  });
+  ipcMain.removeHandler(channels.openSynara);
+  ipcMain.handle(channels.openSynara, (event) => {
+    if (event.sender !== mainWindow?.webContents) return;
+    pointAsk?.openSynara();
+  });
 }
 
 function canSendAppSnapEvent(window: BrowserWindow | null): window is BrowserWindow {
@@ -6318,6 +6382,7 @@ function registerIpcHandlers(waitForBrowserSessionReady?: () => Promise<void>): 
       });
     },
   );
+  if (process.platform === "darwin") registerPointAskIpcHandlers();
   if (appSnapManager) {
     registerAppSnapIpcHandlers(ipcMain, appSnapManager, {
       openPermissionSettingsPane: (pane) => {
@@ -6610,7 +6675,11 @@ function createWindow(): BrowserWindow {
     Menu.buildFromTemplate(menuTemplate).popup({ window });
   });
 
-  window.webContents.setWindowOpenHandler(({ url }) => {
+  window.webContents.setWindowOpenHandler(({ url, frameName }) => {
+    // The Point and ask panel: a blank child the renderer draws into (see pointAsk.ts).
+    if (url === "about:blank" && pointAsk?.acceptsPanel(frameName)) {
+      return { action: "allow", overrideBrowserWindowOptions: pointAskPanelWindowOptions() };
+    }
     const externalUrl = getSafeExternalUrl(url);
     if (externalUrl) {
       void shell.openExternal(externalUrl);
@@ -6618,6 +6687,30 @@ function createWindow(): BrowserWindow {
     return { action: "deny" };
   });
   attachAppSubframeNavigationGuard(window.webContents);
+  window.webContents.on("did-create-window", (child, details) => {
+    if (!pointAsk?.acceptsPanel(details.frameName)) {
+      child.destroy();
+      return;
+    }
+    // The panel stays a blank page the renderer writes into: no navigation, no popups, no
+    // webviews; a reload would leave it empty, so it ends the ask instead.
+    child.webContents.on("will-navigate", (event) => event.preventDefault());
+    child.webContents.on("will-attach-webview", (event) => event.preventDefault());
+    // Its first navigation is the blank page loading; any later one is a reload.
+    let loaded = false;
+    child.webContents.on("did-start-navigation", (navigation) => {
+      if (!navigation.isMainFrame || navigation.isSameDocument) return;
+      if (loaded) pointAsk?.reset();
+      loaded = true;
+    });
+    child.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    pointAsk.attachPanel(child, details.frameName);
+  });
+  // The renderer draws the panel: when it reloads or dies, the panel would freeze on screen.
+  window.webContents.on("did-start-navigation", (navigation) => {
+    if (navigation.isMainFrame && !navigation.isSameDocument) pointAsk?.reset();
+  });
+  window.webContents.on("render-process-gone", () => pointAsk?.reset());
 
   window.on("page-title-updated", (event) => {
     event.preventDefault();

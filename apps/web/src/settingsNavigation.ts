@@ -57,6 +57,7 @@ export const SETTINGS_TARGETS = {
   matesControlChats: "setting-mates-control-chats",
   matesMergeProof: "setting-mates-merge-proof",
   matesParallelTasks: "setting-mates-parallel-tasks",
+  matesPointAndAsk: "setting-mates-point-and-ask",
 } as const;
 
 export type SettingsNavItem = {

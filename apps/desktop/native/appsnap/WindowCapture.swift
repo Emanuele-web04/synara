@@ -12,6 +12,7 @@ private let captureTimeoutSeconds = 6.0
 struct SelectedWindow {
     let windowID: CGWindowID
     let bounds: CGRect
+    let processIdentifier: pid_t
     let sourceAppName: String?
     let sourceBundleIdentifier: String?
     let sourceAppIconDataURL: String?
@@ -97,6 +98,23 @@ private func eligibleWindow(_ candidate: [String: Any]) -> (windowID: CGWindowID
     return (windowID, bounds)
 }
 
+private func selectedWindow(
+    application: NSRunningApplication,
+    windowID: CGWindowID,
+    bounds: CGRect,
+    title: String?
+) -> SelectedWindow {
+    SelectedWindow(
+        windowID: windowID,
+        bounds: bounds,
+        processIdentifier: application.processIdentifier,
+        sourceAppName: application.localizedName,
+        sourceBundleIdentifier: application.bundleIdentifier,
+        sourceAppIconDataURL: appIconDataURL(for: application),
+        sourceWindowTitle: title
+    )
+}
+
 func selectFrontmostWindow(excludedBundleIdentifier: String) -> Result<SelectedWindow, AppSnapFailure> {
     guard let application = NSWorkspace.shared.frontmostApplication, !application.isTerminated else {
         return .failure(
@@ -148,15 +166,47 @@ func selectFrontmostWindow(excludedBundleIdentifier: String) -> Result<SelectedW
     }
 
     return .success(
-        SelectedWindow(
+        selectedWindow(
+            application: application,
             windowID: chosen.windowID,
             bounds: chosen.bounds,
-            sourceAppName: application.localizedName,
-            sourceBundleIdentifier: application.bundleIdentifier,
-            sourceAppIconDataURL: appIconDataURL(for: application),
-            sourceWindowTitle: chosen.title
+            title: chosen.title
         )
     )
+}
+
+/// Selects the topmost eligible window under `point` (global CoreGraphics
+/// coordinates). When Synara's own window is on top there, or nothing
+/// eligible is, falls back to the frontmost window like a plain capture.
+func selectWindow(
+    under point: CGPoint,
+    excludedBundleIdentifier: String
+) -> Result<SelectedWindow, AppSnapFailure> {
+    guard let windowInfo = onScreenWindowInfo() else {
+        return .failure(windowListUnavailableFailure)
+    }
+
+    // The on-screen window list is ordered front to back.
+    for candidate in windowInfo {
+        guard let eligible = eligibleWindow(candidate), eligible.bounds.contains(point) else {
+            continue
+        }
+        guard let ownerPID = number(in: candidate, forKey: kCGWindowOwnerPID)?.int32Value,
+              let application = NSRunningApplication(processIdentifier: ownerPID),
+              application.bundleIdentifier != excludedBundleIdentifier
+        else {
+            break
+        }
+        return .success(
+            selectedWindow(
+                application: application,
+                windowID: eligible.windowID,
+                bounds: eligible.bounds,
+                title: candidate[kCGWindowName as String] as? String
+            )
+        )
+    }
+    return selectFrontmostWindow(excludedBundleIdentifier: excludedBundleIdentifier)
 }
 
 func listVisibleWindows(
@@ -234,13 +284,11 @@ func selectWindow(
         }
 
         return .success(
-            SelectedWindow(
+            selectedWindow(
+                application: application,
                 windowID: windowID,
                 bounds: eligible.bounds,
-                sourceAppName: application.localizedName,
-                sourceBundleIdentifier: application.bundleIdentifier,
-                sourceAppIconDataURL: appIconDataURL(for: application),
-                sourceWindowTitle: candidate[kCGWindowName as String] as? String
+                title: candidate[kCGWindowName as String] as? String
             )
         )
     }
@@ -395,18 +443,23 @@ final class OneFrameWindowCapture {
     }
 }
 
+func sRGBBitmapContext(width: Int, height: Int) -> CGContext? {
+    guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) else {
+        return nil
+    }
+    return CGContext(
+        data: nil,
+        width: width,
+        height: height,
+        bitsPerComponent: 8,
+        bytesPerRow: 0,
+        space: colorSpace,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    )
+}
+
 private func resizedImage(_ image: CGImage, width: Int, height: Int) -> CGImage? {
-    guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
-          let context = CGContext(
-              data: nil,
-              width: width,
-              height: height,
-              bitsPerComponent: 8,
-              bytesPerRow: 0,
-              space: colorSpace,
-              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-          )
-    else {
+    guard let context = sRGBBitmapContext(width: width, height: height) else {
         return nil
     }
 
@@ -516,6 +569,37 @@ final class AppSnapCaptureCoordinator {
         }
     }
 
+    func handlePoint(requestId: String, at location: CGPoint?) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            // Read the pointer and resolve the target before notifying Electron,
+            // so no focus response to `triggered` can change what is captured.
+            let (screenPoint, selection) = DispatchQueue.main.sync {
+                let screenPoint = location ?? currentPointerLocation()
+                return (
+                    screenPoint,
+                    selectWindow(under: screenPoint, excludedBundleIdentifier: self.excludedBundleIdentifier)
+                )
+            }
+            var point: PointContext?
+            // A fallback to the frontmost window can miss the pointer: then there is no spot to
+            // mark or read, only the window.
+            if case let .success(window) = selection, window.bounds.contains(screenPoint) {
+                let accessibility = readPointerAccessibility(
+                    at: screenPoint,
+                    ownerProcessIdentifier: window.processIdentifier
+                )
+                point = PointContext(
+                    screenPoint: screenPoint,
+                    windowBounds: window.bounds,
+                    element: accessibility.element,
+                    selectedText: accessibility.selectedText
+                )
+            }
+            self.beginCapture(selection: selection, requestedID: requestId, point: point)
+        }
+    }
+
     func handleListWindows(requestId: String) {
         queue.async { [weak self] in
             guard let self else { return }
@@ -566,7 +650,8 @@ final class AppSnapCaptureCoordinator {
 
     private func beginCapture(
         selection: Result<SelectedWindow, AppSnapFailure>,
-        requestedID: String? = nil
+        requestedID: String? = nil,
+        point: PointContext? = nil
     ) {
         let id = requestedID ?? UUID().uuidString.lowercased()
         let capturedAt = appSnapTimestamp()
@@ -610,6 +695,7 @@ final class AppSnapCaptureCoordinator {
                 self?.completeCapture(
                     result,
                     selectedWindow: selectedWindow,
+                    point: point,
                     id: id,
                     capturedAt: appSnapTimestamp()
                 )
@@ -622,6 +708,7 @@ final class AppSnapCaptureCoordinator {
     private func completeCapture(
         _ result: Result<CGImage, AppSnapFailure>,
         selectedWindow: SelectedWindow,
+        point: PointContext?,
         id: String,
         capturedAt: String
     ) {
@@ -631,12 +718,14 @@ final class AppSnapCaptureCoordinator {
             activeCapture = nil
         case let .success(image):
             do {
-                let png = try encodePNGUnderAttachmentLimit(image)
+                // Point captures mark what "this" is for whoever reads the image.
+                let markedImage = point.flatMap { drawPointMarker(on: image, context: $0) } ?? image
+                let png = try encodePNGUnderAttachmentLimit(markedImage)
                 let file = try writePrivatePNG(png, id: id, to: outputDirectory)
                 // Retain the coordinator through feedback and the final emit so
                 // every successful capture deterministically releases its lock.
                 DispatchQueue.main.async { [self] in
-                    captureFeedback.play(for: selectedWindow.bounds) { [self] in
+                    captureFeedback.play(for: point?.feedbackBounds ?? selectedWindow.bounds) { [self] in
                         queue.async { [self] in
                             emitter.emitCaptured(
                                 id: id,
@@ -646,7 +735,8 @@ final class AppSnapCaptureCoordinator {
                                 sourceAppName: selectedWindow.sourceAppName,
                                 sourceBundleIdentifier: selectedWindow.sourceBundleIdentifier,
                                 sourceAppIconDataURL: selectedWindow.sourceAppIconDataURL,
-                                sourceWindowTitle: selectedWindow.sourceWindowTitle
+                                sourceWindowTitle: selectedWindow.sourceWindowTitle,
+                                pointer: point?.payload()
                             )
                             // The capture lock guards the whole pipeline through
                             // the final emit; releasing it earlier would let a

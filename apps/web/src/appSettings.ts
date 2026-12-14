@@ -617,6 +617,9 @@ export const AppSettingsSchema = Schema.Struct({
   appSnapShortcut: AppSnapShortcut.pipe(withDefaults(() => DEFAULT_APP_SNAP_SHORTCUT)),
   // Local desktop preference: play the shutter cue when an AppSnap lands in a composer.
   appSnapPlaySound: Schema.Boolean.pipe(withDefaults(() => true)),
+  // Local desktop preference (macOS, Mates): ⌥ Space anywhere asks SynMate about what the
+  // pointer is on. Opt-in: it takes a global shortcut and uses AppSnap's macOS permissions.
+  matesPointAndAsk: Schema.Boolean.pipe(withDefaults(() => false)),
   // Deprecated rename bridge. Normalization migrates this value and then omits the key.
   enableAppshots: Schema.optionalKey(Schema.Boolean),
   // Show the in-chat Computer preview when an agent starts driving the desktop.

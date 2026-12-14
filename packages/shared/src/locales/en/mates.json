@@ -244,5 +244,20 @@
   "infoHandoffTo": "To {{name}}: {{brief}}",
   "infoHandoffFrom": "From {{name}}: {{brief}}",
   "mateSearchHint": "Open this mate's chat",
-  "newMateSearchHint": "Make a mate for a job you repeat"
+  "newMateSearchHint": "Make a mate for a job you repeat",
+  "pointAsk_windowTitle": "Ask SynMate",
+  "pointAsk_defaultName": "SynMate",
+  "pointAsk_looking": "Looking at what you're pointing at…",
+  "pointAsk_needsScreenAccess": "{{name}} needs Screen Recording to see what you point at.",
+  "pointAsk_allow": "Allow",
+  "pointAsk_noScreen": "Couldn't see that window, so {{name}} gets your words only.",
+  "pointAsk_quoted": "“{{text}}”",
+  "pointAsk_placeholder": "Ask {{name}} about this…",
+  "pointAsk_unavailable": "Turn on Mates in Synara to ask {{name}}",
+  "pointAsk_replyPlaceholder": "Reply to {{name}}…",
+  "pointAsk_send": "Send",
+  "pointAsk_openInSynara": "Open in Synara",
+  "pointAsk_close": "Close",
+  "pointAsk_more": "More from {{name}} in Synara",
+  "pointAsk_sendFailed": "That didn't send. Try again, or open Synara."
 }

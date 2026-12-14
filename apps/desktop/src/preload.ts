@@ -6,6 +6,7 @@ import type {
   DesktopBridge,
   DesktopComputerPreviewFrame,
   DesktopDiagnosticActivity,
+  DesktopPointAskEvent,
   DesktopWindowTranslucency,
   ProductAnalyticsInput,
 } from "@synara/contracts";
@@ -468,6 +469,26 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       ipcRenderer.removeListener(IPC.updateState, wrappedListener);
     };
   },
+  // Point and ask leans on the macOS AppSnap helper; other platforms do not offer it.
+  ...(process.platform === "darwin"
+    ? {
+        pointAsk: {
+          setEnabled: (enabled: boolean) => ipcRenderer.invoke(IPC.pointAsk.setEnabled, enabled),
+          onEvent: (listener: (event: DesktopPointAskEvent) => void) => {
+            const wrappedListener = (_event: Electron.IpcRendererEvent, event: unknown) => {
+              if (typeof event !== "object" || event === null) return;
+              listener(event as DesktopPointAskEvent);
+            };
+            ipcRenderer.on(IPC.pointAsk.event, wrappedListener);
+            return () => ipcRenderer.removeListener(IPC.pointAsk.event, wrappedListener);
+          },
+          present: (input: { requestId: string; height: number }) =>
+            ipcRenderer.invoke(IPC.pointAsk.present, input),
+          dismiss: (requestId: string) => ipcRenderer.invoke(IPC.pointAsk.dismiss, requestId),
+          openSynara: () => ipcRenderer.invoke(IPC.pointAsk.openSynara),
+        },
+      }
+    : {}),
   notifications: {
     isSupported: () => ipcRenderer.invoke(IPC.notificationsIsSupported),
     show: (input) => ipcRenderer.invoke(IPC.notificationsShow, input),

@@ -5,8 +5,9 @@
 //          New mate…), then how mates work: how they recap, whether they control chats without
 //          asking, the merge proof and how many tasks run at once. Values come from the live
 //          SynMate store; each change is one `mates.updateSettings` call (the server owns the
-//          values), and only the control being saved waits for it. Without Alto it shows the
-//          Mates page's gate.
+//          values), and only the control being saved waits for it. On a Mac, Point and ask's
+//          switch follows (a local desktop preference). Without Alto it shows the Mates page's
+//          gate.
 // Layer: Settings UI panel
 // Exports: MatesSettingsPanel
 
@@ -21,6 +22,7 @@ import { useEffect, useState } from "react";
 
 import { useTranslation } from "~/i18n";
 import { readNativeApi } from "~/nativeApi";
+import { PointAskSettingsSection } from "~/pointAsk/PointAskSettingsRow";
 import { SETTINGS_TARGETS } from "~/settingsNavigation";
 import { useStore } from "~/store";
 import { orderedMates } from "~/mates/matesState.logic";
@@ -241,6 +243,7 @@ export function MatesSettingsPanel() {
           }
         />
       </SettingsSection>
+      <PointAskSettingsSection />
       <MateSheetHost />
     </div>
   );

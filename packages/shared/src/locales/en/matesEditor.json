@@ -142,5 +142,10 @@
   "rulesEmpty": "No rules yet.",
   "ruleRemove": "Remove",
   "workSection": "How mates work",
-  "workSectionHint": "How mates act on chats, merges and the queue."
+  "workSectionHint": "How mates act on chats, merges and the queue.",
+  "desktopSection": "On this Mac",
+  "pointAndAsk": "Point and ask",
+  "pointAndAskDescription": "Press ⌥ Space in any app to ask SynMate about what's under your pointer. Uses AppSnap's Screen Recording and Accessibility access.",
+  "pointAndAskKeywords": "point ask shortcut option space screen pointer cursor anywhere",
+  "pointAndAskTaken": "⌥ Space is in use by another app. Free it there, then turn this on again."
 }

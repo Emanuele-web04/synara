@@ -33,6 +33,19 @@ export async function sourceWithCachedIcon(
   return appIconDataUrl ? { ...source, appIconDataUrl } : source;
 }
 
+/** Where an AppSnap came from, as its composer image records it (the app's icon cached). */
+export function appSnapImageSource(capture: DesktopAppSnapCapture): Promise<ComposerAppSnapSource> {
+  return sourceWithCachedIcon({
+    kind: "appsnap",
+    captureId: capture.id,
+    capturedAt: capture.capturedAt,
+    appName: capture.sourceAppName,
+    bundleIdentifier: capture.sourceBundleIdentifier,
+    appIconDataUrl: capture.sourceAppIconDataUrl,
+    windowTitle: capture.sourceWindowTitle,
+  });
+}
+
 export async function insertAppSnapCaptureIntoDraft(
   threadId: ThreadId,
   capture: DesktopAppSnapCapture,
@@ -59,16 +72,7 @@ export async function insertAppSnapCaptureIntoDraft(
   let blobKey: string | null = null;
   let persistenceResult: "persisted" | "unverified" = "persisted";
   try {
-    const source: ComposerAppSnapSource = {
-      kind: "appsnap",
-      captureId: capture.id,
-      capturedAt: capture.capturedAt,
-      appName: capture.sourceAppName,
-      bundleIdentifier: capture.sourceBundleIdentifier,
-      appIconDataUrl: capture.sourceAppIconDataUrl,
-      windowTitle: capture.sourceWindowTitle,
-    };
-    const sourceWithIcon = await sourceWithCachedIcon(source);
+    const sourceWithIcon = await appSnapImageSource(capture);
     const appSnapImage = { ...image, source: sourceWithIcon };
     blobKey = await persistComposerImageBlob({
       threadId,

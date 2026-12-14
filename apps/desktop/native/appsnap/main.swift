@@ -35,6 +35,8 @@ do {
             emitsReady: externalTrigger
         ) {
             coordinator.handleGesture()
+        } onPoint: { requestId, location in
+            coordinator.handlePoint(requestId: requestId, at: location)
         } onListWindows: { requestId in
             coordinator.handleListWindows(requestId: requestId)
         } onCaptureWindow: { requestId, windowID in

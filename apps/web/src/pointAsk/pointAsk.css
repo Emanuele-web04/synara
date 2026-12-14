@@ -1,0 +1,168 @@
+/* FILE: pointAsk.css
+   Purpose: The Point and ask panel (PointAskPanel): one card in a see-through window by the
+            pointer, with room around it for its shadow. Theme variables and the Mates kit's
+            tokens (holobot.css) only; the bubbles and typing row are SynMate's own (thread.css). */
+
+.hb.point-ask {
+  box-sizing: border-box;
+  width: 100%;
+  /* The window's margin around the card: its shadow fits inside (pointAsk.ts insets by it). */
+  padding: 16px;
+  color: var(--popover-foreground);
+  /* SynMate's bubbles, sized for a narrow card. */
+  --hb-bubble-max: calc(100% - 2.5rem);
+  --hb-bubble-line: calc(var(--app-font-size-chat) * 1.38);
+}
+
+.hb .point-ask__card {
+  display: flex;
+  flex-direction: column;
+  /* The tallest window (560) less the margin. */
+  max-height: 528px;
+  overflow: hidden;
+  background: var(--popover);
+  border-radius: var(--radius-3xl);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--foreground) 10%, transparent),
+    0 1px 2px rgb(0 0 0 / 0.06),
+    0 6px 14px -4px rgb(0 0 0 / 0.2);
+  animation: point-ask-in var(--hb-in, 160ms) cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@keyframes point-ask-in {
+  from {
+    opacity: 0;
+    transform: translateY(-3px) scale(0.985);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hb .point-ask__card {
+    animation: none;
+  }
+}
+
+/* Where the question comes from: the app's icon and name, then what the pointer is on. */
+.hb .point-ask__source,
+.hb .point-ask__where {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--app-font-size-ui-xs);
+  color: var(--muted-foreground);
+}
+.hb .point-ask__source {
+  padding: 12px 16px 0;
+}
+.hb .point-ask__app {
+  flex: none;
+  font-weight: var(--hb-weight-semibold, 600);
+  color: var(--foreground);
+}
+.hb .point-ask__detail {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hb .point-ask__app-icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+}
+.hb .point-ask__link {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-weight: var(--hb-weight-semibold, 600);
+  color: var(--foreground);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--foreground) 30%, transparent);
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.hb .point-ask__link:hover {
+  text-decoration-color: currentColor;
+}
+
+/* The ask line: SynMate's face (first ask only), the words, the composer's send button. */
+.hb .point-ask__line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 8px 8px 14px;
+}
+.hb .point-ask__input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--foreground);
+  font: inherit;
+  font-size: var(--app-font-size-chat);
+}
+.hb .point-ask__input::placeholder {
+  color: var(--muted-foreground);
+}
+.hb .point-ask__input:disabled {
+  cursor: default;
+}
+
+/* The chat, once asked: a header, the exchange, the reply line under a hairline. */
+.hb .point-ask__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 8px 4px 14px;
+}
+.hb .point-ask__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--app-font-size-ui);
+  font-weight: var(--hb-weight-semibold, 600);
+}
+.hb .point-ask__log {
+  display: flex;
+  flex-direction: column;
+  gap: var(--hb-gap-sm);
+  min-height: 0;
+  padding: 6px 14px 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.hb .point-ask__log + .point-ask__line {
+  border-top: 1px solid color-mix(in srgb, var(--foreground) 8%, transparent);
+}
+.hb .point-ask__row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+}
+.hb .point-ask__row--user {
+  align-items: flex-end;
+  gap: 4px;
+}
+.hb .point-ask__row--user .bubble {
+  white-space: pre-wrap;
+}
+.hb .point-ask__where {
+  max-width: var(--hb-bubble-max);
+  padding-inline: 4px;
+}
+.hb .point-ask__more {
+  align-self: flex-start;
+  margin-top: 2px;
+  font-size: var(--app-font-size-ui-xs);
+  font-weight: 500;
+  color: var(--muted-foreground);
+}

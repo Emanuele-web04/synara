@@ -514,6 +514,34 @@ describe("AppSnap helper protocol", () => {
     ).toEqual({ type: "physical-input", kind: "pointer" });
   });
 
+  it("keeps a point capture's pointer and drops a malformed one", () => {
+    const base = { type: "captured", id: "req-1", path: "/tmp/a.png", name: "a.png" };
+    const pointer = {
+      x: 12.5,
+      y: 40,
+      windowWidth: 800,
+      windowHeight: 600,
+      screenX: 112.5,
+      screenY: 140,
+      element: { role: "button", text: "  Done ", x: 1, y: 2, width: 37, height: 20 },
+      selectedText: "",
+    };
+    expect(parseAppSnapHelperMessage(JSON.stringify({ ...base, pointer }))).toEqual({
+      ...base,
+      pointer: {
+        x: 12.5,
+        y: 40,
+        windowWidth: 800,
+        windowHeight: 600,
+        element: { role: "button", text: "Done", frame: { x: 1, y: 2, width: 37, height: 20 } },
+        selectedText: null,
+      },
+    });
+    expect(
+      parseAppSnapHelperMessage(JSON.stringify({ ...base, pointer: { ...pointer, x: "12" } })),
+    ).toEqual(base);
+  });
+
   it("accepts typed permission and capture messages", () => {
     expect(
       parseAppSnapHelperMessage(

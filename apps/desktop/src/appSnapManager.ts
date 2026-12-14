@@ -21,6 +21,7 @@ import {
   type DesktopAppSnapPermissionGuideState,
   type DesktopAppSnapPermissionKind,
   type DesktopAppSnapPlatform,
+  type DesktopAppSnapPointer,
   type DesktopAppSnapSettingsPane,
   type DesktopAppSnapShortcut,
   type DesktopAppSnapShortcutAvailability,
@@ -116,6 +117,7 @@ export type AppSnapHelperMessage =
       sourceBundleIdentifier?: string | null;
       sourceAppIconDataUrl?: string | null;
       sourceWindowTitle?: string | null;
+      pointer?: DesktopAppSnapPointer;
     }
   | { type: "windows"; requestId: string; windows: DesktopAppSnapWindowEntry[] }
   | { type: "permission-guide"; state: DesktopAppSnapPermissionGuideState }
@@ -309,6 +311,58 @@ export function desktopAppSnapPlatform(platform: NodeJS.Platform): DesktopAppSna
   return "other";
 }
 
+// Caps match the helper's own; they bound what a misbehaving helper can push into a prompt.
+const MAX_POINTED_TEXT_CHARS = 600;
+const MAX_SELECTED_TEXT_CHARS = 4_000;
+
+function finiteNumber(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function boundedText(value: unknown, maxChars: number): string | null {
+  if (typeof value !== "string") return null;
+  const text = value.trim();
+  if (text.length === 0) return null;
+  return text.length > maxChars ? `${text.slice(0, maxChars - 1)}…` : text;
+}
+
+/** The `pointer` of a Point and ask capture; anything malformed drops the whole field. */
+export function parseAppSnapPointer(value: unknown): DesktopAppSnapPointer | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const pointer = value as Record<string, unknown>;
+  const x = finiteNumber(pointer.x);
+  const y = finiteNumber(pointer.y);
+  const windowWidth = finiteNumber(pointer.windowWidth);
+  const windowHeight = finiteNumber(pointer.windowHeight);
+  if (x === null || y === null || windowWidth === null || windowHeight === null) return undefined;
+  if (windowWidth <= 0 || windowHeight <= 0) return undefined;
+  let element: DesktopAppSnapPointer["element"] = null;
+  if (pointer.element && typeof pointer.element === "object") {
+    const raw = pointer.element as Record<string, unknown>;
+    const text = boundedText(raw.text, MAX_POINTED_TEXT_CHARS);
+    if (text) {
+      const frame = [raw.x, raw.y, raw.width, raw.height].map(finiteNumber);
+      const [fx, fy, width, height] = frame;
+      element = {
+        role: boundedText(raw.role, 80),
+        text,
+        frame:
+          fx != null && fy != null && width != null && height != null && width > 0 && height > 0
+            ? { x: fx, y: fy, width, height }
+            : null,
+      };
+    }
+  }
+  return {
+    x,
+    y,
+    windowWidth,
+    windowHeight,
+    element,
+    selectedText: boundedText(pointer.selectedText, MAX_SELECTED_TEXT_CHARS),
+  };
+}
+
 export function parseAppSnapHelperMessage(line: string): AppSnapHelperMessage | null {
   let parsed: unknown;
   try {
@@ -395,6 +449,7 @@ export function parseAppSnapHelperMessage(line: string): AppSnapHelperMessage | 
       ...(typeof value.capturedAt === "string" ? { capturedAt: value.capturedAt } : {}),
     };
   }
+  const pointer = value.type === "captured" ? parseAppSnapPointer(value.pointer) : undefined;
   if (
     value.type === "captured" &&
     typeof value.id === "string" &&
@@ -421,6 +476,7 @@ export function parseAppSnapHelperMessage(line: string): AppSnapHelperMessage | 
       ...(typeof value.sourceWindowTitle === "string" || value.sourceWindowTitle === null
         ? { sourceWindowTitle: value.sourceWindowTitle }
         : {}),
+      ...(pointer ? { pointer } : {}),
     };
   }
   if (
@@ -1253,8 +1309,15 @@ export class DesktopAppSnapManager {
     }
   }
 
-  /** Explicit read-only request. Independent of shortcut enablement and Input Monitoring. */
-  async captureCurrentApp(requestId: string): Promise<DesktopAppSnapCapture> {
+  /**
+   * Explicit read-only request. Independent of shortcut enablement and Input Monitoring.
+   * With `pointer` (Point and ask: global points at the press) it captures the window under
+   * that point and reports what is there; without, the frontmost window.
+   */
+  async captureCurrentApp(
+    requestId: string,
+    pointer?: { readonly x: number; readonly y: number },
+  ): Promise<DesktopAppSnapCapture> {
     if (this.#disposed || this.#platform !== "macos") throw new Error("AppSnap is unavailable.");
     if (this.#requestedCapture) throw new Error("An AppSnap request is already in progress.");
     let cancelled = false;
@@ -1320,8 +1383,14 @@ export class DesktopAppSnapManager {
         const timeout = setTimeout(() => finish(new Error("AppSnap capture timed out.")), 10_000);
         const lines = this.#wireHelperOutput(child, (message) => {
           if (settled) return;
-          if (message.type === "ready") child.stdin?.write("trigger\n");
-          if (message.type === "error") finish(new Error(message.message));
+          if (message.type === "ready") {
+            child.stdin?.write(
+              pointer ? `point ${requestId} ${pointer.x},${pointer.y}\n` : "trigger\n",
+            );
+          }
+          if (message.type === "error") {
+            finish(Object.assign(new Error(message.message), { code: message.code }));
+          }
           if (message.type !== "captured" || reading) return;
           reading = true;
           void (async () => {
@@ -1338,8 +1407,11 @@ export class DesktopAppSnapManager {
               bytes,
               sourceAppName: normalizeOptionalText(message.sourceAppName),
               sourceBundleIdentifier: normalizeOptionalText(message.sourceBundleIdentifier),
-              sourceAppIconDataUrl: null,
+              sourceAppIconDataUrl: pointer
+                ? normalizeAppIconDataUrl(message.sourceAppIconDataUrl)
+                : null,
               sourceWindowTitle: normalizeOptionalText(message.sourceWindowTitle),
+              ...(pointer && message.pointer ? { pointer: message.pointer } : {}),
             });
           })().catch((error: unknown) =>
             finish(error instanceof Error ? error : new Error(String(error))),
