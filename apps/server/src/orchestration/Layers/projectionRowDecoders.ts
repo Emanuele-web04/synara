@@ -7,8 +7,6 @@
 
 import {
   OrchestrationThreadActivity,
-  OrchestrationThreadPullRequest,
-  PendingClaudeCacheReview,
   THREAD_GOAL_MAX_CHARS,
   THREAD_NOTES_MAX_CHARS,
   type MessageId,

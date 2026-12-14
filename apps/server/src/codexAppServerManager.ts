@@ -2179,18 +2179,32 @@ export class CodexAppServerManager extends EventEmitter<CodexAppServerManagerEve
           await gatewayCancellation;
           if (gatewayRevocationError !== undefined) throw gatewayRevocationError;
           const nativeState = context.recentParentTurns?.get(effectiveTurnId);
-          if (nativeState != null) return;
+          if (nativeState != null && nativeState !== "error") return;
           if (
             context.stopping ||
-            nativeState !== null ||
+            (nativeState !== null && nativeState !== "error") ||
             context.session.activeTurnId !== effectiveTurnId
           ) {
             throw error;
           }
-          await this.sendRequest(context, "turn/interrupt", {
-            threadId: providerThreadId,
-            turnId: effectiveTurnId,
-          });
+          try {
+            await this.sendRequest(context, "turn/interrupt", {
+              threadId: providerThreadId,
+              turnId: effectiveTurnId,
+            });
+          } catch (retryError) {
+            if (!this.isTurnAlreadyIdleError(retryError)) throw retryError;
+            const retryNativeState = context.recentParentTurns?.get(effectiveTurnId);
+            if (retryNativeState != null && retryNativeState !== "error") return;
+            this.handleServerNotification(context, {
+              method: "turn/aborted",
+              params: {
+                threadId: providerThreadId,
+                turn: { id: effectiveTurnId },
+                reason: "provider-already-idle",
+              },
+            });
+          }
           return;
         }
         log.info("[codex-review] settling stale local turn after provider reported idle", {

@@ -4933,6 +4933,39 @@ describe("thread checkpoint control", () => {
     },
   );
 
+  it("retries and settles interruptTurn after a fatal error arrives during pending native start", async () => {
+    const { manager, context, sendRequest, updateSession } = createSendTurnHarness();
+    const threadId = asThreadId("thread_1");
+    const { turnId } = await manager.sendTurn({ threadId, input: "Start" });
+    context.session.activeTurnId = turnId;
+    context.session.status = "running";
+    const emitted: string[] = [];
+    manager.on("event", (event) => {
+      emitted.push(event.method);
+    });
+    const idle = new Error("turn/interrupt failed: no active turn to interrupt");
+    sendRequest.mockRejectedValueOnce(idle).mockRejectedValueOnce(idle);
+    const interrupt = manager.interruptTurn(threadId, turnId);
+    await vi.waitFor(() => expect(sendRequest).toHaveBeenCalledTimes(2));
+    handleServerNotificationForTest(manager, context, {
+      method: "error",
+      params: {
+        threadId,
+        turnId,
+        willRetry: false,
+        error: { message: "Fatal turn failure" },
+      },
+    });
+    await interrupt;
+    expect(sendRequest).toHaveBeenCalledTimes(3);
+    expect(emitted).toContain("turn/aborted");
+    expect(updateSession).toHaveBeenLastCalledWith(context, {
+      status: "ready",
+      activeTurnId: undefined,
+      lastError: undefined,
+    });
+  });
+
   it("settles a stale local turn when Codex reports that it is already idle", async () => {
     const { manager, context, sendRequest, updateSession, emitEvent } =
       createThreadControlHarness();

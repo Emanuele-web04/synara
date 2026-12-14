@@ -293,6 +293,7 @@ const PROVIDER_START_SESSION_TIMEOUT = Duration.seconds(60);
 const PROVIDER_STOP_SESSION_TIMEOUT = Duration.seconds(10);
 // Leave the rest of the desktop watchdog budget for provider teardown and finalizers.
 const PROVIDER_SHUTDOWN_EXIT_DRAIN_TIMEOUT = Duration.seconds(1);
+const PROVIDER_SHUTDOWN_FANOUT_STALL_TIMEOUT = Duration.millis(500);
 const PRIOR_TRANSCRIPT_BOOTSTRAP_PENDING = "priorTranscriptBootstrapPending";
 
 function toValidationError(
@@ -6258,7 +6259,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
           return;
         }
         lastFullPublicationVersion = full ? publicationVersion : undefined;
-        yield* Effect.sleep(PROVIDER_SHUTDOWN_EXIT_DRAIN_TIMEOUT);
+        yield* Effect.sleep(PROVIDER_SHUTDOWN_FANOUT_STALL_TIMEOUT);
       }
     }).pipe(Effect.interruptible, Effect.provideService(Clock.Clock, Clock.Clock.defaultValue()));
 
@@ -6347,18 +6348,14 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
         const shutdownWork: ReadonlyArray<
           Effect.Effect<void, ProviderAdapterError | ProviderSessionDirectoryWriteError, never>
         > = [persistActiveSessions, persistInactiveSessions, stopAdapters, flushRuntimeText()];
-        const stopAndPersist = settleConcurrentTeardowns(shutdownWork, (teardown) => teardown);
-        if (options?.persistRuntimeEvent === undefined) return yield* stopAndPersist;
-        const watchdog = yield* releaseStalledRuntimeEventFanout.pipe(
-          Effect.forkChild({ startImmediately: true }),
-        );
-        yield* stopAndPersist.pipe(Effect.ensuring(Fiber.interrupt(watchdog)));
+        yield* settleConcurrentTeardowns(shutdownWork, (teardown) => teardown);
       });
 
     const awaitShutdownSessionExits = Effect.suspend(() => {
       const exits = shutdownSessionExits;
       if (!exits || exits.pending.size === 0) return Effect.void;
       return Deferred.await(exits.drained).pipe(
+        Effect.interruptible,
         Effect.timeoutOption(PROVIDER_SHUTDOWN_EXIT_DRAIN_TIMEOUT),
         // This is a process shutdown deadline, measured against the desktop
         // watchdog's real time even when the application clock is controlled.
@@ -6434,42 +6431,60 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
           // Request cancellation before teardown, then join them below.
           for (const fiber of activeProviderFibers) fiber.interruptUnsafe();
         }).pipe(
-          Effect.andThen(
-            Effect.suspend(() => (activeProviderWork > 0 ? runStopAll() : Effect.void)).pipe(
-              Effect.catchCause((cause) =>
-                Effect.logWarning("failed to stop provider sessions", {
-                  cause: Cause.pretty(cause),
-                }),
-              ),
-            ),
-          ),
-          // Finish admitted children before the final stop pass. A start that
-          // crossed its last admission check can finish during the first pass.
+          // Keep the stalled-fanout watchdog active across both stop passes and
+          // exit-drain waiting: real adapters have large queues and return from
+          // stopAll immediately even when a stalled live subscriber blocks the pump.
           Effect.andThen(
             Effect.gen(function* () {
-              if (activeProviderWork === 0) return;
-              yield* Deferred.await(providerWorkDrained).pipe(
-                Effect.interruptible,
-                Effect.timeoutOrElse({
-                  duration: PROVIDER_SHUTDOWN_EXIT_DRAIN_TIMEOUT,
-                  onTimeout: () =>
-                    Effect.logWarning("provider work did not settle during shutdown"),
-                }),
-                Effect.provideService(Clock.Clock, Clock.Clock.defaultValue()),
+              const watchdog =
+                options?.persistRuntimeEvent !== undefined
+                  ? yield* releaseStalledRuntimeEventFanout.pipe(
+                      Effect.forkChild({ startImmediately: true }),
+                    )
+                  : undefined;
+              const teardown = Effect.suspend(() =>
+                activeProviderWork > 0 ? runStopAll() : Effect.void,
+              ).pipe(
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("failed to stop provider sessions", {
+                    cause: Cause.pretty(cause),
+                  }),
+                ),
+                // Finish admitted children before the final stop pass. A start that
+                // crossed its last admission check can finish during the first pass.
+                Effect.andThen(
+                  Effect.gen(function* () {
+                    if (activeProviderWork === 0) return;
+                    yield* Deferred.await(providerWorkDrained).pipe(
+                      Effect.interruptible,
+                      Effect.timeoutOrElse({
+                        duration: PROVIDER_SHUTDOWN_EXIT_DRAIN_TIMEOUT,
+                        onTimeout: () =>
+                          Effect.logWarning("provider work did not settle during shutdown"),
+                      }),
+                      Effect.provideService(Clock.Clock, Clock.Clock.defaultValue()),
+                    );
+                  }),
+                ),
+                Effect.andThen(
+                  runStopAll().pipe(
+                    Effect.catchCause((cause) =>
+                      Effect.logWarning("failed final provider teardown", {
+                        cause: Cause.pretty(cause),
+                      }),
+                    ),
+                  ),
+                ),
+                // stopAll can enqueue an exit behind a journal write already in flight.
+                // Give active-session exits a bounded chance to reach the journal and
+                // subscribers before interrupting the adapter pumps.
+                Effect.andThen(awaitShutdownSessionExits),
               );
+              yield* watchdog
+                ? teardown.pipe(Effect.ensuring(Fiber.interrupt(watchdog)))
+                : teardown;
             }),
           ),
-          Effect.andThen(
-            runStopAll().pipe(
-              Effect.catchCause((cause) =>
-                Effect.logWarning("failed final provider teardown", { cause: Cause.pretty(cause) }),
-              ),
-            ),
-          ),
-          // stopAll can enqueue an exit behind a journal write already in flight.
-          // Give active-session exits a bounded chance to reach the journal and
-          // subscribers before interrupting the adapter pumps.
-          Effect.andThen(awaitShutdownSessionExits),
           // Give subscribers a bounded window to queue live events.
           Effect.andThen(closeRuntimeEventFanout),
         ),

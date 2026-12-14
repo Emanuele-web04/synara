@@ -11615,9 +11615,7 @@ it.live("ProviderServiceLive cancels a startup registered after the shutdown sna
     );
     // There are no admitted sessions yet. Keep this empty directory lookup
     // synchronous so the two schedulers own every shutdown handoff in the test.
-    const directoryLookup = vi
-      .spyOn(directory, "listThreadIds")
-      .mockReturnValue(Effect.succeed([]));
+    const directoryLookup = vi.spyOn(directory, "listBindings").mockReturnValue(Effect.succeed([]));
     shutdown.codex.startSession.mockImplementation(() => Effect.never);
     const startTasks: Array<() => void> = [];
     const closeTasks: Array<() => void> = [];
@@ -12272,9 +12270,13 @@ it.effect.each([2, 3])(
     }),
 );
 
-it.effect.each(["stalled", "draining"] as const)(
-  "ProviderServiceLive closes an active adapter with full event queues and a %s reader",
-  (readerState) =>
+it.effect.each([
+  { readerState: "stalled" as const, adapterCapacity: 1 },
+  { readerState: "stalled" as const, adapterCapacity: 16 },
+  { readerState: "draining" as const, adapterCapacity: 1 },
+])(
+  "ProviderServiceLive closes an active adapter (queue=$adapterCapacity) with a $readerState reader",
+  ({ readerState, adapterCapacity }) =>
     Effect.gen(function* () {
       const scope = yield* Scope.make("sequential");
       const releaseReader = yield* Deferred.make<void>();
@@ -12306,7 +12308,7 @@ it.effect.each(["stalled", "draining"] as const)(
                   ),
                 ),
           },
-          { antigravityEventCapacity: 1 },
+          { antigravityEventCapacity: adapterCapacity },
         );
         const services = yield* Layer.buildWithScope(shutdown.rawLayer, scope);
         const provider = yield* Effect.service(ProviderService).pipe(Effect.provide(services));

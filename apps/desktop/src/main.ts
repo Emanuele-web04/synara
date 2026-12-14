@@ -1385,6 +1385,9 @@ function recoverDesktopAfterUpdaterInstallFailure(): void {
   if (windowToRestore?.isDestroyed()) {
     ensureInitialBackendWindowOpen(backendHttpUrl);
   } else {
+    if (windowToRestore === mainWindow) {
+      cancelPendingMainWindowHide?.();
+    }
     windowToRestore?.showInactive();
   }
   scheduleUpdatePoll();
@@ -1982,7 +1985,7 @@ function registerDesktopProtocol(): void {
 }
 
 function dispatchMenuAction(action: string): void {
-  if (isMacUpdateShuttingDown()) return;
+  if (isQuitting || isMacUpdateShuttingDown()) return;
   const existingWindow =
     BrowserWindow.getFocusedWindow() ?? mainWindow ?? BrowserWindow.getAllWindows()[0];
   const targetWindow = existingWindow ?? createWindow();
@@ -1991,7 +1994,7 @@ function dispatchMenuAction(action: string): void {
   }
 
   const send = () => {
-    if (targetWindow.isDestroyed() || isMacUpdateShuttingDown()) return;
+    if (targetWindow.isDestroyed() || isQuitting || isMacUpdateShuttingDown()) return;
     targetWindow.webContents.send(IPC.menuAction, action);
     if (targetWindow === mainWindow) {
       // A hide armed for a fullscreen Space would otherwise order this window out.
@@ -2536,7 +2539,7 @@ function clearUnreadNotificationBadge(): void {
 // Reuse the existing desktop window when the app is launched again so users
 // don't end up with multiple packaged instances racing the same local state.
 function focusMainWindow(options: { stealAppFocus?: boolean } = {}): void {
-  if (isMacUpdateShuttingDown()) return;
+  if (isQuitting || isMacUpdateShuttingDown()) return;
   if (!mainWindow || mainWindow.isDestroyed()) {
     mainWindow = null;
     return;
@@ -2593,6 +2596,7 @@ function showDesktopNotification(input: {
   }
 
   notification.on("click", () => {
+    if (isQuitting || isMacUpdateShuttingDown()) return;
     clearUnreadNotificationBadge();
     focusMainWindow();
     if (!mainWindow) {
@@ -5568,6 +5572,7 @@ function hideDesktopWindowForImmediateQuit(): void {
         );
       }
     }
+    cancelPendingMainWindowHide?.();
     hideDesktopWindow(window);
   } catch (error: unknown) {
     writeDesktopLogHeader(`hide window for quit failed message=${formatErrorMessage(error)}`);
@@ -5675,7 +5680,7 @@ function hideMainWindow(window: BrowserWindow): void {
     clearTimeout(fallbackTimer);
     window.removeListener("leave-full-screen", hide);
     cancelPendingMainWindowHide = null;
-    if (!window.isDestroyed()) window.hide();
+    if (!window.isDestroyed()) hideDesktopWindow(window);
   };
   const fallbackTimer = setTimeout(hide, 1000).unref();
   window.once("leave-full-screen", hide);
