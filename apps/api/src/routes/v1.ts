@@ -52,6 +52,9 @@ import {
   type RegisterDeviceResponse,
   GrantRequest,
   type GrantResponse,
+  BatchGrantRequest,
+  type BatchGrantHostResult,
+  type BatchGrantResponse,
   type GetHostSecretResponse,
   type GetSyncKeyWrapResponse,
   type HostSecretConflictBody,
@@ -2369,6 +2372,118 @@ export function createV1Routes(deps: {
         const accessDenied = await requireRemoteAccess(c, host.ownerUserId);
         if (accessDenied) return accessDenied;
       }
+      return c.json(body);
+    } catch (error) {
+      return hostDomainError(c, error);
+    }
+  });
+
+  v1.post("/hosts/grants", async (c) => {
+    if (!grantRateLimiter.tryConsume(`ip:${callerIp(c)}`)) {
+      return errorResponse(c, 429, "rate_limited", "Too many grant requests — slow down");
+    }
+    const session = await requireOrgSession(c, { freshMembership: true });
+    if (session instanceof Response) return session;
+    const accessDenied = await requireRemoteAccess(c, session.userId);
+    if (accessDenied) return accessDenied;
+    if (!grantRateLimiter.tryConsume(`user:${session.userId}`)) {
+      return errorResponse(c, 429, "rate_limited", "Too many grant requests — slow down");
+    }
+    const parsed = await readRequestBody(c, BatchGrantRequest);
+    if (parsed instanceof Response) return parsed;
+    const uniqueHostIds = [...new Set(parsed.hostIds)];
+    const validUuidHostIds = uniqueHostIds.filter(isUuid).toSorted();
+    try {
+      const { results, grantedHostIds } = await db.transaction(async (tx) => {
+        // Device first, then hosts in deterministic id order to match global lock ordering.
+        const [device] = await tx
+          .select()
+          .from(deviceRows)
+          .where(
+            and(
+              eq(deviceRows.userId, session.userId),
+              eq(deviceRows.jkt, parsed.deviceJkt),
+              isNull(deviceRows.revokedAt),
+            ),
+          )
+          .limit(1)
+          .for("update");
+        if (!device) {
+          throw new HostAuthDomainError(
+            403,
+            "device_not_registered",
+            "The device is not registered or was revoked",
+          );
+        }
+        const rows =
+          validUuidHostIds.length > 0
+            ? await tx
+                .select()
+                .from(hostRows)
+                .where(inArray(hostRows.id, validUuidHostIds))
+                .orderBy(hostRows.id)
+                .for("update")
+            : [];
+        const rowsById = new Map(rows.map((row) => [row.id, row]));
+        const out: Record<string, BatchGrantHostResult> = {};
+        const grantedIds: string[] = [];
+        let issuedAny = false;
+        for (const hostId of uniqueHostIds) {
+          const row = rowsById.get(hostId);
+          const visible =
+            row &&
+            (row.ownerUserId === session.userId ||
+              (row.ownerOrgId === session.orgId && row.discoverable));
+          if (!row || !visible) {
+            out[hostId] = { ok: false, status: 404, error: "host_not_found" };
+            continue;
+          }
+          if (!row.publicKeyJwk) {
+            out[hostId] = { ok: false, status: 409, error: "host_not_linked" };
+            continue;
+          }
+          if (row.ownerUserId !== session.userId) {
+            out[hostId] = { ok: false, status: 403, error: "not_host_owner" };
+            continue;
+          }
+          const grant = await hostGrants.issueGrant({
+            userId: session.userId,
+            host: hostRecordFromRow(row),
+            deviceJkt: device.jkt,
+          });
+          issuedAny = true;
+          grantedIds.push(row.id);
+          out[hostId] = {
+            ok: true,
+            grant,
+            environmentId: row.environmentId,
+            endpoints: row.endpoints.filter((endpoint) => endpoint.transport !== "cloudflare"),
+          };
+        }
+        if (issuedAny) {
+          await tx
+            .update(deviceRows)
+            .set({ lastUsedAt: new Date() })
+            .where(eq(deviceRows.id, device.id));
+        }
+        return { results: out, grantedHostIds: grantedIds };
+      });
+      if (grantedHostIds.length > 0) {
+        const managedEndpoints = await deps.tunnels?.endpoints(grantedHostIds);
+        if (managedEndpoints) {
+          for (const hostId of grantedHostIds) {
+            const entry = results[hostId];
+            const tunnelUrl = managedEndpoints.get(hostId);
+            if (entry?.ok && tunnelUrl) {
+              results[hostId] = {
+                ...entry,
+                endpoints: [...entry.endpoints, { transport: "cloudflare", url: tunnelUrl }],
+              };
+            }
+          }
+        }
+      }
+      const body: BatchGrantResponse = { results };
       return c.json(body);
     } catch (error) {
       return hostDomainError(c, error);

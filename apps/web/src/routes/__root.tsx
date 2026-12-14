@@ -1432,10 +1432,10 @@ function EventRouter() {
     strict: false,
     select: (search) => (typeof search.task === "string" ? search.task : null),
   });
-  const matesData = useMatesStore((store) => store.data);
+  const matesData = useMatesStore((store) => (isMatesRoute ? store.data : null));
   const matesPageThreads = useMemo(
     () =>
-      isMatesRoute
+      isMatesRoute && matesData
         ? matesPageThreadIds(matesData, { mate: matesSearchMate, task: matesSearchTask })
         : EMPTY_THREAD_IDS,
     [isMatesRoute, matesData, matesSearchMate, matesSearchTask],
@@ -2841,6 +2841,25 @@ function EventRouter() {
         return;
       }
 
+      if (item.kind === "replay") {
+        toastManager.close("stream-overflow:shell");
+        for (const event of item.events) {
+          if (shellSnapshotSequence < 0) {
+            appendBounded(pendingShellEvents, event, PENDING_SHELL_EVENT_BUFFER_LIMIT);
+            continue;
+          }
+          if (event.sequence <= shellSnapshotSequence) {
+            continue;
+          }
+          shellSnapshotSequence = event.sequence;
+          applyShellEvent(event);
+        }
+        if (item.highWaterSequence > shellSnapshotSequence) {
+          shellSnapshotSequence = item.highWaterSequence;
+        }
+        return;
+      }
+
       if (shellSnapshotSequence < 0) {
         appendBounded(pendingShellEvents, item, PENDING_SHELL_EVENT_BUFFER_LIMIT);
         return;
@@ -3023,6 +3042,9 @@ function EventRouter() {
         return;
       }
 
+      if (item.kind === "preview") {
+        return;
+      }
       if (item.kind === "replay") {
         // A cursor-resume gap delivered as one batch: queue every event through
         // the per-event path, then commit them in a single store update so a

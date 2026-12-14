@@ -30,20 +30,24 @@ export default function ArtifactDockPane({
   const ownerScope = config?.artifacts?.ownerScope;
   const site = useStore((state) => latestArtifact(state, threadId, artifactId, ownerScope));
   const { t } = useTranslation();
-  if (!site || !config)
-    return (
-      <>
-        <DockPaneHeader title={t("workspace:artifactTitle")} onClose={onClose} />
-        <PanelStateMessage fill="flex">
-          {t(!site ? "workspace:artifactUnavailable" : "workspace:artifactLoading")}
-        </PanelStateMessage>
-      </>
-    );
+  // The dock's pane slot is a flex row, so the header and the page must stack in
+  // a column of their own or the page lands beside the header.
   return (
-    <ArtifactDocument
-      key={`${config.artifacts?.scope}:${artifactPageKey(site)}:${config.artifacts?.access}`}
-      {...{ site, threadId, artifactId, onClose }}
-    />
+    <div className="flex h-full min-h-0 w-full min-w-0 flex-col" data-testid="artifact-dock-pane">
+      {!site || !config ? (
+        <>
+          <DockPaneHeader title={t("workspace:artifactTitle")} onClose={onClose} />
+          <PanelStateMessage fill="flex">
+            {t(!site ? "workspace:artifactUnavailable" : "workspace:artifactLoading")}
+          </PanelStateMessage>
+        </>
+      ) : (
+        <ArtifactDocument
+          key={`${config.artifacts?.scope}:${artifactPageKey(site)}:${config.artifacts?.access}`}
+          {...{ site, threadId, artifactId, onClose }}
+        />
+      )}
+    </div>
   );
 }
 

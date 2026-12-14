@@ -512,6 +512,21 @@ export interface ProjectionSnapshotQueryShape {
   readonly getThreadDetailSnapshotById: (
     threadId: ThreadId,
   ) => Effect.Effect<Option.Option<OrchestrationThreadDetailSnapshot>, ProjectionRepositoryError>;
+
+  /**
+   * Read a fast tail-bounded preview snapshot ONLY when the thread exceeds the
+   * small-thread threshold; returns `None` for small or missing threads so the
+   * caller serves the full snapshot directly without extra work.
+   */
+  readonly getThreadDetailPreviewById?: (
+    threadId: ThreadId,
+    options?: {
+      readonly maxMessages?: number;
+      readonly maxActivities?: number;
+      readonly minMessagesForPreview?: number;
+      readonly minActivitiesForPreview?: number;
+    },
+  ) => Effect.Effect<Option.Option<OrchestrationThreadDetailSnapshot>, ProjectionRepositoryError>;
 }
 
 /**

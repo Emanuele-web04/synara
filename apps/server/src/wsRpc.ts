@@ -2140,7 +2140,7 @@ const makeWsRpcHandlersLayer = () =>
             }),
             "Failed to reconcile provider delivery",
           ),
-        [ORCHESTRATION_WS_METHODS.subscribeShell]: (_, { clientId }) =>
+        [ORCHESTRATION_WS_METHODS.subscribeShell]: (input, { clientId }) =>
           streamAdmission.guard(
             clientId,
             { key: "orchestration.shell" },
@@ -2151,6 +2151,17 @@ const makeWsRpcHandlersLayer = () =>
                 streamKey: `${clientId}:orchestration.shell`,
                 tracker: resnapshotEscalationTracker,
               },
+              resumeFromSequence: input.afterSequence,
+              batchReplay: input.batchReplay,
+              emitEmptyBatchReplay: input.batchReplay === true,
+              validateReplaySuffix: (cursor, limit) =>
+                eventStore
+                  .hasCompleteShellReplaySuffix(cursor, limit)
+                  .pipe(
+                    Effect.mapError((cause) =>
+                      toWsRpcError(cause, "Failed to verify shell replay"),
+                    ),
+                  ),
               subscribeLive: orchestrationEngine.subscribeDomainEvents.pipe(
                 Effect.map((stream) => stream.pipe(Stream.filter(isShellRelevantEvent))),
               ),
@@ -2175,19 +2186,31 @@ const makeWsRpcHandlersLayer = () =>
                     ),
                   ),
             }).pipe(
-              Stream.mapEffect((item) =>
-                item.kind === "snapshot"
-                  ? Effect.succeed(
+              Stream.mapEffect((item) => {
+                if (item.kind === "snapshot") {
+                  return Effect.succeed(
+                    Option.some<OrchestrationShellStreamItem>({
+                      kind: "snapshot",
+                      snapshot: item.snapshot,
+                    }),
+                  );
+                }
+                if (item.kind === "event") {
+                  return toShellStreamEvent(item.event);
+                }
+                if (item.kind === "replay") {
+                  return Effect.forEach(item.events, toShellStreamEvent).pipe(
+                    Effect.map((resolved) =>
                       Option.some<OrchestrationShellStreamItem>({
-                        kind: "snapshot",
-                        snapshot: item.snapshot,
+                        kind: "replay",
+                        events: resolved.filter(Option.isSome).map((entry) => entry.value),
+                        highWaterSequence: item.highWaterSequence,
                       }),
-                    )
-                  : item.kind === "event"
-                    ? toShellStreamEvent(item.event)
-                    : // The shell stream never opts into batched replay.
-                      Effect.succeed(Option.none<OrchestrationShellStreamItem>()),
-              ),
+                    ),
+                  );
+                }
+                return Effect.succeed(Option.none<OrchestrationShellStreamItem>());
+              }),
               Stream.flatMap((item) =>
                 Option.isSome(item) ? Stream.succeed(item.value) : Stream.empty,
               ),
@@ -2255,6 +2278,25 @@ const makeWsRpcHandlersLayer = () =>
                 label: "orchestration.thread-detail",
                 onDroppedEvents: (report) => recordThreadStreamOverflow(input.threadId, report),
               },
+              ...(input.progressiveSnapshot === true &&
+              input.afterSequence === undefined &&
+              projectionReadModelQuery.getThreadDetailPreviewById
+                ? {
+                    preview: projectionReadModelQuery
+                      .getThreadDetailPreviewById(input.threadId)
+                      .pipe(
+                        Effect.map(
+                          Option.map((detail) => ({
+                            detail: Option.some(detail),
+                            snapshotSequence: detail.snapshotSequence,
+                          })),
+                        ),
+                        Effect.mapError((cause) =>
+                          toWsRpcError(cause, "Failed to load thread preview snapshot"),
+                        ),
+                      ),
+                  }
+                : {}),
               snapshot: loadThreadDetailSnapshotWithBootstrapWait(input.threadId).pipe(
                 Effect.flatMap(
                   Option.match({
@@ -2315,6 +2357,11 @@ const makeWsRpcHandlersLayer = () =>
                             return { kind: "event", event: item.event };
                           case "replay":
                             return { kind: "replay", events: item.events };
+                          case "preview":
+                            return {
+                              kind: "preview",
+                              snapshot: Option.getOrThrow(item.snapshot.detail),
+                            };
                           case "snapshot":
                             return {
                               kind: "snapshot",

@@ -273,6 +273,4 @@ sidebar their mascots shrink to fit.
 
 To change the look, edit
 [`renderer.js`](../apps/web/scripts/mates-mascots/renderer.js) or the tones and run
-`bun run mates-mascots:generate` in `apps/web`. To sync the images into an iOS checkout, run
-`python3 scripts/export-mates-mascots.py /path/to/SynaraIOS/Synara/SynaraIOS/Assets.xcassets`
-from this repository (macOS, it uses `sips`).
+`bun run mates-mascots:generate` in `apps/web`.

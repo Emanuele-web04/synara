@@ -21,6 +21,7 @@ import {
   buildBrowserAnnotationsPromptBlock,
   extractTrailingBrowserAnnotations,
 } from "~/lib/browserAnnotations";
+import { RIGHT_DOCK_PANE_SLOT_CLASS_NAME } from "../chat/RightDock";
 import { createArtifactPaneOpener } from "./artifactPane";
 import { MateBubble } from "../mates/thread/MateBubble";
 import { ArtifactTurnCard } from "./ArtifactTurnCard";
@@ -104,14 +105,53 @@ async function mount(granted = true, signedIn = granted) {
   client.setQueryData(["server", "config"], {
     artifacts: { access: granted ? "granted" : "locked", signedIn, ownerScope },
   });
+  // Mount in the dock's real pane slot (a flex row), as RightDock does.
   return render(
     <QueryClientProvider client={client}>
-      <div className="flex h-[500px] w-[550px] flex-col">
-        <ArtifactDockPane threadId={threadId} artifactId={artifactId} onClose={() => {}} />
+      <div className="relative h-[500px] w-[550px]" data-testid="dock-body">
+        <div className={RIGHT_DOCK_PANE_SLOT_CLASS_NAME}>
+          <ArtifactDockPane threadId={threadId} artifactId={artifactId} onClose={() => {}} />
+        </div>
       </div>
     </QueryClientProvider>,
   );
 }
+
+function rect(element: Element | null | undefined) {
+  if (!element) throw new Error("missing element");
+  const { left, top, right, bottom, width } = element.getBoundingClientRect();
+  return { left, top, right, bottom, width };
+}
+
+function expectStackedUnderHeader(content: Element | null | undefined) {
+  const body = rect(document.querySelector('[data-testid="dock-body"]'));
+  const header = rect(document.querySelector('[data-testid="dock-body"] header'));
+  const below = rect(content);
+  expect(header).toMatchObject({ left: body.left, right: body.right, top: body.top });
+  expect(below.left).toBe(body.left);
+  expect(below.right).toBe(body.right);
+  expect(below.top).toBeGreaterThanOrEqual(header.bottom);
+  expect(below.bottom).toBe(body.bottom);
+}
+
+it("fills the dock under its header with the page, at every dock width", async () => {
+  await mount();
+  await expect.poll(() => document.querySelector("iframe")).not.toBeNull();
+  expectStackedUnderHeader(document.querySelector("iframe"));
+  const body = document.querySelector<HTMLElement>('[data-testid="dock-body"]')!;
+  for (const width of ["320px", "900px"]) {
+    body.style.width = width;
+    await expect.poll(() => rect(document.querySelector("iframe")).width).toBe(rect(body).width);
+    expectStackedUnderHeader(document.querySelector("iframe"));
+  }
+});
+
+it("stacks the unavailable state under its header too", async () => {
+  useStore.setState({ activityByThreadId: {}, activityIdsByThreadId: {} });
+  await mount();
+  await expect.element(page.getByText("Couldn’t load this artifact.")).toBeVisible();
+  expectStackedUnderHeader(document.querySelector('[data-testid="dock-body"] header + *'));
+});
 
 it("renders a mate's artifact in the reply and opens its own thread only on click", async () => {
   const client = new QueryClient({

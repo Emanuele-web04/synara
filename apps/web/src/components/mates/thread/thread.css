@@ -845,8 +845,7 @@
   margin-left: var(--hb-gap-sm);
   vertical-align: 1px;
 }
-.hb .choice__tool,
-.hb .choice__count {
+.hb .choice__tool {
   flex-shrink: 0;
   padding: 1px var(--hb-gap-sm);
   border-radius: var(--radius-md);
