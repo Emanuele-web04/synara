@@ -3,8 +3,8 @@
 //          a state pill (its chevron opens the host's state menu) beside "repo #n"; the large
 //          title; then author, time, and (pull requests) head to base, the head branch shortened
 //          in the middle. Labels live in the info card under it. The actions (and, on a narrow
-//          window, the back control) live in the page's top bar. Hosts that show the detail as a
-//          page use it (the inbox); the chat dock keeps its compact header. With `onRenameTitle`
+//          window, the back control) live in the page's top bar. The code review page and the
+//          chat dock both use it. With `onRenameTitle`
 //          a pencil beside the title turns it into a field in place.
 // Layer: Pull request presentation
 // Exports: GitHubItemHeader, GitHubItemHeaderItem, GitHubItemBackButton, MiddleTruncatedText
