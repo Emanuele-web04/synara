@@ -78,7 +78,7 @@ import {
   ENVIRONMENT_ROW_ICON_CLASS_NAME,
   EnvironmentCollapsibleSection,
   EnvironmentLabeledSection,
-  EnvironmentPanelHeader,
+  EnvironmentPanelTitle,
   EnvironmentRow,
   EnvironmentSectionDivider,
 } from "./EnvironmentRow";
@@ -332,7 +332,7 @@ export function EnvironmentPanel({
   });
 
   const content = (
-    <div className="flex flex-col p-2">
+    <div className="flex flex-col gap-0.5 p-1.5">
       {threadAutomations.length > 0 ? (
         <>
           <EnvironmentAutomationsSection
@@ -346,10 +346,17 @@ export function EnvironmentPanel({
         </>
       ) : null}
 
-      <EnvironmentPanelHeader title={t("chat:general_environmentPanel")}>
+      <div className="flex items-center justify-between gap-2 px-2 pb-0.5 pt-0.5">
+        <EnvironmentPanelTitle>{t("chat:general_environmentPanel")}</EnvironmentPanelTitle>
+        {/*
+          icon-xs centers the 14px gear inside a 28/24px box, insetting it ~7/5px from the
+          content edge; pull it back so the glyph's right edge lines up with the rows' chevrons
+          (which sit flush against the same px-2 gutter).
+        */}
         <IconButton
           label={t("chat:panel_sections")}
           tooltip={t("chat:panel_sections")}
+          className="-mr-[7px] sm:-mr-[5px]"
           onClick={() =>
             void navigate({
               to: "/settings",
@@ -359,7 +366,7 @@ export function EnvironmentPanel({
         >
           <SettingsIcon className="size-3.5" />
         </IconButton>
-      </EnvironmentPanelHeader>
+      </div>
 
       {showGroupFolderRow && groupFolderPath ? (
         <EnvironmentRow

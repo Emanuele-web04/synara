@@ -118,8 +118,6 @@ const WORK_ROW_MUTED_HOVER_TONE: Record<"tool-row" | "file-row", string> = {
   "tool-row": `${MUTED_LABEL_TEXT_CLASS_NAME} transition-colors group-hover/tool-row:text-foreground group-focus-visible/tool-row:text-foreground`,
   "file-row": `${MUTED_LABEL_TEXT_CLASS_NAME} transition-colors group-hover/file-row:text-foreground group-focus-visible/file-row:text-foreground`,
 };
-const WORK_ROW_ACTION_CLASS_NAME =
-  "cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:min-h-10";
 const EMPTY_FILE_DIFF_STATS: ReadonlyMap<string, { additions: number; deletions: number }> =
   new Map();
 
@@ -956,8 +954,9 @@ export const TimelineWorkEntryRow = memo(function TimelineWorkEntryRow(props: {
             const canOpenEditedDiff = Boolean(turnId && onOpenTurnDiff);
             const canOpenEditedRow = canOpenToolDetails || canOpenEditedDiff;
             const editedRowClassName = cn(
-              "group/file-row flex w-full max-w-full items-center gap-2 text-left transition-colors duration-150 motion-reduce:transition-none",
-              canOpenEditedRow ? WORK_ROW_ACTION_CLASS_NAME : "cursor-default",
+              "group/file-row flex w-full max-w-full items-center text-left transition-colors duration-150",
+              compact ? "gap-1.5" : "gap-2",
+              canOpenEditedRow ? "cursor-pointer focus-visible:outline-none" : "cursor-default",
             );
             const editedRowChildren = (
               <EditedFileRowContent
@@ -1104,6 +1103,7 @@ export const TimelineWorkEntryRow = memo(function TimelineWorkEntryRow(props: {
           return (
             <AgentActivityOpenSurface
               canOpen={canOpenAgentActivity || canOpenReadFile}
+              compact={compact}
               onOpen={openAgentActivity ?? openReadFile}
               onHover={prefetchReadFile}
               tooltip={toolRowTooltipContent(
@@ -1180,6 +1180,7 @@ export function EditedFileRowContent(props: {
 function AgentActivityOpenSurface(props: {
   canOpen: boolean;
   children: ReactNode;
+  compact: boolean;
   /** Warm-up hook fired on hover/focus so opening feels instant. */
   onHover?: (() => void) | undefined;
   onOpen?: (() => void) | undefined;
@@ -1189,8 +1190,9 @@ function AgentActivityOpenSurface(props: {
   dataToolDetailTrigger?: boolean | undefined;
 }) {
   const className = cn(
-    "group/tool-row flex w-full items-center gap-2 text-left transition-[opacity,translate] duration-200 motion-reduce:transition-none",
-    props.canOpen ? WORK_ROW_ACTION_CLASS_NAME : "cursor-default",
+    "group/tool-row flex w-full items-center text-left transition-[opacity,translate] duration-200",
+    props.compact ? "gap-1.5" : "gap-2",
+    props.canOpen ? "cursor-pointer focus-visible:outline-none" : "cursor-default",
   );
 
   // Wrap the real DOM element (not this component) so Base UI's tooltip trigger
@@ -1398,8 +1400,9 @@ function ToolDetailsDisclosure(props: {
   const summaryClassName =
     props.summaryClassName ??
     cn(
-      "group/tool-row flex w-full items-center gap-2 text-left transition-[opacity,translate] duration-200 motion-reduce:transition-none",
-      WORK_ROW_ACTION_CLASS_NAME,
+      "group/tool-row flex w-full items-center text-left transition-[opacity,translate] duration-200",
+      props.compact ? "gap-1.5" : "gap-2",
+      "cursor-pointer focus-visible:outline-none",
     );
   const [open, setOpen] = useState(false);
   const [renderDetails, setRenderDetails] = useState(false);
@@ -1469,7 +1472,7 @@ function ToolDetailsDisclosure(props: {
       {renderDetails ? (
         <DisclosureRegion
           open={motionOpen}
-          contentClassName={cn("min-w-0 pt-2", props.compact ? "ml-6" : "ml-7")}
+          contentClassName={cn("min-w-0 pt-2", props.compact ? "ml-5" : "ml-7")}
         >
           <div data-tool-details-inline="true">
             {props.detailContent ?? (

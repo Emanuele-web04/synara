@@ -7,7 +7,7 @@ import "../../index.css";
 import type { PullRequestStack, PullRequestStackEntry } from "@synara/contracts";
 import { page } from "vitest/browser";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render } from "vitest-browser-react";
+import { render } from "vitest-browser-react";
 
 import { PullRequestStackPopover } from "./PullRequestStackPopover";
 
@@ -35,7 +35,9 @@ const stack: PullRequestStack = {
 };
 
 describe("PullRequestStackPopover", () => {
-  afterEach(cleanup);
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
 
   it("opens the full top-down stack and navigates to another pull request", async () => {
     const onSelectPullRequest = vi.fn();

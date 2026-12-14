@@ -7,7 +7,6 @@
 
 import type { AppSettings, AppSettingsBinding } from "~/appSettings";
 import { useTranslation } from "~/i18n";
-import { COARSE_HIT_AREA_TALL_CLASS_NAME } from "~/touchTargetStyles";
 import { Switch } from "../ui/switch";
 import { SettingResetButton } from "./SettingControls";
 import { SettingsRow, SettingsToggleItem } from "./SettingsPanelPrimitives";
@@ -58,7 +57,6 @@ export function BooleanSettingRow(props: BooleanSettingProps) {
       }
       control={
         <Switch
-          className={COARSE_HIT_AREA_TALL_CLASS_NAME}
           checked={setting.checked}
           onCheckedChange={(checked) => setting.set(Boolean(checked))}
           aria-label={t(props.ariaLabel)}
@@ -79,7 +77,6 @@ export function BooleanSettingToggle(props: Omit<BooleanSettingProps, "resetLabe
       description={props.description}
       control={
         <Switch
-          className={COARSE_HIT_AREA_TALL_CLASS_NAME}
           checked={setting.checked}
           onCheckedChange={(checked) => setting.set(Boolean(checked))}
           aria-label={t(props.ariaLabel)}

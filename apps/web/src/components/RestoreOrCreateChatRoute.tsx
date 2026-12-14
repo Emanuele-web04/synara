@@ -66,9 +66,13 @@ export function RestoreOrCreateChatRoute({
   const emptyRestoreRecoveryRunRef = useRef(0);
   // One fresh-chat creation at a time per mount: a dep change mid-create re-runs the effect,
   // and without this guard the superseded run and the new run could both mint a draft.
-  const createFreshChatInFlightRef = useRef(false);
+  const pendingCreation = useRef<{
+    key: string | undefined;
+    result: Promise<StartContainerChatResult>;
+  } | null>(null);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
       mountedRef.current = false;
     };
@@ -153,37 +157,24 @@ export function RestoreOrCreateChatRoute({
         return;
       }
 
-      if (holdsFallback) {
-        return;
-      }
+      if (holdsFallback) return;
 
-      const restorableRoute = resolveRestoreRoute({
-        availableSplitViewIds: new Set(splitViewIds),
-      });
-      if (restorableRoute) {
-        if (cancelled) {
-          return;
-        }
-        await navigate({
-          to: "/$threadId",
-          params: { threadId: ThreadId.makeUnsafe(restorableRoute.threadId) },
-          replace: true,
-          search: () => ({
-            splitViewId: restorableRoute.splitViewId,
+      // A rerender can supersede the original effect during creation. The
+      // current effect must still observe the result so a failed draft can retry.
+      const pending = pendingCreation.current;
+      if (pending && pending.key !== creationKey) {
+        const previous = await pending.result;
+        if (cancelled || previous.ok) return;
+      }
+      if (!pendingCreation.current) {
+        pendingCreation.current = {
+          key: creationKey,
+          result: createFreshChat().finally(() => {
+            pendingCreation.current = null;
           }),
-        });
-        return;
+        };
       }
-
-      if (cancelled || createFreshChatInFlightRef.current) {
-        return;
-      }
-      createFreshChatInFlightRef.current = true;
-      // .finally instead of try/finally: React Compiler does not yet support
-      // try/finally and would skip optimizing this whole component.
-      const result: StartContainerChatResult = await createFreshChat().finally(() => {
-        createFreshChatInFlightRef.current = false;
-      });
+      const result = await pendingCreation.current.result;
       if (cancelled || result.ok) {
         return;
       }

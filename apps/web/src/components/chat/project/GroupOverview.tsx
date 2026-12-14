@@ -258,7 +258,7 @@ export function GroupThreadRow({
     >
       <button
         type="button"
-        className="flex min-w-0 flex-1 items-center gap-2 self-stretch text-left"
+        className="flex min-w-0 flex-1 items-center gap-2 text-left"
         title={
           row.taskLine
             ? t("workspace:symbol3", { value0: threadTitle, value1: row.taskLine })

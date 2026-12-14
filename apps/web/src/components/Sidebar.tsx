@@ -1276,6 +1276,61 @@ type SidebarNavItemDescriptor = {
   readonly onFocus?: () => void;
 };
 
+function ProjectDragArea({
+  isMobile,
+  children,
+  ...handlers
+}: Pick<
+  React.ComponentProps<typeof DndContext>,
+  "onDragStart" | "onDragEnd" | "onDragCancel" | "children"
+> & { isMobile: boolean }) {
+  const projectDnDSensors = useSensors(
+    useSensor(PointerSensor, {
+      activationConstraint: { distance: 6 },
+    }),
+  );
+  const projectCollisionDetection = useCallback<CollisionDetection>((args) => {
+    // The portalled menu opens during a drag, after the initial measurement.
+    const point = args.pointerCoordinates;
+    if (point) {
+      const space = args.droppableContainers.find(({ id, node }) => {
+        if (!String(id).startsWith("space:")) return false;
+        const rect = node.current?.getBoundingClientRect();
+        return (
+          rect &&
+          point.x >= rect.left &&
+          point.x <= rect.right &&
+          point.y >= rect.top &&
+          point.y <= rect.bottom
+        );
+      });
+      if (space) return [{ id: space.id }];
+    }
+    const pointerCollisions = pointerWithin(args).filter(
+      ({ id }) => !String(id).startsWith("space:"),
+    );
+    if (pointerCollisions.length > 0) {
+      return pointerCollisions;
+    }
+
+    // A near miss must never file a project into another space.
+    return closestCorners(args).filter((item) => !String(item.id).startsWith("space"));
+  }, []);
+
+  return (
+    <div className={isMobile ? "flex min-h-0 min-w-0 flex-1 flex-col" : "contents"}>
+      <DndContext
+        sensors={projectDnDSensors}
+        collisionDetection={projectCollisionDetection}
+        modifiers={[restrictToVerticalAxis, restrictToFirstScrollableAncestor]}
+        {...handlers}
+      >
+        {children}
+      </DndContext>
+    </div>
+  );
+}
+
 function SortableProjectItem({
   projectId,
   disabled: disabledProp,
@@ -4999,39 +5054,6 @@ export default function Sidebar() {
     [projectById, setProjectContextMenuState],
   );
 
-  const projectDnDSensors = useSensors(
-    useSensor(PointerSensor, {
-      activationConstraint: { distance: 6 },
-    }),
-  );
-  const projectCollisionDetection = useCallback<CollisionDetection>((args) => {
-    // The portalled menu opens during a drag, after the initial measurement.
-    const point = args.pointerCoordinates;
-    if (point) {
-      const space = args.droppableContainers.find(({ id, node }) => {
-        if (!String(id).startsWith("space:")) return false;
-        const rect = node.current?.getBoundingClientRect();
-        return (
-          rect &&
-          point.x >= rect.left &&
-          point.x <= rect.right &&
-          point.y >= rect.top &&
-          point.y <= rect.bottom
-        );
-      });
-      if (space) return [{ id: space.id }];
-    }
-    const pointerCollisions = pointerWithin(args).filter(
-      ({ id }) => !String(id).startsWith("space:"),
-    );
-    if (pointerCollisions.length > 0) {
-      return pointerCollisions;
-    }
-
-    // A near miss must never file a project into another space.
-    return closestCorners(args).filter((item) => !String(item.id).startsWith("space"));
-  }, []);
-
   const handleProjectDragStart = useCallback(
     (_event: DragStartEvent) => {
       if (appSettings.sidebarProjectSortOrder !== "manual") {
@@ -5390,39 +5412,12 @@ export default function Sidebar() {
   );
   const railSpacesProject =
     railSpacesProjectId !== null ? (projectById.get(railSpacesProjectId) ?? null) : null;
-  const railSpacesProjectSidebarData = useMemo(() => {
-    if (!railSpacesProject) {
-      return null;
-    }
-    return (
-      deriveSidebarProjectData({
-        projects: [{ id: railSpacesProject.id, cwd: railSpacesProject.cwd, expanded: true }],
-        sortedSidebarThreadsByProjectId,
-        pinnedThreadIds,
-        threadListExtraPagesByProjectCwd,
-        normalizeProjectCwd: normalizeSidebarProjectThreadListCwd,
-        activeSidebarThreadId: routeActiveSidebarThreadId ?? undefined,
-        previewLimit: THREAD_PREVIEW_LIMIT,
-        previewPageSize: THREAD_PREVIEW_PAGE_SIZE,
-        statusThreadsByProjectId,
-        resolveThreadStatus: resolveThreadStatusForSidebar,
-      }).get(railSpacesProject.id) ?? null
-    );
-  }, [
-    pinnedThreadIds,
-    railSpacesProject,
-    routeActiveSidebarThreadId,
-    resolveThreadStatusForSidebar,
-    statusThreadsByProjectId,
-    sortedSidebarThreadsByProjectId,
-    threadListExtraPagesByProjectCwd,
-  ]);
   const showRailAutomationsPanel = isOnAutomations;
   // SynMate owns the panel on its page: the mate list replaces the threads.
   const showRailMatesPanel = isOnMates;
   const showRailSpacesPanel =
     railPanelView === "spaces" &&
-    !!railSpacesProjectSidebarData &&
+    !!railSpacesProject &&
     !isOnGroups &&
     !isOnSettings &&
     !activityViewEnabled;
@@ -6013,6 +6008,33 @@ export default function Sidebar() {
       }).filter((shortcut) => spacesEnabled || shortcut.kind !== "space"),
     [allStandardProjectsBase, appSettings.railShortcuts, spaces, spacesEnabled],
   );
+  const railSpacesProjectSidebarData = useMemo(() => {
+    if (!railSpacesProject) {
+      return null;
+    }
+    return (
+      deriveSidebarProjectData({
+        projects: [{ id: railSpacesProject.id, cwd: railSpacesProject.cwd, expanded: true }],
+        sortedSidebarThreadsByProjectId,
+        pinnedThreadIds,
+        threadListExtraPagesByProjectCwd,
+        normalizeProjectCwd: normalizeSidebarProjectThreadListCwd,
+        activeSidebarThreadId: routeActiveSidebarThreadId ?? undefined,
+        previewLimit: THREAD_PREVIEW_LIMIT,
+        previewPageSize: THREAD_PREVIEW_PAGE_SIZE,
+        statusThreadsByProjectId,
+        resolveThreadStatus: resolveThreadStatusForSidebar,
+      }).get(railSpacesProject.id) ?? null
+    );
+  }, [
+    pinnedThreadIds,
+    railSpacesProject,
+    routeActiveSidebarThreadId,
+    resolveThreadStatusForSidebar,
+    statusThreadsByProjectId,
+    sortedSidebarThreadsByProjectId,
+    threadListExtraPagesByProjectCwd,
+  ]);
   const railSpacesPagedProjectId = railSpacesProject?.id ?? null;
 
   // Reset per-project preview paging when a folder closes so reopening starts at five rows again.
@@ -8773,512 +8795,500 @@ export default function Sidebar() {
             <AppRail {...appRailProps} />
           </div>
         ) : null}
-        <div className={isMobile ? "flex min-h-0 min-w-0 flex-1 flex-col" : "contents"}>
-          <DndContext
-            sensors={projectDnDSensors}
-            collisionDetection={projectCollisionDetection}
-            modifiers={[restrictToVerticalAxis, restrictToFirstScrollableAncestor]}
-            onDragStart={handleProjectDragStart}
-            onDragEnd={handleProjectDragEnd}
-            onDragCancel={handleProjectDragCancel}
-          >
-            {spacesEnabled && !isOnSettings && !isOnGroups && !showRailMatesPanel && (
-              <div className="shrink-0 px-2 pt-2 pb-1">
-                <SpaceSwitcher
-                  allProjects={allProjects}
-                  onSelectAllProjects={handleSelectAllProjects}
-                  onDropRemoteProject={moveRemoteProject}
-                  spaces={spaces}
-                  activeSpaceId={activeSpaceId}
-                  activityBySpaceId={spaceActivityById}
-                  voidSpace={voidSpace}
-                  onSelect={handleSelectSpace}
-                  onCreate={() => openSpaceCreator()}
-                  onEdit={(space) => openSpaceEditor(space.id)}
-                  onDelete={(space) => void handleDeleteSpace(space.id)}
-                  onReorder={handleReorderSpaces}
-                  onEditVoid={openVoidEditor}
-                  onResetVoid={resetVoidSpace}
-                  onDropProject={(projectId, spaceId) =>
-                    void handleMoveProjectToSpace(projectId, spaceId)
-                  }
-                  projectCount={workspaceProjects.length}
-                  jumpShortcutLabelForTab={jumpShortcutLabelForSpaceTab}
-                />
-              </div>
+        <ProjectDragArea
+          isMobile={isMobile}
+          onDragStart={handleProjectDragStart}
+          onDragEnd={handleProjectDragEnd}
+          onDragCancel={handleProjectDragCancel}
+        >
+          {spacesEnabled && !isOnSettings && !isOnGroups && !showRailMatesPanel && (
+            <div className="shrink-0 px-2 pt-2 pb-1">
+              <SpaceSwitcher
+                allProjects={allProjects}
+                onSelectAllProjects={handleSelectAllProjects}
+                onDropRemoteProject={moveRemoteProject}
+                spaces={spaces}
+                activeSpaceId={activeSpaceId}
+                activityBySpaceId={spaceActivityById}
+                voidSpace={voidSpace}
+                onSelect={handleSelectSpace}
+                onCreate={() => openSpaceCreator()}
+                onEdit={(space) => openSpaceEditor(space.id)}
+                onDelete={(space) => void handleDeleteSpace(space.id)}
+                onReorder={handleReorderSpaces}
+                onEditVoid={openVoidEditor}
+                onResetVoid={resetVoidSpace}
+                onDropProject={(projectId, spaceId) =>
+                  void handleMoveProjectToSpace(projectId, spaceId)
+                }
+                projectCount={workspaceProjects.length}
+                jumpShortcutLabelForTab={jumpShortcutLabelForSpaceTab}
+              />
+            </div>
+          )}
+          <SidebarContent
+            ref={setSidebarContentElement}
+            // SynMate's panel scrolls its own mate list and keeps its Connectors row at its foot,
+            // so it needs the panel's full height rather than growing inside the outer scroll.
+            className={cn(
+              "gap-0 font-system-ui",
+              !isOnSettings &&
+                !showRailMatesPanel &&
+                !showRailAutomationsPanel &&
+                "[--app-density-row-height:calc(2rem*var(--density-scale,1))] pointer-coarse:[--app-density-row-height:calc(2.75rem*var(--density-scale,1))]",
+              showRailMatesPanel && "h-full",
             )}
-            <SidebarContent
-              ref={setSidebarContentElement}
-              // SynMate's panel scrolls its own mate list and keeps its Connectors row at its foot,
-              // so it needs the panel's full height rather than growing inside the outer scroll.
-              className={cn(
-                "gap-0 font-system-ui",
-                !isOnSettings &&
-                  !showRailMatesPanel &&
-                  !showRailAutomationsPanel &&
-                  "[--app-density-row-height:calc(2rem*var(--density-scale,1))] pointer-coarse:[--app-density-row-height:calc(2.75rem*var(--density-scale,1))]",
-                showRailMatesPanel && "h-full",
-              )}
-            >
-              {showArm64IntelBuildWarning && arm64IntelBuildWarningDescription ? (
-                <SidebarGroup className="px-2 pt-2 pb-0">
-                  <Alert variant="warning" className="rounded-2xl border-warning/40 bg-warning/8">
-                    <TriangleAlertIcon />
-                    <AlertTitle>{t("workspace:arm_intelBuildTitle")}</AlertTitle>
-                    <AlertDescription>{arm64IntelBuildWarningDescription}</AlertDescription>
-                    {desktopUpdateButtonAction !== "none" ? (
-                      <AlertAction>
-                        <Button
-                          size="xs"
-                          variant="outline"
-                          disabled={desktopUpdateButtonDisabled}
-                          onClick={handleDesktopUpdateButtonClick}
-                        >
-                          {desktopUpdateButtonAction === "download"
-                            ? t("workspace:arm_preparingBuild")
-                            : desktopUpdateButtonAction === "install"
-                              ? t("workspace:arm_updateBuild")
-                              : t("workspace:arm_checkForUpdate")}
-                        </Button>
-                      </AlertAction>
-                    ) : null}
-                  </Alert>
-                </SidebarGroup>
-              ) : null}
-              {isOnSettings ? (
-                <SidebarGroup className="p-0">
-                  {/* The rail is the way back, so the panel opens on its title like every section. */}
-                  <SidebarPanelTitle title={t("workspace:toast_settings")} />
-                  <SettingsSidebarNav
-                    activeSection={activeSettingsSection}
-                    accountsNeedingSignIn={settingsAccountSummary?.needingSignIn}
-                    searchContext={{ accounts: settingsAccountSummary?.searchAccounts }}
-                    onSelectSection={(section, options) => {
-                      void navigate({
-                        to: "/settings",
-                        search: (previous) => ({
-                          ...(workspaceSurfaceHref === null
-                            ? previous
-                            : { computer: settingsSectionSearch.environment }),
-                          ...settingsPageSearch(section, options?.target),
-                        }),
-                      });
-                    }}
+          >
+            {showArm64IntelBuildWarning && arm64IntelBuildWarningDescription ? (
+              <SidebarGroup className="px-2 pt-2 pb-0">
+                <Alert variant="warning" className="rounded-2xl border-warning/40 bg-warning/8">
+                  <TriangleAlertIcon />
+                  <AlertTitle>{t("workspace:arm_intelBuildTitle")}</AlertTitle>
+                  <AlertDescription>{arm64IntelBuildWarningDescription}</AlertDescription>
+                  {desktopUpdateButtonAction !== "none" ? (
+                    <AlertAction>
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        disabled={desktopUpdateButtonDisabled}
+                        onClick={handleDesktopUpdateButtonClick}
+                      >
+                        {desktopUpdateButtonAction === "download"
+                          ? t("workspace:arm_preparingBuild")
+                          : desktopUpdateButtonAction === "install"
+                            ? t("workspace:arm_updateBuild")
+                            : t("workspace:arm_checkForUpdate")}
+                      </Button>
+                    </AlertAction>
+                  ) : null}
+                </Alert>
+              </SidebarGroup>
+            ) : null}
+            {isOnSettings ? (
+              <SidebarGroup className="p-0">
+                {/* The rail is the way back, so the panel opens on its title like every section. */}
+                <SidebarPanelTitle title={t("workspace:toast_settings")} />
+                <SettingsSidebarNav
+                  activeSection={activeSettingsSection}
+                  accountsNeedingSignIn={settingsAccountSummary?.needingSignIn}
+                  searchContext={{ accounts: settingsAccountSummary?.searchAccounts }}
+                  onSelectSection={(section, options) => {
+                    void navigate({
+                      to: "/settings",
+                      search: (previous) => ({
+                        ...(workspaceSurfaceHref === null
+                          ? previous
+                          : { computer: settingsSectionSearch.environment }),
+                        ...settingsPageSearch(section, options?.target),
+                      }),
+                    });
+                  }}
+                />
+              </SidebarGroup>
+            ) : showRailAutomationsPanel ? (
+              <Suspense fallback={null}>
+                <LazyRailAutomationsPanel
+                  spaceId={allProjects ? undefined : activeSpaceId}
+                  projectIds={spaceProjectIds}
+                  remoteProjectSpaces={remoteProjectSpaces}
+                  createOpen={automationCreateOpen}
+                  onCreateOpenChange={setAutomationCreateOpen}
+                />
+              </Suspense>
+            ) : showRailMatesPanel ? (
+              <MatesSidebar />
+            ) : (
+              <>
+                <div
+                  // The panel has no header above it, so the title row gets breathing room from
+                  // the panel's top edge. pt-1.5 puts the title's cap height as far from the top
+                  // edge as its first letter is from the side.
+                  className="flex items-center gap-1 pt-1.5 pb-1 pr-2.5 pl-1.5"
+                >
+                  <SidebarSurfacePicker
+                    views={["threads", ...(groupsSectionVisible ? (["groups"] as const) : [])]}
+                    activeView={isOnGroups ? "groups" : "threads"}
+                    onSelectView={handleSidebarViewChange}
+                    onPrewarmView={prewarmSidebarViewTarget}
                   />
-                </SidebarGroup>
-              ) : showRailAutomationsPanel ? (
-                <Suspense fallback={null}>
-                  <LazyRailAutomationsPanel
-                    spaceId={allProjects ? undefined : activeSpaceId}
-                    projectIds={spaceProjectIds}
-                    remoteProjectSpaces={remoteProjectSpaces}
-                    createOpen={automationCreateOpen}
-                    onCreateOpenChange={setAutomationCreateOpen}
-                  />
-                </Suspense>
-              ) : showRailMatesPanel ? (
-                <MatesSidebar />
-              ) : (
-                <>
-                  <div
-                    // The panel has no header above it, so the title row gets breathing room from
-                    // the panel's top edge. pt-1.5 puts the title's cap height as far from the top
-                    // edge as its first letter is from the side.
-                    className="flex items-center gap-1 pt-1.5 pb-1 pr-2.5 pl-1.5"
-                  >
-                    <SidebarSurfacePicker
-                      views={["threads", ...(groupsSectionVisible ? (["groups"] as const) : [])]}
-                      activeView={isOnGroups ? "groups" : "threads"}
-                      onSelectView={handleSidebarViewChange}
-                      onPrewarmView={prewarmSidebarViewTarget}
+                  <div className="ml-auto flex items-center gap-2">
+                    <SidebarIconButton
+                      icon={SearchIcon}
+                      label={t("workspace:primaryActions_search")}
+                      glyph="leading"
+                      size="header"
+                      tooltip={
+                        searchShortcutLabel
+                          ? t("workspace:search", { value0: searchShortcutLabel })
+                          : t("workspace:primaryActions_search")
+                      }
+                      tooltipSide="bottom"
+                      onClick={() => {
+                        setSearchPaletteOpen(true);
+                      }}
                     />
-                    <div className="ml-auto flex items-center gap-2">
-                      <SidebarIconButton
-                        icon={SearchIcon}
-                        label={t("workspace:primaryActions_search")}
-                        glyph="leading"
-                        size="header"
-                        tooltip={
-                          searchShortcutLabel
-                            ? t("workspace:search", { value0: searchShortcutLabel })
-                            : t("workspace:primaryActions_search")
-                        }
-                        tooltipSide="bottom"
-                        onClick={() => {
-                          setSearchPaletteOpen(true);
-                        }}
-                      />
-                      {!isOnGroups ? (
-                        <SidebarActivityBellButton
-                          active={activityViewEnabled}
-                          showUnreadDot={hasUnreadActivity}
-                          shortcutLabel={activityShortcutLabel}
-                          onClick={() => setActivityViewEnabledSmoothly(!activityViewEnabled)}
-                        />
-                      ) : null}
-                    </div>
-                  </div>
-                  {/* The keyed content remounts with a short enter animation while the picker
-                stays mounted so its thumb can glide between Projects and Groups. */}
-                  <div key={sidebarSurfaceKey} className="sidebar-surface-enter">
-                    {/* Primary sidebar actions stay limited to features we currently ship. */}
                     {!isOnGroups ? (
-                      <SidebarGroup className="px-2 pt-1 pb-2" onContextMenu={handleNavContextMenu}>
-                        <SidebarMenu className="gap-0">
-                          {panelSidebarNavIds.map((id) => {
-                            const item = sidebarNavDescriptors[id];
-                            return (
-                              <SidebarPrimaryAction
-                                key={id}
-                                tourAnchor={id}
-                                icon={item.icon}
-                                {...(item.iconClassName
-                                  ? { iconClassName: item.iconClassName }
-                                  : {})}
-                                label={item.label}
-                                active={item.active}
-                                badge={item.badge}
-                                onClick={item.onClick}
-                                {...(item.onMouseEnter ? { onMouseEnter: item.onMouseEnter } : {})}
-                                {...(item.onFocus ? { onFocus: item.onFocus } : {})}
-                              />
-                            );
-                          })}
-                        </SidebarMenu>
-                      </SidebarGroup>
+                      <SidebarActivityBellButton
+                        active={activityViewEnabled}
+                        showUnreadDot={hasUnreadActivity}
+                        shortcutLabel={activityShortcutLabel}
+                        onClick={() => setActivityViewEnabledSmoothly(!activityViewEnabled)}
+                      />
                     ) : null}
-
-                    {isOnGroups ? (
-                      <SidebarGroupsSurface
-                        defaultModelSelection={resolveDraftFallbackModelSelection({
-                          projectDefault: null,
-                          newChatDefault,
+                  </div>
+                </div>
+                {/* The keyed content remounts with a short enter animation while the picker
+                stays mounted so its thumb can glide between Projects and Groups. */}
+                <div key={sidebarSurfaceKey} className="sidebar-surface-enter">
+                  {/* Primary sidebar actions stay limited to features we currently ship. */}
+                  {!isOnGroups ? (
+                    <SidebarGroup className="px-2 pt-1 pb-2" onContextMenu={handleNavContextMenu}>
+                      <SidebarMenu className="gap-0">
+                        {panelSidebarNavIds.map((id) => {
+                          const item = sidebarNavDescriptors[id];
+                          return (
+                            <SidebarPrimaryAction
+                              key={id}
+                              tourAnchor={id}
+                              icon={item.icon}
+                              {...(item.iconClassName ? { iconClassName: item.iconClassName } : {})}
+                              label={item.label}
+                              active={item.active}
+                              badge={item.badge}
+                              onClick={item.onClick}
+                              {...(item.onMouseEnter ? { onMouseEnter: item.onMouseEnter } : {})}
+                              {...(item.onFocus ? { onFocus: item.onFocus } : {})}
+                            />
+                          );
                         })}
-                        onCreated={openNewCoordinator}
-                        groupProjects={groupProjects}
-                        remoteProjects={remoteGroupProjects.map((entry) => (
-                          <SidebarMenuItem key={entry.key}>
-                            {renderWorkspaceProject(entry, null)}
-                          </SidebarMenuItem>
-                        ))}
-                        projectSidebarDataById={groupProjectSidebarDataById}
+                      </SidebarMenu>
+                    </SidebarGroup>
+                  ) : null}
+
+                  {isOnGroups ? (
+                    <SidebarGroupsSurface
+                      defaultModelSelection={resolveDraftFallbackModelSelection({
+                        projectDefault: null,
+                        newChatDefault,
+                      })}
+                      onCreated={openNewCoordinator}
+                      groupProjects={groupProjects}
+                      remoteProjects={remoteGroupProjects.map((entry) => (
+                        <SidebarMenuItem key={entry.key}>
+                          {renderWorkspaceProject(entry, null)}
+                        </SidebarMenuItem>
+                      ))}
+                      projectSidebarDataById={groupProjectSidebarDataById}
+                      threadsHydrated={threadsHydrated}
+                      visualActiveThreadId={visualActiveSidebarThreadId}
+                      threadSortMenuProps={threadSortMenuProps}
+                      renderThreadRow={renderThreadRow}
+                      renderListSectionHeader={renderListSectionHeader}
+                      renderPinnedThreadsSection={renderPinnedThreadsSection}
+                      onOpenThread={activateThreadFromSidebarIntent}
+                      onOpenGroupSettings={(projectId, mode, options) => {
+                        setProjectAgentDialogState({ projectId, mode, ...options });
+                      }}
+                      onProjectContextMenu={handleProjectContextMenu}
+                    />
+                  ) : activityViewEnabled ? (
+                    <SidebarGroup className="px-2 py-1">
+                      <SidebarActivityView
+                        threads={activityThreads}
+                        projectById={activityProjectById}
+                        externalRows={externalActivityRows}
+                        activeThreadId={activityActiveThreadId}
+                        pinnedThreadIdSet={activityPinnedThreadIdSet}
+                        visualActiveThreadId={activityVisualActiveThreadId}
+                        settledOverrideByThreadId={activitySettledOverrideByThreadId}
+                        childThreadNesting={activityChildThreadNesting}
                         threadsHydrated={threadsHydrated}
-                        visualActiveThreadId={visualActiveSidebarThreadId}
-                        threadSortMenuProps={threadSortMenuProps}
-                        renderThreadRow={renderThreadRow}
-                        renderListSectionHeader={renderListSectionHeader}
-                        renderPinnedThreadsSection={renderPinnedThreadsSection}
+                        scopeSelection={activityScope}
+                        onScopeSelectionChange={setActivityScope}
+                        groupMode={activityGroupMode}
+                        onChangeGroupMode={setActivityGroupMode}
+                        resolveThreadStatus={resolveThreadStatusForSidebar}
                         onOpenThread={activateThreadFromSidebarIntent}
-                        onOpenGroupSettings={(projectId, mode, options) => {
-                          setProjectAgentDialogState({ projectId, mode, ...options });
+                        onOpenThreadPullRequest={openThreadPullRequest}
+                        onSetThreadSettled={setThreadSettledWithToast}
+                        onReturnSnoozedThread={(threadId) => setThreadSnoozedUntil(threadId, null)}
+                        onToggleThreadPinned={toggleThreadPinned}
+                        onArchiveThread={(threadId) => void archiveThreadWithUndo(threadId)}
+                        onMarkThreadRead={markThreadVisited}
+                        onRenameThread={openRenameThreadDialog}
+                        onThreadRenamePointerUp={handleThreadRenamePointerUp}
+                        onThreadContextMenu={(threadId, position) => {
+                          void handleThreadContextMenu(threadId, position);
                         }}
                         onProjectContextMenu={handleProjectContextMenu}
+                        prByThreadId={prByThreadId}
+                        threadJumpLabelByThreadId={activityThreadJumpLabelByThreadId}
+                        onVisibleThreadIdsChange={handleWorkspaceActivityVisibleThreadIdsChange}
+                        renderThreadHoverCard={(thread, anchorId) =>
+                          renderThreadHoverCardPopup(
+                            thread,
+                            anchorId,
+                            activityActiveThreadId === thread.id,
+                          )
+                        }
+                        onCreateChat={handlePrimaryNewThread}
+                        onAddProject={handleStartAddProject}
                       />
-                    ) : activityViewEnabled ? (
-                      <SidebarGroup className="px-2 py-1">
-                        <SidebarActivityView
-                          threads={activityThreads}
-                          projectById={activityProjectById}
-                          externalRows={externalActivityRows}
-                          activeThreadId={activityActiveThreadId}
-                          pinnedThreadIdSet={activityPinnedThreadIdSet}
-                          visualActiveThreadId={activityVisualActiveThreadId}
-                          settledOverrideByThreadId={activitySettledOverrideByThreadId}
-                          childThreadNesting={activityChildThreadNesting}
-                          threadsHydrated={threadsHydrated}
-                          scopeSelection={activityScope}
-                          onScopeSelectionChange={setActivityScope}
-                          groupMode={activityGroupMode}
-                          onChangeGroupMode={setActivityGroupMode}
-                          resolveThreadStatus={resolveThreadStatusForSidebar}
-                          onOpenThread={activateThreadFromSidebarIntent}
-                          onOpenThreadPullRequest={openThreadPullRequest}
-                          onSetThreadSettled={setThreadSettledWithToast}
-                          onReturnSnoozedThread={(threadId) =>
-                            setThreadSnoozedUntil(threadId, null)
-                          }
-                          onToggleThreadPinned={toggleThreadPinned}
-                          onArchiveThread={(threadId) => void archiveThreadWithUndo(threadId)}
-                          onMarkThreadRead={markThreadVisited}
-                          onRenameThread={openRenameThreadDialog}
-                          onThreadRenamePointerUp={handleThreadRenamePointerUp}
-                          onThreadContextMenu={(threadId, position) => {
-                            void handleThreadContextMenu(threadId, position);
-                          }}
-                          onProjectContextMenu={handleProjectContextMenu}
-                          prByThreadId={prByThreadId}
-                          threadJumpLabelByThreadId={activityThreadJumpLabelByThreadId}
-                          onVisibleThreadIdsChange={handleWorkspaceActivityVisibleThreadIdsChange}
-                          renderThreadHoverCard={(thread, anchorId) =>
-                            renderThreadHoverCardPopup(
-                              thread,
-                              anchorId,
-                              activityActiveThreadId === thread.id,
-                            )
-                          }
-                          onCreateChat={handlePrimaryNewThread}
-                          onAddProject={handleStartAddProject}
-                        />
-                      </SidebarGroup>
-                    ) : showRailSpacesPanel ? (
-                      renderRailSpacesPanel()
-                    ) : (
-                      <SidebarGroup className="px-1.5 py-1.5">
-                        {renderPinnedThreadsSection()}
-                        {renderListSectionHeader(
-                          t("workspace:sections_projects"),
-                          <>
-                            {workspaceProjects.length > 0 ? (
-                              <SidebarIconButton
-                                icon={allProjectsExpanded ? CollapseAllIcon : ExpandAllIcon}
-                                label={
-                                  allProjectsExpanded
-                                    ? focusedProjectId
-                                      ? t("workspace:collapseAllProjectsExceptTheActiveProject")
-                                      : t("workspace:collapse_collapseAllProjects")
-                                    : t("workspace:collapse_expandAllProjects")
-                                }
-                                className="disabled:cursor-default disabled:opacity-45"
-                                onClick={handleToggleProjects}
-                                tooltip={
-                                  allProjectsExpanded
-                                    ? focusedProjectId
-                                      ? t(
-                                          "workspace:collapseAllProjectsExceptTheActiveChatSProject",
-                                        )
-                                      : t("workspace:collapse_collapseAllProjects")
-                                    : t("workspace:collapse_expandAllProjects")
-                                }
-                                tooltipSide="bottom"
-                              />
-                            ) : null}
-                            <ProjectSortMenu
-                              projectSortOrder={appSettings.sidebarProjectSortOrder}
-                              onProjectSortOrderChange={(sortOrder) => {
-                                updateSettings({ sidebarProjectSortOrder: sortOrder });
-                              }}
-                              {...threadSortMenuProps}
-                            />
+                    </SidebarGroup>
+                  ) : showRailSpacesPanel ? (
+                    renderRailSpacesPanel()
+                  ) : (
+                    <SidebarGroup className="px-1.5 py-1.5">
+                      {renderPinnedThreadsSection()}
+                      {renderListSectionHeader(
+                        t("workspace:sections_projects"),
+                        <>
+                          {workspaceProjects.length > 0 ? (
                             <SidebarIconButton
-                              icon={AddPlusIcon}
-                              label={t("workspace:sections_addProject")}
-                              onClick={handleStartAddProject}
-                              tooltip={t("workspace:sections_addProject")}
-                              tooltipSide="right"
+                              icon={allProjectsExpanded ? CollapseAllIcon : ExpandAllIcon}
+                              label={
+                                allProjectsExpanded
+                                  ? focusedProjectId
+                                    ? t("workspace:collapseAllProjectsExceptTheActiveProject")
+                                    : t("workspace:collapse_collapseAllProjects")
+                                  : t("workspace:collapse_expandAllProjects")
+                              }
+                              className="disabled:cursor-default disabled:opacity-45"
+                              onClick={handleToggleProjects}
+                              tooltip={
+                                allProjectsExpanded
+                                  ? focusedProjectId
+                                    ? t("workspace:collapseAllProjectsExceptTheActiveChatSProject")
+                                    : t("workspace:collapse_collapseAllProjects")
+                                  : t("workspace:collapse_expandAllProjects")
+                              }
+                              tooltipSide="bottom"
                             />
-                          </>,
-                          { revealOnHover: false },
-                        )}
+                          ) : null}
+                          <ProjectSortMenu
+                            projectSortOrder={appSettings.sidebarProjectSortOrder}
+                            onProjectSortOrderChange={(sortOrder) => {
+                              updateSettings({ sidebarProjectSortOrder: sortOrder });
+                            }}
+                            {...threadSortMenuProps}
+                          />
+                          <SidebarIconButton
+                            icon={AddPlusIcon}
+                            label={t("workspace:sections_addProject")}
+                            onClick={handleStartAddProject}
+                            tooltip={t("workspace:sections_addProject")}
+                            tooltipSide="right"
+                          />
+                        </>,
+                        { revealOnHover: false },
+                      )}
 
-                        {isManualProjectSorting ? (
-                          <SidebarMenu data-testid="workspace-project-list" className="gap-1.5">
-                            <SortableContext
-                              items={workspaceProjects.map((entry) => entry.key)}
-                              strategy={verticalListSortingStrategy}
-                            >
-                              {workspaceProjects.map((entry) => (
-                                <SortableProjectItem key={entry.key} projectId={entry.key}>
-                                  {(dragHandleProps) =>
-                                    renderWorkspaceProject(entry, dragHandleProps)
-                                  }
-                                </SortableProjectItem>
-                              ))}
-                            </SortableContext>
-                          </SidebarMenu>
-                        ) : (
-                          <SidebarMenu
-                            data-testid="workspace-project-list"
-                            ref={attachProjectListAutoAnimateRef}
-                            className="gap-1.5"
+                      {isManualProjectSorting ? (
+                        <SidebarMenu data-testid="workspace-project-list" className="gap-1.5">
+                          <SortableContext
+                            items={workspaceProjects.map((entry) => entry.key)}
+                            strategy={verticalListSortingStrategy}
                           >
                             {workspaceProjects.map((entry) => (
-                              <SidebarMenuItem key={entry.key} className="rounded-md">
-                                {renderWorkspaceProject(entry, null)}
-                              </SidebarMenuItem>
+                              <SortableProjectItem key={entry.key} projectId={entry.key}>
+                                {(dragHandleProps) =>
+                                  renderWorkspaceProject(entry, dragHandleProps)
+                                }
+                              </SortableProjectItem>
                             ))}
-                          </SidebarMenu>
-                        )}
+                          </SortableContext>
+                        </SidebarMenu>
+                      ) : (
+                        <SidebarMenu
+                          data-testid="workspace-project-list"
+                          ref={attachProjectListAutoAnimateRef}
+                          className="gap-1.5"
+                        >
+                          {workspaceProjects.map((entry) => (
+                            <SidebarMenuItem key={entry.key} className="rounded-md">
+                              {renderWorkspaceProject(entry, null)}
+                            </SidebarMenuItem>
+                          ))}
+                        </SidebarMenu>
+                      )}
 
-                        {projectEmptyState === "loading" && (
-                          <div
-                            className="space-y-2 px-2 pt-4"
-                            aria-live="polite"
-                            aria-label={t("workspace:emptyStates_loadingProjectsAriaLabel")}
-                          >
-                            <div className="text-center text-ui text-muted-foreground">
-                              {t("workspace:emptyStates_loadingProjects")}
-                            </div>
-                            <div className="mx-auto grid w-full max-w-42 gap-1.5 opacity-70">
-                              <div className="h-2 rounded-full bg-muted/55 animate-pulse" />
-                              <div className="mx-auto h-2 w-4/5 rounded-full bg-muted/40 animate-pulse" />
-                              <div className="mx-auto h-2 w-3/5 rounded-full bg-muted/30 animate-pulse" />
-                            </div>
+                      {projectEmptyState === "loading" && (
+                        <div
+                          className="space-y-2 px-2 pt-4"
+                          aria-live="polite"
+                          aria-label={t("workspace:emptyStates_loadingProjectsAriaLabel")}
+                        >
+                          <div className="text-center text-ui text-muted-foreground">
+                            {t("workspace:emptyStates_loadingProjects")}
+                          </div>
+                          <div className="mx-auto grid w-full max-w-42 gap-1.5 opacity-70">
+                            <div className="h-2 rounded-full bg-muted/55 animate-pulse" />
+                            <div className="mx-auto h-2 w-4/5 rounded-full bg-muted/40 animate-pulse" />
+                            <div className="mx-auto h-2 w-3/5 rounded-full bg-muted/30 animate-pulse" />
+                          </div>
+                        </div>
+                      )}
+
+                      {projectEmptyState === "empty" && !(activeSpace && pathname === "/") && (
+                        <SpaceEmptyState
+                          space={activeSpace}
+                          hasProjectsElsewhere={!allProjects && allStandardProjectsBase.length > 0}
+                          onAddProject={handleStartAddProject}
+                          onMoveProjects={() => {
+                            if (activeSpace) openSpaceProjectPicker(activeSpace.id);
+                          }}
+                        />
+                      )}
+                    </SidebarGroup>
+                  )}
+                </div>
+              </>
+            )}
+            {showProjectTree && snoozedSidebarThreads.length > 0 ? (
+              <SidebarGroup className="px-1.5 pt-1 pb-2">
+                <SidebarSnoozedThreadsSection
+                  threads={snoozedSidebarThreads}
+                  renderThreadRow={renderSnoozedThreadRow}
+                  onVisibleThreadIdsChange={setClassicSnoozedVisibleThreadIds}
+                />
+              </SidebarGroup>
+            ) : null}
+            {showProjectTree && chatsSectionVisible ? (
+              // sidebar-surface-enter: mounts on the Groups -> Projects switch, so it
+              // animates in step with the keyed surface wrapper above.
+              <SidebarGroup className="sidebar-surface-enter px-2 pt-1 pb-2">
+                <div className="group/collapsible">
+                  <div className="group/project-header relative">
+                    <SidebarMenuButton
+                      size="sm"
+                      aria-expanded={chatSectionExpanded}
+                      className={cn(
+                        SIDEBAR_HEADER_ROW_CLASS_NAME,
+                        SIDEBAR_ROW_IDLE_TEXT_CLASS_NAME,
+                        SIDEBAR_ROW_HOVER_CLASS_NAME,
+                        "cursor-pointer",
+                      )}
+                      onClick={() => setChatSectionExpanded((current) => !current)}
+                      onKeyDown={(event) => {
+                        if (event.key !== "Enter" && event.key !== " ") return;
+                        event.preventDefault();
+                        setChatSectionExpanded((current) => !current);
+                      }}
+                    >
+                      <div className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
+                        <span className={cn("truncate", SIDEBAR_SECTION_LABEL_CLASS_NAME)}>
+                          {t("workspace:recentChats")}
+                        </span>
+                        <DisclosureChevron
+                          open={chatSectionExpanded}
+                          className="text-[var(--color-text-foreground-tertiary)]"
+                        />
+                      </div>
+                    </SidebarMenuButton>
+                    <SidebarSectionToolbar placement="overlay" revealOnHover>
+                      <ChatSortMenu {...threadSortMenuProps} />
+                      <SidebarIconButton
+                        icon={NewThreadIcon}
+                        label={t("workspace:newChatHome_openNewChatHome")}
+                        onClick={(event) => {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          void handleCreateHomeChat();
+                        }}
+                        tooltip={
+                          newChatShortcutLabel
+                            ? t("workspace:newChat", { value0: newChatShortcutLabel })
+                            : t("workspace:sections_newChat")
+                        }
+                        tooltipSide="top"
+                      />
+                    </SidebarSectionToolbar>
+                  </div>
+
+                  <div
+                    className={cn(
+                      disclosureShellClassName(chatSectionExpanded),
+                      SIDEBAR_NESTED_LIST_OFFSET_CLASS_NAME,
+                    )}
+                  >
+                    <div className={DISCLOSURE_INNER_CLASS}>
+                      <SidebarMenu
+                        className={cn(
+                          SIDEBAR_NESTED_LIST_GAP_CLASS_NAME,
+                          disclosureContentClassName(chatSectionExpanded),
+                        )}
+                      >
+                        {mergedChatRows.length > 0 ? (
+                          renderedChatEntries.map((entry) =>
+                            entry.row.workspaceEntry.session ? (
+                              <SidebarMenuItem key={entry.rowId}>
+                                <WorkspaceThreadRow
+                                  entry={entry.row.workspaceEntry}
+                                  threadJumpLabel={
+                                    visibleThreadJumpLabelByKey.get(entry.rowId) ?? null
+                                  }
+                                  topLevel
+                                  renderHoverCard={renderRemoteThreadHoverCard(
+                                    entry.row.workspaceEntry,
+                                  )}
+                                />
+                              </SidebarMenuItem>
+                            ) : (
+                              renderThreadRow(entry.row.thread, visibleChatThreadIds, true)
+                            ),
+                          )
+                        ) : (
+                          <div className="p-2 text-ui text-muted-foreground">
+                            {t("workspace:emptyStates_noChats")}
                           </div>
                         )}
-
-                        {projectEmptyState === "empty" && !(activeSpace && pathname === "/") && (
-                          <SpaceEmptyState
-                            space={activeSpace}
-                            hasProjectsElsewhere={
-                              !allProjects && allStandardProjectsBase.length > 0
-                            }
-                            onAddProject={handleStartAddProject}
-                            onMoveProjects={() => {
-                              if (activeSpace) openSpaceProjectPicker(activeSpace.id);
-                            }}
-                          />
-                        )}
-                      </SidebarGroup>
-                    )}
-                  </div>
-                </>
-              )}
-              {showProjectTree && snoozedSidebarThreads.length > 0 ? (
-                <SidebarGroup className="px-1.5 pt-1 pb-2">
-                  <SidebarSnoozedThreadsSection
-                    threads={snoozedSidebarThreads}
-                    renderThreadRow={renderSnoozedThreadRow}
-                    onVisibleThreadIdsChange={setClassicSnoozedVisibleThreadIds}
-                  />
-                </SidebarGroup>
-              ) : null}
-              {showProjectTree && chatsSectionVisible ? (
-                // sidebar-surface-enter: mounts on the Groups -> Projects switch, so it
-                // animates in step with the keyed surface wrapper above.
-                <SidebarGroup className="sidebar-surface-enter px-2 pt-1 pb-2">
-                  <div className="group/collapsible">
-                    <div className="group/project-header relative">
-                      <SidebarMenuButton
-                        size="sm"
-                        aria-expanded={chatSectionExpanded}
-                        className={cn(
-                          SIDEBAR_HEADER_ROW_CLASS_NAME,
-                          SIDEBAR_ROW_IDLE_TEXT_CLASS_NAME,
-                          SIDEBAR_ROW_HOVER_CLASS_NAME,
-                          "cursor-pointer",
-                        )}
-                        onClick={() => setChatSectionExpanded((current) => !current)}
-                        onKeyDown={(event) => {
-                          if (event.key !== "Enter" && event.key !== " ") return;
-                          event.preventDefault();
-                          setChatSectionExpanded((current) => !current);
-                        }}
-                      >
-                        <div className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
-                          <span className={cn("truncate", SIDEBAR_SECTION_LABEL_CLASS_NAME)}>
-                            {t("workspace:recentChats")}
-                          </span>
-                          <DisclosureChevron
-                            open={chatSectionExpanded}
-                            className="text-[var(--color-text-foreground-tertiary)]"
-                          />
-                        </div>
-                      </SidebarMenuButton>
-                      <SidebarSectionToolbar placement="overlay" revealOnHover>
-                        <ChatSortMenu {...threadSortMenuProps} />
-                        <SidebarIconButton
-                          icon={NewThreadIcon}
-                          label={t("workspace:newChatHome_openNewChatHome")}
-                          onClick={(event) => {
-                            event.preventDefault();
-                            event.stopPropagation();
-                            void handleCreateHomeChat();
-                          }}
-                          tooltip={
-                            newChatShortcutLabel
-                              ? t("workspace:newChat", { value0: newChatShortcutLabel })
-                              : t("workspace:sections_newChat")
-                          }
-                          tooltipSide="top"
-                        />
-                      </SidebarSectionToolbar>
-                    </div>
-
-                    <div
-                      className={cn(
-                        disclosureShellClassName(chatSectionExpanded),
-                        SIDEBAR_NESTED_LIST_OFFSET_CLASS_NAME,
-                      )}
-                    >
-                      <div className={DISCLOSURE_INNER_CLASS}>
-                        <SidebarMenu
-                          className={cn(
-                            SIDEBAR_NESTED_LIST_GAP_CLASS_NAME,
-                            disclosureContentClassName(chatSectionExpanded),
-                          )}
-                        >
-                          {mergedChatRows.length > 0 ? (
-                            renderedChatEntries.map((entry) =>
-                              entry.row.workspaceEntry.session ? (
-                                <SidebarMenuItem key={entry.rowId}>
-                                  <WorkspaceThreadRow
-                                    entry={entry.row.workspaceEntry}
-                                    threadJumpLabel={
-                                      visibleThreadJumpLabelByKey.get(entry.rowId) ?? null
-                                    }
-                                    topLevel
-                                    renderHoverCard={renderRemoteThreadHoverCard(
-                                      entry.row.workspaceEntry,
-                                    )}
-                                  />
-                                </SidebarMenuItem>
-                              ) : (
-                                renderThreadRow(entry.row.thread, visibleChatThreadIds, true)
-                              ),
-                            )
-                          ) : (
-                            <div className="p-2 text-ui text-muted-foreground">
-                              {t("workspace:emptyStates_noChats")}
+                        {canShowMoreChatThreads || canShowLessChatThreads ? (
+                          <SidebarMenuItem className="w-full">
+                            <div className="flex w-full items-center gap-1">
+                              {canShowMoreChatThreads ? (
+                                <SidebarMenuButton
+                                  size="sm"
+                                  className="h-7 flex-1 justify-start rounded-lg pr-2 pl-8 text-left text-ui font-normal text-muted-foreground hover:bg-transparent hover:text-foreground active:bg-transparent active:text-foreground"
+                                  onMouseDown={preventFocusOnMouseDown}
+                                  onClick={() =>
+                                    setChatThreadListExtraPages(
+                                      chatThreadListEffectiveExtraPages + 1,
+                                    )
+                                  }
+                                >
+                                  <span>{t("workspace:timeline_showMore")}</span>
+                                </SidebarMenuButton>
+                              ) : null}
+                              {canShowLessChatThreads ? (
+                                <SidebarMenuButton
+                                  size="sm"
+                                  className={cn(
+                                    "h-7 justify-start rounded-lg text-left text-ui font-normal text-muted-foreground hover:bg-transparent hover:text-foreground active:bg-transparent active:text-foreground",
+                                    // Keep the left indent when "Show less" is the only affordance left.
+                                    canShowMoreChatThreads
+                                      ? "w-auto flex-none px-2"
+                                      : "flex-1 pr-2 pl-8",
+                                  )}
+                                  onMouseDown={preventFocusOnMouseDown}
+                                  onClick={() =>
+                                    setChatThreadListExtraPages(
+                                      Math.max(0, chatThreadListEffectiveExtraPages - 1),
+                                    )
+                                  }
+                                >
+                                  <span>{t("workspace:timeline_showLess")}</span>
+                                </SidebarMenuButton>
+                              ) : null}
                             </div>
-                          )}
-                          {canShowMoreChatThreads || canShowLessChatThreads ? (
-                            <SidebarMenuItem className="w-full">
-                              <div className="flex w-full items-center gap-1">
-                                {canShowMoreChatThreads ? (
-                                  <SidebarMenuButton
-                                    size="sm"
-                                    className="h-7 flex-1 justify-start rounded-lg pr-2 pl-8 text-left text-ui font-normal text-muted-foreground hover:bg-transparent hover:text-foreground active:bg-transparent active:text-foreground"
-                                    onMouseDown={preventFocusOnMouseDown}
-                                    onClick={() =>
-                                      setChatThreadListExtraPages(
-                                        chatThreadListEffectiveExtraPages + 1,
-                                      )
-                                    }
-                                  >
-                                    <span>{t("workspace:timeline_showMore")}</span>
-                                  </SidebarMenuButton>
-                                ) : null}
-                                {canShowLessChatThreads ? (
-                                  <SidebarMenuButton
-                                    size="sm"
-                                    className={cn(
-                                      "h-7 justify-start rounded-lg text-left text-ui font-normal text-muted-foreground hover:bg-transparent hover:text-foreground active:bg-transparent active:text-foreground",
-                                      // Keep the left indent when "Show less" is the only affordance left.
-                                      canShowMoreChatThreads
-                                        ? "w-auto flex-none px-2"
-                                        : "flex-1 pr-2 pl-8",
-                                    )}
-                                    onMouseDown={preventFocusOnMouseDown}
-                                    onClick={() =>
-                                      setChatThreadListExtraPages(
-                                        Math.max(0, chatThreadListEffectiveExtraPages - 1),
-                                      )
-                                    }
-                                  >
-                                    <span>{t("workspace:timeline_showLess")}</span>
-                                  </SidebarMenuButton>
-                                ) : null}
-                              </div>
-                            </SidebarMenuItem>
-                          ) : null}
-                        </SidebarMenu>
-                      </div>
+                          </SidebarMenuItem>
+                        ) : null}
+                      </SidebarMenu>
                     </div>
                   </div>
-                </SidebarGroup>
-              ) : null}
-            </SidebarContent>
-          </DndContext>
+                </div>
+              </SidebarGroup>
+            ) : null}
+          </SidebarContent>
 
           <SidebarFooter className="gap-2 border-sidebar-border border-t-0 p-2 pt-0 font-system-ui">
             {showAccountRow ? <AccountFooterControl expanded /> : null}
@@ -9294,7 +9304,7 @@ export default function Sidebar() {
               </SidebarMenuItem>
             </SidebarMenu>
           </SidebarFooter>
-        </div>
+        </ProjectDragArea>
       </div>
 
       <CreateProjectDialog

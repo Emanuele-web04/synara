@@ -5,11 +5,12 @@ import { useTranslation } from "~/i18n";
 // Depends on: shared button styling and caller-owned voice recording state callbacks.
 
 import { Loader2Icon, MicIcon } from "~/lib/icons";
+import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { COMPOSER_ACTION_CIRCLE_CLASS_NAME } from "./composerPickerStyles";
 
 export const ComposerVoiceButton = function ComposerVoiceButton(props: {
-  /** `circle`: round hit area beside a prominent send button (chat composers). */
+  /** `circle`: filled circle beside a prominent send button (chat composers). */
   appearance?: "circle" | "ghost";
   disabled?: boolean;
   isRecording: boolean;
@@ -33,7 +34,7 @@ export const ComposerVoiceButton = function ComposerVoiceButton(props: {
   return (
     <Button
       size="icon-sm"
-      variant="ghost"
+      variant={circle ? "circle" : "ghost"}
       className={circle ? COMPOSER_ACTION_CIRCLE_CLASS_NAME : "shrink-0 rounded-md"}
       disabled={props.disabled || isBusy}
       aria-label={label}
@@ -43,10 +44,13 @@ export const ComposerVoiceButton = function ComposerVoiceButton(props: {
       {isBusy ? (
         <Loader2Icon
           aria-hidden="true"
-          className="size-4 animate-spin text-primary motion-reduce:animate-none"
+          className={cn("animate-spin text-primary", circle ? "size-3.5" : "size-4")}
         />
       ) : (
-        <MicIcon aria-hidden="true" className="size-4 text-foreground" />
+        <MicIcon
+          aria-hidden="true"
+          className={cn("text-primary", circle ? "size-3.5" : "size-4")}
+        />
       )}
     </Button>
   );

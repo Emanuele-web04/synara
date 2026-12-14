@@ -485,19 +485,6 @@
   }
 }
 
-/* The toast countdown ring drains over the toast's visible lifetime. The toast's
-   timer pauses and resumes it through `animation-play-state`, so the ring and the
-   dismissal can never disagree. */
-@keyframes toast-countdown {
-  from {
-    stroke-dashoffset: 0;
-  }
-
-  to {
-    stroke-dashoffset: 100;
-  }
-}
-
 /* Fast opacity-only entry for chat pane swaps. Avoid vertical motion because the
    empty landing can re-render in place when switching Home -> project. */
 @keyframes chat-pane-enter {
@@ -1007,7 +994,7 @@
   --font-chat-code-family: var(--theme-font-code-family, var(--font-mono-family));
   --terminal-font-family: "JetBrainsMono NFM", "JetBrainsMono NF", "JetBrains Mono", monospace;
   --app-shell-background: transparent;
-  /* Width of the rail layout's fixed icon column (see AppRail): 44px buttons with 6px
+  /* Width of the rail layout's fixed icon column (see AppRail): 36px buttons with 4px
      either side. */
   --app-rail-width: 2.75rem;
   /* Short vertical hairline marking a boundary inside a top bar: the rail header divider

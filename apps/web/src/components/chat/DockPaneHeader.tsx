@@ -32,7 +32,7 @@ export function DockPaneHeader(props: {
   return (
     <header
       className={cn(
-        "min-w-0 gap-2",
+        "min-w-0 gap-1.5",
         props.variant === "embedded"
           ? "flex h-full w-full items-center"
           : cn(CHAT_SURFACE_HEADER_ROW_CLASS_NAME, "px-4"),
@@ -43,8 +43,10 @@ export function DockPaneHeader(props: {
           {props.leadingIcon}
         </span>
       ) : null}
-      <div className="min-w-0 truncate text-ui font-medium text-foreground">{props.title}</div>
-      <div className="ml-auto flex shrink-0 items-center gap-1">
+      <div className="min-w-0 truncate text-ui-lg font-medium tracking-[-0.01em] text-foreground">
+        {props.title}
+      </div>
+      <div className="ml-auto flex shrink-0 items-center gap-0.5">
         {props.actions}
         {props.onClose ? (
           <IconButton

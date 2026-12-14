@@ -41,7 +41,7 @@ export function TurnHeaderLine(
     return (
       <div data-turn-header="live">
         <div
-          className={cn("pb-2", MUTED_LABEL_TEXT_CLASS_NAME)}
+          className={cn("-ml-0.5 pb-2", MUTED_LABEL_TEXT_CLASS_NAME)}
           style={{ fontSize: props.fontSize }}
         >
           {resumedBy
@@ -52,9 +52,7 @@ export function TurnHeaderLine(
           </span>
         </div>
         {/* Only "Working for" closes with a hairline; a resumed turn's line stands alone. */}
-        {resumedBy ? null : (
-          <div aria-hidden className="h-px w-full bg-[var(--color-border-light)]" />
-        )}
+        {resumedBy ? null : <div aria-hidden className="h-px w-full bg-border" />}
       </div>
     );
   }
@@ -73,7 +71,7 @@ export function TurnHeaderLine(
   );
   return (
     <div
-      className={cn("pb-2", MUTED_LABEL_TEXT_CLASS_NAME)}
+      className={cn("-ml-0.5 pb-2", MUTED_LABEL_TEXT_CLASS_NAME)}
       style={{ fontSize: props.fontSize }}
       data-turn-header={header.outcome}
     >
