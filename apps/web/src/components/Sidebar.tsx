@@ -4735,7 +4735,6 @@ export default function Sidebar() {
     openSpaceEditor,
     openVoidEditor,
     closeSpaceEditor,
-    openSpaceProjectPicker,
     closeSpaceProjectPicker,
     handleSelectSpace,
     handleSelectSpaceForIncomingProject,
@@ -9129,16 +9128,19 @@ export default function Sidebar() {
                         </div>
                       )}
 
-                      {projectEmptyState === "empty" && !(activeSpace && pathname === "/") && (
-                        <SpaceEmptyState
-                          space={activeSpace}
-                          hasProjectsElsewhere={!allProjects && allStandardProjectsBase.length > 0}
-                          onAddProject={handleStartAddProject}
-                          onMoveProjects={() => {
-                            if (activeSpace) openSpaceProjectPicker(activeSpace.id);
-                          }}
-                        />
-                      )}
+                      {projectEmptyState === "empty" &&
+                        (activeSpace && pathname === "/" ? (
+                          <p className="px-2 py-1 text-ui text-muted-foreground">
+                            {t("common:emptyStates_noProjects")}
+                          </p>
+                        ) : (
+                          <SpaceEmptyState
+                            space={activeSpace}
+                            hasProjectsElsewhere={
+                              !allProjects && allStandardProjectsBase.length > 0
+                            }
+                          />
+                        ))}
                     </SidebarGroup>
                   )}
                 </div>

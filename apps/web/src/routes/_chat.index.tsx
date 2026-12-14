@@ -9,6 +9,8 @@ import type { ProjectId } from "@synara/contracts";
 import { createFileRoute, useLocation, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 
+import { RouteInsetSurface } from "../components/RouteInsetSurface";
+import { RouteSurfaceHeader } from "../components/RouteSurface";
 import { SpaceEmptyState } from "../components/SpaceEmptyState";
 import { useCreateProjectDialogStore } from "../createProjectDialogStore";
 import { isOrdinarySpaceProject } from "../lib/spaces";
@@ -156,17 +158,18 @@ function ChatIndexRouteView() {
         )))
   ) {
     return (
-      <main className="flex min-h-0 flex-1 items-center justify-center overflow-auto p-6">
-        <SpaceEmptyState
-          landing
-          space={space}
-          hasProjectsElsewhere={projects.some((project) =>
-            isOrdinarySpaceProject(project, workspacePaths),
-          )}
-          onAddProject={() => useCreateProjectDialogStore.getState().setOpen(true)}
-          onMoveProjects={() => useCreateProjectDialogStore.getState().setPickerSpaceId(space.id)}
-        />
-      </main>
+      <RouteInsetSurface>
+        <RouteSurfaceHeader divider={false} className="app-top-bar shrink-0" />
+        <div className="flex min-h-0 flex-1 flex-col overflow-auto">
+          <SpaceEmptyState
+            landing
+            space={space}
+            hasProjectsElsewhere={projects.some((project) =>
+              isOrdinarySpaceProject(project, workspacePaths),
+            )}
+          />
+        </div>
+      </RouteInsetSurface>
     );
   }
   if (matesPage) return <SplashScreen />;

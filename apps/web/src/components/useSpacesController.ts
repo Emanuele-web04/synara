@@ -533,7 +533,6 @@ export function useSpacesController(input: {
   }, []);
   const openVoidEditor = useCallback(() => setSpaceEditorState({ mode: "void" }), []);
   const closeSpaceEditor = useCallback(() => setSpaceEditorState(null), []);
-  const openSpaceProjectPicker = setSpaceProjectPickerTargetId;
   const closeSpaceProjectPicker = useCallback(
     () => setSpaceProjectPickerTargetId(null),
     [setSpaceProjectPickerTargetId],
@@ -579,7 +578,6 @@ export function useSpacesController(input: {
     openSpaceEditor,
     openVoidEditor,
     closeSpaceEditor,
-    openSpaceProjectPicker,
     closeSpaceProjectPicker,
     handleSelectSpace,
     handleSelectAllProjects,

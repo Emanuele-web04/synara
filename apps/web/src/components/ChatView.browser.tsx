@@ -4880,6 +4880,8 @@ describe("ChatView transcript geometry (full app)", () => {
       await picker.click();
       await page.getByRole("menuitemradio", { name: /^Empty/ }).click();
       await expect.element(page.getByRole("heading", { name: "Empty", exact: true })).toBeVisible();
+      await expect.element(page.getByText("No projects yet", { exact: true })).toBeVisible();
+      expect(document.querySelector(".chat-content-card .app-top-bar")).toBeVisible();
       await expect
         .element(page.getByRole("button", { name: "Add folder", exact: true }))
         .toBeVisible();
