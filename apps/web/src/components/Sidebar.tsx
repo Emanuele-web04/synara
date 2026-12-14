@@ -7823,7 +7823,7 @@ export default function Sidebar() {
       {
         id: "report-bug",
         label: t("workspace:reportABug"),
-        description: t("common:feedbackSendsCategoryAndDetails"),
+        description: t("common:bugReportDisclosure"),
         keywords: ["bug", "issue", "problem", "report"],
         requiresQuery: true,
         run: openBugReport,

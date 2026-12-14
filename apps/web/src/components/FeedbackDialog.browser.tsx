@@ -5,6 +5,7 @@ import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 import { useFeedbackDialogStore } from "../feedbackDialogStore";
+import { installFeedbackLog, recordFeedbackError } from "../lib/feedbackLog";
 import { FeedbackDialog } from "./FeedbackDialog";
 
 afterEach(() => {
@@ -62,7 +63,11 @@ it("opens the same form with Bug selected only for the bug shortcut", async () =
   expect(fetchFeedback).not.toHaveBeenCalled();
 });
 
-it("submits the entered report and keeps it in the form after a failed delivery", async () => {
+it("submits the entered report and keeps it in the form after a failed delivery", async ({
+  onTestFinished,
+}) => {
+  onTestFinished(installFeedbackLog());
+  recordFeedbackError("projects.readFile", "timeout");
   const fetchFeedback = vi
     .fn<typeof fetch>()
     .mockResolvedValueOnce(Response.json({ error: "Delivery unavailable." }, { status: 503 }))
@@ -93,6 +98,8 @@ it("submits the entered report and keeps it in the form after a failed delivery"
     redirect: "error",
   });
   expect(JSON.parse(String(fetchFeedback.mock.calls[0]?.[1]?.body))).toEqual({
+    submissionId: expect.any(String),
+    logs: [{ code: "projects.readFile", reason: "timeout", second: expect.any(Number) }],
     category: "bug",
     details: [
       "Synthetic composer report.",
@@ -102,6 +109,7 @@ it("submits the entered report and keeps it in the form after a failed delivery"
     ].join("\n"),
   });
 
+  recordFeedbackError("projects.readFile", "auth");
   await submit.click();
   await expect.poll(() => onOpenChange.mock.calls).toEqual([[false]]);
   expect(fetchFeedback.mock.calls[1]?.[1]?.body).toEqual(fetchFeedback.mock.calls[0]?.[1]?.body);
@@ -138,4 +146,25 @@ it("keeps one pending report open and lets the keyboard retry after a failure", 
   await userEvent.keyboard("{Enter}");
   await expect.element(dialog).not.toBeInTheDocument();
   expect(fetchFeedback).toHaveBeenCalledTimes(2);
+});
+
+it("keeps the submit button reachable on short screens with a long report", async ({
+  onTestFinished,
+}) => {
+  const { innerWidth, innerHeight } = window;
+  onTestFinished(() => page.viewport(innerWidth, innerHeight));
+  await page.viewport(390, 360);
+  await render(<FeedbackEntrypoints />);
+  await page.getByRole("button", { name: "Report a bug" }).click();
+  const report = page.getByRole("textbox", { name: "Feedback details" });
+  await expect.element(report).toHaveFocus();
+  await report.fill("long report\n".repeat(200));
+  const submit = page.getByRole("button", { name: "Send bug report" }).element();
+  await expect
+    .poll(() => {
+      submit.scrollIntoView({ block: "nearest" });
+      const rect = submit.getBoundingClientRect();
+      return rect.top >= 0 && rect.bottom <= window.innerHeight;
+    })
+    .toBe(true);
 });

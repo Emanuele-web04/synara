@@ -414,3 +414,25 @@ describe("redactDiagnosticText", () => {
     expect(out).toContain("<email>");
   });
 });
+
+it.each([
+  'Authorization: Bearer "left private"',
+  "Bearer 'left private'",
+  "auth=Token private",
+  "password=left;private",
+  "password=left&private",
+  'password=left,token="right private"',
+  "keyMaterial=private",
+  "--client-secret private",
+  "--refresh-token private",
+])("masks complete credentials in %s", (input) => {
+  const output = redact(input + "\nRetry failed");
+  expect(output).not.toContain("private");
+  expect(output).toContain("Retry failed");
+  expect(redact(output)).toEqual(output);
+});
+
+it("preserves common UI labels in bug reports", () => {
+  const report = "Keyboard: Enter failed\nSidebar: Missing after restart";
+  expect(redact(report)).toBe(report);
+});

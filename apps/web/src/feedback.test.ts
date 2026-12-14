@@ -1,7 +1,7 @@
 import { installFeedbackLog, recordFeedbackError } from "./lib/feedbackLog";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { submitFeedback } from "./feedback";
+import { prepareFeedback, submitFeedback } from "./feedback";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -93,7 +93,7 @@ it("attaches bounded classified failures only to bugs and never retries without 
     const send = vi.fn<typeof fetch>(async () =>
       Response.json({ error: "Feedback payload is invalid." }, { status: 400 }),
     );
-    const bug = { category: "bug" as const, details: "Failed" };
+    const bug = prepareFeedback("bug", "Failed");
     await expect(submitFeedback(bug, send)).rejects.toThrow();
     expect(send).toHaveBeenCalledOnce();
     const request = send.mock.calls[0]![1]!;
@@ -109,10 +109,25 @@ it("attaches bounded classified failures only to bugs and never retries without 
     const ok = vi.fn<typeof fetch>(async () => Response.json({ ok: true }));
     await submitFeedback({ ...bug, category: "idea" }, ok);
     clock.mockReturnValue(1802000);
-    await submitFeedback(bug, ok);
+    await submitFeedback(prepareFeedback("bug", "Failed"), ok);
     for (const [, init] of ok.mock.calls)
       expect(JSON.parse(String(init?.body))).not.toHaveProperty("logs");
   } finally {
     dispose();
   }
+});
+
+it("retries only explicit legacy validation failures and keeps the report ID", async () => {
+  const send = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(
+      Response.json({ error: "Feedback payload is invalid." }, { status: 400 }),
+    )
+    .mockResolvedValueOnce(Response.json({ ok: true }));
+  const report = prepareFeedback(null, "Legacy");
+  await submitFeedback(report, send);
+  expect(send).toHaveBeenCalledTimes(2);
+  const retry = JSON.parse(String(send.mock.calls[1]?.[1]?.body));
+  expect(retry).toMatchObject(report);
+  expect(Object.values(retry.diagnostics).every((value) => value === null)).toBe(true);
 });

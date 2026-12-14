@@ -1,9 +1,10 @@
-import { FEEDBACK_LOG_LIMIT, FeedbackLogEntry } from "@synara/contracts";
+import { FEEDBACK_LOG_LIMIT, type FeedbackLogEntry } from "@synara/contracts";
 import { diagnosticIssueReason } from "@synara/shared/diagnosticIssue";
-import { sanitizeDiagnosticError } from "@synara/shared/diagnosticsRedaction";
-import { Schema } from "effect";
+import {
+  sanitizeDiagnosticError,
+  sanitizeFeedbackLogEntry,
+} from "@synara/shared/diagnosticsRedaction";
 
-const decodeEntry = Schema.decodeUnknownSync(FeedbackLogEntry);
 let entries: FeedbackLogEntry[] | undefined;
 
 // Local to this renderer. Never store exception messages, stacks, identifiers or RPC arguments.
@@ -14,7 +15,7 @@ export function recordFeedbackError(
 ) {
   if (!entries) return;
   try {
-    const entry = decodeEntry({
+    const entry = sanitizeFeedbackLogEntry({
       code,
       reason,
       location,

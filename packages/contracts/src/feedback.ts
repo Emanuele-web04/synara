@@ -43,6 +43,7 @@ export type FeedbackLogEntry = typeof FeedbackLogEntry.Type;
 
 // Struct decoding drops diagnostic fields sent by older clients.
 export const FeedbackSubmission = Schema.Struct({
+  submissionId: Schema.optional(Schema.String.check(Schema.isUUID(4))),
   logs: Schema.optional(
     Schema.Array(FeedbackLogEntry).check(
       Schema.isMinLength(1),

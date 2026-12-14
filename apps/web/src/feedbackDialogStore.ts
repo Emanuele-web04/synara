@@ -16,7 +16,9 @@ interface FeedbackDialogStore {
 export const useFeedbackDialogStore = create<FeedbackDialogStore>((set) => ({
   isOpen: false,
   initialCategory: null,
-  openDialog: () => set({ isOpen: true, initialCategory: null }),
-  openBugReport: () => set({ isOpen: true, initialCategory: "bug" }),
+  openDialog: () =>
+    set((state) => (state.isOpen ? state : { isOpen: true, initialCategory: null })),
+  openBugReport: () =>
+    set((state) => (state.isOpen ? state : { isOpen: true, initialCategory: "bug" })),
   setOpen: (open) => set(open ? { isOpen: true } : { isOpen: false, initialCategory: null }),
 }));

@@ -5,11 +5,16 @@
 // and re-run by the ingest worker as defense in depth.
 
 import {
+  FeedbackLogEntry,
   DesktopDiagnosticIssue,
   DesktopUpdateFailureReason,
   DESKTOP_RENDERER_ERROR_STACK_MAX_LENGTH,
 } from "@synara/contracts";
 import { Schema } from "effect";
+
+// Decode structured entries instead of running token heuristics over serialized JSON.
+// The latter masks legitimate long operation names and can change the log format.
+export const sanitizeFeedbackLogEntry = Schema.decodeUnknownSync(FeedbackLogEntry);
 
 /** Accepts only fixed updater failure categories at queue and ingest boundaries. */
 export function sanitizeDesktopUpdateFailureReason(
@@ -284,10 +289,16 @@ const PEM_BLOCK =
 // Match the key before consuming its value so "config: token=…" still masks the token.
 // Keep key scans bounded on long inputs. Authorization headers get their own rule.
 const SENSITIVE_ASSIGNMENT =
-  /\b(?!authorization[\t\p{Zs}]*[:=])(?=[\w-]{0,63}(?:token|secret|pwd|pass(?:word|wd|phrase)|api[_-]?key|auth|cookie|session|credential|key|sess|sid))[\w-]{1,64}["']?[\t\p{Zs}]*[:=]\s*/u;
-const SENSITIVE_FLAG = /--(?:api[_-]?key|password|passphrase|(?:access-)?token|secret)[\t\p{Zs}]+/u;
-const SENSITIVE_VALUE =
-  /"(?:\\[^\r\n]|[^"\\\r\n])*(?:"|(?=[\r\n]|$))|'(?:\\[^\r\n]|[^'\\\r\n])*(?:'|(?=[\r\n]|$))|(?:(?:basic|bearer)[\t\p{Zs}]+)?[^\s,;&]+/u;
+  /\b(?!(?:authorization|keyboard|sidebar)[\t\p{Zs}]*[:=])(?=[\w-]{0,63}(?:token|secret|pwd|pass(?:word|wd|phrase)|api[_-]?key|auth|cookie|session|credential|key|sess|sid))[\w-]{1,64}["']?[\t\p{Zs}]*[:=]\s*/u;
+const SENSITIVE_FLAG =
+  /--(?:api[_-]?key|password|passphrase|(?:access-|refresh-|auth-)?token|(?:client-)?secret)[\t\p{Zs}]+/u;
+const QUOTED_VALUE =
+  /"(?:\\[^\r\n]|[^"\\\r\n])*(?:"|(?=[\r\n]|$))|'(?:\\[^\r\n]|[^'\\\r\n])*(?:'|(?=[\r\n]|$))/u;
+// Punctuation can be part of a password. Mask through the next space for unquoted values.
+const SENSITIVE_VALUE = new RegExp(
+  String.raw`(?:(?:basic|bearer|token)[\t\p{Zs}]+)?(?:${QUOTED_VALUE.source}|(?:[^\s,;&]|[,;&](?!["']?[\w-]{1,64}["']?[\t\p{Zs}]*[:=]))+)`,
+  "u",
+);
 
 const RULES: ReadonlyArray<Replacement> = [
   // Git remotes carry org/repo names: ssh://git@host/org/repo and the
@@ -357,6 +368,14 @@ const RULES: ReadonlyArray<Replacement> = [
       return String(prefix) + redacted;
     },
   },
+  // A quoted credential can contain spaces after the authentication scheme.
+  {
+    pattern: new RegExp(
+      String.raw`\bAuthorization[\t\p{Zs}]*[:=][\t\p{Zs}]*[\w-]+[\t\p{Zs}]+(?:${QUOTED_VALUE.source})`,
+      "giu",
+    ),
+    replace: "Authorization: [redacted]",
+  },
   // A repeated pass must leave report text after an already masked header intact.
   {
     pattern:
@@ -364,7 +383,7 @@ const RULES: ReadonlyArray<Replacement> = [
     replace: "Authorization: [redacted]",
   },
   {
-    pattern: /\bBearer[\t\p{Zs}]+\S+/giu,
+    pattern: new RegExp(String.raw`\bBearer[\t\p{Zs}]+(?:${QUOTED_VALUE.source}|\S+)`, "giu"),
     replace: "Bearer [redacted]",
   },
   // Known token shapes.

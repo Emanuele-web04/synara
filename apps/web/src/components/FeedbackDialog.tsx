@@ -5,7 +5,13 @@
 
 import { FEEDBACK_DETAILS_MAX_LENGTH } from "@synara/contracts";
 import { useEffect, useRef, useState } from "react";
-import { FEEDBACK_CATEGORIES, submitFeedback, type FeedbackCategory } from "../feedback";
+import {
+  FEEDBACK_CATEGORIES,
+  prepareFeedback,
+  submitFeedback,
+  type FeedbackCategory,
+  type FeedbackSubmission,
+} from "../feedback";
 import { Button } from "./ui/button";
 import { Dialog, DialogHeader, DialogPopup, DialogTitle } from "./ui/dialog";
 import { Spinner } from "./ui/spinner";
@@ -28,13 +34,21 @@ export function FeedbackDialog({
 
   const [isSending, setIsSending] = useState(false);
   const sending = useRef(false);
+  const pending = useRef<FeedbackSubmission | null>(null);
+  useEffect(() => {
+    if (!open) pending.current = null;
+  }, [open]);
 
   const handleSubmit = async (category: FeedbackCategory | null, details: string) => {
     if (sending.current) return;
     sending.current = true;
     setIsSending(true);
     try {
-      await submitFeedback({ category, details });
+      if (pending.current?.category !== category || pending.current.details !== details) {
+        pending.current = prepareFeedback(category, details);
+      }
+      await submitFeedback(pending.current);
+      pending.current = null;
       onOpenChange(false);
       toastManager.add({
         type: "success",
@@ -98,7 +112,7 @@ function FeedbackDialogForm({
 
   return (
     <form
-      className="flex min-h-0 flex-col gap-3 px-5 pb-5"
+      className="flex max-h-[calc(100dvh-3rem)] min-h-0 flex-col gap-3 overflow-y-auto px-5 pb-5 [&>*]:shrink-0"
       onSubmit={(event) => {
         event.preventDefault();
         if (canSubmit) void onSubmit(category, details);
@@ -143,7 +157,7 @@ function FeedbackDialogForm({
         }
         aria-label={t("common:feedbackDetails")}
         disabled={isSending}
-        className="[&_[data-slot=textarea]]:min-h-32 [&_[data-slot=textarea]]:resize-y"
+        className="[&_[data-slot=textarea]]:max-h-[40dvh] [&_[data-slot=textarea]]:min-h-32 [&_[data-slot=textarea]]:resize-y"
         onChange={(event) => setDetails(event.target.value)}
       />
 

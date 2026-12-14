@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { POST } from "./route";
+import { SYNARA_CUA_DESKTOP_ORIGIN } from "@synara/shared/desktopIdentity";
+import { consumeFeedbackRateLimit } from "../../../lib/feedbackRateLimit";
+import { OPTIONS, POST } from "./route";
 
 vi.mock("../../../lib/feedbackRateLimit", () => ({
   consumeFeedbackRateLimit: vi.fn(async () => ({ allowed: true })),
@@ -159,7 +161,7 @@ function loggedReport(category: string, logs: unknown[]) {
 }
 
 it("delivers an actual JSON attachment containing only approved fields", async () => {
-  const entry = { second: 3, code: "projects.readFile", reason: "timeout" };
+  const entry = { second: 3, code: "server.completeMcpConnectorAuthorization", reason: "timeout" };
   const response = await POST(loggedReport("bug", [{ ...entry, stack: "private" }]));
   expect(response.status).toBe(200);
   const email = JSON.parse(String(deliver.mock.calls[0]![1]?.body));
@@ -181,5 +183,40 @@ it("rejects malformed, oversized or misplaced logs before email delivery", async
     report({ category: "bug", details: "Failure", logs: [entry] }),
   ])
     expect((await POST(request)).status).toBe(400);
+  expect(deliver).not.toHaveBeenCalled();
+});
+
+it("accepts Cua preflight and POST and uses the Cloudflare client address for rate limiting", async () => {
+  vi.stubEnv("VERCEL", undefined);
+  const request = report({ category: "bug", details: "Issue" });
+  request.headers.set("origin", SYNARA_CUA_DESKTOP_ORIGIN);
+  request.headers.set("cf-connecting-ip", "192.0.2.1");
+  request.headers.set("x-forwarded-for", "192.0.2.2");
+  const preflight = OPTIONS(
+    new Request(request.url, { method: "OPTIONS", headers: request.headers }),
+  );
+  expect(preflight.status).toBe(204);
+  const response = await POST(request);
+  expect(response.status).toBe(200);
+  for (const result of [preflight, response])
+    expect(result.headers.get("access-control-allow-origin")).toBe(SYNARA_CUA_DESKTOP_ORIGIN);
+  expect(consumeFeedbackRateLimit).toHaveBeenLastCalledWith("192.0.2.1");
+});
+
+it("passes a validated submission ID to the email provider without exposing it in the email", async () => {
+  const submissionId = "e2b5713e-4ab8-4f4f-b7ab-33221f332723";
+  const body = { category: null, details: "Retry", submissionId };
+  expect((await POST(report({ ...body, submissionId: "bad" }))).status).toBe(400);
+  expect((await POST(report(body))).status).toBe(200);
+  expect(deliver).toHaveBeenCalledOnce();
+  const init = deliver.mock.calls[0]![1]!;
+  expect(init.headers).toMatchObject({ "Idempotency-Key": "feedback/" + submissionId });
+  expect(init.body).not.toContain(submissionId);
+});
+
+it("rejects malformed UTF-8 rather than delivering corrupted details", async () => {
+  const bytes = new TextEncoder().encode(JSON.stringify({ category: null, details: "?" }));
+  bytes[bytes.indexOf(63)] = 255;
+  expect((await POST(feedbackRequest(bytes))).status).toBe(400);
   expect(deliver).not.toHaveBeenCalled();
 });

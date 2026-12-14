@@ -4,9 +4,13 @@
 // Depends on: Server-only Resend, recipient, and verified sender configuration.
 
 import { FEEDBACK_DETAILS_MAX_LENGTH, FeedbackSubmission } from "@synara/contracts";
-import { redactDiagnosticText } from "@synara/shared/diagnosticsRedaction";
+import {
+  redactDiagnosticText,
+  sanitizeFeedbackLogEntry,
+} from "@synara/shared/diagnosticsRedaction";
 import {
   SYNARA_CANARY_DESKTOP_ORIGIN,
+  SYNARA_CUA_DESKTOP_ORIGIN,
   SYNARA_DESKTOP_ORIGIN,
   SYNARA_REMOTE_DESKTOP_ORIGIN,
 } from "@synara/shared/desktopIdentity";
@@ -37,6 +41,7 @@ function corsOrigin(request: Request): string | null {
   if (!origin) return null;
   if (
     origin === SYNARA_DESKTOP_ORIGIN ||
+    origin === SYNARA_CUA_DESKTOP_ORIGIN ||
     origin === SYNARA_REMOTE_DESKTOP_ORIGIN ||
     origin === SYNARA_CANARY_DESKTOP_ORIGIN
   )
@@ -83,7 +88,7 @@ async function readFeedbackBody(body: ReadableStream<Uint8Array> | null): Promis
   if (!body) return "";
 
   const reader = body.getReader();
-  const decoder = new TextDecoder();
+  const decoder = new TextDecoder("utf-8", { fatal: true });
   let bytesRead = 0;
   let text = "";
   try {
@@ -97,12 +102,17 @@ async function readFeedbackBody(body: ReadableStream<Uint8Array> | null): Promis
       }
       text += decoder.decode(value, { stream: true });
     }
+  } catch (error) {
+    void reader.cancel().catch(() => {});
+    throw error;
   } finally {
     reader.releaseLock();
   }
 }
 
 function requestIp(request: Request): string {
+  const clientIp = request.headers.get("cf-connecting-ip")?.trim();
+  if (process.env.VERCEL !== "1" && clientIp) return clientIp;
   const forwarded = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
   return forwarded || request.headers.get("x-real-ip")?.trim() || "unknown";
 }
@@ -135,6 +145,9 @@ async function sendEmail(feedback: FeedbackSubmission): Promise<string> {
     const response = await fetch(RESEND_API_URL, {
       method: "POST",
       headers: {
+        ...(feedback.submissionId
+          ? { "Idempotency-Key": `feedback/${feedback.submissionId}` }
+          : {}),
         authorization: `Bearer ${apiKey}`,
         "content-type": "application/json",
       },
@@ -147,9 +160,11 @@ async function sendEmail(feedback: FeedbackSubmission): Promise<string> {
                 {
                   filename: "synara-errors.json",
                   content: Buffer.from(
-                    redactDiagnosticText(JSON.stringify(feedback.logs, null, 2), {
-                      maxLength: MAX_REQUEST_BYTES,
-                    }),
+                    JSON.stringify(
+                      feedback.logs.map((entry) => sanitizeFeedbackLogEntry(entry)),
+                      null,
+                      2,
+                    ),
                   ).toString("base64"),
                 },
               ],

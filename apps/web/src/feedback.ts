@@ -1,6 +1,11 @@
 import { recentFeedbackErrors } from "./lib/feedbackLog";
+import { randomUUID } from "./lib/utils";
 
-import { FEEDBACK_DETAILS_MAX_LENGTH, FeedbackSubmission } from "@synara/contracts";
+import {
+  FEEDBACK_DETAILS_MAX_LENGTH,
+  type FeedbackCategory,
+  FeedbackSubmission,
+} from "@synara/contracts";
 import { redactDiagnosticText } from "@synara/shared/diagnosticsRedaction";
 import { Schema } from "effect";
 
@@ -47,14 +52,29 @@ const LEGACY_EMPTY_DIAGNOSTICS = {
   viewport: null,
 };
 
+// Snapshot once per draft. A lost response must be retryable with the same
+// idempotency key and identical attachment, even if new errors have arrived.
+export function prepareFeedback(
+  category: FeedbackCategory | null,
+  details: string,
+): FeedbackSubmission {
+  const logs = category === "bug" ? recentFeedbackErrors() : [];
+  return {
+    submissionId: randomUUID(),
+    ...(logs.length ? { logs } : {}),
+    category,
+    details,
+  };
+}
+
 export async function submitFeedback(
   submission: FeedbackSubmission,
   fetchImplementation: typeof fetch = fetch,
 ): Promise<void> {
-  const { category, details } = decodeFeedback(submission);
-  const logs = category === "bug" ? recentFeedbackErrors() : [];
+  const { category, details, logs, submissionId } = decodeFeedback(submission);
   const report = {
-    ...(logs.length ? { logs } : {}),
+    submissionId,
+    ...(category === "bug" && logs ? { logs } : {}),
     category,
     details: redactDiagnosticText(details, { maxLength: FEEDBACK_DETAILS_MAX_LENGTH }),
   };
@@ -68,7 +88,7 @@ export async function submitFeedback(
       redirect: "error",
       headers: {
         "content-type": "application/json",
-        "x-synara-feedback": logs.length ? "2" : "1",
+        "x-synara-feedback": report.logs ? "2" : "1",
       },
       body,
       signal: controller.signal,
@@ -84,7 +104,7 @@ export async function submitFeedback(
     let result = await send(JSON.stringify(report));
     // Only an explicit validation failure proves the server did not send the email.
     if (
-      !logs.length &&
+      !report.logs &&
       result.response.status === 400 &&
       result.payload?.error === "Feedback payload is invalid."
     ) {

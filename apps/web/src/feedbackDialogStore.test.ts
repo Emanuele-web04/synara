@@ -45,12 +45,16 @@ it("clears the preselected category when the dialog closes", () => {
   openBugReport();
   expect(useFeedbackDialogStore.getState().initialCategory).toBe("bug");
 
-  // A closed dialog must not keep the category that opened it: with no path that
-  // clears it, the next open inherits a stale "bug". The form's half-written draft
-  // is kept on purpose (see FeedbackDialog's key) and is not part of this state.
   setOpen(false);
   expect(useFeedbackDialogStore.getState()).toMatchObject({
     isOpen: false,
     initialCategory: null,
   });
+});
+
+it("does not replace an open form when another entry point fires", () => {
+  const { openBugReport, openDialog } = useFeedbackDialogStore.getState();
+  openBugReport();
+  openDialog();
+  expect(useFeedbackDialogStore.getState().initialCategory).toBe("bug");
 });
