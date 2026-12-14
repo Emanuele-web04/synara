@@ -270,6 +270,7 @@ describe.skipIf(!url)("sandbox billing durable PostgreSQL ledger", () => {
       const statements = query.mock.calls.map(([sql]) => String(sql));
       expect(statements.some((sql) => /INSERT INTO billing_accounts/i.test(sql))).toBe(false);
       expect(statements.filter((sql) => /UPDATE billing_accounts SET/i.test(sql))).toHaveLength(1);
+      expect(statements.join("\n")).not.toMatch(/SELECT \* FROM billing_accounts|RETURNING \*/i);
       expect(statements.some((sql) => /FROM billing_accounts[\s\S]*FOR UPDATE/i.test(sql))).toBe(
         true,
       );
@@ -277,6 +278,18 @@ describe.skipIf(!url)("sandbox billing durable PostgreSQL ledger", () => {
     } finally {
       query.mockRestore();
     }
+  });
+  it("returns the persisted expiry on refresh and subsequent authorization", async () => {
+    const { service, paid } = fixture();
+    const userId = randomUUID();
+    await service.status(userId, "entitlement");
+    // Postgres rounds to microseconds before the driver converts to milliseconds.
+    paid(userId, { validUntil: "2099-01-01T00:00:00.9999999Z" });
+    const refreshed = await service.status(userId, "entitlement");
+    const stored = await service.storedAccess(userId);
+    expect(stored?.validUntil).toBe("2099-01-01T00:00:01.000Z");
+    expect(refreshed.validUntil).toBe(stored?.validUntil);
+    expect((await service.access(userId)).validUntil).toBe(stored?.validUntil);
   });
   it("reinitializes a row removed between the probe and the locked refresh", async () => {
     const { service, provider, paid, states } = fixture();

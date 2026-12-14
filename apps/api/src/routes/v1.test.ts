@@ -821,8 +821,18 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
           headers: authHeaders(session.token),
           body: JSON.stringify(request),
         });
-      expect((await sync()).status).toBe(204);
-      expect((await sync()).status).toBe(204);
+      const queries = vi.spyOn(pg.Client.prototype, "query");
+      try {
+        expect((await sync()).status).toBe(204);
+        expect((await sync()).status).toBe(204);
+        const writes = queries.mock.calls
+          .map(([q]) => queryText(q))
+          .filter((text) => /^insert into "inbox_recaps"/i.test(text));
+        expect(writes).toHaveLength(2);
+        for (const write of writes) expect(write).not.toMatch(/\breturning\b/i);
+      } finally {
+        queries.mockRestore();
+      }
       const rows = await db
         .select()
         .from(inboxRecaps)
