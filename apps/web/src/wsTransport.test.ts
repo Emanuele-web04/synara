@@ -3381,6 +3381,53 @@ describe("WsTransport", () => {
     },
   );
 
+  it.each(["shell", "thread"] as const)(
+    "releases an overflowing unclaimed %s until a subscriber asks for a snapshot",
+    async (stream) => {
+      const { transport, internals, startStream, streamListeners, delivered } =
+        makePrefetchTransport();
+      const threadId = "overflow";
+      const shell = stream === "shell";
+      transport.prefetchStartupStreams(shell ? null : threadId);
+      await waitUntil(() => expect(startStream).toHaveBeenCalledTimes(shell ? 1 : 2));
+      const key = shell ? "orchestration.shell" : `orchestration.thread:${threadId}`;
+      const receive = streamListeners.get(key)!;
+      receive({ kind: "snapshot", snapshot: { snapshotSequence: 1 } });
+      for (let sequence = 2; sequence <= 501; sequence++) {
+        receive({ kind: "event", event: { sequence } });
+      }
+      expect(delivered).toEqual([]);
+      expect(internals.streamCleanups.has(key)).toBe(false);
+      if (shell) {
+        expect(internals.shellSubscribed).toBe(false);
+        await transport.request(ORCHESTRATION_WS_METHODS.subscribeShell, {});
+      } else {
+        expect(internals.threadSubscriptions.has(threadId)).toBe(false);
+        await transport.request(ORCHESTRATION_WS_METHODS.subscribeThread, { threadId });
+      }
+      expect(startStream).toHaveBeenCalledTimes(shell ? 2 : 3);
+      streamListeners.get(key)!({ kind: "snapshot", snapshot: { snapshotSequence: 502 } });
+      expect(delivered).toEqual([stream]);
+    },
+  );
+
+  it.each([false, true])(
+    "only restores claimed startup subscriptions after reset (claimed %s)",
+    async (claimed) => {
+      const { transport, internals, startStream } = makePrefetchTransport();
+      const threadId = "reset";
+      transport.prefetchStartupStreams(threadId);
+      await waitUntil(() => expect(startStream).toHaveBeenCalledTimes(2));
+      if (claimed) {
+        await transport.request(ORCHESTRATION_WS_METHODS.subscribeShell, {});
+        await transport.request(ORCHESTRATION_WS_METHODS.subscribeThread, { threadId });
+      }
+      (transport as unknown as { resetStartupPrefetch(): void }).resetStartupPrefetch();
+      expect(internals.shellSubscribed).toBe(claimed);
+      expect(internals.threadSubscriptions.has(threadId)).toBe(claimed);
+    },
+  );
+
   it("stops a prefetched thread stream that the app never subscribes to", async () => {
     const { transport, internals, startStream } = makePrefetchTransport();
     vi.useFakeTimers();

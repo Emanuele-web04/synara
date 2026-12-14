@@ -3065,6 +3065,11 @@ export class WsTransport {
             // Too much arrived before delivery: drop the held items and start over with a
             // fresh snapshot, as an explicit resubscribe would.
             this.dropShellPrefetch();
+            if (!prefetch.claimed) {
+              this.shellSubscribed = false;
+              void this.stopStream("orchestration.shell");
+              return;
+            }
             this.shellSnapshotDelivered = true;
             restartAfterOverflow();
             return;
@@ -3093,6 +3098,7 @@ export class WsTransport {
     if (this.disposed || this.shellSubscribed) return;
     this.shellSubscribed = true;
     this.shellPrefetch = { items: [], claimed: false };
+    const shell = this.shellPrefetch;
     this.resetStreamCapacityRetry("orchestration.shell");
     this.resetStreamCompletionRetry("orchestration.shell");
     let threadInput: unknown;
@@ -3107,9 +3113,7 @@ export class WsTransport {
         // A remembered thread the app does not open must not keep a stream lease.
         expiryTimer: window.setTimeout(() => {
           if (this.threadPrefetch?.threadId !== threadId || this.threadPrefetch.claimed) return;
-          this.dropThreadPrefetch();
-          this.threadSubscriptions.delete(threadId);
-          void this.stopStream(`orchestration.thread:${threadId}`);
+          this.releaseUnclaimedThreadPrefetch();
         }, STARTUP_THREAD_PREFETCH_EXPIRY_MS),
       };
     }
@@ -3123,8 +3127,14 @@ export class WsTransport {
         ]),
       )
       .catch(() => {
-        // The app's own subscribe calls start the streams normally.
-        this.resetStartupPrefetch();
+        // Failure of one speculative stream must not discard a claimed
+        // partner or reset a newer connection's startup buffers.
+        if (this.shellPrefetch === shell && !shell.claimed) {
+          this.dropShellPrefetch();
+          this.shellSubscribed = false;
+          void this.stopStream("orchestration.shell");
+        }
+        if (this.threadPrefetch?.input === threadInput) this.releaseUnclaimedThreadPrefetch();
       });
   }
 
@@ -3171,7 +3181,19 @@ export class WsTransport {
     }
   }
 
+  private releaseUnclaimedThreadPrefetch(): void {
+    const prefetch = this.threadPrefetch;
+    if (!prefetch || prefetch.claimed) return;
+    this.dropThreadPrefetch();
+    this.threadSubscriptions.delete(prefetch.threadId);
+    void this.stopStream(`orchestration.thread:${prefetch.threadId}`);
+  }
+
   private resetStartupPrefetch(): void {
+    // Reconnect restores desired subscriptions. Speculative streams lose
+    // their expiry timer here and must not become permanent subscriptions.
+    if (this.shellPrefetch && !this.shellPrefetch.claimed) this.shellSubscribed = false;
+    this.releaseUnclaimedThreadPrefetch();
     this.clearPrefetchTimers();
     this.shellPrefetch = null;
     this.dropThreadPrefetch();
@@ -3328,6 +3350,12 @@ export class WsTransport {
           } else if (prefetch.items.length < STARTUP_PREFETCH_MAX_HELD_ITEMS) {
             prefetch.items.push(event);
           } else {
+            // A speculative stream has no consumer yet. A later subscribe
+            // will request a fresh snapshot instead of missing this prefix.
+            if (!prefetch.claimed) {
+              this.releaseUnclaimedThreadPrefetch();
+              return;
+            }
             // Too much arrived before delivery: hand over what is held, then go live.
             const held = prefetch.items;
             this.dropThreadPrefetch();
