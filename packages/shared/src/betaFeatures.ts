@@ -63,7 +63,7 @@ export const NATIVE_EDITOR_BETA_FEATURE = "native-editor";
  * SynMate (Stable and Beta): mates built on Hubs, the main SynMate that routes work between them,
  * delegations, mate cards and the merge proof. Not Beta-only: the server's own gate
  * (apps/server/src/mates/matesGate.ts) requires Synara Alto on every host but the Beta, Canary
- * and Dev flavors. See docs/plans/mates.md.
+ * and Dev flavors. See docs/mates.md.
  */
 export const MATES_BETA_FEATURE = "mates";
 

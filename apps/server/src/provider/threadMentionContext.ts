@@ -3,7 +3,11 @@
 // Layer: Provider prompt compatibility
 
 import { ThreadId, type ProviderMentionReference } from "@synara/contracts";
-import { isThreadMentionPath, threadIdFromThreadMentionPath } from "@synara/shared/threadMentions";
+import {
+  isMateMentionPath,
+  isThreadMentionPath,
+  threadIdFromThreadMentionPath,
+} from "@synara/shared/threadMentions";
 import { Effect, Option } from "effect";
 
 import { paginateThreadMessages } from "../agentGateway/threadSummary.ts";
@@ -118,7 +122,7 @@ export function resolveThreadMentionPromptProjection(input: {
 }): Effect.Effect<ResolvedThreadMentionPromptProjection> {
   const threadMentions = (input.mentions ?? []).filter(isThreadMentionReference);
   const providerMentions = (input.mentions ?? []).filter(
-    (reference) => !isThreadMentionReference(reference),
+    (reference) => !isThreadMentionReference(reference) && !isMateMentionPath(reference.path),
   );
   const maxTotalContextChars = Math.min(
     THREAD_MENTION_MAX_TOTAL_CONTEXT_CHARS,

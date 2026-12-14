@@ -148,9 +148,12 @@ export async function bridgeRemoteSocketToLocalRpc(
       search.set(WS_COMPATIBILITY_QUERY.serverInstanceId, peer.compatibility.serverInstanceId);
     }
     search.set("wsToken", websocketToken.token);
+    // Loopback stays uncompressed: the remote inner WebSocket already negotiates
+    // permessage-deflate for the network leg, so compressing 127.0.0.1 would
+    // double-deflate/inflate every large shell and thread snapshot in-process.
     internal = new WebSocket(
       `ws://127.0.0.1:${options.listeningPort}${WS_FEATURE_PATH}?${search.toString()}`,
-      { perMessageDeflate: true, handshakeTimeout: 15_000, maxPayload: MAX_RELAY_RESPONSE_BYTES },
+      { perMessageDeflate: false, handshakeTimeout: 15_000, maxPayload: MAX_RELAY_RESPONSE_BYTES },
     );
     internal.on("close", (code, reason) => {
       cleanupForwarder();

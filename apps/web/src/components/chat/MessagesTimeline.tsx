@@ -4,6 +4,7 @@
 // Exports: MessagesTimeline
 
 import {
+  MATE_DELEGATION_MESSAGE_PREFIX,
   type EditorId,
   type HubWorkItem,
   type MessageId,
@@ -16,6 +17,8 @@ import {
 import { pluralize } from "~/i18n/pluralize";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import {
+  Suspense,
+  lazy,
   memo,
   useCallback,
   useEffect,
@@ -91,14 +94,19 @@ import { ThreadErrorBanner } from "./ThreadErrorBanner";
 import { SynaraThreadCreationCard } from "./SynaraThreadCreationCard";
 import { CanvasTurnCard } from "../canvas/CanvasTurnCard";
 import { WorkerMonitorNoticePill } from "./WorkerMonitorNoticePill";
-import {
-  MatesHubBriefRow,
-  MatesMessageFromRow,
-  MatesNoticeRow,
-  hubWorkBriefFromPrompt,
-  isMatesDelegationMessageId,
-  useMatesSourceMate,
-} from "../mates/MatesNoticeRow";
+import { hubWorkBriefFromPrompt } from "~/mates/mateThread.logic";
+import { mateByThreadId } from "~/mates/matesState.logic";
+import { useMatesStore } from "~/mates/matesStore";
+
+const LazyMatesNoticeRow = lazy(() =>
+  import("../mates/MatesNoticeRow").then((mod) => ({ default: mod.MatesNoticeRow })),
+);
+const LazyMatesMessageFromRow = lazy(() =>
+  import("../mates/MatesNoticeRow").then((mod) => ({ default: mod.MatesMessageFromRow })),
+);
+const LazyMatesHubBriefRow = lazy(() =>
+  import("../mates/MatesNoticeRow").then((mod) => ({ default: mod.MatesHubBriefRow })),
+);
 import { buildExpandedImagePreview, ExpandedImagePreview } from "./ExpandedImagePreview";
 import { ProposedPlanCard } from "./ProposedPlanCard";
 import { InlineVisual } from "./InlineVisual";
@@ -744,7 +752,10 @@ export const MessagesTimeline = memo(function MessagesTimeline({
   }, []);
   const crossTaskOrigin = crossTaskOriginProp ?? null;
   // A task thread a mate started shows its brief from that mate, not the Hub protocol.
-  const matesSourceMate = useMatesSourceMate(crossTaskOrigin?.sourceThreadId ?? null);
+  const matesSourceThreadId = crossTaskOrigin?.sourceThreadId ?? null;
+  const matesSourceMate = useMatesStore((store) =>
+    matesSourceThreadId ? mateByThreadId(store.data, matesSourceThreadId) : null,
+  );
   const subagentThread = subagentThreadProp ?? null;
   const normalizedChatFontSizePx = normalizeChatFontSizePx(
     chatFontSizePxProp ?? DEFAULT_CHAT_FONT_SIZE_PX,
@@ -2065,14 +2076,16 @@ export const MessagesTimeline = memo(function MessagesTimeline({
           }
           return (
             <div className="chat-message-segment flex w-full flex-col items-start gap-1.5 pl-[2px] pr-[2px]">
-              {matesNotices.map(({ entry, notice }) => (
-                <MatesNoticeRow
-                  key={`mates:${entry.id}`}
-                  entryId={entry.id}
-                  notice={notice}
-                  threadId={threadId ? ThreadId.makeUnsafe(threadId) : null}
-                />
-              ))}
+              <Suspense fallback={null}>
+                {matesNotices.map(({ entry, notice }) => (
+                  <LazyMatesNoticeRow
+                    key={`mates:${entry.id}`}
+                    entryId={entry.id}
+                    notice={notice}
+                    threadId={threadId ? ThreadId.makeUnsafe(threadId) : null}
+                  />
+                ))}
+              </Suspense>
             </div>
           );
         })()}
@@ -2143,8 +2156,12 @@ export const MessagesTimeline = memo(function MessagesTimeline({
         row.message.role === "user" &&
         (() => {
           // A mate's delegation arrives as a long prompt; show who asked and the brief instead.
-          if (isMatesDelegationMessageId(row.message.id)) {
-            return <MatesMessageFromRow messageId={row.message.id} />;
+          if (row.message.id.startsWith(MATE_DELEGATION_MESSAGE_PREFIX)) {
+            return (
+              <Suspense fallback={null}>
+                <LazyMatesMessageFromRow messageId={row.message.id} />
+              </Suspense>
+            );
           }
           const userImages = (row.message.attachments ?? []).filter(
             (
@@ -2219,12 +2236,14 @@ export const MessagesTimeline = memo(function MessagesTimeline({
               : null;
           if (matesSourceMate && matesHubBrief !== null) {
             return (
-              <MatesHubBriefRow
-                mate={matesSourceMate}
-                brief={matesHubBrief}
-                sentAt={row.message.createdAt}
-                threadId={threadId ? ThreadId.makeUnsafe(threadId) : null}
-              />
+              <Suspense fallback={null}>
+                <LazyMatesHubBriefRow
+                  mate={matesSourceMate}
+                  brief={matesHubBrief}
+                  sentAt={row.message.createdAt}
+                  threadId={threadId ? ThreadId.makeUnsafe(threadId) : null}
+                />
+              </Suspense>
             );
           }
           // A subagent's brief (and later messages from its parent) came from the
