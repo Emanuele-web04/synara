@@ -4884,6 +4884,55 @@ describe("thread checkpoint control", () => {
     });
   });
 
+  it.each(["started", "completed", "replaced", "stopped"] as const)(
+    "does not mistake an early idle interrupt response for a cancelled turn (%s)",
+    async (outcome) => {
+      const { manager, context, sendRequest } = createSendTurnHarness();
+      const threadId = asThreadId("thread_1");
+      const { turnId } = await manager.sendTurn({ threadId, input: "Start" });
+      context.session.activeTurnId = turnId;
+      context.session.status = "running";
+      const emitted: string[] = [];
+      manager.on("event", (event) => {
+        emitted.push(event.method);
+      });
+      const idle = new Error("turn/interrupt failed: no active turn to interrupt");
+      sendRequest.mockRejectedValueOnce(idle);
+      const interrupt = manager.interruptTurn(threadId, turnId);
+      await vi.waitFor(() => expect(sendRequest).toHaveBeenCalledTimes(2));
+      expect(emitted).not.toContain("turn/aborted");
+      if (outcome === "stopped") {
+        (
+          manager as unknown as { rejectPendingRequests(context: unknown, error: Error): void }
+        ).rejectPendingRequests(
+          Object.assign(context, { pending: new Map() }),
+          new Error("stopped"),
+        );
+      } else {
+        if (outcome === "replaced") context.session.activeTurnId = "replacement";
+        handleServerNotificationForTest(manager, context, {
+          method: outcome === "completed" ? "turn/completed" : "turn/started",
+          params: {
+            threadId,
+            turn: { id: turnId, status: outcome === "completed" ? "completed" : "inProgress" },
+          },
+        });
+      }
+      if (outcome === "stopped" || outcome === "replaced") {
+        await expect(interrupt).rejects.toBe(idle);
+      } else {
+        await interrupt;
+      }
+      expect(sendRequest).toHaveBeenCalledTimes(outcome === "started" ? 3 : 2);
+      if (outcome === "started")
+        expect(sendRequest).toHaveBeenLastCalledWith(context, "turn/interrupt", {
+          threadId,
+          turnId,
+        });
+      expect(emitted).not.toContain("turn/aborted");
+    },
+  );
+
   it("settles a stale local turn when Codex reports that it is already idle", async () => {
     const { manager, context, sendRequest, updateSession, emitEvent } =
       createThreadControlHarness();

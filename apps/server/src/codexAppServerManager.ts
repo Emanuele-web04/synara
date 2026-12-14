@@ -264,6 +264,8 @@ interface CodexSessionContext {
   // Null marks a native start, "error" a fatal error awaiting a final outcome.
   // A completion or abort stores only its frame digest.
   recentParentTurns?: Map<TurnId, string | null>;
+  // A turn/start response can precede the provider's native turn/started.
+  pendingNativeStart?: { turnId: TurnId; observed: ReturnType<typeof Promise.withResolvers<void>> };
   taskCompleteFallback?:
     | {
         readonly turnId: TurnId;
@@ -1152,6 +1154,7 @@ const CODEX_DISCOVERY_CACHE_MAX_ENTRIES = 128;
 const CODEX_COLLAB_RECEIVER_MAX_ENTRIES = 200;
 const CODEX_RECENT_PARENT_TURNS = 32;
 const GATEWAY_TURN_CANCELLATION_TIMEOUT_MS = 2_000;
+const CODEX_INTERRUPT_START_WAIT_MS = 5_000;
 
 function getRecentCacheEntry<K, V>(cache: Map<K, V>, key: K): V | undefined {
   const value = cache.get(key);
@@ -1972,6 +1975,13 @@ export class CodexAppServerManager extends EventEmitter<CodexAppServerManagerEve
   ): ProviderTurnStartResult {
     // One stdout read can deliver the response and completion before await resumes.
     const settled = context.recentParentTurns?.get(turnId) != null;
+    if (!settled && context.pendingNativeStart?.turnId !== turnId) {
+      context.pendingNativeStart?.observed.resolve();
+      delete context.pendingNativeStart;
+      if (!context.recentParentTurns?.has(turnId)) {
+        context.pendingNativeStart = { turnId, observed: Promise.withResolvers<void>() };
+      }
+    }
     this.updateSession(context, {
       ...(!settled ? { status: "running" as const, activeTurnId: turnId } : {}),
       ...(model !== undefined ? { model } : {}),
@@ -2066,6 +2076,8 @@ export class CodexAppServerManager extends EventEmitter<CodexAppServerManagerEve
     const context = this.requireSession(threadId);
     context.gatewayCredentialRenewable = false;
     const effectiveTurnId = turnId ?? context.session.activeTurnId;
+    const pendingStart =
+      providerThreadIdOverride === undefined ? context.pendingNativeStart : undefined;
 
     // Stop must also unpark codex from any question/approval it is blocked on;
     // turn/interrupt alone does not settle server-initiated requests.
@@ -2147,6 +2159,40 @@ export class CodexAppServerManager extends EventEmitter<CodexAppServerManagerEve
         error: error instanceof Error ? error.message : String(error),
       });
       if (this.isTurnAlreadyIdleError(error)) {
+        if (pendingStart?.turnId === effectiveTurnId) {
+          // Codex may report idle between the RPC acknowledgement and the
+          // native start. Only retry the original turn after observing it.
+          // A missing start is not evidence that cancellation succeeded.
+          let cancelDeadline: (() => void) | undefined;
+          try {
+            await Promise.race([
+              pendingStart.observed.promise,
+              new Promise<never>((_, reject) => {
+                cancelDeadline = startEventLoopDeadline(CODEX_INTERRUPT_START_WAIT_MS, () =>
+                  reject(error),
+                );
+              }),
+            ]);
+          } finally {
+            cancelDeadline?.();
+          }
+          await gatewayCancellation;
+          if (gatewayRevocationError !== undefined) throw gatewayRevocationError;
+          const nativeState = context.recentParentTurns?.get(effectiveTurnId);
+          if (nativeState != null) return;
+          if (
+            context.stopping ||
+            nativeState !== null ||
+            context.session.activeTurnId !== effectiveTurnId
+          ) {
+            throw error;
+          }
+          await this.sendRequest(context, "turn/interrupt", {
+            threadId: providerThreadId,
+            turnId: effectiveTurnId,
+          });
+          return;
+        }
         log.info("[codex-review] settling stale local turn after provider reported idle", {
           threadId,
           providerThreadId,
@@ -3157,6 +3203,8 @@ export class CodexAppServerManager extends EventEmitter<CodexAppServerManagerEve
   }
 
   private rejectPendingRequests(context: CodexSessionContext, error: Error): void {
+    context.pendingNativeStart?.observed.resolve();
+    delete context.pendingNativeStart;
     if (context.rpcRequests) {
       context.rpcRequests.rejectAll(error);
       return;
@@ -4612,6 +4660,10 @@ export class CodexAppServerManager extends EventEmitter<CodexAppServerManagerEve
       (notification.method === "turn/started" || isTerminalParentTurn)
     ) {
       const recent = (context.recentParentTurns ??= new Map<TurnId, string | null>());
+      if (context.pendingNativeStart?.turnId === rawRoute.turnId) {
+        context.pendingNativeStart.observed.resolve();
+        delete context.pendingNativeStart;
+      }
       const previous = recent.get(rawRoute.turnId);
       alreadySettled = previous != null && previous !== "error";
       if (notification.method === "turn/started") {
