@@ -1371,6 +1371,11 @@ export const OrchestrationShellStreamItem = Schema.Union([
     kind: Schema.Literal("snapshot"),
     snapshot: OrchestrationShellSnapshot,
   }),
+  Schema.Struct({
+    kind: Schema.Literal("replay"),
+    events: Schema.Array(OrchestrationShellStreamEvent),
+    highWaterSequence: NonNegativeInt,
+  }),
   OrchestrationShellStreamEvent,
 ]);
 export type OrchestrationShellStreamItem = typeof OrchestrationShellStreamItem.Type;
@@ -3098,6 +3103,10 @@ export const OrchestrationThreadStreamItem = Schema.Union([
     snapshot: OrchestrationThreadDetailSnapshot,
   }),
   Schema.Struct({
+    kind: Schema.Literal("preview"),
+    snapshot: OrchestrationThreadDetailSnapshot,
+  }),
+  Schema.Struct({
     kind: Schema.Literal("event"),
     event: OrchestrationEvent,
   }),
@@ -3307,7 +3316,15 @@ export const OrchestrationPrepareQuitResumeResult = Schema.Struct({
 });
 export type OrchestrationPrepareQuitResumeResult = typeof OrchestrationPrepareQuitResumeResult.Type;
 
-export const OrchestrationSubscribeShellInput = Schema.Struct({});
+export const OrchestrationSubscribeShellInput = Schema.Struct({
+  // Cursor of the last shell sequence the client already applied. When present
+  // and the gap fits the server's replay limit, the stream replays only the gap
+  // instead of re-downloading the full workspace shell snapshot.
+  afterSequence: Schema.optional(NonNegativeInt),
+  // Delivers a cursor-resume gap as one `replay` item (including when empty so
+  // the client can immediately mark its cached shell live).
+  batchReplay: Schema.optional(Schema.Boolean),
+});
 export type OrchestrationSubscribeShellInput = typeof OrchestrationSubscribeShellInput.Type;
 
 export const OrchestrationUnsubscribeShellInput = Schema.Struct({});
@@ -3324,6 +3341,9 @@ export const OrchestrationSubscribeThreadInput = Schema.Struct({
   // instead of one `event` item per event. Opt-in so older clients, which do
   // not know the `replay` item, keep per-event replay.
   batchReplay: Schema.optional(Schema.Boolean),
+  // Opt-in for large cold thread opens: emits a fast tail `preview` item ahead
+  // of the full `snapshot` so mobile clients paint the latest messages quickly.
+  progressiveSnapshot: Schema.optional(Schema.Boolean),
 });
 export type OrchestrationSubscribeThreadInput = typeof OrchestrationSubscribeThreadInput.Type;
 

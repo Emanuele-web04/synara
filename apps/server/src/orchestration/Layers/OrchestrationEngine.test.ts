@@ -100,6 +100,7 @@ const makeThreadEventReadMethods = (
   events: ReadonlyArray<OrchestrationEvent>,
 ): Pick<
   OrchestrationEventStoreShape,
+  | "hasCompleteShellReplaySuffix"
   | "getThreadHighWaterSequence"
   | "getThreadTitleHighWaterSequence"
   | "hasThreadStopAfter"
@@ -107,6 +108,7 @@ const makeThreadEventReadMethods = (
   | "readThreadEvents"
   | "readThreadEventsFromSequence"
 > => ({
+  hasCompleteShellReplaySuffix: () => Effect.die("shell replay is unused by this harness"),
   getThreadHighWaterSequence: (threadId) =>
     Effect.succeed(
       events

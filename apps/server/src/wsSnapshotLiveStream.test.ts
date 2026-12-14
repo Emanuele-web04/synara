@@ -1,7 +1,18 @@
 import { Session } from "node:inspector/promises";
 import { setImmediate } from "node:timers/promises";
 import { EventId, ThreadId, type OrchestrationEvent } from "@synara/contracts";
-import { Cause, Deferred, Duration, Effect, Exit, Fiber, PubSub, Queue, Stream } from "effect";
+import {
+  Cause,
+  Deferred,
+  Duration,
+  Effect,
+  Exit,
+  Fiber,
+  Option,
+  PubSub,
+  Queue,
+  Stream,
+} from "effect";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -703,9 +714,38 @@ describe("makeCursorSafeSnapshotLiveStream", () => {
     );
 
     expect(Array.from(items)).toEqual([
-      { kind: "replay", events: [event(4), event(highWater)] },
+      { kind: "replay", events: [event(4), event(highWater)], highWaterSequence: highWater },
       { kind: "event", event: event(highWater + 1) },
     ]);
+  });
+
+  it("loads a fresh snapshot if a purge made the captured global replay incomplete", async () => {
+    let eventsRead = false;
+    const items = await Effect.runPromise(
+      makeCursorSafeSnapshotLiveStream({
+        subscribeLive: Effect.succeed(Stream.empty),
+        snapshot: Effect.succeed({ snapshotSequence: 6 }),
+        snapshotSequence: (snapshot) => snapshot.snapshotSequence,
+        getHighWaterSequence: Effect.succeed(6),
+        resumeFromSequence: 3,
+        batchReplay: true,
+        emitEmptyBatchReplay: true,
+        replay: () =>
+          Stream.fromEffect(
+            Effect.sync(() => {
+              eventsRead = true;
+              return event(6);
+            }),
+          ),
+        validateReplaySuffix: (cursor) =>
+          Effect.sync(() => {
+            expect(eventsRead).toBe(true);
+            expect(cursor).toBe(3);
+            return false;
+          }),
+      }).pipe(Stream.take(1), Stream.runCollect),
+    );
+    expect(Array.from(items)).toEqual([{ kind: "snapshot", snapshot: { snapshotSequence: 6 } }]);
   });
 
   it("emits no replay item when the batched resume gap is empty", async () => {
@@ -1064,5 +1104,52 @@ describe("makeCursorSafeSnapshotLiveStream", () => {
       code: "ORCHESTRATION_RESNAPSHOT_REQUIRED",
       retryable: true,
     });
+  });
+
+  it("emits an empty batched replay with highWaterSequence when emitEmptyBatchReplay is enabled", async () => {
+    const items = await Effect.runPromise(
+      makeCursorSafeSnapshotLiveStream({
+        subscribeLive: Effect.succeed(Stream.succeed(event(6))),
+        resumeFromSequence: 4,
+        batchReplay: true,
+        emitEmptyBatchReplay: true,
+        snapshot: Effect.fail("should not load full snapshot"),
+        snapshotSequence: () => 0,
+        getHighWaterSequence: Effect.succeed(5),
+        replay: () => Stream.empty,
+      }).pipe(Stream.take(2), Stream.runCollect, Effect.timeout("1 second")),
+    );
+
+    expect(items).toEqual([
+      { kind: "replay", events: [], highWaterSequence: 5 },
+      { kind: "event", event: event(6) },
+    ]);
+  });
+
+  it("emits progressive preview before loading the full snapshot", async () => {
+    const order: string[] = [];
+    const items = await Effect.runPromise(
+      makeCursorSafeSnapshotLiveStream({
+        subscribeLive: Effect.succeed(Stream.succeed(event(12))),
+        preview: Effect.sync(() => {
+          order.push("preview");
+          return Option.some({ snapshotSequence: 10, partial: true });
+        }),
+        snapshot: Effect.sync(() => {
+          order.push("snapshot");
+          return { snapshotSequence: 11, partial: false };
+        }),
+        snapshotSequence: (snapshot) => snapshot.snapshotSequence,
+        getHighWaterSequence: Effect.succeed(11),
+        replay: () => Stream.empty,
+      }).pipe(Stream.take(3), Stream.runCollect, Effect.timeout("1 second")),
+    );
+
+    expect(order).toEqual(["preview", "snapshot"]);
+    expect(items).toEqual([
+      { kind: "preview", snapshot: { snapshotSequence: 10, partial: true } },
+      { kind: "snapshot", snapshot: { snapshotSequence: 11, partial: false } },
+      { kind: "event", event: event(12) },
+    ]);
   });
 });

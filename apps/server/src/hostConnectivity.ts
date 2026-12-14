@@ -305,6 +305,12 @@ export async function startHostConnectivity(
       identity: tlsIdentity,
       // Direct, SSH-forwarded and Cloudflare streams all pass here before any inner route.
       admit: () => admitNow(),
+      // Overlap an idle host's revocation check with the inner TLS handshake on direct routes.
+      onOuterAccept: () => {
+        void ensureAdmission().catch(() => {});
+      },
+      upgradeHeaders: (path) =>
+        path === REMOTE_INNER_RPC_PATH ? ["X-Synara-Remote-Auth: v2-single-rtt"] : [],
       request: createRemoteResourceGateway({
         identity,
         environmentId,
