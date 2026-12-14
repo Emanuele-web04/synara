@@ -132,7 +132,7 @@ const SKILL_ERROR_FALLBACK = "The skill change did not complete.";
 
 // Host codes arrive namespaced ("SKILL_CONFLICT"), so every entry is a suffix.
 const SKILL_ERROR_CODE_MESSAGES: ReadonlyArray<readonly [string, string]> = [
-  ["CONFLICT", "This skill changed on disk. Reload it and try again."],
+  ["CONFLICT", "This skill changed on disk. The change was not saved."],
   ["FORBIDDEN", "You do not have permission to change this skill."],
   ["PERMISSION_DENIED", "You do not have permission to change this skill."],
   ["NOT_FOUND", "That skill no longer exists."],
@@ -144,7 +144,7 @@ const SKILL_ERROR_CODE_MESSAGES: ReadonlyArray<readonly [string, string]> = [
 
 // An older host can answer with only a message, so the wording is matched too.
 const SKILL_ERROR_MESSAGE_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
-  [/\bconflict\b|changed on disk/iu, "This skill changed on disk. Reload it and try again."],
+  [/\bconflict\b|changed on disk/iu, "This skill changed on disk. The change was not saved."],
   [
     /forbidden|permission|denied|read-only|not writable/iu,
     "You do not have permission to change this skill.",

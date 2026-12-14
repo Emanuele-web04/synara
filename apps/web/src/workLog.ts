@@ -11,6 +11,7 @@ import {
   INLINE_VISUAL_ACTIVITY_KIND,
   CANVAS_TURN_ACTIVITY_KIND,
   InlineVisualActivityPayload,
+  SkillProposal,
   SECRET_REQUESTED_ACTIVITY_KIND,
   SECRET_RESOLVED_ACTIVITY_KIND,
   type SecretRequestStatus,
@@ -217,6 +218,7 @@ export interface WorkLogEntry {
   subagentRun?: WorkLogSubagentRun;
   automation?: WorkLogAutomation;
   connectorProposalId?: string;
+  skillProposal?: SkillProposal;
   /** An agent's private secret request card; the value itself never reaches the client log. */
   secretRequest?: WorkLogSecretRequest;
   synaraThreadCreation?: WorkLogSynaraThreadCreation;
@@ -1663,7 +1665,11 @@ function shouldKeepActivityForWorkLog(
 
   // Created-automation milestones are thread-scoped and carry no provider turn id;
   // keep them so the transcript card survives once the thread has turn-stamped messages.
-  if (activity.kind === "automation.created" || activity.kind === "mcp.connector.proposed") {
+  if (
+    activity.kind === "automation.created" ||
+    activity.kind === "mcp.connector.proposed" ||
+    activity.kind === "skill.proposed"
+  ) {
     return true;
   }
 
@@ -2363,6 +2369,7 @@ function toPublicWorkLogEntry(derived: DerivedWorkLogEntry, translate: typeof t)
 }
 
 const decodeInlineVisualPayload = Schema.decodeUnknownOption(InlineVisualActivityPayload);
+const decodeSkillProposal = Schema.decodeUnknownOption(SkillProposal);
 const derivedWorkLogEntryCache = new WeakMap<OrchestrationThreadActivity, DerivedWorkLogEntry>();
 
 // Only provider runtime sequences order transcript rows causally; a fallback
@@ -2557,6 +2564,10 @@ function toDerivedWorkLogEntry(activity: OrchestrationThreadActivity): DerivedWo
     if (automation) {
       entry.automation = automation;
     }
+  }
+  if (activity.kind === "skill.proposed") {
+    const proposal = decodeSkillProposal(payload);
+    if (Option.isSome(proposal)) entry.skillProposal = proposal.value;
   }
   if (activity.kind === "mcp.connector.proposed") {
     const proposalId = asTrimmedString(payload?.proposalId);

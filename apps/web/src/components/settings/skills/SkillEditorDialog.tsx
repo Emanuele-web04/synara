@@ -3,12 +3,18 @@
 // Layer: Settings UI components
 
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 
-import type { SkillScope } from "@synara/contracts";
+import type { SkillProposal, SkillScope } from "@synara/contracts";
 
 import { ensureNativeApi } from "~/nativeApi";
-import { skillContentQueryOptions, useSkillSubmission } from "~/lib/skillsReactQuery";
+import {
+  createSkill,
+  skillTargetFor,
+  skillContentQueryOptions,
+  useSkillSubmission,
+} from "~/lib/skillsReactQuery";
+import { toastManager } from "~/components/ui/toast";
 import { executionSessionStorage } from "~/lib/hosts/executionStorage";
 import { SettingsSegmentedControl, SettingsSelectControl } from "../SettingControls";
 import { SelectItem } from "~/components/ui/select";
@@ -67,26 +73,37 @@ export function SkillEditorDialog(props: {
   readonly cwd: string | null;
   readonly projectName: string | null;
   readonly onOpenChange: (open: boolean) => void;
-  readonly onCreate: (input: {
-    name: string;
-    description: string;
-    instructions: string;
-  }) => Promise<void>;
-  readonly onSave: (input: { contents: string; expectedVersion: string }) => Promise<void>;
+  readonly proposal?: { id: string; value: SkillProposal };
+  readonly onCreated?: (name: string) => void;
+  readonly onSave?: (input: FileDraft) => Promise<void>;
 }) {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
+  const initial = props.proposal?.value;
   const path = props.entry?.actionCopy?.path ?? null;
   const key =
     "skill-draft:v1:" +
-    JSON.stringify([props.scope, props.scope === "project" ? props.cwd : null, path]);
+    JSON.stringify([
+      props.scope,
+      props.scope === "project" ? props.cwd : null,
+      props.proposal?.id ?? path,
+    ]);
   const [recovered, setRecovered] = useState(() => (props.open ? recoverDraft(key) : null));
-  const [name, setName] = useState(recovered?.name ?? "");
-  const [description, setDescription] = useState(recovered?.description ?? "");
-  const [instructions, setInstructions] = useState(recovered?.instructions ?? "");
+  const [name, setName] = useState(recovered?.name ?? initial?.name ?? "");
+  const [description, setDescription] = useState(
+    recovered?.description ?? initial?.description ?? "",
+  );
+  const [instructions, setInstructions] = useState(
+    recovered?.instructions ?? initial?.instructions ?? "",
+  );
   const [draft, setDraft] = useState<FileDraft | null>(recovered?.draft ?? null);
   const [tab, setTab] = useState<"write" | "preview">("write");
   const [storageFailed, setStorageFailed] = useState(false);
-  const dirty = Boolean(draft || name || description || instructions);
+  const dirty = initial
+    ? name !== initial.name ||
+      description !== initial.description ||
+      instructions !== initial.instructions
+    : Boolean(draft || name || description || instructions);
   const [showValidation, setShowValidation] = useState(false);
   const { saving, error: saveError, setError: setSaveError, submit: save } = useSkillSubmission();
   const pendingDraft = useRef<null | (() => void)>(null);
@@ -146,12 +163,16 @@ export function SkillEditorDialog(props: {
   const validationError = isEdit
     ? null
     : (validateSkillName(name) ?? validateSkillDescription(description));
-  const error = (showValidation && validationError) || saveError;
+  const newer =
+    draft && contentQuery.data && draft.expectedVersion !== contentQuery.data.version
+      ? contentQuery.data
+      : null;
+  const error = (showValidation && validationError) || (!newer && saveError);
   const contents = draft?.contents ?? contentQuery.data?.contents ?? "";
   const canSubmit =
     !saving &&
     (isEdit
-      ? draft !== null && contents.trim().length > 0
+      ? draft !== null && !newer && contents.trim().length > 0
       : name.trim().length > 0 && description.trim().length > 0);
 
   const targetLabel =
@@ -189,9 +210,20 @@ export function SkillEditorDialog(props: {
     if (validationError) return setSaveError(null);
     return save(async () => {
       if (isEdit) {
-        if (draft) await props.onSave(draft);
+        if (!draft || !props.onSave) return;
+        try {
+          await props.onSave(draft);
+        } catch (cause) {
+          await contentQuery.refetch();
+          throw cause;
+        }
       } else {
-        await props.onCreate({ name: name.trim(), description: description.trim(), instructions });
+        await createSkill(queryClient, {
+          target: skillTargetFor(props.scope, props.cwd, name.trim()),
+          contents: source,
+        });
+        toastManager.add({ type: "success", title: t("settings:skillsManager_created") });
+        props.onCreated?.(name.trim());
       }
       persist(true);
       props.onOpenChange(false);
@@ -251,7 +283,7 @@ export function SkillEditorDialog(props: {
                 { value: "preview", label: "settings:skillsManager_render" },
               ]}
             />
-            {!isEdit && !dirty && (
+            {!isEdit && !dirty && !initial && (
               <SettingsSelectControl
                 value={null}
                 valueContent={t("settings:skillsManager_templates")}
@@ -283,10 +315,25 @@ export function SkillEditorDialog(props: {
             )}
             <CopyTextButton text={source} label={t("settings:skillsManager_skillFile")} iconOnly />
           </div>
-          {draft && contentQuery.data && draft.expectedVersion !== contentQuery.data.version && (
-            <p role="status" className="text-ui-sm text-warning">
-              {t("settings:skillsManager_conflict")}
-            </p>
+          {draft && newer && (
+            <div className="space-y-2 rounded-lg border p-3 text-ui-sm">
+              <p role="status">{t("settings:skillsManager_conflict")}</p>
+              <pre className="max-h-40 overflow-auto rounded-md bg-muted p-2 whitespace-pre-wrap break-all">
+                {newer.contents}
+              </pre>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={saving || contentQuery.isFetching}
+                onClick={() => {
+                  setDraft({ contents, expectedVersion: newer.version });
+                  setSaveError(null);
+                  setTab("write");
+                }}
+              >
+                {t("settings:skillsManager_continueDraft")}
+              </Button>
+            </div>
           )}
           {tab === "preview" ? (
             <Suspense fallback={<Skeleton className="h-48" />}>
@@ -382,9 +429,9 @@ export function SkillEditorDialog(props: {
                   return;
                 persist(true);
                 setDraft(null);
-                setName("");
-                setDescription("");
-                setInstructions("");
+                setName(initial?.name ?? "");
+                setDescription(initial?.description ?? "");
+                setInstructions(initial?.instructions ?? "");
                 setRecovered(null);
                 setSaveError(null);
                 setShowValidation(false);

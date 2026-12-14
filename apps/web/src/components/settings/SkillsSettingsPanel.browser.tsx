@@ -17,6 +17,7 @@ import {
 } from "@synara/contracts";
 
 const PROJECT = {
+  kind: "project",
   id: "proj_1",
   cwd: "/Users/test/repo",
   name: "repo",
@@ -166,6 +167,8 @@ const api = {
   dialogs: { confirm: vi.fn(async () => true), pickFolder: vi.fn(async () => null) },
 };
 
+vi.mock("~/hooks/useHandleNewChat", () => ({ useHandleNewChat: () => ({}) }));
+vi.mock("~/hooks/useHandleNewThread", () => ({ useHandleNewThread: () => ({}) }));
 vi.mock("~/nativeApi", () => ({ ensureNativeApi: () => api }));
 vi.mock("~/store", () => ({
   useStore: (selector: (store: { projects: ReadonlyArray<typeof PROJECT> }) => unknown) =>
@@ -179,7 +182,6 @@ vi.mock("~/lib/hosts/workspaceFrame", async (importOriginal) => ({
   readWorkspaceFrame: () => undefined,
 }));
 
-import { skillsQueryKeys } from "~/lib/skillsReactQuery";
 import { serverQueryKeys } from "~/lib/serverReactQuery";
 import { SkillsSettingsPanel } from "./SkillsSettingsPanel";
 
@@ -307,17 +309,13 @@ it("keeps unsaved text and its original version across an external edit", async 
   await page.getByRole("menuitem", { name: /Edit/ }).click();
   await expect.element(editor).toHaveValue("Local edits");
   const source = await api.skills.read();
-  queryClient.setQueryData(skillsQueryKeys.content(null, source.path), {
+  api.skills.read.mockResolvedValueOnce({
     ...source,
     contents: "Changed on disk",
     version: "sha256:new",
   });
-  await vi.waitFor(() =>
-    expect(queryClient.getQueryData(skillsQueryKeys.content(null, source.path))).toMatchObject({
-      version: "sha256:new",
-    }),
-  );
-  await page.getByRole("button", { name: "Save" }).click();
+  const save = page.getByRole("button", { name: "Save" });
+  await save.click();
   await vi.waitFor(() =>
     expect(api.skills.write).toHaveBeenCalledWith({
       target: { scope: "global", relativePath: "alpha" },
@@ -326,6 +324,28 @@ it("keeps unsaved text and its original version across an external edit", async 
     }),
   );
   await expect.element(editor).toHaveValue("Local edits");
+  await expect.element(page.getByText("Changed on disk", { exact: true })).toBeVisible();
+  await expect.element(save).toBeDisabled();
+  await editor.fill("Local edits and disk changes");
+  await page.getByRole("button", { name: "Continue with my draft" }).click();
+  api.skills.read.mockResolvedValueOnce({
+    ...source,
+    contents: "Second external edit",
+    version: "sha256:next",
+  });
+  await save.click();
+  await vi.waitFor(() =>
+    expect(api.skills.write).toHaveBeenLastCalledWith({
+      target: { scope: "global", relativePath: "alpha" },
+      contents: "Local edits and disk changes",
+      expectedVersion: "sha256:new",
+    }),
+  );
+  await expect.element(page.getByText("Second external edit", { exact: true })).toBeVisible();
+  await expect.element(save).toBeDisabled();
+  await page.getByRole("button", { name: "Discard draft" }).click();
+  await expect.element(editor).toHaveValue("Second external edit");
+  expect(api.skills.write).toHaveBeenCalledTimes(2);
 });
 
 it("combines search with filters and previews provider priority without changing settings", async () => {

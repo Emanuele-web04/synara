@@ -259,3 +259,11 @@ export const SkillImportResult = Schema.Struct({
 export type SkillImportResult = typeof SkillImportResult.Type;
 
 export const SkillNamePattern = /^[a-z0-9][a-z0-9-]*$/u;
+
+// A chat proposal contains editable text only. The chat's project determines the destination.
+export const SkillProposal = Schema.Struct({
+  name: TrimmedNonEmptyString.check(Schema.isMaxLength(64), Schema.isPattern(SkillNamePattern)),
+  description: TrimmedNonEmptyString.check(Schema.isMaxLength(4_096)),
+  instructions: TrimmedNonEmptyString.check(Schema.isMaxLength(SKILL_INLINE_MAX_BYTES)),
+});
+export type SkillProposal = typeof SkillProposal.Type;

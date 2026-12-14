@@ -14,9 +14,12 @@ import { ensureNativeApi } from "~/nativeApi";
 import { settleAttempt } from "~/lib/settle";
 import { useStore } from "~/store";
 import { useFocusedChatContext } from "~/focusedChatContext";
+import { useHandleNewChat } from "~/hooks/useHandleNewChat";
+import { useHandleNewThread } from "~/hooks/useHandleNewThread";
+import { useComposerDraftStore } from "~/composerDraftStore";
+import { requestComposerFocus } from "~/composerFocusRequestStore";
 import { readWorkspaceFrame } from "~/lib/hosts/workspaceFrame";
 import {
-  createSkill,
   deleteSkill,
   importSkill,
   invalidateSkillsQueries,
@@ -38,7 +41,7 @@ import { SearchInput } from "~/components/ui/search-input";
 import { SelectItem } from "~/components/ui/select";
 import { Skeleton } from "~/components/ui/skeleton";
 import { toastManager } from "~/components/ui/toast";
-import { DownloadIcon, FolderOpenIcon, PlusIcon, RefreshCwIcon } from "~/lib/icons";
+import { DownloadIcon, FolderOpenIcon, PlusIcon, RefreshCwIcon, SparklesIcon } from "~/lib/icons";
 import { SettingsSegmentedControl, SettingsSelectControl } from "./SettingControls";
 import {
   SettingsCard,
@@ -67,13 +70,17 @@ import { SkillManagerRow } from "./skills/SkillManagerRow";
 import { SkillDetailSheet } from "./skills/SkillDetailSheet";
 import { SkillEditorDialog } from "./skills/SkillEditorDialog";
 import { SkillImportDialog } from "./skills/SkillImportDialog";
-import { relativeSkillPath, skillContentFor } from "./skills/skillEditor";
+import { relativeSkillPath } from "./skills/skillEditor";
 import { useTranslation } from "~/i18n";
 
 export function SkillsSettingsPanel() {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const projects = useStore((store) => store.projects);
+  const allProjects = useStore((store) => store.projects);
+  const projects = allProjects.filter((project) => project.kind === "project");
+  const { handleNewChat } = useHandleNewChat();
+  const { handleNewThread } = useHandleNewThread();
+  const [starting, setStarting] = useState(false);
   const focused = useFocusedChatContext();
   const [scope, setScope] = useState<"global" | "project">("global");
   const [selectedProjectCwd, setSelectedProjectCwd] = useState<string | null>(null);
@@ -208,12 +215,33 @@ export function SkillsSettingsPanel() {
       });
   };
 
-  const handleCreate = async (input: Parameters<typeof skillContentFor>[0]) => {
-    await createSkill(queryClient, {
-      target: skillTargetFor(scope, scopeCwd, input.name),
-      contents: skillContentFor(input),
-    });
-    toastManager.add({ type: "success", title: t("settings:skillsManager_created") });
+  const startCreator = async () => {
+    if (starting) return;
+    setStarting(true);
+    await settleAttempt(
+      async () => {
+        const result =
+          scope === "global"
+            ? await handleNewChat({ fresh: true })
+            : {
+                ok: true as const,
+                threadId:
+                  selectedProject && (await handleNewThread(selectedProject.id, { fresh: true })),
+              };
+        if (!result.ok) throw new Error(result.error);
+        if (!result.threadId) return;
+        const store = useComposerDraftStore.getState();
+        if (store.draftsByThreadId[result.threadId]?.prompt) return;
+        const goal =
+          scope === "global"
+            ? t("settings:skillsManager_creatorGlobal")
+            : t("settings:skillsManager_creatorProject");
+        store.setPrompt(result.threadId, goal + " " + t("settings:skillsManager_creatorPrompt"));
+        requestComposerFocus(result.threadId);
+      },
+      () => toastManager.add({ type: "error", title: t("chat:unableToPrepareANewChat") }),
+      () => setStarting(false),
+    );
   };
 
   const handleSave = async (input: { contents: string; expectedVersion: string }) => {
@@ -351,19 +379,6 @@ export function SkillsSettingsPanel() {
               ))}
             </SettingsSelectControl>
           ) : null}
-          <div className="flex-1" />
-          <Button
-            size="sm"
-            variant="default"
-            onClick={() => setEditor({ mode: "create", entry: null })}
-          >
-            <PlusIcon className="size-4" />
-            {t("settings:skillsManager_add")}
-          </Button>
-          <Button size="sm" variant="outline" onClick={() => setImportOpen(true)}>
-            <DownloadIcon className="size-4" />
-            {t("settings:skillsManager_import")}
-          </Button>
           <Button
             size="sm"
             variant="ghost"
@@ -379,6 +394,28 @@ export function SkillsSettingsPanel() {
           >
             <RefreshCwIcon className={inventoryQuery.isFetching ? "animate-spin" : undefined} />
           </IconButton>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            size="sm"
+            disabled={starting || (scope === "project" && !selectedProject)}
+            onClick={startCreator}
+          >
+            <SparklesIcon className="size-4" />
+            {t("settings:skillsManager_createWithAgent")}
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => setEditor({ mode: "create", entry: null })}
+          >
+            <PlusIcon className="size-4" />
+            {t("settings:skillsManager_add")}
+          </Button>
+          <Button size="sm" variant="outline" onClick={() => setImportOpen(true)}>
+            <DownloadIcon className="size-4" />
+            {t("settings:skillsManager_import")}
+          </Button>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <div className="min-w-0 flex-[1_1_14rem]">
@@ -772,7 +809,6 @@ export function SkillsSettingsPanel() {
         onOpenChange={(open) => {
           if (!open) setEditor(null);
         }}
-        onCreate={handleCreate}
         onSave={handleSave}
       />
 

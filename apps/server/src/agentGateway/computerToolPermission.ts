@@ -231,6 +231,7 @@ const SYNARA_GATEWAY_OWNED_TOOL_NAMES = [
   "synara_unlink_thread_pull_request",
   "synara_set_thread_archived",
   "synara_set_thread_goal",
+  "synara_propose_skill",
   // Secret requests (secretTools.ts)
   "synara_request_secret",
   // Thread diagnostics (threadDiagnosticTools.ts)

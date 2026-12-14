@@ -31,6 +31,9 @@ import {
   CANVAS_TURN_ACTIVITY_KIND,
   EventId,
   SYNARA_GATEWAY_MAX_THREADS_PER_OPERATION,
+  SkillProposal,
+  SkillNamePattern,
+  SKILL_INLINE_MAX_BYTES,
   MessageId,
   ProjectId,
   THREAD_GOAL_MAX_CHARS,
@@ -52,7 +55,7 @@ import { runtimeModeEscalatesPrivilege } from "@synara/shared/runtimeMode";
 import { INLINE_VISUALS_BETA_FEATURE } from "@synara/shared/betaFeatures";
 import { pullRequestLinkKey, visiblePullRequestLinks } from "@synara/shared/threadPullRequestLinks";
 import { deriveProviderInstances, isProviderKind } from "@synara/shared/providerInstances";
-import { Effect, Layer, Option, Queue, Stream } from "effect";
+import { Effect, Layer, Option, Queue, Schema, Stream } from "effect";
 
 import { GitCore } from "../../git/Services/GitCore.ts";
 import { GitManager } from "../../git/Services/GitManager.ts";
@@ -1320,6 +1323,55 @@ export const makeAgentGateway = Effect.gen(function* () {
       }).pipe(Effect.catch((error) => Effect.succeed(mcpToolResultError(errorText(error))))),
   };
 
+  const proposeSkill: ToolEntry = {
+    requiredCapability: "thread:write",
+    requiresActiveTurn: true,
+    definition: {
+      name: "synara_propose_skill",
+      description:
+        "Draft a reusable skill for review in this chat. Ask about missing requirements first. Supply a short trigger description and complete Markdown instructions without frontmatter. The user can edit and save it to this project or, in a home chat, this computer. This only proposes a draft. Never include secrets.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          name: { type: "string", pattern: SkillNamePattern.source, maxLength: 64 },
+          description: { type: "string", maxLength: 4096 },
+          instructions: { type: "string", maxLength: SKILL_INLINE_MAX_BYTES },
+        },
+        required: ["name", "description", "instructions"],
+        additionalProperties: false,
+      },
+      annotations: { title: "Propose a Synara skill", ...WRITE_TOOL_ANNOTATIONS },
+    },
+    handler: (args, context) =>
+      Effect.gen(function* () {
+        const draft = Schema.decodeUnknownOption(SkillProposal)(args);
+        if (Option.isNone(draft)) {
+          return mcpToolResultError(
+            "Provide a short lowercase skill name, description and instructions within the tool limits.",
+          );
+        }
+        const id = randomUUID();
+        const createdAt = isoNow();
+        yield* context.assertCallerTurnActive();
+        yield* orchestrationEngine.dispatch({
+          type: "thread.activity.append",
+          commandId: CommandId.makeUnsafe(`agent:${id}:skill-proposal`),
+          threadId: ThreadId.makeUnsafe(context.callerThreadId),
+          activity: {
+            id: EventId.makeUnsafe(`skill-proposal:${id}`),
+            kind: "skill.proposed",
+            tone: "info",
+            summary: `Proposed skill: ${draft.value.name}`,
+            createdAt,
+            turnId: null,
+            payload: draft.value,
+          },
+          createdAt,
+        });
+        return mcpToolResultJson({ status: "awaiting_user_review", name: draft.value.name });
+      }).pipe(Effect.catch((error) => Effect.succeed(mcpToolResultError(errorText(error))))),
+  };
+
   const automationTools = makeAgentGatewayAutomationTools({
     automationService,
     requireThreadShell,
@@ -1959,6 +2011,7 @@ export const makeAgentGateway = Effect.gen(function* () {
       unlinkThreadPullRequest,
       setThreadArchived,
       setThreadGoal,
+      proposeSkill,
       ...secretTools,
       ...automationTools,
       ...connectorTools,

@@ -30,6 +30,13 @@ to the selected copy.
 
 ## Write and recover drafts
 
+Choose **This computer** or select a project, then choose **Create with agent**.
+Describe your workflow in the new chat and send the draft when ready. For example,
+ask for release notes grouped by audience with a link for each change. Agents with
+`synara_propose_skill` can put a draft in the chat. Choose **Review skill**,
+check the destination, edit the instructions and choose **Save**. Each proposal
+keeps its own draft. If the agent can only return text, use **Add skill**.
+
 **Add skill** starts a blank file. Choose **Start from template** before typing
 to start with a code review, debugging, or handoff checklist. **Write** edits the
 skill and **Preview** renders its Markdown body without fetching images or
@@ -38,8 +45,9 @@ opening links. The copy button copies the full source including frontmatter.
 **Keep draft** and Escape keep unsaved text in this tab's session storage.
 Reopen the same file or choose **Add skill** in the same scope to resume after
 a reload. There is one new-skill draft per scope and one edit draft per file.
-Saving or confirming **Discard draft** clears the draft. If the disk version
-changed, copy your draft before discarding it and reopening the current file.
+If the file changed on disk, the editor shows the new version above your draft.
+Copy changes you want to keep into your draft, choose **Continue with my draft**,
+then **Save**. Choose **Discard draft** and confirm to use the disk version.
 Save your work to disk before closing the tab.
 
 ## What it scans
