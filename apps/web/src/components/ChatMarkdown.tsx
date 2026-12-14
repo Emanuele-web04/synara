@@ -1446,7 +1446,6 @@ interface AsyncShikiCodeBlockProps {
   code: string;
   themeName: DiffThemeName;
   isStreaming: boolean;
-  defaultWrapCode: boolean;
   sourceOffset: number;
   fallback: ReactNode;
 }
