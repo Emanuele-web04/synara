@@ -332,11 +332,14 @@ const make = Effect.gen(function* () {
   const listProfilesCached = () =>
     Effect.gen(function* () {
       if (knownHasProfiles === false) return [] as readonly MateProfileRecord[];
-      const profiles = yield* repository
-        .listProfiles()
-        .pipe(Effect.orElseSucceed(() => [] as readonly MateProfileRecord[]));
-      knownHasProfiles = profiles.length > 0;
-      return profiles;
+      return yield* repository.listProfiles().pipe(
+        Effect.tap((profiles) =>
+          Effect.sync(() => {
+            knownHasProfiles = profiles.length > 0;
+          }),
+        ),
+        Effect.orElseSucceed(() => [] as readonly MateProfileRecord[]),
+      );
     });
   /** Ends each open SynMate stream on a host that requires Alto; one entry per stream. */
   const openStreamRevokers = new Set<() => void>();

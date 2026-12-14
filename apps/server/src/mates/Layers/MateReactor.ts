@@ -143,13 +143,11 @@ const make = Effect.gen(function* () {
     yield* Effect.forever(
       Effect.gen(function* () {
         const active = yield* mates.hasActiveProfiles();
-        if (active) {
-          yield* mates.shipFinishedTasks();
-          yield* mates.evaluateDelegations({});
-          // Then the word a mate owes for its own tasks, once delegations had their turn.
-          yield* mates.evaluateOwnTasks();
-        }
-        yield* sleepOrWake(nextSweepDelayMs(active, SWEEP_INTERVAL_MS), wakeSweep);
+        if (active) yield* mates.shipFinishedTasks();
+        // Settlement records completed work even when access has lapsed.
+        yield* mates.evaluateDelegations({});
+        if (active) yield* mates.evaluateOwnTasks();
+        yield* sleepOrWake(SWEEP_INTERVAL_MS, wakeSweep);
       }),
     ).pipe(Effect.forkScoped);
     // Memory capture calls a model, so it sweeps on its own fiber: a slow review never holds up

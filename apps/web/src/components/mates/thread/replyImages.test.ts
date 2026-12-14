@@ -81,6 +81,20 @@ describe("splitReplyImages", () => {
     expect(split.images.map((image) => image.src)).toEqual(["/tmp/actual.png"]);
   });
 
+  it("leaves a fenced example beginning on a list item inside the reply", () => {
+    const code = ["- ```md", "  ![Example](/tmp/example.png)", "  ```"].join("\n");
+    const split = splitReplyImages(`${code}\n\n![Actual](/tmp/actual.png)`);
+    expect(split.text).toBe(code);
+    expect(split.images.map((image) => image.src)).toEqual(["/tmp/actual.png"]);
+  });
+
+  it("keeps a table image when the remaining columns are implicit", () => {
+    const table = ["Before | After", "--- | ---", "![Cell](/tmp/cell.png)"].join("\n");
+    const split = splitReplyImages(`${table}\n\n![Summary](/tmp/summary.png)`);
+    expect(split.text).toBe(table);
+    expect(split.images.map((image) => image.src)).toEqual(["/tmp/summary.png"]);
+  });
+
   it("does not let a 4-space indented fence swallow later images", () => {
     const reply = "    ```md\n    ![Indented](/tmp/indented.png)\n\n![After](/tmp/after.png)";
     const split = splitReplyImages(reply);

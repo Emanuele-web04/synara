@@ -11,6 +11,10 @@
 // Layer: SynMate thread logic
 // Exports: splitReplyImages, ReplyImage, ReplyImages
 
+import type { Nodes } from "mdast";
+import { fromMarkdown } from "mdast-util-from-markdown";
+import { gfmTableFromMarkdown } from "mdast-util-gfm-table";
+import { gfmTable } from "micromark-extension-gfm-table";
 import { decodeString } from "micromark-util-decode-string";
 
 import {
@@ -222,95 +226,23 @@ function removeFromLine(line: string, found: readonly Found[]): string {
   return result + line.slice(cursor);
 }
 
-const FENCE_OPEN = /^(?:[ \t]*>[ \t]?)*[ \t]*(`{3,}|~{3,})/;
-const INDENTED_CODE = /^(?:[ \t]*>[ \t]?)*(?: {4}|\t)/;
-const GFM_TABLE_DELIMITER =
-  /^(?:[ \t]*>[ \t]?)*[ \t]*\|?[ \t]*:?-{1,}:?[ \t]*(?:\|[ \t]*:?-{1,}:?[ \t]*)+\|?[ \t]*$/;
-
-/**
- * Single-pass O(N) line classifier for fenced code blocks (including inside quotes/lists),
- * indented code blocks, and GFM tables (with or without leading pipes) — avoids running a full
- * mdast/micromark parse on every streamed Mate reply.
- */
-function markdownProtectedLines(lines: readonly string[]): ReadonlySet<number> | null {
-  let protectedSet: Set<number> | null = null;
-  const mark = (index: number) => {
-    protectedSet ??= new Set<number>();
-    protectedSet.add(index);
+// Match ChatText's code and GFM table boundaries before the line scanner extracts pictures.
+function markdownProtectedLines(text: string): ReadonlySet<number> | null {
+  if (!/`{3,}|~{3,}| {4}|\t|\|/.test(text)) return null;
+  const lines = new Set<number>();
+  const visit = (node: Nodes) => {
+    if ((node.type === "code" || node.type === "table") && node.position) {
+      for (let index = node.position.start.line - 1; index < node.position.end.line; index++) {
+        lines.add(index);
+      }
+    } else if ("children" in node) {
+      for (const child of node.children) visit(child);
+    }
   };
-
-  let fenceChar: "`" | "~" | null = null;
-  let fenceLen = 0;
-  let prevBlank = true;
-  let inIndentedCode = false;
-
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i]!;
-    const strippedQuote = line.replace(/^(?:[ \t]*>[ \t]?)+/, "");
-    const isBlank = strippedQuote.trim().length === 0;
-
-    if (fenceChar !== null) {
-      mark(i);
-      const closeMatch = new RegExp(`^[ \\t]*${fenceChar}{${fenceLen},}[ \\t]*$`).exec(
-        strippedQuote,
-      );
-      if (closeMatch) {
-        fenceChar = null;
-        fenceLen = 0;
-      }
-      prevBlank = false;
-      inIndentedCode = false;
-      continue;
-    }
-
-    // Indented code (4 spaces or tab after a blank line) takes precedence over fences in CommonMark
-    // so an indented example like `    ```md` does not open an unclosed fenced block.
-    if (!isBlank && (prevBlank || inIndentedCode) && INDENTED_CODE.test(line)) {
-      mark(i);
-      inIndentedCode = true;
-      prevBlank = false;
-      continue;
-    }
-    inIndentedCode = false;
-
-    const openMatch = FENCE_OPEN.exec(line);
-    if (openMatch) {
-      const marker = openMatch[1]!;
-      const rest = line.slice(openMatch[0].length);
-      // Backtick info strings cannot contain backticks (CommonMark).
-      if (marker[0] !== "`" || !rest.includes("`")) {
-        fenceChar = marker[0] as "`" | "~";
-        fenceLen = marker.length;
-        mark(i);
-        prevBlank = false;
-        continue;
-      }
-    }
-
-    // GFM table: header row containing `|` followed by a delimiter row.
-    if (
-      !isBlank &&
-      line.includes("|") &&
-      i + 1 < lines.length &&
-      GFM_TABLE_DELIMITER.test(lines[i + 1]!)
-    ) {
-      mark(i);
-      mark(i + 1);
-      i += 1;
-      while (i + 1 < lines.length) {
-        const next = lines[i + 1]!;
-        if (next.trim().length === 0 || !next.includes("|")) break;
-        i += 1;
-        mark(i);
-      }
-      prevBlank = false;
-      continue;
-    }
-
-    prevBlank = isBlank;
-  }
-
-  return protectedSet;
+  visit(
+    fromMarkdown(text, { extensions: [gfmTable()], mdastExtensions: [gfmTableFromMarkdown()] }),
+  );
+  return lines;
 }
 
 /**
@@ -335,7 +267,7 @@ export function splitReplyImages(
   const mayHavePictures = text.includes("](");
   const lines = mayHavePictures ? text.split("\n") : [];
   const kept: string[] = [];
-  const protectedLines = mayHavePictures ? markdownProtectedLines(lines) : null;
+  const protectedLines = mayHavePictures ? markdownProtectedLines(text) : null;
   let dropped = false;
   for (const [index, line] of lines.entries()) {
     if (protectedLines?.has(index)) {

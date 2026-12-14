@@ -180,8 +180,9 @@ async function showSystemThreadNotification(
   const { body, title } = copy;
   const senderIcon = async () => {
     if (!sender) return null;
-    const { mateNotificationIcon } = await import("../components/mates/kit/mascotNotificationIcon");
-    return mateNotificationIcon(sender);
+    return import("../components/mates/kit/mascotNotificationIcon")
+      .then(({ mateNotificationIcon }) => mateNotificationIcon(sender))
+      .catch(() => null);
   };
 
   if (window.desktopBridge) {

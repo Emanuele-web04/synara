@@ -148,7 +148,7 @@ import {
   isFoldedWorkEntryChunk,
   chunkCollapsedTurnItems,
   computeStableMessagesTimelineRows,
-  deriveMessagesTimelineRows,
+  deriveMessagesTimelineRowsIncremental,
   formatTurnHeaderLabel,
   inlineWorkGroupListEntries,
   isPinnedSubagentRunEntry,
@@ -165,6 +165,7 @@ import {
   resolveLiveTailClaim,
   standaloneWorkGroupListEntries,
   synaraThreadCreationsOf,
+  type MessagesTimelineRowsCache,
   type MessagesTimelineRowsInput,
   type StableMessagesTimelineRowsState,
   type TurnTiming,
@@ -962,7 +963,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       inlineVisualOwners,
     ],
   );
-  const rows = useTimelineRows(rowsInput);
+  const rows = useTimelineRows(rowsInput, heightCacheScope);
   const canRenderForkSourceDivider = forkSource !== null && onOpenThread !== undefined;
   const forkSourceDivider = useMemo(
     () =>
@@ -3512,25 +3513,39 @@ type SettledTurnCollapseTimer = {
 
 // Derives the transcript's rows, then reuses stable row references so a streaming
 // update only forces React work for rows whose visible content changed.
-function useTimelineRows(input: MessagesTimelineRowsInput): MessagesTimelineRow[] {
-  const stableRowsRef = useRef<StableMessagesTimelineRowsState>({
-    byId: new Map<string, MessagesTimelineRow>(),
-    result: [],
+function useTimelineRows(
+  input: MessagesTimelineRowsInput,
+  scopeKey: string | undefined,
+): MessagesTimelineRow[] {
+  const rowsCacheRef = useRef<TimelineRowsCache>({
+    derivation: null,
+    stable: { byId: new Map<string, MessagesTimelineRow>(), result: [] },
   });
 
-  return useMemo(() => reconcileTimelineRows(stableRowsRef, input), [input]);
+  return useMemo(() => reconcileTimelineRows(rowsCacheRef, input, scopeKey), [input, scopeKey]);
 }
 
-// Reconciling against the previous stable state reads and rewrites the ref
-// during the memo, which the compiler rejects; keeping it in a module helper
-// (module functions aren't compiled) holds that cost to this hook.
+type TimelineRowsCache = {
+  derivation: MessagesTimelineRowsCache | null;
+  stable: StableMessagesTimelineRowsState;
+};
+
+// The derivation caches and the previous-state reconciliation both read and
+// rewrite their ref during the memo, which the compiler rejects; keeping them in
+// one module helper (module functions aren't compiled) holds that cost to this
+// hook. The prefix cache lives beside the rows it produced, so a thread switch —
+// a new scope or a remount — drops it, and the derivation re-validates every
+// input the prefix was built from before reusing a single row.
 function reconcileTimelineRows(
-  stableRowsRef: RefObject<StableMessagesTimelineRowsState>,
+  rowsCacheRef: RefObject<TimelineRowsCache>,
   input: MessagesTimelineRowsInput,
+  scopeKey: string | undefined,
 ): MessagesTimelineRow[] {
-  const nextRows = deriveMessagesTimelineRows(input);
-  const stable = computeStableMessagesTimelineRows(nextRows, stableRowsRef.current);
-  stableRowsRef.current = stable;
+  const cache = rowsCacheRef.current;
+  const derivation = deriveMessagesTimelineRowsIncremental(input, cache.derivation, scopeKey);
+  const stable = computeStableMessagesTimelineRows(derivation.rows, cache.stable);
+  cache.derivation = derivation.cache;
+  cache.stable = stable;
   return stable.result;
 }
 
