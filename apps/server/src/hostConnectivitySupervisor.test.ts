@@ -146,6 +146,55 @@ describe("superviseHostConnectivity", () => {
     await supervisor.stop();
   });
 
+  it("does not start a replacement when shutdown crosses key rotation", async () => {
+    const dir = await tempDir();
+    await writeAccountCredentials(dir, LINKED);
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const stop = vi.fn(async () => {
+      entered.resolve();
+      await release.promise;
+    });
+    const start = vi.fn(async () => stop);
+    const supervisor = await superviseHostConnectivity({ baseDir: dir, start, debounceMs: 60_000 });
+    cleanups.push(() => supervisor.stop());
+    await writeAccountCredentials(dir, { ...LINKED, hostKeyGeneration: 2 });
+    const rotating = supervisor.reconcile();
+    await entered.promise;
+    const shutdown = supervisor.stop();
+    release.resolve();
+    await Promise.all([rotating, shutdown]);
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(stop).toHaveBeenCalledTimes(1);
+  });
+
+  it("shares concurrent shutdown and retains a late connector when teardown fails", async () => {
+    const dir = await tempDir();
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const stop = vi.fn(async () => {}).mockRejectedValueOnce(new Error("still running"));
+    const supervisor = await superviseHostConnectivity({
+      baseDir: dir,
+      debounceMs: 60_000,
+      start: async () => {
+        entered.resolve();
+        await release.promise;
+        return stop;
+      },
+    });
+    cleanups.push(() => supervisor.stop());
+    await writeAccountCredentials(dir, LINKED);
+    const connecting = supervisor.reconcile();
+    await entered.promise;
+    const shutdown = Promise.allSettled([supervisor.stop(), supervisor.stop()]);
+    release.resolve();
+    await connecting;
+    expect((await shutdown).map((result) => result.status)).toEqual(["rejected", "rejected"]);
+    expect(stop).toHaveBeenCalledTimes(1);
+    await supervisor.stop();
+    expect(stop).toHaveBeenCalledTimes(2);
+  });
+
   it("retries a failed start on the next reconcile and stops the active one on stop()", async () => {
     const dir = await tempDir();
     await writeAccountCredentials(dir, LINKED);

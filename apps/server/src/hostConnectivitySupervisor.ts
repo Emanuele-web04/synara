@@ -80,6 +80,7 @@ export async function superviseHostConnectivity(
   let activeKey: string | undefined;
   let activeStop: (() => void | Promise<void>) | undefined;
   let stopped = false;
+  let stopping: Promise<void> | undefined;
   // The account refusing a link (403) does not change between polls or with a
   // token renewal, so the same link retries only after a jittered backoff. A
   // changed link retries at once.
@@ -130,6 +131,7 @@ export async function superviseHostConnectivity(
           : "Host unlinked; stopping host connectivity.",
       );
       await stopActive();
+      if (stopped) return;
     }
     if (!key) {
       clearRefusal();
@@ -138,14 +140,14 @@ export async function superviseHostConnectivity(
     try {
       const stop = await options.start();
       clearRefusal();
-      if (stopped) {
-        await stop();
-        return;
-      }
+      // Shutdown waits for this pass and owns any late connector. Keep its
+      // stop handle until teardown succeeds, including on a subsequent retry.
       activeStop = stop;
+      if (stopped) return;
       activeKey = key;
       log("Host connectivity started.");
     } catch (error) {
+      if (stopped) return;
       const refusal = findAccountApiError(error);
       if (refusal?.status === 403) {
         const subscriptionRequired = refusal.code === "subscription_required";
@@ -269,8 +271,12 @@ export async function superviseHostConnectivity(
       clearInterval(poll);
       watcher?.close();
       identityWatcher?.close();
-      await inFlight;
-      await stopActive();
+      stopping ??= Promise.resolve(inFlight)
+        .then(stopActive)
+        .finally(() => {
+          stopping = undefined;
+        });
+      await stopping;
     },
   };
 }
