@@ -14,6 +14,7 @@ import {
 
 import type { Space } from "~/types";
 import { t } from "~/i18n";
+import { DEFAULT_PROJECT_ICON } from "./projectAppearance";
 
 /**
  * Void is not a stored Space, so its name and icon are defaults here rather than a row.
@@ -22,11 +23,11 @@ import { t } from "~/i18n";
  * these constants.
  */
 export const DEFAULT_VOID_SPACE_NAME = "Unassigned";
-export const DEFAULT_VOID_SPACE_ICON = "black-hole";
+export const DEFAULT_VOID_SPACE_ICON = DEFAULT_PROJECT_ICON;
 /** Fallback for a Space whose icon is unknown, and what the editor opens on. */
 export const DEFAULT_SPACE_ICON: SpaceIconName = "bag";
 
-/** Void may also wear its own black hole, which is not part of the curated Space set. */
+/** Projects outside a Space use the standard folder unless customized. */
 export type VoidSpaceIconName = SpaceIconName | typeof DEFAULT_VOID_SPACE_ICON;
 
 export interface VoidSpacePresentation {
@@ -45,10 +46,7 @@ export function isVoidSpaceIconName(value: string): value is VoidSpaceIconName {
   );
 }
 
-/**
- * Narrows an icon that may be Void's to one a stored Space can hold. Only reachable if a
- * caller hands a Void icon to a Space; the Space editor never offers the black hole.
- */
+/** The project folder is a presentation option only, outside the stored Space icon set. */
 export function toSpaceIconName(icon: VoidSpaceIconName): SpaceIconName {
   return icon === DEFAULT_VOID_SPACE_ICON ? DEFAULT_SPACE_ICON : icon;
 }
@@ -125,7 +123,7 @@ export function orderedSpaceIdsForPicker(
   return [activeSpaceId, ...rest];
 }
 
-/** Groups any project-shaped list by Space, dropping empty groups. */
+/** Pickers put the active Space first. The sidebar keeps every parent in user order. */
 export function groupItemsBySpace<T>(
   input: {
     items: ReadonlyArray<T>;
@@ -133,6 +131,7 @@ export function groupItemsBySpace<T>(
     activeSpaceId: SpaceId | null;
     allProjects?: boolean;
     spacesEnabled?: boolean;
+    sidebar?: boolean;
     spaceIdOf: (item: T) => SpaceId | null;
     /** How the unfiled group presents itself; defaults to the built-in "Void". */
     voidSpace?: VoidSpacePresentation;
@@ -153,10 +152,9 @@ export function groupItemsBySpace<T>(
     else itemsBySpaceId.set(spaceId, [item]);
   }
 
-  const orderedSpaceIds = orderedSpaceIdsForPicker(
-    spaces,
-    input.allProjects ? null : activeSpaceId,
-  );
+  const orderedSpaceIds = input.sidebar
+    ? [...spaces.map((space) => space.id), null]
+    : orderedSpaceIdsForPicker(spaces, input.allProjects ? null : activeSpaceId);
   // An item can point at a space the snapshot has not caught up with (a delete still in
   // flight). Grouping strictly by known spaces would drop it from the list entirely, so
   // stragglers get their own trailing group rather than disappearing.
@@ -167,7 +165,7 @@ export function groupItemsBySpace<T>(
 
   return [...orderedSpaceIds, ...orphanSpaceIds].flatMap((spaceId) => {
     const groupItems = itemsBySpaceId.get(spaceId);
-    if (!groupItems) return [];
+    if (!groupItems && !input.sidebar) return [];
     const isActive = !input.allProjects && spaceId === activeSpaceId;
     const name = spaceDisplayName(spaceId, spaces, voidSpace, translate);
     return [
@@ -177,7 +175,7 @@ export function groupItemsBySpace<T>(
         icon: spaceDisplayIcon(spaceId, spaces, voidSpace),
         isActive,
         label: isActive ? translate("workspace:activeSpaceLabel", { name }) : name,
-        items: groupItems,
+        items: groupItems ?? [],
         key: spaceKey(spaceId),
       } satisfies SpaceGroup<T>,
     ];

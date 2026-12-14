@@ -3,11 +3,12 @@ import { expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
-import { DEFAULT_VOID_SPACE } from "~/lib/spaceGrouping";
+import { DEFAULT_VOID_SPACE, groupItemsBySpace } from "~/lib/spaceGrouping";
 import type { Space } from "~/types";
 import {
   PROJECT_SPACE_DRAG_MIME,
   REMOTE_PROJECT_SPACE_DRAG_MIME,
+  SpaceProjectHeader,
   SpaceSwitcher,
 } from "./SpaceSwitcher";
 
@@ -40,18 +41,6 @@ function fixture() {
   };
 }
 
-it("identifies the active Space and updates the project count", async () => {
-  const props = fixture();
-  const view = await render(
-    <SpaceSwitcher {...props} allProjects={false} activeSpaceId={spaces[1]!.id} projectCount={2} />,
-  );
-  const trigger = page.getByRole("button", { name: "Spaces, Work" });
-  await expect.element(trigger).toHaveTextContent("Space · 2 projects");
-  await view.rerender(
-    <SpaceSwitcher {...props} allProjects={false} activeSpaceId={spaces[1]!.id} projectCount={1} />,
-  );
-  await expect.element(trigger).toHaveTextContent("Space · 1 project");
-});
 it("offers the first space without requiring a project or an existing space", async () => {
   const props = fixture();
   await render(<SpaceSwitcher {...props} spaces={[]} />);
@@ -82,25 +71,37 @@ it("keeps all projects separate from unassigned and waits for keyboard activatio
   await expect.element(button).toHaveFocus();
 });
 
-it("opens on a project drag and accepts both local and remote drops without switching spaces", async () => {
+it("accepts local and remote drops on the parent without switching spaces", async () => {
   const props = fixture();
-  await render(<SpaceSwitcher {...props} />);
-  const trigger = page.getByRole("button", { name: /All projects/ });
+  const groups = groupItemsBySpace({ ...props, items: [], sidebar: true, spaceIdOf: () => null });
+  await render(
+    <>
+      {groups.map((group) => (
+        <SpaceProjectHeader
+          key={group.key}
+          {...props}
+          group={group}
+          expanded
+          onToggle={vi.fn()}
+          onAddProject={vi.fn()}
+        />
+      ))}
+    </>,
+  );
   for (const [type, payload, name] of [
     [PROJECT_SPACE_DRAG_MIME, JSON.stringify({ projectId: "local" }), "Work"],
-    [REMOTE_PROJECT_SPACE_DRAG_MIME, "remote:project", "Unassigned"],
+    [REMOTE_PROJECT_SPACE_DRAG_MIME, "remote:project", "Projects"],
   ] as const) {
     const dataTransfer = new DataTransfer();
     dataTransfer.setData(type, payload);
     const drag = (event: string) =>
       new DragEvent(event, { bubbles: true, cancelable: true, dataTransfer });
-    trigger.element().dispatchEvent(drag("dragenter"));
-    const target = page.getByRole("menuitemradio", { name });
+    const target = page.getByRole("button", { name, exact: true });
     await expect.element(target).toBeVisible();
     target.element().dispatchEvent(drag("dragenter"));
     expect(target.element().dispatchEvent(drag("dragover"))).toBe(false);
     target.element().dispatchEvent(drag("drop"));
-    await expect.element(trigger).toHaveAttribute("aria-expanded", "false");
+    await expect.element(target).toHaveAttribute("aria-expanded", "true");
   }
   expect(props.onDropProject).toHaveBeenCalledWith("local", "work");
   expect(props.onDropRemoteProject).toHaveBeenCalledWith("remote:project", null);

@@ -4,7 +4,7 @@
 import { useDroppable } from "@dnd-kit/core";
 import { arrayMove } from "@dnd-kit/sortable";
 import type { ProjectId, SpaceId } from "@synara/contracts";
-import { useEffect, useRef, useState, type DragEvent, type ComponentProps } from "react";
+import { useRef, useState, type DragEvent } from "react";
 
 import { useTranslation } from "~/i18n";
 import {
@@ -22,7 +22,7 @@ import {
   DEFAULT_VOID_SPACE,
   resolveActiveSpaceId,
   spaceDisplayName,
-  spaceDisplayIcon,
+  type SpaceGroup,
   spaceKey,
   type VoidSpacePresentation,
 } from "~/lib/spaceGrouping";
@@ -30,6 +30,8 @@ import { cn } from "~/lib/utils";
 
 import type { Space } from "~/types";
 import { ComposerPickerMenuPopup } from "./chat/ComposerPickerMenuPopup";
+import { SidebarIconButton } from "./SidebarIconButton";
+import { DisclosureChevron } from "./ui/DisclosureChevron";
 import { SpaceIcon } from "./SpaceIcon";
 import { Dialog, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "./ui/dialog";
 import { IconButton } from "./ui/icon-button";
@@ -80,7 +82,7 @@ const SPACE_ACTIVITY_LABEL = {
 
 interface SpaceSwitcherProps {
   spaces: ReadonlyArray<Space>;
-  projectCount?: number;
+  sectionHeader?: boolean;
   activeSpaceId: SpaceId | null;
   allProjects: boolean;
   activityBySpaceId: ReadonlyMap<SpaceId | null, SpaceActivityTone>;
@@ -93,115 +95,104 @@ interface SpaceSwitcherProps {
   onReorder: (orderedSpaceIds: ReadonlyArray<SpaceId>, movedSpaceId: SpaceId) => void;
   onEditVoid: () => void;
   onResetVoid: () => void;
-  onDropProject: (projectId: ProjectId, spaceId: SpaceId | null) => void;
-  onDropRemoteProject: (key: string, spaceId: SpaceId | null) => void;
   jumpShortcutLabelForTab?: (tabIndex: number) => string | null;
 }
 
-function SpaceDropChoice({
-  spaceId,
-  className,
-  ...props
-}: ComponentProps<typeof MenuRadioItem> & { spaceId: SpaceId | null }) {
+export function SpaceProjectHeader(props: {
+  group: SpaceGroup<unknown>;
+  expanded: boolean;
+  onToggle: () => void;
+  onAddProject: () => void;
+  onDropProject: (projectId: ProjectId, spaceId: SpaceId | null) => void;
+  onDropRemoteProject: (key: string, spaceId: SpaceId | null) => void;
+}) {
+  const { t } = useTranslation();
+  const { group, expanded } = props;
   const { setNodeRef, isOver } = useDroppable({
-    id: "space:" + spaceKey(spaceId),
-    data: { spaceId },
+    id: "space:" + group.key,
+    data: { spaceId: group.spaceId },
   });
+  const [dragging, setDragging] = useState(false);
+  const add = t("workspace:sections_addProject");
+  const label = group.spaceId === null ? t("workspace:sections_projects") : group.name;
   return (
-    <MenuRadioItem
-      {...props}
+    <div
       ref={setNodeRef}
-      className={cn(className, isOver && "bg-foreground/10 ring-1 ring-ring ring-inset")}
-    />
+      className={cn(
+        "flex min-w-0 items-center rounded-lg pe-1 hover:bg-sidebar-accent",
+        group.isActive && "bg-sidebar-accent",
+        (isOver || dragging) && "bg-foreground/10 ring-1 ring-ring ring-inset",
+      )}
+      onDragOver={(event) => {
+        if (!isProjectDrag(event)) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "move";
+        setDragging(true);
+      }}
+      onDragLeave={(event) => {
+        if (
+          event.relatedTarget instanceof Node &&
+          event.currentTarget.contains(event.relatedTarget)
+        )
+          return;
+        setDragging(false);
+      }}
+      onDrop={(event) => {
+        setDragging(false);
+        if (!isProjectDrag(event)) return;
+        event.preventDefault();
+        const remoteKey = event.dataTransfer.getData(REMOTE_PROJECT_SPACE_DRAG_MIME);
+        if (remoteKey) props.onDropRemoteProject(remoteKey, group.spaceId);
+        else {
+          const projectId = readDraggedProjectId(event);
+          if (projectId) props.onDropProject(projectId, group.spaceId);
+        }
+      }}
+    >
+      <button
+        type="button"
+        className="flex min-h-8 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg px-2 text-ui font-medium focus-visible:ring-2 focus-visible:ring-ring"
+        aria-expanded={expanded}
+        aria-current={group.isActive || undefined}
+        onClick={props.onToggle}
+      >
+        {group.spaceId && <DisclosureChevron open={expanded} className="text-muted-foreground" />}
+        {group.spaceId && <SpaceIcon icon={group.icon} className="size-4 shrink-0" />}
+        <span className={cn("truncate", !group.spaceId && "font-normal text-muted-foreground")}>
+          {label}
+        </span>
+        {!group.spaceId && <DisclosureChevron open={expanded} className="text-muted-foreground" />}
+      </button>
+      <SidebarIconButton
+        icon={PlusIcon}
+        label={group.spaceId ? add + ", " + group.name : add}
+        tooltip={add}
+        onClick={props.onAddProject}
+      />
+    </div>
   );
 }
 
 export function SpaceSwitcher(props: SpaceSwitcherProps) {
   const { t } = useTranslation();
   const { spaces, voidSpace, allProjects } = props;
-  const [open, setOpen] = useState(false);
   const [managing, setManaging] = useState(false);
-  const [dropTarget, setDropTarget] = useState<string | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
-  // Manual project order uses the sidebar's pointer sensor instead of native drag events.
-  const { setNodeRef, isOver, active: dragged } = useDroppable({ id: "space-switcher" });
-  useEffect(() => {
-    if (isOver) setOpen(true);
-    if (!dragged) setOpen(false);
-  }, [isOver, dragged]);
   const active = resolveActiveSpaceId(props.activeSpaceId, spaces);
   const allLabel = t("workspace:allProjects");
   const name = allProjects ? allLabel : spaceDisplayName(active, spaces, voidSpace, t);
   const allShortcut = props.jumpShortcutLabelForTab?.(0);
 
-  // The popup lives in a portal. Keep it open across the gap and dismiss on cancellation
-  // or a drop elsewhere, including when the source is a remote checkout.
-  useEffect(() => {
-    if (!open) return;
-    const finish = () => {
-      setOpen(false);
-      setDropTarget(null);
-    };
-    window.addEventListener("dragend", finish);
-    window.addEventListener("drop", finish);
-    return () => {
-      window.removeEventListener("dragend", finish);
-      window.removeEventListener("drop", finish);
-    };
-  }, [open]);
-
-  function allowMove(event: DragEvent) {
-    if (!isProjectDrag(event)) return;
-    event.preventDefault();
-    event.dataTransfer.dropEffect = "move";
-  }
-
-  function dropProject(event: DragEvent, id: SpaceId | null) {
-    if (!isProjectDrag(event)) return;
-    event.preventDefault();
-    setDropTarget(null);
-    setOpen(false);
-    const remoteKey = event.dataTransfer.getData(REMOTE_PROJECT_SPACE_DRAG_MIME);
-    if (remoteKey) {
-      props.onDropRemoteProject(remoteKey, id);
-    } else {
-      const projectId = readDraggedProjectId(event);
-      if (projectId) props.onDropProject(projectId, id);
-    }
-  }
-
   return (
     <>
-      <Menu open={open} onOpenChange={setOpen} modal={false}>
+      <Menu modal={false}>
         <MenuTrigger
-          ref={(node) => {
-            trigger.current = node;
-            setNodeRef(node);
-          }}
+          ref={trigger}
           aria-label={t("common:spaces") + ", " + name}
-          className="flex w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-xl border border-sidebar-border bg-sidebar-accent/40 p-2 text-left text-foreground hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring data-popup-open:bg-sidebar-accent"
-          onDragEnter={(event) => {
-            if (isProjectDrag(event)) setOpen(true);
-          }}
-          onDragOver={allowMove}
+          className="flex max-w-full cursor-pointer items-center gap-1 rounded-md text-ui text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-background text-foreground shadow-xs ring-1 ring-foreground/10">
-            {allProjects ? (
-              <FoldersIcon className="size-4" />
-            ) : (
-              <SpaceIcon icon={spaceDisplayIcon(active, spaces, voidSpace)} className="size-4" />
-            )}
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="block truncate text-ui font-medium">{name}</span>
-            {props.projectCount !== undefined && (
-              <span className="block truncate text-ui-xs text-muted-foreground">
-                {!allProjects && active && <>{t("common:space")} · </>}
-                {t("workspace:projectImport_projectCount", { count: props.projectCount })}
-              </span>
-            )}
-          </span>
-          <ChevronDownIcon className="size-4 shrink-0 text-muted-foreground" />
+          <span className="truncate">{props.sectionHeader ? t("common:spaces") : name}</span>
+          <ChevronDownIcon className="size-3.5 shrink-0" />
         </MenuTrigger>
         <ComposerPickerMenuPopup
           align="start"
@@ -226,28 +217,7 @@ export function SpaceSwitcher(props: SpaceSwitcherProps) {
               const tone = props.activityBySpaceId.get(id);
               const shortcut = props.jumpShortcutLabelForTab?.(index + 1);
               return (
-                <SpaceDropChoice
-                  spaceId={id}
-                  closeOnClick
-                  key={key}
-                  value={key}
-                  className={cn(
-                    dropTarget === key && "bg-foreground/10 ring-1 ring-ring ring-inset",
-                  )}
-                  onDragEnter={(event) => {
-                    if (isProjectDrag(event)) setDropTarget(key);
-                  }}
-                  onDragOver={allowMove}
-                  onDragLeave={(event) => {
-                    if (
-                      event.relatedTarget instanceof Node &&
-                      event.currentTarget.contains(event.relatedTarget)
-                    )
-                      return;
-                    setDropTarget((current) => (current === key ? null : current));
-                  }}
-                  onDrop={(event) => dropProject(event, id)}
-                >
+                <MenuRadioItem key={key} closeOnClick value={key}>
                   <SpaceIcon icon={space?.icon ?? voidSpace.icon} className="size-4" />
                   <span className="min-w-0 flex-1 truncate">{space?.name ?? voidSpace.name}</span>
                   {tone && (
@@ -261,7 +231,7 @@ export function SpaceSwitcher(props: SpaceSwitcherProps) {
                     </span>
                   )}
                   {shortcut && <MenuShortcut>{shortcut}</MenuShortcut>}
-                </SpaceDropChoice>
+                </MenuRadioItem>
               );
             })}
           </MenuRadioGroup>

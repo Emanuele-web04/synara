@@ -49,20 +49,22 @@ decoration pauses while its chat is hidden.
   across saved chats, including chats not recently opened. Archived, deleted, and subagent
   chats stay out of message results. Every search word must match the message body;
   the server returns at most 50 hits with short excerpts. Message matching ignores ASCII letter case.
-  **Spaces** are optional. Turn them on in **Settings → Layout → Sidebar → Enable spaces**.
-  Profiles with existing spaces keep them enabled unless explicitly switched off.
-  Use the switcher at the top of the sidebar to open **All projects**, **Unassigned**, or a
-  named Space. A Space can group several repositories, such as an app, its API and its docs.
+  A new workspace starts with **Projects** and zero Spaces. Choose **New space** in the sidebar,
+  then use **+** beside its name to add projects such as an app, its API and its docs.
+  Expand a Space to see its projects and expand a project to see its threads.
+  Projects outside Spaces stay at the top level under **Projects**.
+  Use the **Spaces** menu to manage Spaces or focus on one. **All projects** lets you
+  keep several Spaces open at once. **Unassigned** shows only top-level projects.
   Each project still determines the working folder for its chats. Moving it changes its
   assignment without moving files. In an empty Space, choose **Add folder** or **Move projects here**.
   Activity, project tasks, Code review and the automations list follow the selected Space.
   Tasks without a project and general chats remain available everywhere. Switching Spaces
   does not pause automations or running work. Collapse all and Expand all apply only to
-  the projects in the current view. Drag a project onto the selector and drop it on a destination, or use the project menu. Create
-  and manage spaces from the same selector. Search always covers all spaces.
+  the projects in the current view. Drag a project onto a Space or back to **Projects**,
+  or use the project menu. Search always covers all spaces.
   Each window remembers the last chat in each space. Pins within a space are local to
   this device. **All projects** shows both global pins and pins from individual Spaces.
-  Turning Spaces off keeps those pins visible and preserves project assignments.
+  Turning Spaces off in **Settings → Layout → Sidebar** keeps pins visible and preserves assignments.
   Archiving the open thread or marking it **Done** opens the most recently used unfinished chat
   in the active Space, ordered by its last human message (or creation time). The **Chats** list
   and a Hub's own folder belong to no Space, so their chats count in every Space. A Hub thread in

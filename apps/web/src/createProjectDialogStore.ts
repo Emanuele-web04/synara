@@ -10,12 +10,14 @@ interface CreateProjectDialogStore {
   pickerSpaceId: SpaceId | null;
   setPickerSpaceId: (id: SpaceId | null) => void;
   isOpen: boolean;
-  setOpen: (open: boolean) => void;
+  destination: SpaceId | null | undefined;
+  setOpen: (open: boolean, destination?: SpaceId | null) => void;
 }
 
 export const useCreateProjectDialogStore = create<CreateProjectDialogStore>((set) => ({
   pickerSpaceId: null,
   setPickerSpaceId: (pickerSpaceId) => set({ pickerSpaceId }),
   isOpen: false,
-  setOpen: (open) => set({ isOpen: open }),
+  destination: undefined,
+  setOpen: (isOpen, destination) => set({ isOpen, destination }),
 }));

@@ -4692,7 +4692,7 @@ describe("ChatView transcript geometry (full app)", () => {
     },
   );
 
-  it("shows a Space pin in All projects and files a manually sorted project from the dropdown", async () => {
+  it("nests multiple projects in a Space and moves a pinned project by dragging to another parent", async () => {
     const id = SpaceId.makeUnsafe("pin-work");
     const snapshot = withOpenProjectPickerFixtures(
       createSnapshotForTargetUser({
@@ -4722,8 +4722,15 @@ describe("ChatView transcript geometry (full app)", () => {
     });
     try {
       const list = page.getByTestId("workspace-project-list");
-      const project = list.getByText("Other Project", { exact: true });
+      const work = list.getByRole("group", { name: "Work", exact: true });
+      const project = work.getByText("Other Project", { exact: true });
+      const parent = work.getByRole("button", { name: "Work", exact: true });
       await expect.element(project).toBeVisible();
+      await expect.element(work.getByText("Project", { exact: true })).toBeVisible();
+      await parent.click();
+      await expect.element(project).not.toBeInTheDocument();
+      await expect.element(parent).toHaveAttribute("aria-expanded", "false");
+      await parent.click();
       await project.hover();
       await list.getByRole("button", { name: "Pin Other Project", exact: true }).click();
       await expect
@@ -4743,13 +4750,10 @@ describe("ChatView transcript geometry (full app)", () => {
         .toHaveAttribute("aria-pressed", "true");
       await waitForLayout();
       const from = project.element().getBoundingClientRect();
-      const trigger = picker.element().getBoundingClientRect();
       const x = from.left + 10;
       project.element().dispatchEvent(mousePointerEvent("pointerdown", x, from.top + 5));
       document.dispatchEvent(mousePointerEvent("pointermove", x, from.top - 5));
-      await waitForLayout();
-      document.dispatchEvent(mousePointerEvent("pointermove", x, trigger.top + 10));
-      const target = page.getByRole("menuitemradio", { name: /^Unassigned/ });
+      const target = list.getByRole("button", { name: "Projects", exact: true });
       await expect.element(target).toBeVisible();
       await waitForLayout();
       const to = target.element().getBoundingClientRect();
@@ -4834,11 +4838,16 @@ describe("ChatView transcript geometry (full app)", () => {
         window.dispatchEvent(new StorageEvent("storage", { key }));
       };
       update(true);
-      await expect.element(picker).toHaveTextContent("Personal");
+      await expect.element(picker).toHaveAccessibleName("Spaces, Personal");
       await expect.element(other).not.toBeInTheDocument();
       await picker.click();
       await page.getByRole("menuitemradio", { name: /^All projects/ }).click();
       await expect.element(project).toBeVisible();
+      await expect.element(other).toBeVisible();
+      const personal = list.getByRole("group", { name: "Personal" });
+      await expect.element(personal.getByText("Project", { exact: true })).toBeVisible();
+      await personal.getByRole("button", { name: "Personal", exact: true }).click();
+      await expect.element(project).not.toBeInTheDocument();
       await expect.element(other).toBeVisible();
       await picker.click();
       await page.getByRole("menuitemradio", { name: /^Unassigned/ }).click();
@@ -4916,7 +4925,7 @@ describe("ChatView transcript geometry (full app)", () => {
     }
   });
 
-  it("creates a project in the Space selected above the project list", async () => {
+  it("creates a project in the target Space from its own add button", async () => {
     const currentSpaceId = SpaceId.makeUnsafe("rail-current");
     const destinationSpaceId = SpaceId.makeUnsafe("rail-destination");
     const snapshot = createSnapshotForTargetUser({
@@ -4943,10 +4952,7 @@ describe("ChatView transcript geometry (full app)", () => {
       },
     });
     try {
-      await page.getByRole("button", { name: /^Spaces, / }).click();
-      await page.getByRole("menuitemradio", { name: /^Destination/ }).click();
-      await expect.element(page.getByRole("button", { name: "Spaces, Destination" })).toBeVisible();
-      await page.getByRole("button", { name: "Add project", exact: true }).click();
+      await page.getByRole("button", { name: "Add project, Destination", exact: true }).click();
       await page.getByLabelText("Project folder path").fill("/repo/rail-created");
       await page.getByRole("button", { name: "Create project", exact: true }).click();
       await vi.waitFor(() => {
@@ -5092,7 +5098,9 @@ describe("ChatView transcript geometry (full app)", () => {
       await expect
         .element(page.getByRole("button", { name: "Spaces, Remote destination" }))
         .toBeVisible();
-      await page.getByRole("button", { name: "Add project", exact: true }).click();
+      await page
+        .getByRole("button", { name: "Add project, Remote destination", exact: true })
+        .click();
       // The dialog focuses the name field on the next frame, which closes an open picker.
       await expect.element(page.getByRole("textbox", { name: "Project name" })).toHaveFocus();
       await page.getByRole("button", { name: "Project computer: This computer" }).click();
@@ -12920,7 +12928,7 @@ describe("ChatView transcript geometry (full app)", () => {
         .element(page.getByRole("heading", { name: "Create project" }))
         .toBeInTheDocument();
       await expect
-        .element(page.getByRole("button", { name: "New space", exact: true }))
+        .element(page.getByRole("dialog").getByRole("button", { name: "New space", exact: true }))
         .not.toBeInTheDocument();
       await expect.element(page.getByRole("button", { name: /^Spaces, / })).not.toBeInTheDocument();
       expect(mounted.router.state.location.pathname).toBe(initialPath);
@@ -13956,6 +13964,29 @@ describe("ChatView transcript geometry (full app)", () => {
     }
   });
 
+  it("starts with top-level projects and offers the first Space directly in the sidebar", async () => {
+    const mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createSnapshotForTargetUser({
+        targetMessageId: MessageId.makeUnsafe("first-space"),
+        targetText: "First space",
+      }),
+    });
+    try {
+      const list = page.getByTestId("workspace-project-list");
+      await expect.element(list.getByText("Project", { exact: true })).toBeVisible();
+      await expect.element(list.getByText(/^(Unassigned|Void)$/)).not.toBeInTheDocument();
+      await expect.element(page.getByRole("button", { name: /^Spaces, / })).not.toBeInTheDocument();
+      await page.getByRole("button", { name: "New space", exact: true }).click();
+      await expect.element(page.getByRole("heading", { name: "New space" })).toBeVisible();
+      await userEvent.keyboard("{Escape}");
+      await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+      expect(useStore.getState().spaces).toHaveLength(0);
+    } finally {
+      await mounted.cleanup();
+    }
+  });
+
   it("creates a Space inline from the Create Project dialog and files the project into it", async () => {
     localStorage.setItem("synara:app-settings:v1", JSON.stringify({ spacesEnabled: true }));
     const mounted = await mountChatView({
@@ -13975,12 +14006,16 @@ describe("ChatView transcript geometry (full app)", () => {
         .find((command) => command?.type === type && matches(command));
 
     try {
+      await expect.element(page.getByRole("button", { name: /^Spaces, / })).not.toBeInTheDocument();
       await page.getByRole("button", { name: "Add project", exact: true }).click();
       await expect
         .element(page.getByRole("heading", { name: "Create project" }))
         .toBeInTheDocument();
 
-      await page.getByRole("button", { name: "New space", exact: true }).click();
+      await page
+        .getByRole("dialog")
+        .getByRole("button", { name: "New space", exact: true })
+        .click();
       await expect.element(page.getByRole("heading", { name: "New space" })).toBeInTheDocument();
       await page.getByLabelText("Name", { exact: true }).fill("Focus");
       await page.getByRole("button", { name: "Create space", exact: true }).click();
@@ -14078,7 +14113,7 @@ describe("ChatView transcript geometry (full app)", () => {
     });
 
     try {
-      await page.getByRole("button", { name: "Add project", exact: true }).click();
+      await page.getByRole("button", { name: "Add project, Current", exact: true }).click();
       await page.getByLabelText("Project folder path").fill("/repo/failing-project");
       const spaceTrigger = await waitForElement(
         () =>

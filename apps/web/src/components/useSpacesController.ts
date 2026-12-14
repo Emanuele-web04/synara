@@ -416,7 +416,7 @@ export function useSpacesController(input: {
         Object.values(assignments).filter((id) => id === spaceId).length;
       const confirmed = await api.dialogs.confirm(
         projectCount > 0
-          ? `Delete “${space.name}”?\n\n${projectCount} project${projectCount === 1 ? "" : "s"} will move to ${voidSpace.name}.`
+          ? `Delete “${space.name}”?\n\n${projectCount} project${projectCount === 1 ? "" : "s"} will return to Projects.`
           : `Delete “${space.name}”?`,
       );
       if (!confirmed) return;
@@ -429,11 +429,9 @@ export function useSpacesController(input: {
       try {
         await deleteSpace({ api, spaceId });
         if (useSpacesUiStore.getState().activeSpaceId === spaceId) {
-          setActiveSpaceId(null);
+          handleSelectAllProjects();
           if (!remote && !isOrdinarySpaceProject(activeContextProject, workspacePaths)) {
-            // Same explicit landing as an empty-Space switch: we just selected Void, so the
-            // restore must not reopen a thread that files into some other Space.
-            void navigate({ to: "/", search: { space: spaceKey(null) } });
+            void navigate({ to: "/", search: {} });
           }
         }
       } catch (error) {
@@ -453,9 +451,8 @@ export function useSpacesController(input: {
       projectById,
       remote,
       routeProjectId,
-      setActiveSpaceId,
+      handleSelectAllProjects,
       spaces,
-      voidSpace.name,
       workspacePaths,
     ],
   );
@@ -537,8 +534,6 @@ export function useSpacesController(input: {
     () => setSpaceProjectPickerTargetId(null),
     [setSpaceProjectPickerTargetId],
   );
-  const activeSpace: Space | null =
-    enabled && activeSpaceId ? (spaces.find((space) => space.id === activeSpaceId) ?? null) : null;
   const editedSpace: Space | null =
     spaceEditorState?.mode === "edit"
       ? (spaces.find((space) => space.id === spaceEditorState.spaceId) ?? null)
@@ -563,7 +558,6 @@ export function useSpacesController(input: {
       : null;
 
   return {
-    activeSpace,
     voidSpace,
     editedSpace,
     spaceEditorOpen:

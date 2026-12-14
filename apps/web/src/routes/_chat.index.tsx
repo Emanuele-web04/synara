@@ -180,7 +180,6 @@ function ChatIndexRouteView() {
         <RouteSurfaceHeader divider={false} className="app-top-bar shrink-0" />
         <div className="flex min-h-0 flex-1 flex-col overflow-auto">
           <SpaceEmptyState
-            landing
             space={space}
             hasProjectsElsewhere={projects.some((project) =>
               isOrdinarySpaceProject(project, workspacePaths),

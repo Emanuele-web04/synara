@@ -629,11 +629,15 @@ import {
 } from "./CreateProjectDialog";
 import { SpaceEditorDialog } from "./SpaceEditorDialog";
 import { useSpacesController } from "./useSpacesController";
-import { SpaceEmptyState } from "./SpaceEmptyState";
 import { SpaceIcon } from "./SpaceIcon";
 import { MoveProjectToSpaceMenu } from "./MoveProjectToSpaceMenu";
 import { SpaceProjectPickerDialog } from "./SpaceProjectPickerDialog";
-import { PROJECT_SPACE_DRAG_MIME, SpaceSwitcher, type SpaceActivityTone } from "./SpaceSwitcher";
+import {
+  PROJECT_SPACE_DRAG_MIME,
+  SpaceProjectHeader,
+  SpaceSwitcher,
+  type SpaceActivityTone,
+} from "./SpaceSwitcher";
 import {
   SIDEBAR_CONTEXT_MENU_ICON_CLASS_NAME,
   SIDEBAR_CONTEXT_MENU_ITEM_CLASS_NAME,
@@ -641,6 +645,7 @@ import {
   SidebarContextMenuIcon,
 } from "./sidebarContextMenuStyles";
 import {
+  groupItemsBySpace,
   spaceDisplayIcon,
   spaceDisplayName,
   resolveActiveSpaceId,
@@ -1290,7 +1295,7 @@ function ProjectDragArea({
     }),
   );
   const projectCollisionDetection = useCallback<CollisionDetection>((args) => {
-    // The portalled menu opens during a drag, after the initial measurement.
+    // Only the header itself is a drop target, never the nested project list.
     const point = args.pointerCoordinates;
     if (point) {
       const space = args.droppableContainers.find(({ id, node }) => {
@@ -1514,7 +1519,7 @@ export function SidebarSurfacePicker({
 const PINNED_ROW_PADDING_PX = 8;
 
 function renderListSectionHeader(
-  label: string,
+  label: ReactNode,
   toolbar: ReactNode,
   options?: { revealOnHover?: boolean },
 ) {
@@ -1614,6 +1619,7 @@ export default function Sidebar() {
   const spaces = useStore((store) => store.spaces);
   // Selection state only; the handlers and sync effects live in useSpacesController.
   const spacesEnabled = useSpacesEnabled();
+  const hasSpaces = spacesEnabled && spaces.length > 0;
   const showAllProjects = useSpacesUiStore((store) => store.allProjects);
   const allProjects = !spacesEnabled || showAllProjects;
   const storedActiveSpaceId = useSpacesUiStore((store) => store.activeSpaceId);
@@ -1941,6 +1947,7 @@ export default function Sidebar() {
   const { activeProjectId: focusedProjectId } = useFocusedChatContext();
   const latestProjectId = useLatestProjectStore((state) => state.latestProjectId);
   // Shared with the composer project picker, which opens this same dialog.
+  const projectDestination = useCreateProjectDialogStore((state) => state.destination);
   const createProjectDialogOpen = useCreateProjectDialogStore((state) => state.isOpen);
   const setCreateProjectDialogOpen = useCreateProjectDialogStore((state) => state.setOpen);
   // The open flag lives in a module store now, so it outlives this sidebar: close the
@@ -4724,7 +4731,6 @@ export default function Sidebar() {
     [setProjectContextMenuState],
   );
   const {
-    activeSpace,
     voidSpace,
     spaceEditorOpen,
     spaceEditorMode,
@@ -5742,7 +5748,7 @@ export default function Sidebar() {
   // needs history during the merge, so manual order stays stable through thread updates.
   const projectSortThreads =
     appSettings.sidebarProjectSortOrder === "manual" ? null : sidebarThreads;
-  const workspaceProjects = useMemo(
+  const orderedProjects = useMemo(
     () =>
       mergeSidebarProjects({
         localEnvironmentId,
@@ -5767,6 +5773,59 @@ export default function Sidebar() {
       appSettings.sidebarProjectSortOrder,
       workspaceProjectOrder,
     ],
+  );
+  const [collapsedSpaces, setCollapsedSpaces] = useState(() => new Set<string>());
+  const setSpaceExpanded = (key: string, expanded: boolean) => {
+    setCollapsedSpaces((previous) => {
+      const next = new Set(previous);
+      if (expanded) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+  const projectSpaceId = useCallback(
+    (entry: WorkspaceProjectEntry) =>
+      entry.session
+        ? (remoteProjectSpaces.get(entry.key) ?? null)
+        : (projectById.get(entry.project.id)?.spaceId ?? null),
+    [projectById, remoteProjectSpaces],
+  );
+  const spaceGroups = useMemo(() => {
+    if (!hasSpaces || !showProjectTree) return null;
+    return groupItemsBySpace(
+      {
+        items: orderedProjects,
+        spaces,
+        activeSpaceId,
+        allProjects,
+        voidSpace,
+        spaceIdOf: projectSpaceId,
+        sidebar: true,
+      },
+      t,
+    ).map((group) => ({
+      group,
+      expanded: (allProjects || group.isActive) && !collapsedSpaces.has(group.key),
+    }));
+  }, [
+    hasSpaces,
+    showProjectTree,
+    orderedProjects,
+    spaces,
+    activeSpaceId,
+    allProjects,
+    voidSpace,
+    projectSpaceId,
+    collapsedSpaces,
+    t,
+  ]);
+  // Keyboard jumps and bulk actions follow the visible tree in display order.
+  const workspaceProjects = useMemo(
+    () =>
+      spaceGroups
+        ? spaceGroups.flatMap(({ group, expanded }) => (expanded ? group.items : []))
+        : orderedProjects,
+    [spaceGroups, orderedProjects],
   );
   const moveRemoteProject = useCallback(
     (key: string, spaceId: SpaceId | null) => {
@@ -5793,16 +5852,20 @@ export default function Sidebar() {
         return;
       const destination = event.over.data.current?.spaceId;
       if (spacesEnabled && destination !== undefined) {
-        const entry = workspaceProjects.find((item) => item.key === event.active.id);
+        const entry = orderedProjects.find((item) => item.key === event.active.id);
         if (!entry) return;
         if (entry.session) moveRemoteProject(entry.key, destination);
         else void handleMoveProjectToSpace(entry.project.id, destination);
         return;
       }
-      const keys = workspaceProjects.map((entry) => entry.key);
+      // Sorting preserves hidden rows. Only a drop on a Space header changes membership.
+      const keys = orderedProjects.map((entry) => entry.key);
       const from = keys.indexOf(String(event.active.id));
       const to = keys.indexOf(String(event.over.id));
       if (from < 0 || to < 0) return;
+      const source = orderedProjects[from]!;
+      const target = orderedProjects[to]!;
+      if (spacesEnabled && projectSpaceId(source) !== projectSpaceId(target)) return;
       const [key] = keys.splice(from, 1);
       keys.splice(to, 0, key!);
       if (!allProjects) {
@@ -5813,13 +5876,12 @@ export default function Sidebar() {
         return;
       }
       setGlobalProjectOrder(keys);
-      const source = workspaceProjects[from]!;
-      const target = workspaceProjects[to]!;
       if (!source.session && !target.session) reorderProjects(source.project.id, target.project.id);
     },
     [
       appSettings.sidebarProjectSortOrder,
-      workspaceProjects,
+      orderedProjects,
+      projectSpaceId,
       allProjects,
       activeSpaceId,
       setSpaceProjectOrders,
@@ -5835,7 +5897,7 @@ export default function Sidebar() {
       previous.includes(key) ? previous.filter((item) => item !== key) : [...previous, key],
     );
   const projectEmptyState = resolveProjectEmptyState({
-    projectCount: workspaceProjects.length,
+    projectCount: orderedProjects.length,
     shouldShowProjectPathEntry: createProjectDialogOpen,
     threadsHydrated,
   });
@@ -7364,6 +7426,34 @@ export default function Sidebar() {
     );
   }
 
+  function renderProjectList(entries: readonly WorkspaceProjectEntry[]) {
+    return (
+      <SidebarMenu
+        ref={isManualProjectSorting ? undefined : attachProjectListAutoAnimateRef}
+        className="gap-1.5"
+      >
+        {isManualProjectSorting ? (
+          <SortableContext
+            items={entries.map((entry) => entry.key)}
+            strategy={verticalListSortingStrategy}
+          >
+            {entries.map((entry) => (
+              <SortableProjectItem key={entry.key} projectId={entry.key}>
+                {(dragHandleProps) => renderWorkspaceProject(entry, dragHandleProps)}
+              </SortableProjectItem>
+            ))}
+          </SortableContext>
+        ) : (
+          entries.map((entry) => (
+            <SidebarMenuItem key={entry.key} className="rounded-md">
+              {renderWorkspaceProject(entry, null)}
+            </SidebarMenuItem>
+          ))
+        )}
+      </SidebarMenu>
+    );
+  }
+
   function renderWorkspaceProject(
     entry: WorkspaceProjectEntry,
     dragHandleProps: SortableProjectHandleProps | null,
@@ -8629,8 +8719,30 @@ export default function Sidebar() {
     if (visible) return;
     updateSettings({ railShortcuts: toggleRailShortcutKey(appSettings.railShortcuts, key) });
   };
-  // The rail owns the route destinations, so the panel keeps only "New thread": always
-  // there, since the rail's Customize has no New thread row to bring it back.
+  const addLabel = hasSpaces ? t("workspace:newSpace") : t("workspace:sections_addProject");
+  const spaceSwitcher = hasSpaces && !isOnSettings && !isOnGroups && !showRailMatesPanel && (
+    <SpaceSwitcher
+      allProjects={allProjects}
+      onSelectAllProjects={handleSelectAllProjects}
+      spaces={spaces}
+      activeSpaceId={activeSpaceId}
+      activityBySpaceId={spaceActivityById}
+      voidSpace={voidSpace}
+      onSelect={(id) => {
+        setSpaceExpanded(spaceKey(id), true);
+        handleSelectSpace(id);
+      }}
+      onCreate={() => openSpaceCreator()}
+      onEdit={(space) => openSpaceEditor(space.id)}
+      onDelete={(space) => void handleDeleteSpace(space.id)}
+      onReorder={handleReorderSpaces}
+      onEditVoid={openVoidEditor}
+      onResetVoid={resetVoidSpace}
+      sectionHeader={showProjectTree}
+      jumpShortcutLabelForTab={jumpShortcutLabelForSpaceTab}
+    />
+  );
+  // The rail owns the route destinations, so the panel keeps only "New thread".
   const panelSidebarNavIds: readonly SidebarNavItemId[] = ["newThread"];
   // Switching Home/Spaces or the Spaces level replays the surface enter animation.
   const sidebarSurfaceKey = showRailSpacesPanel
@@ -8800,30 +8912,8 @@ export default function Sidebar() {
           onDragEnd={handleProjectDragEnd}
           onDragCancel={handleProjectDragCancel}
         >
-          {spacesEnabled && !isOnSettings && !isOnGroups && !showRailMatesPanel && (
-            <div className="shrink-0 px-2 pt-2 pb-1">
-              <SpaceSwitcher
-                allProjects={allProjects}
-                onSelectAllProjects={handleSelectAllProjects}
-                onDropRemoteProject={moveRemoteProject}
-                spaces={spaces}
-                activeSpaceId={activeSpaceId}
-                activityBySpaceId={spaceActivityById}
-                voidSpace={voidSpace}
-                onSelect={handleSelectSpace}
-                onCreate={() => openSpaceCreator()}
-                onEdit={(space) => openSpaceEditor(space.id)}
-                onDelete={(space) => void handleDeleteSpace(space.id)}
-                onReorder={handleReorderSpaces}
-                onEditVoid={openVoidEditor}
-                onResetVoid={resetVoidSpace}
-                onDropProject={(projectId, spaceId) =>
-                  void handleMoveProjectToSpace(projectId, spaceId)
-                }
-                projectCount={workspaceProjects.length}
-                jumpShortcutLabelForTab={jumpShortcutLabelForSpaceTab}
-              />
-            </div>
+          {!showProjectTree && spaceSwitcher && (
+            <div className="shrink-0 px-3 pt-2 pb-1">{spaceSwitcher}</div>
           )}
           <SidebarContent
             ref={setSidebarContentElement}
@@ -9039,8 +9129,17 @@ export default function Sidebar() {
                   ) : (
                     <SidebarGroup className="px-1.5 py-1.5">
                       {renderPinnedThreadsSection()}
+                      {spaces.length === 0 && appSettings.spacesEnabled !== false && (
+                        <SidebarMenu>
+                          <SidebarPrimaryAction
+                            icon={AddPlusIcon}
+                            label={t("workspace:newSpace")}
+                            onClick={() => openSpaceCreator()}
+                          />
+                        </SidebarMenu>
+                      )}
                       {renderListSectionHeader(
-                        t("workspace:sections_projects"),
+                        spaceSwitcher || t("workspace:sections_projects"),
                         <>
                           {workspaceProjects.length > 0 ? (
                             <SidebarIconButton
@@ -9073,43 +9172,65 @@ export default function Sidebar() {
                           />
                           <SidebarIconButton
                             icon={AddPlusIcon}
-                            label={t("workspace:sections_addProject")}
-                            onClick={handleStartAddProject}
-                            tooltip={t("workspace:sections_addProject")}
+                            label={addLabel}
+                            onClick={hasSpaces ? () => openSpaceCreator() : handleStartAddProject}
+                            tooltip={addLabel}
                             tooltipSide="right"
                           />
                         </>,
                         { revealOnHover: false },
                       )}
 
-                      {isManualProjectSorting ? (
-                        <SidebarMenu data-testid="workspace-project-list" className="gap-1.5">
-                          <SortableContext
-                            items={workspaceProjects.map((entry) => entry.key)}
-                            strategy={verticalListSortingStrategy}
-                          >
-                            {workspaceProjects.map((entry) => (
-                              <SortableProjectItem key={entry.key} projectId={entry.key}>
-                                {(dragHandleProps) =>
-                                  renderWorkspaceProject(entry, dragHandleProps)
-                                }
-                              </SortableProjectItem>
-                            ))}
-                          </SortableContext>
-                        </SidebarMenu>
-                      ) : (
-                        <SidebarMenu
-                          data-testid="workspace-project-list"
-                          ref={attachProjectListAutoAnimateRef}
-                          className="gap-1.5"
-                        >
-                          {workspaceProjects.map((entry) => (
-                            <SidebarMenuItem key={entry.key} className="rounded-md">
-                              {renderWorkspaceProject(entry, null)}
-                            </SidebarMenuItem>
-                          ))}
-                        </SidebarMenu>
-                      )}
+                      <div
+                        data-testid="workspace-project-list"
+                        className="flex min-w-0 flex-col gap-1"
+                      >
+                        {spaceGroups
+                          ? spaceGroups.map(({ group, expanded }) => (
+                              <div
+                                key={group.key}
+                                role="group"
+                                aria-label={group.name}
+                                className="min-w-0"
+                              >
+                                <SpaceProjectHeader
+                                  group={group}
+                                  expanded={expanded}
+                                  onToggle={() => {
+                                    if (!allProjects && !group.isActive)
+                                      handleSelectSpace(group.spaceId);
+                                    setSpaceExpanded(group.key, !expanded);
+                                  }}
+                                  onAddProject={() => {
+                                    setSpaceExpanded(group.key, true);
+                                    setCreateProjectDialogOpen(true, group.spaceId);
+                                  }}
+                                  onDropRemoteProject={moveRemoteProject}
+                                  onDropProject={handleMoveProjectToSpace}
+                                />
+                                {expanded && (
+                                  <div
+                                    className={
+                                      group.spaceId
+                                        ? "ms-3.5 border-s border-sidebar-border ps-1.5"
+                                        : undefined
+                                    }
+                                  >
+                                    {group.items.length
+                                      ? renderProjectList(group.items)
+                                      : threadsHydrated && (
+                                          <p className="px-2 py-1 text-ui-sm text-muted-foreground">
+                                            {group.spaceId
+                                              ? t("common:emptyStates_noProjects")
+                                              : t("common:voidIsEmpty")}
+                                          </p>
+                                        )}
+                                  </div>
+                                )}
+                              </div>
+                            ))
+                          : renderProjectList(workspaceProjects)}
+                      </div>
 
                       {projectEmptyState === "loading" && (
                         <div
@@ -9128,19 +9249,11 @@ export default function Sidebar() {
                         </div>
                       )}
 
-                      {projectEmptyState === "empty" &&
-                        (activeSpace && pathname === "/" ? (
-                          <p className="px-2 py-1 text-ui text-muted-foreground">
-                            {t("common:emptyStates_noProjects")}
-                          </p>
-                        ) : (
-                          <SpaceEmptyState
-                            space={activeSpace}
-                            hasProjectsElsewhere={
-                              !allProjects && allStandardProjectsBase.length > 0
-                            }
-                          />
-                        ))}
+                      {!hasSpaces && projectEmptyState === "empty" && (
+                        <p className={SIDEBAR_EMPTY_STATE_CLASS_NAME}>
+                          {t("common:emptyStates_noProjects")}
+                        </p>
+                      )}
                     </SidebarGroup>
                   )}
                 </div>
@@ -9313,7 +9426,7 @@ export default function Sidebar() {
         open={createProjectDialogOpen}
         githubProvisioningAvailable={githubProvisioningAvailable}
         spaces={spaces}
-        activeSpaceId={activeSpaceId}
+        activeSpaceId={projectDestination === undefined ? activeSpaceId : projectDestination}
         spacesEnabled={spacesEnabled}
         defaultCloneParent={homeDir ?? "~"}
         onOpenChange={setCreateProjectDialogOpen}
@@ -9322,7 +9435,7 @@ export default function Sidebar() {
       />
 
       <SpaceEditorDialog
-        open={spacesEnabled && spaceEditorOpen}
+        open={appSettings.spacesEnabled !== false && spaceEditorOpen}
         mode={spaceEditorMode}
         {...(spaceEditorInitialValue ? { initialValue: spaceEditorInitialValue } : {})}
         existingNames={spaceEditorExistingNames}

@@ -553,8 +553,9 @@ it
       const addedRoot = path.join(host.baseDir, "added-from-picker");
       await fs.mkdir(addedRoot);
       await fs.writeFile(path.join(addedRoot, "README.md"), "PICKED ON REMOTE");
-      await page.getByText("Projects", { exact: true }).first().hover();
-      await page.getByRole("button", { name: "Add project", exact: true }).click();
+      await page
+        .getByRole("button", { name: "Add project, Remote destination", exact: true })
+        .click();
       await page
         .getByRole("textbox", { name: "Project name", exact: true })
         .fill("Named remote project");
@@ -621,6 +622,9 @@ it
       await existingRemoteProject.waitFor({ state: "hidden" });
       await selectSpace(/^Remote destination/);
       await existingRemoteProject.waitFor();
+      const destination = projectsList.getByRole("group", { name: "Remote destination" });
+      await destination.getByText("Named remote project", { exact: true }).waitFor();
+      await destination.getByRole("button", { name: /^REMOTE checkout, E2E host/ }).waitFor();
 
       const secondRemoteThreadId = randomUUID();
       await remoteRpc.request("orchestration.dispatchCommand", {
