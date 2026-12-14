@@ -4,7 +4,7 @@ import { ComputerPicker, useWorkspaceComputers } from "./hosts/ComputerPicker";
 import { FolderPathInput } from "../lib/hosts/FolderPathInput";
 import { showExecutionFolderPicker } from "../lib/hosts/ExecutionFolderPicker";
 import { readAvailableWorkspaceNavigation } from "../lib/hosts/workspaceSessions";
-import { workspaceRoute } from "../lib/hosts/workspaceFrame";
+import { readWorkspaceFrame, workspaceRoute } from "../lib/hosts/workspaceFrame";
 import { useRemoteProjectSpacesStore } from "../remoteProjectSpacesStore";
 // FILE: CreateProjectDialog.tsx
 // Purpose: Single entry point for adding a project — typed path, source folders
@@ -103,6 +103,7 @@ export function CreateProjectDialog(props: {
   activeSpaceId: SpaceId | null;
   defaultCloneParent: string;
   onOpenChange: (open: boolean) => void;
+  onOpenRemoteProject?: (href: string) => Promise<void>;
   onSubmit: (value: CreateProjectSubmitValue, options: CreateProjectSubmitOptions) => Promise<void>;
 }) {
   const { t } = useTranslation();
@@ -473,7 +474,14 @@ export function CreateProjectDialog(props: {
               .getState()
               .assignSpace({ environmentId: computerId, projectId: result.projectId }, spaceId);
           }
-          navigate(workspaceRoute(computerId, result.path));
+          // Keep the dialog open until the controller commits the destination.
+          // Closing earlier lets empty-Space recovery restore a competing local draft.
+          const href = workspaceRoute(computerId, result.path);
+          if (props.onOpenRemoteProject && !readWorkspaceFrame()) {
+            await props.onOpenRemoteProject(href);
+          } else {
+            navigate(href);
+          }
         } else if (source === "github") {
           const operationId = randomUUID();
           activeOperationIdRef.current = operationId;

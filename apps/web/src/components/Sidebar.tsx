@@ -9294,6 +9294,7 @@ export default function Sidebar() {
         spacesEnabled={spacesEnabled}
         defaultCloneParent={homeDir ?? "~"}
         onOpenChange={setCreateProjectDialogOpen}
+        onOpenRemoteProject={(href) => navigate({ href })}
         onSubmit={handleCreateProjectSubmit}
       />
 

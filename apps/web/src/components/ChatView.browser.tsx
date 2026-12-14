@@ -131,7 +131,6 @@ import { useTemporaryThreadStore } from "../temporaryThreadStore";
 import { useTerminalStateStore } from "../terminalStateStore";
 import { resetRetainedThreadDetailSubscriptionsForTests } from "../threadDetailSubscriptionRetention";
 import { useWorkspacePathsStore } from "../workspacePathsStore";
-import { appHistory } from "../appNavigation";
 import { readExecutionContext } from "../lib/hosts/executionContext";
 import {
   addWorkspaceSession,
@@ -4959,9 +4958,7 @@ describe("ChatView transcript geometry (full app)", () => {
       remote: null,
     });
     vi.mocked(WorkspacePanels).mockReturnValue(null);
-    const navigate = vi.spyOn(appHistory, "push").mockImplementation(() => {});
     onTestFinished(() => {
-      navigate.mockRestore();
       vi.mocked(readExecutionContext).mockRestore();
       vi.mocked(WorkspacePanels).mockRestore();
     });
@@ -4973,7 +4970,6 @@ describe("ChatView transcript geometry (full app)", () => {
       viewport: DEFAULT_VIEWPORT,
       snapshot: {
         ...snapshot,
-        projects: snapshot.projects.map((project) => ({ ...project, spaceId: destinationSpaceId })),
         spaces: [
           {
             id: destinationSpaceId,
@@ -5075,11 +5071,12 @@ describe("ChatView transcript geometry (full app)", () => {
       await vi.waitFor(() =>
         expect(createProject).toHaveBeenCalledWith(expect.objectContaining({ workspaceRoot })),
       );
-      await vi.waitFor(() =>
-        expect(navigate).toHaveBeenCalledWith(
-          "/remote?environment=remote-project-owner&path=%2Fremote-draft",
-        ),
-      );
+      await expect.poll(() => mounted.router.state.location.pathname).toBe("/remote");
+      await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+      expect(mounted.router.state.location.search).toMatchObject({
+        environment: hostId,
+        path: "/remote-draft",
+      });
 
       await expect
         .element(page.getByRole("button", { name: "Spaces, Remote destination" }))
