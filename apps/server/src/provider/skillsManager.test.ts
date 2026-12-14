@@ -659,55 +659,24 @@ describe("importSkill", () => {
 });
 
 describe("skill name validation", () => {
-  // "../escape" is refused by parseSkillRelativePath's dot-segment rule, not by the
-  // name check, so it does not prove the check exists; the other six do.
-  const invalidNames = ["MySkill", "my skill", "_lead", "-lead", "", "team/My Skill", "../escape"];
-
-  it("refuses an invalid name on create without touching the filesystem", async () => {
-    for (const name of invalidNames) {
-      await expectSkillError(createGlobal(env, name, SKILL_MARKDOWN), "INVALID");
-    }
-    expect(await fs.readdir(env.skillsRoot).catch(() => [])).toEqual([]);
-  });
-
-  it("refuses an invalid name on import without creating a folder", async () => {
-    const source = nodePath.join(env.root, "external", "good-source");
-    await writeSkillFixture(source);
-    for (const name of invalidNames) {
-      await expectSkillError(importGlobal(env, source, name), "INVALID");
-    }
-    expect(await fs.readdir(env.skillsRoot).catch(() => [])).toEqual([]);
-  });
-
-  it("accepts the contract's edge cases", async () => {
-    for (const name of ["a", "a-b", "my--skill", "my-skill-", "9lives"]) {
-      const result = await createGlobal(env, name, SKILL_MARKDOWN);
-      expect(await fs.readFile(result.path, "utf8")).toBe(SKILL_MARKDOWN);
-    }
-  });
-});
-
-describe("reserved device names", () => {
+  const invalid = ["MySkill", "my skill", "_lead", "-lead", "", "team/My Skill", "../escape"];
   const reserved = ["con", "CON", "Con", "prn", "aux", "nul", "com1", "lpt9", "con/my-skill"];
 
-  it("refuses a reserved segment on create without touching the filesystem", async () => {
-    for (const name of reserved) {
+  it.each([...invalid, ...reserved])(
+    "refuses %j on create and import before writing",
+    async (name) => {
+      const source = nodePath.join(env.root, "external", "good-source");
+      await writeSkillFixture(source);
       await expectSkillError(createGlobal(env, name, SKILL_MARKDOWN), "INVALID");
-    }
-    expect(await fs.readdir(env.skillsRoot).catch(() => [])).toEqual([]);
-  });
-
-  it("refuses a reserved segment on import", async () => {
-    const source = nodePath.join(env.root, "external", "good-source");
-    await writeSkillFixture(source);
-    for (const name of reserved) {
       await expectSkillError(importGlobal(env, source, name), "INVALID");
-    }
-    expect(await fs.readdir(env.skillsRoot).catch(() => [])).toEqual([]);
-  });
+      expect(await fs.readdir(env.skillsRoot).catch(() => [])).toEqual([]);
+    },
+  );
 
-  it("accepts names that only contain a device name", async () => {
-    for (const name of ["console", "my-con", "com0", "lpt10", "team/con-radar"]) {
+  it("accepts portable names including names that only contain a device name", async () => {
+    const portable = ["a", "a-b", "my--skill", "my-skill-", "9lives"];
+    const lookalikes = ["console", "my-con", "com0", "lpt10", "team/con-radar"];
+    for (const name of [...portable, ...lookalikes]) {
       const result = await createGlobal(env, name, SKILL_MARKDOWN);
       expect(await fs.readFile(result.path, "utf8")).toBe(SKILL_MARKDOWN);
     }

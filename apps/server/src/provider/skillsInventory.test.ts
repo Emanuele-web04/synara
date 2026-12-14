@@ -173,52 +173,37 @@ describe("buildSkillsInventory", () => {
     expect(inventory.diagnostics.map((issue) => issue.code)).toContain("stale-disabled");
   });
 
-  it("hides a skill for the project that disabled it, whichever copy it has", async () => {
-    await writeSkill(path.join(synaraBaseDir, "skills", "scoped"), "scoped", "Global");
-    await writeSkill(path.join(cwd, ".synara", "skills", "scoped"), "scoped", "Local");
+  it.each([
+    { globalCopy: false, hide: "global", visible: true },
+    { globalCopy: true, hide: "global", visible: false },
+    { globalCopy: false, hide: "project", visible: false },
+    { globalCopy: true, hide: "project", visible: false },
+  ])(
+    "agrees with invocation for a $hide hide with global copy = $globalCopy",
+    async ({ globalCopy, hide, visible }) => {
+      const name = "scoped";
+      if (globalCopy) await writeSkill(path.join(synaraBaseDir, "skills", name), name, "Global");
+      await writeSkill(path.join(cwd, ".synara", "skills", name), name, "Local");
+      const input = { cwd, homeDir, synaraBaseDir };
+      const global = hide === "global" ? [name] : [];
+      const project = hide === "project" ? [name] : [];
+      const inventory = await buildSkillsInventory({ ...input, disabled: { global, project } });
+      const entry = inventory.entries.find((item) => item.key === name);
+      expect(entry?.disabled).toBe(!visible);
+      expect(entry?.copies).toHaveLength(globalCopy ? 2 : 1);
+      expect(entry?.copies.every((copy) => copy.visible === visible)).toBe(true);
 
-    const inventory = await buildSkillsInventory({
-      cwd,
-      homeDir,
-      synaraBaseDir,
-      disabled: { global: [], project: ["scoped"] },
-    });
-
-    const entry = inventory.entries.find((item) => item.key === "scoped");
-    expect(entry?.copies.every((copy) => !copy.visible)).toBe(true);
-    expect(entry?.disabled).toBe(true);
-  });
-
-  it("does not let a stale global name hide a project-only skill", async () => {
-    await writeSkill(path.join(cwd, ".synara", "skills", "local-only"), "local-only", "Local");
-
-    const inventory = await buildSkillsInventory({
-      cwd,
-      homeDir,
-      synaraBaseDir,
-      disabled: { global: ["local-only"], project: [] },
-    });
-
-    const entry = inventory.entries.find((item) => item.key === "local-only");
-    expect(entry?.copies[0]?.visible).toBe(true);
-    expect(entry?.disabled).toBe(false);
-  });
-
-  it("hides a project copy when the global scope hides a skill that still has a global copy", async () => {
-    await writeSkill(path.join(synaraBaseDir, "skills", "everywhere"), "everywhere", "Global");
-    await writeSkill(path.join(cwd, ".synara", "skills", "everywhere"), "everywhere", "Local");
-
-    const inventory = await buildSkillsInventory({
-      cwd,
-      homeDir,
-      synaraBaseDir,
-      disabled: { global: ["everywhere"], project: [] },
-    });
-
-    const entry = inventory.entries.find((item) => item.key === "everywhere");
-    expect(entry?.copies.every((copy) => !copy.visible)).toBe(true);
-    expect(entry?.disabled).toBe(true);
-  });
+      const settings = { disabled: global, projectDisabled: { [cwd]: project } };
+      for (const includeDuplicateOrigins of [true, false]) {
+        const catalog = await discoverSkillsCatalog({ ...input, includeDuplicateOrigins });
+        const offered = filterHiddenSkills(
+          includeDuplicateOrigins ? catalog : mergeSkillsIntoCatalog({ native: [], catalog }),
+          { settings, cwd },
+        );
+        expect(offered.some((skill) => skill.name === name)).toBe(visible);
+      }
+    },
+  );
 
   it("reports a stale disabled name once per scope that still holds it", async () => {
     await writeSkill(path.join(synaraBaseDir, "skills", "known"), "known", "Global");
@@ -241,103 +226,18 @@ describe("buildSkillsInventory", () => {
     ]);
   });
 
-  it("still lists and reads a foreign skill whose name the manager would refuse to create", async () => {
-    const directory = path.join(homeDir, ".claude", "skills", "My_Skill");
-    await writeSkill(directory, "My_Skill", "Foreign");
-
+  it.each(["My_Skill", "con"])("reads a provider skill with non-portable name %s", async (name) => {
+    const directory = path.join(homeDir, ".claude", "skills", name);
+    await writeSkill(directory, name, "Foreign");
     const inventory = await buildSkillsInventory({ homeDir, synaraBaseDir });
-    expect(inventory.entries.map((entry) => entry.name)).toContain("My_Skill");
-
+    expect(inventory.entries.map((entry) => entry.name)).toContain(name);
     const read = await readSkillAtPath({
       baseDir: synaraBaseDir,
       homeDir,
       path: path.join(directory, "SKILL.md"),
     });
-    expect(read.contents).toContain("My_Skill");
+    expect(read.contents).toContain(name);
     expect(read.writable).toBe(false);
-  });
-
-  it("still lists and reads a foreign skill whose folder name is a Windows device", async () => {
-    const directory = path.join(homeDir, ".claude", "skills", "con");
-    await writeSkill(directory, "con", "Foreign device name");
-
-    const inventory = await buildSkillsInventory({ homeDir, synaraBaseDir });
-    expect(inventory.entries.map((entry) => entry.name)).toContain("con");
-
-    const read = await readSkillAtPath({
-      baseDir: synaraBaseDir,
-      homeDir,
-      path: path.join(directory, "SKILL.md"),
-    });
-    expect(read.contents).toContain("Foreign device name");
-    expect(read.writable).toBe(false);
-  });
-
-  it("agrees with invocation about a project-only skill whose stale global name is gone", async () => {
-    await writeSkill(path.join(cwd, ".synara", "skills", "local-only"), "local-only", "Local");
-    const settings = { disabled: ["local-only"], projectDisabled: {} };
-
-    const inventory = await buildSkillsInventory({
-      cwd,
-      homeDir,
-      synaraBaseDir,
-      disabled: { global: settings.disabled, project: [] },
-    });
-    const offered = filterHiddenSkills(
-      await discoverSkillsCatalog({ cwd, homeDir, synaraBaseDir, includeDuplicateOrigins: true }),
-      { settings, cwd },
-    );
-
-    // Display and invocation must give the same answer for the same skill.
-    const entry = inventory.entries.find((item) => item.key === "local-only");
-    expect(entry?.copies.some((copy) => copy.visible)).toBe(true);
-    expect(offered.map((skill) => skill.name)).toContain("local-only");
-  });
-
-  it("agrees with invocation when a project copy shadows a globally hidden skill", async () => {
-    await writeSkill(path.join(synaraBaseDir, "skills", "everywhere"), "everywhere", "Global");
-    await writeSkill(path.join(cwd, ".synara", "skills", "everywhere"), "everywhere", "Local");
-    const settings = { disabled: ["everywhere"], projectDisabled: {} };
-
-    const inventory = await buildSkillsInventory({
-      cwd,
-      homeDir,
-      synaraBaseDir,
-      disabled: { global: settings.disabled, project: [] },
-    });
-    // The production path: one copy per name out of discovery, merged with the
-    // provider-native results, then filtered for the prompt.
-    const offered = filterHiddenSkills(
-      mergeSkillsIntoCatalog({
-        native: [],
-        catalog: await discoverSkillsCatalog({ cwd, homeDir, synaraBaseDir }),
-      }),
-      { settings, cwd },
-    );
-
-    // The settings row says hidden, so the prompt must not receive the skill.
-    expect(inventory.entries.find((item) => item.key === "everywhere")?.disabled).toBe(true);
-    expect(offered.map((skill) => skill.name)).not.toContain("everywhere");
-  });
-
-  it("agrees with invocation about a skill hidden for this project", async () => {
-    await writeSkill(path.join(cwd, ".synara", "skills", "hidden-here"), "hidden-here", "Local");
-    const settings = { disabled: [], projectDisabled: { [cwd]: ["hidden-here"] } };
-
-    const inventory = await buildSkillsInventory({
-      cwd,
-      homeDir,
-      synaraBaseDir,
-      disabled: { global: [], project: settings.projectDisabled[cwd] ?? [] },
-    });
-    const offered = filterHiddenSkills(
-      await discoverSkillsCatalog({ cwd, homeDir, synaraBaseDir, includeDuplicateOrigins: true }),
-      { settings, cwd },
-    );
-
-    const entry = inventory.entries.find((item) => item.key === "hidden-here");
-    expect(entry?.copies.every((copy) => !copy.visible)).toBe(true);
-    expect(offered.map((skill) => skill.name)).not.toContain("hidden-here");
   });
 
   it("marks a symlinked provider skill without following it into the inventory path", async () => {

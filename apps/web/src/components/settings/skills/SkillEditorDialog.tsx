@@ -8,7 +8,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { SkillScope } from "@synara/contracts";
 
 import { ensureNativeApi } from "~/nativeApi";
-import { skillContentQueryOptions } from "~/lib/skillsReactQuery";
+import { skillMutationErrorMessage, skillContentQueryOptions } from "~/lib/skillsReactQuery";
 import { executionSessionStorage } from "~/lib/hosts/executionStorage";
 import { SettingsSegmentedControl, SettingsSelectControl } from "../SettingControls";
 import { SelectItem } from "~/components/ui/select";
@@ -199,7 +199,7 @@ export function SkillEditorDialog(props: {
       persist(true);
       props.onOpenChange(false);
     } catch (cause) {
-      setSaveError(cause instanceof Error ? cause.message : t("settings:skillsManager_saveFailed"));
+      setSaveError(skillMutationErrorMessage(cause));
     } finally {
       setSaving(false);
     }

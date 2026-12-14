@@ -52,31 +52,15 @@ afterEach(() => {
   vi.mocked(ensureNativeApi).mockReset();
 });
 
-describe("skillsQueryKeys", () => {
-  it("keeps the inventory key scoped by cwd, provider, and instance", () => {
-    expect(skillsQueryKeys.all).toEqual(["skills"]);
-    expect(skillsQueryKeys.inventoryAll).toEqual(["skills", "inventory"]);
-    expect(skillsQueryKeys.inventory(null)).toEqual(["skills", "inventory", null, null, null]);
-    expect(skillsQueryKeys.inventory("/repo", "codex", "codex-work")).toEqual([
-      "skills",
-      "inventory",
-      "/repo",
-      "codex",
-      "codex-work",
-    ]);
-    expect(skillsQueryKeys.inventory("/repo")).not.toEqual(
-      skillsQueryKeys.inventory("/repo", "codex"),
-    );
-    expect(skillsQueryKeys.inventory("/repo", "codex")).not.toEqual(
-      skillsQueryKeys.inventory("/repo", "codex", "codex-work"),
-    );
-  });
-
-  it("keeps the inventory key under the invalidated prefix", () => {
-    expect(skillsQueryKeys.inventory("/repo", "codex", null).slice(0, 2)).toEqual([
-      ...skillsQueryKeys.inventoryAll,
-    ]);
-  });
+it("keys inventory by workspace, provider and instance under the skills prefix", () => {
+  expect(skillsQueryKeys.inventory(null)).toEqual(["skills", "inventory", null, null, null]);
+  expect(skillsQueryKeys.inventory("/repo", "codex", "codex-work")).toEqual([
+    ...skillsQueryKeys.all,
+    "inventory",
+    "/repo",
+    "codex",
+    "codex-work",
+  ]);
 });
 
 describe("skillsInventoryQueryOptions", () => {
@@ -132,48 +116,17 @@ describe("skillTargetFor", () => {
   });
 });
 
-describe("portableSkillFolderName", () => {
-  it("drops a plugin namespace so the copy target passes the skill name rule", () => {
-    // A plugin skill is invoked as `document-skills:pdf`; the manager refuses a
-    // colon in the folder it creates, so the copy target must not carry it.
-    expect(portableSkillFolderName("document-skills:pdf")).toBe("pdf");
-    expect(SkillNamePattern.test(portableSkillFolderName("document-skills:pdf"))).toBe(true);
-  });
-
-  it("targets a portable folder the manager accepts for a plugin skill", () => {
-    const target = skillTargetFor("global", null, portableSkillFolderName("document-skills:pdf"));
-    expect(target).toEqual({ scope: "global", relativePath: "pdf" });
-    expect(SkillNamePattern.test(target.relativePath)).toBe(true);
-  });
-
-  it("leaves a name that already passes the rule untouched", () => {
-    expect(portableSkillFolderName("pdf-tools-2")).toBe("pdf-tools-2");
-  });
-
-  it("lowercases and dashes the parts the rule refuses", () => {
-    expect(portableSkillFolderName("My Skill_v2")).toBe("my-skill-v2");
-    expect(portableSkillFolderName("  --spaced--  ")).toBe("spaced");
-  });
-
-  it("yields nothing when no usable name is left", () => {
-    expect(portableSkillFolderName("$$$")).toBe("");
-  });
-});
-
-describe("importSkillFolderName", () => {
-  it("prefills a folder name its own validator accepts", () => {
-    expect(importSkillFolderName("/tmp/exports/My Skill")).toBe("my-skill");
-    expect(SkillNamePattern.test(importSkillFolderName("/tmp/exports/My Skill"))).toBe(true);
-  });
-
-  it("keeps a valid folder name unchanged", () => {
-    expect(importSkillFolderName("/tmp/exports/pdf-tools")).toBe("pdf-tools");
-    expect(importSkillFolderName("C:\\Users\\me\\exports\\pdf-tools")).toBe("pdf-tools");
-  });
-
-  it("prefills nothing rather than a name the validator would refuse", () => {
-    expect(importSkillFolderName("/tmp/exports/$$$")).toBe("");
-  });
+it.each([
+  ["document-skills:pdf", "pdf"],
+  ["pdf-tools-2", "pdf-tools-2"],
+  ["My Skill_v2", "my-skill-v2"],
+  ["  --spaced--  ", "spaced"],
+  ["$$$", ""],
+])("normalizes %s for portable copies and folder imports", (name, expected) => {
+  expect(portableSkillFolderName(name)).toBe(expected);
+  expect(importSkillFolderName(`/tmp/exports/${name}`)).toBe(expected);
+  expect(importSkillFolderName(`C:\\Users\\me\\exports\\${name}`)).toBe(expected);
+  if (expected) expect(SkillNamePattern.test(expected)).toBe(true);
 });
 
 describe("invalidateSkillsQueries", () => {
@@ -182,7 +135,10 @@ describe("invalidateSkillsQueries", () => {
     const queryFn = vi
       .fn(async () => "fresh")
       .mockImplementationOnce(() => new Promise<string>(() => {}));
-    const observer = new QueryObserver(client, { queryKey: skillsQueryKeys.inventoryAll, queryFn });
+    const observer = new QueryObserver(client, {
+      queryKey: skillsQueryKeys.inventory(null),
+      queryFn,
+    });
     const unsubscribe = observer.subscribe(() => {});
     try {
       await invalidateSkillsQueries(client);
@@ -200,8 +156,7 @@ describe("invalidateSkillsQueries", () => {
 
     const keys = invalidateQueries.mock.calls.map(([filters]) => filters?.queryKey);
     expect(keys).toEqual([
-      ["skills", "inventory"],
-      ["skills", "content"],
+      ["skills"],
       ["provider-discovery", "skills"],
       ["provider-discovery", "skills-catalog"],
     ]);
@@ -243,7 +198,7 @@ describe("skill mutation helpers", () => {
     ).resolves.toBe(expected);
 
     expect(nativeCall).toHaveBeenCalledWith({ target: TARGET });
-    expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ["skills", "inventory"] });
+    expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: skillsQueryKeys.all });
     expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ["provider-discovery", "skills"] });
     expect(invalidateQueries).toHaveBeenCalledWith({
       queryKey: ["provider-discovery", "skills-catalog"],
@@ -259,7 +214,7 @@ describe("skill mutation helpers", () => {
 
     // A body sits under the prefix invalidateSkillsQueries refreshes, so a write
     // cannot leave a stale SKILL.md cached.
-    expect(options.queryKey.slice(0, 2)).toEqual(skillsQueryKeys.contentAll);
+    expect(options.queryKey.slice(0, 2)).toEqual([...skillsQueryKeys.all, "content"]);
     expect(skillsQueryKeys.content("/repo", null)).toEqual(["skills", "content", "/repo", null]);
     await expect(options.queryFn?.({} as never)).resolves.toBe(expected);
     expect(nativeCall).toHaveBeenCalledWith({ path: "/tmp/SKILL.md", cwd: "/repo" });

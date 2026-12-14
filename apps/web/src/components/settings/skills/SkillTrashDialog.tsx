@@ -43,9 +43,6 @@ export function SkillTrashDialog({
         target: skillTargetFor(cwd ? "project" : "global", cwd, item.relativePath),
         item,
       }),
-    onSuccess: async () => {
-      await query.refetch();
-    },
   });
   return (
     <Dialog

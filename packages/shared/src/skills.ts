@@ -3,11 +3,26 @@
 // Layer: Shared runtime utility
 
 import type {
+  ProviderKind,
+  SkillRootOrigin,
   ProviderSkillDescriptor,
   ProviderSkillReference,
   SkillsServerSettings,
   SkillDisabledNames,
 } from "@synara/contracts";
+
+export const SKILL_ORIGIN_PROVIDERS: Readonly<Partial<Record<SkillRootOrigin, ProviderKind>>> = {
+  codex: "codex",
+  claude: "claudeAgent",
+  claudePlugin: "claudeAgent",
+  cursor: "cursor",
+  grok: "grok",
+  factory: "droid",
+  opencode: "opencode",
+  pi: "pi",
+  devin: "devin",
+  omp: "omp",
+};
 
 export function normalizeSkillName(name: string): string {
   return name.trim().toLowerCase();

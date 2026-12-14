@@ -27,7 +27,10 @@ import {
   type SkillLinkState,
   type SkillReadResult,
   type SkillScope,
-  type SkillTarget,
+  type SkillWriteInput,
+  type SkillCreateInput,
+  type SkillDeleteInput,
+  type SkillImportInput,
   type SkillWriteResult,
 } from "@synara/contracts";
 import { Effect, Schema } from "effect";
@@ -48,6 +51,7 @@ import {
   skillTrashEntryName,
   skillTrashRoot,
   SkillOperationError,
+  type SkillRootInput,
   type ResolvedSkillRoot,
   type ResolvedSkillTarget,
 } from "./skillsPaths.ts";
@@ -79,38 +83,9 @@ const MAX_REPORTED_WARNINGS = 20;
 
 export type SkillChangeListener = () => void | Promise<void>;
 
-export interface SkillOperationInput {
-  readonly baseDir: string;
-  readonly homeDir: string;
-  readonly target: SkillTarget;
-  /** Canonical project directory; overrides `target.cwd` when both are present. */
-  readonly cwd?: string;
-}
-
-export interface SkillMutationInput extends SkillOperationInput {
-  /** Cache invalidation hook; runs after the mutation is durably committed. */
+export interface SkillMutationInput extends SkillRootInput {
   readonly onChanged?: SkillChangeListener;
 }
-
-export interface SkillWriteOperationInput extends SkillMutationInput {
-  readonly contents: string;
-  readonly expectedVersion?: string;
-}
-
-export interface SkillCreateOperationInput extends SkillMutationInput {
-  readonly contents: string;
-}
-
-export interface SkillDeleteOperationInput extends SkillMutationInput {
-  readonly expectedVersion?: string;
-}
-
-export interface SkillImportOperationInput extends SkillMutationInput {
-  readonly sourcePath: string;
-  readonly overwrite?: boolean;
-}
-
-// ── Shared helpers ───────────────────────────────────────────────────
 
 const runEffect = <A>(effect: Effect.Effect<A, unknown>): Promise<A> => Effect.runPromise(effect);
 const skillCommitTails = new Map<string, Promise<void>>();
@@ -158,23 +133,16 @@ function mapFsError(cause: unknown, context: string, fallback: SkillOperationErr
   );
 }
 
-async function lstatOrNull(entryPath: string): Promise<Stats | null> {
+async function statOrNull(entryPath: string, stat = fs.stat): Promise<Stats | null> {
   try {
-    return await fs.lstat(entryPath);
+    return await stat(entryPath);
   } catch (cause) {
     if (hasErrno(cause, "ENOENT", "ENOTDIR")) return null;
     throw mapFsError(cause, `Path ${entryPath}`);
   }
 }
 
-async function statOrNull(entryPath: string): Promise<Stats | null> {
-  try {
-    return await fs.stat(entryPath);
-  } catch (cause) {
-    if (hasErrno(cause, "ENOENT", "ENOTDIR")) return null;
-    throw mapFsError(cause, `Path ${entryPath}`);
-  }
-}
+const lstatOrNull = (path: string) => statOrNull(path, fs.lstat);
 
 function versionOfBytes(bytes: Uint8Array): string {
   return `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
@@ -332,26 +300,21 @@ async function readBoundedFile(
   }
 }
 
-type SkillVersionLookup =
-  | { readonly kind: "found"; readonly version: string }
-  | { readonly kind: "missing" }
-  | { readonly kind: "outside" };
-
 async function lookupSkillVersion(
   realRoot: string,
   directory: string,
-): Promise<SkillVersionLookup> {
+): Promise<string | undefined> {
   const skillFile = nodePath.join(directory, SKILL_FILE_NAME);
   let realFile: string | null;
   try {
     realFile = await resolveRealPathWithinRoot(realRoot, skillFile);
   } catch (cause) {
-    if (hasErrno(cause, "ENOENT", "ENOTDIR")) return { kind: "missing" };
+    if (hasErrno(cause, "ENOENT", "ENOTDIR")) return undefined;
     throw mapFsError(cause, `Skill file ${skillFile}`);
   }
-  if (realFile === null) return { kind: "outside" };
+  if (realFile === null) return undefined;
   const bytes = await readBoundedFile(realFile, SKILL_FILE_MAX_BYTES, `Skill file ${skillFile}`);
-  return { kind: "found", version: versionOfBytes(bytes) };
+  return versionOfBytes(bytes);
 }
 
 async function notifyChanged(listener: SkillChangeListener | undefined): Promise<void> {
@@ -576,63 +539,27 @@ export async function readSkillAtPath(input: SkillReadAtPathInput): Promise<Skil
 
 // ── Write ────────────────────────────────────────────────────────────
 
-export async function writeSkill(input: SkillWriteOperationInput): Promise<SkillWriteResult> {
+export async function writeSkill(
+  input: SkillMutationInput & SkillWriteInput,
+): Promise<SkillWriteResult> {
   const target = resolveSkillTarget(input);
   const realRoot = await requireRealRoot(target.root, target.cwd);
   const directory = nodePath.join(realRoot, ...target.segments);
   const skillFile = nodePath.join(directory, SKILL_FILE_NAME);
 
-  const directoryStat = await lstatOrNull(directory);
-  if (directoryStat === null) {
-    throw new SkillOperationError("NOT_FOUND", `Skill folder not found: ${target.relativePath}`, {
-      path: directory,
-    });
-  }
-  if (directoryStat.isSymbolicLink()) {
-    throw new SkillOperationError(
-      "FORBIDDEN",
-      "Refusing to write through a symlinked skill folder",
-      {
-        path: directory,
-      },
-    );
-  }
-  await assertNoSymlinkedComponents(realRoot, directory);
-
-  const fileStat = await lstatOrNull(skillFile);
-  if (fileStat === null) {
-    throw new SkillOperationError("NOT_FOUND", `${SKILL_FILE_NAME} not found`, { path: skillFile });
-  }
-  if (fileStat.isSymbolicLink()) {
-    throw new SkillOperationError("FORBIDDEN", "Refusing to write through a symlinked SKILL.md", {
-      path: skillFile,
-    });
-  }
-
   const bytes = assertContentsSize(input.contents);
-  let realFile: string | null;
-  try {
-    realFile = await resolveRealPathWithinRoot(realRoot, skillFile);
-  } catch (cause) {
-    throw mapFsError(cause, `Skill file ${skillFile}`);
-  }
-  if (realFile === null) {
-    throw new SkillOperationError("FORBIDDEN", "Skill file resolves outside the skills root", {
-      path: skillFile,
-    });
-  }
-  const currentBytes = await readBoundedFile(
-    realFile,
-    SKILL_FILE_MAX_BYTES,
-    `Skill file ${skillFile}`,
-  );
-  const currentVersion = versionOfBytes(currentBytes);
-  if (input.expectedVersion !== undefined && input.expectedVersion !== currentVersion) {
-    throw new SkillOperationError("CONFLICT", "Skill file changed since it was read", {
-      path: skillFile,
-      detail: currentVersion,
-    });
-  }
+  const checkVersion = async () => {
+    await assertNoSymlinkedComponents(realRoot, skillFile);
+    const version = await lookupSkillVersion(realRoot, directory);
+    if (!version || (input.expectedVersion !== undefined && version !== input.expectedVersion)) {
+      throw new SkillOperationError("CONFLICT", "Skill file changed since it was read", {
+        path: skillFile,
+        ...(version ? { detail: version } : {}),
+      });
+    }
+    return version;
+  };
+  const currentVersion = await checkVersion();
   assertWritableSkillMarkdown(input.contents);
 
   try {
@@ -643,28 +570,7 @@ export async function writeSkill(input: SkillWriteOperationInput): Promise<Skill
           contents: bytes,
           beforeCommit: async () => {
             await assertSkillRootUnchanged(target, realRoot);
-            await assertNoSymlinkedComponents(realRoot, directory);
-            const latestStat = await lstatOrNull(skillFile);
-            if (latestStat === null || latestStat.isSymbolicLink() || !latestStat.isFile()) {
-              throw new SkillOperationError("CONFLICT", "Skill file changed while saving", {
-                path: skillFile,
-              });
-            }
-            const latestRealFile = await resolveRealPathWithinRoot(realRoot, skillFile);
-            if (latestRealFile === null) {
-              throw new SkillOperationError("FORBIDDEN", "Skill file left the skills root", {
-                path: skillFile,
-              });
-            }
-            const latestBytes = await readBoundedFile(
-              latestRealFile,
-              SKILL_FILE_MAX_BYTES,
-              `Skill file ${skillFile}`,
-            );
-            if (
-              input.expectedVersion !== undefined &&
-              versionOfBytes(latestBytes) !== input.expectedVersion
-            ) {
+            if ((await checkVersion()) !== currentVersion) {
               throw new SkillOperationError("CONFLICT", "Skill file changed while saving", {
                 path: skillFile,
               });
@@ -714,7 +620,9 @@ async function checkSkillLocation(realRoot: string, target: ResolvedSkillTarget)
 
 // ── Create ───────────────────────────────────────────────────────────
 
-export async function createSkill(input: SkillCreateOperationInput): Promise<SkillCreateResult> {
+export async function createSkill(
+  input: SkillMutationInput & SkillCreateInput,
+): Promise<SkillCreateResult> {
   assertValidSkillName(input.target.relativePath);
   const target = resolveSkillTarget(input);
   const bytes = assertContentsSize(input.contents);
@@ -724,46 +632,15 @@ export async function createSkill(input: SkillCreateOperationInput): Promise<Ski
 
   await withSkillCommit(commitKey(realRoot, target), async () => {
     await assertSkillRootUnchanged(target, realRoot);
-    await assertNoSymlinkedComponents(realRoot, nodePath.dirname(directory), {
-      allowMissing: true,
-    });
-    await checkSkillLocation(realRoot, target);
-    const existing = await lstatOrNull(directory);
-    if (existing !== null) {
-      throw new SkillOperationError(
-        "CONFLICT",
-        `Skill folder already exists: ${target.relativePath}`,
-        {
-          path: directory,
-        },
-      );
+    await prepareSkillLocation(realRoot, target, directory);
+    if (await lstatOrNull(directory)) {
+      throw new SkillOperationError("CONFLICT", "Skill folder already exists", { path: directory });
     }
     assertWritableSkillMarkdown(input.contents);
-
-    let preparedDirectory: string | null;
-    try {
-      preparedDirectory = await prepareRealPathForWriteWithinRoot(realRoot, directory);
-    } catch (cause) {
-      throw mapFsError(cause, `Create of ${directory}`);
-    }
-    if (preparedDirectory === null) {
-      throw new SkillOperationError("FORBIDDEN", "Skill folder escapes the skills root", {
-        path: directory,
-      });
-    }
 
     try {
       await fs.mkdir(directory, { mode: 0o700 });
     } catch (cause) {
-      if (hasErrno(cause, "EEXIST")) {
-        throw new SkillOperationError(
-          "CONFLICT",
-          `Skill folder already exists: ${target.relativePath}`,
-          {
-            path: directory,
-          },
-        );
-      }
       throw mapFsError(cause, `Create of ${directory}`);
     }
 
@@ -801,7 +678,9 @@ export async function createSkill(input: SkillCreateOperationInput): Promise<Ski
 
 // ── Delete ───────────────────────────────────────────────────────────
 
-export async function deleteSkill(input: SkillDeleteOperationInput): Promise<SkillDeleteResult> {
+export async function deleteSkill(
+  input: SkillMutationInput & SkillDeleteInput,
+): Promise<SkillDeleteResult> {
   const target = resolveSkillTarget(input);
   const realRoot = await requireRealRoot(target.root, target.cwd);
   if (target.segments.length === 0) {
@@ -837,8 +716,7 @@ export async function deleteSkill(input: SkillDeleteOperationInput): Promise<Ski
     if (!isSymlink && !(await lstatOrNull(nodePath.join(directory, SKILL_FILE_NAME)))) {
       throw new SkillOperationError("CONFLICT", "This folder no longer contains a skill.");
     }
-    const versionLookup = await lookupSkillVersion(realRoot, directory);
-    const currentVersion = versionLookup.kind === "found" ? versionLookup.version : undefined;
+    const currentVersion = await lookupSkillVersion(realRoot, directory);
     if (input.expectedVersion !== undefined && input.expectedVersion !== currentVersion) {
       throw new SkillOperationError("CONFLICT", "Skill file changed since it was read", {
         path: directory,
@@ -1058,66 +936,60 @@ async function resolveSkillSourceDirectory(sourcePath: string): Promise<string> 
   return realSource;
 }
 
-interface InstalledSkillFolder {
-  readonly path: string;
-  readonly directory: string;
-  readonly warnings: ReadonlyArray<string>;
-}
-
-async function installSkillFolder(input: {
-  readonly baseDir: string;
-  readonly target: ResolvedSkillTarget;
-  readonly sourceDirectory: string;
-  readonly overwrite: boolean;
-}): Promise<InstalledSkillFolder> {
-  const realRoot = await ensureRootDirectory(input.target);
-  const name = input.target.segments.at(-1);
-  if (name === undefined) {
-    throw new SkillOperationError("INVALID", "Skill path is required", {
-      path: input.target.relativePath,
+async function prepareSkillLocation(
+  realRoot: string,
+  target: ResolvedSkillTarget,
+  directory: string,
+) {
+  const parent = nodePath.dirname(directory);
+  await assertNoSymlinkedComponents(realRoot, parent, { allowMissing: true });
+  await checkSkillLocation(realRoot, target);
+  const prepared = await prepareRealPathForWriteWithinRoot(realRoot, directory).catch(
+    (cause: unknown) => {
+      throw mapFsError(cause, `Create of ${directory}`);
+    },
+  );
+  if (!prepared) {
+    throw new SkillOperationError("FORBIDDEN", "Skill folder escapes the skills root", {
+      path: directory,
     });
   }
-  const parentDirectory = nodePath.join(realRoot, ...input.target.segments.slice(0, -1));
-  const destinationDirectory = nodePath.join(parentDirectory, name);
+  await assertNoSymlinkedComponents(realRoot, parent);
+  await checkSkillLocation(realRoot, target);
+}
 
-  if (nodePath.resolve(destinationDirectory) === nodePath.resolve(input.sourceDirectory)) {
+export async function importSkill(
+  input: SkillMutationInput & SkillImportInput,
+): Promise<SkillImportResult> {
+  assertValidSkillName(input.target.relativePath);
+  const sourceDirectory = await resolveSkillSourceDirectory(input.sourcePath);
+  const target = resolveSkillTarget(input);
+  const realRoot = await ensureRootDirectory(target);
+  const destinationDirectory = nodePath.join(realRoot, ...target.segments);
+  const parentDirectory = nodePath.dirname(destinationDirectory);
+
+  if (nodePath.resolve(destinationDirectory) === nodePath.resolve(sourceDirectory)) {
     throw new SkillOperationError("CONFLICT", "Source and destination are the same folder", {
       path: destinationDirectory,
     });
   }
-  if (isContainedPath(destinationDirectory, input.sourceDirectory)) {
+  if (isContainedPath(destinationDirectory, sourceDirectory)) {
     throw new SkillOperationError("CONFLICT", "Destination folder contains the source folder", {
       path: destinationDirectory,
     });
   }
-  if (isContainedPath(input.sourceDirectory, destinationDirectory)) {
+  if (isContainedPath(sourceDirectory, destinationDirectory)) {
     throw new SkillOperationError("CONFLICT", "Destination folder is inside the source folder", {
       path: destinationDirectory,
     });
   }
 
-  await assertNoSymlinkedComponents(realRoot, parentDirectory, { allowMissing: true });
-  await checkSkillLocation(realRoot, input.target);
-  let preparedDestination: string | null;
-  try {
-    // Preparing the destination creates every parent and validates the leaf name.
-    preparedDestination = await prepareRealPathForWriteWithinRoot(realRoot, destinationDirectory);
-  } catch (cause) {
-    throw mapFsError(cause, `Create of ${parentDirectory}`);
-  }
-  if (preparedDestination === null) {
-    throw new SkillOperationError("FORBIDDEN", "Skill folder escapes the skills root", {
-      path: destinationDirectory,
-    });
-  }
-  await assertNoSymlinkedComponents(realRoot, parentDirectory);
-
-  await checkSkillLocation(realRoot, input.target);
+  await prepareSkillLocation(realRoot, target, destinationDirectory);
   const existing = await lstatOrNull(destinationDirectory);
   if (existing !== null && !input.overwrite) {
     throw new SkillOperationError(
       "CONFLICT",
-      `Skill folder already exists: ${input.target.relativePath}`,
+      `Skill folder already exists: ${target.relativePath}`,
       { path: destinationDirectory },
     );
   }
@@ -1125,7 +997,7 @@ async function installSkillFolder(input: {
   const original = existing?.isDirectory()
     ? await lookupSkillVersion(realRoot, destinationDirectory)
     : null;
-  if (existing && (!existing.isDirectory() || original?.kind !== "found")) {
+  if (existing && (!existing.isDirectory() || !original)) {
     throw new SkillOperationError("CONFLICT", "Only an existing skill folder can be replaced.");
   }
 
@@ -1137,7 +1009,7 @@ async function installSkillFolder(input: {
   const counters: CopyCounters = { files: 0, bytes: 0, warnings: [] };
   try {
     await copySkillTree({
-      sourceDirectory: input.sourceDirectory,
+      sourceDirectory: sourceDirectory,
       destinationDirectory: stageDirectory,
       counters,
       depth: 0,
@@ -1155,10 +1027,10 @@ async function installSkillFolder(input: {
       SKILL_FILE_MAX_BYTES,
       "Staged skill",
     );
-    await withSkillCommit(commitKey(realRoot, input.target), async () => {
-      await assertSkillRootUnchanged(input.target, realRoot);
+    await withSkillCommit(commitKey(realRoot, target), async () => {
+      await assertSkillRootUnchanged(target, realRoot);
       await assertNoSymlinkedComponents(realRoot, parentDirectory);
-      await checkSkillLocation(realRoot, input.target);
+      await checkSkillLocation(realRoot, target);
       let trashed: { entryDirectory: string; movedPath: string } | null = null;
       const current = await lstatOrNull(destinationDirectory);
       if (current !== null) {
@@ -1174,20 +1046,16 @@ async function installSkillFolder(input: {
           });
         }
         const overwrittenVersion = await lookupSkillVersion(realRoot, destinationDirectory);
-        if (
-          original?.kind !== "found" ||
-          overwrittenVersion.kind !== "found" ||
-          original.version !== overwrittenVersion.version
-        ) {
+        if (!original || original !== overwrittenVersion) {
           throw new SkillOperationError("CONFLICT", "Skill changed during import.");
         }
         trashed = await moveEntryToTrash({
           baseDir: input.baseDir,
-          scope: input.target.scope,
-          cwd: input.target.cwd,
+          scope: target.scope,
+          cwd: target.cwd,
           entryPath: destinationDirectory,
-          relativePath: input.target.relativePath,
-          version: overwrittenVersion.version,
+          relativePath: target.relativePath,
+          version: original,
           deletedAt: new Date().toISOString(),
         });
       } else if (existing) {
@@ -1229,31 +1097,14 @@ async function installSkillFolder(input: {
     });
   } catch (cause) {
     await fs.rm(stageDirectory, { recursive: true, force: true }).catch(() => undefined);
-    throw mapFsError(cause, `Copy of ${input.sourceDirectory}`);
+    throw mapFsError(cause, `Copy of ${sourceDirectory}`);
   }
 
+  await notifyChanged(input.onChanged);
   return {
     path: nodePath.join(destinationDirectory, SKILL_FILE_NAME),
     directory: destinationDirectory,
     warnings: counters.warnings,
-  };
-}
-
-export async function importSkill(input: SkillImportOperationInput): Promise<SkillImportResult> {
-  assertValidSkillName(input.target.relativePath);
-  const sourceDirectory = await resolveSkillSourceDirectory(input.sourcePath);
-  const target = resolveSkillTarget(input);
-  const installed = await installSkillFolder({
-    baseDir: input.baseDir,
-    target,
-    sourceDirectory,
-    overwrite: input.overwrite === true,
-  });
-  await notifyChanged(input.onChanged);
-  return {
-    path: installed.path,
-    directory: installed.directory,
-    warnings: [...installed.warnings],
   };
 }
 
@@ -1336,7 +1187,6 @@ export async function restoreSkill(
     throw new SkillOperationError("INVALID", "Trash destination mismatch");
   const realRoot = await ensureRootDirectory(target);
   const directory = nodePath.join(realRoot, ...target.segments);
-  const parent = nodePath.dirname(directory);
   const path = nodePath.join(directory, SKILL_FILE_NAME);
   await withSkillCommit(commitKey(realRoot, target), async () => {
     const { item, source, manifest, entry, file } = await readTrashItem(owner, input.item.id);
@@ -1351,11 +1201,7 @@ export async function restoreSkill(
     if (versionOfBytes(bytes) !== item.version)
       throw new SkillOperationError("CONFLICT", "Trashed skill changed on disk.");
     await assertSkillRootUnchanged(target, realRoot);
-    await assertNoSymlinkedComponents(realRoot, parent, { allowMissing: true });
-    await checkSkillLocation(realRoot, target);
-    if (!(await prepareRealPathForWriteWithinRoot(realRoot, directory)))
-      throw new SkillOperationError("FORBIDDEN", "Restore path escapes the skills root");
-    await assertNoSymlinkedComponents(realRoot, parent);
+    await prepareSkillLocation(realRoot, target, directory);
     if (await lstatOrNull(directory))
       throw new SkillOperationError(
         "CONFLICT",

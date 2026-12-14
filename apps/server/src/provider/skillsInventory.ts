@@ -4,14 +4,13 @@
 //          folders, and marks the active and shadowed copies for a chosen provider.
 // Layer: Server provider discovery helper
 
-import { disabledSkillNameSets } from "@synara/shared/skills";
+import { disabledSkillNameSets, SKILL_ORIGIN_PROVIDERS } from "@synara/shared/skills";
 import type { Dirent } from "node:fs";
 import * as fs from "node:fs/promises";
 import { createHash } from "node:crypto";
 import * as nodePath from "node:path";
 
 import type {
-  ProviderKind,
   SkillCopy,
   SkillDisabledNames,
   SkillEntry,
@@ -24,6 +23,7 @@ import type {
 import { SKILL_FILE_MAX_BYTES, SKILL_INLINE_MAX_BYTES } from "@synara/contracts";
 
 import {
+  type SkillsCatalogDiscoveryInput,
   collectSkillMarkdownPaths,
   collectSkillRoots,
   parseSkillFrontmatter,
@@ -34,15 +34,7 @@ import {
   skillRootWritable,
 } from "./skillsCatalog.ts";
 
-export interface SkillsInventoryInput {
-  readonly cwd?: string | null;
-  readonly homeDir: string;
-  readonly synaraBaseDir: string;
-  readonly claudeConfigDir?: string | undefined;
-  readonly codexHomePath?: string | null;
-  readonly piAgentDir?: string | null;
-  readonly ompAgentDir?: string | null;
-  readonly provider?: ProviderKind | null;
+export interface SkillsInventoryInput extends SkillsCatalogDiscoveryInput {
   readonly providerInstanceId?: string | undefined;
   readonly disabled?: SkillDisabledNames | undefined;
 }
@@ -52,7 +44,6 @@ interface InventoryRoot {
   readonly path: string;
   readonly scope: "global" | "project";
   readonly origin: SkillRootOrigin;
-  readonly kind: "home" | "project" | "plugin";
   readonly writable: boolean;
   readonly includeMarkdownFiles: boolean;
   readonly followSymlinks: boolean;
@@ -65,60 +56,6 @@ function rootId(root: Pick<InventoryRoot, "scope" | "origin" | "path">): string 
   return `${root.scope}:${root.origin}:${root.path}`;
 }
 
-function providerForOrigin(origin: SkillRootOrigin): ProviderKind | undefined {
-  switch (origin) {
-    case "codex":
-      return "codex";
-    case "claude":
-    case "claudePlugin":
-      return "claudeAgent";
-    case "cursor":
-      return "cursor";
-    case "grok":
-      return "grok";
-    case "factory":
-      return "droid";
-    case "opencode":
-      return "opencode";
-    case "pi":
-      return "pi";
-    case "devin":
-      return "devin";
-    case "omp":
-      return "omp";
-    default:
-      return undefined;
-  }
-}
-
-function isContained(parent: string, child: string): boolean {
-  const relative = nodePath.relative(parent, child);
-  return (
-    relative === "" ||
-    (!relative.startsWith(`..${nodePath.sep}`) &&
-      relative !== ".." &&
-      !nodePath.isAbsolute(relative))
-  );
-}
-
-function issue(input: {
-  code: SkillIssue["code"];
-  severity: SkillIssue["severity"];
-  message: string;
-  path?: string;
-  rootId?: string;
-  skillName?: string;
-}): SkillIssue {
-  return {
-    code: input.code,
-    severity: input.severity,
-    message: input.message,
-    ...(input.path ? { path: input.path } : {}),
-    ...(input.rootId ? { rootId: input.rootId } : {}),
-    ...(input.skillName ? { skillName: input.skillName } : {}),
-  };
-}
-
 async function buildRoots(input: SkillsInventoryInput): Promise<InventoryRoot[]> {
   const allRoots = await collectSkillRoots(input);
   return allRoots.map((root) => {
@@ -129,7 +66,6 @@ async function buildRoots(input: SkillsInventoryInput): Promise<InventoryRoot[]>
       path: root.path,
       scope,
       origin,
-      kind: root.kind ?? (root.scope === "project" ? "project" : "home"),
       writable: skillRootWritable(root, input.cwd),
       includeMarkdownFiles: root.includeMarkdownFiles === true,
       followSymlinks: root.followSymlinks !== false,
@@ -152,9 +88,8 @@ function frontmatterString(
 async function readCopy(input: {
   root: InventoryRoot;
   skillPath: string;
-  disabled: DisabledNameSets;
   providerInstanceId?: string | undefined;
-}): Promise<{ copy: SkillCopy; issues: SkillIssue[] } | null> {
+}): Promise<SkillCopy | null> {
   const file = await readDiscoveryFile(input.skillPath);
   if (!file) return null;
   const { bytes, stat } = file;
@@ -174,53 +109,36 @@ async function readCopy(input: {
     ?.slice(0, 512)
     .trimEnd();
   const issues: SkillIssue[] = [];
+  const warn = (code: SkillIssue["code"], message: string) => {
+    issues.push({
+      code,
+      message,
+      severity: "warning",
+      path: input.skillPath,
+      rootId: input.root.id,
+      skillName: name,
+    });
+  };
   if (Object.keys(frontmatter).length === 0) {
-    issues.push(
-      issue({
-        code: "missing-frontmatter",
-        severity: "warning",
-        message: "SKILL.md has no frontmatter. Add name and description so agents can pick it.",
-        path: input.skillPath,
-        rootId: input.root.id,
-        skillName: name,
-      }),
+    warn(
+      "missing-frontmatter",
+      "SKILL.md has no frontmatter. Add name and description so agents can pick it.",
     );
   } else {
     if (!frontmatterString(frontmatter, ["name"])) {
-      issues.push(
-        issue({
-          code: "missing-name",
-          severity: "warning",
-          message: "No name in frontmatter. Using the file or folder name.",
-          path: input.skillPath,
-          rootId: input.root.id,
-          skillName: name,
-        }),
-      );
+      warn("missing-name", "No name in frontmatter. Using the file or folder name.");
     }
     if (!description) {
-      issues.push(
-        issue({
-          code: "missing-description",
-          severity: "warning",
-          message: "SKILL.md has no description. Agents use it to decide when to load the skill.",
-          path: input.skillPath,
-          rootId: input.root.id,
-          skillName: name,
-        }),
+      warn(
+        "missing-description",
+        "SKILL.md has no description. Agents use it to decide when to load the skill.",
       );
     }
   }
   if (stat.size > SKILL_INLINE_MAX_BYTES) {
-    issues.push(
-      issue({
-        code: "oversized-skill",
-        severity: "warning",
-        message: `SKILL.md is ${Math.ceil(stat.size / 1024)} KB. Providers that inline it cap content at 24 KB.`,
-        path: input.skillPath,
-        rootId: input.root.id,
-        skillName: name,
-      }),
+    warn(
+      "oversized-skill",
+      `SKILL.md is ${Math.ceil(stat.size / 1024)} KB. Providers that inline it cap content at 24 KB.`,
     );
   }
 
@@ -240,9 +158,8 @@ async function readCopy(input: {
     link = "broken";
   }
 
-  const key = skillNameKey(name);
-  const provider = providerForOrigin(input.root.origin);
-  const copy: SkillCopy = {
+  const provider = SKILL_ORIGIN_PROVIDERS[input.root.origin];
+  return {
     id: `${input.root.id}:${nodePath.relative(input.root.path, input.skillPath)}`,
     rootId: input.root.id,
     name,
@@ -260,10 +177,7 @@ async function readCopy(input: {
     enabled:
       frontmatter["disable-model-invocation"] !== true &&
       frontmatter["disableModelInvocation"] !== true,
-    // The settings lists are unioned here and refined in groupCopies: a name hidden
-    // for this project is hidden in this project whichever copy is being read, and a
-    // global name only applies while a global copy of the skill still exists.
-    visible: !(input.disabled.global.has(key) || input.disabled.project.has(key)),
+    visible: true,
     writable: input.root.writable && directory !== input.root.path,
     active: false,
     version: `sha256:${createHash("sha256").update(bytes).digest("hex")}`,
@@ -271,181 +185,100 @@ async function readCopy(input: {
     modifiedAt: stat.mtime.toISOString(),
     issues,
   };
-  return { copy, issues };
 }
 
 async function scanRoot(input: {
   root: InventoryRoot;
-  disabled: DisabledNameSets;
   providerInstanceId?: string | undefined;
 }): Promise<{
   status: SkillRootStatus;
   copies: SkillCopy[];
   diagnostics: SkillIssue[];
 }> {
+  const { id, origin, scope, path, writable } = input.root;
   const rootIssues: SkillIssue[] = [];
   const diagnostics: SkillIssue[] = [];
-  let state: SkillRootStatus["state"] = "present";
-  try {
-    const stat = await fs.lstat(input.root.path);
-    if (stat.isSymbolicLink()) {
-      const target = await fs.stat(input.root.path);
-      if (!target.isDirectory()) state = "not-directory";
-    } else if (!stat.isDirectory()) {
-      state = "not-directory";
-    }
-  } catch (cause) {
-    state = (cause as NodeJS.ErrnoException).code === "ENOENT" ? "missing" : "unreadable";
-  }
-  if (state === "missing") {
-    if (input.root.writable) {
-      const diagnostic = issue({
-        code: "root-missing",
-        severity: "info",
-        message: "This skill folder does not exist yet.",
-        path: input.root.path,
-        rootId: input.root.id,
-      });
-      rootIssues.push(diagnostic);
-      diagnostics.push(diagnostic);
-    }
+  const copies: SkillCopy[] = [];
+  function resultFor(state: SkillRootStatus["state"]) {
     return {
       status: {
-        id: input.root.id,
-        origin: input.root.origin,
-        scope: input.root.scope,
-        path: input.root.path,
+        id,
+        origin,
+        scope,
+        path,
+        writable,
         state,
-        writable: input.root.writable,
-        skillCount: 0,
+        skillCount: copies.length,
         issues: rootIssues,
       },
-      copies: [],
-      diagnostics,
+      copies,
+      diagnostics: [...diagnostics, ...rootIssues],
     };
   }
-  if (state === "not-directory" || state === "unreadable") {
-    const diagnostic = issue({
-      code: state === "unreadable" ? "root-unreadable" : "root-not-directory",
-      severity: "warning",
-      message:
-        state === "unreadable"
-          ? "Synara could not read this skill folder."
-          : "This skill path is not a directory.",
-      path: input.root.path,
-      rootId: input.root.id,
-    });
-    rootIssues.push(diagnostic);
-    diagnostics.push(diagnostic);
-    return {
-      status: {
-        id: input.root.id,
-        origin: input.root.origin,
-        scope: input.root.scope,
-        path: input.root.path,
-        state,
-        writable: input.root.writable,
-        skillCount: 0,
-        issues: rootIssues,
-      },
-      copies: [],
-      diagnostics,
-    };
+  function report(
+    code: SkillIssue["code"],
+    message: string,
+    location = path,
+    severity: SkillIssue["severity"] = "warning",
+  ) {
+    rootIssues.push({ code, severity, message, path: location, rootId: id });
   }
 
   let skillPaths: string[];
   let entries: Dirent[];
   try {
     [skillPaths, entries] = await Promise.all([
-      collectSkillMarkdownPaths(input.root.path, {
-        ...(input.root.includeMarkdownFiles ? { includeMarkdownFiles: true } : {}),
-        ...(input.root.followSymlinks ? {} : { followSymlinks: false }),
-      }),
-      fs.readdir(input.root.path, { withFileTypes: true }),
+      collectSkillMarkdownPaths(path, input.root),
+      fs.readdir(path, { withFileTypes: true }),
     ]);
-  } catch {
-    const diagnostic = issue({
-      code: "root-unreadable",
-      severity: "error",
-      message: "Synara could not read this skill folder.",
-      path: input.root.path,
-      rootId: input.root.id,
-    });
-    rootIssues.push(diagnostic);
-    diagnostics.push(diagnostic);
-    return {
-      status: {
-        id: input.root.id,
-        origin: input.root.origin,
-        scope: input.root.scope,
-        path: input.root.path,
-        state: "unreadable",
-        writable: input.root.writable,
-        skillCount: 0,
-        issues: rootIssues,
-      },
-      copies: [],
-      diagnostics,
-    };
-  }
-
-  const knownDirs = new Set<string>();
-  for (const skillPath of skillPaths) {
-    let current = nodePath.dirname(skillPath);
-    while (isContained(input.root.path, current)) {
-      knownDirs.add(current);
-      const parent = nodePath.dirname(current);
-      if (parent === current) break;
-      current = parent;
+  } catch (cause) {
+    const code = (cause as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") {
+      if (writable) report("root-missing", "This skill folder does not exist yet.", path, "info");
+      return resultFor("missing");
     }
+    if (code === "ENOTDIR") {
+      report("root-not-directory", "This skill path is not a directory.");
+      return resultFor("not-directory");
+    }
+    report("root-unreadable", "Synara could not read this skill folder.", path, "error");
+    return resultFor("unreadable");
   }
 
-  const copies: SkillCopy[] = [];
+  // Only immediate children are checked for empty or unrecognized folders.
+  const knownDirs = new Set(
+    skillPaths.map((file) => nodePath.relative(path, file).split(nodePath.sep)[0]),
+  );
   for (const skillPath of skillPaths) {
-    const result = await readCopy({
-      root: input.root,
-      skillPath,
-      disabled: input.disabled,
-      ...(input.providerInstanceId ? { providerInstanceId: input.providerInstanceId } : {}),
-    });
+    const result = await readCopy({ ...input, skillPath });
     if (!result) {
       const stat = await fs.stat(skillPath).catch(() => null);
       const oversized = stat && stat.size > SKILL_FILE_MAX_BYTES;
-      diagnostics.push(
-        issue({
-          code: oversized ? "oversized-skill" : "root-unreadable",
-          severity: "warning",
-          message: oversized
-            ? "Skill file exceeds the size limit."
-            : "Could not read a valid skill from this file.",
-          path: skillPath,
-          rootId: input.root.id,
-        }),
-      );
+      diagnostics.push({
+        code: oversized ? "oversized-skill" : "root-unreadable",
+        severity: "warning",
+        message: oversized
+          ? "Skill file exceeds the size limit."
+          : "Could not read a valid skill from this file.",
+        path: skillPath,
+        rootId: input.root.id,
+      });
       continue;
     }
-    copies.push(result.copy);
+    copies.push(result);
     diagnostics.push(...result.issues);
   }
 
   for (const entry of entries) {
     if (skipSkillDirectory(entry.name)) continue;
     const entryPath = nodePath.join(input.root.path, entry.name);
-    if (knownDirs.has(entryPath)) continue;
+    if (knownDirs.has(entry.name)) continue;
     if (entry.isSymbolicLink()) {
       try {
         const target = await fs.stat(entryPath);
         if (!target.isDirectory()) continue;
       } catch {
-        const diagnostic = issue({
-          code: "broken-symlink",
-          severity: "warning",
-          message: "This skill folder is a broken symlink.",
-          path: entryPath,
-          rootId: input.root.id,
-        });
-        rootIssues.push(diagnostic);
-        diagnostics.push(diagnostic);
+        report("broken-symlink", "This skill folder is a broken symlink.", entryPath);
         continue;
       }
     } else if (!entry.isDirectory()) {
@@ -455,57 +288,29 @@ async function scanRoot(input: {
     try {
       childEntries = await fs.readdir(entryPath);
     } catch {
-      // The root walk already reports unreadable roots; a single unreadable
-      // child is still worth surfacing because it may be a skill the user expects.
-      const diagnostic = issue({
-        code: "root-unreadable",
-        severity: "warning",
-        message: "Synara could not read this skill folder.",
-        path: entryPath,
-        rootId: input.root.id,
-      });
-      rootIssues.push(diagnostic);
-      diagnostics.push(diagnostic);
+      report("root-unreadable", "Synara could not read this skill folder.", entryPath);
       continue;
     }
-    const diagnostic = issue({
-      code: childEntries.length === 0 ? "unrecognized-folder" : "missing-skill-md",
-      severity: "warning",
-      message:
-        childEntries.length === 0
-          ? "This folder is empty. Remove it or add a SKILL.md."
-          : "This folder has no SKILL.md, so Synara does not load it as a skill.",
-      path: entryPath,
-      rootId: input.root.id,
-    });
-    rootIssues.push(diagnostic);
-    diagnostics.push(diagnostic);
+    if (childEntries.length === 0) {
+      report(
+        "unrecognized-folder",
+        "This folder is empty. Remove it or add a SKILL.md.",
+        entryPath,
+      );
+    } else {
+      report(
+        "missing-skill-md",
+        "This folder has no SKILL.md, so Synara does not load it as a skill.",
+        entryPath,
+      );
+    }
   }
-
-  return {
-    status: {
-      id: input.root.id,
-      origin: input.root.origin,
-      scope: input.root.scope,
-      path: input.root.path,
-      state,
-      writable: input.root.writable,
-      skillCount: copies.length,
-      issues: rootIssues,
-    },
-    copies,
-    diagnostics,
-  };
-}
-
-interface DisabledNameSets {
-  readonly global: ReadonlySet<string>;
-  readonly project: ReadonlySet<string>;
+  return resultFor("present");
 }
 
 function groupCopies(
   allCopies: ReadonlyArray<SkillCopy>,
-  disabled: DisabledNameSets,
+  disabled: ReturnType<typeof disabledSkillNameSets>,
 ): SkillEntry[] {
   const byName = new Map<string, SkillCopy[]>();
   for (const copy of allCopies) {
@@ -516,35 +321,26 @@ function groupCopies(
   }
   const entries: SkillEntry[] = [];
   for (const [key, copies] of byName.entries()) {
-    // A global name with no global copy left is stale: it must not keep hiding the
-    // project copies the settings list is about.
-    const hasGlobalCopy = copies.some((copy) => copy.scope !== "project");
-    const hiddenByStaleGlobal = !hasGlobalCopy && disabled.global.has(key);
-    const scopedCopies = hiddenByStaleGlobal
-      ? copies.map((copy) => ({
-          ...copy,
-          visible: !disabled.project.has(key),
-        }))
-      : copies;
-    // Promise.all preserves the catalog's root order and the scanner's path order.
-    const active = scopedCopies.find((copy) => copy.visible) ?? scopedCopies[0];
-    if (!active) continue;
-    const withActive = scopedCopies.map((copy) => ({
-      ...copy,
-      active: copy.id === active.id,
-      ...(copy.id !== active.id ? { shadowedBy: active.path } : {}),
-    }));
-    const primary = withActive.find((copy) => copy.active) ?? withActive[0]!;
-    const issues = withActive.flatMap((copy) => copy.issues);
+    // Root order sets precedence. A stale global hide cannot hide a project-only skill.
+    const primary = copies[0];
+    if (!primary) continue;
+    const hidden =
+      disabled.project.has(key) ||
+      (disabled.global.has(key) && copies.some((copy) => copy.scope === "global"));
     entries.push({
       key,
       name: primary.name,
       ...(primary.displayName ? { displayName: primary.displayName } : {}),
       ...(primary.description ? { description: primary.description } : {}),
-      disabled: !active.visible,
-      activeCopyId: active.id,
-      copies: withActive,
-      issues,
+      disabled: hidden,
+      activeCopyId: primary.id,
+      copies: copies.map((copy) => ({
+        ...copy,
+        visible: !hidden,
+        active: copy === primary,
+        ...(copy === primary ? {} : { shadowedBy: primary.path }),
+      })),
+      issues: copies.flatMap((copy) => copy.issues),
     });
   }
   return entries.toSorted((left, right) => left.name.localeCompare(right.name));
@@ -557,13 +353,7 @@ export async function buildSkillsInventory(
   const disabled = disabledSkillNameSets(configured);
   const roots = await buildRoots(input);
   const rootResults = await Promise.all(
-    roots.map((root) =>
-      scanRoot({
-        root,
-        disabled,
-        ...(input.providerInstanceId ? { providerInstanceId: input.providerInstanceId } : {}),
-      }),
-    ),
+    roots.map((root) => scanRoot({ root, providerInstanceId: input.providerInstanceId })),
   );
   const copies = rootResults.flatMap((result) => result.copies);
   const entries = groupCopies(copies, disabled);
@@ -574,17 +364,15 @@ export async function buildSkillsInventory(
   for (const scope of ["global", "project"] as const) {
     for (const name of new Set(configured[scope])) {
       if (!name.trim() || knownNames.has(skillNameKey(name))) continue;
-      diagnostics.push(
-        issue({
-          code: "stale-disabled",
-          severity: "info",
-          message:
-            scope === "global"
-              ? "This skill is disabled everywhere but no longer exists on disk."
-              : "This skill is disabled in this project but no longer exists on disk.",
-          skillName: name.trim(),
-        }),
-      );
+      diagnostics.push({
+        code: "stale-disabled",
+        severity: "info",
+        message:
+          scope === "global"
+            ? "This skill is disabled everywhere but no longer exists on disk."
+            : "This skill is disabled in this project but no longer exists on disk.",
+        skillName: name.trim(),
+      });
     }
   }
   return {

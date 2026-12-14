@@ -269,6 +269,7 @@ import {
   importSkill,
   readSkillAtPath,
   SkillOperationError,
+  type SkillMutationInput,
   writeSkill,
 } from "./provider/skillsManager";
 import {
@@ -1066,7 +1067,7 @@ const makeWsRpcHandlersLayer = () =>
           Effect.provideService(Path.Path, path),
         );
       });
-      const resolveSkillEnvironment = Effect.fnUntraced(function* () {
+      const skillEnvironmentArgs = Effect.fnUntraced(function* () {
         const settings = yield* serverSettings.getSettings.pipe(
           Effect.orElseSucceed(() => DEFAULT_SERVER_SETTINGS),
         );
@@ -1077,29 +1078,15 @@ const makeWsRpcHandlersLayer = () =>
         const ompAgentDir = startOptions.omp?.agentDir?.trim();
         return {
           settings,
-          ...(claudeHome
-            ? {
-                claudeConfigDir: path.join(expandHomePath(claudeHome, config.homeDir), ".claude"),
-              }
-            : {}),
-          ...(codexHome ? { codexHomePath: expandHomePath(codexHome, config.homeDir) } : {}),
-          ...(piAgentDir ? { piAgentDir: expandHomePath(piAgentDir, config.homeDir) } : {}),
-          ...(ompAgentDir ? { ompAgentDir: expandHomePath(ompAgentDir, config.homeDir) } : {}),
-        };
-      });
-      // The four optional provider homes travel with every skills call that reads
-      // or installs files; one builder keeps them from drifting apart.
-      const skillEnvironmentArgs = Effect.fnUntraced(function* () {
-        const environment = yield* resolveSkillEnvironment();
-        return {
-          settings: environment.settings,
           overrides: {
-            ...(environment.claudeConfigDir
-              ? { claudeConfigDir: environment.claudeConfigDir }
+            ...(claudeHome
+              ? {
+                  claudeConfigDir: path.join(expandHomePath(claudeHome, config.homeDir), ".claude"),
+                }
               : {}),
-            ...(environment.codexHomePath ? { codexHomePath: environment.codexHomePath } : {}),
-            ...(environment.piAgentDir ? { piAgentDir: environment.piAgentDir } : {}),
-            ...(environment.ompAgentDir ? { ompAgentDir: environment.ompAgentDir } : {}),
+            ...(codexHome ? { codexHomePath: expandHomePath(codexHome, config.homeDir) } : {}),
+            ...(piAgentDir ? { piAgentDir: expandHomePath(piAgentDir, config.homeDir) } : {}),
+            ...(ompAgentDir ? { ompAgentDir: expandHomePath(ompAgentDir, config.homeDir) } : {}),
           },
         };
       });
@@ -1141,15 +1128,25 @@ const makeWsRpcHandlersLayer = () =>
       // One promise-to-WsRpcError bridge for every skills handler.
       const skillOperation = <A>(run: () => Promise<A>, failure: string) =>
         Effect.tryPromise({ try: run, catch: (cause) => toWsRpcError(cause, failure) });
-      // Every skills write names the same manager inputs; only the operation differs.
-      const skillMutationArgs = Effect.fnUntraced(function* (target: SkillTarget) {
-        return {
-          baseDir: config.baseDir,
-          homeDir: config.homeDir,
-          target: yield* canonicalSkillTarget(target),
-          onChanged: invalidateSkillsCatalogCache,
-        };
-      });
+      const skillMutation = <Input extends { target: SkillTarget }, Result>(
+        input: Input,
+        mutate: (args: Input & SkillMutationInput) => Promise<Result>,
+        failure: string,
+      ) =>
+        Effect.gen(function* () {
+          const target = yield* canonicalSkillTarget(input.target);
+          return yield* skillOperation(
+            () =>
+              mutate({
+                ...input,
+                baseDir: config.baseDir,
+                homeDir: config.homeDir,
+                target,
+                onChanged: invalidateSkillsCatalogCache,
+              }),
+            failure,
+          );
+        });
       // One mkdir loop shared by every container kind; the relative directory set is the
       // only thing that varies (general chats scaffold work/outputs, Studio mirrors the
       // Claude Outbox layout). Keeping a single implementation keeps error handling and
@@ -3538,26 +3535,9 @@ const makeWsRpcHandlersLayer = () =>
             );
           }),
         [WS_METHODS.skillsWrite]: (input) =>
-          Effect.gen(function* () {
-            const args = yield* skillMutationArgs(input.target);
-            return yield* skillOperation(
-              () =>
-                writeSkill({
-                  ...args,
-                  contents: input.contents,
-                  ...(input.expectedVersion ? { expectedVersion: input.expectedVersion } : {}),
-                }),
-              "Failed to write skill",
-            );
-          }),
+          skillMutation(input, writeSkill, "Failed to write skill"),
         [WS_METHODS.skillsCreate]: (input) =>
-          Effect.gen(function* () {
-            const args = yield* skillMutationArgs(input.target);
-            return yield* skillOperation(
-              () => createSkill({ ...args, contents: input.contents }),
-              "Failed to create skill",
-            );
-          }),
+          skillMutation(input, createSkill, "Failed to create skill"),
         [WS_METHODS.skillsListTrash]: (input) =>
           Effect.gen(function* () {
             const cwd = input.cwd ? yield* canonicalSkillWorkspace(input.cwd) : undefined;
@@ -3567,38 +3547,11 @@ const makeWsRpcHandlersLayer = () =>
             }, "Failed to list skill trash");
           }),
         [WS_METHODS.skillsRestore]: (input) =>
-          Effect.gen(function* () {
-            const args = yield* skillMutationArgs(input.target);
-            return yield* skillOperation(
-              () => restoreSkill({ ...args, item: input.item }),
-              "Failed to restore skill",
-            );
-          }),
+          skillMutation(input, restoreSkill, "Failed to restore skill"),
         [WS_METHODS.skillsDelete]: (input) =>
-          Effect.gen(function* () {
-            const args = yield* skillMutationArgs(input.target);
-            return yield* skillOperation(
-              () =>
-                deleteSkill({
-                  ...args,
-                  ...(input.expectedVersion ? { expectedVersion: input.expectedVersion } : {}),
-                }),
-              "Failed to delete skill",
-            );
-          }),
+          skillMutation(input, deleteSkill, "Failed to delete skill"),
         [WS_METHODS.skillsImport]: (input) =>
-          Effect.gen(function* () {
-            const args = yield* skillMutationArgs(input.target);
-            return yield* skillOperation(
-              () =>
-                importSkill({
-                  ...args,
-                  sourcePath: input.sourcePath,
-                  ...(input.overwrite !== undefined ? { overwrite: input.overwrite } : {}),
-                }),
-              "Failed to import skill",
-            );
-          }),
+          skillMutation(input, importSkill, "Failed to import skill"),
         [WS_METHODS.providerListPlugins]: (input) =>
           rpcEffect(providerDiscoveryService.listPlugins(input), "Failed to list plugins"),
         [WS_METHODS.providerReadPlugin]: (input) =>

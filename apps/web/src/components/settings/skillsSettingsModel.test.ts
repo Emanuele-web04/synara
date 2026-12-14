@@ -12,7 +12,6 @@ import { describe, expect, it } from "vitest";
 
 import {
   buildSettingsSkillGroups,
-  buildSettingsSkillSectionsFromGroups,
   buildSkillIssueSummary,
   buildSkillManagerView,
   canCopyEntry,
@@ -21,7 +20,6 @@ import {
   canRevealEntry,
   filterSkillEntries,
   formatSkillOriginLabel,
-  formatSkillRootLabel,
   skillVisibilityForScope,
 } from "./skillsSettingsModel";
 
@@ -102,8 +100,6 @@ describe("buildSkillManagerView", () => {
     expect(view).toEqual({
       entries: [],
       sections: [],
-      counts: { total: 0, visible: 0, hidden: 0, issues: 0, copies: 0 },
-      diagnostics: [],
       empty: true,
     });
   });
@@ -195,7 +191,7 @@ describe("buildSkillManagerView", () => {
     const view = buildSkillManagerView(built, { query: "", scope: "global" });
     const shared = view.entries.find((item) => item.name === "shared");
     expect(shared?.status).toBe("active");
-    expect(shared?.copies.map((item) => item.label)).toEqual(["Active", "Shadowed"]);
+    expect(shared?.copies.map((item) => item.active)).toEqual([true, false]);
     expect(shared?.primaryCopy?.origin).toBe("synara");
 
     expect(view.entries.find((item) => item.name === "shadow-only")?.status).toBe("shadowed");
@@ -203,8 +199,8 @@ describe("buildSkillManagerView", () => {
     expect(gone?.status).toBe("hidden");
     expect(gone?.visible).toBe(false);
     expect(gone?.disabled).toBe(true);
-    expect(view.counts.hidden).toBe(1);
-    expect(view.counts.copies).toBe(4);
+    expect(view.entries.filter((entry) => entry.disabled)).toEqual([gone]);
+    expect(view.entries.flatMap((entry) => entry.copies)).toHaveLength(4);
   });
 
   it("searches name, path, origin, and provider names", () => {
@@ -230,7 +226,6 @@ describe("buildSkillManagerView", () => {
 
     const byName = buildSkillManagerView(built, { query: "check", scope: "global" });
     expect(byName.entries.map((item) => item.name)).toEqual(["check-code"]);
-    expect(byName.counts).toMatchObject({ total: 2, visible: 1 });
 
     const byPath = buildSkillManagerView(built, { query: "needle-helper", scope: "global" });
     expect(byPath.entries.map((item) => item.name)).toEqual(["zeta"]);
@@ -243,21 +238,21 @@ describe("buildSkillManagerView", () => {
     );
   });
 
-  it("filters by selected provider", () => {
+  it("filters by source without changing the active provider copy", () => {
     const built = inventory({
       entries: [
         entry({ name: "codex-only", copies: [copy({ name: "codex-only", origin: "codex" })] }),
-        entry({ name: "claude-only", copies: [copy({ name: "claude-only", origin: "claude" })] }),
+        entry({
+          name: "shared",
+          copies: [
+            copy({ name: "shared", origin: "codex" }),
+            copy({ name: "shared", origin: "claude", active: false }),
+          ],
+        }),
       ],
     });
-
-    const view = buildSkillManagerView(built, {
-      query: "",
-      scope: "global",
-      selectedProvider: "claudeAgent",
-    });
-    expect(view.entries.map((item) => item.name)).toEqual(["claude-only"]);
-    expect(view.counts.total).toBe(1);
+    const view = buildSkillManagerView(built, { query: "", scope: "global", source: "claude" });
+    expect(view.entries).toMatchObject([{ name: "shared", primaryCopy: { origin: "codex" } }]);
   });
 
   it("reports the server's diagnostics without re-deriving them", () => {
@@ -273,9 +268,6 @@ describe("buildSkillManagerView", () => {
       diagnostics: [stale],
     });
 
-    const view = buildSkillManagerView(built, { query: "", scope: "global" });
-    expect(view.diagnostics.filter((issue) => issue.code === "stale-disabled")).toEqual([stale]);
-    expect(view.counts.issues).toBe(1);
     expect(buildSkillIssueSummary(built)).toContainEqual({
       code: "stale-disabled",
       label: "Disabled skill no longer exists",
@@ -288,109 +280,39 @@ describe("buildSkillManagerView", () => {
 describe("skillVisibilityForScope", () => {
   // The server decides visibility per scope; these entries carry what it would
   // return, so the UI only maps a visible copy onto a checkbox.
-  it("shows a global hide as off, and makes the project row read-only", () => {
+  const on = { checked: true, disabled: false };
+  const off = { checked: false, disabled: false };
+  const blocked = { checked: false, disabled: true, reason: "global" };
+  const unavailable = { checked: false, disabled: true, reason: "project" };
+
+  it.each([
+    { copies: "both", hide: "global", global: off, project: blocked },
+    { copies: "global", hide: "global", global: off, project: blocked },
+    { copies: "project", hide: "none", global: unavailable, project: on },
+    { copies: "project", hide: "global", global: unavailable, project: on },
+    { copies: "both", hide: "project", global: on, project: off },
+  ])("resolves $copies copies with $hide hide", ({ copies, hide, global, project }) => {
+    const name = "toggle";
     const built = inventory({
       entries: [
         entry({
-          name: "toggle",
+          name,
           copies: [
-            copy({ name: "toggle", visible: false }),
-            copy({ name: "toggle", origin: "project", scope: "project", visible: false }),
+            ...(copies === "project" ? [] : [copy({ name, visible: hide !== "global" })]),
+            ...(copies === "global"
+              ? []
+              : [copy({ name, origin: "project", scope: "project", visible: project.checked })]),
           ],
         }),
       ],
-      disabled: { global: ["toggle"], project: [] },
+      disabled: {
+        global: hide === "global" ? [name] : [],
+        project: hide === "project" ? [name] : [],
+      },
     });
-    const toggle = managerEntry(built, "toggle");
-
-    expect(skillVisibilityForScope(built, toggle, "global")).toEqual({
-      checked: false,
-      disabled: false,
-    });
-    expect(skillVisibilityForScope(built, toggle, "project")).toEqual({
-      checked: false,
-      disabled: true,
-      reason: "global",
-    });
-  });
-
-  it("disables the toggle when the skill is not available in that scope", () => {
-    const built = inventory({
-      entries: [
-        entry({
-          name: "project-only",
-          copies: [copy({ name: "project-only", origin: "project", scope: "project" })],
-        }),
-      ],
-    });
-    const projectOnly = managerEntry(built, "project-only", "project");
-
-    expect(skillVisibilityForScope(built, projectOnly, "global")).toEqual({
-      checked: false,
-      disabled: true,
-      reason: "project",
-    });
-    expect(skillVisibilityForScope(built, projectOnly, "project")).toEqual({
-      checked: true,
-      disabled: false,
-    });
-  });
-
-  it("keeps a hidden global skill switchable so it can be re-enabled", () => {
-    const built = inventory({
-      entries: [
-        entry({ name: "invisible", copies: [copy({ name: "invisible", visible: false })] }),
-      ],
-      disabled: { global: ["invisible"], project: [] },
-    });
-
-    expect(skillVisibilityForScope(built, managerEntry(built, "invisible"), "global")).toEqual({
-      checked: false,
-      disabled: false,
-    });
-  });
-
-  it("shows a project-only skill as on once the server ignores a stale global name", () => {
-    // The stale name is inert server-side (no global copy left), so the row is
-    // genuinely enabled and the toggle says so instead of needing a clearing write.
-    const built = inventory({
-      entries: [
-        entry({
-          name: "project-only",
-          copies: [copy({ name: "project-only", origin: "project", scope: "project" })],
-        }),
-      ],
-      disabled: { global: ["project-only"], project: [] },
-    });
-
-    expect(
-      skillVisibilityForScope(built, managerEntry(built, "project-only", "project"), "project"),
-    ).toEqual({ checked: true, disabled: false });
-  });
-
-  it("shows a project-scoped hide as off, because the project list names it", () => {
-    const built = inventory({
-      entries: [
-        entry({
-          name: "scoped",
-          copies: [
-            copy({ name: "scoped" }),
-            copy({ name: "scoped", origin: "project", scope: "project", visible: false }),
-          ],
-        }),
-      ],
-      disabled: { global: [], project: ["scoped"] },
-    });
-    const scoped = managerEntry(built, "scoped", "project");
-
-    expect(skillVisibilityForScope(built, scoped, "global")).toEqual({
-      checked: true,
-      disabled: false,
-    });
-    expect(skillVisibilityForScope(built, scoped, "project")).toEqual({
-      checked: false,
-      disabled: false,
-    });
+    const row = managerEntry(built, name, "project");
+    expect(skillVisibilityForScope(built, row, "global")).toEqual(global);
+    expect(skillVisibilityForScope(built, row, "project")).toEqual(project);
   });
 });
 
@@ -433,9 +355,6 @@ describe("buildSkillIssueSummary", () => {
       count: 2,
       paths: ["/Users/test/skills/alpha/SKILL.md"],
     });
-
-    // One entry issue and one diagnostic share a path, so this counts once.
-    expect(buildSkillManagerView(built, { query: "", scope: "global" }).counts.issues).toBe(2);
   });
 
   it("returns no summary items for a clean inventory", () => {
@@ -444,7 +363,7 @@ describe("buildSkillIssueSummary", () => {
 });
 
 describe("action eligibility", () => {
-  it("uses a writable copy for edit and delete even when the active copy is read-only", () => {
+  it("keeps edit and delete on the selected copy even when another copy is writable", () => {
     const built = inventory({
       entries: [
         entry({ name: "editable", copies: [copy({ name: "editable" })] }),
@@ -528,7 +447,6 @@ describe("formatSkillOriginLabel", () => {
     expect(formatSkillOriginLabel("claude")).toBe("Claude");
     expect(formatSkillOriginLabel("claudePlugin")).toBe("Claude plugins");
     expect(formatSkillOriginLabel("agents")).toBe("Shared (.agents)");
-    expect(formatSkillRootLabel({ origin: "codex", scope: "project" })).toBe("Codex (project)");
   });
 });
 
@@ -554,34 +472,11 @@ describe("buildSettingsSkillGroups", () => {
       }),
     ]);
 
-    const shared = groups.find((group) => group.key === "check-code");
-    expect(shared?.section).toBe("shared");
-    expect(shared?.providers).toEqual(["codex", "claudeAgent"]);
-    expect(shared?.sources.map((source) => source.origin)).toEqual(["codex", "claude"]);
-    expect(shared?.sources.map((source) => source.skill.path)).toEqual([
-      "/Users/test/.codex/skills/check-code/SKILL.md",
-      "/Users/test/.claude/skills/check-code/SKILL.md",
+    expect(
+      groups.map(({ displayName, primarySkill }) => [displayName, primarySkill.scope]),
+    ).toEqual([
+      ["check-code", "codex"],
+      ["cursor-only", "cursor"],
     ]);
-
-    const cursorOnly = groups.find((group) => group.key === "cursor-only");
-    expect(cursorOnly?.section).toBe("cursor");
-    expect(cursorOnly?.providers).toEqual(["cursor"]);
-    const sections = buildSettingsSkillSectionsFromGroups(groups);
-    expect(sections.map((section) => section.title)).toEqual(["Shared skills", "From Cursor"]);
-    expect(sections[0]?.groups.map((group) => group.key)).toEqual(["check-code"]);
-  });
-
-  it("does not show provider icons for shared alias-only skills", () => {
-    const groups = buildSettingsSkillGroups([
-      skill({
-        name: "portable-review",
-        description: "Shared standard copy",
-        path: "/Users/test/.agents/skills/portable-review/SKILL.md",
-        scope: "agents",
-      }),
-    ]);
-
-    expect(groups[0]?.providers).toEqual([]);
-    expect(groups[0]?.section).toBe("agents");
   });
 });

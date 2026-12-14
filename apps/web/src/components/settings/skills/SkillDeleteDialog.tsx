@@ -2,6 +2,7 @@
 // Purpose: Confirm moving a skill folder to Synara's app-managed trash.
 // Layer: Settings UI components
 
+import { skillMutationErrorMessage } from "~/lib/skillsReactQuery";
 import { useEffect, useState } from "react";
 
 import {
@@ -41,7 +42,7 @@ export function SkillDeleteDialog(props: {
       await props.onDelete();
       props.onOpenChange(false);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t("settings:skillsManager_deleteFailed"));
+      setError(skillMutationErrorMessage(cause));
     } finally {
       setDeleting(false);
     }

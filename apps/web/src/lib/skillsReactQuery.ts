@@ -1,39 +1,24 @@
 // FILE: skillsReactQuery.ts
-// Purpose: The one react-query definition of the cross-provider skill inventory plus
-//   plain async helpers for the read/write/create/delete/import operations, so
-//   every mutation path refreshes the same inventory after it lands.
-// Layer: Web data access
-// Exports: skillsQueryKeys, skillsInventoryQueryOptions, skillContentQueryOptions,
-//   invalidateSkillsQueries, skillTargetFor, skillMutationErrorMessage, writeSkill,
-//   createSkill, deleteSkill, importSkill, and the contract input/result types.
-
 import { SkillNamePattern } from "@synara/contracts";
 import type {
   ProviderKind,
   SkillCreateInput,
-  SkillCreateResult,
   SkillRestoreInput,
   SkillDeleteInput,
-  SkillDeleteResult,
   SkillImportInput,
-  SkillImportResult,
   SkillInventoryResult,
-  SkillReadInput,
   SkillReadResult,
   SkillScope,
   SkillTarget,
   SkillWriteInput,
-  SkillWriteResult,
 } from "@synara/contracts";
 import { sanitizeUserFacingErrorMessage } from "@synara/shared/errorMessages";
 import { queryOptions, type QueryClient } from "@tanstack/react-query";
 
 import { ensureNativeApi } from "~/nativeApi";
 
-// The legacy provider-discovery skill lists are prefix keys, not callable entries:
 // `["provider-discovery", "skills"]` matches every per-provider skill list, and
 // `["provider-discovery", "skills-catalog"]` matches the settings catalog. Exact
-// element match keeps them apart ("skills" is not a prefix of "skills-catalog").
 const LEGACY_SKILL_LIST_QUERY_KEY = ["provider-discovery", "skills"] as const;
 const LEGACY_SKILL_CATALOG_QUERY_KEY = ["provider-discovery", "skills-catalog"] as const;
 
@@ -42,12 +27,10 @@ export const SKILLS_INVENTORY_STALE_TIME_MS = 15_000;
 export const skillsQueryKeys = {
   all: ["skills"] as const,
   trash: (cwd: string | null) => ["skills", "trash", cwd] as const,
-  inventoryAll: ["skills", "inventory"] as const,
   inventory: (cwd: string | null, provider?: string | null, instanceId?: string | null) =>
     ["skills", "inventory", cwd, provider ?? null, instanceId ?? null] as const,
   // One key for a SKILL.md body, under the prefix invalidateSkillsQueries refreshes.
   // cwd is part of the key because the same path resolves differently per workspace.
-  contentAll: ["skills", "content"] as const,
   content: (cwd: string | null, path: string | null) => ["skills", "content", cwd, path] as const,
 };
 
@@ -95,15 +78,9 @@ export function skillsInventoryQueryOptions(input: {
   });
 }
 
-/**
- * Refreshes every skill surface after a filesystem change: the cross-provider
- * inventory and the older provider-discovery lists/catalog that still feed the
- * composer `@` menu and Settings.
- */
 export async function invalidateSkillsQueries(queryClient: QueryClient): Promise<void> {
   const prefixes = [
-    skillsQueryKeys.inventoryAll,
-    skillsQueryKeys.contentAll,
+    skillsQueryKeys.all,
     LEGACY_SKILL_LIST_QUERY_KEY,
     LEGACY_SKILL_CATALOG_QUERY_KEY,
   ];
@@ -112,12 +89,6 @@ export async function invalidateSkillsQueries(queryClient: QueryClient): Promise
   await Promise.all(prefixes.map((queryKey) => queryClient.invalidateQueries({ queryKey })));
 }
 
-/**
- * Builds the contract target for a skill operation. Global targets never carry a
- * cwd: the global roots are resolved server-side, and sending a project path would
- * scope the write to the wrong root. A project target without a cwd is unusable,
- * so it fails here instead of at the RPC boundary.
- */
 export function skillTargetFor(
   scope: SkillScope,
   cwd: string | null,
@@ -128,13 +99,6 @@ export function skillTargetFor(
   return { scope: "project", cwd, relativePath };
 }
 
-/**
- * The folder name a copy or import may create. The manager enforces the contract's
- * `SkillNamePattern` on the folder it writes, and a plugin skill is invoked as
- * `document-skills:pdf` — the plugin segment is a grouping label for invocation, not
- * part of the folder name. Returns "" when nothing usable is left, so a caller can
- * ask for a name instead of handing the manager one it must refuse.
- */
 export function portableSkillFolderName(invocationName: string): string {
   const leaf = invocationName.split(":").at(-1) ?? invocationName;
   const normalized = leaf
@@ -200,11 +164,6 @@ const SKILL_ERROR_MESSAGE_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
 const PATH_LIKE_PATTERN = /(?:[A-Za-z]:)?[\\/][^\s"'`]*|~[\\/][^\s"'`]*/gu;
 const MAX_FALLBACK_LENGTH = 160;
 
-/**
- * Short user-facing text for a failed skill operation. The skill-specific codes
- * and wording live here; first-line/stack cleanup and the empty-message fallback
- * come from the shared helper, so this never shows a server path or a stack frame.
- */
 export function skillMutationErrorMessage(error: unknown): string {
   const code = readErrorCode(error);
   const byCode = code
@@ -222,10 +181,6 @@ export function skillMutationErrorMessage(error: unknown): string {
     ? `${safe.slice(0, MAX_FALLBACK_LENGTH - 1).trimEnd()}\u2026`
     : safe;
 }
-
-// Every helper below is a plain async function, not a hook: the skill UI owns its
-// own pending/error state, and the panel's dialogs can await a single call.
-// A successful write refreshes the inventory and every cached SKILL.md body.
 
 function skillMutation<TInput, TResult>(
   call: (input: TInput) => Promise<TResult>,
@@ -252,20 +207,3 @@ export const deleteSkill = skillMutation((input: SkillDeleteInput) =>
 export const importSkill = skillMutation((input: SkillImportInput) =>
   ensureNativeApi().skills.import(input),
 );
-
-export type {
-  SkillCreateInput,
-  SkillCreateResult,
-  SkillDeleteInput,
-  SkillDeleteResult,
-  SkillImportInput,
-  SkillImportResult,
-  SkillInventoryInput,
-  SkillInventoryResult,
-  SkillReadInput,
-  SkillReadResult,
-  SkillScope,
-  SkillTarget,
-  SkillWriteInput,
-  SkillWriteResult,
-} from "@synara/contracts";

@@ -22,7 +22,7 @@ import {
 } from "~/components/ui/dialog";
 import { Input } from "~/components/ui/input";
 import { useTranslation } from "~/i18n";
-import { importSkillFolderName } from "~/lib/skillsReactQuery";
+import { skillMutationErrorMessage, importSkillFolderName } from "~/lib/skillsReactQuery";
 
 export function SkillImportDialog(props: {
   readonly open: boolean;
@@ -86,7 +86,7 @@ export function SkillImportDialog(props: {
       await props.onImport({ sourcePath: trimmed, folderName: targetName, overwrite });
       props.onOpenChange(false);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t("settings:skillsManager_importFailed"));
+      setError(skillMutationErrorMessage(cause));
     } finally {
       setSaving(false);
     }

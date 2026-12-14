@@ -2,10 +2,8 @@
 // Purpose: Groups duplicate skill copies for Settings -> Skills so shared names render once,
 //          and builds the pure view model for the cross-provider skill manager.
 // Layer: Settings UI logic
-// Exports: origin metadata, canonical skill grouping, section ordering, and manager view helpers.
 
 import type {
-  ProviderKind,
   ProviderSkillDescriptor,
   SkillCopy,
   SkillEntry,
@@ -13,48 +11,20 @@ import type {
   SkillIssue,
   SkillIssueCode,
   SkillRootOrigin,
-  SkillRootStatus,
   SkillScope,
 } from "@synara/contracts";
 import { PROVIDER_DISPLAY_NAMES } from "@synara/contracts";
-import { disabledSkillNameSets, normalizeSkillName } from "@synara/shared/skills";
-import { formatBytes } from "@synara/shared/formatBytes";
-import { DEFAULT_PROVIDER_ORDER } from "~/providerOrdering";
+import {
+  disabledSkillNameSets,
+  normalizeSkillName,
+  SKILL_ORIGIN_PROVIDERS,
+} from "@synara/shared/skills";
 import {
   rankProviderDiscoveryItems,
   type ProviderDiscoverySearchField,
 } from "~/lib/providerDiscovery";
 
-export interface SkillOriginInfo {
-  readonly label: string;
-  readonly provider: ProviderKind | null;
-}
-
-export interface SettingsSkillSource {
-  readonly skill: ProviderSkillDescriptor;
-  readonly origin: string;
-  readonly originInfo: SkillOriginInfo;
-}
-
-export interface SettingsSkillGroup {
-  readonly key: string;
-  readonly displayName: string;
-  readonly description: string;
-  readonly primarySkill: ProviderSkillDescriptor;
-  readonly providers: ReadonlyArray<ProviderKind>;
-  readonly sources: ReadonlyArray<SettingsSkillSource>;
-  readonly section: string;
-}
-
-export interface SettingsSkillSection {
-  readonly key: string;
-  readonly title: string;
-  readonly groups: ReadonlyArray<SettingsSkillGroup>;
-}
-
-const SHARED_SKILLS_SECTION = "shared";
-const PERSONAL_ORIGIN = "personal";
-export const ORIGIN_SECTION_ORDER = [
+const ORIGIN_SECTION_ORDER = [
   "synara",
   "codex",
   "claude",
@@ -69,147 +39,45 @@ export const ORIGIN_SECTION_ORDER = [
   "agents",
   "project",
 ] as const;
-// One origin table for the whole surface, keyed by the contract's SkillRootOrigin
-// (packages/contracts/src/skills.ts). The provider column matches the server's
-// providerForOrigin in skillsInventory.ts, so factory skills report the Droid CLI.
-const ORIGIN_META: Readonly<Record<SkillRootOrigin, SkillOriginInfo>> = {
-  synara: { label: "Synara", provider: null },
-  codex: { label: PROVIDER_DISPLAY_NAMES.codex, provider: "codex" },
-  claude: { label: PROVIDER_DISPLAY_NAMES.claudeAgent, provider: "claudeAgent" },
-  cursor: { label: PROVIDER_DISPLAY_NAMES.cursor, provider: "cursor" },
-  grok: { label: PROVIDER_DISPLAY_NAMES.grok, provider: "grok" },
-  factory: { label: "Factory", provider: "droid" },
-  opencode: { label: PROVIDER_DISPLAY_NAMES.opencode, provider: "opencode" },
-  pi: { label: PROVIDER_DISPLAY_NAMES.pi, provider: "pi" },
-  devin: { label: PROVIDER_DISPLAY_NAMES.devin, provider: "devin" },
-  omp: { label: PROVIDER_DISPLAY_NAMES.omp, provider: "omp" },
-  agents: { label: "Shared (.agents)", provider: null },
-  claudePlugin: { label: "Claude plugins", provider: "claudeAgent" },
-  project: { label: "Project", provider: null },
+const ORIGIN_LABELS: Record<SkillRootOrigin, string> = {
+  synara: "Synara",
+  codex: PROVIDER_DISPLAY_NAMES.codex,
+  claude: PROVIDER_DISPLAY_NAMES.claudeAgent,
+  cursor: PROVIDER_DISPLAY_NAMES.cursor,
+  grok: PROVIDER_DISPLAY_NAMES.grok,
+  factory: "Factory",
+  opencode: PROVIDER_DISPLAY_NAMES.opencode,
+  pi: PROVIDER_DISPLAY_NAMES.pi,
+  devin: PROVIDER_DISPLAY_NAMES.devin,
+  omp: PROVIDER_DISPLAY_NAMES.omp,
+  agents: "Shared (.agents)",
+  claudePlugin: "Claude plugins",
+  project: "Project",
 };
-
-/** Catalog scopes arrive as plain strings, so unknown values keep their raw label. */
-export function skillOriginInfo(scope: string | undefined): SkillOriginInfo {
-  if (scope !== undefined && Object.hasOwn(ORIGIN_META, scope)) {
-    return ORIGIN_META[scope as SkillRootOrigin];
-  }
-  return { label: scope ?? "Personal", provider: null };
-}
-
-export function providersForSkillOrigin(origin: string): ProviderKind[] {
-  const provider = skillOriginInfo(origin).provider;
-  return provider ? [provider] : [];
-}
-
-export const settingsSkillNameKey = normalizeSkillName;
-
-export function skillDisplayName(skill: ProviderSkillDescriptor): string {
-  return skill.interface?.displayName ?? skill.name;
-}
-
-export function providerDisplayName(provider: ProviderKind): string {
-  return PROVIDER_DISPLAY_NAMES[provider];
-}
-
-export function sortProviderStack(providers: ReadonlyArray<ProviderKind>): ProviderKind[] {
-  return providers.toSorted(
-    (left, right) => DEFAULT_PROVIDER_ORDER.indexOf(left) - DEFAULT_PROVIDER_ORDER.indexOf(right),
-  );
-}
 
 function originRank(origin: string): number {
   const index = (ORIGIN_SECTION_ORDER as readonly string[]).indexOf(origin);
   return index >= 0 ? index : ORIGIN_SECTION_ORDER.length;
 }
 
-function sourceSortKey(source: SettingsSkillSource): string {
-  return `${originRank(source.origin).toString().padStart(2, "0")}\u0000${source.skill.path}`;
-}
-
-function sectionTitle(section: string): string {
-  if (section === SHARED_SKILLS_SECTION) {
-    return "Shared skills";
+// The Mate picker consumes one preferred descriptor for each normalized name.
+export function buildSettingsSkillGroups(skills: ReadonlyArray<ProviderSkillDescriptor>) {
+  const groups = new Map<string, ProviderSkillDescriptor>();
+  for (const skill of skills.toSorted(
+    (left, right) =>
+      originRank(left.scope ?? "personal") - originRank(right.scope ?? "personal") ||
+      left.path.localeCompare(right.path),
+  )) {
+    const key = normalizeSkillName(skill.name);
+    if (!groups.has(key)) groups.set(key, skill);
   }
-  return `From ${skillOriginInfo(section).label}`;
-}
-
-function sectionRank(section: string): number {
-  if (section === SHARED_SKILLS_SECTION) {
-    return -1;
-  }
-  return originRank(section);
-}
-
-// Creates one canonical row per normalized skill name. Duplicate provider copies
-// stay visible as sources instead of letting the first origin hide the rest.
-export function buildSettingsSkillGroups(
-  skills: ReadonlyArray<ProviderSkillDescriptor>,
-): SettingsSkillGroup[] {
-  const groups = new Map<string, SettingsSkillSource[]>();
-  for (const skill of skills) {
-    const key = settingsSkillNameKey(skill.name);
-    const origin = skill.scope ?? PERSONAL_ORIGIN;
-    const source: SettingsSkillSource = {
-      skill,
-      origin,
-      originInfo: skillOriginInfo(origin),
-    };
-    groups.set(key, [...(groups.get(key) ?? []), source]);
-  }
-
-  return [...groups.entries()]
-    .map(([key, unsortedSources]): SettingsSkillGroup | null => {
-      const sources = unsortedSources.toSorted((left, right) =>
-        sourceSortKey(left).localeCompare(sourceSortKey(right)),
-      );
-      const primarySkill = sources[0]?.skill;
-      if (!primarySkill) {
-        return null;
-      }
-      const providers = sortProviderStack(
-        sources
-          .flatMap((source) => providersForSkillOrigin(source.origin))
-          .filter((provider, index, all) => all.indexOf(provider) === index),
-      );
-      const section =
-        sources.length > 1 ? SHARED_SKILLS_SECTION : (sources[0]?.origin ?? PERSONAL_ORIGIN);
-      const description =
-        primarySkill.interface?.shortDescription ?? primarySkill.description ?? "No description.";
-      return {
-        key,
-        displayName: skillDisplayName(primarySkill),
-        description,
-        primarySkill,
-        providers,
-        sources,
-        section,
-      } satisfies SettingsSkillGroup;
-    })
-    .filter((group): group is SettingsSkillGroup => group !== null)
+  return [...groups.values()]
+    .map((primarySkill) => ({
+      primarySkill,
+      displayName: primarySkill.interface?.displayName ?? primarySkill.name,
+    }))
     .toSorted((left, right) => left.displayName.localeCompare(right.displayName));
 }
-
-/** Sections from already-built groups, so callers that need both do not run the grouping twice. */
-export function buildSettingsSkillSectionsFromGroups(
-  groups: ReadonlyArray<SettingsSkillGroup>,
-): SettingsSkillSection[] {
-  const sections = new Map<string, SettingsSkillGroup[]>();
-  for (const group of groups) {
-    sections.set(group.section, [...(sections.get(group.section) ?? []), group]);
-  }
-
-  return [...sections.entries()]
-    .map(([key, groups]) => ({
-      key,
-      title: sectionTitle(key),
-      groups,
-    }))
-    .toSorted((left, right) => sectionRank(left.key) - sectionRank(right.key));
-}
-
-// ── Skill manager view model ─────────────────────────────────────────
-// Pure helpers for the cross-provider skill manager. No React state and no
-// inventory fetching here: callers pass SkillInventoryResult and render the view.
 
 const NO_SKILL_DESCRIPTION = "No description.";
 const SKILL_SEARCH_SECONDARY_WEIGHT = 200;
@@ -237,29 +105,8 @@ const SKILL_ISSUE_SEVERITY_RANK: Readonly<Record<SkillIssue["severity"], number>
 
 export type SkillManagerEntryStatus = "active" | "shadowed" | "hidden";
 
-export interface SkillManagerCopy {
-  readonly id: string;
-  readonly rootId: string;
-  readonly description: string;
-  readonly name: string;
-  readonly path: string;
-  readonly directory: string;
-  readonly scope: SkillScope;
-  readonly origin: SkillRootOrigin;
+export interface SkillManagerCopy extends SkillCopy {
   readonly originLabel: string;
-  readonly provider: ProviderKind | null;
-  readonly providerLabel: string | null;
-  readonly active: boolean;
-  readonly label: "Active" | "Shadowed";
-  readonly visible: boolean;
-  readonly enabled: boolean;
-  readonly writable: boolean;
-  readonly version: string | null;
-  readonly link: SkillCopy["link"];
-  readonly sizeBytes: number;
-  readonly sizeLabel: string;
-  readonly shadowedBy: string | null;
-  readonly issues: ReadonlyArray<SkillIssue>;
 }
 
 export interface SkillManagerEntry {
@@ -270,15 +117,11 @@ export interface SkillManagerEntry {
   readonly copies: ReadonlyArray<SkillManagerCopy>;
   readonly visible: boolean;
   readonly disabled: boolean;
-  readonly writable: boolean;
   readonly primaryCopy: SkillManagerCopy | null;
   readonly actionCopy: SkillManagerCopy | null;
-  readonly providers: ReadonlyArray<ProviderKind>;
-  readonly origins: ReadonlyArray<SkillRootOrigin>;
   readonly issues: ReadonlyArray<SkillIssue>;
   readonly status: SkillManagerEntryStatus;
   readonly projectScoped: boolean;
-  readonly sizeLabel: string;
 }
 
 export interface SkillManagerSection {
@@ -287,28 +130,11 @@ export interface SkillManagerSection {
   readonly entries: ReadonlyArray<SkillManagerEntry>;
 }
 
-export interface SkillManagerCounts {
-  readonly total: number;
-  readonly visible: number;
-  readonly hidden: number;
-  readonly issues: number;
-  readonly copies: number;
-}
-
-export interface SkillManagerView {
-  readonly entries: ReadonlyArray<SkillManagerEntry>;
-  readonly sections: ReadonlyArray<SkillManagerSection>;
-  readonly counts: SkillManagerCounts;
-  readonly diagnostics: ReadonlyArray<SkillIssue>;
-  readonly empty: boolean;
-}
-
 export interface SkillManagerViewOptions {
   readonly source?: string;
   readonly filter?: "all" | "editable" | "hidden" | "duplicates" | "visible";
   readonly query: string;
   readonly scope: SkillScope;
-  readonly selectedProvider?: ProviderKind | undefined;
 }
 
 export interface SkillVisibility {
@@ -325,15 +151,7 @@ export interface SkillIssueSummaryItem {
 }
 
 export function formatSkillOriginLabel(origin: SkillRootOrigin): string {
-  return ORIGIN_META[origin].label;
-}
-
-export function formatSkillRootLabel(root: Pick<SkillRootStatus, "origin" | "scope">): string {
-  return `${formatSkillOriginLabel(root.origin)} (${root.scope})`;
-}
-
-function copyProvider(copy: Pick<SkillCopy, "origin" | "provider">): ProviderKind | null {
-  return copy.provider ?? skillOriginInfo(copy.origin).provider;
+  return ORIGIN_LABELS[origin];
 }
 
 function isProjectScopedCopy(copy: Pick<SkillCopy, "scope" | "origin">): boolean {
@@ -361,13 +179,6 @@ function dedupeIssues(issues: ReadonlyArray<SkillIssue>): SkillIssue[] {
   return result;
 }
 
-function issueLocationKey(issue: SkillIssue): string {
-  if (issue.path) return `path:${issue.path}`;
-  if (issue.skillName) return `skill:${settingsSkillNameKey(issue.skillName)}`;
-  if (issue.rootId) return `root:${issue.rootId}`;
-  return `message:${issue.code}:${issue.message}`;
-}
-
 export function buildSkillIssueSummary(inventory: SkillInventoryResult): SkillIssueSummaryItem[] {
   const allIssues = dedupeIssues([
     ...inventory.diagnostics,
@@ -379,7 +190,9 @@ export function buildSkillIssueSummary(inventory: SkillInventoryResult): SkillIs
 
   const groups = new Map<SkillIssueCode, SkillIssue[]>();
   for (const issue of allIssues) {
-    groups.set(issue.code, [...(groups.get(issue.code) ?? []), issue]);
+    const group = groups.get(issue.code);
+    if (group) group.push(issue);
+    else groups.set(issue.code, [issue]);
   }
 
   return [...groups.entries()]
@@ -409,76 +222,22 @@ function copySortKey(copy: SkillManagerCopy): string {
 export function skillCopySelection(primaryCopy: SkillManagerCopy | null) {
   return {
     primaryCopy,
-    writable: primaryCopy?.writable ?? false,
     actionCopy: primaryCopy?.writable ? primaryCopy : null,
   };
 }
 
-function buildManagerCopy(copy: SkillCopy): SkillManagerCopy {
-  const provider = copyProvider(copy);
-  return {
-    id: copy.id,
-    rootId: copy.rootId,
-    description: copy.description?.trim() || NO_SKILL_DESCRIPTION,
-    name: copy.name,
-    path: copy.path,
-    directory: copy.directory,
-    scope: copy.scope,
-    origin: copy.origin,
-    originLabel: formatSkillOriginLabel(copy.origin),
-    provider,
-    providerLabel: provider ? providerDisplayName(provider) : null,
-    active: copy.active,
-    label: copy.active ? "Active" : "Shadowed",
-    visible: copy.visible,
-    enabled: copy.enabled,
-    writable: copy.writable,
-    version: copy.version ?? null,
-    link: copy.link,
-    sizeBytes: copy.sizeBytes,
-    sizeLabel: formatBytes(copy.sizeBytes),
-    shadowedBy: copy.shadowedBy ?? null,
-    issues: copy.issues,
-  };
-}
-
-function pickPrimaryCopy(
-  copies: ReadonlyArray<SkillManagerCopy>,
-  scope: SkillScope,
-  selectedProvider: ProviderKind | undefined,
-): SkillManagerCopy | null {
-  const inScope = copies.filter((copy) => copyAppliesToScope(copy, scope));
-  const pool = inScope.length > 0 ? inScope : copies;
-  const providerMatches = selectedProvider
-    ? pool.filter((copy) => copy.provider === selectedProvider)
-    : [];
-  const ranked = providerMatches.length > 0 ? providerMatches : pool;
-  return (
-    ranked.find((copy) => copy.active) ?? ranked.find((copy) => copy.visible) ?? ranked[0] ?? null
-  );
-}
-
-function buildManagerEntry(
-  entry: SkillEntry,
-  scope: SkillScope,
-  selectedProvider?: ProviderKind,
-): SkillManagerEntry {
+function buildManagerEntry(entry: SkillEntry, scope: SkillScope): SkillManagerEntry {
   const copies = entry.copies
-    .map(buildManagerCopy)
+    .map((copy) => ({
+      ...copy,
+      originLabel: formatSkillOriginLabel(copy.origin),
+      description: copy.description?.trim() || NO_SKILL_DESCRIPTION,
+    }))
     .toSorted((left, right) => copySortKey(left).localeCompare(copySortKey(right)));
   const applicableCopies = copies.filter((copy) => copyAppliesToScope(copy, scope));
   const visible = applicableCopies.some((copy) => copy.visible);
-  const primaryCopy = pickPrimaryCopy(copies, scope, selectedProvider);
+  const primaryCopy = applicableCopies[0] ?? null;
 
-  const providers = sortProviderStack(
-    copies
-      .flatMap((copy) => (copy.provider ? [copy.provider] : []))
-      .filter((provider, index, all) => all.indexOf(provider) === index),
-  );
-  const origins = copies
-    .map((copy) => copy.origin)
-    .filter((origin, index, all) => all.indexOf(origin) === index)
-    .toSorted((left, right) => originRank(left) - originRank(right));
   const status: SkillManagerEntryStatus = !visible
     ? "hidden"
     : applicableCopies.some((copy) => copy.active && copy.visible)
@@ -494,12 +253,9 @@ function buildManagerEntry(
     visible,
     disabled: !visible,
     ...skillCopySelection(primaryCopy),
-    providers,
-    origins,
     issues: dedupeIssues([...entry.issues, ...copies.flatMap((copy) => copy.issues)]),
     status,
     projectScoped: copies.some((copy) => isProjectScopedCopy(copy)),
-    sizeLabel: formatBytes(copies.reduce((total, copy) => total + copy.sizeBytes, 0)),
   };
 }
 
@@ -511,26 +267,16 @@ function buildEntrySearchFields(entry: SkillManagerEntry): ProviderDiscoverySear
       value: entry.description === NO_SKILL_DESCRIPTION ? null : entry.description,
       weight: SKILL_SEARCH_SECONDARY_WEIGHT,
     },
-    {
-      value: entry.copies.map((copy) => copy.path).join(" "),
-      weight: SKILL_SEARCH_TERTIARY_WEIGHT,
-    },
-    {
-      value: entry.copies.map((copy) => copy.directory).join(" "),
-      weight: SKILL_SEARCH_TERTIARY_WEIGHT,
-    },
-    {
-      value: entry.origins.map((origin) => formatSkillOriginLabel(origin)).join(" "),
-      weight: SKILL_SEARCH_TERTIARY_WEIGHT,
-    },
-    {
-      value: entry.providers.map((provider) => providerDisplayName(provider)).join(" "),
-      weight: SKILL_SEARCH_TERTIARY_WEIGHT,
-    },
-    ...entry.copies.map((copy) => ({
-      value: copy.name,
-      weight: SKILL_SEARCH_TERTIARY_WEIGHT,
-    })),
+    ...entry.copies.flatMap((copy) => {
+      const provider = copy.provider ?? SKILL_ORIGIN_PROVIDERS[copy.origin];
+      return [
+        copy.name,
+        copy.path,
+        copy.directory,
+        copy.originLabel,
+        provider && PROVIDER_DISPLAY_NAMES[provider],
+      ].map((value) => ({ value, weight: SKILL_SEARCH_TERTIARY_WEIGHT }));
+    }),
   ];
 }
 
@@ -554,11 +300,10 @@ export function skillVisibilityForScope(
   scope: SkillScope,
   disabled = disabledSkillNameSets(inventory.disabled),
 ): SkillVisibility {
-  const applicable = entry.copies.filter((copy) => copyAppliesToScope(copy, scope));
-  if (applicable.length === 0) {
+  if (!entry.copies.some((copy) => copyAppliesToScope(copy, scope))) {
     return { checked: false, disabled: true, reason: scope === "global" ? "project" : "global" };
   }
-  const key = settingsSkillNameKey(entry.name);
+  const key = normalizeSkillName(entry.name);
   const disabledHere = disabled[scope].has(key);
   if (scope === "global") return { checked: !disabledHere, disabled: false };
   const globalDisabled = disabled.global.has(key);
@@ -585,23 +330,14 @@ export function canRevealEntry(entry: SkillManagerEntry): boolean {
   return entry.primaryCopy !== null;
 }
 
-interface ManagerSectionDefinition {
-  readonly key: string;
-  readonly title: string;
-  readonly rank: number;
-}
-
-function managerSectionForEntry(
-  entry: SkillManagerEntry,
-  scope: SkillScope,
-): ManagerSectionDefinition {
+function managerSectionForEntry(entry: SkillManagerEntry, scope: SkillScope) {
   if (entry.issues.length > 0) {
     return { key: "issues", title: "Needs attention", rank: 0 };
   }
   if (scope === "project" && entry.projectScoped) {
     return { key: "project", title: "Project skills", rank: 10_000 };
   }
-  const origin = entry.primaryCopy?.origin ?? entry.origins[0];
+  const origin = entry.primaryCopy?.origin;
   if (origin === "synara") {
     return { key: "portable", title: "Portable skills", rank: 1 };
   }
@@ -617,56 +353,33 @@ function buildManagerSections(
   entries: ReadonlyArray<SkillManagerEntry>,
   scope: SkillScope,
 ): SkillManagerSection[] {
-  const sections = new Map<string, { title: string; rank: number; entries: SkillManagerEntry[] }>();
-  for (const entry of entries) {
+  const sections = new Map<
+    string,
+    SkillManagerSection & { rank: number; entries: SkillManagerEntry[] }
+  >();
+  for (const entry of entries.toSorted(
+    (left, right) =>
+      left.displayName.localeCompare(right.displayName) || left.key.localeCompare(right.key),
+  )) {
     const definition = managerSectionForEntry(entry, scope);
-    const existing = sections.get(definition.key);
-    if (existing) {
-      existing.entries.push(entry);
-    } else {
-      sections.set(definition.key, {
-        title: definition.title,
-        rank: definition.rank,
-        entries: [entry],
-      });
-    }
+    const section = sections.get(definition.key);
+    if (section) section.entries.push(entry);
+    else sections.set(definition.key, { ...definition, entries: [entry] });
   }
-
-  return [...sections.entries()]
-    .map(([key, section]) => ({
-      key,
-      title: section.title,
-      rank: section.rank,
-      entries: section.entries.toSorted(
-        (left, right) =>
-          left.displayName.localeCompare(right.displayName) || left.key.localeCompare(right.key),
-      ),
-    }))
-    .toSorted((left, right) => left.rank - right.rank || left.title.localeCompare(right.title))
-    .map((section) => ({ key: section.key, title: section.title, entries: section.entries }));
+  return [...sections.values()].toSorted(
+    (left, right) => left.rank - right.rank || left.title.localeCompare(right.title),
+  );
 }
 
 export function buildSkillManagerView(
   inventory: SkillInventoryResult,
   options: SkillManagerViewOptions,
-): SkillManagerView {
-  // The server groups one entry per skill name, so no merge is needed here.
-  const allEntries = inventory.entries
-    .map((entry) => buildManagerEntry(entry, options.scope, options.selectedProvider))
-    .filter((entry) => entry.copies.length > 0);
-
-  const scopeEntries =
-    options.scope === "project"
-      ? allEntries
-      : allEntries.filter((entry) => entry.copies.some((copy) => !isProjectScopedCopy(copy)));
-
-  const providerEntries = options.selectedProvider
-    ? scopeEntries.filter((entry) =>
-        entry.copies.some((copy) => copy.provider === options.selectedProvider),
-      )
-    : scopeEntries;
-
-  const entries = filterSkillEntries(providerEntries, options.query).filter((entry) => {
+) {
+  // Inventory already resolves provider precedence and groups each name.
+  const inScope = inventory.entries
+    .map((entry) => buildManagerEntry(entry, options.scope))
+    .filter((entry) => entry.primaryCopy !== null);
+  const entries = filterSkillEntries(inScope, options.query).filter((entry) => {
     if (options.source && !entry.copies.some((copy) => copy.origin === options.source))
       return false;
     switch (options.filter) {
@@ -683,26 +396,12 @@ export function buildSkillManagerView(
     }
   });
 
-  const diagnostics = dedupeIssues([
-    ...inventory.diagnostics,
-    ...providerEntries.flatMap((entry) => entry.issues),
-  ]);
-  const uniqueIssueLocations = new Set(diagnostics.map(issueLocationKey));
-
   return {
     entries,
     sections:
       options.query.trim() && entries.length
         ? [{ key: "results", title: "Search results", entries }]
         : buildManagerSections(entries, options.scope),
-    counts: {
-      total: providerEntries.length,
-      visible: entries.length,
-      hidden: entries.filter((entry) => entry.disabled).length,
-      issues: uniqueIssueLocations.size,
-      copies: providerEntries.reduce((total, entry) => total + entry.copies.length, 0),
-    },
-    diagnostics,
     empty: entries.length === 0,
   };
 }

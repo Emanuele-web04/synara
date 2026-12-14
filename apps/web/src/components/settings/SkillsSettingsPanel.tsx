@@ -7,7 +7,7 @@
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
-import type { ServerSettings, ServerSettingsPatch } from "@synara/contracts";
+import { PROVIDER_DISPLAY_NAMES, type ServerSettings } from "@synara/contracts";
 import { disabledSkillNameSets, setSkillNamesDisabled } from "@synara/shared/skills";
 
 import { ensureNativeApi } from "~/nativeApi";
@@ -52,7 +52,6 @@ import {
   buildSkillIssueSummary,
   buildSkillManagerView,
   canCopyEntry,
-  providerDisplayName,
   skillCopySelection,
   type SkillManagerViewOptions,
   canDeleteEntry,
@@ -140,29 +139,23 @@ export function SkillsSettingsPanel() {
   const totalCount = inventory?.entries.length ?? 0;
   const issueCount = issueSummary.reduce((total, issue) => total + issue.count, 0);
 
-  const updateSettings = async (patch: ServerSettingsPatch) => {
-    const next = await ensureNativeApi().server.updateSettings(patch);
-    queryClient.setQueryData(serverQueryKeys.settings(), next);
-    await invalidateSkillsQueries(queryClient);
-    return next;
-  };
+  const scopeCwd = scope === "project" ? (inventory?.projectCwd ?? projectCwd) : null;
 
   const toggleSkills = async (entries: readonly SkillEntryView[], checked: boolean) => {
     if (!settings || !entries.length || updatingVisibility) return;
     const latest = queryClient.getQueryData<ServerSettings>(serverQueryKeys.settings()) ?? settings;
-    const projectKey = inventory?.projectCwd ?? projectCwd;
+    const cwd = scopeCwd;
     setUpdatingVisibility(true);
     try {
-      if (scope === "project" && !projectKey)
+      if (scope === "project" && !cwd)
         throw new Error(t("settings:skillsManager_scopeProjectHint"));
-      const cwd = scope === "project" ? projectKey : null;
       const current = cwd ? (latest.skills.projectDisabled[cwd] ?? []) : latest.skills.disabled;
       const names = setSkillNamesDisabled(
         current,
         entries.map((entry) => entry.name),
         !checked,
       );
-      await updateSettings({
+      const next = await ensureNativeApi().server.updateSettings({
         skills: {
           ...latest.skills,
           ...(cwd
@@ -170,6 +163,8 @@ export function SkillsSettingsPanel() {
             : { disabled: names }),
         },
       });
+      queryClient.setQueryData(serverQueryKeys.settings(), next);
+      await invalidateSkillsQueries(queryClient);
       setSelection(null);
     } catch (cause) {
       toastManager.add({
@@ -182,18 +177,12 @@ export function SkillsSettingsPanel() {
     }
   };
 
-  const rootForEntry = (entry: SkillEntryView) => {
-    const copy = entry.actionCopy;
-    if (!copy) return null;
-    return inventory?.roots.find((root) => root.id === copy.rootId) ?? null;
-  };
-
   const targetForEntry = (entry: SkillEntryView) => {
     const copy = entry.actionCopy;
-    const root = rootForEntry(entry);
+    const root = inventory?.roots.find((item) => item.id === copy?.rootId);
     const relativePath = copy && root ? relativeSkillPath(root.path, copy.directory) : null;
     if (!copy || !relativePath) throw new Error(t("settings:skillsManager_targetMissing"));
-    return skillTargetFor(copy.scope, inventory?.projectCwd ?? projectCwd, relativePath);
+    return skillTargetFor(copy.scope, scopeCwd, relativePath);
   };
 
   const revealFolder = async (directory: string | undefined) => {
@@ -216,51 +205,27 @@ export function SkillsSettingsPanel() {
       });
   };
 
-  const handleCreate = async (input: {
-    name: string;
-    description: string;
-    instructions: string;
-  }) => {
-    try {
-      const target = skillTargetFor(scope, projectCwd, input.name);
-      await createSkill(queryClient, {
-        target,
-        contents: skillContentFor(input),
-      });
-    } catch (cause) {
-      throw new Error(skillMutationErrorMessage(cause), { cause });
-    }
+  const handleCreate = async (input: Parameters<typeof skillContentFor>[0]) => {
+    await createSkill(queryClient, {
+      target: skillTargetFor(scope, scopeCwd, input.name),
+      contents: skillContentFor(input),
+    });
     toastManager.add({ type: "success", title: t("settings:skillsManager_created") });
   };
 
   const handleSave = async (input: { contents: string; expectedVersion: string }) => {
-    if (!editor?.entry) return;
-    try {
-      await writeSkill(queryClient, {
-        target: targetForEntry(editor.entry),
-        contents: input.contents,
-        expectedVersion: input.expectedVersion,
-      });
-    } catch (cause) {
-      throw new Error(skillMutationErrorMessage(cause), { cause });
-    }
+    if (!editor?.entry) throw new Error(t("settings:skillsManager_targetMissing"));
+    await writeSkill(queryClient, { target: targetForEntry(editor.entry), ...input });
     toastManager.add({ type: "success", title: t("settings:skillsManager_saved") });
-    setDetailEntry(null);
   };
 
   const handleDelete = async () => {
     if (!deleteEntry) return;
-    try {
-      const target = targetForEntry(deleteEntry);
-      const expectedVersion =
-        deleteEntry.actionCopy?.link === "real" ? deleteEntry.actionCopy.version : null;
-      await deleteSkill(queryClient, {
-        target,
-        ...(expectedVersion ? { expectedVersion } : {}),
-      });
-    } catch (cause) {
-      throw new Error(skillMutationErrorMessage(cause), { cause });
-    }
+    const copy = deleteEntry.actionCopy;
+    await deleteSkill(queryClient, {
+      target: targetForEntry(deleteEntry),
+      ...(copy?.link === "real" ? { expectedVersion: copy.version } : {}),
+    });
     toastManager.add({ type: "success", title: t("settings:skillsManager_deleted") });
     setDetailEntry(null);
   };
@@ -270,24 +235,17 @@ export function SkillsSettingsPanel() {
     folderName: string;
     overwrite: boolean;
   }) => {
-    let result;
-    try {
-      const target = skillTargetFor(scope, projectCwd, input.folderName);
-      result = await importSkill(queryClient, {
-        sourcePath: input.sourcePath,
-        target,
-        overwrite: input.overwrite,
-      });
-    } catch (cause) {
-      throw new Error(skillMutationErrorMessage(cause), { cause });
-    }
+    const { warnings } = await importSkill(queryClient, {
+      sourcePath: input.sourcePath,
+      target: skillTargetFor(scope, scopeCwd, input.folderName),
+      overwrite: input.overwrite,
+    });
     toastManager.add({
       type: "success",
       title: t("settings:skillsManager_imported"),
-      description:
-        result.warnings.length > 0
-          ? t("settings:skillsManager_importedWithWarnings", { count: result.warnings.length })
-          : undefined,
+      description: warnings.length
+        ? t("settings:skillsManager_importedWithWarnings", { count: warnings.length })
+        : undefined,
     });
   };
 
@@ -475,14 +433,16 @@ export function SkillsSettingsPanel() {
             triggerClassName="w-auto"
             valueContent={
               activeProvider
-                ? t("settings:skillsManager_as", { provider: providerDisplayName(activeProvider) })
+                ? t("settings:skillsManager_as", {
+                    provider: PROVIDER_DISPLAY_NAMES[activeProvider],
+                  })
                 : t("settings:skillsManager_auto")
             }
           >
             <SelectItem value="auto">{t("settings:skillsManager_auto")}</SelectItem>
             {DEFAULT_PROVIDER_ORDER.map((provider) => (
               <SelectItem key={provider} value={provider}>
-                {providerDisplayName(provider)}
+                {PROVIDER_DISPLAY_NAMES[provider]}
               </SelectItem>
             ))}
           </SettingsSelectControl>
@@ -762,7 +722,7 @@ export function SkillsSettingsPanel() {
 
       {trashOpen && (scope === "global" || projectCwd) && (
         <SkillTrashDialog
-          cwd={scope === "project" ? (inventory?.projectCwd ?? projectCwd) : null}
+          cwd={scopeCwd}
           scopeLabel={
             scope === "project" ? (projectName ?? "") : t("settings:skillsManager_scopeComputer")
           }
@@ -772,7 +732,7 @@ export function SkillsSettingsPanel() {
       <SkillDetailSheet
         key={detailEntry?.key ?? "closed"}
         entry={detailEntry}
-        cwd={scope === "project" ? (inventory?.projectCwd ?? projectCwd) : null}
+        cwd={scopeCwd}
         canReveal={canReveal}
         onSelect={(copy) => {
           if (detailEntry) setDetailEntry({ ...detailEntry, ...skillCopySelection(copy) });
@@ -804,7 +764,7 @@ export function SkillsSettingsPanel() {
         open={editor !== null}
         entry={editor?.entry ?? null}
         scope={editor?.entry?.actionCopy?.scope ?? scope}
-        cwd={scope === "project" ? (inventory?.projectCwd ?? projectCwd) : null}
+        cwd={scopeCwd}
         projectName={projectName}
         onOpenChange={(open) => {
           if (!open) setEditor(null);
