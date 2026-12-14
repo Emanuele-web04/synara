@@ -331,8 +331,7 @@ const make = Effect.gen(function* () {
   const gitManager = yield* Effect.serviceOption(GitManager);
   const githubCli = yield* Effect.serviceOption(GitHubCli);
   const textGeneration = yield* Effect.serviceOption(TextGeneration);
-  // Sliding buffer prevents a stalled subscriber from growing server heap unboundedly.
-  const events = yield* PubSub.sliding<MateStreamEvent>(512);
+  const events = yield* PubSub.unbounded<MateStreamEvent>();
   const createLock = yield* Semaphore.make(1);
   const settleLock = yield* Semaphore.make(1);
   const hubWork = makeHubWorkService({
@@ -3201,17 +3200,10 @@ const make = Effect.gen(function* () {
       return entries;
     });
 
-  const deliverReport = (records: readonly MateDelegationRecord[]) =>
+  const deliverReport = (messageId: string, records: readonly MateDelegationRecord[]) =>
     Effect.gen(function* () {
-      if (records.length === 0) return;
       const ids = records.map((record) => record.id).toSorted();
       const requester = records[0]!;
-      const messageId =
-        requester.reportMessageId ??
-        `${MATE_REPORT_MESSAGE_PREFIX}${stableGatewayDigest({ ids }, 24)}`;
-      if (requester.reportMessageId === null) {
-        yield* repository.stageDelegationReport({ delegationIds: ids, messageId });
-      }
       const shell = yield* snapshotQuery.getThreadShellById(requester.fromThreadId);
       if (Option.isNone(shell)) {
         // A deleted thread can receive neither a card nor a turn.
@@ -3440,7 +3432,14 @@ const make = Effect.gen(function* () {
       const pending = yield* repository.listActiveDelegations();
       if (relevantTo(pending, reason.threadId).length === 0) return;
       const entitled = yield* hasMatesAccess;
-      const reportsToDeliver: Array<readonly MateDelegationRecord[]> = [];
+      const reportsToDeliver = new Map<string, readonly MateDelegationRecord[]>();
+      // Claim all fresh groups before giving another sweep a chance to regroup them.
+      const stageReport = Effect.fnUntraced(function* (records: readonly MateDelegationRecord[]) {
+        const ids = records.map((record) => record.id).toSorted();
+        const messageId = `${MATE_REPORT_MESSAGE_PREFIX}${stableGatewayDigest({ ids }, 24)}`;
+        yield* repository.stageDelegationReport({ delegationIds: ids, messageId });
+        reportsToDeliver.set(messageId, records);
+      });
       yield* settleLock.withPermits(1)(
         Effect.gen(function* () {
           const active = yield* repository.listActiveDelegations();
@@ -3471,8 +3470,8 @@ const make = Effect.gen(function* () {
               groups.set(key, [...(groups.get(key) ?? []), record]);
             }
           }
-          for (const records of staged.values()) {
-            reportsToDeliver.push(records);
+          for (const [messageId, records] of staged) {
+            reportsToDeliver.set(messageId, records);
           }
           for (const [key, records] of groups) {
             if (settings?.recapMode !== "task") {
@@ -3490,17 +3489,17 @@ const make = Effect.gen(function* () {
               const now = allSettled
                 ? records
                 : records.filter((record) => record.state === "failed");
-              if (now.length > 0) reportsToDeliver.push(now);
+              if (now.length > 0) yield* stageReport(now);
               continue;
             }
-            reportsToDeliver.push(records);
+            yield* stageReport(records);
           }
         }),
       );
       // Deliver reports outside `settleLock` so slow pending-turn waits never stall other mates'
       // hand-offs, cancellations, or Stop actions; report delivery is idempotent via messageId.
-      for (const records of reportsToDeliver) {
-        yield* deliverReport(records);
+      for (const [messageId, records] of reportsToDeliver) {
+        yield* deliverReport(messageId, records);
       }
     }).pipe(
       Effect.catchCause((cause) =>

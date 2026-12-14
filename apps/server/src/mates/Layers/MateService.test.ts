@@ -834,6 +834,51 @@ it.effect("retries an unaccepted report using the original delivery id", () => {
   }).pipe(Effect.provide(makeLayer(world)));
 });
 
+it.effect("claims all report groups before waiting for a requester's turn slot", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* seed;
+    userTurn(world);
+    const mates = yield* MateService;
+    const repository = yield* MateRepository;
+    yield* mates.update({ id: QA.projectId, autonomy: "auto" });
+    yield* mates.updateSettings({ recapMode: "task" });
+    const caller = yield* mainCaller(mates);
+    const first = yield* mates.delegate({
+      caller,
+      targetMateId: FRONTEND.projectId,
+      brief: "Implement",
+      requestId: "implement",
+    });
+    const second = yield* mates.delegate({
+      caller,
+      targetMateId: QA.projectId,
+      brief: "Verify",
+      requestId: "verify",
+    });
+    putTurn(world, FRONTEND.threadId, "turn-frontend", delegationMessage(first.id), "Implemented.");
+    putTurn(world, QA.threadId, "turn-qa", delegationMessage(second.id), "Verified.");
+    world.pendingStarts.set(MAIN.threadId, "earlier-start");
+
+    const sweep = yield* Effect.forkChild(mates.evaluateDelegations({}));
+    yield* TestClock.adjust("200 millis");
+    assert.lengthOf(reportsTo(world, MAIN.threadId), 0);
+    const claimed = yield* Effect.forEach([first, second], ({ id }) =>
+      repository.getDelegation(id),
+    );
+    for (const record of claimed) assert.isString(record?.reportMessageId);
+    assert.notEqual(claimed[0]?.reportMessageId, claimed[1]?.reportMessageId);
+
+    world.pendingStarts.delete(MAIN.threadId);
+    yield* TestClock.adjust("200 millis");
+    yield* Fiber.join(sweep);
+    assert.sameMembers(
+      reportsTo(world, MAIN.threadId).map((report) => report.message.messageId),
+      claimed.map((record) => record?.reportMessageId),
+    );
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
 it.effect("starts a second hand-off to one mate only after the first turn start is taken", () => {
   const world = makeWorld();
   return Effect.gen(function* () {
