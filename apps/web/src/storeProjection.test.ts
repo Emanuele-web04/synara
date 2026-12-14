@@ -12,7 +12,7 @@ import {
   type OrchestrationShellSnapshot,
   type OrchestrationShellStreamEvent,
 } from "@synara/contracts";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   applyShellEvent,
@@ -1725,6 +1725,93 @@ describe("store projection", () => {
       latestTurn: {
         state: "running",
       },
+    });
+  });
+
+  describe("thread detail ahead of the shell", () => {
+    const threadId = ThreadId.makeUnsafe("promoted-draft");
+    const turnId = TurnId.makeUnsafe("promoted-turn");
+    const thread = makeReadModelThread({
+      id: threadId,
+      latestTurn: makeTurn(turnId, { state: "completed", completedAt: at(3) }),
+      session: makeReadModelSession(threadId, "ready", "codex", at(3)),
+    });
+    const shell = makeShellSnapshot({
+      ...thread,
+      title: "Shell rename",
+      latestTurn: makeTurn(turnId),
+      session: makeReadModelSession(threadId, "running", "codex", at(2), {
+        activeTurnId: turnId,
+        lastError: "Earlier provider failure",
+      }),
+    });
+
+    afterEach(resetThreadDetailResumeCursorsForTests);
+
+    function promoteDraft() {
+      const initial = syncServerShellSnapshot(makeState(makeThread()), {
+        ...shell,
+        snapshotSequence: 1,
+        threads: [],
+      });
+      const promoted = syncServerThreadDetailHotPath(initial, thread, 3);
+      setThreadDetailResumeCursor(threadId, 3);
+      return promoted;
+    }
+
+    it.each(["snapshot", "upsert"])("keeps newer runtime state across an older %s", (kind) => {
+      const promoted = promoteDraft();
+      const next =
+        kind === "snapshot"
+          ? syncServerShellSnapshot(promoted, shell)
+          : applyShellEvent(promoted, {
+              kind: "thread-upserted",
+              sequence: shell.snapshotSequence,
+              thread: shell.threads[0]!,
+            });
+
+      expect(getThreadFromState(next, threadId)).toMatchObject({
+        title: "Shell rename",
+        error: null,
+        latestTurn: { state: "completed" },
+        session: { orchestrationStatus: "ready" },
+      });
+      expect(next.sidebarThreadSummaryById[threadId]?.latestTurn?.state).toBe("completed");
+      expect(next.threadSessionById?.[threadId]).toBe(promoted.threadSessionById?.[threadId]);
+    });
+
+    it.each(["snapshot", "removal"])("ignores an older %s until the shell catches up", (kind) => {
+      const refresh = (state: AppState, sequence: number) =>
+        kind === "snapshot"
+          ? syncServerShellSnapshot(state, { ...shell, snapshotSequence: sequence, threads: [] })
+          : applyShellEvent(state, { kind: "thread-removed", sequence, threadId });
+      const promoted = promoteDraft();
+      const next = refresh(promoted, 2);
+      expect(next.threadShellById?.[threadId]).toBe(promoted.threadShellById?.[threadId]);
+      expect(hasThreadDetailResumeCursor(threadId)).toBe(true);
+
+      expect(refresh(next, 3).threadShellById?.[threadId]).toBeUndefined();
+      expect(hasThreadDetailResumeCursor(threadId)).toBe(false);
+    });
+
+    it.each(["deleted", "missing project", "server reset"])("allows pruning after %s", (reason) => {
+      const promoted = promoteDraft();
+      if (reason === "server reset") resetThreadDetailResumeCursorsForTests();
+      const next = syncServerShellSnapshot(
+        reason === "deleted" ? { ...promoted, deletedThreadIdsById: { [threadId]: 3 } } : promoted,
+        { ...shell, projects: reason === "missing project" ? [] : shell.projects, threads: [] },
+      );
+      expect(next.threadShellById?.[threadId]).toBeUndefined();
+      expect(hasThreadDetailResumeCursor(threadId)).toBe(false);
+    });
+
+    it("accepts a session clear at the detail sequence", () => {
+      const next = syncServerShellSnapshot(promoteDraft(), {
+        ...shell,
+        snapshotSequence: 3,
+        threads: [{ ...thread, session: null, latestTurn: null }],
+      });
+      expect(getThreadFromState(next, threadId)).toMatchObject({ session: null, latestTurn: null });
     });
   });
 

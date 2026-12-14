@@ -7,7 +7,6 @@ import {
   PROVIDER_DISPLAY_NAMES,
   ThreadId,
   WS_STREAM_LIMITS,
-  type ProjectId,
   type OrchestrationEvent,
   type OrchestrationShellSnapshot,
   type OrchestrationShellStreamEvent,
@@ -227,7 +226,10 @@ import { useProviderStatusRefresh } from "../hooks/useProviderStatusRefresh";
 import { resolveSplitViewThreadIds, selectSplitView, useSplitViewStore } from "../splitViewStore";
 import { useProjectAgentSummariesStore } from "../components/chat/project/useProjectAgentSummaries";
 import { collectGroupProjectIds } from "../lib/groupProjects";
-import { resolveChatIndexRestoreRoute } from "./-chatIndexRoute.logic";
+import {
+  collectRestorableChatDraftProjects,
+  resolveChatIndexRestoreRoute,
+} from "./-chatIndexRoute.logic";
 import { createArtifactPaneOpener } from "../components/artifacts/artifactPane";
 import { useRightDockStore } from "../rightDockStore";
 import {
@@ -2799,14 +2801,13 @@ function EventRouter() {
           ) {
             const workspacePaths = useWorkspacePathsStore.getState();
             const groupProjectIds = collectGroupProjectIds(storeState.projects, workspacePaths);
-            const draftProjectIdByThreadId = new Map<string, ProjectId>();
-            for (const [draftThreadId, draft] of Object.entries(
+            const draftProjectIdByThreadId = collectRestorableChatDraftProjects(
               useComposerDraftStore.getState().draftThreadsByThreadId,
-            )) {
-              if (draft.entryPoint === "chat" && draft.promotedTo === undefined) {
-                draftProjectIdByThreadId.set(draftThreadId, draft.projectId);
-              }
-            }
+              {
+                shellSequence: storeState.shellSnapshotSequence ?? 0,
+                deletedThreadIds: storeState.deletedThreadIdsById,
+              },
+            );
             const availableSplitViewIds = new Set(
               Object.keys(splitViewState.splitViewsById).filter(
                 (splitViewId) => splitViewState.splitViewsById[splitViewId],

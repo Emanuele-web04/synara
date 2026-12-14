@@ -241,7 +241,7 @@ export function useChatTurnExecution(input: ChatTurnExecutionInput) {
         }
         return false;
       }
-      let createdServerThreadForLocalDraft = false;
+      let draftPromotion: Awaited<ReturnType<typeof promoteThreadCreate>> = "unavailable";
       let createdWorktreeForSendPath: string | null = null;
       // Set once the server reports that it started cloning dependency trees.
       let worktreeCopiesDependencies = false;
@@ -276,7 +276,7 @@ export function useChatTurnExecution(input: ChatTurnExecutionInput) {
               })
               .catch(() => undefined);
           }
-          if (isServerThread || createdServerThreadForLocalDraft) {
+          if (isServerThread || draftPromotion !== "unavailable") {
             await api.orchestration.dispatchCommand({
               type: "thread.meta.update",
               commandId: newCommandId(),
@@ -339,7 +339,7 @@ export function useChatTurnExecution(input: ChatTurnExecutionInput) {
             threadNotes,
             projectInstructions: inheritedProjectInstructions,
           });
-          await promoteThreadCreate(
+          draftPromotion = await promoteThreadCreate(
             {
               type: "thread.create",
               commandId: newCommandId(),
@@ -364,7 +364,6 @@ export function useChatTurnExecution(input: ChatTurnExecutionInput) {
             },
             api,
           );
-          createdServerThreadForLocalDraft = true;
           // `thread.create` does not carry notes, so seed the freshly created
           // server thread's notepad with the inherited project instructions via a
           // dedicated meta update. Best-effort: a failure here must not abort the turn.
@@ -455,7 +454,7 @@ export function useChatTurnExecution(input: ChatTurnExecutionInput) {
             nextAssociatedWorktreePath = nextAssociatedWorktree.associatedWorktreePath;
             nextAssociatedWorktreeBranch = nextAssociatedWorktree.associatedWorktreeBranch;
             nextAssociatedWorktreeRef = nextAssociatedWorktree.associatedWorktreeRef;
-            if (isServerThread || createdServerThreadForLocalDraft) {
+            if (isServerThread || draftPromotion !== "unavailable") {
               await api.orchestration.dispatchCommand({
                 type: "thread.meta.update",
                 commandId: newCommandId(),
@@ -480,14 +479,7 @@ export function useChatTurnExecution(input: ChatTurnExecutionInput) {
 
         const setupScript = switchedToLocalCheckout ? null : setupScriptForWorktree;
         if (setupScript) {
-          let shouldRunSetupScript = false;
-          if (isServerThread) {
-            shouldRunSetupScript = true;
-          } else {
-            if (createdServerThreadForLocalDraft) {
-              shouldRunSetupScript = true;
-            }
-          }
+          const shouldRunSetupScript = isServerThread || draftPromotion !== "unavailable";
           if (shouldRunSetupScript) {
             beginLocalDispatch({
               worktreeSetupStepId: "run-setup-action",
@@ -756,7 +748,7 @@ export function useChatTurnExecution(input: ChatTurnExecutionInput) {
               () => undefined,
             );
         }
-        if (createdServerThreadForLocalDraft && canRollback && !baseBranchForWorktree) {
+        if (draftPromotion === "created" && canRollback && !baseBranchForWorktree) {
           // This rollback cleans up a retryable draft promotion; do not tombstone the draft id.
           await api.orchestration
             .dispatchCommand({
@@ -778,7 +770,7 @@ export function useChatTurnExecution(input: ChatTurnExecutionInput) {
               () => true,
               () => false,
             );
-          if (removed && (isServerThread || createdServerThreadForLocalDraft)) {
+          if (removed && (isServerThread || draftPromotion !== "unavailable")) {
             await api.orchestration
               .dispatchCommand({
                 type: "thread.meta.update",

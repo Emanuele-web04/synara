@@ -14,7 +14,13 @@ import {
 import { deriveThreadSummaryMetadata } from "@synara/shared/threadSummary";
 
 import {
+  resetThreadCreateReceipts,
+  retireThreadCreateReceipt,
+  retireThreadCreateReceipts,
+} from "./threadCreateReceipts";
+import {
   clearThreadDetailResumeCursor,
+  getThreadDetailResumeCursor,
   resetThreadDetailResumeCursors,
   retainThreadDetailResumeCursors,
 } from "./threadDetailResumeCursors";
@@ -72,6 +78,7 @@ import type {
 } from "./types";
 
 type ReadModelThread = OrchestrationReadModel["threads"][number];
+type ThreadShellProjection = ReturnType<typeof normalizeThreadShellSnapshot>;
 export type ProjectMatchPolicy = "id-only" | "id-or-cwd";
 
 function toThreadShell(thread: Thread): ThreadShell {
@@ -562,14 +569,7 @@ function resolveTurnStateEntry(
   return previous !== undefined && threadTurnStatesEqual(previous, next) ? previous : next;
 }
 
-function writeThreadShellProjection(
-  state: AppState,
-  nextThread: {
-    shell: ThreadShell;
-    session: ThreadSession | null;
-    turnState: ThreadTurnState;
-  },
-): AppState {
+function writeThreadShellProjection(state: AppState, nextThread: ThreadShellProjection): AppState {
   const threadId = nextThread.shell.id;
   let nextState = ensureThreadRegistered(state, threadId);
 
@@ -607,6 +607,37 @@ function writeThreadShellProjection(
   return nextState;
 }
 
+function hasNewerSyncedThreadDetail(
+  state: AppState,
+  threadId: ThreadId,
+  snapshotSequence: number,
+): boolean {
+  if (state.threadDetailSyncById?.[threadId] !== "synced") return false;
+  const cursor = getThreadDetailResumeCursor(threadId);
+  return cursor !== undefined && cursor > snapshotSequence;
+}
+
+/** Preserve the runtime fields already covered by the independent detail stream. */
+function preserveNewerThreadRuntime(
+  state: AppState,
+  incoming: ThreadShellProjection,
+  shellSequence: number,
+): ThreadShellProjection {
+  const threadId = incoming.shell.id;
+  const previousShell = state.threadShellById?.[threadId];
+  if (!previousShell || !hasNewerSyncedThreadDetail(state, threadId, shellSequence)) {
+    return incoming;
+  }
+  return {
+    shell:
+      previousShell.error === incoming.shell.error
+        ? incoming.shell
+        : { ...incoming.shell, error: previousShell.error },
+    session: state.threadSessionById?.[threadId] ?? null,
+    turnState: state.threadTurnStateById?.[threadId] ?? incoming.turnState,
+  };
+}
+
 /**
  * Rebuilds the three thread-keyed shell records for a full snapshot in a single pass.
  *
@@ -627,6 +658,7 @@ function rebuildThreadShellRecords(
   state: AppState,
   snapshotThreads: readonly OrchestrationShellSnapshot["threads"][number][],
   snapshotSequence: number,
+  retainedThreadIds: ReadonlyArray<ThreadId>,
 ): {
   threadShellById: Record<ThreadId, ThreadShell>;
   threadSessionById: Record<ThreadId, ThreadSession | null>;
@@ -642,7 +674,7 @@ function rebuildThreadShellRecords(
 
   for (const thread of snapshotThreads) {
     const previousThread = getThreadFromState(state, thread.id);
-    const next = normalizeThreadShellSnapshot(
+    const normalized = normalizeThreadShellSnapshot(
       thread,
       previousThread,
       thread.claudeCacheReview != null ||
@@ -654,6 +686,7 @@ function rebuildThreadShellRecords(
         : undefined,
       { restoringSession: true },
     );
+    const next = preserveNewerThreadRuntime(state, normalized, snapshotSequence);
     const threadId = next.shell.id;
 
     threadShellById[threadId] = resolveShellEntry(previousShellById[threadId], next.shell);
@@ -667,6 +700,14 @@ function rebuildThreadShellRecords(
       previousTurnStateById[threadId],
       next.turnState,
     );
+  }
+
+  for (const threadId of retainedThreadIds) {
+    threadShellById[threadId] = previousShellById[threadId]!;
+    const session = previousSessionById[threadId];
+    if (session !== undefined) threadSessionById[threadId] = session;
+    const turnState = previousTurnStateById[threadId];
+    if (turnState !== undefined) threadTurnStateById[threadId] = turnState;
   }
 
   return {
@@ -1380,6 +1421,7 @@ export function syncServerShellSnapshot(
   if (isStaleSnapshot(state, snapshot.snapshotSequence)) {
     return state;
   }
+  retireThreadCreateReceipts(snapshot.snapshotSequence);
   rememberProjectState(state.projects);
   const deletedProjectIdsById = state.deletedProjectIdsById ?? {};
   const deletedThreadIdsById = state.deletedThreadIdsById ?? {};
@@ -1400,14 +1442,35 @@ export function syncServerShellSnapshot(
   const projects = mapProjects(snapshotProjects, state.projects);
   rememberProjectState(projects);
   const nextThreadIds = new Set(snapshotThreads.map((thread) => thread.id));
-  // The retains below prune detail slices down to the snapshot's threads; any
-  // resume cursor for a pruned thread must fall with its detail.
+  const snapshotProjectIds = new Set(snapshotProjects.map((project) => project.id));
+  const retainedThreadIds: ThreadId[] = [];
+  // A promoted draft can reach the detail stream before the shell lists it.
+  // Retain it only while its project exists and its detail is strictly newer.
+  for (const threadId of Object.keys(state.threadDetailSyncById ?? {}) as ThreadId[]) {
+    if (
+      !nextThreadIds.has(threadId) &&
+      deletedThreadIdsById[threadId] === undefined &&
+      hasNewerSyncedThreadDetail(state, threadId, snapshot.snapshotSequence)
+    ) {
+      const shell = state.threadShellById?.[threadId];
+      if (shell && snapshotProjectIds.has(shell.projectId)) {
+        retainedThreadIds.push(threadId);
+        nextThreadIds.add(threadId);
+      }
+    }
+  }
+  // A pruned detail slice must lose its resume cursor in the same step.
   retainThreadDetailResumeCursors(nextThreadIds);
 
   const normalizedState: AppState = {
     ...state,
     threadIds: reuseThreadIdRegistry(state.threadIds, nextThreadIds),
-    ...rebuildThreadShellRecords(state, snapshotThreads, snapshot.snapshotSequence),
+    ...rebuildThreadShellRecords(
+      state,
+      snapshotThreads,
+      snapshot.snapshotSequence,
+      retainedThreadIds,
+    ),
     messageIdsByThreadId: retainThreadScopedRecord(state.messageIdsByThreadId, nextThreadIds),
     messageByThreadId: retainThreadScopedRecord(state.messageByThreadId, nextThreadIds),
     activityIdsByThreadId: retainThreadScopedRecord(state.activityIdsByThreadId, nextThreadIds),
@@ -1539,24 +1602,28 @@ export function applyShellEvent(state: AppState, event: OrchestrationShellStream
     case "project-removed":
       return removeDeletedProjectFromClientState(state, event.projectId, event.sequence);
     case "thread-upserted": {
+      retireThreadCreateReceipt(event.thread.id, event.sequence);
       if (
         state.deletedProjectIdsById?.[event.thread.projectId] !== undefined ||
         state.deletedThreadIdsById?.[event.thread.id] !== undefined
       ) {
         return removeThreadState(state, event.thread.id);
       }
+      const normalized = normalizeThreadShellSnapshot(
+        event.thread,
+        getThreadFromState(state, event.thread.id),
+        event.sequence,
+        { restoringSession: !state.threadsHydrated },
+      );
       const nextState = writeThreadShellProjection(
         state,
-        normalizeThreadShellSnapshot(
-          event.thread,
-          getThreadFromState(state, event.thread.id),
-          event.sequence,
-          { restoringSession: !state.threadsHydrated },
-        ),
+        preserveNewerThreadRuntime(state, normalized, event.sequence),
       );
       return commitThreadProjection(nextState, event.thread.id);
     }
     case "thread-removed":
+      retireThreadCreateReceipt(event.threadId, event.sequence);
+      if (hasNewerSyncedThreadDetail(state, event.threadId, event.sequence)) return state;
       // Shell removals can be retryable draft rollbacks; explicit delete reconciliation owns tombstones.
       return removeThreadState(state, event.threadId);
   }
@@ -1620,6 +1687,7 @@ export function syncServerReadModel(state: AppState, readModel: OrchestrationRea
   // contain. No cursor survives — the next subscribe takes a snapshot and
   // re-establishes one that matches what is actually cached.
   resetThreadDetailResumeCursors();
+  resetThreadCreateReceipts();
   let normalizedState: AppState = {
     ...state,
     threadIds: reuseThreadIdRegistry(state.threadIds, nextThreadIds),

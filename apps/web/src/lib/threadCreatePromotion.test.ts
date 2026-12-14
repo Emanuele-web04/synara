@@ -8,14 +8,22 @@ import {
 } from "@synara/contracts";
 
 import { useComposerDraftStore } from "../composerDraftStore";
+import {
+  collectRestorableChatDraftProjects,
+  resolveChatIndexRestoreRoute,
+} from "../routes/-chatIndexRoute.logic";
 import { useStore } from "../store";
+import { applyShellEvent } from "../storeProjection";
+import { hasThreadCreateReceiptAfter, resetThreadCreateReceipts } from "../threadCreateReceipts";
 import { getThreadFromState } from "../threadDerivation";
+import { makeReadModelThread, makeShellSnapshot } from "../storeTestFixtures";
 import { promoteThreadCreate } from "./threadCreatePromotion";
 
 const initialStoreState = useStore.getState();
 const initialComposerDraftState = useComposerDraftStore.getState();
 
 afterEach(() => {
+  resetThreadCreateReceipts();
   useStore.setState(initialStoreState, true);
   useComposerDraftStore.setState(initialComposerDraftState, true);
 });
@@ -53,6 +61,69 @@ function makeThreadCreateCommand(threadId = "thread-promote") {
 }
 
 describe("threadCreatePromotion", () => {
+  it("restores an acknowledged draft from home until an authoritative shell says it is absent", async () => {
+    const command = makeThreadCreateCommand("acknowledged-before-shell");
+    const { threadId, projectId } = command;
+    const knownThreadId = ThreadId.makeUnsafe("earlier-registered-chat");
+    useComposerDraftStore.getState().setProjectDraftThreadId(projectId, threadId);
+    useStore.setState({ shellSnapshotSequence: 1 });
+    const restore = () =>
+      resolveChatIndexRestoreRoute({
+        lastThreadRoute: { threadId },
+        availableSplitViewIds: new Set(),
+        threadIds: [knownThreadId],
+        sidebarThreadSummaryById: { [knownThreadId]: { projectId } },
+        groupProjectIds: new Set(),
+        draftProjectIdByThreadId: collectRestorableChatDraftProjects(
+          useComposerDraftStore.getState().draftThreadsByThreadId,
+          {
+            shellSequence: useStore.getState().shellSnapshotSequence ?? 0,
+            deletedThreadIds: useStore.getState().deletedThreadIdsById,
+          },
+        ),
+        rememberedSplitViewThreadIds: undefined,
+        landingSpace: null,
+      });
+    expect(restore()).toEqual({ threadId });
+    await promoteThreadCreate(
+      command,
+      makeApi({ dispatchCommand: vi.fn().mockResolvedValue({ sequence: 4 }) }),
+    );
+    expect(useComposerDraftStore.getState().getDraftThread(threadId)?.promotedTo).toBe(threadId);
+    expect(getThreadFromState(useStore.getState(), threadId)).toBeUndefined();
+
+    useStore.setState({ shellSnapshotSequence: 3 });
+    expect(restore()).toEqual({ threadId });
+
+    useStore.setState({ deletedThreadIdsById: { [threadId]: 4 } });
+    expect(restore()).toBeNull();
+
+    useStore.getState().syncServerShellSnapshot({
+      snapshotSequence: 4,
+      spaces: [],
+      projects: [],
+      threads: [],
+      updatedAt: command.createdAt,
+    });
+    expect(restore()).toBeNull();
+  });
+
+  it("retires a create acknowledgement when the shell catches up through events", async () => {
+    const command = makeThreadCreateCommand("promoted-before-removal");
+    const { threadId, projectId } = command;
+    useComposerDraftStore.getState().setProjectDraftThreadId(projectId, threadId);
+    await promoteThreadCreate(
+      command,
+      makeApi({ dispatchCommand: vi.fn().mockResolvedValue({ sequence: 4 }) }),
+    );
+    const remove = (sequence: number) =>
+      applyShellEvent(useStore.getState(), { kind: "thread-removed", threadId, sequence });
+    remove(3);
+    expect(hasThreadCreateReceiptAfter(threadId, 1)).toBe(true);
+    remove(5);
+    expect(hasThreadCreateReceiptAfter(threadId, 1)).toBe(false);
+  });
+
   it("joins concurrent promotions for the same thread id", async () => {
     let resolveDispatch: (() => void) | null = null;
     const dispatchCommand = vi.fn(
@@ -75,6 +146,20 @@ describe("threadCreatePromotion", () => {
     await expect(first).resolves.toBe("created");
     await expect(second).resolves.toBe("exists");
     expect(dispatchCommand).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not retain a create receipt from the previous execution generation", async () => {
+    let resolve!: (receipt: { sequence: number }) => void;
+    const promise = new Promise<{ sequence: number }>((complete) => {
+      resolve = complete;
+    });
+    const command = makeThreadCreateCommand("create-receipt-old-server");
+    useComposerDraftStore.getState().setProjectDraftThreadId(command.projectId, command.threadId);
+    const create = promoteThreadCreate(command, makeApi({ dispatchCommand: vi.fn(() => promise) }));
+    resetThreadCreateReceipts();
+    resolve({ sequence: 4 });
+    await create;
+    expect(hasThreadCreateReceiptAfter(command.threadId, 1)).toBe(false);
   });
 
   it("marks the draft as promoted when the thread already exists locally", async () => {
@@ -210,6 +295,31 @@ describe("threadCreatePromotion", () => {
     expect(getShellSnapshot).toHaveBeenCalledTimes(1);
     expect(getThreadFromState(useStore.getState(), threadId)?.id).toBe(threadId);
   });
+
+  it.each(["stale", "deleted"])(
+    "leaves a draft retryable when the duplicate is %s",
+    async (reason) => {
+      const command = makeThreadCreateCommand("thread-duplicate-rejected");
+      const { threadId, projectId } = command;
+      const snapshot = makeShellSnapshot(makeReadModelThread({ id: threadId, projectId }));
+      const error = new Error(
+        `Orchestration command invariant failed (thread.create): Thread '${threadId}' already exists and cannot be created twice.`,
+      );
+      useComposerDraftStore.getState().setProjectDraftThreadId(projectId, threadId);
+      useStore.setState(
+        reason === "stale"
+          ? { shellSnapshotSequence: snapshot.snapshotSequence + 1 }
+          : { deletedThreadIdsById: { [threadId]: snapshot.snapshotSequence } },
+      );
+      const api = makeApi({
+        dispatchCommand: vi.fn().mockRejectedValue(error),
+        getShellSnapshot: vi.fn().mockResolvedValue(snapshot),
+      });
+
+      await expect(promoteThreadCreate(command, api)).rejects.toBe(error);
+      expect(useComposerDraftStore.getState().getDraftThread(threadId)?.promotedTo).toBeUndefined();
+    },
+  );
 
   it("keeps the duplicate-create failure when the recovered snapshot lacks the thread", async () => {
     const threadId = ThreadId.makeUnsafe("thread-duplicate-missing");
