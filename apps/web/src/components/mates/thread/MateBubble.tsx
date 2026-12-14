@@ -5,17 +5,20 @@
 //          links, Markdown images, image attachments; replyImages.ts) leave the words and show as
 //          small previews under the bubble (ReplyImageRow).
 // Layer: SynMate thread UI
-// Exports: MateBubble
+// Exports: MateBubble, MateArtifactCard
 
-import type { ThreadId } from "@synara/contracts";
-import { useMemo } from "react";
+import type { InlineVisualActivityPayload, ThreadId } from "@synara/contracts";
+import { useNavigate } from "@tanstack/react-router";
+import { useCallback, useMemo } from "react";
 
 import { useAppSettings } from "~/appSettings";
 import { useStableValue } from "~/hooks/useStableValue";
 import { getAppTypographyScale } from "~/lib/appTypography";
 import type { ChatAttachment } from "~/types";
 
+import { ArtifactTurnCard } from "../../artifacts/ArtifactTurnCard";
 import { CHAT_BUBBLE_CHROME_CLASS_NAME } from "../../chat/chatTypography";
+import { InlineVisualEmbedContext } from "../../chat/inlineVisualEmbedContext";
 import { UserMessageCollapsibleText } from "../../chat/UserMessageCollapsibleText";
 import type { ExpandedImagePreview } from "../../chat/ExpandedImagePreview";
 import { ChatText } from "./ChatText";
@@ -43,14 +46,36 @@ function sameImages(previous: readonly ReplyImage[], next: readonly ReplyImage[]
   );
 }
 
+/** The Mates page has no dock. Only an explicit Open takes the user to the thread. */
+export function MateArtifactCard({
+  threadId,
+  visual,
+}: {
+  readonly threadId: ThreadId;
+  readonly visual: InlineVisualActivityPayload;
+}) {
+  const navigate = useNavigate();
+  if (!visual.artifactId) return null;
+  return (
+    <ArtifactTurnCard
+      threadId={threadId}
+      visual={visual}
+      artifactId={visual.artifactId}
+      onOpenPane={() => void navigate({ to: "/$threadId", params: { threadId }, search: {} })}
+    />
+  );
+}
+
 export function MateBubble({
   text,
+  artifacts,
   threadId = null,
   streaming = false,
   attachments,
   onExpandImage,
 }: {
   readonly text: string;
+  readonly artifacts?: readonly InlineVisualActivityPayload[] | undefined;
   readonly threadId?: ThreadId | null;
   readonly streaming?: boolean;
   /** The reply's own attachments (its images show with the written ones). */
@@ -81,10 +106,24 @@ export function MateBubble({
         <ChatText text={words} threadId={threadId} streaming={streaming} />
       </UserMessageCollapsibleText>
     ) : null;
-  if (images.length === 0 || !threadId || !onExpandImage) return bubble;
+  const renderArtifact = useCallback(
+    (id: string) => {
+      const visual = artifacts?.find((item) => item.visualId === id);
+      return visual && threadId ? <MateArtifactCard visual={visual} threadId={threadId} /> : null;
+    },
+    [artifacts, threadId],
+  );
+  const reply = artifacts ? (
+    <InlineVisualEmbedContext.Provider value={renderArtifact}>
+      {bubble}
+    </InlineVisualEmbedContext.Provider>
+  ) : (
+    bubble
+  );
+  if (images.length === 0 || !threadId || !onExpandImage) return reply;
   return (
     <div className="mate-stack">
-      {bubble}
+      {reply}
       <ReplyImageRow images={images} threadId={threadId} onExpandImage={onExpandImage} />
     </div>
   );

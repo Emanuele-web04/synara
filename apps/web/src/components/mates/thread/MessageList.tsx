@@ -59,7 +59,7 @@ import { bubbleColors } from "./bubbleInk";
 import { messageExtras, type ReplyView } from "./messageExtras";
 import { newDividerRowKey } from "./newDivider";
 import { replyTo } from "./replyStore";
-import { MateBubble } from "./MateBubble";
+import { MateArtifactCard, MateBubble } from "./MateBubble";
 import {
   MessageMenu,
   QUICK_REACTIONS,
@@ -511,6 +511,12 @@ const Row = memo(function Row({
           <MatesCard entryId={row.entryId} notice={row.notice} threadId={thread} />
         </MateCardRow>
       );
+    case "artifact":
+      return (
+        <MateCardRow>
+          <MateArtifactCard threadId={thread} visual={row.visual} />
+        </MateCardRow>
+      );
     case "task":
       return (
         <div className="row row--group row--mate">
@@ -597,6 +603,7 @@ const Row = memo(function Row({
             >
               <MateBubble
                 text={row.message.text}
+                artifacts={row.artifacts}
                 threadId={thread}
                 streaming={row.message.streaming}
                 attachments={row.message.attachments}
