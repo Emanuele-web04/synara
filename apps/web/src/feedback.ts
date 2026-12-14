@@ -1,4 +1,4 @@
-// Explicit feedback delivery. Reports contain the selected category and entered text.
+import { recentFeedbackErrors } from "./lib/feedbackLog";
 
 import { FEEDBACK_DETAILS_MAX_LENGTH, FeedbackSubmission } from "@synara/contracts";
 import { redactDiagnosticText } from "@synara/shared/diagnosticsRedaction";
@@ -52,7 +52,9 @@ export async function submitFeedback(
   fetchImplementation: typeof fetch = fetch,
 ): Promise<void> {
   const { category, details } = decodeFeedback(submission);
+  const logs = category === "bug" ? recentFeedbackErrors() : [];
   const report = {
+    ...(logs.length ? { logs } : {}),
     category,
     details: redactDiagnosticText(details, { maxLength: FEEDBACK_DETAILS_MAX_LENGTH }),
   };
@@ -66,7 +68,7 @@ export async function submitFeedback(
       redirect: "error",
       headers: {
         "content-type": "application/json",
-        "x-synara-feedback": "1",
+        "x-synara-feedback": logs.length ? "2" : "1",
       },
       body,
       signal: controller.signal,
@@ -82,6 +84,7 @@ export async function submitFeedback(
     let result = await send(JSON.stringify(report));
     // Only an explicit validation failure proves the server did not send the email.
     if (
+      !logs.length &&
       result.response.status === 400 &&
       result.payload?.error === "Feedback payload is invalid."
     ) {

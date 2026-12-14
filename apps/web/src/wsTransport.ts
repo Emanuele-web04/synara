@@ -11,6 +11,8 @@ import {
   trackProductAnalytics,
   trackReliabilityIssue,
 } from "./lib/productAnalytics";
+import { recordFeedbackError } from "./lib/feedbackLog";
+import { diagnosticIssueReason } from "@synara/shared/diagnosticIssue";
 import { recordRendererActivity, rendererRpcActivity } from "./lib/rendererErrorDiagnostics";
 
 import {
@@ -1466,6 +1468,7 @@ export class WsTransport {
         });
       return result;
     } catch (error) {
+      recordFeedbackError(method, diagnosticIssueReason(error));
       if (activity) recordRendererActivity(activity, "failed");
       if (
         this.analyticsMode === "remote" &&

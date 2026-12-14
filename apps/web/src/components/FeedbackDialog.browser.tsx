@@ -37,6 +37,7 @@ it("opens the same form with Bug selected only for the bug shortcut", async () =
   const report = page.getByRole("textbox", { name: "Feedback details" });
   const bug = page.getByRole("button", { name: "Bug", exact: true });
   await expect.element(dialog).toBeVisible();
+  await expect.element(page.getByText(/automatically attaches recent error logs/)).toBeVisible();
   await expect.element(report).toHaveFocus();
   await expect.element(bug).toHaveAttribute("aria-pressed", "true");
   await expect.element(page.getByRole("button", { name: "Send bug report" })).toBeDisabled();

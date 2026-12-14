@@ -141,6 +141,20 @@ async function sendEmail(feedback: FeedbackSubmission): Promise<string> {
       body: JSON.stringify({
         from: process.env.SYNARA_FEEDBACK_FROM_EMAIL?.trim() || DEFAULT_FROM_EMAIL,
         to: [toEmail],
+        ...(feedback.logs
+          ? {
+              attachments: [
+                {
+                  filename: "synara-errors.json",
+                  content: Buffer.from(
+                    redactDiagnosticText(JSON.stringify(feedback.logs, null, 2), {
+                      maxLength: MAX_REQUEST_BYTES,
+                    }),
+                  ).toString("base64"),
+                },
+              ],
+            }
+          : {}),
         subject: `[Synara Feedback] ${categoryLabel}`,
         text,
         html,
@@ -177,7 +191,8 @@ export async function POST(request: Request): Promise<Response> {
   if (requestOrigin && !allowedOrigin) {
     return jsonResponse({ error: "Origin is not allowed." }, 403, null);
   }
-  if (request.headers.get("x-synara-feedback") !== "1") {
+  const version = request.headers.get("x-synara-feedback");
+  if (version !== "1" && version !== "2") {
     return jsonResponse({ error: "Invalid feedback client." }, 400, allowedOrigin);
   }
 
@@ -205,6 +220,11 @@ export async function POST(request: Request): Promise<Response> {
       return jsonResponse({ error: "Feedback is too large." }, 413, allowedOrigin);
     }
     feedback = decodeFeedback(JSON.parse(rawBody));
+    if (
+      version === "2" ? feedback.category !== "bug" || !feedback.logs : feedback.logs !== undefined
+    ) {
+      return jsonResponse({ error: "Invalid feedback attachment." }, 400, allowedOrigin);
+    }
   } catch {
     return jsonResponse({ error: "Feedback payload is invalid." }, 400, allowedOrigin);
   }

@@ -1,9 +1,12 @@
+import { installFeedbackLog, recordFeedbackError } from "./lib/feedbackLog";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { submitFeedback } from "./feedback";
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe("submitFeedback", () => {
@@ -70,4 +73,46 @@ describe("submitFeedback", () => {
     await vi.advanceTimersByTimeAsync(20_000);
     await failure;
   });
+});
+
+it("attaches bounded classified failures only to bugs and never retries without logs", async () => {
+  const target = new EventTarget();
+  vi.stubGlobal("window", target);
+  const clock = vi.spyOn(performance, "now").mockReturnValue(1000);
+  const dispose = installFeedbackLog();
+  try {
+    for (let index = 0; index < 40; index++) recordFeedbackError("projects.readFile", "auth");
+    target.dispatchEvent(
+      Object.assign(new Event("error"), {
+        error: Object.assign(new TypeError("timeout /private/path"), {
+          stack: "TypeError: private\n    at fn (/private/file.js:42:6)",
+        }),
+      }),
+    );
+    recordFeedbackError("private method", "unknown");
+    const send = vi.fn<typeof fetch>(async () =>
+      Response.json({ error: "Feedback payload is invalid." }, { status: 400 }),
+    );
+    const bug = { category: "bug" as const, details: "Failed" };
+    await expect(submitFeedback(bug, send)).rejects.toThrow();
+    expect(send).toHaveBeenCalledOnce();
+    const request = send.mock.calls[0]![1]!;
+    expect(request.headers).toMatchObject({ "x-synara-feedback": "2" });
+    const { logs } = JSON.parse(String(request.body));
+    expect(logs).toHaveLength(40);
+    expect(logs.at(-1)).toEqual({
+      code: "renderer.error",
+      reason: "timeout",
+      second: 1,
+      location: "TypeError at renderer:42:6",
+    });
+    const ok = vi.fn<typeof fetch>(async () => Response.json({ ok: true }));
+    await submitFeedback({ ...bug, category: "idea" }, ok);
+    clock.mockReturnValue(1802000);
+    await submitFeedback(bug, ok);
+    for (const [, init] of ok.mock.calls)
+      expect(JSON.parse(String(init?.body))).not.toHaveProperty("logs");
+  } finally {
+    dispose();
+  }
 });

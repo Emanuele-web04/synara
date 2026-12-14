@@ -151,3 +151,35 @@ describe("feedback delivery", () => {
     expect(logError).toHaveBeenCalledExactlyOnceWith("[feedback] delivery failed", "rejected");
   });
 });
+
+function loggedReport(category: string, logs: unknown[]) {
+  const request = report({ category, details: "Failure", logs });
+  request.headers.set("x-synara-feedback", "2");
+  return request;
+}
+
+it("delivers an actual JSON attachment containing only approved fields", async () => {
+  const entry = { second: 3, code: "projects.readFile", reason: "timeout" };
+  const response = await POST(loggedReport("bug", [{ ...entry, stack: "private" }]));
+  expect(response.status).toBe(200);
+  const email = JSON.parse(String(deliver.mock.calls[0]![1]?.body));
+  expect(email.attachments).toHaveLength(1);
+  expect(email.attachments[0].filename).toBe("synara-errors.json");
+  expect(JSON.parse(Buffer.from(email.attachments[0].content, "base64").toString())).toEqual([
+    entry,
+  ]);
+});
+
+it("rejects malformed, oversized or misplaced logs before email delivery", async () => {
+  const entry = { second: 3, code: "renderer.error" };
+  for (const request of [
+    loggedReport("idea", [entry]),
+    loggedReport("bug", []),
+    loggedReport("bug", Array(41).fill(entry)),
+    loggedReport("bug", [{ ...entry, code: "private" }]),
+    loggedReport("bug", [{ ...entry, reason: "private" }]),
+    report({ category: "bug", details: "Failure", logs: [entry] }),
+  ])
+    expect((await POST(request)).status).toBe(400);
+  expect(deliver).not.toHaveBeenCalled();
+});

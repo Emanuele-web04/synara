@@ -148,7 +148,9 @@ function FeedbackDialogForm({
       />
 
       <p className="text-ui leading-relaxed text-muted-foreground">
-        {t("common:feedbackSendsCategoryAndDetails")}
+        {category === "bug"
+          ? t("common:bugReportDisclosure")
+          : t("common:feedbackSendsCategoryAndDetails")}
       </p>
 
       <Button type="submit" className="w-full" disabled={!canSubmit}>
