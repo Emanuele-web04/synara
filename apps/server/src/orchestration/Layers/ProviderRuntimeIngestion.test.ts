@@ -45,7 +45,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { OrchestrationEventStoreLive } from "../../persistence/Layers/OrchestrationEventStore.ts";
 import { OrchestrationCommandReceiptRepositoryLive } from "../../persistence/Layers/OrchestrationCommandReceipts.ts";
-import { SqlitePersistenceMemory } from "../../persistence/Layers/Sqlite.ts";
+import {
+  makeSqlitePersistenceLive,
+  SqlitePersistenceMemory,
+} from "../../persistence/Layers/Sqlite.ts";
 import { ProviderRuntimeEventRepositoryLive } from "../../persistence/Layers/ProviderRuntimeEvents.ts";
 import {
   PROVIDER_RUNTIME_INGESTION_CONSUMER,
@@ -431,6 +434,7 @@ describe("ProviderRuntimeIngestion", () => {
   });
 
   async function createHarness(options?: {
+    readonly dbPath?: string;
     readonly startIngestion?: boolean;
     readonly autoResumeAfterUsageLimits?: boolean;
     readonly persistedStream?: boolean;
@@ -448,8 +452,11 @@ describe("ProviderRuntimeIngestion", () => {
       Layer.provide(OrchestrationEventStoreLive),
       Layer.provide(OrchestrationCommandReceiptRepositoryLive),
     );
+    const persistence = options?.dbPath
+      ? makeSqlitePersistenceLive(options.dbPath)
+      : SqlitePersistenceMemory;
     const runtimeEventRepositoryLayer = ProviderRuntimeEventRepositoryLive.pipe(
-      Layer.provideMerge(SqlitePersistenceMemory),
+      Layer.provideMerge(persistence),
     );
     const layer = ProviderRuntimeIngestionLive.pipe(
       Layer.provideMerge(GitCoreLive),
@@ -469,7 +476,7 @@ describe("ProviderRuntimeIngestion", () => {
       ),
       Layer.provideMerge(orchestrationLayer),
       Layer.provideMerge(OrchestrationProjectionSnapshotQueryLive),
-      Layer.provideMerge(SqlitePersistenceMemory),
+      Layer.provideMerge(persistence),
       Layer.provideMerge(runtimeEventRepositoryLayer),
       Layer.provideMerge(Layer.succeed(ProviderService, provider.service)),
       Layer.provideMerge(ServerConfig.layerTest(process.cwd(), process.cwd())),
@@ -582,6 +589,7 @@ describe("ProviderRuntimeIngestion", () => {
       Option.getOrUndefined(await runtime!.runPromise(snapshotQuery.getThreadDetailById(threadId)));
 
     return {
+      layer,
       workspaceRoot,
       engine,
       emit: provider.emit,
@@ -1216,6 +1224,113 @@ describe("ProviderRuntimeIngestion", () => {
       "![appeared](./appeared.png)",
     );
   });
+
+  it.each(["rollback", "rollback without turn IDs", "revert"] as const)(
+    "cannot restore a removed reply from queued or replayed text after %s",
+    async (rewind) => {
+      const harness = await createHarness({
+        startIngestion: false,
+        persistedStream: true,
+        dbPath: path.join(makeTempDir("synara-rewind-"), "state.sqlite"),
+      });
+      const threadId = asThreadId("thread-1");
+      const turnId = asTurnId("discarded");
+      const messageId = asMessageId("assistant:answer");
+      const first: ProviderRuntimeEvent = {
+        type: "content.delta",
+        provider: "codex",
+        eventId: asEventId("initial"),
+        threadId,
+        turnId,
+        itemId: asItemId("answer"),
+        createdAt: new Date().toISOString(),
+        payload: { streamKind: "assistant_text", delta: "original" },
+      };
+      const append = (event: ProviderRuntimeEvent) =>
+        Effect.runPromise(harness.runtimeEventRepository.append(event));
+      const userMessageId = asMessageId("question");
+      if (rewind !== "revert") {
+        await Effect.runPromise(
+          harness.engine.dispatch({
+            type: "thread.turn.start",
+            commandId: CommandId.makeUnsafe("question"),
+            threadId,
+            message: { messageId: userMessageId, role: "user", text: "Question", attachments: [] },
+            interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+            runtimeMode: "approval-required",
+            createdAt: first.createdAt,
+          }),
+        );
+        await append({ ...first, eventId: asEventId("start"), type: "turn.started", payload: {} });
+      }
+      await append(first);
+      await harness.drain();
+      expect((await projectedMessage(harness, messageId))?.text).toBe("original");
+
+      await append({ ...first, eventId: asEventId("queued") });
+      const base = {
+        commandId: CommandId.makeUnsafe("rewind"),
+        threadId,
+        createdAt: first.createdAt,
+      };
+      await Effect.runPromise(
+        harness.engine.dispatch(
+          rewind !== "revert"
+            ? {
+                ...base,
+                type: "thread.conversation.rollback.complete",
+                messageId: userMessageId,
+                numTurns: 1,
+                ...(rewind === "rollback" ? { removedTurnIds: [turnId] } : {}),
+              }
+            : { ...base, type: "thread.revert.complete", turnCount: 0 },
+        ),
+      );
+      expect(await projectedMessage(harness, messageId)).toBeUndefined();
+      await harness.drain();
+      expect(await projectedMessage(harness, messageId)).toBeUndefined();
+
+      await Effect.runPromise(Scope.close(scope!, Exit.void));
+      await append({ ...first, eventId: asEventId("late"), itemId: asItemId("another") });
+      await append({
+        ...first,
+        eventId: asEventId("fallback"),
+        type: "item.completed",
+        payload: { itemType: "assistant_message", status: "completed", detail: "fallback" },
+      });
+      await append({
+        ...first,
+        eventId: asEventId("fresh"),
+        turnId: asTurnId("replacement"),
+        payload: { streamKind: "assistant_text", delta: "new reply" },
+      });
+      // Close SQLite and rebuild both the engine and ingestion with empty caches.
+      await runtime!.dispose();
+      runtime = ManagedRuntime.make(harness.layer);
+      scope = await Effect.runPromise(Scope.make("sequential"));
+      await runtime.runPromise(
+        Effect.gen(function* () {
+          const ingestion = yield* ProviderRuntimeIngestionService;
+          yield* ingestion.start.pipe(Scope.provide(scope!));
+          yield* ingestion.drain;
+          const query = yield* ProjectionSnapshotQuery;
+          const thread = Option.getOrThrow(yield* query.getThreadDetailById(threadId));
+          expect(thread.messages.map((row) => row.text)).toEqual(["new reply"]);
+          const journal = yield* ProviderRuntimeEventRepository;
+          expect(yield* journal.getConsumerCursor(PROVIDER_RUNTIME_INGESTION_CONSUMER)).toBe(
+            yield* journal.getHighWaterSequence,
+          );
+          yield* journal.pruneSettledOpenTurns;
+          const open = yield* journal.readAcceptedOpenTurnEvents({
+            consumerName: PROVIDER_RUNTIME_INGESTION_CONSUMER,
+            sequenceExclusive: 0,
+            limit: 10,
+          });
+          expect(open.map((row) => row.event.eventId)).toEqual(["fresh"]);
+        }),
+      );
+    },
+  );
 
   it("replays a committed text batch exactly once after an uncertain append and ingestion restart", async () => {
     const harness = await createHarness({ startIngestion: false, persistedStream: true });

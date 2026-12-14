@@ -9,6 +9,7 @@ import {
   isToolLifecycleItemType,
   MessageId,
   type OrchestrationCheckpointFile,
+  type OrchestrationCommand,
   type OrchestrationEvent,
   type OrchestrationProjectShell,
   type OrchestrationProposedPlanId,
@@ -1212,6 +1213,19 @@ const make = Effect.gen(function* () {
     return { admitted: true, budgetKey } as const;
   });
 
+  // A rollback may commit between reading the journal and dispatch, even
+  // during restart. Consume only this obsolete write, leaving other work in
+  // the same runtime event (including session cleanup) and retries intact.
+  const dispatchAssistantMessage = (
+    command: Extract<
+      OrchestrationCommand,
+      { type: "thread.message.assistant.delta" | "thread.message.assistant.complete" }
+    >,
+  ) =>
+    orchestrationEngine
+      .dispatch(command)
+      .pipe(Effect.catchTag("OrchestrationTurnRemovedError", () => Effect.void));
+
   const dispatchActivityUpdate = Effect.fnUntraced(function* (
     event: ProviderRuntimeEvent,
     threadId: ThreadId,
@@ -1757,7 +1771,7 @@ const make = Effect.gen(function* () {
       const spilled = bufferedTextSpilledByMessageKey.has(segmentKey);
       if (segments.length > 1 && !spilled) {
         for (const [segmentIndex, segment] of segments.entries()) {
-          yield* orchestrationEngine.dispatch({
+          yield* dispatchAssistantMessage({
             type: "thread.message.assistant.delta",
             commandId: providerCommandId(
               input.event,
@@ -1777,7 +1791,7 @@ const make = Effect.gen(function* () {
       }
       const bufferedSegmentStartedAt = spilled ? undefined : segments[0]?.startedAt;
       const bufferedSegmentSequence = spilled ? undefined : segments[0]?.sequence;
-      yield* orchestrationEngine.dispatch({
+      yield* dispatchAssistantMessage({
         type: "thread.message.assistant.delta",
         commandId: providerCommandId(input.event, input.tagBase, input.messageId),
         threadId: input.threadId,
@@ -1989,7 +2003,7 @@ const make = Effect.gen(function* () {
       const prepared = yield* stageInlineMessageImages(input.threadId, input.messageId, commandId);
       // Dispatch failures can be retryable or uncertain. Keep staging for the same
       // journal operation to reclaim; abandoned uploads expire through the normal TTL.
-      yield* orchestrationEngine.dispatch({
+      yield* dispatchAssistantMessage({
         type: "thread.message.assistant.complete",
         commandId,
         threadId: input.threadId,
@@ -2095,7 +2109,7 @@ const make = Effect.gen(function* () {
       let dispatchedDelta = false;
       if (missingMarkdown.length > 0) {
         const joined = missingMarkdown.join("\n\n");
-        yield* orchestrationEngine.dispatch({
+        yield* dispatchAssistantMessage({
           type: "thread.message.assistant.delta",
           commandId: providerCommandId(input.event, "generated-image-delta", targetMessageId),
           threadId: input.threadId,
@@ -3518,7 +3532,7 @@ const make = Effect.gen(function* () {
                 assistantDelta,
               )
             : undefined;
-          yield* orchestrationEngine.dispatch({
+          yield* dispatchAssistantMessage({
             type: "thread.message.assistant.delta",
             commandId,
             threadId: thread.id,
@@ -3550,7 +3564,7 @@ const make = Effect.gen(function* () {
               // Safety valve: flush the whole buffered text to cap memory. The
               // spill is dispatched before any buffer changes so a retry
               // rebuilds the same chunk instead of losing the buffered prefix.
-              yield* orchestrationEngine.dispatch({
+              yield* dispatchAssistantMessage({
                 type: "thread.message.assistant.delta",
                 commandId: providerCommandId(
                   event,
@@ -3604,7 +3618,7 @@ const make = Effect.gen(function* () {
             segmentState.bufferedThroughSequence = runtimeSequence;
           }
         } else {
-          yield* orchestrationEngine.dispatch({
+          yield* dispatchAssistantMessage({
             type: "thread.message.assistant.delta",
             commandId: providerCommandId(event, "assistant-delta", assistantMessageId),
             threadId: thread.id,

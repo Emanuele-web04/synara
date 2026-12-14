@@ -103,39 +103,42 @@ describe("providerRuntimeEventPump assistant text batching", () => {
     ]);
   });
 
-  effectIt.effect("flushes within 25 ms of the first delta without extending its deadline", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const queue = yield* Queue.unbounded<ProviderRuntimeEvent>();
-        const admitted = yield* Deferred.make<void>();
-        const processed = yield* Deferred.make<ProviderRuntimeEvent>();
-        let accepts = 0;
-        yield* runProviderRuntimeEventPump({
-          provider: "codex",
-          stream: Stream.fromQueue(queue).pipe(
-            Stream.tap(() => Deferred.succeed(admitted, undefined)),
-          ),
-          batchAssistantText: true,
-          processEvent: (event) =>
-            Effect.sync(() => {
-              accepts += 1;
-            }).pipe(Effect.andThen(Deferred.succeed(processed, event)), Effect.asVoid),
-          updateHealth: () => {},
-        }).pipe(Effect.forkScoped);
-        yield* Queue.offer(queue, textEvent("deadline-first", "A"));
-        yield* Deferred.await(admitted);
-        yield* TestClock.adjust("24 millis");
-        expect(accepts).toBe(0);
-        yield* Queue.offer(queue, textEvent("deadline-second", "B"));
-        yield* Effect.yieldNow;
-        yield* TestClock.adjust("1 millis");
-        expect((yield* Deferred.await(processed)).payload).toEqual({
-          streamKind: "assistant_text",
-          delta: "AB",
-        });
-        expect(accepts).toBe(1);
-      }),
-    ),
+  effectIt.effect(
+    "persists the first chunk immediately and keeps the next 40 ms deadline fixed",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const queue = yield* Queue.unbounded<ProviderRuntimeEvent>();
+          const events: ProviderRuntimeEvent[] = [];
+          yield* runProviderRuntimeEventPump({
+            provider: "codex",
+            stream: Stream.fromQueue(queue),
+            batchAssistantText: true,
+            processEvent: (event) =>
+              Effect.sync(() => {
+                events.push(event);
+              }),
+            updateHealth: () => {},
+          }).pipe(Effect.forkScoped);
+          const first = textEvent("leading", "Ready");
+          yield* Queue.offer(queue, first);
+          yield* TestClock.adjust("0 millis");
+          expect(events).toEqual([first]);
+          yield* Queue.offer(queue, textEvent("deadline-first", "A"));
+          yield* TestClock.adjust("39 millis");
+          expect(events).toEqual([first]);
+          yield* Queue.offer(queue, textEvent("deadline-second", "B"));
+          yield* TestClock.adjust("1 millis");
+          expect(events).toEqual([first, textEvent("deadline-first", "AB")]);
+          const next = {
+            ...textEvent("new-message", "Next"),
+            itemId: RuntimeItemId.makeUnsafe("next"),
+          };
+          yield* Queue.offer(queue, next);
+          yield* TestClock.adjust("0 millis");
+          expect(events.at(-1)).toEqual(next);
+        }),
+      ),
   );
 
   it.each([
@@ -304,27 +307,27 @@ describe("providerRuntimeEventPump assistant text batching", () => {
     Effect.scoped(
       Effect.gen(function* () {
         const queue = yield* Queue.unbounded<ProviderRuntimeEvent>();
-        const admitted = yield* Deferred.make<void>();
+        const accepted = yield* Deferred.make<void>();
         const events: ProviderRuntimeEvent[] = [];
         const fiber = yield* runProviderRuntimeEventPump({
           provider: "codex",
-          stream: Stream.fromQueue(queue).pipe(
-            Stream.tap(() => Deferred.succeed(admitted, undefined)),
-          ),
+          stream: Stream.fromQueue(queue),
           batchAssistantText: true,
           processEvent: (event) =>
             Effect.sync(() => {
               events.push(event);
-            }),
+            }).pipe(Effect.andThen(Deferred.succeed(accepted, undefined)), Effect.asVoid),
           updateHealth: () => {},
         }).pipe(Effect.forkScoped);
+        const first = textEvent("leading", "First");
+        yield* Queue.offer(queue, first);
+        yield* Deferred.await(accepted);
         const event = textEvent("cancel-buffer", "Keep me");
         yield* Queue.offer(queue, event);
-        yield* Deferred.await(admitted);
-        yield* Effect.yieldNow;
-        expect(events).toEqual([]);
+        yield* TestClock.adjust("0 millis");
+        expect(events).toEqual([first]);
         yield* Fiber.interrupt(fiber);
-        expect(events).toEqual([event]);
+        expect(events).toEqual([first, event]);
       }),
     ),
   );

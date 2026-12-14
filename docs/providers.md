@@ -229,8 +229,9 @@ quiet, and credential values in warning messages and details are redacted before
 These warnings do not fail the session or create operational diagnostic incidents.
 
 Runtime events are journaled before live subscribers receive them. Codex and Claude can combine
-contiguous assistant-text deltas into one durable event, with a 25 ms admission window, at most
-32 KiB of UTF-8 text and 256 source events. A different thread, turn, item, stream kind, or
+contiguous assistant-text deltas into one durable event. The first batch uses only text already
+available in the adapter queue. Later batches can wait up to 40 ms for more text. Each batch
+is limited to 32 KiB of UTF-8 text and 256 source events. A different thread, turn, item, stream kind, or
 metadata ends the batch. Tools, reasoning, terminal events and errors flush preceding text
 immediately. Native interruption and session teardown begin before waiting for text persistence.
 Session teardown and the text drain run concurrently under the old lifecycle generation;
@@ -254,6 +255,12 @@ A batch retains its first canonical ID and timestamp, and retries exactly the sa
 after an uncertain commit. Recovery reads the accepted journal rows with the existing ordered
 consumer cursor; a batch is never published before acceptance. Abrupt process death can lose
 text still inside the admission window, as it can lose other events not yet accepted.
+
+Conversation rollbacks and checkpoint reverts record removed turn IDs in the thread history.
+Queued or replayed assistant text and completions for those turns cannot recreate a reply.
+The journal cursor still advances, and recovery drops the removed turns from open-turn replay.
+Late output for retained turns continues to follow the normal finalization rules. Older history
+without recorded turn IDs and output without a turn ID cannot be matched by this check.
 
 Checkpoint capture and undo remain ordered for tasks sharing the same physical workspace.
 Slow Git work in one workspace leaves other workspaces free to progress. Recovery preserves

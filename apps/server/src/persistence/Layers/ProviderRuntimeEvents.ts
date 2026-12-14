@@ -3,6 +3,7 @@ import { Effect, Layer, Schema } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 
 import { normalizeOptionalRuntimeDetail } from "../../provider/providerRuntimeEventDetail.ts";
+import { selectTurnRemoval } from "../turnRemoval.ts";
 import { stripDiagnosticImages } from "../../provider/stripDiagnosticImages.ts";
 import {
   PersistenceDecodeError,
@@ -429,6 +430,11 @@ const make = Effect.gen(function* () {
           AND turn.turn_id = provider_runtime_open_turns.turn_id
           AND turn.state IN ('interrupted', 'completed', 'error')
       )
+      OR EXISTS (${selectTurnRemoval(
+        sql,
+        sql.literal("provider_runtime_open_turns.thread_id"),
+        sql.literal("provider_runtime_open_turns.turn_id"),
+      )})
       OR NOT EXISTS (
         SELECT 1
         FROM projection_threads AS thread
