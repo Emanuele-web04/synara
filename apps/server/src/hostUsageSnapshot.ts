@@ -230,9 +230,36 @@ export const writeHostUsageSnapshots = (homeDir: string, now = Date.now()) =>
       SUM(CASE WHEN julianday(completed_at) >= julianday(${windowStart}) AND julianday(completed_at) < julianday(${windowEnd}) THEN 1 ELSE 0 END) AS eligible,
       SUM(CASE WHEN julianday(completed_at) IS NULL AND julianday(requested_at) >= julianday(${windowStart}) AND julianday(requested_at) < julianday(${windowEnd}) THEN 1 ELSE 0 END) AS missing
       FROM projection_turns WHERE state IN ('completed', 'error', 'interrupted') AND julianday(requested_at) >= julianday(${sinceIso})`;
-          const turns = yield* sql<TurnRow>`SELECT t.state,
-      json_extract(e.payload_json, '$.modelSelection.provider') AS provider,
-      json_extract(e.payload_json, '$.modelSelection.model') AS model,
+          // Bound the sample before resolving activity. Rank each relevant thread's
+          // events once instead of rescanning long histories for every turn.
+          const turns = yield* sql<TurnRow>`WITH sampled AS MATERIALIZED (
+        SELECT thread_id, turn_id, pending_message_id, state, started_at, completed_at FROM projection_turns t
+        WHERE t.state IN ('completed', 'error', 'interrupted') AND julianday(t.requested_at) >= julianday(${sinceIso})
+        AND julianday(t.completed_at) >= julianday(${windowStart}) AND julianday(t.completed_at) < julianday(${windowEnd})
+        ORDER BY julianday(t.completed_at), t.thread_id, t.turn_id LIMIT ${HOST_USAGE_MAX_TURNS}
+      ), starts AS (
+        SELECT stream_id, json_extract(payload_json, '$.messageId') AS message_id, event_id,
+          ROW_NUMBER() OVER (PARTITION BY stream_id, json_extract(payload_json, '$.messageId')
+            ORDER BY stream_version DESC) AS position
+        FROM orchestration_events
+        WHERE event_type = 'thread.turn-start-requested' AND json_valid(payload_json)
+          AND stream_id IN (SELECT thread_id FROM sampled WHERE pending_message_id IS NOT NULL)
+      ), completions AS (
+        SELECT thread_id, turn_id, activity_id,
+          ROW_NUMBER() OVER (PARTITION BY thread_id, turn_id ORDER BY created_at DESC, activity_id DESC) AS position
+        FROM projection_thread_activities
+        WHERE kind = 'turn.completed' AND thread_id IN (SELECT thread_id FROM sampled)
+      )
+      SELECT t.state,
+      -- Some provider-native turns lack a linked start. Only their own completion
+      -- can identify the provider and an unambiguous single model. Never substitute
+      -- the thread's current selection or override an explicitly requested model.
+      CASE WHEN e.event_id IS NULL THEN json_extract(done.payload_json, '$.provider')
+           ELSE json_extract(e.payload_json, '$.modelSelection.provider') END AS provider,
+      CASE WHEN e.event_id IS NULL AND json_type(done.payload_json, '$.modelUsage') = 'object'
+        THEN (SELECT CASE WHEN COUNT(*) = 1 THEN MAX(key) END
+              FROM json_each(done.payload_json, '$.modelUsage'))
+        ELSE json_extract(e.payload_json, '$.modelSelection.model') END AS model,
       COALESCE(json_extract(e.payload_json, '$.modelSelection.options.effort'),
         json_extract(e.payload_json, '$.modelSelection.options.reasoningEffort'),
         json_extract(e.payload_json, '$.modelSelection.options.thinkingLevel'),
@@ -241,16 +268,13 @@ export const writeHostUsageSnapshots = (homeDir: string, now = Date.now()) =>
       json_extract(e.payload_json, '$.runtimeMode') AS runtimeMode,
       json_extract(e.payload_json, '$.dispatchOrigin') AS origin,
       CASE WHEN t.started_at IS NOT NULL THEN (julianday(t.completed_at) - julianday(t.started_at)) * 86400000 END AS durationMs,
-      (SELECT json_extract(a.payload_json, '$.modelUsage') FROM projection_thread_activities a
-       WHERE a.kind = 'turn.completed' AND a.thread_id = t.thread_id AND a.turn_id = t.turn_id
-       ORDER BY a.created_at DESC, a.activity_id DESC LIMIT 1) AS usage
-      FROM projection_turns t LEFT JOIN orchestration_events e ON e.event_id = (
-        SELECT r.event_id FROM orchestration_events r WHERE r.event_type = 'thread.turn-start-requested'
-          AND r.stream_id = t.thread_id AND json_extract(r.payload_json, '$.messageId') = t.pending_message_id
-        ORDER BY r.stream_version DESC LIMIT 1)
-      WHERE t.state IN ('completed', 'error', 'interrupted') AND julianday(t.requested_at) >= julianday(${sinceIso})
-        AND julianday(t.completed_at) >= julianday(${windowStart}) AND julianday(t.completed_at) < julianday(${windowEnd})
-      ORDER BY julianday(t.completed_at), t.thread_id, t.turn_id LIMIT ${HOST_USAGE_MAX_TURNS}`;
+      json_extract(done.payload_json, '$.modelUsage') AS usage
+      FROM sampled t
+      LEFT JOIN starts s ON s.stream_id = t.thread_id AND s.message_id = t.pending_message_id AND s.position = 1
+      LEFT JOIN orchestration_events e ON e.event_id = s.event_id
+      LEFT JOIN completions c ON c.thread_id = t.thread_id AND c.turn_id = t.turn_id AND c.position = 1
+      LEFT JOIN projection_thread_activities done ON done.activity_id = c.activity_id AND json_valid(done.payload_json)
+      ORDER BY julianday(t.completed_at), t.thread_id, t.turn_id`;
           return [counts, turns] as const;
         }),
       );

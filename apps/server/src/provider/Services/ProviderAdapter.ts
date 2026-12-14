@@ -75,8 +75,15 @@ export interface ProviderSteerSubagentPayload {
   readonly skills?: ProviderSendTurnInput["skills"];
   readonly mentions?: ProviderSendTurnInput["mentions"];
 }
+/** Server-only chat origin. Only the server's project record can identify a worktree's main checkout. */
+export interface ProviderInteractiveChat {
+  readonly projectRoot?: string;
+}
+
 /** Local preparation controls; never serialized into provider input or persisted history. */
 export interface ProviderTurnDispatchOptions {
+  /** Re-evaluate the chat launch policy if the runtime exits before dispatch. */
+  readonly interactiveChat?: ProviderInteractiveChat;
   readonly claudeCompactionCancellation?: Deferred.Deferred<void>;
   readonly expectedTurnId?: TurnId;
   readonly onSteerDeliveryFailure?: (detail: string) => Effect.Effect<void>;
@@ -145,7 +152,10 @@ export interface ProviderContinuationLaunchRequirements {
 }
 
 export type ProviderAdapterSessionStartInput = ProviderSessionStartInput &
-  ProviderContinuationLaunchRequirements;
+  ProviderContinuationLaunchRequirements & {
+    /** Server-only launch provenance. Never restored from a binding or resume cursor. */
+    readonly interactiveChat?: ProviderInteractiveChat;
+  };
 /**
  * Server-internal: an external import whose copy continues with another account
  * is copied inside the account whose store holds the original. Never part of the
@@ -409,8 +419,8 @@ export interface ProviderAdapterShape<TError> {
 
   /**
    * Opt-in delivery guarantee for pre-journal assistant text batching. The
-   * adapter mints fresh local canonical IDs and drains an owned destructive
-   * queue: resubscription/reconnection never redelivers a consumed canonical ID.
+   * adapter mints fresh local canonical IDs and uses a queue or live stream
+   * that never redelivers a consumed canonical ID on reconnect or resubscribe.
    * The pump owns retries of the exact accepted envelope. Providers with native
    * replay IDs or replaying streams must omit this and retain original events.
    */

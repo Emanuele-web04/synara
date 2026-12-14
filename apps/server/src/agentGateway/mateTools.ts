@@ -1,9 +1,9 @@
 // FILE: mateTools.ts
 // Purpose: SynMate's gateway tools for mate chats: the roster, delegation to another mate, delegation
-//          status, mate proposals and suggestions, and adding a folder as a Synara project.
+//          status, linked workspaces, task PR approval, mate proposals and suggestions, and adding projects.
 //          Advertised only to mate chats; every handler re-checks the caller.
 // Layer: Agent gateway tools
-// See: docs/plans/mates.md
+// See: docs/mates.md
 
 import {
   MATE_BRIEF_MAX_LENGTH,
@@ -112,6 +112,72 @@ export function makeMateTools(dependencies: {
       ),
   };
 
+  const requestPr: ToolEntry = {
+    requiredCapability: "thread:write",
+    requiresActiveTurn: true,
+    advertisedTo,
+    definition: {
+      name: "synara_mate_request_pr",
+      description:
+        "When the user asks for a PR from a finished Mate task, use its existing worker thread. Returns the linked PR or requests the user's approval in the owning mate's chat. This call never pushes, opens a PR by itself or starts a task. On refusal report the blocker.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          threadId: { type: "string", description: "Existing task worker thread ID." },
+        },
+        required: ["threadId"],
+        additionalProperties: false,
+      },
+      annotations: { title: "Request task PR approval", ...WRITE_TOOL_ANNOTATIONS },
+    },
+    handler: (args, context) =>
+      run(context, (caller) =>
+        Effect.gen(function* () {
+          const threadId = yield* Effect.try({
+            try: () => ThreadId.makeUnsafe(readStringArg(args, "threadId", { required: true })!),
+            catch: (error) => new ToolInputError(errorText(error)),
+          });
+          yield* context.assertCallerTurnActive();
+          return yield* mates.requestTaskPr({
+            caller,
+            threadId,
+            assertActive: context.assertCallerTurnActive,
+          });
+        }),
+      ),
+  };
+
+  const workspace: ToolEntry = {
+    requiredCapability: "thread:read",
+    requiresActiveTurn: true,
+    advertisedTo,
+    definition: {
+      name: "synara_mate_workspace",
+      description:
+        "Verify the exact local checkout of one linked project in your scope before working directly in this chat. Returns the workspace root, local Git state and the number of active Hub workers on the project. Pass the exact projectId from synara_list_projects. This does not grant filesystem access; edits and commands still use your provider's tools and permissions.",
+      inputSchema: {
+        type: "object",
+        properties: { projectId: { type: "string", description: "Exact linked project ID." } },
+        required: ["projectId"],
+        additionalProperties: false,
+      },
+      annotations: { title: "Inspect the linked workspace", ...READ_ONLY_TOOL_ANNOTATIONS },
+    },
+    handler: (args, context) =>
+      run(context, (caller) =>
+        Effect.gen(function* () {
+          yield* context.assertCallerTurnActive();
+          const projectId = yield* Effect.try({
+            try: () => ProjectId.makeUnsafe(readStringArg(args, "projectId", { required: true })!),
+            catch: (error) => error,
+          });
+          const result = yield* mates.workspaceForCaller({ caller, projectId });
+          yield* context.assertCallerTurnActive();
+          return result;
+        }),
+      ),
+  };
+
   const delegate: ToolEntry = {
     requiredCapability: "thread:write",
     requiresActiveTurn: true,
@@ -119,7 +185,7 @@ export function makeMateTools(dependencies: {
     definition: {
       name: "synara_mate_delegate",
       description:
-        "Hand work to another mate. It receives your brief plus the user's original request as a message in its chat, starts the work itself in its own tasks, and Synara reports the result back to you as a 'Mates report' message: do not poll. Pass projectId (and baseRef) to name the project and branch it works in. Without mateId, pass projectId (and paths) and Synara picks the mate that owns that work. Reuse the same requestId when retrying. At most 4 per turn; chains stop at 3 mates and never return to a mate already in the chain.",
+        "Delegate when requested or when a specialist helps. Handle simple actions and existing task follow-ups directly. It receives your brief plus the user's original request as a message in its chat, works directly or starts tasks, and Synara reports the result back to you as a 'Mates report' message: do not poll. Pass projectId (and baseRef) to name the project and branch it works in. Without mateId, pass projectId (and paths) and Synara picks the mate that owns that work. Reuse the same requestId when retrying. At most 4 per turn; chains stop at 3 mates and never return to a mate already in the chain.",
       inputSchema: {
         type: "object",
         properties: {
@@ -215,7 +281,7 @@ export function makeMateTools(dependencies: {
     definition: {
       name: "synara_mate_propose",
       description:
-        "Offer the user a new mate (a card with Create / Not now). Use it only when similar work keeps coming back. The mate exists only after the user presses Create.",
+        "Offer the user a new mate (a card with Create / Not now). Use it only when similar work keeps coming back. The mate exists only after the user presses Create. existingMate in the result means a mate with that name already exists.",
       inputSchema: {
         type: "object",
         properties: {
@@ -324,5 +390,5 @@ export function makeMateTools(dependencies: {
       ),
   };
 
-  return [list, delegate, delegations, propose, suggest, addProject];
+  return [list, workspace, requestPr, delegate, delegations, propose, suggest, addProject];
 }

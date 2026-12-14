@@ -15,10 +15,13 @@ import { MATES_BETA_FEATURE } from "@synara/shared/betaFeatures";
 import { SERVER_DESKTOP_FLAVOR, isServerBetaFeatureEnabled } from "../betaFeatureGate";
 import { isServerGroupsEnabled } from "../projectAgent/groupsBetaGate";
 import {
+  type ProEntitlementReason,
   currentProEntitlement,
   onProEntitlementChange,
   settledProEntitlement,
 } from "../proEntitlementRegistry";
+
+export type AltoDecision = ProEntitlementReason | "pending";
 
 export const MATES_UNAVAILABLE_MESSAGE = "Mates aren't available on this host.";
 export const MATES_SUBSCRIPTION_REQUIRED_MESSAGE =
@@ -47,17 +50,42 @@ const ALTO_SETTLE_TIMEOUT_MS = 10_000;
  * reaches the very next request; never starts a read itself, so a check costs the Account API
  * nothing. With no monitor registered (a test layer, a CLI command) the answer is no.
  */
-export async function checkServerAltoAccess(): Promise<boolean> {
+export async function checkServerAltoDecision(): Promise<AltoDecision> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  await Promise.race([
-    settledProEntitlement(),
-    new Promise<void>((resolve) => {
-      timer = setTimeout(resolve, ALTO_SETTLE_TIMEOUT_MS);
+  const settled = await Promise.race([
+    settledProEntitlement().then(() => true),
+    new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(false), ALTO_SETTLE_TIMEOUT_MS);
       timer.unref?.();
     }),
   ]);
   clearTimeout(timer);
-  return currentProEntitlement().pro;
+  const current = currentProEntitlement();
+  return settled || current.pro ? current.reason : "pending";
+}
+
+export async function checkServerAltoAccess(): Promise<boolean> {
+  return (await checkServerAltoDecision()) === "pro";
+}
+
+// Only a verified absence of a plan should invite the user to buy one.
+export function altoRefusal(
+  requiredMessage: string,
+  reason: AltoDecision = currentProEntitlement().reason,
+) {
+  switch (reason) {
+    case "not-subscribed":
+      return { code: "subscription-required", message: requiredMessage } as const;
+    case "signed-out":
+      return { code: "sign-in-required", message: "Sign in to Synara on this computer." } as const;
+    case "pending":
+      return { code: "billing-pending", message: "Checking access on this computer." } as const;
+    default:
+      return {
+        code: "billing-unavailable",
+        message: "This computer could not verify access. Try again shortly.",
+      } as const;
+  }
 }
 
 /**

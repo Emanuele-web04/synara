@@ -302,6 +302,7 @@ export const devinUsageFetcher: ProviderUsageFetcher = {
         url,
         allowedOrigins: [new URL(auth.apiServerUrl).origin],
         method: "POST",
+        readOnly: true,
         ...(auth.allowLoopbackHttp ? { allowLoopbackHttp: true } : {}),
         headers: {
           Authorization: `Bearer ${auth.apiKey}`,

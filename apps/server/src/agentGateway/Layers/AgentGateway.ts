@@ -27,7 +27,6 @@ import {
   COMPUTER_SETUP_REQUIRED_ACTIVITY_KIND,
   COMPUTER_CONTROL_DENIED_ACTIVITY_KIND,
   CommandId,
-  INLINE_VISUAL_ACTIVITY_KIND,
   CANVAS_TURN_ACTIVITY_KIND,
   EventId,
   SYNARA_GATEWAY_MAX_THREADS_PER_OPERATION,
@@ -144,6 +143,8 @@ import { makeThreadReadTools } from "../threadReadTools.ts";
 import { makeThreadDiagnosticTools } from "../threadDiagnosticTools.ts";
 import { makeAgentGatewayKanbanTools } from "../kanbanTools.ts";
 import { makeAgentGatewayTodoTools } from "../todoTools.ts";
+import { makeVisualInputs } from "../visualInputs.ts";
+import { makeArtifactTools } from "../artifactTools.ts";
 import { makeAgentGatewayInlineVisualTools } from "../inlineVisualTools.ts";
 import { makeAgentGatewaySecretTools } from "../secretTools.ts";
 import { secretRequestGate } from "../../secrets/SecretRequestGate.ts";
@@ -836,12 +837,19 @@ export const makeAgentGateway = Effect.gen(function* () {
         const dispatchMode: TurnDispatchMode = resolveFollowUpDispatchMode({
           requested: modeArg,
           target,
-          hubFollowUp: sourceMessages.length > 0 && hubGateway != null,
           selfSend: !context.remoteCaller && target.id === context.callerThreadId,
         });
+        // The id must not depend on live state: `auto` resolves to steer or queue by whether
+        // the target is mid-turn, and a retry after that turn ended must still find the first
+        // delivery. `auto` keeps the "queue" token it always resolved to for Hub follow-ups.
         const suffix = sourceMessages.length
           ? stableGatewayDigest(
-              { sourceMessages, targetThreadId: target.id, message, dispatchMode },
+              {
+                sourceMessages,
+                targetThreadId: target.id,
+                message,
+                dispatchMode: modeArg === "auto" ? "queue" : modeArg,
+              },
               40,
             )
           : randomUUID();
@@ -1011,21 +1019,28 @@ export const makeAgentGateway = Effect.gen(function* () {
     requiresActiveTurn: true,
     definition: {
       name: "synara_set_thread_title",
-      description: "Rename a Synara thread.",
+      description:
+        "Rename a Synara thread. Omit threadId to rename your own thread, for example when the user asks for a new title or the conversation's goal has changed.",
       inputSchema: {
         type: "object",
         properties: {
-          threadId: { type: "string", description: "Thread to rename." },
+          threadId: {
+            type: "string",
+            description:
+              "Thread to rename. Defaults to your own thread when omitted; required with environmentId.",
+          },
           title: { type: "string", description: "New title." },
         },
-        required: ["threadId", "title"],
+        required: ["title"],
         additionalProperties: false,
       },
       annotations: { title: "Rename a Synara thread", ...WRITE_TOOL_ANNOTATIONS },
     },
     handler: (args, context) =>
       Effect.gen(function* () {
-        const threadId = readStringArg(args, "threadId", { required: true })!;
+        // Forwarded calls never reach here without threadId: the remote gateway
+        // requires it for every synara_set_thread_* mutation.
+        const threadId = readStringArg(args, "threadId") ?? context.callerThreadId;
         const title = readStringArg(args, "title", { required: true })!;
         const caller = context.remoteCaller ?? (yield* requireThreadShell(context.callerThreadId));
         const target = yield* requireThreadShell(threadId);
@@ -1327,17 +1342,16 @@ export const makeAgentGateway = Effect.gen(function* () {
     assertCallerMayDriveThread,
     resolveAutomationTarget,
     surfaceAutomationProposal: ({ callerThreadId, definition }) => {
-      const createdAt = isoNow();
       return orchestrationEngine
         .dispatch({
           type: "thread.activity.append",
-          commandId: CommandId.makeUnsafe(`agent:${randomUUID()}:automation-proposal`),
+          commandId: CommandId.makeUnsafe(`agent:${definition.id}:automation-proposal`),
           threadId: callerThreadId,
           activity: buildAutomationProposalActivity({
             definition,
             proposalState: "pending",
           }),
-          createdAt,
+          createdAt: definition.createdAt,
         })
         .pipe(Effect.asVoid);
     },
@@ -1852,35 +1866,13 @@ export const makeAgentGateway = Effect.gen(function* () {
     requireThreadShell,
   });
 
-  const inlineVisualTools = makeAgentGatewayInlineVisualTools({
-    attachmentsDir: serverConfig.attachmentsDir,
-    appendVisualActivity: ({ threadId, turnId, digest, payload }) => {
-      const createdAt = isoNow();
-      return orchestrationEngine
-        .dispatch({
-          type: "thread.activity.append",
-          commandId: CommandId.makeUnsafe(`agent:${digest}:inline-visual`),
-          threadId: ThreadId.makeUnsafe(threadId),
-          activity: {
-            id: EventId.makeUnsafe(`gateway:${digest}:inline-visual`),
-            tone: "info",
-            kind: INLINE_VISUAL_ACTIVITY_KIND,
-            summary: `Visual: ${payload.title}`,
-            // Spelled out: the activity payload is JSON, which has no optional fields.
-            payload: { ...payload, format: payload.format ?? "html" },
-            turnId: TurnId.makeUnsafe(turnId),
-            createdAt,
-          },
-          createdAt,
-        })
-        .pipe(
-          Effect.asVoid,
-          // An identical retry reuses the command id with a later timestamp. The
-          // first attempt already recorded this visual, so the retry succeeds.
-          Effect.catchTag("OrchestrationCommandIdentityCollisionError", () => Effect.void),
-        );
-    },
-  });
+  const visualInputs = makeVisualInputs(
+    serverConfig.attachmentsDir,
+    orchestrationEngine,
+    snapshotQuery,
+  );
+  const inlineVisualTools = makeAgentGatewayInlineVisualTools(visualInputs);
+  const artifactTools = makeArtifactTools(visualInputs);
 
   const secretTools = makeAgentGatewaySecretTools({
     gate: secretRequestGate,
@@ -1973,6 +1965,7 @@ export const makeAgentGateway = Effect.gen(function* () {
       // Same switch as the todo.* RPCs: a build without Tasks offers agents no to-do tools.
       ...(isServerBetaFeatureEnabled("tasks") ? todoTools : []),
       // Shared policy enables inline visuals in both Stable and Beta.
+      ...artifactTools,
       ...(isServerBetaFeatureEnabled(INLINE_VISUALS_BETA_FEATURE) ? inlineVisualTools : []),
       // Advertised only to sessions holding `turn:plan` (Claude; see sessionLease.ts).
       ...makeAgentGatewayTurnPlanTools(),

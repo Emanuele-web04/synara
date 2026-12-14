@@ -441,7 +441,7 @@ async function startTestServer(
           }).pipe(
             Stream.take(1101),
             Stream.map((item) =>
-              item.kind === "snapshot"
+              item.kind === "snapshot" || item.kind === "preview"
                 ? item.snapshot
                 : item.kind === "event"
                   ? item.event.sequence

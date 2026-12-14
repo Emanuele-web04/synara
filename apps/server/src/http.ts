@@ -43,7 +43,7 @@ import { resolveAttachmentPathById } from "./attachmentStore.ts";
 import { authErrorResponse, makeEffectAuthRequest } from "./auth/effectHttp";
 import { AuthError, ServerAuth } from "./auth/Services/ServerAuth";
 import { SessionCredentialService } from "./auth/Services/SessionCredentialService";
-import { deriveAuthClientMetadata } from "./auth/utils";
+import { deriveAuthClientMetadata, isLegacyDesktopSessionCookieName } from "./auth/utils";
 import {
   codexConfiguredHomePathsFromSettings,
   type CodexGeneratedImageHomeCandidate,
@@ -71,7 +71,11 @@ import {
 } from "./projectAgent/libraryStore";
 import { ProjectAgentRepository } from "./persistence/Services/ProjectAgentRepository";
 import { resolveCachedEditorIcon } from "./editorAppIcons";
-import { LOCAL_IMAGE_ROUTE_PATH, resolveAllowedLocalPreviewFile } from "./localImageFiles.ts";
+import {
+  LOCAL_IMAGE_ROUTE_PATH,
+  readVersionedLocalVideo,
+  resolveAllowedLocalPreviewFile,
+} from "./localImageFiles.ts";
 import { resolveScratchWorkspacesRoot } from "./scratchWorkspaces.ts";
 import { ProjectFaviconResolver } from "./project/Services/ProjectFaviconResolver";
 import { OrchestrationEngineService } from "./orchestration/Services/OrchestrationEngine";
@@ -556,16 +560,42 @@ export const authEffectRouteLayer = HttpRouter.add(
           remoteAddress: request.remoteAddress ?? null,
         }),
       });
-      return HttpServerResponse.jsonUnsafe(result.response, {
+      const secure = config.publicUrl !== undefined;
+      let response = HttpServerResponse.jsonUnsafe(result.response, {
         headers: {
           "Set-Cookie": encodeCookie({
             name: sessions.cookieName,
             value: result.sessionToken,
             expiresAt: result.response.expiresAt,
-            secure: config.publicUrl !== undefined,
+            secure,
           }),
         },
       });
+      if (config.mode === "desktop") {
+        // A browser sends cookies from every app on this loopback host. A
+        // port-scoped name identifies an older build, but only this install's
+        // signing key and session store can prove the cookie belongs to it.
+        for (const [name, token] of Object.entries(request.cookies)) {
+          if (!token || name === sessions.cookieName || !isLegacyDesktopSessionCookieName(name))
+            continue;
+          const belongsToInstall = yield* sessions.verify(token).pipe(
+            Effect.match({
+              onSuccess: (session) => session.method === "browser-session-cookie",
+              onFailure: () => false,
+            }),
+          );
+          if (!belongsToInstall) continue;
+          response = HttpServerResponse.setCookieUnsafe(response, name, "", {
+            expires: new Date(0),
+            maxAge: 0,
+            httpOnly: true,
+            path: "/",
+            sameSite: "lax",
+            ...(secure ? { secure: true } : {}),
+          });
+        }
+      }
+      return response;
     }
 
     if (request.method === "POST" && url.pathname === "/api/auth/bootstrap/bearer") {
@@ -751,7 +781,7 @@ export const projectFaviconEffectRouteLayer = HttpRouter.add(
     // Reuse local-image/attachment streaming: the desktop route stack does not
     // supply the extra HttpPlatform service used by HttpServerResponse.file.
     return streamedFileResponse({
-      fileSystem,
+      stream: (offset, length) => fileSystem.stream(faviconPath, { offset, bytesToRead: length }),
       path: faviconPath,
       sizeBytes: Number(fileInfo.size),
       headers: {
@@ -920,11 +950,11 @@ function attachmentContentDisposition(fileName: string): string {
 // point aborts the connection mid-stream, which clients surface as a failed
 // load (the same outcome the buffered 404 produced, minus the status code).
 function streamedFileResponse(input: {
-  readonly fileSystem: FileSystem.FileSystem;
   readonly path: string;
   readonly sizeBytes: number;
   readonly headers: Record<string, string>;
   readonly range?: string | undefined;
+  readonly stream: (offset: number, length: number) => Stream.Stream<Uint8Array, unknown>;
 }): HttpServerResponse.HttpServerResponse {
   const headers = { ...input.headers, "Accept-Ranges": "bytes" };
   let start = 0;
@@ -948,20 +978,17 @@ function streamedFileResponse(input: {
     }
   }
   const length = Math.max(0, end - start + 1);
-  return HttpServerResponse.stream(
-    input.fileSystem.stream(input.path, { offset: start, bytesToRead: length }),
-    {
-      status: input.range === undefined ? 200 : 206,
-      contentType: Mime.getType(input.path) ?? "application/octet-stream",
-      contentLength: length,
-      headers: {
-        ...headers,
-        ...(input.range === undefined
-          ? {}
-          : { "Content-Range": `bytes ${start}-${end}/${input.sizeBytes}` }),
-      },
+  return HttpServerResponse.stream(input.stream(start, length), {
+    status: input.range === undefined ? 200 : 206,
+    contentType: Mime.getType(input.path) ?? "application/octet-stream",
+    contentLength: length,
+    headers: {
+      ...headers,
+      ...(input.range === undefined
+        ? {}
+        : { "Content-Range": `bytes ${start}-${end}/${input.sizeBytes}` }),
     },
-  );
+  });
 }
 
 export const localImageEffectRouteLayer = HttpRouter.add(
@@ -1038,13 +1065,33 @@ export const localImageEffectRouteLayer = HttpRouter.add(
     const fileSystem = yield* FileSystem.FileSystem;
     const isDownload = url.searchParams.get("download") === "1";
     const isSvg = nodePath.extname(previewFile.path).toLowerCase() === ".svg";
+    const { videoEtag } = previewFile;
+    // If-Range requires a strong match. A stale validator gets the complete
+    // current representation and no Content-Range, so it cannot be spliced in.
+    const ifRange = request.headers["if-range"];
+    const range =
+      videoEtag === undefined || ifRange === undefined || ifRange === videoEtag
+        ? request.headers.range
+        : undefined;
     return streamedFileResponse({
-      fileSystem,
       path: previewFile.path,
       sizeBytes: previewFile.sizeBytes,
-      range: request.headers.range,
+      range,
+      stream: (offset, length) =>
+        videoEtag === undefined
+          ? fileSystem.stream(previewFile.path, { offset, bytesToRead: length })
+          : Stream.fromAsyncIterable(
+              readVersionedLocalVideo(previewFile.path, videoEtag, offset, length),
+              (cause) => cause,
+            ),
       headers: {
-        "Cache-Control": "private, max-age=60",
+        "Cache-Control": videoEtag === undefined ? "private, max-age=60" : "private, no-store",
+        ...(videoEtag === undefined
+          ? {}
+          : {
+              ETag: videoEtag,
+              "Access-Control-Expose-Headers": "ETag, Accept-Ranges, Content-Range",
+            }),
         // The PDF viewer fetches bytes from either the desktop app origin or
         // the configured Vite dev origin. Reflect only those trusted origins:
         // auth-token-less local servers must not expose workspace files to any
@@ -1575,10 +1622,10 @@ export const attachmentsEffectRouteLayer = HttpRouter.add(
     // Mirror local-image serving instead of using HttpServerResponse.file; the Effect
     // route stack used by the desktop server can miss that helper's file services.
     return streamedFileResponse({
-      fileSystem,
       path: filePath,
       sizeBytes: Number(fileInfo.size),
       range: request.headers.range,
+      stream: (offset, length) => fileSystem.stream(filePath, { offset, bytesToRead: length }),
       headers: {
         ...lifecycleHeaders,
         ...(nodePath.extname(filePath).toLowerCase() === ".svg"

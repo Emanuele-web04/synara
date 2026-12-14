@@ -1,11 +1,14 @@
 import {
   WsRpcError,
+  type ArtifactShareRequest,
+  type ArtifactShareResult,
   type AccountSaveInboxRecapInput,
   type SavedInboxRecap,
   type ListSavedInboxRecapsInput,
   type ListSavedInboxRecapsResponse,
   type SavedInboxRecapIdInput,
 } from "@synara/contracts";
+import type { ProAccountIdentity } from "./proEntitlement";
 import { ACCOUNT_INBOX_BETA_FEATURE } from "@synara/shared/betaFeatures";
 import { isServerBetaFeatureEnabled } from "./betaFeatureGate";
 import {
@@ -73,6 +76,7 @@ import {
   accountStateDirectory,
   ensureLocalAccountHostLinked,
   logAccountSession,
+  type AccountCredentials,
   readAccountCredentials,
   readAccountFile,
   deleteAccountCredentials,
@@ -226,7 +230,7 @@ export interface AccountSessionOptions {
 export interface AccountSession {
   status(): Promise<AccountStatus>;
   recordOpening(): Promise<void>;
-  billingStatus(): Promise<AccountBillingStatus>;
+  billingStatus(view?: "entitlement"): Promise<AccountBillingStatus>;
   /** Remote access entitlement for desktop-managed SSH hosts (ADR 0017). */
   remoteEntitlement(): Promise<{ readonly leaseSeconds: number }>;
   billingCheckout(input: AccountBillingCheckoutRequest): Promise<AccountBillingRedirect>;
@@ -258,6 +262,10 @@ export interface AccountSession {
   /** Abandons a pending SSO attempt, closing its loopback listener. */
   cancelSso(input: AccountCompleteSsoInput): Promise<void>;
   updateProfile(input: AccountUpdateProfileInput): Promise<AccountMe>;
+  artifactShare(
+    input: ArtifactShareRequest,
+    identity: ProAccountIdentity,
+  ): Promise<ArtifactShareResult>;
   saveInboxRecap(input: AccountSaveInboxRecapInput): Promise<SavedInboxRecap>;
   listInboxRecaps(input: ListSavedInboxRecapsInput): Promise<ListSavedInboxRecapsResponse>;
   deleteInboxRecap(input: SavedInboxRecapIdInput): Promise<void>;
@@ -501,20 +509,34 @@ export function createAccountSession(
    * Rethrows as-is: callers decide whether an expired session is a state to
    * report or a failure to surface.
    */
-  async function withSession<A>(fn: (accessToken: string, client: AccountClient) => Promise<A>) {
-    const credentials = await readAccountCredentials(credentialDir);
+  async function withSession<A>(
+    fn: (accessToken: string, client: AccountClient, userId: string | undefined) => Promise<A>,
+    snapshot?: AccountCredentials,
+  ) {
+    const credentials = snapshot ?? (await readAccountCredentials(credentialDir));
     if (!credentials) throw new SessionExpiredError();
     const client = clientFor(credentials.accountUrl);
-    return withFreshAccessToken({ baseDir: credentialDir, client, credentials }, (accessToken) =>
-      fn(accessToken, client),
+    return withFreshAccessToken(
+      { baseDir: credentialDir, client, credentials },
+      (accessToken, userId) => fn(accessToken, client, userId),
     );
   }
 
   // Checkout/portal links belong to one identity. Never return an earlier
   // account's billing result after another renderer changes the session.
-  async function withBillingSession<A>(fn: (token: string, client: AccountClient) => Promise<A>) {
+  async function withBillingSession<A>(
+    fn: (token: string, client: AccountClient) => Promise<A>,
+    identity?: ProAccountIdentity,
+  ) {
     const expected = await readAccountCredentials(credentialDir);
     if (!expected) throw new SessionExpiredError();
+    if (
+      identity &&
+      (accountApiIssuer(expected.accountUrl) !== identity.apiIssuer ||
+        expected.userId !== identity.userId ||
+        (expected.organizationId ?? null) !== identity.organizationId)
+    )
+      throw new WorkspaceAccessChangedError();
     const client = clientFor(expected.accountUrl);
     const assertCurrentAccount = async (accessToken: string) => {
       const current = await readAccountCredentials(credentialDir);
@@ -841,7 +863,7 @@ export function createAccountSession(
   }
 
   async function signedInStatus(me: AccountMe): Promise<AccountStatus> {
-    const current = await readAccountCredentials(credentialDir);
+    const current = await readAccountCredentials(credentialDir, { throwOnReadError: true });
     if (!current || current.userId !== me.id || current.organizationId !== me.organization.id)
       return SIGNED_OUT;
     return { state: "signed-in", me, accountAuthority: accountApiIssuer(current.accountUrl) };
@@ -970,17 +992,24 @@ export function createAccountSession(
   async function readStatus(): Promise<AccountStatus> {
     // Cheap and common: no credential file means signed out without a single
     // network call, which is the state every cold start begins in.
-    const credentials = await readAccountCredentials(credentialDir);
+    const credentialReadOptions = { throwOnReadError: true };
+    const credentials = await readAccountCredentials(credentialDir, credentialReadOptions);
     if (!credentials) return SIGNED_OUT;
 
+    // A renewal can backfill a legacy file's user id. Compare the identity
+    // attached to the actual /me request, including that verified backfill.
+    let checkedToken = credentials.accessToken;
+    let checkedUserId = credentials.userId;
     try {
-      const me = await withSession(async (token, client) => {
+      const me = await withSession(async (token, client, userId) => {
+        checkedToken = token;
+        checkedUserId = userId;
         const verified = await client.me(token);
         // A concurrent refresh may rotate the token while /me is in flight.
         // An already verified identity stays signed in; legacy files may only
         // acquire an identity from the exact token that produced this response.
         await withLockedAccountFile(credentialDir, async () => {
-          const current = await readAccountCredentials(credentialDir);
+          const current = await readAccountCredentials(credentialDir, credentialReadOptions);
           const changed = !current
             ? "session"
             : current.accountUrl !== credentials.accountUrl
@@ -1001,7 +1030,7 @@ export function createAccountSession(
             await writeAccountCredentials(credentialDir, { ...current, userId: verified.id });
         });
         return verified;
-      });
+      }, credentials);
       // Bounded like a sign-in: a stalled enrollment finishes in the background.
       await settleWithin(
         ensureDesktopEnrollment(me.id),
@@ -1009,22 +1038,33 @@ export function createAccountSession(
       );
       return await signedInStatus(me);
     } catch (error) {
-      if (isSignedOut(error)) return SIGNED_OUT;
-      // A rejected token that survived the refresh attempt is a dead session
-      // too — but an unreachable account is not, and reporting it as signed
-      // out would make a network blip look like being logged out.
+      const unauthorized =
+        error instanceof AccountApiError && error.status === 401 && error.code === "unauthorized";
+      if (!unauthorized && !isSignedOut(error)) throw error;
+
+      // Another renderer can win the first renewal of a legacy file before
+      // our renewal starts. The identity fence correctly refuses to use its
+      // token. Require a fresh status query to verify the replacement.
+      const latest = await readAccountCredentials(credentialDir, credentialReadOptions);
       if (
-        error instanceof AccountApiError &&
-        error.status === 401 &&
-        error.code === "unauthorized"
+        latest &&
+        latest.accessToken !== checkedToken &&
+        latest.accountUrl === credentials.accountUrl &&
+        latest.organizationId === credentials.organizationId &&
+        ((unauthorized && latest.userId === checkedUserId) ||
+          (error instanceof WorkspaceAccessChangedError &&
+            checkedUserId === undefined &&
+            latest.userId !== undefined))
       ) {
+        throw new Error("The account session changed during verification.");
+      }
+      if (unauthorized) {
         logAccountSession(credentialDir, "status_unauthorized", {
           status: error.status,
           code: error.code,
         });
-        return SIGNED_OUT;
       }
-      throw error;
+      return SIGNED_OUT;
     }
   }
 
@@ -1206,19 +1246,9 @@ export function createAccountSession(
       return timing.settle(result);
     },
 
-    /**
-     * Writes the profile, then renames the workspace when it differs.
-     *
-     * The profile goes FIRST because it is where the user-recoverable
-     * conflict surfaces: `handle_taken` must leave everything unchanged, and
-     * renaming first would make a handle conflict a permanent partial rename
-     * (the org renamed, the dialog still open asking for another handle).
-     * With the rename second, a handle conflict changes nothing; a rename
-     * failure after a saved profile costs only re-submitting the same form,
-     * which upserts the identical profile and retries the rename. The rename
-     * answers with the same `/me` body, so whichever call ran last provides
-     * the current answer.
-     */
+    artifactShare(input, identity) {
+      return withBillingSession((token, client) => client.artifactShare(token, input), identity);
+    },
     saveInboxRecap(input) {
       requireInboxRecaps();
       return withSession(async (token, client) => {
@@ -1241,6 +1271,19 @@ export function createAccountSession(
       return withSession((token, client) => client.deleteInboxRecap(token, input.id));
     },
 
+    /**
+     * Writes the profile, then renames the workspace when it differs.
+     *
+     * The profile goes FIRST because it is where the user-recoverable
+     * conflict surfaces: `handle_taken` must leave everything unchanged, and
+     * renaming first would make a handle conflict a permanent partial rename
+     * (the org renamed, the dialog still open asking for another handle).
+     * With the rename second, a handle conflict changes nothing; a rename
+     * failure after a saved profile costs only re-submitting the same form,
+     * which upserts the identical profile and retries the rename. The rename
+     * answers with the same `/me` body, so whichever call ran last provides
+     * the current answer.
+     */
     async updateProfile(input) {
       requireAccountProfileSync();
       const { workspaceName, ...profile } = input;
@@ -1272,8 +1315,8 @@ export function createAccountSession(
     },
 
     recordOpening,
-    async billingStatus() {
-      const status = await withBillingSession((token, client) => client.billingStatus(token));
+    async billingStatus(view) {
+      const status = await withBillingSession((token, client) => client.billingStatus(token, view));
       // A host refused for lack of access may retry its own authorization now.
       const granted = status.access === "granted";
       if (granted) {

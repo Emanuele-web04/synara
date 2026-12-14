@@ -146,6 +146,55 @@ describe("superviseHostConnectivity", () => {
     await supervisor.stop();
   });
 
+  it("does not start a replacement when shutdown crosses key rotation", async () => {
+    const dir = await tempDir();
+    await writeAccountCredentials(dir, LINKED);
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const stop = vi.fn(async () => {
+      entered.resolve();
+      await release.promise;
+    });
+    const start = vi.fn(async () => stop);
+    const supervisor = await superviseHostConnectivity({ baseDir: dir, start, debounceMs: 60_000 });
+    cleanups.push(() => supervisor.stop());
+    await writeAccountCredentials(dir, { ...LINKED, hostKeyGeneration: 2 });
+    const rotating = supervisor.reconcile();
+    await entered.promise;
+    const shutdown = supervisor.stop();
+    release.resolve();
+    await Promise.all([rotating, shutdown]);
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(stop).toHaveBeenCalledTimes(1);
+  });
+
+  it("shares concurrent shutdown and retains a late connector when teardown fails", async () => {
+    const dir = await tempDir();
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const stop = vi.fn(async () => {}).mockRejectedValueOnce(new Error("still running"));
+    const supervisor = await superviseHostConnectivity({
+      baseDir: dir,
+      debounceMs: 60_000,
+      start: async () => {
+        entered.resolve();
+        await release.promise;
+        return stop;
+      },
+    });
+    cleanups.push(() => supervisor.stop());
+    await writeAccountCredentials(dir, LINKED);
+    const connecting = supervisor.reconcile();
+    await entered.promise;
+    const shutdown = Promise.allSettled([supervisor.stop(), supervisor.stop()]);
+    release.resolve();
+    await connecting;
+    expect((await shutdown).map((result) => result.status)).toEqual(["rejected", "rejected"]);
+    expect(stop).toHaveBeenCalledTimes(1);
+    await supervisor.stop();
+    expect(stop).toHaveBeenCalledTimes(2);
+  });
+
   it("retries a failed start on the next reconcile and stops the active one on stop()", async () => {
     const dir = await tempDir();
     await writeAccountCredentials(dir, LINKED);
@@ -166,6 +215,72 @@ describe("superviseHostConnectivity", () => {
     await writeAccountCredentials(dir, { ...LINKED, hostKeyGeneration: 3 });
     await supervisor.reconcile();
     expect(start).toHaveBeenCalledTimes(2);
+  });
+
+  async function loggedRefusalSupervisor(code: "subscription_required") {
+    vi.useFakeTimers({
+      toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout", "performance"],
+    });
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
+    cleanups.push(() => {
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    });
+    const dir = await tempDir();
+    await writeAccountCredentials(dir, LINKED);
+    const logs: string[] = [];
+    const start = vi.fn<() => Promise<() => void>>(async () => {
+      throw new AccountApiError({
+        status: 403,
+        code,
+        message: "Remote access requires an active Synara Alto subscription",
+      });
+    });
+    const supervisor = await superviseHostConnectivity({
+      baseDir: dir,
+      start,
+      debounceMs: 20,
+      pollIntervalMs: 1_000,
+      log: (message) => logs.push(String(message)),
+    });
+    cleanups.push(() => supervisor.stop());
+    const step = async (ms: number) => {
+      await realWait();
+      await vi.advanceTimersByTimeAsync(ms);
+      await realWait();
+    };
+    await step(0);
+    return { dir, logs, start, supervisor, step };
+  }
+
+  it("clears a pending refusal instead of skipping an unlinked host", async () => {
+    const { dir, start, step } = await loggedRefusalSupervisor("subscription_required");
+    expect(start).toHaveBeenCalledTimes(1);
+
+    // The refusal retry is still pending when the host is unlinked.
+    await writeAccountCredentials(dir, BASE);
+    await step(50);
+    // Nothing to connect: no second attempt.
+    expect(start).toHaveBeenCalledTimes(1);
+
+    // Unlinking must have cleared the refusal; relinking the same host starts
+    // at once, without waiting out a backoff that describes a different state.
+    await writeAccountCredentials(dir, LINKED);
+    await step(50);
+    expect(start).toHaveBeenCalledTimes(2);
+  });
+
+  it("logs an unchanged subscription refusal once across repeated retries", async () => {
+    const { logs, start, step } = await loggedRefusalSupervisor("subscription_required");
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(logs.filter((line) => line.includes("paused"))).toHaveLength(1);
+
+    // Three more retries of the same unchanged refusal, no new log line.
+    await step(2_200);
+    await step(4_200);
+    expect(start.mock.calls.length).toBeGreaterThan(2);
+    expect(logs.filter((line) => line.includes("paused"))).toHaveLength(1);
+    expect(logs.filter((line) => line.includes("did not start"))).toHaveLength(0);
   });
 
   /** Fake timers for the supervisor, real time for its file I/O and watcher. */

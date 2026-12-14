@@ -80,6 +80,12 @@ Drag a chat into the composer to mention it as context, or into a supported work
 
 Supported Codex question cards can be non-blocking, so the agent may continue while you answer. Blocking choice questions support cancellation. Live tool work appears as a compact expandable line with the latest human-readable status. GitHub-style Markdown alerts render as note, tip, important, warning and caution callouts.
 
+## Link to another Mate
+
+Type `@` in Chats or Mates and select a name and role. A sent mention opens that Mate’s chat even after a rename. It does not notify the Mate, share its history or delegate work. The current Mate is omitted from the list.
+
+If a Mate saves an Artifact, choose **Open** on the preview to see it in the original thread. When the reply omits the preview, look for a separate card after the turn finishes.
+
 ## Pause and resume queued messages
 
 In 1.0.2 Stable and later, **Stop** holds waiting follow-ups after the active turn settles. A failed turn or a usage-limit rejection also pauses the queue. The notice offers **Resume** when you are ready. Stop markers persist with the composer draft through reload; sending a message manually or emptying the queue also clears a Stop hold. Resume acknowledges the failed or limited turn. An older turn's rate-limit event does not pause a newer unrelated turn.

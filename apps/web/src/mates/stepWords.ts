@@ -27,6 +27,7 @@ export type StepSource = Pick<
   | "detail"
   | "changedFiles"
   | "toolDetails"
+  | "liveActivity"
 >;
 
 /** Names a step uses for the ids a tool takes. */
@@ -108,6 +109,7 @@ const GENERIC_FILES = new Set([
 function fileName(path: string): string {
   const parts = path
     .trim()
+    .replaceAll("\\", "/")
     .replace(/\/+$/u, "")
     .split("/")
     .filter((part) => part.length > 0);
@@ -305,13 +307,14 @@ const isAssignment = (word: string) => /^[A-Za-z0-9_]+=/u.test(word);
 const SETUP = new Set(["cd", "pushd", "export", "source", ".", "set", "true", ":", "echo"]);
 const PREFIXES = new Set(["sudo", "env", "time", "command", "npx", "exec"]);
 
-/** The first command of `words` that does something, without `sudo`, `env`, `npx` in front. */
-function mainSegment(words: readonly string[]): string[] | null {
+/** Commands without setup or prefixes such as sudo, env and npx. */
+function commandSegments(words: readonly string[]): string[][] {
   const segments: string[][] = [[]];
   for (const word of words) {
     if (SEPARATORS.has(word)) segments.push([]);
     else segments.at(-1)!.push(word);
   }
+  const commands: string[][] = [];
   for (const segment of segments) {
     let start = 0;
     while (
@@ -321,9 +324,9 @@ function mainSegment(words: readonly string[]): string[] | null {
       start += 1;
     }
     const rest = segment.slice(start);
-    if (rest[0] !== undefined && !SETUP.has(rest[0])) return rest;
+    if (rest[0] !== undefined && !SETUP.has(rest[0])) commands.push(rest);
   }
-  return null;
+  return commands;
 }
 
 /** Grep and ripgrep options followed by a value. */
@@ -466,8 +469,11 @@ function target(program: string, args: readonly string[]): string | null {
 
 /** The step for a shell `command` ("Reading README.md", "Running the tests"). */
 export function commandStep(command: string): string {
-  const words = unwrapShell(split(command));
-  const main = mainSegment(words);
+  // Claude announces Bash with an empty input before streaming the command.
+  const text = command.replace(/^Bash:\s*/u, "").trim();
+  if (text.startsWith("{")) return "Preparing a command";
+  const words = unwrapShell(split(text));
+  const [main, ...rest] = commandSegments(words);
   if (!main) {
     const first = words.find((word) => !SEPARATORS.has(word));
     return first ? `Running ${cut(programName(first), 30)}` : "Running a command";
@@ -476,6 +482,26 @@ export function commandStep(command: string): string {
   const args = main.slice(1);
   const ops = operands(args);
   const has = (word: string) => args.includes(word);
+  // A single call can cover both inspection and testing. Describe its scope without
+  // implying that a later conditional command has already started or succeeded.
+  if (program === "cat" || program === "bat") {
+    if (
+      rest.some(([cmd, ...params]) => {
+        if (!cmd) return false;
+        const runner = programName(cmd);
+        return (
+          TEST_RUNNERS.has(runner) ||
+          (["npm", "pnpm", "bun", "yarn"].includes(runner) && isTest(runner, params))
+        );
+      })
+    ) {
+      return "Checking files and tests";
+    }
+    const files = ops.filter(looksLikePath);
+    if (files.length === 2)
+      return cut(`Reading ${fileName(files[0]!)} and ${fileName(files[1]!)}`, STEP_MAX);
+    if (files.length > 2) return `Reading ${files.length} files`;
+  }
   switch (program) {
     case "cat":
     case "bat":
@@ -643,6 +669,8 @@ function toolParts(source: StepSource): { readonly server: string | null; readon
 /** One of Synara's own tools, in the words of what it does for the user. */
 function synaraStep(tool: string, input: Fields, names: StepNames): string {
   const name = tool.replace(/^synara_/u, "");
+  if (name === "mate_workspace") return "Checking the workspace";
+  if (name === "mate_request_pr") return "Checking the pull request";
   if (name === "mate_delegate") {
     const mateId = field(input, "mateId", "mate_id");
     const mate = mateId ? (names.mate?.(mateId) ?? null) : null;
@@ -719,12 +747,14 @@ function toolStep(source: StepSource, names: StepNames): string | null {
   const { server, tool } = toolParts(source);
   if (SILENT.has(tool)) return null;
   const input = inputFields(source.detail, source.toolName?.trim() ?? "");
-  if (READ_TOOLS.has(tool)) {
-    const path = field(input, "file_path", "notebook_path", "path");
+  const inspection = source.liveActivity?.inspection;
+  if (READ_TOOLS.has(tool) || inspection?.kind === "read" || source.requestKind === "file-read") {
+    const path = field(input, "file_path", "notebook_path", "path") ?? source.changedFiles?.[0];
     return path ? `Reading ${fileName(path)}` : "Reading a file";
   }
-  if (tool === "Grep" || tool === "grep") {
-    const pattern = field(input, "pattern");
+  if (tool === "Grep" || tool === "grep" || inspection?.kind === "search") {
+    const pattern =
+      field(input, "pattern") ?? (inspection?.kind === "search" ? inspection.pattern : null);
     if (!pattern) return FILES;
     const found = `Searching for “${cut(readable(pattern), 32)}”`;
     const path = field(input, "path");

@@ -1,7 +1,12 @@
 import { EventId, MessageId, TurnId } from "@synara/contracts";
+import {
+  failedTailTurnHintFor,
+  resolveLatestTailUserMessageEditTarget,
+} from "@synara/shared/conversationEdit";
 import { describe, expect, it } from "vitest";
 import { applyOrchestrationEvents } from "./storeEventReducer";
 import { normalizeThreadFromReadModel } from "./storeNormalization";
+import { applyShellEvent } from "./storeProjection";
 import {
   makeActivity,
   makeDomainEvent,
@@ -269,5 +274,101 @@ describe("durable turn failure feedback", () => {
     expect(rows.filter((row) => row.kind === "work")).toMatchObject([
       { groupedEntries: [{ turnId, turnFailure: { cause } }] },
     ]);
+  });
+});
+
+describe("edit-and-resend after a turn fails before output", () => {
+  const promptId = MessageId.makeUnsafe("failed-prompt");
+  const prompt = {
+    id: promptId,
+    role: "user" as const,
+    text: "do the thing",
+    turnId: null,
+    streaming: false,
+    source: "native" as const,
+    createdAt: failure.createdAt,
+    updatedAt: failure.createdAt,
+  };
+  const session = (status: "running" | "error", updatedAt: string) => ({
+    threadId: makeThread().id,
+    status,
+    providerName: "codex",
+    runtimeMode: "full-access" as const,
+    activeTurnId: status === "running" ? turnId : null,
+    lastError: status === "error" ? cause : null,
+    updatedAt,
+  });
+  const editTarget = (thread: ReturnType<typeof makeThread>) =>
+    resolveLatestTailUserMessageEditTarget({
+      messages: thread.messages,
+      activeTurnId: null,
+      failedTailTurn: failedTailTurnHintFor(thread.latestTurn),
+    });
+
+  it("keeps the failed turn's request link when the thread is loaded from a snapshot", () => {
+    const incoming = makeReadModelThread({
+      messages: [prompt],
+      latestTurn: {
+        turnId,
+        state: "error",
+        requestedAt: failure.createdAt,
+        startedAt: failure.createdAt,
+        completedAt: completed.createdAt,
+        pendingMessageId: promptId,
+        assistantMessageId: null,
+      },
+    });
+    const loaded = normalizeThreadFromReadModel(JSON.parse(JSON.stringify(incoming)), undefined);
+    expect(loaded.latestTurn?.pendingMessageId).toBe(promptId);
+    expect(editTarget(loaded)).toMatchObject({ editable: true, removedTurnIds: [turnId] });
+    // An equivalent snapshot keeps the turn's identity; a dropped link does not.
+    const replay = normalizeThreadFromReadModel(JSON.parse(JSON.stringify(incoming)), loaded);
+    expect(replay.latestTurn).toBe(loaded.latestTurn);
+  });
+
+  it("keeps the request link through a live turn that starts and then fails", () => {
+    const initial = makeThread({ pendingTurnStartMessageId: promptId });
+    const state = applyOrchestrationEvents(makeState(initial), [
+      makeDomainEvent("thread.session-set", {
+        threadId: initial.id,
+        session: session("running", "2026-10-05T08:10:00.000Z"),
+      }),
+      makeDomainEvent("thread.session-set", {
+        threadId: initial.id,
+        session: session("error", "2026-10-05T08:10:05.000Z"),
+      }),
+    ]);
+    const thread = threadsOf(state)[0]!;
+    expect(thread.latestTurn).toMatchObject({
+      turnId,
+      state: "error",
+      assistantMessageId: null,
+      pendingMessageId: promptId,
+    });
+  });
+
+  it("takes the request link from a shell update that changes nothing else on the turn", () => {
+    // A client that attached after the turn-start request saw the turn start and
+    // fail live, so its latestTurn has no link until the shell stream brings it.
+    const latestTurn = {
+      turnId,
+      state: "error" as const,
+      requestedAt: failure.createdAt,
+      startedAt: failure.createdAt,
+      completedAt: completed.createdAt,
+      assistantMessageId: null,
+    };
+    const initial = makeThread({ messages: [prompt], latestTurn });
+    const state = applyShellEvent(makeState(initial), {
+      kind: "thread-upserted",
+      thread: makeReadModelThread({
+        messages: [prompt],
+        latestTurn: { ...latestTurn, pendingMessageId: promptId },
+      }),
+      sequence: 20,
+    });
+    const thread = threadsOf(state)[0]!;
+    expect(thread.latestTurn?.pendingMessageId).toBe(promptId);
+    expect(editTarget(thread)).toMatchObject({ editable: true, removedTurnIds: [turnId] });
   });
 });

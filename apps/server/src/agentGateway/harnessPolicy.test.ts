@@ -29,6 +29,11 @@ describe("Synara harness policy", () => {
     const policy = renderSynaraHarnessPolicy({ gatewayControlAvailable: false });
     assert.include(policy, "Synara MCP control is unavailable");
     assert.notInclude(policy, "synara_browser_status");
+    assert.notInclude(policy, "synara_write_artifact");
+    assert.include(
+      renderSynaraHarnessPolicy({ gatewayControlAvailable: true }),
+      "synara_write_artifact",
+    );
     assert.notInclude(policy, "Use synara_create_threads for each exact batch");
   });
 
@@ -74,6 +79,13 @@ describe("Synara harness policy", () => {
 
   it("points to synara_show_visual only when the session can call it", () => {
     const visualLine = "call synara_show_visual and place its block in your reply";
+    const sites = renderSynaraHarnessPolicy({ gatewayControlAvailable: true, inlineVisuals: true });
+    assert.include(sites, "website=local");
+    assert.include(sites, "website=share");
+    assert.notInclude(
+      renderSynaraHarnessPolicy({ gatewayControlAvailable: true, inlineVisuals: false }),
+      "synara_show_visual",
+    );
     assert.include(
       renderSynaraHarnessPolicy({ gatewayControlAvailable: true, inlineVisuals: true }),
       visualLine,

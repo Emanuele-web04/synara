@@ -11,8 +11,10 @@ import { remoteHostQueryKeys } from "./hosts/queries";
 import { readWorkspaceSessions } from "./hosts/workspaceSessions";
 
 import {
+  ACCOUNT_STATUS_RETRY_LIMIT,
   accountQueryKeys,
   accountStatusQueryOptions,
+  accountStatusRetryDelayMs,
   accountUsageSummaryQueryOptions,
   watchAccountIdentityChanges,
 } from "./accountReactQuery";
@@ -61,6 +63,53 @@ describe("accountStatusQueryOptions polling", () => {
       {} as ReturnType<typeof readWorkspaceSessions>[number],
     ]);
     expect(refetchIntervalMs()).toBe(60_000);
+  });
+});
+
+describe("accountStatusQueryOptions resilience", () => {
+  // A launch, a wake from sleep, or a network blip can leave the account
+  // service unreachable for longer than one retry covers. The hook presents
+  // an unanswered read as "unknown", but the query must still get there on
+  // its own, or the app would sit on that unknown state until the next
+  // scheduled read.
+  it("retries a read that failed during a boot-time blip until it answers", async () => {
+    const status = vi
+      .fn<() => Promise<AccountStatus>>()
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValue(signedIn("user_1"));
+    const client = new QueryClient();
+    const resolved = await client.fetchQuery({
+      ...accountStatusQueryOptions(),
+      queryFn: () => status(),
+      // The policy under test is how many attempts happen; the waits are only
+      // shortened so the test does not sleep out the 1s/2s backoff.
+      retryDelay: 0,
+    });
+
+    expect(resolved).toEqual(signedIn("user_1"));
+    expect(status).toHaveBeenCalledTimes(3);
+  });
+
+  it("gives up after a bounded budget instead of polling an unreachable account forever", async () => {
+    const status = vi.fn<() => Promise<AccountStatus>>().mockRejectedValue(new Error("offline"));
+    const client = new QueryClient();
+    await expect(
+      client.fetchQuery({
+        ...accountStatusQueryOptions(),
+        queryFn: () => status(),
+        retryDelay: 0,
+      }),
+    ).rejects.toThrow("offline");
+
+    expect(ACCOUNT_STATUS_RETRY_LIMIT).toBeGreaterThan(1);
+    expect(status).toHaveBeenCalledTimes(ACCOUNT_STATUS_RETRY_LIMIT + 1);
+  });
+
+  it("backs off exponentially and caps the wait", () => {
+    expect([0, 1, 2, 3, 4, 5, 6, 20].map(accountStatusRetryDelayMs)).toEqual([
+      1_000, 2_000, 4_000, 8_000, 16_000, 32_000, 32_000, 32_000,
+    ]);
   });
 });
 

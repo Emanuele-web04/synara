@@ -37,10 +37,15 @@ export function formatThreadModelSummaryLabel(summary: ThreadModelSummary): stri
     : `${summary.modelLabel} · ${summary.statusLabel}`;
 }
 
+/**
+ * `effort` is a level chosen for one run in place of the selection's own (a
+ * subagent's worker tier); a level the model does not offer is ignored.
+ */
 export function resolveThreadModelSummary(
   modelSelection: ModelSelection | null | undefined,
   runtimeModel?: ProviderModelDescriptor,
   translate: typeof t = t,
+  effort?: string | null,
 ): ThreadModelSummary | null {
   if (!modelSelection) {
     return null;
@@ -58,14 +63,16 @@ export function resolveThreadModelSummary(
   }
   // The prompt only matters for prompt-injected efforts (Claude's ultrathink),
   // which a stored selection never carries, so an empty draft is correct here.
-  const traits = getComposerTraitSelection(
-    provider,
-    modelSelection.model,
-    "",
-    modelSelection.options as ProviderOptions | undefined,
-    runtimeModel,
-    translate,
-  );
+  const traitsFor = (options: ProviderOptions | undefined) =>
+    getComposerTraitSelection(provider, modelSelection.model, "", options, runtimeModel, translate);
+  const options = modelSelection.options as ProviderOptions | undefined;
+  const selected = traitsFor(options);
+  // Each provider names its effort option differently; the primary select is it.
+  const effortDescriptor = selected.primarySelectDescriptor;
+  const traits =
+    effort && effortDescriptor?.options.some((option) => option.id === effort)
+      ? traitsFor({ ...options, [effortDescriptor.id]: effort } as ProviderOptions)
+      : selected;
   return {
     provider,
     modelLabel,

@@ -10,11 +10,14 @@ vi.mock("@tanstack/react-query", async (importOriginal) => ({
   useQuery: () => ({ data: undefined, isLoading: false, isFetching: false }),
 }));
 
-function renderModelChoices(disabledProviders: ProviderKind[]) {
+function renderChoices(
+  disabledProviders: ProviderKind[],
+  kind: "slash-model" | "slash-command" = "slash-model",
+) {
   const settings = AppSettingsSchema.makeUnsafe({ disabledProviders });
   function Choices() {
     const { composerMenuItems } = useKanbanTaskComposerDiscovery({
-      composerTrigger: { kind: "slash-model", query: "", rangeStart: 0, rangeEnd: 1 },
+      composerTrigger: { kind, query: "", rangeStart: 0, rangeEnd: 1 },
       selectedProvider: "codex",
       selectedProviderInstanceId: "codex",
       modelOptionsByProvider: MODEL_OPTIONS_BY_PROVIDER,
@@ -46,8 +49,16 @@ function renderModelChoices(disabledProviders: ProviderKind[]) {
 }
 
 it("hides cached models of a disabled provider in Kanban autocomplete, including the selected provider", () => {
-  const disabled = renderModelChoices(["codex"]);
+  const disabled = renderChoices(["codex"]);
   expect(disabled.includes("Saved Codex model")).toBe(false);
   expect(disabled.includes("Saved Claude model")).toBe(true);
-  expect(renderModelChoices([]).includes("Saved Codex model")).toBe(true);
+  expect(renderChoices([]).includes("Saved Codex model")).toBe(true);
+});
+
+it("limits Kanban app commands to the actions supported by its editor", () => {
+  const commands = Array.from(
+    renderChoices([], "slash-command").matchAll(/<li>([^<]+)<\/li>/g),
+    (match) => match[1],
+  );
+  expect(commands.toSorted()).toEqual(["/clear", "/default", "/plan"]);
 });

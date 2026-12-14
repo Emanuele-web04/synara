@@ -62,7 +62,7 @@ export function toPersistenceDecodeError(operation: string) {
 
 export function toPersistenceSqlOrDecodeError(
   sqlOperation: string,
-  decodeOperation: string,
+  decodeOperation = sqlOperation,
 ): (cause: unknown) => PersistenceSqlError | PersistenceDecodeError {
   return (cause) =>
     Schema.isSchemaError(cause)

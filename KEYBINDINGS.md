@@ -26,7 +26,6 @@ Settings → Keybindings lists every built-in command with its shortcuts and wri
   - Synara's own chords:
     - Settings and the keybindings sheet;
     - back and forward in the desktop app (⌘[ / ⌘] on macOS, Alt+← / Alt+→ elsewhere);
-    - file search (Mod+P) and search in files (Mod+Shift+F);
     - terminal search (Mod+F, only while the terminal has focus).
 - If the chord types a character on your keyboard layout (for example ⌥L types "@" on a German Mac), the recorder warns that saving stops those keys from typing it.
 - When the keys already run another command in a context that can overlap, the recorder names it and saving moves the shortcut over. If it has no other shortcuts, the other command is left unassigned. Commands for two different focused surfaces, such as `composerFocus` and `terminalFocus`, never overlap, because only one surface has focus at a time.
@@ -69,6 +68,11 @@ Shortcuts follow the character your layout types: on AZERTY, the key labelled A 
   { "key": "mod+w", "command": "terminal.close", "when": "terminalFocus" },
   { "key": "mod+shift+j", "command": "terminal.workspace.newFullWidth" },
   { "key": "mod+w", "command": "terminal.workspace.closeActive", "when": "terminalWorkspaceOpen" },
+  {
+    "key": "mod+w",
+    "command": "threadTab.close",
+    "when": "!terminalFocus && !terminalWorkspaceOpen"
+  },
   { "key": "ctrl+1", "command": "terminal.workspace.terminal", "when": "terminalWorkspaceOpen" },
   { "key": "ctrl+2", "command": "terminal.workspace.chat", "when": "terminalWorkspaceOpen" },
   { "key": "mod+shift+b", "command": "browser.toggle", "when": "!terminalFocus" },
@@ -253,6 +257,7 @@ The command identifiers are defined by [`STATIC_KEYBINDING_COMMANDS`](packages/c
 | `chat.visible.next`, `chat.visible.previous`             | Cycle threads currently visible in the sidebar.                                                      |
 | `chat.attention.next`                                    | Cycle through chats needing attention: waiting on you first, then unseen work.                       |
 | `threadTab.next`, `threadTab.previous`                   | Select the next or previous open thread tab.                                                         |
+| `threadTab.close`                                        | Close the active open-thread tab, like a browser tab.                                                |
 | `threadTab.jump.1` … `threadTab.jump.9`                  | Select an open thread tab by its position in the tab strip; no default binding.                      |
 | `editor.openFavorite`                                    | Open the current project or worktree in the last-used editor.                                        |
 | `editor.file.save`                                       | Save the focused file editor's unsaved changes.                                                      |

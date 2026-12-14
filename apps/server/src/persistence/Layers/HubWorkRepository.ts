@@ -1,4 +1,11 @@
-import { HubWorkRecord, ProjectId } from "@synara/contracts";
+import {
+  DEFAULT_PROJECT_AGENT_LIMITS,
+  HubWorkRecord,
+  MATE_MAX_CONCURRENT_WORKERS,
+  MATE_PARALLEL_TASKS_DEFAULT,
+  MATE_PARALLEL_TASKS_MAX,
+  ProjectId,
+} from "@synara/contracts";
 import { Effect, Layer, Schema } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 
@@ -19,6 +26,9 @@ const storageError = (cause: unknown) =>
         cause,
       });
 const conflict = (message: string) => new HubWorkRepositoryError({ message, code: "conflict" });
+
+// Ordinary Hubs keep their hard ceiling; mates may go up to the Parallel tasks ceiling.
+const HUB_MAX_CONCURRENT_WORKERS = DEFAULT_PROJECT_AGENT_LIMITS.maxConcurrentWorkers;
 
 export const makeHubWorkRepository = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -46,17 +56,41 @@ export const makeHubWorkRepository = Effect.gen(function* () {
                 ) legacy WHERE NOT EXISTS (
                   SELECT 1 FROM project_agent_work_items tracked WHERE tracked.worker_thread_id = legacy.thread_id
                 ))
-            ) < MIN(8, COALESCE(json_extract(config.limits_json, '$.maxConcurrentWorkers'), 8))
+            ) < MIN(
+              CASE WHEN EXISTS (SELECT 1 FROM mate_profiles mate WHERE mate.project_id = queued.project_id)
+                THEN ${MATE_MAX_CONCURRENT_WORKERS} ELSE ${HUB_MAX_CONCURRENT_WORKERS} END,
+              COALESCE(json_extract(config.limits_json, '$.maxConcurrentWorkers'), ${HUB_MAX_CONCURRENT_WORKERS})
+            )
             -- SynMate: mates also share one cap across every mate (Settings → Mates → Parallel tasks).
+            -- Count legacy untracked mate workers the same way the per-Hub cap above does.
             AND (
               NOT EXISTS (SELECT 1 FROM mate_profiles mate WHERE mate.project_id = queued.project_id)
-              OR (SELECT COUNT(*) FROM project_agent_work_items held
+              OR (
+                  (SELECT COUNT(*) FROM project_agent_work_items held
                     JOIN mate_profiles held_mate ON held_mate.project_id = held.project_id
                     WHERE held.slot_held = 1)
-                < COALESCE(
-                    (SELECT json_extract(settings_json, '$.maxParallelTasks') FROM mate_settings WHERE id = 1),
-                    3
-                  )
+                  + (SELECT COUNT(*) FROM (
+                      SELECT t.assigned_thread_id AS thread_id FROM project_agent_tasks t
+                        JOIN mate_profiles mp ON mp.project_id = t.project_id
+                        WHERE t.status = 'running' AND t.archived_at IS NULL
+                          AND t.assigned_thread_id IS NOT NULL
+                      UNION
+                      SELECT w.thread_id FROM project_agent_managed_workers w
+                        JOIN mate_profiles mp ON mp.project_id = w.project_id
+                        WHERE w.settled_at IS NULL
+                    ) legacy_mates WHERE NOT EXISTS (
+                      SELECT 1 FROM project_agent_work_items tracked WHERE tracked.worker_thread_id = legacy_mates.thread_id
+                    ))
+                )
+                < MIN(${MATE_PARALLEL_TASKS_MAX}, COALESCE(
+                    -- Damaged or non-integer settings fall back to the default, as the settings
+                    -- read does; json_extract on malformed JSON would fail every claim instead.
+                    (SELECT CASE WHEN json_valid(settings_json)
+                        THEN CASE WHEN json_type(settings_json, '$.maxParallelTasks') = 'integer'
+                          THEN json_extract(settings_json, '$.maxParallelTasks') END
+                      END FROM mate_settings WHERE id = 1),
+                    ${MATE_PARALLEL_TASKS_DEFAULT}
+                  ))
             )`;
 
   const repository: HubWorkRepositoryShape = {
@@ -165,6 +199,16 @@ export const makeHubWorkRepository = Effect.gen(function* () {
         Effect.flatMap((rows) =>
           Effect.forEach(rows, (row) => Schema.decodeUnknownEffect(ProjectId)(row.projectId)),
         ),
+        Effect.mapError(storageError),
+      ),
+
+    countActiveWorkersForTarget: (targetProjectId) =>
+      sql<{ readonly count: number }>`
+        SELECT COUNT(*) AS count FROM project_agent_work_items
+        WHERE state IN ('starting', 'working', 'waiting')
+          AND json_extract(record_json, '$.targetProjectId') = ${targetProjectId}
+      `.pipe(
+        Effect.map((rows) => rows[0]?.count ?? 0),
         Effect.mapError(storageError),
       ),
 

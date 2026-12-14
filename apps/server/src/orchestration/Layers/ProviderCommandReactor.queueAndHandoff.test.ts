@@ -3882,6 +3882,8 @@ describe("ProviderCommandReactor", () => {
         provider: "claudeAgent",
         modelSelection: { provider: "claudeAgent", model: "claude-sonnet-4-6" },
       });
+      // The user's next turns reuse this process, so it starts with the chat origin.
+      expect(harness.startSessionWithOutcome.mock.calls.at(-1)?.[2]?.interactiveChat).toEqual({});
       await waitFor(async () =>
         Boolean(
           (await readHarnessThread(harness))?.activities.some(

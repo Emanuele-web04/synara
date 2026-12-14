@@ -37,8 +37,8 @@ import {
   RAISED_SURFACE_BORDER_CLASS_NAME,
 } from "../chat/composerPickerStyles";
 import { MateFace } from "../mates/MateFace";
-import { CapsuleButton, IconButton, StatusChip, Strip, type Tone } from "../mates/kit/controls";
-import { useBarHeights } from "../mates/thread/ThreadPane";
+import { CapsuleButton, IconButton, StatusChip, type Tone } from "../mates/kit/controls";
+import { ThreadStrip, useBarHeights } from "../mates/thread/ThreadPane";
 import { Transcript, type TranscriptEdges } from "../mates/thread/Transcript";
 import { Typing } from "../mates/thread/Typing";
 import { Badge } from "../ui/badge";
@@ -429,14 +429,15 @@ export function InboxChatView({
         data-under-bottom={edges.bottom || undefined}
       >
         <div className="thread-pane__top" ref={top}>
-          <Strip
-            className="thread-strip"
+          <ThreadStrip
+            mobileNavigation={
+              <SidebarTrigger
+                aria-label={t("workspace:sidebar_toggleThreadSidebar")}
+                className="size-11 shrink-0"
+              />
+            }
             leading={
               <>
-                <SidebarTrigger
-                  aria-label={t("workspace:sidebar_toggleThreadSidebar")}
-                  className="size-11 shrink-0 md:hidden"
-                />
                 <span className="thread-pill inbox-chat__pill">
                   <InboxFace />
                   <span className="thread-pill__name">{t("workspace:inboxChat_name")}</span>

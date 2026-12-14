@@ -4,6 +4,7 @@
 // Exports: Vitest coverage for apps/server/src/provider/claudeCredentialKeepalive.ts.
 import { describe, it, assert } from "@effect/vitest";
 import { DEFAULT_SERVER_SETTINGS } from "@synara/contracts";
+import path from "node:path";
 
 import {
   CLAUDE_CREDENTIAL_KEEPALIVE_MAX_INTERVAL_MS,
@@ -14,6 +15,7 @@ import {
   resolveClaudeCredentialKeepaliveIntervalMs,
   startClaudeCredentialKeepalive,
 } from "./claudeCredentialKeepalive.ts";
+import { claudeConfigDirForEnvironment } from "./claudeSessionStore.ts";
 
 describe("claudeCredentialKeepalive", () => {
   it("requires explicit opt-in on macOS", () => {
@@ -154,7 +156,9 @@ describe("claudeCredentialKeepalive", () => {
       targets.accounts?.map((account) => account.id),
       ["claude_work"],
     );
-    assert.equal(targets.accounts?.[0]?.processEnv.HOME, "/accounts/work");
+    const workEnv = targets.accounts?.[0]?.processEnv;
+    assert.ok(workEnv);
+    assert.equal(claudeConfigDirForEnvironment(workEnv), path.resolve("/accounts/work/.claude"));
   });
 
   it("aborts and waits for an in-flight auth probe when stopped", async () => {

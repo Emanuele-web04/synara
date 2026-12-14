@@ -67,10 +67,36 @@ function accountStatusRefetchInterval(): number {
 }
 
 /**
+ * How many times a failed `account.status` read is retried before the query
+ * gives up, and what it waits between attempts (1s, 2s, 4s, 8s, 16s, 32s).
+ *
+ * A read only fails when this machine or the account service could not be
+ * reached — the states that used to look like a sign-out. On wake from sleep
+ * the network can take tens of seconds to come back, and at launch the account
+ * service can outlive the renderer's first paint; the previous single retry
+ * after one second gave up inside that window, and because the hook maps "no
+ * answer" to "signed out", the app then rendered its local-mode sign-in entry
+ * point over a session that was never lost. Retries are capped (six, about a
+ * minute in total) so a genuinely unreachable account still settles into the
+ * explicit "unavailable" state instead of polling forever.
+ */
+export const ACCOUNT_STATUS_RETRY_LIMIT = 6;
+
+/** Backoff for {@link ACCOUNT_STATUS_RETRY_LIMIT}; `attemptIndex` starts at 0. */
+export function accountStatusRetryDelayMs(attemptIndex: number): number {
+  return Math.min(1_000 * 2 ** Math.max(0, attemptIndex), 32_000);
+}
+
+/**
  * The account session for this machine. The server refreshes tokens as part of
  * answering, so the result is authoritative; it changes only through the
  * mutations in useAccount (which invalidate) or a sign-in finishing in another
  * client, which `refetchOnReconnect`/window focus picks up.
+ *
+ * An unanswered read is NOT a signed-out one: `useAccount` reports it as
+ * unknown (see `statusUnavailable`) so neither the rail nor a remount can
+ * present the local-mode sign-in entry point while the stored session is
+ * still valid.
  */
 export function accountStatusQueryOptions() {
   return queryOptions({
@@ -85,7 +111,8 @@ export function accountStatusQueryOptions() {
     // Re-evaluated whenever the query settles or an observer re-renders, so
     // opening a remote workspace tightens it without waiting out 10 minutes.
     refetchInterval: accountStatusRefetchInterval,
-    retry: 1,
+    retry: ACCOUNT_STATUS_RETRY_LIMIT,
+    retryDelay: accountStatusRetryDelayMs,
   });
 }
 

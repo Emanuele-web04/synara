@@ -292,6 +292,7 @@ import type {
   PullRequestActionInput,
   PullRequestActionResult,
   PullRequestCommentInput,
+  PullRequestEditTitleInput,
   PullRequestDetail,
   PullRequestDetailInput,
   PullRequestDiffResult,
@@ -401,6 +402,7 @@ import type {
   ThreadComputerState,
 } from "./computer";
 import type { ComputerGetAuditHistoryInput, ComputerGetAuditHistoryResult } from "./computerAudit";
+import type { ArtifactRequest, ArtifactResult } from "./artifact";
 import type { StudioListThreadOutputsInput, StudioListThreadOutputsResult } from "./studio";
 import type {
   OrchestrationGetInlineVisualInput,
@@ -1514,6 +1516,7 @@ export interface NativeApi {
     diff: (input: PullRequestDetailInput) => Promise<PullRequestDiffResult>;
     action: (input: PullRequestActionInput) => Promise<PullRequestActionResult>;
     comment: (input: PullRequestCommentInput) => Promise<PullRequestActionResult>;
+    editTitle: (input: PullRequestEditTitleInput) => Promise<PullRequestActionResult>;
     setPinned: (input: PullRequestSetPinnedInput) => Promise<PullRequestSetPinnedResult>;
     getAutoFix: (input: PullRequestAutoFixGetInput) => Promise<PullRequestAutoFixListResult>;
     setAutoFix: (input: PullRequestAutoFixSetInput) => Promise<PullRequestAutoFixResult>;
@@ -1657,6 +1660,7 @@ export interface NativeApi {
     getFullThreadDiff: (
       input: OrchestrationGetFullThreadDiffInput,
     ) => Promise<OrchestrationGetFullThreadDiffResult>;
+    artifact: (input: ArtifactRequest) => Promise<ArtifactResult>;
     getInlineVisual: (
       input: OrchestrationGetInlineVisualInput,
     ) => Promise<OrchestrationGetInlineVisualResult>;
@@ -1830,14 +1834,20 @@ export interface NativeApi {
     markRead: (input: MatesMarkReadInput) => Promise<Mate>;
     addRule: (input: MatesAddRuleInput) => Promise<Mate>;
     removeRule: (input: MatesRemoveRuleInput) => Promise<Mate>;
-    onEvent: (callback: (event: MateStreamEvent) => void) => () => void;
+    onEvent: (
+      callback: (event: MateStreamEvent) => void,
+      onAccessError?: (error: unknown) => void,
+    ) => () => void;
   };
   /** Inbox chat recaps (Beta). Every call fails with FEATURE_UNAVAILABLE on hosts without them. */
   inboxRecaps: {
     list: (input?: ChatRecapsListInput) => Promise<ChatRecapsListResult>;
     markRead: (input: ChatRecapsMarkReadInput) => Promise<ChatRecapsMarkReadResult>;
     markAllRead: () => Promise<ChatRecapsMarkReadResult>;
-    onEvent: (callback: (event: ChatRecapStreamEvent) => void) => () => void;
+    onEvent: (
+      callback: (event: ChatRecapStreamEvent) => void,
+      onAccessError?: (error: unknown) => void,
+    ) => () => void;
   };
   automation: {
     list: (input?: AutomationListInput) => Promise<AutomationListResult>;

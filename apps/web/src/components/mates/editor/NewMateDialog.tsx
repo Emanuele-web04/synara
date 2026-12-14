@@ -1,12 +1,12 @@
 // FILE: NewMateDialog.tsx
-// Purpose: New mate in steps (Paper "11 New mate", variant A), one question per screen under a thin
-//          progress line: which computer (only with more than one; a mate lives where it is
-//          created, so another computer opens its own Mates page at the Mate step), who it is
-//          (look, name, role, or a template), and where it starts (projects, engine, new work:
-//          the same rows as the mate sheet's, MateFields.tsx; then instructions). Those are only
-//          defaults: in its chat the user can ask it to work in another project or on another
-//          engine. Create on the last step sends `mates.create` (one request id per submit,
-//          reused when the same submit is retried).
+// Purpose: New mate, made from scratch on one screen: who it is (name, role, look), its
+//          instructions, and where it starts (projects, engine, new work: the same rows as the
+//          mate sheet's, MateFields.tsx). Nothing is picked for the user: the form opens blank,
+//          and a preset is an optional menu that fills only the fields the user has not changed
+//          (newMate.logic.ts). With more than one computer a Computer step comes first (a mate
+//          lives where it is created, so another computer opens its own Mates page at the mate
+//          step). Create sends `mates.create` (one request id per submit, reused when the same
+//          submit is retried).
 // Layer: SynMate editor UI
 // Exports: NewMateDialog, ComputerStep
 
@@ -16,7 +16,7 @@ import {
   MATE_ROLE_MAX_LENGTH,
   type Mate,
 } from "@synara/contracts";
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 
 import { resolveSaveAttemptRequestId } from "~/components/chat/group/groupSettingsDialog.logic";
 import { useWorkspaceComputers } from "~/components/hosts/ComputerPicker";
@@ -25,17 +25,17 @@ import { Textarea } from "~/components/ui/textarea";
 import { useRadioGroupKeyboardNav } from "~/hooks/useRadioGroupKeyboardNav";
 import { useTranslation } from "~/i18n";
 import { readExecutionContext } from "~/lib/hosts/executionContext";
-import { CheckIcon, MonitorIcon, PlusIcon } from "~/lib/icons";
+import { CheckIcon, ChevronDownIcon, MonitorIcon } from "~/lib/icons";
 import { readNativeApi } from "~/nativeApi";
 import { useMatesStore } from "~/mates/matesStore";
 
 import { describeMatesError } from "../matesErrors";
 import { Dialog } from "../kit/Dialog";
-import { CapsuleButton, Dot } from "../kit/controls";
+import { CapsuleButton, Dot, Field } from "../kit/controls";
 import { MateMascot } from "../kit/Mascot";
+import { Menu, type MenuEntry } from "../kit/Menu";
 import {
   MATE_EDITOR_CREW_TEMPLATE,
-  applyMateTemplate,
   availableMateTemplates,
   blankMateEditorForm,
   mateCreateInput,
@@ -45,9 +45,15 @@ import {
 } from "./mateEditor.logic";
 import { useMateEditor, type MateEditorTarget } from "./mateEditorStore";
 import { AutonomyField, MateFieldRows, EngineField, ProjectsField } from "./MateFields";
-import { MateTemplateChip } from "./MateTemplateChip";
 import { MascotPicker } from "./MascotPicker";
-import { newMateStepIssue, newMateSteps, type NewMateStep } from "./newMate.logic";
+import {
+  fillMateIdentity,
+  mateIdentity,
+  newMateStepIssue,
+  newMateSteps,
+  type MateIdentity,
+  type NewMateStep,
+} from "./newMate.logic";
 import { useMateDefaultEngine } from "./useMateDefaultEngine";
 import { useMateProjects } from "./useMateProjects";
 import "./mates.css";
@@ -82,20 +88,29 @@ export function NewMateDialog({
   const step = steps.includes(chosenStep) ? chosenStep : "mate";
   const index = steps.indexOf(step);
   const [computerId, setComputerId] = useState(currentId);
-  const [form, setForm] = useState<MateEditorForm>(() => {
+  const [initial] = useState(() => {
     const blank = blankMateEditorForm({
       modelSelection: defaultEngine,
       mascotIndex: mates.filter((entry) => entry.kind !== "main").length,
     });
+    // Opened on a preset (a template name): the same fill as picking it from the menu.
     const template = findMateTemplate(target.template);
-    return template ? applyMateTemplate(blank, template) : blank;
+    return { blank: mateIdentity(blank), ...fillMateIdentity(blank, blank, template ?? blank) };
   });
+  /** The blank mate: what "Blank" goes back to for the fields the user has not changed. */
+  const blank = initial.blank;
+  const [form, setForm] = useState<MateEditorForm>(initial.form);
+  /** What the blank form or the last preset put in each field (see fillMateIdentity). */
+  const [filled, setFilled] = useState<MateIdentity>(initial.filled);
+  /** The preset picked last, checked in the menu; null: blank. */
+  const [preset, setPreset] = useState<string | null>(
+    () => findMateTemplate(target.template)?.name ?? null,
+  );
   /** A new mate follows the default engine until one is picked. */
   const [enginePicked, setEnginePicked] = useState(false);
-  /** "open": shown since the step opened (a template's); "added": the user just asked for it. */
-  const [instructions, setInstructions] = useState<"closed" | "open" | "added">(
-    form.instructions.length > 0 ? "open" : "closed",
-  );
+  /** Create was pressed while something was missing: say what, next to it. */
+  const [attempted, setAttempted] = useState(false);
+  const nameRef = useRef<HTMLInputElement>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // The last failed create: a retry of the same payload reuses its request id.
@@ -113,6 +128,13 @@ export function NewMateDialog({
   const update = (patch: Partial<MateEditorForm>) => {
     setError(null);
     setForm((current) => ({ ...current, ...patch }));
+  };
+  const pickPreset = (next: MateIdentity, name: string | null) => {
+    const result = fillMateIdentity(form, filled, next);
+    setError(null);
+    setForm(result.form);
+    setFilled(result.filled);
+    setPreset(name);
   };
 
   const create = async () => {
@@ -144,7 +166,13 @@ export function NewMateDialog({
   };
 
   const next = () => {
-    if (saving || issue) return;
+    if (saving) return;
+    if (issue) {
+      // Say what is missing and go to it; a missing name is the one field to type.
+      setAttempted(true);
+      if (issue === "name-required") nameRef.current?.focus();
+      return;
+    }
     // Another computer makes the mate on its own page.
     if (step === "computer" && computerId !== currentId) {
       if (openOn(computerId, NEW_MATE_PATH)) onClose();
@@ -163,9 +191,8 @@ export function NewMateDialog({
   const question =
     step === "computer"
       ? { title: t("matesEditor:computerQuestion"), hint: t("matesEditor:computerHint") }
-      : step === "mate"
-        ? { title: t("matesEditor:mateQuestion"), hint: t("matesEditor:mateHint") }
-        : { title: t("matesEditor:startQuestion"), hint: t("matesEditor:startHint") };
+      : { title: t("matesEditor:mateQuestion"), hint: t("matesEditor:mateHint") };
+  const name = effective.name.trim();
 
   const footer = (
     <div className="mate-sheet__footer new-mate__footer">
@@ -178,10 +205,12 @@ export function NewMateDialog({
       <CapsuleButton kind="ghost" disabled={saving} onClick={back}>
         {index === 0 ? t("common:form_cancel") : t("common:app_back")}
       </CapsuleButton>
-      <CapsuleButton kind="primary" loading={saving} disabled={issue !== null} onClick={next}>
-        {last
-          ? t("matesEditor:createNamed", { value0: effective.name.trim() })
-          : t("matesEditor:continue")}
+      <CapsuleButton kind="primary" loading={saving} onClick={next}>
+        {!last
+          ? t("matesEditor:continue")
+          : name
+            ? t("matesEditor:createNamed", { value0: name })
+            : t("matesEditor:create")}
       </CapsuleButton>
     </div>
   );
@@ -194,27 +223,41 @@ export function NewMateDialog({
       title={
         <span className="new-mate__eyebrow">
           {t("matesEditor:newTitle")}
-          <span className="new-mate__step">
-            {t("matesEditor:stepOf", { current: index + 1, total: steps.length })}
-          </span>
+          {steps.length > 1 ? (
+            <span className="new-mate__step">
+              {t("matesEditor:stepOf", { current: index + 1, total: steps.length })}
+            </span>
+          ) : null}
         </span>
       }
       footer={footer}
     >
       <div className="new-mate">
-        <div
-          className="new-mate__progress"
-          role="progressbar"
-          aria-label={t("matesEditor:stepOf", { current: index + 1, total: steps.length })}
-          aria-valuemin={1}
-          aria-valuemax={steps.length}
-          aria-valuenow={index + 1}
-        >
-          <span style={{ width: `${((index + 1) / steps.length) * 100}%` }} />
-        </div>
-        <div className="new-mate__question">
-          <h2 className="new-mate__title">{question.title}</h2>
-          <p className="new-mate__hint">{question.hint}</p>
+        {steps.length > 1 ? (
+          <div
+            className="new-mate__progress"
+            role="progressbar"
+            aria-label={t("matesEditor:stepOf", { current: index + 1, total: steps.length })}
+            aria-valuemin={1}
+            aria-valuemax={steps.length}
+            aria-valuenow={index + 1}
+          >
+            <span style={{ width: `${((index + 1) / steps.length) * 100}%` }} />
+          </div>
+        ) : null}
+        <div className="new-mate__head">
+          <div className="new-mate__question">
+            <h2 className="new-mate__title">{question.title}</h2>
+            <p className="new-mate__hint">{question.hint}</p>
+          </div>
+          {step === "mate" ? (
+            <PresetMenu
+              mates={mates}
+              preset={preset}
+              onPick={(template) => pickPreset(template, template.name)}
+              onBlank={() => pickPreset(blank, null)}
+            />
+          ) : null}
         </div>
         {step === "computer" ? (
           <ComputerStep
@@ -223,24 +266,21 @@ export function NewMateDialog({
             value={computerId}
             onChange={setComputerId}
           />
-        ) : step === "mate" ? (
-          <MateStep form={effective} mates={mates} onChange={update} onEnter={next} />
         ) : (
-          <StartStep
+          <MateStep
             form={effective}
             projects={projects}
-            instructions={instructions}
-            onAddInstructions={() => setInstructions("added")}
+            nameRef={nameRef}
+            nameMissing={attempted && issue === "name-required"}
+            projectsMissing={issue === "projects-required"}
             onChange={update}
             onEngine={(modelSelection) => {
               setEnginePicked(true);
               update({ modelSelection });
             }}
+            onEnter={next}
           />
         )}
-        {step === "start" && issue === "projects-required" ? (
-          <p className="mate-sheet__error">{t("matesEditor:projectsRequired")}</p>
-        ) : null}
       </div>
     </Dialog>
   );
@@ -312,20 +352,97 @@ export function ComputerStep({
   );
 }
 
+/**
+ * "Use a preset": the roles a mate can start from, as a menu beside the question, so a blank
+ * mate stays the way in. A pick fills only what the user has not changed; "Blank" empties what
+ * a preset filled. The coding team opens its own sheet.
+ */
+function PresetMenu({
+  mates,
+  preset,
+  onPick,
+  onBlank,
+}: {
+  readonly mates: readonly Mate[];
+  readonly preset: string | null;
+  readonly onPick: (template: ReturnType<typeof availableMateTemplates>[number]) => void;
+  readonly onBlank: () => void;
+}) {
+  const { t, formatLocale } = useTranslation();
+  const templates = availableMateTemplates(mates);
+  const crew = missingCrewTemplates(mates);
+  if (templates.length === 0) return null;
+  const items: MenuEntry[] = [
+    { section: t("matesEditor:presetSection") },
+    {
+      id: "blank",
+      label: t("matesEditor:blank"),
+      detail: t("matesEditor:blankDetail"),
+      checked: preset === null,
+      onSelect: onBlank,
+    },
+    ...templates.map(
+      (template): MenuEntry => ({
+        id: template.name,
+        label: template.name,
+        detail: template.role,
+        glyph: (
+          <MateMascot shape={template.mascot.shape} color={template.mascot.color} size={14} still />
+        ),
+        checked: preset === template.name,
+        onSelect: () => onPick(template),
+      }),
+    ),
+    ...(crew.length > 1
+      ? ([
+          { rule: true },
+          {
+            id: "crew",
+            label: t("matesEditor:crewChip", { count: crew.length }),
+            detail: new Intl.ListFormat(formatLocale).format(crew.map((entry) => entry.name)),
+            onSelect: () =>
+              useMateEditor.getState().openCreate({ template: MATE_EDITOR_CREW_TEMPLATE }),
+          },
+        ] satisfies MenuEntry[])
+      : []),
+  ];
+  return (
+    <Menu
+      label={t("matesEditor:usePreset")}
+      place="below-end"
+      items={items}
+      trigger={
+        <CapsuleButton kind="ghost" compact className="new-mate__preset">
+          {t("matesEditor:usePreset")}
+          <ChevronDownIcon className="size-3.5" />
+        </CapsuleButton>
+      }
+    />
+  );
+}
+
 function MateStep({
   form,
-  mates,
+  projects,
+  nameRef,
+  nameMissing,
+  projectsMissing,
   onChange,
+  onEngine,
   onEnter,
 }: {
   readonly form: MateEditorForm;
-  readonly mates: readonly Mate[];
+  readonly projects: ReturnType<typeof useMateProjects>;
+  readonly nameRef: RefObject<HTMLInputElement | null>;
+  /** Create was pressed without a name. */
+  readonly nameMissing: boolean;
+  readonly projectsMissing: boolean;
   readonly onChange: (patch: Partial<MateEditorForm>) => void;
+  readonly onEngine: (selection: MateEditorForm["modelSelection"]) => void;
   readonly onEnter: () => void;
 }) {
   const { t } = useTranslation();
-  const templates = availableMateTemplates(mates);
-  const crew = missingCrewTemplates(mates);
+  const nameErrorId = useId();
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
     event.preventDefault();
@@ -339,11 +456,15 @@ function MateStep({
         </span>
         <div className="new-mate__fields">
           <input
+            ref={nameRef}
             className="new-mate__name"
             value={form.name}
-            placeholder={t("matesEditor:namePlaceholder")}
+            placeholder={t("matesEditor:newNamePlaceholder")}
             maxLength={MATE_NAME_MAX_LENGTH}
             aria-label={t("matesEditor:name")}
+            aria-required
+            aria-invalid={nameMissing || undefined}
+            aria-describedby={nameMissing ? nameErrorId : undefined}
             autoFocus
             onChange={(event) => onChange({ name: event.target.value })}
             onKeyDown={onKeyDown}
@@ -351,102 +472,46 @@ function MateStep({
           <input
             className="new-mate__role"
             value={form.role}
-            placeholder={t("matesEditor:rolePlaceholder")}
+            placeholder={t("matesEditor:newRolePlaceholder")}
             maxLength={MATE_ROLE_MAX_LENGTH}
             aria-label={t("matesEditor:role")}
             onChange={(event) => onChange({ role: event.target.value })}
             onKeyDown={onKeyDown}
           />
+          {nameMissing ? (
+            <p id={nameErrorId} className="mate-sheet__error" role="alert">
+              {t("matesEditor:nameRequired")}
+            </p>
+          ) : null}
         </div>
       </div>
-      <MascotPicker mascot={form.mascot} onChange={(mascot) => onChange({ mascot })} large />
-      {templates.length > 0 || crew.length > 1 ? (
-        <div className="new-mate__templates" role="group" aria-label={t("matesEditor:orStartFrom")}>
-          <span className="new-mate__templates-label">{t("matesEditor:orStartFrom")}</span>
-          <div className="new-mate__template-row">
-            {templates.map((template) => (
-              <MateTemplateChip
-                key={template.name}
-                template={template}
-                chosen={form.name === template.name}
-                size="compact"
-                filled
-                onPick={() => onChange(applyMateTemplate(form, template))}
-              />
-            ))}
-            {crew.length > 1 ? (
-              <CapsuleButton
-                kind="normal"
-                compact
-                onClick={() =>
-                  useMateEditor.getState().openCreate({ template: MATE_EDITOR_CREW_TEMPLATE })
-                }
-              >
-                {/* The team's faces, a little stack of the mates it adds. */}
-                <span className="new-mate__crew-faces" aria-hidden>
-                  {crew.slice(0, 3).map((template) => (
-                    <MateMascot
-                      key={template.name}
-                      shape={template.mascot.shape}
-                      color={template.mascot.color}
-                      size={12}
-                      still
-                    />
-                  ))}
-                </span>
-                {t("matesEditor:crewChip", { count: crew.length })}
-              </CapsuleButton>
-            ) : null}
-          </div>
-        </div>
-      ) : null}
-    </>
-  );
-}
-
-function StartStep({
-  form,
-  projects,
-  instructions,
-  onAddInstructions,
-  onChange,
-  onEngine,
-}: {
-  readonly form: MateEditorForm;
-  readonly projects: ReturnType<typeof useMateProjects>;
-  readonly instructions: "closed" | "open" | "added";
-  readonly onAddInstructions: () => void;
-  readonly onChange: (patch: Partial<MateEditorForm>) => void;
-  readonly onEngine: (selection: MateEditorForm["modelSelection"]) => void;
-}) {
-  const { t } = useTranslation();
-  return (
-    <MateFieldRows>
-      <ProjectsField form={form} projects={projects} onChange={onChange} />
-      <EngineField
-        label={t("matesEditor:engineSection")}
-        selection={form.modelSelection}
-        onChange={onEngine}
-      />
-      <AutonomyField value={form.autonomy} onChange={(autonomy) => onChange({ autonomy })} />
-      {instructions !== "closed" ? (
-        <div className="new-mate__instructions">
-          <Textarea
-            autoFocus={instructions === "added"}
-            value={form.instructions}
-            maxLength={MATE_INSTRUCTIONS_MAX_LENGTH}
-            rows={4}
-            placeholder={t("matesEditor:instructionsPlaceholder")}
-            aria-label={t("matesEditor:instructions")}
-            onChange={(event) => onChange({ instructions: event.target.value })}
-          />
-        </div>
+      <MascotPicker mascot={form.mascot} onChange={(mascot) => onChange({ mascot })} />
+      <Field title={t("matesEditor:instructions")} hint={t("matesEditor:instructionsNewHint")}>
+        <Textarea
+          value={form.instructions}
+          maxLength={MATE_INSTRUCTIONS_MAX_LENGTH}
+          rows={3}
+          placeholder={t("matesEditor:instructionsPlaceholder")}
+          aria-label={t("matesEditor:instructions")}
+          onChange={(event) => onChange({ instructions: event.target.value })}
+        />
+      </Field>
+      <MateFieldRows>
+        <ProjectsField form={form} projects={projects} onChange={onChange} />
+        <EngineField
+          label={t("matesEditor:engineSection")}
+          selection={form.modelSelection}
+          onChange={onEngine}
+        />
+        <AutonomyField value={form.autonomy} onChange={(autonomy) => onChange({ autonomy })} />
+      </MateFieldRows>
+      {projectsMissing ? (
+        <p className="mate-sheet__error" role="alert">
+          {t("matesEditor:projectsRequired")}
+        </p>
       ) : (
-        <button type="button" className="new-mate__add" onClick={onAddInstructions}>
-          <PlusIcon className="size-3.5" />
-          {t("matesEditor:addInstructions")}
-        </button>
+        <p className="m-0 text-ui-sm text-muted-foreground">{t("matesEditor:startHint")}</p>
       )}
-    </MateFieldRows>
+    </>
   );
 }

@@ -19,14 +19,15 @@
 //          button. Rows and tiles take the main sidebar's row styles (sidebarRowStyles.ts) and
 //          hover strip (RowHoverActions); another computer's name is its meta chip
 //          (SidebarMetaChip), the "Needs you" label the sidebar's section label
-//          (SidebarSectionLabel). New mate is the + beside the title; the foot shows Stop all (the
-//          composer's stop button and how much runs) only while there is something to stop. While
-//          the mates load it shows placeholder rows; a failed load offers Retry.
+//          (SidebarSectionLabel). New mate is the + beside the title; the foot is one row that
+//          opens Settings › Connectors on this computer, reading "MCP connected" only while a
+//          connector is connected. While the mates load it shows placeholder rows; a failed load
+//          offers Retry.
 // Layer: SynMate UI (rendered by Sidebar while the SynMate route is active)
 // Exports: MatesSidebar
 
 import type { Mate, ContextMenuItem } from "@synara/contracts";
-import { useLocation, useSearch } from "@tanstack/react-router";
+import { useLocation, useNavigate, useSearch } from "@tanstack/react-router";
 import {
   memo,
   useCallback,
@@ -70,20 +71,13 @@ import {
   sidebarMateOrder,
 } from "~/mates/remoteMates.logic";
 import { isMateUnread, latestMateReplyAt } from "~/mates/mateUnread.logic";
-import {
-  askToRemoveMate,
-  askToStopAllMates,
-  setMatePinned,
-  setMateUnread,
-  stopMates,
-} from "~/mates/matesActions";
+import { askToRemoveMate, setMatePinned, setMateUnread, stopMates } from "~/mates/matesActions";
 import {
   delegationBrief,
   orderedMates,
   selectedMate,
   sidebarRowLine,
   sidebarRowMark,
-  matesRunningCount,
   tasksForMate,
 } from "~/mates/matesState.logic";
 import { retryMatesLoad, useMatesStore } from "~/mates/matesStore";
@@ -96,9 +90,7 @@ import { SidebarSectionLabel } from "../../SidebarListSection";
 import { SidebarMetaChipStack } from "../../SidebarMetaChip";
 import { SidebarPanelTitle } from "../../SidebarPanelTitle";
 import { SidebarUnreadCompletionGlyph } from "../../SidebarStatusTrailingGlyph";
-import { ComposerStopButton } from "../../chat/ComposerStopButton";
 import { Badge } from "../../ui/badge";
-import { Button } from "../../ui/button";
 import { Skeleton } from "../../ui/skeleton";
 import { StatusDot } from "../../ui/status-chip";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../ui/tooltip";
@@ -864,7 +856,6 @@ export function MatesSidebar() {
   const sessions = useWorkspaceSessions();
   const order = useMemo(() => sidebarMateOrder(data.mates, sessions), [data.mates, sessions]);
   const remoteTiles = order.tiles.filter(isRemote);
-  const running = matesRunningCount(data);
   const clockMs = useNowMs(order.rows.length > 0, ROW_CLOCK_MS);
   const now = Math.floor(clockMs / ROW_CLOCK_MS) * ROW_CLOCK_MS;
   const renderRow = (entry: SidebarMateEntry) =>
@@ -887,8 +878,12 @@ export function MatesSidebar() {
     );
 
   let body: ReactNode;
-  if (status === "subscription_required") {
-    body = <p className="conversations__none">{t("mates:altoSidebarNote")}</p>;
+  if (status === "subscription_required" || status === "sign_in_required") {
+    body = (
+      <p className="conversations__none">
+        {status === "sign_in_required" ? t("mates:hostSignIn") : t("mates:altoSidebarNote")}
+      </p>
+    );
   } else if (status === "unavailable") {
     body = <p className="conversations__none">{t("mates:unavailable")}</p>;
   } else if (status === "error" && data.mates.length === 0) {
@@ -971,23 +966,6 @@ export function MatesSidebar() {
             <Icon name="arrow-down" size="sm" />
             {t("mates:moreUnreads")}
           </button>
-        ) : null}
-        {running > 0 ? (
-          <footer className="sidebar__foot">
-            {/* The composer's own stop button, then how much runs; the whole row asks first. */}
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-auto gap-2 py-1 ps-1"
-              onClick={askToStopAllMates}
-            >
-              <ComposerStopButton render={<span />} aria-hidden tabIndex={-1} />
-              <span>{t("mates:stopAll")}</span>
-              <span className="text-muted-foreground">
-                {t("mates:stopAllRunning", { count: running })}
-              </span>
-            </Button>
-          </footer>
         ) : null}
       </>
     );

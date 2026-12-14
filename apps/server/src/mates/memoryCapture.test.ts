@@ -63,7 +63,22 @@ describe("planMemoryCapture", () => {
   const pending = (count: number) =>
     Array.from({ length: count }, (_, index) => message(`m${index}`, `text ${index}`, 10_000));
 
-  it("waits while fewer than 3 messages are new", () => {
+  it("reviews a single explicit standing preference after quiet, never based on a question or secret", () => {
+    const plan = (text: string, turnRunning = false) =>
+      planMemoryCapture({
+        pending: [message("m1", text)],
+        lastActivityMs: NOW - MEMORY_CAPTURE_QUIET_MS,
+        nowMs: NOW,
+        turnRunning,
+      }).kind;
+    expect(plan("Ricorda per le prossime review di mostrarmi i test")).toBe("review");
+    expect(plan("I prefer concise reviews")).toBe("review");
+    expect(plan("Remember that tests come first", true)).toBe("wait");
+    expect(plan("Ricorda che password: example")).toBe("wait");
+    expect(plan("What do you remember about me?")).toBe("wait");
+  });
+
+  it("waits while fewer than 3 ordinary messages are new", () => {
     expect(
       planMemoryCapture({ pending: pending(2), lastActivityMs: 0, turnRunning: false, nowMs: NOW }),
     ).toEqual({ kind: "wait" });

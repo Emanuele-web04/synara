@@ -69,8 +69,9 @@ export function coordinatorStatusFromGoal(
   configured: boolean,
   goalStatus: ProjectGoalStatus | null,
   thread?: GroupThreadStateThread | null,
+  hubPaused = false,
 ): ProjectAgentOverview["coordinatorStatus"] {
-  return resolveGroupCoordinatorStatus({ configured, goalStatus, thread });
+  return resolveGroupCoordinatorStatus({ configured, goalStatus, thread, hubPaused });
 }
 
 export function projectAgentSummariesForPrincipal<T extends { readonly projectId: ProjectId }>(
