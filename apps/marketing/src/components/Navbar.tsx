@@ -9,7 +9,10 @@ import MobileNav from "@/components/MobileNav";
 export default async function Navbar() {
   const stars = await getStars();
   return (
-    <nav aria-label="Primary navigation" className="relative w-full px-4 py-4 sm:px-6">
+    <nav
+      aria-label="Primary navigation"
+      className="sticky top-0 z-40 w-full bg-[var(--page-bg)] px-4 py-4 sm:px-6"
+    >
       <div className="mx-auto flex h-9 max-w-6xl items-center justify-between gap-2 sm:gap-6">
         <Link
           href="/"
