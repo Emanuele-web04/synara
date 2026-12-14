@@ -292,7 +292,10 @@ it("stacks a wide table into labeled rows when the visual is narrow", async () =
       {
         type: "table",
         columns: [{ label: "Change" }, { label: "Before" }, { label: "After" }],
-        rows: [["#2614 · Desktop close", "~270 ms macOS hide fade", "Instant hide"]],
+        rows: [
+          ["#2614 · Desktop close", "270 ms macOS hide fade", "Instant hide"],
+          ["#2688 · Working set", "80 ms before", "Lower allocation"],
+        ],
       },
     ],
   };
@@ -300,9 +303,10 @@ it("stacks a wide table into labeled rows when the visual is narrow", async () =
   await expect.element(narrow.screen.getByText("Instant hide")).toBeVisible();
   const cell = narrow.screen.getByText("Instant hide").element();
   expect(getComputedStyle(cell, "::before").content).toBe('"After"');
-  expect(document.querySelector("thead")!.getBoundingClientRect().height).toBeLessThanOrEqual(1);
-  // Sorting stays reachable by name even with the header row visually hidden.
-  expect(narrow.screen.getByRole("button", { name: "Before" }).query()).not.toBeNull();
+  const sort = narrow.screen.getByRole("button", { name: "Before" });
+  await expect.element(sort).toBeVisible();
+  await userEvent.click(sort);
+  await expect.poll(() => document.querySelector("tbody tr")?.textContent).toContain("#2688");
   await unmountBlocks();
 
   const wide = await mountBlocks(spec, vi.fn(), undefined, 640);
@@ -404,6 +408,37 @@ it("expands the visual into a dialog and closes it", async () => {
   expect(dialog.getByRole("button", { name: /Ship it/ }).query()).toBeNull();
   await userEvent.keyboard("{Escape}");
   await expect.poll(() => screen.getByRole("dialog").query()).toBeNull();
+});
+
+it("shares edits between the expanded panel and the inline visual", async () => {
+  const { screen } = await mountBlocks({
+    blocks: [
+      {
+        type: "calculator",
+        inputs: [{ id: "people", label: "People", value: 3 }],
+        outputs: [{ label: "Each", formula: "90 / people", prefix: "$", decimals: 2 }],
+      },
+      { type: "list", style: "checklist", items: [{ title: "Check totals" }] },
+    ],
+  });
+  await expect.element(screen.getByText("$30.00")).toBeVisible();
+  const inlinePeople = screen.getByLabelText("People");
+  await userEvent.clear(inlinePeople);
+  await userEvent.type(inlinePeople, "5");
+  await userEvent.click(screen.getByRole("button", { name: "Expand" }));
+
+  const dialog = screen.getByRole("dialog");
+  await expect.element(dialog.getByText("$18.00")).toBeVisible();
+  const expandedPeople = dialog.getByLabelText("People");
+  await userEvent.clear(expandedPeople);
+  await userEvent.type(expandedPeople, "4");
+  await userEvent.click(dialog.getByRole("checkbox", { name: "Check totals" }));
+  await expect.element(dialog.getByText("$22.50")).toBeVisible();
+
+  await userEvent.keyboard("{Escape}");
+  await expect.poll(() => dialog.query()).toBeNull();
+  await expect.element(screen.getByText("$22.50")).toBeVisible();
+  await expect.element(screen.getByRole("checkbox", { name: "Check totals" })).toBeChecked();
 });
 
 it("keeps a near-total drop from rounding to -100%", async () => {

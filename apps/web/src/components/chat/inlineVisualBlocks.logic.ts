@@ -9,7 +9,7 @@
 
 import { InlineVisualSpec, type InlineVisualBlock } from "@synara/contracts";
 import { Schema } from "effect";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useState, useSyncExternalStore } from "react";
 import { getFormatLocale } from "~/i18n";
 
 const decodeSpec = Schema.decodeUnknownOption(Schema.fromJsonString(InlineVisualSpec));
@@ -270,7 +270,12 @@ function blockMarkdown(block: InlineVisualBlock, labels: InlineVisualExportLabel
       return titled(
         block.title === undefined ? undefined : withUnit(block.title, block.unit),
         markdownTable(
-          ["", ...block.series.map((series) => series.name)],
+          [
+            "",
+            ...block.series.map((series) =>
+              block.title === undefined ? withUnit(series.name, block.unit) : series.name,
+            ),
+          ],
           block.labels.map((label, index) => [
             label,
             ...block.series.map((series) => series.values[index] ?? null),
@@ -367,17 +372,18 @@ export function inlineVisualToMarkdown(
     .join("\n\n");
 }
 
-// Reader choices (tab, ticks, inputs, sort) by visual and block. The list can
-// unmount a row that scrolls away; the reader expects the visual unchanged when
-// it comes back. Bounded: the oldest entries go first.
+// Inline and expanded panels share reader state by visual and block. Keep
+// recent values for transcript rows that unmount while scrolling.
 const READER_STATE_MAX = 2_000;
 const readerState = new Map<string, unknown>();
+const readerListeners = new Map<string, Set<() => void>>();
 
-function rememberReaderState(key: string, value: unknown): void {
-  readerState.delete(key);
-  readerState.set(key, value);
-  while (readerState.size > READER_STATE_MAX) {
-    readerState.delete(readerState.keys().next().value!);
+function pruneReaderState(): void {
+  if (readerState.size <= READER_STATE_MAX) return;
+  for (const key of readerState.keys()) {
+    if (readerListeners.has(key)) continue;
+    readerState.delete(key);
+    if (readerState.size <= READER_STATE_MAX) return;
   }
 }
 
@@ -385,24 +391,37 @@ export function useInlineVisualState<T>(
   key: string,
   initial: T | (() => T),
 ): readonly [T, (next: T | ((previous: T) => T)) => void] {
-  const [value, setValue] = useState<T>(() =>
-    readerState.has(key)
-      ? (readerState.get(key) as T)
-      : typeof initial === "function"
-        ? (initial as () => T)()
-        : initial,
+  const [fallback] = useState(initial);
+  const getSnapshot = useCallback(
+    () => (readerState.has(key) ? (readerState.get(key) as T) : fallback),
+    [key, fallback],
   );
-  // Only `update` changes the value, so this tracks it exactly and keeps the updater pure.
-  const latestRef = useRef(value);
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      const listeners = readerListeners.get(key) ?? new Set<() => void>();
+      listeners.add(listener);
+      readerListeners.set(key, listeners);
+      return () => {
+        listeners.delete(listener);
+        if (listeners.size === 0) {
+          readerListeners.delete(key);
+          pruneReaderState();
+        }
+      };
+    },
+    [key],
+  );
+  const value = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
   const update = useCallback(
     (next: T | ((previous: T) => T)) => {
       const resolved =
-        typeof next === "function" ? (next as (previous: T) => T)(latestRef.current) : next;
-      latestRef.current = resolved;
-      rememberReaderState(key, resolved);
-      setValue(() => resolved);
+        typeof next === "function" ? (next as (previous: T) => T)(getSnapshot()) : next;
+      readerState.delete(key);
+      readerState.set(key, resolved);
+      pruneReaderState();
+      readerListeners.get(key)?.forEach((listener) => listener());
     },
-    [key],
+    [key, getSnapshot],
   );
   return [value, update] as const;
 }

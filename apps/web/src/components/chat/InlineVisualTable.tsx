@@ -88,8 +88,13 @@ export function InlineVisualTable({
             stacked("@max-lg/visual:block"),
           )}
         >
-          <thead role="rowgroup" className={stacked("@max-lg/visual:sr-only")}>
-            <tr role="row">
+          <thead role="rowgroup" className={stacked("@max-lg/visual:block")}>
+            <tr
+              role="row"
+              className={stacked(
+                "@max-lg/visual:flex @max-lg/visual:flex-wrap @max-lg/visual:gap-x-4 @max-lg/visual:gap-y-1 @max-lg/visual:border-b @max-lg/visual:border-(--rule) @max-lg/visual:pb-2",
+              )}
+            >
               {block.columns.map((column, index) => {
                 const active = sort?.column === index ? sort.direction : null;
                 return (
@@ -104,6 +109,7 @@ export function InlineVisualTable({
                       "border-b border-[var(--rule)] p-0 pb-2 align-bottom font-medium text-muted-foreground",
                       numeric[index] ? "text-right" : cn("text-left", textMinWidth),
                       index > 0 && "ps-4",
+                      stacked("@max-lg/visual:min-w-0 @max-lg/visual:border-0 @max-lg/visual:p-0"),
                     )}
                   >
                     <button

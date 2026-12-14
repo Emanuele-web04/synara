@@ -75,6 +75,25 @@ describe("barDomains", () => {
 });
 
 describe("inlineVisualToMarkdown", () => {
+  it("includes the unit in the series header when a line chart has no title", () => {
+    const markdown = inlineVisualToMarkdown(
+      {
+        blocks: [
+          {
+            type: "line-chart",
+            unit: "ms",
+            labels: ["Before", "After"],
+            series: [{ name: "Latency", values: [120, 80] }],
+          },
+        ],
+      },
+      "Latency comparison",
+      { before: "Before", after: "After", value: "Value", change: "Change" },
+    );
+    expect(markdown).toContain("|  | Latency (ms) |");
+    expect(markdown).toContain("| Before | 120 |");
+  });
+
   it("exports the visual's data as Markdown tables and lists, without follow-up choices", () => {
     const labels = { before: "Before", after: "After", value: "Value", change: "Change" };
     const markdown = inlineVisualToMarkdown(
