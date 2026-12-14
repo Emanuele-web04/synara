@@ -1174,7 +1174,7 @@ input {
    thumb in/out smoothly while scrolling or hovering the scrollbar edge/thumb. */
 @property --chat-scrollbar-alpha {
   syntax: "<number>";
-  inherits: true;
+  inherits: false;
   initial-value: 0;
 }
 

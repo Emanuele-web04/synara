@@ -35,7 +35,9 @@ export function useArtifactPage(
       return { html: result.html, title: result.title };
     },
     enabled: enabled && !local && (granted || !!access?.signedIn),
-    gcTime: 0,
+    // Scope key already isolates accounts/revisions; keep rendered HTML warm
+    // across viewport scrolls instead of refetching & retranspiling every pass.
+    gcTime: 5 * 60_000,
     staleTime: Infinity,
     retry: false,
   });

@@ -36,8 +36,8 @@ export type RailItemId = RailPanelItemId | RailRouteItemId;
 
 /**
  * Rail items the user orders and hides from Customize. Settings stays pinned at the bottom.
- * Hubs ("studio") is shown by default like the rest; see HUBS_RAIL_DEFAULT_MIGRATION_STORAGE_KEY
- * for settings saved while it started hidden.
+ * Secondary workspaces start hidden in Customize (`DEFAULT_HIDDEN_RAIL_ITEMS`) so the default
+ * rail stays focused on primary surfaces.
  */
 export const RAIL_ORDERABLE_ITEM_IDS = [
   "home",
@@ -53,7 +53,13 @@ export const RAIL_ORDERABLE_ITEM_IDS = [
   "mates",
 ] as const;
 export type RailOrderableItemId = (typeof RAIL_ORDERABLE_ITEM_IDS)[number];
-export const DEFAULT_HIDDEN_RAIL_ITEMS: readonly RailOrderableItemId[] = [];
+export const DEFAULT_HIDDEN_RAIL_ITEMS: readonly RailOrderableItemId[] = [
+  "spaces",
+  "kanban",
+  "pullRequests",
+  "automations",
+  "studio",
+];
 
 const RAIL_ORDERABLE_ITEM_ID_SET: ReadonlySet<string> = new Set(RAIL_ORDERABLE_ITEM_IDS);
 

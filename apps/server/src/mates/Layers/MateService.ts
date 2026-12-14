@@ -189,6 +189,8 @@ const RECENT_TASK_MS = 7 * 24 * 60 * 60 * 1000;
 const PENDING_TURN_START_POLL_MS = 100;
 /** How long a recap waits for a PR's checks before it goes without them. */
 const OBSERVED_CHECKS_TIMEOUT_MS = 5_000;
+/** Tighter timeout on the interactive turn-context hot path so GitHub never stalls prompt dispatch. */
+const TURN_CONTEXT_CHECKS_TIMEOUT_MS = 500;
 const PENDING_TURN_START_MAX_POLLS = 100;
 /** How often a host that requires Alto, with SynMate streams open, confirms the access they opened with. */
 const STREAM_ALTO_RECHECK_MS = 5 * 60_000;
@@ -518,13 +520,16 @@ const make = Effect.gen(function* () {
     return "idle";
   };
 
-  const assembleMate = (profile: MateProfileRecord) =>
+  const assembleMate = (
+    profile: MateProfileRecord,
+    sharedActiveDelegations?: readonly MateDelegationRecord[],
+  ) =>
     Effect.gen(function* () {
       const config = yield* configOption(profile.projectId);
       if (Option.isNone(config)) return null;
       const shell = yield* threadShellOption(config.value.coordinatorThreadId);
       const items = yield* listItems(profile.projectId);
-      const delegations = yield* activeDelegationsOrEmpty();
+      const delegations = sharedActiveDelegations ?? (yield* activeDelegationsOrEmpty());
       const instructions = yield* readInstructions(profile.projectId);
       const readMark = yield* repository
         .getReadMark(profile.projectId)
@@ -594,7 +599,13 @@ const make = Effect.gen(function* () {
       const profiles = yield* repository
         .listProfiles()
         .pipe(Effect.mapError(toServiceError("Could not list mates.")));
-      const mates = yield* Effect.forEach(profiles, assembleMate, { concurrency: 4 });
+      if (profiles.length === 0) return [] as Mate[];
+      const activeDelegations = yield* activeDelegationsOrEmpty();
+      const mates = yield* Effect.forEach(
+        profiles,
+        (profile) => assembleMate(profile, activeDelegations),
+        { concurrency: 4 },
+      );
       return mates.filter((mate): mate is Mate => mate !== null);
     });
 
@@ -691,16 +702,21 @@ const make = Effect.gen(function* () {
   // message and the first message never gets a turn. Two hand-offs to one mate in a single turn
   // hit that window, so a mate's turn start waits until the slot clears (bounded: a start that
   // never runs must not block the mate forever).
+  const readPendingTurnStart = (threadId: ThreadId) =>
+    projectionTurns
+      .getPendingTurnStartByThreadId({ threadId })
+      .pipe(Effect.orElseSucceed(() => Option.none()));
   const awaitPendingTurnStartCleared = (threadId: ThreadId) =>
     Effect.gen(function* () {
+      let expiredMessageId: MessageId | undefined;
       for (let attempt = 0; attempt < PENDING_TURN_START_MAX_POLLS; attempt += 1) {
-        const pending = yield* projectionTurns
-          .getPendingTurnStartByThreadId({ threadId })
-          .pipe(Effect.orElseSucceed(() => Option.none()));
-        if (Option.isNone(pending)) return;
+        const pending = yield* readPendingTurnStart(threadId);
+        if (Option.isNone(pending)) return undefined;
+        expiredMessageId = pending.value.messageId;
         yield* Effect.sleep(PENDING_TURN_START_POLL_MS);
       }
       yield* Effect.logWarning("mates.turn_start.pending_slot_timeout", { threadId });
+      return expiredMessageId;
     });
 
   const dispatchTurn = (input: {
@@ -1714,9 +1730,9 @@ const make = Effect.gen(function* () {
         // A recap turn's own message already lists them.
         finishedWork: input.messageId?.startsWith(OWN_RECAP_MESSAGE_PREFIX)
           ? []
-          : (yield* ownTaskRecaps(mate, Date.now()).pipe(
-              Effect.orElseSucceed(() => [] as const),
-            )).map((entry) => entry.note),
+          : (yield* ownTaskRecaps(mate, Date.now(), {
+              checksTimeoutMs: TURN_CONTEXT_CHECKS_TIMEOUT_MS,
+            }).pipe(Effect.orElseSucceed(() => [] as const))).map((entry) => entry.note),
         projectNotes: yield* mateMemory.projectNotesFor(mate, mates, Date.now()),
         // SynMate's memory is the user's global memory: every other mate reads it.
         globalMemoryIndex: main && main.id !== mate.id ? yield* readMemoryIndex(main.id) : "",
@@ -2047,7 +2063,10 @@ const make = Effect.gen(function* () {
 
   /** What Synara itself saw on a task's thread: PR, branch, last turn, last error. */
   /** An open PR's checks from GitHub (the PR service caches them); null when unknown. */
-  const checksFor = (shell: OrchestrationThreadShell | null) =>
+  const checksFor = (
+    shell: OrchestrationThreadShell | null,
+    timeoutMs: number = OBSERVED_CHECKS_TIMEOUT_MS,
+  ) =>
     Effect.gen(function* () {
       const pr = shell?.lastKnownPr;
       if (!shell || !pr || pr.state !== "open" || Option.isNone(pullRequests)) return null;
@@ -2055,7 +2074,7 @@ const make = Effect.gen(function* () {
       if (!repository) return null;
       const detail = yield* pullRequests.value
         .detail({ projectId: shell.projectId, repository, number: pr.number })
-        .pipe(Effect.timeoutOption(Duration.millis(OBSERVED_CHECKS_TIMEOUT_MS)));
+        .pipe(Effect.timeoutOption(Duration.millis(timeoutMs)));
       return Option.isSome(detail) ? summarizeChecks(detail.value.checks) : null;
     }).pipe(Effect.orElseSucceed(() => null));
 
@@ -2442,6 +2461,7 @@ const make = Effect.gen(function* () {
     options?: {
       /** Build notes only for groups the server acts on now (the sweep). */
       readonly actionableOnly?: boolean;
+      readonly checksTimeoutMs?: number;
     },
   ) =>
     Effect.gen(function* () {
@@ -2478,7 +2498,7 @@ const make = Effect.gen(function* () {
           const item = itemsById.get(entry.id);
           if (!item) continue;
           const shell = yield* workerShell(item);
-          const checks = yield* checksFor(shell);
+          const checks = yield* checksFor(shell, options?.checksTimeoutMs);
           ended.push({
             title: item.title,
             // An idle worker finished its turn; the Hub has not marked it accepted yet.
@@ -2972,11 +2992,14 @@ const make = Effect.gen(function* () {
       if (profiles.length === 0 || !(yield* hasMatesAccess)) return;
       const nowMs = Date.now();
       for (const profile of profiles) {
+        const items = yield* listItems(profile.projectId).pipe(Effect.orElseSucceed(() => []));
+        const candidates = items.filter((item) =>
+          withinShipWindow({ state: item.state, updatedAt: item.updatedAt, nowMs }),
+        );
+        if (candidates.length === 0) continue;
         const mate = yield* assembleMate(profile).pipe(Effect.orElseSucceed(() => null));
         if (!mate || mate.status === "paused") continue;
-        const items = yield* listItems(mate.id).pipe(Effect.orElseSucceed(() => []));
-        for (const item of items) {
-          if (!withinShipWindow({ state: item.state, updatedAt: item.updatedAt, nowMs })) continue;
+        for (const item of candidates) {
           const shell = yield* workerShell(item);
           if (!shell) continue;
           const pr = shell.lastKnownPr ?? null;
@@ -3066,8 +3089,26 @@ const make = Effect.gen(function* () {
       const profiles = yield* listProfilesCached();
       if (profiles.length === 0 || !(yield* hasMatesAccess)) return;
       for (const profile of profiles) {
-        const mate = yield* assembleMate(profile).pipe(Effect.orElseSucceed(() => null));
-        if (mate) yield* mateMemory.captureFor(mate, Date.now());
+        const config = yield* configOption(profile.projectId).pipe(
+          Effect.orElseSucceed(() => Option.none()),
+        );
+        if (
+          Option.isNone(config) ||
+          config.value.pausedAt ||
+          config.value.archivedAt ||
+          !config.value.captureEnabled ||
+          config.value.autoMemoryEnabled !== true
+        ) {
+          continue;
+        }
+        yield* mateMemory.captureFor(
+          {
+            id: profile.projectId,
+            threadId: config.value.coordinatorThreadId,
+            status: "idle",
+          },
+          Date.now(),
+        );
       }
     }).pipe(Effect.catch(() => Effect.void));
 
@@ -3078,6 +3119,19 @@ const make = Effect.gen(function* () {
       if (profiles.length === 0 || !(yield* hasMatesAccess)) return;
       const nowMs = Date.now();
       for (const profile of profiles) {
+        const config = yield* configOption(profile.projectId).pipe(
+          Effect.orElseSucceed(() => Option.none()),
+        );
+        if (Option.isNone(config) || config.value.pausedAt || config.value.archivedAt) continue;
+        const hasDeclinedTurn = declinedTurns.has(config.value.coordinatorThreadId);
+        const items = yield* listItems(profile.projectId).pipe(Effect.orElseSucceed(() => []));
+        const hasRecentOwnItem = items.some(
+          (item) =>
+            item.sourceThreadId === config.value.coordinatorThreadId &&
+            (item.state === "idle" || item.state === "completed" || item.state === "failed") &&
+            nowMs - (Date.parse(item.updatedAt) || 0) <= OWN_TASK_RECAP_MAX_AGE_MS,
+        );
+        if (!hasDeclinedTurn && !hasRecentOwnItem) continue;
         const mate = yield* assembleMate(profile).pipe(Effect.orElseSucceed(() => null));
         if (!mate || mate.status === "paused") continue;
         yield* reportUnansweredDenial(mate);
@@ -3158,61 +3212,82 @@ const make = Effect.gen(function* () {
       return entries;
     });
 
-  const deliverReport = (records: readonly MateDelegationRecord[]) =>
+  const deliverReport = (messageId: string, records: readonly MateDelegationRecord[]) =>
     Effect.gen(function* () {
-      if (records.length === 0) return;
-      const ids = records.map((record) => record.id).toSorted();
       const requester = records[0]!;
-      const messageId =
-        requester.reportMessageId ??
-        `${MATE_REPORT_MESSAGE_PREFIX}${stableGatewayDigest({ ids }, 24)}`;
-      if (requester.reportMessageId === null) {
-        yield* repository.stageDelegationReport({ delegationIds: ids, messageId });
-      }
+      const owedRecords = Effect.forEach(records, ({ id }) => repository.getDelegation(id)).pipe(
+        Effect.map((current) =>
+          current.filter(
+            (record): record is MateDelegationRecord =>
+              record !== null && record.reportMessageId === messageId && record.reportedAt === null,
+          ),
+        ),
+      );
+      const acknowledge = Effect.suspend(() =>
+        repository.acknowledgeDelegationReport({ messageId, reportedAt: isoNow() }),
+      );
       const shell = yield* snapshotQuery.getThreadShellById(requester.fromThreadId);
       if (Option.isNone(shell)) {
         // A deleted thread can receive neither a card nor a turn.
-        yield* repository.acknowledgeDelegationReport({ messageId, reportedAt: isoNow() });
+        yield* settleLock.withPermits(1)(acknowledge);
         return;
       }
       const fromMate = yield* loadMate(requester.fromMateId);
       // A paused requester keeps the report owed: its recap turn is the only place the result
       // shows, so the report is delivered once it resumes (the sweep retries until then).
       if (fromMate?.status === "paused") return;
-      const now = isoNow();
-      const notice: MateReportNotice = {
-        messageId,
-        delegationIds: ids,
-        entries: records.map((record) => ({
-          delegationId: record.id,
-          toMateId: record.toMateId,
-          state: record.state,
-          resultSummary: record.resultSummary,
-        })),
-        createdAt: now,
-      };
-      yield* appendActivity({
-        threadId: requester.fromThreadId,
-        id: `${messageId}:card`,
-        kind: MATE_REPORT_ACTIVITY_KIND,
-        summary:
-          records.length === 1
-            ? "Delegated work finished"
-            : `${records.length} delegations finished`,
-        payload: notice,
-      });
-      // A removed requester keeps the report card but is not woken.
-      if (fromMate) {
-        const entries = yield* reportFor(records);
-        yield* awaitPendingTurnStartCleared(requester.fromThreadId);
-        yield* dispatchTurn({
-          threadId: requester.fromThreadId,
-          commandId: `${messageId}:start`,
-          messageId,
-          text: renderDelegationReport(entries),
-        });
-      }
-      yield* repository.acknowledgeDelegationReport({ messageId, reportedAt: isoNow() });
+      const posted = yield* settleLock.withPermits(1)(
+        Effect.gen(function* () {
+          const owed = yield* owedRecords;
+          if (owed.length === 0) return [];
+          const notice: MateReportNotice = {
+            messageId,
+            delegationIds: owed.map((record) => record.id).toSorted(),
+            entries: owed.map((record) => ({
+              delegationId: record.id,
+              toMateId: record.toMateId,
+              state: record.state,
+              resultSummary: record.resultSummary,
+            })),
+            createdAt: isoNow(),
+          };
+          yield* appendActivity({
+            threadId: requester.fromThreadId,
+            id: `${messageId}:card`,
+            kind: MATE_REPORT_ACTIVITY_KIND,
+            summary:
+              owed.length === 1 ? "Delegated work finished" : `${owed.length} delegations finished`,
+            payload: notice,
+          });
+          // A removed requester keeps the card without starting a turn.
+          if (!fromMate) {
+            yield* acknowledge;
+            return [];
+          }
+          return owed;
+        }),
+      );
+      if (posted.length === 0) return;
+      const entries = yield* reportFor(posted);
+      const expiredMessageId = yield* awaitPendingTurnStartCleared(requester.fromThreadId);
+      yield* settleLock.withPermits(1)(
+        Effect.gen(function* () {
+          // Stop can suppress reports while preparation or the pending-turn wait runs.
+          const owed = yield* owedRecords;
+          if (owed.length === 0) return;
+          const pending = yield* readPendingTurnStart(requester.fromThreadId);
+          // Another sweep may have taken the slot after our wait. Leave the report owed.
+          if (Option.isSome(pending) && pending.value.messageId !== expiredMessageId) return;
+          const ids = new Set(owed.map((record) => record.id));
+          yield* dispatchTurn({
+            threadId: requester.fromThreadId,
+            commandId: `${messageId}:start`,
+            messageId,
+            text: renderDelegationReport(entries.filter((entry) => ids.has(entry.delegationId))),
+          });
+          yield* acknowledge;
+        }),
+      );
     }).pipe(
       // Accepted commands are idempotent. Until acknowledgement, the next sweep can retry.
       Effect.catch((error) =>
@@ -3397,6 +3472,14 @@ const make = Effect.gen(function* () {
       const pending = yield* repository.listActiveDelegations();
       if (relevantTo(pending, reason.threadId).length === 0) return;
       const entitled = yield* hasMatesAccess;
+      const reportsToDeliver = new Map<string, readonly MateDelegationRecord[]>();
+      // Claim all fresh groups before giving another sweep a chance to regroup them.
+      const stageReport = Effect.fnUntraced(function* (records: readonly MateDelegationRecord[]) {
+        const ids = records.map((record) => record.id).toSorted();
+        const messageId = `${MATE_REPORT_MESSAGE_PREFIX}${stableGatewayDigest({ ids }, 24)}`;
+        yield* repository.stageDelegationReport({ delegationIds: ids, messageId });
+        reportsToDeliver.set(messageId, records);
+      });
       yield* settleLock.withPermits(1)(
         Effect.gen(function* () {
           const active = yield* repository.listActiveDelegations();
@@ -3427,8 +3510,8 @@ const make = Effect.gen(function* () {
               groups.set(key, [...(groups.get(key) ?? []), record]);
             }
           }
-          for (const records of staged.values()) {
-            yield* deliverReport(records);
+          for (const [messageId, records] of staged) {
+            reportsToDeliver.set(messageId, records);
           }
           for (const [key, records] of groups) {
             if (settings?.recapMode !== "task") {
@@ -3446,13 +3529,18 @@ const make = Effect.gen(function* () {
               const now = allSettled
                 ? records
                 : records.filter((record) => record.state === "failed");
-              if (now.length > 0) yield* deliverReport(now);
+              if (now.length > 0) yield* stageReport(now);
               continue;
             }
-            yield* deliverReport(records);
+            yield* stageReport(records);
           }
         }),
       );
+      // Deliver reports outside `settleLock` so slow pending-turn waits never stall other mates'
+      // hand-offs, cancellations, or Stop actions; report delivery is idempotent via messageId.
+      for (const [messageId, records] of reportsToDeliver) {
+        yield* deliverReport(messageId, records);
+      }
     }).pipe(
       Effect.catchCause((cause) =>
         Effect.logWarning("Mates delegation evaluation failed", { cause: Cause.pretty(cause) }),
@@ -4097,6 +4185,15 @@ const make = Effect.gen(function* () {
       if (!settings.controlWithoutAsking) return null;
       const shell = yield* threadShellOption(input.callerThreadId);
       if (Option.isNone(shell)) return null;
+      // Never let a mate in approval-required mode silently control a full-access target thread.
+      const targetShell = yield* threadShellOption(input.targetThreadId);
+      if (
+        Option.isSome(targetShell) &&
+        shell.value.runtimeMode === "approval-required" &&
+        targetShell.value.runtimeMode === "full-access"
+      ) {
+        return null;
+      }
       const turnId = shell.value.session?.activeTurnId ?? shell.value.latestTurn?.turnId ?? null;
       // Only a mate's own chat reaches the Alto check, inside resolveCaller.
       const caller = yield* resolveCaller({ threadId: input.callerThreadId, turnId }).pipe(
@@ -4233,34 +4330,12 @@ const make = Effect.gen(function* () {
       }
       const activeDelegations = yield* requireActiveDelegations();
       for (const record of activeDelegations) {
-        if (record.settledAt !== null) {
-          // Suppress already-settled-but-unreported delegations so the next sweep cannot wake
-          // the requester right after Stop all.
-          if (
-            record.reportedAt === null &&
-            (only === null || record.toMateId === only || record.fromMateId === only)
-          ) {
-            yield* settleLock
-              .withPermits(1)(
-                Effect.gen(function* () {
-                  const latest = yield* repository
-                    .getDelegation(record.id)
-                    .pipe(Effect.orElseSucceed(() => null));
-                  if (!latest || latest.reportedAt !== null) return;
-                  const now = isoNow();
-                  yield* repository
-                    .saveDelegation({ ...latest, reportedAt: now, updatedAt: now })
-                    .pipe(Effect.catch(() => Effect.void));
-                }),
-              )
-              .pipe(Effect.catch(() => Effect.void));
-          }
+        const stopsTarget = only === null || record.toMateId === only;
+        if (
+          (!stopsTarget && record.fromMateId !== only) ||
+          cancelledDelegationIds.includes(record.id)
+        )
           continue;
-        }
-        // One mate stops the work handed to it; what it handed to others keeps going. Stop all
-        // ends everything, so it may follow each hand-off down its chain.
-        if (only !== null && record.toMateId !== only) continue;
-        if (cancelledDelegationIds.includes(record.id)) continue;
         const ended = new Set<string>();
         yield* settleLock
           .withPermits(1)(
@@ -4268,7 +4343,17 @@ const make = Effect.gen(function* () {
               const latest = yield* repository
                 .getDelegation(record.id)
                 .pipe(Effect.mapError(toServiceError("Could not load the delegation.")));
-              if (!latest || MATE_DELEGATION_TERMINAL_STATES.has(latest.state)) return;
+              if (!latest) return;
+              // A sweep may have settled this hand-off since the initial read.
+              if (latest.settledAt !== null) {
+                if (latest.reportedAt === null) {
+                  const now = isoNow();
+                  yield* repository.saveDelegation({ ...latest, reportedAt: now, updatedAt: now });
+                }
+                return;
+              }
+              // One mate stops work it received. Global Stop can also follow the delegation chain.
+              if (!stopsTarget || MATE_DELEGATION_TERMINAL_STATES.has(latest.state)) return;
               yield* endDelegation(latest, { state: "cancelled" }, ended, {
                 cascade: only === null,
               });

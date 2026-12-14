@@ -114,6 +114,20 @@ describe("matesGate on the shared Pro decision", () => {
     expect(await check).toBe(true);
   });
 
+  it("waits for a billing read in flight, so a cancellation denies the next request", async () => {
+    const monitor = fakeMonitor(PRO);
+    const finish = monitor.read(LOCKED);
+    let answered = false;
+    const check = checkServerAltoAccess().then((granted) => {
+      answered = true;
+      return granted;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(answered).toBe(false);
+    finish();
+    expect(await check).toBe(false);
+  });
+
   it("a slow verification supersedes an earlier denial, regardless of renewal", async () => {
     const monitor = fakeMonitor(LOCKED);
     const finish = monitor.read(PRO);
