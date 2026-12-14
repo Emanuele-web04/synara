@@ -48,24 +48,30 @@ export interface ChatIndexSearch {
 }
 
 function useSpaceLanding() {
-  const activeSpaceId = useSpaceFilter(useSpacesEnabled());
+  const enabled = useSpacesEnabled();
+  const activeSpaceId = useSpaceFilter(enabled);
+  const pending = useSpacesUiStore((state) => state.pendingActiveSpace?.spaceId);
   const requestedSpace = Route.useSearch({ select: (search) => search.space });
-  const landingSpaceId = requestedSpace ? activeSpaceId : undefined;
   const historySpaceId = useStore((state) => {
-    if (landingSpaceId === undefined) return undefined;
+    if (!enabled || !requestedSpace) return undefined;
     if (requestedSpace === VOID_SPACE_KEY) return null;
+    if (requestedSpace === pending) return pending;
     return state.spaces.find((space) => space.id === requestedSpace)?.id;
   });
+  // The setup page has a destination even when the sidebar shows every project.
+  const filtered = activeSpaceId !== undefined;
+  const landingSpaceId = requestedSpace && filtered ? activeSpaceId : historySpaceId;
   // History changes the URL without a switcher click. Only sync on a new destination,
   // never when a click changes the live selection ahead of navigation.
   useEffect(() => {
     if (historySpaceId === undefined) return;
     const selection = useSpacesUiStore.getState();
-    if (selection.activeSpaceId !== historySpaceId) selection.setActiveSpaceId(historySpaceId);
+    if (!selection.allProjects && selection.activeSpaceId !== historySpaceId)
+      selection.setActiveSpaceId(historySpaceId);
   }, [historySpaceId]);
   return {
     landingSpaceId,
-    syncing: historySpaceId !== undefined && historySpaceId !== activeSpaceId,
+    syncing: filtered && historySpaceId !== undefined && historySpaceId !== activeSpaceId,
   };
 }
 

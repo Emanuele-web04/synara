@@ -81,7 +81,11 @@ interface SpacesUiState extends PersistedSpacesUiState {
   pendingActiveSpace: { spaceId: SpaceId; minSequence: number } | null;
   setAllProjects: () => void;
   setActiveSpaceId: (spaceId: SpaceId | null) => void;
-  setOptimisticActiveSpaceId: (spaceId: SpaceId, minSequence: number) => void;
+  setOptimisticActiveSpaceId: (
+    spaceId: SpaceId,
+    minSequence: number,
+    allProjects?: boolean,
+  ) => void;
   rememberThread: (spaceId: SpaceId | null, threadId: ThreadId, environmentId?: string) => void;
   rememberProject: (spaceId: SpaceId | null, projectId: ProjectId) => void;
   getLastThreadId: (spaceId: SpaceId | null) => ThreadId | null;
@@ -107,11 +111,13 @@ export const useSpacesUiStore = create<SpacesUiState>((set, get) => ({
     set({ allProjects: false, activeSpaceId, pendingActiveSpace: null });
     persist(get());
   },
-  setOptimisticActiveSpaceId: (activeSpaceId, minSequence) => {
+  setOptimisticActiveSpaceId: (activeSpaceId, minSequence, allProjects = false) => {
     set({
-      allProjects: false,
-      activeSpaceId,
-      pendingActiveSpace: { spaceId: activeSpaceId, minSequence },
+      allProjects,
+      activeSpaceId: allProjects ? null : activeSpaceId,
+      pendingActiveSpace: useStore.getState().spaces.some((space) => space.id === activeSpaceId)
+        ? null
+        : { spaceId: activeSpaceId, minSequence },
     });
     persist(get());
   },

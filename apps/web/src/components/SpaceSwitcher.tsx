@@ -4,7 +4,7 @@
 import { useDroppable } from "@dnd-kit/core";
 import { arrayMove } from "@dnd-kit/sortable";
 import type { ProjectId, SpaceId } from "@synara/contracts";
-import { useRef, useState, type DragEvent } from "react";
+import { useRef, useState, type DragEvent, type ReactNode } from "react";
 
 import { useTranslation } from "~/i18n";
 import {
@@ -100,6 +100,7 @@ interface SpaceSwitcherProps {
 
 export function SpaceProjectHeader(props: {
   group: SpaceGroup<unknown>;
+  projectControls?: ReactNode;
   expanded: boolean;
   onToggle: () => void;
   onAddProject: () => void;
@@ -156,13 +157,13 @@ export function SpaceProjectHeader(props: {
         aria-current={group.isActive || undefined}
         onClick={props.onToggle}
       >
-        {group.spaceId && <DisclosureChevron open={expanded} className="text-muted-foreground" />}
         {group.spaceId && <SpaceIcon icon={group.icon} className="size-4 shrink-0" />}
         <span className={cn("truncate", !group.spaceId && "font-normal text-muted-foreground")}>
           {label}
         </span>
-        {!group.spaceId && <DisclosureChevron open={expanded} className="text-muted-foreground" />}
+        <DisclosureChevron open={expanded} className="text-muted-foreground" />
       </button>
+      {!group.spaceId && props.projectControls}
       <SidebarIconButton
         icon={PlusIcon}
         label={group.spaceId ? add + ", " + group.name : add}

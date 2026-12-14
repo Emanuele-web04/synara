@@ -153,7 +153,7 @@ export function groupItemsBySpace<T>(
   }
 
   const orderedSpaceIds = input.sidebar
-    ? [...spaces.map((space) => space.id), null]
+    ? [null, ...spaces.map((space) => space.id)]
     : orderedSpaceIdsForPicker(spaces, input.allProjects ? null : activeSpaceId);
   // An item can point at a space the snapshot has not caught up with (a delete still in
   // flight). Grouping strictly by known spaces would drop it from the list entirely, so

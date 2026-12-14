@@ -27,7 +27,11 @@ export function useRouteSpaceSync(input: {
     if (!enabled || routeProjectId === null || routeSpaceId === undefined) return;
     const selection = useSpacesUiStore.getState();
     // Opening a result in All projects must not silently narrow the list.
-    if (!selection.allProjects && selection.activeSpaceId !== routeSpaceId) {
+    if (
+      !selection.allProjects &&
+      !selection.pendingActiveSpace &&
+      selection.activeSpaceId !== routeSpaceId
+    ) {
       setActiveSpaceId(routeSpaceId);
     }
     if (routeThreadId) {

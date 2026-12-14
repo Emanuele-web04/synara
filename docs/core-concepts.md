@@ -51,8 +51,8 @@ decoration pauses while its chat is hidden.
   the server returns at most 50 hits with short excerpts. Message matching ignores ASCII letter case.
   A new workspace starts with **Projects** and zero Spaces. Choose **New space** in the sidebar,
   then use **+** beside its name to add projects such as an app, its API and its docs.
-  Expand a Space to see its projects and expand a project to see its threads.
-  Projects outside Spaces stay at the top level under **Projects**.
+  Creating a Space opens its setup page and keeps your regular **Projects** in view.
+  Only projects you add or move into a Space nest under it. Expand any project to see its chats.
   Use the **Spaces** menu to manage Spaces or focus on one. **All projects** lets you
   keep several Spaces open at once. **Unassigned** shows only top-level projects.
   Each project still determines the working folder for its chats. Moving it changes its

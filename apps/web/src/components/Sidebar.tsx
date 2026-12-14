@@ -89,6 +89,7 @@ import {
 } from "~/lib/composerSendOwnership";
 import { autoAnimate } from "@formkit/auto-animate";
 import {
+  Fragment,
   useCallback,
   useEffect,
   useEffectEvent,
@@ -5774,14 +5775,15 @@ export default function Sidebar() {
       workspaceProjectOrder,
     ],
   );
-  const [collapsedSpaces, setCollapsedSpaces] = useState(() => new Set<string>());
+  const [collapsedSpaces, setCollapsedSpaces] = useLocalStorage(
+    executionKey("sidebar-collapsed-spaces:v1"),
+    [] as readonly string[],
+    Schema.Array(Schema.String),
+  );
   const setSpaceExpanded = (key: string, expanded: boolean) => {
-    setCollapsedSpaces((previous) => {
-      const next = new Set(previous);
-      if (expanded) next.delete(key);
-      else next.add(key);
-      return next;
-    });
+    setCollapsedSpaces((previous) =>
+      expanded ? previous.filter((id) => id !== key) : [...previous, key],
+    );
   };
   const projectSpaceId = useCallback(
     (entry: WorkspaceProjectEntry) =>
@@ -5805,7 +5807,7 @@ export default function Sidebar() {
       t,
     ).map((group) => ({
       group,
-      expanded: (allProjects || group.isActive) && !collapsedSpaces.has(group.key),
+      expanded: (allProjects || group.isActive) && !collapsedSpaces.includes(group.key),
     }));
   }, [
     hasSpaces,
@@ -8719,6 +8721,39 @@ export default function Sidebar() {
     if (visible) return;
     updateSettings({ railShortcuts: toggleRailShortcutKey(appSettings.railShortcuts, key) });
   };
+  const projectControls = (
+    <>
+      {workspaceProjects.length > 0 ? (
+        <SidebarIconButton
+          icon={allProjectsExpanded ? CollapseAllIcon : ExpandAllIcon}
+          label={
+            allProjectsExpanded
+              ? focusedProjectId
+                ? t("workspace:collapseAllProjectsExceptTheActiveProject")
+                : t("workspace:collapse_collapseAllProjects")
+              : t("workspace:collapse_expandAllProjects")
+          }
+          className="disabled:cursor-default disabled:opacity-45"
+          onClick={handleToggleProjects}
+          tooltip={
+            allProjectsExpanded
+              ? focusedProjectId
+                ? t("workspace:collapseAllProjectsExceptTheActiveChatSProject")
+                : t("workspace:collapse_collapseAllProjects")
+              : t("workspace:collapse_expandAllProjects")
+          }
+          tooltipSide="bottom"
+        />
+      ) : null}
+      <ProjectSortMenu
+        projectSortOrder={appSettings.sidebarProjectSortOrder}
+        onProjectSortOrderChange={(sortOrder) => {
+          updateSettings({ sidebarProjectSortOrder: sortOrder });
+        }}
+        {...threadSortMenuProps}
+      />
+    </>
+  );
   const addLabel = hasSpaces ? t("workspace:newSpace") : t("workspace:sections_addProject");
   const spaceSwitcher = hasSpaces && !isOnSettings && !isOnGroups && !showRailMatesPanel && (
     <SpaceSwitcher
@@ -8741,6 +8776,20 @@ export default function Sidebar() {
       sectionHeader={showProjectTree}
       jumpShortcutLabelForTab={jumpShortcutLabelForSpaceTab}
     />
+  );
+  const sectionHeader = renderListSectionHeader(
+    spaceSwitcher || t("workspace:sections_projects"),
+    <>
+      {!hasSpaces && projectControls}
+      <SidebarIconButton
+        icon={AddPlusIcon}
+        label={addLabel}
+        onClick={hasSpaces ? () => openSpaceCreator() : handleStartAddProject}
+        tooltip={addLabel}
+        tooltipSide="right"
+      />
+    </>,
+    { revealOnHover: false },
   );
   // The rail owns the route destinations, so the panel keeps only "New thread".
   const panelSidebarNavIds: readonly SidebarNavItemId[] = ["newThread"];
@@ -9138,63 +9187,24 @@ export default function Sidebar() {
                           />
                         </SidebarMenu>
                       )}
-                      {renderListSectionHeader(
-                        spaceSwitcher || t("workspace:sections_projects"),
-                        <>
-                          {workspaceProjects.length > 0 ? (
-                            <SidebarIconButton
-                              icon={allProjectsExpanded ? CollapseAllIcon : ExpandAllIcon}
-                              label={
-                                allProjectsExpanded
-                                  ? focusedProjectId
-                                    ? t("workspace:collapseAllProjectsExceptTheActiveProject")
-                                    : t("workspace:collapse_collapseAllProjects")
-                                  : t("workspace:collapse_expandAllProjects")
-                              }
-                              className="disabled:cursor-default disabled:opacity-45"
-                              onClick={handleToggleProjects}
-                              tooltip={
-                                allProjectsExpanded
-                                  ? focusedProjectId
-                                    ? t("workspace:collapseAllProjectsExceptTheActiveChatSProject")
-                                    : t("workspace:collapse_collapseAllProjects")
-                                  : t("workspace:collapse_expandAllProjects")
-                              }
-                              tooltipSide="bottom"
-                            />
-                          ) : null}
-                          <ProjectSortMenu
-                            projectSortOrder={appSettings.sidebarProjectSortOrder}
-                            onProjectSortOrderChange={(sortOrder) => {
-                              updateSettings({ sidebarProjectSortOrder: sortOrder });
-                            }}
-                            {...threadSortMenuProps}
-                          />
-                          <SidebarIconButton
-                            icon={AddPlusIcon}
-                            label={addLabel}
-                            onClick={hasSpaces ? () => openSpaceCreator() : handleStartAddProject}
-                            tooltip={addLabel}
-                            tooltipSide="right"
-                          />
-                        </>,
-                        { revealOnHover: false },
-                      )}
 
                       <div
                         data-testid="workspace-project-list"
                         className="flex min-w-0 flex-col gap-1"
                       >
-                        {spaceGroups
-                          ? spaceGroups.map(({ group, expanded }) => (
+                        {spaceGroups ? (
+                          spaceGroups.map(({ group, expanded }) => (
+                            <Fragment key={group.key}>
                               <div
-                                key={group.key}
                                 role="group"
-                                aria-label={group.name}
+                                aria-label={
+                                  group.spaceId ? group.name : t("workspace:sections_projects")
+                                }
                                 className="min-w-0"
                               >
                                 <SpaceProjectHeader
                                   group={group}
+                                  projectControls={projectControls}
                                   expanded={expanded}
                                   onToggle={() => {
                                     if (!allProjects && !group.isActive)
@@ -9212,7 +9222,7 @@ export default function Sidebar() {
                                   <div
                                     className={
                                       group.spaceId
-                                        ? "ms-3.5 border-s border-sidebar-border ps-1.5"
+                                        ? "ms-4 border-s border-sidebar-border ps-2"
                                         : undefined
                                     }
                                   >
@@ -9228,8 +9238,15 @@ export default function Sidebar() {
                                   </div>
                                 )}
                               </div>
-                            ))
-                          : renderProjectList(workspaceProjects)}
+                              {group.spaceId === null && sectionHeader}
+                            </Fragment>
+                          ))
+                        ) : (
+                          <>
+                            {sectionHeader}
+                            {renderProjectList(workspaceProjects)}
+                          </>
+                        )}
                       </div>
 
                       {projectEmptyState === "loading" && (

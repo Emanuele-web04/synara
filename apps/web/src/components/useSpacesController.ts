@@ -383,14 +383,13 @@ export function useSpacesController(input: {
         }
 
         if (activeRouteProjectId === projectId || (isOnKanban && routeProjectId === projectId)) {
-          setActiveSpaceId(spaceId);
-          setOptimisticActiveSpaceId(spaceId, sequence);
+          setOptimisticActiveSpaceId(spaceId, sequence, useSpacesUiStore.getState().allProjects);
         }
         return;
       }
 
-      // A newly created space always starts on setup, even from a filtered list.
-      setOptimisticActiveSpaceId(spaceId, sequence);
+      // Open setup without filtering existing projects out of the tree.
+      setOptimisticActiveSpaceId(spaceId, sequence, true);
       void navigate({ to: "/", search: { space: spaceKey(spaceId) } });
     },
     [
@@ -398,7 +397,6 @@ export function useSpacesController(input: {
       navigate,
       isOnKanban,
       routeProjectId,
-      setActiveSpaceId,
       setOptimisticActiveSpaceId,
       setVoidSpace,
       spaceEditorState,

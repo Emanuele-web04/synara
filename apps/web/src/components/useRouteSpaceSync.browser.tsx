@@ -84,6 +84,16 @@ describe("route Space synchronization", () => {
     await view.unmount();
   });
 
+  it("keeps the first Space selected while the previous project chat is still mounted", async () => {
+    const threadId = ThreadId.makeUnsafe("previous-chat");
+    const view = await render(<RouteSpaceSyncFixture enabled={false} threadId={threadId} />);
+    useSpacesUiStore.getState().setOptimisticActiveSpaceId(selectedSpaceId, 2);
+    await view.rerender(<RouteSpaceSyncFixture threadId={threadId} />);
+    await expect.element(page.getByRole("button")).toHaveTextContent(selectedSpaceId);
+    expect(useSpacesUiStore.getState().getLastThreadId(null)).toBe(threadId);
+    await view.unmount();
+  });
+
   it("does not let an unchanged route revert a manual Space selection", async () => {
     const screen = await render(<RouteSpaceSyncFixture />);
 

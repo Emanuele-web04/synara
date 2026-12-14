@@ -4727,7 +4727,9 @@ describe("ChatView transcript geometry (full app)", () => {
       const parent = work.getByRole("button", { name: "Work", exact: true });
       await expect.element(project).toBeVisible();
       await expect.element(work.getByText("Project", { exact: true })).toBeVisible();
+      await expect.element(work.getByText(THREAD_TITLE, { exact: true })).toBeVisible();
       await parent.click();
+      await expect.element(work.getByText(THREAD_TITLE, { exact: true })).not.toBeInTheDocument();
       await expect.element(project).not.toBeInTheDocument();
       await expect.element(parent).toHaveAttribute("aria-expanded", "false");
       await parent.click();
@@ -13979,9 +13981,44 @@ describe("ChatView transcript geometry (full app)", () => {
       await expect.element(page.getByRole("button", { name: /^Spaces, / })).not.toBeInTheDocument();
       await page.getByRole("button", { name: "New space", exact: true }).click();
       await expect.element(page.getByRole("heading", { name: "New space" })).toBeVisible();
-      await userEvent.keyboard("{Escape}");
+      await page.getByLabelText("Name", { exact: true }).fill("Research");
+      await page.getByRole("button", { name: "Create space", exact: true }).click();
       await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
-      expect(useStore.getState().spaces).toHaveLength(0);
+      const create = wsRequests
+        .map(readDispatchedCommand)
+        .find((cmd) => cmd?.type === "space.create");
+      expect(create?.name).toBe("Research");
+      const id = create?.spaceId as SpaceId;
+      expect(useSpacesUiStore.getState().pendingActiveSpace?.spaceId).toBe(id);
+      useStore.getState().syncServerShellSnapshot(
+        createShellSnapshotFromReadModel({
+          ...fixture.snapshot,
+          snapshotSequence: fixture.snapshot.snapshotSequence + 1,
+          spaces: [
+            {
+              id,
+              name: "Research",
+              icon: "bag",
+              sortOrder: 0,
+              createdAt: NOW_ISO,
+              updatedAt: NOW_ISO,
+              deletedAt: null,
+            },
+          ],
+        }),
+      );
+      await expect
+        .element(page.getByRole("heading", { name: "Research", exact: true }))
+        .toBeVisible();
+      await expect
+        .element(page.getByRole("button", { name: "Spaces, All projects" }))
+        .toBeVisible();
+      const ordinary = list.getByRole("group", { name: "Projects", exact: true });
+      await expect.element(ordinary.getByText("Project", { exact: true })).toBeVisible();
+      await expect.element(ordinary.getByText(THREAD_TITLE, { exact: true })).toBeVisible();
+      await expect
+        .element(list.getByRole("button", { name: "Add project, Research" }))
+        .toBeVisible();
     } finally {
       await mounted.cleanup();
     }
