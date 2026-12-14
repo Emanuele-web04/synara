@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import type { ComposerThreadMentionSource, Project } from "../types";
 import {
+  buildConversationMentionItems,
   buildMateMentionComposerItems,
   buildThreadMentionComposerItems,
   resolveThreadMentionForThreadId,
@@ -270,4 +271,52 @@ describe("buildMateMentionComposerItems", () => {
       },
     ]);
   });
+});
+
+describe("buildConversationMentionItems", () => {
+  it.each(["Accessibility", ""])(
+    "reserves chat aliases hidden by search or limit (%s)",
+    (query) => {
+      const threadSources = {
+        projects: [project("p", "project", "Synara")],
+        threads: [
+          thread({ id: "design-chat", projectId: "p", title: "Design Engineer" }),
+          ...Array.from({ length: 20 }, (_, i) =>
+            thread({
+              id: `recent-${i}`,
+              projectId: "p",
+              title: `Recent chat ${i}`,
+              updatedAt: "2026-03-01T10:00:00.000Z",
+            }),
+          ),
+        ],
+        currentThreadId: "current",
+      };
+      const mates = [
+        {
+          id: ProjectId.makeUnsafe("mate-design"),
+          threadId: ThreadId.makeUnsafe("mate-chat"),
+          name: "Design Engineer",
+          role: "Accessibility",
+        },
+      ];
+      const input = {
+        threadSources,
+        mates,
+        otherMentionNames: new Set<string>(),
+      };
+      const first = buildConversationMentionItems({ ...input, query });
+      expect(first.some((item) => item.id === "thread:design-chat")).toBe(false);
+      const fresh = buildConversationMentionItems({ ...input, query: "Design Engineer" });
+      const mine = {
+        type: "mate",
+        mention: { name: "Design Engineer (design)", path: "mate://mate-design" },
+      };
+      expect(first.find((item) => item.type === "mate")).toMatchObject(mine);
+      expect(fresh.find((item) => item.type === "mate")).toMatchObject(mine);
+      expect(fresh.find((item) => item.id === "thread:design-chat")).toMatchObject({
+        mention: { name: "Design Engineer", path: "thread://design-chat" },
+      });
+    },
+  );
 });
