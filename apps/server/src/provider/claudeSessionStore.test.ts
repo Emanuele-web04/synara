@@ -9,6 +9,7 @@ import { it, vi } from "vitest";
 import { claudeIsolatedHomePath } from "./claudeEnvironment";
 import {
   claudeAccountSessionStore,
+  claudeConfigDirForEnvironment,
   hasClaudeResumeTranscript,
   claudeHistoricalSessionChildEnvironment,
   claudeHistoricalSessionEnvironment,
@@ -41,7 +42,11 @@ it("expands instance Claude homes for historical-session imports", () => {
     },
   } satisfies ProviderStartOptions);
 
-  assert.equal(environment?.HOME, path.join(homedir(), "claude-work"));
+  assert.ok(environment);
+  assert.equal(
+    claudeConfigDirForEnvironment(environment),
+    path.join(homedir(), "claude-work", ".claude"),
+  );
   assert.equal(environment?.CLAUDE_IMPORT_TEST, "1");
 });
 
@@ -56,7 +61,11 @@ it("expands instance Claude homes against the configured Synara home", () => {
     { homeDir: "/synara/home" },
   );
 
-  assert.equal(environment?.HOME, path.join("/synara/home", "claude-work"));
+  assert.ok(environment);
+  assert.equal(
+    claudeConfigDirForEnvironment(environment),
+    path.resolve("/synara/home", "claude-work", ".claude"),
+  );
   assert.equal(environment?.CLAUDE_IMPORT_TEST, "1");
 });
 
