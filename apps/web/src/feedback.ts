@@ -1,4 +1,8 @@
-import { recentFeedbackErrors } from "./lib/feedbackLog";
+import {
+  feedbackLogConsentRevision,
+  readFeedbackLogConsent,
+  recentFeedbackErrors,
+} from "./lib/feedbackLog";
 import { randomUUID } from "./lib/utils";
 
 import {
@@ -23,6 +27,7 @@ export const FEEDBACK_CATEGORIES = [
 const DEFAULT_FEEDBACK_ENDPOINT = "https://www.trysynara.com/api/feedback";
 const FEEDBACK_REQUEST_TIMEOUT_MS = 20_000;
 const decodeFeedback = Schema.decodeUnknownSync(FeedbackSubmission);
+const attachmentConsents = new WeakMap<FeedbackSubmission, number>();
 
 function feedbackEndpoint(): string {
   return import.meta.env.VITE_FEEDBACK_ENDPOINT?.trim() || DEFAULT_FEEDBACK_ENDPOINT;
@@ -59,12 +64,14 @@ export function prepareFeedback(
   details: string,
 ): FeedbackSubmission {
   const logs = category === "bug" ? recentFeedbackErrors() : [];
-  return {
+  const submission: FeedbackSubmission = {
     submissionId: randomUUID(),
     ...(logs.length ? { logs } : {}),
     category,
     details,
   };
+  if (logs.length) attachmentConsents.set(submission, feedbackLogConsentRevision());
+  return submission;
 }
 
 export async function submitFeedback(
@@ -72,9 +79,18 @@ export async function submitFeedback(
   fetchImplementation: typeof fetch = fetch,
 ): Promise<void> {
   const { category, details, logs, submissionId } = decodeFeedback(submission);
+  const consent = attachmentConsents.get(submission);
+  if (
+    consent !== undefined &&
+    (!(await readFeedbackLogConsent()) || consent !== feedbackLogConsentRevision())
+  ) {
+    // A previous attempt may already have reached the server. Keep that ID tied
+    // to the original payload, even when consent now rules out sending it again.
+    throw new Error("Feedback could not be delivered.");
+  }
   const report = {
     submissionId,
-    ...(category === "bug" && logs ? { logs } : {}),
+    ...(category === "bug" && logs && consent !== undefined ? { logs } : {}),
     category,
     details: redactDiagnosticText(details, { maxLength: FEEDBACK_DETAILS_MAX_LENGTH }),
   };

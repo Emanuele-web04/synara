@@ -368,6 +368,10 @@ describe("redactDiagnosticText", () => {
   it.each([
     "synthetic-test",
     "Basic synthetic-test",
+    "Basic\r\n synthetic-test",
+    'Bearer\n\t"synthetic token"',
+    "Negotiate \r\n\tsynthetic-test",
+    'Digest username="user",\r\n response="synthetic-test"',
     "Bearer synthetic-test",
     "Bearer\u00a0synthetic-test",
     "Bearer",
@@ -376,6 +380,16 @@ describe("redactDiagnosticText", () => {
     const expected = "Authorization: [redacted]\nRetry delayed.";
     expect(redact(report)).toBe(expected);
     expect(redact(redact(report))).toBe(expected);
+  });
+
+  it("masks an Authorization value folded immediately after the colon", () => {
+    const report = "Authorization:\r\n Basic synthetic-test\nRetry delayed.";
+    expect(redact(redact(report))).toBe("Authorization: [redacted]\nRetry delayed.");
+  });
+
+  it("masks a folded Bearer credential outside the Authorization header", () => {
+    const report = "Bearer\r\n synthetic-test\nRetry delayed.";
+    expect(redact(redact(report))).toBe("Bearer [redacted]\nRetry delayed.");
   });
 
   it("truncates to maxLength", () => {

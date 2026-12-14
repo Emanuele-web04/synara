@@ -346,7 +346,8 @@ const RULES: ReadonlyArray<Replacement> = [
   },
   // Digest credentials contain several comma-separated, often quoted fields.
   {
-    pattern: /\bAuthorization[\t\p{Zs}]*[:=][\t\p{Zs}]*Digest\b[^\r\n]*/giu,
+    pattern:
+      /\bAuthorization[\t\p{Zs}]*[:=][\t\p{Zs}]*Digest\b[^\r\n]*(?:\r?\n[\t\p{Zs}]+[^\r\n]*)*/giu,
     replace: "Authorization: [redacted]",
   },
   // A Cookie/Set-Cookie header value is replaced whole — the individual
@@ -376,6 +377,20 @@ const RULES: ReadonlyArray<Replacement> = [
     ),
     replace: "Authorization: [redacted]",
   },
+  // A folded field can put the authentication scheme itself after the colon.
+  {
+    pattern:
+      /\bAuthorization[\t\p{Zs}]*[:=][\t\p{Zs}]*\r?\n[\t\p{Zs}]+(?:Basic|Bearer|Digest|Negotiate)\b[^\r\n]*(?:\r?\n[\t\p{Zs}]+[^\r\n]*)*/giu,
+    replace: "Authorization: [redacted]",
+  },
+  // Obsolete folded HTTP headers may put the credential on an indented next line.
+  {
+    pattern: new RegExp(
+      String.raw`\bAuthorization[\t\p{Zs}]*[:=][\t\p{Zs}]*(?:Basic|Bearer|Negotiate)[\t\p{Zs}]*\r?\n[\t\p{Zs}]+(?:${QUOTED_VALUE.source}|\S+)`,
+      "giu",
+    ),
+    replace: "Authorization: [redacted]",
+  },
   // A repeated pass must leave report text after an already masked header intact.
   {
     pattern:
@@ -383,7 +398,10 @@ const RULES: ReadonlyArray<Replacement> = [
     replace: "Authorization: [redacted]",
   },
   {
-    pattern: new RegExp(String.raw`\bBearer[\t\p{Zs}]+(?:${QUOTED_VALUE.source}|\S+)`, "giu"),
+    pattern: new RegExp(
+      String.raw`\bBearer(?:[\t\p{Zs}]+|[\t\p{Zs}]*\r?\n[\t\p{Zs}]+)(?:${QUOTED_VALUE.source}|\S+)`,
+      "giu",
+    ),
     replace: "Bearer [redacted]",
   },
   // Known token shapes.

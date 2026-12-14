@@ -1,4 +1,4 @@
-import { installFeedbackLog, recordFeedbackError } from "./lib/feedbackLog";
+import { installFeedbackLog, recordFeedbackError, setFeedbackLogConsent } from "./lib/feedbackLog";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { prepareFeedback, submitFeedback } from "./feedback";
@@ -76,10 +76,15 @@ describe("submitFeedback", () => {
 });
 
 it("attaches bounded classified failures only to bugs and never retries without logs", async () => {
-  const target = new EventTarget();
+  const getState = vi.fn(async () => ({ enabled: true }));
+  const target = Object.assign(new EventTarget(), {
+    desktopBridge: { betaDiagnostics: {}, productAnalytics: { getState } },
+  });
   vi.stubGlobal("window", target);
   const clock = vi.spyOn(performance, "now").mockReturnValue(1000);
   const dispose = installFeedbackLog();
+  await Promise.resolve();
+  await Promise.resolve();
   try {
     for (let index = 0; index < 40; index++) recordFeedbackError("projects.readFile", "auth");
     target.dispatchEvent(
@@ -110,11 +115,35 @@ it("attaches bounded classified failures only to bugs and never retries without 
     await submitFeedback({ ...bug, category: "idea" }, ok);
     clock.mockReturnValue(1802000);
     await submitFeedback(prepareFeedback("bug", "Failed"), ok);
+    getState.mockResolvedValueOnce({ enabled: false });
+    await expect(submitFeedback(bug, ok)).rejects.toThrow("Feedback could not be delivered.");
+    setFeedbackLogConsent(false);
+    setFeedbackLogConsent(true);
+    await expect(submitFeedback(bug, ok)).rejects.toThrow("Feedback could not be delivered.");
+    expect(ok).toHaveBeenCalledTimes(2);
     for (const [, init] of ok.mock.calls)
       expect(JSON.parse(String(init?.body))).not.toHaveProperty("logs");
   } finally {
-    dispose();
+    dispose?.();
   }
+});
+
+it("does not capture or send a diagnostic attachment without the Remote bridge", async () => {
+  const target = Object.assign(new EventTarget(), {
+    desktopBridge: { productAnalytics: { getState: async () => ({ enabled: true }) } },
+  });
+  vi.stubGlobal("window", target);
+  expect(installFeedbackLog()).toBeUndefined();
+  recordFeedbackError("projects.readFile", "auth");
+  const report = prepareFeedback("bug", "Failed");
+  expect(report).not.toHaveProperty("logs");
+
+  const send = vi.fn<typeof fetch>(async () => Response.json({ ok: true }));
+  await submitFeedback(
+    { ...report, logs: [{ code: "projects.readFile", reason: "auth", second: 1 }] },
+    send,
+  );
+  expect(JSON.parse(String(send.mock.calls[0]?.[1]?.body))).not.toHaveProperty("logs");
 });
 
 it("retries only explicit legacy validation failures and keeps the report ID", async () => {

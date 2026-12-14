@@ -66,7 +66,14 @@ it("opens the same form with Bug selected only for the bug shortcut", async () =
 it("submits the entered report and keeps it in the form after a failed delivery", async ({
   onTestFinished,
 }) => {
-  onTestFinished(installFeedbackLog());
+  vi.stubGlobal("desktopBridge", {
+    betaDiagnostics: {},
+    productAnalytics: { getState: async () => ({ enabled: true }) },
+  });
+  const dispose = installFeedbackLog();
+  onTestFinished(() => dispose?.());
+  await Promise.resolve();
+  await Promise.resolve();
   recordFeedbackError("projects.readFile", "timeout");
   const fetchFeedback = vi
     .fn<typeof fetch>()

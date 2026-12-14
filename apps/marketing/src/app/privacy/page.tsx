@@ -208,11 +208,12 @@ export default function PrivacyPage() {
         <Section title="Feedback you choose to send">
           <p>
             The in-app <strong>Feedback Synara</strong> dialog sends your selected category and the
-            details you enter when you send feedback. Bug reports automatically attach up to 40
-            errors from the last 30 minutes in this window, when available. The log contains
-            predefined operation names, error categories, line and column numbers, and seconds since
-            the window loaded. It excludes exception text, chat content, file paths and account
-            identifiers.
+            details you enter when you send feedback. With diagnostics sharing enabled, Synara
+            Remote bug reports attach up to 40 errors from this window in the 30 minutes before the
+            first send attempt, when available. A retry of that report can reuse the same snapshot.
+            The log contains predefined operation names, error categories, line and column numbers,
+            and seconds since the window loaded. It excludes exception text, chat content, file
+            paths and account identifiers.
           </p>
           <p>
             Feedback reports are delivered through our website and email provider to the Synara

@@ -6,6 +6,27 @@ import {
 } from "@synara/shared/diagnosticsRedaction";
 
 let entries: FeedbackLogEntry[] | undefined;
+let consentRevision = 0;
+
+export function feedbackLogConsentRevision(): number {
+  return consentRevision;
+}
+
+export async function readFeedbackLogConsent(): Promise<boolean> {
+  const bridge = typeof window === "undefined" ? undefined : window.desktopBridge;
+  if (!bridge?.betaDiagnostics || !bridge.productAnalytics) return false;
+  try {
+    return (await bridge.productAnalytics.getState()).enabled;
+  } catch {
+    return false;
+  }
+}
+
+export function setFeedbackLogConsent(enabled: boolean) {
+  consentRevision++;
+  if (enabled && window.desktopBridge?.betaDiagnostics) entries ??= [];
+  else entries = undefined;
+}
 
 // Local to this renderer. Never store exception messages, stacks, identifiers or RPC arguments.
 export function recordFeedbackError(
@@ -51,7 +72,11 @@ function recordException(code: string, error: unknown) {
 }
 
 export function installFeedbackLog() {
-  entries = [];
+  if (!window.desktopBridge?.betaDiagnostics) return undefined;
+  const revision = consentRevision;
+  void readFeedbackLogConsent().then((enabled) => {
+    if (revision === consentRevision) setFeedbackLogConsent(enabled);
+  });
   const error = (event: ErrorEvent) => recordException("renderer.error", event.error);
   const rejection = (event: PromiseRejectionEvent) =>
     recordException("renderer.rejection", event.reason);
@@ -60,6 +85,6 @@ export function installFeedbackLog() {
   return () => {
     window.removeEventListener("error", error);
     window.removeEventListener("unhandledrejection", rejection);
-    entries = undefined;
+    setFeedbackLogConsent(false);
   };
 }
