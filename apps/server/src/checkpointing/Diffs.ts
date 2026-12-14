@@ -29,6 +29,9 @@ function summarizeParsedPatches(parsedPatches: ParsedPatches): OrchestrationChec
   const filesByPath = new Map<string, OrchestrationCheckpointFile>();
   for (const patch of parsedPatches) {
     for (const file of patch.files) {
+      // A malformed file header can yield an unnamed entry. Never send it
+      // to the checkpoint command schema and stall the runtime journal.
+      if (!file.name.trim()) continue;
       const additions = file.hunks.reduce((total, hunk) => total + hunk.additionLines, 0);
       const deletions = file.hunks.reduce((total, hunk) => total + hunk.deletionLines, 0);
       const existing = filesByPath.get(file.name);
@@ -59,6 +62,13 @@ export function parseCheckpointFilesFromUnifiedDiff(
     if (normalized.length === 0) {
       return [];
     }
-    return summarizeParsedPatches(parsePatchFiles(normalized));
+    // Git's diff.mnemonicPrefix uses c (commit), i (index), w (worktree)
+    // and o (object). The parser only recognizes a/b. Adapt the summary
+    // header alone so hunk text and the journaled patch remain byte-exact.
+    const summaryDiff = normalized.replace(
+      /^diff --git ("?)[ciwo12]\/(.+?) ("?)[ciwo12]\/(.+)$/gm,
+      "diff --git $1a/$2 $3b/$4",
+    );
+    return summarizeParsedPatches(parsePatchFiles(summaryDiff));
   });
 }

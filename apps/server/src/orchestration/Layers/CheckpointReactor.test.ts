@@ -5630,6 +5630,10 @@ describe("CheckpointReactor", () => {
       fs.writeFileSync(path.join(harness.cwd, "README.md"), text, "utf8");
       fs.writeFileSync(path.join(harness.cwd, "whitespace.txt"), "hello  world\n", "utf8");
       const patch = runGit(harness.cwd, [
+        "-c",
+        "diff.noPrefix=false",
+        "-c",
+        "diff.mnemonicPrefix=true",
         "diff",
         "--binary",
         "--full-index",

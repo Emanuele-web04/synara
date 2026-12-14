@@ -8,6 +8,26 @@ describe("parseCheckpointFilesFromUnifiedDiff", () => {
     expect(await Effect.runPromise(parseCheckpointFilesFromUnifiedDiff(""))).toEqual([]);
   });
 
+  it.each(["c/w", "i/w", "c/i", "w/i"])("summarizes Git mnemonic prefixes %s", async (prefixes) => {
+    const [from, to] = prefixes.split("/");
+    const diff = [
+      `diff --git ${from}/src/file name.txt ${to}/src/file name.txt`,
+      `--- ${from}/src/file name.txt`,
+      `+++ ${to}/src/file name.txt`,
+      "@@ -1 +1 @@",
+      "-old",
+      "+new",
+    ].join("\n");
+    expect(await Effect.runPromise(parseCheckpointFilesFromUnifiedDiff(diff))).toEqual([
+      { path: "src/file name.txt", kind: "modified", additions: 1, deletions: 1 },
+    ]);
+  });
+
+  it("does not pass a blank path from a malformed file to the checkpoint command", async () => {
+    const diff = ["diff --git a/  b/ ", "@@ -1 +1 @@", "-old", "+new"].join("\n");
+    expect(await Effect.runPromise(parseCheckpointFilesFromUnifiedDiff(diff))).toEqual([]);
+  });
+
   it("parses per-file additions and deletions", async () => {
     const diff = [
       "diff --git a/a.txt b/a.txt",
