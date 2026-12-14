@@ -16,9 +16,10 @@ import type {
   TurnId,
 } from "@synara/contracts";
 import { makeDrainableWorker, startDrainableWorkerProducers } from "@synara/shared/DrainableWorker";
-import { Cause, Duration, Effect, Layer, Schedule, Stream } from "effect";
+import { Cause, Duration, Effect, Layer, Queue, Stream } from "effect";
 
 import { OrchestrationEngineService } from "../../orchestration/Services/OrchestrationEngine.ts";
+import { currentProEntitlement, onProEntitlementChange } from "../../proEntitlementRegistry.ts";
 import { ProviderService } from "../../provider/Services/ProviderService.ts";
 import { MateReactor } from "../Services/MateReactor.ts";
 import { MateService } from "../Services/MateService.ts";
@@ -28,6 +29,12 @@ import { isServerMatesEnabled } from "../matesGate.ts";
 const SWEEP_INTERVAL_MS = 10_000;
 /** How often mate chats are checked for a due memory review (the review waits 2 quiet minutes). */
 const MEMORY_SWEEP_INTERVAL_MS = 30_000;
+/** Backoff cadence when the host has no mate profiles or no active Alto access. */
+export const IDLE_SWEEP_INTERVAL_MS = 120_000;
+
+/** Next sweep delay: active cadence when mates can run, otherwise idle backoff. */
+export const nextSweepDelayMs = (active: boolean, activeIntervalMs: number): number =>
+  active ? activeIntervalMs : Math.max(activeIntervalMs, IDLE_SWEEP_INTERVAL_MS);
 
 const THREAD_EVENT_TYPES: ReadonlySet<OrchestrationEvent["type"]> = new Set([
   "thread.turn-start-requested",
@@ -62,7 +69,12 @@ type RuleEvent =
       readonly turnId: TurnId | null;
       readonly lifecycleGeneration?: string;
     }
-  | { readonly type: "resolved"; readonly threadId: ThreadId; readonly requestId: string };
+  | {
+      readonly type: "resolved";
+      readonly threadId: ThreadId;
+      readonly requestId: string;
+      readonly declinedTurnId?: TurnId;
+    };
 
 const nonEmptyString = (value: unknown) =>
   typeof value === "string" && value.trim().length > 0 ? value : undefined;
@@ -78,7 +90,16 @@ export const ruleEventOf = (event: OrchestrationEvent): RuleEvent | null => {
       : {};
   const requestId = nonEmptyString(payload.requestId);
   if (requestId === undefined) return null;
-  if (activity.kind === "approval.resolved") return { type: "resolved", threadId, requestId };
+  if (activity.kind === "approval.resolved") {
+    return {
+      type: "resolved",
+      threadId,
+      requestId,
+      ...(payload.decision === "decline" && activity.turnId
+        ? { declinedTurnId: activity.turnId }
+        : {}),
+    };
+  }
   if (payload.requestKind !== "command") return null;
   const lifecycleGeneration = nonEmptyString(payload.lifecycleGeneration);
   return {
@@ -95,31 +116,61 @@ const make = Effect.gen(function* () {
   const providerService = yield* ProviderService;
   const mates = yield* MateService;
 
+  const wakeSweep = yield* Queue.dropping<void>(1);
+  const wakeMemorySweep = yield* Queue.dropping<void>(1);
+
   if (isServerMatesEnabled()) {
+    yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        onProEntitlementChange(() => {
+          if (currentProEntitlement().pro) {
+            Queue.offerUnsafe(wakeSweep, undefined);
+            Queue.offerUnsafe(wakeMemorySweep, undefined);
+          }
+        }),
+      ),
+      (unsubscribe) => Effect.sync(unsubscribe),
+    );
+
+    const sleepOrWake = (delayMs: number, wakeQueue: Queue.Queue<void>) =>
+      Effect.raceFirst(Effect.sleep(Duration.millis(delayMs)), Queue.take(wakeQueue)).pipe(
+        Effect.asVoid,
+      );
+
     // Forked, first run included: on a host that requires Alto the sweep may wait on the Account
     // API, which must never hold up the server's startup.
     // Finished tasks get their pull request first, so reports and recaps can name it.
-    yield* mates.shipFinishedTasks().pipe(
-      Effect.andThen(mates.evaluateDelegations({})),
-      // Then the word a mate owes for its own tasks, once delegations had their turn.
-      Effect.andThen(mates.evaluateOwnTasks()),
-      Effect.repeat(Schedule.spaced(Duration.millis(SWEEP_INTERVAL_MS))),
-      Effect.forkScoped,
-    );
+    yield* Effect.forever(
+      Effect.gen(function* () {
+        const active = yield* mates.hasActiveProfiles();
+        if (active) yield* mates.shipFinishedTasks();
+        // Settlement records completed work even when access has lapsed.
+        yield* mates.evaluateDelegations({});
+        if (active) yield* mates.evaluateOwnTasks();
+        yield* sleepOrWake(SWEEP_INTERVAL_MS, wakeSweep);
+      }),
+    ).pipe(Effect.forkScoped);
     // Memory capture calls a model, so it sweeps on its own fiber: a slow review never holds up
     // a settlement or a recap. One fiber, one mate after another: never two reviews of one mate.
-    yield* mates
-      .captureMemory()
-      .pipe(
-        Effect.repeat(Schedule.spaced(Duration.millis(MEMORY_SWEEP_INTERVAL_MS))),
-        Effect.delay(Duration.millis(MEMORY_SWEEP_INTERVAL_MS)),
-        Effect.forkScoped,
+    yield* Effect.gen(function* () {
+      yield* sleepOrWake(MEMORY_SWEEP_INTERVAL_MS, wakeMemorySweep);
+      yield* Effect.forever(
+        Effect.gen(function* () {
+          const active = yield* mates.hasActiveProfiles();
+          if (active) {
+            yield* mates.captureMemory();
+          }
+          yield* sleepOrWake(nextSweepDelayMs(active, MEMORY_SWEEP_INTERVAL_MS), wakeMemorySweep);
+        }),
       );
+    }).pipe(Effect.forkScoped);
   }
 
   const worker = yield* makeDrainableWorker((event: OrchestrationEvent) =>
     Effect.gen(function* () {
       if (event.type === "project.created") {
+        yield* Queue.offer(wakeSweep, undefined);
+        yield* Queue.offer(wakeMemorySweep, undefined);
         yield* mates.onProjectCreated(event.payload.projectId as ProjectId);
         return;
       }

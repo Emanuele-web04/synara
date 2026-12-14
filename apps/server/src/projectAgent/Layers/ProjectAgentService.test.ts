@@ -81,15 +81,21 @@ import { ProjectAgentService } from "../Services/ProjectAgentService.ts";
 import { ProjectAgentReactorLive } from "./ProjectAgentReactor.ts";
 import { ProjectAgentServiceLive } from "./ProjectAgentService.ts";
 
-/** The Mates gate (on outside Stable); a test turns it off to stand for Stable. */
-const matesGate = vi.hoisted(() => ({ enabled: true }));
+/** Exercise the host feature flag and its Alto decision independently. */
+const matesGate = vi.hoisted(() => ({ enabled: true, alto: true }));
 vi.mock("../../mates/matesGate.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../mates/matesGate.ts")>();
-  return { ...actual, isServerMatesEnabled: () => matesGate.enabled };
+  return {
+    ...actual,
+    isServerMatesEnabled: () => matesGate.enabled,
+    requiresServerAlto: () => true,
+    checkServerAltoAccess: async () => matesGate.alto,
+  };
 });
 
 beforeEach(() => {
   matesGate.enabled = true;
+  matesGate.alto = true;
 });
 
 const groupId = ProjectId.makeUnsafe("project-group-1");
@@ -2999,6 +3005,13 @@ it.effect("archive hides the hub and unarchive restores it", () => {
     yield* indexThread(repository, groupMemberThreadId);
     // A worker indexed under the group but living in a linked repo's project
     // must not be archived/unarchived with the group's own threads.
+    const alreadyArchived = ThreadId.makeUnsafe("already-archived");
+    yield* indexThread(repository, alreadyArchived);
+    harness.threadShells[alreadyArchived] = {
+      ...harness.threadShells[groupMemberThreadId]!,
+      projectId: groupId,
+      archivedAt: now,
+    };
     const linkedWorkerThreadId = ThreadId.makeUnsafe("thread-linked-worker-arch");
     yield* indexThread(repository, linkedWorkerThreadId);
     harness.threadShells[linkedWorkerThreadId] = {
@@ -3060,6 +3073,8 @@ it.effect("archive hides the hub and unarchive restores it", () => {
     assert.equal(unarchiveCommands.has(coordinatorThreadId), true);
     assert.equal(unarchiveCommands.has(groupMemberThreadId), true);
     assert.equal(unarchiveCommands.has(linkedWorkerThreadId), false);
+    assert.equal(archiveCommands.has(alreadyArchived), false);
+    assert.equal(unarchiveCommands.has(alreadyArchived), false);
     assert.equal(
       harness.automationUpdates.some(
         (update) => update.id === automationId && update.enabled === true,
@@ -4025,7 +4040,11 @@ it.effect("gives a mate's chat its Hub records without the coordinator playbook 
     assert.include(custom, "Always name the branch.");
     assert.notInclude(custom, sectionHeading("Watch", "host-policy"));
 
-    // With the Mates gate off (Stable), the same Hub reads as an ordinary Hub.
+    // A revoked Mate has no context, including on a direct coordinator turn.
+    matesGate.alto = false;
+    assert.equal(yield* service.formatContextPacketForTurn(coordinatorThreadId), "");
+
+    // With the Mates feature off, the same Hub reads as an ordinary Hub.
     matesGate.enabled = false;
     const stable = yield* service.formatContextPacketForTurn(coordinatorThreadId);
     assert.include(stable, hubContextPacketRoleIntro("coordinator"));

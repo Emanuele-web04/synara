@@ -105,10 +105,10 @@ describe("project agent principal", () => {
     expect(projectAgentSummariesForPrincipal(summaries, { kind: "user" })).toHaveLength(2);
   });
 
-  it("maps an active goal to running coordinator status", () => {
+  it("requires evidence of coordinator activity", () => {
     expect(coordinatorStatusFromGoal(false, null)).toBe("unconfigured");
     expect(coordinatorStatusFromGoal(true, null)).toBe("idle");
-    expect(coordinatorStatusFromGoal(true, "active")).toBe("running");
+    expect(coordinatorStatusFromGoal(true, "active")).toBe("idle");
     expect(coordinatorStatusFromGoal(true, "paused")).toBe("paused");
   });
 });

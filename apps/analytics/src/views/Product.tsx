@@ -5,6 +5,7 @@ import type { ProductAnalyticsConnectionFailure } from "@synara/contracts/produc
 import { useMemo, useState } from "react";
 
 import { api, type ProductFilters } from "../api";
+import { ModelTrendsTable } from "../ModelTrendsTable";
 import { TurnBreakdownTable } from "../TurnBreakdownTable";
 import { PRODUCT_SECTIONS, type ProductSection } from "../filters";
 import codexLogo from "../assets/providers/codex.svg?no-inline";
@@ -698,7 +699,7 @@ export function Product({
               {data.hostExecutions && (
                 <section className="section" aria-labelledby="host-executions">
                   <h2 id="host-executions" className="heading-20 section-head">
-                    Host executions by model and effort
+                    Host executions
                   </h2>
                   <p className="chart-caption">
                     Product-consented snapshots of completed UTC days from execution hosts,
@@ -729,6 +730,10 @@ export function Product({
                       detail={`${compact(data.hostExecutions.coverage.cappedMeasurements)} field aggregates exceeded limits`}
                     />
                   </div>
+                  {data.hostExecutions.modelTrends && (
+                    <ModelTrendsTable trends={data.hostExecutions.modelTrends} />
+                  )}
+                  <h3 className="heading-20 section-head">Model and effort breakdown</h3>
                   <TurnBreakdownTable rows={data.hostExecutions.rows} />
                 </section>
               )}

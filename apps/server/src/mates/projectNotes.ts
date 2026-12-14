@@ -9,6 +9,11 @@
 // Exports: buildProjectNotes, ProjectNotes, ProjectNotesTask, PROJECT_NOTES_* limits
 
 import type { HubWorkState } from "@synara/contracts";
+import { threadMentionPathForThreadId } from "@synara/shared/threadMentions";
+
+// Identifiers must be usable exactly as rendered. Omit an unusual ID instead of clipping it
+// into the ID of another project or task. The mate can still look it up with the list tools.
+export const isProjectNoteId = (id: string) => /^[a-zA-Z0-9._:-]{1,256}$/u.test(id);
 
 /** Lines per project, in flight first, then the finished tasks newest first. */
 export const PROJECT_NOTES_LINES = 12;
@@ -47,6 +52,15 @@ export interface ProjectNotesTask {
   readonly title: string;
   readonly state: HubWorkState;
   readonly updatedAt: string;
+  readonly threadId: string | null;
+  readonly attention?:
+    | "approval"
+    | "question"
+    | "resuming"
+    | "limit"
+    | "interrupted"
+    | "error"
+    | undefined;
   readonly branch: string | null;
   readonly pr: {
     readonly number: number;
@@ -89,9 +103,18 @@ function prPart(task: ProjectNotesTask): string {
   return `PR #${pr.number} ${pr.isDraft ? "draft" : "open"}, not merged`;
 }
 
+const ATTENTION = {
+  approval: "Needs approval",
+  question: "Needs an answer",
+  resuming: "Resuming automatically",
+  limit: "Waiting for usage limit reset",
+  interrupted: "Interrupted",
+  error: "Last turn failed",
+} as const;
+
 function inFlightLine(task: ProjectNotesTask): string {
   return [
-    `${IN_FLIGHT_WORDS[task.state] ?? "Working"}: "${oneLine(task.title, TITLE_MAX)}"`,
+    `${task.attention ? ATTENTION[task.attention] : (IN_FLIGHT_WORDS[task.state] ?? "Working")}: "${oneLine(task.title, TITLE_MAX)}"`,
     oneLine(task.mateName, NAME_MAX),
     ...(task.branch ? [`branch ${oneLine(task.branch, BRANCH_MAX)}`] : []),
     ...(task.pr ? [prPart(task)] : []),
@@ -106,7 +129,11 @@ function finishedLine(task: ProjectNotesTask): string {
         ? "Failed"
         : task.state === "cancelled"
           ? "Stopped"
-          : "Done";
+          : task.attention
+            ? ATTENTION[task.attention]
+            : task.state === "idle"
+              ? "Idle"
+              : "Done";
   const summary = task.resultSummary?.trim() ? oneLine(task.resultSummary, SUMMARY_MAX) : null;
   return [
     task.updatedAt.slice(0, 10),
@@ -150,10 +177,12 @@ export function buildProjectNotes(input: {
       notes: {
         projectId,
         projectName: oneLine(input.projectNames.get(projectId) ?? projectId, NAME_MAX),
-        lines: [...inFlight.map(inFlightLine), ...finished.map(finishedLine)].slice(
-          0,
-          PROJECT_NOTES_LINES,
-        ),
+        lines: [...inFlight, ...finished].slice(0, PROJECT_NOTES_LINES).map((task) => {
+          const line = IN_FLIGHT_STATES.has(task.state) ? inFlightLine(task) : finishedLine(task);
+          return task.threadId && isProjectNoteId(task.threadId)
+            ? `${line} [${threadMentionPathForThreadId(task.threadId)}]`
+            : line;
+        }),
       } satisfies ProjectNotes,
     };
   });

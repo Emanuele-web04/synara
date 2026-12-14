@@ -570,3 +570,25 @@ describe.skipIf(process.platform === "win32")("local server scan ownership", () 
     expect(execFile).toHaveBeenCalledTimes(3);
   });
 });
+
+it("keeps the socket family of each wildcard listener", () => {
+  const fixtures = [
+    "p101",
+    "cnode",
+    "f9",
+    "tIPv6",
+    "n*:3000",
+    "f10",
+    "tIPv4",
+    "n*:3000",
+    "f11",
+    "n*:3001",
+  ];
+  expect(
+    parseLsofTcpListenOutput(fixtures.join("\n")).map(({ port, family }) => [port, family]),
+  ).toEqual([
+    [3000, "tcp6"],
+    [3000, "tcp4"],
+    [3001, "tcp"],
+  ]);
+});

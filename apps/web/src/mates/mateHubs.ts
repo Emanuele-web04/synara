@@ -7,8 +7,6 @@
 // Exports: MateProjectIds, mateProjectIdsOf, withoutMateHubs, useMateProjectIds, useIsMateProject
 
 import type { Mate, ProjectId } from "@synara/contracts";
-import { useMemo } from "react";
-
 import { MATES_ON } from "../betaFeatures";
 import { type MatesStatus, useMatesLiveSync, useMatesStore } from "./matesStore";
 
@@ -34,11 +32,29 @@ export function withoutMateHubs<T extends { readonly id: ProjectId }>(
   return projects.filter((project) => !mateIds.has(project.id));
 }
 
+// One set per snapshot for every caller, so lists derived from it (shared across the sidebar
+// and the Inbox) see the same reference.
+let lastMateProjectIds: {
+  readonly status: MatesStatus;
+  readonly mates: readonly Pick<Mate, "id">[];
+  readonly ids: MateProjectIds;
+} | null = null;
+
+function sharedMateProjectIdsOf(
+  status: MatesStatus,
+  mates: readonly Pick<Mate, "id">[],
+): MateProjectIds {
+  if (lastMateProjectIds?.status !== status || lastMateProjectIds.mates !== mates) {
+    lastMateProjectIds = { status, mates, ids: mateProjectIdsOf(status, mates) };
+  }
+  return lastMateProjectIds.ids;
+}
+
 export function useMateProjectIds(): MateProjectIds {
   const status = useMatesStore((store) => store.status);
   const mates = useMatesStore((store) => store.data.mates);
   useMatesLiveSync();
-  return useMemo(() => (MATES_ON ? mateProjectIdsOf(status, mates) : NO_MATES), [status, mates]);
+  return MATES_ON ? sharedMateProjectIdsOf(status, mates) : NO_MATES;
 }
 
 /** Whether `projectId` is a mate's Hub (false while unknown). */

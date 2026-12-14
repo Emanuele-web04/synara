@@ -10,8 +10,8 @@ Beta data never reaches Stable.
 The server decides, per execution host, from the account signed in on that host
 (`apps/server/src/designCanvasAccess.ts`). Synara Design is unlocked when either:
 
-- the account has Synara Alto (Pro): its billing status (the same `/api/v1/billing/status` read as
-  the plan in Settings › Usage & limits › Billing) answers `available: true` and `access: "granted"`, or
+- the account has Synara Alto (Pro): its background
+  `/api/v1/billing/status?view=entitlement` check skips plan prices and answers `available: true` and `access: "granted"`, or
 - the host is a development or non-desktop ("unknown" flavor) build started with
   `SYNARA_DESIGN_CANVAS=1`. Stable, Beta, Canary, Remote and Cua builds ignore the variable.
   Test suites use it to stand in for Pro.

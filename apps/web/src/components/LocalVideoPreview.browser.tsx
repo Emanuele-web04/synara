@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { HttpResponse, http } from "msw";
 import { setupWorker } from "msw/browser";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 import ChatMarkdown from "./ChatMarkdown";
@@ -320,6 +321,38 @@ it("shows a download card instead of streaming on desktop-frame hosts", async ()
     expect(requests).toHaveLength(1);
     expect(requests[0]!.searchParams.get("download")).toBe("1");
     expect(requests[0]!.searchParams.get("path")).toBe("out/clip.webm");
+  } finally {
+    await screen.unmount();
+  }
+});
+
+it("plays a linked file below its clickable name in an assistant reply", async () => {
+  const screen = await render(
+    <QueryClientProvider client={client}>
+      <ChatMarkdown
+        text="File: [clip.webm](out/clip.webm)"
+        cwd="/workspace"
+        directionMode="auto-blocks"
+        previewVideoLinks
+        shareParse
+      />
+    </QueryClientProvider>,
+  );
+  try {
+    const link = screen.getByRole("link", { name: "clip.webm" }).element();
+    await vi.waitFor(() => expect(inlineVideoWrapper()?.getAttribute("data-status")).toBe("ready"));
+    const video = videoElement()!;
+    expect(new URL(video.src).searchParams.get("path")).toBe("/workspace/out/clip.webm");
+    expect(video.closest("a")).toBeNull();
+    expect(video.getBoundingClientRect().top).toBeGreaterThan(link.getBoundingClientRect().bottom);
+    expect(video.getAttribute("aria-label")).toBe("clip.webm");
+    expect(video.controls).toBe(true);
+    expect(video.paused).toBe(true);
+    const onPlaying = vi.fn(() => video.pause());
+    video.addEventListener("playing", onPlaying, { once: true });
+    await userEvent.click(video);
+    await vi.waitFor(() => expect(onPlaying).toHaveBeenCalledOnce());
+    expect(video.paused).toBe(true);
   } finally {
     await screen.unmount();
   }

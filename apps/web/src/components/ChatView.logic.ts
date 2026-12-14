@@ -47,6 +47,7 @@ import {
 import { Schema } from "effect";
 import { isElectron } from "../env";
 import { isMacNavigatorPlatform } from "../lib/utils";
+import { resolveFollowUpDispatchMode, type FollowUpBehavior } from "../appSettings";
 import {
   filterTerminalContextsWithText,
   deriveDisplayedUserMessageState,
@@ -1917,6 +1918,46 @@ export function resolveQueuedSteerGateTransition(input: {
     },
     expiresInMs,
   };
+}
+
+/**
+ * What a mate's chat does with a message sent while its turn runs. Most engines take it into
+ * the running turn (a steer). Cursor's steer would stop the turn and start it again, so its
+ * messages wait in the composer's queue and go out one by one, in order, once the turn ends.
+ * Other providers keep their steer.
+ */
+export type MateFollowUpMode = "steer" | "queue";
+
+export function resolveMateFollowUpMode(provider: string): MateFollowUpMode {
+  return provider === "cursor" ? "queue" : "steer";
+}
+
+/**
+ * How a composer send is dispatched. A mate's chat decides by its engine
+ * (`resolveMateFollowUpMode`), whatever the follow-up setting or the modifier key says; a queued
+ * turn being dispatched keeps the mode its caller asked for (the queue's drain or its Steer
+ * action), as in any chat.
+ */
+export function resolveComposerSendDispatchMode(input: {
+  mateFollowUpMode: MateFollowUpMode | null;
+  requestedDispatchMode: "queue" | "steer" | undefined;
+  isQueuedTurn: boolean;
+  hasLiveTurn: boolean;
+  turnStarting: boolean;
+  behavior: FollowUpBehavior;
+}): "queue" | "steer" {
+  if (!input.isQueuedTurn && input.mateFollowUpMode === "queue") return "queue";
+  if (!input.isQueuedTurn && input.mateFollowUpMode === "steer" && input.hasLiveTurn) {
+    return "steer";
+  }
+  return (
+    input.requestedDispatchMode ??
+    resolveFollowUpDispatchMode({
+      behavior: input.behavior,
+      hasLiveTurn: input.hasLiveTurn,
+      turnStarting: input.turnStarting,
+    })
+  );
 }
 
 export function shouldHoldQueuedComposerAutoDispatch(input: {

@@ -66,6 +66,8 @@ export const WS_SERVER_RUNTIME_STATUS_CAPABILITY = "server.runtime-status";
 export const WS_CANVAS_LIBRARY_CAPABILITY = "canvas.library";
 export const WS_PROJECT_IMPORT_LOOKUP_CAPABILITY = "orchestration.project-import-lookup";
 export const WS_GIT_ACTION_RECOVERY_CAPABILITY = "git.action-recovery";
+// Project summaries, Hub actions and paged Library search are available.
+export const WS_HUB_WORKSPACE_CAPABILITY = "projectAgent.hubs-v1";
 // The host knows the `mates.*` methods. A host built before SynMate answers an unknown method with a
 // connection-wide RPC defect, so clients only send `mates.*` to hosts that advertise this.
 export const WS_MATES_CAPABILITY = "mates.synmate";
@@ -74,6 +76,11 @@ export const WS_MATES_CAPABILITY = "mates.synmate";
 export const WS_INBOX_CHAT_RECAPS_CAPABILITY = "inbox.chat-recaps";
 /** Paired devices may read and resolve connector proposals and relay OAuth redirects. */
 export const WS_MCP_CONNECTOR_PAIRED_APPROVAL_CAPABILITY = "mcp-connectors.paired-approval";
+/** Shell subscriptions accept `afterSequence` + `batchReplay` for cursor-resumed catch-up. */
+export const WS_SHELL_RESUME_CAPABILITY = "orchestration.shell-resume";
+/** Thread subscriptions accept `progressiveSnapshot` to stream a fast tail preview ahead of full history. */
+export const WS_THREAD_PROGRESSIVE_SNAPSHOT_CAPABILITY =
+  "orchestration.thread-progressive-snapshot";
 
 // Capabilities the current client refuses to run without. Kept separate from
 // the advertised server list so a newer client can still negotiate with an
@@ -105,10 +112,13 @@ export const WS_SERVER_CAPABILITIES = [
   WS_GIT_ACTION_RECOVERY_CAPABILITY,
   WS_PROJECT_IMPORT_LOOKUP_CAPABILITY,
   WS_SERVER_RUNTIME_STATUS_CAPABILITY,
+  WS_HUB_WORKSPACE_CAPABILITY,
   WS_MATES_CAPABILITY,
   WS_INBOX_CHAT_RECAPS_CAPABILITY,
   WS_CANVAS_LIBRARY_CAPABILITY,
   WS_MCP_CONNECTOR_PAIRED_APPROVAL_CAPABILITY,
+  WS_SHELL_RESUME_CAPABILITY,
+  WS_THREAD_PROGRESSIVE_SNAPSHOT_CAPABILITY,
   // Single-handshake connect: negotiation is available over plain HTTP at
   // WS_NEGOTIATE_HTTP_PATH, so a connect costs exactly one WebSocket upgrade.
   "transport.http-negotiate",

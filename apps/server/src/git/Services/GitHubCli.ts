@@ -324,7 +324,7 @@ export interface GitHubCliShape {
     readonly cwd: string;
     readonly repository: string;
     readonly number: number;
-    readonly action: "merge" | "ready" | "draft" | "close" | "reopen";
+    readonly action: "merge" | "ready" | "draft" | "close" | "reopen" | "approve";
     readonly mergeMethod?: PullRequestMergeMethod;
   }) => Effect.Effect<{ readonly mergeOutcome: "merged" | "enqueued" | null }, GitHubCliError>;
 
@@ -343,6 +343,16 @@ export interface GitHubCliShape {
     readonly repository: string;
     readonly number: number;
     readonly body: string;
+  }) => Effect.Effect<void, GitHubCliError>;
+
+  /**
+   * Rename a pull request as the authenticated gh user.
+   */
+  readonly editPullRequestTitle: (input: {
+    readonly cwd: string;
+    readonly repository: string;
+    readonly number: number;
+    readonly title: string;
   }) => Effect.Effect<void, GitHubCliError>;
 
   /**

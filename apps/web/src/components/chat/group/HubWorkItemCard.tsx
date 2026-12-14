@@ -27,11 +27,9 @@ export function HubWorkItemCard({
 }) {
   const { t } = useTranslation();
 
-  const [expanded, setExpanded] = useState(true);
+  const [expanded, setExpanded] = useState(false);
   const workerThreadId = item.workerThreadId;
-  const hasDetails = Boolean(
-    item.progress?.steps.length || item.progress?.summary || item.resultSummary,
-  );
+  const hasDetails = Boolean(item.progress?.steps.length || item.progress?.summary);
   return (
     <article
       className="rounded-xl border border-border bg-card/50 px-3 py-2"
@@ -77,10 +75,10 @@ export function HubWorkItemCard({
         {item.progress?.steps.length ? (
           <TaskProgressSteps steps={item.progress.steps} className="mt-1" />
         ) : null}
-        {item.resultSummary ? (
-          <p className="mt-2 whitespace-pre-wrap text-ui">{item.resultSummary}</p>
-        ) : null}
       </DisclosureRegion>
+      {item.resultSummary ? (
+        <p className="mt-1 whitespace-pre-wrap text-ui-sm">{item.resultSummary}</p>
+      ) : null}
     </article>
   );
 }

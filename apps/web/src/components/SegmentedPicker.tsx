@@ -2,7 +2,8 @@
 // Purpose: The app's segmented control, as a radio group with arrow-key selection.
 //          "capsule" is a rounded track with a sliding pill for switching between
 //          equal views; "buttons" is a row of plain options for tab-like rows, the
-//          selected one on a soft fill. "sm" is the dense size of tool panels (the canvas
+//          selected one on a soft fill. "inline" is a pill track with content-width options.
+//          "sm" is the dense size of tool panels (the canvas
 //          inspector); `iconOnly` shows each option's icon with its label as the tooltip;
 //          `shape="field"` squares the capsule off to the radius of the dense fields beside it.
 // Layer: Shared presentation
@@ -18,6 +19,7 @@ export interface SegmentedPickerOption<T extends string> {
   readonly value: T;
   readonly label: string;
   readonly icon?: ReactNode;
+  readonly trailing?: ReactNode;
   readonly disabled?: boolean;
   readonly title?: string;
   /** With `iconOnly`: the tooltip's content (a label with its shortcut); defaults to the title or label. */
@@ -48,7 +50,7 @@ export function SegmentedPicker<T extends string>({
   onValueChange: (value: T) => void;
   ariaLabel: string;
   disabled?: boolean;
-  variant?: "capsule" | "buttons";
+  variant?: "capsule" | "buttons" | "inline";
   size?: "default" | "sm";
   /** Show only each option's icon; its label names it and shows as a tooltip. */
   iconOnly?: boolean;
@@ -72,6 +74,7 @@ export function SegmentedPicker<T extends string>({
   });
   const activeIndex = options.findIndex((option) => option.value === value);
   const capsule = variant === "capsule";
+  const inline = variant === "inline";
   const field = capsule && shapeProp === "field";
 
   return (
@@ -87,7 +90,9 @@ export function SegmentedPicker<T extends string>({
                 : "rounded-full bg-black/[0.05] dark:bg-white/[0.07]",
               small ? "p-0.5" : "p-1",
             )
-          : "flex flex-wrap items-center gap-1",
+          : inline
+            ? "flex min-w-0 items-center gap-0.5 rounded-full bg-[var(--color-background-button-secondary)] p-0.5"
+            : "flex flex-wrap items-center gap-1",
         className,
       )}
       style={
@@ -119,19 +124,36 @@ export function SegmentedPicker<T extends string>({
             disabled={disabled || option.disabled}
             title={iconOnly ? undefined : option.title}
             className={cn(
-              "relative z-10 flex min-w-0 items-center justify-center gap-1.5 text-ui font-medium transition-colors duration-200 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50",
-              capsule
-                ? cn("h-8 px-3", field ? "rounded-[calc(var(--radius-sm)-2px)]" : "rounded-full")
-                : "h-8 rounded-lg px-3",
-              small && cn("h-6 px-2 text-ui-sm", !capsule && "rounded-md"),
+              "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50",
+              inline
+                ? cn(
+                    "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-3 text-ui whitespace-nowrap transition-colors",
+                    active &&
+                      "bg-white shadow-[0_1px_2px_rgba(0,0,0,0.12)] dark:bg-foreground/7 dark:shadow-none",
+                  )
+                : cn(
+                    "relative z-10 flex min-w-0 items-center justify-center gap-1.5 text-ui font-medium transition-colors duration-200",
+                    capsule
+                      ? cn(
+                          "h-8 px-3",
+                          field ? "rounded-[calc(var(--radius-sm)-2px)]" : "rounded-full",
+                        )
+                      : "h-8 rounded-lg px-3",
+                    small && cn("h-6 px-2 text-ui-sm", !capsule && "rounded-md"),
+                    !capsule && (active ? "bg-foreground/[0.07]" : "hover:bg-foreground/[0.03]"),
+                  ),
               active ? "text-foreground" : "text-muted-foreground hover:text-foreground",
-              !capsule && (active ? "bg-foreground/[0.07]" : "hover:bg-foreground/[0.03]"),
             )}
             onClick={() => onValueChange(option.value)}
             {...radioItemProps(option.value)}
           >
             {option.icon}
-            {iconOnly ? null : <span className="truncate">{option.label}</span>}
+            {iconOnly ? null : inline ? (
+              option.label
+            ) : (
+              <span className="truncate">{option.label}</span>
+            )}
+            {iconOnly ? null : option.trailing}
           </button>
         );
         if (!iconOnly) return button;

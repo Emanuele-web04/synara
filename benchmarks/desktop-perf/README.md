@@ -32,6 +32,17 @@ node benchmarks/desktop-perf/report.mjs benchmarks/desktop-perf/results/<file>.j
 Options for `run.mjs`: `--suites startup,idle,switch,load` (default all), `--runs 5`,
 `--max-attempts 10`, `--template-set <name>`, `--allow-locked-screen`.
 
+Startup measures spawn to verified typing in a visible, focused editor. The ready
+time also requires the seeded route, sidebar and transcript where applicable, and
+checks the result again after a frame. This is a rendering proxy, not a hardware
+display timestamp. Startup and idle samples use SIGTERM for shutdown.
+
+Run `node benchmarks/desktop-perf/run.mjs --build main --suites window` separately
+on an unlocked Mac with Accessibility permission. This presses the native close button of
+the benchmark window, waits for page visibility to become hidden, sends the macOS
+reopen event, verifies typing again, then times Command-Q until the app and its
+pre-quit process tree exit. Forced or abnormal exits invalidate the sample.
+
 Before each sample the runner waits until nobody has touched the Mac for 45 seconds. A
 sample taken while another app is in front, or while the screen is locked, is recorded
 as invalid with its cause and an extra sample is taken instead; nothing is replaced.

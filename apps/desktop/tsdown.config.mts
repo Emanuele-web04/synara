@@ -77,6 +77,13 @@ export default defineConfig([
     // Electron exposes this builtin only at runtime; keeping it external avoids
     // asking Rolldown to resolve a package that intentionally does not exist.
     external: ["original-fs"],
+    // The contracts index only re-exports symbols. Skip unrelated schema
+    // initialization before Electron can start the backend and open a window.
+    treeshake: {
+      moduleSideEffects: [
+        { test: /[/\\]packages[/\\]contracts[/\\]src[/\\]index\.ts$/u, sideEffects: false },
+      ],
+    },
     define: {
       // Effect's ConfigProvider reads import.meta; CommonJS has none, which
       // Rolldown would otherwise warn about while emitting the same `{}`.

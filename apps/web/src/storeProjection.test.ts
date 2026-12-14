@@ -40,6 +40,7 @@ import {
   makeState,
   makeProject,
   makeReadModelThread,
+  makeUsageLimitRecovery,
   makeReadModel,
   makeShellSnapshot,
   makeReadModelProject,
@@ -240,6 +241,26 @@ describe("store projection", () => {
     const evicted = evictThreadDetailFromClientState(backgrounded, ThreadId.makeUnsafe("thread-1"));
 
     expect(evicted.sidebarThreadSummaryById["thread-1"]?.pendingBackgroundWorkCount).toBe(0);
+  });
+
+  it("projects recovery admission and cancellation into sidebar summaries", () => {
+    const thread = makeReadModelThread({});
+    const shell = makeShellSnapshot(thread).threads[0]!;
+    const initial = syncServerShellSnapshot(makeState(makeThread()), makeShellSnapshot(thread));
+    const recovering = applyShellEvent(initial, {
+      kind: "thread-upserted",
+      sequence: 10,
+      thread: { ...shell, usageLimitRecovery: makeUsageLimitRecovery() },
+    });
+    const cleared = applyShellEvent(recovering, {
+      kind: "thread-upserted",
+      sequence: 11,
+      thread: { ...shell, usageLimitRecovery: null },
+    });
+
+    expect(initial.sidebarThreadSummaryById[thread.id]?.hasUsageLimitRecovery).toBe(false);
+    expect(recovering.sidebarThreadSummaryById[thread.id]?.hasUsageLimitRecovery).toBe(true);
+    expect(cleared.sidebarThreadSummaryById[thread.id]?.hasUsageLimitRecovery).toBe(false);
   });
 
   it("trusts the server's background task count over frozen local detail", () => {
@@ -509,6 +530,7 @@ describe("store projection", () => {
     expect(getThreadFromState(restored, threadId)?.claudeCacheReview).toEqual(
       incoming.claudeCacheReview,
     );
+    expect(restored.sidebarThreadSummaryById[threadId]?.hasClaudeCacheReview).toBe(true);
 
     const hydrated = syncServerThreadDetailHotPath(restored, incoming);
     const evicted = evictThreadDetailFromClientState(hydrated, threadId);
@@ -522,6 +544,7 @@ describe("store projection", () => {
       thread: { ...incoming, claudeCacheReview: null },
     });
     expect(getThreadFromState(cleared, threadId)?.claudeCacheReview).toBeNull();
+    expect(cleared.sidebarThreadSummaryById[threadId]?.hasClaudeCacheReview).toBe(false);
   });
 
   it("restores a failed cache review and clears it from an authoritative full snapshot", () => {

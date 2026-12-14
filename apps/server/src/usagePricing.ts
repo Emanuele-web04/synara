@@ -166,10 +166,24 @@ export function lookupRate(table: RateTable, model: string): ModelRate | null {
   );
 }
 
-/** The tokens at list price, or null when the model has no price. */
-export function priceTokens(table: RateTable, model: string, tokens: PricedTokens): number | null {
-  const rate = lookupRate(table, model);
-  if (!rate) return null;
+function ratesForPrompt(rate: ModelRate, prompt: number | null): Rates {
+  let rates: Rates = rate;
+  if (prompt !== null) {
+    for (const tier of rate.tiers) if (prompt > tier.aboveTokens) rates = tier.rates;
+  }
+  return rates;
+}
+
+/** Aggregated tokens can use a tier only when every request has the same known prompt size. */
+export function priceTokens(
+  table: RateTable,
+  model: string,
+  tokens: PricedTokens,
+  promptTokens: number | null = null,
+): number | null {
+  const modelRate = lookupRate(table, model);
+  if (!modelRate) return null;
+  const rate = ratesForPrompt(modelRate, promptTokens);
   return (
     tokens.inputTokens * rate.input +
     tokens.cacheReadTokens * rate.cacheRead +
@@ -190,9 +204,7 @@ export function priceTranscriptUsage(
   if (usage.reportedCostUsd !== null) return usage.reportedCostUsd;
   const rate = lookupRate(table, usage.priceModel ?? usage.model);
   if (!rate) return null;
-  const prompt = transcriptPromptTokens(usage.tokens);
-  let rates: Rates = rate;
-  for (const tier of rate.tiers) if (prompt > tier.aboveTokens) rates = tier.rates;
+  const rates = ratesForPrompt(rate, transcriptPromptTokens(usage.tokens));
   const tokens = usage.tokens;
   const cost =
     tokens.inputTokens * rates.input +

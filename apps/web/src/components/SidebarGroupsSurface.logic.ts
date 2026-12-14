@@ -2,16 +2,16 @@
 // Purpose: Pure helpers for the Groups sidebar surface — coordinator row labels,
 //          empty states, and new-chat target resolution.
 // Layer: Web view logic (no React)
-// Exports: resolveGroupCoordinatorRowLabel, resolveGroupsListEmptyState,
-//          resolveGroupChatTargetProjectId, activateThreadWhenHydrated
+// Exports: isGroupThreadRoute, isMateTaskThread, resolveGroupCoordinatorRowLabel,
+//          resolveGroupsListEmptyState, resolveGroupChatTargetProjectId,
+//          activateThreadWhenHydrated
 
 import type { ProjectAgentSummary, ProjectId, ThreadId } from "@synara/contracts";
 
 import { resolveGroupCoordinatorDisplayName } from "../lib/groupCoordinatorName";
 import type { Project } from "../types";
 
-/** A hub worker can belong to the hub while running in a linked repository. */
-export function isGroupThreadRoute(input: {
+interface GroupMembershipInput {
   readonly threadId: ThreadId | null;
   readonly projectId: ProjectId | null;
   readonly groupProjectIds: ReadonlySet<ProjectId>;
@@ -19,15 +19,46 @@ export function isGroupThreadRoute(input: {
     ProjectId,
     Pick<ProjectAgentSummary, "memberThreadIds">
   >;
-}): boolean {
+}
+
+/**
+ * A hub worker can belong to the hub while running in a linked repository. A mate's Hub is
+ * not listed in Hubs, so its task threads in a linked repository are listed in that project
+ * instead. Omit mateProjectIds to check membership in any Hub. An explicit null means
+ * the sidebar is waiting for the first snapshot and cannot yet route linked workers.
+ */
+export function isGroupThreadRoute(
+  input: GroupMembershipInput & { readonly mateProjectIds?: ReadonlySet<ProjectId> | null },
+): boolean {
   if (input.projectId !== null && input.groupProjectIds.has(input.projectId)) {
     return true;
   }
-  if (input.threadId === null) {
+  if (input.threadId === null || input.mateProjectIds === null) {
     return false;
   }
   for (const projectId of input.groupProjectIds) {
+    if (input.mateProjectIds?.has(projectId)) continue;
     if (input.summariesByProjectId.get(projectId)?.memberThreadIds?.includes(input.threadId)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Whether a thread is a mate's task running in an ordinary project: it belongs to a mate's Hub,
+ * and is listed in its project rather than under the Hub. It stays a Hub member for every rule
+ * that asks (snooze, Hub actions), and its mate speaks for it in notifications.
+ */
+export function isMateTaskThread(
+  input: GroupMembershipInput & { readonly mateProjectIds: ReadonlySet<ProjectId> | null },
+): boolean {
+  const { mateProjectIds, threadId } = input;
+  if (!mateProjectIds || mateProjectIds.size === 0 || threadId === null) return false;
+  // Its own project is a Hub, or an ordinary Hub also has it: Hubs lists it.
+  if (isGroupThreadRoute(input)) return false;
+  for (const mateProjectId of mateProjectIds) {
+    if (input.summariesByProjectId.get(mateProjectId)?.memberThreadIds?.includes(threadId)) {
       return true;
     }
   }

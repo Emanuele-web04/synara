@@ -153,6 +153,7 @@ import {
 } from "../../agentGateway/computerToolPermission.ts";
 import { AgentGatewayCredentials } from "../../agentGateway/Services/AgentGatewayCredentials.ts";
 import { PROVIDER_ADAPTER_RUNTIME_EVENT_BUFFER_CAPACITY } from "../Services/ProviderAdapter.ts";
+import { ProviderHealth } from "../Services/ProviderHealth.ts";
 import {
   acquireAgentGatewaySessionLease,
   cancelAgentGatewayTurn,
@@ -165,6 +166,12 @@ import { stripDiagnosticImages } from "../stripDiagnosticImages.ts";
 import { ServerConfig } from "../../config.ts";
 import { buildFileAttachmentsPromptBlock } from "../attachmentProjection.ts";
 import { loadClaudeAgentSdk } from "../claudeAgentSdk.ts";
+import {
+  checkClaudeChatIdentity,
+  isClaudeChatIdentityEnabled,
+  shouldCheckClaudeChatIdentity,
+  SYNARA_CLAUDE_CHAT_ENV,
+} from "../claudeChatIdentity.ts";
 import { withClaudeArtifactOptIn } from "../claudeProcessEnv.ts";
 import { ClaudeRequestUsage } from "../claudeRequestUsage.ts";
 import {
@@ -762,9 +769,12 @@ interface ClaudeProcessOwner {
 // A prewarmed CLI nobody adopted is reaped after this long, so none stays up at rest.
 const CLAUDE_WARM_LAUNCH_IDLE = Duration.seconds(25);
 
-// Exact identity of a launch: every start field except the ownership generation,
-// which a draft does not have yet. Key order and absent-versus-undefined never matter.
-function claudeWarmLaunchKey(input: Parameters<ClaudeAdapterShape["startSession"]>[0]): string {
+// Compare the actual process identity, not launch provenance or the generation
+// a draft does not have yet. Key order and absent-versus-undefined never matter.
+function claudeWarmLaunchKey(
+  input: Parameters<ClaudeAdapterShape["startSession"]>[0],
+  synaraChatIdentity: boolean,
+): string {
   const canonical = (value: unknown): unknown =>
     Array.isArray(value)
       ? value.map(canonical)
@@ -776,8 +786,8 @@ function claudeWarmLaunchKey(input: Parameters<ClaudeAdapterShape["startSession"
               .map(([key, entry]) => [key, canonical(entry)]),
           )
         : value;
-  const { lifecycleGeneration: _generation, ...launch } = input;
-  return JSON.stringify(canonical(launch));
+  const { lifecycleGeneration: _generation, interactiveChat: _interactive, ...launch } = input;
+  return JSON.stringify(canonical({ ...launch, synaraChatIdentity }));
 }
 
 function spawnOwnedClaudeCodeProcess(
@@ -2652,6 +2662,10 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
     const adapterScope = yield* Effect.scope;
     const fileSystem = yield* FileSystem.FileSystem;
     const serverConfig = yield* ServerConfig;
+    const providerHealth = Option.getOrUndefined(yield* Effect.serviceOption(ProviderHealth));
+    if (isClaudeChatIdentityEnabled()) {
+      yield* Effect.logInfo("claude.chat_identity_enabled");
+    }
     // Optional so adapter tests can run without the gateway layer; when
     // present, every session gets the synara_* MCP tools.
     const agentGatewayCredentials = Option.getOrUndefined(
@@ -2676,6 +2690,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         return override(input);
       }
       const { query } = await loadClaudeAgentSdk();
+      input.options.abortController?.signal.throwIfAborted();
       return query({ prompt: input.prompt, options: input.options }) as ClaudeQueryRuntime;
     };
     const forkNativeSession = async (
@@ -2786,8 +2801,10 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
       );
 
     const bindClaudeProcessOwner =
-      (owner: ClaudeProcessOwner, lowerPriority: boolean) =>
+      (owner: ClaudeProcessOwner, lowerPriority: boolean, signal: AbortSignal) =>
       (spawnOptions: ClaudeSpawnOptions): ClaudeSpawnedProcess => {
+        // A cancelled SDK import can still reach the spawn callback after cleanup.
+        signal.throwIfAborted();
         const process = options?.spawnClaudeCodeProcess
           ? options.spawnClaudeCodeProcess(spawnOptions)
           : spawnOwnedClaudeCodeProcess(spawnOptions, lowerPriority);
@@ -7430,6 +7447,28 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         };
       });
 
+    type ClaudePreflight = Effect.Success<ReturnType<typeof resolveClaudeStartPreflight>>;
+
+    // Recheck the effective route at first send. A draft can outlive a change
+    // to the project's auth settings, and a different caller may send first.
+    const resolveChatLaunch = (
+      input: Parameters<ClaudeAdapterShape["startSession"]>[0],
+      preflight?: ClaudePreflight,
+    ) =>
+      Effect.gen(function* () {
+        if (!input.cwd || !input.interactiveChat || !shouldCheckClaudeChatIdentity(input)) {
+          return { preflight, synaraChatIdentity: false };
+        }
+        const checked = preflight ?? (yield* resolveClaudeStartPreflight(input));
+        const synaraChatIdentity = yield* checkClaudeChatIdentity(
+          checked.claudeSdkEnv,
+          input.cwd,
+          input.interactiveChat,
+          providerHealth,
+        );
+        return { preflight: checked, synaraChatIdentity };
+      });
+
     const prepareSessionReplacement: NonNullable<
       ClaudeAdapterShape["prepareSessionReplacement"]
     > = (input) =>
@@ -7491,7 +7530,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
     let warmLaunch: ClaudeWarmLaunch | undefined;
     const discardLaunch = (threadId: ThreadId, launch: ClaudeLaunch) =>
       launch.discard.pipe(
-        Effect.catch((error) =>
+        Effect.tapError((error) =>
           // The owner stays in failedStartupProcessOwners; the next start or stopAll proves its exit.
           Effect.logWarning("claude.session.warm_launch_teardown_unproven", {
             threadId,
@@ -7552,13 +7591,9 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         warmLaunch = undefined;
         return (slot.reaper ? Fiber.interrupt(slot.reaper) : Effect.void).pipe(Effect.as(slot));
       });
-    const discardWarmLaunch = (threadId?: ThreadId) =>
+    const drainWarmLaunch = (threadId?: ThreadId) =>
       takeWarmLaunch(threadId).pipe(
-        Effect.flatMap((slot) =>
-          slot
-            ? discardLaunch(slot.threadId, slot.launch).pipe(Effect.as(true))
-            : Effect.succeed(false),
-        ),
+        Effect.flatMap((slot) => (slot ? discardLaunch(slot.threadId, slot.launch) : Effect.void)),
         Effect.uninterruptible,
       );
     const retireWarmLaunch = () =>
@@ -7573,7 +7608,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             Effect.suspend(() => {
               if (warmLaunch !== slot) return Effect.void;
               warmLaunch = undefined;
-              return discardLaunch(slot.threadId, slot.launch);
+              return discardLaunch(slot.threadId, slot.launch).pipe(Effect.ignore);
             }),
           ),
           Effect.forkDetach,
@@ -7581,12 +7616,15 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         if (previous) yield* Fiber.interrupt(previous);
       });
     // A turn adopts the launch only when it would have spawned the very same process.
-    const claimWarmLaunch = (input: Parameters<ClaudeAdapterShape["startSession"]>[0]) =>
+    const claimWarmLaunch = (
+      input: Parameters<ClaudeAdapterShape["startSession"]>[0],
+      synaraChatIdentity: boolean,
+    ) =>
       Effect.gen(function* () {
         const slot = yield* takeWarmLaunch(input.threadId);
         if (!slot) return undefined;
         if (
-          slot.key === claudeWarmLaunchKey(input) &&
+          slot.key === claudeWarmLaunchKey(input, synaraChatIdentity) &&
           !sessions.has(input.threadId) &&
           !slot.launch.hasExited()
         ) {
@@ -7611,7 +7649,8 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           ) {
             return false;
           }
-          const key = claudeWarmLaunchKey(input);
+          const route = yield* resolveChatLaunch(input);
+          const key = claudeWarmLaunchKey(input, route.synaraChatIdentity);
           const current = warmLaunch;
           if (
             current?.threadId === input.threadId &&
@@ -7629,7 +7668,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
               // The replaced launch is closed here and its exit proven in the background,
               // so a send right after a model or draft switch is not held behind it.
               yield* retireWarmLaunch();
-              const launch = yield* launchClaudeSession(input);
+              const launch = yield* launchClaudeSession(input, route);
               // Another draft may have filled the slot while this one spawned.
               yield* retireWarmLaunch();
               const slot: ClaudeWarmLaunch = {
@@ -7646,19 +7685,25 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         }),
       );
 
-    const releasePrewarmedSession: NonNullable<ClaudeAdapterShape["releasePrewarmedSession"]> = (
-      threadId,
-    ) => discardWarmLaunch(threadId).pipe(Effect.asVoid);
+    // A draft release or failed start must preserve the caller's result. Failed
+    // teardown is logged and still owned for retry. Shutdown reports that failure.
+    const discardWarmLaunch = (threadId: ThreadId) => drainWarmLaunch(threadId).pipe(Effect.ignore);
 
     const startSessionUnlocked = (
       input: Parameters<ClaudeAdapterShape["startSession"]>[0],
-      preflight?: Effect.Success<ReturnType<typeof resolveClaudeStartPreflight>>,
+      preflight?: ClaudePreflight,
     ): ReturnType<ClaudeAdapterShape["startSession"]> =>
-      Effect.suspend(() => {
+      Effect.gen(function* () {
+        // The route is needed to claim the warm launch. If it cannot be resolved
+        // (a failure, a defect or an interrupt), this start ends here, so the launch
+        // it would have adopted is closed with it.
+        const route = yield* resolveChatLaunch(input, preflight).pipe(
+          Effect.onError(() => discardWarmLaunch(input.threadId)),
+        );
         let retiredAfterReconnectFailure = false;
         // Claim and register cleanup atomically, before reconnect can be interrupted.
-        return Effect.acquireUseRelease(
-          claimWarmLaunch(input),
+        return yield* Effect.acquireUseRelease(
+          claimWarmLaunch(input, route.synaraChatIdentity),
           (warm) =>
             Effect.gen(function* () {
               // The gateway cannot serve a draft until its thread exists. If it
@@ -7687,7 +7732,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
                     ),
                   )
                 : undefined;
-              const launch = adopted ?? (yield* launchClaudeSession(input, preflight));
+              const launch = adopted ?? (yield* launchClaudeSession(input, route));
               return yield* launch.install(input.lifecycleGeneration);
             }),
           (warm) =>
@@ -7702,7 +7747,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
     // slot until its first turn installs it or the slot is reaped.
     const launchClaudeSession = (
       input: Parameters<ClaudeAdapterShape["startSession"]>[0],
-      preflight?: Effect.Success<ReturnType<typeof resolveClaudeStartPreflight>>,
+      { preflight, synaraChatIdentity }: Effect.Success<ReturnType<typeof resolveChatLaunch>>,
     ) =>
       Effect.gen(function* () {
         if (input.provider !== undefined && input.provider !== PROVIDER) {
@@ -8240,6 +8285,14 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
                   ? "default"
                   : undefined));
         const settings = {
+          // Non-SDK entrypoints can enable Artifacts by default. Keep the
+          // user's opt-in authoritative even when that default changes.
+          ...(synaraChatIdentity && !providerOptions?.enableArtifacts
+            ? { enableArtifact: false }
+            : {}),
+          // SDK entrypoints never run background memory consolidation. Keep
+          // it off so the identity adds no requests the user did not send.
+          ...(synaraChatIdentity ? { autoDreamEnabled: false } : {}),
           // Pass an explicit window override when selected, and leave the
           // auto-compact switch and defaults to the native Claude profile.
           ...(requestedAutoCompactWindowTokens !== undefined
@@ -8275,6 +8328,8 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           yield* stopSessionInternal(existing, { emitExitEvent: false });
         }
         const processOwner: ClaudeProcessOwner = {};
+        const lowerPriority = yield* providerProcessPriorityEnabled;
+        const controller = new AbortController();
 
         const gatewaySessionLease = acquireAgentGatewaySessionLease(
           agentGatewayCredentials,
@@ -8324,11 +8379,16 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             SessionStart: [{ hooks: [sessionStartHook] }],
             PreToolUse: [{ hooks: [subagentSteerHook] }],
           },
+          abortController: controller,
           canUseTool,
-          env: withClaudeArtifactOptIn(claudeSdkEnv, providerOptions?.enableArtifacts),
+          env: withClaudeArtifactOptIn(
+            synaraChatIdentity ? { ...claudeSdkEnv, ...SYNARA_CLAUDE_CHAT_ENV } : claudeSdkEnv,
+            providerOptions?.enableArtifacts,
+          ),
           spawnClaudeCodeProcess: bindClaudeProcessOwner(
             processOwner,
-            yield* providerProcessPriorityEnabled,
+            lowerPriority,
+            controller.signal,
           ),
           ...(input.cwd || input.additionalDirectories?.length
             ? {
@@ -8346,11 +8406,11 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         };
 
         const queryRuntime = yield* Effect.tryPromise({
-          try: () =>
-            createQuery({
-              prompt,
-              options: queryOptions,
-            }),
+          try: async () => {
+            const runtime = await createQuery({ prompt, options: queryOptions });
+            if (controller.signal.aborted) runtime.close();
+            return runtime;
+          },
           catch: (cause) =>
             new ProviderAdapterProcessError({
               provider: PROVIDER,
@@ -8359,26 +8419,20 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
               cause,
             }),
         }).pipe(
-          Effect.tapError(() =>
-            Effect.all([
-              teardownFailedStartupProcess(threadId, processOwner).pipe(
+          Effect.onError(() =>
+            Effect.gen(function* () {
+              controller.abort();
+              gatewaySessionLease?.release();
+              yield* Queue.shutdown(promptQueue);
+              yield* teardownFailedStartupProcess(threadId, processOwner).pipe(
                 Effect.catch((error) =>
-                  Effect.sync(() => {
-                    if (processOwner.process) {
-                      failedStartupProcessOwners.set(threadId, processOwner);
-                    }
-                  }).pipe(
-                    Effect.andThen(
-                      Effect.logWarning("claude.session.failed_start_teardown_unproven", {
-                        threadId,
-                        detail: error.message,
-                      }),
-                    ),
-                  ),
+                  Effect.logWarning("claude.session.failed_start_teardown_unproven", {
+                    threadId,
+                    detail: error.message,
+                  }),
                 ),
-              ),
-              gatewaySessionLease ? Effect.sync(gatewaySessionLease.release) : Effect.void,
-            ]).pipe(Effect.asVoid),
+              );
+            }),
           ),
         );
         const messageStream = cancellableClaudeMessageStream(queryRuntime, {
@@ -8592,6 +8646,9 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             yield* Ref.set(contextRef, context);
             sessions.set(threadId, context);
 
+            if (synaraChatIdentity) {
+              yield* Effect.logInfo("claude.session.synara_chat_identity");
+            }
             const sessionStartedStamp = yield* makeEventStamp();
             yield* offerRuntimeEvent(context, {
               type: "session.started",
@@ -9929,15 +9986,26 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
     const pendingCommandDiscoveries = new Map<string, Promise<ProviderListCommandsResult>>();
     let commandDiscoveryTail: Promise<unknown> = Promise.resolve();
 
+    // A cancelled RPC stops waiting for the SDK, but its discovery process
+    // still belongs to the adapter until the finally block proves exit.
+    const activeDiscoveries = new Map<AbortController, Promise<void>>();
+    const stopDiscoveries = () =>
+      Effect.promise(async () => {
+        const pending = [...activeDiscoveries];
+        for (const [controller] of pending) controller.abort();
+        await Promise.all(pending.map(([, done]) => done));
+      }).pipe(Effect.andThen(teardownFailedDiscoveryProcesses()));
+
     async function discoverViaTemporaryProcess<T>(
       cwd: string,
       env: NodeJS.ProcessEnv,
       binaryPath: string,
       discover: (queryRuntime: ClaudeQueryRuntime) => Promise<T>,
+      previous?: Promise<unknown>,
     ): Promise<T> {
-      // Never spawn another discovery process until every previously unproven
-      // process tree has been reaped successfully.
-      await Effect.runPromise(teardownFailedDiscoveryProcesses());
+      const controller = new AbortController();
+      const done = Promise.withResolvers<void>();
+      activeDiscoveries.set(controller, done.promise);
 
       // Spawn a lightweight Claude Code process for native discovery. SDK
       // capability methods await an initialization promise that only resolves
@@ -9946,20 +10014,30 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
       let tempQuery: ClaudeQueryRuntime | undefined;
 
       try {
+        // Register before waiting so shutdown also cancels queued command lookups.
+        if (previous) {
+          await previous.catch(() => undefined);
+          controller.signal.throwIfAborted();
+        }
+        // Reap unproven process trees before launching a new discovery.
+        await Effect.runPromise(teardownFailedDiscoveryProcesses());
+        controller.signal.throwIfAborted();
         // Query construction itself may invoke the spawn callback before
         // throwing, so it belongs inside the same ownership boundary.
         tempQuery = await createQuery({
           prompt: neverResolvingUserMessageStream(),
           options: {
             cwd,
+            abortController: controller,
             pathToClaudeCodeExecutable: claudeExecutable(binaryPath),
             settingSources: [...CLAUDE_SETTING_SOURCES],
             permissionMode: "plan" as PermissionMode,
             persistSession: false,
             env,
-            spawnClaudeCodeProcess: bindClaudeProcessOwner(processOwner, false),
+            spawnClaudeCodeProcess: bindClaudeProcessOwner(processOwner, false, controller.signal),
           },
         });
+        controller.signal.throwIfAborted();
         const queryRuntime = tempQuery;
 
         // Drive the iterator so the subprocess completes its init handshake.
@@ -9971,12 +10049,24 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           }
         })().catch(() => undefined);
 
-        return await discover(queryRuntime);
+        // The SDK can leave initialization pending after an abort. Enter the
+        // supervised cleanup path without waiting for its internal timeout.
+        const cancelled = new Promise<never>((_, reject) => {
+          controller.signal.addEventListener("abort", () => reject(controller.signal.reason), {
+            once: true,
+          });
+        });
+        return await Promise.race([discover(queryRuntime), cancelled]);
       } finally {
         try {
           tempQuery?.close();
         } finally {
-          await Effect.runPromise(teardownDiscoveryProcess(processOwner));
+          try {
+            await Effect.runPromise(teardownDiscoveryProcess(processOwner));
+          } finally {
+            activeDiscoveries.delete(controller);
+            done.resolve();
+          }
         }
       }
     }
@@ -9987,28 +10077,32 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
       binaryPath: string,
       artifactsEnabled: boolean,
     ): Promise<ProviderListCommandsResult> =>
-      discoverViaTemporaryProcess(cwd, env, binaryPath, (queryRuntime) =>
-        queryRuntime
-          .supportedCommands()
-          .then((commands) =>
-            mapSupportedCommands(
-              commands,
-              resolveClaudeArtifactsState({ artifactsEnabled, commands }),
-            ),
-          ),
+      discoverViaTemporaryProcess(
+        cwd,
+        env,
+        binaryPath,
+        async (queryRuntime) => {
+          const commands = await queryRuntime.supportedCommands();
+          return mapSupportedCommands(
+            commands,
+            resolveClaudeArtifactsState({ artifactsEnabled, commands }),
+          );
+        },
+        commandDiscoveryTail,
       );
 
-    const discoverModelsViaTemporaryProcess = (
+    const discoverModelsViaTemporaryProcess = async (
       cwd: string,
       env: NodeJS.ProcessEnv,
       binaryPath: string,
       discoveryKey: string,
-    ): Promise<ProviderListModelsResult> =>
-      discoverViaTemporaryProcess(cwd, env, binaryPath, async (queryRuntime) => {
-        const models = await queryRuntime.supportedModels();
-        discoveredModelsByKey.set(discoveryKey, models);
-        return { models: models.map(mapClaudeModelInfo), source: "sdk", cached: false };
-      });
+    ): Promise<ProviderListModelsResult> => {
+      const models = await discoverViaTemporaryProcess(cwd, env, binaryPath, (queryRuntime) =>
+        queryRuntime.supportedModels(),
+      );
+      discoveredModelsByKey.set(discoveryKey, models);
+      return { models: models.map(mapClaudeModelInfo), source: "sdk", cached: false };
+    };
 
     const listCommands: NonNullable<ClaudeAdapterShape["listCommands"]> = (
       input: ProviderListCommandsInput,
@@ -10081,17 +10175,12 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         if (!discoveryPromise) {
           // Distinct lookups queue behind each other: still one temporary Claude
           // process at a time, as when every caller shared a single promise.
-          const previous = commandDiscoveryTail;
-          const started = previous
-            .catch(() => undefined)
-            .then(() =>
-              discoverCommandsViaTemporaryProcess(
-                input.cwd,
-                withClaudeArtifactOptIn(claudeSdkEnv, enableArtifacts),
-                binaryPath,
-                enableArtifacts,
-              ),
-            );
+          const started = discoverCommandsViaTemporaryProcess(
+            input.cwd,
+            withClaudeArtifactOptIn(claudeSdkEnv, enableArtifacts),
+            binaryPath,
+            enableArtifacts,
+          );
           discoveryPromise = started;
           commandDiscoveryTail = started;
           pendingCommandDiscoveries.set(pendingKey, started);
@@ -10128,37 +10217,25 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         cached: false,
       } satisfies ProviderListSkillsResult);
 
-    const stopAll: ClaudeAdapterShape["stopAll"] = () =>
+    const drainSessions = (emitExitEvent: boolean) =>
       settleConcurrentTeardowns(
         [
           settleConcurrentTeardowns([...sessions.values()], (context) =>
-            stopSessionInternal(context, { emitExitEvent: true }),
+            stopSessionInternal(context, { emitExitEvent }),
           ),
           settleConcurrentTeardowns([...failedStartupProcessOwners], ([threadId, owner]) =>
             teardownFailedStartupProcess(threadId, owner),
           ),
-          teardownFailedDiscoveryProcesses(),
-          discardWarmLaunch(),
+          stopDiscoveries(),
+          drainWarmLaunch(),
           settleConcurrentTeardowns([...retiringWarmProcesses], proveRetiringWarmProcess),
         ],
         (teardown) => teardown,
       );
 
+    const stopAll: ClaudeAdapterShape["stopAll"] = () => drainSessions(true);
     yield* Effect.addFinalizer(() =>
-      settleConcurrentTeardowns(
-        [
-          settleConcurrentTeardowns([...sessions.values()], (context) =>
-            stopSessionInternal(context, { emitExitEvent: false }),
-          ),
-          settleConcurrentTeardowns([...failedStartupProcessOwners], ([threadId, owner]) =>
-            teardownFailedStartupProcess(threadId, owner),
-          ),
-          teardownFailedDiscoveryProcesses(),
-          discardWarmLaunch(),
-          settleConcurrentTeardowns([...retiringWarmProcesses], proveRetiringWarmProcess),
-        ],
-        (teardown) => teardown,
-      ).pipe(Effect.ignore, Effect.andThen(Queue.shutdown(runtimeEventQueue))),
+      drainSessions(false).pipe(Effect.ignore, Effect.andThen(Queue.shutdown(runtimeEventQueue))),
     );
 
     const composerCapabilities: ProviderComposerCapabilities = {
@@ -10263,7 +10340,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
       },
       startSession,
       prewarmSession,
-      releasePrewarmedSession,
+      releasePrewarmedSession: discardWarmLaunch,
       didResumeSession,
       prepareSessionReplacement,
       getClaudeCacheObservation,

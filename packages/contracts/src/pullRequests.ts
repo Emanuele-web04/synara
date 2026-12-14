@@ -16,7 +16,15 @@ export type PullRequestState = typeof PullRequestState.Type;
 export const PullRequestMergeMethod = Schema.Literals(["merge", "squash", "rebase"]);
 export type PullRequestMergeMethod = typeof PullRequestMergeMethod.Type;
 
-export const PullRequestAction = Schema.Literals(["merge", "ready", "draft", "close", "reopen"]);
+// `approve` submits an approving review as the signed-in GitHub user; it changes no PR state.
+export const PullRequestAction = Schema.Literals([
+  "merge",
+  "ready",
+  "draft",
+  "close",
+  "reopen",
+  "approve",
+]);
 export type PullRequestAction = typeof PullRequestAction.Type;
 
 export const PullRequestActor = Schema.Struct({
@@ -284,6 +292,17 @@ export const PullRequestCommentInput = Schema.Struct({
   body: TrimmedNonEmptyString.check(Schema.isMaxLength(65536)),
 });
 export type PullRequestCommentInput = typeof PullRequestCommentInput.Type;
+
+/** GitHub rejects pull request titles longer than this. */
+export const PULL_REQUEST_TITLE_MAX_LENGTH = 256;
+
+export const PullRequestEditTitleInput = Schema.Struct({
+  projectId: ProjectId,
+  repository: TrimmedNonEmptyString,
+  number: PositiveInt,
+  title: TrimmedNonEmptyString.check(Schema.isMaxLength(PULL_REQUEST_TITLE_MAX_LENGTH)),
+});
+export type PullRequestEditTitleInput = typeof PullRequestEditTitleInput.Type;
 
 export const PullRequestSetPinnedInput = Schema.Struct({
   projectId: ProjectId,

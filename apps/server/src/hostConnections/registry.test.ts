@@ -245,11 +245,15 @@ async function fixture(
   const killHost = () => {
     for (const socket of host.clients) socket.terminate();
   };
+  const closeHostWithoutStatus = () => {
+    for (const socket of host.clients) socket.close();
+  };
   return {
     registry,
     dial,
     attach,
     killHost,
+    closeHostWithoutStatus,
     counts: () => ({ hostOpens, hostCloses, externalCloseEvents }),
   };
 }
@@ -467,6 +471,17 @@ describe("renderer remote streams", () => {
     await closed;
     await vi.waitFor(() => expect(f.registry.status("host").state).toBe("reconnecting"));
     expect(f.registry.status("host").nextRetryAt).toBeUndefined();
+  });
+
+  it("reads a far host's close frame without a status code as an intentional idle", async () => {
+    const f = await fixture();
+    const first = await f.registry.prepare("host", controllerProtocol);
+    const renderer = await f.attach(first.remoteAttachmentId!);
+    const closed = once(renderer, "close");
+    // A close frame did arrive, so the host chose to leave; only its status is absent (1005).
+    f.closeHostWithoutStatus();
+    await closed;
+    expect(f.registry.status("host").state).toBe("idle");
   });
 
   it("releases the probe stream immediately instead of waiting for an abandoned renderer", async () => {

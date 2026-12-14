@@ -129,6 +129,64 @@ describe("analytics ingest and D1 storage", () => {
       env,
     );
 
+  it("compares reported UTC days, keeping Other, missing measurements and disappeared models distinct", async () => {
+    const date = (offset) => isoDate(now - offset * 86400000).slice(0, 10);
+    const insert = db.database.prepare(`INSERT INTO usage_turns
+      (event_id,install_id,day,app_version,provider,model,effort,interaction_mode,runtime_mode,origin,
+       outcome,received_at,source,channel,turns,input_samples)
+      VALUES (0,'aggregate',?,'','codex',?,?,'default','auto','user','succeeded',?,'product',?,?,?)`);
+    const add = (offset, model, turns, samples = 0, channel = "stable", effort = "high") =>
+      insert.run(date(offset), model, effort, isoDate(now), channel, turns, samples);
+    const quality = (offset) =>
+      db.database
+        .prepare(`INSERT INTO host_usage_daily_quality
+      (day,channel,report_windows,received_at) VALUES (?,'stable',1,?)`)
+        .run(date(offset), isoDate(now));
+    add(4, "gpt-6.3-astra", 20);
+    add(3, "gpt-6.2-sol", 80);
+    add(2, "gpt-6.3-astra", 25, 5);
+    add(2, "gpt-6.3-astra", 5, 0, "stable", "low");
+    add(1, "gpt-6.3-astra", 30);
+    add(1, "private-model", 140);
+    add(1, "gpt-6.3-astra", 1000, 0, "remote");
+    for (const offset of [1, 2, 3]) quality(offset);
+    const token = await signSession(env.DASHBOARD_SESSION_KEY, Math.floor(now / 1000) + 3600);
+    const read = async () => {
+      const response = await worker.fetch(
+        new Request(
+          `https://worker.invalid/api/product?from=${date(2)}&to=${date(1)}&channel=stable`,
+          { headers: { cookie: `synara_beta_dash=${token}` } },
+        ),
+        env,
+      );
+      expect(response.status).toBe(200);
+      return (await response.json()).hostExecutions.modelTrends;
+    };
+    const gap = await read();
+    expect(gap.previousFrom).toBeNull();
+    expect(gap.rows.every((row) => row.previous === null && row.changePoints === null)).toBe(true);
+    quality(4);
+    const comparison = await read();
+    expect(comparison.previousFrom).toBe(date(4));
+    expect(JSON.stringify(comparison)).not.toContain("private-model");
+    expect(comparison.rows).toMatchObject([
+      { model: "other", turns: 140, previous: 0, share: 70, changePoints: 70 },
+      {
+        model: "gpt-6.3-astra",
+        daily: [30, 30],
+        turns: 60,
+        previous: 20,
+        share: 30,
+        changePoints: 10,
+        inputTokens: 0,
+        inputSamples: 5,
+        outputTokens: null,
+        outputSamples: 0,
+      },
+      { model: "gpt-6.2-sol", turns: 0, previous: 80, daily: [0, 0], changePoints: -80 },
+    ]);
+  });
+
   it("acknowledges committed reliability receipts once and exposes only authenticated aggregates", async () => {
     const first = reliabilityRecord();
     const second = reliabilityRecord();

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // One command -> one results file.
 //   node benchmarks/desktop-perf/run.mjs --build main [--build <other>] [--label baseline]
-//        [--suites startup,idle,switch,load,longchat] [--runs 5] [--max-attempts 10] [--template-set default]
+//        [--suites startup,window,idle,switch,load,longchat] [--runs 5] [--max-attempts 10] [--template-set default]
 //        [--allow-locked-screen]
 // Builds are prepared first with prepare.mjs. With several --build flags the samples
 // alternate (A, B, B, A, ...) so both builds see the same machine state over time.
@@ -37,7 +37,7 @@ const values = (name) =>
 const builds = values("build").map(buildInfo);
 if (builds.length === 0) {
   console.error(
-    "usage: run.mjs --build <name> [--build <name>] [--label <label>] [--suites startup,idle,switch,load,longchat] [--runs 5]",
+    "usage: run.mjs --build <name> [--build <name>] [--label <label>] [--suites startup,window,idle,switch,load,longchat] [--runs 5]",
   );
   process.exit(1);
 }
@@ -55,7 +55,7 @@ mkdirSync(dirname(outFile), { recursive: true });
 const raw = Object.fromEntries(
   builds.map((build) => [
     build.name,
-    { startup: [], idle: [], switching: [], load: [], longchat: [] },
+    { startup: [], window: [], idle: [], switching: [], load: [], longchat: [] },
   ]),
 );
 const log = (message) => console.log(`[${new Date().toISOString().slice(11, 19)}] ${message}`);
@@ -121,7 +121,21 @@ await sampleSuite(
     return { dataHome: "seeded + empty templates", cachesCleared, cold, relaunch, empty };
   },
   (record) =>
-    `cold ${record.cold.typingMs} ms, relaunch ${record.relaunch.typingMs} ms, empty ${record.empty.typingMs} ms`,
+    `cold ${record.cold.readyMs} ms, relaunch ${record.relaunch.readyMs} ms, empty ${record.empty.readyMs} ms`,
+);
+
+await sampleSuite(
+  "window",
+  "window",
+  async (build) =>
+    measureLaunch({
+      build,
+      home: freshHomeFromTemplate("seeded"),
+      expectTranscript: true,
+      nativeWindow: true,
+    }),
+  (record) =>
+    `hide ${record.closeMs} ms, reopen ${record.reopen.readyMs} ms, quit ${record.quitMs} ms`,
 );
 
 await sampleSuite(
@@ -201,19 +215,26 @@ function tests(name) {
   const launch = (phase) =>
     data.startup.map((record) => ({ ...record[phase], failed: sampleFailure(record) }));
   if (suites.includes("startup")) {
-    add("A1/cold", launch("cold"), (r) => r.typingMs / 1000, "s");
+    add("A1/cold", launch("cold"), (r) => r.readyMs / 1000, "s");
     add("A1/cold-first-paint", launch("cold"), (r) => r.firstPaintMs, "ms");
-    add("A2/relaunch", launch("relaunch"), (r) => r.typingMs / 1000, "s");
+    add("A2/relaunch", launch("relaunch"), (r) => r.readyMs / 1000, "s");
     add("A2/relaunch-first-paint", launch("relaunch"), (r) => r.firstPaintMs, "ms");
     add("A2/relaunch-sidebar", launch("relaunch"), (r) => r.sidebarRowsMs, "ms");
-    add("A2/relaunch-empty-home", launch("empty"), (r) => r.typingMs / 1000, "s");
-    add("Q1/quit-right-after-start", launch("relaunch"), (r) => r.quitMs, "ms");
+    add("A2/relaunch-empty-home", launch("empty"), (r) => r.readyMs / 1000, "s");
+    add("A1/cold-first-input", launch("cold"), (r) => r.typingMs, "ms");
+    add("A2/relaunch-first-input", launch("relaunch"), (r) => r.typingMs, "ms");
+    add("Q1/sigterm-right-after-start", launch("relaunch"), (r) => r.quitMs, "ms");
     add(
       "A9/processes-left-after-quit",
       [...launch("cold"), ...launch("relaunch")],
       (r) => r.survivorsAfterQuit,
       "processes",
     );
+  }
+  if (suites.includes("window")) {
+    add("W1/close-to-hidden", data.window, (r) => r.closeMs, "ms");
+    add("W2/reopen-to-ready", data.window, (r) => r.reopen.readyMs, "ms");
+    add("W3/cmd-q-to-exit", data.window, (r) => r.quitMs, "ms");
   }
   if (suites.includes("idle")) {
     const idle = data.idle;
@@ -260,7 +281,7 @@ function tests(name) {
       (r) => r.covered.gpuSystemUtilizationPercent.median,
       "% device utilization",
     );
-    add("Q2/quit-after-idle", idle, (r) => r.quit.quitMs, "ms");
+    add("Q2/sigterm-after-idle", idle, (r) => r.quit.quitMs, "ms");
     const hidden = ok(idle).filter((r) => r.coveredState?.visibility === "hidden").length;
     out["A6/covered-window-reported-hidden"] = {
       median: hidden,
@@ -405,7 +426,7 @@ function report() {
         launchedFrom: seeded.launchedFrom,
       },
       clock:
-        "startup timings start when the Electron process is spawned and stop when two typed characters are in the composer",
+        "startup runs from Electron spawn to verified input visible across frames with the seeded thread and sidebar restored when applicable",
       memory:
         "physical footprint per process from /usr/bin/footprint, summed over the app's process tree",
       cpu: "cumulative CPU time over a 60 s window, percent of one core, summed over the process tree",

@@ -206,7 +206,7 @@
   color: var(--muted-foreground);
 }
 
-/* The foot: New mate, and Stop all while something runs. */
+/* The foot: the Connectors row (MatesSidebar's ConnectorsFoot). */
 .hb .sidebar__foot {
   display: flex;
   align-items: center;

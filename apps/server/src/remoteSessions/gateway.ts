@@ -117,6 +117,15 @@ export class RemoteConnectionGateway {
         if (state === "bridged" || socketClosed) return;
         try {
           const frame = parseFrame(raw);
+          let peer: {
+            readonly userId: string;
+            readonly deviceJkt: string;
+            readonly trustGeneration: number;
+            readonly expiresAtSeconds: number;
+          };
+          let issuedCredential:
+            | { readonly credential: string; readonly expiresAtSeconds: number }
+            | undefined;
           if (
             state === "mint" &&
             frame.v === 1 &&
@@ -136,28 +145,49 @@ export class RemoteConnectionGateway {
             return;
           }
           if (
-            frame.v !== 1 ||
-            frame.type !== "session_authorize" ||
-            typeof frame.credential !== "string" ||
-            typeof frame.dpop !== "string"
+            state === "mint" &&
+            frame.v === 2 &&
+            frame.type === "mint_and_authorize" &&
+            typeof frame.request === "string"
           ) {
-            throw new Error(
-              state === "mint"
-                ? "expected mint_request or session_authorize frame"
-                : "expected session_authorize frame",
-            );
+            // Single-RTT cold handshake: the device-signed mint request already
+            // proves key possession and carries a fresh single-use account grant.
+            const minted = await this.options.mintService.mint(frame.request);
+            peer = {
+              userId: minted.userId,
+              deviceJkt: minted.deviceJkt,
+              trustGeneration: minted.trustGeneration,
+              expiresAtSeconds: minted.expiresAtSeconds,
+            };
+            issuedCredential = {
+              credential: minted.credential,
+              expiresAtSeconds: minted.expiresAtSeconds,
+            };
+          } else {
+            if (
+              frame.v !== 1 ||
+              frame.type !== "session_authorize" ||
+              typeof frame.credential !== "string" ||
+              typeof frame.dpop !== "string"
+            ) {
+              throw new Error(
+                state === "mint"
+                  ? "expected mint_request or session_authorize frame"
+                  : "expected session_authorize frame",
+              );
+            }
+            peer = await verifySessionCredential({
+              credential: frame.credential,
+              dpop: frame.dpop,
+              identity: this.options.identity,
+              environmentId: this.options.environmentId,
+              keyGeneration: this.options.keyGeneration,
+              expectedHtu: this.options.presentationHtu ?? "synara://remote/session",
+              expectedHtm: "CONNECT",
+              replayCache: this.#dpopReplays,
+            });
+            await this.options.authorizeDevice(peer.userId, peer.deviceJkt, peer.trustGeneration);
           }
-          const peer = await verifySessionCredential({
-            credential: frame.credential,
-            dpop: frame.dpop,
-            identity: this.options.identity,
-            environmentId: this.options.environmentId,
-            keyGeneration: this.options.keyGeneration,
-            expectedHtu: this.options.presentationHtu ?? "synara://remote/session",
-            expectedHtm: "CONNECT",
-            replayCache: this.#dpopReplays,
-          });
-          await this.options.authorizeDevice(peer.userId, peer.deviceJkt, peer.trustGeneration);
           if (socketClosed || socket.readyState !== WebSocket.OPEN) return;
           const id = randomUUID();
           removeSession = this.options.sessions.add({
@@ -208,6 +238,12 @@ export class RemoteConnectionGateway {
               type: "session_ready",
               compatibility: negotiated.compatibility,
               environmentId: this.options.environmentId,
+              ...(issuedCredential
+                ? {
+                    credential: issuedCredential.credential,
+                    expiresAtSeconds: issuedCredential.expiresAtSeconds,
+                  }
+                : {}),
             }),
           );
         } catch (error) {

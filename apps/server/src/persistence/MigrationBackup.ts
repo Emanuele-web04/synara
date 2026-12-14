@@ -903,9 +903,9 @@ const pragmaRowReports = (row: unknown, expected: string) =>
  * `quick_check` keeps what `VACUUM INTO` gave for free: a database with a
  * damaged b-tree is refused before any migration runs, instead of being
  * migrated with a snapshot that restore would later reject. Reading the file
- * front to back first is what keeps that affordable. SQLite's page-at-a-time
- * reads of a fresh clone took 21.8 s for 4.3 GiB; after one sequential read
- * (0.4 s) the same check took 1.2 s.
+ * front to back first keeps SQLite's page-at-a-time reads off the cold clone.
+ * Reuse one buffer: allocating a new chunk for every read of a multi-GiB file
+ * accounts for seconds of startup time in Electron's Node runtime.
  */
 async function convertCopiedSnapshotToStandalone(
   snapshotPath: string,
@@ -916,7 +916,14 @@ async function convertCopiedSnapshotToStandalone(
     fsConstants.O_RDONLY | (process.platform === "win32" ? 0 : fsConstants.O_NOFOLLOW),
   );
   try {
-    for await (const _chunk of warm.createReadStream({ highWaterMark: 1024 * 1024 }));
+    const buffer = Buffer.allocUnsafe(Math.min(expectedBytes, 4 * 1024 * 1024));
+    let offset = 0;
+    while (offset < expectedBytes) {
+      const length = Math.min(buffer.length, expectedBytes - offset);
+      const { bytesRead } = await warm.read(buffer, 0, length, offset);
+      if (bytesRead === 0) throw new Error("The copied snapshot is truncated.");
+      offset += bytesRead;
+    }
   } finally {
     await warm.close();
   }

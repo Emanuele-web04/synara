@@ -17,13 +17,8 @@ import {
   OrchestrationReadModel,
   OrchestrationShellSnapshot,
   OrchestrationThreadDetailSnapshot,
-  OrchestrationThreadPullRequest,
-  PendingClaudeCacheReview,
   REMOTE_THREAD_HANDOFF_MAX_BYTES,
   REMOTE_THREAD_HANDOFF_MAX_MESSAGES,
-  ThreadPinnedMessages,
-  ThreadSidechatContext,
-  ThreadGoalAchievements,
   ProjectScript,
   ProjectAdditionalFolders,
   ProjectId,
@@ -43,13 +38,11 @@ import {
   OrchestrationThread,
   type OrchestrationThreadShell,
   OrchestrationThreadActivity,
-  ThreadHandoff,
   UsageLimitRecovery,
-  UsageLimitRecoverySource,
   ModelSelection,
   type ServerSettings,
 } from "@synara/contracts";
-import { Effect, Layer, Option, Ref, Schema, Struct } from "effect";
+import { Effect, Exit, Layer, Option, Ref, Schema, Struct } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 import type { SqlError } from "effect/unstable/sql/SqlError";
 import * as SqlSchema from "effect/unstable/sql/SqlSchema";
@@ -64,9 +57,10 @@ import {
 } from "../../persistence/Errors.ts";
 import { normalizePersistedModelSelection } from "../../persistence/modelSelectionCompatibility.ts";
 import {
-  PullRequestLinksJsonColumn,
+  projectionThreadColumns,
+  projectionThreadJsonFields,
   resolveStoredPullRequestLinks,
-} from "../../persistence/pullRequestLinksColumn.ts";
+} from "../../persistence/projectionThreadRow.ts";
 import { deriveThreadSummaryMetadata } from "@synara/shared/threadSummary";
 import {
   BACKGROUND_TASKS_CHANGED_NATIVE_EVENT_TYPE,
@@ -104,6 +98,7 @@ import {
   tryDecodeProjectionThreadRowFast,
   tryDecodeProjectionThreadShellRowFast,
   tryDecodeThreadLatestReplyRowFast,
+  tryDecodeThreadActivityRowFast,
 } from "./projectionRowDecoders.ts";
 import {
   ProjectionSnapshotQuery,
@@ -122,9 +117,8 @@ import {
 } from "../Services/ProjectionSnapshotQuery.ts";
 
 const decodeReadModel = Schema.decodeUnknownEffect(OrchestrationReadModel);
-const decodeModelSelection = Schema.decodeUnknownEffect(ModelSelection);
-const decodeUnknownJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
-const decodeModelSelectionSync = Schema.decodeUnknownSync(ModelSelection);
+const decodeModelSelection = Schema.decodeUnknownExit(ModelSelection);
+const decodeUnknownJson = Schema.decodeUnknownExit(Schema.fromJsonString(Schema.Unknown));
 // Keep raw JSON text at the SQL row boundary so batch decoders can deduplicate
 // JSON.parse + ModelSelection union decoding across threads sharing a model.
 const ModelSelectionJsonRaw = Schema.String;
@@ -171,21 +165,7 @@ const ProjectionThreadDbRowSchema = ProjectionThread.mapFields(
     isProjectImport: Schema.Number,
     createBranchFlowCompleted: Schema.Number,
     isPinned: Schema.Number,
-    usageLimitRecovery: Schema.optional(Schema.NullOr(Schema.fromJsonString(UsageLimitRecovery))),
-    usageLimitRecoverySource: Schema.optional(
-      Schema.NullOr(Schema.fromJsonString(UsageLimitRecoverySource)),
-    ),
-    handoff: Schema.NullOr(Schema.fromJsonString(ThreadHandoff)),
-    claudeCacheReview: Schema.optional(
-      Schema.NullOr(Schema.fromJsonString(PendingClaudeCacheReview)),
-    ),
-    lastKnownPr: Schema.NullOr(Schema.fromJsonString(OrchestrationThreadPullRequest)),
-    pullRequests: Schema.optional(PullRequestLinksJsonColumn),
-    sidechatContext: Schema.optional(Schema.NullOr(Schema.fromJsonString(ThreadSidechatContext))),
-    pinnedMessages: Schema.NullOr(Schema.fromJsonString(ThreadPinnedMessages)),
-    goalAchievements: Schema.optional(
-      Schema.NullOr(Schema.fromJsonString(ThreadGoalAchievements)),
-    ).pipe(Schema.withDecodingDefault(() => null)),
+    ...projectionThreadJsonFields,
     modelSelection: ModelSelectionJsonRaw,
   }),
 );
@@ -194,37 +174,8 @@ const {
   notes: _projectionThreadNotesField,
   goalAchievements: _projectionThreadGoalAchievementsField,
   ...ProjectionThreadShellFields
-} = ProjectionThread.fields;
-const ProjectionThreadShellDbRowSchema = Schema.Struct(ProjectionThreadShellFields).mapFields(
-  Struct.assign({
-    title: TrimmedNonEmptyString,
-    branch: NullableTrimmedNonEmptyString,
-    worktreePath: NullableTrimmedNonEmptyString,
-    workingDirectory: OptionalNullableTrimmedNonEmptyString,
-    associatedWorktreePath: OptionalNullableTrimmedNonEmptyString,
-    associatedWorktreeBranch: OptionalNullableTrimmedNonEmptyString,
-    associatedWorktreeRef: OptionalNullableTrimmedNonEmptyString,
-    gatewayOperationId: OptionalNullableTrimmedNonEmptyString,
-    subagentAgentId: OptionalNullableTrimmedNonEmptyString,
-    subagentNickname: OptionalNullableTrimmedNonEmptyString,
-    subagentRole: OptionalNullableTrimmedNonEmptyString,
-    isProjectImport: Schema.Number,
-    createBranchFlowCompleted: Schema.Number,
-    isPinned: Schema.Number,
-    usageLimitRecovery: Schema.optional(Schema.NullOr(Schema.fromJsonString(UsageLimitRecovery))),
-    usageLimitRecoverySource: Schema.optional(
-      Schema.NullOr(Schema.fromJsonString(UsageLimitRecoverySource)),
-    ),
-    handoff: Schema.NullOr(Schema.fromJsonString(ThreadHandoff)),
-    claudeCacheReview: Schema.optional(
-      Schema.NullOr(Schema.fromJsonString(PendingClaudeCacheReview)),
-    ),
-    lastKnownPr: Schema.NullOr(Schema.fromJsonString(OrchestrationThreadPullRequest)),
-    pullRequests: Schema.optional(PullRequestLinksJsonColumn),
-    sidechatContext: Schema.optional(Schema.NullOr(Schema.fromJsonString(ThreadSidechatContext))),
-    modelSelection: ModelSelectionJsonRaw,
-  }),
-);
+} = ProjectionThreadDbRowSchema.fields;
+const ProjectionThreadShellDbRowSchema = Schema.Struct(ProjectionThreadShellFields);
 const ProjectionActiveSnoozedThreadRowSchema = Schema.Struct({
   threadId: ThreadId,
   snoozedUntil: IsoDateTime,
@@ -376,6 +327,7 @@ const ThreadTurnLookupInput = Schema.Struct({
 const ThreadMessagesByThreadLookupInput = Schema.Struct({
   threadId: ThreadId,
   maxMessages: Schema.NullOr(Schema.Number),
+  streamingAssistantsOnly: Schema.optional(Schema.Boolean),
 });
 const SyntheticSubagentParentLookupInput = Schema.Struct({
   threadId: ThreadId,
@@ -402,13 +354,7 @@ const ProjectionThreadCheckpointContextThreadRowSchema = Schema.Struct({
   workingDirectory: Schema.NullOr(Schema.String),
 });
 const ProjectionFullThreadDiffContextRowSchema = Schema.Struct({
-  threadId: ThreadId,
-  projectId: ProjectId,
-  projectKind: ProjectKind.pipe(Schema.withDecodingDefault(() => "project")),
-  workspaceRoot: Schema.String,
-  envMode: ThreadEnvironmentMode,
-  worktreePath: Schema.NullOr(Schema.String),
-  workingDirectory: Schema.NullOr(Schema.String),
+  ...ProjectionThreadCheckpointContextThreadRowSchema.fields,
   latestCheckpointTurnCount: Schema.NullOr(NonNegativeInt),
   baselineCheckpointRef: Schema.NullOr(CheckpointRef),
   toCheckpointRef: Schema.NullOr(CheckpointRef),
@@ -418,12 +364,11 @@ type ProjectionThreadDbRowRaw = Schema.Schema.Type<typeof ProjectionThreadDbRowS
 type ProjectionThreadShellDbRowRaw = Schema.Schema.Type<typeof ProjectionThreadShellDbRowSchema>;
 type ProjectionProjectDbRowRaw = Schema.Schema.Type<typeof ProjectionProjectDbRowSchema>;
 type ProjectionSpaceDbRow = Schema.Schema.Type<typeof ProjectionSpace>;
-type ProjectionThreadDbRow = Omit<ProjectionThreadDbRowRaw, "modelSelection"> & {
+type WithModelSelection<Row> = Omit<Row, "modelSelection"> & {
   readonly modelSelection: typeof ModelSelection.Type;
 };
-type ProjectionThreadShellDbRow = Omit<ProjectionThreadShellDbRowRaw, "modelSelection"> & {
-  readonly modelSelection: typeof ModelSelection.Type;
-};
+type ProjectionThreadDbRow = WithModelSelection<ProjectionThreadDbRowRaw>;
+type ProjectionThreadShellDbRow = WithModelSelection<ProjectionThreadShellDbRowRaw>;
 type ProjectionProjectDbRow = Omit<ProjectionProjectDbRowRaw, "defaultModelSelection"> & {
   readonly defaultModelSelection: typeof ModelSelection.Type | null;
 };
@@ -436,31 +381,26 @@ type ProjectionLatestTurnDbRow = Schema.Schema.Type<typeof ProjectionLatestTurnD
 type ProjectionThreadSessionDbRow = Schema.Schema.Type<typeof ProjectionThreadSessionDbRowSchema>;
 type ProjectionStateDbRow = Schema.Schema.Type<typeof ProjectionStateDbRowSchema>;
 
+type DecodedSelection = Exit.Exit<typeof ModelSelection.Type, Schema.SchemaError>;
+
 function decodeModelSelectionJson(
   rawJson: string,
   settings?: ServerSettings,
-  cache?: Map<string, typeof ModelSelection.Type>,
-): Effect.Effect<typeof ModelSelection.Type, Schema.SchemaError> {
+  cache?: Map<string, DecodedSelection>,
+): DecodedSelection {
   const cached = cache?.get(rawJson);
-  if (cached !== undefined) {
-    return Effect.succeed(cached);
-  }
-  return decodeUnknownJson(rawJson).pipe(
-    Effect.flatMap((parsed) =>
-      decodeModelSelection(normalizePersistedModelSelection(parsed, settings)),
-    ),
-    Effect.tap((decoded) =>
-      Effect.sync(() => {
-        cache?.set(rawJson, decoded);
-      }),
-    ),
-  );
+  if (cached !== undefined) return cached;
+  const parsed = decodeUnknownJson(rawJson);
+  if (Exit.isFailure(parsed)) return Exit.failCause(parsed.cause);
+  const decoded = decodeModelSelection(normalizePersistedModelSelection(parsed.value, settings));
+  cache?.set(rawJson, decoded);
+  return decoded;
 }
 
 function decodeProjectionProjectRow(
   row: ProjectionProjectDbRowRaw,
   settings?: ServerSettings,
-  cache?: Map<string, typeof ModelSelection.Type>,
+  cache?: Map<string, DecodedSelection>,
 ): Effect.Effect<ProjectionProjectDbRow, Schema.SchemaError> {
   if (row.defaultModelSelection === null) {
     return Effect.succeed({ ...row, defaultModelSelection: null });
@@ -470,56 +410,21 @@ function decodeProjectionProjectRow(
   );
 }
 
-function decodeProjectionThreadRow(
-  row: ProjectionThreadDbRowRaw,
-  settings?: ServerSettings,
-  cache?: Map<string, typeof ModelSelection.Type>,
-): Effect.Effect<ProjectionThreadDbRow, Schema.SchemaError> {
-  return decodeModelSelectionJson(row.modelSelection, settings, cache).pipe(
-    Effect.map((modelSelection) => ({ ...row, modelSelection })),
-  );
-}
-
-function decodeProjectionThreadShellRow(
-  row: ProjectionThreadShellDbRowRaw,
-  settings?: ServerSettings,
-  cache?: Map<string, typeof ModelSelection.Type>,
-): Effect.Effect<ProjectionThreadShellDbRow, Schema.SchemaError> {
-  return decodeModelSelectionJson(row.modelSelection, settings, cache).pipe(
-    Effect.map((modelSelection) => ({ ...row, modelSelection })),
-  );
-}
-
-// Synchronous batch helper that caches unique `model_selection_json` strings per call
-// and avoids allocating one Effect fiber per row. Falls back to Effect Schema on error.
-function decodeBatchModelSelections<
-  Row extends { readonly modelSelection: string },
-  Out extends Omit<Row, "modelSelection"> & { readonly modelSelection: typeof ModelSelection.Type },
->(
+// Keep the hot batch path synchronous. Each distinct selection is decoded once
+// per snapshot, with the same structured errors as single-row reads.
+function decodeProjectionThreadRows<Row extends ProjectionThreadShellDbRowRaw>(
   rows: ReadonlyArray<Row>,
   operation: string,
-  settings?: ServerSettings,
-): Effect.Effect<ReadonlyArray<Out>, ProjectionRepositoryError> {
-  const cache = new Map<string, typeof ModelSelection.Type>();
-  const out = new Array<Out>(rows.length);
-  for (let i = 0; i < rows.length; i += 1) {
-    const row = rows[i]!;
-    const rawJson = row.modelSelection;
-    let decoded = cache.get(rawJson);
-    if (decoded === undefined) {
-      try {
-        const parsed: unknown = JSON.parse(rawJson);
-        decoded = decodeModelSelectionSync(normalizePersistedModelSelection(parsed, settings));
-        cache.set(rawJson, decoded);
-      } catch {
-        // Fall back to Effect Schema to produce the exact structured PersistenceDecodeError.
-        return decodeModelSelectionJson(rawJson, settings, cache).pipe(
-          Effect.mapError(toPersistenceDecodeError(operation)),
-          Effect.flatMap(() => decodeBatchModelSelections<Row, Out>(rows, operation, settings)),
-        );
-      }
+  settings: ServerSettings,
+): Effect.Effect<ReadonlyArray<WithModelSelection<Row>>, ProjectionRepositoryError> {
+  const cache = new Map<string, DecodedSelection>();
+  const out: WithModelSelection<Row>[] = [];
+  for (const row of rows) {
+    const decoded = decodeModelSelectionJson(row.modelSelection, settings, cache);
+    if (Exit.isFailure(decoded)) {
+      return Effect.mapError(Effect.failCause(decoded.cause), toPersistenceDecodeError(operation));
     }
-    out[i] = { ...row, modelSelection: decoded } as unknown as Out;
+    out.push({ ...row, modelSelection: decoded.value });
   }
   return Effect.succeed(out);
 }
@@ -529,33 +434,9 @@ function decodeProjectionProjectRows(
   operation: string,
   settings?: ServerSettings,
 ): Effect.Effect<ReadonlyArray<ProjectionProjectDbRow>, ProjectionRepositoryError> {
-  const cache = new Map<string, typeof ModelSelection.Type>();
+  const cache = new Map<string, DecodedSelection>();
   return Effect.forEach(rows, (row) => decodeProjectionProjectRow(row, settings, cache)).pipe(
     Effect.mapError(toPersistenceDecodeError(operation)),
-  );
-}
-
-function decodeProjectionThreadRows(
-  rows: ReadonlyArray<ProjectionThreadDbRowRaw>,
-  operation: string,
-  settings?: ServerSettings,
-): Effect.Effect<ReadonlyArray<ProjectionThreadDbRow>, ProjectionRepositoryError> {
-  return decodeBatchModelSelections<ProjectionThreadDbRowRaw, ProjectionThreadDbRow>(
-    rows,
-    operation,
-    settings,
-  );
-}
-
-function decodeProjectionThreadShellRows(
-  rows: ReadonlyArray<ProjectionThreadShellDbRowRaw>,
-  operation: string,
-  settings?: ServerSettings,
-): Effect.Effect<ReadonlyArray<ProjectionThreadShellDbRow>, ProjectionRepositoryError> {
-  return decodeBatchModelSelections<ProjectionThreadShellDbRowRaw, ProjectionThreadShellDbRow>(
-    rows,
-    operation,
-    settings,
   );
 }
 
@@ -581,8 +462,9 @@ function decodeProjectionThreadOption(
   if (Option.isNone(option)) {
     return Effect.succeed(Option.none());
   }
-  return decodeProjectionThreadRow(option.value, settings).pipe(
-    Effect.map(Option.some),
+  const row = option.value;
+  return decodeModelSelectionJson(row.modelSelection, settings).pipe(
+    Effect.map((modelSelection) => Option.some({ ...row, modelSelection })),
     Effect.mapError(toPersistenceDecodeError(operation)),
   );
 }
@@ -1318,20 +1200,12 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
       Effect.flatMap((settings) => decodeProjectionProjectRows(rows, operation, settings)),
     );
 
-  const decodeProjectionThreadRowsForCurrentSettings = (
-    rows: ReadonlyArray<ProjectionThreadDbRowRaw>,
+  const decodeProjectionThreadRowsForCurrentSettings = <Row extends ProjectionThreadShellDbRowRaw>(
+    rows: ReadonlyArray<Row>,
     operation: string,
   ) =>
     readSettingsForModelSelectionDecode(operation).pipe(
       Effect.flatMap((settings) => decodeProjectionThreadRows(rows, operation, settings)),
-    );
-
-  const decodeProjectionThreadShellRowsForCurrentSettings = (
-    rows: ReadonlyArray<ProjectionThreadShellDbRowRaw>,
-    operation: string,
-  ) =>
-    readSettingsForModelSelectionDecode(operation).pipe(
-      Effect.flatMap((settings) => decodeProjectionThreadShellRows(rows, operation, settings)),
     );
 
   const decodeProjectionProjectOptionForCurrentSettings = (
@@ -1408,69 +1282,15 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
       AND project_import_origins.status = 'completed'
   )`;
 
+  const { shell, full } = projectionThreadColumns(sql);
+  const selectThreads = sql`
+    SELECT ${full}, ${projectImportProvenance} AS "isProjectImport"
+    FROM projection_threads
+  `;
+
   const listThreadRows = (_request: undefined) =>
     sql`
-        SELECT
-          thread_id AS "threadId",
-          project_id AS "projectId",
-          title,
-          model_selection_json AS "modelSelection",
-          runtime_mode AS "runtimeMode",
-          interaction_mode AS "interactionMode",
-          env_mode AS "envMode",
-          branch,
-          worktree_path AS "worktreePath",
-          working_directory AS "workingDirectory",
-          associated_worktree_path AS "associatedWorktreePath",
-          associated_worktree_branch AS "associatedWorktreeBranch",
-          associated_worktree_ref AS "associatedWorktreeRef",
-          create_branch_flow_completed AS "createBranchFlowCompleted",
-          is_pinned AS "isPinned",
-          pinned_messages_json AS "pinnedMessages",
-          notes,
-          goal,
-          goal_started_at AS "goalStartedAt",
-          goal_paused_at AS "goalPausedAt",
-          goal_achievements_json AS "goalAchievements",
-          parent_thread_id AS "parentThreadId",
-          creation_source AS "creationSource",
-          source_thread_id AS "sourceThreadId",
-          source_turn_id AS "sourceTurnId",
-          gateway_operation_id AS "gatewayOperationId",
-          gateway_operation_index AS "gatewayOperationIndex",
-          subagent_agent_id AS "subagentAgentId",
-          subagent_nickname AS "subagentNickname",
-          subagent_role AS "subagentRole",
-          fork_source_thread_id AS "forkSourceThreadId",
-          fork_source_message_id AS "forkSourceMessageId",
-          sidechat_source_thread_id AS "sidechatSourceThreadId",
-          sidechat_context_json AS "sidechatContext",
-          sidechat_last_activity_at AS "sidechatLastActivityAt",
-          sidechat_expired_at AS "sidechatExpiredAt",
-          last_known_pr_json AS "lastKnownPr",
-          pull_requests_json AS "pullRequests",
-          latest_turn_id AS "latestTurnId",
-          handoff_json AS "handoff",
-          ${projectImportProvenance} AS "isProjectImport",
-          claude_cache_review_json AS "claudeCacheReview",
-          latest_user_message_at AS "latestUserMessageAt",
-          latest_human_message_at AS "latestHumanMessageAt",
-          pending_approval_count AS "pendingApprovalCount",
-          pending_user_input_count AS "pendingUserInputCount",
-          has_actionable_proposed_plan AS "hasActionableProposedPlan",
-          created_at AS "createdAt",
-          updated_at AS "updatedAt",
-          archived_at AS "archivedAt",
-          settled_at AS "settledAt",
-          usage_limit_recovery_source_json AS "usageLimitRecoverySource",
-          usage_limit_recovery_json AS "usageLimitRecovery",
-          usage_limit_recovery_cancelled_at AS "usageLimitRecoveryCancelledAt",
-          usage_limit_recovery_cancelled_turn_id AS "usageLimitRecoveryCancelledTurnId",
-          usage_limit_recovery_last_reset_at AS "usageLimitRecoveryLastResetAt",
-          snoozed_until AS "snoozedUntil",
-          snooze_reminder_at AS "snoozeReminderAt",
-          deleted_at AS "deletedAt"
-        FROM projection_threads
+        ${selectThreads}
         ORDER BY created_at ASC, thread_id ASC
       `.pipe(
       Effect.flatMap((rows) =>
@@ -1484,63 +1304,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
 
   const listThreadShellRows = (_request: undefined) =>
     sql`
-        SELECT
-          thread_id AS "threadId",
-          project_id AS "projectId",
-          title,
-          model_selection_json AS "modelSelection",
-          runtime_mode AS "runtimeMode",
-          interaction_mode AS "interactionMode",
-          env_mode AS "envMode",
-          branch,
-          worktree_path AS "worktreePath",
-          working_directory AS "workingDirectory",
-          associated_worktree_path AS "associatedWorktreePath",
-          associated_worktree_branch AS "associatedWorktreeBranch",
-          associated_worktree_ref AS "associatedWorktreeRef",
-          create_branch_flow_completed AS "createBranchFlowCompleted",
-          is_pinned AS "isPinned",
-          parent_thread_id AS "parentThreadId",
-          creation_source AS "creationSource",
-          source_thread_id AS "sourceThreadId",
-          source_turn_id AS "sourceTurnId",
-          gateway_operation_id AS "gatewayOperationId",
-          gateway_operation_index AS "gatewayOperationIndex",
-          subagent_agent_id AS "subagentAgentId",
-          subagent_nickname AS "subagentNickname",
-          subagent_role AS "subagentRole",
-          fork_source_thread_id AS "forkSourceThreadId",
-          fork_source_message_id AS "forkSourceMessageId",
-          sidechat_source_thread_id AS "sidechatSourceThreadId",
-          sidechat_context_json AS "sidechatContext",
-          sidechat_last_activity_at AS "sidechatLastActivityAt",
-          sidechat_expired_at AS "sidechatExpiredAt",
-          last_known_pr_json AS "lastKnownPr",
-          pull_requests_json AS "pullRequests",
-          latest_turn_id AS "latestTurnId",
-          handoff_json AS "handoff",
-          ${projectImportProvenance} AS "isProjectImport",
-          claude_cache_review_json AS "claudeCacheReview",
-          goal,
-          goal_started_at AS "goalStartedAt",
-          goal_paused_at AS "goalPausedAt",
-          latest_user_message_at AS "latestUserMessageAt",
-          latest_human_message_at AS "latestHumanMessageAt",
-          pending_approval_count AS "pendingApprovalCount",
-          pending_user_input_count AS "pendingUserInputCount",
-          has_actionable_proposed_plan AS "hasActionableProposedPlan",
-          created_at AS "createdAt",
-          updated_at AS "updatedAt",
-          archived_at AS "archivedAt",
-          settled_at AS "settledAt",
-          usage_limit_recovery_source_json AS "usageLimitRecoverySource",
-          usage_limit_recovery_json AS "usageLimitRecovery",
-          usage_limit_recovery_cancelled_at AS "usageLimitRecoveryCancelledAt",
-          usage_limit_recovery_cancelled_turn_id AS "usageLimitRecoveryCancelledTurnId",
-          usage_limit_recovery_last_reset_at AS "usageLimitRecoveryLastResetAt",
-          snoozed_until AS "snoozedUntil",
-          snooze_reminder_at AS "snoozeReminderAt",
-          deleted_at AS "deletedAt"
+        SELECT ${shell}, ${projectImportProvenance} AS "isProjectImport"
         FROM projection_threads
         ORDER BY created_at ASC, thread_id ASC
       `.pipe(
@@ -1678,6 +1442,29 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
       `,
   });
 
+  const selectMessages = sql`
+    SELECT
+      message_id AS "messageId",
+      thread_id AS "threadId",
+      turn_id AS "turnId",
+      role,
+      text,
+      text_json AS "encodedText",
+      ${selectMessageTextChunks(sql, "projection_thread_messages")},
+      attachments_json AS "attachments",
+      skills_json AS "skills",
+      mentions_json AS "mentions",
+      dispatch_mode AS "dispatchMode",
+      dispatch_origin AS "dispatchOrigin",
+      starts_new_turn AS "startsNewTurn",
+      async_user_input_json AS "asyncUserInput",
+      is_streaming AS "isStreaming",
+      source,
+      sequence,
+      created_at AS "createdAt",
+      updated_at AS "updatedAt"
+  `;
+
   // Rank only identities before loading bodies. Sorting full tool outputs/text
   // makes SQLite copy the entire history into temporary b-trees before the cap.
   const listThreadMessageRows = SqlSchema.findAll({
@@ -1685,26 +1472,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
     Result: ProjectionThreadMessageDbRowSchema,
     execute: () =>
       sql`
-        SELECT
-          message_id AS "messageId",
-          thread_id AS "threadId",
-          turn_id AS "turnId",
-          role,
-          text,
-          text_json AS "encodedText",
-          ${selectMessageTextChunks(sql, "projection_thread_messages")},
-          attachments_json AS "attachments",
-          skills_json AS "skills",
-          mentions_json AS "mentions",
-          dispatch_mode AS "dispatchMode",
-          dispatch_origin AS "dispatchOrigin",
-          starts_new_turn AS "startsNewTurn",
-          async_user_input_json AS "asyncUserInput",
-          is_streaming AS "isStreaming",
-          source,
-          sequence,
-          created_at AS "createdAt",
-          updated_at AS "updatedAt"
+        ${selectMessages}
         FROM (
           SELECT
             thread_id,
@@ -1818,6 +1586,38 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
     END DESC,
     activity_id DESC
   `);
+
+  const listThreadWebsiteActivityRows = SqlSchema.findAll({
+    Request: Schema.Struct({ threadId: ThreadId, activityId: Schema.optional(EventId) }),
+    Result: ProjectionThreadActivityDbRowSchema,
+    execute: ({ threadId, activityId }) => sql`
+      SELECT
+        activity_id AS "activityId", thread_id AS "threadId", turn_id AS "turnId",
+        tone, kind, summary, payload_json AS "payload", sequence, created_at AS "createdAt"
+      FROM projection_thread_activities
+      WHERE thread_id = ${threadId}
+        ${activityId ? sql`AND activity_id = ${activityId}` : sql` `}
+        AND EXISTS (
+          SELECT 1 FROM projection_threads WHERE thread_id = ${threadId} AND deleted_at IS NULL
+        )
+        AND kind = 'visual.shown'
+        AND json_extract(payload_json, '$.format') IN ('website', 'artifact')
+      ORDER BY sequence ASC, created_at ASC, activity_id ASC
+    `,
+  });
+  const listThreadWebsiteActivities: ProjectionSnapshotQueryShape["listThreadWebsiteActivities"] = (
+    threadId,
+    activityId,
+  ) =>
+    listThreadWebsiteActivityRows({ threadId, ...(activityId ? { activityId } : {}) }).pipe(
+      Effect.mapError(
+        toPersistenceSqlOrDecodeError(
+          "ProjectionSnapshotQuery.listThreadWebsiteActivities:query",
+          "ProjectionSnapshotQuery.listThreadWebsiteActivities:decodeRows",
+        ),
+      ),
+      Effect.map((rows) => rows.map(toProjectedActivity)),
+    );
 
   const listThreadActivityRows = SqlSchema.findAll({
     Request: Schema.Void,
@@ -1967,6 +1767,9 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
       `,
   });
 
+  const checkpointRevertPredicate = sql.literal(`kind IN (
+    'checkpoint.revert.started', 'checkpoint.revert.succeeded', 'checkpoint.revert.failed'
+  )`);
   const listCheckpointRevertLifecycleActivityRows = SqlSchema.findAll({
     Request: Schema.Void,
     Result: ProjectionThreadActivityDbRowSchema,
@@ -1995,11 +1798,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
                 activity_id DESC
             ) AS activity_rank
           FROM projection_thread_activities
-          WHERE kind IN (
-            'checkpoint.revert.started',
-            'checkpoint.revert.succeeded',
-            'checkpoint.revert.failed'
-          )
+          WHERE ${checkpointRevertPredicate}
         ) AS ranks
         JOIN projection_thread_activities AS ranked USING (thread_id, activity_id)
         WHERE activity_rank = 1
@@ -2077,6 +1876,15 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
       `,
   });
 
+  // Unary + keeps SQLite from treating IS NOT NULL as a range on the
+  // (thread_id, turn_id) index and sorting the whole thread. Seek the newest
+  // requested_at instead and break ties only within that timestamp.
+  const latestTurnOrder = sql.literal(`
+    AND +turn_id IS NOT NULL
+    ORDER BY requested_at DESC, turn_id DESC
+    LIMIT 1
+  `);
+
   // Seek one turn per thread using the existing (thread_id, requested_at) index.
   // Keep the history timestamp as a scalar aggregate instead of decoding every
   // historical turn merely to discard it in collectProjectedLatestTurns.
@@ -2109,9 +1917,8 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
         JOIN projection_turns AS latest ON latest.row_id = (
           SELECT row_id
           FROM projection_turns
-          WHERE thread_id = threads.thread_id AND turn_id IS NOT NULL
-          ORDER BY requested_at DESC, turn_id DESC
-          LIMIT 1
+          WHERE thread_id = threads.thread_id
+          ${latestTurnOrder}
         )
         WHERE threads.deleted_at IS NULL
         ORDER BY latest.thread_id ASC
@@ -2308,67 +2115,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
     Result: ProjectionThreadDbRowSchema,
     execute: ({ threadId }) =>
       sql`
-        SELECT
-          thread_id AS "threadId",
-          project_id AS "projectId",
-          title,
-          model_selection_json AS "modelSelection",
-          runtime_mode AS "runtimeMode",
-          interaction_mode AS "interactionMode",
-          env_mode AS "envMode",
-          branch,
-          worktree_path AS "worktreePath",
-          working_directory AS "workingDirectory",
-          associated_worktree_path AS "associatedWorktreePath",
-          associated_worktree_branch AS "associatedWorktreeBranch",
-          associated_worktree_ref AS "associatedWorktreeRef",
-          create_branch_flow_completed AS "createBranchFlowCompleted",
-          is_pinned AS "isPinned",
-          pinned_messages_json AS "pinnedMessages",
-          notes,
-          goal,
-          goal_started_at AS "goalStartedAt",
-          goal_paused_at AS "goalPausedAt",
-          goal_achievements_json AS "goalAchievements",
-          parent_thread_id AS "parentThreadId",
-          creation_source AS "creationSource",
-          source_thread_id AS "sourceThreadId",
-          source_turn_id AS "sourceTurnId",
-          gateway_operation_id AS "gatewayOperationId",
-          gateway_operation_index AS "gatewayOperationIndex",
-          subagent_agent_id AS "subagentAgentId",
-          subagent_nickname AS "subagentNickname",
-          subagent_role AS "subagentRole",
-          fork_source_thread_id AS "forkSourceThreadId",
-          fork_source_message_id AS "forkSourceMessageId",
-          sidechat_source_thread_id AS "sidechatSourceThreadId",
-          sidechat_context_json AS "sidechatContext",
-          sidechat_last_activity_at AS "sidechatLastActivityAt",
-          sidechat_expired_at AS "sidechatExpiredAt",
-          last_known_pr_json AS "lastKnownPr",
-          pull_requests_json AS "pullRequests",
-          latest_turn_id AS "latestTurnId",
-          handoff_json AS "handoff",
-          ${projectImportProvenance} AS "isProjectImport",
-          claude_cache_review_json AS "claudeCacheReview",
-          latest_user_message_at AS "latestUserMessageAt",
-          latest_human_message_at AS "latestHumanMessageAt",
-          pending_approval_count AS "pendingApprovalCount",
-          pending_user_input_count AS "pendingUserInputCount",
-          has_actionable_proposed_plan AS "hasActionableProposedPlan",
-          created_at AS "createdAt",
-          updated_at AS "updatedAt",
-          archived_at AS "archivedAt",
-          settled_at AS "settledAt",
-          usage_limit_recovery_source_json AS "usageLimitRecoverySource",
-          usage_limit_recovery_json AS "usageLimitRecovery",
-          usage_limit_recovery_cancelled_at AS "usageLimitRecoveryCancelledAt",
-          usage_limit_recovery_cancelled_turn_id AS "usageLimitRecoveryCancelledTurnId",
-          usage_limit_recovery_last_reset_at AS "usageLimitRecoveryLastResetAt",
-          snoozed_until AS "snoozedUntil",
-          snooze_reminder_at AS "snoozeReminderAt",
-          deleted_at AS "deletedAt"
-        FROM projection_threads
+        ${selectThreads}
         WHERE thread_id = ${threadId}
           AND deleted_at IS NULL
         LIMIT 1
@@ -2380,67 +2127,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
     Result: ProjectionThreadDbRowSchema,
     execute: ({ threadId }) =>
       sql`
-        SELECT
-          thread_id AS "threadId",
-          project_id AS "projectId",
-          title,
-          model_selection_json AS "modelSelection",
-          runtime_mode AS "runtimeMode",
-          interaction_mode AS "interactionMode",
-          env_mode AS "envMode",
-          branch,
-          worktree_path AS "worktreePath",
-          working_directory AS "workingDirectory",
-          associated_worktree_path AS "associatedWorktreePath",
-          associated_worktree_branch AS "associatedWorktreeBranch",
-          associated_worktree_ref AS "associatedWorktreeRef",
-          create_branch_flow_completed AS "createBranchFlowCompleted",
-          is_pinned AS "isPinned",
-          pinned_messages_json AS "pinnedMessages",
-          notes,
-          goal,
-          goal_started_at AS "goalStartedAt",
-          goal_paused_at AS "goalPausedAt",
-          goal_achievements_json AS "goalAchievements",
-          parent_thread_id AS "parentThreadId",
-          creation_source AS "creationSource",
-          source_thread_id AS "sourceThreadId",
-          source_turn_id AS "sourceTurnId",
-          gateway_operation_id AS "gatewayOperationId",
-          gateway_operation_index AS "gatewayOperationIndex",
-          subagent_agent_id AS "subagentAgentId",
-          subagent_nickname AS "subagentNickname",
-          subagent_role AS "subagentRole",
-          fork_source_thread_id AS "forkSourceThreadId",
-          fork_source_message_id AS "forkSourceMessageId",
-          sidechat_source_thread_id AS "sidechatSourceThreadId",
-          sidechat_context_json AS "sidechatContext",
-          sidechat_last_activity_at AS "sidechatLastActivityAt",
-          sidechat_expired_at AS "sidechatExpiredAt",
-          last_known_pr_json AS "lastKnownPr",
-          pull_requests_json AS "pullRequests",
-          latest_turn_id AS "latestTurnId",
-          handoff_json AS "handoff",
-          ${projectImportProvenance} AS "isProjectImport",
-          claude_cache_review_json AS "claudeCacheReview",
-          latest_user_message_at AS "latestUserMessageAt",
-          latest_human_message_at AS "latestHumanMessageAt",
-          pending_approval_count AS "pendingApprovalCount",
-          pending_user_input_count AS "pendingUserInputCount",
-          has_actionable_proposed_plan AS "hasActionableProposedPlan",
-          created_at AS "createdAt",
-          updated_at AS "updatedAt",
-          archived_at AS "archivedAt",
-          settled_at AS "settledAt",
-          usage_limit_recovery_source_json AS "usageLimitRecoverySource",
-          usage_limit_recovery_json AS "usageLimitRecovery",
-          usage_limit_recovery_cancelled_at AS "usageLimitRecoveryCancelledAt",
-          usage_limit_recovery_cancelled_turn_id AS "usageLimitRecoveryCancelledTurnId",
-          usage_limit_recovery_last_reset_at AS "usageLimitRecoveryLastResetAt",
-          snoozed_until AS "snoozedUntil",
-          snooze_reminder_at AS "snoozeReminderAt",
-          deleted_at AS "deletedAt"
-        FROM projection_threads
+        ${selectThreads}
         WHERE ${threadId} LIKE ('subagent:' || thread_id || ':%')
           AND deleted_at IS NULL
         ORDER BY length(thread_id) DESC, created_at ASC, thread_id ASC
@@ -2451,28 +2138,9 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
   const listThreadMessageRowsByThread = SqlSchema.findAll({
     Request: ThreadMessagesByThreadLookupInput,
     Result: ProjectionThreadMessageDbRowSchema,
-    execute: ({ threadId, maxMessages }) =>
+    execute: ({ threadId, maxMessages, streamingAssistantsOnly }) =>
       sql`
-        SELECT
-          message_id AS "messageId",
-          thread_id AS "threadId",
-          turn_id AS "turnId",
-          role,
-          text,
-          text_json AS "encodedText",
-          ${selectMessageTextChunks(sql, "projection_thread_messages")},
-          attachments_json AS "attachments",
-          skills_json AS "skills",
-          mentions_json AS "mentions",
-          dispatch_mode AS "dispatchMode",
-          dispatch_origin AS "dispatchOrigin",
-          starts_new_turn AS "startsNewTurn",
-          async_user_input_json AS "asyncUserInput",
-          is_streaming AS "isStreaming",
-          source,
-          sequence,
-          created_at AS "createdAt",
-          updated_at AS "updatedAt"
+        ${selectMessages}
         FROM (
           SELECT
             thread_id,
@@ -2487,6 +2155,9 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
         ) AS tail
         JOIN projection_thread_messages USING (thread_id, message_id)
         WHERE thread_id = ${threadId}
+          -- Filter after the normal tail limit so restart considers exactly the
+          -- same unfinished replies without loading settled text or attachments.
+          ${streamingAssistantsOnly ? sql`AND role = 'assistant' AND is_streaming = 1` : sql``}
         ORDER BY
           CASE WHEN sequence IS NULL THEN 0 ELSE 1 END ASC,
           sequence ASC,
@@ -2515,17 +2186,75 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
       `,
   });
 
-  const listThreadActivityRowsByThread = SqlSchema.findAll({
+  // Server-created activities store the sequence of their own append event.
+  // Provider activities keep a separate runtime counter, even on a collision.
+  const isOrchestrationSequence = sql.literal(`EXISTS (
+    SELECT 1
+    FROM orchestration_events AS appended
+    WHERE appended.sequence = activity.sequence
+      AND appended.event_type = 'thread.activity-appended'
+      AND json_extract(appended.payload_json, '$.activity.id') = activity.activity_id
+      AND json_extract(appended.payload_json, '$.activity.sequence') IS NULL
+  )`);
+  const taskLifecyclePredicate = sql`
+    kind IN ('task.started', 'task.updated', 'task.completed', 'runtime.warning')
+    AND (
+      kind <> 'runtime.warning'
+      OR json_extract(payload_json, '$.nativeEventType') = ${BACKGROUND_TASKS_CHANGED_NATIVE_EVENT_TYPE}
+    )
+  `;
+
+  // Restart needs every task transition, the checkpoint revert state and the
+  // highest provider sequence for ordering synthetic task completions. Seek
+  // by kind and by sequence separately, without ranking the transcript.
+  const listRestartActivityRowsByThread = SqlSchema.findAll({
     Request: ThreadIdLookupInput,
     Result: ProjectionThreadActivityDbRowSchema,
-    execute: ({ threadId }) =>
-      sql`
+    execute: ({ threadId }) => sql`
+      SELECT
+        activity_id AS "activityId",
+        thread_id AS "threadId",
+        turn_id AS "turnId",
+        tone, kind, summary, payload_json AS "payload", sequence,
+        CASE WHEN sequence IS NOT NULL AND ${isOrchestrationSequence}
+          THEN 'orchestration' END AS "sequenceSource",
+        created_at AS "createdAt"
+      FROM projection_thread_activities AS activity
+      WHERE rowid IN (
+        SELECT rowid FROM projection_thread_activities
+        WHERE thread_id = ${threadId} AND ${taskLifecyclePredicate}
+        UNION ALL
+        SELECT rowid FROM projection_thread_activities
+        WHERE thread_id = ${threadId}
+          AND ${checkpointRevertPredicate}
+        UNION ALL
+        SELECT (
+          SELECT rowid FROM projection_thread_activities AS activity
+          WHERE thread_id = ${threadId} AND sequence IS NOT NULL AND NOT ${isOrchestrationSequence}
+          ORDER BY sequence DESC LIMIT 1
+        )
+      )
+    `,
+  });
+
+  const listThreadActivityRowsByThread = ({ threadId }: { threadId: ThreadId }) =>
+    sql`
         WITH failure_turns AS MATERIALIZED (
           SELECT DISTINCT thread_id, turn_id
           FROM projection_thread_activities
           WHERE thread_id = ${threadId}
             AND turn_id IS NOT NULL
             AND (${turnFailureActivityPredicate})
+        ),
+        -- Keep the full boundary turn for the split check, including older
+        -- rows interleaved with other turns. Only durable activity kinds can
+        -- otherwise survive outside the newest window.
+        cutoff_turn AS MATERIALIZED (
+          SELECT created_at, turn_id AS cutoff_turn_id
+          FROM projection_thread_activities
+          WHERE thread_id = ${threadId}
+          ORDER BY ${activityWindowOrderDesc}
+          LIMIT 1 OFFSET ${MAX_THREAD_DETAIL_ACTIVITIES - 1}
         ),
         ranked AS MATERIALIZED (
           SELECT
@@ -2557,11 +2286,15 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
             ) AS window_rank
           FROM projection_thread_activities
           WHERE thread_id = ${threadId}
-        ),
-        cutoff_turn AS (
-          SELECT turn_id AS cutoff_turn_id
-          FROM ranked
-          WHERE window_rank = ${MAX_THREAD_DETAIL_ACTIVITIES}
+            AND (
+              created_at >= COALESCE((SELECT created_at FROM cutoff_turn), '')
+              OR turn_id = (SELECT cutoff_turn_id FROM cutoff_turn)
+              OR kind IN (
+                'runtime.error', 'turn.completed', 'turn.aborted',
+                'task.started', 'task.updated', 'task.progress', 'task.completed',
+                'turn.tasks.updated', 'runtime.warning', 'approval.requested', 'user-input.requested'
+              )
+            )
         ),
         cutoff_turn_state AS (
           SELECT
@@ -2661,7 +2394,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           tone,
           kind,
           summary,
-          COALESCE((
+          CASE WHEN activity.kind = 'context-window.updated' THEN COALESCE((
             SELECT CASE WHEN json_type(totals, '$.inputTokens') = 'integer'
               AND json_type(totals, '$.outputTokens') = 'integer'
               THEN json_patch(activity.payload_json, json_object(
@@ -2680,22 +2413,12 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
                   THEN ':' || json_extract(event_json, '$.lifecycleGeneration') ELSE '' END AS session_id
               FROM provider_runtime_events
               WHERE event_id = ranked.activity_id AND thread_id = ranked.thread_id
-                AND activity.kind = 'context-window.updated'
                 AND json_extract(event_json, '$.provider') = 'codex'
             )
-          ), activity.payload_json) AS "payload",
+          ), activity.payload_json) ELSE activity.payload_json END AS "payload",
           sequence,
-          -- Server-created activities store the orchestration event sequence
-          -- of their own append event; provider activities keep the runtime
-          -- sequence. Tell clients which counter they got.
-          CASE WHEN activity.sequence IS NOT NULL AND EXISTS (
-            SELECT 1
-            FROM orchestration_events AS appended
-            WHERE appended.sequence = activity.sequence
-              AND appended.event_type = 'thread.activity-appended'
-              AND json_extract(appended.payload_json, '$.activity.id') = activity.activity_id
-              AND json_extract(appended.payload_json, '$.activity.sequence') IS NULL
-          ) THEN 'orchestration' END AS "sequenceSource",
+          CASE WHEN activity.sequence IS NOT NULL AND ${isOrchestrationSequence}
+            THEN 'orchestration' END AS "sequenceSource",
           created_at AS "createdAt"
         FROM ranked
         JOIN projection_thread_activities AS activity USING (thread_id, activity_id)
@@ -2794,6 +2517,48 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
         -- Oldest first in the window's own order, so a client that trims its
         -- oldest rows trims by time rather than by a mixed sequence.
         ORDER BY ranked.window_rank DESC
+      `.pipe(
+      Effect.flatMap((rows) =>
+        decodeRowsWithSchemaFallback<ProjectionThreadActivityDbRow>(
+          rows,
+          tryDecodeThreadActivityRowFast,
+          ProjectionThreadActivityDbRowSchema,
+        ),
+      ),
+    );
+
+  const listThreadPreviewActivityRowsByThread = SqlSchema.findAll({
+    Request: Schema.Struct({
+      threadId: ThreadId,
+      maxActivities: Schema.Number,
+    }),
+    Result: ProjectionThreadActivityDbRowSchema,
+    execute: ({ threadId, maxActivities }) =>
+      sql`
+        SELECT
+          activity_id AS "activityId",
+          thread_id AS "threadId",
+          turn_id AS "turnId",
+          tone,
+          kind,
+          summary,
+          payload_json AS "payload",
+          sequence,
+          CASE WHEN activity.sequence IS NOT NULL AND ${isOrchestrationSequence}
+            THEN 'orchestration' END AS "sequenceSource",
+          created_at AS "createdAt"
+        FROM (
+          SELECT *
+          FROM projection_thread_activities
+          WHERE thread_id = ${threadId}
+          ORDER BY ${activityWindowOrderDesc}
+          LIMIT ${Math.max(1, Math.floor(maxActivities))}
+        ) AS activity
+        ORDER BY
+          created_at ASC,
+          CASE WHEN sequence IS NULL THEN 0 ELSE 1 END ASC,
+          sequence ASC,
+          activity_id ASC
       `,
   });
 
@@ -2872,67 +2637,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
     Result: ProjectionThreadDbRowSchema,
     execute: ({ threadIds }) =>
       sql`
-        SELECT
-          thread_id AS "threadId",
-          project_id AS "projectId",
-          title,
-          model_selection_json AS "modelSelection",
-          runtime_mode AS "runtimeMode",
-          interaction_mode AS "interactionMode",
-          env_mode AS "envMode",
-          branch,
-          worktree_path AS "worktreePath",
-          working_directory AS "workingDirectory",
-          associated_worktree_path AS "associatedWorktreePath",
-          associated_worktree_branch AS "associatedWorktreeBranch",
-          associated_worktree_ref AS "associatedWorktreeRef",
-          create_branch_flow_completed AS "createBranchFlowCompleted",
-          is_pinned AS "isPinned",
-          pinned_messages_json AS "pinnedMessages",
-          notes,
-          goal,
-          goal_started_at AS "goalStartedAt",
-          goal_paused_at AS "goalPausedAt",
-          goal_achievements_json AS "goalAchievements",
-          parent_thread_id AS "parentThreadId",
-          creation_source AS "creationSource",
-          source_thread_id AS "sourceThreadId",
-          source_turn_id AS "sourceTurnId",
-          gateway_operation_id AS "gatewayOperationId",
-          gateway_operation_index AS "gatewayOperationIndex",
-          subagent_agent_id AS "subagentAgentId",
-          subagent_nickname AS "subagentNickname",
-          subagent_role AS "subagentRole",
-          fork_source_thread_id AS "forkSourceThreadId",
-          fork_source_message_id AS "forkSourceMessageId",
-          sidechat_source_thread_id AS "sidechatSourceThreadId",
-          sidechat_context_json AS "sidechatContext",
-          sidechat_last_activity_at AS "sidechatLastActivityAt",
-          sidechat_expired_at AS "sidechatExpiredAt",
-          last_known_pr_json AS "lastKnownPr",
-          pull_requests_json AS "pullRequests",
-          latest_turn_id AS "latestTurnId",
-          handoff_json AS "handoff",
-          ${projectImportProvenance} AS "isProjectImport",
-          claude_cache_review_json AS "claudeCacheReview",
-          latest_user_message_at AS "latestUserMessageAt",
-          latest_human_message_at AS "latestHumanMessageAt",
-          pending_approval_count AS "pendingApprovalCount",
-          pending_user_input_count AS "pendingUserInputCount",
-          has_actionable_proposed_plan AS "hasActionableProposedPlan",
-          created_at AS "createdAt",
-          updated_at AS "updatedAt",
-          archived_at AS "archivedAt",
-          settled_at AS "settledAt",
-          usage_limit_recovery_source_json AS "usageLimitRecoverySource",
-          usage_limit_recovery_json AS "usageLimitRecovery",
-          usage_limit_recovery_cancelled_at AS "usageLimitRecoveryCancelledAt",
-          usage_limit_recovery_cancelled_turn_id AS "usageLimitRecoveryCancelledTurnId",
-          usage_limit_recovery_last_reset_at AS "usageLimitRecoveryLastResetAt",
-          snoozed_until AS "snoozedUntil",
-          snooze_reminder_at AS "snoozeReminderAt",
-          deleted_at AS "deletedAt"
-        FROM projection_threads
+        ${selectThreads}
         WHERE thread_id IN ${sql.in(threadIds)}
           AND deleted_at IS NULL
         ORDER BY created_at ASC, thread_id ASC
@@ -2960,12 +2665,8 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           sequence,
           created_at AS "createdAt"
         FROM projection_thread_activities
-        WHERE kind IN ('task.started', 'task.updated', 'task.completed', 'runtime.warning')
-          AND thread_id IN ${sql.in(threadIds)}
-          AND (
-            kind <> 'runtime.warning'
-            OR json_extract(payload_json, '$.nativeEventType') = ${BACKGROUND_TASKS_CHANGED_NATIVE_EVENT_TYPE}
-          )
+        WHERE thread_id IN ${sql.in(threadIds)}
+          AND ${taskLifecyclePredicate}
           ${
             discovery
               ? sql`AND CASE
@@ -3120,7 +2821,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
   });
 
   // Same row per thread as `getLatestTurnRowByThread`: the newest turn by
-  // (requested_at, turn_id), ranked inside the batch instead of one query each.
+  // (requested_at, turn_id). Seek once per thread instead of sorting its history.
   const listLatestTurnRowsByThreads = SqlSchema.findAll({
     Request: ThreadIdsLookupInput,
     Result: ProjectionLatestTurnDbRowSchema,
@@ -3137,18 +2838,16 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           assistant_message_id AS "assistantMessageId",
           source_proposed_plan_thread_id AS "sourceProposedPlanThreadId",
           source_proposed_plan_id AS "sourceProposedPlanId"
-        FROM (
-          SELECT
-            *,
-            ROW_NUMBER() OVER (
-              PARTITION BY thread_id
-              ORDER BY requested_at DESC, turn_id DESC
-            ) AS turn_rank
-          FROM projection_turns
-          WHERE thread_id IN ${sql.in(threadIds)}
-            AND turn_id IS NOT NULL
+        FROM projection_turns
+        WHERE row_id IN (
+          SELECT (
+            SELECT row_id FROM projection_turns
+            WHERE thread_id = threads.thread_id
+            ${latestTurnOrder}
+          )
+          FROM projection_threads AS threads
+          WHERE threads.thread_id IN ${sql.in(threadIds)}
         )
-        WHERE turn_rank = 1
         ORDER BY thread_id ASC
       `,
   });
@@ -3196,9 +2895,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           source_proposed_plan_id AS "sourceProposedPlanId"
         FROM projection_turns
         WHERE thread_id = ${threadId}
-          AND turn_id IS NOT NULL
-        ORDER BY requested_at DESC, turn_id DESC
-        LIMIT 1
+        ${latestTurnOrder}
       `,
   });
 
@@ -3828,7 +3525,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
                   ),
                 ),
                 Effect.flatMap((rows) =>
-                  decodeProjectionThreadShellRowsForCurrentSettings(
+                  decodeProjectionThreadRowsForCurrentSettings(
                     rows,
                     "ProjectionSnapshotQuery.getShellSnapshot:listThreads:decodeModelSelections",
                   ),
@@ -4690,12 +4387,12 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
     threadId: ThreadId,
     options: {
       readonly messageLimit: number | null;
+      readonly activityLimit?: number;
       readonly tracePrefix: string;
       // Client transcripts only: server commands keep the stored message rows.
       readonly linkTurnRequests?: boolean;
-      // Server reads that never look at the timeline skip its query, the most
-      // expensive part of a detail read on long threads. Defaults to true.
-      readonly includeActivities?: boolean;
+      // Server reads can avoid ranking the entire timeline of a long thread.
+      readonly detailScope?: "without-activities" | "restart";
       readonly includeLiveCheckpoints?: boolean;
     } = {
       messageLimit: MAX_THREAD_MESSAGES,
@@ -4731,7 +4428,11 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
         sessionRow,
         turnRequestMessageRows,
       ] = yield* Effect.all([
-        listThreadMessageRowsByThread({ threadId, maxMessages: options.messageLimit }).pipe(
+        listThreadMessageRowsByThread({
+          threadId,
+          maxMessages: options.messageLimit,
+          streamingAssistantsOnly: options.detailScope === "restart",
+        }).pipe(
           Effect.mapError(
             toPersistenceSqlOrDecodeError(
               `${options.tracePrefix}:listMessages:query`,
@@ -4747,16 +4448,30 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
             ),
           ),
         ),
-        options.includeActivities === false
+        options.detailScope === "without-activities"
           ? Effect.succeed([])
-          : listThreadActivityRowsByThread({ threadId }).pipe(
-              Effect.mapError(
-                toPersistenceSqlOrDecodeError(
-                  `${options.tracePrefix}:listActivities:query`,
-                  `${options.tracePrefix}:listActivities:decodeRows`,
+          : options.activityLimit !== undefined
+            ? listThreadPreviewActivityRowsByThread({
+                threadId,
+                maxActivities: options.activityLimit,
+              }).pipe(
+                Effect.mapError(
+                  toPersistenceSqlOrDecodeError(
+                    `${options.tracePrefix}:listActivities:query`,
+                    `${options.tracePrefix}:listActivities:decodeRows`,
+                  ),
+                ),
+              )
+            : (options.detailScope === "restart"
+                ? listRestartActivityRowsByThread
+                : listThreadActivityRowsByThread)({ threadId }).pipe(
+                Effect.mapError(
+                  toPersistenceSqlOrDecodeError(
+                    `${options.tracePrefix}:listActivities:query`,
+                    `${options.tracePrefix}:listActivities:decodeRows`,
+                  ),
                 ),
               ),
-            ),
         listPendingInteractionRowsByThread({ threadId }).pipe(
           Effect.mapError(
             toPersistenceSqlOrDecodeError(
@@ -4823,7 +4538,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
         proposedPlans: proposedPlanRows.map((row) => toProjectedProposedPlan(row)),
         activities: activityRows.map((row) => toProjectedActivity(row)),
         pendingInteractions: pendingInteractionRows,
-        checkpoints: checkpointRows.map((row) => toProjectedCheckpoint(row)),
+        checkpoints: checkpointRows.map(toProjectedCheckpoint),
         session: Option.match(sessionRow, {
           onNone: () => null,
           onSome: (row) => toProjectedSession(row),
@@ -4842,7 +4557,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
     options: {
       readonly messageLimit: number | null;
       readonly tracePrefix: string;
-      readonly includeActivities?: boolean;
+      readonly detailScope?: "without-activities" | "restart";
     },
   ) =>
     sql.withTransaction(loadThreadDetailRaw(threadId, options)).pipe(
@@ -4928,12 +4643,21 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
       tracePrefix: "ProjectionSnapshotQuery.getThreadDetailById",
     });
 
+  const getThreadRestartContextById: ProjectionSnapshotQueryShape["getThreadRestartContextById"] = (
+    threadId,
+  ) =>
+    readThreadDetail(threadId, {
+      messageLimit: MAX_THREAD_MESSAGES,
+      tracePrefix: "ProjectionSnapshotQuery.getThreadRestartContextById",
+      detailScope: "restart",
+    });
+
   const getThreadDetailWithoutActivitiesById: ProjectionSnapshotQueryShape["getThreadDetailWithoutActivitiesById"] =
     (threadId) =>
       readThreadDetail(threadId, {
         messageLimit: MAX_THREAD_MESSAGES,
         tracePrefix: "ProjectionSnapshotQuery.getThreadDetailWithoutActivitiesById",
-        includeActivities: false,
+        detailScope: "without-activities",
       }).pipe(
         Effect.map(
           Option.map(
@@ -5141,6 +4865,74 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
         }),
       );
 
+  const getThreadDetailPreviewById: NonNullable<
+    ProjectionSnapshotQueryShape["getThreadDetailPreviewById"]
+  > = (threadId, options) => {
+    const maxMessages = Math.max(1, Math.floor(options?.maxMessages ?? 40));
+    const maxActivities = Math.max(1, Math.floor(options?.maxActivities ?? 160));
+    const minMessagesForPreview = Math.max(1, Math.floor(options?.minMessagesForPreview ?? 60));
+    const minActivitiesForPreview = Math.max(
+      1,
+      Math.floor(options?.minActivitiesForPreview ?? 200),
+    );
+    return sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const [counts] = yield* sql<{ messageCount: number; activityCount: number }>`
+            SELECT
+              (SELECT COUNT(*) FROM (
+                SELECT 1 FROM projection_thread_messages WHERE thread_id = ${threadId} LIMIT ${minMessagesForPreview + 1}
+              )) AS "messageCount",
+              (SELECT COUNT(*) FROM (
+                SELECT 1 FROM projection_thread_activities WHERE thread_id = ${threadId} LIMIT ${minActivitiesForPreview + 1}
+              )) AS "activityCount"
+          `;
+          if (
+            !counts ||
+            (counts.messageCount <= minMessagesForPreview &&
+              counts.activityCount <= minActivitiesForPreview)
+          ) {
+            return Option.none<OrchestrationThreadDetailSnapshot>();
+          }
+          const [threadDetail, stateRows] = yield* Effect.all([
+            loadThreadDetailRaw(threadId, {
+              messageLimit: maxMessages,
+              activityLimit: maxActivities,
+              tracePrefix: "ProjectionSnapshotQuery.getThreadDetailPreviewById",
+              linkTurnRequests: true,
+              includeLiveCheckpoints: true,
+            }),
+            listProjectionStateRows(undefined).pipe(
+              Effect.mapError(
+                toPersistenceSqlOrDecodeError(
+                  "ProjectionSnapshotQuery.getThreadDetailPreviewById:listProjectionState:query",
+                  "ProjectionSnapshotQuery.getThreadDetailPreviewById:listProjectionState:decodeRows",
+                ),
+              ),
+            ),
+          ]);
+          if (Option.isNone(threadDetail)) {
+            return Option.none<OrchestrationThreadDetailSnapshot>();
+          }
+          const snapshotSequence = yield* computeSnapshotSequence(stateRows);
+          return Option.some<OrchestrationThreadDetailSnapshot>({
+            snapshotSequence,
+            thread: threadDetail.value,
+          });
+        }),
+      )
+      .pipe(
+        Effect.mapError((error) => {
+          if (isPersistenceError(error)) {
+            return error;
+          }
+          return toPersistenceSqlError("ProjectionSnapshotQuery.getThreadDetailPreviewById:query")(
+            error,
+          );
+        }),
+      );
+  };
+
   const listActiveSnoozedThreads: NonNullable<
     ProjectionSnapshotQueryShape["listActiveSnoozedThreads"]
   > = () =>
@@ -5256,11 +5048,14 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
     threadIdExistsIncludingDeleted,
     findSyntheticSubagentParentThread,
     getThreadDetailById,
+    getThreadRestartContextById,
+    listThreadWebsiteActivities,
     getThreadDetailWithoutActivitiesById,
     getThreadMentionContextById,
     getThreadDetailForExportById,
     readThreadForRemoteHandoff,
     getThreadDetailSnapshotById,
+    getThreadDetailPreviewById,
   } satisfies ProjectionSnapshotQueryShape;
 });
 

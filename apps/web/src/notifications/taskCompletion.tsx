@@ -55,7 +55,6 @@ import {
 } from "../mates/matesNotifications.logic";
 import { mateById, matesPageThreadIdsAt } from "../mates/matesState.logic";
 import { useMatesPageThreadIds } from "../mates/useMatesPageThreadIds";
-import { mateNotificationIcon } from "../components/mates/kit/mascotNotificationIcon";
 import { useMatesStore } from "../mates/matesStore";
 import { t } from "~/i18n";
 
@@ -179,7 +178,12 @@ async function showSystemThreadNotification(
   sender?: NotificationSender | null,
 ): Promise<boolean> {
   const { body, title } = copy;
-  const senderIcon = async () => (sender ? await mateNotificationIcon(sender) : null);
+  const senderIcon = async () => {
+    if (!sender) return null;
+    return import("../components/mates/kit/mascotNotificationIcon")
+      .then(({ mateNotificationIcon }) => mateNotificationIcon(sender))
+      .catch(() => null);
+  };
 
   if (window.desktopBridge) {
     const supported = await window.desktopBridge.notifications.isSupported();

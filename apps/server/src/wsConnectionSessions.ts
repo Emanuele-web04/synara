@@ -9,6 +9,7 @@
 // admission middleware resolves it back into handler-scoped services. Logical
 // request headers are filtered before the RPC transport adds this trusted key.
 import { randomUUID } from "node:crypto";
+import { CurrentArtifactDevice } from "./artifactSessions";
 import { CurrentDesktopUpdateAuthority } from "./desktopUpdateRpc";
 
 import { Effect, Layer, Scope, ServiceMap } from "effect";
@@ -29,6 +30,7 @@ export const CurrentWsSessionRole = ServiceMap.Reference<WsSessionRole>(
 export interface WsConnectionSession {
   readonly role: WsSessionRole;
   readonly attachmentPrincipal: ManagedAttachmentPrincipal;
+  readonly artifactDevice?: (() => boolean) | undefined;
   readonly desktopUpdateAuthority?: string | undefined;
 }
 
@@ -139,6 +141,7 @@ export function provideWsConnectionSession<A, E, R>(
 ): Effect.Effect<A, E, R> {
   return session
     ? effect.pipe(
+        Effect.provideService(CurrentArtifactDevice, session.artifactDevice),
         Effect.provideService(CurrentWsSessionRole, session.role),
         Effect.provideService(CurrentManagedAttachmentPrincipal, session.attachmentPrincipal),
         Effect.provideService(CurrentDesktopUpdateAuthority, session.desktopUpdateAuthority),

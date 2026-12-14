@@ -2,7 +2,7 @@ import { it } from "@effect/vitest";
 import { describe, expect } from "vitest";
 import { Deferred, Effect, Exit, Fiber, Scope } from "effect";
 
-import { makeKeyedDrainableWorker } from "./KeyedDrainableWorker";
+import { makeKeyedDrainableWorker } from "@synara/shared/KeyedDrainableWorker";
 
 type Item = { key: string; id: string; priority?: number };
 const options = {

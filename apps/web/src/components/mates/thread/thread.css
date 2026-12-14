@@ -601,14 +601,110 @@
   height: 100%;
   object-fit: cover;
 }
+/* A mate's reply with pictures: its bubble, then the pictures under it on the mate's side, each
+   with its label (ReplyImageRow). A local picture is the chat's own image preview
+   (GeneratedMarkdownImage), sized here like the user's images. */
+.hb .mate-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+  max-width: var(--hb-bubble-max);
+}
+.hb .reply-images {
+  justify-content: flex-start;
+}
+.hb .reply-image {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--hb-gap-xs);
+  min-width: 0;
+  max-width: 100%;
+}
+.hb .reply-image__label {
+  max-width: 100%;
+  padding-inline: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* A picture that could not load gives back the reply's link, which already says its label. */
+.hb .reply-image__fallback + .reply-image__label {
+  display: none;
+}
+.hb .reply-images[data-count="many"] .reply-image__label {
+  max-width: 96px;
+}
+/* In a row of tiles the link stands at a tile's height, centered on it. */
+.hb .reply-images[data-count="many"] .reply-image__fallback {
+  display: flex;
+  align-items: center;
+  min-height: 96px;
+}
+.hb .reply-image__fallback .chat-markdown p {
+  margin: 0;
+}
+.hb .reply-image .chat-generated-image {
+  margin: 0;
+  max-width: 100%;
+}
+.hb .reply-image .chat-generated-image__frame {
+  border: var(--hb-hairline) solid var(--hb-border);
+  border-radius: var(--hb-radius-md);
+  background: var(--hb-card);
+}
+.hb .reply-images[data-count="one"] .chat-generated-image {
+  max-width: min(280px, var(--hb-bubble-max));
+}
+.hb .reply-images[data-count="one"] .chat-generated-image__img {
+  max-height: 240px;
+}
+.hb .reply-images[data-count="many"] .chat-generated-image,
+.hb .reply-images[data-count="many"] .chat-generated-image__frame {
+  width: 96px;
+  height: 96px;
+}
+.hb .reply-images[data-count="many"] .chat-generated-image__img {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  object-fit: cover;
+}
+/* A small tile keeps Expand and Download as icons: their words do not fit it. */
+.hb .reply-images[data-count="many"] .chat-generated-image__overlay {
+  padding: 6px;
+}
+.hb .reply-images[data-count="many"] .chat-generated-image__overlay-pill {
+  padding: 4px;
+}
+.hb .reply-images[data-count="many"] .chat-generated-image__overlay-pill > span {
+  display: none;
+}
+.hb .reply-images[data-count="many"] .chat-generated-image__overlay-pill--download {
+  top: 6px;
+  right: 6px;
+}
 
 /* The bubble's text: Synara's ChatMarkdown (links, thread links, file paths, code), set in
    HoloBot's ChatText look: the bubble's own size and color, tight paragraphs, soft code. */
 .hb .bubble .chat-markdown {
   width: auto;
+  max-width: 100%;
+  min-width: 0;
   color: inherit;
   font-size: inherit;
   line-height: inherit;
+}
+.hb .bubble .chat-markdown .chat-markdown-codeblock {
+  max-width: 100%;
+  min-width: 0;
+}
+.hb .bubble .chat-markdown pre {
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: auto;
 }
 .hb .bubble .chat-markdown p,
 .hb .bubble .chat-markdown ul,
@@ -654,13 +750,16 @@
 .hb .bubble .chat-markdown ol > li::marker {
   font-variant-numeric: tabular-nums;
 }
-.hb .bubble .chat-markdown a {
-  color: var(--hb-tone-active-text);
-  text-decoration: underline dotted;
-  text-decoration-thickness: from-font;
-  text-underline-offset: 0.2em;
+/* File and web links are anchors. A task link opens its thread with a button. */
+.hb .bubble .chat-markdown :is(a, .chat-markdown-thread-link) {
+  color: var(--mate-link-accent, var(--mates-accent));
+  text-decoration: none;
+  font-weight: var(--hb-weight-medium);
 }
-.hb .bubble--user .chat-markdown a {
+.hb .bubble--user .chat-markdown :is(a, .chat-markdown-thread-link) {
+  color: inherit;
+}
+.hb .bubble .chat-markdown :is(a, .chat-markdown-thread-link) code {
   color: inherit;
 }
 
@@ -757,8 +856,7 @@
   margin-left: var(--hb-gap-sm);
   vertical-align: 1px;
 }
-.hb .choice__tool,
-.hb .choice__count {
+.hb .choice__tool {
   flex-shrink: 0;
   padding: 1px var(--hb-gap-sm);
   border-radius: var(--radius-md);
@@ -979,6 +1077,10 @@
 /* SynMate's one approval card (ApprovalCard): the question in plain words, the command as a
    clean code block, the answers as capsules; "× Cancel turn" a labelled ghost capsule in its
    head. Answered, it dims (choice--done) and keeps its question, command and answer. */
+.hb .approval--chat {
+  gap: var(--hb-gap-sm);
+  padding-block: 10px;
+}
 .hb .approval .choice__head {
   align-items: center;
 }
@@ -1702,8 +1804,4 @@
   display: inline-block;
   margin-right: 3px;
   vertical-align: -0.2em;
-}
-.hb .mention:hover .mention__name {
-  text-decoration: underline;
-  text-underline-offset: 2px;
 }

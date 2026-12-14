@@ -129,6 +129,9 @@ export function createAccountInboxReporter(options: {
     // failed uploads/restarts must still own every historical day to repair.
     if (scannedEvents) await persistCursor();
 
+    // Share identity verification only within this sync. Each upload still
+    // re-reads credentials and checks the captured account, workspace and host.
+    let verifiedToken: string | undefined;
     const upload = async (fromMs: number, current: boolean) => {
       if (stopped) throw new Error("Inbox sync stopped");
       const range = resolveInboxDay(fromMs);
@@ -163,11 +166,14 @@ export function createAccountInboxReporter(options: {
         { baseDir: credentialDir, client, expectedIdentity: account },
         async (token) => {
           if (stopped) throw new Error("Inbox sync stopped");
-          // The authenticated identity, not editable local account metadata, owns the upload.
-          const me = await client.me(token);
-          if (me.id !== account.userId || me.organization.id !== account.organizationId)
-            throw new Error("Inbox account changed");
+          if (token !== verifiedToken) {
+            const me = await client.me(token);
+            if (me.id !== account.userId || me.organization.id !== account.organizationId)
+              throw new Error("Inbox account changed");
+            if (stopped) throw new Error("Inbox sync stopped");
+          }
           await client.syncInboxRecap(token, request);
+          verifiedToken = token;
         },
       );
       if (current) lastSnapshot = fingerprint;

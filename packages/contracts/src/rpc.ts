@@ -367,6 +367,7 @@ import {
 import {
   PullRequestActionInput,
   PullRequestCommentInput,
+  PullRequestEditTitleInput,
   PullRequestActionResult,
   PullRequestDetail,
   PullRequestDetailInput,
@@ -481,6 +482,8 @@ import {
   ServerLifecycleStreamEvent,
   ServerGetSettingsResult,
   ServerKeepAwakeUpdatedPayload,
+  ServerPreviewWebsiteInput,
+  ServerPreviewWebsiteResult,
   ServerListLocalServersResult,
   ServerListWorktreesResult,
   ServerProviderUpdateError,
@@ -668,6 +671,12 @@ export const WsOrchestrationRepairStateRpc = Rpc.make(ORCHESTRATION_WS_METHODS.r
 export const WsOrchestrationGetTurnDiffRpc = Rpc.make(ORCHESTRATION_WS_METHODS.getTurnDiff, {
   payload: OrchestrationRpcSchemas.getTurnDiff.input,
   success: OrchestrationRpcSchemas.getTurnDiff.output,
+  error: WsRpcError,
+});
+
+export const WsOrchestrationArtifactRpc = Rpc.make(ORCHESTRATION_WS_METHODS.artifact, {
+  payload: OrchestrationRpcSchemas.artifact.input,
+  success: OrchestrationRpcSchemas.artifact.output,
   error: WsRpcError,
 });
 
@@ -1405,6 +1414,13 @@ export const WsPullRequestsCommentRpc = Rpc.make(WS_METHODS.pullRequestsComment,
   error: PullRequestsRpcError,
 });
 
+// Renaming reuses the same acknowledgment: the detail refetch that follows confirms the title.
+export const WsPullRequestsEditTitleRpc = Rpc.make(WS_METHODS.pullRequestsEditTitle, {
+  payload: PullRequestEditTitleInput,
+  success: PullRequestActionResult,
+  error: PullRequestsRpcError,
+});
+
 export const WsPullRequestsSetPinnedRpc = Rpc.make(WS_METHODS.pullRequestsSetPinned, {
   payload: PullRequestSetPinnedInput,
   success: PullRequestSetPinnedResult,
@@ -1715,6 +1731,12 @@ export const WsServerGetMcpConnectorSetupRpc = Rpc.make(WS_METHODS.serverGetMcpC
 export const WsServerListWorktreesRpc = Rpc.make(WS_METHODS.serverListWorktrees, {
   payload: Schema.Struct({}),
   success: ServerListWorktreesResult,
+  error: WsRpcError,
+});
+
+export const WsServerPreviewWebsiteRpc = Rpc.make(WS_METHODS.serverPreviewWebsite, {
+  payload: ServerPreviewWebsiteInput,
+  success: ServerPreviewWebsiteResult,
   error: WsRpcError,
 });
 
@@ -2677,6 +2699,7 @@ export type WsFeatureRpc =
   | typeof WsOrchestrationSearchThreadsRpc
   | typeof WsOrchestrationRepairStateRpc
   | typeof WsOrchestrationGetTurnDiffRpc
+  | typeof WsOrchestrationArtifactRpc
   | typeof WsOrchestrationGetInlineVisualRpc
   | typeof WsOrchestrationGetFullThreadDiffRpc
   | typeof WsOrchestrationReplayEventsRpc
@@ -2733,6 +2756,7 @@ export type WsFeatureRpc =
   | typeof WsPullRequestsDiffRpc
   | typeof WsPullRequestsActionRpc
   | typeof WsPullRequestsCommentRpc
+  | typeof WsPullRequestsEditTitleRpc
   | typeof WsPullRequestsSetPinnedRpc
   | typeof WsPullRequestsGetAutoFixRpc
   | typeof WsPullRequestsSetAutoFixRpc
@@ -2781,6 +2805,7 @@ export type WsFeatureRpc =
   | typeof WsServerDisconnectMcpConnectorRpc
   | typeof WsServerGetMcpConnectorSetupRpc
   | typeof WsServerListWorktreesRpc
+  | typeof WsServerPreviewWebsiteRpc
   | typeof WsServerListLocalServersRpc
   | typeof WsServerStopLocalServerRpc
   | typeof WsServerGetProviderUsageSnapshotRpc
@@ -2919,6 +2944,7 @@ const wsOrchestrationRpcGroup = RpcGroup.make(
   WsOrchestrationRepairStateRpc,
   WsOrchestrationGetTurnDiffRpc,
   WsOrchestrationGetFullThreadDiffRpc,
+  WsOrchestrationArtifactRpc,
   WsOrchestrationGetInlineVisualRpc,
   WsOrchestrationReplayEventsRpc,
   WsOrchestrationListProviderDeliveryBlockersRpc,
@@ -2977,6 +3003,7 @@ const wsApplicationRpcGroup = RpcGroup.make(
   WsPullRequestsDiffRpc,
   WsPullRequestsActionRpc,
   WsPullRequestsCommentRpc,
+  WsPullRequestsEditTitleRpc,
   WsPullRequestsSetPinnedRpc,
   WsPullRequestsGetAutoFixRpc,
   WsPullRequestsSetAutoFixRpc,
@@ -3025,6 +3052,7 @@ const wsApplicationRpcGroup = RpcGroup.make(
   WsServerDisconnectMcpConnectorRpc,
   WsServerGetMcpConnectorSetupRpc,
   WsServerListWorktreesRpc,
+  WsServerPreviewWebsiteRpc,
   WsServerListLocalServersRpc,
   WsServerStopLocalServerRpc,
   WsServerGetProviderUsageSnapshotRpc,

@@ -6,6 +6,7 @@ import {
   PullRequestCommit,
   PullRequestCommitAuthor,
   PullRequestCommentInput,
+  PullRequestEditTitleInput,
   PullRequestActionResult,
   PullRequestDetail,
   PullRequestListEntry,
@@ -14,6 +15,7 @@ import {
 const decodeListEntry = Schema.decodeUnknownSync(PullRequestListEntry);
 const decodeDetail = Schema.decodeUnknownSync(PullRequestDetail);
 const decodeCommentInput = Schema.decodeUnknownSync(PullRequestCommentInput);
+const decodeEditTitleInput = Schema.decodeUnknownSync(PullRequestEditTitleInput);
 const decodeActionResult = Schema.decodeUnknownSync(PullRequestActionResult);
 
 describe("PullRequestCommitAuthor", () => {
@@ -160,5 +162,23 @@ describe("PullRequestCommentInput", () => {
   it("accepts GitHub's maximum comment length and rejects one character more", () => {
     expect(decodeCommentInput({ ...base, body: "x".repeat(65_536) }).body).toHaveLength(65_536);
     expect(() => decodeCommentInput({ ...base, body: "x".repeat(65_537) })).toThrow();
+  });
+});
+
+describe("PullRequestEditTitleInput", () => {
+  const base = {
+    projectId: "project-1",
+    repository: "acme/widgets",
+    number: 42,
+  } as const;
+
+  it("trims the title and accepts GitHub's maximum length", () => {
+    expect(decodeEditTitleInput({ ...base, title: "  Ship it  " }).title).toBe("Ship it");
+    expect(decodeEditTitleInput({ ...base, title: "x".repeat(256) }).title).toHaveLength(256);
+  });
+
+  it("rejects an empty title and one past GitHub's limit", () => {
+    expect(() => decodeEditTitleInput({ ...base, title: "   " })).toThrow();
+    expect(() => decodeEditTitleInput({ ...base, title: "x".repeat(257) })).toThrow();
   });
 });

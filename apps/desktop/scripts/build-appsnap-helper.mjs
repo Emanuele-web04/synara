@@ -107,7 +107,7 @@ export function buildAppSnapHelper({
     if (!isUsableCachedBuild(cached, `${cached}.build.json`, fingerprint)) {
       throw new Error("Invalid cached AppSnap release helper.");
     }
-    run("lipo", ["-verify_arch", ...targets.map(({ target }) => target.split("-")[0]), cached]);
+    run("lipo", [cached, "-verify_arch", ...targets.map(({ target }) => target.split("-")[0])]);
     copyFileSync(cached, resolvedOutputPath);
     if (!quiet) console.error(`[appsnap] Restored verified ${arch} release helper`);
     return resolvedOutputPath;

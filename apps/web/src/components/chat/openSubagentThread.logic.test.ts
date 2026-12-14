@@ -230,3 +230,29 @@ describe("resolveSubagentOpenPlan", () => {
     ).toEqual({ kind: "navigate", threadId: "unknown" });
   });
 });
+
+it("keeps the coordinator beside a linked worker without replacing unrelated panes", () => {
+  const input = {
+    hostThreadId: parent,
+    targetThreadId: other,
+    readThread,
+    hubMemberIds: new Set([other, childB]),
+  };
+  expect(resolveSubagentOpenPlan({ ...input, splitView: null })).toMatchObject({
+    kind: "create-split",
+    sourceThreadId: parent,
+    ownerProjectId: project,
+  });
+  expect(
+    resolveSubagentOpenPlan({
+      ...input,
+      splitView: splitView(horizontal(leaf("left", parent), leaf("right", childB))),
+    }),
+  ).toMatchObject({ kind: "replace-pane", paneId: "right" });
+  expect(
+    resolveSubagentOpenPlan({
+      ...input,
+      splitView: splitView(horizontal(leaf("left", parent), leaf("right", childA))),
+    }).kind,
+  ).not.toBe("replace-pane");
+});

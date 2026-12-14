@@ -144,6 +144,21 @@ const decodeDelegation = (row: DelegationRow) =>
 
 const first = <A>(rows: readonly A[]) => rows[0] ?? null;
 
+// A worker can belong to the same project. Only the coordinator owns the Mate chat.
+export const makeMateCoordinatorLookup = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  return (threadId: ThreadId) =>
+    sql`
+      SELECT 1 FROM project_agent_configs config
+      JOIN mate_profiles mate ON mate.project_id = config.project_id
+      WHERE config.coordinator_thread_id = ${threadId}
+      LIMIT 1
+    `.pipe(
+      Effect.map((rows) => rows.length > 0),
+      Effect.mapError(storageError),
+    );
+});
+
 export const makeMateRepository = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
 
