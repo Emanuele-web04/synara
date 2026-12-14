@@ -8,7 +8,7 @@ import { t } from "~/i18n";
 // Exports: foldSubagentRunWorkEntries, deriveSubagentRunCard, scanSubagentRunCards,
 // summarizeRunningAgents, and the card model types
 
-import { ThreadId, type TurnId } from "@synara/contracts";
+import { ThreadId, type ProviderKind, type TurnId } from "@synara/contracts";
 import { storedModelDisplaySlug } from "@synara/shared/model";
 
 import {
@@ -267,6 +267,8 @@ export interface SubagentRunRow {
   item: ComposerSubagentStripItem;
   /** The child thread, once it is known. */
   threadId: ThreadId | null;
+  /** Whose model the row runs on, for the glyph beside its model name. */
+  provider: ProviderKind | null;
   phase: SubagentRunPhase;
   startedAtMs: number | null;
   endedAtMs: number | null;
@@ -663,6 +665,7 @@ function nestedRowsFor(input: {
         key: thread.id,
         item,
         threadId: thread.id,
+        provider: thread.modelSelection.provider,
         phase,
         ...rowTiming(phase, null, thread),
         action: latestChildAction(thread),
@@ -723,6 +726,10 @@ export function deriveSubagentRunCard(input: {
   const memberByKey = new Map(input.run.members.map((member) => [member.key, member]));
   const backgrounded = input.backgroundedProviderThreadIds ?? new Set<string>();
   const visited = new Set<string>();
+  // Before its child thread is known, a subagent runs on its parent's provider.
+  const parentProvider = input.parentThreadId
+    ? (threadById.get(input.parentThreadId)?.modelSelection.provider ?? null)
+    : null;
 
   const rows = input.subagents.map((subagent): SubagentRunRow => {
     const key = subagent.threadId;
@@ -786,6 +793,7 @@ export function deriveSubagentRunCard(input: {
       threadId:
         thread?.id ??
         (subagent.resolvedThreadId ? ThreadId.makeUnsafe(subagent.resolvedThreadId) : null),
+      provider: thread?.modelSelection.provider ?? parentProvider,
       phase,
       ...rowTiming(
         phase,

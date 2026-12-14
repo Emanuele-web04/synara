@@ -83,7 +83,7 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
-it("keeps Stop visible, Message keyboard reachable, and nested controls collapsed until expanded", async () => {
+it("shows the model where Stop was, keeps row controls reachable, and nested rows collapsed until expanded", async () => {
   const value = context();
   const screen = await render(
     <div style={{ width: 850 }}>
@@ -97,7 +97,12 @@ it("keeps Stop visible, Message keyboard reachable, and nested controls collapse
   await expect.element(screen.getByRole("button", { name: "Stop all", exact: true })).toBeVisible();
   await userEvent.click(disclosure);
   await expect.element(screen.getByText("+1 nested")).toBeVisible();
-  await expect.element(screen.getByRole("button", { name: "Stop Survey calc.py" })).toBeVisible();
+  const row = screen.getByTestId("subagent-run-row").first().element();
+  const model = row.querySelector<HTMLElement>("[data-subagent-run-model]");
+  expect(model?.textContent).toBeTruthy();
+  expect(model?.querySelector("svg")).not.toBeNull();
+  const stop = screen.getByRole("button", { name: "Stop Survey calc.py" });
+  expect(getComputedStyle(stop.element()).opacity).toBe("0");
   expect(
     screen
       .getByText("Inner count", { exact: true })

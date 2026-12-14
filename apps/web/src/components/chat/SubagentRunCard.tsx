@@ -2,8 +2,9 @@
 // Purpose: The transcript row a turn's subagents fold into, at the point the
 // parent launched them. It reads like a tool row: the subagents' avatars and
 // "Created 2 subagents · 1 running · 12s" (Stop all while live), with one
-// unboxed line per subagent underneath (avatar, name, role, model, live state
-// with the current command, or the past-tense outcome with a one-line result).
+// unboxed line per subagent underneath (avatar, name, role, live state with the
+// current command, or the past-tense outcome with a one-line result, and the
+// provider glyph with the model name at the end; per-row Stop shows on hover).
 // Nested subagents sit collapsed under the row that launched them. The row
 // starts collapsed and expands on click.
 // Layer: Chat transcript UI
@@ -23,6 +24,7 @@ import type { WorkLogEntry } from "../../session-logic";
 import { Button } from "../ui/button";
 import { DisclosureChevron } from "../ui/DisclosureChevron";
 import { DisclosureRegion } from "../ui/DisclosureRegion";
+import { ProviderIcon } from "../ProviderIcon";
 import type { ComposerSubagentStripItem } from "./ComposerSubagentStrip.logic";
 import {
   collectLiveSubagentRunItems,
@@ -43,24 +45,18 @@ const EMPTY_TASK_ENDS: SubagentRunContextValue["taskEndByToolUseId"] = new Map()
 // Avatars in the header before the rest collapse into "+N".
 const HEADER_AVATAR_LIMIT = 3;
 
-/** Name, role, and model of one subagent: the identity line every row shares. */
+/** Name and role of one subagent: the identity line every row shares. */
 export function SubagentIdentityLine({ item }: { item: ComposerSubagentStripItem }) {
   const { t } = useTranslation();
 
   return (
     <span className="flex min-w-0 items-baseline gap-1.5" title={item.fullLabel}>
       <span className="min-w-0 truncate font-medium text-foreground">{item.primaryLabel}</span>
-      {/* Role and model give up width before the name does: a long model id used to
-          keep its full size, overflow the flex line, and paint over the status and
-          command in the next flex item. */}
+      {/* The role gives up width before the name does, so it never paints over the
+          status and command in the next flex item. */}
       {item.role ? (
         <span className="min-w-0 shrink-[9999] truncate text-ui-sm text-[var(--color-text-foreground-tertiary)]">
           {item.role}
-        </span>
-      ) : null}
-      {item.modelLabel ? (
-        <span className="min-w-0 shrink-[9999] truncate text-ui-sm text-[var(--color-text-foreground-tertiary)]">
-          {item.modelLabel}
         </span>
       ) : null}
       {item.isBackground ? (
@@ -80,6 +76,21 @@ function plainPreview(text: string): string {
 
 function ActionText({ action }: { action: SubagentRunAction }) {
   return <span className="min-w-0 truncate">{action.command ?? action.label}</span>;
+}
+
+/** The provider glyph and model name at the end of a row. */
+function SubagentModelLabel({ row }: { row: SubagentRunRow }) {
+  const { modelLabel } = row.item;
+  if (!modelLabel) return null;
+  return (
+    <span
+      className="flex max-w-[40%] shrink-0 items-center gap-1 px-1 text-ui-sm text-[var(--color-text-foreground-tertiary)]"
+      data-subagent-run-model="true"
+    >
+      <ProviderIcon provider={row.provider} className="size-3 shrink-0" />
+      <span className="min-w-0 truncate">{modelLabel}</span>
+    </span>
+  );
 }
 
 function Separator() {
@@ -205,18 +216,20 @@ function SubagentRunRowView({
           </Button>
         ) : null}
         {live && onStop ? (
+          // The model holds the row's end; Stop reveals on hover or keyboard focus.
           <Button
             type="button"
             variant="ghost"
-            size="xs"
-            className="shrink-0"
+            size="icon-xs"
+            className="shrink-0 opacity-0 transition-opacity group-hover/subagent-row:opacity-100 group-focus-within/subagent-row:opacity-100 focus-visible:opacity-100"
             onClick={() => void onStop(row.item)}
             aria-label={t("chat:stop2", { value0: row.item.primaryLabel })}
+            title={t("chat:stop")}
           >
             <StopIcon className="size-2.5" />
-            {t("chat:stop")}
           </Button>
         ) : null}
+        <SubagentModelLabel row={row} />
         <ChevronRightIcon
           aria-hidden="true"
           className={cn(

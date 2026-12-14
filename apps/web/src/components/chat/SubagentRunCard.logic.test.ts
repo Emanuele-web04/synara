@@ -349,6 +349,31 @@ const collab = (id: string, createdAt: string, rawStatus: string) =>
   });
 
 describe("deriveSubagentRunCard", () => {
+  it("names each row's provider from its child thread, else from the parent", () => {
+    const work = spawn("launch", launchedAtIso, [
+      { threadId: "a", rawStatus: "running", resolvedThreadId: "subagent:parent:a" },
+      { threadId: "b", rawStatus: "running" },
+    ]);
+    const [folded] = foldSubagentRunWorkEntries([work]);
+    const model = deriveSubagentRunCard({
+      subagents: folded!.subagents ?? [],
+      run: folded!.subagentRun!,
+      threads: [
+        childThread(PARENT, {
+          parentThreadId: null,
+          sourceThreadId: null,
+          modelSelection: { provider: "codex", model: "gpt-5.5" },
+        }),
+        childThread("subagent:parent:a"),
+      ],
+      parentThreadId: PARENT,
+    });
+    expect(model.rows.map((row) => [row.provider, row.item.modelLabel])).toEqual([
+      ["claudeAgent", "Haiku 5.5"],
+      ["codex", undefined],
+    ]);
+  });
+
   it.each([
     { outcome: "stopped", confirmed: true, phase: "running" },
     { outcome: "stopped", confirmed: false, phase: "stopped" },
