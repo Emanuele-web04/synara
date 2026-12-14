@@ -2,6 +2,47 @@
 
 ## Unreleased
 
+## 2.3.0 — 2026-12-14
+
+**Approve pull requests, jump between Mate conversations and follow background commands without losing your place.** This Stable release covers all 24 pull requests merged since [v2.2.0](https://github.com/Emanuele-web04/synara/compare/v2.2.0...v2.3.0).
+
+### Added
+
+- **Approve a pull request or edit its title in Code review.** Read the diff, approve the change or continue your review on GitHub. To rename a pull request, select the pencil beside its title. Enter or clicking away saves the edit, Escape cancels it, and a rejected edit restores the previous title. ([#2698](https://github.com/Emanuele-web04/synara/pull/2698))
+- **Mention a Mate by name.** Type @ in Chats or Mates and choose a Mate by name and role. Select the mention later to open the right conversation, even after a rename. A mention links to the chat without sending a message, assigning work or sharing the other conversation. ([#2687](https://github.com/Emanuele-web04/synara/pull/2687))
+- **Open saved Artifacts from Mates replies.** A preview now appears where the Mate placed it in the answer. If the reply leaves out the preview, Synara adds a card when the turn finishes. Choose Open to return to the original thread with the Artifact selected. ([#2682](https://github.com/Emanuele-web04/synara/pull/2682))
+- **Follow background commands in OpenCode.** When OpenCode hands a shell command off to the background and reports its process, you can follow it in the transcript and Environment panel. The indicator follows the reported process, so a wrapper that exits early can clear the indicator before the underlying build ends. ([#2563](https://github.com/Emanuele-web04/synara/pull/2563))
+- **Report a bug from the sidebar.** On desktop or mobile, Report a bug opens a form with space for reproduction steps. If delivery fails, your draft stays available for another attempt. General feedback stays separate. ([#2597](https://github.com/Emanuele-web04/synara/pull/2597))
+- **Know what goes into a bug report.** Synara 2.3.0 Stable sends the category and details you submit. It does not automatically attach an error log, your chat history or the contents of your project. Include the steps to reproduce the issue and leave out secrets. ([#2597](https://github.com/Emanuele-web04/synara/pull/2597))
+
+### Changed
+
+- **Read comparisons and copy the underlying data.** Inline visuals can lead with the main figure and show before and after values together. Wide tables turn into cards in narrow chats. Expand opens a larger view, and Copy data gives you Markdown tables to paste into a report. ([#2691](https://github.com/Emanuele-web04/synara/pull/2691))
+- **Check merge readiness at a glance.** Switch between Summary, Changes and Timeline while keeping the line counts visible on Changes. Expand checks and labels below the title, see conflicts when they exist and identify long branch names by their endings. ([#2698](https://github.com/Emanuele-web04/synara/pull/2698))
+- **See which model a subagent used.** Each compact run row shows the agent, status and elapsed time alongside the provider, full model name and available reasoning effort. You can compare runs without opening each one. ([#2692](https://github.com/Emanuele-web04/synara/pull/2692))
+- **Get back to work sooner on desktop.** The window can appear while the local server starts. Synara loads less-used panels and Mates assets on demand. On quit, the window can close while pending provider work finishes within a bounded wait. ([#2614](https://github.com/Emanuele-web04/synara/pull/2614), [#2679](https://github.com/Emanuele-web04/synara/pull/2679))
+- **Reconnect to several computers with less waiting.** Synara can request access to paired hosts together and reuse recent workspace state on reconnect. A missing host need not hold up the others. Long remote threads do less work before showing their latest messages. ([#2678](https://github.com/Emanuele-web04/synara/pull/2678))
+- **Keep the first words of a reply prompt.** Across all ten built-in providers, Synara passes the first text fragment through immediately and groups small follow-up fragments for up to 40 milliseconds. It flushes pending text at tool and reasoning boundaries to preserve reading order. ([#2690](https://github.com/Emanuele-web04/synara/pull/2690))
+- **Return to recent work with less reloading.** Synara keeps a bounded set of recent threads, highlighted code and Artifact previews ready for reuse. Moving the pointer over a long transcript needs fewer layout checks, and offscreen videos wait until you scroll closer. ([#2688](https://github.com/Emanuele-web04/synara/pull/2688), [#2679](https://github.com/Emanuele-web04/synara/pull/2679))
+- **Choose what stays on the rail.** Spaces, Kanban, pull requests, automations and Studio start in the overflow menu on the default rail. Use Customize to bring favorites back. Secondary text and icons take a subtle cool tint that adapts to the theme in light and dark modes. ([#2688](https://github.com/Emanuele-web04/synara/pull/2688), [#2699](https://github.com/Emanuele-web04/synara/pull/2699))
+- **Reduce background work between turns.** Inbox reuses an identity check only within one sync pass and checks again if the token changes. Routine billing refreshes avoid rewriting unchanged accounts, and idle Mates need fewer database reads. ([#2675](https://github.com/Emanuele-web04/synara/pull/2675), [#2677](https://github.com/Emanuele-web04/synara/pull/2677), [#2688](https://github.com/Emanuele-web04/synara/pull/2688))
+- **Find the right shortcut for closing a thread tab.** The keyboard reference now documents Cmd+W on macOS and Ctrl+W on Windows and Linux when the terminal is neither focused nor open as a workspace. The shortcut itself is unchanged. ([#2689](https://github.com/Emanuele-web04/synara/pull/2689))
+
+### Fixed
+
+- **Stay signed in across desktop restarts.** Changing local ports no longer loses the desktop session. If an account check is slow or interrupted, retry from the rail or Connections settings. Expired or revoked sessions still require sign-in. ([#2477](https://github.com/Emanuele-web04/synara/pull/2477))
+- **Keep rewound replies out of the conversation.** Late text and completion events for removed turns can no longer bring a reply back after a rewind, including during recovery after a restart. New turns can still reuse a provider item ID. ([#2690](https://github.com/Emanuele-web04/synara/pull/2690))
+- **Keep Claude accounts connected to the macOS Keychain.** A custom Claude home path now keeps access to the login Keychain and uses a separate account entry. Existing sessions stay under the selected .claude folder. Global CLI preferences stored in .claude.json one level above it do not carry over automatically. ([#2694](https://github.com/Emanuele-web04/synara/pull/2694))
+- **Use the full space below panel headers.** The Artifact preview fills the dock below its title instead of shifting to the right. Inbox, Mates, the editor and maximized panels leave room for sidebar navigation and history controls. ([#2676](https://github.com/Emanuele-web04/synara/pull/2676), [#2685](https://github.com/Emanuele-web04/synara/pull/2685))
+- **Read long code lines and recreate a removed Mate.** Code blocks in Mates wrap by default so long commands stay inside the message. If you remove a Mate and the same proposal comes back, you get a fresh card you can act on. ([#2582](https://github.com/Emanuele-web04/synara/pull/2582), [#2674](https://github.com/Emanuele-web04/synara/pull/2674))
+- **Respect approval boundaries in delegated work.** A Mate that requires approval cannot silently take full control of a thread with broader permissions. Delegated reports can also finish without holding up other work waiting to settle. ([#2688](https://github.com/Emanuele-web04/synara/pull/2688))
+- **Keep composer suggestions tied to the right reply.** When an agent posts a later update without a new request, the composer keeps the original response paired with your question when preparing suggestions. ([#2686](https://github.com/Emanuele-web04/synara/pull/2686))
+- **Guard local writes after a database rollback.** If SQLite ends a transaction unexpectedly, Synara blocks subsequent writes in that transaction from being saved independently. The guard covers both Node and Bun. ([#2697](https://github.com/Emanuele-web04/synara/pull/2697))
+
+### Verification
+
+The [release workflow](https://github.com/Emanuele-web04/synara/actions/workflows/release.yml) records the tests, native packaging and startup checks for the tagged source. Windows x64 uses an unsigned installer for this version. macOS packages require signing and notarization.
+
 ## 2.2.0 — 2026-12-13
 
 **Build and share interactive pages, work directly with a Mate and run several tasks in parallel.** This release includes 25 merged pull requests since 2.1.0.
