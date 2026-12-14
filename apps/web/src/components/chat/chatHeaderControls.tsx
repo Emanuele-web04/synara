@@ -697,6 +697,7 @@ export interface SurfacePanelToggleState {
   readonly onOpenChange: (open: boolean) => void;
   /** Amber needs-you dot: at least one member thread is waiting on the user. */
   readonly attention?: boolean;
+  readonly attentionCount?: number;
 }
 
 const SURFACE_PANEL_TOGGLE_CLASS_NAME = cn(
@@ -728,13 +729,24 @@ export function SurfacePanelToggle({
             pressed={state.open}
             onPressedChange={state.onOpenChange}
             aria-label={
-              state.attention ? t("chat:needsAttention", { value0: ariaLabel }) : ariaLabel
+              state.attentionCount
+                ? t("workspace:hubAttentionCount", { count: state.attentionCount })
+                : state.attention
+                  ? t("chat:needsAttention", { value0: ariaLabel })
+                  : ariaLabel
             }
             variant="default"
             size="xs"
           >
             <SurfaceChipIcon icon={icon} className="size-4" />
-            {state.attention ? (
+            {state.attentionCount ? (
+              <span
+                aria-hidden
+                className="absolute -right-1 -top-1 min-w-4 rounded-full bg-amber-300 px-1 text-ui-xs leading-4 text-black"
+              >
+                {state.attentionCount}
+              </span>
+            ) : state.attention ? (
               <span
                 className="absolute right-0.5 top-0.5 size-1.5 rounded-full bg-amber-500 dark:bg-amber-300/90"
                 aria-hidden

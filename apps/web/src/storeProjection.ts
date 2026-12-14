@@ -384,6 +384,8 @@ function sidebarThreadSummariesEqual(
     left.hasActionableProposedPlan === right.hasActionableProposedPlan &&
     left.hasLiveTailWork === right.hasLiveTailWork &&
     left.pendingBackgroundWorkCount === right.pendingBackgroundWorkCount &&
+    left.hasUsageLimitRecovery === right.hasUsageLimitRecovery &&
+    left.hasClaudeCacheReview === right.hasClaudeCacheReview &&
     (left.forkSourceThreadId ?? null) === (right.forkSourceThreadId ?? null) &&
     (left.sidechatSourceThreadId ?? null) === (right.sidechatSourceThreadId ?? null) &&
     // The context never changes after creation; its URL identifies the item.
@@ -438,6 +440,8 @@ function buildSidebarThreadSummary(
     hasActionableProposedPlan: metadata.hasActionableProposedPlan,
     hasLiveTailWork: metadata.hasLiveTailWork,
     pendingBackgroundWorkCount: metadata.pendingBackgroundWorkCount,
+    hasUsageLimitRecovery: thread.usageLimitRecovery != null,
+    hasClaudeCacheReview: thread.claudeCacheReview != null,
     forkSourceThreadId: thread.forkSourceThreadId ?? null,
     sidechatSourceThreadId: thread.sidechatSourceThreadId ?? null,
     sidechatContext: thread.sidechatContext ?? null,

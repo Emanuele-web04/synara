@@ -58,9 +58,11 @@ app
         return;
       }
       if (req.headers.range) {
+        assert.equal(req.headers["if-range"], '"fixture-version"');
         res.writeHead(206, {
           "content-range": "bytes 2-5/10",
           "content-type": "application/octet-stream",
+          etag: '"fixture-version"',
         });
         res.end("2345");
         return;
@@ -98,9 +100,9 @@ app
     assert.equal(await trusted.webContents.executeJavaScript(get), "remote-resource-bytes");
     assert.equal(await untrusted.webContents.executeJavaScript(get), "refused");
     const range = await trusted.webContents.executeJavaScript(
-      `fetch(${JSON.stringify(handle)},{headers:{Range:'bytes=2-5'}}).then(async r=>({status:r.status,body:await r.text()}))`,
+      `fetch(${JSON.stringify(handle)},{headers:{Range:'bytes=2-5','If-Range':'"fixture-version"'}}).then(async r=>({status:r.status,etag:r.headers.get('etag'),body:await r.text()}))`,
     );
-    assert.deepEqual(range, { status: 206, body: "2345" });
+    assert.deepEqual(range, { status: 206, etag: '"fixture-version"', body: "2345" });
     const uploadRef = {
       environmentId: "fixture-environment",
       resource: {

@@ -21,14 +21,15 @@ import type { OrchestrationThreadPullRequest, ProjectId, ThreadId } from "@synar
 import { resolveThreadEnvironmentPresentation } from "~/lib/threadEnvironment";
 
 import {
+  ActivityFilterIcon,
   AddPlusIcon,
   ClearReadIcon,
   ClockIcon,
   FolderIcon,
   GitBranchIcon,
   GlobeIcon,
+  MarkAllReadIcon,
   NewThreadIcon,
-  SortIcon,
   WorktreeIcon,
 } from "~/lib/icons";
 import { beginThreadDrag, endThreadDrag } from "~/lib/threadDrag";
@@ -821,6 +822,35 @@ function ActivityScopeMenu({
 }
 
 /**
+ * The filter menu's "Mark all as read", one click away beside it. Stays in place when nothing
+ * is unread (aria-disabled keeps it focusable and its tooltip reachable) so the header never shifts.
+ */
+function ActivityMarkAllReadButton({
+  disabled,
+  onMarkAllRead,
+}: {
+  disabled: boolean;
+  onMarkAllRead: () => void;
+}) {
+  const { t } = useTranslation();
+  const label = t("workspace:markAllAsRead");
+
+  return (
+    <SidebarIconButton
+      icon={MarkAllReadIcon}
+      label={label}
+      tooltip={label}
+      tooltipSide="bottom"
+      aria-disabled={disabled || undefined}
+      className="aria-disabled:cursor-default aria-disabled:opacity-40 aria-disabled:hover:bg-transparent aria-disabled:hover:text-muted-foreground/60"
+      onClick={() => {
+        if (!disabled) onMarkAllRead();
+      }}
+    />
+  );
+}
+
+/**
  * Header filter control: picks how the feed groups its sections (by time or by
  * project) and hosts "Mark all as read" and "Clear read from Priority" below that choice.
  */
@@ -844,7 +874,7 @@ function ActivityFilterMenu({
   return (
     <Menu>
       <SidebarIconButton
-        icon={SortIcon}
+        icon={ActivityFilterIcon}
         label={t("workspace:activityOptions")}
         tooltip={t("workspace:activityOptions")}
         tooltipSide="bottom"
@@ -1361,6 +1391,7 @@ export function SidebarActivityView({
     [onVisibleThreadIdsChange],
   );
 
+  const markAllReadDisabled = !unreadThreads.some((thread) => !externalRows?.has(thread.id));
   const markAllRead = () => {
     for (const thread of unreadThreads) {
       if (externalRows?.has(thread.id)) continue;
@@ -1571,10 +1602,11 @@ export function SidebarActivityView({
             onClick={onAddProject}
           />
         </SidebarSectionToolbar>
+        <ActivityMarkAllReadButton disabled={markAllReadDisabled} onMarkAllRead={markAllRead} />
         <ActivityFilterMenu
           groupMode={groupMode}
           onChangeGroupMode={onChangeGroupMode}
-          markAllReadDisabled={!unreadThreads.some((thread) => !externalRows?.has(thread.id))}
+          markAllReadDisabled={markAllReadDisabled}
           onMarkAllRead={markAllRead}
           clearReadPriorityDisabled={clearReadPriorityDisabled}
           onClearReadPriority={clearReadPriority}

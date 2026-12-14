@@ -33,6 +33,7 @@ import {
 import { ProviderMentionReference, ProviderSkillReference } from "./providerDiscovery";
 import { AsyncUserInput, AsyncUserInputQuestions, AsyncUserInputResponse } from "./asyncUserInput";
 import { ProjectKind } from "./project";
+import { ArtifactRequest, ArtifactResult } from "./artifact";
 import { ClaudeCacheObservation } from "./claudeCache";
 import {
   OrchestrationGetInlineVisualInput,
@@ -74,6 +75,7 @@ export const ORCHESTRATION_WS_METHODS = {
   repairState: "orchestration.repairState",
   getTurnDiff: "orchestration.getTurnDiff",
   getFullThreadDiff: "orchestration.getFullThreadDiff",
+  artifact: "orchestration.artifact",
   getInlineVisual: "orchestration.getInlineVisual",
   replayEvents: "orchestration.replayEvents",
   listProviderDeliveryBlockers: "orchestration.listProviderDeliveryBlockers",
@@ -1576,12 +1578,20 @@ const ThreadDeleteCommand = Schema.Struct({
   type: Schema.Literal("thread.delete"),
   commandId: CommandId,
   threadId: ThreadId,
+  /** Sidebar family deletion only covers active rows. */
+  requireActive: Schema.optional(Schema.Boolean),
 });
 
 const ThreadArchiveCommand = Schema.Struct({
   type: Schema.Literal("thread.archive"),
   commandId: CommandId,
   threadId: ThreadId,
+  /**
+   * Also archive the idle threads this thread created through Synara tools
+   * (synara_create_thread(s)) in its project. Set by user archives; automated
+   * archives (retention, agents) leave it off.
+   */
+  includeAgentCreatedChildren: Schema.optional(Schema.Boolean),
 });
 
 const ThreadUnarchiveCommand = Schema.Struct({
@@ -3449,6 +3459,7 @@ export const OrchestrationRpcSchemas = {
     input: OrchestrationGetFullThreadDiffInput,
     output: OrchestrationGetFullThreadDiffResult,
   },
+  artifact: { input: ArtifactRequest, output: ArtifactResult },
   getInlineVisual: {
     input: OrchestrationGetInlineVisualInput,
     output: OrchestrationGetInlineVisualResult,

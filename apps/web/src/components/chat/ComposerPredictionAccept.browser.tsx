@@ -30,7 +30,9 @@ import { useChatTranscriptScroll } from "./useChatTranscriptScroll";
 import { useComposerSingleRow } from "./useComposerSingleRow";
 
 const nativeApi = vi.hoisted(() => ({ suggestion: "" }));
-vi.mock("~/nativeApi", () => ({
+vi.mock("~/nativeApi", async (importOriginal) => ({
+  // The composer also imports native helpers outside the prediction path.
+  ...(await importOriginal<typeof import("~/nativeApi")>()),
   readNativeApi: () => ({
     server: {
       generateComposerPrediction: async () => ({

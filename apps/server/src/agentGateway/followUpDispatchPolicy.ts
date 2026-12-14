@@ -31,8 +31,11 @@ export const isFollowUpMode = (value: string): value is FollowUpMode =>
  * `steer` only for a projected live turn on a provider that steers natively,
  * so it can never take the interrupt-and-restart path: when the projection
  * lags a settled turn, the reactor already runs that steer as a normal turn.
- * Hub follow-ups are tracked by the turn they start, and a message a thread sends
- * itself is meant for its next turn, so `auto` queues both.
+ * Hub (and mate) follow-ups to a live worker ride its turn the same way: the
+ * worker's slot is already held and the admission settles with the steered
+ * turn (see `hubWorkLifecycle`), so adding context never takes another slot or
+ * restarts the task. A message a thread sends itself is meant for its next
+ * turn, so `auto` queues it.
  */
 export function resolveFollowUpDispatchMode(input: {
   readonly requested: FollowUpMode;
@@ -43,17 +46,11 @@ export function resolveFollowUpDispatchMode(input: {
     > | null;
     readonly modelSelection: { readonly provider: string };
   };
-  readonly hubFollowUp: boolean;
   readonly selfSend: boolean;
 }): TurnDispatchMode {
   if (input.requested !== "auto") return input.requested;
   const session = input.target.session;
-  if (
-    input.hubFollowUp ||
-    input.selfSend ||
-    session?.status !== "running" ||
-    session.activeTurnId == null
-  ) {
+  if (input.selfSend || session?.status !== "running" || session.activeTurnId == null) {
     return "queue";
   }
   return providerSupportsNativeTurnSteering(

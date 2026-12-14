@@ -130,7 +130,10 @@ async function mateTask(mates: Mates, tag: string): Promise<{ mate: Mate; worker
         match: `Synara Hub delegation.*${tag} worker brief`,
         steps: [{ say: `Worker: ${tag} pull request opened.` }],
       },
-      { match: `You are ${mate.name}, a mate.*Watch this hub`, steps: [{ say: "SILENT" }] },
+      {
+        match: `You are ${mate.name}, a mate.*A task you started has ended`,
+        steps: [{ say: "SILENT" }],
+      },
       {
         match: `You are ${mate.name}, a mate.*Mates delegation`,
         steps: [
@@ -346,4 +349,37 @@ test("Merge proof on a closed, unmerged pull request says Closed, never Merged, 
       expect(ghCalls().some((call) => call.startsWith("pr merge"))).toBe(false);
     },
   );
+});
+
+test("SynMate returns an existing task PR without a second task or delegation", async ({
+  mates,
+}) => {
+  const { worker } = await mateTask(mates, "REUSE-PR");
+  await linkPullRequest(mates, worker, 84, "open");
+  const before = await mates.mates();
+  mates.script({
+    rules: [
+      {
+        match: "You are SynMate, the main mate.*REUSE-LINK please",
+        steps: [
+          { tool: "synara_mate_request_pr", args: { threadId: worker } },
+          { say: "This task already has a pull request." },
+        ],
+      },
+    ],
+    fallback: [{ say: "SILENT" }],
+  });
+  await mates.open();
+  await mates.send("REUSE-LINK please open the PR for the existing task yourself");
+  const [pr] = await mates.waitForLog(
+    (entry) => entry.event === "tool_result" && entry.tool === "synara_mate_request_pr",
+  );
+  expect(pr!.result).toMatchObject({
+    status: "linked",
+    state: "open",
+    url: `https://github.com/${REPOSITORY}/pull/84`,
+  });
+  const after = await mates.mates();
+  expect(after.tasks).toHaveLength(before.tasks.length);
+  expect(after.delegations).toHaveLength(before.delegations.length);
 });

@@ -1798,6 +1798,37 @@ it.layer(TestLayer)("git integration", (it) => {
       }),
     );
 
+    // A mate may start up to 12 tasks at once, each in its own worktree of the same repository.
+    it.effect("creates twelve worktrees of one repository at once without a collision", () =>
+      Effect.gen(function* () {
+        const tmp = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(tmp);
+        const core = yield* GitCore;
+        const indexes = Array.from({ length: 12 }, (_, index) => index);
+        const created = yield* Effect.forEach(
+          indexes,
+          (index) =>
+            core.createWorktree({
+              cwd: tmp,
+              branch: initialBranch,
+              newBranch: `mate-task-${index}`,
+              path: path.join(tmp, `wt-parallel-${index}`),
+            }),
+          { concurrency: "unbounded" },
+        );
+        expect(new Set(created.map((result) => result.worktree.path)).size).toBe(12);
+        for (const index of indexes) {
+          expect(existsSync(path.join(tmp, `wt-parallel-${index}`, "README.md"))).toBe(true);
+        }
+        const listed = yield* core.execute({
+          operation: "test.worktreeList",
+          cwd: tmp,
+          args: ["worktree", "list", "--porcelain"],
+        });
+        expect(listed.stdout.match(/^branch refs\/heads\/mate-task-/gmu)?.length).toBe(12);
+      }),
+    );
+
     it.effect("verifies a clean unchanged worktree through its Git-admin ownership marker", () =>
       Effect.gen(function* () {
         const tmp = yield* makeTmpDir();

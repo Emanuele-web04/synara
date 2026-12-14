@@ -43,10 +43,18 @@ export function inlineVisualFilePath(input: {
   readonly attachmentsDir: string;
   readonly threadId: string;
   readonly visualId: string;
+  readonly artifactOwner?: string;
 }): string | null {
   if (!isInlineVisualId(input.visualId)) return null;
   const directory = inlineVisualThreadDirectory(input);
-  return directory === null ? null : path.join(directory, `${input.visualId}.html`);
+  if (directory === null) return null;
+  // Keep private drafts outside the ordinary visual RPC's namespace, but
+  // inside the same thread deletion and blocked attachment subtree.
+  if (input.artifactOwner !== undefined) {
+    if (!/^[0-9a-f]{64}$/.test(input.artifactOwner)) return null;
+    return path.join(directory, "artifacts", input.artifactOwner, `${input.visualId}.json`);
+  }
+  return path.join(directory, `${input.visualId}.html`);
 }
 
 /**
@@ -58,6 +66,7 @@ export async function writeInlineVisual(input: {
   readonly attachmentsDir: string;
   readonly threadId: string;
   readonly visualId: string;
+  readonly artifactOwner?: string;
   readonly html: string;
 }): Promise<{ readonly filePath: string; readonly existed: boolean }> {
   const filePath = inlineVisualFilePath(input);
@@ -85,6 +94,7 @@ export async function readInlineVisual(input: {
   readonly attachmentsDir: string;
   readonly threadId: string;
   readonly visualId: string;
+  readonly artifactOwner?: string;
 }): Promise<string | null> {
   const filePath = inlineVisualFilePath(input);
   if (filePath === null) return null;

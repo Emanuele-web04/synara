@@ -1093,6 +1093,72 @@ describe("buildCodexProcessEnv account overlays", () => {
     }
   });
 
+  it("serializes continuation preparation when ownership metadata writes are slow", async () => {
+    const fixture = makeAccountFixture();
+    const personalShadowHomePath = path.join(fixture.root, "codex-shadow-personal");
+    mkdirSync(personalShadowHomePath, { recursive: true });
+    writeFileSync(path.join(personalShadowHomePath, "auth.json"), '{"account":"personal"}', "utf8");
+    writeFileSync(path.join(fixture.shadowHomePath, "auth.json"), '{"account":"work"}', "utf8");
+
+    const realNow = Date.now;
+    let nowOffsetMs = 0;
+    const time = vi.spyOn(Date, "now").mockImplementation(() => realNow() + nowOffsetMs);
+    let startFirstOwnerWrite!: () => void;
+    let releaseFirstOwnerWrite!: () => void;
+    const firstOwnerWriteStarted = new Promise<void>((resolve) => {
+      startFirstOwnerWrite = resolve;
+    });
+    const firstOwnerWriteGate = new Promise<void>((resolve) => {
+      releaseFirstOwnerWrite = resolve;
+    });
+    const writeFile = fs.writeFile;
+    let interceptFirstOwnerWrite = true;
+    const writeSpy = vi.spyOn(fs, "writeFile").mockImplementation((file, data, options) => {
+      if (!interceptFirstOwnerWrite || path.basename(String(file)) !== "owner.json") {
+        return writeFile(file as never, data as never, options as never) as never;
+      }
+      interceptFirstOwnerWrite = false;
+      startFirstOwnerWrite();
+      return firstOwnerWriteGate.then(() =>
+        writeFile(file as never, data as never, options as never),
+      ) as never;
+    });
+
+    try {
+      const workPreparation = buildCodexProcessEnv({
+        env: fixture.env,
+        homePath: fixture.homePath,
+        shadowHomePath: fixture.shadowHomePath,
+        accountId: "work",
+        platform: "win32",
+      });
+      await firstOwnerWriteStarted;
+
+      nowOffsetMs += 5_000;
+      await buildCodexProcessEnv({
+        env: fixture.env,
+        homePath: fixture.homePath,
+        shadowHomePath: personalShadowHomePath,
+        accountId: "personal",
+        platform: "win32",
+      });
+
+      releaseFirstOwnerWrite();
+      await expect(workPreparation).resolves.toMatchObject({
+        CODEX_HOME: expect.any(String),
+        CODEX_SQLITE_HOME: fixture.homePath,
+      });
+      expect(existsSync(path.join(fixture.homePath, ".synara-shared-continuation-v1.lock"))).toBe(
+        false,
+      );
+    } finally {
+      releaseFirstOwnerWrite();
+      writeSpy.mockRestore();
+      time.mockRestore();
+      rmSync(fixture.root, { recursive: true, force: true });
+    }
+  });
+
   it.each([false, true])(
     "preserves legacy-only state and reports the migration error (release fails: %s)",
     async (releaseFails) => {

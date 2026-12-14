@@ -81,6 +81,25 @@ so a lapsed subscription hides the page without changing the owner's stored
 visibility, and resubscribing restores it. Private profiles (including the
 onboarding handle setup) never need a subscription.
 
+### Billing status and host polling
+
+Settings uses `GET /api/v1/billing/status` for current plan prices and account
+state. Background desktop checks send `?view=entitlement` on the same authenticated
+route. This view refreshes customer state without requesting the price catalog.
+It returns the same schema with empty `plans` and `canCheckout: false`. Older
+servers ignore the query. Checkout always verifies current prices independently.
+
+Overlapping full status reads can share the in-flight product lookup. A
+customer refresh can serve multiple callers for that account only if they
+join before its provider request starts. A pending webhook or checkout keeps
+reconciliations separate. The authorization lease and offline grace are unchanged.
+
+Each eligible host watch poll reads ordinary turns and encrypted preview
+recipients in a single PostgreSQL snapshot. The statement is prepared per
+connection. Keep using the direct or session pooler connection described
+below. No watch result is cached. Host authentication, membership checks,
+commercial access, polling intervals and delivery checks remain in force.
+
 ### Execution-host policy and manual paid rollout
 
 Alto covers all official Remote ingress, including managed tunnels, LAN/Tailscale,
@@ -501,6 +520,41 @@ stops once the budget cannot fit another attempt. Revoked or expired grants
 behavior. Account-status failures are request-scoped RPC errors, so a temporary
 renewal fault does not fail unrelated requests on the connection.
 
+## Artifact publications
+
+The [Artifacts pane](../../docs/core-concepts.md#artifacts) uses migration
+`0028_artifact_publications` and the additive storage fields and cleanup queue in
+`0029_artifact_objects`. Both tables have row-level security enabled. Each
+publication keeps its UUID, owner, title and revision in Postgres. HTML stays
+there by default. To enable private R2 storage, follow the [staged migration and
+recovery procedure](cloudflare/README.md#private-artifact-storage) before
+removing SQL bodies. After cutover, restore those bodies before downgrading
+the API. Account erasure removes publications and queues object deletion.
+
+| Route                                  | Access and effect                                                                                                                                 |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PUT /api/v1/artifacts/:artifactId`    | Owner session and fresh Alto verification. Publish or replace HTML, title and revision at the same random public URL.                             |
+| `GET /api/v1/artifacts/:artifactId`    | Owner session. Return publication status without the document.                                                                                    |
+| `DELETE /api/v1/artifacts/:artifactId` | Owner session, including after a lapse. Remove the snapshot and retire its public URL.                                                            |
+| `GET /api/v1/a/:id`                    | Anonymous, read-only view. Missing, revoked or ineligible pages return 404. The stored Alto entitlement follows the public profile renewal grace. |
+
+Synara’s hosted account API sets `ARTIFACT_PUBLIC_ORIGIN` to
+`https://artifacts.trysynara.com`. It returns a share URL under `/a/<uuid>`
+and returns the title and HTML as JSON by default. A viewer with the private
+bucket binding negotiates an object reference with `x-synara-artifact-format: r2-v1`
+after the same live authorization check. The [viewer
+Worker](cloudflare/README.md#artifact-viewer) renders this data in a sandbox.
+With no separate origin configured, a local instance renders the sandboxed
+viewer at its own `/api/v1/a/<uuid>` URL. Keep that origin reachable by viewers.
+
+The API limits each account to 100 simultaneous publications and 20 writes
+per minute. Updating an existing link still works at the publication limit.
+The 640 KiB document budget includes React. Only artifact PUT requests get a
+larger JSON body allowance for escaping. Public reads have a separate budget
+of 120 per minute per IP. Link removal and account erasure retire the snapshot.
+Operators can take down a reported page by deleting the publication by its
+public UUID after verifying the report. Preserve revocations during recovery.
+
 ## Hosts are account entities shared through organizations
 
 ### Private saved Inbox recaps
@@ -913,8 +967,11 @@ connection while a provider answers:
   never causes a provider call.
 - **Billing reconcile**: the stored authorization is one read-only statement
   for 30 seconds. After that the provider is asked first, outside any
-  transaction; the ledger row is then locked and the snapshot written only if
-  the row is unchanged, otherwise it is re-decided under the lock. Concurrent
+  transaction. Under the per-user lock, a refresh locks an existing ledger row
+  directly and checks for erasure again. A missing row or erasure intent goes
+  through initialization so the deletion fence is preserved. The snapshot is
+  applied only if its inputs still match, otherwise the service re-evaluates
+  access under the lock. Concurrent
   checks for one user queue in the process and share the result. Webhook
   flush, checkout, portal and erasure cleanup take the same queue; they still
   call the provider under the lock.
@@ -941,6 +998,33 @@ recorded.
 the caller's machine; `bun run scripts/measure-perf.ts tail` aggregates live
 requests per route from `wrangler tail` (needs `wrangler login`). Both are
 read-only.
+
+### Usage statistics and index rollout
+
+The account summary reads models, hours, days and environments in one grouped
+query, plus a separate skill read. Public profiles skip environments and skills.
+Only positive peak ties consult the previous day order. The 366-day cutoff
+applies to the heatmap alone. Ingestion still replaces minutes atomically.
+
+Migration 0030 keeps the optional user/minute index on populated installations.
+Deploy the API first. Compare usage results, write latency (especially 1–4
+minute replacements), read latency and plans on representative account sizes.
+Check for other range queries and confirm that the six-column unique bucket
+index is valid. Keep the optional index if there is a regression. With enough
+space to rebuild it, an operator can retire it in a standalone session outside
+a transaction and check plans and latency again.
+
+```sql
+DROP INDEX CONCURRENTLY IF EXISTS public.usage_model_stats_user_minute;
+```
+
+To roll back, first confirm the index is absent, then run separately and
+verify the rebuilt index is valid before reverting the API.
+
+```sql
+CREATE INDEX CONCURRENTLY usage_model_stats_user_minute
+  ON public.usage_model_stats (user_id, minute);
+```
 
 ## Build and run
 

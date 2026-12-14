@@ -7,6 +7,7 @@
 // Why: Claude Code's Projects Overview lists every thread by live state; this is
 //      Synara's version, derived from the same helpers the sidebar uses.
 
+import { canSessionAnswerPendingRequests } from "@synara/shared/groupThreadState";
 import type { AutomationDefinition, ThreadId } from "@synara/contracts";
 import type { MouseEvent as ReactMouseEvent } from "react";
 import { renderStaticMarkup } from "~/lib/renderStaticMarkup";
@@ -69,6 +70,7 @@ export function GroupThreadsSection({
   emptyMessage,
   agent,
   onOpenThread,
+  onOpenFullThread,
   onOpenThreadSplit,
 }: {
   readonly sections: ReadonlyMap<GroupThreadSectionId, readonly GroupThreadRowData[]>;
@@ -77,6 +79,7 @@ export function GroupThreadsSection({
   readonly emptyMessage?: string | undefined;
   readonly agent: ProjectAgent;
   readonly onOpenThread: (threadId: ThreadId) => void;
+  readonly onOpenFullThread?: ((threadId: ThreadId) => void) | undefined;
   readonly onOpenThreadSplit: (threadId: ThreadId) => void;
 }) {
   const { t } = useTranslation();
@@ -114,6 +117,7 @@ export function GroupThreadsSection({
                 row={row}
                 agent={agent}
                 onOpenThread={onOpenThread}
+                onOpenFullThread={onOpenFullThread}
                 onOpenThreadSplit={onOpenThreadSplit}
               />
             ))}
@@ -140,11 +144,13 @@ export function GroupThreadRow({
   row,
   agent,
   onOpenThread,
+  onOpenFullThread,
   onOpenThreadSplit,
 }: {
   readonly row: GroupThreadRowData;
   readonly agent: ProjectAgent;
   readonly onOpenThread: (threadId: ThreadId) => void;
+  readonly onOpenFullThread?: ((threadId: ThreadId) => void) | undefined;
   readonly onOpenThreadSplit: (threadId: ThreadId) => void;
 }) {
   const { t, formatLocale } = useTranslation();
@@ -190,7 +196,7 @@ export function GroupThreadRow({
     });
   };
 
-  const showRowMenu = async (position: { x: number; y: number }) => {
+  const showRowMenu = async (source: HTMLElement, position: { x: number; y: number }) => {
     const api = readNativeApi();
     if (!api) return;
     const clicked = await api.contextMenu.show(
@@ -199,26 +205,32 @@ export function GroupThreadRow({
           ? { id: "reopen" as const, label: t("git:reopen"), icon: getReopenMenuIcon() }
           : {
               id: "resolve" as const,
-              label: t("workspace:markResolved"),
+              label: row.task ? t("workspace:completeHubTask") : t("workspace:archiveHubChat"),
               icon: getResolveMenuIcon(),
             },
+        {
+          id: "full" as const,
+          label: t("workspace:hubOpenFull"),
+          separatorBefore: true,
+        },
         {
           id: "split" as const,
           label: t("workspace:openInSplitView"),
           icon: getSplitViewMenuIcon(),
-          separatorBefore: true,
         },
       ],
       position,
     );
+    if (!source.isConnected || api !== readNativeApi()) return;
     if (clicked === "resolve") markResolved();
     if (clicked === "reopen") reopen();
+    if (clicked === "full") (onOpenFullThread ?? onOpenThread)(row.thread.id);
     if (clicked === "split") onOpenThreadSplit(row.thread.id);
   };
 
   const onContextMenu = (event: ReactMouseEvent<HTMLElement>) => {
     event.preventDefault();
-    void showRowMenu({ x: event.clientX, y: event.clientY });
+    void showRowMenu(event.currentTarget, { x: event.clientX, y: event.clientY });
   };
 
   const threadTitle = row.thread.title.trim() || t("workspace:searchPalette_untitledThread");
@@ -229,10 +241,19 @@ export function GroupThreadRow({
   );
   // One line per thread: state dot, title, and a quiet trailing meta that gives
   // way to the actions button on hover. The task line rides in the tooltip.
-  const meta = row.projectName ? `${row.projectName} · ${updatedLabel}` : updatedLabel;
+  const answerable = canSessionAnswerPendingRequests(row.thread.session);
+  const action =
+    row.state !== "waiting"
+      ? null
+      : answerable && row.thread.hasPendingApprovals
+        ? t("workspace:hubReviewPermission")
+        : answerable && row.thread.hasPendingUserInput
+          ? t("workspace:hubAnswerQuestion")
+          : t("workspace:hubReviewThread");
+  const meta = row.projectName ?? (action ? null : updatedLabel);
   return (
     <div
-      className="group/grouprow flex h-7 items-center gap-2 rounded-lg px-2 transition-colors hover:bg-[var(--color-background-elevated-secondary)]"
+      className="group/grouprow flex min-h-7 items-center gap-2 rounded-lg px-2 transition-colors hover:bg-[var(--color-background-elevated-secondary)]"
       onContextMenu={onContextMenu}
     >
       <button
@@ -253,7 +274,12 @@ export function GroupThreadRow({
           )}
           aria-hidden
         />
-        <span className={GROUP_OVERVIEW_ROW_TITLE_CLASS_NAME}>{threadTitle}</span>
+        <span className={GROUP_OVERVIEW_ROW_TITLE_CLASS_NAME}>
+          {threadTitle}
+          {action ? (
+            <span className="block truncate text-ui-xs text-muted-foreground">{action}</span>
+          ) : null}
+        </span>
         {row.pullRequest ? <PrStateChip pr={row.pullRequest} /> : null}
       </button>
       <span className="max-w-24 shrink-0 truncate text-ui-xs text-muted-foreground group-focus-within/grouprow:hidden group-hover/grouprow:hidden">
@@ -266,7 +292,7 @@ export function GroupThreadRow({
         className="hidden group-focus-within/grouprow:inline-flex group-hover/grouprow:inline-flex"
         onClick={(event) => {
           const rect = event.currentTarget.getBoundingClientRect();
-          void showRowMenu({ x: rect.right, y: rect.bottom });
+          void showRowMenu(event.currentTarget, { x: rect.right, y: rect.bottom });
         }}
       >
         <EllipsisIcon className="size-3.5" />

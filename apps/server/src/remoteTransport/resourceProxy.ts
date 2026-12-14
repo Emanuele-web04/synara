@@ -25,6 +25,8 @@ export function resourceRequestHeaders(
     if (maxBodyBytes || !/^bytes=(?:\d+-\d*|-\d+)$/.test(range))
       throw new Error("Only one valid byte range is supported");
     result.range = range;
+    const ifRange = headers["if-range"];
+    if (typeof ifRange === "string") result["if-range"] = ifRange;
   }
   if (headers["content-length"] !== undefined) {
     const value = headers["content-length"];

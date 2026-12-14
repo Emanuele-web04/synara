@@ -235,7 +235,62 @@ describe("createProEntitlementMonitor", () => {
       stateDir: await tempDir(),
       read: async () => ({ kind: "refused", identity: ALICE }),
     });
-    expect(refused.monitor.current()).toMatchObject({ pro: false, reason: "not-subscribed" });
+    expect(refused.monitor.current()).toMatchObject({ pro: false, reason: "unverified" });
+  });
+
+  it("keeps a non-renewing grant through an unavailable response without extending it, then honors revocation", async () => {
+    const stateDir = await tempDir();
+    const validUntil = new Date(NOW + HOUR).toISOString();
+    let answer = status({ cancelAtPeriodEnd: true, validUntil });
+    const { monitor, clock } = await monitorFor({
+      stateDir,
+      read: async () => ({ kind: "status", identity: ALICE, status: answer }),
+    });
+    const file = proEntitlementRecordPath(stateDir, ISSUER);
+    const original = await readFile(file, "utf8");
+    clock.now += HOUR / 2;
+    answer = status({ available: false, access: "none", validUntil: null });
+    await monitor.refresh();
+    expect(monitor.current()).toMatchObject({ pro: true, validUntil });
+    expect(await readFile(file, "utf8")).toBe(original);
+    answer = status({ access: "none", validUntil });
+    await monitor.refresh();
+    expect(monitor.current().reason).toBe("not-subscribed");
+    expect(parseProEntitlementRecord(await readFile(file, "utf8"))?.access).toBe("none");
+  });
+
+  it("retries an inconclusive first check automatically and stops retrying after success", async () => {
+    const stateDir = await tempDir();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const read = vi
+        .fn<() => Promise<ProBillingRead>>()
+        .mockResolvedValueOnce({
+          kind: "status",
+          identity: ALICE,
+          status: status({ available: false, access: "none" }),
+        })
+        .mockResolvedValue({ kind: "status", identity: ALICE, status: status() });
+      const monitor = createProEntitlementMonitor({
+        stateDir,
+        readIdentity: async () => ALICE,
+        readBillingStatus: read,
+        now: () => NOW,
+      });
+      stops.push(() => monitor.stop());
+      await monitor.start();
+      await monitor.settled?.();
+      expect(monitor.current().reason).toBe("unverified");
+      await vi.advanceTimersByTimeAsync(6000);
+      await monitor.settled?.();
+      expect(monitor.current().pro).toBe(true);
+      await vi.advanceTimersByTimeAsync(60000);
+      expect(read).toHaveBeenCalledTimes(2);
+      await monitor.stop();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("never grants on invalid billing data", async () => {
@@ -387,11 +442,12 @@ describe("accountProBillingSource", () => {
     return baseDir;
   }
 
-  it("reads the signed-in identity and the Settings billing status for it", async () => {
+  it("reads the signed-in identity and requests only its current entitlement", async () => {
     const baseDir = await signedIn();
+    const billingStatus = vi.fn(async () => status());
     const source = accountProBillingSource({
       baseDir,
-      session: { billingStatus: async () => status() },
+      session: { billingStatus },
     });
     const identity = {
       apiIssuer: accountApiIssuer(ISSUER),
@@ -404,6 +460,7 @@ describe("accountProBillingSource", () => {
       identity,
       status: status(),
     });
+    expect(billingStatus).toHaveBeenCalledExactlyOnceWith("entitlement");
   });
 
   it("classifies sign-out, refusals and outages", async () => {

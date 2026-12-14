@@ -18,6 +18,7 @@ import { type TimelineEntry, type WorkLogEntry, formatElapsed } from "../../sess
 import {
   isCodexRuntimeWarningType,
   isFileChangeWorkLogEntry,
+  startsNewUserTurn,
   type WorkLogUserInputExchangeItem,
 } from "../../workLog";
 import { normalizeCompactToolLabel as normalizeCompactToolLabelValue } from "../../lib/toolCallLabel";
@@ -2011,7 +2012,7 @@ function findTurnOpeningRequestIndex(
       request.message.turnId != null &&
       previousRequest.kind === "message" &&
       previousRequest.message.turnId === request.message.turnId;
-    if (!sameTurn && request.message.startsNewTurn !== false) break;
+    if (!sameTurn && startsNewUserTurn(request.message)) break;
     openingIndex = previousRequestIndex;
   }
   return openingIndex;

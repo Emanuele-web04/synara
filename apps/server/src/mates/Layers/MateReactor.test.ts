@@ -27,6 +27,22 @@ describe("ruleEventOf", () => {
     });
   });
 
+  it("tracks an explicit refusal only for its own turn, including file reads", () => {
+    expect(
+      ruleEventOf(
+        appended({
+          kind: "approval.resolved",
+          payload: { requestId: "r1", decision: "decline", requestKind: "file-read" },
+        }),
+      ),
+    ).toMatchObject({ declinedTurnId: "turn-1" });
+    expect(
+      ruleEventOf(
+        appended({ kind: "approval.resolved", payload: { requestId: "r1", decision: "cancel" } }),
+      ),
+    ).not.toHaveProperty("declinedTurnId");
+  });
+
   it("passes every answer, so a pending request is forgotten", () => {
     expect(
       ruleEventOf(appended({ kind: "approval.resolved", payload: { requestId: "r1" } })),

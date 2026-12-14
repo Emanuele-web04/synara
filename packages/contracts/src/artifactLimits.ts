@@ -1,0 +1,1 @@
+export const ARTIFACT_MAX_HTML_BYTES = 640 * 1024;

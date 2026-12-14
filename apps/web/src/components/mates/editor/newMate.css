@@ -1,8 +1,8 @@
 /* FILE: newMate.css
-   Purpose: The New mate steps (Paper "11 New mate", variant A): the progress line along the top
-            edge, the question, the computer rows, the identity fields, the template chips and
-            the instructions under the defaults rows (the rows themselves are the mate sheet's,
-            mates.css). Kit tokens only (kit/holobot.css); text follows the UI font size. */
+   Purpose: New mate: the progress line along the top edge (with a Computer step), the question
+            with "Use a preset" beside it, the computer rows and the identity fields (the look
+            picker and the defaults rows are the mate sheet's, mates.css). Kit tokens only
+            (kit/holobot.css); text follows the UI font size. */
 
 .hb .new-mate {
   display: flex;
@@ -45,6 +45,17 @@
   }
 }
 
+/* The question, and "Use a preset" quietly at its end. */
+.hb .new-mate__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--hb-gutter);
+}
+.hb .new-mate__preset {
+  flex-shrink: 0;
+  color: var(--muted-foreground);
+}
 .hb .new-mate__question {
   display: flex;
   flex-direction: column;
@@ -200,49 +211,6 @@
   color: var(--muted-foreground);
   opacity: 0.7;
 }
-/* "Or start from" over one row of filled capsules that wraps evenly. */
-.hb .new-mate__templates {
-  display: flex;
-  flex-direction: column;
-  gap: var(--hb-gap-sm);
-}
-.hb .new-mate__templates-label {
-  font-size: var(--app-font-size-ui);
-  color: var(--muted-foreground);
-}
-.hb .new-mate__template-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--hb-gap-sm);
-}
-.hb .new-mate__crew-faces {
-  display: inline-flex;
-  align-items: center;
-}
-
-/* Where it starts: after the rows (mates.css), the instructions or Add instructions. */
-.hb .new-mate__add {
-  display: flex;
-  align-items: center;
-  gap: var(--hb-gap-sm);
-  min-height: var(--hb-row);
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--muted-foreground);
-  font: inherit;
-  font-size: var(--app-font-size-ui);
-  font-weight: var(--hb-weight-medium);
-  cursor: pointer;
-}
-.hb .new-mate__add:hover {
-  color: var(--foreground);
-}
-.hb .new-mate__instructions {
-  padding-top: var(--hb-gap);
-}
-
 /* Back and Continue / Create: a full-size capsule. */
 .hb .new-mate__footer .hb-btn {
   height: 36px;

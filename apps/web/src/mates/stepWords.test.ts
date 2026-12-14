@@ -9,6 +9,21 @@ const claude = (toolName: string, input: unknown): StepSource => ({
 });
 
 describe("commandStep", () => {
+  it("summarizes combined checks from Codex and Claude without exposing incomplete Bash input", () => {
+    expect(stepWords({ toolName: "Bash", command: "Bash: {}", detail: "Bash: {}" })).toBe(
+      "Preparing a command",
+    );
+    expect(stepWords(claude("Bash", {}))).toBe("Preparing a command");
+    expect(commandStep("/bin/zsh -lc 'cat README.md version.txt && npm test'")).toBe(
+      "Checking files and tests",
+    );
+    expect(
+      commandStep("cd /repo && cat README.md && echo ---- && cat version.txt && npm test 2>&1"),
+    ).toBe("Checking files and tests");
+    expect(commandStep("cat README.md version.txt")).toBe("Reading README.md and version.txt");
+    expect(commandStep("cat README.md && cat test")).toBe("Reading README.md");
+  });
+
   it("names the file read and the pattern searched", () => {
     expect(commandStep("/bin/zsh -lc 'cd /r && sed -n 1,80p README.md'")).toBe("Reading README.md");
     expect(commandStep("cat src/auth/index.ts")).toBe("Reading auth/index.ts");
@@ -134,6 +149,8 @@ describe("stepWords", () => {
       toolStatus: "failed",
     } as StepSource);
     expect(read).toBe("Reading the project document");
+    expect(stepWords({ toolName: "synara_mate_workspace" })).toBe("Checking the workspace");
+    expect(stepWords({ toolName: "synara_mate_request_pr" })).toBe("Checking the pull request");
     expect(stepWords({ toolName: "synara_list_threads", mcpServer: "synara" })).toBe(
       "Checking the chats",
     );

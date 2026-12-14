@@ -10,7 +10,7 @@ import type { PendingUserInputDraftAnswer } from "../../pendingUserInput";
 import type { LatestProposedPlanState } from "../../session-logic";
 import type { useStore } from "../../store";
 import type { Project, Thread } from "../../types";
-import type { QueuedSteerGate, TurnDispatchSettings } from "../ChatView.logic";
+import type { MateFollowUpMode, QueuedSteerGate, TurnDispatchSettings } from "../ChatView.logic";
 import type { useChatAutomationCreation } from "./useChatAutomationCreation";
 import type { useChatAutomationSetup } from "./useChatAutomationSetup";
 import type { ChatComposerDraftController } from "./useChatComposerDraft";
@@ -74,10 +74,11 @@ export interface ChatTurnSubmissionInput {
   threadId: ThreadId;
   hasLiveTurn: boolean;
   /**
-   * A mate's chat (SynMate): a message sent while a turn runs always steers it, never queues,
-   * whatever the follow-up setting or the modifier key says.
+   * A mate's chat (SynMate): what a message sent while a turn runs does, whatever the
+   * follow-up setting or the modifier key says (`resolveMateFollowUpMode`): it steers the
+   * running turn, or (Cursor) waits in the composer's queue until the turn ends.
    */
-  steerFollowUps?: boolean | undefined;
+  mateFollowUpMode?: MateFollowUpMode | undefined;
   /**
    * Refuses a send up front (before the message is shown) when the
    * composer picked another provider but the thread cannot hand off yet.

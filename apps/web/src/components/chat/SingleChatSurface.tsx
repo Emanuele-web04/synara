@@ -146,6 +146,7 @@ const EditorWorkspaceView = lazy(() =>
   })),
 );
 const DockTerminalPane = lazy(() => import("./DockTerminalPane"));
+const ArtifactDockPane = lazy(() => import("../artifacts/ArtifactDockPane"));
 const CanvasDockPane = lazy(() => import("../canvas/CanvasDockPane"));
 const GitPanel = lazy(() => import("./GitPanel"));
 const DockExplorerPane = lazy(() =>
@@ -1139,6 +1140,20 @@ export function SingleChatSurface(props: {
         );
       case "subagents":
         return <SubagentsDockPane hostThreadId={props.threadId} />;
+      case "artifact":
+        return pane.artifactId ? (
+          <Suspense
+            fallback={<PanelStateMessage>{t("workspace:artifactLoading")}</PanelStateMessage>}
+          >
+            <ArtifactDockPane
+              threadId={props.threadId}
+              artifactId={pane.artifactId}
+              onClose={() => closePane(props.threadId, pane.id)}
+            />
+          </Suspense>
+        ) : (
+          <RightDockPanePlaceholder kind={pane.kind} />
+        );
       case "canvas":
         // Without Synara Pro the pane shows the locked view; the canvas itself never mounts.
         if (canvasAccess !== "granted")

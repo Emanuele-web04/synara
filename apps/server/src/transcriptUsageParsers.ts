@@ -25,6 +25,7 @@ export type TranscriptRecord =
   | {
       readonly kind: "usage";
       readonly provider: TranscriptProvider;
+      readonly codexTurnId?: string;
       readonly timestampMs: number;
       readonly model: string;
       /** The model whose API price applies, when it differs from `model`. */
@@ -190,13 +191,17 @@ export function parseClaudeTranscriptLine(line: string): TranscriptRecord | null
 // ── Codex ────────────────────────────────────────────────────────────────
 
 /**
- * Running state for one Codex session file. Usage events carry no model or
- * directory, so both are carried forward from the latest `turn_context`.
+ * Running state for one Codex session file. Legacy snapshots inherit the
+ * model and directory from turn_context. Newer requests can name their model.
  */
 export interface CodexTranscriptState {
   model: string;
   cwd: string;
   lastUsageSignature: string | null;
+  sessionId: string;
+  // Identified requests supersede token_count snapshots for the same turn.
+  ledgerTurn: boolean;
+  turnId: string;
   sawSessionMeta: boolean;
   /** While true, leading usage events are copies of the parent's history. */
   suppressingForkCopies: boolean;
@@ -208,6 +213,9 @@ export function initialCodexTranscriptState(): CodexTranscriptState {
     model: "",
     cwd: "",
     lastUsageSignature: null,
+    sessionId: "",
+    ledgerTurn: false,
+    turnId: "",
     sawSessionMeta: false,
     suppressingForkCopies: false,
     forkCopyAnchorMs: 0,
@@ -223,6 +231,7 @@ const FORK_COPY_MAX_GAP_MS = 1000;
 
 export function codexLineMightMatter(line: Buffer): boolean {
   return (
+    line.includes('"token_usage_record"') ||
     line.includes('"token_count"') ||
     line.includes('"turn_context"') ||
     line.includes('"session_meta"')
@@ -237,9 +246,8 @@ function isForkedSessionMeta(payload: Record<string, unknown>): boolean {
 }
 
 /**
- * Feeds one Codex session line into `state`. Returns a usage record for a
- * `token_count` event (the delta of one request; identical consecutive events
- * are re-emissions and are skipped) and a turn record for a `turn_context`.
+ * Read identified requests when available, falling back to legacy token_count
+ * snapshots. Both formats can occur in the same file after a resume.
  */
 export function parseCodexTranscriptLine(
   line: string,
@@ -255,6 +263,7 @@ export function parseCodexTranscriptLine(
     // describes this file.
     if (state.sawSessionMeta) return null;
     state.sawSessionMeta = true;
+    state.sessionId = text(payload.id) || text(payload.session_id);
     if (!state.cwd) state.cwd = text(payload.cwd);
     if (timestampMs !== null && isForkedSessionMeta(payload)) {
       state.suppressingForkCopies = true;
@@ -263,11 +272,28 @@ export function parseCodexTranscriptLine(
     return null;
   }
 
-  if (parsed.type === "turn_context") {
+  const isContext = parsed.type === "turn_context";
+  const isRequest = parsed.type === "token_usage_record";
+  if ((!isContext && !isRequest && payload.type !== "token_count") || timestampMs === null)
+    return null;
+  if (isContext) {
     if (typeof payload.model === "string") state.model = payload.model;
     if (typeof payload.cwd === "string" && payload.cwd) state.cwd = payload.cwd;
+  }
+  const isForkCopy =
+    state.suppressingForkCopies && timestampMs - state.forkCopyAnchorMs < FORK_COPY_MAX_GAP_MS;
+  state.suppressingForkCopies = isForkCopy;
+  if (isForkCopy) {
+    state.forkCopyAnchorMs = timestampMs;
+    // Copied snapshots still establish the baseline for later re-emissions.
+    if (isContext || isRequest) return null;
+  }
+
+  if (isContext) {
     const turnId = text(payload.turn_id);
-    if (!turnId || timestampMs === null) return null;
+    if (!turnId || state.turnId !== turnId) state.ledgerTurn = false;
+    state.turnId = turnId;
+    if (!turnId) return null;
     return {
       kind: "turn",
       provider: "codex",
@@ -278,49 +304,59 @@ export function parseCodexTranscriptLine(
     };
   }
 
-  if (payload.type !== "token_count") return null;
-  const last = record(record(payload.info)?.last_token_usage);
-  // An event before the first turn_context has no model yet. It must not take
-  // the duplicate signature, or its re-emission once the model is known would
-  // be skipped.
-  if (!last || timestampMs === null || !state.model) return null;
-
-  const signature = JSON.stringify(last);
-  if (signature === state.lastUsageSignature) return null;
-  state.lastUsageSignature = signature;
-
-  if (state.suppressingForkCopies) {
-    if (timestampMs - state.forkCopyAnchorMs < FORK_COPY_MAX_GAP_MS) {
-      state.forkCopyAnchorMs = timestampMs;
-      return null;
-    }
-    state.suppressingForkCopies = false;
-  }
-
+  const info = record(payload.info);
+  const last = record(isRequest ? payload.usage : info?.last_token_usage);
+  const responseId = text(payload.response_id);
+  const model = (isRequest && text(payload.model)) || state.model;
+  if (!last || (!model && !isForkCopy) || (isRequest && !responseId)) return null;
   const input = count(last.input_tokens);
   const cacheRead = count(last.cached_input_tokens);
   const cacheWrite = count(last.cache_write_input_tokens);
+  const output = count(last.output_tokens);
+  if (
+    input + output === 0 ||
+    cacheRead + cacheWrite > input ||
+    (last.total_tokens !== undefined && last.total_tokens !== input + output)
+  )
+    return null;
+
+  // Equal-sized requests can be distinct. A repeated cumulative snapshot,
+  // however, has no new usage even when a different model is now selected.
+  const cumulative = record(info?.total_token_usage);
+  const signature =
+    cumulative && typeof cumulative.total_tokens === "number"
+      ? String(cumulative.total_tokens)
+      : JSON.stringify([input, cacheRead, cacheWrite, output]);
+  if (!isRequest) {
+    const replay = state.lastUsageSignature === signature;
+    state.lastUsageSignature = signature;
+    if (isForkCopy || state.ledgerTurn || replay) return null;
+  } else {
+    state.ledgerTurn = true;
+  }
   const tokens: TranscriptTokenCounts = {
     // Codex's input count includes the cached part.
-    inputTokens: Math.max(0, input - cacheRead - cacheWrite),
+    inputTokens: input - cacheRead - cacheWrite,
     cacheReadTokens: cacheRead,
     cacheWrite5mTokens: cacheWrite,
     cacheWrite1hTokens: 0,
-    outputTokens: count(last.output_tokens),
+    outputTokens: output,
   };
-  if (transcriptTokenTotal(tokens) === 0) return null;
 
+  const turnId = text(payload.turn_id) || state.turnId;
   return {
     kind: "usage",
     provider: "codex",
+    ...(turnId ? { codexTurnId: turnId } : {}),
     timestampMs,
-    model: state.model,
+    model,
     cwd: state.cwd,
     tokens,
     reportedCostUsd: null,
     fast: false,
     failed: false,
-    // Events that survive the fork filter exist only in this file.
-    dedupeKey: null,
+    dedupeKey: isRequest
+      ? JSON.stringify(["codex", text(payload.session_id) || state.sessionId, responseId])
+      : null,
   };
 }

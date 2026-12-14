@@ -42,6 +42,7 @@ export async function openApp(app: TestFixtures["app"], browser: Browser) {
   await recordSockets(browser);
   // Checkout opens Polar in the browser: record it, never load it.
   await browser.addInitScript(() => {
+    localStorage.setItem("synara:mates-intro:v1", JSON.stringify({ seen: true }));
     const opened: string[] = [];
     (window as unknown as { __opened: string[] }).__opened = opened;
     window.open = ((url?: string | URL) => {

@@ -146,6 +146,11 @@ import { getWorkspaceEditorSession } from "../lib/workspaceEditorSession";
 import { resetWsNativeApiForTest } from "../wsNativeApi";
 import { trackWsTurnSettlement } from "../wsTransportEvents";
 import { hasActiveComposerSend, runComposerSendOnce } from "../lib/composerSendOwnership";
+import {
+  DeferredChatView,
+  EMBEDDED_CHAT_PANEL_STATE,
+  noopChatSurfaceAction,
+} from "./chat/ChatThreadSurfacePrimitives";
 import { useProjectAgentSummariesStore } from "./chat/project/useProjectAgentSummaries";
 import { useThreadDispatchStore } from "../lib/chatDispatchStore";
 import { hasUnseenSnoozeReturn } from "./Sidebar.logic";
@@ -2430,6 +2435,8 @@ async function mountChatView(options: {
   onRender?: ProfilerOnRenderCallback;
   strictMode?: boolean;
   probe?: React.ReactNode;
+  /** Draws the thread route as this instead (a chat embedded elsewhere, like a mate's). */
+  routeComponent?: () => React.ReactNode;
 }): Promise<MountedChatView> {
   fixture = buildFixture(options.snapshot);
   options.configureFixture?.(fixture);
@@ -2454,18 +2461,20 @@ async function mountChatView(options: {
   const host = createFullscreenTestHost();
   const probeRoute = router.routesById["/_chat/$threadId"];
   const OriginalComponent = probeRoute.options.component;
-  if (options.probe && OriginalComponent) {
+  const RouteComponent = options.routeComponent ?? OriginalComponent;
+  const replacesRoute = Boolean(options.probe || options.routeComponent);
+  if (replacesRoute && RouteComponent) {
     probeRoute.update({
       component: () => (
         <>
-          <OriginalComponent />
+          <RouteComponent />
           {options.probe}
         </>
       ),
     });
   }
   const restoreProbe = () => {
-    if (options.probe && OriginalComponent) probeRoute.update({ component: OriginalComponent });
+    if (replacesRoute && OriginalComponent) probeRoute.update({ component: OriginalComponent });
   };
   const content = options.onRender ? (
     <Profiler id="issue-550-root" onRender={options.onRender}>
@@ -6380,6 +6389,12 @@ describe("ChatView transcript geometry (full app)", () => {
             await serverReply.promise;
           },
         );
+        // The barrier below has no deadline of its own. If the handoff is never dispatched the
+        // test ends by its timeout with the body still parked, so `finally` never runs.
+        onTestFinished(async () => {
+          serverReply.resolve();
+          await mounted.cleanup();
+        });
         try {
           useComposerDraftStore.getState().setModelSelectionAndSticky(THREAD_ID, {
             provider: "claudeAgent",
@@ -6431,6 +6446,14 @@ describe("ChatView transcript geometry (full app)", () => {
           await serverReply.promise;
         },
       );
+      // The barrier below has no deadline of its own. If the handoff is never dispatched the
+      // test ends by its timeout with the body still parked, so `finally` never runs.
+      onTestFinished(async () => {
+        releaseUpload();
+        serverReply.resolve();
+        attachmentUploadBarrier = null;
+        await mounted.cleanup();
+      });
       try {
         useComposerDraftStore.getState().addImage(
           THREAD_ID,
@@ -10926,6 +10949,260 @@ describe("ChatView transcript geometry (full app)", () => {
       await mounted.cleanup();
       restoreNativeApi();
     }
+  });
+
+  describe("a Cursor mate's chat", () => {
+    const cursorSelection = { provider: "cursor", model: "auto" } as const;
+    const mateSnapshot = (): OrchestrationReadModel => {
+      const snapshot = createSnapshotForTargetUser({
+        targetMessageId: "msg-user-cursor-mate-target" as MessageId,
+        targetText: "cursor mate target",
+        sessionStatus: "running",
+        modelSelection: cursorSelection,
+      });
+      return {
+        ...snapshot,
+        threads: snapshot.threads.map((thread) =>
+          thread.id === THREAD_ID && thread.session
+            ? {
+                ...thread,
+                modelSelection: cursorSelection,
+                session: { ...thread.session, providerName: "cursor" },
+              }
+            : thread,
+        ),
+      };
+    };
+    const withCursorProvider = (nextFixture: TestFixture) => {
+      const providers: ServerConfig["providers"] = [
+        ...nextFixture.serverConfig.providers,
+        {
+          provider: "cursor",
+          instanceId: "cursor",
+          driver: "cursor",
+          status: "ready",
+          available: true,
+          authStatus: "authenticated",
+          checkedAt: NOW_ISO,
+        },
+      ];
+      nextFixture.serverConfig = { ...nextFixture.serverConfig, providers };
+      nextFixture.providerStatusesSnapshot = providers;
+    };
+    // The Mates page's pane: Synara's ChatView with the mate's rows in its transcript's place.
+    const MateChat = () => (
+      <DeferredChatView
+        threadId={THREAD_ID}
+        hideHeader
+        paneScopeId="mates:cursor-mate"
+        deferMount={false}
+        surfaceMode="single"
+        isFocusedPane
+        panelState={EMBEDDED_CHAT_PANEL_STATE}
+        onToggleDiff={noopChatSurfaceAction}
+        onToggleBrowser={noopChatSurfaceAction}
+        onOpenBrowserUrl={noopChatSurfaceAction}
+        onOpenTurnDiff={noopChatSurfaceAction}
+        renderTranscript={() => <div data-testid="mate-rows" />}
+      />
+    );
+    const mountMateChat = () =>
+      mountChatView({
+        viewport: DEFAULT_VIEWPORT,
+        snapshot: mateSnapshot(),
+        configureFixture: withCursorProvider,
+        routeComponent: MateChat,
+      });
+    const queuedRowTexts = () =>
+      [...document.querySelectorAll('[data-testid="queued-follow-up-row"]')].map(
+        (row) => row.textContent ?? "",
+      );
+    const commands = () =>
+      wsRequests.map(readDispatchedCommand).filter((command) => command !== null);
+    const turnStarts = () => commands().filter((command) => command.type === "thread.turn.start");
+    const startedTexts = () =>
+      wsRequests.map(turnStartText).filter((text): text is string => text !== null);
+    const expectNoSteerOrInterrupt = () => {
+      expect(turnStarts().filter((command) => command.dispatchMode === "steer")).toHaveLength(0);
+      expect(commands().filter((command) => command.type === "thread.turn.interrupt")).toHaveLength(
+        0,
+      );
+    };
+    const submit = async (form: HTMLFormElement, editor: HTMLElement, prompt: string) => {
+      useComposerDraftStore.getState().setPrompt(THREAD_ID, prompt);
+      await vi.waitFor(() => expect(editor.textContent ?? "").toContain(prompt), {
+        timeout: 8_000,
+        interval: 16,
+      });
+      form.requestSubmit();
+    };
+    const endTurn = (sync: ReturnType<typeof createActiveThreadSync>, turnId: string, at: number) =>
+      sync.syncActiveThread((thread) => ({
+        ...thread,
+        session: thread.session
+          ? { ...thread.session, status: "ready", activeTurnId: null, updatedAt: isoAt(at) }
+          : null,
+        latestTurn: {
+          turnId: TurnId.makeUnsafe(turnId),
+          state: "completed",
+          requestedAt: isoAt(at - 100),
+          startedAt: isoAt(at - 100),
+          completedAt: isoAt(at),
+          assistantMessageId: null,
+        },
+        updatedAt: isoAt(at),
+      }));
+    const startTurn = (
+      sync: ReturnType<typeof createActiveThreadSync>,
+      turnId: string,
+      at: number,
+    ) =>
+      sync.syncActiveThread((thread) => ({
+        ...thread,
+        session: thread.session
+          ? {
+              ...thread.session,
+              status: "running",
+              activeTurnId: TurnId.makeUnsafe(turnId),
+              updatedAt: isoAt(at),
+            }
+          : null,
+        latestTurn: {
+          turnId: TurnId.makeUnsafe(turnId),
+          state: "running",
+          requestedAt: isoAt(at),
+          startedAt: isoAt(at),
+          completedAt: null,
+          assistantMessageId: null,
+        },
+        updatedAt: isoAt(at),
+      }));
+
+    it("queues messages sent back to back while it works and sends them in order after each turn", async () => {
+      // Even with Steer as the follow-up setting, a Cursor mate's turn is never restarted.
+      localStorage.setItem("synara:app-settings:v1", JSON.stringify({ followUpBehavior: "steer" }));
+      const restoreNativeApi = installDeterministicSendNativeApi();
+      const mounted = await mountMateChat();
+      const sync = createActiveThreadSync(fixture.snapshot);
+      try {
+        const form = await waitForElement(
+          () => document.querySelector<HTMLFormElement>('form[data-chat-composer-form="true"]'),
+          "Unable to find composer form.",
+        );
+        const editor = await waitForComposerEditor();
+        await submit(form, editor, "first cursor follow-up");
+        await vi.waitFor(() => expect(queuedRowTexts()).toHaveLength(1), {
+          timeout: 8_000,
+          interval: 16,
+        });
+        await submit(form, editor, "second cursor follow-up");
+        await vi.waitFor(
+          () => {
+            const rows = queuedRowTexts();
+            expect(rows).toHaveLength(2);
+            expect(rows[0]).toContain("first cursor follow-up");
+            expect(rows[1]).toContain("second cursor follow-up");
+          },
+          { timeout: 8_000, interval: 16 },
+        );
+        // The running turn keeps going: nothing sent, nothing stopped, Stop still there.
+        expect(turnStarts()).toHaveLength(0);
+        expectNoSteerOrInterrupt();
+        expect(document.querySelector('button[aria-label="Stop generation"]')).not.toBeNull();
+
+        // The turn ends: only the first message goes out, as a plain turn.
+        endTurn(sync, "turn-cursor-running", 1_200);
+        await vi.waitFor(
+          () => {
+            expect(startedTexts()).toHaveLength(1);
+            expect(startedTexts()[0]).toContain("first cursor follow-up");
+            expect(queuedRowTexts()).toHaveLength(1);
+          },
+          { timeout: 8_000, interval: 16 },
+        );
+        expect(turnStarts()[0]?.dispatchMode).toBe("queue");
+
+        // Its turn runs and ends: then the second.
+        startTurn(sync, "turn-cursor-first", 1_300);
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 200));
+        expect(startedTexts()).toHaveLength(1);
+        endTurn(sync, "turn-cursor-first", 1_400);
+        await vi.waitFor(
+          () => {
+            expect(startedTexts()).toHaveLength(2);
+            expect(startedTexts()[1]).toContain("second cursor follow-up");
+            expect(queuedRowTexts()).toHaveLength(0);
+          },
+          { timeout: 8_000, interval: 16 },
+        );
+        expect(turnStarts().map((command) => command.dispatchMode)).toEqual(["queue", "queue"]);
+        expectNoSteerOrInterrupt();
+      } finally {
+        await mounted.cleanup();
+        restoreNativeApi();
+      }
+    });
+
+    it("sends a message once when the turn ends while it is being sent", async () => {
+      const restoreNativeApi = installDeterministicSendNativeApi();
+      const mounted = await mountMateChat();
+      const sync = createActiveThreadSync(fixture.snapshot);
+      try {
+        const form = await waitForElement(
+          () => document.querySelector<HTMLFormElement>('form[data-chat-composer-form="true"]'),
+          "Unable to find composer form.",
+        );
+        const editor = await waitForComposerEditor();
+        await submit(form, editor, "cursor follow-up at turn end");
+        endTurn(sync, "turn-cursor-running", 1_200);
+        await vi.waitFor(
+          () => {
+            expect(startedTexts()).toHaveLength(1);
+            expect(startedTexts()[0]).toContain("cursor follow-up at turn end");
+            expect(queuedRowTexts()).toHaveLength(0);
+          },
+          { timeout: 8_000, interval: 16 },
+        );
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 300));
+        expect(startedTexts()).toHaveLength(1);
+        expect(turnStarts()[0]?.dispatchMode).toBe("queue");
+        expectNoSteerOrInterrupt();
+      } finally {
+        await mounted.cleanup();
+        restoreNativeApi();
+      }
+    });
+
+    it("sends right away while it is idle", async () => {
+      const restoreNativeApi = installDeterministicSendNativeApi();
+      const mounted = await mountMateChat();
+      const sync = createActiveThreadSync(fixture.snapshot);
+      try {
+        endTurn(sync, "turn-cursor-running", 1_200);
+        const form = await waitForElement(
+          () => document.querySelector<HTMLFormElement>('form[data-chat-composer-form="true"]'),
+          "Unable to find composer form.",
+        );
+        const editor = await waitForComposerEditor();
+        await vi.waitFor(
+          () => expect(document.querySelector('button[aria-label="Stop generation"]')).toBeNull(),
+          { timeout: 8_000, interval: 16 },
+        );
+        await submit(form, editor, "idle cursor message");
+        await vi.waitFor(
+          () => {
+            expect(startedTexts()).toHaveLength(1);
+            expect(startedTexts()[0]).toContain("idle cursor message");
+          },
+          { timeout: 8_000, interval: 16 },
+        );
+        expect(queuedRowTexts()).toHaveLength(0);
+        expect(turnStarts()[0]?.dispatchMode).toBe("queue");
+      } finally {
+        await mounted.cleanup();
+        restoreNativeApi();
+      }
+    });
   });
 
   it("keeps the composer's Stop control through a steer's interrupt gap", async () => {

@@ -67,6 +67,34 @@
           app-boot-splash-in 420ms ease-out forwards,
           app-boot-splash-pulse 2.4s ease-in-out 420ms infinite;
       }
+      /* Both startup screens use the same delay. Keep the logo centered when
+         the indicator appears, including before React and the app CSS load. */
+      .app-boot-splash__progress {
+        position: absolute;
+        top: calc(100% + 20px);
+        opacity: 0;
+        animation: app-boot-splash-in 180ms ease-out 1.5s forwards;
+      }
+      .app-boot-splash > .app-boot-splash__progress {
+        top: calc(50% + 76px);
+        color: light-dark(#71717a, #a1a1aa);
+      }
+      .app-boot-splash > .app-boot-splash__progress::before {
+        content: "";
+        display: block;
+        width: 18px;
+        height: 18px;
+        box-sizing: border-box;
+        border: 2px solid;
+        border-right-color: transparent;
+        border-radius: 50%;
+        animation: app-boot-spin 1s linear 1.5s infinite;
+      }
+      @keyframes app-boot-spin {
+        to {
+          transform: rotate(1turn);
+        }
+      }
       @keyframes app-boot-splash-in {
         to {
           opacity: 1;
@@ -88,6 +116,9 @@
         .app-boot-splash__icon {
           animation: app-boot-splash-in 200ms ease-out forwards;
         }
+        .app-boot-splash > .app-boot-splash__progress::before {
+          animation: none;
+        }
       }
     </style>
   </head>
@@ -95,6 +126,7 @@
     <div id="root">
       <div class="app-boot-splash" aria-hidden="true">
         <img class="app-boot-splash__icon" src="/synara-logo.svg" alt="" draggable="false" />
+        <span class="app-boot-splash__progress"></span>
       </div>
     </div>
     <script type="module" src="/src/bootstrap.ts"></script>

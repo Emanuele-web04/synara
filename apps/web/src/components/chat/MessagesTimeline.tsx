@@ -1681,6 +1681,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
             cwd={markdownCwd}
             threadId={threadId}
             imageAttachments={item.message.attachments}
+            previewVideoLinks
             directionMode="auto-blocks"
             isStreaming={false}
             style={{ ...chatTypographyStyle, color: MUTED_LABEL_TEXT_COLOR }}
@@ -2114,6 +2115,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                   cwd={markdownCwd}
                   threadId={threadId}
                   imageAttachments={row.message.attachments}
+                  previewVideoLinks
                   directionMode="auto-blocks"
                   isStreaming={false}
                   style={chatTypographyStyle}
@@ -2808,6 +2810,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                         cwd={markdownCwd}
                         threadId={threadId}
                         imageAttachments={row.message.attachments}
+                        previewVideoLinks
                         directionMode="auto-blocks"
                         isStreaming={Boolean(row.message.streaming)}
                         shareParse

@@ -68,6 +68,8 @@ import {
   DEFAULT_EXPANDED_DIRECTORIES,
   DEFAULT_LIBRARY_SORT,
   flattenLibraryRows,
+  entryMatchesLibraryFilters,
+  sortLibraryEntries,
   type LibraryRow,
   type LibrarySortKey,
   type LibrarySortState,
@@ -76,12 +78,13 @@ import {
   nextLibrarySort,
   toggleLibraryDirectory,
 } from "./libraryPanel.logic";
-import { useGroupLibrary } from "./useGroupLibrary";
+import { useGroupLibrary, useLibrarySearch } from "./useGroupLibrary";
 import { useTranslation } from "~/i18n";
 
 export interface LibraryPanelProps {
   open: boolean;
   variant: "docked" | "floating";
+  memberThreadIds?: readonly string[];
   projectId: ProjectId | null;
   onClose: () => void;
 }
@@ -112,7 +115,13 @@ function deletedPathFromCommitMessage(message: string): string | null {
   return message.startsWith("Delete ") ? message.slice("Delete ".length) : null;
 }
 
-export function LibraryPanel({ open, variant, projectId, onClose }: LibraryPanelProps) {
+export function LibraryPanel({
+  open,
+  variant,
+  projectId,
+  memberThreadIds,
+  onClose,
+}: LibraryPanelProps) {
   const { t, formatLocale } = useTranslation();
 
   const library = useGroupLibrary({ projectId, enabled: open && projectId !== null });
@@ -140,16 +149,27 @@ export function LibraryPanel({ open, variant, projectId, onClose }: LibraryPanel
   // Latest history request wins — a slow response must not clobber a newer view.
   const historyGenerationRef = useRef(0);
 
+  const searchQuery = open ? query.trim() : "";
+  const { page, more } = useLibrarySearch(projectId, searchQuery, library.entriesByDir);
   const rows = useMemo(
     () =>
-      flattenLibraryRows({
-        entriesByDir: library.entriesByDir,
-        expandedDirectories,
-        sort,
-        typeFilter,
-        query,
-      }),
-    [library.entriesByDir, expandedDirectories, sort, typeFilter, query],
+      searchQuery && !page?.legacy
+        ? sortLibraryEntries(
+            (page?.entries ?? []).filter((entry) =>
+              entry.kind === "file"
+                ? entryMatchesLibraryFilters(entry, { typeFilter, query })
+                : typeFilter === "all",
+            ),
+            sort,
+          ).map((entry) => ({ entry, depth: 0 }))
+        : flattenLibraryRows({
+            entriesByDir: library.entriesByDir,
+            expandedDirectories,
+            sort,
+            typeFilter,
+            query,
+          }),
+    [library.entriesByDir, expandedDirectories, sort, typeFilter, query, page, searchQuery],
   );
 
   const openFile = useCallback((entry: LibraryEntry) => {
@@ -170,12 +190,18 @@ export function LibraryPanel({ open, variant, projectId, onClose }: LibraryPanel
   const handleEntryClick = useCallback(
     (entry: LibraryEntry) => {
       if (entry.kind === "directory") {
-        toggleDirectory(entry);
+        if (searchQuery) {
+          setQuery("");
+          const parts = entry.relativePath.split("/");
+          const parents = parts.map((_, i) => parts.slice(0, i + 1).join("/"));
+          setExpandedDirectories((previous) => new Set([...previous, ...parents]));
+          for (const dir of parents) void library.loadDirectory(dir);
+        } else toggleDirectory(entry);
       } else {
         openFile(entry);
       }
     },
-    [openFile, toggleDirectory],
+    [openFile, toggleDirectory, searchQuery, library],
   );
 
   const showHistory = useCallback(
@@ -319,11 +345,13 @@ export function LibraryPanel({ open, variant, projectId, onClose }: LibraryPanel
     () =>
       sidebarThreads
         .filter(
-          (thread) => thread.projectId === projectId && thread.latestTurn?.state === "completed",
+          (thread) =>
+            (thread.projectId === projectId || memberThreadIds?.includes(thread.id)) &&
+            thread.latestTurn?.state === "completed",
         )
         .map((thread) => `${thread.id}:${thread.latestTurn?.turnId ?? ""}`)
         .join(","),
-    [sidebarThreads, projectId],
+    [sidebarThreads, projectId, memberThreadIds],
   );
   const lastTurnCompleteSignatureRef = useRef(turnCompleteSignature);
   useEffect(() => {
@@ -383,6 +411,7 @@ export function LibraryPanel({ open, variant, projectId, onClose }: LibraryPanel
         <SearchInput
           value={query}
           onChange={(event) => setQuery(event.target.value)}
+          maxLength={256}
           placeholder={t("workspace:searchLibrary2")}
           aria-label={t("workspace:searchLibrary")}
         />
@@ -609,7 +638,21 @@ export function LibraryPanel({ open, variant, projectId, onClose }: LibraryPanel
             </div>
           ) : null}
           <div className="min-h-0 flex-1 overflow-y-auto p-1" data-library-view={viewMode}>
-            {emptyLibrary ? (
+            {searchQuery && (page?.legacy || page?.partial || page?.error) ? (
+              <p role="status" className="px-2 py-1 text-ui-sm text-muted-foreground">
+                {t(page.legacy ? "workspace:libraryLocalSearch" : "workspace:libraryPartialSearch")}
+              </p>
+            ) : null}
+            {page?.cursor != null ? (
+              <Button size="sm" variant="ghost" disabled={page.busy} onClick={() => void more()}>
+                {t("workspace:libraryMore")}
+              </Button>
+            ) : null}
+            {searchQuery && !page ? (
+              <p className="p-2 text-ui-sm text-muted-foreground" role="status">
+                {t("workspace:librarySearching")}
+              </p>
+            ) : emptyLibrary ? (
               <PanelStateMessage density="compact" fill="flex">
                 {query || typeFilter !== "all" ? (
                   <p>{t("workspace:noFilesMatch")}</p>

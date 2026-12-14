@@ -2,8 +2,8 @@
  * proEntitlement - whether the signed-in account holds Synara Pro, as this server
  * last confirmed it with the account service.
  *
- * Source: the account's billing status, the same `/billing/status` read Settings ›
- * Subscription makes. Pro means a valid answer with `available: true` and
+ * Source: the account's fresh billing status, without the Settings price cards.
+ * Pro means a valid answer with `available: true` and
  * `access: "granted"`; anything else (no answer, a refusal, a payload that does
  * not decode, an unparseable date) never grants.
  *
@@ -37,6 +37,7 @@ import {
   SessionExpiredError,
 } from "./accountAuth";
 import { createAccountSession, type AccountSession } from "./accountSession";
+import { exponentialBackoffMs, jitterMs } from "./backoff";
 import { writeFileStringAtomically } from "./atomicWrite";
 import {
   emitProEntitlementChange,
@@ -219,7 +220,8 @@ export function createProEntitlementMonitor(
   let stopped = false;
   let inFlight: Promise<void> | undefined;
   let again = false;
-  let interval: ReturnType<typeof setInterval> | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let failures = 0;
   const pendingWrites = new Map<string, Promise<void>>();
 
   const decide = () =>
@@ -230,9 +232,11 @@ export function createProEntitlementMonitor(
       ...(options.graceMs !== undefined ? { graceMs: options.graceMs } : {}),
     });
   let last = decide();
+  let lastIdentity: ProAccountIdentity | null = null;
   const settle = () => {
     const next = decide();
-    if (sameDecision(last, next)) return;
+    if (sameDecision(last, next) && sameIdentity(lastIdentity, identity)) return;
+    lastIdentity = identity;
     last = next;
     onChange();
   };
@@ -242,7 +246,9 @@ export function createProEntitlementMonitor(
       .readFile(proEntitlementRecordPath(options.stateDir, forIdentity.apiIssuer), "utf8")
       .catch(() => null);
     const stored = raw === null ? null : parseProEntitlementRecord(raw);
-    return stored && sameIdentity(stored, forIdentity) ? stored : null;
+    // Only a positive confirmation can be used offline. An old denial is not proof
+    // of the current plan (including files written by older clients during outages).
+    return stored?.access === "granted" && sameIdentity(stored, forIdentity) ? stored : null;
   };
 
   const persist = async (next: ProEntitlementRecord) => {
@@ -266,11 +272,21 @@ export function createProEntitlementMonitor(
     }
   };
 
-  const adoptLocalIdentity = async () => {
+  const adoptLocalIdentity = async (startedGeneration = generation) => {
     const local = await options.readIdentity().catch(() => undefined);
     if (local === undefined || stopped || sameIdentity(identity, local)) return;
+    const stored = local ? await loadRecord(local) : null;
+    if (stopped || generation !== startedGeneration) return;
     identity = local;
-    record = local ? await loadRecord(local) : null;
+    record = stored;
+  };
+
+  const unavailable = async (startedGeneration: number) => {
+    if (startedGeneration !== generation || stopped) return;
+    await adoptLocalIdentity(startedGeneration);
+    if (startedGeneration !== generation || stopped) return;
+    if (record?.access === "none") record = null;
+    failures += 1;
   };
 
   const runOnce = async () => {
@@ -278,6 +294,16 @@ export function createProEntitlementMonitor(
     try {
       const read = await options.readBillingStatus();
       if (stopped || startedGeneration !== generation) return;
+      if (
+        read.kind === "status" &&
+        (!read.status.available ||
+          (read.status.access === "granted" && !billingStatusGrantsPro(read.status)))
+      ) {
+        // An unavailable response has access:none as a placeholder. Never persist it
+        // or move checkedAt forward for a previously confirmed grant.
+        return unavailable(startedGeneration);
+      }
+      failures = read.kind === "refused" ? failures + 1 : 0;
       if (read.kind === "signed-out") {
         identity = null;
         record = null;
@@ -285,12 +311,14 @@ export function createProEntitlementMonitor(
       }
       const next = proRecordFromRead(read, now());
       identity = read.identity;
-      record = next;
+      // An HTTP refusal locks access and clears a persisted grant. It cannot
+      // establish whether the account has a subscription.
+      record = read.kind === "refused" ? null : next;
       await persist(next);
     } catch {
       // Offline or the account service unreachable: keep the last confirmation for this
       // account, but follow a local sign-in, sign-out or account switch.
-      if (startedGeneration === generation) await adoptLocalIdentity();
+      await unavailable(startedGeneration);
     }
   };
 
@@ -300,6 +328,7 @@ export function createProEntitlementMonitor(
       again = true;
       return inFlight;
     }
+    clearTimeout(timer);
     inFlight = (async () => {
       try {
         do {
@@ -309,6 +338,14 @@ export function createProEntitlementMonitor(
         } while (again && !stopped);
       } finally {
         inFlight = undefined;
+        if (!stopped) {
+          const interval = options.pollIntervalMs ?? PRO_REFRESH_INTERVAL_MS;
+          const delay = failures
+            ? Math.min(interval, jitterMs(exponentialBackoffMs(failures, 5000, 300000)))
+            : interval;
+          timer = setTimeout(() => void refresh(), delay);
+          timer.unref?.();
+        }
       }
     })();
     return inFlight;
@@ -316,6 +353,7 @@ export function createProEntitlementMonitor(
 
   return {
     current: decide,
+    identity: () => identity,
     refresh,
     signedOut() {
       generation += 1;
@@ -325,7 +363,14 @@ export function createProEntitlementMonitor(
     },
     observe(status) {
       // Settings read the subscription: refresh (with identity checks) when it disagrees.
-      if (billingStatusGrantsPro(status) !== decide().pro) void refresh();
+      if (!status.available) return;
+      const decision = decide();
+      if (
+        billingStatusGrantsPro(status) !== decision.pro ||
+        decision.reason === "unverified" ||
+        (decision.pro && status.validUntil !== decision.validUntil)
+      )
+        void refresh();
     },
     settled() {
       return inFlight ? inFlight.catch(() => undefined) : Promise.resolve();
@@ -334,16 +379,11 @@ export function createProEntitlementMonitor(
       await adoptLocalIdentity();
       settle();
       if (stopped) return;
-      interval = setInterval(
-        () => void refresh(),
-        options.pollIntervalMs ?? PRO_REFRESH_INTERVAL_MS,
-      );
-      interval.unref?.();
       void refresh();
     },
     async stop() {
       stopped = true;
-      if (interval) clearInterval(interval);
+      clearTimeout(timer);
       await inFlight?.catch(() => undefined);
     },
   };
@@ -351,7 +391,7 @@ export function createProEntitlementMonitor(
 
 /**
  * The production source: the signed-in identity from the credential file and the
- * same billing read Settings › Usage & limits › Billing makes, through the account session.
+ * current entitlement through the account session. Older APIs also return plans.
  */
 export function accountProBillingSource(options: {
   readonly baseDir: string;
@@ -382,7 +422,7 @@ export function accountProBillingSource(options: {
       if (!before) return { kind: "signed-out" };
       let status: AccountBillingStatus;
       try {
-        status = await session.billingStatus();
+        status = await session.billingStatus("entitlement");
       } catch (error) {
         if (error instanceof SessionExpiredError) return { kind: "signed-out" };
         // A definite refusal from the service; timeouts, rate limits and 5xx say nothing.

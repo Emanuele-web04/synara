@@ -89,7 +89,7 @@ export function ApprovalCard({
   const cancel = open ? answers.actions.find((action) => action.decision === "cancel") : null;
   return (
     <div
-      className={`choice approval approval--${place}${answered ? " choice--done" : ""}`}
+      className={`choice approval approval--${place}${place === "chat" ? " squircle" : ""}${answered ? " choice--done" : ""}`}
       data-testid="mates-approval-card"
     >
       <ChoiceHead
