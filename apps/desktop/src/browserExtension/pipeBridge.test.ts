@@ -28,10 +28,6 @@ function fakeHost(calls: ExecuteCall[]) {
       }
       return { tabId: 5, url: "https://example.test/", title: "Example" };
     },
-    status: () => ({ connected: true }),
-    pair: async () => ({ code: "ABCDEFGH", formatted: "ABCD-EFGH", expiresAt: "soon" }),
-    revoke: () => true,
-    updateSettings: (patch: unknown) => ({ patch }),
   };
 }
 
@@ -213,13 +209,12 @@ describe("extension tool calls over the host pipe", () => {
     );
   });
 
-  it("answers pairing requests on the same private pipe", async () => {
-    const pipePath = await startServer(fakeHost([]));
-    const [pairing, status] = await rpc(pipePath, [
-      { method: "extensionPair", params: {} },
-      { method: "extensionStatus", params: {} },
-    ]);
-    expect(pairing?.result).toMatchObject({ formatted: "ABCD-EFGH" });
-    expect(status?.result).toMatchObject({ connected: true });
-  });
+  it.each(["extensionPair", "extensionRevoke", "extensionStatus"])(
+    "keeps %s off the agent pipe",
+    async (method) => {
+      const pipePath = await startServer(fakeHost([]));
+      const [reply] = await rpc(pipePath, [{ method, params: {} }]);
+      expect(JSON.stringify(reply?.error)).toContain("No handler registered");
+    },
+  );
 });

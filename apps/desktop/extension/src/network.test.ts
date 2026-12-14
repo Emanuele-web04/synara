@@ -30,9 +30,12 @@ describe("redactUrl", () => {
     );
   });
 
-  it("truncates an address it cannot parse instead of passing it through", () => {
-    const raw = `not-a-url-${"x".repeat(400)}`;
-    expect(redactUrl(raw).length).toBe(200);
+  it("removes user information, repeated secrets and non-web addresses", () => {
+    expect(redactUrl(`https://john:secret@example.test/?q=a&q=${"x".repeat(40)}`)).toBe(
+      "https://example.test/?q=redacted",
+    );
+    expect(redactUrl("not-a-url")).toBe("redacted");
+    expect(redactUrl("data:text/plain,secret")).toBe("redacted");
   });
 });
 

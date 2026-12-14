@@ -378,7 +378,7 @@ async function run(
       await setTabBadge(tabId, "S");
       // Observed in the worker: requests are summarised here rather than pushed
       // over the socket one event at a time.
-      await chrome.debugger.sendCommand({ tabId }, "Network.enable", {}).catch(() => undefined);
+      await observeTab(tabId);
       return {};
     }
     case "debugger.detach": {
@@ -437,28 +437,9 @@ async function run(
       saveTabs();
       return { keepOpen: keepOpenTabs.has(tabId) };
     }
-    case "downloads.arm": {
-      const tabId = numberParam(params, "tabId");
-      const directory = stringParam(params, "directory");
-      if (handedOffTabs.has(tabId)) throw new Error("The tab is with the person.");
-      // Downloads this tab starts land in the thread's workspace, not the person's
-      // own Downloads folder, and Chrome reports their progress back over the relay.
-      await chrome.debugger.sendCommand({ tabId }, "Browser.setDownloadBehavior", {
-        behavior: "allow",
-        downloadPath: directory,
-        eventsEnabled: true,
-      });
-      return {};
-    }
-    case "downloads.disarm": {
-      const tabId = numberParam(params, "tabId");
-      await chrome.debugger
-        .sendCommand({ tabId }, "Browser.setDownloadBehavior", { behavior: "default" })
-        .catch(() => undefined);
-      return {};
-    }
     case "network.list": {
       const tabId = numberParam(params, "tabId");
+      if (handedOffTabs.has(tabId)) throw new Error("The tab is with the person.");
       return { requests: network.summarize(tabId, params?.limit, params?.failedOnly) };
     }
     case "tabs.inspect": {
@@ -782,33 +763,46 @@ chrome.action.onClicked.addListener(async (tab) => {
   popupOpeners.delete(tabId);
   agentTabs.add(tabId);
   lentTabs.add(tabId);
+  await observeTab(tabId);
   saveTabs();
   await setTabBadge(tabId, "S");
   if (socket === current && lentTabs.has(tabId))
     send({ method: "debugger.attached", params: { tabId, agent: false } });
 });
 
+async function observeTab(tabId: number): Promise<void> {
+  await Promise.all(
+    ["Network.enable", "Page.enable"].map((method) =>
+      chrome.debugger.sendCommand({ tabId }, method, {}).catch(() => undefined),
+    ),
+  );
+}
+
 chrome.debugger.onEvent.addListener((source, method, params) => {
   if (source.tabId === undefined || !agentTabs.has(source.tabId)) return;
-  // Page events can contain URLs and dialog text. Only report that a popup was requested.
-  if (method.startsWith("Page.")) {
-    if (method === "Page.windowOpen") {
-      send({ method: "debugger.event", params: { tabId: source.tabId, method, params: {} } });
-    }
-    return;
-  }
+  if (handedOffTabs.has(source.tabId)) return;
   if (method.startsWith("Network.")) {
     network.record(source.tabId, method, isJsonObject(params) ? params : {});
     return;
   }
-  send({
-    method: "debugger.event",
-    params: {
-      tabId: source.tabId,
-      method,
-      params: isJsonObject(params) ? (params as JsonObject) : {},
-    },
-  });
+  // Never relay a download URL, local path, or other raw debugger payload.
+  const fields = isJsonObject(params) ? params : {};
+  let summary: JsonObject;
+  if (method === "Page.windowOpen") summary = {};
+  else if (method === "Page.downloadWillBegin" && typeof fields.guid === "string") {
+    summary = {
+      guid: fields.guid,
+      suggestedFilename:
+        typeof fields.suggestedFilename === "string" ? fields.suggestedFilename.slice(0, 255) : "",
+    };
+  } else if (method === "Page.downloadProgress" && typeof fields.guid === "string") {
+    summary = {
+      guid: fields.guid,
+      state: typeof fields.state === "string" ? fields.state : "",
+      receivedBytes: typeof fields.receivedBytes === "number" ? fields.receivedBytes : 0,
+    };
+  } else return;
+  send({ method: "debugger.event", params: { tabId: source.tabId, method, params: summary } });
 });
 
 chrome.debugger.onDetach.addListener(async (source, reason) => {

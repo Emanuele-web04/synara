@@ -68,6 +68,31 @@ afterEach(async () => {
 
 describe("tab ownership", () => {
   it(
+    "requires a profile choice when several accounts are connected and never redirects named tabs",
+    async () => {
+      const { controller, relay, browser } = await start();
+      const second = new FakeBrowser({
+        profileId: "personal",
+        port: relay.port,
+        code: (await relay.mintPairingCode()).code,
+      });
+      runtime.browsers.push(second);
+      await second.start();
+      await second.waitForAuthentication();
+      const context = { threadId: "thread-1" };
+      const input = { url: "https://example.test/", id: "inbox" };
+      await expect(controller.open(input, context)).rejects.toThrow(/Several profiles/);
+      await expect(
+        controller.open({ ...input, profileId: "personal" }, context),
+      ).resolves.toMatchObject({ profileId: "personal" });
+      await expect(
+        controller.open({ ...input, profileId: "profile-work" }, context),
+      ).rejects.toThrow(/different profile/);
+      expect(browser.commands.some((command) => command.method === "tabs.create")).toBe(false);
+    },
+    TEST_TIMEOUT_MS,
+  );
+  it(
     "keeps an agent out of a tab it did not open",
     async () => {
       const { controller } = await start();
@@ -399,6 +424,22 @@ describe("handoff", () => {
   }, 20_000);
 });
 
+it("reuses frame discovery but always acquires a current isolated world", async () => {
+  const { controller, browser } = await start();
+  const context = { threadId: "thread-1" };
+  const { tabId } = await controller.open({ url: "https://example.test/" }, context);
+  const count = (method: string) =>
+    browser.commands.filter((command) => command.params.method === method).length;
+  await controller.read({ tabId }, context);
+  await controller.read({ tabId }, context);
+  expect(count("Page.getFrameTree")).toBe(1);
+  expect(count("Page.createIsolatedWorld")).toBe(2);
+  browser.mainFrameId = "replacement";
+  await controller.read({ tabId }, context);
+  expect(count("Page.getFrameTree")).toBe(2);
+  expect(count("Page.createIsolatedWorld")).toBe(4);
+});
+
 describe("site guard", () => {
   it(
     "stops at a redirect to a blocked host before reading the new page",
@@ -439,13 +480,14 @@ describe("site guard", () => {
         () => controller.read({ tabId }, context),
         () => controller.click({ tabId, selector: "#button" }, context),
         () => controller.type({ tabId, selector: "#input", text: "fixture" }, context),
+        () => controller.network({ tabId }, context),
         () => controller.screenshot({ tabId }, context),
         () => controller.handoff({ tabId, wait: false }, context),
       ]) {
         await expect(action()).rejects.toMatchObject({ code: "SiteBlocked" });
       }
       expect(browser.commands.slice(before).map((command) => command.method)).toEqual(
-        Array.from({ length: 5 }, () => "tabs.inspect"),
+        Array.from({ length: 6 }, () => "tabs.inspect"),
       );
       await expect(controller.close({ tabId }, context)).resolves.toMatchObject({ closed: true });
     },
@@ -514,7 +556,7 @@ describe("file input and downloads", () => {
   );
 
   it(
-    "reports a download into the thread's workspace without the page's URL",
+    "reports tab-local download metadata without redirecting profile downloads",
     async () => {
       const { controller, browser } = await start();
       const workspace = temporary("synara-workspace-");
@@ -530,12 +572,10 @@ describe("file input and downloads", () => {
         { tabId: opened.tabId, selector: "#next" },
         { threadId: "thread-1", workspaceRoot: workspace },
       );
-      expect(clicked.downloads).toEqual([
-        { name: "report.csv", state: "completed", bytes: 3, path: file },
-      ]);
+      expect(clicked.downloads).toEqual([{ name: "report.csv", state: "completed", bytes: 3 }]);
       // The download URL is never part of what the agent may see.
       expect(JSON.stringify(clicked)).not.toContain("private-token");
-      expect(browser.downloadsArmed.size).toBe(0);
+      expect(JSON.stringify(browser.commands)).not.toContain("setDownloadBehavior");
     },
     TEST_TIMEOUT_MS,
   );

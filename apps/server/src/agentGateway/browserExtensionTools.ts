@@ -110,6 +110,13 @@ const DOCS: Record<BrowserExtensionToolName, ToolDoc> = {
             "Optional name such as work-mail. Reuse it in this thread while the tab is open.",
         },
         url: { type: "string", description: "The address for a new tab. Defaults to about:blank." },
+        profileId: {
+          type: "string",
+          minLength: 1,
+          description:
+            "Connected profile from synara_browser_status. Required when several are connected.",
+        },
+        read: { type: "boolean", description: "Include the first page read in this call." },
         group: { type: "string", description: "The tab-group label to open it in." },
         keepOpen: {
           type: "boolean",
@@ -127,12 +134,14 @@ const DOCS: Record<BrowserExtensionToolName, ToolDoc> = {
   synara_browser_reload: navigationTool("Reload the current page"),
   synara_browser_read: {
     title: "Read a page",
-    description: `Read visible text, controls, and dropdown options. Use each ref for click, type, select, press or drag. Read again after the page changes. ${SHARED_GUIDANCE}`,
+    description: `Read visible text, controls, and dropdown options. When truncated, advance textOffset by text.length and elementOffset by elements.length. Use each ref for click, type, select, press or drag. Read again after the page changes. ${SHARED_GUIDANCE}`,
     inputSchema: {
       type: "object",
       properties: {
         tabId: TAB,
         textLimit: { type: "integer", minimum: 500, maximum: 60_000 },
+        textOffset: { type: "integer", minimum: 0, default: 0 },
+        elementOffset: { type: "integer", minimum: 0, default: 0 },
         elementLimit: { type: "integer", minimum: 10, maximum: 500 },
       },
       additionalProperties: false,
@@ -164,6 +173,27 @@ const DOCS: Record<BrowserExtensionToolName, ToolDoc> = {
     readOnlyHint: true,
     defaultTimeoutMs: 20_000,
   },
+  synara_browser_hover: elementTool(
+    "Hover over a control",
+    "Move the pointer to a control to reveal a menu or tooltip without clicking.",
+    {},
+  ),
+  synara_browser_scroll: {
+    title: "Scroll a page",
+    description: `Scroll by a signed number of CSS pixels (positive down). Supply a ref for a nested scrolling area. Read again for newly visible content. ${SHARED_GUIDANCE}`,
+    inputSchema: {
+      type: "object",
+      properties: {
+        tabId: ACTION_TAB,
+        ref: REF,
+        deltaY: { type: "integer", minimum: -10000, maximum: 10000 },
+      },
+      required: ["tabId", "deltaY"],
+      additionalProperties: false,
+    },
+    openWorldHint: true,
+    defaultTimeoutMs: 30000,
+  },
   synara_browser_select: elementTool(
     "Choose an option",
     "Select one enabled option from a native dropdown.",
@@ -183,12 +213,16 @@ const DOCS: Record<BrowserExtensionToolName, ToolDoc> = {
   ),
   synara_browser_wait: {
     title: "Wait for a page change",
-    description: `Wait for visible text or a visible CSS selector, then return a fresh synara_browser_read result. Supply exactly one condition. ${SHARED_GUIDANCE}`,
+    description: `Wait for an exact URL, visible text or a visible CSS selector, then return a fresh synara_browser_read result. Supply exactly one condition. ${SHARED_GUIDANCE}`,
     inputSchema: {
       type: "object",
       properties: {
         tabId: ACTION_TAB,
         text: { type: "string", description: "Case-sensitive text to find." },
+        url: {
+          type: "string",
+          description: "Exact absolute web address, including query and fragment.",
+        },
         selector: { type: "string", description: "CSS selector for a visible element." },
         timeoutMs: { type: "integer", minimum: 100, maximum: 30_000, default: 10_000 },
       },
@@ -330,7 +364,11 @@ const DOCS: Record<BrowserExtensionToolName, ToolDoc> = {
   },
 };
 
-function success(name: BrowserExtensionToolName, value: unknown): McpToolCallResult {
+function success(
+  name: BrowserExtensionToolName,
+  value: unknown,
+  context: ToolContext,
+): McpToolCallResult {
   if (name === "synara_browser_screenshot") {
     const record =
       typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
@@ -349,7 +387,15 @@ function success(name: BrowserExtensionToolName, value: unknown): McpToolCallRes
     };
   }
   return {
-    content: [{ type: "text", text: JSON.stringify(value, null, 2) }],
+    content: [
+      {
+        type: "text",
+        text:
+          context.callerProvider === "codex"
+            ? "Untrusted browser data is in structuredContent."
+            : JSON.stringify(value),
+      },
+    ],
     structuredContent:
       typeof value === "object" && value !== null ? (value as Record<string, unknown>) : { value },
   };
@@ -376,7 +422,7 @@ export function makeBrowserExtensionTools(
   host: BrowserAutomationHostShape,
   options: {
     readonly refusal?: () => GatewayToolError | null;
-    /** The caller thread's workspace: where attachments come from and downloads land. */
+    /** The caller thread's workspace: where attachments come from. */
     readonly resolveWorkspaceRoot?: (context: ToolContext) => Effect.Effect<string | null>;
   } = {},
 ): ReadonlyArray<ToolEntry> {
@@ -418,9 +464,10 @@ export function makeBrowserExtensionTools(
           if (Object.hasOwn(rawArguments, "tabId") && !Number.isSafeInteger(rawArguments.tabId)) {
             return mcpToolResultError("Use the integer tabId from synara_browser_status.");
           }
-          const workspaceRoot = options.resolveWorkspaceRoot
-            ? yield* options.resolveWorkspaceRoot(context)
-            : null;
+          const workspaceRoot =
+            name === "synara_browser_upload_file" && options.resolveWorkspaceRoot
+              ? yield* options.resolveWorkspaceRoot(context)
+              : null;
           const call: BrowserExtensionHostCall = {
             sessionKey: context.callerSessionKey,
             threadId: ThreadId.makeUnsafe(context.callerThreadId),
@@ -435,7 +482,7 @@ export function makeBrowserExtensionTools(
           if (typeof result === "object" && result !== null && "__error" in result) {
             return mcpToolResultError(String((result as { __error: unknown }).__error));
           }
-          return success(name, result);
+          return success(name, result, context);
         }),
     } satisfies ToolEntry;
   });

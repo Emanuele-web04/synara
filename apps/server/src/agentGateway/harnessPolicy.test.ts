@@ -18,7 +18,7 @@ describe("Synara harness policy", () => {
     });
     assert.equal(deferred, inline.replace(`${AUTOMATION_AUTHORING_GUIDANCE}\n`, ""));
     assert.include(deferred, "browser_* for localhost");
-    assert.include(deferred, "synara_browser_status is available and reports connected");
+    assert.include(deferred, "start with synara_browse when available");
     assert.include(deferred, "synara_create_automation");
     assert.include(deferred, "synara_view_automation");
     assert.include(deferred, "synara_report_automation_result");

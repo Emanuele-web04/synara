@@ -83,7 +83,7 @@ export const PARITY_FLOWS: readonly ParityFlow[] = [
       },
       { op: "click", intent: "submit the form", inApp: "browser_run" },
     ],
-    cdp: ["Input.insertText", "Page.setFileInputFiles", "Input.dispatchMouseEvent"],
+    cdp: ["Input.insertText", "DOM.setFileInputFiles", "Input.dispatchMouseEvent"],
     differences: [
       "The extension sends files to the person's own Chrome through the relay; the in-app browser stages a copy inside its own private runtime before the page sees it.",
       "A refused attach happens before any CDP call in both adapters; only the extension's refusal message names the thread workspace.",

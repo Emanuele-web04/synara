@@ -6,9 +6,12 @@
 //          resume verb and no controller call.
 // Layer: E2E harness
 
+import { createHash, X509Certificate, randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
+import https from "node:https";
+import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -17,9 +20,27 @@ import { isBrowserExtensionToolName } from "@synara/shared/browserExtensionTools
 import { chromium, type BrowserContext, type Page } from "playwright";
 import { expect, it } from "vitest";
 
+import { Effect } from "effect";
+import {
+  initializeRemoteTlsIdentity,
+  remoteTlsIdentityPath,
+  remoteTlsServerName,
+} from "../../server/src/remoteTransport/certificates.ts";
+import {
+  BrowserHostPipeServer,
+  resolveDefaultBrowserHostPipePath,
+} from "../../desktop/src/browserUsePipeServer.ts";
+import { makeBrowserAutomationHost } from "../../server/src/browserAutomation/Layers/BrowserAutomationHost.ts";
+import { makeBrowseTool } from "../../server/src/agentGateway/browseTool.ts";
+import { makeBrowserExtensionTools } from "../../server/src/agentGateway/browserExtensionTools.ts";
+import { makeAgentGatewayBrowserTools } from "../../server/src/agentGateway/browserTools.ts";
+import type { ToolContext } from "../../server/src/agentGateway/toolRuntime.ts";
 import { BrowserExtensionHost } from "../../desktop/src/browserExtension/host.ts";
 
-const EXTENSION_DIR = path.resolve(import.meta.dirname, "../../desktop/dist-browser-extension");
+const EXTENSION_DIR = path.resolve(
+  import.meta.dirname,
+  "../../desktop/dist-electron/browser-extension",
+);
 const DESKTOP_DIR = path.resolve(import.meta.dirname, "../../desktop");
 const THREAD = "thread-1";
 
@@ -84,6 +105,10 @@ const CONTROL_PAGE = `<!doctype html>
   <span style="position:relative"><button>Covered</button><span style="position:absolute;inset:0"></span></span>
   <p id="result">Waiting</p>
   <output id="events"></output>
+  <button id="hover" onmouseenter="this.textContent='Revealed'">Hover here</button>
+  <input type="file" id="file" aria-label="Attachment">
+  <a download="receipt.txt" href="data:text/plain,fixture">Receipt</a>
+  <div style="height:2000px"></div>
   <script>
     const events = document.getElementById("events");
     const color = document.getElementById("color");
@@ -161,14 +186,28 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
         Record<string, unknown>
       >;
     };
+    const identity = await initializeRemoteTlsIdentity(remoteTlsIdentityPath(dataDir), "browse");
+    const hostname = remoteTlsServerName(identity.environmentId);
+    const keyHash = createHash("sha256")
+      .update(
+        new X509Certificate(identity.leafCertificate).publicKey.export({
+          type: "spki",
+          format: "der",
+        }),
+      )
+      .digest("base64");
     const context: BrowserContext = await chromium.launchPersistentContext(profileDir, {
       // The headless shell cannot load extensions; `chromium` runs the full
       // browser in new headless mode, which can.
       channel: "chromium",
       headless: true,
+      downloadsPath: path.join(dataDir, "downloads"),
       args: [
         `--disable-extensions-except=${EXTENSION_DIR}`,
         `--load-extension=${EXTENSION_DIR}`,
+        `--host-resolver-rules=MAP ${hostname} 127.0.0.1`,
+        `--ignore-certificate-errors-spki-list=${keyHash}`,
+        "--no-proxy-server",
         "--no-first-run",
         "--no-default-browser-check",
       ],
@@ -209,14 +248,91 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
         .poll(async () => options.locator("#error").textContent(), { timeout: 10_000 })
         .toBe("");
 
-      // 1. Open and read a real tab.
+      // Route a synthetic HTTPS service through the gateway, authenticated desktop
+      // pipe and real extension. Only the isolated Chromium profile has the cookie.
+      const pipePath = resolveDefaultBrowserHostPipePath();
+      const capability = randomUUID();
+      const pipe = new BrowserHostPipeServer({} as never, {
+        pipePath,
+        capability,
+        extensionHost: host,
+      });
+      const runtime = makeBrowserAutomationHost({
+        SYNARA_BROWSER_HOST_PIPE_PATH: pipePath,
+        SYNARA_BROWSER_HOST_CAPABILITY: capability,
+      });
+      const paired = makeBrowserExtensionTools(runtime);
+      const browse = makeBrowseTool(makeAgentGatewayBrowserTools(runtime), paired);
+      const read = paired.find((tool) => tool.definition.name === "synara_browser_read")!;
+      const sessionKey = randomUUID();
+      const caller: ToolContext = {
+        principal: {
+          kind: "provider-session",
+          sessionKey,
+          threadId: THREAD,
+          provider: "codex",
+          turnId: "fixture",
+        },
+        callerThreadId: THREAD,
+        callerThreadLabel: null,
+        callerCapabilities: new Set(["browser:control"]),
+        assertCallerTurnActive: () => Effect.void,
+        callerSessionKey: sessionKey,
+        callerProvider: "codex",
+        callerTurnId: "fixture",
+        jsonRpcRequestId: 1,
+      };
+      const accountServer = https.createServer(
+        { key: identity.leafPrivateKey, cert: identity.leafCertificate },
+        (request, response) => {
+          response.setHeader("Content-Type", "text/html");
+          response.end(request.headers.cookie === "fixture=synthetic-only" ? FIXTURE : "Sign in");
+        },
+      );
+      accountServer.listen(0, "127.0.0.1");
+      await once(accountServer, "listening");
+      const url = `https://${hostname}:${(accountServer.address() as AddressInfo).port}/`;
+      try {
+        await context.addCookies([
+          { url, name: "fixture", value: "synthetic-only", httpOnly: true, secure: true },
+        ]);
+        await pipe.start();
+        const result = await Effect.runPromise(browse.handler({ url }, caller));
+        if (result.isError) throw new Error(JSON.stringify(result.content));
+        expect(result.structuredContent).toMatchObject({
+          browser: "paired",
+          text: expect.stringContaining("Synara fixture home"),
+        });
+        expect(JSON.stringify(result)).not.toContain("synthetic-only");
+        const tabId = result.structuredContent?.tabId;
+        if (process.env.SYNARA_BROWSE_BENCH === "1") {
+          const timings = [];
+          for (let index = 0; index < 51; index++) {
+            const start = performance.now();
+            const snapshot = await Effect.runPromise(read.handler({ tabId }, caller));
+            timings.push(performance.now() - start);
+            expect(snapshot.structuredContent?.text).toContain("Open account");
+          }
+          timings.shift();
+          timings.sort((a, b) => a - b);
+          process.stdout.write(`Gateway read p50 / p95 (ms): ${timings[24]} / ${timings[47]}\n`);
+        }
+        await call({ name: "synara_browser_close", arguments: { tabId } });
+      } finally {
+        await pipe.dispose();
+        accountServer.closeAllConnections();
+        await new Promise<void>((resolve) => accountServer.close(() => resolve()));
+      }
+
+      // Open and read a real tab.
       const opened = await call({
         name: "synara_browser_open",
-        arguments: { id: "work-mail", url: `${site.origin}/` },
+        arguments: { id: "work-mail", url: `${site.origin}/`, read: true },
       });
       const tabId = opened.tabId as number;
       expect(tabId).toBeGreaterThan(0);
       expect(opened).toMatchObject({ id: "work-mail", existed: false });
+      expect(opened.text).toContain("Synara fixture home");
       const home = await call({ name: "synara_browser_read", arguments: { tabId } });
       expect(home.title).toBe("Synara fixture");
       expect(String(home.text)).toContain("Synara fixture home");
@@ -453,7 +569,13 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
       });
       const act = (name: string, args: Record<string, unknown> = {}) =>
         call({ name, arguments: { tabId: controlTab.tabId, ...args } });
-      const initial = await act("synara_browser_read");
+      const initial = await act("synara_browser_wait", { url: `${site.origin}/controls` });
+      const rest = await act("synara_browser_read", { textOffset: 3, elementOffset: 1 });
+      expect(rest.elements).toEqual((initial.elements as Controls).slice(1));
+      expect(rest.text).toBe(String(initial.text).slice(3));
+      await expect(
+        act("synara_browser_wait", { url: site.origin, selector: "#color" }),
+      ).rejects.toThrow(/one of/);
       const refFor = (name: string) =>
         (initial.elements as Controls).find((item) => item.name === name)!.ref;
       const color = refFor("Color");
@@ -493,6 +615,28 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
       ).rejects.toThrow(/covered/i);
       await act("synara_browser_drag", { ref: handle, toRef: refFor("Destination") });
       const controlsPage = context.pages().find((item) => item.url() === controlTab.url)!;
+      await act("synara_browser_hover", { ref: refFor("Hover here") });
+      expect(await controlsPage.locator("#hover").textContent()).toBe("Revealed");
+      await act("synara_browser_scroll", { deltaY: 400 });
+      expect(await controlsPage.evaluate("window.scrollY")).toBeGreaterThan(0);
+      await act("synara_browser_scroll", { deltaY: -10000 });
+      fs.writeFileSync(path.join(dataDir, "brief.txt"), "synthetic");
+      const uploaded = await host.execute({
+        name: "synara_browser_upload_file",
+        arguments: { tabId: controlTab.tabId, ref: refFor("Attachment"), paths: ["brief.txt"] },
+        threadId: THREAD,
+        workspaceRoot: dataDir,
+        timeoutMs: 30000,
+      });
+      expect(uploaded).toMatchObject({ files: ["brief.txt"] });
+      const [file, downloadResult] = await Promise.all([
+        controlsPage.waitForEvent("download"),
+        act("synara_browser_click", { ref: refFor("Receipt") }),
+      ]);
+      expect(file.suggestedFilename()).toBe("receipt.txt");
+      expect(downloadResult.downloads).toEqual([
+        { name: "receipt.txt", state: "completed", bytes: 7 },
+      ]);
       expect(await controlsPage.locator("#events").textContent()).toBe(
         "input change-blue query-Enter up start drop ",
       );

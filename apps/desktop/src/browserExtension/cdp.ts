@@ -10,7 +10,9 @@ import { BROWSER_EXTENSION_KEYS } from "@synara/shared/browserExtensionTools";
 import { base64url, randomBytes } from "./crypto.ts";
 import { ExtensionRpcError, type ExtensionLink } from "./link.ts";
 
-export type CdpLink = Pick<ExtensionLink, "sendCdp">;
+export type CdpLink = Pick<ExtensionLink, "sendCdp"> & {
+  readonly frameCache?: { mainFrameId?: string };
+};
 
 const DEFAULT_READ_TEXT_LIMIT = 20_000;
 const DEFAULT_READ_ELEMENT_LIMIT = 200;
@@ -33,6 +35,7 @@ export interface PageElement {
 }
 
 export interface PageCondition {
+  readonly url?: string | undefined;
   readonly text: string | undefined;
   readonly selector: string | undefined;
   readonly timeoutMs: number;
@@ -96,17 +99,38 @@ export async function evaluate<T>(
 // A named world survives repeated reads of a document. The page cannot edit its
 // refs or replace the DOM methods we use to resolve them.
 export async function elementContext(link: CdpLink, tabId: number): Promise<number> {
+  // Cache only the main frame on its owned tab. Never reuse an execution
+  // context ID across documents, even when the address hasn't changed.
+  const isolate = async (frameId: string) => {
+    const { executionContextId } = await link.sendCdp<{ executionContextId: number }>(
+      tabId,
+      "Page.createIsolatedWorld",
+      { frameId, worldName: "synara-browser" },
+    );
+    if (!Number.isInteger(executionContextId)) throw new Error("Cannot inspect this document.");
+    return executionContextId;
+  };
+  if (link.frameCache?.mainFrameId) {
+    try {
+      return await isolate(link.frameCache.mainFrameId);
+    } catch (error) {
+      // Only repeat frame discovery, never the action, on a replaced frame.
+      if (
+        !(error instanceof ExtensionRpcError) ||
+        !/No frame for given id|Frame with the given id was not found/i.test(error.message)
+      )
+        throw error;
+      delete link.frameCache.mainFrameId;
+    }
+  }
   const { frameTree } = await link.sendCdp<{ frameTree: { frame: { id: string } } }>(
     tabId,
     "Page.getFrameTree",
   );
-  const { executionContextId } = await link.sendCdp<{ executionContextId: number }>(
-    tabId,
-    "Page.createIsolatedWorld",
-    { frameId: frameTree.frame.id, worldName: "synara-browser" },
-  );
-  if (!Number.isInteger(executionContextId)) throw new Error("Cannot inspect this document.");
-  return executionContextId;
+  const frameId = frameTree.frame.id;
+  const context = await isolate(frameId);
+  if (link.frameCache) link.frameCache.mainFrameId = frameId;
+  return context;
 }
 
 const ELEMENT_SCRIPT = `
@@ -136,8 +160,16 @@ const ELEMENT_SCRIPT = `
     element.getAttribute("role"), element.getAttribute("name"), element.href, label]);
 `;
 
-const READ_SCRIPT = (textLimit: number, elementLimit: number, waitFor?: PageCondition) => `(() => {
+const READ_SCRIPT = (
+  textLimit: number,
+  elementLimit: number,
+  textOffset: number,
+  elementOffset: number,
+  waitFor?: PageCondition,
+) => `(() => {
   ${ELEMENT_SCRIPT}
+  const targetUrl = ${JSON.stringify(waitFor?.url ?? null)};
+  if (targetUrl && location.href !== targetUrl) return null;
   const text = document.body?.innerText || "";
   const expected = ${JSON.stringify(waitFor?.text ?? null)};
   const required = ${JSON.stringify(waitFor?.selector ?? null)};
@@ -156,10 +188,12 @@ const READ_SCRIPT = (textLimit: number, elementLimit: number, waitFor?: PageCond
   const selector = "a[href],button,input,select,textarea,summary,[role=button],[role=link],[role=checkbox],[role=tab],[role=menuitem],[role=slider],[role=option],[role=treeitem],[role=gridcell],[draggable=true],[contenteditable=true]";
   const elements = [];
   let remainingOptions = 100;
+  let skip = ${elementOffset};
   let truncated = false;
   for (const element of document.querySelectorAll(selector)) {
-    if (elements.length >= ${elementLimit}) { truncated = true; break; }
     if (!visible(element)) continue;
+    if (skip > 0) { skip--; continue; }
+    if (elements.length >= ${elementLimit}) { truncated = true; break; }
     const label = name(element);
     const signature = identity(element, label);
     let entry = state.ids.get(element);
@@ -194,8 +228,8 @@ const READ_SCRIPT = (textLimit: number, elementLimit: number, waitFor?: PageCond
   return {
     url: location.href,
     title: document.title,
-    text: text.slice(0, ${textLimit}),
-    textTruncated: text.length > ${textLimit},
+    text: text.slice(${textOffset}, ${textOffset + textLimit}),
+    textTruncated: text.length > ${textOffset + textLimit},
     elements,
     elementsTruncated: truncated,
   };
@@ -206,15 +240,27 @@ export async function readPage(
   tabId: number,
   options: {
     readonly textLimit?: number | undefined;
+    readonly textOffset?: number | undefined;
+    readonly elementOffset?: number | undefined;
     readonly elementLimit?: number | undefined;
     readonly waitFor?: PageCondition;
   } = {},
 ): Promise<PageRead> {
-  const { waitFor } = options;
+  const { waitFor, textOffset = 0, elementOffset = 0 } = options;
+  if (![textOffset, elementOffset].every((offset) => Number.isSafeInteger(offset) && offset >= 0))
+    throw new Error("Use a nonnegative integer for textOffset and elementOffset.");
   const deadline = Date.now() + (waitFor?.timeoutMs ?? 0);
+  if (
+    (options.textLimit !== undefined && (options.textLimit < 500 || options.textLimit > 60000)) ||
+    (options.elementLimit !== undefined &&
+      (options.elementLimit < 10 || options.elementLimit > 500))
+  )
+    throw new Error("Use textLimit 500–60000 and elementLimit 10–500.");
   const script = READ_SCRIPT(
     options.textLimit ?? DEFAULT_READ_TEXT_LIMIT,
     options.elementLimit ?? DEFAULT_READ_ELEMENT_LIMIT,
+    textOffset,
+    elementOffset,
     waitFor,
   );
   // Only a matching read publishes refs. Never retry input while waiting for its result.
@@ -299,6 +345,8 @@ const HIT_SCRIPT = (target: ElementTarget, scroll: boolean) => `
 `;
 
 export type ElementAction =
+  | { kind: "hover" }
+  | { kind: "scroll"; deltaY: number }
   | { kind: "press"; key: string }
   | { kind: "select"; value: string }
   | { kind: "drag"; toRef: string };
@@ -346,6 +394,31 @@ export async function actOnElement(
     if (result.error) throw new Error(`Cannot ${action.kind}: ${result.error}`);
     return result;
   };
+  if (action.kind === "hover") {
+    const { x, y } = await run<{ x: number; y: number }>(ref, "return { x, y };");
+    await link.sendCdp(tabId, "Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+    return;
+  }
+  if (action.kind === "scroll") {
+    const result = await evaluate<{ error?: string }>(
+      link,
+      tabId,
+      `(() => {
+      ${ref ? HIT_SCRIPT({ ref }, false) : "const element = document.scrollingElement;"}
+      if (!element) return { error: "no scrolling area" };
+      let container = element;
+      while (container && container !== document.scrollingElement &&
+        (container.scrollHeight <= container.clientHeight || !/^(auto|scroll|overlay)$/.test(getComputedStyle(container).overflowY)))
+        container = container.parentElement;
+      if (!container) return { error: "no scrolling area" };
+      container.scrollBy({top: ${JSON.stringify(action.deltaY)}, behavior:"instant"});
+      return {};
+    })()`,
+      { contextId },
+    );
+    if (result.error) throw new Error(`Cannot scroll: ${result.error}`);
+    return;
+  }
   if (action.kind === "select") {
     await run(
       ref,
@@ -607,9 +680,9 @@ export async function uploadFiles(
   if (objectId === undefined) throw new Error("Cannot attach: the field could not be resolved.");
   try {
     await link
-      .sendCdp(tabId, "Page.setFileInputFiles", { files: [...files], objectId })
+      .sendCdp(tabId, "DOM.setFileInputFiles", { files: [...files], objectId })
       .catch((error: unknown) => {
-        throw cdpError("Page.setFileInputFiles", error);
+        throw cdpError("DOM.setFileInputFiles", error);
       });
   } finally {
     await link.sendCdp(tabId, "Runtime.releaseObject", { objectId }).catch(() => undefined);
@@ -787,8 +860,7 @@ export async function navigate(
       throw cdpError("Page.navigate", error);
     });
   if (result.errorText) throw new Error(`Navigation failed: ${result.errorText}`);
-  await waitForLoad(link, tabId, timeoutMs);
-  return await currentPage(link, tabId);
+  return await waitForLoad(link, tabId, timeoutMs);
 }
 
 /** Waits for the document to finish loading, or for the deadline. */
@@ -797,7 +869,7 @@ export async function waitForLoad(
   tabId: number,
   timeoutMs = NAVIGATION_TIMEOUT_MS,
   skipInitialBlank = false,
-): Promise<void> {
+): ReturnType<typeof currentPage> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     // A freshly created tab can report a complete about:blank document before navigation.
@@ -805,7 +877,8 @@ export async function waitForLoad(
       recoverCommandFailure(error, undefined),
     );
     if (page?.readyState === "complete" && (!skipInitialBlank || page.url !== "about:blank"))
-      return;
-    await new Promise((resolve) => setTimeout(resolve, 150));
+      return page;
+    await delay(Math.min(100, Math.max(1, deadline - Date.now())));
   }
+  return await currentPage(link, tabId);
 }

@@ -121,6 +121,7 @@ import { makeAgentGatewayAutomationTools } from "../automationTools.ts";
 import { makeConnectorTools } from "../connectorTools.ts";
 import { McpConnectors } from "../../mcpConnectors/Services/McpConnectors.ts";
 import { makeAgentGatewayBrowserTools } from "../browserTools.ts";
+import { makeBrowseTool } from "../browseTool.ts";
 import { makeBrowserExtensionTools } from "../browserExtensionTools.ts";
 import { makeAgentGatewayComputerBrowserTools } from "../computerBrowserTools.ts";
 import { computerApprovalDisplayArgs } from "../computerApprovalDisplay.ts";
@@ -1960,6 +1961,7 @@ export const makeAgentGateway = Effect.gen(function* () {
       ...automationTools,
       ...connectorTools,
       ...browserTools,
+      makeBrowseTool(browserTools, browserExtensionTools),
       ...browserExtensionTools,
       ...kanbanTools,
       // Same switch as the todo.* RPCs: a build without Tasks offers agents no to-do tools.

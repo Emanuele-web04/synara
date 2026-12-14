@@ -196,7 +196,9 @@ export class BrowserExtensionHost {
     if (!controller)
       throw new BrowserExtensionError("ExtensionNotConnected", "The relay did not start.");
     const args = input.arguments;
+    const actionSignal = AbortSignal.any([signal, AbortSignal.timeout(Math.floor(remainingMs))]);
     const context: BrowserExtensionContext = {
+      signal: actionSignal,
       ...(input.threadId ? { threadId: input.threadId } : {}),
       ...(input.workspaceRoot ? { workspaceRoot: input.workspaceRoot } : {}),
     };
@@ -204,9 +206,13 @@ export class BrowserExtensionHost {
       switch (input.name) {
         case "synara_browser_status":
           return controller.status(context);
-        case "synara_browser_open":
-          return await controller.open(
+        case "synara_browser_open": {
+          const tab = await controller.open(
             {
+              profileId:
+                args.profileId === undefined
+                  ? undefined
+                  : (stringArgument(args, "profileId")?.trim() ?? ""),
               id: args.id === undefined ? undefined : (stringArgument(args, "id")?.trim() ?? ""),
               url: stringArgument(args, "url"),
               group: stringArgument(args, "group"),
@@ -214,6 +220,18 @@ export class BrowserExtensionHost {
             },
             context,
           );
+          if (args.read !== true) return tab;
+          actionSignal.throwIfAborted();
+          // A failed first read must not cause the caller to retry an already committed open.
+          try {
+            return { ...tab, ...(await controller.read({ tabId: tab.tabId }, context)) };
+          } catch (error) {
+            actionSignal.throwIfAborted();
+            if (error instanceof BrowserExtensionError && error.code !== "BrowserActionFailed")
+              throw error;
+            return { ...tab, readError: "Tab opened. Call synara_browser_read with this tabId." };
+          }
+        }
         case "synara_browser_navigate":
         case "synara_browser_back":
         case "synara_browser_forward":
@@ -222,12 +240,12 @@ export class BrowserExtensionHost {
           if (tabId === undefined || tabId < 1 || !Number.isSafeInteger(tabId)) {
             throw new BrowserExtensionError("TabNotFound", "Name the existing tab to navigate.");
           }
-          const navigationSignal = AbortSignal.any([signal, AbortSignal.timeout(remainingMs)]);
+
           if (input.name === "synara_browser_navigate") {
             const url = stringArgument(args, "url")?.trim();
             if (!url)
               throw new BrowserExtensionError("BrowserActionFailed", "Supply a URL.", tabId);
-            return await controller.navigate({ tabId, url }, context, navigationSignal);
+            return await controller.navigate({ tabId, url }, context, actionSignal);
           }
           const action = (
             {
@@ -236,18 +254,22 @@ export class BrowserExtensionHost {
               synara_browser_reload: "reload",
             } as const
           )[input.name];
-          return await controller.navigate({ tabId, action }, context, navigationSignal);
+          return await controller.navigate({ tabId, action }, context, actionSignal);
         }
         case "synara_browser_read":
           return await controller.read(
             {
               tabId: numberArgument(args, "tabId"),
               textLimit: numberArgument(args, "textLimit"),
+              textOffset: numberArgument(args, "textOffset"),
+              elementOffset: numberArgument(args, "elementOffset"),
               elementLimit: numberArgument(args, "elementLimit"),
             },
             context,
           );
         case "synara_browser_wait":
+        case "synara_browser_hover":
+        case "synara_browser_scroll":
         case "synara_browser_select":
         case "synara_browser_press":
         case "synara_browser_drag": {
@@ -255,31 +277,65 @@ export class BrowserExtensionHost {
           if (tabId === undefined || tabId < 1 || !Number.isSafeInteger(tabId)) {
             throw new BrowserExtensionError("TabNotFound", "Name the existing tab to act on.");
           }
-          const actionSignal = AbortSignal.any([signal, AbortSignal.timeout(remainingMs)]);
+
           if (input.name === "synara_browser_wait") {
             const text = stringArgument(args, "text");
             const selector = stringArgument(args, "selector");
             const timeoutMs =
               args.timeoutMs === undefined ? 10_000 : numberArgument(args, "timeoutMs");
-            if (!!text === !!selector || !timeoutMs || timeoutMs < 100 || timeoutMs > 30_000) {
+            const url = stringArgument(args, "url");
+            const target = url ? URL.parse(url) : undefined;
+            if (
+              [text, selector, url].filter(Boolean).length !== 1 ||
+              (url &&
+                (!target ||
+                  !["http:", "https:"].includes(target.protocol) ||
+                  target.username ||
+                  target.password)) ||
+              !timeoutMs ||
+              timeoutMs < 100 ||
+              timeoutMs > 30_000
+            ) {
               throw new BrowserExtensionError(
                 "BrowserActionFailed",
-                "Supply either text or a selector, and a timeout between 100 and 30000 ms.",
+                "Supply one of text, selector or an exact HTTP(S) URL without credentials, and a timeout between 100 and 30000 ms.",
                 tabId,
               );
             }
             return await controller.read(
-              { tabId, waitFor: { text, selector, timeoutMs, signal: actionSignal } },
+              {
+                tabId,
+                waitFor: { text, selector, url: target?.href, timeoutMs, signal: actionSignal },
+              },
               context,
             );
           }
           const ref = stringArgument(args, "ref");
+          if (input.name === "synara_browser_scroll") {
+            const deltaY = numberArgument(args, "deltaY");
+            if (!deltaY || Math.abs(deltaY) > 10000 || (args.ref !== undefined && !ref)) {
+              throw new BrowserExtensionError(
+                "BrowserActionFailed",
+                "Supply a nonzero scroll delta between -10000 and 10000 and optionally a ref.",
+                tabId,
+              );
+            }
+            return await controller.act(
+              tabId,
+              ref ?? "",
+              { kind: "scroll", deltaY },
+              context,
+              actionSignal,
+            );
+          }
           if (!ref)
             throw new BrowserExtensionError(
               "BrowserActionFailed",
               "Use a ref from synara_browser_read.",
               tabId,
             );
+          if (input.name === "synara_browser_hover")
+            return await controller.act(tabId, ref, { kind: "hover" }, context, actionSignal);
           if (input.name === "synara_browser_select" && typeof args.value === "string") {
             return await controller.act(
               tabId,
@@ -318,9 +374,10 @@ export class BrowserExtensionHost {
             context,
           );
         case "synara_browser_upload_file": {
-          const paths = Array.isArray(args.paths)
-            ? args.paths.filter((path): path is string => typeof path === "string")
-            : [];
+          const paths =
+            Array.isArray(args.paths) && args.paths.every((path) => typeof path === "string")
+              ? args.paths
+              : [];
           return await controller.upload(
             {
               tabId: numberArgument(args, "tabId"),

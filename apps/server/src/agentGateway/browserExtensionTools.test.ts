@@ -6,7 +6,7 @@
 
 import { ThreadId } from "@synara/contracts";
 import { Effect } from "effect";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi, beforeEach } from "vitest";
 
 import type {
   BrowserAutomationHostShape,
@@ -18,14 +18,28 @@ import {
   isBrowserExtensionEnabled,
 } from "../browserExtensionAccess.ts";
 import { registerProEntitlement, type ProEntitlement } from "../proEntitlementRegistry.ts";
+import { makeBrowseTool } from "./browseTool.ts";
+import { makeAgentGatewayBrowserTools } from "./browserTools.ts";
 import { makeBrowserExtensionTools } from "./browserExtensionTools.ts";
 import type { ToolContext } from "./toolRuntime.ts";
 
-const context = {
+const context: ToolContext = {
+  principal: {
+    kind: "provider-session",
+    sessionKey: "session-key",
+    threadId: "thread-1",
+    provider: "codex",
+    turnId: "turn-1",
+  },
+  callerThreadLabel: null,
+  callerCapabilities: new Set(["browser:control"]),
+  assertCallerTurnActive: () => Effect.void,
   callerSessionKey: "session-key",
   callerThreadId: "thread-1",
   callerProvider: "codex",
-} as unknown as ToolContext;
+  callerTurnId: "turn-1",
+  jsonRpcRequestId: 1,
+};
 
 function pro(entitlement: ProEntitlement): void {
   registerProEntitlement({
@@ -47,9 +61,13 @@ function host(calls: BrowserExtensionHostCall[]): BrowserAutomationHostShape {
   };
 }
 
+beforeEach(() => {
+  vi.stubEnv(BROWSER_EXTENSION_OPT_IN_ENV, undefined);
+});
 afterEach(() => {
   registerProEntitlement(undefined);
-  delete process.env[BROWSER_EXTENSION_OPT_IN_ENV];
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
 });
 
 describe("Synara Browser entitlement", () => {
@@ -87,7 +105,7 @@ describe("Synara Browser entitlement", () => {
   });
 
   it("lets a development host opt in without an account", () => {
-    process.env[BROWSER_EXTENSION_OPT_IN_ENV] = "1";
+    vi.stubEnv(BROWSER_EXTENSION_OPT_IN_ENV, "1");
     expect(isBrowserExtensionEnabled()).toBe(true);
     const tools = makeBrowserExtensionTools(host([]));
     for (const tool of tools) expect(tool.unavailable?.() ?? null).toBeNull();
@@ -125,5 +143,119 @@ describe("Synara Browser entitlement", () => {
     );
     expect(result.isError).toBe(true);
     expect(String((result.content[0] as { text: string }).text)).toContain("desktop app");
+  });
+});
+
+describe("synara_browse", () => {
+  function setup(failure?: BrowserHostRpcError) {
+    const execute = vi.fn<BrowserAutomationHostShape["execute"]>((call) =>
+      Effect.succeed({
+        tabId: "11111111-1111-4111-8111-111111111111",
+        finalUrl: call.arguments.url,
+        redirects: [],
+        loadState: "domcontentloaded",
+        disposition: "created",
+      }),
+    );
+    const executeExtension = vi.fn<NonNullable<BrowserAutomationHostShape["executeExtension"]>>(
+      () => (failure ? Effect.fail(failure) : Effect.succeed({ tabId: 7, text: "Private page" })),
+    );
+    const runtime = { available: true, execute, executeExtension };
+    const resolveWorkspaceRoot = vi.fn(() => Effect.succeed("/workspace"));
+    const tool = makeBrowseTool(
+      makeAgentGatewayBrowserTools(runtime),
+      makeBrowserExtensionTools(runtime, { resolveWorkspaceRoot }),
+    );
+    const browse = (args: Record<string, unknown>) =>
+      Effect.runPromise(tool.handler(args, context));
+    return { tool, browse, execute, executeExtension, resolveWorkspaceRoot };
+  }
+
+  it("retains the active turn, browser capability and live entitlement checks", () => {
+    const { tool } = setup();
+    expect(tool.requiresActiveTurn).toBe(true);
+    expect(tool.requiredCapability).toBe("browser:control");
+    pro({ pro: false, reason: "not-subscribed", validUntil: null });
+    expect(tool.unavailable?.()?.code).toBe("browser_extension_pro_required");
+    pro({ pro: true, reason: "pro", validUntil: null });
+    expect(tool.unavailable?.()).toBeNull();
+  });
+  it.each([
+    "http://example.org/",
+    "https://localhost:8080/",
+    "https://app.localhost./",
+    "https://[::1]/",
+    "https://[::ffff:127.0.0.1]/",
+    "https://127.1/",
+    "https://10.1.2.3/",
+    "https://app.test/",
+    "https://dev.internal/",
+    "https://printer/",
+  ])("keeps %s in Synara", async (url) => {
+    const { browse, execute, executeExtension } = setup();
+    expect((await browse({ url })).structuredContent).toMatchObject({
+      browser: "in-app",
+      tools: "browser_*",
+    });
+    expect(execute).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ name: "browser_open", threadId: context.callerThreadId }),
+    );
+    expect(executeExtension).not.toHaveBeenCalled();
+  });
+  it.each([
+    "https://example.org/",
+    "https://localhost.example.org/",
+    "https://[2606:4700:4700::1111]/",
+  ])("opens and reads %s in one paired call", async (url) => {
+    const { browse, execute, executeExtension, resolveWorkspaceRoot } = setup();
+    const result = await browse({ url });
+    expect(result.structuredContent).toMatchObject({
+      browser: "paired",
+      tools: "synara_browser_*",
+      text: "Private page",
+      tabId: 7,
+    });
+    expect(JSON.stringify(result.content)).not.toContain("Private page");
+    expect(executeExtension).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        threadId: context.callerThreadId,
+        name: "synara_browser_open",
+        arguments: { url, read: true },
+      }),
+    );
+    expect(execute).not.toHaveBeenCalled();
+    expect(resolveWorkspaceRoot).not.toHaveBeenCalled();
+  });
+  it("honors both explicit choices", async () => {
+    const { browse } = setup();
+    expect(
+      (await browse({ url: "https://example.org/", browser: "in-app" })).structuredContent?.browser,
+    ).toBe("in-app");
+    expect(
+      (await browse({ url: "http://localhost/", browser: "paired" })).structuredContent?.browser,
+    ).toBe("paired");
+  });
+  it.each(["SiteBlocked", "ExtensionNotConnected", "HandoffRequired"])(
+    "does not retry in a different browser after %s",
+    async (code) => {
+      const { browse, execute, executeExtension } = setup(
+        new BrowserHostRpcError("remote", "refused", { code }),
+      );
+      expect((await browse({ url: "https://example.org/" })).isError).toBe(true);
+      expect(executeExtension).toHaveBeenCalledOnce();
+      expect(execute).not.toHaveBeenCalled();
+    },
+  );
+  it.each([
+    { url: "file:///tmp/file" },
+    { url: "https://user:pass@example.org/" },
+    { url: "https://example.org/", browser: "unknown" },
+    { url: "https://example.org/", tabId: 1 },
+    {},
+  ])("rejects invalid input before either host", async (args) => {
+    const { browse, execute, executeExtension } = setup();
+    expect((await browse(args)).isError).toBe(true);
+    expect(execute).not.toHaveBeenCalled();
+    expect(executeExtension).not.toHaveBeenCalled();
   });
 });

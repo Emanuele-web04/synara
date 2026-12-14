@@ -102,7 +102,6 @@ export class FakeBrowser {
   readonly attached = new Set<number>();
   /** Tabs a handoff released: the worker still refuses CDP on them. */
   readonly handedOff = new Set<number>();
-  readonly downloadsArmed = new Set<number>();
   /** What the page's file input holds after an attach. */
   attachedFiles: string[] = [];
   /** Requests the tab made, as the worker would summarise them. */
@@ -114,6 +113,7 @@ export class FakeBrowser {
   authenticated = false;
   closeCode: number | undefined;
   nextTabId = 100;
+  mainFrameId = "frame-1";
   readonly tabUrls = new Map<number, string>();
   readonly pendingTabUrls = new Map<number, string>();
   readonly redirects = new Map<string, string>();
@@ -329,7 +329,9 @@ export class FakeBrowser {
         if (this.handedOff.has(tabId)) {
           return { __error: "The tab is with the person." };
         }
-        if (cdp === "Page.getFrameTree") return { frameTree: { frame: { id: "frame-1" } } };
+        if (cdp === "Page.getFrameTree") return { frameTree: { frame: { id: this.mainFrameId } } };
+        if (cdp === "Page.createIsolatedWorld" && cdpParams.frameId !== this.mainFrameId)
+          return { __error: "No frame for given id found" };
         if (cdp === "Page.createIsolatedWorld") return { executionContextId: 1 };
         if (cdp === "Runtime.evaluate") {
           const expression = String(
@@ -343,7 +345,7 @@ export class FakeBrowser {
             return { result: { value: { names: this.attachedFiles } } };
           return { result: { value: PAGE } };
         }
-        if (cdp === "Page.setFileInputFiles") {
+        if (cdp === "DOM.setFileInputFiles") {
           const files = (params.params as { files?: unknown } | undefined)?.files;
           this.attachedFiles = Array.isArray(files)
             ? files.map((file) => String(file).split("/").pop() ?? "")
@@ -392,12 +394,6 @@ export class FakeBrowser {
         return {
           requests: relatedRequests(this.requests, params),
         };
-      case "downloads.arm":
-        if (tabId !== undefined) this.downloadsArmed.add(tabId);
-        return {};
-      case "downloads.disarm":
-        if (tabId !== undefined) this.downloadsArmed.delete(tabId);
-        return {};
       case "pageStatus.set":
         // A terminal card is a notice, not a live request: only `waiting` holds an overlay.
         if (tabId !== undefined) {
@@ -416,16 +412,15 @@ export class FakeBrowser {
 
   /** Emits the two download events Chrome sends for one finished file. */
   startDownload(tabId: number, file: { name: string; path: string; bytes?: number }): void {
-    if (!this.downloadsArmed.has(tabId)) return;
     const guid = `guid-${this.nextTabId}-${file.name}`;
     this.emit("debugger.event", {
       tabId,
-      method: "Browser.downloadWillBegin",
+      method: "Page.downloadWillBegin",
       params: { guid, url: "https://example.test/private-token", suggestedFilename: file.name },
     });
     this.emit("debugger.event", {
       tabId,
-      method: "Browser.downloadProgress",
+      method: "Page.downloadProgress",
       params: {
         guid,
         state: "completed",

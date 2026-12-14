@@ -201,6 +201,8 @@ describe("createDesktopPlatformBuildConfig", () => {
     assert.ok(config.files?.includes(MAC_WINDOW_MATERIAL_ADDON_ASAR_EXCLUSION));
     assert.ok(config.files?.includes("!apps/desktop/resources/cua-driver/**"));
     assert.ok(config.files?.includes("!apps/desktop/prod-resources/cua-driver/**"));
+    assert.ok(config.extraResources?.some((resource) => resource.to === "browser-extension"));
+    assert.ok(config.files?.includes("!apps/desktop/dist-electron/browser-extension/**"));
     assert.deepStrictEqual(config.extraFiles, [
       {
         from: "apps/desktop/resources/cua-driver",
@@ -311,6 +313,7 @@ describe("createDesktopPlatformBuildConfig", () => {
     assert.equal(linux.extraFiles, undefined);
     assert.deepStrictEqual(linux.extraResources, [
       { from: "apps/desktop/resources/cloudflared", to: "cloudflared" },
+      { from: "apps/desktop/dist-electron/browser-extension", to: "browser-extension" },
       { from: "apps/desktop/resources/cua-driver", to: "cua-driver" },
     ]);
     assert.ok(linux.files?.includes("!apps/desktop/resources/cua-driver/**"));
@@ -332,6 +335,7 @@ describe("createDesktopPlatformBuildConfig", () => {
     assert.equal(win.extraFiles, undefined);
     assert.deepStrictEqual(win.extraResources, [
       { from: "apps/desktop/resources/cloudflared", to: "cloudflared" },
+      { from: "apps/desktop/dist-electron/browser-extension", to: "browser-extension" },
     ]);
     assert.deepStrictEqual(win.asarUnpack, ["node_modules/node-pty/**"]);
     assert.equal(WINDOWS_INSTALLER_GUID, "368107a8-afe6-5db5-ab3b-d4f331684868");

@@ -15,6 +15,9 @@ const required = [
   "apps/server/dist/runtimeDependencySmoke.mjs",
   "apps/server/dist/languageWorker.mjs",
   "apps/server/dist/editorDiscoveryWorker.mjs",
+  ...["manifest.json", "background.js", "options.js", "options.html", "NOTICE"].map(
+    (name) => `apps/desktop/dist-electron/browser-extension/${name}`,
+  ),
   "apps/server/dist/client/index.html",
   "apps/server/dist/device-helper/build.sh",
 ];

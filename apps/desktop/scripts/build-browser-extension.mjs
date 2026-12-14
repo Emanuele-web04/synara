@@ -1,5 +1,5 @@
 // FILE: scripts/build-browser-extension.mjs
-// Purpose: Bundles the Synara Browser MV3 extension into dist-browser-extension,
+// Purpose: Bundles the Synara Browser MV3 extension into dist-electron/browser-extension,
 //          ready to load unpacked for development. Builds with the repo's own Bun,
 //          so no extra bundler ships for one small worker.
 // Layer: Desktop build script
@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "..");
 const source = path.join(root, "extension");
-const out = path.join(root, "dist-browser-extension");
+const out = path.join(root, "dist-electron/browser-extension");
 
 fs.rmSync(out, { recursive: true, force: true });
 fs.mkdirSync(out, { recursive: true });

@@ -92,7 +92,7 @@ const INTERESTING = new Set([
   "Input.insertText",
   "Input.dispatchKeyEvent",
   "Input.dispatchMouseEvent",
-  "Page.setFileInputFiles",
+  "DOM.setFileInputFiles",
   "Page.captureScreenshot",
 ]);
 

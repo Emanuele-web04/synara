@@ -40,17 +40,20 @@ function asRecord(value: unknown): Record<string, unknown> {
 /**
  * A URL is the only part of the request the agent may see. Query values that name
  * a credential, and values long enough to be one, are replaced; the fragment is
- * dropped, and an unparsable URL is truncated rather than passed through.
+ * dropped along with user information. Only web URLs are returned.
  */
 export function redactUrl(raw: string): string {
   let parsed: URL;
   try {
     parsed = new URL(raw);
   } catch {
-    return raw.slice(0, 200);
+    return REDACTED;
   }
-  for (const key of [...parsed.searchParams.keys()]) {
-    const value = parsed.searchParams.get(key) ?? "";
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return REDACTED;
+  parsed.username = "";
+  parsed.password = "";
+  // Iterate over a copy because set() removes duplicates from the live iterator.
+  for (const [key, value] of new URLSearchParams(parsed.searchParams)) {
     if (TOKEN_KEY.test(key) || value.length >= LONG_VALUE) parsed.searchParams.set(key, REDACTED);
   }
   parsed.hash = "";
