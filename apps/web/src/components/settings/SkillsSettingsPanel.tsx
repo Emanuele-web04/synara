@@ -11,6 +11,7 @@ import { PROVIDER_DISPLAY_NAMES, type ServerSettings } from "@synara/contracts";
 import { disabledSkillNameSets, setSkillNamesDisabled } from "@synara/shared/skills";
 
 import { ensureNativeApi } from "~/nativeApi";
+import { settleAttempt } from "~/lib/settle";
 import { useStore } from "~/store";
 import { useFocusedChatContext } from "~/focusedChatContext";
 import { readWorkspaceFrame } from "~/lib/hosts/workspaceFrame";
@@ -146,35 +147,37 @@ export function SkillsSettingsPanel() {
     const latest = queryClient.getQueryData<ServerSettings>(serverQueryKeys.settings()) ?? settings;
     const cwd = scopeCwd;
     setUpdatingVisibility(true);
-    try {
-      if (scope === "project" && !cwd)
-        throw new Error(t("settings:skillsManager_scopeProjectHint"));
-      const current = cwd ? (latest.skills.projectDisabled[cwd] ?? []) : latest.skills.disabled;
-      const names = setSkillNamesDisabled(
-        current,
-        entries.map((entry) => entry.name),
-        !checked,
-      );
-      const next = await ensureNativeApi().server.updateSettings({
-        skills: {
-          ...latest.skills,
-          ...(cwd
-            ? { projectDisabled: { ...latest.skills.projectDisabled, [cwd]: names } }
-            : { disabled: names }),
-        },
-      });
-      queryClient.setQueryData(serverQueryKeys.settings(), next);
-      await invalidateSkillsQueries(queryClient);
-      setSelection(null);
-    } catch (cause) {
-      toastManager.add({
-        type: "error",
-        title: t("settings:skillsManager_toggleFailed"),
-        description: skillMutationErrorMessage(cause),
-      });
-    } finally {
-      setUpdatingVisibility(false);
-    }
+    await settleAttempt(
+      async () => {
+        if (scope === "project" && !cwd)
+          throw new Error(t("settings:skillsManager_scopeProjectHint"));
+        const current = cwd ? (latest.skills.projectDisabled[cwd] ?? []) : latest.skills.disabled;
+        const names = setSkillNamesDisabled(
+          current,
+          entries.map((entry) => entry.name),
+          !checked,
+        );
+        const next = await ensureNativeApi().server.updateSettings({
+          skills: {
+            ...latest.skills,
+            ...(cwd
+              ? { projectDisabled: { ...latest.skills.projectDisabled, [cwd]: names } }
+              : { disabled: names }),
+          },
+        });
+        queryClient.setQueryData(serverQueryKeys.settings(), next);
+        await invalidateSkillsQueries(queryClient);
+        setSelection(null);
+      },
+      (cause) => {
+        toastManager.add({
+          type: "error",
+          title: t("settings:skillsManager_toggleFailed"),
+          description: skillMutationErrorMessage(cause),
+        });
+      },
+      () => setUpdatingVisibility(false),
+    );
   };
 
   const targetForEntry = (entry: SkillEntryView) => {
@@ -775,7 +778,6 @@ export function SkillsSettingsPanel() {
 
       {importOpen && (
         <SkillImportDialog
-          open={importOpen}
           scope={scope}
           projectName={projectName}
           onOpenChange={setImportOpen}
@@ -783,14 +785,13 @@ export function SkillsSettingsPanel() {
         />
       )}
 
-      <SkillDeleteDialog
-        entry={deleteEntry}
-        open={deleteEntry !== null}
-        onOpenChange={(open) => {
-          if (!open) setDeleteEntry(null);
-        }}
-        onDelete={handleDelete}
-      />
+      {deleteEntry && (
+        <SkillDeleteDialog
+          entry={deleteEntry}
+          onClose={() => setDeleteEntry(null)}
+          onDelete={handleDelete}
+        />
+      )}
     </div>
   );
 }

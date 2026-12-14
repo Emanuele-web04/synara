@@ -2,7 +2,7 @@
 // Purpose: Import a local skill folder into the portable or project library.
 // Layer: Settings UI components
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import type { SkillScope } from "@synara/contracts";
 
@@ -22,10 +22,9 @@ import {
 } from "~/components/ui/dialog";
 import { Input } from "~/components/ui/input";
 import { useTranslation } from "~/i18n";
-import { skillMutationErrorMessage, importSkillFolderName } from "~/lib/skillsReactQuery";
+import { importSkillFolderName, useSkillSubmission } from "~/lib/skillsReactQuery";
 
 export function SkillImportDialog(props: {
-  readonly open: boolean;
   readonly scope: SkillScope;
   readonly projectName: string | null;
   readonly onOpenChange: (open: boolean) => void;
@@ -40,21 +39,11 @@ export function SkillImportDialog(props: {
   const [customName, setCustomName] = useState<string | null>(null);
   const folderName = customName ?? importSkillFolderName(sourcePath);
   const [overwrite, setOverwrite] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
+  const { saving, error, setError, submit } = useSkillSubmission();
   const canBrowse =
     typeof window !== "undefined" &&
     Boolean(window.desktopBridge?.pickFolder) &&
     !readWorkspaceFrame();
-
-  useEffect(() => {
-    if (!props.open) return;
-    setSourcePath("");
-    setCustomName(null);
-    setOverwrite(false);
-    setError(null);
-    setSaving(false);
-  }, [props.open]);
 
   const browse = async () => {
     const picked = await ensureNativeApi()
@@ -69,7 +58,7 @@ export function SkillImportDialog(props: {
     }
   };
 
-  const submit = async () => {
+  const importFolder = () => {
     const trimmed = sourcePath.trim();
     const targetName = folderName.trim();
     if (trimmed.length === 0) {
@@ -80,21 +69,15 @@ export function SkillImportDialog(props: {
       setError(t("settings:skillsManager_importNameRequired"));
       return;
     }
-    setSaving(true);
-    setError(null);
-    try {
+    return submit(async () => {
       await props.onImport({ sourcePath: trimmed, folderName: targetName, overwrite });
       props.onOpenChange(false);
-    } catch (cause) {
-      setError(skillMutationErrorMessage(cause));
-    } finally {
-      setSaving(false);
-    }
+    });
   };
 
   return (
     <Dialog
-      open={props.open}
+      open
       onOpenChange={(open) => {
         if (!saving) props.onOpenChange(open);
       }}
@@ -187,7 +170,7 @@ export function SkillImportDialog(props: {
           <Button variant="outline" onClick={() => props.onOpenChange(false)} disabled={saving}>
             {t("common:form_cancel")}
           </Button>
-          <Button onClick={submit} disabled={saving || sourcePath.trim().length === 0}>
+          <Button onClick={importFolder} disabled={saving || sourcePath.trim().length === 0}>
             {saving ? t("settings:skillsManager_importing") : t("settings:skillsManager_import")}
           </Button>
         </DialogFooter>

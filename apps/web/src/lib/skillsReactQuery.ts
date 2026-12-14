@@ -14,11 +14,12 @@ import type {
 } from "@synara/contracts";
 import { sanitizeUserFacingErrorMessage } from "@synara/shared/errorMessages";
 import { queryOptions, type QueryClient } from "@tanstack/react-query";
+import { useState } from "react";
 
 import { ensureNativeApi } from "~/nativeApi";
+import { settleAttempt } from "./settle";
 
-// `["provider-discovery", "skills"]` matches every per-provider skill list, and
-// `["provider-discovery", "skills-catalog"]` matches the settings catalog. Exact
+// Invalidate both the per-provider lists and the settings catalog.
 const LEGACY_SKILL_LIST_QUERY_KEY = ["provider-discovery", "skills"] as const;
 const LEGACY_SKILL_CATALOG_QUERY_KEY = ["provider-discovery", "skills-catalog"] as const;
 
@@ -191,6 +192,21 @@ function skillMutation<TInput, TResult>(
     await invalidateSkillsQueries(queryClient);
     return result;
   };
+}
+
+export function useSkillSubmission() {
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const submit = (task: () => Promise<void>) => {
+    setSaving(true);
+    setError(null);
+    return settleAttempt(
+      task,
+      (cause) => setError(skillMutationErrorMessage(cause)),
+      () => setSaving(false),
+    );
+  };
+  return { saving, error, setError, submit };
 }
 
 export const writeSkill = skillMutation((input: SkillWriteInput) =>

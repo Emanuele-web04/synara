@@ -8,7 +8,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { SkillScope } from "@synara/contracts";
 
 import { ensureNativeApi } from "~/nativeApi";
-import { skillMutationErrorMessage, skillContentQueryOptions } from "~/lib/skillsReactQuery";
+import { skillContentQueryOptions, useSkillSubmission } from "~/lib/skillsReactQuery";
 import { executionSessionStorage } from "~/lib/hosts/executionStorage";
 import { SettingsSegmentedControl, SettingsSelectControl } from "../SettingControls";
 import { SelectItem } from "~/components/ui/select";
@@ -88,8 +88,7 @@ export function SkillEditorDialog(props: {
   const [storageFailed, setStorageFailed] = useState(false);
   const dirty = Boolean(draft || name || description || instructions);
   const [showValidation, setShowValidation] = useState(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
+  const { saving, error: saveError, setError: setSaveError, submit: save } = useSkillSubmission();
   const pendingDraft = useRef<null | (() => void)>(null);
   const persist = useCallback(
     (discard = false) => {
@@ -184,13 +183,11 @@ export function SkillEditorDialog(props: {
       instructions: t("settings:skillsManager_handoffSteps"),
     },
   ];
-  const submit = async () => {
+  const submit = () => {
     if (!canSubmit) return;
     setShowValidation(true);
-    setSaveError(null);
-    if (validationError) return;
-    setSaving(true);
-    try {
+    if (validationError) return setSaveError(null);
+    return save(async () => {
       if (isEdit) {
         if (draft) await props.onSave(draft);
       } else {
@@ -198,11 +195,7 @@ export function SkillEditorDialog(props: {
       }
       persist(true);
       props.onOpenChange(false);
-    } catch (cause) {
-      setSaveError(skillMutationErrorMessage(cause));
-    } finally {
-      setSaving(false);
-    }
+    });
   };
 
   return (

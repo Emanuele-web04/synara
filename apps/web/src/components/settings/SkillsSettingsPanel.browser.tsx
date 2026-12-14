@@ -130,6 +130,9 @@ const api = {
       unavailable: 0,
     })),
     restore: vi.fn(async () => ({})),
+    delete: vi.fn(async () => {
+      throw new Error("Delete failed for this run.");
+    }),
     read: vi.fn(async (input?: { path: string }) => ({
       path: "/Users/test/.synara/skills/alpha/SKILL.md",
       directory: "/Users/test/.synara/skills/alpha",
@@ -444,6 +447,39 @@ it("applies one visibility update only to the current source results", async () 
     }),
   );
   expect(api.server.updateSettings).toHaveBeenCalledTimes(1);
+});
+
+it("clears a failed delete when opening the confirmation for another skill", async () => {
+  const alpha = inventory.entries[0]!;
+  const copy = alpha.copies[0]!;
+  const beta = {
+    ...copy,
+    id: "beta",
+    name: "beta",
+    directory: copy.directory.replace("alpha", "beta"),
+    path: copy.path.replace("alpha", "beta"),
+  };
+  api.skills.getInventory.mockResolvedValueOnce({
+    ...inventory,
+    entries: [
+      alpha,
+      { ...alpha, key: "beta", name: "beta", activeCopyId: beta.id, copies: [beta] },
+    ],
+  });
+  await page.viewport(1024, 900);
+  await render(<Harness />);
+  const actions = page.getByRole("button", { name: "Skill actions" });
+  const remove = page.getByRole("menuitem", { name: "Move to trash" });
+  await actions.nth(0).click();
+  await remove.click();
+  await page.getByRole("button", { name: "Move to trash" }).click();
+  const failure = page.getByText("Delete failed for this run.");
+  await expect.element(failure).toBeVisible();
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await actions.nth(1).click();
+  await remove.click();
+  await expect.element(page.getByText("Delete Beta?")).toBeVisible();
+  await expect.element(failure).not.toBeInTheDocument();
 });
 
 it("restores the original project target and refreshes trash", async () => {
