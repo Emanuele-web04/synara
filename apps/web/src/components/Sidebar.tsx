@@ -182,6 +182,11 @@ import {
 } from "../lib/utils";
 import { isOrdinarySpaceProject } from "../lib/spaces";
 import {
+  canMoveThreadToProject,
+  moveThreadToProject,
+  resolveMoveToProjectTargets,
+} from "../lib/moveThreadToProject";
+import {
   buildGitHubProjectProvisionRequest,
   recoverGitHubProjectRegistration,
   runProjectProvisionWithCancellationRecovery,
@@ -3853,6 +3858,19 @@ export default function Sidebar() {
     },
     [postGroupPickupMessage, t],
   );
+  const handleMoveThreadToProject = useCallback(
+    async (thread: Thread, targetProjectId: ProjectId) => {
+      const result = await moveThreadToProject({ threadId: thread.id, targetProjectId });
+      if (!result.ok) {
+        toastManager.add({
+          type: "error",
+          title: t("workspace:couldNotMoveTheThreadToTheProject"),
+          description: result.message || t("workspace:theThreadCouldNotBeMovedToThatProject"),
+        });
+      }
+    },
+    [t],
+  );
 
   const readRemoteHandoffChoices = useRemoteThreadHandoffMenu();
   const handleThreadContextMenu = useCallback(
@@ -3987,19 +4005,17 @@ export default function Sidebar() {
       });
       // Group actions only make sense for threads in ordinary (non-group)
       // projects; group threads, workers included, already belong to a group.
-      const canUseHubActions =
-        GROUPS_ON &&
-        !mayBelongToGroup({
-          threadId,
-          projectId: thread.projectId,
-          creationSource: thread.creationSource,
-          sourceThreadId: thread.sourceThreadId,
-          groupProjectIds: groupProjectIdSet,
-          summariesByProjectId,
-          coordinatorThreadIds,
-          membersLoaded,
-        }) &&
-        !thread.parentThreadId;
+      const threadMayBelongToGroup = mayBelongToGroup({
+        threadId,
+        projectId: thread.projectId,
+        creationSource: thread.creationSource,
+        sourceThreadId: thread.sourceThreadId,
+        groupProjectIds: groupProjectIdSet,
+        summariesByProjectId,
+        coordinatorThreadIds,
+        membersLoaded,
+      });
+      const canUseHubActions = GROUPS_ON && !threadMayBelongToGroup && !thread.parentThreadId;
       // Paused and archived groups can't run a coordinator turn, so they
       // aren't move targets — the server refuses the turn either way.
       const eligibleGroups = canUseHubActions
@@ -4036,6 +4052,37 @@ export default function Sidebar() {
             ],
           )
         : [];
+      const moveToProjectTargets = canMoveThreadToProject({
+        thread,
+        sourceProject: projects.find((project) => project.id === thread.projectId),
+        workspacePaths: { homeDir, chatWorkspaceRoot, studioWorkspaceRoot, groupsWorkspaceRoot },
+        isCoordinatorThread: coordinatorThreadIds.has(threadId),
+        mayBelongToGroup: threadMayBelongToGroup,
+      })
+        ? resolveMoveToProjectTargets({
+            projects: ordinarySpaceProjects,
+            currentProjectId: thread.projectId,
+            workspacePaths: {
+              homeDir,
+              chatWorkspaceRoot,
+              studioWorkspaceRoot,
+              groupsWorkspaceRoot,
+            },
+          })
+        : [];
+      const moveToProjectItems = contextMenuGroup(
+        {
+          id: "move-to-project",
+          label: t("common:moveTo"),
+          icon: THREAD_CONTEXT_MENU_ICONS.group,
+          separatorBefore: hubItems.length === 0,
+        },
+        moveToProjectTargets.map((project) => ({
+          id: `move-to-project:${project.id}`,
+          label: t("workspace:moveTo", { value0: resolveSidebarProjectRowLabel(project) }),
+          icon: THREAD_CONTEXT_MENU_ICONS.group,
+        })),
+      );
       const clicked = await api.contextMenu.show(
         [
           {
@@ -4135,6 +4182,7 @@ export default function Sidebar() {
             : []),
           ...extraItems,
           ...hubItems,
+          ...moveToProjectItems,
           // Subagent threads are archived and restored through their parent
           // (thread.archive cascades); archiving one alone would strand it with
           // no sidebar or Archived-panel row to restore it from.
@@ -4336,6 +4384,14 @@ export default function Sidebar() {
         }
         return;
       }
+      if (typeof clicked === "string" && clicked.startsWith("move-to-project:")) {
+        const targetProjectId = clicked.slice("move-to-project:".length);
+        const target = moveToProjectTargets.find((project) => project.id === targetProjectId);
+        if (target) {
+          await handleMoveThreadToProject(thread, target.id);
+        }
+        return;
+      }
       if (clicked === "fork:local" || clicked === "fork:worktree") {
         await forkThread(thread, clicked === "fork:worktree" ? "worktree" : "local");
         return;
@@ -4368,10 +4424,12 @@ export default function Sidebar() {
       handoffThread,
       membersLoaded,
       moveThreadToGroup,
+      handleMoveThreadToProject,
       handleMarkThreadUnread,
       navigate,
       nestChildThreads,
       openRenameThreadDialog,
+      ordinarySpaceProjects,
       pinnedThreadIdSet,
       projectCwdById,
       projects,
@@ -4387,6 +4445,10 @@ export default function Sidebar() {
       toggleThreadPinned,
       t,
       setSnoozeDialogThreadId,
+      homeDir,
+      chatWorkspaceRoot,
+      studioWorkspaceRoot,
+      groupsWorkspaceRoot,
     ],
   );
   // The open-thread tabs open this same menu for their thread, with their close rows added.

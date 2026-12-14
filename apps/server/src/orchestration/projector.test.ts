@@ -154,6 +154,31 @@ describe("orchestration projector", () => {
     expect(next.threads[0]?.latestTurn?.state).toBe("running");
   });
 
+  it("applies project moves from thread metadata events", async () => {
+    const before = await projectThreadCreated("2026-01-01T00:00:00Z");
+    const next = await Effect.runPromise(
+      projectEvent(
+        before,
+        makeEvent({
+          sequence: 2,
+          type: "thread.meta-updated",
+          aggregateKind: "thread",
+          aggregateId: "thread-1",
+          occurredAt: "2026-01-01T00:01:00Z",
+          commandId: "cmd-move-project",
+          payload: {
+            threadId: "thread-1",
+            projectId: "project-2",
+            updatedAt: "2026-01-01T00:01:00Z",
+          },
+        }),
+      ),
+    );
+
+    expect(next.threads[0]?.projectId).toBe("project-2");
+    expect(next.threads[0]?.updatedAt).toBe("2026-01-01T00:01:00Z");
+  });
+
   it.each([
     { commandId: "quit-resume-interrupt:thread-1", causationEventId: null },
     { commandId: "agent:probe:interrupt", causationEventId: null },
