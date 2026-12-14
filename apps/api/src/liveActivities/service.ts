@@ -279,46 +279,65 @@ export function createLiveActivityService(options: {
     );
   }
 
-  async function watches(
-    host: HostRecord,
-  ): Promise<readonly Pick<LiveActivitySource, "threadId" | "turnId">[]> {
-    const rows = await pool.query<{ source: LiveActivitySource }>(
-      `SELECT DISTINCT source FROM live_activities a,
-      LATERAL jsonb_array_elements(a.request->'sources') source
-      WHERE NOT a.ended AND a.expires_at>now() AND a.user_id=$1 AND a.org_id=$2 AND source->>'hostId'=$3 LIMIT 257`,
-      [host.ownerUserId, host.ownerOrgId, host.id],
-    );
-    if (rows.rows.length > 256) fail("Too many watched turns");
-    return rows.rows.map(({ source }) => ({ threadId: source.threadId, turnId: source.turnId }));
-  }
-
-  async function previewWatches(host: HostRecord): Promise<readonly CompletionPreviewWatch[]> {
-    const rows = await pool.query<{
+  async function watches(host: HostRecord) {
+    // One checkout and one snapshot. Keep the two limits independent: a
+    // notification may contribute both an ordinary turn and a preview.
+    type Turn = Pick<LiveActivitySource, "threadId" | "turnId">;
+    type PreviewRow = {
       id: string;
-      device_jkt: string;
+      jkt: string;
       source: LiveActivitySource;
       preview: CompletionPreviewRecipient;
-    }>(
-      `SELECT a.id,d.jkt AS device_jkt,a.request->'sources'->0 AS source,a.request->'preview' AS preview
-      FROM live_activities a
-      JOIN devices d ON d.id=a.device_id AND d.user_id=a.user_id AND d.revoked_at IS NULL
-      JOIN device_account_sessions s ON s.device_id=a.device_id AND s.user_id=a.user_id
-        AND s.session_id=a.session_id AND s.revoked_at IS NULL
-      WHERE NOT a.ended AND a.expires_at>now() AND a.user_id=$1 AND a.org_id=$2
-        AND a.delivery_kind='notification' AND a.request ? 'preview'
-        AND a.request->'sources'->0->>'hostId'=$3
-        AND a.request->'hostGenerations'->>$3=$4
-      ORDER BY a.created_at,a.id LIMIT 64`,
-      [host.ownerUserId, host.ownerOrgId, host.id, String(host.keyGeneration)],
-    );
-    return rows.rows.map(({ id, device_jkt, source, preview }) => ({
-      notificationId: id,
-      deviceJkt: device_jkt,
-      threadId: source.threadId,
-      turnId: source.turnId,
-      displayId: source.displayId,
-      preview,
-    }));
+    };
+    type WatchRow = (Turn & { recipients: null }) | { recipients: PreviewRow[] };
+    const { rows } = await pool.query<WatchRow>({
+      name: "synara-live-watches-v1",
+      text: `WITH active AS (
+        SELECT id, created_at, device_id, session_id, delivery_kind, request
+        FROM live_activities
+        WHERE NOT ended AND expires_at>now() AND user_id=$1 AND org_id=$2
+      ), turns AS (
+        SELECT DISTINCT source FROM active a,
+          LATERAL jsonb_array_elements(a.request->'sources') source
+        WHERE source->>'hostId'=$3
+        LIMIT 257
+      ), previews AS (
+        SELECT a.id, a.created_at, d.jkt, a.request->'sources'->0 AS source, a.request->'preview' AS preview
+        FROM active a
+        JOIN devices d ON d.id=a.device_id AND d.user_id=$1 AND d.revoked_at IS NULL
+        JOIN device_account_sessions s ON s.device_id=a.device_id AND s.user_id=$1
+          AND s.session_id=a.session_id AND s.revoked_at IS NULL
+        WHERE a.delivery_kind='notification' AND a.request ? 'preview'
+          AND a.request->'sources'->0->>'hostId'=$3
+          AND a.request->'hostGenerations'->>$3=$4
+        ORDER BY a.created_at,a.id LIMIT 64
+      )
+      SELECT source->>'threadId' AS "threadId",source->>'turnId' AS "turnId",
+        NULL::json AS recipients FROM turns
+      UNION ALL
+      SELECT NULL,NULL,json_agg(p ORDER BY p.created_at,p.id) FROM previews p HAVING count(*)>0`,
+      values: [host.ownerUserId, host.ownerOrgId, host.id, String(host.keyGeneration)],
+    });
+    const turns: Turn[] = [];
+    const previews: CompletionPreviewWatch[] = [];
+    for (const row of rows) {
+      if (row.recipients === null) {
+        if (turns.length === 256) fail("Too many watched turns");
+        turns.push({ threadId: row.threadId, turnId: row.turnId });
+      } else {
+        for (const { id, jkt, source, preview } of row.recipients) {
+          previews.push({
+            notificationId: id,
+            threadId: source.threadId,
+            turnId: source.turnId,
+            deviceJkt: jkt,
+            displayId: source.displayId,
+            preview,
+          });
+        }
+      }
+    }
+    return { turns, previews };
   }
 
   async function publish(host: HostRecord, snapshot: LiveActivityHostSnapshot) {
@@ -675,7 +694,6 @@ export function createLiveActivityService(options: {
     remove,
     removeNotifications,
     watches,
-    previewWatches,
     publish,
     flush,
     prune,

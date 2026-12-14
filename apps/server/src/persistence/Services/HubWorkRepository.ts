@@ -40,6 +40,9 @@ export interface HubWorkRepositoryShape {
   ) => Effect.Effect<HubWorkRecord | null, HubWorkRepositoryError>;
   readonly listQueuedProjects: () => Effect.Effect<readonly ProjectId[], HubWorkRepositoryError>;
   readonly listPendingProjects: () => Effect.Effect<readonly ProjectId[], HubWorkRepositoryError>;
+  readonly countActiveWorkersForTarget: (
+    targetProjectId: ProjectId,
+  ) => Effect.Effect<number, HubWorkRepositoryError>;
   readonly claimNext: (
     projectId: ProjectId,
   ) => Effect.Effect<HubWorkRecord | null, HubWorkRepositoryError>;

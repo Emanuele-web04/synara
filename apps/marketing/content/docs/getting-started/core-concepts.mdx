@@ -110,6 +110,18 @@ Synara supplies the shared workspace around it:
 
 Each task owns a provider session. Available models and controls can differ because Synara discovers capabilities from the installed runtime and account.
 
+## Websites and Artifacts
+
+Ask for a self-contained HTML page and open the preview in the right dock. Ask for revisions in chat or export HTML locally. No subscription is required for a local page.
+
+With Alto, choose **Make public** to create a private Artifact. You can also ask a supported agent for an HTML or React JSX Artifact. Select an element in the preview to send feedback about it. Close the sharing confirmation to keep the draft private.
+
+1. Choose **Share → Publish page** to upload the displayed revision. Anyone with the link can interact without signing in. The chat stays private.
+2. Edit privately, then choose **Update public page** to replace the shared revision at the same URL.
+3. Choose **Revoke link** before deleting the chat. Deleting the chat alone leaves the page online. Republishing creates a new URL.
+
+Include all scripts, styles and data in the page. External requests are blocked and visitor changes reset on reload. After Alto expires you can still sign in to export HTML or revoke a link. Hosting pauses after the grace period and resumes on renewal unless you revoked the link.
+
 ## Handoffs
 
 A [provider handoff](/docs/workflows/handoffs) lets another supported provider continue the same task and working environment using the context Synara passes to it.

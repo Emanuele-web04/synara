@@ -6,7 +6,17 @@ import {
   type ChatRecapServiceShape,
 } from "./chatRecaps/Services/ChatRecapService";
 import { MATES_UNAVAILABLE_MESSAGE } from "./mates/matesGate";
-import { designCanvasAccess, onDesignCanvasAccessChange } from "./designCanvasAccess";
+import { convertLocalWebsite } from "./agentGateway/artifactTools";
+import { inlineVisualActivityId, makeVisualInputs } from "./agentGateway/visualInputs";
+import {
+  artifactDeviceForSession,
+  artifactDeviceAllowed,
+  hasArtifactDevice,
+} from "./artifactSessions";
+import { previewWebsite } from "./websitePreview";
+import { artifactAccess, handleArtifactRequest } from "./artifacts";
+import { onProEntitlementChange } from "./proEntitlementRegistry";
+import { designCanvasAccess } from "./designCanvasAccess";
 import { makeCanvasRpcHandlers, projectExistsFrom } from "./wsCanvasRpc";
 import { AgentGateway } from "./agentGateway/Services/AgentGateway";
 import {
@@ -17,7 +27,7 @@ import {
 } from "./desktopUpdateRpc";
 import { QueuedTurnPromotionRepository } from "./persistence/Services/QueuedTurnPromotions";
 import { AutomationRepository } from "./persistence/Services/AutomationRepository";
-import { RemoteAgentResult } from "@synara/contracts";
+import { ALTO_ACCESS_ERROR_CODES, RemoteAgentResult } from "@synara/contracts";
 import { parseComputerInvocation } from "@synara/shared/computerInvocation";
 import { superviseHostConnections } from "./hostConnections/supervisor";
 import { remoteConnectionsUnavailableReason } from "./remoteFeaturePolicy";
@@ -128,6 +138,7 @@ import {
   deleteLibraryEntry,
   ensureLibraryRepo,
   listLibraryEntries,
+  searchLibraryEntries,
   normalizeLibraryRelativePath,
   renameLibraryEntry,
   resolveLibraryRoot,
@@ -166,6 +177,7 @@ import { ServerConfig, type ServerConfigShape } from "./config";
 import { realpathNearestExisting } from "./realpathNearestExisting";
 import { isGroupContainerKind } from "@synara/shared/projectContainers";
 import { workspaceRootsEqual } from "@synara/shared/threadWorkspace";
+import { resolveThreadWorkspaceState } from "@synara/shared/threadEnvironment";
 import { WORKSPACE_FILE_WRITE_CONFLICT_CODE } from "@synara/shared/workspaceFileWrite";
 import {
   LOCAL_PREVIEW_PATH_IS_DIRECTORY_CODE,
@@ -293,7 +305,11 @@ import { ThreadDiagnosticsQuery } from "./diagnostics/Services/ThreadDiagnostics
 import { makeOwnerThreadDiagnosticReader } from "./diagnostics/ownerThreadDiagnostics";
 import { OrchestrationEventStore } from "./persistence/Services/OrchestrationEventStore";
 import { ProviderRuntimeEventRepository } from "./persistence/Services/ProviderRuntimeEvents";
-import { requireUsageAnalyticsAccess, requireWsOwnerSession } from "./wsOwnerAuthorization";
+import {
+  requireUsageAnalyticsAccess,
+  requireWsOwnerSession,
+  withHubPausePermission,
+} from "./wsOwnerAuthorization";
 import {
   WsRequestAdmissionMiddleware,
   wsRequestAdmissionMiddlewareLayer,
@@ -317,7 +333,7 @@ import { HostConnectionRegistryService } from "./hostConnections/registry";
 import { makeHostConnectionsPort } from "./hostConnections/port";
 import { makeSshHostRuntime } from "./hostConnections/sshHostRuntime";
 import { version as serverVersion } from "../package.json" with { type: "json" };
-import { isOwnerRole, projectProviderStatusesForWsSession } from "./wsOwnerOnly";
+import { requireOwnerRole, isOwnerRole, projectProviderStatusesForWsSession } from "./wsOwnerOnly";
 import {
   negotiateWsCompatibility,
   parseWsNegotiateSearchParams,
@@ -494,16 +510,21 @@ export function toWsRpcError(cause: unknown, fallbackMessage: string) {
       cause,
     });
   }
-  if (
-    (cause instanceof MateServiceError || cause instanceof ChatRecapServiceError) &&
-    cause.code === "subscription-required"
-  ) {
-    return new WsRpcError({
-      message: cause.message,
-      code: "SUBSCRIPTION_REQUIRED",
-      retryable: false,
-      cause,
-    });
+  if (cause instanceof MateServiceError || cause instanceof ChatRecapServiceError) {
+    const { code, message } = cause;
+    if (
+      code === "subscription-required" ||
+      code === "sign-in-required" ||
+      code === "billing-pending" ||
+      code === "billing-unavailable"
+    ) {
+      return new WsRpcError({
+        message,
+        code: ALTO_ACCESS_ERROR_CODES[code],
+        retryable: code === "billing-pending" || code === "billing-unavailable",
+        cause,
+      });
+    }
   }
   // Missing projector cursors make the snapshot fence underivable. Mark the
   // failure non-retryable with its own code so clients surface a diagnosable
@@ -748,6 +769,35 @@ const makeWsRpcHandlersLayer = () =>
             return false;
           }
           return yield* providerService.prewarmDraftSession(threadId, startInput);
+        });
+
+      // A stopped runtime restarts with the origin its next turn would send. Only
+      // the server's project record names a worktree thread's main checkout.
+      const prewarmExistingThread = (threadId: ThreadId) =>
+        Effect.gen(function* () {
+          if (!providerService.prewarmSession) return false;
+          const thread = Option.getOrUndefined(
+            yield* projectionReadModelQuery
+              .getThreadShellById(threadId)
+              .pipe(Effect.catch(() => Effect.succeed(Option.none()))),
+          );
+          const inWorktree =
+            thread !== undefined &&
+            resolveThreadWorkspaceState({
+              envMode: thread.envMode,
+              worktreePath: thread.worktreePath,
+            }) === "worktree-ready";
+          const project = inWorktree
+            ? Option.getOrUndefined(
+                yield* projectionReadModelQuery
+                  .getProjectShellById(thread.projectId)
+                  .pipe(Effect.catch(() => Effect.succeed(Option.none()))),
+              )
+            : undefined;
+          return yield* providerService.prewarmSession({
+            threadId,
+            ...(project?.workspaceRoot ? { projectRoot: project.workspaceRoot } : {}),
+          });
         });
 
       const providerAdapterRegistry = yield* ProviderAdapterRegistry;
@@ -1251,7 +1301,20 @@ const makeWsRpcHandlersLayer = () =>
             ),
           ),
           designCanvas: designCanvasAccess(),
+          artifacts: { ...artifactAccess(), canManage: yield* hasArtifactDevice },
         };
+      });
+
+      const previewThreadWorkspace = Effect.fnUntraced(function* (threadId: ThreadId) {
+        const thread = yield* projectionReadModelQuery.getThreadShellById(threadId);
+        if (Option.isNone(thread)) {
+          return yield* new WsRpcError({ message: "Preview thread was not found." });
+        }
+        const project = yield* projectionReadModelQuery.getProjectShellById(thread.value.projectId);
+        return resolveThreadWorkspaceCwd({
+          thread: thread.value,
+          projects: Option.isSome(project) ? [project.value] : [],
+        });
       });
 
       const refreshGitStatusAfter = <A, E, R>(cwd: string, effect: Effect.Effect<A, E, R>) =>
@@ -1852,6 +1915,19 @@ const makeWsRpcHandlersLayer = () =>
                   message:
                     "Cross-computer handoff metadata and command IDs are reserved by the server.",
                 });
+              // Reserve server-owned Mates provenance prefixes at WS ingress so clients cannot
+              // forge delegation, report, recap, or card-activity identities.
+              if (
+                command.commandId.startsWith("mates:") ||
+                (command.type === "thread.turn.start" &&
+                  command.message.messageId.startsWith("mates:")) ||
+                (command.type === "thread.activity.append" &&
+                  command.activity.id.startsWith("mates:"))
+              ) {
+                return yield* new WsRpcError({
+                  message: "Mates command, message, and activity IDs are reserved by the server.",
+                });
+              }
               const principal = yield* CurrentManagedAttachmentPrincipal;
               if (
                 principal.ownerId.startsWith("remote-device:") &&
@@ -1955,6 +2031,42 @@ const makeWsRpcHandlersLayer = () =>
             checkpointDiffQuery.getFullThreadDiff(input),
             "Failed to load full thread diff",
           ),
+        [ORCHESTRATION_WS_METHODS.artifact]: (input) =>
+          artifactDeviceAllowed(input.scope).pipe(
+            Effect.flatMap((allowed) => (allowed ? Effect.void : requireOwnerRole)),
+            Effect.flatMap(() =>
+              input.action === "convert"
+                ? rpcEffect(
+                    convertLocalWebsite(
+                      makeVisualInputs(
+                        config.attachmentsDir,
+                        orchestrationEngine,
+                        projectionReadModelQuery,
+                      ),
+                      input,
+                    ),
+                    "Unable to make an artifact from this website.",
+                  )
+                : Effect.tryPromise({
+                    try: () =>
+                      handleArtifactRequest(input, config.attachmentsDir, accountSession, () =>
+                        Effect.runPromise(
+                          projectionReadModelQuery.listThreadWebsiteActivities(
+                            input.threadId,
+                            inlineVisualActivityId(input.revision),
+                          ),
+                        ),
+                      ),
+                    catch: (cause) =>
+                      cause instanceof WsRpcError
+                        ? cause
+                        : new WsRpcError({
+                            message: "Unable to load or share this artifact.",
+                            retryable: false,
+                          }),
+                  }),
+            ),
+          ),
         [ORCHESTRATION_WS_METHODS.getInlineVisual]: (input) =>
           inlineVisualsEnabled
             ? rpcEffect(
@@ -2015,18 +2127,22 @@ const makeWsRpcHandlersLayer = () =>
             "Failed to load provider delivery blockers",
           ),
         [ORCHESTRATION_WS_METHODS.prepareQuitResume]: (input) =>
-          rpcEffect(
-            // Gated as a whole (not just its dispatches) so the record can never be
-            // written while startup is still claiming the previous quit's record.
-            runtimeStartup.enqueueCommand(
-              prepareQuitResume({
-                request: input,
-                recordPath: config.quitResumeStatePath,
-                getReadModel: orchestrationEngine.getReadModel,
-                dispatch: dispatchOrchestrationCommand,
-              }),
+          requireWsOwnerSession.pipe(
+            Effect.andThen(() =>
+              rpcEffect(
+                // Gated as a whole (not just its dispatches) so the record can never be
+                // written while startup is still claiming the previous quit's record.
+                runtimeStartup.enqueueCommand(
+                  prepareQuitResume({
+                    request: input,
+                    recordPath: config.quitResumeStatePath,
+                    getReadModel: orchestrationEngine.getReadModel,
+                    dispatch: dispatchOrchestrationCommand,
+                  }),
+                ),
+                "Failed to prepare chats for resume after quit",
+              ),
             ),
-            "Failed to prepare chats for resume after quit",
           ),
         [ORCHESTRATION_WS_METHODS.reconcileProviderDelivery]: (input) =>
           rpcEffect(
@@ -2052,7 +2168,7 @@ const makeWsRpcHandlersLayer = () =>
             }),
             "Failed to reconcile provider delivery",
           ),
-        [ORCHESTRATION_WS_METHODS.subscribeShell]: (_, { clientId }) =>
+        [ORCHESTRATION_WS_METHODS.subscribeShell]: (input, { clientId }) =>
           streamAdmission.guard(
             clientId,
             { key: "orchestration.shell" },
@@ -2063,6 +2179,17 @@ const makeWsRpcHandlersLayer = () =>
                 streamKey: `${clientId}:orchestration.shell`,
                 tracker: resnapshotEscalationTracker,
               },
+              resumeFromSequence: input.afterSequence,
+              batchReplay: input.batchReplay,
+              emitEmptyBatchReplay: input.batchReplay === true,
+              validateReplaySuffix: (cursor, limit) =>
+                eventStore
+                  .hasCompleteShellReplaySuffix(cursor, limit)
+                  .pipe(
+                    Effect.mapError((cause) =>
+                      toWsRpcError(cause, "Failed to verify shell replay"),
+                    ),
+                  ),
               subscribeLive: orchestrationEngine.subscribeDomainEvents.pipe(
                 Effect.map((stream) => stream.pipe(Stream.filter(isShellRelevantEvent))),
               ),
@@ -2087,19 +2214,31 @@ const makeWsRpcHandlersLayer = () =>
                     ),
                   ),
             }).pipe(
-              Stream.mapEffect((item) =>
-                item.kind === "snapshot"
-                  ? Effect.succeed(
+              Stream.mapEffect((item) => {
+                if (item.kind === "snapshot") {
+                  return Effect.succeed(
+                    Option.some<OrchestrationShellStreamItem>({
+                      kind: "snapshot",
+                      snapshot: item.snapshot,
+                    }),
+                  );
+                }
+                if (item.kind === "event") {
+                  return toShellStreamEvent(item.event);
+                }
+                if (item.kind === "replay") {
+                  return Effect.forEach(item.events, toShellStreamEvent).pipe(
+                    Effect.map((resolved) =>
                       Option.some<OrchestrationShellStreamItem>({
-                        kind: "snapshot",
-                        snapshot: item.snapshot,
+                        kind: "replay",
+                        events: resolved.filter(Option.isSome).map((entry) => entry.value),
+                        highWaterSequence: item.highWaterSequence,
                       }),
-                    )
-                  : item.kind === "event"
-                    ? toShellStreamEvent(item.event)
-                    : // The shell stream never opts into batched replay.
-                      Effect.succeed(Option.none<OrchestrationShellStreamItem>()),
-              ),
+                    ),
+                  );
+                }
+                return Effect.succeed(Option.none<OrchestrationShellStreamItem>());
+              }),
               Stream.flatMap((item) =>
                 Option.isSome(item) ? Stream.succeed(item.value) : Stream.empty,
               ),
@@ -2167,6 +2306,25 @@ const makeWsRpcHandlersLayer = () =>
                 label: "orchestration.thread-detail",
                 onDroppedEvents: (report) => recordThreadStreamOverflow(input.threadId, report),
               },
+              ...(input.progressiveSnapshot === true &&
+              input.afterSequence === undefined &&
+              projectionReadModelQuery.getThreadDetailPreviewById
+                ? {
+                    preview: projectionReadModelQuery
+                      .getThreadDetailPreviewById(input.threadId)
+                      .pipe(
+                        Effect.map(
+                          Option.map((detail) => ({
+                            detail: Option.some(detail),
+                            snapshotSequence: detail.snapshotSequence,
+                          })),
+                        ),
+                        Effect.mapError((cause) =>
+                          toWsRpcError(cause, "Failed to load thread preview snapshot"),
+                        ),
+                      ),
+                  }
+                : {}),
               snapshot: loadThreadDetailSnapshotWithBootstrapWait(input.threadId).pipe(
                 Effect.flatMap(
                   Option.match({
@@ -2227,6 +2385,11 @@ const makeWsRpcHandlersLayer = () =>
                             return { kind: "event", event: item.event };
                           case "replay":
                             return { kind: "replay", events: item.events };
+                          case "preview":
+                            return {
+                              kind: "preview",
+                              snapshot: Option.getOrThrow(item.snapshot.detail),
+                            };
                           case "snapshot":
                             return {
                               kind: "snapshot",
@@ -2333,17 +2496,7 @@ const makeWsRpcHandlersLayer = () =>
               }
               let workspaceCwd = input.cwd;
               if (input.threadId !== undefined) {
-                const thread = yield* projectionReadModelQuery.getThreadShellById(input.threadId);
-                if (Option.isNone(thread)) {
-                  return yield* new WsRpcError({ message: "Preview thread was not found." });
-                }
-                const project = yield* projectionReadModelQuery.getProjectShellById(
-                  thread.value.projectId,
-                );
-                workspaceCwd = resolveThreadWorkspaceCwd({
-                  thread: thread.value,
-                  projects: Option.isSome(project) ? [project.value] : [],
-                });
+                workspaceCwd = yield* previewThreadWorkspace(input.threadId);
               }
               if (!workspaceCwd) {
                 return yield* new WsRpcError({
@@ -2736,6 +2889,8 @@ const makeWsRpcHandlersLayer = () =>
           ),
         [WS_METHODS.pullRequestsComment]: (input) =>
           pullRequestsEffect(pullRequests.comment(input), "Could not post the comment"),
+        [WS_METHODS.pullRequestsEditTitle]: (input) =>
+          pullRequestsEffect(pullRequests.editTitle(input), "Could not rename the pull request"),
         [WS_METHODS.pullRequestsSetPinned]: (input) =>
           rpcEffect(pullRequests.setPinned(input), "Failed to update pull request pin"),
         [WS_METHODS.pullRequestsGetAutoFix]: (input) =>
@@ -3013,6 +3168,23 @@ const makeWsRpcHandlersLayer = () =>
             pruneManagedWorktrees.pipe(Effect.map((worktrees) => ({ worktrees }))),
             "Failed to list managed worktrees",
           ),
+        [WS_METHODS.serverPreviewWebsite]: (input) =>
+          rpcEffect(
+            Effect.gen(function* () {
+              const cwd = yield* previewThreadWorkspace(input.threadId);
+              if (!cwd)
+                return yield* new WsRpcError({ message: "This chat has no preview workspace." });
+              return yield* Effect.tryPromise({
+                try: (signal) => previewWebsite(cwd, input.resource, signal),
+                catch: () =>
+                  new WsRpcError({
+                    message: "This development server is unavailable for this chat.",
+                    retryable: false,
+                  }),
+              });
+            }),
+            "Unable to preview website",
+          ),
         [WS_METHODS.serverListLocalServers]: () =>
           rpcEffect(
             Effect.promise(() => listLocalServers()),
@@ -3288,14 +3460,19 @@ const makeWsRpcHandlersLayer = () =>
                       })),
                     ),
                     // Synara Pro confirmed or lost: clients refetch the config and show or lock
-                    // the canvas. Only the access change rides along, not keybinding issues.
+                    // Design and Artifacts. Only access changes ride along.
                     Stream.callback<ServerConfigStreamEvent>((queue) =>
                       Effect.gen(function* () {
-                        const unwatch = onDesignCanvasAccessChange((designCanvas) => {
+                        const unwatch = onProEntitlementChange(() => {
                           Effect.runFork(
                             Queue.offer(queue, {
                               type: "configUpdated",
-                              payload: { issues: [], providers: [], designCanvas },
+                              payload: {
+                                issues: [],
+                                providers: [],
+                                designCanvas: designCanvasAccess(),
+                                artifacts: artifactAccess(),
+                              },
                             }).pipe(Effect.asVoid),
                           );
                         });
@@ -3364,8 +3541,7 @@ const makeWsRpcHandlersLayer = () =>
         [WS_METHODS.providerPrewarmThread]: (input) =>
           rpcEffect(
             (input.draft === undefined
-              ? (providerService.prewarmSession?.({ threadId: input.threadId }) ??
-                Effect.succeed(false))
+              ? prewarmExistingThread(input.threadId)
               : prewarmDraftThread(input.threadId, input.draft)
             ).pipe(Effect.map((started) => ({ started }))),
             "Failed to prewarm the thread's provider",
@@ -3426,7 +3602,9 @@ const makeWsRpcHandlersLayer = () =>
           ),
         [WS_METHODS.projectAgentGetOverview]: (input) =>
           rpcEffect(
-            projectAgentService.getOverview(input, { kind: "user" }),
+            projectAgentService
+              .getOverview(input, { kind: "user" })
+              .pipe(Effect.flatMap(withHubPausePermission)),
             "Failed to load project overview",
           ),
         [WS_METHODS.projectAgentListSummaries]: (input) =>
@@ -3464,7 +3642,9 @@ const makeWsRpcHandlersLayer = () =>
           requireWsOwnerSession.pipe(
             Effect.andThen(
               rpcEffect(
-                projectAgentService.pauseGroup(input, { kind: "user" }),
+                projectAgentService
+                  .pauseGroup(input, { kind: "user" })
+                  .pipe(Effect.flatMap(withHubPausePermission)),
                 "Failed to pause hub",
               ),
             ),
@@ -3473,7 +3653,9 @@ const makeWsRpcHandlersLayer = () =>
           requireWsOwnerSession.pipe(
             Effect.andThen(
               rpcEffect(
-                projectAgentService.resumeGroup(input, { kind: "user" }),
+                projectAgentService
+                  .resumeGroup(input, { kind: "user" })
+                  .pipe(Effect.flatMap(withHubPausePermission)),
                 "Failed to resume hub",
               ),
             ),
@@ -3610,16 +3792,18 @@ const makeWsRpcHandlersLayer = () =>
               input.projectId,
               Effect.gen(function* () {
                 const { root, libraryIsManaged } = yield* resolveGroupLibrary(input.projectId);
-                const entries = yield* withLibraryQueue(
+                const page = yield* withLibraryQueue(
                   root,
                   Effect.gen(function* () {
                     yield* ensureLibraryRepo(git, root, input.projectId, {
                       isManaged: libraryIsManaged,
                     });
-                    return yield* listLibraryEntries(root, input.relativePath);
+                    if (input.query)
+                      return yield* searchLibraryEntries(root, { ...input, query: input.query });
+                    return { entries: yield* listLibraryEntries(root, input.relativePath) };
                   }),
                 );
-                return { root, entries };
+                return { root, ...page };
               }),
             ),
             "Failed to list the hub library",
@@ -4159,15 +4343,14 @@ export function authenticateRpcWebSocketUpgrade(input: {
   readonly config: Pick<ServerConfigShape, "authToken" | "host" | "publicUrl">;
   readonly legacyToken: string | null;
   readonly request: AuthRequest;
+  readonly sessionCookieName: string;
   readonly serverAuth: Pick<ServerAuthShape, "authenticateWebSocketUpgrade">;
   readonly remoteSessions: RemoteSessionRegistry;
 }): Effect.Effect<AuthenticatedSession | null, AuthError> {
   const explicitCredential =
     input.request.url?.searchParams.has("wsToken") ||
     input.request.headers.authorization ||
-    Object.entries(input.request.cookies).some(
-      ([name, value]) => /^synara_session(?:_\d+)?$/.test(name) && Boolean(value),
-    );
+    Boolean(input.request.cookies[input.sessionCookieName]);
   const route = (remoteBillingEnforced: boolean): "local" | "authenticate" => {
     // The local desktop retains its private-token authority even with a stale browser cookie.
     if (remoteBillingEnforced && isTrustedLocalServerToken(input.config, input.legacyToken))
@@ -4204,6 +4387,7 @@ export function authorizeDeviceFrameWebSocketUpgrade(input: {
   readonly config: Pick<ServerConfigShape, "authToken" | "host" | "publicUrl">;
   readonly legacyToken: string | null;
   readonly request: AuthRequest;
+  readonly sessionCookieName: string;
   readonly serverAuth: Pick<ServerAuthShape, "authenticateWebSocketUpgrade">;
   readonly remoteSessions: RemoteSessionRegistry;
 }): Effect.Effect<boolean> {
@@ -4278,6 +4462,7 @@ export function makeWebsocketRpcRouteLayer<R>(
             config,
             legacyToken,
             request: makeEffectAuthRequest(request),
+            sessionCookieName: sessions.cookieName,
             serverAuth,
             remoteSessions,
           });
@@ -4295,6 +4480,7 @@ export function makeWebsocketRpcRouteLayer<R>(
             runWithConnectionSession(request, {
               role: authenticatedSession.role,
               attachmentPrincipal,
+              artifactDevice: artifactDeviceForSession(authenticatedSession.sessionId),
               desktopUpdateAuthority: desktopUpdateAuthorityForSession(
                 authenticatedSession.sessionId,
                 authenticatedSession.role,
@@ -4447,6 +4633,7 @@ const runAuthorizedFrameConnection = <E, R>(
       config,
       legacyToken: url.searchParams.get("token"),
       request: makeEffectAuthRequest(request),
+      sessionCookieName: sessions.cookieName,
       serverAuth,
       remoteSessions,
     });

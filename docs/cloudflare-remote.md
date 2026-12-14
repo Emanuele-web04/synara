@@ -217,6 +217,11 @@ recaps belong to one account and workspace, independent of public profiles,
 pairing and source-host lifetimes. The history is available while the source
 computers are offline. A pending save fails if the account or workspace changed.
 
+Automatic sync verifies the signed-in user and workspace with `/me` before
+the first upload in each pass and whenever the access token changes. Each
+upload still checks the local account and source host. The API checks live
+membership and host ownership for every snapshot.
+
 The account API requires additive migrations `0016_private_inbox_recaps.sql`
 and `0017_inbox_automatic_sync.sql`. See the [private recap API contract](../apps/api/README.md#private-saved-inbox-recaps)
 for endpoints, ownership checks, pagination and default-deny RLS.

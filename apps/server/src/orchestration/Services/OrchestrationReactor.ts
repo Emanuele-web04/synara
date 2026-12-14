@@ -23,6 +23,9 @@ export interface OrchestrationReactorShape {
 
   /** Reconciles durable provider replay state after restart turn recovery. */
   readonly reconcileSettledOpenTurns: Effect.Effect<void>;
+
+  /** Drain fenced runtime events before waiting for their provider command deliveries. */
+  readonly drainProviderCommands: Effect.Effect<void>;
 }
 
 /**

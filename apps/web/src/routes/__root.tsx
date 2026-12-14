@@ -54,7 +54,7 @@ import { useOnboarding } from "../onboarding/useOnboarding";
 import { RemoteAnnouncementDialog } from "../remoteAnnouncements/RemoteAnnouncementDialog";
 import { ProductAnalyticsAnnouncement } from "../components/ProductAnalyticsAnnouncement";
 import { useProjectImportDialogStore } from "../projectImport/projectImportDialogStore";
-import { FeatureTourDialog } from "../components/FeatureTourDialog";
+import { useFeatureTourStore } from "../featureTour/store";
 import { SafariAccessOnboarding } from "../components/SafariAccessOnboarding";
 import { NewThreadDefaultsSyncCoordinator } from "../components/NewThreadDefaultsSyncCoordinator";
 import { AgentCursorDesktopSync } from "../components/settings/agentCursorDesktopSync";
@@ -95,7 +95,6 @@ import { resolveAndPersistPreferredEditor } from "../editorPreferences";
 import { useFeatureFlags } from "../featureFlags";
 import { useFocusedChatContext } from "../focusedChatContext";
 import { useFeedbackDialogStore } from "../feedbackDialogStore";
-import type { FeedbackThreadContext } from "../feedback";
 import { invalidateAccountStatus } from "../lib/accountReactQuery";
 import { isTerminalFocused } from "../lib/terminalFocus";
 import {
@@ -116,7 +115,6 @@ import {
 } from "../composerDraftStore";
 import { useStore, type AppState } from "../store";
 import { EMPTY_THREAD_IDS } from "../storeState";
-import { createThreadSelector } from "../storeSelectors";
 import { selectThreadTerminalState, useTerminalStateStore } from "../terminalStateStore";
 import { terminalActivityFromEvent } from "../terminalActivity";
 import { withWorkspaceKeybindings } from "../lib/hosts/workspaceKeybindings";
@@ -230,6 +228,7 @@ import { resolveSplitViewThreadIds, selectSplitView, useSplitViewStore } from ".
 import { useProjectAgentSummariesStore } from "../components/chat/project/useProjectAgentSummaries";
 import { collectGroupProjectIds } from "../lib/groupProjects";
 import { resolveChatIndexRestoreRoute } from "./-chatIndexRoute.logic";
+import { createArtifactPaneOpener } from "../components/artifacts/artifactPane";
 import { useRightDockStore } from "../rightDockStore";
 import {
   canvasDockHostId,
@@ -475,7 +474,7 @@ function RootRouteView() {
                   on request from Settings; feature launches do not pop sheets.
                   Remote notices come only from the published announcement feed. */}
               <SafariAccessOnboarding />
-              <FeatureTourDialog />
+              <GlobalFeatureTourDialog />
               <GlobalOnboardingDialog />
               <ProductAnalyticsAnnouncement />
               <RemoteAnnouncementDialog />
@@ -1001,30 +1000,9 @@ function GlobalShortcutsDialog() {
 }
 
 function GlobalFeedbackDialog() {
-  const { activeProject, focusedThreadId } = useFocusedChatContext();
   const isOpen = useFeedbackDialogStore((state) => state.isOpen);
-  // The report describes the live thread, transcript counts included; only follow it while
-  // the dialog is open so a closed dialog does not re-render for every streamed token.
-  const activeThread = useStore(
-    useMemo(() => createThreadSelector(isOpen ? focusedThreadId : null), [focusedThreadId, isOpen]),
-  );
-  const requestedContext = useFeedbackDialogStore((state) => state.context);
+  const initialCategory = useFeedbackDialogStore((state) => state.initialCategory);
   const setOpen = useFeedbackDialogStore((state) => state.setOpen);
-  const context: FeedbackThreadContext = requestedContext ?? {
-    provider: activeThread?.modelSelection.provider ?? null,
-    model: activeThread?.modelSelection.model ?? null,
-    projectKind: activeProject?.kind ?? null,
-    environmentMode: activeThread?.envMode ?? null,
-    runtimeMode: activeThread?.runtimeMode ?? null,
-    interactionMode: activeThread?.interactionMode ?? null,
-    sessionStatus: activeThread?.session?.status ?? null,
-    latestTurnState: activeThread?.latestTurn?.state ?? null,
-    messageCount: activeThread?.messages.length ?? 0,
-    activityCount: activeThread?.activities.length ?? 0,
-    hasPendingApproval: activeThread?.hasPendingApprovals === true,
-    hasPendingUserInput: activeThread?.hasPendingUserInput === true,
-    hasThreadError: Boolean(activeThread?.error),
-  };
 
   const [hasOpened, setHasOpened] = useState(false);
   if (isOpen && !hasOpened) setHasOpened(true);
@@ -1033,7 +1011,7 @@ function GlobalFeedbackDialog() {
 
   return (
     <Suspense fallback={null}>
-      <FeedbackDialog open={isOpen} context={context} onOpenChange={setOpen} />
+      <FeedbackDialog open={isOpen} initialCategory={initialCategory} onOpenChange={setOpen} />
     </Suspense>
   );
 }
@@ -1060,6 +1038,24 @@ function GlobalOnboardingDialog() {
         onOpenChange={onboarding.onOpenChange}
         onComplete={onboarding.complete}
       />
+    </Suspense>
+  );
+}
+
+const FeatureTourDialog = lazy(() =>
+  import("../components/FeatureTourDialog").then((module) => ({
+    default: module.FeatureTourDialog,
+  })),
+);
+
+function GlobalFeatureTourDialog() {
+  const replay = useFeatureTourStore((state) => state.replay);
+  const [hasOpened, setHasOpened] = useState(false);
+  if (replay && !hasOpened) setHasOpened(true);
+  if (!hasOpened) return null;
+  return (
+    <Suspense fallback={null}>
+      <FeatureTourDialog />
     </Suspense>
   );
 }
@@ -1431,10 +1427,10 @@ function EventRouter() {
     strict: false,
     select: (search) => (typeof search.task === "string" ? search.task : null),
   });
-  const matesData = useMatesStore((store) => store.data);
+  const matesData = useMatesStore((store) => (isMatesRoute ? store.data : null));
   const matesPageThreads = useMemo(
     () =>
-      isMatesRoute
+      isMatesRoute && matesData
         ? matesPageThreadIds(matesData, { mate: matesSearchMate, task: matesSearchTask })
         : EMPTY_THREAD_IDS,
     [isMatesRoute, matesData, matesSearchMate, matesSearchTask],
@@ -1470,8 +1466,12 @@ function EventRouter() {
   // alive once hydrated (if the thread exists in the shell snapshot) avoids a
   // drop/resubscribe flicker in the single tick before `RestoreOrCreateChatRoute`
   // navigates to `/$threadId`.
+  const isSpaceLanding = useSearch({
+    strict: false,
+    select: (search) => typeof search.space === "string" && search.space.length > 0,
+  });
   const speculativeRestoredThreadId = useMemo(() => {
-    if (pathname !== "/" || hostThreadIds.length > 0) {
+    if (pathname !== "/" || isSpaceLanding || hostThreadIds.length > 0) {
       return null;
     }
     const rememberedThreadId = readSidebarUiState().lastThreadRoute?.threadId?.trim();
@@ -1483,7 +1483,7 @@ function EventRouter() {
       return null;
     }
     return threadId;
-  }, [hostThreadIds.length, pathname, serverThreadIdSet, threadsHydrated]);
+  }, [hostThreadIds.length, isSpaceLanding, pathname, serverThreadIdSet, threadsHydrated]);
   const effectiveVisibleThreadIds = useMemo(
     () =>
       speculativeRestoredThreadId
@@ -1492,16 +1492,17 @@ function EventRouter() {
     [speculativeRestoredThreadId, visibleThreadIds],
   );
   const sidebarThreadSummaryById = useStore((store) => store.sidebarThreadSummaryById);
+  // Only visible and retained threads participate in the lease decision.
+  // Streaming updates replace the summary index even for a single row.
   const sidechatThreadIdSet = useMemo(
     () =>
       new Set(
-        serverThreadIds.filter((threadId) =>
+        [...visibleThreadIds, ...retainedThreadIds].filter((threadId) =>
           isSidechatThread(sidebarThreadSummaryById[threadId] ?? {}),
         ),
       ),
-    [serverThreadIds, sidebarThreadSummaryById],
+    [visibleThreadIds, retainedThreadIds, sidebarThreadSummaryById],
   );
-  const sidechatThreadIdSetRef = useRef(sidechatThreadIdSet);
   const currentVisibleThreadIdsRef = useRef(visibleThreadIds);
   const nextRetainableVisibleThreadIds = useMemo(
     () =>
@@ -1559,11 +1560,10 @@ function EventRouter() {
     pathnameRef.current = pathname;
     visibleThreadIdsRef.current = subscribedThreadIds;
     currentVisibleThreadIdsRef.current = visibleThreadIds;
-    sidechatThreadIdSetRef.current = sidechatThreadIdSet;
     // Retention must know what is on screen: an evicted visible thread keeps its
     // shell row and renders as an empty conversation until a snapshot lands.
     setVisibleThreadDetailIds(visibleThreadIds);
-  }, [pathname, sidechatThreadIdSet, subscribedThreadIds, visibleThreadIds]);
+  }, [pathname, subscribedThreadIds, visibleThreadIds]);
 
   // Every viewed saved thread enters the bounded 15-minute LRU cache while
   // visible so switching away releases its refCount to 0 without immediately
@@ -1747,6 +1747,7 @@ function EventRouter() {
     // cursor first would vouch for events that never landed — a later cursor
     // resume would then skip them forever. When the thread is missing, drop
     // the resume bookkeeping and re-snapshot through the projection instead.
+    const openLiveArtifact = createArtifactPaneOpener();
     const applyFencedThreadEvent = (
       threadId: ThreadId,
       event: OrchestrationEvent,
@@ -1765,6 +1766,15 @@ function EventRouter() {
       threadStates.set(threadId, "snapshotSequence", event.sequence);
       advanceThreadDetailResumeCursor(threadId, event.sequence);
       queueDomainEvent(event);
+      if (
+        source === "stream" &&
+        event.type === "thread.activity-appended" &&
+        event.payload.activity.kind === "visual.shown"
+      ) {
+        const access = queryClient.getQueryData(serverConfigQueryOptions().queryKey)?.artifacts;
+        if (access?.access === "granted")
+          openLiveArtifact(threadId, event.payload.activity, access.ownerScope);
+      }
       // Catch-up replay can advance a dead stream's cursor; only that stream's
       // own delivery proves recovery and can dismiss its exhausted failure.
       if (source === "stream" && state.threadDetailSyncById?.[threadId] === "failed") {
@@ -2750,9 +2760,10 @@ function EventRouter() {
         }
         const nextIds = resolveThreadDetailSubscriptionLeaseIds({
           visibleThreadIds: [candidateId, ...currentVisibleThreadIdsRef.current],
-          retainedThreadIds: getRetainedThreadDetailIdsSnapshot(),
+          retainedThreadIds: getRetainedThreadDetailIdsSnapshot().filter(
+            (id) => !isSidechatThread(state.sidebarThreadSummaryById[id] ?? {}),
+          ),
           serverThreadIds: new Set(state.threadIds ?? EMPTY_THREAD_IDS),
-          retentionExcludedThreadIds: sidechatThreadIdSetRef.current,
         });
         void enqueueThreadSubscriptionReconcile(nextIds);
       },
@@ -2826,6 +2837,25 @@ function EventRouter() {
               });
             }
           }
+        }
+        return;
+      }
+
+      if (item.kind === "replay") {
+        toastManager.close("stream-overflow:shell");
+        for (const event of item.events) {
+          if (shellSnapshotSequence < 0) {
+            appendBounded(pendingShellEvents, event, PENDING_SHELL_EVENT_BUFFER_LIMIT);
+            continue;
+          }
+          if (event.sequence <= shellSnapshotSequence) {
+            continue;
+          }
+          shellSnapshotSequence = event.sequence;
+          applyShellEvent(event);
+        }
+        if (item.highWaterSequence > shellSnapshotSequence) {
+          shellSnapshotSequence = item.highWaterSequence;
         }
         return;
       }
@@ -3012,6 +3042,9 @@ function EventRouter() {
         return;
       }
 
+      if (item.kind === "preview") {
+        return;
+      }
       if (item.kind === "replay") {
         // A cursor-resume gap delivered as one batch: queue every event through
         // the per-event path, then commit them in a single store update so a

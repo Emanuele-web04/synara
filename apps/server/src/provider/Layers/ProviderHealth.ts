@@ -797,7 +797,11 @@ const collectStreamAsString = <E>(stream: Stream.Stream<Uint8Array, E>): Effect.
 const runProviderCommand = (
   executable: string,
   args: ReadonlyArray<string>,
-  options: { readonly env: NodeJS.ProcessEnv; readonly cwd?: string | undefined },
+  options: {
+    readonly env: NodeJS.ProcessEnv;
+    readonly cwd?: string | undefined;
+    readonly killSignal?: "SIGKILL";
+  },
 ) =>
   Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -1085,7 +1089,14 @@ const runAntigravityCommand = (
   executable = "agy",
   env: NodeJS.ProcessEnv = providerCommandEnv(ANTIGRAVITY_PROVIDER),
 ) =>
-  runProviderCommand(executable, args, { env }).pipe(
+  runProviderCommand(executable, args, {
+    env,
+    // macOS agy ignores termination during catalog lookup. Only this disposable
+    // read can be killed immediately, never a login or credential refresh.
+    ...(process.platform === "darwin" && args[0] === "models"
+      ? { killSignal: "SIGKILL" as const }
+      : {}),
+  }).pipe(
     Effect.flatMap((result) =>
       isWindowsShellCommandMissingResult({ code: result.code, stderr: result.stderr })
         ? Effect.fail(new Error(`spawn ${executable} ENOENT`))
@@ -3016,7 +3027,9 @@ export function makeProviderHealthLive(options?: { readonly providerUpdateTimeou
         PubSub.unbounded<ReadonlyArray<ServerProviderStatus>>(),
         PubSub.shutdown,
       );
-      const refreshScope = yield* Scope.make("sequential");
+      // A settings watcher can be joining the probe it shares with a request.
+      // Interrupt the waiters and the probe together, then join all of them.
+      const refreshScope = yield* Scope.make("parallel");
       yield* Effect.addFinalizer(() => Scope.close(refreshScope, Exit.void));
 
       // Provider health is part of the server layer graph, which is acquired

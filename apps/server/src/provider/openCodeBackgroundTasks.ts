@@ -284,6 +284,65 @@ export function detectOpenCodeBackgroundTaskStart(
   return null;
 }
 
+export interface OpenCodeBackgroundShellStart {
+  readonly taskId: string;
+  readonly command: string;
+}
+
+const BACKGROUND_SHELL_NOTICE =
+  /^Command moved to the background \(shell ID: ([A-Za-z0-9_.:-]+)\)\./i;
+
+function backgroundShellResult(
+  input: Record<string, unknown> | undefined,
+  metadata: Record<string, unknown> | undefined,
+  output: string,
+): OpenCodeBackgroundShellStart | null {
+  const notice = BACKGROUND_SHELL_NOTICE.exec(output.trimStart());
+  const status = nonEmptyString(metadata?.status)?.toLowerCase();
+  if (
+    typeof metadata?.exit === "number" ||
+    (status !== "running" && !(status === undefined && (metadata?.background === true || notice)))
+  ) {
+    return null;
+  }
+
+  const taskId =
+    nonEmptyString(metadata?.shellID) ?? nonEmptyString(metadata?.shellId) ?? notice?.[1];
+  const command = nonEmptyString(input?.command) ?? nonEmptyString(metadata?.command);
+  return taskId && command ? { taskId, command } : null;
+}
+
+function isOpenCodeShellTool(name: string | undefined) {
+  const normalized = name?.trim().toLowerCase();
+  return normalized === "bash" || normalized === "shell";
+}
+
+/** A tool result that handed a still-running shell to OpenCode. */
+export function detectOpenCodeBackgroundShell(
+  part: OpenCodeToolPart,
+): OpenCodeBackgroundShellStart | null {
+  if (!isOpenCodeShellTool(part.tool) || part.state.status !== "completed") {
+    return null;
+  }
+  return backgroundShellResult(part.state.input, part.state.metadata, part.state.output);
+}
+
+export interface OpenCodeToolResultShellInput {
+  readonly tool?: string | undefined;
+  readonly input?: Record<string, unknown> | undefined;
+  readonly structured?: Record<string, unknown> | undefined;
+  readonly outputText?: string | undefined;
+}
+
+/** The live `session.next.tool.*` result shape of the same background hand-off. */
+export function detectOpenCodeBackgroundShellFromToolResult(
+  result: OpenCodeToolResultShellInput,
+): OpenCodeBackgroundShellStart | null {
+  return isOpenCodeShellTool(result.tool)
+    ? backgroundShellResult(result.input, result.structured, result.outputText ?? "")
+    : null;
+}
+
 const TASK_TAG_REGEX = /<task\b([^>]*)>/gi;
 const TAG_ID_REGEX = /\bid\s*=\s*"([^"]+)"/i;
 const TAG_STATE_REGEX = /\bstate\s*=\s*"([^"]+)"/i;

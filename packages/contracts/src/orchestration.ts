@@ -33,6 +33,7 @@ import {
 import { ProviderMentionReference, ProviderSkillReference } from "./providerDiscovery";
 import { AsyncUserInput, AsyncUserInputQuestions, AsyncUserInputResponse } from "./asyncUserInput";
 import { ProjectKind } from "./project";
+import { ArtifactRequest, ArtifactResult } from "./artifact";
 import { ClaudeCacheObservation } from "./claudeCache";
 import {
   OrchestrationGetInlineVisualInput,
@@ -74,6 +75,7 @@ export const ORCHESTRATION_WS_METHODS = {
   repairState: "orchestration.repairState",
   getTurnDiff: "orchestration.getTurnDiff",
   getFullThreadDiff: "orchestration.getFullThreadDiff",
+  artifact: "orchestration.artifact",
   getInlineVisual: "orchestration.getInlineVisual",
   replayEvents: "orchestration.replayEvents",
   listProviderDeliveryBlockers: "orchestration.listProviderDeliveryBlockers",
@@ -1357,6 +1359,11 @@ export const OrchestrationShellStreamItem = Schema.Union([
     kind: Schema.Literal("snapshot"),
     snapshot: OrchestrationShellSnapshot,
   }),
+  Schema.Struct({
+    kind: Schema.Literal("replay"),
+    events: Schema.Array(OrchestrationShellStreamEvent),
+    highWaterSequence: NonNegativeInt,
+  }),
   OrchestrationShellStreamEvent,
 ]);
 export type OrchestrationShellStreamItem = typeof OrchestrationShellStreamItem.Type;
@@ -1564,12 +1571,20 @@ const ThreadDeleteCommand = Schema.Struct({
   type: Schema.Literal("thread.delete"),
   commandId: CommandId,
   threadId: ThreadId,
+  /** Sidebar family deletion only covers active rows. */
+  requireActive: Schema.optional(Schema.Boolean),
 });
 
 const ThreadArchiveCommand = Schema.Struct({
   type: Schema.Literal("thread.archive"),
   commandId: CommandId,
   threadId: ThreadId,
+  /**
+   * Also archive the idle threads this thread created through Synara tools
+   * (synara_create_thread(s)) in its project. Set by user archives; automated
+   * archives (retention, agents) leave it off.
+   */
+  includeAgentCreatedChildren: Schema.optional(Schema.Boolean),
 });
 
 const ThreadUnarchiveCommand = Schema.Struct({
@@ -2737,6 +2752,8 @@ export const ThreadCheckpointRevertRequestedPayload = Schema.Struct({
 
 export const ThreadRevertedPayload = Schema.Struct({
   threadId: ThreadId,
+  // Absent on checkpoints restored before removed turns were recorded.
+  removedTurnIds: Schema.optional(Schema.Array(TurnId)),
   turnCount: NonNegativeInt,
 });
 
@@ -3077,6 +3094,10 @@ export const OrchestrationThreadStreamItem = Schema.Union([
     snapshot: OrchestrationThreadDetailSnapshot,
   }),
   Schema.Struct({
+    kind: Schema.Literal("preview"),
+    snapshot: OrchestrationThreadDetailSnapshot,
+  }),
+  Schema.Struct({
     kind: Schema.Literal("event"),
     event: OrchestrationEvent,
   }),
@@ -3286,7 +3307,15 @@ export const OrchestrationPrepareQuitResumeResult = Schema.Struct({
 });
 export type OrchestrationPrepareQuitResumeResult = typeof OrchestrationPrepareQuitResumeResult.Type;
 
-export const OrchestrationSubscribeShellInput = Schema.Struct({});
+export const OrchestrationSubscribeShellInput = Schema.Struct({
+  // Cursor of the last shell sequence the client already applied. When present
+  // and the gap fits the server's replay limit, the stream replays only the gap
+  // instead of re-downloading the full workspace shell snapshot.
+  afterSequence: Schema.optional(NonNegativeInt),
+  // Delivers a cursor-resume gap as one `replay` item (including when empty so
+  // the client can immediately mark its cached shell live).
+  batchReplay: Schema.optional(Schema.Boolean),
+});
 export type OrchestrationSubscribeShellInput = typeof OrchestrationSubscribeShellInput.Type;
 
 export const OrchestrationUnsubscribeShellInput = Schema.Struct({});
@@ -3303,6 +3332,9 @@ export const OrchestrationSubscribeThreadInput = Schema.Struct({
   // instead of one `event` item per event. Opt-in so older clients, which do
   // not know the `replay` item, keep per-event replay.
   batchReplay: Schema.optional(Schema.Boolean),
+  // Opt-in for large cold thread opens: emits a fast tail `preview` item ahead
+  // of the full `snapshot` so mobile clients paint the latest messages quickly.
+  progressiveSnapshot: Schema.optional(Schema.Boolean),
 });
 export type OrchestrationSubscribeThreadInput = typeof OrchestrationSubscribeThreadInput.Type;
 
@@ -3438,6 +3470,7 @@ export const OrchestrationRpcSchemas = {
     input: OrchestrationGetFullThreadDiffInput,
     output: OrchestrationGetFullThreadDiffResult,
   },
+  artifact: { input: ArtifactRequest, output: ArtifactResult },
   getInlineVisual: {
     input: OrchestrationGetInlineVisualInput,
     output: OrchestrationGetInlineVisualResult,

@@ -128,26 +128,43 @@ export function isStructuredClaudeAuthFalseNegativeCandidate(
   );
 }
 
-function claudeSubscriptionLabel(subscriptionType: string | undefined): string | undefined {
-  const normalized = subscriptionType?.toLowerCase().replace(/[\s_-]+/g, "");
-  if (!normalized) return undefined;
-  switch (normalized) {
+export type ClaudeSubscriptionPlan = "max" | "enterprise" | "team" | "pro" | "free";
+
+const CLAUDE_SUBSCRIPTION_LABELS: Record<ClaudeSubscriptionPlan, string> = {
+  max: "Max",
+  enterprise: "Enterprise",
+  team: "Team",
+  pro: "Pro",
+  free: "Free",
+};
+
+/** The plan behind a CLI subscription type, whichever way the CLI spells it. */
+export function claudeSubscriptionPlan(
+  subscriptionType: string | undefined,
+): ClaudeSubscriptionPlan | undefined {
+  switch (subscriptionType?.toLowerCase().replace(/[\s_-]+/g, "")) {
     case "max":
     case "maxplan":
     case "max5":
     case "max20":
-      return "Max";
+      return "max";
     case "enterprise":
-      return "Enterprise";
+      return "enterprise";
     case "team":
-      return "Team";
+      return "team";
     case "pro":
-      return "Pro";
+      return "pro";
     case "free":
-      return "Free";
+      return "free";
     default:
-      return toTitleCaseWords(subscriptionType!);
+      return undefined;
   }
+}
+
+function claudeSubscriptionLabel(subscriptionType: string | undefined): string | undefined {
+  if (!subscriptionType?.replace(/[\s_-]+/g, "")) return undefined;
+  const plan = claudeSubscriptionPlan(subscriptionType);
+  return plan ? CLAUDE_SUBSCRIPTION_LABELS[plan] : toTitleCaseWords(subscriptionType);
 }
 
 function normalizeClaudeAuthMethod(authMethod: string | undefined): string | undefined {

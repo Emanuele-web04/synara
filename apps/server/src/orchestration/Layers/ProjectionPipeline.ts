@@ -2320,6 +2320,13 @@ const makeOrchestrationProjectionPipeline = Effect.gen(function* () {
     const oldestCursor = sourceRows.reduce((oldest, row) =>
       row.lastAppliedSequence < oldest.lastAppliedSequence ? row : oldest,
     );
+    const hot = stateRows.find((row) => row.projector === ORCHESTRATION_PROJECTOR_NAMES.hot);
+    if (
+      hot?.lastAppliedSequence === oldestCursor.lastAppliedSequence &&
+      hot.updatedAt === oldestCursor.updatedAt
+    ) {
+      return;
+    }
     yield* projectionStateRepository.upsert({
       projector: ORCHESTRATION_PROJECTOR_NAMES.hot,
       lastAppliedSequence: oldestCursor.lastAppliedSequence,
@@ -2367,16 +2374,56 @@ const makeOrchestrationProjectionPipeline = Effect.gen(function* () {
     // lagging per-projector cursor normally covers only events that its predicate rejected.
     // An interrupted bootstrap replay commits its batches without the hot cursor and leaves the
     // same shape, so the gap is checked rather than assumed: a projector that still has an event
-    // to replay keeps its committed cursor and resumes there. Aligning the cursors whose gap only
-    // holds rejected events keeps a long-lived process from walking that backlog on its next
-    // restart. Missing cursors still replay from the beginning for upgrade safety.
-    const pendingReplayByProjector = yield* Effect.forEach(laggingProjectors, (projector) =>
-      hasPendingReplayEvents(
-        projector,
-        stateByProjector.get(projector.name)?.lastAppliedSequence ?? 0,
-        hotState.lastAppliedSequence,
-      ).pipe(Effect.map((hasPendingReplay) => ({ projector, hasPendingReplay }))),
+    // to replay keeps its committed cursor and resumes there. Instead of scanning the gap once per
+    // lagging projector, read the latest sequence per event type in one skinny PK pass (no
+    // payload_json) and only fall back to per-projector activity-kind filtering when needed.
+    const minCursor = laggingProjectors.reduce(
+      (min, projector) =>
+        Math.min(min, stateByProjector.get(projector.name)?.lastAppliedSequence ?? 0),
+      hotState.lastAppliedSequence,
     );
+    const maxSequenceByEventTypeRows = yield* sql<{
+      readonly eventType: string;
+      readonly maxSequence: number;
+    }>`
+      SELECT event_type AS "eventType", MAX(sequence) AS "maxSequence"
+      FROM orchestration_events
+      WHERE sequence > ${minCursor}
+        AND sequence <= ${hotState.lastAppliedSequence}
+      GROUP BY event_type
+    `;
+    const maxSequenceByEventType = new Map(
+      maxSequenceByEventTypeRows.map((row) => [row.eventType, Number(row.maxSequence)] as const),
+    );
+    const pendingReplayByProjector = yield* Effect.forEach(laggingProjectors, (projector) => {
+      const cursor = stateByProjector.get(projector.name)?.lastAppliedSequence ?? 0;
+      const filter = projector.replayFilter;
+      if (!filter) {
+        return Effect.succeed({
+          projector,
+          hasPendingReplay: maxSequenceByEventType.size > 0,
+        });
+      }
+      const hasNonActivityMatch = filter.eventTypes.some((eventType) => {
+        if (eventType === "thread.activity-appended" && (filter.activityKinds?.length ?? 0) > 0) {
+          return false;
+        }
+        return (maxSequenceByEventType.get(eventType) ?? 0) > cursor;
+      });
+      if (hasNonActivityMatch) {
+        return Effect.succeed({ projector, hasPendingReplay: true });
+      }
+      const needsActivityKindCheck =
+        filter.eventTypes.includes("thread.activity-appended") &&
+        (filter.activityKinds?.length ?? 0) > 0 &&
+        (maxSequenceByEventType.get("thread.activity-appended") ?? 0) > cursor;
+      if (!needsActivityKindCheck) {
+        return Effect.succeed({ projector, hasPendingReplay: false });
+      }
+      return hasPendingReplayEvents(projector, cursor, hotState.lastAppliedSequence).pipe(
+        Effect.map((hasPendingReplay) => ({ projector, hasPendingReplay })),
+      );
+    });
     const rejectionOnlyProjectors = pendingReplayByProjector.flatMap((entry) =>
       entry.hasPendingReplay ? [] : [entry.projector],
     );
@@ -2463,29 +2510,20 @@ const makeOrchestrationProjectionPipeline = Effect.gen(function* () {
       Effect.provideService(ServerConfig, serverConfig),
     );
 
-  const bootstrapProjector = (projector: ProjectorDefinition, highWaterSequence: number) =>
-    projectionStateRepository
-      .getByProjector({
-        projector: projector.name,
-      })
-      .pipe(
-        Effect.flatMap((stateRow) =>
-          Stream.runForEach(
-            eventStore
-              .readFromSequence(
-                Option.isSome(stateRow) ? stateRow.value.lastAppliedSequence : 0,
-                Number.MAX_SAFE_INTEGER,
-                highWaterSequence,
-                {
-                  ...projector.replayFilter,
-                  includeBoundaryEvent: true,
-                },
-              )
-              .pipe(Stream.grouped(BOOTSTRAP_REPLAY_BATCH_SIZE)),
-            (events) => applyBootstrapReplayBatch(projector, events),
-          ),
-        ),
-      );
+  const bootstrapProjector = (
+    projector: ProjectorDefinition,
+    cursor: number,
+    highWaterSequence: number,
+  ) =>
+    Stream.runForEach(
+      eventStore
+        .readFromSequence(cursor, Number.MAX_SAFE_INTEGER, highWaterSequence, {
+          ...projector.replayFilter,
+          includeBoundaryEvent: true,
+        })
+        .pipe(Stream.grouped(BOOTSTRAP_REPLAY_BATCH_SIZE)),
+      (events) => applyBootstrapReplayBatch(projector, events),
+    );
 
   const advanceSnapshotProjectorStates = (event: OrchestrationEvent) =>
     sql.withTransaction(
@@ -2600,16 +2638,16 @@ const makeOrchestrationProjectionPipeline = Effect.gen(function* () {
   // manifest as unrelated stream failures. `phase` distinguishes the report
   // taken before replay (how far behind did we start?) from the one after
   // (did replay actually converge? — it must, so any residual lag is an error).
-  const reportProjectorLag = (phase: "before-replay" | "after-replay", highWaterSequence: number) =>
+  const readProjectorCursors = (
+    phase: "before-replay" | "after-replay",
+    highWaterSequence: number,
+  ) =>
     Effect.gen(function* () {
       const stateRows = yield* projectionStateRepository.listAll();
-      if (stateRows.length === 0) {
-        // Fresh database: no cursors exist yet and nothing can lag.
-        return;
-      }
       const sequenceByProjector = new Map(
         stateRows.map((row) => [row.projector, row.lastAppliedSequence] as const),
       );
+      if (stateRows.length === 0) return sequenceByProjector;
       const lagByProjector: Record<string, number> = {};
       const missingProjectors: string[] = [];
       for (const projector of projectors) {
@@ -2623,9 +2661,8 @@ const makeOrchestrationProjectionPipeline = Effect.gen(function* () {
           lagByProjector[projector.name] = lag;
         }
       }
-      const laggingCount = Object.keys(lagByProjector).length;
-      if (laggingCount === 0 && missingProjectors.length === 0) {
-        return;
+      if (Object.keys(lagByProjector).length === 0 && missingProjectors.length === 0) {
+        return sequenceByProjector;
       }
       const annotations = {
         phase,
@@ -2640,22 +2677,23 @@ const makeOrchestrationProjectionPipeline = Effect.gen(function* () {
         yield* Effect.logError("orchestration projectors lag the journal after bootstrap").pipe(
           Effect.annotateLogs(annotations),
         );
-        return;
+        return sequenceByProjector;
       }
       yield* Effect.logWarning("orchestration projectors lag the journal at bootstrap").pipe(
         Effect.annotateLogs(annotations),
       );
+      return sequenceByProjector;
     });
 
   const bootstrap: OrchestrationProjectionPipelineShape["bootstrap"] = Effect.gen(function* () {
     yield* fastForwardHotProjectorCursors;
     const highWaterSequence = yield* eventStore.getHighWaterSequence();
-    yield* reportProjectorLag("before-replay", highWaterSequence);
+    const cursors = yield* readProjectorCursors("before-replay", highWaterSequence);
     yield* Effect.forEach(projectors, (projector) =>
-      bootstrapProjector(projector, highWaterSequence),
+      bootstrapProjector(projector, cursors.get(projector.name) ?? 0, highWaterSequence),
     );
     yield* initializeHotProjectionCursor;
-    yield* reportProjectorLag("after-replay", highWaterSequence);
+    yield* readProjectorCursors("after-replay", highWaterSequence);
   }).pipe(
     Effect.tap(() =>
       Effect.log("orchestration projection pipeline bootstrapped").pipe(

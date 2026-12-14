@@ -125,6 +125,7 @@ describe("synara_show_visual", () => {
           [{ title: "t".repeat(121), html: html("x") }, "at most 120 characters"],
           [{ title: "Blank", html: "   " }, '"html" must be a non-empty HTML document'],
           [{ title: "Height", html: html("x"), height: "tall" }, '"height" must be a number'],
+          [{ title: "Sub", html: html("x"), subtitle: "Q3" }, '"subtitle" and "footnote" go with'],
         ] as const) {
           const result = yield* call(args);
           assert.isTrue(result.isError, JSON.stringify(args).slice(0, 80));
@@ -141,6 +142,8 @@ describe("synara_show_visual", () => {
       Effect.gen(function* () {
         const result = yield* call({
           title: "Latency",
+          subtitle: " main vs\nthis branch ",
+          footnote: "M4 Max, 5 runs",
           blocks: [
             { type: "stats", items: [{ label: "p95", value: " 120 ms ", trend: "down" }] },
             {
@@ -170,11 +173,13 @@ describe("synara_show_visual", () => {
               ],
             },
           ],
+          subtitle: "main vs this branch",
+          footnote: "M4 Max, 5 runs",
         });
         assert.equal(appended[0]?.payload.format, "components");
         assert.equal(appended[0]?.payload.byteLength, Buffer.byteLength(stored ?? "", "utf8"));
-        // Stats tile plus two bars and the gap between them.
-        assert.equal(appended[0]?.payload.height, 88 + 16 + 56);
+        // The panel's title, subtitle, and footer; the stats strip; two bars in a padded section.
+        assert.equal(appended[0]?.payload.height, 52 + 20 + 36 + 88 + (56 + 32));
       }),
     ),
   );
@@ -192,6 +197,21 @@ describe("synara_show_visual", () => {
           [{ title: "None" }, 'exactly one of "blocks" or "html"'],
           [{ title: "Empty", blocks: [] }, "at least 1"],
           [{ title: "Unknown", blocks: [{ type: "pie" }] }, "Block types: markdown"],
+          [
+            {
+              title: "Leads",
+              blocks: [
+                {
+                  type: "stats",
+                  items: [
+                    { label: "A", value: "1", lead: true },
+                    { label: "B", value: "2", lead: true },
+                  ],
+                },
+              ],
+            },
+            "only one stats item can be lead\n  at blocks[0]",
+          ],
           [
             {
               title: "Ragged",

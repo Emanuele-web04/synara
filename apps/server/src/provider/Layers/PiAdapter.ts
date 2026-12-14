@@ -1,3 +1,4 @@
+import { freshMappedRuntimeEvents } from "../providerRuntimeTextBatch.ts";
 import { providerProcessPriorityEnabled } from "../../providerProcessPriority";
 import { registerPiNativeCatalog } from "../piNativeCatalog.ts";
 import { refreshPiOpenCodeCatalog } from "../piOpenCodeCatalog";
@@ -4330,9 +4331,7 @@ const makePiAdapter = (options?: PiAdapterLiveOptions) =>
       listSkills,
       listCommands,
       getComposerCapabilities,
-      get streamEvents() {
-        return Stream.fromQueue(runtimeEventQueue);
-      },
+      ...freshMappedRuntimeEvents(Stream.fromQueue(runtimeEventQueue), "pi.sdk.event"),
     } satisfies PiAdapterShape;
   });
 

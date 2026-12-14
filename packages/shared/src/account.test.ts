@@ -39,6 +39,36 @@ function refreshedResponse(): Response {
 }
 
 describe("createAccountClient", () => {
+  it("keeps the Settings URL and decodes older servers that return plans on background reads", async () => {
+    const status = {
+      provider: "polar",
+      environment: "sandbox",
+      available: true,
+      access: "none",
+      subscriptionStatus: null,
+      validUntil: null,
+      cancelAtPeriodEnd: false,
+      checkedAt: null,
+      canCheckout: true,
+      canManage: false,
+      plans: [{ interval: "month", amountMinor: 999, currency: "USD" }],
+    };
+    const fetchMock = vi.fn(async () => jsonResponse(status));
+    const client = createAccountClient({ baseUrl: BASE_URL, fetch: fetchMock });
+    expect(await client.billingStatus("token")).toEqual(status);
+    expect(await client.billingStatus("token", "entitlement")).toEqual(status);
+    const init = expect.objectContaining({
+      method: "GET",
+      headers: expect.objectContaining({ authorization: "Bearer token" }),
+    });
+    expect(fetchMock).toHaveBeenNthCalledWith(1, `${BASE_URL}/api/v1/billing/status`, init);
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      `${BASE_URL}/api/v1/billing/status?view=entitlement`,
+      init,
+    );
+  });
+
   describe("remote hosts", () => {
     it("registers, lists, and revokes devices, requests a device-bound grant, and reads member count", async () => {
       const device = {

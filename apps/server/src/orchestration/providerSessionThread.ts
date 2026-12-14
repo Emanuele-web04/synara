@@ -1,4 +1,4 @@
-import type { ThreadId } from "@synara/contracts";
+import type { OrchestrationThreadShell, ThreadId } from "@synara/contracts";
 import { Effect, Option } from "effect";
 
 import type { ProjectionSnapshotQueryShape } from "./Services/ProjectionSnapshotQuery.ts";
@@ -15,10 +15,13 @@ import type { ProjectionSnapshotQueryShape } from "./Services/ProjectionSnapshot
  */
 export function resolveProviderSessionThread(
   projectionSnapshotQuery: ProjectionSnapshotQueryShape,
-  threadId: ThreadId,
+  source: ThreadId | OrchestrationThreadShell,
 ) {
   return Effect.gen(function* () {
-    let thread = Option.getOrNull(yield* projectionSnapshotQuery.getThreadShellById(threadId));
+    let thread =
+      typeof source === "string"
+        ? Option.getOrNull(yield* projectionSnapshotQuery.getThreadShellById(source))
+        : source;
     const visited = new Set<ThreadId>();
     while (thread && !visited.has(thread.id)) {
       visited.add(thread.id);

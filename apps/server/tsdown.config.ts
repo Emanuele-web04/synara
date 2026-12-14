@@ -8,6 +8,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { buildArtifactReact } from "./scripts/buildArtifactReact.ts";
 import { defineConfig } from "tsdown";
 
 const sourcemapEnv = process.env.SYNARA_SERVER_SOURCEMAP?.trim().toLowerCase();
@@ -57,6 +58,7 @@ export default defineConfig({
     moduleSideEffects: [{ test: /^yaml$/u, external: true, sideEffects: false }],
   },
   define: {
+    __SYNARA_ARTIFACT_REACT__: JSON.stringify(buildArtifactReact()),
     __SYNARA_MIGRATION_RUNTIME_SOURCE_DIGEST__: JSON.stringify(migrationRuntimeSourceDigest),
   },
   clean: true,

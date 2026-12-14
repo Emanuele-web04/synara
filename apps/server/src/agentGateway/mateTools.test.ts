@@ -51,6 +51,43 @@ describe("SynMate gateway tools", () => {
   );
 });
 
+it.effect(
+  "requires an exact project ID and checks turn authority before returning workspace metadata",
+  () =>
+    Effect.gen(function* () {
+      let activeChecks = 0;
+      const calls: string[] = [];
+      const mates = {
+        resolveCaller: () => Effect.succeed({ mate: { id: "mate-main" } }),
+        workspaceForCaller: ({ projectId }: { projectId: string }) =>
+          Effect.sync(() => {
+            calls.push(projectId);
+            return { projectId, workspaceRoot: "/repos/example" };
+          }),
+      } as unknown as MateServiceShape;
+      const tool = makeMateTools({ mates }).find(
+        (entry) => entry.definition.name === "synara_mate_workspace",
+      )!;
+      const activeContext = {
+        ...turnContext,
+        assertCallerTurnActive: () =>
+          Effect.sync(() => {
+            activeChecks += 1;
+          }),
+      };
+      const missing = yield* tool.handler({ path: "/repos/example" }, activeContext);
+      assert.isTrue(missing.isError);
+      assert.deepStrictEqual(calls, []);
+      activeChecks = 0;
+      const found = yield* tool.handler({ projectId: "proj-example" }, activeContext);
+      assert.include(textOf(found), "/repos/example");
+      assert.deepStrictEqual(calls, ["proj-example"]);
+      assert.strictEqual(activeChecks, 2);
+      assert.isTrue(tool.requiresActiveTurn);
+      assert.strictEqual(tool.requiredCapability, "thread:read");
+    }),
+);
+
 // ── synara_mate_delegate ──
 
 const turnContext = {
@@ -111,7 +148,7 @@ it("describes a hand-off as a message, routing by projectId, and makes mateId op
   const { definition } = delegateTool().tool;
   assert.match(
     definition.description ?? "",
-    /It receives your brief plus the user's original request as a message in its chat, starts the work itself/u,
+    /It receives your brief plus the user's original request as a message in its chat, works directly or starts tasks/u,
   );
   assert.notMatch(definition.description ?? "", /mode/u);
   assert.match(

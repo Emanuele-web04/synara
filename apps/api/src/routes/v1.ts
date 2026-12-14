@@ -1,3 +1,5 @@
+import type { ArtifactStorage } from "../artifactStorage";
+import { registerArtifactRoutes } from "./artifacts";
 import { AccountBillingCheckoutRequest, AccountWebCheckoutRequest } from "@synara/contracts";
 import { decideRemoteBillingAccess, isProfileBillingEntitled } from "../billing/accessPolicy";
 import { BILLING_UNAVAILABLE, BillingError, type BillingService } from "../billing/service";
@@ -42,19 +44,17 @@ import {
   OtpAuthenticateRequest,
   OtpSendRequest,
   type PublicProfile,
-  type PublicProfileHeatmapDay,
-  type PublicProfileModelUsage,
   PushUsageRequest,
   type PushUsageResponse,
   type UsageSummary,
-  type UsageSummaryDay,
-  type UsageSummaryEnvironment,
-  type UsageSummaryHour,
   type UsageSummarySkill,
   RegisterDeviceRequest,
   type RegisterDeviceResponse,
   GrantRequest,
   type GrantResponse,
+  BatchGrantRequest,
+  type BatchGrantHostResult,
+  type BatchGrantResponse,
   type GetHostSecretResponse,
   type GetSyncKeyWrapResponse,
   type HostSecretConflictBody,
@@ -94,6 +94,7 @@ import {
   sanitizeForwardableIp,
   sanitizeForwardableUserAgent,
 } from "../clientIp";
+import { publicPeakDay, readUsageStats } from "../usageStats";
 import type * as schema from "../db/schema";
 import {
   deviceRevocationDeliveries,
@@ -400,6 +401,8 @@ export function createV1Routes(deps: {
   liveActivities?: LiveActivityService;
   tunnels?: TunnelCoordinator;
   apiIssuer?: string;
+  artifactPublicOrigin?: string;
+  artifactStorage?: ArtifactStorage;
   remoteTestUserIds?: readonly string[];
   remoteBetaAccessEnabled?: boolean;
   remoteBillingEnforced?: boolean;
@@ -976,10 +979,28 @@ export function createV1Routes(deps: {
     const session = await requireUserSession(c);
     return session instanceof Response ? session : billingAction(c, session.userId, action);
   }
+  registerArtifactRoutes(v1, {
+    db,
+    apiIssuer: deps.apiIssuer ?? accountBaseUrl,
+    ...(deps.artifactPublicOrigin ? { publicOrigin: deps.artifactPublicOrigin } : {}),
+    session: requireUserSession,
+    callerIp,
+    requireAlto: (c, userId) =>
+      requireFreshAltoAccess(c, userId, {
+        subscriptionRequired: "Publishing artifacts requires Synara Alto.",
+        unavailable: "Unable to verify Synara Alto right now.",
+      }),
+    ...(deps.billing ? { initializeBilling: deps.billing.initialize } : {}),
+    ...(deps.artifactStorage ? { storage: deps.artifactStorage } : {}),
+  });
   v1.get("/billing/status", (c) =>
     billingRequest(
       c,
-      (userId) => deps.billing?.status(userId) ?? Promise.resolve(BILLING_UNAVAILABLE),
+      (userId) =>
+        deps.billing?.status(
+          userId,
+          c.req.query("view") === "entitlement" ? "entitlement" : undefined,
+        ) ?? Promise.resolve(BILLING_UNAVAILABLE),
     ),
   );
   v1.post("/billing/checkout", (c) =>
@@ -2014,10 +2035,7 @@ export function createV1Routes(deps: {
         const denied = await requireRemoteAccess(c, host.ownerUserId);
         if (denied) return denied;
       }
-      const [turns, previews] = await Promise.all([
-        deps.liveActivities.watches(host),
-        deps.liveActivities.previewWatches(host),
-      ]);
+      const { turns, previews } = await deps.liveActivities.watches(host);
       return c.json({ turns, ...(previews.length > 0 ? { previews } : {}) });
     } catch (error) {
       return hostDomainError(c, error);
@@ -2354,6 +2372,118 @@ export function createV1Routes(deps: {
         const accessDenied = await requireRemoteAccess(c, host.ownerUserId);
         if (accessDenied) return accessDenied;
       }
+      return c.json(body);
+    } catch (error) {
+      return hostDomainError(c, error);
+    }
+  });
+
+  v1.post("/hosts/grants", async (c) => {
+    if (!grantRateLimiter.tryConsume(`ip:${callerIp(c)}`)) {
+      return errorResponse(c, 429, "rate_limited", "Too many grant requests — slow down");
+    }
+    const session = await requireOrgSession(c, { freshMembership: true });
+    if (session instanceof Response) return session;
+    const accessDenied = await requireRemoteAccess(c, session.userId);
+    if (accessDenied) return accessDenied;
+    if (!grantRateLimiter.tryConsume(`user:${session.userId}`)) {
+      return errorResponse(c, 429, "rate_limited", "Too many grant requests — slow down");
+    }
+    const parsed = await readRequestBody(c, BatchGrantRequest);
+    if (parsed instanceof Response) return parsed;
+    const uniqueHostIds = [...new Set(parsed.hostIds)];
+    const validUuidHostIds = uniqueHostIds.filter(isUuid).toSorted();
+    try {
+      const { results, grantedHostIds } = await db.transaction(async (tx) => {
+        // Device first, then hosts in deterministic id order to match global lock ordering.
+        const [device] = await tx
+          .select()
+          .from(deviceRows)
+          .where(
+            and(
+              eq(deviceRows.userId, session.userId),
+              eq(deviceRows.jkt, parsed.deviceJkt),
+              isNull(deviceRows.revokedAt),
+            ),
+          )
+          .limit(1)
+          .for("update");
+        if (!device) {
+          throw new HostAuthDomainError(
+            403,
+            "device_not_registered",
+            "The device is not registered or was revoked",
+          );
+        }
+        const rows =
+          validUuidHostIds.length > 0
+            ? await tx
+                .select()
+                .from(hostRows)
+                .where(inArray(hostRows.id, validUuidHostIds))
+                .orderBy(hostRows.id)
+                .for("update")
+            : [];
+        const rowsById = new Map(rows.map((row) => [row.id, row]));
+        const out: Record<string, BatchGrantHostResult> = {};
+        const grantedIds: string[] = [];
+        let issuedAny = false;
+        for (const hostId of uniqueHostIds) {
+          const row = rowsById.get(hostId);
+          const visible =
+            row &&
+            (row.ownerUserId === session.userId ||
+              (row.ownerOrgId === session.orgId && row.discoverable));
+          if (!row || !visible) {
+            out[hostId] = { ok: false, status: 404, error: "host_not_found" };
+            continue;
+          }
+          if (!row.publicKeyJwk) {
+            out[hostId] = { ok: false, status: 409, error: "host_not_linked" };
+            continue;
+          }
+          if (row.ownerUserId !== session.userId) {
+            out[hostId] = { ok: false, status: 403, error: "not_host_owner" };
+            continue;
+          }
+          const grant = await hostGrants.issueGrant({
+            userId: session.userId,
+            host: hostRecordFromRow(row),
+            deviceJkt: device.jkt,
+          });
+          issuedAny = true;
+          grantedIds.push(row.id);
+          out[hostId] = {
+            ok: true,
+            grant,
+            environmentId: row.environmentId,
+            endpoints: row.endpoints.filter((endpoint) => endpoint.transport !== "cloudflare"),
+          };
+        }
+        if (issuedAny) {
+          await tx
+            .update(deviceRows)
+            .set({ lastUsedAt: new Date() })
+            .where(eq(deviceRows.id, device.id));
+        }
+        return { results: out, grantedHostIds: grantedIds };
+      });
+      if (grantedHostIds.length > 0) {
+        const managedEndpoints = await deps.tunnels?.endpoints(grantedHostIds);
+        if (managedEndpoints) {
+          for (const hostId of grantedHostIds) {
+            const entry = results[hostId];
+            const tunnelUrl = managedEndpoints.get(hostId);
+            if (entry?.ok && tunnelUrl) {
+              results[hostId] = {
+                ...entry,
+                endpoints: [...entry.endpoints, { transport: "cloudflare", url: tunnelUrl }],
+              };
+            }
+          }
+        }
+      }
+      const body: BatchGrantResponse = { results };
       return c.json(body);
     } catch (error) {
       return hostDomainError(c, error);
@@ -2840,52 +2970,12 @@ export function createV1Routes(deps: {
     // that hides the whole dashboard.
     const rawOffset = Number.parseInt(c.req.query("utcOffsetMinutes") ?? "0", 10);
     const offsetMinutes = Number.isFinite(rawOffset) ? Math.max(-720, Math.min(840, rawOffset)) : 0;
-    // Interval arithmetic instead of a timezone name: the client knows its
-    // offset, and Postgres shifting by a fixed interval is DST-agnostic in
-    // exactly the way the local dashboard's own bucketing is. Inlined rather
-    // than parameterized — safe because the value is a clamped integer, and
-    // necessary because a placeholder appears as DIFFERENT params in SELECT
-    // and GROUP BY, which Postgres refuses to unify.
-    const localMinute = sql`(${usageModelStats.minute} + make_interval(mins => ${sql.raw(String(offsetMinutes))}))`;
-
-    const models = await db
-      .select({
-        provider: usageModelStats.provider,
-        model: usageModelStats.model,
-        reasoning: usageModelStats.reasoning,
-        tokens: sql<string>`COALESCE(SUM(${usageModelStats.tokens}), 0)`,
-        turns: sql<string>`COALESCE(SUM(${usageModelStats.turns}), 0)`,
-        prompts: sql<string>`COALESCE(SUM(${usageModelStats.prompts}), 0)`,
-      })
-      .from(usageModelStats)
-      .where(eq(usageModelStats.userId, session.userId))
-      .groupBy(usageModelStats.provider, usageModelStats.model, usageModelStats.reasoning)
-      .orderBy(sql`SUM(${usageModelStats.tokens}) DESC`);
-
-    const days = await db
-      .select({
-        day: sql<string>`to_char(${localMinute} AT TIME ZONE 'UTC', 'YYYY-MM-DD')`,
-        tokens: sql<string>`COALESCE(SUM(${usageModelStats.tokens}), 0)`,
-        prompts: sql<string>`COALESCE(SUM(${usageModelStats.prompts}), 0)`,
-        turns: sql<string>`COALESCE(SUM(${usageModelStats.turns}), 0)`,
-      })
-      .from(usageModelStats)
-      .where(
-        and(
-          eq(usageModelStats.userId, session.userId),
-          sql`${usageModelStats.minute} >= now() - interval '366 days'`,
-        ),
-      )
-      .groupBy(sql`to_char(${localMinute} AT TIME ZONE 'UTC', 'YYYY-MM-DD')`);
-
-    const hours = await db
-      .select({
-        hour: sql<string>`extract(hour from ${localMinute} AT TIME ZONE 'UTC')`,
-        prompts: sql<string>`COALESCE(SUM(${usageModelStats.prompts}), 0)`,
-      })
-      .from(usageModelStats)
-      .where(eq(usageModelStats.userId, session.userId))
-      .groupBy(sql`extract(hour from ${localMinute} AT TIME ZONE 'UTC')`);
+    const {
+      models: modelRows,
+      days: dayRows,
+      hours: hourRows,
+      environments: environmentRows,
+    } = await readUsageStats(db, session.userId, offsetMinutes, "owner");
 
     const skills = await db
       .select({
@@ -2898,46 +2988,11 @@ export function createV1Routes(deps: {
       .groupBy(usageSkillStats.name, usageSkillStats.kind)
       .orderBy(sql`SUM(${usageSkillStats.runs}) DESC`);
 
-    const environments = await db
-      .select({
-        environmentId: usageModelStats.environmentId,
-        tokens: sql<string>`COALESCE(SUM(${usageModelStats.tokens}), 0)`,
-        prompts: sql<string>`COALESCE(SUM(${usageModelStats.prompts}), 0)`,
-      })
-      .from(usageModelStats)
-      .where(eq(usageModelStats.userId, session.userId))
-      .groupBy(usageModelStats.environmentId)
-      .orderBy(sql`SUM(${usageModelStats.tokens}) DESC`);
-
-    const modelRows = models.map((entry) => ({
-      provider: entry.provider,
-      model: entry.model,
-      reasoning: entry.reasoning === "" ? null : entry.reasoning,
-      tokens: Number(entry.tokens),
-      turns: Number(entry.turns),
-      prompts: Number(entry.prompts),
-    }));
-    const dayRows: UsageSummaryDay[] = days.map((entry) => ({
-      day: entry.day,
-      tokens: Number(entry.tokens),
-      prompts: Number(entry.prompts),
-      turns: Number(entry.turns),
-    }));
-    const hourRows: UsageSummaryHour[] = hours.map((entry) => ({
-      hour: Number(entry.hour),
-      prompts: Number(entry.prompts),
-    }));
     const skillRows: UsageSummarySkill[] = skills.map((entry) => ({
       name: entry.name,
       kind: entry.kind,
       runs: Number(entry.runs),
     }));
-    const environmentRows: UsageSummaryEnvironment[] = environments.map((entry) => ({
-      environmentId: entry.environmentId,
-      tokens: Number(entry.tokens),
-      prompts: Number(entry.prompts),
-    }));
-
     const body: UsageSummary = {
       lifetimeTokens: modelRows.reduce((total, entry) => total + entry.tokens, 0),
       lifetimePrompts: modelRows.reduce((total, entry) => total + entry.prompts, 0),
@@ -3011,81 +3066,18 @@ export function createV1Routes(deps: {
       return errorResponse(c, 404, "profile_not_found", "No public profile by that handle");
     }
 
-    // The OWNER's offset, stored at profile save — inlined for the same
-    // SELECT/GROUP BY reason as the summary route, safe because it is a
-    // clamped integer column.
-    const ownerLocalMinute = sql`(${usageModelStats.minute} + make_interval(mins => ${sql.raw(
-      String(row.utcOffsetMinutes),
-    )}))`;
-
-    const models = await db
-      .select({
-        provider: usageModelStats.provider,
-        model: usageModelStats.model,
-        reasoning: usageModelStats.reasoning,
-        tokens: sql<string>`COALESCE(SUM(${usageModelStats.tokens}), 0)`,
-        turns: sql<string>`COALESCE(SUM(${usageModelStats.turns}), 0)`,
-        prompts: sql<string>`COALESCE(SUM(${usageModelStats.prompts}), 0)`,
-      })
-      .from(usageModelStats)
-      .where(eq(usageModelStats.userId, row.userId))
-      .groupBy(usageModelStats.provider, usageModelStats.model, usageModelStats.reasoning)
-      .orderBy(sql`SUM(${usageModelStats.tokens}) DESC`);
-
-    const heatmap = await db
-      .select({
-        day: sql<string>`to_char(${ownerLocalMinute} AT TIME ZONE 'UTC', 'YYYY-MM-DD')`,
-        tokens: sql<string>`COALESCE(SUM(${usageModelStats.tokens}), 0)`,
-        prompts: sql<string>`COALESCE(SUM(${usageModelStats.prompts}), 0)`,
-      })
-      .from(usageModelStats)
-      .where(
-        and(
-          eq(usageModelStats.userId, row.userId),
-          // A year of days bounds the payload however long the account lives.
-          sql`${usageModelStats.minute} >= now() - interval '366 days'`,
-        ),
-      )
-      .groupBy(sql`to_char(${ownerLocalMinute} AT TIME ZONE 'UTC', 'YYYY-MM-DD')`);
-
-    const hours = await db
-      .select({
-        hour: sql<string>`extract(hour from ${ownerLocalMinute} AT TIME ZONE 'UTC')`,
-        prompts: sql<string>`COALESCE(SUM(${usageModelStats.prompts}), 0)`,
-      })
-      .from(usageModelStats)
-      .where(eq(usageModelStats.userId, row.userId))
-      .groupBy(sql`extract(hour from ${ownerLocalMinute} AT TIME ZONE 'UTC')`);
-
-    const modelRows: PublicProfileModelUsage[] = models.map((entry) => ({
-      provider: entry.provider,
-      model: entry.model,
-      // '' is the stored spelling of "no reasoning setting"; the wire says null.
-      reasoning: entry.reasoning === "" ? null : entry.reasoning,
-      tokens: Number(entry.tokens),
-      turns: Number(entry.turns),
-      prompts: Number(entry.prompts),
-    }));
-    const heatmapRows: PublicProfileHeatmapDay[] = heatmap.map((entry) => ({
-      day: entry.day,
-      tokens: Number(entry.tokens),
-      prompts: Number(entry.prompts),
-    }));
-    const hourRows = hours.map((entry) => ({
-      hour: Number(entry.hour),
-      prompts: Number(entry.prompts),
-    }));
+    const {
+      models: modelRows,
+      days,
+      hours: hourRows,
+    } = await readUsageStats(db, row.userId, row.utcOffsetMinutes, "public");
+    // Only the owner summary includes day-level turn counts.
+    const heatmapRows = days.map(({ day, tokens, prompts }) => ({ day, tokens, prompts }));
 
     // Peak day and streaks derive from the (owner-local) heatmap days. The
     // current streak is anchored on the owner's local today; an active
     // yesterday keeps it alive, matching the in-app derivation.
-    const peak = heatmapRows.reduce<PublicProfile["peakDay"]>(
-      (best, entry) =>
-        entry.tokens > 0 && (best === null || entry.tokens > best.tokens)
-          ? { day: entry.day, tokens: entry.tokens }
-          : best,
-      null,
-    );
+    const peak = await publicPeakDay(db, row.userId, row.utcOffsetMinutes, days);
     const activeDays = heatmapRows
       .filter((entry) => entry.tokens > 0 || entry.prompts > 0)
       .map((entry) => entry.day)

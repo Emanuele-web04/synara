@@ -32,6 +32,7 @@ import {
   PanelRightCloseIcon,
   SearchIcon,
 } from "~/lib/icons";
+import { DockedNavigationSpace } from "./SidebarHeaderNavigationControls";
 import {
   useDesktopTopBarTrafficLightGutterClassName,
   useDesktopTopBarWindowControlsGutterClassName,
@@ -675,6 +676,7 @@ export function EditorWorkspaceView(props: EditorWorkspaceViewProps) {
         <div
           className={cn("flex min-w-0 flex-1 items-center gap-1.5", trafficLightGutterClassName)}
         >
+          <DockedNavigationSpace />
           <div className="flex min-w-0 items-baseline gap-2">
             <span className="truncate text-ui-lg font-medium text-foreground">
               {props.projectName ?? t("workspace:editor_workspaceLabel")}

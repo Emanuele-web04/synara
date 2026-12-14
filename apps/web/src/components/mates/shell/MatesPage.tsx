@@ -112,20 +112,23 @@ export default function MatesPage() {
   const openTask = useOpenTask();
 
   useEffect(() => {
-    if (useMatesStore.getState().status === "subscription_required") {
+    if (["subscription_required", "sign_in_required"].includes(useMatesStore.getState().status)) {
       restartMatesLiveSync();
     } else {
       startMatesLiveSync();
     }
-    void ensureMatesMain();
   }, []);
+  // Only seed after this host accepted the read, including after a verification retry.
+  useEffect(() => {
+    if (status === "ready") void ensureMatesMain();
+  }, [status]);
   // When a previously locked user subscribes to Alto, re-open the stream immediately, once:
   // a server that still refuses must not be retried in a loop.
   const retriedForGrant = useRef(false);
   useEffect(() => {
     const next = altoGrantRetry({
       granted: plan?.granted === true,
-      subscriptionRequired: status === "subscription_required",
+      subscriptionRequired: status === "subscription_required" || status === "sign_in_required",
       retried: retriedForGrant.current,
     });
     retriedForGrant.current = next.retried;
@@ -136,7 +139,7 @@ export default function MatesPage() {
   const navigate = useNavigate();
   useEffect(() => {
     if (search.new !== "mate") return;
-    if (status === "subscription_required") return;
+    if (status !== "ready") return;
     useMateEditor.getState().openCreate({ startAt: "mate" });
     void navigate({
       to: "/mates",
@@ -152,10 +155,10 @@ export default function MatesPage() {
   const taskOver = taskThreadId !== null && fit !== null;
 
   let content;
-  if (status === "subscription_required") {
+  if (status === "subscription_required" || status === "sign_in_required") {
     content = (
       <div className="mates-shell__state">
-        <MatesAltoGate />
+        <MatesAltoGate needsSignIn={status === "sign_in_required"} />
       </div>
     );
   } else if (status === "unavailable") {

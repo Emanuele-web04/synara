@@ -12,6 +12,8 @@ import { readNativeApi } from "../nativeApi";
 import { reconcileServerProviderStatuses } from "../lib/serverReactQuery";
 import { useTranslation } from "~/i18n";
 
+const DESKTOP_FOCUS_SETTLE_MS = 500;
+
 export type RefreshProviderStatusesOptions = {
   readonly silent?: boolean;
 };
@@ -152,11 +154,27 @@ export function useProviderStatusRefresh(options: ProviderStatusRefreshOptions):
       typeof intervalMs === "number" && intervalMs > 0
         ? window.setInterval(() => void refreshProviderStatuses(), intervalMs)
         : null;
-    const refreshOnVisible = () =>
-      void refreshProviderStatuses({ ignoreMinInterval: startupRefreshPending });
+    // On desktop, restoring the window emits both visibility and focus.
+    // Let it settle before starting CLI probes that would outlive a quick hide.
+    let focusTimer: number | undefined;
+    const cancelFocusRefresh = () => {
+      window.clearTimeout(focusTimer);
+      focusTimer = undefined;
+    };
+    const refreshOnVisible = () => {
+      cancelFocusRefresh();
+      if (document.visibilityState !== "visible") return;
+      const run = () => void refreshProviderStatuses({ ignoreMinInterval: startupRefreshPending });
+      if (window.desktopBridge) {
+        focusTimer = window.setTimeout(run, DESKTOP_FOCUS_SETTLE_MS);
+      } else {
+        run();
+      }
+    };
 
     if (refreshOnFocus) {
       window.addEventListener("focus", refreshOnVisible);
+      window.addEventListener("blur", cancelFocusRefresh);
       document.addEventListener("visibilitychange", refreshOnVisible);
     }
 
@@ -169,7 +187,9 @@ export function useProviderStatusRefresh(options: ProviderStatusRefreshOptions):
         window.clearInterval(refreshIntervalId);
       }
       if (refreshOnFocus) {
+        cancelFocusRefresh();
         window.removeEventListener("focus", refreshOnVisible);
+        window.removeEventListener("blur", cancelFocusRefresh);
         document.removeEventListener("visibilitychange", refreshOnVisible);
       }
     };

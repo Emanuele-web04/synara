@@ -80,6 +80,7 @@ function pendingLeadingPaddingShift(anchor: HTMLElement, boundary: HTMLElement):
 
 type RegisterLeadingControlsAnchor = (element: HTMLElement, fallback: boolean) => () => void;
 
+const DockedControlsVisible = createContext(false);
 const LeadingControlsDockContext = createContext<RegisterLeadingControlsAnchor | null>(null);
 
 /**
@@ -101,7 +102,7 @@ export function SidebarLeadingControlsDock({
   railSlot: HTMLElement | null;
   children: ReactNode;
 }) {
-  const { isMobile } = useSidebar();
+  const { isMobile, open } = useSidebar();
   const anchors = useRef(new Set<HTMLElement>());
   const fallbackAnchor = useRef<HTMLElement | null>(null);
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
@@ -213,7 +214,9 @@ export function SidebarLeadingControlsDock({
           <SidebarLeadingControls />
         </div>
       ) : null}
-      {children}
+      <DockedControlsVisible.Provider value={!isMobile && !open && !!anchor}>
+        {children}
+      </DockedControlsVisible.Provider>
     </LeadingControlsDockContext.Provider>
   );
 }
@@ -226,19 +229,20 @@ function SidebarLeadingControlsAnchor({
   active = true,
   fallback = false,
 }: {
-  register: RegisterLeadingControlsAnchor;
+  register?: RegisterLeadingControlsAnchor;
   active?: boolean;
   fallback?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(
-    () => (active && ref.current ? register(ref.current, fallback) : undefined),
+    () => (active && ref.current ? register?.(ref.current, fallback) : undefined),
     [active, fallback, register],
   );
 
   return (
     <div
       ref={ref}
+      data-sidebar-leading-space={!register ? "" : undefined}
       aria-hidden
       className={cn(LEADING_CONTROLS_CLASS, active && "[-webkit-app-region:no-drag]")}
     >
@@ -251,6 +255,12 @@ function SidebarLeadingControlsAnchor({
       ) : null}
     </div>
   );
+}
+
+/** Headers covering the chat (editor and maximized panels) leave room for the existing
+ * dock without claiming its position, even under the right panel's own SidebarProvider. */
+export function DockedNavigationSpace() {
+  return useContext(DockedControlsVisible) ? <SidebarLeadingControlsAnchor /> : null;
 }
 
 /**

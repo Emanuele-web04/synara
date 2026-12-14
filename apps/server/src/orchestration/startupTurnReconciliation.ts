@@ -638,7 +638,7 @@ export const reconcileRestartStuckTurns: Effect.Effect<
   // runtime that died with it (a clean shutdown stops every runtime first).
   const runtimeRows = yield* ProviderSessionRuntimeRepository;
   const deadRuntimeThreadIds = new Set(
-    (yield* runtimeRows.list().pipe(
+    (yield* runtimeRows.list({ excludeStopped: true }).pipe(
       Effect.catchCause((cause) =>
         Effect.logWarning("failed to read restart-orphaned provider runtimes", { cause }).pipe(
           Effect.tap(() => noteFailure),
@@ -712,32 +712,48 @@ export const reconcileRestartStuckTurns: Effect.Effect<
           Effect.gen(function* () {
             const pendingInteractions = unsettledByThread.get(thread.id);
             const fallback = pendingInteractions ? { ...thread, pendingInteractions } : thread;
-            const detail = yield* snapshotQuery.getThreadDetailById(thread.id).pipe(
-              Effect.map((detail) => Option.getOrElse(detail, () => fallback)),
+            // The common path reads all task transitions under the lease in the
+            // same transaction as the session, messages and pending interactions.
+            // If that read fails, retain the previous independent recovery reads:
+            // a malformed old task must not strand a streaming message or callback.
+            const restart = yield* snapshotQuery.getThreadRestartContextById(thread.id).pipe(
               Effect.catchCause((cause) =>
-                Effect.logWarning(
-                  "restart turn reconciliation continuing without thread activities",
-                  {
-                    threadId: thread.id,
-                    cause,
-                  },
-                ).pipe(
-                  Effect.tap(() => noteFailure),
-                  Effect.as(fallback),
-                ),
+                Effect.logWarning("retrying restart reconciliation with thread detail", {
+                  threadId: thread.id,
+                  cause,
+                }).pipe(Effect.as(Option.none())),
               ),
             );
-            // Re-read full task-lifecycle rows under the lease so orphaned
-            // background_tasks_changed notices older than the detail window are
-            // still retired alongside the detail tail's lastProviderSequence.
-            const fullTaskActivities = yield* readTaskLifecycleActivities([thread.id]);
-            const detailWithFullTasks: ReconcilableThread = {
-              ...detail,
-              activities: mergeActivitiesWithFullTaskHistory(
-                detail.activities ?? [],
-                fullTaskActivities,
-              ),
-            };
+            let detailWithFullTasks: ReconcilableThread;
+            if (Option.isSome(restart)) {
+              detailWithFullTasks = {
+                ...restart.value,
+                activities: restart.value.activities.toSorted(compareReconcilableActivities),
+              };
+            } else {
+              const detail = yield* snapshotQuery.getThreadDetailById(thread.id).pipe(
+                Effect.map((detail) => Option.getOrElse(detail, () => fallback)),
+                Effect.catchCause((cause) =>
+                  Effect.logWarning(
+                    "restart turn reconciliation continuing without thread activities",
+                    {
+                      threadId: thread.id,
+                      cause,
+                    },
+                  ).pipe(
+                    Effect.tap(() => noteFailure),
+                    Effect.as(fallback),
+                  ),
+                ),
+              );
+              detailWithFullTasks = {
+                ...detail,
+                activities: mergeActivitiesWithFullTaskHistory(
+                  detail.activities ?? [],
+                  yield* readTaskLifecycleActivities([thread.id]),
+                ),
+              };
+            }
             const commands = planRestartTurnReconciliation({
               threads: [detailWithFullTasks],
               pendingInteractions: pendingInteractions ?? [],

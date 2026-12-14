@@ -12,6 +12,7 @@ import type { ChatRecapStreamEvent, ThreadId } from "@synara/contracts";
 import { useEffect } from "react";
 import { create } from "zustand";
 
+import { startAltoLiveSync } from "../lib/altoLiveSync";
 import { CHAT_RECAPS_ON } from "../betaFeatures";
 import { useSynaraPlan } from "../components/settings/BillingSettingsPanel";
 import { newCommandId, newMessageId } from "../lib/utils";
@@ -36,6 +37,7 @@ export type ChatRecapsStatus =
   | "loading"
   | "ready"
   | "unavailable"
+  | "sign_in_required"
   | "subscription_required"
   | "error";
 
@@ -62,6 +64,8 @@ export const useChatRecapsStore = create<ChatRecapsStoreState>()((set) => ({
 
 function statusOfError(error: unknown): ChatRecapsStatus {
   const code = errorCodeOf(error);
+  if (code === "BILLING_PENDING") return "loading";
+  if (code === "SIGN_IN_REQUIRED") return "sign_in_required";
   if (code === "SUBSCRIPTION_REQUIRED") return "subscription_required";
   return code === "FEATURE_UNAVAILABLE" ? "unavailable" : "error";
 }
@@ -84,25 +88,23 @@ export function startChatRecapsLiveSync(): () => void {
   if (stopLiveSync) return stopLiveSync;
   const api = readNativeApi();
   if (!api) return () => undefined;
-  const unsubscribe = api.inboxRecaps.onEvent((event) =>
-    useChatRecapsStore.getState().applyEvent(event),
-  );
   if (useChatRecapsStore.getState().status === "idle") {
     useChatRecapsStore.setState({ status: "loading" });
   }
-  void api.inboxRecaps
-    .list()
-    .then((page) =>
+  const stop = startAltoLiveSync({
+    subscribe: api.inboxRecaps.onEvent,
+    list: () => api.inboxRecaps.list(),
+    applyEvent: (event) => useChatRecapsStore.getState().applyEvent(event),
+    applySnapshot: (page) =>
       useChatRecapsStore.setState((state) => ({
-        // A snapshot that came first already holds this page; the page only fills it in.
         data: mergeChatRecapsPage(state.data, page),
         status: "ready",
         error: null,
       })),
-    )
-    .catch(failWith);
+    fail: failWith,
+  });
   stopLiveSync = () => {
-    unsubscribe();
+    stop();
     stopLiveSync = null;
   };
   return stopLiveSync;
@@ -110,7 +112,8 @@ export function startChatRecapsLiveSync(): () => void {
 
 /** Whether the Inbox opens on its chat: recaps are on and the host has not asked for Alto. */
 export function inboxChatOpens(): boolean {
-  return CHAT_RECAPS_ON && useChatRecapsStore.getState().status !== "subscription_required";
+  const { status } = useChatRecapsStore.getState();
+  return CHAT_RECAPS_ON && status !== "subscription_required" && status !== "sign_in_required";
 }
 
 let retriedForGrant = false;
@@ -129,7 +132,7 @@ export function useChatRecapsLiveSync(): void {
   useEffect(() => {
     const next = altoGrantRetry({
       granted: plan?.granted === true,
-      subscriptionRequired: status === "subscription_required",
+      subscriptionRequired: status === "subscription_required" || status === "sign_in_required",
       retried: retriedForGrant,
     });
     retriedForGrant = next.retried;
@@ -183,12 +186,20 @@ export async function loadOlderChatRecaps(): Promise<void> {
   const api = readNativeApi();
   const { data, loadingOlder } = useChatRecapsStore.getState();
   if (!api || !CHAT_RECAPS_ON || loadingOlder || data.nextCursor === null) return;
+  const sync = stopLiveSync;
   useChatRecapsStore.setState({ loadingOlder: true });
   try {
     const page = await api.inboxRecaps.list({ before: data.nextCursor });
+    if (sync !== stopLiveSync || useChatRecapsStore.getState().status !== "ready") return;
     useChatRecapsStore.setState((state) => ({ data: mergeChatRecapsPage(state.data, page) }));
   } catch (error) {
-    failWith(error);
+    // A newer snapshot or a new connection supersedes the older page's refusal.
+    if (
+      sync === stopLiveSync &&
+      useChatRecapsStore.getState().data === data &&
+      useChatRecapsStore.getState().status === "ready"
+    )
+      failWith(error);
   } finally {
     useChatRecapsStore.setState({ loadingOlder: false });
   }

@@ -321,6 +321,29 @@ Product Providers page reuses the Usage breakdown table and exposes truncation,
 missing-time and partial-consent coverage without claiming complete/global totals.
 Schema and client rollout must follow [README deployment order](README.md#product-host-usage).
 
+### Model trends
+
+Product → Providers compares captured turns by provider and requested model across
+the selected UTC days and the immediately preceding equal period. It uses only
+consented host counters in `usage_turns` with `source = 'product'`, filtered by
+release channel. The renderer surface filter does not apply. This includes failed
+and cancelled turns. Each model's share uses all captured turns, including Other.
+The change is the difference of the two shares in percentage points.
+
+A comparison needs a host report on every day in both periods within host retention.
+Missing days suppress the daily line or comparison. An empty denominator has no
+share. Changes in reporting coverage, model recognition, late arrivals and the mix
+of participating hosts can affect the result. Input and output have independent
+sample counts. A dash means no measurement. A multi-model turn is grouped by its
+requested model, so the token columns describe work in those turns. When the
+request link is missing, only the turn's own completion can supply its provider
+and a single recognized model. Ambiguous or private models remain Other.
+
+The shared closed vocabulary also recognizes GPT-6.3 Astra, GPT-6.2 Sol and the
+Gemini 4 Neon, Hydrogen, Argon and Carbon families on their own providers. Deploy
+the receiver before clients. Earlier Other rows cannot be separated retrospectively.
+No transcript contents or local cost estimates enter this series.
+
 ## Weekly active accounts
 
 The account API counts an authenticated app opening or return to the foreground

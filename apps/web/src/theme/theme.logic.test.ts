@@ -405,6 +405,64 @@ describe("buildThemeCssVariables", () => {
   });
 });
 
+function colorChannels(color: string) {
+  const [red = 0, green = 0, blue = 0] = (color.match(/[\d.]+/g) ?? []).map(Number);
+  return { blue, green, red };
+}
+
+describe("gray text tone", () => {
+  const grayTokens = (codeThemeId: string, variant: "dark" | "light", ink?: string) => {
+    const seed = getCodeThemeSeed(codeThemeId, variant);
+    const tokens = buildResolvedThemeTokens(
+      { codeThemeId, theme: ink ? { ...seed, ink } : seed },
+      variant,
+    );
+    return {
+      foreground: tokens.derived.textForeground,
+      grays: [
+        tokens.codexVariables["--color-text-secondary"] ?? "",
+        tokens.derived.textForegroundSecondary,
+        tokens.derived.textForegroundTertiary,
+        tokens.derived.iconSecondary,
+        tokens.derived.iconTertiary,
+      ].map(colorChannels),
+      ink: seed.ink,
+    };
+  };
+
+  it.each(["dark", "light"] as const)(
+    "tints the grays of a neutral %s ink toward blue and leaves the foreground alone",
+    (variant) => {
+      const { foreground, grays, ink } = grayTokens("synara", variant);
+
+      expect(foreground).toBe(ink);
+      for (const gray of grays) {
+        expect(gray.blue).toBeGreaterThan(gray.green);
+        expect(gray.green).toBeGreaterThan(gray.red);
+      }
+    },
+  );
+
+  it("still tints the grays of a pure black ink", () => {
+    for (const gray of grayTokens("vscode-plus", "light", "#000000").grays) {
+      expect(gray.blue - gray.red).toBeGreaterThanOrEqual(6);
+    }
+  });
+
+  it("keeps the hue of an ink that has its own", () => {
+    const { grays, ink } = grayTokens("gruvbox", "dark");
+    const inkChannels = {
+      blue: Number.parseInt(ink.slice(5, 7), 16),
+      green: Number.parseInt(ink.slice(3, 5), 16),
+      red: Number.parseInt(ink.slice(1, 3), 16),
+    };
+
+    for (const gray of grays) {
+      expect(gray).toEqual(inkChannels);
+    }
+  });
+});
+
 describe("window translucency", () => {
   const macDesktop = { windowTranslucency: "native" as const };
 

@@ -17,6 +17,7 @@ const task = (overrides: Partial<ProjectNotesTask>): ProjectNotesTask => ({
   title: "Fix the login form",
   state: "completed",
   updatedAt: hoursAgo(1),
+  threadId: null,
   branch: null,
   pr: null,
   resultSummary: null,
@@ -114,6 +115,35 @@ describe("buildProjectNotes", () => {
     expect(notes.map((project) => project.projectName)).toEqual(
       Array.from({ length: PROJECT_NOTES_MAX_PROJECTS }, (_, index) => `repo-${index}`),
     );
+  });
+
+  it("distinguishes an idle worker from a verified result and identifies each blocker", () => {
+    const [notes] = build([
+      task({ state: "waiting", attention: "approval" }),
+      task({ state: "waiting", attention: "question" }),
+      task({ state: "working", attention: "resuming" }),
+      task({ state: "idle", attention: "limit" }),
+      task({ state: "idle", attention: "interrupted" }),
+      task({ state: "idle" }),
+    ]);
+    expect(notes!.lines.map((line) => line.split('"')[0]!.trim())).toEqual([
+      "Needs approval:",
+      "Needs an answer:",
+      "Resuming automatically:",
+      "2026-12-10 · Waiting for usage limit reset",
+      "2026-12-10 · Interrupted",
+      "2026-12-10 · Idle",
+    ]);
+  });
+
+  it("keeps actionable worker IDs exact and omits malformed or oversized references", () => {
+    const lines = build([
+      task({ threadId: "worker:abc-123" }),
+      task({ threadId: "worker] [thread://other" }),
+      task({ threadId: "a".repeat(257) }),
+    ])[0]!.lines;
+    expect(lines[0]).toMatch(/\[thread:\/\/worker:abc-123\]$/u);
+    expect(lines.slice(1).join(" ")).not.toContain("thread://");
   });
 
   it("flattens agent text so a title can never break the context's tags or lines", () => {

@@ -1,3 +1,4 @@
+import { freshMappedRuntimeEvents } from "../providerRuntimeTextBatch.ts";
 import { snapshotProviderTurns } from "../snapshotProviderTurns.ts";
 /**
  * DevinAdapterLive — Devin CLI (`devin acp`) via ACP.
@@ -4895,8 +4896,6 @@ export function makeDevinAdapter(
     // after stopAll has already torn every session down.
     yield* Effect.addFinalizer(() => Scope.close(wedgeRecoveryScope, Exit.void));
 
-    const streamEvents = Stream.fromPubSub(runtimeEventPubSub);
-
     return {
       provider: PROVIDER,
       capabilities: {
@@ -4921,7 +4920,7 @@ export function makeDevinAdapter(
       listModels,
       hasSession,
       stopAll,
-      streamEvents,
+      ...freshMappedRuntimeEvents(Stream.fromPubSub(runtimeEventPubSub), "acp.jsonrpc"),
     } satisfies DevinAdapterShape;
   });
 }

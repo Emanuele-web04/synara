@@ -19,7 +19,14 @@ export class ChatRecapServiceError extends Schema.TaggedErrorClass<ChatRecapServ
   "ChatRecapServiceError",
   {
     message: Schema.String,
-    code: Schema.Literals(["unavailable", "subscription-required", "storage"]),
+    code: Schema.Literals([
+      "unavailable",
+      "subscription-required",
+      "sign-in-required",
+      "billing-pending",
+      "billing-unavailable",
+      "storage",
+    ]),
     cause: Schema.optional(Schema.Defect),
   },
 ) {}

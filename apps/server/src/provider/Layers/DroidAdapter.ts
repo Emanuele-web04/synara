@@ -1,3 +1,4 @@
+import { freshMappedRuntimeEvents } from "../providerRuntimeTextBatch.ts";
 import { snapshotProviderTurns } from "../snapshotProviderTurns.ts";
 /**
  * DroidAdapterLive - Factory Droid CLI (`droid exec --output-format acp`) via ACP.
@@ -2074,8 +2075,6 @@ export function makeDroidAdapter(
       ),
     );
 
-    const streamEvents = Stream.fromPubSub(runtimeEventPubSub);
-
     return {
       provider: PROVIDER,
       capabilities: {
@@ -2100,7 +2099,7 @@ export function makeDroidAdapter(
       readPlugin,
       hasSession,
       stopAll,
-      streamEvents,
+      ...freshMappedRuntimeEvents(Stream.fromPubSub(runtimeEventPubSub), "acp.jsonrpc"),
     } satisfies DroidAdapterShape;
   });
 }

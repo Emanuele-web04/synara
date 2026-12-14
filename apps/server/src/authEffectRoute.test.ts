@@ -24,8 +24,10 @@ import {
 } from "./remoteSessions/sessionRegistry";
 import { ProjectId } from "@synara/contracts";
 import {
+  SessionCredentialError,
   SessionCredentialService,
   type SessionCredentialServiceShape,
+  type VerifiedSession,
 } from "./auth/Services/SessionCredentialService";
 import { ServerConfig, type ServerConfigShape } from "./config";
 import { GitCore, type GitCoreShape } from "./git/Services/GitCore";
@@ -133,6 +135,7 @@ async function withAuthEffectServer(
     | typeof binaryUploadEffectRouteLayer = authEffectRouteLayer,
   overrides?: {
     readonly remoteSessions?: RemoteSessionRegistry;
+    readonly sessionCredentials?: SessionCredentialServiceShape;
     readonly providerAdapterRegistry?: ProviderAdapterRegistryShape;
     readonly serverSettingsLayer?: Layer.Layer<ServerSettingsService, unknown>;
     readonly projectAgentRepository?: ProjectAgentRepositoryShape;
@@ -151,7 +154,10 @@ async function withAuthEffectServer(
             RemoteSessionRegistryService,
             overrides?.remoteSessions ?? new RemoteSessionRegistry(),
           ),
-          Layer.succeed(SessionCredentialService, makeSessionCredentialService()),
+          Layer.succeed(
+            SessionCredentialService,
+            overrides?.sessionCredentials ?? makeSessionCredentialService(),
+          ),
           Layer.succeed(
             ProviderAdapterRegistry,
             overrides?.providerAdapterRegistry ?? {
@@ -335,6 +341,58 @@ describe("authEffectRouteLayer", () => {
       expect(validResponse.status).toBe(200);
       expect(sideEffects.count).toBe(1);
     });
+  });
+
+  it("expires only legacy desktop cookies authenticated by this install", async () => {
+    const sideEffects = { count: 0 };
+    const config = {
+      mode: "desktop",
+      host: "127.0.0.1",
+      publicUrl: undefined,
+    } as ServerConfigShape;
+    const verify = vi.fn((token: string) =>
+      token === "own-legacy"
+        ? Effect.succeed({ method: "browser-session-cookie" } as VerifiedSession)
+        : Effect.fail(new SessionCredentialError({ message: "Invalid signer" })),
+    );
+    await withAuthEffectServer(
+      config,
+      makeServerAuth(sideEffects),
+      async (serverOrigin) => {
+        const response = await fetch(`${serverOrigin}/api/auth/bootstrap`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            cookie: [
+              "synara_session_51423=own-legacy",
+              "synara_session_52354=other-legacy",
+              "synara_session_beta=beta",
+              "synara_session=web",
+            ].join("; "),
+          },
+          body: JSON.stringify({ credential: "PAIRINGTOKEN" }),
+        });
+
+        expect(response.status).toBe(200);
+        const setCookies = response.headers.getSetCookie();
+        expect(setCookies).toHaveLength(2);
+        const expired = setCookies.filter((value) => value.includes("Max-Age=0"));
+        expect(expired.map((value) => value.split("=")[0])).toEqual(["synara_session_51423"]);
+        expect(setCookies.find((value) => value.startsWith("synara_session_synara="))).toContain(
+          "cookie-token",
+        );
+        expect(verify.mock.calls).toEqual([["own-legacy"], ["other-legacy"]]);
+        expect(sideEffects.count).toBe(1);
+      },
+      authEffectRouteLayer,
+      {
+        sessionCredentials: {
+          ...makeSessionCredentialService(),
+          cookieName: "synara_session_synara",
+          verify,
+        },
+      },
+    );
   });
 
   it("rejects every cookie-authenticated mutation without a trusted origin", async () => {

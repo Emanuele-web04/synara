@@ -18,11 +18,25 @@
 //          thread reaches the app's threads (a new mate, SynMate on first launch) the chat shows
 //          the loading state under the strip.
 // Layer: SynMate thread UI
-// Exports: ThreadPane, useBarHeights (the Inbox chat shares it)
+// Exports: ThreadPane, ThreadStrip, useBarHeights (the Inbox chat shares it)
 
 import type { Mate, ThreadId } from "@synara/contracts";
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import {
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
 
+import { SidebarHeaderNavigationControls } from "../../SidebarHeaderNavigationControls";
+import {
+  useDesktopTopBarTrafficLightGutterClassName,
+  useDesktopTopBarWindowControlsGutterClassName,
+} from "~/hooks/useDesktopTopBarGutter";
+import { cn } from "~/lib/utils";
 import { useTranslation } from "~/i18n";
 import { useStore } from "~/store";
 import { useMatesStore } from "~/mates/matesStore";
@@ -68,6 +82,37 @@ export function useBarHeights(
   }, [pane, top]);
 }
 
+/** Inbox and Mates share the main header. The task pane beside them owns no navigation. */
+export function ThreadStrip({
+  mobileNavigation,
+  leading,
+  trailing,
+}: {
+  readonly mobileNavigation: ReactNode;
+  readonly leading: ReactNode;
+  readonly trailing: ReactNode;
+}) {
+  const sidebar = useOptionalSidebar();
+  const trafficLights = useDesktopTopBarTrafficLightGutterClassName();
+  const windowControls = useDesktopTopBarWindowControlsGutterClassName();
+  return (
+    <Strip
+      className={cn("thread-strip", trafficLights, windowControls)}
+      leading={
+        <>
+          {sidebar && !sidebar.isMobile ? (
+            <SidebarHeaderNavigationControls collapsedGapClassName="-me-[var(--hb-gap-sm)]" />
+          ) : (
+            mobileNavigation
+          )}
+          {leading}
+        </>
+      }
+      trailing={trailing}
+    />
+  );
+}
+
 /** In a narrow window, where the mate list is hidden: "‹" opens it again (HoloBot's back). */
 function BackToMates() {
   const { t } = useTranslation();
@@ -103,26 +148,19 @@ function TopBar({
 }) {
   const { t } = useTranslation();
   return (
-    <Strip
-      className="thread-strip"
+    <ThreadStrip
+      mobileNavigation={<BackToMates />}
       leading={
-        <>
-          <BackToMates />
-          <button
-            type="button"
-            className="thread-pill"
-            title={t("mates:aboutMate", { name: mate.name })}
-            aria-expanded={infoOpen}
-            onClick={onToggleInfo}
-          >
-            <MateFace
-              mate={mate}
-              size="pill"
-              mood={answering ? "working" : mateMood(mate.status)}
-            />
-            <span className="thread-pill__name">{mate.name}</span>
-          </button>
-        </>
+        <button
+          type="button"
+          className="thread-pill"
+          title={t("mates:aboutMate", { name: mate.name })}
+          aria-expanded={infoOpen}
+          onClick={onToggleInfo}
+        >
+          <MateFace mate={mate} size="pill" mood={answering ? "working" : mateMood(mate.status)} />
+          <span className="thread-pill__name">{mate.name}</span>
+        </button>
       }
       trailing={<div className="thread-controls" ref={controlsRef} />}
     />
@@ -203,6 +241,7 @@ export function ThreadPane({
       <section
         ref={pane}
         className="hb-pane hb-pane--fill thread-pane"
+        style={{ ["--mate-link-accent" as string]: accent }}
         data-under-top={edges.top || undefined}
         data-under-bottom={edges.bottom || undefined}
       >

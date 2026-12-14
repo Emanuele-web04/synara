@@ -296,7 +296,9 @@ export function ChatsSettingsView(binding: AppSettingsBinding) {
           resetLabel="settings:syncImportedTranscripts"
           ariaLabel="settings:syncImportedTranscripts"
         />
-        {CHAT_RECAPS_ON && recapsStatus !== "subscription_required" ? (
+        {CHAT_RECAPS_ON &&
+        recapsStatus !== "subscription_required" &&
+        recapsStatus !== "sign_in_required" ? (
           <BooleanSettingRow
             {...binding}
             id="setting-inbox-chat-recaps"

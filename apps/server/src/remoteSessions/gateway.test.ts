@@ -424,4 +424,42 @@ describe("RemoteConnectionGateway", () => {
     expect(socket.frames("session_credential")).toHaveLength(1);
     expect(socket.closes[0]?.code).toBe(4501);
   });
+
+  it("completes mint_and_authorize in a single round trip and returns the minted credential", async () => {
+    const identity = await hostIdentity("single-rtt");
+    const environmentId = "gateway-single-rtt-environment";
+    const fixture = await mintFixture(identity, environmentId, "single-rtt-user");
+    const sessions = new RemoteSessionRegistry();
+    const bridgeToLocal = vi.fn(async () => {});
+    const authorizeDevice = vi.fn(async () => {});
+    const gateway = new RemoteConnectionGateway({
+      authorizeDevice,
+      mintService: fixture.mintService,
+      identity,
+      environmentId,
+      keyGeneration: 1,
+      sessions,
+      bridgeToLocal,
+    });
+    const socket = new TestSocket();
+    await gateway.accept(socket);
+
+    socket.receive({
+      v: 2,
+      type: "mint_and_authorize",
+      request: await fixture.mintRequest(),
+      client: controllerProtocol,
+    });
+    await vi.waitFor(() => expect(socket.frames("session_ready")).toHaveLength(1));
+
+    const ready = socket.frames("session_ready")[0];
+    expect(ready?.environmentId).toBe(environmentId);
+    expect(typeof ready?.credential).toBe("string");
+    expect(typeof ready?.expiresAtSeconds).toBe("number");
+    expect(socket.frames("session_credential")).toHaveLength(0);
+    expect(authorizeDevice).toHaveBeenCalledTimes(1);
+    expect(bridgeToLocal).toHaveBeenCalledTimes(1);
+    expect(sessions.size).toBe(1);
+    expect(socket.closes).toEqual([]);
+  });
 });

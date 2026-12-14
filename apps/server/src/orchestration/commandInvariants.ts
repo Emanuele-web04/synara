@@ -23,6 +23,7 @@ import {
   isLegacyHomeChatContainerRow as isSharedLegacyHomeChatContainerRow,
   isOrdinaryProjectRow as isSharedOrdinaryProjectRow,
 } from "@synara/shared/projectContainers";
+import { threadHasInFlightTurn } from "@synara/shared/groupThreadState";
 import { isPendingInteractionAwaitingResponse } from "@synara/shared/pendingInteractions";
 import { findProjectFolderProblem } from "@synara/shared/projectFolders";
 import { normalizeWorkspaceRootForComparison } from "@synara/shared/threadWorkspace";
@@ -40,26 +41,8 @@ function invariantError(commandType: string, detail: string): OrchestrationComma
   });
 }
 
-/**
- * True when the thread still has an in-flight / unsettled turn:
- * session mid-lifecycle ("starting"/"running"), a non-error session with an
- * activeTurnId, or a latestTurn still projected as "running".
- *
- * Runtime errors can retain the failed turn id for attribution even though the
- * session and turn are terminal, so an errored session's activeTurnId is stale.
- */
-export function threadHasInFlightTurn(thread: {
-  readonly session: Pick<OrchestrationSession, "status" | "activeTurnId"> | null;
-  readonly latestTurn: Pick<OrchestrationLatestTurn, "state"> | null;
-}): boolean {
-  const session = thread.session;
-  return (
-    (session?.status !== "error" && session?.activeTurnId != null) ||
-    session?.status === "starting" ||
-    session?.status === "running" ||
-    thread.latestTurn?.state === "running"
-  );
-}
+// Shared with the web, which predicts archive cascades with the same rule.
+export { threadHasInFlightTurn };
 
 /**
  * True when a Stop, or a stop of the idle session, cancelled `turnId`. Work Synara
