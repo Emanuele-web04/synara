@@ -1,9 +1,11 @@
 import { assert, it } from "@effect/vitest";
 import { Deferred, Effect, Exit, Fiber, Layer, Scope, Tracer } from "effect";
+import * as Reactivity from "effect/unstable/reactivity/Reactivity";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 import * as Statement from "effect/unstable/sql/Statement";
 
 import * as SqliteClient from "./NodeSqliteClient.ts";
+import { makeSqliteClient } from "./sqliteEngine.ts";
 
 const layer = it.layer(SqliteClient.layerMemory());
 
@@ -77,6 +79,41 @@ layer("NodeSqliteClient", (it) => {
     }).pipe(Effect.provide(SqliteClient.layerMemory())),
   );
 
+  it.effect("preserves the COMMIT error even if SQLite already rolled back", () =>
+    Effect.gen(function* () {
+      const cause = new Error("simulated COMMIT failure");
+      for (const remainsActive of [false, true]) {
+        let active = false;
+        let rollbacks = 0;
+        const sql = yield* makeSqliteClient<string>(() => ({
+          prepare: (query) => query,
+          hasRows: () => false,
+          setSafeIntegers: () => {},
+          all: () => [],
+          values: () => [],
+          run(query) {
+            if (query === "BEGIN") active = true;
+            if (query === "COMMIT") {
+              active = remainsActive;
+              throw cause;
+            }
+            if (query === "ROLLBACK") {
+              rollbacks++;
+              active = false;
+            }
+          },
+          isTransactionActive: () => active,
+          close: () => {},
+          rawReturnsRunResult: true,
+        }));
+        const error = yield* sql.withTransaction(Effect.void).pipe(Effect.flip);
+        assert.equal(error.cause, cause);
+        assert.equal(active, false);
+        assert.equal(rollbacks, remainsActive ? 1 : 0);
+      }
+    }).pipe(Effect.scoped, Effect.provide(Reactivity.layer)),
+  );
+
   it.effect("cleans up connection state when COMMIT fails on a deferred foreign key", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
@@ -84,14 +121,10 @@ layer("NodeSqliteClient", (it) => {
       yield* sql`CREATE TABLE parent(id INTEGER PRIMARY KEY)`;
       yield* sql`CREATE TABLE child(id INTEGER PRIMARY KEY, parent_id INTEGER REFERENCES parent(id) DEFERRABLE INITIALLY DEFERRED)`;
 
-      const exit = yield* Effect.exit(
-        sql.withTransaction(
-          Effect.gen(function* () {
-            yield* sql`INSERT INTO child(id, parent_id) VALUES (1, 999)`;
-          }),
-        ),
-      );
-      assert.isTrue(Exit.isFailure(exit));
+      const error = yield* sql
+        .withTransaction(sql`INSERT INTO child(id, parent_id) VALUES (1, 999)`)
+        .pipe(Effect.flip);
+      assert.match(String(error.cause), /FOREIGN KEY constraint failed/i);
 
       // Connection mutex and SQLite transaction state must be clean for the next tx.
       yield* sql.withTransaction(

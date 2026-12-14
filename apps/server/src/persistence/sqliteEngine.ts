@@ -155,6 +155,11 @@ class SqliteMutex {
       if (this.head === this.waiters.length) {
         this.waiters.length = 0;
         this.head = 0;
+      } else if (this.head >= 64 && this.head * 2 >= this.waiters.length) {
+        // Under sustained contention the queue may never drain. Move only
+        // when the consumed prefix can pay for copying the remaining waiters.
+        this.waiters.splice(0, this.head);
+        this.head = 0;
       }
       if (!waiter.cancelled) {
         // Ownership transfers directly to the resumed waiter while `locked` remains true.
@@ -787,100 +792,82 @@ class SqliteRuntime<S> {
 
   private runOuterTransaction<A, E, R>(
     body: Effect.Effect<A, E, R>,
-    services: ServiceMap.ServiceMap<never>,
     span: Tracer.Span | undefined,
     clock: { currentTimeNanosUnsafe: () => bigint } | undefined,
-    restore?: <A2, E2, R2>(eff: Effect.Effect<A2, E2, R2>) => Effect.Effect<A2, E2, R2>,
   ): Effect.Effect<A, E | SqlError, R> {
-    try {
-      this.backend.run(this.getBeginStmt(), 0, undefined, undefined, undefined, undefined);
-    } catch (cause) {
-      this.mutex.release();
-      return Effect.fail(new SqlError({ cause, message: "Failed to execute statement" }));
-    }
+    let tx: SqliteConnectionHandle<S> | undefined;
+    const begin = (): Effect.Effect<A, E | SqlError, R> => {
+      try {
+        this.backend.run(this.getBeginStmt(), 0, undefined, undefined, undefined, undefined);
+      } catch (cause) {
+        this.mutex.release();
+        return Effect.fail(new SqlError({ cause, message: "Failed to execute statement" }));
+      }
+      tx = new SqliteConnectionHandle(this, true, false);
+      const wrapped = Effect.provideService(body, Client.TransactionConnection, [tx, 0]);
+      return span === undefined ? wrapped : Effect.provideService(wrapped, Tracer.ParentSpan, span);
+    };
 
-    const tx = new SqliteConnectionHandle(this, true, false);
-    let nextServices = ServiceMap.add(services, Client.TransactionConnection, [tx, 0]);
-    if (span !== undefined) {
-      nextServices = ServiceMap.add(nextServices, Tracer.ParentSpan, span);
-    }
-
-    const wrappedBody = Effect.provideServices(restore ? restore(body) : body, nextServices);
+    // Register cleanup before acquisition. A scheduler yield immediately after
+    // BEGIN is then safe without masking or wrapping the uncontended body.
     return Effect.onExitPrimitive(
-      wrappedBody,
+      Effect.suspend(() => {
+        if (!this.mutex.locked) {
+          this.mutex.locked = true;
+          return begin();
+        }
+        return Effect.uninterruptibleMask((restore) =>
+          Effect.flatMap(this.mutex.acquireRestored(restore), () => restore(begin())),
+        );
+      }),
       (exit) => {
-        if (Exit.isSuccess(exit)) {
-          if (tx.failure !== undefined) {
+        if (tx === undefined) return undefined;
+        try {
+          if (Exit.isSuccess(exit) && tx.failure === undefined) {
             if (span !== undefined && clock !== undefined) {
-              span.event("db.transaction.rollback", clock.currentTimeNanosUnsafe());
+              span.event("db.transaction.commit", clock.currentTimeNanosUnsafe());
             }
-            if (!tx.closed && this.backend.isTransactionActive(true)) {
-              try {
-                this.backend.run(
-                  this.getRollbackStmt(),
-                  0,
-                  undefined,
-                  undefined,
-                  undefined,
-                  undefined,
-                );
-              } catch {
-                // Original abort failure takes precedence.
-              }
+            try {
+              this.backend.run(this.getCommitStmt(), 0, undefined, undefined, undefined, undefined);
+              return undefined;
+            } catch (cause) {
+              // COMMIT can fail with or without SQLite rolling back on its own.
+              tx.failure = new SqlError({ cause, message: "Failed to commit transaction" });
             }
-            tx.closed = true;
-            this.mutex.release();
-            return Effect.fail(tx.failure);
           }
 
           if (span !== undefined && clock !== undefined) {
-            span.event("db.transaction.commit", clock.currentTimeNanosUnsafe());
+            span.event("db.transaction.rollback", clock.currentTimeNanosUnsafe());
           }
-          try {
-            this.backend.run(this.getCommitStmt(), 0, undefined, undefined, undefined, undefined);
-            tx.closed = true;
-            this.mutex.release();
-            return undefined;
-          } catch (cause) {
-            const err = new SqlError({ cause, message: "Failed to execute statement" });
-            if (this.backend.isTransactionActive(true)) {
-              try {
-                this.backend.run(
-                  this.getRollbackStmt(),
-                  0,
-                  undefined,
-                  undefined,
-                  undefined,
-                  undefined,
+          // Internal control statements bypass prepareEntry. Reads prepared
+          // after transactional DDL may still describe the discarded schema.
+          this.invalidatePreparedCache();
+          if (!tx.closed && this.backend.isTransactionActive(true)) {
+            try {
+              this.backend.run(
+                this.getRollbackStmt(),
+                0,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+              );
+            } catch (cause) {
+              if (tx.failure === undefined) {
+                return Effect.die(
+                  new SqlError({ cause, message: "Failed to roll back transaction" }),
                 );
-              } catch {
-                // Best-effort cleanup before releasing the connection mutex.
               }
-              tx.closed = true;
-              this.mutex.release();
-              return Effect.die(err);
             }
-            tx.closed = true;
-            this.mutex.release();
-            return Effect.fail(tx.failure ?? unexpectedEndError());
           }
+          // Preserve a failing body's own cause, including interruptions.
+          return Exit.isSuccess(exit) && tx.failure !== undefined
+            ? Effect.fail(tx.failure)
+            : undefined;
+        } finally {
+          tx.closed = true;
+          this.mutex.release();
         }
-
-        // Failure / interruption path: rollback only if SQLite still has an active transaction.
-        if (span !== undefined && clock !== undefined) {
-          span.event("db.transaction.rollback", clock.currentTimeNanosUnsafe());
-        }
-        let rollbackErr: SqlError | undefined;
-        if (!tx.closed && this.backend.isTransactionActive(true)) {
-          try {
-            this.backend.run(this.getRollbackStmt(), 0, undefined, undefined, undefined, undefined);
-          } catch (cause) {
-            rollbackErr = new SqlError({ cause, message: "Failed to execute statement" });
-          }
-        }
-        tx.closed = true;
-        this.mutex.release();
-        return rollbackErr !== undefined ? Effect.die(rollbackErr) : undefined;
       },
       false,
     );
@@ -890,10 +877,8 @@ class SqliteRuntime<S> {
     tx: SqliteConnectionHandle<S>,
     depth: number,
     body: Effect.Effect<A, E, R>,
-    services: ServiceMap.ServiceMap<never>,
     span: Tracer.Span | undefined,
     clock: { currentTimeNanosUnsafe: () => bigint } | undefined,
-    restore?: <A2, E2, R2>(eff: Effect.Effect<A2, E2, R2>) => Effect.Effect<A2, E2, R2>,
   ): Effect.Effect<A, E | SqlError, R> {
     if (tx.failure !== undefined) return Effect.fail(tx.failure);
     if (tx.closed) {
@@ -916,14 +901,9 @@ class SqliteRuntime<S> {
       }
     }
 
-    let nextServices = ServiceMap.add(services, Client.TransactionConnection, [tx, depth]);
-    if (span !== undefined) {
-      nextServices = ServiceMap.add(nextServices, Tracer.ParentSpan, span);
-    }
-
-    const wrappedBody = Effect.provideServices(restore ? restore(body) : body, nextServices);
+    const wrapped = Effect.provideService(body, Client.TransactionConnection, [tx, depth]);
     return Effect.onExitPrimitive(
-      wrappedBody,
+      span === undefined ? wrapped : Effect.provideService(wrapped, Tracer.ParentSpan, span),
       (exit) => {
         if (Exit.isSuccess(exit)) {
           if (tx.failure !== undefined) {
@@ -942,6 +922,7 @@ class SqliteRuntime<S> {
           span.event("db.transaction.rollback", clock.currentTimeNanosUnsafe());
         }
         if (!tx.closed && tx.failure === undefined && this.backend.isTransactionActive(true)) {
+          this.invalidatePreparedCache();
           const rbStmt = this.getRollbackSavepointStmt(depth);
           try {
             this.backend.run(rbStmt, 0, undefined, undefined, undefined, undefined);
@@ -995,22 +976,11 @@ class SqliteRuntime<S> {
     if (existing !== undefined) {
       const conn = existing[0] as SqliteConnectionHandle<S>;
       if (conn._owner === this && conn._isTransaction) {
-        return this.runSavepoint(conn, existing[1] + 1, body, services, span, clock);
+        return this.runSavepoint(conn, existing[1] + 1, body, span, clock);
       }
     }
 
-    if (!this.mutex.locked) {
-      this.mutex.locked = true;
-      return this.runOuterTransaction(body, services, span, clock);
-    }
-
-    return Effect.uninterruptibleMask((restore) =>
-      Effect.flatMap(this.mutex.acquireRestored(restore), () =>
-        Effect.withFiber((resumedFiber) =>
-          this.runOuterTransaction(body, resumedFiber.services, span, clock, restore),
-        ),
-      ),
-    );
+    return this.runOuterTransaction(body, span, clock);
   }
 
   withTransaction = <A, E, R>(body: Effect.Effect<A, E, R>): Effect.Effect<A, E | SqlError, R> =>
