@@ -41,6 +41,7 @@ export interface WorkspaceSummary {
     readonly settledOverride?: boolean;
   })[];
   readonly automations?: readonly {
+    readonly projectId?: string;
     readonly id: string;
     readonly name: string;
     readonly enabled: boolean;

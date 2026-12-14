@@ -1,5 +1,5 @@
 // FILE: SpaceSwitcher.tsx
-// Purpose: Filter sidebar projects and move projects between spaces.
+// Purpose: Switch working context and move projects between Spaces.
 
 import { useDroppable } from "@dnd-kit/core";
 import { arrayMove } from "@dnd-kit/sortable";
@@ -22,11 +22,12 @@ import {
   DEFAULT_VOID_SPACE,
   resolveActiveSpaceId,
   spaceDisplayName,
+  spaceDisplayIcon,
   spaceKey,
   type VoidSpacePresentation,
 } from "~/lib/spaceGrouping";
 import { cn } from "~/lib/utils";
-import { SIDEBAR_HEADER_ROW_CLASS_NAME, SIDEBAR_ROW_HOVER_CLASS_NAME } from "~/sidebarRowStyles";
+
 import type { Space } from "~/types";
 import { ComposerPickerMenuPopup } from "./chat/ComposerPickerMenuPopup";
 import { SpaceIcon } from "./SpaceIcon";
@@ -79,6 +80,7 @@ const SPACE_ACTIVITY_LABEL = {
 
 interface SpaceSwitcherProps {
   spaces: ReadonlyArray<Space>;
+  projectCount?: number;
   activeSpaceId: SpaceId | null;
   allProjects: boolean;
   activityBySpaceId: ReadonlyMap<SpaceId | null, SpaceActivityTone>;
@@ -177,17 +179,28 @@ export function SpaceSwitcher(props: SpaceSwitcherProps) {
             setNodeRef(node);
           }}
           aria-label={t("common:spaces") + ", " + name}
-          className={cn(
-            SIDEBAR_HEADER_ROW_CLASS_NAME,
-            SIDEBAR_ROW_HOVER_CLASS_NAME,
-            "mb-1 font-medium text-foreground data-popup-open:bg-sidebar-accent pointer-coarse:min-h-11",
-          )}
+          className="flex w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-xl border border-sidebar-border bg-sidebar-accent/40 p-2 text-left text-foreground hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring data-popup-open:bg-sidebar-accent"
           onDragEnter={(event) => {
             if (isProjectDrag(event)) setOpen(true);
           }}
           onDragOver={allowMove}
         >
-          <span className="min-w-0 flex-1 truncate">{name}</span>
+          <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-background text-foreground shadow-xs ring-1 ring-foreground/10">
+            {allProjects ? (
+              <FoldersIcon className="size-4" />
+            ) : (
+              <SpaceIcon icon={spaceDisplayIcon(active, spaces, voidSpace)} className="size-4" />
+            )}
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-ui font-medium">{name}</span>
+            {props.projectCount !== undefined && (
+              <span className="block truncate text-ui-xs text-muted-foreground">
+                {!allProjects && active && <>{t("common:space")} · </>}
+                {t("workspace:projectImport_projectCount", { count: props.projectCount })}
+              </span>
+            )}
+          </span>
           <ChevronDownIcon className="size-4 shrink-0 text-muted-foreground" />
         </MenuTrigger>
         <ComposerPickerMenuPopup

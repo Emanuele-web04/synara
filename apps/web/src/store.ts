@@ -129,10 +129,15 @@ export function setProjectExpanded(
   return changed ? { ...state, projects } : state;
 }
 
-export function setAllProjectsExpanded(state: AppState, expanded: boolean): AppState {
+export function setAllProjectsExpanded(
+  state: AppState,
+  expanded: boolean,
+  projectIds?: ReadonlySet<Project["id"]>,
+): AppState {
   let changed = false;
   const projects = state.projects.map((project) => {
-    if (project.expanded === expanded) return project;
+    if (project.expanded === expanded || (projectIds && !projectIds.has(project.id)))
+      return project;
     changed = true;
     return { ...project, expanded };
   });
@@ -142,9 +147,11 @@ export function setAllProjectsExpanded(state: AppState, expanded: boolean): AppS
 export function collapseProjectsExcept(
   state: AppState,
   activeProjectId: Project["id"] | null,
+  projectIds?: ReadonlySet<Project["id"]>,
 ): AppState {
   let changed = false;
   const projects = state.projects.map((project) => {
+    if (projectIds && !projectIds.has(project.id)) return project;
     const nextExpanded = activeProjectId !== null && project.id === activeProjectId;
     if (project.expanded === nextExpanded) return project;
     changed = true;
@@ -311,8 +318,11 @@ interface AppStore extends AppState {
   markThreadUnread: (threadId: ThreadId) => void;
   toggleProject: (projectId: Project["id"]) => void;
   setProjectExpanded: (projectId: Project["id"], expanded: boolean) => void;
-  setAllProjectsExpanded: (expanded: boolean) => void;
-  collapseProjectsExcept: (activeProjectId: Project["id"] | null) => void;
+  setAllProjectsExpanded: (expanded: boolean, projectIds?: ReadonlySet<Project["id"]>) => void;
+  collapseProjectsExcept: (
+    activeProjectId: Project["id"] | null,
+    projectIds?: ReadonlySet<Project["id"]>,
+  ) => void;
   reorderProjects: (draggedProjectId: Project["id"], targetProjectId: Project["id"]) => void;
   reorderSpacesLocally: (orderedSpaceIds: ReadonlyArray<SpaceId>) => void;
   renameProjectLocally: (projectId: Project["id"], name: string | null) => void;
@@ -368,9 +378,10 @@ export const useStore = create<AppStore>((set) => ({
   toggleProject: (projectId) => set((state) => toggleProject(state, projectId)),
   setProjectExpanded: (projectId, expanded) =>
     set((state) => setProjectExpanded(state, projectId, expanded)),
-  setAllProjectsExpanded: (expanded) => set((state) => setAllProjectsExpanded(state, expanded)),
-  collapseProjectsExcept: (activeProjectId) =>
-    set((state) => collapseProjectsExcept(state, activeProjectId)),
+  setAllProjectsExpanded: (expanded, ids) =>
+    set((state) => setAllProjectsExpanded(state, expanded, ids)),
+  collapseProjectsExcept: (activeProjectId, ids) =>
+    set((state) => collapseProjectsExcept(state, activeProjectId, ids)),
   reorderProjects: (draggedProjectId, targetProjectId) =>
     set((state) => reorderProjects(state, draggedProjectId, targetProjectId)),
   reorderSpacesLocally: (orderedSpaceIds) =>

@@ -3,6 +3,11 @@ import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
+import ChatMarkdown, {
+  streamingCodeHighlightIntervalMs,
+  getSharedParseCacheSizeForTests,
+} from "./ChatMarkdown";
+
 vi.mock("@pierre/diffs", () => ({
   getFiletypeFromFileName: (fileName: string) => (fileName.endsWith(".ts") ? "ts" : "text"),
   getSharedHighlighter: () =>
@@ -27,30 +32,22 @@ function renderWithQueryClient(ui: ReactElement) {
 }
 
 async function renderMarkdown(text: string, cwd = "C:\\Users\\LENOVO\\synara") {
-  const { default: ChatMarkdown } = await import("./ChatMarkdown");
-
   return renderWithQueryClient(<ChatMarkdown text={text} cwd={cwd} isStreaming={false} />);
 }
 
 async function renderAutoDirectionMarkdown(text: string) {
-  const { default: ChatMarkdown } = await import("./ChatMarkdown");
-
   return renderWithQueryClient(
     <ChatMarkdown text={text} cwd={undefined} isStreaming={false} directionMode="auto-blocks" />,
   );
 }
 
 async function renderUserMarkdown(text: string) {
-  const { default: ChatMarkdown } = await import("./ChatMarkdown");
-
   return renderWithQueryClient(
     <ChatMarkdown text={text} cwd={undefined} isStreaming={false} variant="user" />,
   );
 }
 
 async function renderMarkdownWithThreadOpener(text: string) {
-  const { default: ChatMarkdown } = await import("./ChatMarkdown");
-
   return renderWithQueryClient(
     <ChatMarkdown text={text} cwd={undefined} isStreaming={false} onOpenThread={() => {}} />,
   );
@@ -60,7 +57,6 @@ describe("streamingCodeHighlightIntervalMs", () => {
   it(
     "keeps the base cadence for small blocks and stretches it with block size",
     async () => {
-      const { streamingCodeHighlightIntervalMs } = await import("./ChatMarkdown");
       expect(streamingCodeHighlightIntervalMs(0)).toBe(160);
       expect(streamingCodeHighlightIntervalMs(8_000)).toBe(160);
       expect(streamingCodeHighlightIntervalMs(44_000)).toBe(580);
@@ -148,7 +144,6 @@ describe("ChatMarkdown", () => {
     expect(escaped).toContain("&lt;details&gt;");
     expect(await renderUserMarkdown("<details>user HTML</details>")).toContain("&lt;details&gt;");
 
-    const { default: ChatMarkdown } = await import("./ChatMarkdown");
     const rendered = renderWithQueryClient(
       <ChatMarkdown
         text="<details><summary>More</summary>text</details>"
@@ -163,7 +158,6 @@ describe("ChatMarkdown", () => {
   });
 
   it("sanitizes dangerous HTML in authored previews", async () => {
-    const { default: ChatMarkdown } = await import("./ChatMarkdown");
     const rendered = renderWithQueryClient(
       <ChatMarkdown
         text={
@@ -187,7 +181,6 @@ describe("ChatMarkdown", () => {
   });
 
   it("preserves Markdown features in authored HTML previews", async () => {
-    const { default: ChatMarkdown } = await import("./ChatMarkdown");
     const text = [
       "Euler $x^2$.",
       "$$\n x^2 \n$$",
@@ -376,7 +369,6 @@ $$
   });
 
   it("keeps the image row class in sanitized authored previews", async () => {
-    const { default: ChatMarkdown } = await import("./ChatMarkdown");
     const rendered = renderWithQueryClient(
       <ChatMarkdown
         text={'Shot: ![a](https://example.com/a.png)\n\n<span class="evil">x</span>'}
@@ -507,7 +499,6 @@ $$
   });
 
   it("wraps in-thread find matches and records source offsets", async () => {
-    const { default: ChatMarkdown } = await import("./ChatMarkdown");
     const markup = renderToStaticMarkup(
       <ChatMarkdown
         text="Error in src/app.ts and another error here."
@@ -525,7 +516,6 @@ $$
   });
 
   it("keeps fenced-code find matches after the highlighter replaces children", async () => {
-    const { default: ChatMarkdown } = await import("./ChatMarkdown");
     const markup = renderToStaticMarkup(
       <ChatMarkdown
         text={["```", "Error: command failed", "```"].join("\n")}
@@ -539,7 +529,6 @@ $$
   });
 
   it("keeps active find offsets aligned inside inline file chips", async () => {
-    const { default: ChatMarkdown } = await import("./ChatMarkdown");
     const text = "See `/tmp/error.ts` for details.";
     const startOffset = text.indexOf("error");
     const markup = renderToStaticMarkup(
@@ -627,7 +616,6 @@ describe("ChatMarkdown user variant", () => {
 });
 
 it("opens Obsidian aliases relative to the vault and leaves code unchanged", async () => {
-  const { default: ChatMarkdown } = await import("./ChatMarkdown");
   const markup = renderWithQueryClient(
     <ChatMarkdown
       text={
@@ -645,7 +633,6 @@ it("opens Obsidian aliases relative to the vault and leaves code unchanged", asy
 });
 
 it("shares a settled parse only between opted-in renders with the same parse inputs", async () => {
-  const { default: ChatMarkdown } = await import("./ChatMarkdown");
   const text = "Shared parse: see [[My note]] and **bold**.";
   const render = (props: { wikiLinkRoot: string; variant?: "user" }) =>
     renderWithQueryClient(<ChatMarkdown text={text} cwd="/vault/notes" shareParse {...props} />);
@@ -663,7 +650,6 @@ it("shares a settled parse only between opted-in renders with the same parse inp
 });
 
 it("keeps previews, huge messages and streaming text out of the shared parse cache", async () => {
-  const { default: ChatMarkdown, getSharedParseCacheSizeForTests } = await import("./ChatMarkdown");
   const before = getSharedParseCacheSizeForTests();
   // Not opted in: file previews, PR bodies and dialogs change or can be huge.
   renderWithQueryClient(<ChatMarkdown text={"# Preview\n\nbody v1"} cwd="/repo" parseHtml />);
@@ -682,7 +668,6 @@ it("keeps previews, huge messages and streaming text out of the shared parse cac
 it.each(["\n", "\r\n"])(
   "keeps wiki links on the first line of a GitHub alert (%j)",
   async (eol) => {
-    const { default: ChatMarkdown } = await import("./ChatMarkdown");
     const markup = renderWithQueryClient(
       <ChatMarkdown
         text={`> [!NOTE]${eol}> See [[My note]] now`}
@@ -710,7 +695,6 @@ describe("workspace Wiki links", () => {
       "//server/share/vault/My %20 note.md",
     ],
   ])("opens encoded file paths under %s", async (root, href, target) => {
-    const { default: ChatMarkdown } = await import("./ChatMarkdown");
     const markup = renderWithQueryClient(
       <ChatMarkdown text="[[My %20 note|Read note]]" cwd={root} wikiLinkRoot={root} />,
     );
@@ -730,7 +714,6 @@ describe("workspace Wiki links", () => {
     "[[note|Label &amp; after]]",
     "Cost \\$5 [[note]] after",
   ])("keeps find source offsets in %s", async (text) => {
-    const { default: ChatMarkdown } = await import("./ChatMarkdown");
     const startOffset = text.indexOf("after");
     const markup = renderWithQueryClient(
       <ChatMarkdown
@@ -868,7 +851,6 @@ describe("ChatMarkdown streaming block split", () => {
     text: string,
     props: Partial<React.ComponentProps<typeof import("./ChatMarkdown").default>> = {},
   ) {
-    const { default: ChatMarkdown } = await import("./ChatMarkdown");
     const render = (isStreaming: boolean) =>
       renderWithQueryClient(
         <ChatMarkdown text={text} cwd="/tmp/project" isStreaming={isStreaming} {...props} />,

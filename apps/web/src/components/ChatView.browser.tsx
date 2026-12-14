@@ -109,6 +109,7 @@ import { resolveSplitViewPaneIdForThread, useSplitViewStore } from "../splitView
 import { splitViewPaneScopeId } from "../lib/chatPaneScope";
 import { gitQueryKeys } from "../lib/gitReactQuery";
 import { usePinnedProjectsStore } from "../pinnedProjectsStore";
+import { useRemoteProjectSpacesStore } from "../remoteProjectSpacesStore";
 import { useSpacesUiStore } from "../spacesUiStore";
 import { useRailShellStore } from "../railShellStore";
 import { usePinnedThreadsStore } from "../pinnedThreadsStore";
@@ -4834,9 +4835,8 @@ describe("ChatView transcript geometry (full app)", () => {
     }
   });
 
-  it("can leave an empty Space when its landing chat cannot open", async () => {
-    // This host has not provided a home folder. An immediate creation failure must
-    // leave a usable sidebar instead of starting a fresh draft on every render.
+  it("offers setup instead of creating a chat in an empty Space", async () => {
+    // This host has not provided a home folder. Setup must work without creating a draft.
     const snapshot = createSnapshotForTargetUser({
       targetMessageId: MessageId.makeUnsafe("empty-space"),
       targetText: "Return to this chat",
@@ -4862,8 +4862,13 @@ describe("ChatView transcript geometry (full app)", () => {
       const picker = page.getByRole("button", { name: /^Spaces, / });
       await picker.click();
       await page.getByRole("menuitemradio", { name: /^Empty/ }).click();
-      await expect.element(page.getByText("Home folder is not available yet.")).toBeVisible();
-      await expect.element(page.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
+      await expect.element(page.getByRole("heading", { name: "Empty", exact: true })).toBeVisible();
+      await expect
+        .element(page.getByRole("button", { name: "Add folder", exact: true }))
+        .toBeVisible();
+      await page.getByRole("button", { name: "Move projects here" }).click();
+      await expect.element(page.getByRole("dialog")).toBeVisible();
+      await userEvent.keyboard("{Escape}");
       await picker.click();
       await page.getByRole("menuitemradio", { name: /^Unassigned/ }).click();
       await expect.poll(() => mounted.router.state.location.pathname).toBe(`/${THREAD_ID}`);
@@ -4925,6 +4930,10 @@ describe("ChatView transcript geometry (full app)", () => {
 
   it("keeps an empty remote project in its Space until the user confirms removal", async () => {
     const destinationSpaceId = SpaceId.makeUnsafe("remote-destination");
+    const setRemotePin = vi.fn();
+    onTestFinished(() => {
+      useRemoteProjectSpacesStore.setState(useRemoteProjectSpacesStore.getInitialState(), true);
+    });
     const hostId = "remote-project-owner";
     const projectId = ProjectId.makeUnsafe("remote-created-project");
     const projectName = "Remote created project";
@@ -5028,7 +5037,7 @@ describe("ChatView transcript geometry (full app)", () => {
             returnSnoozedThread: vi.fn(),
             archiveThread: vi.fn(),
             renameProject: vi.fn(),
-            setProjectPinned: vi.fn(),
+            setProjectPinned: setRemotePin,
             removeEmptyProject,
           },
           createProject,
@@ -5093,12 +5102,28 @@ describe("ChatView transcript geometry (full app)", () => {
         await actions.click();
       };
       await openProjectActions();
+      await page.getByRole("menuitem", { name: "Pin project", exact: true }).click();
+      const switcher = page.getByRole("button", { name: /^Spaces, / });
+      await switcher.click();
+      await page.getByRole("menuitemradio", { name: /^All projects/ }).click();
+      await openProjectActions();
+      await page.getByRole("menuitem", { name: "Unpin project", exact: true }).click();
+      expect(setRemotePin).not.toHaveBeenCalled();
+      await switcher.click();
+      await page.getByRole("menuitemradio", { name: /^Remote destination/ }).click();
+      await openProjectActions();
+      await expect
+        .element(page.getByRole("menuitem", { name: "Pin project", exact: true }))
+        .toBeVisible();
       await remove.click();
       await expect.poll(() => confirm.mock.calls.length).toBe(1);
       expect(confirm).toHaveBeenCalledWith(
         expect.stringContaining("folder and files stay on disk"),
       );
       expect(removeEmptyProject).not.toHaveBeenCalled();
+      expect(Object.values(useRemoteProjectSpacesStore.getState().spaceByCheckout)).toContain(
+        destinationSpaceId,
+      );
       await expect.element(remove).not.toBeInTheDocument();
 
       // Archived chats are reported by the owning frame even though no rows are visible.
@@ -5124,6 +5149,9 @@ describe("ChatView transcript geometry (full app)", () => {
       await remove.click();
       await expect.poll(() => removeEmptyProject.mock.calls.length).toBe(1);
       expect(removeEmptyProject).toHaveBeenCalledWith(projectId);
+      await expect
+        .poll(() => Object.values(useRemoteProjectSpacesStore.getState().spaceByCheckout))
+        .not.toContain(destinationSpaceId);
       await expect.element(actions).not.toBeInTheDocument();
     } finally {
       Object.defineProperty(window, "nativeApi", {

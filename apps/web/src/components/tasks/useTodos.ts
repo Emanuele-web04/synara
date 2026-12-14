@@ -5,6 +5,7 @@
 // Layer: Tasks UI hooks
 // Exports: useTodoList, useTodoMutations, useTodoEventSubscription, useTaskRows
 
+import { useSpaceProjectIds } from "~/hooks/useSpacesEnabled";
 import type {
   Todo,
   TodoCreateInput,
@@ -338,7 +339,15 @@ export function useTodoMutations() {
 
 /** Every to-do joined with its linked chat and the status that chat implies. */
 /** `now` lets a just-linked chat read as Starting until its link settles; omit it where only attention counts. */
-export function useTaskRows(todos: readonly Todo[], now?: Date): TaskRowModel[] {
+export function useTaskRows(allTodos: readonly Todo[], now?: Date): TaskRowModel[] {
+  const ids = useSpaceProjectIds();
+  const todos = useMemo(
+    () =>
+      ids
+        ? allTodos.filter((todo) => todo.projectId === null || ids.has(todo.projectId))
+        : allTodos,
+    [allTodos, ids],
+  );
   // The sidebar uses this hook even with no to-dos. Unrelated chat activity must not
   // rerender its entire tree; subscribe only to summaries the current to-dos reference.
   const linkedThreads = useStore(

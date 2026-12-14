@@ -261,6 +261,10 @@ describe("store facade", () => {
     };
 
     const next = collapseProjectsExcept(state, project2);
+    const scoped = collapseProjectsExcept(state, null, new Set([project1]));
+    expect(scoped.projects[0]?.expanded).toBe(false);
+    expect(scoped.projects[1]).toBe(state.projects[1]);
+    expect(setAllProjectsExpanded(next, true, new Set([project2]))).toBe(next);
 
     expect(next.projects.map(({ id, expanded }) => ({ id, expanded }))).toEqual([
       { id: project1, expanded: false },

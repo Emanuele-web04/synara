@@ -4,6 +4,8 @@
 // Layer: Web hook over the normalized store
 // Exports: useActivityThreads
 
+import { useSpacesEnabled } from "./useSpacesEnabled";
+import { useSpaceFilter } from "../spacesUiStore";
 import { useMemo } from "react";
 
 import type { ProjectAgentSummary, ProjectId } from "@synara/contracts";
@@ -13,6 +15,7 @@ import {
   useProjectAgentSummariesStore,
 } from "../components/chat/project/useProjectAgentSummaries";
 import {
+  filterSidebarThreadsBySpace,
   excludeHiddenProjectAgentCoordinatorThreads,
   partitionSidebarThreadsByProjectIds,
 } from "../components/Sidebar.logic";
@@ -45,6 +48,7 @@ type ActivityThreadInputs = readonly [
   studioWorkspaceRoot: string | null,
   groupsWorkspaceRoot: string | null,
   hideAutomationRunThreads: boolean,
+  spaceId: ReturnType<typeof useSpaceFilter>,
 ];
 
 // Shared by every caller, so the sidebar and the Inbox (mounted together) read one set of
@@ -70,6 +74,7 @@ function deriveActivityThreads(inputs: ActivityThreadInputs): ActivityThreads {
     studioWorkspaceRoot,
     groupsWorkspaceRoot,
     hideAutomationRunThreads,
+    spaceId,
   ] = inputs;
   const displaySidebarThreads = excludeHiddenProjectAgentCoordinatorThreads(
     sidebarThreads,
@@ -86,15 +91,24 @@ function deriveActivityThreads(inputs: ActivityThreadInputs): ActivityThreads {
     groupProjectIdSet,
     summariesByProjectId,
   );
+  const activity =
+    spaceId === undefined
+      ? nonGroupThreads
+      : filterSidebarThreadsBySpace({
+          threads: nonGroupThreads,
+          projectById: new Map(projects.map((project) => [project.id, project])),
+          spaceId,
+          paths: { homeDir, chatWorkspaceRoot, studioWorkspaceRoot, groupsWorkspaceRoot },
+        });
   const result: ActivityThreads = {
     sidebarThreads,
     displaySidebarThreads,
     groupProjectIdSet,
     groupThreads,
-    visibleNonGroupThreads: nonGroupThreads.filter((thread) =>
+    visibleNonGroupThreads: activity.filter((thread) =>
       isSidebarThreadVisible(thread, { hideAutomationRunThreads }),
     ),
-    activityNonGroupThreads: nonGroupThreads.filter((thread) =>
+    activityNonGroupThreads: activity.filter((thread) =>
       isSidebarThreadVisible(thread, { hideAutomationRunThreads, includeSnoozed: true }),
     ),
   };
@@ -108,6 +122,7 @@ export function useActivityThreads({
 }: {
   readonly hideAutomationRunThreads: boolean;
 }): ActivityThreads {
+  const spaceId = useSpaceFilter(useSpacesEnabled());
   const projects = useStore((store) => store.projects);
   const homeDir = useWorkspacePathsStore((store) => store.homeDir);
   const chatWorkspaceRoot = useWorkspacePathsStore((store) => store.chatWorkspaceRoot);
@@ -128,8 +143,10 @@ export function useActivityThreads({
         studioWorkspaceRoot,
         groupsWorkspaceRoot,
         hideAutomationRunThreads,
+        spaceId,
       ]),
     [
+      spaceId,
       chatWorkspaceRoot,
       coordinatorThreadIds,
       groupsWorkspaceRoot,

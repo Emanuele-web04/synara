@@ -17,7 +17,7 @@ import {
   normalizeOpenThreadTabIds,
   pruneOpenThreadTabs,
   removeOpenThreadTab,
-} from "./openThreadTabs.logic";
+} from "./openThreadTabs.state";
 
 interface OpenThreadTabsStoreState {
   threadIds: readonly ThreadId[];

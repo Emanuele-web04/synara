@@ -1027,7 +1027,7 @@
   "youCanAttachUpToReferencesPerMessage": "You can attach up to {{value0}} references per message.",
   "outOfCompleted_other": "{{value0}} out of {{value1}} {{value2}} completed",
   "insertAPromptThatAsksTheAssistantToDelegate": "Insert a prompt that asks the assistant to delegate work",
-  "moveProjectsHereOrRightClickAProjectTo": "Move projects here, or right-click a project to file it.",
+  "moveProjectsHereOrRightClickAProjectTo": "Add a folder or repository to start working in this space.",
   "noReleaseNotesYetCheckBackAfterTheNext": "No release notes yet — check back after the next update.",
   "addATaskForTodayOrPressTabTo": "Add a task for today, or press Tab to hand it to an agent",
   "nothingRanYetTodayThisFillsInAsYour": "Nothing ran yet today. This fills in as your agents work.",

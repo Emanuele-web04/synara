@@ -127,12 +127,17 @@ export function SpaceProjectPickerDialog(props: {
     [activeSpaceId, allProjects, candidates, props.spaces, voidSpace, t],
   );
 
+  // Keep selections hidden by the search, but never submit deleted or already moved projects.
+  const selectedProjectIds = useMemo(() => {
+    const movableIds = new Set(movableProjects.map((project) => project.id));
+    return [...selectedIds].filter((id) => movableIds.has(id));
+  }, [movableProjects, selectedIds]);
   const submit = async () => {
-    if (selectedIds.size === 0 || submitting) return;
+    if (selectedProjectIds.length === 0 || submitting) return;
     setSubmitting(true);
     setError(null);
     try {
-      const failedProjectIds = (await props.onSubmit([...selectedIds])) ?? [];
+      const failedProjectIds = (await props.onSubmit(selectedProjectIds)) ?? [];
       if (failedProjectIds.length > 0) {
         setSelectedIds(new Set(failedProjectIds));
         setError(
@@ -161,7 +166,12 @@ export function SpaceProjectPickerDialog(props: {
         : t("workspace:noMatchingProjects2");
 
   return (
-    <Dialog open={props.open} onOpenChange={props.onOpenChange}>
+    <Dialog
+      open={props.open}
+      onOpenChange={(open) => {
+        if (!submitting) props.onOpenChange(open);
+      }}
+    >
       <DialogPopup className="max-w-md">
         <DialogHeader>
           <DialogTitle>
@@ -198,6 +208,7 @@ export function SpaceProjectPickerDialog(props: {
                           key={project.id}
                           type="button"
                           role="checkbox"
+                          disabled={submitting}
                           aria-checked={selected}
                           onClick={() =>
                             setSelectedIds((current) => {
@@ -253,12 +264,15 @@ export function SpaceProjectPickerDialog(props: {
           <Button variant="ghost" onClick={() => props.onOpenChange(false)} disabled={submitting}>
             {t("common:form_cancel")}
           </Button>
-          <Button onClick={() => void submit()} disabled={selectedIds.size === 0 || submitting}>
+          <Button
+            onClick={() => void submit()}
+            disabled={selectedProjectIds.length === 0 || submitting}
+          >
             {submitting
               ? t("workspace:moving")
-              : selectedIds.size === 0
+              : selectedProjectIds.length === 0
                 ? t("workspace:moveProjects")
-                : t("workspace:moveSelectedProjects", { count: selectedIds.size })}
+                : t("workspace:moveSelectedProjects", { count: selectedProjectIds.length })}
           </Button>
         </DialogFooter>
       </DialogPopup>

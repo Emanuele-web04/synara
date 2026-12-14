@@ -9,6 +9,12 @@ import type { ProjectId } from "@synara/contracts";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 
+import { SpaceEmptyState } from "../components/SpaceEmptyState";
+import { useCreateProjectDialogStore } from "../createProjectDialogStore";
+import { isOrdinarySpaceProject } from "../lib/spaces";
+import { useWorkspaceSessions } from "../lib/hosts/workspaceSessions";
+import { checkoutKey } from "../lib/projectCatalog/model";
+import { useRemoteProjectSpacesStore } from "../remoteProjectSpacesStore";
 import { MATES_ON } from "../betaFeatures";
 import {
   RestoreOrCreateChatRoute,
@@ -115,6 +121,49 @@ function ChatIndexRouteView() {
     });
   };
 
+  const space = useStore((state) => state.spaces.find((entry) => entry.id === landingSpaceId));
+  const sessions = useWorkspaceSessions();
+  const assignments = useRemoteProjectSpacesStore((state) => state.spaceByCheckout);
+  // Saved membership outlives a disconnected computer and can also outlive a
+  // project removed on its owner. Only rows present in the sidebar count here.
+  const hasRemote =
+    space &&
+    sessions.some((session) =>
+      session.summary?.projects.some(
+        (project) =>
+          project.section === "projects" &&
+          project.kind !== "chat" &&
+          assignments[
+            checkoutKey({
+              environmentId: session.host.executionScope.environmentId,
+              projectId: project.id,
+            })
+          ] === space.id,
+      ),
+    );
+  // The create receipt can precede the shell snapshot. Wait for the Space instead of opening a home chat.
+  if (landingSpaceId && !space) return <SplashScreen />;
+  if (
+    space &&
+    !hasRemote &&
+    !projects.some(
+      (project) => project.spaceId === space.id && isOrdinarySpaceProject(project, workspacePaths),
+    )
+  ) {
+    return (
+      <main className="flex min-h-0 flex-1 items-center justify-center overflow-auto p-6">
+        <SpaceEmptyState
+          landing
+          space={space}
+          hasProjectsElsewhere={projects.some((project) =>
+            isOrdinarySpaceProject(project, workspacePaths),
+          )}
+          onAddProject={() => useCreateProjectDialogStore.getState().setOpen(true)}
+          onMoveProjects={() => useCreateProjectDialogStore.getState().setPickerSpaceId(space.id)}
+        />
+      </main>
+    );
+  }
   if (matesPage) return <SplashScreen />;
 
   return (

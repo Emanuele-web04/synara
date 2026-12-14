@@ -40,6 +40,18 @@ function fixture() {
   };
 }
 
+it("identifies the active Space and updates the project count", async () => {
+  const props = fixture();
+  const view = await render(
+    <SpaceSwitcher {...props} allProjects={false} activeSpaceId={spaces[1]!.id} projectCount={2} />,
+  );
+  const trigger = page.getByRole("button", { name: "Spaces, Work" });
+  await expect.element(trigger).toHaveTextContent("Space · 2 projects");
+  await view.rerender(
+    <SpaceSwitcher {...props} allProjects={false} activeSpaceId={spaces[1]!.id} projectCount={1} />,
+  );
+  await expect.element(trigger).toHaveTextContent("Space · 1 project");
+});
 it("offers the first space without requiring a project or an existing space", async () => {
   const props = fixture();
   await render(<SpaceSwitcher {...props} spaces={[]} />);

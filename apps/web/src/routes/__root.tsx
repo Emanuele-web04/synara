@@ -902,13 +902,13 @@ function ProviderUpdateNotifications({
           });
 
     let toastId!: ProviderUpdateToastId;
-    const clearTrackedPrompt = () => {
+    const closeTrackedPrompt = () => {
       if (activeToastRef.current?.toastId === toastId) {
         activeToastRef.current = null;
       }
+      toastManager.close(toastId);
     };
     toastId = toastManager.add({
-      onClose: clearTrackedPrompt,
       type: "warning",
       title,
       description,
@@ -927,8 +927,7 @@ function ProviderUpdateNotifications({
         },
       },
       data: {
-        dismissAfterVisibleMs: 5_000,
-        showCountdown: true,
+        onClose: closeTrackedPrompt,
         secondaryActionProps: {
           children: t("common:providerUpdateAll"),
           onClick: () => {

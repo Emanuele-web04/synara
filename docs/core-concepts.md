@@ -8,6 +8,7 @@ work** — its conversation, provider session, working environment, tool activit
 | Concept          | Meaning                                                             |
 | ---------------- | ------------------------------------------------------------------- |
 | Workspace        | The complete Synara application and the projects available in it    |
+| Space            | An optional area of work containing one or more related projects    |
 | Project          | A folder on its execution computer, preferably a Git repository     |
 | Task             | One durable unit of work inside a project                           |
 | Goal             | An explicit persistent objective attached to one task               |
@@ -50,12 +51,18 @@ decoration pauses while its chat is hidden.
   the server returns at most 50 hits with short excerpts. Message matching ignores ASCII letter case.
   **Spaces** are optional. Turn them on in **Settings → Layout → Sidebar → Enable spaces**.
   Profiles with existing spaces keep them enabled unless explicitly switched off.
-  Choose **All projects**, **Unassigned**, or a named space above the projects list. Drag a
-  project onto the selector and drop it on a destination, or use the project menu. Create
+  Use the switcher at the top of the sidebar to open **All projects**, **Unassigned**, or a
+  named Space. A Space can group several repositories, such as an app, its API and its docs.
+  Each project still determines the working folder for its chats. Moving it changes its
+  assignment without moving files. In an empty Space, choose **Add folder** or **Move projects here**.
+  Activity, project tasks, Code review and the automations list follow the selected Space.
+  Tasks without a project and general chats remain available everywhere. Switching Spaces
+  does not pause automations or running work. Collapse all and Expand all apply only to
+  the projects in the current view. Drag a project onto the selector and drop it on a destination, or use the project menu. Create
   and manage spaces from the same selector. Search always covers all spaces.
   Each window remembers the last chat in each space. Pins within a space are local to
-  this device. **All projects** and the disabled view use global pins. Turning spaces off
-  shows local and connected projects together and preserves their assignments.
+  this device. **All projects** shows both global pins and pins from individual Spaces.
+  Turning Spaces off keeps those pins visible and preserves project assignments.
   Archiving the open thread or marking it **Done** opens the most recently used unfinished chat
   in the active Space, ordered by its last human message (or creation time). The **Chats** list
   and a Hub's own folder belong to no Space, so their chats count in every Space. A Hub thread in

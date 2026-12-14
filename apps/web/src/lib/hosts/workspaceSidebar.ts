@@ -15,6 +15,8 @@ import type { WorkspaceSession } from "./workspaceSessions";
 import { ProjectId, ThreadId, type SpaceId } from "@synara/contracts";
 
 export interface WorkspaceProjectEntry {
+  /** Present when the controller also pins this checkout in a Space. */
+  readonly spacePin?: SpaceId | null;
   readonly key: string;
   readonly project: WorkspaceSummary["projects"][number];
   readonly threads: readonly WorkspaceSummary["threads"][number][];
@@ -75,6 +77,7 @@ export function remoteSidebarProjects(
   sessions: readonly WorkspaceSession[],
   section: "projects" | "studio" = "projects",
   assignedProjectKeys?: ReadonlyMap<string, SpaceId | null>,
+  spacePins?: Readonly<Record<string, SpaceId | null>>,
 ): WorkspaceProjectEntry[] {
   return sessions.flatMap((session) => {
     const environmentId = session.host.executionScope.environmentId;
@@ -98,7 +101,13 @@ export function remoteSidebarProjects(
           !assignedProjectKeys?.has(key))
       )
         return [];
-      return [{ key, project, threads, session }];
+      const pin = spacePins?.[key];
+      const entry: WorkspaceProjectEntry = { key, project, threads, session };
+      return [
+        pin !== undefined && pin === assignedProjectKeys?.get(key)
+          ? { ...entry, spacePin: pin }
+          : entry,
+      ];
     });
   });
 }
@@ -140,7 +149,9 @@ export function mergeSidebarProjects(input: {
     ]),
   );
   return entries.toSorted((a, b) => {
-    const pinned = Number(Boolean(b.project.isPinned)) - Number(Boolean(a.project.isPinned));
+    const pinned =
+      Number(b.project.isPinned === true || b.spacePin !== undefined) -
+      Number(a.project.isPinned === true || a.spacePin !== undefined);
     if (pinned) return pinned;
     if (sortOrder === "manual") {
       const aIndex = order.get(a.key);
@@ -212,7 +223,10 @@ export function mergeSidebarChats(input: {
 }
 
 /** Activity presentation uses scoped keys; mutations still belong to the original runtime. */
-export function workspaceActivityRows(sessions: readonly WorkspaceSession[]) {
+export function workspaceActivityRows(
+  sessions: readonly WorkspaceSession[],
+  scope?: { spaceId: SpaceId | null; assignments: ReadonlyMap<string, SpaceId | null> },
+) {
   const projectById = new Map<ProjectId, Project>();
   const remoteById = new Map<ThreadId, WorkspaceThreadEntry>();
   const settledOverrideByThreadId = new Map<ThreadId, boolean>();
@@ -224,7 +238,13 @@ export function workspaceActivityRows(sessions: readonly WorkspaceSession[]) {
     const projectKey = (id: string) =>
       ProjectId.makeUnsafe(`workspace:${checkoutKey({ environmentId, projectId: id })}`);
     const projects = (session.summary?.projects ?? []).filter(
-      (project) => project.section !== "studio",
+      (project) =>
+        project.section !== "studio" &&
+        (!scope ||
+          project.section !== "projects" ||
+          project.kind === "chat" ||
+          (scope.assignments.get(checkoutKey({ environmentId, projectId: project.id })) ?? null) ===
+            scope.spaceId),
     );
     const projectIds = new Set(projects.map((project) => project.id));
     for (const project of projects) {

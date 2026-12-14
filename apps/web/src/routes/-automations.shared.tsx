@@ -1036,8 +1036,8 @@ export function AutomationDialog({
     acknowledgedWarningIdsProp ?? new Set<AutomationDraftWarningId>();
   const setField = <K extends keyof AutomationFormState>(key: K, value: AutomationFormState[K]) =>
     onFormChange({ ...form, [key]: value });
-  const projectThreads = automationTargetThreads(threads, form.projectId);
   const selectedProject = projects.find((project) => project.id === form.projectId);
+  const projectThreads = selectedProject ? automationTargetThreads(threads, form.projectId) : [];
   const [selectedModelSupportsAuto, setSelectedModelSupportsAuto] = useState(() =>
     form.modelSelection.provider === "claudeAgent"
       ? form.modelSelection.supportsAutoMode !== false
@@ -1055,7 +1055,11 @@ export function AutomationDialog({
   );
   const schedule = scheduleFromForm(form);
   const fastIntervalLimitMessage = automationFastIntervalLimitMessage(form);
-  const submitBlockReason = automationFormSubmitBlockReason(form, warnings, acknowledgedWarningIds);
+  // A project can move or disappear while this dialog is open. Never silently
+  // submit the old ID or substitute a different execution folder.
+  const submitBlockReason = selectedProject
+    ? automationFormSubmitBlockReason(form, warnings, acknowledgedWarningIds)
+    : t("automation:pickAProject");
   const submittable = submitBlockReason === null;
   const maxIterationPresets = maxIterationOptions(form.maxIterations, t);
   const intervalAmount = Number.parseInt(form.intervalAmount, 10);

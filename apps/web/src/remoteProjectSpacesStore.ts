@@ -13,6 +13,7 @@ interface RemoteProjectSpacesState {
   /** Checkouts where a pin wrote the explicit unassigned marker, so unpinning clears only that. */
   pinnedUnassignedByCheckout: Readonly<Record<string, true>>;
   togglePin: (key: string, spaceId: SpaceId | null) => void;
+  forgetCheckout: (key: string) => void;
   assignSpace: (checkout: CheckoutRef, spaceId: SpaceId | null) => void;
 }
 
@@ -45,6 +46,21 @@ export const useRemoteProjectSpacesStore = create<RemoteProjectSpacesState>()(
             pinnedUnassignedByCheckout: { ...pinnedUnassignedByCheckout, [key]: true as const },
             spaceByCheckout: { ...state.spaceByCheckout, [key]: null },
           };
+        }),
+      forgetCheckout: (key) =>
+        set((state) => {
+          if (
+            state.spaceByCheckout[key] === undefined &&
+            state.pinnedSpaceByCheckout[key] === undefined
+          )
+            return state;
+          const spaceByCheckout = { ...state.spaceByCheckout };
+          const pinnedSpaceByCheckout = { ...state.pinnedSpaceByCheckout };
+          const pinnedUnassignedByCheckout = { ...state.pinnedUnassignedByCheckout };
+          delete spaceByCheckout[key];
+          delete pinnedSpaceByCheckout[key];
+          delete pinnedUnassignedByCheckout[key];
+          return { spaceByCheckout, pinnedSpaceByCheckout, pinnedUnassignedByCheckout };
         }),
       assignSpace: (checkout, spaceId) => {
         const key = checkoutKey(checkout);

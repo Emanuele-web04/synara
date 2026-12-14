@@ -11,6 +11,7 @@ import { useLocation, useNavigate } from "@tanstack/react-router";
 import { startTransition, useCallback, useEffect, useMemo, useState } from "react";
 
 import type { SidebarThreadSortOrder } from "../appSettings";
+import { useCreateProjectDialogStore } from "../createProjectDialogStore";
 import { useSpacesEnabled } from "../hooks/useSpacesEnabled";
 import { openWorkspacePath } from "../lib/hosts/workspaceCommands";
 import {
@@ -171,9 +172,11 @@ export function useSpacesController(input: {
   const routeSpaceId = routeSpaceContext ? routeSpaceContext.spaceId : undefined;
 
   const [spaceEditorState, setSpaceEditorState] = useState<SpaceEditorState | null>(null);
-  const [spaceProjectPickerTargetId, setSpaceProjectPickerTargetId] = useState<SpaceId | null>(
-    null,
+  const spaceProjectPickerTargetId = useCreateProjectDialogStore((state) => state.pickerSpaceId);
+  const setSpaceProjectPickerTargetId = useCreateProjectDialogStore(
+    (state) => state.setPickerSpaceId,
   );
+  useEffect(() => () => setSpaceProjectPickerTargetId(null), [setSpaceProjectPickerTargetId]);
 
   useEffect(() => {
     if (!enabled) {
@@ -203,6 +206,7 @@ export function useSpacesController(input: {
     activeSpaceId,
     enabled,
     handleSelectAllProjects,
+    setSpaceProjectPickerTargetId,
     ordinarySpaceProjects,
     reconcileSpacesUi,
     shellSnapshotSequence,
@@ -236,6 +240,7 @@ export function useSpacesController(input: {
     [enabled, setActiveSpaceId],
   );
 
+  const currentPath = useLocation({ select: (location) => location.pathname });
   const handleSelectSpace = useCallback(
     (spaceId: SpaceId | null) => {
       const selection = useSpacesUiStore.getState();
@@ -243,6 +248,15 @@ export function useSpacesController(input: {
 
       setActiveSpaceId(spaceId);
 
+      if (currentPath === "/tasks" || currentPath === "/tasks/") return;
+      if (currentPath.startsWith("/pull-requests")) {
+        void navigate({ to: "/pull-requests", search: {} });
+        return;
+      }
+      if (currentPath.startsWith("/automations")) {
+        void navigate({ to: "/automations", search: {} });
+        return;
+      }
       const remembered = selection.lastThreadIdBySpace[spaceKey(spaceId)];
       if (remembered && typeof remembered !== "string") {
         const target = resolveRemoteChat(
@@ -301,6 +315,7 @@ export function useSpacesController(input: {
       });
     },
     [
+      currentPath,
       activateThreadFromSidebarIntent,
       activeSpaceId,
       assignments,
@@ -374,13 +389,13 @@ export function useSpacesController(input: {
         return;
       }
 
-      handleSelectSpace(spaceId);
+      // A newly created space always starts on setup, even from a filtered list.
       setOptimisticActiveSpaceId(spaceId, sequence);
-      setSpaceProjectPickerTargetId(spaceId);
+      void navigate({ to: "/", search: { space: spaceKey(spaceId) } });
     },
     [
       activeRouteProjectId,
-      handleSelectSpace,
+      navigate,
       isOnKanban,
       routeProjectId,
       setActiveSpaceId,
@@ -413,7 +428,7 @@ export function useSpacesController(input: {
 
       try {
         await deleteSpace({ api, spaceId });
-        if (activeSpaceId === spaceId) {
+        if (useSpacesUiStore.getState().activeSpaceId === spaceId) {
           setActiveSpaceId(null);
           if (!remote && !isOrdinarySpaceProject(activeContextProject, workspacePaths)) {
             // Same explicit landing as an empty-Space switch: we just selected Void, so the
@@ -431,7 +446,6 @@ export function useSpacesController(input: {
     },
     [
       activeRouteProject,
-      activeSpaceId,
       assignments,
       isOnKanban,
       navigate,
@@ -489,17 +503,17 @@ export function useSpacesController(input: {
     async (projectId: ProjectId, spaceId: SpaceId | null) => {
       const api = readNativeApi();
       const project = projectById.get(projectId);
-      if (!api || !project || (project.spaceId ?? null) === spaceId) return;
+      if (
+        !api ||
+        !isOrdinarySpaceProject(project, workspacePaths) ||
+        (project.spaceId ?? null) === spaceId
+      )
+        return;
       onCloseProjectContextMenu();
-      // Evaluated before the `try` (see `spaceOrderMatches`); none of these inputs can change
-      // across the await anyway.
-      const movesTheRoutedProject =
-        activeRouteProjectId === projectId || (isOnKanban && routeProjectId === projectId);
       try {
+        // useRouteSpaceSync follows the routed project when its assignment arrives.
+        // A late receipt must not overwrite a newer navigation.
         await moveProjectToSpace({ api, projectId, spaceId });
-        if (movesTheRoutedProject && !useSpacesUiStore.getState().allProjects) {
-          setActiveSpaceId(spaceId);
-        }
       } catch (error) {
         toastManager.add({
           type: "error",
@@ -508,14 +522,7 @@ export function useSpacesController(input: {
         });
       }
     },
-    [
-      activeRouteProjectId,
-      isOnKanban,
-      onCloseProjectContextMenu,
-      projectById,
-      routeProjectId,
-      setActiveSpaceId,
-    ],
+    [onCloseProjectContextMenu, projectById, workspacePaths],
   );
 
   const openSpaceCreator = useCallback((projectIdAfterCreate: ProjectId | null = null) => {
@@ -526,22 +533,21 @@ export function useSpacesController(input: {
   }, []);
   const openVoidEditor = useCallback(() => setSpaceEditorState({ mode: "void" }), []);
   const closeSpaceEditor = useCallback(() => setSpaceEditorState(null), []);
-  const openSpaceProjectPicker = useCallback(
-    (spaceId: SpaceId) => setSpaceProjectPickerTargetId(spaceId),
-    [],
+  const openSpaceProjectPicker = setSpaceProjectPickerTargetId;
+  const closeSpaceProjectPicker = useCallback(
+    () => setSpaceProjectPickerTargetId(null),
+    [setSpaceProjectPickerTargetId],
   );
-  const closeSpaceProjectPicker = useCallback(() => setSpaceProjectPickerTargetId(null), []);
-
-  const activeSpace: Space | null = activeSpaceId
-    ? (spaces.find((space) => space.id === activeSpaceId) ?? null)
-    : null;
+  const activeSpace: Space | null =
+    enabled && activeSpaceId ? (spaces.find((space) => space.id === activeSpaceId) ?? null) : null;
   const editedSpace: Space | null =
     spaceEditorState?.mode === "edit"
       ? (spaces.find((space) => space.id === spaceEditorState.spaceId) ?? null)
       : null;
-  const spaceProjectPickerTarget: Space | null = spaceProjectPickerTargetId
-    ? (spaces.find((space) => space.id === spaceProjectPickerTargetId) ?? null)
-    : null;
+  const spaceProjectPickerTarget: Space | null =
+    enabled && spaceProjectPickerTargetId
+      ? (spaces.find((space) => space.id === spaceProjectPickerTargetId) ?? null)
+      : null;
   const editingVoid = spaceEditorState?.mode === "void";
   /**
    * Void shares one namespace with the stored spaces: two identically named groups in the

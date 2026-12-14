@@ -530,6 +530,7 @@ export function WorkspaceFrameNavigation() {
       const latestRun = latestRuns.get(definition.id) ?? null;
       return {
         id: definition.id,
+        projectId: definition.projectId,
         name: definition.name,
         enabled: definition.enabled,
         detail: [

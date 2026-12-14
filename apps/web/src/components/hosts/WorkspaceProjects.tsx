@@ -1,3 +1,4 @@
+import { useRemoteProjectSpacesStore } from "../../remoteProjectSpacesStore";
 import { REMOTE_PROJECT_SPACE_DRAG_MIME } from "../SpaceSwitcher";
 import {
   Fragment,
@@ -675,6 +676,7 @@ export function WorkspaceProjectItem({
         throw new Error("This computer does not support removing projects.");
       return actions.removeEmptyProject(project.id);
     });
+    useRemoteProjectSpacesStore.getState().forgetCheckout(entry.key);
   };
   const openMenu = (position: { x: number; y: number }) => setMenu({ position, session });
 
@@ -832,13 +834,28 @@ export function WorkspaceProjectItem({
             onClick: () => setRenameSession(actionSession),
           },
           {
-            label: pinActionLabel("project", project.isPinned === true),
+            label: pinActionLabel(
+              "project",
+              project.isPinned === true || entry.spacePin !== undefined,
+            ),
             icon: PinIcon,
             onClick: () => {
               if (onToggleSpacePin) return onToggleSpacePin();
+              const clearSpacePin = () => {
+                const pins = useRemoteProjectSpacesStore.getState();
+                if (
+                  entry.spacePin !== undefined &&
+                  pins.pinnedSpaceByCheckout[entry.key] === entry.spacePin
+                )
+                  pins.togglePin(entry.key, entry.spacePin);
+              };
+              // A controller-only pin never needs a write to the connected computer.
+              if (entry.spacePin !== undefined && !project.isPinned) return clearSpacePin();
               void runWorkspaceSidebarAction(actionSession, (actions) =>
                 actions.setProjectPinned(project.id, project.isPinned !== true),
-              ).catch(() => undefined);
+              )
+                .then(clearSpacePin)
+                .catch(() => undefined);
             },
           },
           ...(canRemove

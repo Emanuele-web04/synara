@@ -1,5 +1,5 @@
 // FILE: SettingsSidebarNav.tsx
-// Purpose: Settings section sidebar navigation and search results.
+// Purpose: Settings section sidebar navigation with central icons and reference-style pill rows.
 //          Doubles as a settings search surface: typing swaps the section list for ranked
 //          row matches (same behavior as the editor file search), each jumping to its section.
 // Layer: UI component
@@ -27,6 +27,11 @@ import {
   type SettingsSearchEntry,
 } from "../settingsSearchIndex";
 import {
+  SIDEBAR_ROW_HOVER_CLASS_NAME,
+  SIDEBAR_ROW_IDLE_TEXT_CLASS_NAME,
+  SIDEBAR_THREAD_ROW_BASE_CLASS_NAME,
+} from "../sidebarRowStyles";
+import {
   SETTINGS_SIDEBAR_ICON_CLASS_NAME,
   SETTINGS_SIDEBAR_ITEM_CLASS_NAME,
   SETTINGS_SIDEBAR_ITEM_LABEL_CLASS_NAME,
@@ -51,28 +56,33 @@ function SettingsSearchResultRow(props: {
 }) {
   const { entry, onSelect } = props;
   const icon = SETTINGS_SECTION_ICON_BY_ID.get(entry.section) ?? "settings-gear-4";
-  const title = settingsSearchEntryTitle(entry);
-  const section = settingsSectionLabel(entry.section);
+  // Mirrors the project header + nested thread layout: the section reuses the nav row
+  // (muted icon + label) and the matched setting sits below as an indented thread-style row.
   return (
     <li>
       <button
         type="button"
+        className={cn(SETTINGS_SIDEBAR_ITEM_CLASS_NAME, SETTINGS_SIDEBAR_ROW_FILL_HOVER_CLASS_NAME)}
+        onClick={() => onSelect(entry)}
+      >
+        <SidebarLeadingIcon size="sm" tone="text-inherit">
+          <CentralIcon name={icon} className={SETTINGS_SIDEBAR_ICON_CLASS_NAME} />
+        </SidebarLeadingIcon>
+        <span className={SETTINGS_SIDEBAR_ITEM_LABEL_CLASS_NAME}>
+          {settingsSectionLabel(entry.section)}
+        </span>
+      </button>
+      <button
+        type="button"
         className={cn(
-          SETTINGS_SIDEBAR_ITEM_CLASS_NAME,
-          SETTINGS_SIDEBAR_ROW_FILL_HOVER_CLASS_NAME,
-          "h-auto py-2",
+          SIDEBAR_THREAD_ROW_BASE_CLASS_NAME,
+          SIDEBAR_ROW_IDLE_TEXT_CLASS_NAME,
+          SIDEBAR_ROW_HOVER_CLASS_NAME,
+          "flex items-center",
         )}
         onClick={() => onSelect(entry)}
       >
-        <SidebarLeadingIcon size="sm" tone="text-muted-foreground">
-          <CentralIcon name={icon} className={SETTINGS_SIDEBAR_ICON_CLASS_NAME} />
-        </SidebarLeadingIcon>
-        <span className="min-w-0">
-          <span className="block truncate">{title}</span>
-          {section !== title ? (
-            <span className="block truncate text-ui-sm text-muted-foreground">{section}</span>
-          ) : null}
-        </span>
+        <span className="min-w-0 truncate">{settingsSearchEntryTitle(entry)}</span>
       </button>
     </li>
   );
@@ -104,7 +114,6 @@ export function SettingsSidebarNav(props: {
   };
 
   const handleSearchKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
-    if (event.nativeEvent.isComposing) return;
     if (event.key === "Enter") {
       event.preventDefault();
       const topMatch = results[0];
@@ -120,12 +129,10 @@ export function SettingsSidebarNav(props: {
   };
 
   return (
-    <div className="px-2 py-1 [--app-density-row-height:calc(2rem*var(--density-scale,1))]">
-      <div className="mb-3">
+    <div className="px-1.5 py-1.5">
+      <div className="mb-3 px-1">
         <SearchInput
           shape="capsule"
-          size="default"
-          className="outline-0 pointer-coarse:min-h-11 has-focus-visible:outline-2 has-focus-visible:-outline-offset-1 has-focus-visible:outline-[color:var(--color-border-focus)] [&>[data-slot=input]]:h-auto [&>[data-slot=input]]:self-stretch [&>[data-slot=input]:focus-visible]:ring-0"
           value={query}
           spellCheck={false}
           autoCorrect="off"

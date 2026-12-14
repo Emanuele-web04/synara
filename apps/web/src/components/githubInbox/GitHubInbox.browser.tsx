@@ -8,6 +8,7 @@
 import "../../index.css";
 
 import {
+  SpaceId,
   DEFAULT_SERVER_SETTINGS_VIEW,
   type GitHubInboxItem,
   type GitHubInboxListInput,
@@ -24,6 +25,7 @@ import { page, userEvent } from "vitest/browser";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 
+import { useSpacesUiStore } from "~/spacesUiStore";
 import { useStore } from "~/store";
 import type { Project } from "~/types";
 
@@ -345,10 +347,36 @@ beforeEach(async () => {
 afterEach(() => {
   document.body.innerHTML = "";
   delete (window as { nativeApi?: NativeApi }).nativeApi;
-  useStore.setState({ projects: [] });
+  useStore.setState(useStore.getInitialState(), true);
+  useSpacesUiStore.setState(useSpacesUiStore.getInitialState(), true);
 });
 
 describe("GitHubInbox list", () => {
+  it("keeps counts and rows in the selected Space, including an empty Space", async () => {
+    const id = SpaceId.makeUnsafe("work");
+    const empty = SpaceId.makeUnsafe("empty");
+    useStore.setState({
+      projects: [{ ...project(projectA, "Alpha"), spaceId: id }, project(projectB, "Beta")],
+      spaces: [id, empty].map((key, index) => ({
+        id: key,
+        name: key,
+        icon: "bag",
+        sortOrder: index,
+        createdAt: "2026-01-01T00:00:00Z",
+        updatedAt: "2026-01-01T00:00:00Z",
+      })),
+    });
+    useSpacesUiStore.setState({ allProjects: false, activeSpaceId: id });
+    await mount();
+    await expectRows([42, 41]);
+    await expect.element(page.getByRole("radio", { name: "All, 2" })).toBeChecked();
+    useSpacesUiStore.setState({ activeSpaceId: empty });
+    await expectRows([]);
+    useSpacesUiStore.setState({ activeSpaceId: null });
+    await expectRows([44, 43]);
+    useSpacesUiStore.setState({ allProjects: true });
+    await expectRows([44, 43, 42, 41]);
+  });
   it("defaults to newest and persists the chosen sort across refresh and remount", async () => {
     api.list.mockResolvedValue(
       listResult({

@@ -30,8 +30,6 @@ export interface SettingsSearchEntry {
   id: string;
   section: SettingsSectionId;
   title: string;
-  /** Alternative names that rank like the title. */
-  aliases?: readonly string[];
   /** Catalog keys (or, for literal entries, plain words) the query is also matched against. */
   keywords: readonly string[];
   /** The row's own description key, shown under the title where results have room. */
@@ -151,7 +149,7 @@ export const ROW_EXTRA_KEYWORDS: Readonly<Record<string, readonly string[]>> = {
   "setting-desktop-notifications": ["settings:showAnOSNotificationWhenAChatOrManaged2"],
   "setting-wait-for-subagents": ["settings:alertOnceTheAgentAndAllOfItsBackground2"],
   "setting-enable-appsnap": ["settings:captureTheFrontmostMacOSAppWindowWithAConfigurable"],
-  "setting-shortcut": ["settings:appSnapShortcut", "settings:pressTheLeftAndRightOptionKeysAtThe"],
+  "setting-shortcut": ["settings:pressTheLeftAndRightOptionKeysAtThe"],
   "setting-destination": ["settings:snapsJoinTheTaskYouInteractedWithInThe"],
   "setting-capture-sound": ["settings:playAShortShutterCueWhenAWindowIs2"],
   "setting-preview": ["settings:showTheInChatComputerPreviewTheFirstTime"],
@@ -248,25 +246,17 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
     target: null,
   },
 
-  // Prefer the shortcut editor when a name also matches the file or AppSnap shortcut.
-  {
-    id: "shortcuts:shortcuts",
-    section: "shortcuts",
-    title: "settings:nav_keyboardShortcuts",
-    aliases: ["common:advanced_keybindings", "settings:shortcut", "hotkeys"],
-    description: "settings:changeAddOrRemoveTheShortcutForEverySynara",
-    keywords: [
-      "edit shortcuts edit keybindings",
-      "settings:everyKeyboardShortcutAvailableInSynaraChangeAddRemove",
-      "reset all shortcuts",
-    ],
-    target: null,
-  },
-
   // ── Every anchored settings row, read from the settings source ──────────────
   ...GENERATED_SETTINGS_SEARCH_ROWS.map(generatedRowEntry),
 
   // ── Pages and groups ─────────────────────────────────────────────────────────
+  {
+    id: "shortcuts:shortcuts",
+    section: "shortcuts",
+    title: "settings:nav_keyboardShortcuts",
+    keywords: ["common:advanced_keybindings"],
+    target: null,
+  },
   {
     target: "setting-providers",
     id: "providers:agents",
@@ -495,7 +485,6 @@ function searchHaystack(entry: SettingsSearchEntry): SearchHaystack {
   if (cached) return cached;
   const haystack: SearchHaystack = [
     { value: entryText(entry, entry.title, "en") },
-    ...(entry.aliases ?? []).map((alias) => ({ value: entryText(entry, alias, "en") })),
     {
       value: entry.keywords.map((keyword) => entryText(entry, keyword, "en")).join(" "),
       weight: 200,
