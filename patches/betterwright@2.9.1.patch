@@ -1,0 +1,155 @@
+diff --git a/dist/src/human.js b/dist/src/human.js
+index 41004a3..8af0dae 100644
+--- a/dist/src/human.js
++++ b/dist/src/human.js
+@@ -115,6 +115,16 @@ export function typedTextLanded(expected, before, after) {
+         return true;
+     return isInsertOf(baseline, afterText, request);
+ }
++// Synara: expected keystroke time for typeText, so callers can refuse text that
++// cannot finish before their deadline instead of leaving it half-typed. The
++// pause model mirrors typeText; perKeyOverheadMs covers each key round trip.
++export function estimateTypeTextMs(text, options = {}, perKeyOverheadMs = 12) {
++    const minDelay = Math.max(10, Number(options?.minDelay) || 35);
++    const maxDelay = Math.max(minDelay, Number(options?.maxDelay) || 95);
++    const count = [...String(text)].length;
++    const pause = 0.92 * ((minDelay + maxDelay) / 2) + 0.08 * 300;
++    return Math.round(Math.max(0, count - 1) * pause + count * perKeyOverheadMs);
++}
+ export async function typeText(keyboard, text, options = {}) {
+     const minDelay = Math.max(10, Number(options.minDelay) || 35);
+     const maxDelay = Math.max(minDelay, Number(options.maxDelay) || 95);
+diff --git a/dist/src/worker-sandbox.js b/dist/src/worker-sandbox.js
+index d09ab76..482bb8e 100644
+--- a/dist/src/worker-sandbox.js
++++ b/dist/src/worker-sandbox.js
+@@ -3,7 +3,7 @@
+ import vm from "node:vm";
+ import { CAPTCHA_SCREENSHOT_TIMEOUT_MS, captchaBounds, captchaBoxInViewport, captchaPoint, captchaTilesStale, detectCaptchaOnPage } from "./captcha-runtime.js";
+ import { parseTileIndexes } from "./captcha-solver.js";
+-import { movePointer, pressPointer, scrollWheel, typedTextLanded, typeText } from "./human.js";
++import { estimateTypeTextMs, movePointer, pressPointer, scrollWheel, typedTextLanded, typeText } from "./human.js";
+ import { navigationOptions } from "./navigation-defaults.js";
+ import { dismissObstructiveOverlays, inspectActionDirectory, inspectControls, inspectMedia } from "./page-inspect.js";
+ import { siteTextExcerpts } from "./site-tools.js";
+@@ -116,7 +116,7 @@ export function createWorkerSandbox({ getConfig, getBrowserContext, createRealm,
+         });
+         return captcha;
+     }
+-    function buildHuman(session, realm) {
++    function buildHuman(session, realm, execution) {
+         const human = Object.create(null);
+         human.click = realm.safeFunction(async (target, options = {}) => {
+             const page = await ensureSessionPage(session);
+@@ -125,6 +125,16 @@ export function createWorkerSandbox({ getConfig, getBrowserContext, createRealm,
+         });
+         human.type = realm.safeFunction(async (target, text, options = {}) => {
+             const page = await ensureSessionPage(session);
++            // Synara: human pacing cannot stop midway without leaving half-typed
++            // text, so refuse up front when it cannot finish in this execution.
++            if (Number.isFinite(execution.deadline)) {
++                const count = [...String(text)].length;
++                const neededMs = estimateTypeTextMs(text, options);
++                const remainingMs = Math.max(0, Math.round(execution.deadline - Date.now() - 1_000));
++                if (neededMs > remainingMs) {
++                    throw new Error(`human.type needs about ${neededMs} ms to type ${count} characters at human pace, but about ${remainingMs} ms remain in this call. Nothing was typed. Use locator.fill(text) or page.keyboard.insertText(text) for long text, or raise timeoutMs.`);
++                }
++            }
+             const clickedTarget = await humanClickTarget(page, session, target, options);
+             const clear = options?.clear !== false;
+             if (clear)
+@@ -412,7 +422,7 @@ export function createWorkerSandbox({ getConfig, getBrowserContext, createRealm,
+             return { prepared: "dismiss" };
+         });
+         const captcha = buildCaptcha(session, realm);
+-        const human = buildHuman(session, realm);
++        const human = buildHuman(session, realm, execution);
+         const overlays = Object.create(null);
+         overlays.dismiss = realm.safeFunction(async () => {
+             const page = await ensureSessionPage(session);
+diff --git a/dist/src/worker.js b/dist/src/worker.js
+index 88f456b..045d401 100755
+--- a/dist/src/worker.js
++++ b/dist/src/worker.js
+@@ -2170,6 +2170,7 @@ async function execute(message) {
+     const firstEvent = session.events.length;
+     const firstArtifact = session.artifacts.length;
+     let restartWorker = false;
++    let executionSettled = false;
+     let downloadRunConfigured = false;
+     // Whether this execute holds a claim on the shared download gate, so the
+     // release below is exactly balanced with the claim above on every path.
+@@ -2239,8 +2240,15 @@ async function execute(message) {
+         });
+         const timeoutMs = Math.max(1_000, Number(message.timeoutMs || 30_000));
+         downloadDeadline = Date.now() + timeoutMs;
++        execution.deadline = downloadDeadline;
+         let timer;
+-        const scriptOutcome = Promise.resolve(promise).then((result) => ({ ok: true, result }), (error) => ({ ok: false, error }));
++        const scriptOutcome = Promise.resolve(promise).then((result) => {
++            executionSettled = true;
++            return { ok: true, result };
++        }, (error) => {
++            executionSettled = true;
++            return { ok: false, error };
++        });
+         const executionOutcome = scriptOutcome.then(async (outcome) => {
+             await waitForCredentialTasks(execution);
+             if (!outcome.ok)
+@@ -2363,6 +2371,7 @@ async function execute(message) {
+             artifacts: session.artifacts.slice(firstArtifact),
+             challenges,
+             ok: false,
++            executionSettled: executionSettled && !restartWorker,
+             error: redactText(failure?.message || String(failure)),
+             restartWorker,
+         };
+diff --git a/package.json b/package.json
+index 30740d9..99d65c3 100644
+--- a/package.json
++++ b/package.json
+@@ -6,6 +6,11 @@
+   "main": "dist/src/index.js",
+   "types": "types/index.d.ts",
+   "exports": {
++    "./guard-proxy": {
++      "types": "./types/guard-proxy.d.ts",
++      "import": "./dist/src/guard-proxy.js",
++      "default": "./dist/src/guard-proxy.js"
++    },
+     "./capture": {
+       "types": "./types/capture.d.ts",
+       "import": "./dist/src/vault-capture.js",
+diff --git a/types/common.d.ts b/types/common.d.ts
+index 5a8df2d..8196c97 100644
+--- a/types/common.d.ts
++++ b/types/common.d.ts
+@@ -65,6 +65,8 @@ export interface SuccessfulRunResult<T = unknown> extends ResultEnvelopeBase {
+ 
+ export interface FailedRunResult extends ResultEnvelopeBase {
+   ok: false;
++  /** Trusted worker receipt: the snippet settled without requiring worker restart. */
++  executionSettled?: boolean;
+   error: string;
+   errorCode?: string;
+   /** Cancellation cannot undo effects already committed by the page. */
+diff --git a/types/guard-proxy.d.ts b/types/guard-proxy.d.ts
+new file mode 100644
+index 0000000..b7588b7
+--- /dev/null
++++ b/types/guard-proxy.d.ts
+@@ -0,0 +1,14 @@
++// Host-owned browser sessions can keep guarded sockets alive across worker leases.
++import type { NetworkDecision, NetworkRequestDetails } from "./policy.js";
++
++export function createGuardProxy(options: {
++  guardUrl: (
++    url: string,
++    details: NetworkRequestDetails,
++    executeId: string,
++  ) => Promise<NetworkDecision>;
++  executeId: () => string;
++}): {
++  ensure(): Promise<number>;
++  close(): Promise<void>;
++};
