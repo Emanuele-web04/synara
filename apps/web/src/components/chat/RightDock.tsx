@@ -56,6 +56,7 @@ import {
   resolveRightDockPaneIcon,
   resolveRightDockPaneLabel,
 } from "./rightDockPaneMeta";
+import { DockedNavigationSpace } from "../SidebarHeaderNavigationControls";
 import {
   useDesktopTopBarTrafficLightGutterClassName,
   useDesktopTopBarWindowControlsGutterClassName,
@@ -67,6 +68,9 @@ import { useTranslation } from "~/i18n";
 // width is whatever lets the phone reach full height: a ~19.5:9 chassis stays
 // height-bound well past 480px, and opening narrower only shrinks the device
 // while leaving empty space above and below it.
+/** Each pane's slot is a flex row; a pane with a header must stack it in a column itself. */
+export const RIGHT_DOCK_PANE_SLOT_CLASS_NAME = "absolute inset-0 flex min-h-0 w-full";
+
 const RIGHT_DOCK_PREFERRED_WIDTH: Partial<Record<RightDockPaneKind, number>> = {
   device: 38 * 16,
 };
@@ -373,6 +377,7 @@ export function RightDock(props: RightDockProps) {
               maximized && desktopTopBarTrafficLightGutterClassName,
             )}
           >
+            {maximized ? <DockedNavigationSpace /> : null}
             <SurfaceContentTabs
               ariaLabel={t("chat:openPanels")}
               activeKey={props.state.activePaneId}
@@ -484,7 +489,7 @@ export function RightDock(props: RightDockProps) {
                 <div
                   key={pane.id}
                   className={cn(
-                    "absolute inset-0 flex min-h-0 w-full",
+                    RIGHT_DOCK_PANE_SLOT_CLASS_NAME,
                     isActive ? undefined : "invisible pointer-events-none",
                   )}
                   aria-hidden={isVisible ? undefined : true}

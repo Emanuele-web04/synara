@@ -15,6 +15,7 @@ import path from "node:path";
 import { afterEach, beforeEach, vi } from "vitest";
 
 import { ServerConfig } from "../../config.ts";
+import { claudeConfigDirForEnvironment } from "../../provider/claudeSessionStore.ts";
 import { ProviderHealth } from "../../provider/Services/ProviderHealth.ts";
 import * as claudeUsage from "../../providerUsage/providers/claude.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
@@ -432,7 +433,11 @@ describe("ClaudeTextGenerationServiceLive", () => {
             assert.strictEqual(statSync(cwd).mode & 0o777, 0o700);
           }
 
-          assert.strictEqual(env?.HOME, accountHomePath);
+          assert.ok(env);
+          assert.strictEqual(
+            claudeConfigDirForEnvironment(env),
+            path.join(accountHomePath, ".claude"),
+          );
           assert.strictEqual(env?.PWD, cwd);
           assert.strictEqual(env?.ANTHROPIC_AUTH_TOKEN, "selected-account-token");
           assert.strictEqual(env?.CLAUDE_CODE_SAFE_MODE, "1");

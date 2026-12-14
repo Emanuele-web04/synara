@@ -1375,6 +1375,13 @@ function resolveWsRpc(body: WsRequestEnvelope["body"]): unknown {
   if (tag === WS_METHODS.automationCreate) {
     return createAutomationDefinitionFromCreateRequest(body);
   }
+  if (tag === WS_METHODS.accountStatus) {
+    // The app asks for the account on every mount. An unanswered RPC would
+    // leave the rail on its "still checking" entry point, so this harness
+    // answers the local-only mode the rest of the fixtures describe: no
+    // account, no sign-out prompt in flight.
+    return { state: "signed-out" } as const;
+  }
   if (tag === WS_METHODS.serverGetSettings) {
     return fixture.serverSettings;
   }
@@ -4642,7 +4649,11 @@ describe("ChatView transcript geometry (full app)", () => {
     async ({ destination, keepsActivity }) => {
       localStorage.setItem(
         "synara:app-settings:v1",
-        JSON.stringify({ spacesEnabled: true, railShortcuts: ["project:project-1", "space:void"] }),
+        JSON.stringify({
+          spacesEnabled: true,
+          hiddenRailItems: [],
+          railShortcuts: ["project:project-1", "space:void"],
+        }),
       );
       const mounted = await mountChatView({
         viewport: DEFAULT_VIEWPORT,
@@ -4962,6 +4973,7 @@ describe("ChatView transcript geometry (full app)", () => {
       vi.mocked(readExecutionContext).mockRestore();
       vi.mocked(WorkspacePanels).mockRestore();
     });
+    localStorage.setItem("synara:app-settings:v1", JSON.stringify({ hiddenRailItems: [] }));
     const snapshot = createSnapshotForTargetUser({
       targetMessageId: MessageId.makeUnsafe("remote-project-space"),
       targetText: "Remote project",

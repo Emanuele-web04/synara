@@ -367,6 +367,7 @@ import {
 import {
   PullRequestActionInput,
   PullRequestCommentInput,
+  PullRequestEditTitleInput,
   PullRequestActionResult,
   PullRequestDetail,
   PullRequestDetailInput,
@@ -1405,6 +1406,13 @@ export const WsPullRequestsActionRpc = Rpc.make(WS_METHODS.pullRequestsAction, {
 // the follow-up detail refetch that surfaces the new comment.
 export const WsPullRequestsCommentRpc = Rpc.make(WS_METHODS.pullRequestsComment, {
   payload: PullRequestCommentInput,
+  success: PullRequestActionResult,
+  error: PullRequestsRpcError,
+});
+
+// Renaming reuses the same acknowledgment: the detail refetch that follows confirms the title.
+export const WsPullRequestsEditTitleRpc = Rpc.make(WS_METHODS.pullRequestsEditTitle, {
+  payload: PullRequestEditTitleInput,
   success: PullRequestActionResult,
   error: PullRequestsRpcError,
 });
@@ -2723,6 +2731,7 @@ export type WsFeatureRpc =
   | typeof WsPullRequestsDiffRpc
   | typeof WsPullRequestsActionRpc
   | typeof WsPullRequestsCommentRpc
+  | typeof WsPullRequestsEditTitleRpc
   | typeof WsPullRequestsSetPinnedRpc
   | typeof WsPullRequestsGetAutoFixRpc
   | typeof WsPullRequestsSetAutoFixRpc
@@ -2966,6 +2975,7 @@ const wsApplicationRpcGroup = RpcGroup.make(
   WsPullRequestsDiffRpc,
   WsPullRequestsActionRpc,
   WsPullRequestsCommentRpc,
+  WsPullRequestsEditTitleRpc,
   WsPullRequestsSetPinnedRpc,
   WsPullRequestsGetAutoFixRpc,
   WsPullRequestsSetAutoFixRpc,

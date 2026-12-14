@@ -1,3 +1,4 @@
+import { freshMappedRuntimeEvents } from "../providerRuntimeTextBatch.ts";
 import { createHash, randomUUID } from "node:crypto";
 
 import {
@@ -111,9 +112,12 @@ import { canUseDefaultOpenCodeServerPassword } from "../openCodeServerPassword.t
 import { extractProposedPlanMarkdown, withProviderPlanModePrompt } from "../planMode.ts";
 import { makeRuntimeTaskListItem, nonEmptyRuntimeTaskListPayload } from "../runtimeTaskList.ts";
 import {
+  detectOpenCodeBackgroundShell,
+  detectOpenCodeBackgroundShellFromToolResult,
   detectOpenCodeBackgroundTaskSettlement,
   detectOpenCodeBackgroundTaskStart,
   detectOpenCodeBackgroundTaskStartFromToolResult,
+  type OpenCodeBackgroundShellStart,
   type OpenCodeBackgroundTaskStart,
 } from "../openCodeBackgroundTasks.ts";
 import {
@@ -279,6 +283,7 @@ interface OpenCodeSessionContext extends OpenCodeMessageState<Part> {
       // recorded for this work, so a later authoritative failure can correct the
       // child's outcome.
       readonly childTurnId?: TurnId | undefined;
+      readonly shell?: true;
       settled: boolean;
       settlementStatus?: "completed" | "failed" | "stopped";
     }
@@ -779,12 +784,15 @@ function bufferPendingTextDelta(
     return;
   }
   const previous = context.pendingTextDeltasByPartId.get(partId);
+  const knownPart = context.partById.get(partId);
+  const baseText = previous?.baseText ?? (knownPart ? textFromPart(knownPart) : undefined);
   const { nextText } = appendOpenCodeAssistantTextDelta(previous?.text ?? "", delta);
   context.pendingTextDeltasByPartId.set(partId, {
     messageId,
     text: nextText,
     bufferedAfterKnownSnapshot:
       (previous?.bufferedAfterKnownSnapshot ?? false) || context.partById.has(partId),
+    ...(baseText !== undefined ? { baseText } : {}),
   });
 }
 
@@ -796,17 +804,29 @@ function applyPendingTextDeltaToPart(context: OpenCodeSessionContext, part: Part
 
   const pendingDelta = context.pendingTextDeltasByPartId.get(part.id);
   if (!pendingDelta || pendingDelta.text.length === 0) {
-    return part;
+    // Before the role arrives, there is no emitted text to guard against stale snapshots.
+    const previous = context.partById.get(part.id);
+    if (!previous || previous === part || messageRoleForPart(context, part) !== undefined) {
+      return part;
+    }
+    const text = resolveLatestAssistantText(textFromPart(previous), part.text);
+    return text === part.text ? part : { ...part, text };
   }
 
-  // A delta buffered before the first part snapshot may already be present in
-  // the later cumulative snapshot. A delta buffered after a known snapshot
-  // (for example while the message role is still unknown) is newer than that
-  // snapshot and must be appended even when its text matches the snapshot suffix.
-  const nextText =
-    !pendingDelta.bufferedAfterKnownSnapshot && part.text.endsWith(pendingDelta.text)
-      ? part.text
-      : part.text + pendingDelta.text;
+  // Preserve the baseline of a known snapshot while role metadata is delayed.
+  // A later cumulative snapshot can already contain the buffered delta; compare
+  // it with baseline + delta instead of appending that delta a second time.
+  // Comparing the whole accumulated value also preserves intentional repeats.
+  let nextText = part.text;
+  if (pendingDelta.baseText !== undefined) {
+    nextText = resolveLatestAssistantText(pendingDelta.baseText + pendingDelta.text, part.text);
+  } else if (pendingDelta.bufferedAfterKnownSnapshot) {
+    nextText += pendingDelta.text;
+  } else if (pendingDelta.text.startsWith(part.text)) {
+    nextText = pendingDelta.text;
+  } else if (!part.text.startsWith(pendingDelta.text) && !part.text.endsWith(pendingDelta.text)) {
+    nextText += pendingDelta.text;
+  }
   context.pendingTextDeltasByPartId.delete(part.id);
   return nextText === part.text ? part : { ...part, text: nextText };
 }
@@ -1655,7 +1675,7 @@ const openCodeNativeAbortDeadline = (state: OpenCodeNativeAbortState) =>
 const abortOpenCodeNativeSession = (target: OpenCodeNativeAbortTarget, deadlineMs: number) =>
   Effect.gen(function* () {
     const remainingMs = Math.max(0, deadlineMs - (yield* Clock.currentTimeMillis));
-    return yield* runOpenCodeSdk("session.abort", (signal) =>
+    const result = yield* runOpenCodeSdk("session.abort", (signal) =>
       target.client.session.abort({ sessionID: target.openCodeSessionId }, { signal }),
     ).pipe(
       Effect.mapError(
@@ -1676,6 +1696,17 @@ const abortOpenCodeNativeSession = (target: OpenCodeNativeAbortTarget, deadlineM
           ),
       }),
     );
+    if (result.data === true) return;
+    const cause = {
+      data: result.data === false ? false : null,
+      response: { status: result.response?.status },
+      ...(result.error !== undefined ? { error: result.error } : {}),
+    };
+    return yield* new OpenCodeRuntimeError({
+      operation: "session.abort",
+      detail: redactOpenCodeServerAddress(openCodeRuntimeErrorDetail(cause), target.server.url),
+      cause,
+    });
   });
 
 function isOpenCodeNativeAbortError(cause: unknown): cause is OpenCodeRuntimeError {
@@ -1729,20 +1760,8 @@ const requireOpenCodeNativeAbortAcknowledgement = (
         if (isOpenCodeNativeWorkEndedBy(yield* openCodeNativeAbortServerState(target))) {
           return yield* forgetOpenCodeNativeAbortTarget(state, target);
         }
-        const result = yield* abortOpenCodeNativeSession(target, deadlineMs);
-        if (result.data === true) {
-          return yield* forgetOpenCodeNativeAbortTarget(state, target);
-        }
-        const cause = {
-          data: result.data === false ? false : null,
-          response: { status: result.response?.status },
-          ...(result.error !== undefined ? { error: result.error } : {}),
-        };
-        return yield* new OpenCodeRuntimeError({
-          operation: "session.abort",
-          detail: redactOpenCodeServerAddress(openCodeRuntimeErrorDetail(cause), target.server.url),
-          cause,
-        });
+        yield* abortOpenCodeNativeSession(target, deadlineMs);
+        return yield* forgetOpenCodeNativeAbortTarget(state, target);
       }).pipe(Effect.orDie, Effect.exit),
     { concurrency: "unbounded" },
   ).pipe(Effect.flatMap(failOnAnyOpenCodeExitFailure));
@@ -2222,6 +2241,62 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
         });
         return true;
       });
+
+      const registerOpenCodeBackgroundShellTask = Effect.fn("registerOpenCodeBackgroundShellTask")(
+        function* (
+          context: OpenCodeSessionContext,
+          input: {
+            readonly shell: OpenCodeBackgroundShellStart;
+            readonly toolUseId: string;
+            readonly turnId: TurnId | undefined;
+            readonly raw: unknown;
+          },
+        ) {
+          const taskId = input.shell.taskId;
+          const existing = context.backgroundTasks.get(taskId);
+          if (existing !== undefined) {
+            return false;
+          }
+          context.backgroundTasks.set(taskId, {
+            childSessionId: null,
+            toolUseId: input.toolUseId,
+            launchContext: context,
+            launchTurnId: input.turnId,
+            shell: true,
+            settled: false,
+          });
+          const runtimeTaskId = RuntimeTaskId.makeUnsafe(taskId);
+          yield* emit(context, {
+            ...buildEventBase({
+              threadId: context.session.threadId,
+              turnId: input.turnId,
+              raw: input.raw,
+            }),
+            type: "task.started",
+            payload: {
+              taskId: runtimeTaskId,
+              description: input.shell.command,
+              taskType: "local_bash",
+              toolUseId: input.toolUseId,
+            },
+          });
+          yield* emit(context, {
+            ...buildEventBase({
+              threadId: context.session.threadId,
+              turnId: input.turnId,
+              raw: input.raw,
+            }),
+            type: "task.updated",
+            payload: {
+              taskId: runtimeTaskId,
+              status: "running",
+              isBackgrounded: true,
+              toolUseId: input.toolUseId,
+            },
+          });
+          return true;
+        },
+      );
 
       const settleAllOpenCodeBackgroundTasks = (
         context: OpenCodeSessionContext,
@@ -3148,6 +3223,21 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
         event: OpenCodeSubscribedEvent,
         snapshotTurnId?: TurnId,
       ) {
+        if (event.type === "synara.opencode.shell.ended") {
+          const { shellId, status, summary } = event.properties;
+          // The server emits shell events for every session. Accept only shells
+          // this adapter registered from one of its own tool results.
+          if (rootContext.backgroundTasks.get(shellId)?.shell === true) {
+            yield* settleOpenCodeBackgroundTask(rootContext, {
+              taskId: shellId,
+              status,
+              summary,
+              raw: event,
+            });
+          }
+          return;
+        }
+
         const eventSessionId = subscribedEventSessionId(event);
         if (!shouldHandleSubscribedEvent(rootContext, event)) {
           const canBelongToUndiscoveredChild =
@@ -3499,6 +3589,15 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                 if (backgroundTaskStart !== null) {
                   yield* registerOpenCodeBackgroundTask(context, {
                     start: backgroundTaskStart,
+                    toolUseId: part.callID,
+                    turnId,
+                    raw: event,
+                  });
+                }
+                const backgroundShell = detectOpenCodeBackgroundShell(part);
+                if (backgroundShell !== null) {
+                  yield* registerOpenCodeBackgroundShellTask(context, {
+                    shell: backgroundShell,
                     toolUseId: part.callID,
                     turnId,
                     raw: event,
@@ -4107,6 +4206,20 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                   raw: event,
                 });
               }
+              const backgroundShell = detectOpenCodeBackgroundShellFromToolResult({
+                tool: toolLaunch?.tool,
+                input: toolLaunch?.input,
+                structured: event.properties.structured,
+                outputText: detail,
+              });
+              if (backgroundShell !== null) {
+                yield* registerOpenCodeBackgroundShellTask(context, {
+                  shell: backgroundShell,
+                  toolUseId: toolCallId,
+                  turnId,
+                  raw: event,
+                });
+              }
             }
             yield* emit(context, {
               ...buildEventBase({
@@ -4472,13 +4585,17 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
           if (context.activeTurnId !== turnId) return;
           const messageKey = openCodeSnapshotKey(snapshot.info);
           if (context.messageSnapshotKeyById.get(snapshot.info.id) !== messageKey) {
-            yield* handleSubscribedEvent(context, {
-              type: "message.updated",
-              properties: {
-                sessionID: context.openCodeSessionId,
-                info: snapshot.info,
-              },
-            } as OpenCodeSubscribedEvent);
+            yield* handleSubscribedEvent(
+              context,
+              {
+                type: "message.updated",
+                properties: {
+                  sessionID: context.openCodeSessionId,
+                  info: snapshot.info,
+                },
+              } as OpenCodeSubscribedEvent,
+              turnId,
+            );
           }
 
           for (const part of snapshot.parts) {
@@ -4487,13 +4604,17 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
             if (context.partSnapshotKeyById.get(part.id) === partKey) {
               continue;
             }
-            yield* handleSubscribedEvent(context, {
-              type: "message.part.updated",
-              properties: {
-                sessionID: context.openCodeSessionId,
-                part,
-              },
-            } as OpenCodeSubscribedEvent);
+            yield* handleSubscribedEvent(
+              context,
+              {
+                type: "message.part.updated",
+                properties: {
+                  sessionID: context.openCodeSessionId,
+                  part,
+                },
+              } as OpenCodeSubscribedEvent,
+              turnId,
+            );
           }
         }
 
@@ -5452,11 +5573,11 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
             rootContext.gatewaySessionLease,
             rootContext.activeTurnId,
             Effect.gen(function* () {
-              yield* runOpenCodeSdk("session.abort", (signal) =>
-                context.client.session.abort({ sessionID: context.openCodeSessionId }, { signal }),
+              yield* abortOpenCodeNativeSession(
+                context,
+                yield* openCodeNativeAbortDeadline(context.nativeAbort),
               ).pipe(Effect.mapError(toAdapterRequestError));
-              const turnStillActive =
-                providerThreadId === undefined || context.activeTurnId === activeTurnId;
+              const turnStillActive = context.activeTurnId === activeTurnId;
               if (turnStillActive) {
                 yield* clearActiveTurnState(context, { cancelGatewayTurn: false });
                 updateProviderSession(context, { status: "ready" }, { clearActiveTurnId: true });
@@ -6331,9 +6452,7 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
         listAgents,
         listCommands,
         getComposerCapabilities,
-        get streamEvents() {
-          return Stream.fromQueue(runtimeEvents);
-        },
+        ...freshMappedRuntimeEvents(Stream.fromQueue(runtimeEvents), "opencode.sdk.event"),
       } as OpenCodeAdapterShape;
     }),
   ).pipe(

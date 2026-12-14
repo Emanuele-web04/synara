@@ -8,6 +8,7 @@ import type { AvatarStorage } from "./avatarStorage";
 import * as schema from "./db/schema";
 import type { AccountIdentityVerifier } from "./identity/interfaces";
 import { writeRevocationEvents } from "./identity/revocationLog";
+import { SESSION_FENCE_WINDOW_SQL } from "./identity/sessionRevocationWindow";
 import { invalidateUserCache } from "./identity/userCache";
 
 export function createAccountDeletionService(options: {
@@ -34,6 +35,23 @@ export function createAccountDeletionService(options: {
    * account is being erased (this service's). One statement, so the check
    * costs one database round trip; a database error propagates and fails the
    * request closed as a server fault, never as a discarded session.
+   *
+   * A revocation fences until the identity provider has carried it out AND
+   * the token it was asked to revoke has expired. The tombstone covers the
+   * gap between "sign these sessions out now" and the provider revoking them —
+   * an identity-provider outage can leave that gap open indefinitely, and the
+   * session credential is unusable for as long as it is. Delivery closes most
+   * of the rest: the provider refuses the refresh from then on. It does not
+   * refuse an access token that is already in hand, because access tokens are
+   * verified statelessly, so a delivered revocation keeps fencing until every
+   * token issued before it has aged out ({@link SESSION_FENCE_WINDOW_SQL}).
+   * That bound is enforced, not assumed: verification refuses any token older
+   * than `ACCESS_TOKEN_MAX_AGE_SECONDS`, whatever lifetime the provider gave it.
+   *
+   * Past that window the fence adds nothing but a permanent refusal keyed by
+   * `(device, session id)`: if the provider ever reissues that session id to
+   * the same device, a tombstone kept longer would lock the device out of
+   * registering for good. Hence a bounded window rather than "never".
    */
   async function isSessionFenced(userId: string, sessionId: string): Promise<boolean> {
     const sessions = schema.deviceAccountSessions;
@@ -43,6 +61,10 @@ export function createAccountDeletionService(options: {
           WHERE ${sessions.userId} = ${userId}
             AND ${sessions.sessionId} = ${sessionId}
             AND ${sessions.revokedAt} IS NOT NULL
+            AND (
+              ${sessions.deliveredAt} IS NULL
+              OR ${sessions.deliveredAt} > now() - ${SESSION_FENCE_WINDOW_SQL}
+            )
         ) OR EXISTS (
           SELECT 1 FROM ${schema.accountDeletions}
           WHERE ${schema.accountDeletions.userId} = ${userId}

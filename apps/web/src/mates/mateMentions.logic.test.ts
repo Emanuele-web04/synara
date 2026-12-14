@@ -1,6 +1,7 @@
+import { ProjectId, ThreadId } from "@synara/contracts";
 import { describe, expect, it } from "vitest";
 
-import { linkMateMentions } from "./mateMentions.logic";
+import { linkAuthoredMateMentions, linkMateMentions } from "./mateMentions.logic";
 
 const mates = [
   { name: "X Post Ideas", threadId: "t-ideas" },
@@ -28,5 +29,23 @@ describe("linkMateMentions", () => {
 
   it("returns the text unchanged without mates", () => {
     expect(linkMateMentions("hello QA", [])).toBe("hello QA");
+  });
+});
+
+describe("linkAuthoredMateMentions", () => {
+  it("keeps a selected reference after rename while leaving code and unselected names alone", () => {
+    const references = [{ name: "Old Name", path: "mate://design" }];
+    const currentMates = [
+      {
+        id: ProjectId.makeUnsafe("design"),
+        threadId: ThreadId.makeUnsafe("mate-thread"),
+        name: "New Name",
+      },
+    ];
+    const text = 'See @"Old Name" and `@"Old Name"` then @Unselected';
+    expect(linkAuthoredMateMentions(text, references, currentMates)).toBe(
+      'See [@New Name](thread://mate-thread) and `@"Old Name"` then @Unselected',
+    );
+    expect(linkAuthoredMateMentions(text, references, [])).toBe(text);
   });
 });

@@ -3,7 +3,7 @@
 //          delegations between mates with provenance and settlement, cards, merge proof and the
 //          global Stop. Built on ProjectAgentService (the Hub engine).
 // Layer: Server domain service
-// See: docs/plans/mates.md
+// See: docs/mates.md
 
 import type {
   ApprovalRequestId,
@@ -190,7 +190,14 @@ export interface MateServiceShape {
     readonly caller: MateCaller;
     readonly draft: MateDraft;
     readonly reason?: string;
-  }) => Effect.Effect<{ readonly cardId: string }, MateServiceError>;
+  }) => Effect.Effect<
+    {
+      readonly cardId: string;
+      /** A mate with the draft's name already exists, so accepting would add a second one. */
+      readonly existingMate?: { readonly id: ProjectId; readonly name: string };
+    },
+    MateServiceError
+  >;
   readonly suggestForCaller: (input: {
     readonly caller: MateCaller;
     readonly projectId: ProjectId;
@@ -253,6 +260,8 @@ export interface MateServiceShape {
   }) => Effect.Effect<string | null, never>;
 
   // ── Reactor API ──────────────────────────────────────────────────
+  /** Whether this host has at least one mate profile and active Mates access for periodic sweeps. */
+  readonly hasActiveProfiles: () => Effect.Effect<boolean, never>;
   readonly evaluateDelegations: (reason: {
     readonly threadId?: ThreadId;
   }) => Effect.Effect<void, never>;

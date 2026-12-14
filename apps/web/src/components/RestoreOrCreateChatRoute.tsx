@@ -103,21 +103,28 @@ export function RestoreOrCreateChatRoute({
       availableThreadCount: threadIds.length,
       recoveryState: emptyRestoreRecoveryState,
     });
-    if (!needsRecovery && !holdsFallback) {
-      const restorableRoute = resolveRestoreRoute({
-        availableSplitViewIds: new Set(splitViewIds),
-      });
-      if (restorableRoute) {
-        void navigate({
-          to: "/$threadId",
-          params: { threadId: ThreadId.makeUnsafe(restorableRoute.threadId) },
-          replace: true,
-          search: () => ({
-            splitViewId: restorableRoute.splitViewId,
-          }),
-        });
-        return;
+    const restorableRoute = resolveRestoreRoute({
+      availableSplitViewIds: new Set(splitViewIds),
+    });
+    // With no server threads the only matching route the resolver can
+    // return is a stored local draft. Do not block it on projection repair.
+    if (
+      restorableRoute &&
+      (!holdsFallback ||
+        (!restorableRoute.splitViewId && restorableRoute.threadId === lastThreadRoute?.threadId))
+    ) {
+      if (needsRecovery) {
+        void refreshEmptyRouteRestoreSnapshot(readNativeApi()).catch(() => "unknown" as const);
       }
+      void navigate({
+        to: "/$threadId",
+        params: { threadId: ThreadId.makeUnsafe(restorableRoute.threadId) },
+        replace: true,
+        search: () => ({
+          splitViewId: restorableRoute.splitViewId,
+        }),
+      });
+      return;
     }
 
     // An immediate failure (for example, a missing home folder) must not trigger

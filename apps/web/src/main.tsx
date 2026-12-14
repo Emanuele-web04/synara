@@ -15,6 +15,9 @@ import { readDesktopWindowTranslucency } from "./lib/desktopWindowTranslucency";
 import { installGlassOverlayCutout } from "./lib/glassOverlayCutout";
 import { trackProductNavigation } from "./lib/productAnalytics";
 import { installRendererErrorDiagnostics } from "./lib/rendererErrorDiagnostics";
+import { installFeedbackLog } from "./lib/feedbackLog";
+const disposeFeedbackLog = installFeedbackLog();
+if (import.meta.hot) import.meta.hot.dispose(() => disposeFeedbackLog?.());
 const disposeRendererDiagnostics = installRendererErrorDiagnostics();
 if (import.meta.hot) import.meta.hot.dispose(() => disposeRendererDiagnostics?.());
 

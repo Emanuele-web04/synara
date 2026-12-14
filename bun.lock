@@ -65,7 +65,7 @@
     },
     "apps/desktop": {
       "name": "@synara/desktop",
-      "version": "2.2.0",
+      "version": "2.3.0",
       "dependencies": {
         "betterwright": "2.7.3",
         "electron": "43.8.12",
@@ -115,9 +115,11 @@
       "version": "0.1.0",
       "dependencies": {
         "@base-ui/react": "^1.6.0",
+        "@synara/contracts": "workspace:*",
         "@synara/shared": "workspace:*",
         "class-variance-authority": "^0.7.1",
         "clsx": "^2.1.1",
+        "effect": "catalog:",
         "fumadocs-core": "16.11.5",
         "fumadocs-mdx": "15.2.0",
         "fumadocs-ui": "16.11.5",
@@ -146,6 +148,7 @@
         "playwright-core": "^1.62.1",
         "tailwindcss": "4.2.2",
         "typescript": "catalog:",
+        "vitest": "catalog:",
         "wrangler": "^4.122.0",
       },
     },
@@ -172,7 +175,7 @@
     },
     "apps/server": {
       "name": "@synara/cli",
-      "version": "2.2.0",
+      "version": "2.3.0",
       "bin": {
         "synara": "dist/index.mjs",
         "synara-compact-database": "dist/compactDatabase.mjs",
@@ -228,7 +231,7 @@
     },
     "apps/web": {
       "name": "@synara/web",
-      "version": "2.2.0",
+      "version": "2.3.0",
       "dependencies": {
         "@base-ui/react": "^1.5.0",
         "@dnd-kit/core": "^6.3.1",
@@ -311,7 +314,7 @@
     },
     "packages/contracts": {
       "name": "@synara/contracts",
-      "version": "2.2.0",
+      "version": "2.3.0",
       "dependencies": {
         "effect": "catalog:",
       },

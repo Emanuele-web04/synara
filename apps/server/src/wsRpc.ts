@@ -1904,6 +1904,19 @@ const makeWsRpcHandlersLayer = () =>
                   message:
                     "Cross-computer handoff metadata and command IDs are reserved by the server.",
                 });
+              // Reserve server-owned Mates provenance prefixes at WS ingress so clients cannot
+              // forge delegation, report, recap, or card-activity identities.
+              if (
+                command.commandId.startsWith("mates:") ||
+                (command.type === "thread.turn.start" &&
+                  command.message.messageId.startsWith("mates:")) ||
+                (command.type === "thread.activity.append" &&
+                  command.activity.id.startsWith("mates:"))
+              ) {
+                return yield* new WsRpcError({
+                  message: "Mates command, message, and activity IDs are reserved by the server.",
+                });
+              }
               const principal = yield* CurrentManagedAttachmentPrincipal;
               if (
                 principal.ownerId.startsWith("remote-device:") &&
@@ -2103,18 +2116,22 @@ const makeWsRpcHandlersLayer = () =>
             "Failed to load provider delivery blockers",
           ),
         [ORCHESTRATION_WS_METHODS.prepareQuitResume]: (input) =>
-          rpcEffect(
-            // Gated as a whole (not just its dispatches) so the record can never be
-            // written while startup is still claiming the previous quit's record.
-            runtimeStartup.enqueueCommand(
-              prepareQuitResume({
-                request: input,
-                recordPath: config.quitResumeStatePath,
-                getReadModel: orchestrationEngine.getReadModel,
-                dispatch: dispatchOrchestrationCommand,
-              }),
+          requireWsOwnerSession.pipe(
+            Effect.andThen(() =>
+              rpcEffect(
+                // Gated as a whole (not just its dispatches) so the record can never be
+                // written while startup is still claiming the previous quit's record.
+                runtimeStartup.enqueueCommand(
+                  prepareQuitResume({
+                    request: input,
+                    recordPath: config.quitResumeStatePath,
+                    getReadModel: orchestrationEngine.getReadModel,
+                    dispatch: dispatchOrchestrationCommand,
+                  }),
+                ),
+                "Failed to prepare chats for resume after quit",
+              ),
             ),
-            "Failed to prepare chats for resume after quit",
           ),
         [ORCHESTRATION_WS_METHODS.reconcileProviderDelivery]: (input) =>
           rpcEffect(
@@ -2140,7 +2157,7 @@ const makeWsRpcHandlersLayer = () =>
             }),
             "Failed to reconcile provider delivery",
           ),
-        [ORCHESTRATION_WS_METHODS.subscribeShell]: (_, { clientId }) =>
+        [ORCHESTRATION_WS_METHODS.subscribeShell]: (input, { clientId }) =>
           streamAdmission.guard(
             clientId,
             { key: "orchestration.shell" },
@@ -2151,6 +2168,17 @@ const makeWsRpcHandlersLayer = () =>
                 streamKey: `${clientId}:orchestration.shell`,
                 tracker: resnapshotEscalationTracker,
               },
+              resumeFromSequence: input.afterSequence,
+              batchReplay: input.batchReplay,
+              emitEmptyBatchReplay: input.batchReplay === true,
+              validateReplaySuffix: (cursor, limit) =>
+                eventStore
+                  .hasCompleteShellReplaySuffix(cursor, limit)
+                  .pipe(
+                    Effect.mapError((cause) =>
+                      toWsRpcError(cause, "Failed to verify shell replay"),
+                    ),
+                  ),
               subscribeLive: orchestrationEngine.subscribeDomainEvents.pipe(
                 Effect.map((stream) => stream.pipe(Stream.filter(isShellRelevantEvent))),
               ),
@@ -2175,19 +2203,31 @@ const makeWsRpcHandlersLayer = () =>
                     ),
                   ),
             }).pipe(
-              Stream.mapEffect((item) =>
-                item.kind === "snapshot"
-                  ? Effect.succeed(
+              Stream.mapEffect((item) => {
+                if (item.kind === "snapshot") {
+                  return Effect.succeed(
+                    Option.some<OrchestrationShellStreamItem>({
+                      kind: "snapshot",
+                      snapshot: item.snapshot,
+                    }),
+                  );
+                }
+                if (item.kind === "event") {
+                  return toShellStreamEvent(item.event);
+                }
+                if (item.kind === "replay") {
+                  return Effect.forEach(item.events, toShellStreamEvent).pipe(
+                    Effect.map((resolved) =>
                       Option.some<OrchestrationShellStreamItem>({
-                        kind: "snapshot",
-                        snapshot: item.snapshot,
+                        kind: "replay",
+                        events: resolved.filter(Option.isSome).map((entry) => entry.value),
+                        highWaterSequence: item.highWaterSequence,
                       }),
-                    )
-                  : item.kind === "event"
-                    ? toShellStreamEvent(item.event)
-                    : // The shell stream never opts into batched replay.
-                      Effect.succeed(Option.none<OrchestrationShellStreamItem>()),
-              ),
+                    ),
+                  );
+                }
+                return Effect.succeed(Option.none<OrchestrationShellStreamItem>());
+              }),
               Stream.flatMap((item) =>
                 Option.isSome(item) ? Stream.succeed(item.value) : Stream.empty,
               ),
@@ -2255,6 +2295,25 @@ const makeWsRpcHandlersLayer = () =>
                 label: "orchestration.thread-detail",
                 onDroppedEvents: (report) => recordThreadStreamOverflow(input.threadId, report),
               },
+              ...(input.progressiveSnapshot === true &&
+              input.afterSequence === undefined &&
+              projectionReadModelQuery.getThreadDetailPreviewById
+                ? {
+                    preview: projectionReadModelQuery
+                      .getThreadDetailPreviewById(input.threadId)
+                      .pipe(
+                        Effect.map(
+                          Option.map((detail) => ({
+                            detail: Option.some(detail),
+                            snapshotSequence: detail.snapshotSequence,
+                          })),
+                        ),
+                        Effect.mapError((cause) =>
+                          toWsRpcError(cause, "Failed to load thread preview snapshot"),
+                        ),
+                      ),
+                  }
+                : {}),
               snapshot: loadThreadDetailSnapshotWithBootstrapWait(input.threadId).pipe(
                 Effect.flatMap(
                   Option.match({
@@ -2315,6 +2374,11 @@ const makeWsRpcHandlersLayer = () =>
                             return { kind: "event", event: item.event };
                           case "replay":
                             return { kind: "replay", events: item.events };
+                          case "preview":
+                            return {
+                              kind: "preview",
+                              snapshot: Option.getOrThrow(item.snapshot.detail),
+                            };
                           case "snapshot":
                             return {
                               kind: "snapshot",
@@ -2814,6 +2878,8 @@ const makeWsRpcHandlersLayer = () =>
           ),
         [WS_METHODS.pullRequestsComment]: (input) =>
           pullRequestsEffect(pullRequests.comment(input), "Could not post the comment"),
+        [WS_METHODS.pullRequestsEditTitle]: (input) =>
+          pullRequestsEffect(pullRequests.editTitle(input), "Could not rename the pull request"),
         [WS_METHODS.pullRequestsSetPinned]: (input) =>
           rpcEffect(pullRequests.setPinned(input), "Failed to update pull request pin"),
         [WS_METHODS.pullRequestsGetAutoFix]: (input) =>
@@ -4266,15 +4332,14 @@ export function authenticateRpcWebSocketUpgrade(input: {
   readonly config: Pick<ServerConfigShape, "authToken" | "host" | "publicUrl">;
   readonly legacyToken: string | null;
   readonly request: AuthRequest;
+  readonly sessionCookieName: string;
   readonly serverAuth: Pick<ServerAuthShape, "authenticateWebSocketUpgrade">;
   readonly remoteSessions: RemoteSessionRegistry;
 }): Effect.Effect<AuthenticatedSession | null, AuthError> {
   const explicitCredential =
     input.request.url?.searchParams.has("wsToken") ||
     input.request.headers.authorization ||
-    Object.entries(input.request.cookies).some(
-      ([name, value]) => /^synara_session(?:_\d+)?$/.test(name) && Boolean(value),
-    );
+    Boolean(input.request.cookies[input.sessionCookieName]);
   const route = (remoteBillingEnforced: boolean): "local" | "authenticate" => {
     // The local desktop retains its private-token authority even with a stale browser cookie.
     if (remoteBillingEnforced && isTrustedLocalServerToken(input.config, input.legacyToken))
@@ -4311,6 +4376,7 @@ export function authorizeDeviceFrameWebSocketUpgrade(input: {
   readonly config: Pick<ServerConfigShape, "authToken" | "host" | "publicUrl">;
   readonly legacyToken: string | null;
   readonly request: AuthRequest;
+  readonly sessionCookieName: string;
   readonly serverAuth: Pick<ServerAuthShape, "authenticateWebSocketUpgrade">;
   readonly remoteSessions: RemoteSessionRegistry;
 }): Effect.Effect<boolean> {
@@ -4385,6 +4451,7 @@ export function makeWebsocketRpcRouteLayer<R>(
             config,
             legacyToken,
             request: makeEffectAuthRequest(request),
+            sessionCookieName: sessions.cookieName,
             serverAuth,
             remoteSessions,
           });
@@ -4555,6 +4622,7 @@ const runAuthorizedFrameConnection = <E, R>(
       config,
       legacyToken: url.searchParams.get("token"),
       request: makeEffectAuthRequest(request),
+      sessionCookieName: sessions.cookieName,
       serverAuth,
       remoteSessions,
     });

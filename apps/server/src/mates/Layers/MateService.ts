@@ -5,7 +5,7 @@
 //          Hub work, reports back once, posts cards, pushes finished tasks and opens their pull
 //          requests (then asks to merge them), computes the merge proof and runs Stop all.
 // Layer: Server domain service
-// See: docs/plans/mates.md, ../Services/MateService.ts
+// See: docs/mates.md, ../Services/MateService.ts
 
 import * as nodePath from "node:path";
 
@@ -27,9 +27,6 @@ import {
   MATE_MESSAGE_REACTIONS_MAX,
   MATE_REPORT_ACTIVITY_KIND,
   MATE_REPORT_MESSAGE_PREFIX,
-  MATE_RULE_ALLOWED_ACTIVITY_KIND,
-  MATE_RULES_MAX,
-  ApprovalRequestId,
   MateCard,
   CommandId,
   DEFAULT_MODEL_BY_PROVIDER,
@@ -47,16 +44,13 @@ import {
   type MateCardOutcome,
   type MateCardPullRequest,
   type MateCardTask,
-  type MatesMergeInput,
   type MateCardResolution,
   type MateDelegation,
   type MateDelegationNotice,
   type MateDraft,
   type MateMascot,
-  type MateMergeProof,
   type MateMessageReactions,
   type MateReportNotice,
-  type MateRuleAllowedNotice,
   type MateScope,
   type MateSettings,
   type MateStreamEvent,
@@ -145,13 +139,12 @@ import {
   ownRecapSourceMessageId,
   type OwnRecapGroup,
 } from "../ownTaskRecap.ts";
-import { ruleCommandOf } from "../mateApprovalRules.ts";
 import { rankMateProviders } from "../mateEngines.ts";
 import { isReactionEmoji, toggleReaction } from "../mateReactions.ts";
 import { ACTIVE_ITEM_STATES, evaluateDelegationSettlement } from "../delegationSettle.ts";
 import { briefWithPlacement } from "../delegationPlan.ts";
 import { projectsOwnedBy, resolveMateOwner } from "../mateRouting.ts";
-import { evaluateMergeProof, summarizeChecks } from "../mergeProof.ts";
+import { summarizeChecks } from "../mergeProof.ts";
 import {
   decideDirectMerge,
   MERGE_CARD_OPTION_ID,
@@ -183,7 +176,9 @@ import {
   onServerAltoAccessRevoked,
   requiresServerAlto,
 } from "../matesGate.ts";
+import { makeMateApprovalRulesRuntime } from "./mateApprovalRulesRuntime.ts";
 import { makeMateMemory } from "./mateMemory.ts";
+import { makeMateMergeAndApply } from "./mateMergeAndApply.ts";
 
 const USER = { kind: "user" } as const;
 const MAIN_ROLE = "Routes work to the right mate";
@@ -194,16 +189,11 @@ const RECENT_TASK_MS = 7 * 24 * 60 * 60 * 1000;
 const PENDING_TURN_START_POLL_MS = 100;
 /** How long a recap waits for a PR's checks before it goes without them. */
 const OBSERVED_CHECKS_TIMEOUT_MS = 5_000;
+/** Tighter timeout on the interactive turn-context hot path so GitHub never stalls prompt dispatch. */
+const TURN_CONTEXT_CHECKS_TIMEOUT_MS = 500;
 const PENDING_TURN_START_MAX_POLLS = 100;
 /** How often a host that requires Alto, with SynMate streams open, confirms the access they opened with. */
 const STREAM_ALTO_RECHECK_MS = 5 * 60_000;
-/**
- * How many approval requests the rule matcher remembers at once (mate command requests waiting
- * for the user, and command requests whose provider event has not arrived yet); the oldest go.
- */
-const PENDING_RULE_REQUESTS_MAX = 512;
-/** One approval request's key in the rule matcher: its thread and its request id. */
-const ruleRequestKey = (threadId: string, requestId: string) => `${threadId}\u0000${requestId}`;
 /** The answers that turn a card down without doing anything. */
 const DISMISS_OPTION_IDS = new Set(["dismiss", "not-now"]);
 /** A task whose worker these states hold is stopped by interrupting that worker's turn; a
@@ -339,6 +329,20 @@ const make = Effect.gen(function* () {
     snapshotQuery,
   });
   const lastPublishedStatus = new Map<ProjectId, string>();
+  /** Cached presence of persisted mate profiles so idle sweeps avoid repeated SQLite reads. */
+  let knownHasProfiles: boolean | null = null;
+  const listProfilesCached = () =>
+    Effect.gen(function* () {
+      if (knownHasProfiles === false) return [] as readonly MateProfileRecord[];
+      return yield* repository.listProfiles().pipe(
+        Effect.tap((profiles) =>
+          Effect.sync(() => {
+            knownHasProfiles = profiles.length > 0;
+          }),
+        ),
+        Effect.orElseSucceed(() => [] as readonly MateProfileRecord[]),
+      );
+    });
   /** Ends each open SynMate stream on a host that requires Alto; one entry per stream. */
   const openStreamRevokers = new Set<() => void>();
   const hasMatesAccess = Effect.suspend(() => {
@@ -516,13 +520,16 @@ const make = Effect.gen(function* () {
     return "idle";
   };
 
-  const assembleMate = (profile: MateProfileRecord) =>
+  const assembleMate = (
+    profile: MateProfileRecord,
+    sharedActiveDelegations?: readonly MateDelegationRecord[],
+  ) =>
     Effect.gen(function* () {
       const config = yield* configOption(profile.projectId);
       if (Option.isNone(config)) return null;
       const shell = yield* threadShellOption(config.value.coordinatorThreadId);
       const items = yield* listItems(profile.projectId);
-      const delegations = yield* activeDelegationsOrEmpty();
+      const delegations = sharedActiveDelegations ?? (yield* activeDelegationsOrEmpty());
       const instructions = yield* readInstructions(profile.projectId);
       const readMark = yield* repository
         .getReadMark(profile.projectId)
@@ -592,7 +599,13 @@ const make = Effect.gen(function* () {
       const profiles = yield* repository
         .listProfiles()
         .pipe(Effect.mapError(toServiceError("Could not list mates.")));
-      const mates = yield* Effect.forEach(profiles, assembleMate, { concurrency: 4 });
+      if (profiles.length === 0) return [] as Mate[];
+      const activeDelegations = yield* activeDelegationsOrEmpty();
+      const mates = yield* Effect.forEach(
+        profiles,
+        (profile) => assembleMate(profile, activeDelegations),
+        { concurrency: 4 },
+      );
       return mates.filter((mate): mate is Mate => mate !== null);
     });
 
@@ -689,16 +702,21 @@ const make = Effect.gen(function* () {
   // message and the first message never gets a turn. Two hand-offs to one mate in a single turn
   // hit that window, so a mate's turn start waits until the slot clears (bounded: a start that
   // never runs must not block the mate forever).
+  const readPendingTurnStart = (threadId: ThreadId) =>
+    projectionTurns
+      .getPendingTurnStartByThreadId({ threadId })
+      .pipe(Effect.orElseSucceed(() => Option.none()));
   const awaitPendingTurnStartCleared = (threadId: ThreadId) =>
     Effect.gen(function* () {
+      let expiredMessageId: MessageId | undefined;
       for (let attempt = 0; attempt < PENDING_TURN_START_MAX_POLLS; attempt += 1) {
-        const pending = yield* projectionTurns
-          .getPendingTurnStartByThreadId({ threadId })
-          .pipe(Effect.orElseSucceed(() => Option.none()));
-        if (Option.isNone(pending)) return;
+        const pending = yield* readPendingTurnStart(threadId);
+        if (Option.isNone(pending)) return undefined;
+        expiredMessageId = pending.value.messageId;
         yield* Effect.sleep(PENDING_TURN_START_POLL_MS);
       }
       yield* Effect.logWarning("mates.turn_start.pending_slot_timeout", { threadId });
+      return expiredMessageId;
     });
 
   const dispatchTurn = (input: {
@@ -1003,6 +1021,7 @@ const make = Effect.gen(function* () {
             updatedAt: now,
           })
           .pipe(Effect.mapError(toServiceError("Could not save the mate.")));
+        knownHasProfiles = true;
         yield* syncScopeLinks(projectId, spec.scope);
         yield* publishMate(projectId);
         return yield* requireMate(projectId);
@@ -1191,6 +1210,7 @@ const make = Effect.gen(function* () {
           updatedAt: isoNow(),
         })
         .pipe(Effect.mapError(toServiceError("Could not save the mate.")));
+      knownHasProfiles = true;
       if (input.scope !== undefined && profile.kind !== "main")
         yield* syncScopeLinks(input.id, scope);
       yield* publishMate(input.id);
@@ -1244,6 +1264,7 @@ const make = Effect.gen(function* () {
       yield* repository
         .deleteProfile(input.id)
         .pipe(Effect.mapError(toServiceError("Could not remove the mate.")));
+      knownHasProfiles = null;
       // Its chat's reactions and read mark go with it; failing to drop them only leaves rows
       // no mate refers to, which the snapshot already skips.
       if (removedThreadId) {
@@ -1709,9 +1730,9 @@ const make = Effect.gen(function* () {
         // A recap turn's own message already lists them.
         finishedWork: input.messageId?.startsWith(OWN_RECAP_MESSAGE_PREFIX)
           ? []
-          : (yield* ownTaskRecaps(mate, Date.now()).pipe(
-              Effect.orElseSucceed(() => [] as const),
-            )).map((entry) => entry.note),
+          : (yield* ownTaskRecaps(mate, Date.now(), {
+              checksTimeoutMs: TURN_CONTEXT_CHECKS_TIMEOUT_MS,
+            }).pipe(Effect.orElseSucceed(() => [] as const))).map((entry) => entry.note),
         projectNotes: yield* mateMemory.projectNotesFor(mate, mates, Date.now()),
         // SynMate's memory is the user's global memory: every other mate reads it.
         globalMemoryIndex: main && main.id !== mate.id ? yield* readMemoryIndex(main.id) : "",
@@ -2042,7 +2063,10 @@ const make = Effect.gen(function* () {
 
   /** What Synara itself saw on a task's thread: PR, branch, last turn, last error. */
   /** An open PR's checks from GitHub (the PR service caches them); null when unknown. */
-  const checksFor = (shell: OrchestrationThreadShell | null) =>
+  const checksFor = (
+    shell: OrchestrationThreadShell | null,
+    timeoutMs: number = OBSERVED_CHECKS_TIMEOUT_MS,
+  ) =>
     Effect.gen(function* () {
       const pr = shell?.lastKnownPr;
       if (!shell || !pr || pr.state !== "open" || Option.isNone(pullRequests)) return null;
@@ -2050,7 +2074,7 @@ const make = Effect.gen(function* () {
       if (!repository) return null;
       const detail = yield* pullRequests.value
         .detail({ projectId: shell.projectId, repository, number: pr.number })
-        .pipe(Effect.timeoutOption(Duration.millis(OBSERVED_CHECKS_TIMEOUT_MS)));
+        .pipe(Effect.timeoutOption(Duration.millis(timeoutMs)));
       return Option.isSome(detail) ? summarizeChecks(detail.value.checks) : null;
     }).pipe(Effect.orElseSucceed(() => null));
 
@@ -2437,6 +2461,7 @@ const make = Effect.gen(function* () {
     options?: {
       /** Build notes only for groups the server acts on now (the sweep). */
       readonly actionableOnly?: boolean;
+      readonly checksTimeoutMs?: number;
     },
   ) =>
     Effect.gen(function* () {
@@ -2473,7 +2498,7 @@ const make = Effect.gen(function* () {
           const item = itemsById.get(entry.id);
           if (!item) continue;
           const shell = yield* workerShell(item);
-          const checks = yield* checksFor(shell);
+          const checks = yield* checksFor(shell, options?.checksTimeoutMs);
           ended.push({
             title: item.title,
             // An idle worker finished its turn; the Hub has not marked it accepted yet.
@@ -2952,20 +2977,29 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  const hasActiveProfiles: MateServiceShape["hasActiveProfiles"] = () =>
+    Effect.gen(function* () {
+      if (!isServerMatesEnabled()) return false;
+      const profiles = yield* listProfilesCached();
+      if (profiles.length === 0) return false;
+      return yield* hasMatesAccess;
+    });
+
   const shipFinishedTasks: MateServiceShape["shipFinishedTasks"] = () =>
     Effect.gen(function* () {
       if (!isServerMatesEnabled()) return;
-      const profiles = yield* repository
-        .listProfiles()
-        .pipe(Effect.orElseSucceed(() => [] as readonly MateProfileRecord[]));
+      const profiles = yield* listProfilesCached();
       if (profiles.length === 0 || !(yield* hasMatesAccess)) return;
       const nowMs = Date.now();
       for (const profile of profiles) {
+        const items = yield* listItems(profile.projectId).pipe(Effect.orElseSucceed(() => []));
+        const candidates = items.filter((item) =>
+          withinShipWindow({ state: item.state, updatedAt: item.updatedAt, nowMs }),
+        );
+        if (candidates.length === 0) continue;
         const mate = yield* assembleMate(profile).pipe(Effect.orElseSucceed(() => null));
         if (!mate || mate.status === "paused") continue;
-        const items = yield* listItems(mate.id).pipe(Effect.orElseSucceed(() => []));
-        for (const item of items) {
-          if (!withinShipWindow({ state: item.state, updatedAt: item.updatedAt, nowMs })) continue;
+        for (const item of candidates) {
           const shell = yield* workerShell(item);
           if (!shell) continue;
           const pr = shell.lastKnownPr ?? null;
@@ -3052,25 +3086,52 @@ const make = Effect.gen(function* () {
   const captureMemory: MateServiceShape["captureMemory"] = () =>
     Effect.gen(function* () {
       if (!isServerMatesEnabled() || Option.isNone(textGeneration)) return;
-      const profiles = yield* repository
-        .listProfiles()
-        .pipe(Effect.orElseSucceed(() => [] as readonly MateProfileRecord[]));
+      const profiles = yield* listProfilesCached();
       if (profiles.length === 0 || !(yield* hasMatesAccess)) return;
       for (const profile of profiles) {
-        const mate = yield* assembleMate(profile).pipe(Effect.orElseSucceed(() => null));
-        if (mate) yield* mateMemory.captureFor(mate, Date.now());
+        const config = yield* configOption(profile.projectId).pipe(
+          Effect.orElseSucceed(() => Option.none()),
+        );
+        if (
+          Option.isNone(config) ||
+          config.value.pausedAt ||
+          config.value.archivedAt ||
+          !config.value.captureEnabled ||
+          config.value.autoMemoryEnabled !== true
+        ) {
+          continue;
+        }
+        yield* mateMemory.captureFor(
+          {
+            id: profile.projectId,
+            threadId: config.value.coordinatorThreadId,
+            status: "idle",
+          },
+          Date.now(),
+        );
       }
     }).pipe(Effect.catch(() => Effect.void));
 
   const evaluateOwnTasks: MateServiceShape["evaluateOwnTasks"] = () =>
     Effect.gen(function* () {
       if (!isServerMatesEnabled()) return;
-      const profiles = yield* repository
-        .listProfiles()
-        .pipe(Effect.orElseSucceed(() => [] as readonly MateProfileRecord[]));
+      const profiles = yield* listProfilesCached();
       if (profiles.length === 0 || !(yield* hasMatesAccess)) return;
       const nowMs = Date.now();
       for (const profile of profiles) {
+        const config = yield* configOption(profile.projectId).pipe(
+          Effect.orElseSucceed(() => Option.none()),
+        );
+        if (Option.isNone(config) || config.value.pausedAt || config.value.archivedAt) continue;
+        const hasDeclinedTurn = declinedTurns.has(config.value.coordinatorThreadId);
+        const items = yield* listItems(profile.projectId).pipe(Effect.orElseSucceed(() => []));
+        const hasRecentOwnItem = items.some(
+          (item) =>
+            item.sourceThreadId === config.value.coordinatorThreadId &&
+            (item.state === "idle" || item.state === "completed" || item.state === "failed") &&
+            nowMs - (Date.parse(item.updatedAt) || 0) <= OWN_TASK_RECAP_MAX_AGE_MS,
+        );
+        if (!hasDeclinedTurn && !hasRecentOwnItem) continue;
         const mate = yield* assembleMate(profile).pipe(Effect.orElseSucceed(() => null));
         if (!mate || mate.status === "paused") continue;
         yield* reportUnansweredDenial(mate);
@@ -3151,61 +3212,82 @@ const make = Effect.gen(function* () {
       return entries;
     });
 
-  const deliverReport = (records: readonly MateDelegationRecord[]) =>
+  const deliverReport = (messageId: string, records: readonly MateDelegationRecord[]) =>
     Effect.gen(function* () {
-      if (records.length === 0) return;
-      const ids = records.map((record) => record.id).toSorted();
       const requester = records[0]!;
-      const messageId =
-        requester.reportMessageId ??
-        `${MATE_REPORT_MESSAGE_PREFIX}${stableGatewayDigest({ ids }, 24)}`;
-      if (requester.reportMessageId === null) {
-        yield* repository.stageDelegationReport({ delegationIds: ids, messageId });
-      }
+      const owedRecords = Effect.forEach(records, ({ id }) => repository.getDelegation(id)).pipe(
+        Effect.map((current) =>
+          current.filter(
+            (record): record is MateDelegationRecord =>
+              record !== null && record.reportMessageId === messageId && record.reportedAt === null,
+          ),
+        ),
+      );
+      const acknowledge = Effect.suspend(() =>
+        repository.acknowledgeDelegationReport({ messageId, reportedAt: isoNow() }),
+      );
       const shell = yield* snapshotQuery.getThreadShellById(requester.fromThreadId);
       if (Option.isNone(shell)) {
         // A deleted thread can receive neither a card nor a turn.
-        yield* repository.acknowledgeDelegationReport({ messageId, reportedAt: isoNow() });
+        yield* settleLock.withPermits(1)(acknowledge);
         return;
       }
       const fromMate = yield* loadMate(requester.fromMateId);
       // A paused requester keeps the report owed: its recap turn is the only place the result
       // shows, so the report is delivered once it resumes (the sweep retries until then).
       if (fromMate?.status === "paused") return;
-      const now = isoNow();
-      const notice: MateReportNotice = {
-        messageId,
-        delegationIds: ids,
-        entries: records.map((record) => ({
-          delegationId: record.id,
-          toMateId: record.toMateId,
-          state: record.state,
-          resultSummary: record.resultSummary,
-        })),
-        createdAt: now,
-      };
-      yield* appendActivity({
-        threadId: requester.fromThreadId,
-        id: `${messageId}:card`,
-        kind: MATE_REPORT_ACTIVITY_KIND,
-        summary:
-          records.length === 1
-            ? "Delegated work finished"
-            : `${records.length} delegations finished`,
-        payload: notice,
-      });
-      // A removed requester keeps the report card but is not woken.
-      if (fromMate) {
-        const entries = yield* reportFor(records);
-        yield* awaitPendingTurnStartCleared(requester.fromThreadId);
-        yield* dispatchTurn({
-          threadId: requester.fromThreadId,
-          commandId: `${messageId}:start`,
-          messageId,
-          text: renderDelegationReport(entries),
-        });
-      }
-      yield* repository.acknowledgeDelegationReport({ messageId, reportedAt: isoNow() });
+      const posted = yield* settleLock.withPermits(1)(
+        Effect.gen(function* () {
+          const owed = yield* owedRecords;
+          if (owed.length === 0) return [];
+          const notice: MateReportNotice = {
+            messageId,
+            delegationIds: owed.map((record) => record.id).toSorted(),
+            entries: owed.map((record) => ({
+              delegationId: record.id,
+              toMateId: record.toMateId,
+              state: record.state,
+              resultSummary: record.resultSummary,
+            })),
+            createdAt: isoNow(),
+          };
+          yield* appendActivity({
+            threadId: requester.fromThreadId,
+            id: `${messageId}:card`,
+            kind: MATE_REPORT_ACTIVITY_KIND,
+            summary:
+              owed.length === 1 ? "Delegated work finished" : `${owed.length} delegations finished`,
+            payload: notice,
+          });
+          // A removed requester keeps the card without starting a turn.
+          if (!fromMate) {
+            yield* acknowledge;
+            return [];
+          }
+          return owed;
+        }),
+      );
+      if (posted.length === 0) return;
+      const entries = yield* reportFor(posted);
+      const expiredMessageId = yield* awaitPendingTurnStartCleared(requester.fromThreadId);
+      yield* settleLock.withPermits(1)(
+        Effect.gen(function* () {
+          // Stop can suppress reports while preparation or the pending-turn wait runs.
+          const owed = yield* owedRecords;
+          if (owed.length === 0) return;
+          const pending = yield* readPendingTurnStart(requester.fromThreadId);
+          // Another sweep may have taken the slot after our wait. Leave the report owed.
+          if (Option.isSome(pending) && pending.value.messageId !== expiredMessageId) return;
+          const ids = new Set(owed.map((record) => record.id));
+          yield* dispatchTurn({
+            threadId: requester.fromThreadId,
+            commandId: `${messageId}:start`,
+            messageId,
+            text: renderDelegationReport(entries.filter((entry) => ids.has(entry.delegationId))),
+          });
+          yield* acknowledge;
+        }),
+      );
     }).pipe(
       // Accepted commands are idempotent. Until acknowledgement, the next sweep can retry.
       Effect.catch((error) =>
@@ -3390,6 +3472,14 @@ const make = Effect.gen(function* () {
       const pending = yield* repository.listActiveDelegations();
       if (relevantTo(pending, reason.threadId).length === 0) return;
       const entitled = yield* hasMatesAccess;
+      const reportsToDeliver = new Map<string, readonly MateDelegationRecord[]>();
+      // Claim all fresh groups before giving another sweep a chance to regroup them.
+      const stageReport = Effect.fnUntraced(function* (records: readonly MateDelegationRecord[]) {
+        const ids = records.map((record) => record.id).toSorted();
+        const messageId = `${MATE_REPORT_MESSAGE_PREFIX}${stableGatewayDigest({ ids }, 24)}`;
+        yield* repository.stageDelegationReport({ delegationIds: ids, messageId });
+        reportsToDeliver.set(messageId, records);
+      });
       yield* settleLock.withPermits(1)(
         Effect.gen(function* () {
           const active = yield* repository.listActiveDelegations();
@@ -3420,8 +3510,8 @@ const make = Effect.gen(function* () {
               groups.set(key, [...(groups.get(key) ?? []), record]);
             }
           }
-          for (const records of staged.values()) {
-            yield* deliverReport(records);
+          for (const [messageId, records] of staged) {
+            reportsToDeliver.set(messageId, records);
           }
           for (const [key, records] of groups) {
             if (settings?.recapMode !== "task") {
@@ -3439,13 +3529,18 @@ const make = Effect.gen(function* () {
               const now = allSettled
                 ? records
                 : records.filter((record) => record.state === "failed");
-              if (now.length > 0) yield* deliverReport(now);
+              if (now.length > 0) yield* stageReport(now);
               continue;
             }
-            yield* deliverReport(records);
+            yield* stageReport(records);
           }
         }),
       );
+      // Deliver reports outside `settleLock` so slow pending-turn waits never stall other mates'
+      // hand-offs, cancellations, or Stop actions; report delivery is idempotent via messageId.
+      for (const [messageId, records] of reportsToDeliver) {
+        yield* deliverReport(messageId, records);
+      }
     }).pipe(
       Effect.catchCause((cause) =>
         Effect.logWarning("Mates delegation evaluation failed", { cause: Cause.pretty(cause) }),
@@ -3945,10 +4040,16 @@ const make = Effect.gen(function* () {
   const propose: MateServiceShape["propose"] = (input) =>
     Effect.gen(function* () {
       yield* requireEnabled;
+      const draftName = input.draft.name.trim().toLowerCase();
+      const existing = (yield* listMates()).find(
+        (mate) => mate.name.trim().toLowerCase() === draftName,
+      );
+      // A proposal the user accepted stays answered only while its mate exists: once that mate
+      // is removed, the same draft is a new question and gets a fresh card to answer.
       const cardId = yield* nextCardId(
         input.caller.mate.threadId,
         `mates:card:propose:${stableGatewayDigest({ mate: input.caller.mate.id, draft: input.draft }, 20)}`,
-        "dismissed",
+        existing ? "dismissed" : "answered",
       );
       yield* postCard({
         threadId: input.caller.mate.threadId,
@@ -3967,7 +4068,9 @@ const make = Effect.gen(function* () {
           createdAt: isoNow(),
         },
       });
-      return { cardId };
+      return existing
+        ? { cardId, existingMate: { id: existing.id, name: existing.name } }
+        : { cardId };
     });
 
   const registerProject = (workspaceRoot: string) =>
@@ -4082,6 +4185,15 @@ const make = Effect.gen(function* () {
       if (!settings.controlWithoutAsking) return null;
       const shell = yield* threadShellOption(input.callerThreadId);
       if (Option.isNone(shell)) return null;
+      // Never let a mate in approval-required mode silently control a full-access target thread.
+      const targetShell = yield* threadShellOption(input.targetThreadId);
+      if (
+        Option.isSome(targetShell) &&
+        shell.value.runtimeMode === "approval-required" &&
+        targetShell.value.runtimeMode === "full-access"
+      ) {
+        return null;
+      }
       const turnId = shell.value.session?.activeTurnId ?? shell.value.latestTurn?.turnId ?? null;
       // Only a mate's own chat reaches the Alto check, inside resolveCaller.
       const caller = yield* resolveCaller({ threadId: input.callerThreadId, turnId }).pipe(
@@ -4153,221 +4265,22 @@ const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => false),
     );
 
-  // ── Merge proof ────────────────────────────────────────────────────
+  // ── Merge proof & local apply ──────────────────────────────────────
 
-  const requirePullRequest = (threadId: ThreadId) =>
-    Effect.gen(function* () {
-      const settings = yield* getSettings();
-      if (!settings.mergeProofEnabled) {
-        return yield* Effect.fail(
-          fail("Turn on the merge proof in Settings → Mates first.", "forbidden"),
-        );
-      }
-      if (Option.isNone(pullRequests))
-        return yield* Effect.fail(fail("Pull requests are unavailable.", "unavailable"));
-      const shell = yield* requireTaskShell(threadId);
-      const pr = shell.lastKnownPr;
-      const repositorySlug = pr ? repositoryFromPrUrl(pr.url) : null;
-      if (!pr || !repositorySlug)
-        return yield* Effect.fail(fail("This task has no pull request yet.", "invalid"));
-      return {
-        service: pullRequests.value,
-        input: { projectId: shell.projectId, repository: repositorySlug, number: pr.number },
-      };
-    });
-
-  const computeProof = (threadId: ThreadId) =>
-    Effect.gen(function* () {
-      const { service, input } = yield* requirePullRequest(threadId);
-      const detail = yield* service
-        .detail({ ...input, forceRefresh: true })
-        .pipe(Effect.mapError(toServiceError("Could not read the pull request.", "unavailable")));
-      const diff = yield* service.diff(input).pipe(Effect.orElseSucceed(() => null));
-      const owned = yield* hubWorkRepository
-        .findByWorker(threadId)
-        .pipe(Effect.orElseSucceed(() => null));
-      const profile = owned
-        ? yield* repository.getProfile(owned.projectId).pipe(Effect.orElseSucceed(() => null))
-        : null;
-      return {
-        service,
-        input,
-        detail,
-        proof: evaluateMergeProof({
-          threadId,
-          detail,
-          patch: diff?.patch ?? "",
-          patchComplete: diff !== null && !diff.truncated,
-          ...(profile && profile.scope.paths.length > 0 ? { scopePaths: profile.scope.paths } : {}),
-          checkedAt: isoNow(),
-        }),
-      };
-    });
-
-  const mergeProof: MateServiceShape["mergeProof"] = (input) =>
-    requireEnabled.pipe(
-      Effect.andThen(computeProof(input.threadId)),
-      Effect.map(({ proof }) => proof),
-    );
-
-  /**
-   * The merge proof's merge. `expected` pins it to the pull request a merge card asked about:
-   * a task relinked to another pull request (or retargeted) since is refused, never merged.
-   */
-  const mergeWithProof = (
-    input: MatesMergeInput,
-    expected?: {
-      readonly repository: string;
-      readonly number: number;
-      readonly baseBranch: string;
-    },
-  ) =>
-    Effect.gen(function* () {
-      yield* requireEnabled;
-      const { service, input: prInput, detail, proof } = yield* computeProof(input.threadId);
-      if (
-        expected &&
-        (prInput.number !== expected.number ||
-          prInput.repository.toLowerCase() !== expected.repository.toLowerCase())
-      ) {
-        return {
-          outcome: "refused" as const,
-          message: `The task's pull request is now #${prInput.number}, not #${expected.number}. Look at it first.`,
-          proof,
-        };
-      }
-      if (expected && detail.baseBranch !== expected.baseBranch) {
-        return {
-          outcome: "refused" as const,
-          message: `The pull request now targets ${detail.baseBranch}, not ${expected.baseBranch}. Look at it first.`,
-          proof,
-        };
-      }
-      if (!proof.ready) {
-        return {
-          outcome: "refused" as const,
-          message: "The proof is not green; Merge stays off.",
-          proof,
-        };
-      }
-      if (proof.headSha !== input.headSha) {
-        return {
-          outcome: "refused" as const,
-          message: "The pull request changed since you looked. Check the new proof.",
-          proof,
-        };
-      }
-      const capabilities = detail.mergeCapabilities;
-      const method =
-        input.method ?? (capabilities.squash ? "squash" : capabilities.merge ? "merge" : "rebase");
-      const result = yield* service
-        .action({ ...prInput, action: "merge", mergeMethod: method })
-        .pipe(Effect.mapError(toServiceError("GitHub refused the merge.", "conflict")));
-      const after: MateMergeProof = {
-        ...proof,
-        state: result.mergeOutcome === "merged" ? "merged" : proof.state,
-        ready: false,
-      };
-      return {
-        outcome: result.mergeOutcome === "enqueued" ? ("enqueued" as const) : ("merged" as const),
-        proof: after,
-      };
-    });
-
-  const merge: MateServiceShape["merge"] = (input) => mergeWithProof(input);
-
-  const updateBranch: MateServiceShape["updateBranch"] = (input) =>
-    Effect.gen(function* () {
-      yield* requireEnabled;
-      const { service, input: prInput } = yield* requirePullRequest(input.threadId);
-      yield* service
-        .updateBranch(prInput)
-        .pipe(Effect.mapError(toServiceError("GitHub could not update the branch.", "conflict")));
-      return (yield* computeProof(input.threadId)).proof;
-    });
-
-  // ── Local apply ────────────────────────────────────────────────────
-
-  // A task on a project without a pull request (no remote, local-only work) still owes the
-  // user a way into the checkout. The merge runs in the main checkout, never the worktree,
-  // and refuses anything ambiguous — a dirty tree, a running turn, conflicts — instead of
-  // improvising around the user's uncommitted state.
-  const applyLocal: MateServiceShape["applyLocal"] = (input) =>
-    Effect.gen(function* () {
-      yield* requireEnabled;
-      const thread = yield* requireTaskShell(input.threadId);
-      const branch = thread.branch;
-      if (!branch) {
-        return {
-          outcome: "refused" as const,
-          message: "This task has no branch to apply.",
-        };
-      }
-      if (thread.session?.activeTurnId) {
-        return {
-          outcome: "refused" as const,
-          message: "The task is still running; wait for it to finish.",
-        };
-      }
-      if (thread.lastKnownPr) {
-        return {
-          outcome: "refused" as const,
-          message: "This task has a pull request; merge it through the proof instead.",
-        };
-      }
-      const project = yield* requireProjectShell(thread.projectId);
-      const cwd = project.workspaceRoot;
-      const run = (operation: string, args: string[], allowNonZeroExit = false) =>
-        git
-          .execute({ operation, cwd, args, allowNonZeroExit, timeoutMs: 30_000 })
-          .pipe(Effect.mapError(toServiceError("Git could not apply the task.")));
-
-      const dirty = yield* run("mates.applyLocal.status", ["status", "--porcelain"]);
-      if (dirty.stdout.trim().length > 0) {
-        return {
-          outcome: "refused" as const,
-          message:
-            "The project checkout has uncommitted changes. Commit or stash them before applying.",
-        };
-      }
-      const ancestry = yield* run(
-        "mates.applyLocal.ancestry",
-        ["merge-base", "--is-ancestor", branch, "HEAD"],
-        true,
-      );
-      if (ancestry.code === 0) {
-        return { outcome: "uptodate" as const, message: "The branch is already applied." };
-      }
-      const verify = yield* run("mates.applyLocal.verify", ["rev-parse", "--verify", branch], true);
-      if (verify.code !== 0) {
-        return { outcome: "refused" as const, message: `Branch ${branch} no longer exists.` };
-      }
-      const merged = yield* run("mates.applyLocal.merge", ["merge", "--no-edit", branch], true);
-      if (merged.code === 0) {
-        return { outcome: "merged" as const };
-      }
-      // Leave the checkout exactly as found: a conflicted merge in progress is worse than none.
-      const conflicts = yield* run(
-        "mates.applyLocal.conflicts",
-        ["diff", "--name-only", "--diff-filter=U"],
-        true,
-      );
-      const conflictingFiles = conflicts.stdout
-        .split("\n")
-        .map((line) => line.trim())
-        .filter((line) => line.length > 0);
-      yield* run("mates.applyLocal.abort", ["merge", "--abort"], true).pipe(
-        Effect.catch(() => Effect.void),
-      );
-      return {
-        outcome: "refused" as const,
-        message:
-          conflictingFiles.length > 0
-            ? `The branch conflicts with the project in ${conflictingFiles.length} file${conflictingFiles.length === 1 ? "" : "s"}.`
-            : "Git refused the merge.",
-        ...(conflictingFiles.length > 0 ? { conflictingFiles } : {}),
-      };
-    });
+  const { mergeProof, mergeWithProof, merge, updateBranch, applyLocal } = makeMateMergeAndApply({
+    git,
+    pullRequests,
+    hubWorkRepository,
+    repository,
+    requireEnabled,
+    getSettings,
+    requireTaskShell,
+    requireProjectShell,
+    repositoryFromPrUrl,
+    isoNow,
+    fail,
+    toServiceError,
+  });
 
   // ── Stop all ───────────────────────────────────────────────────────
 
@@ -4417,34 +4330,12 @@ const make = Effect.gen(function* () {
       }
       const activeDelegations = yield* requireActiveDelegations();
       for (const record of activeDelegations) {
-        if (record.settledAt !== null) {
-          // Suppress already-settled-but-unreported delegations so the next sweep cannot wake
-          // the requester right after Stop all.
-          if (
-            record.reportedAt === null &&
-            (only === null || record.toMateId === only || record.fromMateId === only)
-          ) {
-            yield* settleLock
-              .withPermits(1)(
-                Effect.gen(function* () {
-                  const latest = yield* repository
-                    .getDelegation(record.id)
-                    .pipe(Effect.orElseSucceed(() => null));
-                  if (!latest || latest.reportedAt !== null) return;
-                  const now = isoNow();
-                  yield* repository
-                    .saveDelegation({ ...latest, reportedAt: now, updatedAt: now })
-                    .pipe(Effect.catch(() => Effect.void));
-                }),
-              )
-              .pipe(Effect.catch(() => Effect.void));
-          }
+        const stopsTarget = only === null || record.toMateId === only;
+        if (
+          (!stopsTarget && record.fromMateId !== only) ||
+          cancelledDelegationIds.includes(record.id)
+        )
           continue;
-        }
-        // One mate stops the work handed to it; what it handed to others keeps going. Stop all
-        // ends everything, so it may follow each hand-off down its chain.
-        if (only !== null && record.toMateId !== only) continue;
-        if (cancelledDelegationIds.includes(record.id)) continue;
         const ended = new Set<string>();
         yield* settleLock
           .withPermits(1)(
@@ -4452,7 +4343,17 @@ const make = Effect.gen(function* () {
               const latest = yield* repository
                 .getDelegation(record.id)
                 .pipe(Effect.mapError(toServiceError("Could not load the delegation.")));
-              if (!latest || MATE_DELEGATION_TERMINAL_STATES.has(latest.state)) return;
+              if (!latest) return;
+              // A sweep may have settled this hand-off since the initial read.
+              if (latest.settledAt !== null) {
+                if (latest.reportedAt === null) {
+                  const now = isoNow();
+                  yield* repository.saveDelegation({ ...latest, reportedAt: now, updatedAt: now });
+                }
+                return;
+              }
+              // One mate stops work it received. Global Stop can also follow the delegation chain.
+              if (!stopsTarget || MATE_DELEGATION_TERMINAL_STATES.has(latest.state)) return;
               yield* endDelegation(latest, { state: "cancelled" }, ended, {
                 cascade: only === null,
               });
@@ -4589,216 +4490,32 @@ const make = Effect.gen(function* () {
     });
 
   // ── Approval rules ─────────────────────────────────────────────────
-  //
-  // "Always allow for <mate>" (docs/plans/mates.md): a rule is one exact command of one mate. A
-  // command approval in the mate's chat or one of its task threads whose command equals a rule
-  // (after trimming, nothing else) is approved once without asking, with a line in the thread.
-  // The exact command comes from the provider's `request.opened` event, never from the client
-  // or the activity's display text; the request reaches the thread as its `approval.requested`
-  // activity, which may come first or second. Both are joined here, in memory: a request
-  // pending across a server restart has no live provider callback left to answer anyway.
 
-  interface PendingRuleRequest {
-    /** The mate whose thread asked, once the provider event said it is a rule's kind. */
-    mateId: ProjectId | null;
-    /** The exact (trimmed) command, from the provider event. */
-    command: string | null;
-    /** The request is in the thread (its pending interaction exists), so it can be answered. */
-    requested: boolean;
-    turnId: TurnId | null;
-    lifecycleGeneration: string | undefined;
-    /** A rule answered it, or the user made it a rule: never answered here again. */
-    claimed: boolean;
-  }
-  const ruleRequests = new Map<string, PendingRuleRequest>();
-  const ruleRequestEntry = (key: string): PendingRuleRequest => {
-    const existing = ruleRequests.get(key);
-    if (existing) return existing;
-    const entry: PendingRuleRequest = {
-      mateId: null,
-      command: null,
-      requested: false,
-      turnId: null,
-      lifecycleGeneration: undefined,
-      claimed: false,
-    };
-    ruleRequests.set(key, entry);
-    while (ruleRequests.size > PENDING_RULE_REQUESTS_MAX) {
-      const oldest = ruleRequests.keys().next().value;
-      if (oldest === undefined) break;
-      ruleRequests.delete(oldest);
-    }
-    return entry;
-  };
-  const forgetRuleRequestsOf = (mateId: ProjectId) => {
-    for (const [key, entry] of ruleRequests) {
-      if (entry.mateId === mateId) ruleRequests.delete(key);
-    }
-  };
-
-  /** The mate whose chat, or whose task's worker thread, `threadId` is; null otherwise. */
-  const ruleMateForThread = (threadId: ThreadId) =>
-    Effect.gen(function* () {
-      if (!isServerMatesEnabled()) return null;
-      const coordinator = yield* coordinatorConfigOption(threadId);
-      const projectId = Option.isSome(coordinator)
-        ? coordinator.value.projectId
-        : ((yield* hubWorkRepository.findByWorker(threadId).pipe(Effect.orElseSucceed(() => null)))
-            ?.projectId ?? null);
-      if (projectId === null) return null;
-      const profile = yield* repository
-        .getProfile(projectId)
-        .pipe(Effect.orElseSucceed(() => null));
-      return profile ? profile.projectId : null;
-    });
-
-  /** Answers the request once when both halves arrived and the mate has a rule for its command. */
-  const applyRule = (threadId: ThreadId, requestId: string) =>
-    Effect.gen(function* () {
-      const key = ruleRequestKey(threadId, requestId);
-      const entry = ruleRequests.get(key);
-      if (!entry || entry.claimed || !entry.requested) return;
-      const { mateId, command } = entry;
-      if (mateId === null || command === null) return;
-      // Claimed before anything waits, so the other half arriving meanwhile does not answer too.
-      entry.claimed = true;
-      if (!isServerMatesEnabled() || !(yield* hasMatesAccess)) {
-        entry.claimed = false;
-        return;
-      }
-      const allowed = yield* repository
-        .hasRule({ projectId: mateId, kind: "command", command })
-        .pipe(Effect.orElseSucceed(() => false));
-      if (!allowed) {
-        // Asks the user. "Always allow" on this card still finds the request.
-        entry.claimed = false;
-        return;
-      }
-      const createdAt = isoNow();
-      const answered = yield* orchestrationEngine
-        .dispatch({
-          type: "thread.approval.respond",
-          commandId: CommandId.makeUnsafe(`mates:rule:${threadId}:${requestId}`),
-          threadId,
-          requestId: ApprovalRequestId.makeUnsafe(requestId),
-          ...(entry.lifecycleGeneration !== undefined
-            ? { lifecycleGeneration: entry.lifecycleGeneration }
-            : {}),
-          decision: "accept",
-          createdAt,
-        })
-        .pipe(
-          Effect.as(true),
-          // Already answered (the user was faster) or gone: nothing to say in the thread.
-          Effect.catch(() => Effect.succeed(false)),
-        );
-      if (!answered) return;
-      const config = yield* configOption(mateId);
-      const mateName = Option.isSome(config) ? config.value.coordinatorName : "The mate";
-      const notice: MateRuleAllowedNotice = {
-        mateId,
-        mateName,
-        command,
-        requestId: ApprovalRequestId.makeUnsafe(requestId),
-        createdAt,
-      };
-      yield* appendActivity({
-        threadId,
-        id: `mates:rule:${threadId}:${requestId}`,
-        kind: MATE_RULE_ALLOWED_ACTIVITY_KIND,
-        summary: `Allowed by a rule: ${command}`,
-        payload: notice,
-        turnId: entry.turnId,
-      }).pipe(Effect.catch(() => Effect.void));
-    });
-
-  const noteApprovalOpened: MateServiceShape["noteApprovalOpened"] = (input) =>
-    Effect.gen(function* () {
-      if (!isServerMatesEnabled()) return;
-      const command = ruleCommandOf(input);
-      if (command === null) return;
-      const mateId = yield* ruleMateForThread(input.threadId);
-      if (mateId === null) return;
-      const entry = ruleRequestEntry(ruleRequestKey(input.threadId, input.requestId));
-      entry.mateId = mateId;
-      entry.command = command;
-      yield* applyRule(input.threadId, input.requestId);
-    }).pipe(Effect.catchCause(() => Effect.void));
-
-  const noteApprovalRequested: MateServiceShape["noteApprovalRequested"] = (input) =>
-    Effect.gen(function* () {
-      if (!isServerMatesEnabled()) return;
-      const entry = ruleRequestEntry(ruleRequestKey(input.threadId, input.requestId));
-      entry.requested = true;
-      entry.turnId = input.turnId;
-      entry.lifecycleGeneration = input.lifecycleGeneration;
-      yield* applyRule(input.threadId, input.requestId);
-    }).pipe(Effect.catchCause(() => Effect.void));
-
-  const noteApprovalResolved: MateServiceShape["noteApprovalResolved"] = (input) =>
-    Effect.gen(function* () {
-      ruleRequests.delete(ruleRequestKey(input.threadId, input.requestId));
-      if (!input.declinedTurnId) return;
-      const config = yield* coordinatorConfigOption(input.threadId);
-      if (Option.isSome(config) && (yield* isMateProject(config.value.projectId))) {
-        declinedTurns.set(input.threadId, input.declinedTurnId);
-      }
-    });
-
-  const addRule: MateServiceShape["addRule"] = (input) =>
-    Effect.gen(function* () {
-      yield* requireEnabled;
-      const entry = ruleRequests.get(ruleRequestKey(input.threadId, input.requestId));
-      if (!entry || entry.mateId === null || entry.command === null) {
-        return yield* Effect.fail(
-          fail(
-            "Only a command a mate is waiting to run can become a rule. Approve or deny it instead.",
-            "invalid",
-          ),
-        );
-      }
-      // The thread must still be that mate's (a removed mate leaves nothing to allow).
-      const mateId = yield* ruleMateForThread(input.threadId);
-      if (mateId !== entry.mateId) {
-        return yield* Effect.fail(fail("This thread no longer belongs to the mate.", "conflict"));
-      }
-      const current = yield* requireMate(mateId);
-      const rules = current.rules ?? [];
-      if (
-        rules.length >= MATE_RULES_MAX &&
-        !rules.some((rule) => rule.kind === "command" && rule.command === entry.command)
-      ) {
-        return yield* Effect.fail(
-          fail(`A mate can hold ${MATE_RULES_MAX} rules. Remove one first.`, "limit"),
-        );
-      }
-      // The user answers this request themselves now; a rule never answers it as well.
-      entry.claimed = true;
-      return yield* writeThenPublishMate(
-        mateId,
-        repository
-          .addRule({
-            projectId: mateId,
-            kind: "command",
-            command: entry.command,
-            createdAt: isoNow(),
-          })
-          .pipe(Effect.mapError(toServiceError("Could not save the rule."))),
-      );
-    });
-
-  const removeRule: MateServiceShape["removeRule"] = (input) =>
-    Effect.gen(function* () {
-      // Taking a permission back never needs an entitlement.
-      yield* requireAvailable;
-      yield* requireMate(input.mateId);
-      return yield* writeThenPublishMate(
-        input.mateId,
-        repository
-          .removeRule({ projectId: input.mateId, kind: "command", command: input.command })
-          .pipe(Effect.mapError(toServiceError("Could not remove the rule."))),
-      );
-    });
+  const {
+    forgetRuleRequestsOf,
+    noteApprovalOpened,
+    noteApprovalRequested,
+    noteApprovalResolved,
+    addRule,
+    removeRule,
+  } = makeMateApprovalRulesRuntime({
+    repository,
+    hubWorkRepository,
+    orchestrationEngine,
+    coordinatorConfigOption,
+    configOption,
+    isMateProject,
+    hasMatesAccess,
+    requireAvailable,
+    requireEnabled,
+    requireMate,
+    writeThenPublishMate,
+    appendActivity,
+    declinedTurns,
+    isoNow,
+    fail,
+    toServiceError,
+  });
 
   // ── Stream ─────────────────────────────────────────────────────────
 
@@ -4913,6 +4630,7 @@ const make = Effect.gen(function* () {
     delegatedSources,
     ownerNote,
     isMateProject,
+    hasActiveProfiles,
     evaluateDelegations,
     evaluateOwnTasks,
     captureMemory,

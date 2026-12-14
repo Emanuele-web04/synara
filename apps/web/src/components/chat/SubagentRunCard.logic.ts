@@ -8,7 +8,7 @@ import { t } from "~/i18n";
 // Exports: foldSubagentRunWorkEntries, deriveSubagentRunCard, scanSubagentRunCards,
 // summarizeRunningAgents, and the card model types
 
-import { ThreadId, type TurnId } from "@synara/contracts";
+import { ThreadId, type ModelSelection, type TurnId } from "@synara/contracts";
 import { storedModelDisplaySlug } from "@synara/shared/model";
 
 import {
@@ -29,8 +29,13 @@ import {
   normalizeSubagentStatusKind,
   resolveSubagentPresentationForThread,
   resolveSubagentThreadStatusKind,
+  withoutClaudePrefix,
   type SubagentStatusKind,
 } from "../../lib/subagentPresentation";
+import {
+  formatThreadModelSummaryLabel,
+  resolveThreadModelSummary,
+} from "../../lib/threadModelSummary";
 import type { Thread } from "../../types";
 import {
   mergeSubagentSnapshots,
@@ -261,12 +266,23 @@ export interface SubagentRunAction {
   label: string | null;
 }
 
+/** What a row's model label reads from. */
+export interface SubagentRunModel {
+  /** The child's selection, or the parent's until the child is known. */
+  selection: ModelSelection;
+  /** The model and effort the launch asked for, over the selection's own. */
+  requestedModel: string | null;
+  requestedEffort: string | null;
+}
+
 export interface SubagentRunRow {
   key: string;
   /** Identity, status, and the task-control handle Stop/background use. */
   item: ComposerSubagentStripItem;
   /** The child thread, once it is known. */
   threadId: ThreadId | null;
+  /** Null when neither the child nor the parent thread is known. */
+  model: SubagentRunModel | null;
   phase: SubagentRunPhase;
   startedAtMs: number | null;
   endedAtMs: number | null;
@@ -663,6 +679,7 @@ function nestedRowsFor(input: {
         key: thread.id,
         item,
         threadId: thread.id,
+        model: { selection: thread.modelSelection, requestedModel: null, requestedEffort: null },
         phase,
         ...rowTiming(phase, null, thread),
         action: latestChildAction(thread),
@@ -723,6 +740,10 @@ export function deriveSubagentRunCard(input: {
   const memberByKey = new Map(input.run.members.map((member) => [member.key, member]));
   const backgrounded = input.backgroundedProviderThreadIds ?? new Set<string>();
   const visited = new Set<string>();
+  // Before its child thread is known, a subagent runs on its parent's selection.
+  const parentSelection = input.parentThreadId
+    ? (threadById.get(input.parentThreadId)?.modelSelection ?? null)
+    : null;
 
   const rows = input.subagents.map((subagent): SubagentRunRow => {
     const key = subagent.threadId;
@@ -743,17 +764,8 @@ export function deriveSubagentRunCard(input: {
       beforeMs: parseTimeMs(member?.nextLaunchedAt),
     };
     const thread = child ? threadForInvocation(child, window) : undefined;
-    const stripItem = toSubagentStripItem(key, subagent, backgrounded, null, translate);
-    // A launch that did not name a model runs on the child's own selection.
-    const item =
-      stripItem.modelLabel === undefined && thread
-        ? {
-            ...stripItem,
-            modelLabel: formatSubagentModelLabel(
-              storedModelDisplaySlug(thread.modelSelection.model, thread.modelSelection.provider),
-            ),
-          }
-        : stripItem;
+    const item = toSubagentStripItem(key, subagent, backgrounded, null, translate);
+    const selection = thread?.modelSelection ?? parentSelection;
     if (thread) visited.add(thread.id);
     const nested = thread
       ? nestedRowsFor({
@@ -786,6 +798,13 @@ export function deriveSubagentRunCard(input: {
       threadId:
         thread?.id ??
         (subagent.resolvedThreadId ? ThreadId.makeUnsafe(subagent.resolvedThreadId) : null),
+      model: selection
+        ? {
+            selection,
+            requestedModel: subagent.model ?? null,
+            requestedEffort: subagent.effort ?? null,
+          }
+        : null,
       phase,
       ...rowTiming(
         phase,
@@ -827,6 +846,25 @@ export function deriveSubagentRunCard(input: {
 }
 
 // ── Presentation ─────────────────────────────────────────────────────────────
+
+/**
+ * A row's model as the composer names it, without the "Claude" the provider
+ * glyph already says: "Opus 5.5 · High". A bare Claude alias the launch asked
+ * for ("opus") names its release. Effort is the launch's worker tier, else the
+ * selection's: a subagent inherits the effort of the session that launched it.
+ */
+export function formatSubagentRunModelLabel(
+  model: SubagentRunModel,
+  translate: typeof t = t,
+): string | undefined {
+  const summary = resolveThreadModelSummary(
+    model.requestedModel ? { ...model.selection, model: model.requestedModel } : model.selection,
+    undefined,
+    translate,
+    model.requestedEffort,
+  );
+  return summary ? withoutClaudePrefix(formatThreadModelSummaryLabel(summary)) : undefined;
+}
 
 export function subagentRunPhaseStatusKind(phase: SubagentRunPhase): SubagentStatusKind {
   switch (phase) {

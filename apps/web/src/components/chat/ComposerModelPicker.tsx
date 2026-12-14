@@ -191,6 +191,8 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
   const { onOpenChange, onRefreshModels, open, lockedProvider, threadId } = props;
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
   const isMenuOpen = open ?? uncontrolledOpen;
+  // Keep the rows through the exit transition, then stop rebuilding them while typing.
+  const [menuMounted, setMenuMounted] = useState(isMenuOpen);
   const activeProvider = lockedProvider ?? props.provider;
   const effortControl = props.effortControl ?? "menu";
   const usesEffortSlider = effortControl === "slider";
@@ -420,7 +422,7 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
   };
 
   const rows =
-    setupMessage !== null
+    (!isMenuOpen && !menuMounted) || setupMessage !== null
       ? []
       : tabAccount === null
         ? buildStarredTabRows({
@@ -566,6 +568,7 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
   return (
     <Menu
       open={isMenuOpen}
+      onOpenChangeComplete={setMenuMounted}
       onOpenChange={(nextOpen) => setMenuOpen(props.disabled ? false : nextOpen)}
     >
       <ComposerModelMenuTrigger

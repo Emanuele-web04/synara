@@ -486,6 +486,7 @@ const orchestrationEngine = {
   readThreadEvents: () => Stream.empty,
   readThreadEventsThrough: () => Stream.empty,
   getEventHighWaterSequence: Effect.succeed(0),
+  isAssistantTurnRemoved: () => Effect.succeed(false),
   getThreadTitleHighWaterSequence: () => Effect.succeed(0),
   subscribeDomainEvents: Effect.succeed(Stream.empty),
   getReadModel: () =>

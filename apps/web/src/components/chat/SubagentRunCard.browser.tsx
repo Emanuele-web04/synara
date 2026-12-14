@@ -33,6 +33,8 @@ const entry: WorkLogEntry = {
       threadId: "outer",
       resolvedThreadId: outer,
       nickname: "Survey calc.py",
+      role: "general-purpose",
+      model: "opus",
       rawStatus: "running",
     },
   ],
@@ -53,6 +55,11 @@ function context(overrides: Partial<SubagentRunContextValue> = {}): SubagentRunC
         parentThreadId: parent,
         sourceThreadId: parent,
         createdAt: launchedAt,
+        modelSelection: {
+          provider: "claudeAgent",
+          model: "claude-sonnet-5-5",
+          options: { effort: "high" },
+        },
       }),
       makeThread({
         id: inner,
@@ -83,8 +90,9 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
-it("keeps Stop visible, Message keyboard reachable, and nested controls collapsed until expanded", async () => {
-  const value = context();
+it("ends each row with its model and effort, keeps row controls reachable, and nested rows collapsed until expanded", async () => {
+  const onStop = vi.fn();
+  const value = context({ onStop });
   const screen = await render(
     <div style={{ width: 850 }}>
       <SubagentRunContext.Provider value={value}>
@@ -97,7 +105,14 @@ it("keeps Stop visible, Message keyboard reachable, and nested controls collapse
   await expect.element(screen.getByRole("button", { name: "Stop all", exact: true })).toBeVisible();
   await userEvent.click(disclosure);
   await expect.element(screen.getByText("+1 nested")).toBeVisible();
-  await expect.element(screen.getByRole("button", { name: "Stop Survey calc.py" })).toBeVisible();
+  const row = screen.getByTestId("subagent-run-row").first().element();
+  const model = row.querySelector<HTMLElement>("[data-subagent-run-model]");
+  expect(model?.textContent).toBe("Opus 5.5 · High");
+  expect(model?.querySelector("svg")).not.toBeNull();
+  // The role rides in the name's tooltip, not in the row.
+  expect(row.textContent).not.toContain("general-purpose");
+  const stop = screen.getByRole("button", { name: "Stop Survey calc.py" });
+  expect(getComputedStyle(stop.element()).opacity).toBe("0");
   expect(
     screen
       .getByText("Inner count", { exact: true })
@@ -113,6 +128,14 @@ it("keeps Stop visible, Message keyboard reachable, and nested controls collapse
   await vi.waitFor(() => expect(getComputedStyle(message.element()).opacity).toBe("1"));
   await userEvent.keyboard("{Enter}");
   expect(value.onOpenThread).toHaveBeenCalledWith(outer);
+  await userEvent.tab();
+  expect(document.activeElement).toBe(stop.element());
+  await vi.waitFor(() => expect(getComputedStyle(stop.element()).opacity).toBe("1"));
+  await userEvent.keyboard("{Enter}");
+  expect(onStop).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ providerThreadId: "outer" }),
+  );
+  onStop.mockClear();
   await screen.getByRole("button", { name: "launched 1 subagent" }).click();
   await expect.element(screen.getByText("Inner count", { exact: true })).toBeVisible();
   expect(
@@ -312,11 +335,10 @@ it("shows adjacent live launches as one compact row at the end of the folded tur
   expect(onNavigate).toHaveBeenCalled();
 });
 
-it("keeps a long model label from painting over the live status and command", async () => {
+it("keeps a long model label from painting over the live status, and the command out of the row", async () => {
   // A real provider/model id is far wider than the row's identity column at
-  // transcript widths. When role and model were `shrink-0`, the model kept its
-  // full intrinsic width, overflowed the flex line, and rendered on top of
-  // "Running" and the current command in the next flex item (SYN-142 follow-up).
+  // transcript widths. A model that kept its full intrinsic width overflowed
+  // the flex line and rendered on top of "Running" (SYN-142 follow-up).
   const command = "cat /home/mohamad/.synara/worktrees/88e6/synara/server/src/connectors.rs";
   const wideEntry: WorkLogEntry = {
     ...entry,
@@ -377,10 +399,15 @@ it("keeps a long model label from painting over the live status and command", as
       text: (element.textContent ?? "").trim(),
       rect: element.getBoundingClientRect(),
     }));
-  // The row still shows every part of the line, not a truncated stand-in.
-  expect(paintRects.map((paint) => paint.text)).toEqual(
-    expect.arrayContaining(["Review PR 24", "general", "Running", command]),
+  // The row reads name, state, and model; the role and the live command stay
+  // out of it, the command in the row's tooltip.
+  const painted = paintRects.map((paint) => paint.text);
+  expect(painted).toEqual(
+    expect.arrayContaining(["Review PR 24", "Running", "spider/deepseek/deepseek-v4.1-flash"]),
   );
+  expect(painted).not.toContain("general");
+  expect(painted).not.toContain(command);
+  expect(row.querySelector("button")).toHaveAttribute("title", command);
   const overlaps = paintRects.flatMap((left, leftIndex) =>
     paintRects.slice(leftIndex + 1).flatMap((right) => {
       const overlapX =

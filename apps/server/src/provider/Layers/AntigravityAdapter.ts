@@ -10,6 +10,7 @@
  * @module AntigravityAdapterLive
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Effect FileSystem has no filesystem capacity API.
+import { freshMappedRuntimeEvents } from "../providerRuntimeTextBatch.ts";
 import { mkdtemp, rm, statfs } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -2224,7 +2225,7 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
           supportsThreadCompaction: false,
           supportsThreadImport: false,
         } satisfies ProviderComposerCapabilities),
-      streamEvents: Stream.fromPubSub(runtimeEventPubSub),
+      ...freshMappedRuntimeEvents(Stream.fromPubSub(runtimeEventPubSub), "acp.jsonrpc"),
     } satisfies AntigravityAdapterShape;
   });
 }

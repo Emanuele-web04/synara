@@ -14,7 +14,7 @@ import type {
   ThreadId,
 } from "@synara/contracts";
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { lazy, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { ChevronDownIcon, InfoIcon } from "~/lib/icons";
 import { Input } from "~/components/ui/input";
 import {
@@ -43,11 +43,11 @@ import {
   summarizeGitResult,
 } from "./GitActionsControl.logic";
 import { GIT_ACTION_ICON_CLASS, GitActionGlyph } from "./gitActionGlyphs";
-import { GitCommitDialog, type GitCommitDialogSubmission } from "./GitCommitDialog";
-import {
-  GitCreatePrDialog,
-  type GitCreatePrDialogBrowserRequest,
-  type GitCreatePrDialogSubmission,
+import { MountOnFirstOpen } from "./MountOnFirstOpen";
+import type { GitCommitDialogSubmission } from "./GitCommitDialog";
+import type {
+  GitCreatePrDialogBrowserRequest,
+  GitCreatePrDialogSubmission,
 } from "./GitCreatePrDialog";
 import { getProviderStartOptions, useAppSettings } from "~/appSettings";
 import { formatClockDuration } from "~/session-logic";
@@ -110,6 +110,14 @@ import { readNativeApi } from "~/nativeApi";
 import { createThreadGitActionsMetadataSelector } from "~/storeSelectors";
 import { useStore } from "~/store";
 import { useTranslation, t } from "~/i18n";
+
+const GitCommitDialog = lazy(() =>
+  import("./GitCommitDialog").then((module) => ({ default: module.GitCommitDialog })),
+);
+
+const GitCreatePrDialog = lazy(() =>
+  import("./GitCreatePrDialog").then((module) => ({ default: module.GitCreatePrDialog })),
+);
 
 interface GitActionsControlProps {
   gitCwd: string | null;
@@ -1558,25 +1566,29 @@ export default function GitActionsControl({
   // The git action dialogs are identical across surfaces; only the trigger differs.
   const gitActionDialogs = (
     <>
-      <GitCreatePrDialog
-        open={createPrDialog !== null}
-        onOpenChange={(open) => {
-          if (!open) setCreatePrDialog(null);
-        }}
-        context={createPrDialogContext}
-        onSubmit={handleCreatePrDialogSubmit}
-        onOpenInBrowser={handleCreatePrDialogBrowser}
-      />
+      <MountOnFirstOpen open={createPrDialog !== null}>
+        <GitCreatePrDialog
+          open={createPrDialog !== null}
+          onOpenChange={(open) => {
+            if (!open) setCreatePrDialog(null);
+          }}
+          context={createPrDialogContext}
+          onSubmit={handleCreatePrDialogSubmit}
+          onOpenInBrowser={handleCreatePrDialogBrowser}
+        />
+      </MountOnFirstOpen>
 
-      <GitCommitDialog
-        open={isCommitDialogOpen}
-        onOpenChange={(open) => {
-          if (!open) setIsCommitDialogOpen(false);
-        }}
-        context={commitDialogContext}
-        onSubmit={handleCommitDialogSubmit}
-        onOpenFile={openChangedFileInEditor}
-      />
+      <MountOnFirstOpen open={isCommitDialogOpen}>
+        <GitCommitDialog
+          open={isCommitDialogOpen}
+          onOpenChange={(open) => {
+            if (!open) setIsCommitDialogOpen(false);
+          }}
+          context={commitDialogContext}
+          onSubmit={handleCommitDialogSubmit}
+          onOpenFile={openChangedFileInEditor}
+        />
+      </MountOnFirstOpen>
 
       <Dialog
         open={pendingDefaultBranchAction !== null}

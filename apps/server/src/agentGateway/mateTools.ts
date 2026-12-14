@@ -3,7 +3,7 @@
 //          status, linked workspaces, task PR approval, mate proposals and suggestions, and adding projects.
 //          Advertised only to mate chats; every handler re-checks the caller.
 // Layer: Agent gateway tools
-// See: docs/plans/mates.md
+// See: docs/mates.md
 
 import {
   MATE_BRIEF_MAX_LENGTH,
@@ -281,7 +281,7 @@ export function makeMateTools(dependencies: {
     definition: {
       name: "synara_mate_propose",
       description:
-        "Offer the user a new mate (a card with Create / Not now). Use it only when similar work keeps coming back. The mate exists only after the user presses Create.",
+        "Offer the user a new mate (a card with Create / Not now). Use it only when similar work keeps coming back. The mate exists only after the user presses Create. existingMate in the result means a mate with that name already exists.",
       inputSchema: {
         type: "object",
         properties: {

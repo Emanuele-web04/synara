@@ -14,9 +14,13 @@ const DEFAULT_TIMEOUT_MS = 10_000;
 
 // Usage reads are plain promises that no request owns. One that was still in flight kept
 // a backend that was asked to quit alive until the provider answered, up to the deadline
-// above. Only GET reads are cancelled: a token refresh is a POST, and a refresh the
+// above. Only reads are cancelled: a token refresh is a POST, and a refresh the
 // provider has already accepted must still be received and stored.
 let usageReadController = new AbortController();
+
+export function providerUsageReadSignal(): AbortSignal {
+  return usageReadController.signal;
+}
 
 /** Server shutdown: cancels in-flight usage reads and refuses new ones. */
 export function stopProviderUsageReads(): void {
@@ -35,6 +39,8 @@ export async function fetchJson(input: {
   url: string;
   allowedOrigins: ReadonlyArray<string>;
   method?: "GET" | "POST";
+  /** Some providers use POST for read-only RPCs. Never opt in a token refresh. */
+  readOnly?: boolean;
   headers?: Record<string, string>;
   body?: unknown;
   /** How to encode `body`: JSON (default) or application/x-www-form-urlencoded (OAuth endpoints). */
@@ -68,7 +74,7 @@ export async function fetchJson(input: {
     url: input.url,
     method,
     headers: input.headers,
-    ...(method === "GET" ? { signal: usageReadController.signal } : {}),
+    ...(method === "GET" || input.readOnly ? { signal: usageReadController.signal } : {}),
     ...(encodedBody === undefined ? {} : { body: encodedBody }),
   });
 

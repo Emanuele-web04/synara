@@ -3,6 +3,7 @@
  *
  * @module OmpAdapterLive
  */
+import { freshMappedRuntimeEvents } from "../providerRuntimeTextBatch.ts";
 import {
   ApprovalRequestId,
   type ProviderComposerCapabilities,
@@ -2159,8 +2160,6 @@ export function makeOmpAdapter(
       ),
     );
 
-    const streamEvents = Stream.fromPubSub(runtimeEventPubSub);
-
     return {
       provider: PROVIDER,
       capabilities: {
@@ -2183,7 +2182,7 @@ export function makeOmpAdapter(
       listModels,
       hasSession,
       stopAll,
-      streamEvents,
+      ...freshMappedRuntimeEvents(Stream.fromPubSub(runtimeEventPubSub), "acp.jsonrpc"),
     } satisfies OmpAdapterShape;
   });
 }

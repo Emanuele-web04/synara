@@ -124,18 +124,25 @@ export function buildClaudeInstanceProcessEnv(
         ...(providerInstanceId ? { providerInstanceId } : {}),
       })
     : undefined;
-  const useMacOSConfigIsolation = platform === "darwin" && isolatedHomePath !== undefined;
+  // On macOS a different HOME hides the login Keychain: Claude then keeps the account's
+  // sign-in in a plain-text file, and nothing separates a Synara account from the
+  // `claude` the user runs in a terminal. An explicit home there selects only its
+  // config directory, the boundary isolated instances already use, so the account
+  // gets a Keychain item of its own while its files stay in `<home>/.claude`.
+  const macOSConfigHomePath =
+    platform === "darwin" ? (resolvedHomePath ?? isolatedHomePath) : undefined;
   const effectiveHomePath =
-    resolvedHomePath ??
-    resolvedEnvironmentHomePath ??
-    (useMacOSConfigIsolation ? undefined : isolatedHomePath);
+    macOSConfigHomePath === undefined
+      ? (resolvedHomePath ?? resolvedEnvironmentHomePath ?? isolatedHomePath)
+      : undefined;
   if (!effectiveHomePath && options?.homeDir) {
     env.HOME = options.homeDir;
   }
+  const systemHomePath = options?.homeDir ?? env.HOME ?? homedir();
   // An explicit provider home or environment selects a distinct account
   // boundary. Remove account-scoped ambient values first, then overlay only
   // values deliberately supplied by the selected instance.
-  if (effectiveHomePath || isolatedHomePath || selectedEnvironment !== undefined) {
+  if (effectiveHomePath || macOSConfigHomePath || selectedEnvironment !== undefined) {
     for (const key of Object.keys(env)) {
       if (
         isClaudeAccountIsolationEnvKey(key) ||
@@ -149,11 +156,12 @@ export function buildClaudeInstanceProcessEnv(
   if (selectedEnvironment) {
     Object.assign(env, selectedEnvironment);
   }
-  if (useMacOSConfigIsolation) {
+  if (macOSConfigHomePath) {
     // Keep the system Keychain reachable, retaining existing account files in place.
-    env.HOME = options?.homeDir ?? env.HOME ?? homedir();
+    env.HOME = systemHomePath;
     env.CLAUDE_CONFIG_DIR =
-      selectedEnvironment?.CLAUDE_CONFIG_DIR?.trim() || NodePath.join(isolatedHomePath, ".claude");
+      selectedEnvironment?.CLAUDE_CONFIG_DIR?.trim() ||
+      NodePath.join(macOSConfigHomePath, ".claude");
     env.CLAUDE_SECURESTORAGE_CONFIG_DIR =
       selectedEnvironment?.CLAUDE_SECURESTORAGE_CONFIG_DIR?.trim() || env.CLAUDE_CONFIG_DIR;
   }

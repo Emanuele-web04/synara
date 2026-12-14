@@ -86,11 +86,11 @@ whole number of milliseconds. Unset or invalid values use the 30-minute default.
 Set it to `0` to disable the sweep.
 
 The separate runtime idle timer still uses `SYNARA_PROVIDER_RUNTIME_IDLE_STOP_MS`
-and defaults to 90 seconds. To turn off both idle cleanup mechanisms, set both
+and defaults to 5 minutes. To turn off both idle cleanup mechanisms, set both
 environment variables to `0` before starting the server. Idle provider processes
 can then continue to hold memory until they stop for another reason.
 
-At most one idle provider process stays warm (`SYNARA_MAX_IDLE_PROVIDER_RUNTIMES`);
+At most two idle provider processes stay warm (`SYNARA_MAX_IDLE_PROVIDER_RUNTIMES`);
 the oldest idle one stops when another becomes idle. A process that has just
 started and has not run a turn yet is exempt for 30 seconds, so a batch of new
 threads is not restarted while each waits for its first turn. When that grace
@@ -228,9 +228,10 @@ remain visible when the provider supplies no turn ID. Routine approved Guardian 
 quiet, and credential values in warning messages and details are redacted before storage.
 These warnings do not fail the session or create operational diagnostic incidents.
 
-Runtime events are journaled before live subscribers receive them. Codex and Claude can combine
-contiguous assistant-text deltas into one durable event, with a 25 ms admission window, at most
-32 KiB of UTF-8 text and 256 source events. A different thread, turn, item, stream kind, or
+Runtime events are journaled before live subscribers receive them. All built-in adapters can combine
+contiguous assistant-text deltas into one durable event. The first batch uses only text already
+available from the adapter. Later batches can wait up to 40 ms for more text. Each batch
+is limited to 32 KiB of UTF-8 text and 256 source events. A different thread, turn, item, stream kind, or
 metadata ends the batch. Tools, reasoning, terminal events and errors flush preceding text
 immediately. Native interruption and session teardown begin before waiting for text persistence.
 Session teardown and the text drain run concurrently under the old lifecycle generation;
@@ -244,16 +245,23 @@ retryable or explicitly uncertain rather than being acknowledged as a successful
 If the initial target cannot be saved, Stop is rejected before any adapter call; a new explicit
 Stop may observe the current target. Interrupt-only controls for steer and goal fences preserve
 queued messages and transcript bootstrap when finishing the same receipt after a retry.
-Unknown metadata or nonempty raw payloads retain their original events.
+ACP, OpenCode and Pi omit the duplicate native payload for mapped, turn-scoped assistant
+text after native logging. The source tags and canonical routing fields remain intact.
+Unknown canonical metadata and any raw payload still present at the pump prevent batching.
 
-This optimization requires the adapter's explicit `fresh-ids-once` delivery guarantee: each
-canonical event gets a fresh local ID and comes from an owned destructive queue. Reconnection
-and resubscription never redeliver consumed canonical IDs. Codex mints those IDs around native
-notifications; Claude mints them with each event stamp. Other adapters keep each original ID.
+Batching requires the adapter's explicit `fresh-ids-once` guarantee. Each canonical event
+gets a fresh local ID. Neither the live ACP subscriptions nor the other adapters’ queues
+redeliver consumed IDs after reconnection. Adapters without this guarantee keep every event.
 A batch retains its first canonical ID and timestamp, and retries exactly the same content
 after an uncertain commit. Recovery reads the accepted journal rows with the existing ordered
 consumer cursor; a batch is never published before acceptance. Abrupt process death can lose
 text still inside the admission window, as it can lose other events not yet accepted.
+
+Conversation rollbacks and checkpoint reverts record removed turn IDs in the thread history.
+Queued or replayed assistant text and completions for those turns cannot recreate a reply.
+The journal cursor still advances, and recovery drops the removed turns from open-turn replay.
+Late output for retained turns continues to follow the normal finalization rules. Older history
+without recorded turn IDs and output without a turn ID cannot be matched by this check.
 
 Checkpoint capture and undo remain ordered for tasks sharing the same physical workspace.
 Slow Git work in one workspace leaves other workspaces free to progress. Recovery preserves
@@ -679,7 +687,7 @@ the rejection of stale tool requests. It still reloads the native conversation a
 If additional native threads remain loaded, native unloading or resume cannot be verified, or
 a turn was interrupted, failed, or aborted for inactivity, Synara uses the full process-restart
 recovery path. You can continue in the same task. Idle provider processes still shut down after
-90 seconds by default.
+5 minutes by default.
 
 Codex runtime preparation preserves an unchanged private configuration file so repeated
 session starts do not generate unnecessary config-change notifications. Changed content,
@@ -1013,11 +1021,16 @@ report in the background with the selected account, using the sign-in already ma
 
 On macOS, managed Claude accounts keep the system home and username for Keychain access.
 Separate `CLAUDE_CONFIG_DIR` and `CLAUDE_SECURESTORAGE_CONFIG_DIR` values isolate each account;
-login, chats, health checks, and usage use the same resolved account directories. Explicit home
-overrides remain supported, but a private home can select a different macOS Keychain. Prefer the
-system home with separate config and secure-storage directories. Existing credential files are
-left in place. If an older sign-in saved credentials under `unknown` or in a private Keychain,
-sign in again from the account settings; Synara does not copy or delete Keychain entries.
+login, chats, health checks, and usage use the same resolved account directories. A Claude home
+path, including the default account's, keeps the system home on macOS and uses `<home>/.claude` as
+both directories, so that account has a Keychain sign-in of its own instead of sharing the `claude`
+login used in a terminal. Its sessions stay in `<home>/.claude`, and a sign-in previously saved
+there as a file keeps working; Claude reads that account's `.claude.json` from the same directory.
+A `HOME` set in an account's environment variables still replaces the home and can select a
+different macOS Keychain. Prefer a home path or separate config and secure-storage directories.
+Existing credential files are left in place. If an older sign-in saved credentials under `unknown`
+or in a private Keychain, sign in again from the account settings; Synara does not copy or
+delete Keychain entries.
 
 Claude's account status says **Signed in locally** when the CLI reports stored authentication.
 This is not a guarantee that Anthropic will accept the next request. Usage authentication errors

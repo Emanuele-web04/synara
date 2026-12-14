@@ -269,6 +269,37 @@ export type GrantRequest = typeof GrantRequest.Type;
 export const GrantResponse = Schema.Struct({ grant: JwtString });
 export type GrantResponse = typeof GrantResponse.Type;
 
+export const BatchGrantRequest = Schema.Struct({
+  deviceJkt: Jkt,
+  hostIds: Schema.Array(TrimmedNonEmptyString).check(Schema.isMinLength(1), Schema.isMaxLength(16)),
+});
+export type BatchGrantRequest = typeof BatchGrantRequest.Type;
+
+export const BatchGrantHostResult = Schema.Union([
+  Schema.Struct({
+    ok: Schema.Literal(true),
+    grant: JwtString,
+    environmentId: TrimmedNonEmptyString,
+    endpoints: Schema.Array(
+      Schema.Struct({
+        transport: TrimmedNonEmptyString,
+        url: TrimmedNonEmptyString,
+      }),
+    ),
+  }),
+  Schema.Struct({
+    ok: Schema.Literal(false),
+    status: Schema.Int,
+    error: TrimmedNonEmptyString,
+  }),
+]);
+export type BatchGrantHostResult = typeof BatchGrantHostResult.Type;
+
+export const BatchGrantResponse = Schema.Struct({
+  results: Schema.Record(Schema.String, BatchGrantHostResult),
+});
+export type BatchGrantResponse = typeof BatchGrantResponse.Type;
+
 export const HostAuthorizationSnapshot = Schema.Struct({
   discoverable: Schema.Boolean,
   ownerUserId: TrimmedNonEmptyString,

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { ARTIFACT_MAX_HTML_BYTES, type ArtifactSource } from "@synara/contracts";
 
 // In production this module is a lazy server chunk with the prebuilt React runtime.
@@ -9,8 +10,26 @@ async function reactRuntime() {
   return (runtime ??= (await import("../scripts/buildArtifactReact.ts")).buildArtifactReact());
 }
 
+const RENDERED_JSX_CACHE_MAX_ENTRIES = 32;
+const renderedJsxCache = new Map<string, string>();
+
+function rememberRenderedJsx(key: string, html: string): void {
+  renderedJsxCache.delete(key);
+  renderedJsxCache.set(key, html);
+  if (renderedJsxCache.size > RENDERED_JSX_CACHE_MAX_ENTRIES) {
+    const oldest = renderedJsxCache.keys().next();
+    if (!oldest.done) renderedJsxCache.delete(oldest.value);
+  }
+}
+
 export async function renderArtifact(draft: ArtifactSource): Promise<string> {
   if (draft.language === "html") return draft.source;
+  const cacheKey = createHash("sha256").update(draft.source).digest("hex");
+  const cached = renderedJsxCache.get(cacheKey);
+  if (cached !== undefined) {
+    rememberRenderedJsx(cacheKey, cached);
+    return cached;
+  }
   // Transpile a single script as data. Never load, typecheck, resolve imports
   // from, or execute a user project in the host process.
   const ts = await import("typescript");
@@ -33,5 +52,6 @@ ReactDOM.createRoot(document.getElementById("root")).render(React.createElement(
 </script>`;
   if (Buffer.byteLength(html) > ARTIFACT_MAX_HTML_BYTES)
     throw new Error("The generated page is too large. Simplify the component.");
+  rememberRenderedJsx(cacheKey, html);
   return html;
 }

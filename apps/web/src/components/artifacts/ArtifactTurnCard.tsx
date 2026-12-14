@@ -22,6 +22,8 @@ interface ArtifactTurnCardProps {
   threadId: ThreadId;
   visual: InlineVisualActivityPayload;
   artifactId: string;
+  /** Embedded chats can reveal the thread hosting the dock when the user opens a card. */
+  onOpenPane?: () => void;
 }
 
 export function ArtifactTurnCard(props: ArtifactTurnCardProps) {
@@ -36,11 +38,15 @@ function OwnedArtifactTurnCard({
   visual,
   artifactId,
   ownerScope,
+  onOpenPane,
 }: ArtifactTurnCardProps & { ownerScope: string | undefined }) {
   const { t } = useTranslation();
   const latest = useStore((state) => latestArtifact(state, threadId, artifactId, ownerScope));
   const site = latest ?? visual;
-  const open = () => openArtifactPane(threadId, artifactId);
+  const open = () => {
+    openArtifactPane(threadId, artifactId);
+    onOpenPane?.();
+  };
   const host = useRef<HTMLDivElement>(null);
   // Only mount a sandbox and refresh link status for cards near the viewport.
   const [visible, setVisible] = useState(typeof IntersectionObserver === "undefined");

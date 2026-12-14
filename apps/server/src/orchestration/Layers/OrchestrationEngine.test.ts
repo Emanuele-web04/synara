@@ -100,6 +100,7 @@ const makeThreadEventReadMethods = (
   events: ReadonlyArray<OrchestrationEvent>,
 ): Pick<
   OrchestrationEventStoreShape,
+  | "hasCompleteShellReplaySuffix"
   | "getThreadHighWaterSequence"
   | "getThreadTitleHighWaterSequence"
   | "hasThreadStopAfter"
@@ -107,6 +108,7 @@ const makeThreadEventReadMethods = (
   | "readThreadEvents"
   | "readThreadEventsFromSequence"
 > => ({
+  hasCompleteShellReplaySuffix: () => Effect.die("shell replay is unused by this harness"),
   getThreadHighWaterSequence: (threadId) =>
     Effect.succeed(
       events
@@ -1811,6 +1813,31 @@ describe("OrchestrationEngine", () => {
     );
 
     await system.run(system.engine.quiesce);
+    const lateMessageId = MessageId.makeUnsafe("message-quiesce-late-native-output");
+    await system.run(
+      system.engine.dispatch({
+        type: "thread.message.assistant.delta",
+        commandId: CommandId.makeUnsafe("provider:quiesce-late-chunk"),
+        threadId,
+        messageId: lateMessageId,
+        delta: "Late native output",
+        createdAt,
+      }),
+    );
+    await system.run(
+      system.engine.dispatch({
+        type: "thread.message.assistant.complete",
+        commandId: CommandId.makeUnsafe("provider:quiesce-late-completion"),
+        threadId,
+        messageId: lateMessageId,
+        createdAt,
+      }),
+    );
+    const lateEvents = Array.from(await system.run(Stream.runCollect(system.engine.readEvents(0))));
+    expect(
+      lateEvents.findLast((event) => event.type === "thread.message-sent")?.payload,
+    ).toMatchObject({ text: "Late native output", streaming: false });
+
     const diagnostic = {
       type: "thread.activity.append",
       commandId: CommandId.makeUnsafe("cmd-engine-quiesce-diagnostic"),
@@ -4360,6 +4387,23 @@ describe("OrchestrationEngine", () => {
         expect(resume).toMatchObject({
           type: "thread.goal-continuation-requested",
           payload: { sourceTurnId: turnIds[0] },
+        });
+
+        const lateText = (turnId: TurnId) =>
+          dispatch({
+            type: "thread.message.assistant.delta",
+            commandId: CommandId.makeUnsafe(`late-${turnId}`),
+            threadId,
+            turnId,
+            messageId: asMessageId(`answer-${turnId}`),
+            delta: "late",
+            createdAt: rewindAt,
+          });
+        await expect(lateText(turnIds[1]!)).rejects.toMatchObject({
+          _tag: "OrchestrationTurnRemovedError",
+        });
+        await expect(lateText(turnIds[0]!)).resolves.toMatchObject({
+          sequence: expect.any(Number),
         });
 
         if (responseThreadId !== threadId) {

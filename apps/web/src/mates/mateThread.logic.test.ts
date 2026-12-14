@@ -80,6 +80,53 @@ const task = (overrides: Partial<HubWorkItem>): HubWorkItem =>
   });
 
 describe("buildMateThreadRows", () => {
+  const artifact = {
+    format: "artifact",
+    artifactId: "a".repeat(32),
+    artifactOwnerScope: "b".repeat(64),
+    visualId: "vis_" + "1".repeat(32),
+    title: "Report",
+    height: 320,
+    sha256: "a".repeat(64),
+    byteLength: 42,
+  } as const;
+  const turnId = TurnId.makeUnsafe("publish");
+  const fence = ["```synara-visual", artifact.visualId, "```"].join("\n");
+
+  it("embeds an artifact only in its publishing reply, without a second card", () => {
+    const rows = buildMateThreadRows({
+      entries: [
+        message("u", "user", 0, fence, { turnId }),
+        work("site", 1, { turnId, inlineVisual: artifact }),
+        message("a", "assistant", 2, fence, { turnId }),
+        message("later", "assistant", 3, fence, { turnId: TurnId.makeUnsafe("other") }),
+      ],
+      tasks: [],
+    });
+    expect(rows.filter((row) => row.kind === "artifact")).toHaveLength(0);
+    expect(rows.filter((row) => row.kind === "message").map((row) => row.artifacts)).toEqual([
+      undefined,
+      [artifact],
+      undefined,
+    ]);
+  });
+
+  it("keeps a settled artifact without a fence and waits for a running turn's reply", () => {
+    const entries = [
+      work("site", 1, { turnId, inlineVisual: artifact }),
+      work("tool", 2, {}),
+      message("a", "assistant", 3, "Ready", { turnId }),
+    ];
+    expect(
+      buildMateThreadRows({ entries, tasks: [], activeTurnId: turnId }).map((row) => row.kind),
+    ).toEqual(["separator", "message"]);
+    expect(buildMateThreadRows({ entries, tasks: [] }).map((row) => row.kind)).toEqual([
+      "separator",
+      "artifact",
+      "message",
+    ]);
+  });
+
   it("opens with a date, groups each side within five minutes and splits after an hour", () => {
     const rows = buildMateThreadRows({
       entries: [

@@ -188,7 +188,9 @@
   }
 
   /* Inline visual blocks: the same data tokens agent HTML pages get (inlineVisual.ts), so a
-     native chart and a page chart read alike. Series 2-6 are set inline per appearance. */
+     native chart and a page chart read alike. Series 2-6 are set inline per appearance.
+     --visual-inset is the panel's side padding, which tables and strips reach through to
+     run edge to edge. */
   .inline-visual-blocks {
     --chart-accent: var(--info);
     --series-1: var(--chart-accent);
@@ -196,6 +198,102 @@
     --chart-grid: color-mix(in srgb, var(--foreground) 8%, transparent);
     --rule: color-mix(in srgb, var(--foreground) 11%, transparent);
     --surface: color-mix(in srgb, var(--foreground) 3%, var(--background));
+    --visual-inset: 1rem;
+  }
+  @container visual (width >= 28rem) {
+    .inline-visual-panel {
+      --visual-inset: 1.25rem;
+    }
+  }
+
+  /* Stat cells: one strip split by the app's hairlines (the 1px gaps show the border color
+     behind the cells). Columns are chosen by cell count and the visual's width so no row is
+     left with a lone cell (an odd last cell widens instead). --stat-per-row sizes the
+     figures to the cell, between 1.2x and 1.45x the chat size from Settings. */
+  .inline-visual-stats {
+    --stat-per-row: 1;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1px;
+    background: var(--color-border);
+  }
+  .inline-visual-stats > * {
+    background: var(--background);
+  }
+  .inline-visual-stat-value {
+    font-size: clamp(
+      calc(var(--app-font-size-chat) * 1.2),
+      calc(100cqi / var(--stat-per-row) * 0.1),
+      calc(var(--app-font-size-chat) * 1.45)
+    );
+    line-height: 1.15;
+  }
+  /* The lead figure: one number set large above the rest. */
+  .inline-visual-lead-value {
+    font-size: clamp(
+      calc(var(--app-font-size-chat) * 2),
+      8cqi,
+      calc(var(--app-font-size-chat) * 2.6)
+    );
+    line-height: 1.05;
+    letter-spacing: -0.03em;
+  }
+  @container visual (width >= 20rem) {
+    .inline-visual-stats:not([data-count="1"]) {
+      --stat-per-row: 2;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .inline-visual-stats:is([data-count="3"], [data-count="5"]) > :last-child {
+      grid-column: span 2;
+    }
+  }
+  @container visual (width >= 32rem) {
+    .inline-visual-stats:is([data-count="3"], [data-count="6"]) {
+      --stat-per-row: 3;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    .inline-visual-stats[data-count="3"] > :last-child {
+      grid-column: auto;
+    }
+    /* Five cells: three above two wider ones. */
+    .inline-visual-stats[data-count="5"] {
+      --stat-per-row: 3;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+    }
+    .inline-visual-stats[data-count="5"] > * {
+      grid-column: span 2;
+    }
+    .inline-visual-stats[data-count="5"] > :nth-child(n + 4) {
+      grid-column: span 3;
+    }
+  }
+  @container visual (width >= 42rem) {
+    .inline-visual-stats[data-count="4"] {
+      --stat-per-row: 4;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+  }
+
+  /* Compared options sit side by side once each keeps a readable width. */
+  .inline-visual-compare {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.625rem;
+  }
+  @container visual (width >= 28rem) {
+    .inline-visual-compare:is([data-count="2"], [data-count="4"]) {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  @container visual (width >= 36rem) {
+    .inline-visual-compare[data-count="3"] {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+  }
+  @container visual (width >= 48rem) {
+    .inline-visual-compare[data-count="4"] {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
   }
 
   .sidebar-icon-button {
@@ -1184,7 +1282,7 @@ input {
    thumb in/out smoothly while scrolling or hovering the scrollbar edge/thumb. */
 @property --chat-scrollbar-alpha {
   syntax: "<number>";
-  inherits: true;
+  inherits: false;
   initial-value: 0;
 }
 
@@ -3759,11 +3857,17 @@ diffs-container {
 
 /* In native fullscreen, center the sidebar toggle (size-7, sm:size-6) over the
    rail regardless of whether the strip or the route header provides its anchor. */
-:root[data-runtime="electron"][data-macos-fullscreen] [data-sidebar-leading-rail] {
+:root[data-runtime="electron"][data-macos-fullscreen]
+  :is([data-sidebar-leading-rail], [data-sidebar-leading-space]) {
   --fullscreen-leading-controls-x: calc((var(--app-rail-width) - 1.75rem) / 2);
   @media (width >= 40rem) {
     --fullscreen-leading-controls-x: calc((var(--app-rail-width) - 1.5rem) / 2);
   }
+}
+
+/* A covering header reserves just the part of the controls extending past the rail. */
+:root[data-runtime="electron"][data-macos-fullscreen] [data-sidebar-leading-space] {
+  margin-left: calc(var(--fullscreen-leading-controls-x) - var(--app-rail-width));
 }
 
 /* In macOS fullscreen the collapsed header starts after the rail, but the leading
@@ -3831,6 +3935,35 @@ diffs-container {
 .pull-request-prose h3,
 .pull-request-prose h4 {
   font-size: var(--app-font-size-ui-lg, 13px);
+}
+/* The code review page's description reads as a document, not a message: its headings step
+   up to section titles over the same body size, and inline code sits on a visible chip. The
+   sizes ride the UI font setting like the rest of the prose. */
+.pull-request-prose--page {
+  line-height: 1.6;
+}
+.pull-request-prose--page h1,
+.pull-request-prose--page h2 {
+  margin-top: 1.75rem;
+  letter-spacing: -0.01em;
+  line-height: 1.25;
+}
+.pull-request-prose--page h1 {
+  font-size: calc(var(--app-font-size-ui-lg, 13px) * 1.7);
+}
+.pull-request-prose--page h2 {
+  font-size: calc(var(--app-font-size-ui-lg, 13px) * 1.55);
+}
+.pull-request-prose--page h3 {
+  font-size: calc(var(--app-font-size-ui-lg, 13px) * 1.25);
+}
+.pull-request-prose--page h4 {
+  font-size: calc(var(--app-font-size-ui-lg, 13px) * 1.1);
+}
+.pull-request-prose--page :not(pre) > code {
+  border-radius: 0.375rem;
+  background: color-mix(in srgb, var(--foreground) 8%, transparent);
+  padding: 0.125rem 0.4rem;
 }
 
 .chat-composer-surface-banner,

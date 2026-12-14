@@ -263,7 +263,12 @@ export function useChatComposerCommands({
         });
         return;
       }
-      if (item.type === "plugin" || item.type === "thread" || item.type === "connector") {
+      if (
+        item.type === "plugin" ||
+        item.type === "thread" ||
+        item.type === "connector" ||
+        item.type === "mate"
+      ) {
         applyComposerTriggerReplacement({
           snapshot,
           trigger,

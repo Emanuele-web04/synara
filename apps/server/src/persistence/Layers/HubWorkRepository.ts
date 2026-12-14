@@ -62,11 +62,26 @@ export const makeHubWorkRepository = Effect.gen(function* () {
               COALESCE(json_extract(config.limits_json, '$.maxConcurrentWorkers'), ${HUB_MAX_CONCURRENT_WORKERS})
             )
             -- SynMate: mates also share one cap across every mate (Settings → Mates → Parallel tasks).
+            -- Count legacy untracked mate workers the same way the per-Hub cap above does.
             AND (
               NOT EXISTS (SELECT 1 FROM mate_profiles mate WHERE mate.project_id = queued.project_id)
-              OR (SELECT COUNT(*) FROM project_agent_work_items held
+              OR (
+                  (SELECT COUNT(*) FROM project_agent_work_items held
                     JOIN mate_profiles held_mate ON held_mate.project_id = held.project_id
                     WHERE held.slot_held = 1)
+                  + (SELECT COUNT(*) FROM (
+                      SELECT t.assigned_thread_id AS thread_id FROM project_agent_tasks t
+                        JOIN mate_profiles mp ON mp.project_id = t.project_id
+                        WHERE t.status = 'running' AND t.archived_at IS NULL
+                          AND t.assigned_thread_id IS NOT NULL
+                      UNION
+                      SELECT w.thread_id FROM project_agent_managed_workers w
+                        JOIN mate_profiles mp ON mp.project_id = w.project_id
+                        WHERE w.settled_at IS NULL
+                    ) legacy_mates WHERE NOT EXISTS (
+                      SELECT 1 FROM project_agent_work_items tracked WHERE tracked.worker_thread_id = legacy_mates.thread_id
+                    ))
+                )
                 < MIN(${MATE_PARALLEL_TASKS_MAX}, COALESCE(
                     -- Damaged or non-integer settings fall back to the default, as the settings
                     -- read does; json_extract on malformed JSON would fail every claim instead.

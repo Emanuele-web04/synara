@@ -17,9 +17,12 @@ import { githubActorName } from "./pullRequestDetail.logic";
 export function PullRequestActorLabel({
   actor,
   className,
+  avatarClassName,
 }: {
   actor: PullRequestActor | null;
   className?: string;
+  /** Resizes the avatar where the line is larger than fine print (the detail header). */
+  avatarClassName?: string;
 }) {
   // GitHub attributes work from a deleted account to "ghost"; say the same word everywhere.
   // The display name leads, as in the list rows; the login stays in the tooltip.
@@ -27,7 +30,11 @@ export function PullRequestActorLabel({
   const name = githubActorName(actor) ?? login;
   return (
     <span className={cn("flex min-w-0 items-center gap-1.5", className)} title={login}>
-      <PullRequestAvatar actor={actor} size="sm" />
+      <PullRequestAvatar
+        actor={actor}
+        size="sm"
+        {...(avatarClassName ? { className: avatarClassName } : {})}
+      />
       <span className="truncate">{name}</span>
     </span>
   );

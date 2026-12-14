@@ -10,7 +10,6 @@ import { ProjectId, type McpConnector } from "@synara/contracts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
-import { userEvent } from "vitest/browser";
 
 import { EMPTY_MATES_DATA } from "~/mates/matesState.logic";
 import { useMatesStore } from "~/mates/matesStore";
@@ -46,8 +45,6 @@ const connector = (status: McpConnector["status"]): McpConnector => ({
   createdAt: "2026-10-14T10:00:00Z",
   updatedAt: "2026-10-14T10:00:00Z",
 });
-
-const CONNECTORS_ROUTE = { to: "/settings", search: { section: "connectors", computer: "local" } };
 
 async function renderSidebar(options: {
   readonly working: number;
@@ -92,63 +89,20 @@ describe("MatesSidebar foot", () => {
   });
 
   it.each([0, 2])(
-    "shows the Connectors row and no Stop all with %i mates working",
+    "keeps the Mates sidebar footer uncluttered with %i mates working",
     async (working) => {
-      const { screen, client } = await renderSidebar({ working, connectors: [] });
+      const { screen, client } = await renderSidebar({
+        working,
+        connectors: [connector("connected")],
+      });
       cleanup = async () => {
         await screen.unmount();
         client.clear();
       };
-      await expect.poll(() => mocks.listMcpConnectors.mock.calls.length).toBeGreaterThan(0);
-      await expect
-        .element(screen.getByRole("button", { name: "Connectors", exact: true }))
-        .toBeVisible();
       expect(screen.getByText("Stop all").query()).toBeNull();
+      expect(screen.getByText("Connectors").query()).toBeNull();
       expect(screen.getByText("MCP connected").query()).toBeNull();
+      expect(mocks.listMcpConnectors).not.toHaveBeenCalled();
     },
   );
-
-  it("says MCP connected only while a connector is connected", async () => {
-    const first = await renderSidebar({ working: 1, connectors: [connector("needs-auth")] });
-    await expect.poll(() => mocks.listMcpConnectors.mock.calls.length).toBeGreaterThan(0);
-    await expect
-      .element(first.screen.getByRole("button", { name: "Connectors", exact: true }))
-      .toBeVisible();
-    await first.screen.unmount();
-    first.client.clear();
-
-    const second = await renderSidebar({
-      working: 1,
-      connectors: [connector("unreachable"), connector("connected")],
-    });
-    cleanup = async () => {
-      await second.screen.unmount();
-      second.client.clear();
-    };
-    await expect
-      .element(second.screen.getByRole("button", { name: "MCP connected", exact: true }))
-      .toBeVisible();
-  });
-
-  it("opens Settings › Connectors on this computer from a click and from the keyboard", async () => {
-    const { screen, client } = await renderSidebar({
-      working: 0,
-      connectors: [connector("connected")],
-    });
-    cleanup = async () => {
-      await screen.unmount();
-      client.clear();
-    };
-    const row = screen.getByRole("button", { name: "MCP connected", exact: true });
-    await row.click();
-    expect(mocks.navigate).toHaveBeenLastCalledWith(CONNECTORS_ROUTE);
-
-    mocks.navigate.mockReset();
-    (row.element() as HTMLElement).focus();
-    await userEvent.keyboard("{Enter}");
-    expect(mocks.navigate).toHaveBeenLastCalledWith(CONNECTORS_ROUTE);
-    mocks.navigate.mockReset();
-    await userEvent.keyboard(" ");
-    expect(mocks.navigate).toHaveBeenLastCalledWith(CONNECTORS_ROUTE);
-  });
 });

@@ -10,7 +10,7 @@ import { Button } from "~/components/ui/button";
 import { SidePanelOverlay } from "~/components/chat/SidePanelOverlay";
 import { PROJECT_CONTEXT_PREVIEW_DOCUMENTS } from "@synara/shared/projectAgent";
 import { resolveGroupCoordinatorStatus } from "@synara/shared/groupThreadState";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { lazy, useEffect, useId, useMemo, useRef, useState } from "react";
 
 import ChatMarkdown from "~/components/ChatMarkdown";
 import { DisclosureChevron } from "~/components/ui/DisclosureChevron";
@@ -46,7 +46,7 @@ import {
   EnvironmentRow,
 } from "../environment/EnvironmentRow";
 import { HubWorkItemCards } from "../group/HubWorkItemCard";
-import { GroupSettingsDialog } from "../group/GroupSettingsDialog";
+import { MountOnFirstOpen } from "~/components/MountOnFirstOpen";
 import type { GroupSettingsSection } from "../group/groupSettingsDialog.logic";
 import {
   GroupAutomationsSection,
@@ -73,6 +73,19 @@ import {
 import { useProjectAgent } from "./useProjectAgent";
 import { useProjectAgentSummaries } from "./useProjectAgentSummaries";
 import { useTranslation } from "~/i18n";
+
+const LazyGroupSettingsDialog = lazy(() =>
+  import("../group/GroupSettingsDialog").then((module) => ({
+    default: module.GroupSettingsDialog,
+  })),
+);
+function GroupSettingsDialog(props: React.ComponentProps<typeof LazyGroupSettingsDialog>) {
+  return (
+    <MountOnFirstOpen open={props.open}>
+      <LazyGroupSettingsDialog {...props} />
+    </MountOnFirstOpen>
+  );
+}
 
 const EMPTY_SIDEBAR_THREADS: readonly SidebarThreadSummary[] = [];
 const EMPTY_GROUP_THREAD_ROWS: readonly GroupThreadRowData[] = [];
