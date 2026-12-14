@@ -18,6 +18,7 @@ import {
   CHAT_SURFACE_CONTROL_ACTIVE_CLASS_NAME,
 } from "~/components/chat/chatHeaderControls";
 import { MENU_ICON_CLASS_NAME } from "~/components/chat/composerPickerStyles";
+import { SegmentedPicker } from "~/components/SegmentedPicker";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "~/components/ui/empty";
 import { IconButton } from "~/components/ui/icon-button";
 import { MenuItem } from "~/components/ui/menu";
@@ -157,16 +158,20 @@ export function GitHubItemTabs<T extends string>({
   appearance?: "chips" | "segmented";
   className?: string;
 }) {
-  const segmented = (appearanceProp ?? "chips") === "segmented";
+  if (appearanceProp === "segmented") {
+    return (
+      <SegmentedPicker
+        value={value}
+        options={tabs}
+        onValueChange={onChange}
+        ariaLabel={label}
+        variant="inline"
+        className={cn("@max-[46rem]/topbar:[&>button]:px-2.5", className)}
+      />
+    );
+  }
   return (
-    <nav
-      className={cn(
-        "flex min-w-0 items-center gap-0.5",
-        segmented && cn("rounded-full p-0.5", TOP_BAR_TRACK_CLASS_NAME),
-        className,
-      )}
-      aria-label={label}
-    >
+    <nav className={cn("flex min-w-0 items-center gap-0.5", className)} aria-label={label}>
       {tabs.map((tab) => {
         const active = value === tab.value;
         return (
@@ -177,18 +182,9 @@ export function GitHubItemTabs<T extends string>({
             onClick={() => onChange(tab.value)}
             className={cn(
               "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
-              segmented
-                ? cn(
-                    "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-3 text-ui whitespace-nowrap transition-colors @max-[46rem]/topbar:px-2.5",
-                    active
-                      ? "bg-white text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.12)] dark:bg-foreground/7 dark:shadow-none"
-                      : "text-muted-foreground hover:text-foreground",
-                  )
-                : cn(
-                    CHAT_SURFACE_CHIP_CLASS_NAME,
-                    "inline-flex items-center px-2.5 @max-[46rem]/topbar:px-2",
-                    active && CHAT_SURFACE_CONTROL_ACTIVE_CLASS_NAME,
-                  ),
+              CHAT_SURFACE_CHIP_CLASS_NAME,
+              "inline-flex items-center px-2.5 @max-[46rem]/topbar:px-2",
+              active && CHAT_SURFACE_CONTROL_ACTIVE_CLASS_NAME,
             )}
           >
             {tab.label}

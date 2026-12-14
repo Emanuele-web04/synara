@@ -592,7 +592,7 @@ describe("GitHubInbox selection", () => {
     expect(api.openExternal).toHaveBeenCalledWith("https://github.com/acme/widgets/issues/42");
 
     // The same tab row as a pull request: Summary, then the issue's Timeline.
-    await page.getByRole("button", { name: "Timeline" }).click();
+    await page.getByRole("radio", { name: "Timeline" }).click();
     await expect.element(page.getByText(/opened this issue/)).toBeVisible();
   });
 
@@ -605,7 +605,7 @@ describe("GitHubInbox selection", () => {
 
     await expect.element(page.getByRole("heading", { name: "Fix login redirect" })).toBeVisible();
     await expect.element(page.getByText("widgets #41")).toBeVisible();
-    await expect.element(page.getByRole("button", { name: "Summary" })).toBeVisible();
+    await expect.element(page.getByRole("radio", { name: "Summary" })).toBeVisible();
     expect(api.pullRequestDetail).toHaveBeenCalledWith(
       expect.objectContaining({
         projectId: projectA,
@@ -613,6 +613,44 @@ describe("GitHubInbox selection", () => {
         number: 41,
       }),
     );
+  });
+
+  it("switches PR detail tabs with the keyboard while keeping the diff stats visible", async () => {
+    await mount({
+      selectedProjectId: projectA,
+      selectedRepo: "acme/widgets",
+      number: 41,
+    });
+
+    const tabs = page.getByRole("radiogroup", { name: "Pull request detail tabs" });
+    const summary = tabs.getByRole("radio", { name: "Summary" });
+    const changes = tabs.getByRole("radio", { name: /^Changes/ });
+    const timeline = tabs.getByRole("radio", { name: "Timeline" });
+    await expect.element(summary).toHaveAttribute("aria-checked", "true");
+    await expect.element(summary).toHaveAttribute("tabindex", "0");
+    await expect.element(changes).toHaveAttribute("tabindex", "-1");
+    await expect.element(changes.getByText("+12", { exact: true })).toBeVisible();
+    await expect.element(changes.getByText("-3", { exact: true })).toBeVisible();
+
+    (summary.element() as HTMLElement).focus();
+    await userEvent.keyboard("{ArrowRight}");
+    await expect.element(changes).toHaveFocus();
+    await expect.element(changes).toHaveAttribute("aria-checked", "true");
+    await expect.element(changes).toHaveAttribute("tabindex", "0");
+    await expect.element(summary).toHaveAttribute("tabindex", "-1");
+
+    await userEvent.keyboard("{ArrowRight}");
+    await expect.element(timeline).toHaveFocus();
+    await expect.element(timeline).toHaveAttribute("aria-checked", "true");
+    await expect.element(changes.getByText("+12", { exact: true })).toBeVisible();
+    await expect.element(changes.getByText("-3", { exact: true })).toBeVisible();
+
+    await userEvent.keyboard("{ArrowRight}");
+    await expect.element(summary).toHaveFocus();
+    await expect.element(summary).toHaveAttribute("aria-checked", "true");
+    await userEvent.keyboard("{ArrowLeft}");
+    await expect.element(timeline).toHaveFocus();
+    await expect.element(timeline).toHaveAttribute("aria-checked", "true");
   });
 
   it("returns focus to the row after going back on a narrow window", async () => {
