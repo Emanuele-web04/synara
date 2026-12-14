@@ -11,9 +11,15 @@ import {
   useWorkspaceSidebarControls,
 } from "../components/hosts/WorkspacePanels";
 import { RemoteThreadHandoffProvider } from "../components/hosts/RemoteThreadHandoffDialog";
-import type { ResolvedKeybindingsConfig } from "@synara/contracts";
+import { ThreadId, type ResolvedKeybindingsConfig } from "@synara/contracts";
 import { useQuery } from "@tanstack/react-query";
-import { Outlet, createFileRoute, useLocation, useNavigate } from "@tanstack/react-router";
+import {
+  Outlet,
+  createFileRoute,
+  useLocation,
+  useMatch,
+  useNavigate,
+} from "@tanstack/react-router";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChatShell } from "../components/ChatShell";
 
@@ -23,7 +29,7 @@ import {
   resolveAppNavigationState,
 } from "../appNavigation";
 import { AppRailSlotProvider } from "../components/AppRail";
-import { AppShellTopStrip } from "../components/AppShellTopStrip";
+import { AppShellFullWidthTopBar, AppShellTopStrip } from "../components/AppShellTopStrip";
 import { SidebarLeadingControlsDock } from "../components/SidebarHeaderNavigationControls";
 import { resolveSelectableProviderInstanceId, useAppSettings } from "../appSettings";
 import { RecentViewSwitcher } from "../components/RecentViewSwitcher";
@@ -38,6 +44,7 @@ import { useIsMobile } from "../hooks/useMediaQuery";
 import { useHandleNewGroupChat } from "../hooks/useHandleNewGroupChat";
 import { useTemporaryThreadLifecycle } from "../hooks/useTemporaryThreadLifecycle";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
+import { useStableCallback } from "../hooks/useStableCallback";
 import { useRecentViewSwitcher } from "../hooks/useRecentViewSwitcher";
 import { useLatestProjectStore } from "../latestProjectStore";
 import {
@@ -52,6 +59,7 @@ import { isTerminalFocused } from "../lib/terminalFocus";
 import { serverConfigQueryOptions } from "../lib/serverReactQuery";
 import { startFreshChatForActiveSurface } from "../lib/startContainerChat";
 import { resolveGroupChatTargetProjectId } from "../components/SidebarGroupsSurface.logic";
+import { isHomeChatContainerProject } from "../lib/chatProjects";
 import { isGroupContainerProject } from "../lib/groupProjects";
 import { isOrdinarySpaceProject } from "../lib/spaces";
 import {
@@ -60,6 +68,8 @@ import {
   resolveShortcutCommand,
 } from "../keybindings";
 import { isModelPickerShortcutScopeActive } from "../components/chat/ComposerModelPicker.logic";
+import { useComposerDraftStore } from "../composerDraftStore";
+import { useCreateProjectDialogStore } from "../createProjectDialogStore";
 import { useStore } from "../store";
 import { createProjectLastActivityAtSelector } from "../storeSelectors";
 import { useSpacesUiStore } from "../spacesUiStore";
@@ -628,6 +638,30 @@ function ChatRouteGlobalShortcuts() {
 
 function ChatRouteLayout() {
   const workspaceSidebarControls = useWorkspaceSidebarControls();
+  const { settings } = useAppSettings();
+  const serverConfigQuery = useQuery(serverConfigQueryOptions());
+  const keybindings = serverConfigQuery.data?.keybindings ?? EMPTY_KEYBINDINGS;
+  const threadMatch = useMatch({ from: "/_chat/$threadId", shouldThrow: false });
+  const routeThreadIdParam = threadMatch?.params.threadId;
+  const activeRouteThreadId =
+    typeof routeThreadIdParam === "string" ? ThreadId.makeUnsafe(routeThreadIdParam) : null;
+  const { handleNewThread, projects: shellProjects } = useHandleNewThread();
+  const activeTopBarThreadProjectId = useStore((state) =>
+    activeRouteThreadId
+      ? (state.sidebarThreadSummaryById[activeRouteThreadId]?.projectId ?? null)
+      : null,
+  );
+  const activeTopBarDraftProjectId = useComposerDraftStore((state) =>
+    activeRouteThreadId
+      ? (state.draftThreadsByThreadId[activeRouteThreadId]?.projectId ?? null)
+      : null,
+  );
+  const activeTopBarProjectId = activeTopBarThreadProjectId ?? activeTopBarDraftProjectId;
+  const activeTopBarProject = activeTopBarProjectId
+    ? (shellProjects.find((project) => project.id === activeTopBarProjectId) ?? null)
+    : null;
+  const homeDir = useWorkspacePathsStore((state) => state.homeDir);
+  const chatWorkspaceRoot = useWorkspacePathsStore((state) => state.chatWorkspaceRoot);
   const isEditorView = useLocation({
     select: (location) => (location.search as { view?: unknown }).view === "editor",
   });
@@ -641,6 +675,44 @@ function ChatRouteLayout() {
   const selectRailPanelItem = useRailShellStore((store) => store.selectPanelItem);
   const railHidesPanel = !railItemShowsPanel(railActiveItem);
   const resolvedSidebarOpen = isEditorView || railHidesPanel ? false : sidebarOpen;
+  const fullWidthTopBar = settings.showOpenThreadTabs && !isMobile;
+  const onNewThreadFromTopBar = useStableCallback(() => {
+    const state = useStore.getState();
+    if (!state.threadsHydrated) return;
+    const activeThreadProjectId = activeRouteThreadId
+      ? (state.sidebarThreadSummaryById[activeRouteThreadId]?.projectId ??
+        useComposerDraftStore.getState().draftThreadsByThreadId[activeRouteThreadId]?.projectId ??
+        null)
+      : null;
+    const spaceId = useSpacesUiStore.getState().activeSpaceId;
+    const projects = state.projects.filter(
+      (project) =>
+        (project.spaceId ?? null) === spaceId &&
+        isOrdinarySpaceProject(project, useWorkspacePathsStore.getState()),
+    );
+    const currentProjectId = projects.find((project) => project.id === activeThreadProjectId)?.id;
+    const targetProjectId =
+      currentProjectId ??
+      resolveLatestProjectTargetIdWithFallback(
+        projects,
+        useLatestProjectStore.getState().latestProjectId,
+        createProjectLastActivityAtSelector()(state),
+      );
+    if (!targetProjectId) {
+      useCreateProjectDialogStore.getState().setOpen(true);
+      return;
+    }
+    void handleNewThread(targetProjectId);
+  });
+  // Keep the strip's old workspace scope now that it lives in the shell: a Hub (or a
+  // thread whose container has not hydrated) has no ordinary project for `+` to inherit,
+  // while routes outside a thread keep the shell's latest-project fallback.
+  const onNewThreadTopBar =
+    activeRouteThreadId === null ||
+    activeTopBarProject?.kind === "project" ||
+    isHomeChatContainerProject(activeTopBarProject, { homeDir, chatWorkspaceRoot })
+      ? onNewThreadFromTopBar
+      : null;
   // Toggling the panel open on a full-width route brings back the current panel item.
   const handleSidebarOpenChange = useCallback(
     (open: boolean) => {
@@ -682,8 +754,11 @@ function ChatRouteLayout() {
   // would have gotten inside <Sidebar> (otherwise dragging to resize stops working).
   // `data-sidebar-side` on the provider selects the seam geometry.
   const mainContentShell = (
-    <div ref={setRouteColumn} className="relative flex h-svh min-h-0 min-w-0 flex-1">
-      <div aria-hidden className="app-rail-header-divider" />
+    <div
+      ref={setRouteColumn}
+      className={cn("relative flex min-h-0 min-w-0 flex-1", fullWidthTopBar ? "h-full" : "h-svh")}
+    >
+      {fullWidthTopBar ? null : <div aria-hidden className="app-rail-header-divider" />}
       {isEditorView ? null : (
         <SidebarInstanceProvider side="left" resizable={THREAD_SIDEBAR_RESIZABLE}>
           <SidebarRail placement="content-seam" />
@@ -711,28 +786,51 @@ function ChatRouteLayout() {
   // The panel's wrapper is its fixed container's containing block (paint containment), so
   // the existing <Sidebar> offcanvas slide and resize run unchanged below the strip and are
   // clipped at the rail. The strip height reaches CSS as a variable (see index.css).
+  //
+  // Both shell modes keep the route column as the same child of the same outer wrappers:
+  // the full-width top bar and the rail strip are conditional children at stable positions,
+  // and the shared row below them never changes type. Switching modes (the tabs setting, or
+  // resizing across the mobile breakpoint) therefore swaps chrome in place instead of
+  // unmounting the outlet — a remount would drop transcript scroll, composer focus, and
+  // every per-thread surface state along the way. The dock wraps both modes for the same
+  // reason; it stays inert under the full-width top bar because no leading-controls anchor
+  // registers there (the shell bar owns the cluster).
   return (
-    <ChatShell defaultOpen open={resolvedSidebarOpen} onOpenChange={handleSidebarOpenChange}>
+    <ChatShell
+      defaultOpen
+      open={resolvedSidebarOpen}
+      onOpenChange={handleSidebarOpenChange}
+      fullWidthTopBar={fullWidthTopBar}
+    >
       <ThreadRetentionMaintenanceToast />
       <ChatRouteGlobalShortcuts />
       <AppRailSlotProvider value={railSlot}>
         <SidebarLeadingControlsDock routeColumn={routeColumn} railSlot={railSlot}>
-          {isMobile ? (
-            // Phones show the sidebar as a sheet that carries its own rail (see ThreadSidebar),
-            // so the shell keeps no left column.
-            sidebarElement
-          ) : (
-            <div className="flex min-h-0 shrink-0 flex-col">
-              <AppShellTopStrip />
-              <div className="flex min-h-0 flex-1">
-                <div ref={setRailSlot} className="flex shrink-0" />
-                <div className="app-rail-panel relative flex shrink-0 overflow-hidden [contain:paint]">
-                  {sidebarElement}
+          {fullWidthTopBar ? (
+            <AppShellFullWidthTopBar
+              activeThreadId={activeRouteThreadId}
+              keybindings={keybindings}
+              onNewThread={onNewThreadTopBar}
+            />
+          ) : null}
+          <div className="flex min-h-0 min-w-0 flex-1">
+            {isMobile ? (
+              // Phones show the sidebar as a sheet that carries its own rail (see ThreadSidebar),
+              // so the shell keeps no left column.
+              sidebarElement
+            ) : (
+              <div className="flex min-h-0 shrink-0 flex-col">
+                {fullWidthTopBar ? null : <AppShellTopStrip />}
+                <div className="flex min-h-0 flex-1">
+                  <div ref={setRailSlot} className="flex shrink-0" />
+                  <div className="app-rail-panel relative flex shrink-0 overflow-hidden [contain:paint]">
+                    {sidebarElement}
+                  </div>
                 </div>
               </div>
-            </div>
-          )}
-          {mainContentShell}
+            )}
+            {mainContentShell}
+          </div>
         </SidebarLeadingControlsDock>
       </AppRailSlotProvider>
     </ChatShell>

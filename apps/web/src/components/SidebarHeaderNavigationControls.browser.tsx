@@ -6,9 +6,14 @@ import { describe, expect, it, vi } from "vitest";
 import { cdp, page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
-import { useSyncDesktopTopBarTrafficLightGutterZoom } from "~/hooks/useDesktopTopBarGutter";
+import {
+  useDesktopTopBarTrafficLightGutterClassName,
+  useDesktopTopBarWindowControlsGutterClassName,
+  useSyncDesktopTopBarTrafficLightGutterZoom,
+} from "~/hooks/useDesktopTopBarGutter";
 import { deferred } from "~/lib/pullRequestReactQuery.testUtils";
-import { AppShellTopStrip } from "./AppShellTopStrip";
+import { AppShellFullWidthTopBar, AppShellTopStrip } from "./AppShellTopStrip";
+import { ChatShell } from "./ChatShell";
 import {
   SidebarHeaderNavigationControls,
   SidebarLeadingControlsDock,
@@ -19,6 +24,20 @@ import { SurfaceContentTabs } from "./chat/SurfaceContentTabs";
 import { SidebarProvider, useSidebar } from "./ui/sidebar";
 
 vi.mock("~/env", () => ({ isElectron: true }));
+
+const openThreadTabStripProps = vi.hoisted(() => ({
+  current: [] as Array<{ activeThreadId: unknown }>,
+}));
+
+vi.mock("./chat/OpenThreadTabStrip", async () => {
+  const { createElement } = await import("react");
+  return {
+    OpenThreadTabStrip: (props: { activeThreadId: unknown }) => {
+      openThreadTabStripProps.current.push(props);
+      return createElement("div", { "data-testid": "open-thread-tab-strip" }, "Open thread tabs");
+    },
+  };
+});
 
 function nativeDragRegionAt(container: HTMLElement, x: number, y: number) {
   // Electron folds border-box drag/no-drag rectangles in document order, even
@@ -471,6 +490,50 @@ it("moves the docked toggle when the GNOME caption gutter arrives", async () => 
     if (originalBridge) Object.defineProperty(window, "desktopBridge", originalBridge);
     else Reflect.deleteProperty(window, "desktopBridge");
   }
+});
+
+function FullWidthGutterProbe() {
+  const trafficLightGutter = useDesktopTopBarTrafficLightGutterClassName();
+  const windowControlsGutter = useDesktopTopBarWindowControlsGutterClassName();
+  return (
+    <output data-testid="full-width-gutters">{`${trafficLightGutter}|${windowControlsGutter}`}</output>
+  );
+}
+
+describe("full-width shell top bar", () => {
+  it("owns the leading controls, clears inner header gutters, and renders the thread strip across the shell", async () => {
+    await page.viewport(1280, 800);
+    openThreadTabStripProps.current.length = 0;
+    const screen = await render(
+      <ChatShell fullWidthTopBar>
+        <AppShellFullWidthTopBar activeThreadId={null} keybindings={[]} onNewThread={null} />
+        <SidebarHeaderNavigationControls />
+        <FullWidthGutterProbe />
+      </ChatShell>,
+    );
+    try {
+      const shell = screen.container.querySelector<HTMLElement>('[data-shell-top-bar="full"]');
+      const header = screen.container.querySelector<HTMLElement>("[data-shell-full-width-top-bar]");
+      const strip = screen.container.querySelector<HTMLElement>(
+        "[data-testid='open-thread-tab-strip']",
+      );
+      expect(shell).not.toBeNull();
+      expect(header).not.toBeNull();
+      expect(header?.className).toContain("w-full");
+      expect(strip).not.toBeNull();
+      expect(strip?.parentElement?.className).toContain("min-w-0 flex-1");
+      expect(openThreadTabStripProps.current.at(-1)?.activeThreadId).toBeNull();
+      expect(
+        screen.container.querySelectorAll('button[aria-label="Toggle thread sidebar"]'),
+      ).toHaveLength(1);
+      expect(
+        screen.container.querySelector<HTMLElement>("[data-testid='full-width-gutters']")
+          ?.textContent,
+      ).toBe("|");
+    } finally {
+      await screen.unmount();
+    }
+  });
 });
 
 it.each([true, false])(

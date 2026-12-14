@@ -5,14 +5,27 @@
 //          strip narrows to the rail and the route header normally takes over.
 // Layer: App shell component
 
+import type { ResolvedKeybindingsConfig, ThreadId } from "@synara/contracts";
+
 import { isElectron } from "~/env";
 import {
   DESKTOP_TOP_BAR_TRAFFIC_LIGHT_GUTTER_CLASS,
+  resolveDesktopTopBarWindowControlsGutterClassName,
   useHasDesktopLeadingWindowControls,
 } from "~/hooks/useDesktopTopBarGutter";
+import {
+  resolveDesktopWindowButtonLayout,
+  useDesktopCustomTitleBarState,
+} from "~/hooks/useDesktopCustomTitleBar";
+import { isDesktopPresentation } from "~/lib/hosts/workspacePresentation";
 import { cn, isMacNavigatorPlatform } from "~/lib/utils";
+import { OpenThreadTabStrip } from "./chat/OpenThreadTabStrip";
 import { CHAT_SURFACE_HEADER_HEIGHT_CLASS } from "./chat/chatHeaderControls";
-import { SidebarLeadingControlsSlot } from "./SidebarHeaderNavigationControls";
+import { useShellTopBar } from "./shellTopBarContext";
+import {
+  SidebarLeadingControls,
+  SidebarLeadingControlsSlot,
+} from "./SidebarHeaderNavigationControls";
 import { useSidebar } from "./ui/sidebar";
 
 export function AppShellTopStrip() {
@@ -41,6 +54,49 @@ export function AppShellTopStrip() {
       >
         {/* Headerless routes need a fallback in both modes, including after fullscreen exits. */}
         {open || keepFallback ? <SidebarLeadingControlsSlot fallback={!open} /> : null}
+      </div>
+    </header>
+  );
+}
+
+export function AppShellFullWidthTopBar({
+  activeThreadId,
+  keybindings,
+  onNewThread,
+}: {
+  activeThreadId: ThreadId | null;
+  keybindings: ResolvedKeybindingsConfig;
+  onNewThread: (() => void) | null;
+}) {
+  const { closeActiveThreadTabRef, renameActiveThreadRef } = useShellTopBar();
+  const hasLeadingWindowControls = useHasDesktopLeadingWindowControls();
+  const titleBar = useDesktopCustomTitleBarState();
+  const trailingWindowControlsGutterClassName =
+    isDesktopPresentation && titleBar.active
+      ? resolveDesktopTopBarWindowControlsGutterClassName(
+          resolveDesktopWindowButtonLayout(titleBar).right.length,
+        )
+      : null;
+
+  return (
+    <header
+      data-shell-full-width-top-bar=""
+      className={cn(
+        "app-shell-top-strip drag-region flex w-full shrink-0 items-center gap-2 overflow-hidden ps-3 pe-3 font-system-ui",
+        CHAT_SURFACE_HEADER_HEIGHT_CLASS,
+        isElectron && hasLeadingWindowControls && DESKTOP_TOP_BAR_TRAFFIC_LIGHT_GUTTER_CLASS,
+        trailingWindowControlsGutterClassName,
+      )}
+    >
+      <SidebarLeadingControls />
+      <div className="flex min-w-0 flex-1 items-center">
+        <OpenThreadTabStrip
+          activeThreadId={activeThreadId}
+          keybindings={keybindings}
+          closeActiveTabRef={closeActiveThreadTabRef}
+          onRenameActiveThread={() => renameActiveThreadRef.current?.()}
+          onNewThread={onNewThread}
+        />
       </div>
     </header>
   );

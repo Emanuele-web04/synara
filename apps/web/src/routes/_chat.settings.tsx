@@ -235,7 +235,11 @@ function SettingsRouteView() {
           adds no navigation chrome in the common (open) state and never shifts the centered
           content (hence absolute, not a layout-occupying header row). The strip stays a
           drag-region so the Windows frameless window can be moved by its top edge; the
-          caption buttons themselves are a separate fixed cluster (see root route). */}
+          caption buttons themselves are a separate fixed cluster (see root route). It
+          renders in every shell mode: with the full-width top bar the leading controls
+          self-hide (they live in the shell bar), but the close button is settings' only
+          exit affordance, and the floating strip keeps its padding compensation in
+          index.css either way. */}
         <div
           className={cn(
             "drag-region absolute inset-x-0 top-0 z-10 flex items-center",
