@@ -3822,6 +3822,35 @@ diffs-container {
 .pull-request-prose h4 {
   font-size: var(--app-font-size-ui-lg, 13px);
 }
+/* The code review page's description reads as a document, not a message: its headings step
+   up to section titles over the same body size, and inline code sits on a visible chip. The
+   sizes ride the UI font setting like the rest of the prose. */
+.pull-request-prose--page {
+  line-height: 1.6;
+}
+.pull-request-prose--page h1,
+.pull-request-prose--page h2 {
+  margin-top: 1.75rem;
+  letter-spacing: -0.01em;
+  line-height: 1.25;
+}
+.pull-request-prose--page h1 {
+  font-size: calc(var(--app-font-size-ui-lg, 13px) * 1.7);
+}
+.pull-request-prose--page h2 {
+  font-size: calc(var(--app-font-size-ui-lg, 13px) * 1.55);
+}
+.pull-request-prose--page h3 {
+  font-size: calc(var(--app-font-size-ui-lg, 13px) * 1.25);
+}
+.pull-request-prose--page h4 {
+  font-size: calc(var(--app-font-size-ui-lg, 13px) * 1.1);
+}
+.pull-request-prose--page :not(pre) > code {
+  border-radius: 0.375rem;
+  background: color-mix(in srgb, var(--foreground) 8%, transparent);
+  padding: 0.125rem 0.4rem;
+}
 
 .chat-composer-surface-banner,
 .chat-composer-stacked-top {

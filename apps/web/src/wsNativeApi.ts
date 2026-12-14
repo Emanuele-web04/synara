@@ -786,6 +786,7 @@ export function createWsNativeApi(): NativeApi {
       action: (input) =>
         executionRequest(WS_METHODS.pullRequestsAction, input, { timeoutMs: null }),
       comment: (input) => executionRequest(WS_METHODS.pullRequestsComment, input),
+      editTitle: (input) => executionRequest(WS_METHODS.pullRequestsEditTitle, input),
       setPinned: (input) => executionRequest(WS_METHODS.pullRequestsSetPinned, input),
       getAutoFix: (input) => executionRequest(WS_METHODS.pullRequestsGetAutoFix, input),
       setAutoFix: (input) => executionRequest(WS_METHODS.pullRequestsSetAutoFix, input),

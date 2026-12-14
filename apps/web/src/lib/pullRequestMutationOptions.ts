@@ -5,6 +5,8 @@ import type {
   PullRequestAutoFixListResult,
   PullRequestAutoFixSetInput,
   PullRequestCommentInput,
+  PullRequestDetail,
+  PullRequestEditTitleInput,
   PullRequestSetPinnedInput,
   PullRequestState,
 } from "@synara/contracts";
@@ -63,6 +65,7 @@ export const pullRequestMutationKeys = {
   action: ["pull-requests", "action"] as const,
   setPinned: ["pull-requests", "set-pinned"] as const,
   comment: ["pull-requests", "comment"] as const,
+  editTitle: ["pull-requests", "edit-title"] as const,
   forceRefresh: ["pull-requests", "force-refresh"] as const,
 };
 
@@ -89,6 +92,7 @@ function optimisticPullRequestActionPatch(
     case "reopen":
       return { state: "open", closedAt: null };
     case "merge":
+    case "approve":
       return null;
   }
 }
@@ -118,6 +122,7 @@ function pullRequestActionTargetState(
       return "open";
     case "ready":
     case "draft":
+    case "approve":
       return undefined;
   }
 }
@@ -365,6 +370,48 @@ export function pullRequestCommentMutationOptions(queryClient: QueryClient) {
         invalidatePullRequestListScopes(queryClient, affectedScopes),
         queryClient.invalidateQueries({
           queryKey: detailKey,
+          exact: true,
+        }),
+      ]);
+    },
+  });
+}
+
+/**
+ * Renames a pull request. The detail shows the new title at once and returns to the old one if
+ * GitHub refuses; the detail and the lists holding the repository refetch either way, so rows
+ * pick up the title GitHub stored.
+ */
+export function pullRequestEditTitleMutationOptions(queryClient: QueryClient) {
+  return mutationOptions({
+    mutationKey: pullRequestMutationKeys.editTitle,
+    networkMode: "always",
+    mutationFn: (input: PullRequestEditTitleInput) =>
+      ensureNativeApi().pullRequests.editTitle(input),
+    onMutate: async (input) => {
+      const detailKey = pullRequestQueryKeys.detail(input);
+      await queryClient.cancelQueries({ queryKey: detailKey, exact: true });
+      const previousTitle = queryClient.getQueryData<PullRequestDetail>(detailKey)?.title ?? null;
+      queryClient.setQueryData<PullRequestDetail>(detailKey, (current) =>
+        current ? { ...current, title: input.title } : current,
+      );
+      return { previousTitle };
+    },
+    onError: (_error, input, context) => {
+      const previousTitle = context?.previousTitle;
+      if (previousTitle == null) return;
+      queryClient.setQueryData<PullRequestDetail>(pullRequestQueryKeys.detail(input), (current) =>
+        current && current.title === input.title ? { ...current, title: previousTitle } : current,
+      );
+    },
+    onSettled: async (_result, _error, input) => {
+      await Promise.all([
+        invalidatePullRequestListScopes(
+          queryClient,
+          listScopesContainingPullRequestRepository(queryClient, input),
+        ),
+        queryClient.invalidateQueries({
+          queryKey: pullRequestQueryKeys.detail(input),
           exact: true,
         }),
       ]);

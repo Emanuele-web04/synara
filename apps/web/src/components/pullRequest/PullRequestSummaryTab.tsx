@@ -79,7 +79,12 @@ export function GitHubItemPageSummary({
 
   return (
     <div>
-      <PullRequestMarkdown text={body} fallback="_No description provided._" cwd={workspaceRoot} />
+      <PullRequestMarkdown
+        text={body}
+        fallback="_No description provided._"
+        cwd={workspaceRoot}
+        appearance="page"
+      />
       <div className="mt-6">
         <PullRequestDisclosureSection flush label={t("git:comments")} count={commentCount}>
           {children}
