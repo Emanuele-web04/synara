@@ -1540,6 +1540,27 @@ describe("ProviderRuntimeIngestion", () => {
       expect(message?.streaming).toBe(false);
     }, 30_000);
 
+    it("keeps oversized provider fragments atomic and bounds combined batches", async () => {
+      const harness = await createHarness();
+      const turn = await startStreamingTurn(harness, "sizes");
+      const deltas = ["first", "a".repeat(800), "b".repeat(500), "c".repeat(2048), "last"];
+      const dispatch = vi.spyOn(harness.engine, "dispatch");
+      try {
+        emitDeltas(harness, { ...turn, suffix: "sizes", deltas });
+        await harness.drain();
+        expect(
+          dispatch.mock.calls.flatMap(([command]) =>
+            command.type === "thread.message.assistant.delta" ? [command.delta] : [],
+          ),
+        ).toEqual(deltas);
+        expect((await projectedMessage(harness, `assistant:${turn.itemId}`))?.text).toBe(
+          deltas.join(""),
+        );
+      } finally {
+        dispatch.mockRestore();
+      }
+    });
+
     it("batches each text block of an answer that interleaves tool rows", async () => {
       const harness = await createHarness();
       const sql = await runtime!.runPromise(Effect.service(SqlClient.SqlClient));

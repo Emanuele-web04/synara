@@ -2733,6 +2733,14 @@ const make = Effect.gen(function* () {
         state.deliveredThroughSequence = input.sequence;
         return;
       }
+      // Keep each journal row atomic for replay. A single large fragment
+      // may exceed the limit, but it must never absorb an earlier prefix.
+      if (
+        state.pending &&
+        state.pending.text.length + input.text.length > LIVE_ASSISTANT_BATCH_MAX_CHARS
+      ) {
+        yield* flushLiveAssistantBatch(key);
+      }
       const pending = state.pending;
       if (pending) {
         pending.text += input.text;
