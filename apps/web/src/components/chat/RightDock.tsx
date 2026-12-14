@@ -55,6 +55,7 @@ import {
   resolveRightDockPaneIcon,
   resolveRightDockPaneLabel,
 } from "./rightDockPaneMeta";
+import { DockedNavigationSpace } from "../SidebarHeaderNavigationControls";
 import {
   useDesktopTopBarTrafficLightGutterClassName,
   useDesktopTopBarWindowControlsGutterClassName,
@@ -379,6 +380,7 @@ export function RightDock(props: RightDockProps) {
               maximized && desktopTopBarTrafficLightGutterClassName,
             )}
           >
+            {maximized ? <DockedNavigationSpace /> : null}
             <SurfaceContentTabs
               ariaLabel={t("chat:openPanels")}
               activeKey={props.state.activePaneId}
