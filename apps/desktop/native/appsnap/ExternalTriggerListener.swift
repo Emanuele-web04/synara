@@ -5,12 +5,14 @@ import Foundation
 /// capture gesture (used when Electron owns shortcut detection via its global
 /// accelerator registration, so the helper needs no keyboard event tap).
 /// `point <requestId>` captures the window under the pointer and reports what
-/// the pointer is on. `list-windows` and `capture-window` serve the composer
+/// the pointer is on. `select <requestId>` starts an interactive screen pick.
+/// `list-windows` and `capture-window` serve the composer
 /// window picker. All requests work in every watch mode.
 final class ExternalTriggerListener {
     private let emitter: NDJSONEmitter
     private let emitsReady: Bool
     private let onTrigger: () -> Void
+    private let onSelect: @MainActor (String) -> Void
     private let onPoint: (String, CGPoint?) -> Void
     private let onListWindows: (String) -> Void
     private let onCaptureWindow: (String, CGWindowID) -> Void
@@ -20,6 +22,7 @@ final class ExternalTriggerListener {
         emitter: NDJSONEmitter,
         emitsReady: Bool,
         onTrigger: @escaping () -> Void,
+        onSelect: @escaping @MainActor (String) -> Void,
         onPoint: @escaping (String, CGPoint?) -> Void,
         onListWindows: @escaping (String) -> Void,
         onCaptureWindow: @escaping (String, CGWindowID) -> Void
@@ -27,6 +30,7 @@ final class ExternalTriggerListener {
         self.emitter = emitter
         self.emitsReady = emitsReady
         self.onTrigger = onTrigger
+        self.onSelect = onSelect
         self.onPoint = onPoint
         self.onListWindows = onListWindows
         self.onCaptureWindow = onCaptureWindow
@@ -89,6 +93,9 @@ final class ExternalTriggerListener {
             DispatchQueue.main.async { [onTrigger] in
                 onTrigger()
             }
+        case "select" where parts.count == 2:
+            let requestId = parts[1]
+            DispatchQueue.main.async { [onSelect] in onSelect(requestId) }
         case "point" where parts.count == 2 || parts.count == 3:
             // `point <id> [x,y]`: Electron's pointer at the press, in global points. The helper
             // starts after the press, so reading the pointer itself would be late.

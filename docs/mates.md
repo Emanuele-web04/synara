@@ -15,13 +15,23 @@ asked stays responsible for the result.
 
 Turn on **Point and ask** in **Settings → Mates → On this Mac**. Choose the shortcut,
 default mate and screen edge here. Point at a window and press **⌥ Space** by default.
-Synara shows the source before you send. With Screen Recording access, the first question
-includes a marked screenshot of that window. Follow-ups in the same conversation use it again
-without another attachment.
+With Screen Recording access, the first question includes a marked screenshot of that window.
+Choose **Preview screenshot** to see the image. **Remove screenshot** sends only your words.
+
+Use **Select on screen** to replace the screenshot or add one to a follow-up. Stay within one
+window on the current display.
+
+- Click a control to mark it without pressing it. Accessibility access lets Synara outline and
+  name controls in apps that support it.
+- Draw around a detail to mark it in blue. Like a click, this includes the whole window.
+- Hold **Shift** and drag a rectangle to share only those pixels, without the window title.
+
+Check the preview before sending. Escape during selection keeps your draft and the previous
+image. Follow-ups omit the attachment unless you select a new one.
 
 Type `@` and choose a mate under **Send to** to change who gets the question. Choosing a
 chat under **Chats** adds context without changing the recipient. Use `/` for skills.
-Switching to another mate starts a new conversation with the original capture.
+Switching to another mate starts a new conversation with the current selection, if any.
 
 Drag the header to move the panel. Click **Hide at screen edge** to keep the draft by
 the edge of the display. Hover over the face to peek, then click to keep the panel open.

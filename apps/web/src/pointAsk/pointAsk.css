@@ -349,3 +349,22 @@
   font-weight: 500;
   color: var(--muted-foreground);
 }
+
+.hb .point-ask__preview {
+  position: relative;
+  flex: none;
+  margin: 6px 12px 2px;
+  overflow: hidden;
+  border-radius: var(--radius-xl);
+  background: var(--muted);
+}
+.hb .point-ask__preview img {
+  width: 100%;
+  max-height: 170px;
+  object-fit: contain;
+}
+.hb .point-ask__preview button {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+}

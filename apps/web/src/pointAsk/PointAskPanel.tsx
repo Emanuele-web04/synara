@@ -2,7 +2,12 @@
 // thread directly. The recipient remains visible even with a nonempty draft.
 import { POPOVER_ENTER_MOTION_CLASS } from "~/lib/disclosureMotion";
 import { PointAskComposer } from "./PointAskComposer";
-import type { DesktopAppSnapCapture, Mate, MessageId } from "@synara/contracts";
+import type {
+  DesktopAppSnapCapture,
+  DesktopPointAskSelection,
+  Mate,
+  MessageId,
+} from "@synara/contracts";
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 
 import { useAppSettings } from "~/appSettings";
@@ -12,7 +17,7 @@ import { Typing } from "~/components/mates/thread/Typing";
 import { useMateThread } from "~/components/mates/thread/useMateThread";
 import { Button } from "~/components/ui/button";
 import { useTranslation } from "~/i18n";
-import { ArrowUpRightIcon, MinusIcon, XIcon } from "~/lib/icons";
+import { ArrowUpRightIcon, ImageIcon, MinusIcon, ScreenshotIcon, XIcon } from "~/lib/icons";
 import { orderedMates, mateById } from "~/mates/matesState.logic";
 import { useMatesStore } from "~/mates/matesStore";
 
@@ -21,6 +26,7 @@ import { pointAskSource, rowsAnsweringPointAsk, type PointAskSource } from "./po
 import "./pointAsk.css";
 
 export type PointAskCaptureState =
+  | { readonly status: "empty" }
   | { readonly status: "pending" }
   | { readonly status: "ready"; readonly capture: DesktopAppSnapCapture }
   | { readonly status: "failed"; readonly code: string | null };
@@ -28,6 +34,8 @@ export type PointAskCaptureState =
 interface SentAsk {
   readonly question: string;
   readonly messageId: MessageId;
+  readonly source: PointAskSource | null;
+  readonly lastImageId: string | null;
 }
 
 type Translate = ReturnType<typeof useTranslation>["t"];
@@ -40,6 +48,8 @@ function SourceIcon({ src }: { readonly src: string | null }) {
 
 /** The pointed text in quotes, else the window's title as it is. */
 function sourceDetail(source: PointAskSource, t: Translate): string | null {
+  if (source.selection === "crop") return t("mates:pointAsk_crop");
+  if (source.selection === "lasso") return t("mates:pointAsk_lasso");
   return source.pointed ? t("mates:pointAsk_quoted", { text: source.pointed }) : source.windowTitle;
 }
 
@@ -52,6 +62,9 @@ function SourceLine({
   readonly mateName: string;
 }) {
   const { t } = useTranslation();
+  if (capture.status === "empty") {
+    return <p className="point-ask__source">{t("mates:pointAsk_textOnly")}</p>;
+  }
   if (capture.status === "pending") {
     return (
       <p className="point-ask__source" data-state="pending">
@@ -118,12 +131,10 @@ function UserAsk({
 function Conversation({
   mate,
   sent,
-  capture,
   onOpenSynara,
 }: {
   readonly mate: Mate;
   readonly sent: SentAsk;
-  readonly capture: PointAskCaptureState;
   readonly onOpenSynara: () => void;
 }) {
   const { t } = useTranslation();
@@ -137,7 +148,7 @@ function Conversation({
   const messages = (rows ?? []).filter((row) => row.kind === "message");
   // The mate's other work (tasks it started, cards) lives in Synara.
   const more = (rows?.length ?? 0) > messages.length;
-  const source = capture.status === "ready" ? pointAskSource(capture.capture) : null;
+  const source = sent.source;
 
   // Follow the newest words.
   useLayoutEffect(() => {
@@ -191,8 +202,52 @@ function Conversation({
   );
 }
 
-export function PointAskPanel({
+function SelectionPreview({
   capture,
+  onRemove,
+  disabled,
+}: {
+  readonly capture: DesktopAppSnapCapture;
+  readonly onRemove: () => void;
+  readonly disabled: boolean;
+}) {
+  const { t } = useTranslation();
+  const image = useRef<HTMLImageElement>(null);
+  useLayoutEffect(() => {
+    const element = image.current;
+    if (!element) return;
+    const url = URL.createObjectURL(
+      new Blob([new Uint8Array(capture.bytes)], { type: capture.mimeType }),
+    );
+    element.src = url;
+    return () => URL.revokeObjectURL(url);
+  }, [capture]);
+  return (
+    <div className={"point-ask__preview " + POPOVER_ENTER_MOTION_CLASS}>
+      <img
+        ref={image}
+        alt={t(
+          capture.pointer?.selection === "crop" ? "mates:pointAsk_crop" : "mates:pointAsk_window",
+        )}
+      />
+      <Button
+        variant="secondary"
+        size="icon-xs"
+        shape="capsule"
+        aria-label={t("mates:pointAsk_remove")}
+        title={t("mates:pointAsk_remove")}
+        disabled={disabled}
+        onClick={onRemove}
+      >
+        <XIcon aria-hidden className="size-4" />
+      </Button>
+    </div>
+  );
+}
+
+export function PointAskPanel({
+  capture: original,
+  onSelectImage,
   inputRef,
   onOpenSynara,
   onClose,
@@ -203,6 +258,7 @@ export function PointAskPanel({
   onShow,
 }: {
   readonly capture: PointAskCaptureState;
+  readonly onSelectImage: () => Promise<DesktopPointAskSelection>;
   readonly inputRef: RefObject<HTMLInputElement | null>;
   readonly onOpenSynara: (mate: Mate) => void;
   readonly onClose: () => void;
@@ -218,25 +274,61 @@ export function PointAskPanel({
   const mates = useMatesStore((store) => store.data.mates);
   const [recipientId, setRecipientId] = useState(settings.pointAskMateId);
   const [sent, setSent] = useState<SentAsk | null>(null);
+  const [replacement, setReplacement] = useState<PointAskCaptureState | null>(null);
+  const [preview, setPreview] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const selectionFailed =
+    replacement?.status === "failed" && !PERMISSION_CODES.has(replacement.code ?? "");
+  const capture: PointAskCaptureState = selectionFailed
+    ? { status: "empty" }
+    : (replacement ?? original);
+  const pendingImage =
+    capture.status === "ready" && capture.capture.id !== sent?.lastImageId ? capture.capture : null;
+  const selectImage = async () => {
+    setBusy(true);
+    try {
+      const result = await onSelectImage();
+      if (result.type === "cancelled") return;
+      if (result.type === "selected") {
+        setReplacement({ status: "ready", capture: result.capture });
+        setPreview(true);
+      } else {
+        setReplacement({ status: "failed", code: result.code });
+      }
+    } catch {
+      setReplacement({ status: "failed", code: null });
+    } finally {
+      setBusy(false);
+    }
+  };
   const main = orderedMates(mates).main;
   // Never silently forward a screenshot to a different mate if this one disappears.
   const mate = recipientId === null ? main : mateById({ mates }, recipientId);
   const name =
     mate?.name ?? (recipientId ? t("mates:pointAsk_missing") : t("mates:pointAsk_defaultName"));
   const ask = async (draft: PointAskDraft) => {
-    if (!mate || !ready) return false;
-    const messageId = await askSynMate({
-      ...draft,
-      mate,
-      settings,
-      capture: !sent && capture.status === "ready" ? capture.capture : null,
-    });
-    if (!messageId) return false;
-    if (!sent) {
-      setSent({ question: draft.question.trim(), messageId });
-      onAsked();
+    if (!mate || !ready || busy) return false;
+    setBusy(true);
+    try {
+      const messageId = await askSynMate({ ...draft, mate, settings, capture: pendingImage });
+      if (!messageId) return false;
+      if (!sent) {
+        setSent({
+          question: draft.question.trim(),
+          messageId,
+          source: pendingImage ? pointAskSource(pendingImage) : null,
+          lastImageId: pendingImage?.id ?? null,
+        });
+        onAsked();
+      } else if (pendingImage) {
+        setSent({ ...sent, lastImageId: pendingImage.id });
+      }
+      setPreview(false);
+      if (replacement?.status === "failed") setReplacement({ status: "empty" });
+      return true;
+    } finally {
+      setBusy(false);
     }
-    return true;
   };
 
   const editorMate = mate ?? main;
@@ -296,6 +388,30 @@ export function PointAskPanel({
               <ArrowUpRightIcon aria-hidden className="size-4" />
             </Button>
           ) : null}
+          {pendingImage ? (
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              shape="capsule"
+              aria-label={t("mates:pointAsk_preview")}
+              title={t("mates:pointAsk_preview")}
+              aria-expanded={preview}
+              onClick={() => setPreview(!preview)}
+            >
+              <ImageIcon aria-hidden className="size-4" />
+            </Button>
+          ) : null}
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            shape="capsule"
+            aria-label={t("mates:pointAsk_select")}
+            title={t("mates:pointAsk_select")}
+            disabled={busy || capture.status === "pending"}
+            onClick={() => void selectImage()}
+          >
+            <ScreenshotIcon aria-hidden className="size-4" />
+          </Button>
           <Button
             variant="ghost"
             size="icon-xs"
@@ -317,12 +433,26 @@ export function PointAskPanel({
             <XIcon aria-hidden className="size-4" />
           </Button>
         </header>
+        {sent && replacement?.status === "failed" && !selectionFailed ? (
+          <SourceLine capture={capture} mateName={name} />
+        ) : null}
         {sent && mate ? (
-          <Conversation
-            mate={mate}
-            sent={sent}
-            capture={capture}
-            onOpenSynara={() => onOpenSynara(mate)}
+          <Conversation mate={mate} sent={sent} onOpenSynara={() => onOpenSynara(mate)} />
+        ) : null}
+        {selectionFailed ? (
+          <p role="alert" className="point-ask__source">
+            {t("mates:pointAsk_selectionFailed")}
+          </p>
+        ) : null}
+        {pendingImage && preview ? (
+          <SelectionPreview
+            capture={pendingImage}
+            disabled={busy}
+            onRemove={() => {
+              setReplacement({ status: "empty" });
+              setPreview(false);
+              inputRef.current?.focus();
+            }}
           />
         ) : null}
         {editorMate ? (
@@ -350,7 +480,7 @@ export function PointAskPanel({
                     ? t("mates:pointAsk_placeholder", { name })
                     : t("mates:pointAsk_addressedPlaceholder")
             }
-            holdSend={!ready || !mate || capture.status === "pending"}
+            holdSend={busy || !ready || !mate || capture.status === "pending"}
             onAsk={ask}
             onSelectMate={(next) => {
               if (next.id !== mate?.id) {

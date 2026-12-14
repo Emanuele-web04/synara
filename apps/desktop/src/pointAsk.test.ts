@@ -1,5 +1,6 @@
 import type { DesktopAppSnapCapture, DesktopPointAskEvent } from "@synara/contracts";
 import { pointAskFrameName } from "@synara/shared/pointAsk";
+import type { BrowserWindow } from "electron";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -43,6 +44,7 @@ function service() {
       new Promise<DesktopAppSnapCapture>((_resolve, reject) => {
         captures.push({ requestId, pointer, settle: () => reject(new Error("cancelled")) });
       }),
+    select: vi.fn<(id: string) => Promise<DesktopAppSnapCapture>>(),
     cancelCapture: vi.fn(),
     send: (event: DesktopPointAskEvent) => {
       sent.push(event);
@@ -88,6 +90,45 @@ describe("DesktopPointAsk", () => {
     ]);
     // The cancelled ask's failure never reaches the renderer.
     expect(sent.map((event) => event.type)).toEqual(["opened", "opened"]);
+  });
+
+  it("restores the draft panel on Escape and never revives a dismissed picker", async () => {
+    const { pointAsk, options, sent, press, captures } = service();
+    pointAsk.setEnabled(true);
+    press();
+    await settled();
+    captures[0]!.settle();
+    await settled();
+    const id = sent[0]!.requestId;
+    const panel = {
+      setAlwaysOnTop: vi.fn(),
+      setVisibleOnAllWorkspaces: vi.fn(),
+      once: vi.fn(),
+      hide: vi.fn(),
+      show: vi.fn(),
+      focus: vi.fn(),
+      close: vi.fn(),
+      isDestroyed: () => false,
+      isVisible: () => true,
+    };
+    pointAsk.attachPanel(panel as unknown as BrowserWindow, pointAskFrameName(id));
+    options.select.mockRejectedValueOnce(
+      Object.assign(new Error("cancelled"), { code: "selection_cancelled" }),
+    );
+    expect(await pointAsk.select(id)).toEqual({ type: "cancelled" });
+    expect(panel.hide).toHaveBeenCalledOnce();
+    expect(panel.show).toHaveBeenCalledOnce();
+
+    options.select.mockImplementationOnce((id) => options.capture(id, options.cursor()));
+    const selection = pointAsk.select(id);
+    await settled();
+    const pickerId = captures[1]!.requestId;
+    expect(pickerId).not.toBe(id);
+    pointAsk.dismiss(id);
+    expect(options.cancelCapture).toHaveBeenCalledWith(pickerId);
+    captures[1]!.settle();
+    await selection;
+    expect(panel.show).toHaveBeenCalledOnce();
   });
 
   it("releases the old shortcut and reports a conflict on the replacement", () => {

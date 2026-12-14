@@ -537,6 +537,17 @@ describe("AppSnap helper protocol", () => {
         selectedText: null,
       },
     });
+    // A region must not carry text from the element underneath its center.
+    expect(
+      parseAppSnapHelperMessage(
+        JSON.stringify({
+          ...base,
+          pointer: { ...pointer, selection: "crop", selectedText: "private" },
+        }),
+      ),
+    ).toMatchObject({
+      pointer: { selection: "crop", element: null, selectedText: null },
+    });
     expect(
       parseAppSnapHelperMessage(JSON.stringify({ ...base, pointer: { ...pointer, x: "12" } })),
     ).toEqual(base);

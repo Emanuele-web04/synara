@@ -16,6 +16,7 @@ export interface PointAskSource {
   readonly appIconDataUrl: string | null;
   /** The text the pointer was on, in one short line, when the app could say. */
   readonly pointed: string | null;
+  readonly selection?: "crop" | "lasso";
   readonly windowTitle: string | null;
 }
 
@@ -44,6 +45,7 @@ export function pointAskSource(capture: DesktopAppSnapCapture): PointAskSource {
   const windowTitle = capture.sourceWindowTitle ? oneLine(capture.sourceWindowTitle) : "";
   return {
     appName: capture.sourceAppName,
+    ...(capture.pointer?.selection ? { selection: capture.pointer.selection } : {}),
     appIconDataUrl: capture.sourceAppIconDataUrl,
     pointed: pointed ? clip(pointed, CHIP_DETAIL_MAX_CHARS) : null,
     windowTitle: windowTitle ? clip(windowTitle, CHIP_DETAIL_MAX_CHARS) : null,
@@ -61,6 +63,12 @@ export function buildPointAskPrompt(
 ): string {
   const asked = question.trim();
   if (!capture) return asked;
+  if (capture.pointer?.selection === "crop") {
+    return `${asked}\n\nI selected the attached area of the screen.`;
+  }
+  if (capture.pointer?.selection === "lasso") {
+    return `${asked}\n\nFocus on the area I marked in blue in the attached screenshot.`;
+  }
   const app = capture.sourceAppName?.trim() || null;
   const title = capture.sourceWindowTitle?.trim() || null;
   const where = [app, title && title !== app ? title : null].filter(Boolean).join(" · ");

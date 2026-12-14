@@ -799,6 +799,8 @@ export interface DesktopAppSnapCapture {
 
 /** What the user pointed at when asking SynMate, in points relative to the captured window. */
 export interface DesktopAppSnapPointer {
+  /** A freehand mark on the window or an image containing only the user's crop. */
+  selection?: "lasso" | "crop";
   x: number;
   y: number;
   windowWidth: number;
@@ -812,6 +814,12 @@ export interface DesktopAppSnapPointer {
   /** Text selected in that app, when there is some. */
   selectedText: string | null;
 }
+
+/** Picking can leave the original attachment intact only on an explicit cancel. */
+export type DesktopPointAskSelection =
+  | { type: "selected"; capture: DesktopAppSnapCapture }
+  | { type: "cancelled" }
+  | { type: "failed"; code: string | null };
 
 /** Point and ask: the desktop's side of one ask, sent to the window that shows the ask panel. */
 export type DesktopPointAskEvent =
@@ -1368,6 +1376,8 @@ export interface DesktopBridge {
     onEvent: (listener: (event: DesktopPointAskEvent) => void) => () => void;
     /** Shows the ask panel by the pointer at this height (CSS px); later calls resize it. */
     present: (input: DesktopPointAskLayout) => Promise<void>;
+    /** Temporarily hide the active panel to pick a new element or region on screen. */
+    select: (requestId: string) => Promise<DesktopPointAskSelection>;
     /** Closes the panel; the app the user pointed at keeps focus. */
     dismiss: (requestId: string) => Promise<void>;
     /** Closes the panel and brings Synara forward. */

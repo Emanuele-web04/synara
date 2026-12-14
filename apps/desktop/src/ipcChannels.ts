@@ -108,6 +108,7 @@ export const DESKTOP_IPC_CHANNELS = {
   pointAsk: {
     setEnabled: "desktop:point-ask-set-enabled",
     present: "desktop:point-ask-present",
+    select: "desktop:point-ask-select",
     dismiss: "desktop:point-ask-dismiss",
     openSynara: "desktop:point-ask-open-synara",
     event: "desktop:point-ask-event",

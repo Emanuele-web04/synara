@@ -336,6 +336,17 @@ export function parseAppSnapPointer(value: unknown): DesktopAppSnapPointer | und
   const windowHeight = finiteNumber(pointer.windowHeight);
   if (x === null || y === null || windowWidth === null || windowHeight === null) return undefined;
   if (windowWidth <= 0 || windowHeight <= 0) return undefined;
+  if (pointer.selection === "lasso" || pointer.selection === "crop") {
+    return {
+      x,
+      y,
+      windowWidth,
+      windowHeight,
+      selection: pointer.selection,
+      element: null,
+      selectedText: null,
+    };
+  }
   let element: DesktopAppSnapPointer["element"] = null;
   if (pointer.element && typeof pointer.element === "object") {
     const raw = pointer.element as Record<string, unknown>;
@@ -1316,7 +1327,7 @@ export class DesktopAppSnapManager {
    */
   async captureCurrentApp(
     requestId: string,
-    pointer?: { readonly x: number; readonly y: number },
+    pointer?: { readonly x: number; readonly y: number } | "select",
   ): Promise<DesktopAppSnapCapture> {
     if (this.#disposed || this.#platform !== "macos") throw new Error("AppSnap is unavailable.");
     if (this.#requestedCapture) throw new Error("An AppSnap request is already in progress.");
@@ -1380,12 +1391,20 @@ export class DesktopAppSnapManager {
           if (error) reject(error);
           else if (capture) resolve(capture);
         };
-        const timeout = setTimeout(() => finish(new Error("AppSnap capture timed out.")), 10_000);
+        // An interactive request includes the time the user spends picking a target.
+        const timeout = setTimeout(
+          () => finish(new Error("AppSnap capture timed out.")),
+          pointer === "select" ? 120_000 : 10_000,
+        );
         const lines = this.#wireHelperOutput(child, (message) => {
           if (settled) return;
           if (message.type === "ready") {
             child.stdin?.write(
-              pointer ? `point ${requestId} ${pointer.x},${pointer.y}\n` : "trigger\n",
+              pointer === "select"
+                ? `select ${requestId}\n`
+                : pointer
+                  ? `point ${requestId} ${pointer.x},${pointer.y}\n`
+                  : "trigger\n",
             );
           }
           if (message.type === "error") {

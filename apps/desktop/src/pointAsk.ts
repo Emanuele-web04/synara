@@ -19,6 +19,7 @@ import type {
 import type {
   DesktopAppSnapCapture,
   DesktopPointAskEvent,
+  DesktopPointAskSelection,
   DesktopPointAskLayout,
   PointAskShortcut,
   DesktopPointAskState,
@@ -122,6 +123,7 @@ export interface DesktopPointAskOptions {
   readonly workAreaAt: (point: Point) => Rectangle;
   /** Captures the window under `pointer` (global points at the press). */
   readonly capture: (requestId: string, pointer: Point) => Promise<DesktopAppSnapCapture>;
+  readonly select: (requestId: string) => Promise<DesktopAppSnapCapture>;
   readonly cancelCapture: (requestId: string) => void;
   /** Sends to the main window's renderer; false when it cannot take events yet. */
   readonly send: (event: DesktopPointAskEvent) => boolean;
@@ -136,6 +138,7 @@ interface PointAskSession {
   readonly placement: PointAskPlacement;
   lastBounds?: Rectangle;
   positioned?: boolean;
+  selectionId?: string | undefined;
   edge?: DesktopPointAskLayout["edge"];
 }
 
@@ -236,9 +239,48 @@ export class DesktopPointAsk {
     session.edge = edge;
     session.lastBounds = bounds;
     panel.setBounds(bounds, !!folding && current.x !== bounds.x);
-    if (!panel.isVisible()) {
+    if (!session.selectionId && !panel.isVisible()) {
       panel.show();
       panel.focus();
+    }
+  }
+
+  /** Hide the ask, keeping its renderer and draft alive until the native picker ends. */
+  async select(requestId: string): Promise<DesktopPointAskSelection> {
+    const session = this.#session;
+    const panel = this.#panel;
+    if (
+      !session ||
+      session.requestId !== requestId ||
+      session.selectionId ||
+      !panel ||
+      !panel.isVisible()
+    ) {
+      return { type: "cancelled" };
+    }
+    const selectionId = Crypto.randomUUID();
+    session.selectionId = selectionId;
+    panel.hide();
+    const capture = this.#capturing.then(() =>
+      this.#session === session ? this.#options.select(selectionId) : null,
+    );
+    this.#capturing = capture.catch(() => undefined);
+    try {
+      const selected = await capture;
+      if (!selected || this.#session !== session) return { type: "cancelled" };
+      return { type: "selected", capture: selected };
+    } catch (error) {
+      const code =
+        error instanceof Error && "code" in error && typeof error.code === "string"
+          ? error.code
+          : null;
+      return code === "selection_cancelled" ? { type: "cancelled" } : { type: "failed", code };
+    } finally {
+      session.selectionId = undefined;
+      if (this.#session === session && !panel.isDestroyed()) {
+        panel.show();
+        panel.focus();
+      }
     }
   }
 
@@ -303,7 +345,7 @@ export class DesktopPointAsk {
   #end(): void {
     const session = this.#session;
     this.#session = null;
-    if (session) this.#options.cancelCapture(session.requestId);
+    if (session) this.#options.cancelCapture(session.selectionId ?? session.requestId);
     const panel = this.#panel;
     this.#panel = null;
     if (panel && !panel.isDestroyed()) panel.close();

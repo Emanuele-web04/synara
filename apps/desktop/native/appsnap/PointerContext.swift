@@ -28,6 +28,7 @@ struct PointContext {
     let windowBounds: CGRect
     let element: PointerElement?
     let selectedText: String?
+    let selection: ScreenSelection?
 
     var windowRelativePointer: CGPoint {
         CGPoint(x: screenPoint.x - windowBounds.minX, y: screenPoint.y - windowBounds.minY)
@@ -51,7 +52,9 @@ struct PointContext {
 
     /// The region the capture flash highlights, in global coordinates.
     var feedbackBounds: CGRect {
-        windowRelativeElementFrame?.offsetBy(dx: windowBounds.minX, dy: windowBounds.minY) ?? windowBounds
+        selection?.mark?.bounds
+            ?? windowRelativeElementFrame?.offsetBy(dx: windowBounds.minX, dy: windowBounds.minY)
+            ?? windowBounds
     }
 
     /// The `pointer` object of the `captured` event.
@@ -65,6 +68,12 @@ struct PointContext {
             "screenX": jsonNumber(screenPoint.x),
             "screenY": jsonNumber(screenPoint.y),
         ]
+        if let mark = selection?.mark {
+            switch mark {
+            case .crop: payload["selection"] = "crop"
+            case .lasso: payload["selection"] = "lasso"
+            }
+        }
         if let element {
             var elementPayload: [String: Any] = ["text": element.text]
             if let role = element.role {
@@ -278,17 +287,44 @@ func readPointerAccessibility(
     return (element, selectedText)
 }
 
+func pointerHoverFrame(at point: CGPoint, owner: pid_t, window: CGRect) -> CGRect? {
+    let app = AXUIElementCreateApplication(owner)
+    AXUIElementSetMessagingTimeout(app, accessibilityMessagingTimeoutSeconds)
+    var hit: AXUIElement?
+    guard AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &hit) == .success,
+          let hit, let frame = AccessibilityReader().frame(hit) else { return nil }
+    let clipped = frame.intersection(window)
+    guard clipped.contains(point),
+          clipped.width * clipped.height < window.width * window.height * maximumOutlinedWindowShare
+    else { return nil }
+    return clipped
+}
+
+/// A light halo keeps the same line readable over dark and light pixels.
+func strokeSelection(_ path: CGPath, in context: CGContext, scale: CGFloat) {
+    context.setLineCap(.round)
+    context.setLineJoin(.round)
+    for (width, color) in [(5.0, markerWhite), (3.0, markerBlue)] {
+        context.addPath(path)
+        context.setLineWidth(CGFloat(width) * scale)
+        context.setStrokeColor(color)
+        context.strokePath()
+    }
+}
+
 /// Draws the element outline and pointer dot into a copy of `image`, which
 /// shows the window at `context.windowBounds`. Returns nil if drawing fails.
 func drawPointMarker(on image: CGImage, context point: PointContext) -> CGImage? {
     let bounds = point.windowBounds
-    guard bounds.width > 0, bounds.height > 0,
-          let context = sRGBBitmapContext(width: image.width, height: image.height)
-    else {
-        return nil
-    }
+    guard bounds.width > 0, bounds.height > 0 else { return nil }
     let scaleX = CGFloat(image.width) / bounds.width
     let scaleY = CGFloat(image.height) / bounds.height
+    if case let .crop(rect) = point.selection?.mark {
+        let pixels = rect.offsetBy(dx: -bounds.minX, dy: -bounds.minY)
+            .applying(CGAffineTransform(scaleX: scaleX, y: scaleY))
+        return image.cropping(to: pixels.integral)
+    }
+    guard let context = sRGBBitmapContext(width: image.width, height: image.height) else { return nil }
     let scale = min(scaleX, scaleY)
     let imageHeight = CGFloat(image.height)
     // Window-relative rects use a top-left origin; CGContext uses bottom-left.
@@ -303,10 +339,23 @@ func drawPointMarker(on image: CGImage, context point: PointContext) -> CGImage?
 
     context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
 
+    if case let .lasso(points) = point.selection?.mark {
+        let path = CGMutablePath()
+        path.addLines(between: points.map {
+            CGPoint(x: ($0.x - bounds.minX) * scaleX, y: imageHeight - ($0.y - bounds.minY) * scaleY)
+        })
+        strokeSelection(path, in: context, scale: scale)
+        return context.makeImage()
+    }
     if let frame = point.outlinedElementFrame {
         let rect = imageRect(frame)
         let radius = min(6 * scale, rect.width / 2, rect.height / 2)
         let path = CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
+        // A deliberate selection outlines the control without obscuring its label.
+        if point.selection != nil {
+            strokeSelection(path, in: context, scale: scale)
+            return context.makeImage()
+        }
         context.addPath(path)
         context.setFillColor(markerBlue.copy(alpha: 0.12) ?? markerBlue)
         context.fillPath()

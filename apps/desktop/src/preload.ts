@@ -487,6 +487,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
           },
           present: (input: DesktopPointAskLayout) =>
             ipcRenderer.invoke(IPC.pointAsk.present, input),
+          select: (requestId: string) => ipcRenderer.invoke(IPC.pointAsk.select, requestId),
           dismiss: (requestId: string) => ipcRenderer.invoke(IPC.pointAsk.dismiss, requestId),
           openSynara: () => ipcRenderer.invoke(IPC.pointAsk.openSynara),
         },

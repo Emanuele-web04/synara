@@ -43,7 +43,11 @@ async function screenshotImage(
     existingAttachmentCount: 0,
   });
   const image = images[0];
-  return image ? { ...image, source: await appSnapImageSource(capture) } : null;
+  if (!image) return null;
+  // A crop shares its pixels only. In particular, omit the original window title.
+  return capture.pointer?.selection === "crop"
+    ? image
+    : { ...image, source: await appSnapImageSource(capture) };
 }
 
 export interface PointAskDraft {
@@ -62,6 +66,7 @@ export async function askSynMate(
 ): Promise<MessageId | null> {
   const { mate, capture, settings } = input;
   const image = capture ? await screenshotImage(capture) : null;
+  if (capture && !image) return null;
   const draft = useComposerDraftStore.getState().draftsByThreadId[mate.threadId];
   const shell = useStore.getState().threadShellById?.[mate.threadId];
   const modelSelection = mate.modelSelection;

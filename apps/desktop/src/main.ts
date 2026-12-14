@@ -2441,6 +2441,7 @@ function getPointAsk(): DesktopPointAsk | null {
     cursor: () => screen.getCursorScreenPoint(),
     workAreaAt: (point) => screen.getDisplayNearestPoint(point).workArea,
     capture: (requestId, pointer) => manager.captureCurrentApp(requestId, pointer),
+    select: (requestId) => manager.captureCurrentApp(requestId, "select"),
     cancelCapture: (requestId) => manager.cancelCapture(requestId),
     send: (event) =>
       sendAppSnapEvent(mainWindow, (webContents) =>
@@ -2486,6 +2487,13 @@ function registerPointAskIpcHandlers(): void {
     if (!isPointAskRequestId(requestId) || typeof height !== "number") return;
     if (edge !== undefined && edge !== "left" && edge !== "right") return;
     pointAsk?.present({ requestId, height, ...(edge ? { edge, folding: folding === true } : {}) });
+  });
+  ipcMain.removeHandler(channels.select);
+  ipcMain.handle(channels.select, (event, requestId: unknown) => {
+    if (event.sender !== mainWindow?.webContents || !isPointAskRequestId(requestId) || !pointAsk) {
+      throw new Error("Point and ask is unavailable.");
+    }
+    return pointAsk.select(requestId);
   });
   ipcMain.removeHandler(channels.dismiss);
   ipcMain.handle(channels.dismiss, (event, requestId: unknown) => {

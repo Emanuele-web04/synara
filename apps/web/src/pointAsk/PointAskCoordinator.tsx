@@ -138,6 +138,7 @@ function AskWindow({
     leaveTimer.current = null;
   };
   const pinned = useRef(false);
+  const selecting = useRef(false);
   const pin = () => {
     cancelLeave();
     pinned.current = true;
@@ -172,7 +173,7 @@ function AskWindow({
   const ended = useEffectEvent(onEnded);
   const onBlur = useEffectEvent(() => {
     if (mode !== "open") return;
-    if (pinned.current) return;
+    if (pinned.current || selecting.current) return;
     if (input.current?.value.trim()) tuck();
     else void bridge.dismiss(requestId);
   });
@@ -258,6 +259,15 @@ function AskWindow({
         onPeek={() => setPhase("peek")}
         onShow={pin}
         capture={ask.capture}
+        onSelectImage={async () => {
+          selecting.current = true;
+          try {
+            return await bridge.select(requestId);
+          } finally {
+            selecting.current = false;
+            input.current?.focus();
+          }
+        }}
         inputRef={input}
         onOpenSynara={onOpenSynara}
         onClose={() => void bridge.dismiss(requestId)}

@@ -58,6 +58,18 @@ describe("buildPointAskPrompt", () => {
     );
   });
 
+  it("describes a region without quoting other text or the title of a cropped window", () => {
+    const original = pointedAt("private control", "private selection");
+    const region = (selection: "crop" | "lasso") =>
+      capture({ pointer: { ...original.pointer!, selection } });
+    expect(buildPointAskPrompt("Compare", region("crop"))).toBe(
+      "Compare\n\nI selected the attached area of the screen.",
+    );
+    expect(buildPointAskPrompt("Explain", region("lasso"))).toBe(
+      "Explain\n\nFocus on the area I marked in blue in the attached screenshot.",
+    );
+  });
+
   it("names the window when nothing under the pointer could be read", () => {
     expect(buildPointAskPrompt("summarize this", pointedAt(""))).toBe(
       "summarize this\n\nPointing at Slack · support (Channel) - Acme (marked in the screenshot).",
