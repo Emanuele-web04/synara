@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  axisLabelIndexes,
+  barDomains,
   decodeInlineVisualSpec,
   formatVisualNumber,
+  inlineVisualToMarkdown,
   niceAxisTicks,
   sortTableRows,
 } from "./inlineVisualBlocks.logic";
@@ -43,6 +46,91 @@ describe("niceAxisTicks", () => {
     expect(niceAxisTicks(1.4, 4.8)).toEqual([1, 2, 3, 4, 5]);
     expect(niceAxisTicks(0, 1840)).toEqual([0, 500, 1000, 1500, 2000]);
     expect(niceAxisTicks(5, 5)).toEqual([4.5, 4.75, 5, 5.25, 5.5]);
+  });
+});
+
+describe("barDomains", () => {
+  it("shares one scale unless before/after rows differ by an order of magnitude", () => {
+    const shared = barDomains([
+      { value: 279, baseline: 329 },
+      { value: 674, baseline: 459 },
+    ]);
+    expect(shared[0]).toEqual({ min: 0, max: 674 });
+    expect(shared[1]).toEqual({ min: 0, max: 674 });
+
+    // 270 ms next to 21.68 ms: on one axis the smaller row would be a sliver.
+    const perRow = barDomains([
+      { value: 0.04, baseline: 21.68 },
+      { value: 0, baseline: 270 },
+    ]);
+    expect(perRow).toEqual([
+      { min: 0, max: 21.68 },
+      { min: 0, max: 270 },
+    ]);
+
+    // Plain bars stay comparable however far apart they are.
+    const plain = barDomains([{ value: 1 }, { value: 1000 }]);
+    expect(plain[0]).toEqual({ min: 0, max: 1000 });
+  });
+});
+
+describe("inlineVisualToMarkdown", () => {
+  it("exports the visual's data as Markdown tables and lists, without follow-up choices", () => {
+    const labels = { before: "Before", after: "After", value: "Value", change: "Change" };
+    const markdown = inlineVisualToMarkdown(
+      {
+        subtitle: "main vs this branch",
+        footnote: "M4 Max, median of 5 runs",
+        blocks: [
+          {
+            type: "stats",
+            items: [{ label: "Cold start", value: "-63%", detail: "1.2 s → 0.4 s" }],
+          },
+          {
+            type: "bar-chart",
+            unit: "ms",
+            items: [{ label: "Open", value: 279, baseline: 329 }],
+          },
+          {
+            type: "table",
+            columns: [{ label: "PR" }, { label: "Share", format: "percent" }],
+            rows: [["a | b", 12]],
+          },
+          { type: "choices", options: [{ label: "Ship it" }] },
+        ],
+      },
+      "Startup",
+      labels,
+    );
+    expect(markdown).toBe(
+      [
+        "### Startup",
+        "main vs this branch",
+        "- **Cold start:** -63% (1.2 s → 0.4 s)",
+        "|  | Before (ms) | After (ms) | Change |\n| --- | ---: | ---: | ---: |\n| Open | 329 | 279 | -15.2% |",
+        "| PR | Share |\n| --- | ---: |\n| a \\| b | 12% |",
+        "_M4 Max, median of 5 runs_",
+      ].join("\n\n"),
+    );
+  });
+});
+
+describe("axisLabelIndexes", () => {
+  it("keeps the first and last labels and never places two closer than the gap", () => {
+    for (const [count, width, gap] of [
+      [10, 600, 80],
+      [200, 320, 60],
+      [7, 900, 40],
+      [3, 100, 90],
+    ] as const) {
+      const indexes = [...axisLabelIndexes(count, width, gap)];
+      expect(indexes[0]).toBe(0);
+      expect(indexes.at(-1)).toBe(count - 1);
+      const perIndex = width / (count - 1);
+      for (let at = 1; at < indexes.length; at += 1) {
+        expect((indexes[at]! - indexes[at - 1]!) * perIndex).toBeGreaterThanOrEqual(gap);
+      }
+    }
   });
 });
 

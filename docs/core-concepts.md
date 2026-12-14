@@ -375,8 +375,12 @@ tools (see [Providers](providers.md)).
 
 Most visuals are component specs: the agent sends data, and Synara draws it with its own
 components, so a visual matches the app, the current light or dark theme, custom theme colors, and
-the chat font size. Bar charts can compare before and after on each row, with the change in
-percent. Tables sort when you click a column header and fold after ten rows.
+the chat font size. Data in a visual sits in one panel under its title, with an optional subtitle and
+a source line at the bottom; **Copy data** copies it as Markdown tables and **Expand** opens it
+larger. One headline number can lead the panel. Bar charts can compare before and after on each
+row, with the change in percent colored when the agent says whether lower or higher is better.
+Table cells can show status labels. Tables sort when you click a column header and fold after ten
+rows; wide tables stack each row into a card in a narrow chat.
 Calculators recompute as you move a slider or type a value. Checklists can be ticked. Clicking a
 follow-up choice sends it as your next message, or adds it to the composer for review if it already holds text, attachments, or context. What you change in a visual is kept while you scroll. Anything the components cannot draw,
 such as a diagram, the agent sends as a self-contained HTML page instead; the rest of this section
