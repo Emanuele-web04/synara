@@ -100,19 +100,6 @@ describe("matesGate on the shared Pro decision", () => {
     expect(await checkServerAltoAccess()).toBe(false);
   });
 
-  it("returns immediately when a confirmed Pro grant is already held during a slow refresh", async () => {
-    const monitor = fakeMonitor(PRO);
-    const finish = monitor.read(PRO);
-    let answered = false;
-    const decision = checkServerAltoDecision().then((value) => {
-      answered = true;
-      return value;
-    });
-    expect(await decision).toBe("pro");
-    expect(answered).toBe(true);
-    finish();
-  });
-
   it("waits for a billing read in flight, so a checkout reaches the next request", async () => {
     const monitor = fakeMonitor(LOCKED);
     const finish = monitor.read(PRO);
@@ -125,6 +112,20 @@ describe("matesGate on the shared Pro decision", () => {
     expect(answered).toBe(false);
     finish();
     expect(await check).toBe(true);
+  });
+
+  it("waits for a billing read in flight, so a cancellation denies the next request", async () => {
+    const monitor = fakeMonitor(PRO);
+    const finish = monitor.read(LOCKED);
+    let answered = false;
+    const check = checkServerAltoAccess().then((granted) => {
+      answered = true;
+      return granted;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(answered).toBe(false);
+    finish();
+    expect(await check).toBe(false);
   });
 
   it("a slow verification supersedes an earlier denial, regardless of renewal", async () => {
