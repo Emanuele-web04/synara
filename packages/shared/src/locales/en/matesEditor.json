@@ -153,7 +153,7 @@
   "pointAskMate": "Default mate",
   "pointAskMateDetail": "Type @ to choose another mate before sending.",
   "pointAskEdge": "Hide at screen edge",
-  "pointAskEdgeDetail": "Hover to peek. Click to keep the panel open.",
+  "pointAskEdgeDetail": "Your mate waits in the screen edge. Click it to open the panel again.",
   "pointAskLeft": "Left",
   "pointAskRight": "Right"
 }

@@ -29,14 +29,13 @@
   transform-origin: top right;
 }
 
-/* The handle is flush to the work area. Only the lens moves, so the
-   pointer never loses its target while the native window grows. */
+/* Tucked, the mate rests in the screen's edge: the bezel melts out into a dark cradle
+   around its face. The face is drawn as on the Mates page; only the cradle and the
+   face's position move. Hover swells the cradle and shows "Ask <mate>" beside it. */
 .hb.point-ask {
   --edge: 1;
   --fold-offset: 20px;
-}
-.hb.point-ask[data-preview] {
-  --fold-offset: var(--handle-width);
+  --spring: linear(0, 0.38 14%, 0.8 30%, 1.04 51%, 1.06 63%, 1);
 }
 .hb.point-ask[data-edge="left"] {
   --edge: -1;
@@ -47,15 +46,9 @@
 .hb .point-ask__card[hidden] {
   display: none;
 }
-.hb.point-ask[data-mode="hidden"] {
+.hb.point-ask:is([data-mode="hidden"], [data-mode="peek"]) {
   height: var(--handle-height);
   padding: 0;
-}
-.hb.point-ask[data-preview][data-edge="left"] {
-  padding-left: calc(var(--handle-width) + 8px);
-}
-.hb.point-ask[data-preview][data-edge="right"] {
-  padding-right: calc(var(--handle-width) + 8px);
 }
 .hb .point-ask__handle {
   position: absolute;
@@ -63,119 +56,119 @@
   inset: 0 0 auto auto;
   width: var(--handle-width);
   height: var(--handle-height);
-  display: grid;
-  place-items: center;
   background: none;
   border: 0;
   padding: 0;
   cursor: pointer;
-  perspective: 150px;
 }
 .hb.point-ask[data-edge="left"] .point-ask__handle {
   left: 0;
   right: auto;
 }
-.hb .point-ask__handle:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: -3px;
-  border-radius: 50%;
-}
-.hb .point-ask__lens {
-  display: grid;
-  place-items: center;
-  position: relative;
-  width: calc(var(--handle-width) - 2px);
-  aspect-ratio: 1;
-  isolation: isolate;
-  border-radius: 50%;
-  background:
-    radial-gradient(ellipse at 35% 18%, rgb(255 255 255 / 52%), transparent 44%),
-    radial-gradient(
-      circle at 36% 40%,
-      transparent 44%,
-      color-mix(in srgb, var(--lens-tint) 32%, transparent) 66%,
-      transparent 76%
-    ),
-    radial-gradient(
-      ellipse at 64% 115%,
-      color-mix(in srgb, var(--lens-tint) 75%, white),
-      transparent 56%
-    ),
-    color-mix(in srgb, var(--lens-tint) 42%, transparent);
-  box-shadow:
-    inset 0 1px 1px rgb(255 255 255 / 88%),
-    inset 0 -2px 4px color-mix(in srgb, var(--lens-tint) 60%, white),
-    0 3px 8px rgb(0 0 0 / 16%);
-}
-.hb .point-ask__lens::after {
-  content: "";
-  position: absolute;
-  inset: 1px;
-  border-radius: inherit;
-  box-shadow:
-    inset -2px -1px 3px rgb(255 255 255 / 52%),
-    inset 1px 0 1px rgb(255 255 255 / 64%);
-  background:
-    radial-gradient(ellipse 52% 18% at 41% 9%, rgb(255 255 255 / 76%), transparent 86%),
-    radial-gradient(ellipse 42% 14% at 65% 96%, rgb(255 255 255 / 46%), transparent 85%);
-  pointer-events: none;
-}
-/* In the preview the face lives in the lens beside the card. */
-.hb.point-ask[data-preview] :is(.point-ask__head, .point-ask__line) > .hb-mascot {
-  display: none;
-}
 .hb.point-ask[data-mode="tucking"] .point-ask__handle {
   pointer-events: none;
 }
+.hb .point-ask__handle:focus-visible {
+  outline: none;
+}
+.hb .point-ask__handle:focus-visible .point-ask__face {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+/* The bezel's own black in every theme, with a soft rim of light where it meets the screen. */
+.hb .point-ask__cradle {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  fill: #000;
+  filter: drop-shadow(0 0 4px rgb(255 255 255 / 0.3));
+}
+.hb.point-ask[data-edge="right"] .point-ask__cradle {
+  scale: -1 1;
+}
+.hb .point-ask__cradle path {
+  transform-box: view-box;
+  transform-origin: 0 50%;
+}
+/* About a fifth of the face stays behind the edge. A faint rim of light keeps a dark
+   face (SynMate's own) apart from the black cradle; the face itself is untouched. */
+.hb .point-ask__face {
+  position: absolute;
+  top: calc(50% - 22px);
+  right: -9px;
+  display: grid;
+  border-radius: 50%;
+  filter: drop-shadow(0 0 1px rgb(255 255 255 / 0.4)) drop-shadow(0 0 5px rgb(255 255 255 / 0.22));
+}
+.hb.point-ask[data-edge="left"] .point-ask__face {
+  left: -9px;
+  right: auto;
+}
+.hb .point-ask__ask {
+  position: absolute;
+  top: 50%;
+  right: calc(100% + 4px);
+  translate: 0 -50%;
+  padding: 5px 12px;
+  border: 1px solid rgb(255 255 255 / 0.22);
+  border-radius: 999px;
+  background: rgb(24 24 26 / 0.92);
+  color: rgb(255 255 255 / 0.84);
+  font-size: var(--app-font-size-ui-sm, 13px);
+  line-height: 1.3;
+  white-space: nowrap;
+  opacity: 0;
+}
+.hb.point-ask[data-edge="left"] .point-ask__ask {
+  left: calc(100% + 4px);
+  right: auto;
+}
+.hb.point-ask[data-mode="peek"] .point-ask__ask {
+  opacity: 1;
+}
 @media (prefers-reduced-motion: no-preference) {
-  .hb .point-ask__lens {
+  .hb .point-ask__cradle path,
+  .hb .point-ask__face {
     transition:
-      transform var(--fold-out) var(--hb-ease-out),
-      border-radius var(--fold-out) var(--hb-ease-out);
-    transform: translateX(calc(var(--edge) * 28%)) scaleX(1.05) scaleY(0.94)
-      rotateZ(calc(var(--edge) * -8deg));
-    border-radius: 48% 52% 50% 50% / 54% 46% 54% 46%;
+      scale 420ms var(--spring),
+      translate 420ms var(--spring);
   }
-  .hb.point-ask[data-mode="peek"] .point-ask__lens {
-    transition-timing-function: linear(0, 0.38 14%, 0.8 30%, 1.04 51%, 1.06 63%, 1);
-    transform: translateX(calc(var(--edge) * -10%)) scale(1.06);
-    border-radius: 50%;
+  .hb.point-ask[data-mode="peek"] .point-ask__cradle path {
+    scale: 1.16 1.06;
   }
-  .hb .point-ask__lens .hb-mascot {
-    transition: transform var(--hb-in) var(--hb-ease-out);
-    transform: perspective(100px)
-      translate3d(calc(var(--look-x, 0) * 8px), calc(var(--look-y, 0) * 8px), 3px)
-      rotateY(calc(var(--look-x, 0) * 32deg)) rotateX(calc(var(--look-y, 0) * -26deg));
+  .hb.point-ask[data-mode="peek"] .point-ask__face {
+    translate: calc(var(--edge) * -6px) 0;
   }
-  .hb .point-ask__lens::after {
-    transition: translate var(--hb-in) var(--hb-ease-out);
-    translate: calc(var(--look-x, 0) * -3px) calc(var(--look-y, 0) * -3px);
+  /* The label slides out of the face on hover and goes at once on leave, with the window. */
+  .hb .point-ask__ask {
+    translate: calc(var(--edge) * 8px) -50%;
   }
-  .hb.point-ask[data-mode="peek"] .point-ask__card,
-  .hb.point-ask[data-mode="tucking"] .point-ask__card {
-    transform-origin: calc(50% + var(--edge) * 50%) 20px;
+  .hb.point-ask[data-mode="peek"] .point-ask__ask {
+    translate: 0 -50%;
     transition:
-      transform var(--fold-out) var(--hb-ease-out),
       opacity var(--hb-in) ease-out,
-      border-radius var(--fold-out) var(--hb-ease-out);
+      translate var(--hb-in) var(--hb-ease-out);
   }
+  /* The card folds into the face while the cradle grows out of the edge to catch it. */
   .hb.point-ask[data-mode="tucking"] .point-ask__card {
+    transform-origin: calc(50% + var(--edge) * 50%) 36px;
     transform: perspective(650px) translateX(calc(var(--edge) * var(--fold-offset)))
       rotateY(calc(var(--edge) * -18deg)) scale(0.08, 0.24);
     opacity: 0;
     border-radius: 50%;
-    transition-duration: var(--fold-in);
-    transition-timing-function: ease-in;
+    transition:
+      transform var(--fold-in) ease-in,
+      opacity var(--hb-in) ease-out,
+      border-radius var(--fold-in) ease-in;
   }
   @starting-style {
-    .hb.point-ask[data-mode="peek"] .point-ask__card {
-      opacity: 0;
-      transform: perspective(650px) translateX(calc(var(--edge) * var(--fold-offset)))
-        rotateY(calc(var(--edge) * -18deg)) scale(0.08, 0.24);
-      border-radius: 50%;
+    .hb .point-ask__cradle path {
+      scale: 0 0.6;
     }
-    .hb .point-ask__lens {
-      transform: translateX(calc(var(--edge) * 90%)) scale(0.7, 1.13);
+    .hb .point-ask__face {
+      translate: calc(var(--edge) * 100%) 0;
     }
   }
 }

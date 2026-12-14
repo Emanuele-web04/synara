@@ -10,5 +10,5 @@ export function pointAskFrameName(requestId: string): string {
   return `${POINT_ASK_FRAME_PREFIX}${requestId}`;
 }
 
-/** The glass handle is the whole native hit area while tucked away. */
-export const POINT_ASK_HANDLE = { width: 48, height: 64 } as const;
+/** The face in its edge cradle is the whole native hit area while tucked away. */
+export const POINT_ASK_HANDLE = { width: 52, height: 104 } as const;

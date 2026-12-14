@@ -3,7 +3,7 @@
 import type { DesktopPointAskEvent, DesktopPointAskState, Mate } from "@synara/contracts";
 import { useOpenMate } from "~/components/mates/matesNav";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
-import { DISCLOSURE_POP_CLOSE_MS, DISCLOSURE_POP_OPEN_MS } from "~/lib/disclosureMotion";
+import { DISCLOSURE_POP_CLOSE_MS } from "~/lib/disclosureMotion";
 import { POINT_ASK_HANDLE, pointAskFrameName } from "@synara/shared/pointAsk";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -120,16 +120,15 @@ function AskWindow({
   const { requestId, view } = ask;
   const frame = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
-  // A departing preview keeps its narrower layout until the card disappears.
-  const [phase, setPhase] = useState<"open" | "tucking" | "hidden" | "peek" | "retracting">("open");
-  const mode = phase === "retracting" ? "tucking" : phase;
+  // Hover only reveals the "Ask" label beside the face; a click opens the card.
+  const [mode, setMode] = useState<"open" | "tucking" | "hidden" | "peek">("open");
   const hidden = mode === "hidden";
   const reduced = useMediaQuery("(prefers-reduced-motion: reduce)");
-  const tuck = () => setPhase(reduced ? "hidden" : "tucking");
+  const tuck = () => setMode(reduced ? "hidden" : "tucking");
   // Keep the full native surface until the card has folded into the handle.
   useEffect(() => {
     if (mode !== "tucking") return;
-    const timer = view.window.setTimeout(() => setPhase("hidden"), DISCLOSURE_POP_CLOSE_MS);
+    const timer = view.window.setTimeout(() => setMode("hidden"), DISCLOSURE_POP_CLOSE_MS);
     return () => view.window.clearTimeout(timer);
   }, [mode, view]);
   const leaveTimer = useRef<number | null>(null);
@@ -142,7 +141,7 @@ function AskWindow({
   const pin = () => {
     cancelLeave();
     pinned.current = true;
-    setPhase("open");
+    setMode("open");
     view.window.requestAnimationFrame(() => {
       if (view.window.document.activeElement === view.window.document.body) input.current?.focus();
     });
@@ -218,28 +217,20 @@ function AskWindow({
       ref={frame}
       className="hb point-ask"
       data-mode={mode}
-      data-preview={phase === "peek" || phase === "retracting" ? "" : undefined}
       data-edge={edge}
       style={
         {
           "--handle-width": POINT_ASK_HANDLE.width + "px",
           "--handle-height": POINT_ASK_HANDLE.height + "px",
           "--fold-in": DISCLOSURE_POP_CLOSE_MS + "ms",
-          "--fold-out": DISCLOSURE_POP_OPEN_MS + "ms",
         } as React.CSSProperties
       }
-      onMouseEnter={() => {
-        cancelLeave();
-        if (phase === "retracting") setPhase("peek");
-      }}
+      onMouseEnter={cancelLeave}
       onMouseLeave={() => {
         if (mode !== "peek") return;
         cancelLeave();
         leaveTimer.current = view.window.setTimeout(
-          () =>
-            setPhase((current) =>
-              current === "peek" ? (reduced ? "hidden" : "retracting") : current,
-            ),
+          () => setMode((current) => (current === "peek" ? "hidden" : current)),
           DISCLOSURE_POP_CLOSE_MS,
         );
       }}
@@ -256,7 +247,7 @@ function AskWindow({
           input.current?.blur();
           tuck();
         }}
-        onPeek={() => setPhase("peek")}
+        onPeek={() => setMode("peek")}
         onShow={pin}
         capture={ask.capture}
         onSelectImage={async () => {

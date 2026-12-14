@@ -341,30 +341,22 @@ export function PointAskPanel({
           aria-label={t("mates:pointAsk_show", { name })}
           onMouseEnter={onPeek}
           onClick={onShow}
-          style={
-            { "--lens-tint": mate?.mascot.color ?? "var(--foreground)" } as React.CSSProperties
-          }
-          onPointerMove={(event) => {
-            const handle = event.currentTarget;
-            const rect = handle.getBoundingClientRect();
-            handle.style.setProperty(
-              "--look-x",
-              String((event.clientX - rect.left) / rect.width - 0.5),
-            );
-            handle.style.setProperty(
-              "--look-y",
-              String((event.clientY - rect.top) / rect.height - 0.5),
-            );
-          }}
         >
-          <span className="point-ask__lens">
-            <MateFace mate={mate} size={38} mood={mateMood(mate?.status)} />
+          {/* The screen edge melts out around the face, drawn for the left edge. */}
+          <svg className="point-ask__cradle" viewBox="0 0 52 104" aria-hidden="true">
+            <path d="M0 6C0 20 39 22 39 52S0 84 0 98Z" />
+          </svg>
+          <span className="point-ask__face">
+            <MateFace mate={mate} size={44} mood={mateMood(mate?.status)} />
+          </span>
+          <span className="point-ask__ask" aria-hidden="true">
+            {t("mates:pointAsk_ask", { name })}
           </span>
         </button>
       ) : null}
       <div
         className={"point-ask__card " + POPOVER_ENTER_MOTION_CLASS}
-        hidden={mode === "hidden"}
+        hidden={mode === "hidden" || mode === "peek"}
         inert={mode === "tucking"}
       >
         <header className="point-ask__head drag-region">

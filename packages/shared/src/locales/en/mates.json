@@ -256,6 +256,7 @@
   "pointAsk_windowTitle": "Point and ask",
   "pointAsk_hide": "Hide at screen edge",
   "pointAsk_show": "Show {{name}}",
+  "pointAsk_ask": "Ask {{name}}",
   "pointAsk_sendTo": "Send to",
   "pointAsk_addressedPlaceholder": "Ask about this…",
   "pointAsk_chatContext": "Use as context",
