@@ -1,3 +1,4 @@
+import { freshMappedRuntimeEvents } from "../providerRuntimeTextBatch.ts";
 import { createHash, randomUUID } from "node:crypto";
 
 import {
@@ -6353,9 +6354,7 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
         listAgents,
         listCommands,
         getComposerCapabilities,
-        get streamEvents() {
-          return Stream.fromQueue(runtimeEvents);
-        },
+        ...freshMappedRuntimeEvents(Stream.fromQueue(runtimeEvents), "opencode.sdk.event"),
       } as OpenCodeAdapterShape;
     }),
   ).pipe(

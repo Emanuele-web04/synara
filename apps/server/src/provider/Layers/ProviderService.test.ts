@@ -10859,7 +10859,7 @@ batchFanout.layer("ProviderServiceLive durable text batches", (it) => {
           runtimeMode: "full-access",
         });
         const release = yield* Deferred.make<void>();
-        batchFanoutRelease = Deferred.await(release);
+
         batchFanoutEvents.length = 0;
         const canonical: ProviderRuntimeEvent[] = [];
         const persisted: Array<{ sequence: number; event: ProviderRuntimeEvent }> = [];
@@ -10891,6 +10891,9 @@ batchFanout.layer("ProviderServiceLive durable text batches", (it) => {
           itemId: RuntimeItemId.makeUnsafe("batch-fanout-item"),
           payload: { streamKind: "assistant_text", delta: "A" },
         };
+        batchFanout.codex.emit({ ...first, eventId: asEventId("leading") });
+        yield* waitUntil(() => canonical.length === 1 && persisted.length === 1);
+        batchFanoutRelease = Deferred.await(release);
         batchFanout.codex.emit(first);
         batchFanout.codex.emit({
           ...first,
@@ -10903,21 +10906,21 @@ batchFanout.layer("ProviderServiceLive durable text batches", (it) => {
           eventId: asEventId("batch-fanout-terminal"),
           payload: { state: "completed" },
         });
-        yield* waitUntil(() => batchFanoutEvents.length === 1);
-        const acceptedPayload = batchFanoutEvents[0]?.payload;
-        assert.equal(canonical.length, 0);
-        assert.equal(persisted.length, 0);
+        yield* waitUntil(() => batchFanoutEvents.length === 2);
+        const acceptedPayload = batchFanoutEvents[1]?.payload;
+        assert.equal(canonical.length, 1);
+        assert.equal(persisted.length, 1);
         yield* Deferred.succeed(release, undefined);
         batchFanoutRelease = Effect.void;
         assert.deepEqual(acceptedPayload, { streamKind: "assistant_text", delta: "AB" });
-        yield* waitUntil(() => persisted.length === 2);
+        yield* waitUntil(() => persisted.length === 3);
         assert.deepEqual(
           canonical,
           persisted.map((row) => row.event),
         );
         assert.deepEqual(
           persisted.map((row) => row.sequence),
-          [1, 2],
+          [1, 2, 3],
         );
       }),
   );
@@ -10961,9 +10964,11 @@ for (const stop of ["interrupt", "session", "dispose"] as const) {
             lifecycleGeneration: binding.lifecycleGeneration,
             payload: { streamKind: "assistant_text", delta: "Preserve this text." },
           };
+          stopBatch.codex.emit({ ...event, eventId: asEventId("leading") });
+          yield* waitUntil(() => stopEvents.length === 1);
           stopBatch.codex.emit(event);
           yield* sleep(20);
-          assert.lengthOf(stopEvents, 0);
+          assert.lengthOf(stopEvents, 1);
           if (stop === "interrupt")
             yield* provider.interruptTurn({ threadId, turnId: sent.turnId });
           else if (stop === "session") yield* provider.stopSession({ threadId });
@@ -10983,10 +10988,14 @@ const stopRetry = makeProviderServiceLayer(
   {
     persistRuntimeEvent: (event) =>
       Effect.suspend(() => {
-        if (event.type === "content.delta" && ++stopRetryAttempts === 1)
+        if (
+          event.type === "content.delta" &&
+          event.eventId !== "leading" &&
+          ++stopRetryAttempts === 1
+        )
           return Effect.fail(new Error("sqlite busy"));
         stopRetryAccepted.push(event);
-        return Effect.succeed({ sequence: stopRetryAttempts, event });
+        return Effect.succeed({ sequence: stopRetryAccepted.length, event });
       }),
     runtimeEventRetryBaseDelayMs: 1,
     runtimeEventRetryMaxDelayMs: 1,
@@ -11007,7 +11016,7 @@ stopRetry.layer("ProviderServiceLive urgent Stop with text persistence retry", (
       const sent = yield* provider.sendTurn({ threadId, input: "brief" });
       yield* stopRetry.codex.waitForRuntimeSubscribers();
       const binding = Option.getOrThrow(yield* directory.getBinding(threadId));
-      stopRetry.codex.emit({
+      const event: ProviderRuntimeEvent = {
         type: "content.delta",
         eventId: asEventId("urgent-stop-text"),
         provider: "codex",
@@ -11016,7 +11025,10 @@ stopRetry.layer("ProviderServiceLive urgent Stop with text persistence retry", (
         turnId: sent.turnId,
         lifecycleGeneration: binding.lifecycleGeneration,
         payload: { streamKind: "assistant_text", delta: "Preserved through Stop." },
-      });
+      };
+      stopRetry.codex.emit({ ...event, eventId: asEventId("leading") });
+      yield* waitUntil(() => stopRetryAccepted.length === 1);
+      stopRetry.codex.emit(event);
       yield* sleep(20);
       const interrupted = yield* provider
         .interruptTurn({ threadId, turnId: sent.turnId })
@@ -11029,7 +11041,7 @@ stopRetry.layer("ProviderServiceLive urgent Stop with text persistence retry", (
       assert.equal(stopRetryAttempts, 2);
       assert.deepEqual(
         stopRetryAccepted
-          .filter((event) => event.type === "content.delta")
+          .filter((event) => event.type === "content.delta" && event.eventId !== "leading")
           .map((event) => event.payload),
         [{ streamKind: "assistant_text", delta: "Preserved through Stop." }],
       );
@@ -11046,12 +11058,18 @@ for (const stopKind of ["stopSession", "stopRuntimeSession"] as const) {
       {
         persistRuntimeEvent: (event) =>
           Effect.suspend(() => {
-            if (event.type === "content.delta" && ++appendAttempts === 1)
+            if (
+              event.type === "content.delta" &&
+              event.eventId !== "leading" &&
+              ++appendAttempts === 1
+            )
               return Effect.fail(new Error("sqlite busy during session stop"));
             acceptedEvents.push(event);
-            return (event.type === "content.delta" ? acceptedText : Effect.void).pipe(
-              Effect.map(() => ({ sequence: acceptedEvents.length, event })),
-            );
+            return (
+              event.type === "content.delta" && event.eventId !== "leading"
+                ? acceptedText
+                : Effect.void
+            ).pipe(Effect.map(() => ({ sequence: acceptedEvents.length, event })));
           }),
         runtimeEventRetryBaseDelayMs: 1,
         runtimeEventRetryMaxDelayMs: 1,
@@ -11104,6 +11122,9 @@ for (const stopKind of ["stopSession", "stopRuntimeSession"] as const) {
               createdAt: "2026-10-10T00:00:00.000Z",
               payload: { streamKind: "assistant_text", delta: "A" },
             };
+            const leading = { ...first, eventId: asEventId("leading") };
+            batchStop.codex.emit(leading);
+            yield* waitUntil(() => acceptedEvents.length === 1);
             batchStop.codex.emit(first);
             batchStop.codex.emit({
               ...first,
@@ -11111,7 +11132,7 @@ for (const stopKind of ["stopSession", "stopRuntimeSession"] as const) {
               payload: { streamKind: "assistant_text", delta: "B" },
             });
             yield* sleep(20);
-            assert.lengthOf(acceptedEvents, 0);
+            assert.deepEqual(acceptedEvents, [leading]);
             const stop = provider[stopKind];
             if (stop === undefined) assert.fail(`Expected ${stopKind} implementation`);
             const stopping = yield* stop({ threadId }).pipe(Effect.exit, Effect.forkChild);
@@ -11124,6 +11145,7 @@ for (const stopKind of ["stopSession", "stopRuntimeSession"] as const) {
             assert.equal(bindingDuringRetry.lifecycleGeneration, binding.lifecycleGeneration);
             assert.equal(appendAttempts, 2);
             assert.deepEqual(acceptedEvents, [
+              leading,
               { ...first, payload: { streamKind: "assistant_text", delta: "AB" } },
             ]);
             const finalBinding = yield* directory.getBinding(threadId);

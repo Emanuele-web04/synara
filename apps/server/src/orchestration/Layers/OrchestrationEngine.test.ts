@@ -4389,6 +4389,23 @@ describe("OrchestrationEngine", () => {
           payload: { sourceTurnId: turnIds[0] },
         });
 
+        const lateText = (turnId: TurnId) =>
+          dispatch({
+            type: "thread.message.assistant.delta",
+            commandId: CommandId.makeUnsafe(`late-${turnId}`),
+            threadId,
+            turnId,
+            messageId: asMessageId(`answer-${turnId}`),
+            delta: "late",
+            createdAt: rewindAt,
+          });
+        await expect(lateText(turnIds[1]!)).rejects.toMatchObject({
+          _tag: "OrchestrationTurnRemovedError",
+        });
+        await expect(lateText(turnIds[0]!)).resolves.toMatchObject({
+          sequence: expect.any(Number),
+        });
+
         if (responseThreadId !== threadId) {
           await createThread(responseThreadId);
           await recordQuestion(responseThreadId, rewindAt);
