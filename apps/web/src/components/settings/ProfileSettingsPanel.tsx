@@ -211,7 +211,7 @@ function ProfileContent({
         </div>
       </div>
 
-      {!canEdit ? (
+      {userId && !canEdit ? (
         <p className="text-ui-sm text-muted-foreground">
           Profile editing is unavailable on this computer. Your account photo and name are shown.
         </p>

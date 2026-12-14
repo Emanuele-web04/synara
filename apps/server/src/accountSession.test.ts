@@ -528,6 +528,83 @@ describe("status", () => {
     await expect(session.status()).rejects.toThrow("ECONNREFUSED");
   });
 
+  it("recovers status after a temporary local credential read failure", async () => {
+    const baseDir = makeBaseDir();
+    await writeAccountCredentials(baseDir, credentials());
+    const session = sessionFor(baseDir, makeClient({ me: async () => meResponse() }));
+    const readFile = vi
+      .spyOn(fs.promises, "readFile")
+      .mockRejectedValueOnce(Object.assign(new Error("Permission denied"), { code: "EACCES" }));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await expect(session.status()).rejects.toThrow(
+        "Stored account credentials are temporarily unavailable.",
+      );
+      await expect(session.status()).resolves.toMatchObject({ state: "signed-in" });
+    } finally {
+      readFile.mockRestore();
+      warn.mockRestore();
+    }
+  });
+
+  it("rechecks a legacy session another caller renewed before the first /me responded", async () => {
+    const baseDir = makeBaseDir();
+    await writeAccountCredentials(baseDir, credentials());
+    const renewed = credentials({
+      userId: "user_1",
+      accessToken: "access-2",
+      refreshToken: "refresh-2",
+    });
+    const me = vi.fn(async (token: string) => {
+      if (token === "access-2") return meResponse();
+      await writeAccountCredentials(baseDir, renewed);
+      throw new AccountApiError({ code: "unauthorized", status: 401, message: "Expired" });
+    });
+    const refreshAccessToken = vi.fn(accountServiceUnavailable);
+    const session = sessionFor(baseDir, makeClient({ me, refreshAccessToken }));
+
+    await expect(session.status()).rejects.toThrow("changed during verification");
+    expect(me).toHaveBeenCalledOnce();
+    expect(refreshAccessToken).not.toHaveBeenCalled();
+    expect(await readAccountFile(baseDir)).toMatchObject(renewed);
+    await expect(session.status()).resolves.toMatchObject({ state: "signed-in" });
+  });
+
+  it.each([
+    { initial: "current", replacement: "user_1" },
+    { initial: "legacy", replacement: "user_1" },
+    { initial: "legacy", replacement: "user_2" },
+  ])(
+    "checks the renewed identity when a $initial session is superseded by $replacement",
+    async ({ initial, replacement }) => {
+      const baseDir = makeBaseDir();
+      const pair = (n: number, userId = "user_1") =>
+        credentials({ userId, accessToken: `access-${n}`, refreshToken: `refresh-${n}` });
+      await writeAccountCredentials(baseDir, initial === "legacy" ? credentials() : pair(1));
+      const session = sessionFor(
+        baseDir,
+        makeClient({
+          me: async (token) => {
+            if (token === "access-3") return meResponse();
+            if (token === "access-2") await writeAccountCredentials(baseDir, pair(3, replacement));
+            throw new AccountApiError({ code: "unauthorized", status: 401, message: "Expired" });
+          },
+          refreshAccessToken: async () => ({
+            ...pair(2),
+            user: { id: "user_1", email: "ada@example.com" },
+          }),
+        }),
+      );
+      if (replacement !== "user_1") {
+        await expect(session.status()).resolves.toEqual({ state: "signed-out" });
+        expect(await readAccountFile(baseDir)).toMatchObject(pair(3, replacement));
+        return;
+      }
+      await expect(session.status()).rejects.toThrow("changed during verification");
+      await expect(session.status()).resolves.toMatchObject({ state: "signed-in" });
+    },
+  );
+
   it("logs once, without secrets, why status reports signed out after a renewed token is refused", async () => {
     const baseDir = makeBaseDir();
     await writeAccountCredentials(baseDir, credentials({ userId: "user_1" }));

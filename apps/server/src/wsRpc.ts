@@ -4332,15 +4332,14 @@ export function authenticateRpcWebSocketUpgrade(input: {
   readonly config: Pick<ServerConfigShape, "authToken" | "host" | "publicUrl">;
   readonly legacyToken: string | null;
   readonly request: AuthRequest;
+  readonly sessionCookieName: string;
   readonly serverAuth: Pick<ServerAuthShape, "authenticateWebSocketUpgrade">;
   readonly remoteSessions: RemoteSessionRegistry;
 }): Effect.Effect<AuthenticatedSession | null, AuthError> {
   const explicitCredential =
     input.request.url?.searchParams.has("wsToken") ||
     input.request.headers.authorization ||
-    Object.entries(input.request.cookies).some(
-      ([name, value]) => /^synara_session(?:_\d+)?$/.test(name) && Boolean(value),
-    );
+    Boolean(input.request.cookies[input.sessionCookieName]);
   const route = (remoteBillingEnforced: boolean): "local" | "authenticate" => {
     // The local desktop retains its private-token authority even with a stale browser cookie.
     if (remoteBillingEnforced && isTrustedLocalServerToken(input.config, input.legacyToken))
@@ -4377,6 +4376,7 @@ export function authorizeDeviceFrameWebSocketUpgrade(input: {
   readonly config: Pick<ServerConfigShape, "authToken" | "host" | "publicUrl">;
   readonly legacyToken: string | null;
   readonly request: AuthRequest;
+  readonly sessionCookieName: string;
   readonly serverAuth: Pick<ServerAuthShape, "authenticateWebSocketUpgrade">;
   readonly remoteSessions: RemoteSessionRegistry;
 }): Effect.Effect<boolean> {
@@ -4451,6 +4451,7 @@ export function makeWebsocketRpcRouteLayer<R>(
             config,
             legacyToken,
             request: makeEffectAuthRequest(request),
+            sessionCookieName: sessions.cookieName,
             serverAuth,
             remoteSessions,
           });
@@ -4621,6 +4622,7 @@ const runAuthorizedFrameConnection = <E, R>(
       config,
       legacyToken: url.searchParams.get("token"),
       request: makeEffectAuthRequest(request),
+      sessionCookieName: sessions.cookieName,
       serverAuth,
       remoteSessions,
     });
