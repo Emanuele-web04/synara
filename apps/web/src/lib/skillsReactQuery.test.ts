@@ -246,6 +246,7 @@ describe("skill mutation helpers", () => {
 describe("skillMutationErrorMessage", () => {
   it.each([
     [{ code: "SKILL_CONFLICT" }, "changed on disk"],
+    [{ code: "SKILL_CONFLICT", message: "Skill folder already exists: demo" }, "another name"],
     [{ code: "CONFLICT" }, "changed on disk"],
     [{ code: "SKILL_FORBIDDEN" }, "permission"],
     [{ code: "SKILL_NOT_FOUND" }, "no longer exists"],
@@ -257,6 +258,7 @@ describe("skillMutationErrorMessage", () => {
 
   it.each([
     ["The skill changed on disk.", "changed on disk"],
+    ["Skill folder already exists", "another name"],
     ["Permission denied for this root.", "permission"],
     ["No such file or directory.", "no longer exists"],
     ["File exceeds the maximum size.", "too large"],

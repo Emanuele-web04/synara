@@ -143,10 +143,7 @@ const SKILL_ERROR_CODE_MESSAGES: ReadonlyArray<readonly [string, string]> = [
 
 // An older host can answer with only a message, so the wording is matched too.
 const SKILL_ERROR_MESSAGE_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
-  [
-    /\bconflict\b|changed on disk|already exists/iu,
-    "This skill changed on disk. Reload it and try again.",
-  ],
+  [/\bconflict\b|changed on disk/iu, "This skill changed on disk. Reload it and try again."],
   [
     /forbidden|permission|denied|read-only|not writable/iu,
     "You do not have permission to change this skill.",
@@ -166,12 +163,16 @@ const MAX_FALLBACK_LENGTH = 160;
 
 export function skillMutationErrorMessage(error: unknown): string {
   const code = readErrorCode(error);
+  const message = readErrorMessage(error);
+  // Existing folders and stale file versions share the host's CONFLICT code.
+  if ((!code || code.endsWith("CONFLICT")) && /already exists/iu.test(message)) {
+    return "That destination already exists. Choose another name or move the existing folder.";
+  }
   const byCode = code
     ? SKILL_ERROR_CODE_MESSAGES.find(([suffix]) => code.endsWith(suffix))?.[1]
     : undefined;
   if (byCode) return byCode;
 
-  const message = readErrorMessage(error);
   const byMessage = SKILL_ERROR_MESSAGE_PATTERNS.find(([pattern]) => pattern.test(message))?.[1];
   if (byMessage) return byMessage;
 
