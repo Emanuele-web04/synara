@@ -9,6 +9,7 @@ import {
   EventId,
   MessageId,
   type ModelSelection,
+  type OrchestrationEvent,
   type OrchestrationMessageRole,
   type OrchestrationSession,
   ProjectId,
@@ -17,9 +18,10 @@ import {
 } from "@synara/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { Effect, FileSystem, Layer, Option, Path, Stream } from "effect";
+import { Effect, Exit, FileSystem, Layer, Option, Path, Stream } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 
+import { PersistenceSqlError } from "../../persistence/Errors.ts";
 import { OrchestrationCommandReceiptRepositoryLive } from "../../persistence/Layers/OrchestrationCommandReceipts.ts";
 import { OrchestrationEventStoreLive } from "../../persistence/Layers/OrchestrationEventStore.ts";
 import {
@@ -82,6 +84,48 @@ const makeObservedEventStoreLayer = (
             limit,
             throughSequenceInclusive,
             filter,
+          );
+        },
+      } satisfies OrchestrationEventStoreShape;
+    }),
+  ).pipe(Layer.provide(OrchestrationEventStoreLive));
+
+// Fails the bootstrap replay of `eventType` once a whole batch has been consumed and committed,
+// which leaves exactly the state a quit mid-replay leaves: some rows plus a mid-journal cursor.
+// Probe reads pass no boundary event and replay reads do, so only replays are counted here.
+const makeReplayInterruptingEventStoreLayer = (
+  eventType: OrchestrationEvent["type"],
+  committedEventsInFirstBatch: number,
+) =>
+  Layer.effect(
+    OrchestrationEventStore,
+    Effect.gen(function* () {
+      const eventStore = yield* OrchestrationEventStore;
+      return {
+        ...eventStore,
+        readFromSequence(sequenceExclusive, limit, throughSequenceInclusive, filter) {
+          const events = eventStore.readFromSequence(
+            sequenceExclusive,
+            limit,
+            throughSequenceInclusive,
+            filter,
+          );
+          if (filter?.includeBoundaryEvent !== true || !filter.eventTypes.includes(eventType)) {
+            return events;
+          }
+          let consumed = 0;
+          return events.pipe(
+            Stream.tap(() => {
+              consumed += 1;
+              return consumed > committedEventsInFirstBatch
+                ? Effect.fail(
+                    new PersistenceSqlError({
+                      operation: "test.replayInterrupted",
+                      detail: "simulated quit during the bootstrap replay",
+                    }),
+                  )
+                : Effect.void;
+            }),
           );
         },
       } satisfies OrchestrationEventStoreShape;
@@ -1823,13 +1867,27 @@ it.effect("fast-forwards lagging hot projector cursors before restart replay", (
       `;
     }).pipe(Effect.provide(secondProjectionLayer));
 
-    assert.equal(readCursors.length, projectorStates.length);
-    assert.deepEqual([...new Set(readCursors)], [latestSequence]);
-    assert.equal(readFilters.length, projectorStates.length);
-    assert.isTrue(readFilters.every((filter) => filter.includeBoundaryEvent === true));
+    // Only gaps that hold nothing to apply may be aligned, so bootstrap first checks each
+    // lagging cursor's gap (no boundary event) and then replays every projector from the aligned
+    // cursor. A replay read that did not start at the journal head would rescan the backlog.
+    const replayReads = readCursors
+      .map((cursor, index) => ({ cursor, filter: readFilters[index] }))
+      .filter((read) => read.filter?.includeBoundaryEvent === true);
+    assert.equal(replayReads.length, projectorStates.length);
+    for (const read of replayReads) {
+      assert.equal(read.cursor, latestSequence);
+    }
     assert.isTrue(
       readFilters.some(
         (filter) =>
+          filter.includeBoundaryEvent !== true &&
+          filter.eventTypes.includes("thread.activity-appended"),
+      ),
+    );
+    assert.isTrue(
+      readFilters.some(
+        (filter) =>
+          filter.includeBoundaryEvent === true &&
           filter.eventTypes.includes("thread.activity-appended") &&
           filter.activityKinds?.includes("approval.requested") === true,
       ),
@@ -1842,6 +1900,140 @@ it.effect("fast-forwards lagging hot projector cursors before restart replay", (
       Layer.provideMerge(
         ServerConfig.layerTest(process.cwd(), {
           prefix: "synara-projection-pipeline-fast-forward-",
+        }),
+        NodeServices.layer,
+      ),
+    ),
+  ),
+);
+
+it.effect("resumes an interrupted bootstrap replay instead of skipping its remaining events", () =>
+  Effect.gen(function* () {
+    // Migration 062 rebuilds projection_pending_interactions from the journal and deletes its
+    // cursor, so the next bootstrap replays every approval into the empty table. If that first
+    // replay is interrupted, the committed cursor sits mid-journal while projection.hot already
+    // covers the whole journal, which is indistinguishable from a cursor whose gap only holds
+    // rejected events. Treating it as one drops every interaction after the interruption.
+    const { dbPath } = yield* ServerConfig;
+    const persistenceLayer = makeSqlitePersistenceLive(dbPath);
+    const livePipelineLayer = OrchestrationProjectionPipelineLive.pipe(
+      Layer.provideMerge(OrchestrationEventStoreLive),
+      Layer.provideMerge(persistenceLayer),
+    );
+    const interruptedPipelineLayer = OrchestrationProjectionPipelineLive.pipe(
+      Layer.provideMerge(makeReplayInterruptingEventStoreLayer("thread.activity-appended", 500)),
+      Layer.provideMerge(persistenceLayer),
+    );
+    const restartedPipelineLayer = OrchestrationProjectionPipelineLive.pipe(
+      Layer.provideMerge(OrchestrationEventStoreLive),
+      Layer.provideMerge(persistenceLayer),
+    );
+    const projectId = ProjectId.makeUnsafe("project-interrupted-replay");
+    const threadId = ThreadId.makeUnsafe("thread-interrupted-replay");
+    const createdAt = "2026-09-02T10:00:00.000Z";
+    const interactionCount = 1_200;
+
+    const headSequence = yield* Effect.gen(function* () {
+      const eventStore = yield* OrchestrationEventStore;
+      const projectionPipeline = yield* OrchestrationProjectionPipeline;
+
+      yield* eventStore.append({
+        type: "project.created",
+        ...envelope("evt-interrupted-replay-project", "cmd-interrupted-replay-project"),
+        ...projectCreated(
+          projectId,
+          "Interrupted replay project",
+          "/tmp/project-interrupted-replay",
+          createdAt,
+        ),
+      });
+      yield* eventStore.append({
+        type: "thread.created",
+        ...envelope("evt-interrupted-replay-thread", "cmd-interrupted-replay-thread"),
+        ...threadCreated(
+          threadId,
+          projectId,
+          "Interrupted replay thread",
+          { provider: "claudeAgent", model: "claude-sonnet-4-5-20250929" },
+          createdAt,
+        ),
+      });
+      yield* projectionPipeline.bootstrap;
+
+      for (let index = 1; index <= interactionCount; index += 1) {
+        const occurredAt = `2026-09-02T10:${String(Math.floor(index / 60)).padStart(2, "0")}:${String(index % 60).padStart(2, "0")}.000Z`;
+        const savedEvent = yield* eventStore.append({
+          type: "thread.activity-appended",
+          eventId: EventId.makeUnsafe(`evt-interrupted-replay-approval-${index}`),
+          aggregateKind: "thread",
+          aggregateId: threadId,
+          occurredAt,
+          commandId: CommandId.makeUnsafe(`cmd-interrupted-replay-approval-${index}`),
+          causationEventId: null,
+          correlationId: CorrelationId.makeUnsafe(`cmd-interrupted-replay-approval-${index}`),
+          metadata: {},
+          payload: {
+            threadId,
+            activity: {
+              id: EventId.makeUnsafe(`activity-interrupted-replay-${index}`),
+              tone: "approval",
+              kind: "approval.requested",
+              summary: "Command approval requested",
+              payload: {
+                requestId: ApprovalRequestId.makeUnsafe(`approval-interrupted-replay-${index}`),
+                requestKind: "command",
+              },
+              turnId: null,
+              createdAt: occurredAt,
+            },
+          },
+        });
+        yield* projectionPipeline.projectEvent(savedEvent);
+      }
+      return yield* eventStore.getHighWaterSequence();
+    }).pipe(Effect.provide(livePipelineLayer));
+
+    const interruptedCursor = yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const projectionPipeline = yield* OrchestrationProjectionPipeline;
+      // Migration 062 in two statements: the rebuilt table starts empty and the cursor resets so
+      // the next bootstrap replays the journal for that projector alone.
+      yield* sql`DELETE FROM projection_pending_interactions`;
+      yield* sql`
+        DELETE FROM projection_state
+        WHERE projector = ${ORCHESTRATION_PROJECTOR_NAMES.pendingInteractions}
+      `;
+      const interruption = yield* Effect.exit(projectionPipeline.bootstrap);
+      assert.isTrue(Exit.isFailure(interruption));
+      const rows = yield* sql<{ readonly lastAppliedSequence: number }>`
+        SELECT last_applied_sequence AS "lastAppliedSequence"
+        FROM projection_state
+        WHERE projector = ${ORCHESTRATION_PROJECTOR_NAMES.pendingInteractions}
+      `;
+      return rows[0]?.lastAppliedSequence;
+    }).pipe(Effect.provide(interruptedPipelineLayer));
+
+    assert.isDefined(interruptedCursor);
+    assert.isBelow(interruptedCursor, headSequence);
+
+    const replayedInteractions = yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const projectionPipeline = yield* OrchestrationProjectionPipeline;
+      yield* projectionPipeline.bootstrap;
+      const rows = yield* sql<{ readonly interactions: number }>`
+        SELECT COUNT(*) AS "interactions"
+        FROM projection_pending_interactions
+        WHERE thread_id = ${threadId}
+      `;
+      return rows[0]?.interactions;
+    }).pipe(Effect.provide(restartedPipelineLayer));
+
+    assert.equal(replayedInteractions, interactionCount);
+  }).pipe(
+    Effect.provide(
+      Layer.provideMerge(
+        ServerConfig.layerTest(process.cwd(), {
+          prefix: "synara-projection-pipeline-interrupted-replay-",
         }),
         NodeServices.layer,
       ),

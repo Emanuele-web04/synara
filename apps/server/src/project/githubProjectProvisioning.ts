@@ -12,7 +12,12 @@ import {
 import { normalizeProjectDirectoryName } from "@synara/shared/projectDirectoryName";
 import { Effect, FileSystem, Path, PlatformError, Schema, Semaphore } from "effect";
 
-import { GitCommandError, GitHubCliError } from "../git/Errors";
+import {
+  GIT_ENGLISH_MESSAGES_ENV,
+  GitCommandError,
+  GitHubCliError,
+  isNotAGitRepositoryResult,
+} from "../git/Errors";
 import type { GitCoreShape } from "../git/Services/GitCore";
 import type { GitHubCliShape } from "../git/Services/GitHubCli";
 
@@ -307,11 +312,13 @@ export const makeGitHubProjectProvisioner = Effect.fn(function* (
       allowNonZeroExit: true,
       timeoutMs: 15_000,
       maxOutputBytes: 64 * 1_024,
+      // Absence is recognised by Git's English messages below.
+      env: GIT_ENGLISH_MESSAGES_ENV,
     });
     if (result.code !== 0) {
       const detail = `${result.stdout}\n${result.stderr}`.trim();
       const lower = detail.toLowerCase();
-      if (lower.includes("not a git repository") || lower.includes("no such remote 'origin'")) {
+      if (isNotAGitRepositoryResult(result) || lower.includes("no such remote 'origin'")) {
         return false;
       }
       return yield* new GitCommandError({
