@@ -1,8 +1,18 @@
 import { Cause, Deferred, Effect, Fiber, Option, Queue, Schema, Stream } from "effect";
 import { describe, expect, it } from "vitest";
-import { EventId, ProviderRuntimeEvent, RuntimeItemId, ThreadId, TurnId } from "@synara/contracts";
+import {
+  EventId,
+  ProviderKind,
+  ProviderRuntimeEvent,
+  type RuntimeEventRawSource,
+  RuntimeItemId,
+  ThreadId,
+  TurnId,
+} from "@synara/contracts";
 import { it as effectIt } from "@effect/vitest";
 import { TestClock } from "effect/testing";
+import { freshMappedRuntimeEvents } from "./providerRuntimeTextBatch.ts";
+import { makeAcpContentDeltaEvent } from "./acp/AcpCoreRuntimeEvents.ts";
 
 import {
   makeProviderRuntimeEventPumpHealthRegistry,
@@ -65,16 +75,23 @@ function textEvent(eventId: string, delta: string): TextEvent {
   };
 }
 
-async function processTextBurst(events: ReadonlyArray<ProviderRuntimeEvent>) {
+async function processTextBurst(
+  events: ReadonlyArray<ProviderRuntimeEvent>,
+  provider: ProviderKind = "codex",
+  diagnosticSource?: RuntimeEventRawSource,
+) {
   return Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
         const processed: ProviderRuntimeEvent[] = [];
         const completed = yield* Deferred.make<void>();
-        const terminal = completedEvent("burst-terminal");
+        const terminal = { ...completedEvent("burst-terminal"), provider };
+        const stream = Stream.fromIterable([...events, terminal]);
         yield* runProviderRuntimeEventPump({
-          provider: "codex",
-          stream: Stream.fromIterable([...events, terminal]),
+          provider,
+          stream: diagnosticSource
+            ? freshMappedRuntimeEvents(stream, diagnosticSource).streamEvents
+            : stream,
           batchAssistantText: true,
           processEvent: (event) =>
             Effect.sync(() => processed.push(event)).pipe(
@@ -95,6 +112,79 @@ async function processTextBurst(events: ReadonlyArray<ProviderRuntimeEvent>) {
 }
 
 describe("providerRuntimeEventPump assistant text batching", () => {
+  it.each(ProviderKind.literals)(
+    "batches mapped %s text without crossing subagent boundaries",
+    async (provider) => {
+      const source = (
+        {
+          codex: "codex.app-server.notification",
+          claudeAgent: "claude.sdk.message",
+          cursor: "acp.jsonrpc",
+          antigravity: "acp.jsonrpc",
+          grok: "acp.jsonrpc",
+          droid: "acp.jsonrpc",
+          devin: "acp.jsonrpc",
+          omp: "acp.jsonrpc",
+          pi: "pi.sdk.event",
+          opencode: "opencode.sdk.event",
+        } as const satisfies Record<ProviderKind, RuntimeEventRawSource>
+      )[provider];
+      const minimal = source === "codex.app-server.notification" || source === "claude.sdk.message";
+      const delta = (text: string, parent: string): ProviderRuntimeEvent => {
+        const base = textEvent(text, text);
+        const providerRefs = { providerParentThreadId: parent };
+        if (source === "acp.jsonrpc") {
+          return makeAcpContentDeltaEvent({
+            stamp: { eventId: base.eventId, createdAt: base.createdAt },
+            provider,
+            threadId: THREAD_ID,
+            turnId: TURN_ID,
+            itemId: "item-runtime-pump",
+            text,
+            providerRefs,
+            rawPayload: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
+          });
+        }
+        return {
+          ...base,
+          provider,
+          providerRefs,
+          raw: { source, payload: minimal ? {} : { delta: text } },
+        };
+      };
+      const events = [delta("A", "one"), delta("B", "one"), delta("C", "two")];
+      const result = await processTextBurst(events, provider, minimal ? undefined : source);
+      expect(result).toMatchObject([
+        {
+          eventId: "A",
+          provider,
+          payload: { delta: "AB" },
+          providerRefs: { providerParentThreadId: "one" },
+          raw: { source, payload: {} },
+        },
+        {
+          eventId: "C",
+          provider,
+          payload: { delta: "C" },
+          providerRefs: { providerParentThreadId: "two" },
+        },
+      ]);
+    },
+  );
+
+  it("keeps diagnostic payloads on unmapped sources, turnless text, reasoning and unknown fields", async () => {
+    const raw = { source: "pi.sdk.event" as const, payload: { delta: "native" } };
+    const base = { ...textEvent("mapped", "A"), provider: "pi" as const, raw };
+    const { turnId: _turnId, ...turnless } = base;
+    const events = [
+      turnless,
+      { ...base, raw: { ...raw, source: "acp.jsonrpc" as const } },
+      { ...base, payload: { ...base.payload, streamKind: "reasoning_text" as const } },
+      { ...base, providerOnly: true },
+    ];
+    expect(await processTextBurst(events, "pi", raw.source)).toEqual(events);
+  });
+
   it("accepts contiguous text as one immutable event before a terminal boundary", async () => {
     const first = textEvent("text-first", "Hello ");
     const second = { ...textEvent("text-second", "world"), createdAt: "2026-07-23T20:00:00.005Z" };

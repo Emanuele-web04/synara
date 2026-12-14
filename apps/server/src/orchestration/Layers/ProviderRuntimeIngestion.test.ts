@@ -12,7 +12,6 @@ import type {
   OrchestrationReadModel,
   OrchestrationThread,
   ProviderDriverKind,
-  ProviderKind,
   ProviderRuntimeEvent,
   ProviderSession,
 } from "@synara/contracts";
@@ -24,6 +23,7 @@ import {
   MessageId,
   ProjectId,
   ProviderItemId,
+  ProviderKind,
   RuntimeItemId,
   RuntimeTaskId,
   ThreadId,
@@ -1225,9 +1225,13 @@ describe("ProviderRuntimeIngestion", () => {
     );
   });
 
-  it.each(["rollback", "rollback without turn IDs", "revert"] as const)(
-    "cannot restore a removed reply from queued or replayed text after %s",
-    async (rewind) => {
+  it.each([
+    ...ProviderKind.literals.map((provider) => ({ provider, rewind: "rollback" })),
+    { provider: "devin", rewind: "rollback without turn IDs" },
+    { provider: "opencode", rewind: "revert" },
+  ])(
+    "cannot restore a removed $provider reply from queued or replayed text after $rewind",
+    async ({ provider, rewind }) => {
       const harness = await createHarness({
         startIngestion: false,
         persistedStream: true,
@@ -1238,7 +1242,7 @@ describe("ProviderRuntimeIngestion", () => {
       const messageId = asMessageId("assistant:answer");
       const first: ProviderRuntimeEvent = {
         type: "content.delta",
-        provider: "codex",
+        provider,
         eventId: asEventId("initial"),
         threadId,
         turnId,

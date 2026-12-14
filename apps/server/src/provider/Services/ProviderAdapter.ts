@@ -419,8 +419,8 @@ export interface ProviderAdapterShape<TError> {
 
   /**
    * Opt-in delivery guarantee for pre-journal assistant text batching. The
-   * adapter mints fresh local canonical IDs and drains an owned destructive
-   * queue: resubscription/reconnection never redelivers a consumed canonical ID.
+   * adapter mints fresh local canonical IDs and uses a queue or live stream
+   * that never redelivers a consumed canonical ID on reconnect or resubscribe.
    * The pump owns retries of the exact accepted envelope. Providers with native
    * replay IDs or replaying streams must omit this and retain original events.
    */
