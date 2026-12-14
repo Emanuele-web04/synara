@@ -96,6 +96,10 @@ started and has not run a turn yet is exempt for 30 seconds, so a batch of new
 threads is not restarted while each waits for its first turn. When that grace
 ends, the limit applies again.
 
+Background tasks keep their provider process active after the parent turn ends.
+Synara records late completions from retired sessions, but a completion tagged
+with the old session cannot release a new session's task with the same ID.
+
 ## Crash recovery
 
 Crash recovery distinguishes previous-process turns from work started by pending

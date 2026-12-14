@@ -932,6 +932,20 @@ function isStaleSettlingRuntimeEvent(event: ProviderRuntimeEvent): boolean {
   return isTerminalRuntimeEvent(event) || isInteractionResolutionRuntimeEvent(event);
 }
 
+type RuntimeTaskEvent = Extract<
+  ProviderRuntimeEvent,
+  { type: "task.started" | "task.progress" | "task.updated" | "task.completed" }
+>;
+
+function isRuntimeTaskEvent(event: ProviderRuntimeEvent): event is RuntimeTaskEvent {
+  return (
+    event.type === "task.started" ||
+    event.type === "task.progress" ||
+    event.type === "task.updated" ||
+    event.type === "task.completed"
+  );
+}
+
 // Subagent-scoped events name the parent thread but belong to a child thread
 // (the child identity rides in providerRefs).
 function isSubagentChildRuntimeEvent(event: ProviderRuntimeEvent): boolean {
@@ -1187,7 +1201,15 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
     let runtimeEventFanoutJournalOnly = false;
     const runtimeEventProducerScope = yield* Scope.make("sequential");
     const runtimeIdleTimers = new Map<ThreadId, ReturnType<typeof setTimeout>>();
-    const liveRuntimeTaskIds = new Map<ThreadId, Set<string>>();
+    type TaskOwner = {
+      readonly provider: RuntimeTaskEvent["provider"];
+      readonly instanceId: ProviderInstanceId;
+      readonly generation: string | undefined;
+    };
+    const liveRuntimeTasks = new Map<ThreadId, Map<string, TaskOwner>>();
+    // The pump retries the same event object. Keep its original generation
+    // across retries without changing the journal or retaining event payloads.
+    const untaggedTaskGenerations = new WeakMap<ProviderRuntimeEvent, string | undefined>();
     const runtimeTaskSettlementWaiters = new Map<ThreadId, Set<() => void>>();
     // Fired idle callbacks outlive their timer map entry, so use generations to
     // invalidate async stop work when new user work starts in that gap.
@@ -1309,7 +1331,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
       // A parent turn can finish while provider-native tasks keep running in
       // the same subprocess. Those tasks own the runtime until the last one
       // settles, even though the adapter session otherwise looks idle-ready.
-      if ((liveRuntimeTaskIds.get(threadId)?.size ?? 0) > 0) {
+      if ((liveRuntimeTasks.get(threadId)?.size ?? 0) > 0) {
         return;
       }
       if (runtimeIdleStopMs <= 0) {
@@ -1334,13 +1356,6 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
       evictExcessIdleRuntimes(maxIdleProviderRuntimes > 0 ? threadId : undefined);
     };
 
-    const markRuntimeTaskLive = (threadId: ThreadId, taskId: string): void => {
-      const taskIds = liveRuntimeTaskIds.get(threadId) ?? new Set<string>();
-      taskIds.add(taskId);
-      liveRuntimeTaskIds.set(threadId, taskIds);
-      clearRuntimeIdleTimer(threadId);
-    };
-
     const resolveRuntimeTaskSettlementWaiters = (threadId: ThreadId): void => {
       const waiters = runtimeTaskSettlementWaiters.get(threadId);
       runtimeTaskSettlementWaiters.delete(threadId);
@@ -1348,13 +1363,13 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
     };
 
     const clearLiveRuntimeTasks = (threadId: ThreadId): void => {
-      liveRuntimeTaskIds.delete(threadId);
+      liveRuntimeTasks.delete(threadId);
       resolveRuntimeTaskSettlementWaiters(threadId);
     };
 
     const waitForLiveRuntimeTasksToSettle = (threadId: ThreadId): Effect.Effect<void> =>
       Effect.suspend(() => {
-        if ((liveRuntimeTaskIds.get(threadId)?.size ?? 0) === 0) return Effect.void;
+        if ((liveRuntimeTasks.get(threadId)?.size ?? 0) === 0) return Effect.void;
         let resolveWaiter!: () => void;
         const settled = new Promise<void>((resolve) => {
           resolveWaiter = resolve;
@@ -1376,12 +1391,46 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
         );
       });
 
-    const markRuntimeTaskSettled = (threadId: ThreadId, taskId: string): void => {
-      const taskIds = liveRuntimeTaskIds.get(threadId);
-      taskIds?.delete(taskId);
-      if (taskIds && taskIds.size > 0) {
+    const reconcileRuntimeTask = (
+      event: RuntimeTaskEvent,
+      generation: string | undefined,
+    ): void => {
+      const { threadId, provider } = event;
+      const { taskId } = event.payload;
+      const instanceId = event.providerInstanceId ?? defaultInstanceIdForDriver(provider);
+      const tasks = liveRuntimeTasks.get(threadId);
+      const settled =
+        event.type === "task.completed" ||
+        (event.type === "task.updated" &&
+          (event.payload.status === "completed" ||
+            event.payload.status === "failed" ||
+            event.payload.status === "killed" ||
+            event.payload.status === "paused"));
+
+      if (!settled) {
+        // The runtime may have retired while this event waited on the journal.
+        if (lifecycle.currentGeneration(threadId) !== generation) return;
+        const owners = tasks ?? new Map<string, TaskOwner>();
+        owners.set(taskId, { provider, instanceId, generation });
+        if (!tasks) liveRuntimeTasks.set(threadId, owners);
+        clearRuntimeIdleTimer(threadId);
         return;
       }
+
+      // Retired completions still close historical records. Only their own
+      // tasks can release a waiting drain or arm the runtime idle timer.
+      const owner = tasks?.get(taskId);
+      if (
+        !tasks ||
+        !owner ||
+        owner.provider !== provider ||
+        owner.instanceId !== instanceId ||
+        owner.generation !== generation
+      ) {
+        return;
+      }
+      tasks.delete(taskId);
+      if (tasks.size > 0) return;
       clearLiveRuntimeTasks(threadId);
       scheduleRuntimeIdleStop(threadId);
     };
@@ -1599,25 +1648,6 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
       switch (event.type) {
         case "turn.started":
           clearRuntimeIdleTimer(event.threadId);
-          return;
-        case "task.started":
-        case "task.progress":
-          markRuntimeTaskLive(event.threadId, event.payload.taskId);
-          return;
-        case "task.updated":
-          if (
-            event.payload.status === "completed" ||
-            event.payload.status === "failed" ||
-            event.payload.status === "killed" ||
-            event.payload.status === "paused"
-          ) {
-            markRuntimeTaskSettled(event.threadId, event.payload.taskId);
-          } else {
-            markRuntimeTaskLive(event.threadId, event.payload.taskId);
-          }
-          return;
-        case "task.completed":
-          markRuntimeTaskSettled(event.threadId, event.payload.taskId);
           return;
         case "session.started":
         case "thread.started":
@@ -2224,24 +2254,13 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
 
     const updateSessionBindingFromRuntimeEvent = (
       event: ProviderRuntimeEvent,
+      taskGeneration: string | undefined,
     ): Effect.Effect<void> => {
-      // Runtime liveness is keyed by thread, and a subagent event is stamped
-      // with the launching thread as its threadId. A background task started
-      // inside a subagent therefore has to count as live work for that runtime,
-      // even though it displays on the subagent's own thread. Without this, the
-      // idle teardown only sees the root's own tasks and stops a runtime that is
-      // still hosting descendant work.
-      if (event.providerRefs?.providerParentThreadId !== undefined) {
-        if (
-          event.type === "task.started" ||
-          event.type === "task.progress" ||
-          event.type === "task.updated" ||
-          event.type === "task.completed"
-        ) {
-          reconcileRuntimeIdleTimer(event);
-        }
-        return Effect.void;
+      // Subagent tasks also keep the launching thread's runtime alive.
+      if (isRuntimeTaskEvent(event)) {
+        return Effect.sync(() => reconcileRuntimeTask(event, taskGeneration));
       }
+      if (event.providerRefs?.providerParentThreadId !== undefined) return Effect.void;
       switch (event.type) {
         case "session.started":
         case "session.state.changed":
@@ -2440,6 +2459,13 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
     const processRuntimeEvent = (event: ProviderRuntimeEvent): Effect.Effect<void, unknown> =>
       Effect.uninterruptible(
         Effect.suspend(() => {
+          let taskGeneration = event.lifecycleGeneration;
+          if (taskGeneration === undefined && isRuntimeTaskEvent(event)) {
+            if (!untaggedTaskGenerations.has(event)) {
+              untaggedTaskGenerations.set(event, lifecycle.currentGeneration(event.threadId));
+            }
+            taskGeneration = untaggedTaskGenerations.get(event);
+          }
           const journalAndPublish = (acceptedEvent: ProviderRuntimeEvent) =>
             correlateRuntimeEvent(acceptedEvent).pipe(
               Effect.flatMap((canonicalEvent) => {
@@ -2453,7 +2479,9 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                         reconcileRuntimeIdleTimer(canonicalEvent);
                       }
                     }).pipe(
-                      Effect.andThen(updateSessionBindingFromRuntimeEvent(canonicalEvent)),
+                      Effect.andThen(
+                        updateSessionBindingFromRuntimeEvent(canonicalEvent, taskGeneration),
+                      ),
                       Effect.andThen(publishRuntimeEvent(canonicalEvent, persisted)),
                       Effect.andThen(recordShutdownSessionExit(canonicalEvent)),
                       Effect.andThen(scheduleRetiredGatewaySessionRecovery(canonicalEvent)),
@@ -5650,7 +5678,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                   lastSeen > cutoff ||
                   runtimeActiveTurnId(current.runtimePayload) !== undefined ||
                   (dispatchStateByThread.get(input.threadId)?.inFlightGenerations.size ?? 0) > 0 ||
-                  (liveRuntimeTaskIds.get(input.threadId)?.size ?? 0) > 0
+                  (liveRuntimeTasks.get(input.threadId)?.size ?? 0) > 0
                 )
                   return;
               }
@@ -5711,7 +5739,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
           });
 
     const hasLiveRuntimeTasks: NonNullable<ProviderServiceShape["hasLiveRuntimeTasks"]> = (input) =>
-      Effect.sync(() => (liveRuntimeTaskIds.get(input.threadId)?.size ?? 0) > 0);
+      Effect.sync(() => (liveRuntimeTasks.get(input.threadId)?.size ?? 0) > 0);
 
     const getSessionAdditionalDirectories: NonNullable<
       ProviderServiceShape["getSessionAdditionalDirectories"]
@@ -5738,7 +5766,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
         if (
           (bindingRuntimePayload.activeTurnId !== null &&
             bindingRuntimePayload.activeTurnId !== undefined) ||
-          (liveRuntimeTaskIds.get(threadId)?.size ?? 0) > 0
+          (liveRuntimeTasks.get(threadId)?.size ?? 0) > 0
         ) {
           retireRuntimeIdleGeneration(threadId, generation);
           return;
@@ -5763,7 +5791,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
           !session ||
           !isIdleReadySession ||
           session.activeTurnId !== undefined ||
-          (liveRuntimeTaskIds.get(threadId)?.size ?? 0) > 0
+          (liveRuntimeTasks.get(threadId)?.size ?? 0) > 0
         ) {
           retireRuntimeIdleGeneration(threadId, generation);
           return;
@@ -6418,7 +6446,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
           idleEvictionRecheckTimer = undefined;
           idleEvictionRecheckAt = undefined;
           for (const threadId of new Set([
-            ...liveRuntimeTaskIds.keys(),
+            ...liveRuntimeTasks.keys(),
             ...runtimeTaskSettlementWaiters.keys(),
           ])) {
             clearLiveRuntimeTasks(threadId);
