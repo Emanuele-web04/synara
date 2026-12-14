@@ -3,7 +3,7 @@
 //          status, linked workspaces, task PR approval, mate proposals and suggestions, and adding projects.
 //          Advertised only to mate chats; every handler re-checks the caller.
 // Layer: Agent gateway tools
-// See: docs/plans/mates.md
+// See: docs/mates.md
 
 import {
   MATE_BRIEF_MAX_LENGTH,
