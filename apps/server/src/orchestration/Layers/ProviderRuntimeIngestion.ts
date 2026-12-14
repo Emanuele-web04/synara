@@ -136,7 +136,11 @@ import {
 // Exports: ProviderRuntimeIngestionLive
 // Depends on: ProviderRuntimeEvent contracts, OrchestrationEngine, Projection repositories
 
-const providerTurnKey = (threadId: ThreadId, turnId: TurnId) => `${threadId}:${turnId}`;
+// IDs can contain colons (including nested subagent thread IDs). A raw
+// delimiter lets one session sweep another session's pending replies.
+const providerThreadPrefix = (threadId: ThreadId) => `${JSON.stringify(threadId)}:`;
+const providerTurnKey = (threadId: ThreadId, turnId: TurnId) =>
+  providerThreadPrefix(threadId) + turnId;
 const providerCommandId = (event: ProviderRuntimeEvent, tag: string, target = "event"): CommandId =>
   CommandId.makeUnsafe(`provider:${event.eventId}:${tag}:${target}`);
 
@@ -515,6 +519,12 @@ function assistantMessageSegmentKey(threadId: ThreadId, messageId: MessageId): s
   return JSON.stringify([threadId, messageId]);
 }
 
+// Item output is local to the resolved thread, even when a parent
+// connection forwards events for multiple subagents.
+function providerItemBufferKey(threadId: ThreadId, event: ProviderRuntimeEvent) {
+  return providerThreadPrefix(threadId) + JSON.stringify(event.turnId ?? null) + ":" + event.itemId;
+}
+
 function reasoningSummaryBufferKey(
   event: ProviderRuntimeEvent,
   threadId = event.threadId,
@@ -536,7 +546,7 @@ function reasoningSummaryBufferKey(
         event.provider === "opencode") &&
         event.payload.streamKind === "reasoning_text"))
   ) {
-    return [threadId, event.turnId ?? "no-turn", event.itemId].join(":");
+    return providerItemBufferKey(threadId, event);
   }
   if (
     (event.type === "item.started" ||
@@ -544,7 +554,7 @@ function reasoningSummaryBufferKey(
       event.type === "item.completed") &&
     event.payload.itemType === "reasoning"
   ) {
-    return [threadId, event.turnId ?? "no-turn", event.itemId].join(":");
+    return providerItemBufferKey(threadId, event);
   }
   return null;
 }
@@ -1002,8 +1012,9 @@ const make = Effect.gen(function* () {
         }
         return;
       }
+      const prefix = providerThreadPrefix(threadId);
       for (const [key, binding] of yield* Cache.entries(assistantDeliveryModeByTurnKey)) {
-        if (key.startsWith(`${threadId}:`) && !binding.settled) {
+        if (key.startsWith(prefix) && !binding.settled) {
           yield* bindAssistantDeliveryMode(key, binding.mode, true);
         }
       }
@@ -1128,7 +1139,7 @@ const make = Effect.gen(function* () {
     lookup: () => Effect.succeed(new Set<MessageId>()),
   });
 
-  const bufferedAssistantTextByMessageId = yield* Cache.make<MessageId, string>({
+  const bufferedAssistantTextByMessageKey = yield* Cache.make<string, string>({
     capacity: BUFFERED_MESSAGE_TEXT_BY_MESSAGE_ID_CACHE_CAPACITY,
     // Size/spill and entry-count limits remain; completion owns text lifetime.
     timeToLive: Duration.infinity,
@@ -1511,17 +1522,18 @@ const make = Effect.gen(function* () {
   const getTrackedAssistantTurnIdsForThread = (threadId: ThreadId) =>
     Cache.keys(turnMessageIdsByTurnKey).pipe(
       Effect.map((keys) => {
-        const prefix = `${threadId}:`;
+        const prefix = providerThreadPrefix(threadId);
         return Array.from(keys)
           .filter((key) => key.startsWith(prefix))
           .map((key) => TurnId.makeUnsafe(key.slice(prefix.length)));
       }),
     );
 
-  const getBufferedAssistantText = (messageId: MessageId) =>
-    Cache.getOption(bufferedAssistantTextByMessageId, messageId).pipe(
-      Effect.map(Option.getOrElse(() => "")),
-    );
+  const getBufferedAssistantText = (threadId: ThreadId, messageId: MessageId) =>
+    Cache.getOption(
+      bufferedAssistantTextByMessageKey,
+      assistantMessageSegmentKey(threadId, messageId),
+    ).pipe(Effect.map(Option.getOrElse(() => "")));
 
   const appendBufferedProposedPlan = (planId: string, delta: string, createdAt: string) =>
     Cache.getOption(bufferedProposedPlanById, planId).pipe(
@@ -1639,7 +1651,7 @@ const make = Effect.gen(function* () {
     terminalEvent: ProviderRuntimeEvent,
     turnId?: TurnId,
   ) => {
-    const prefix = turnId ? `${threadId}:${turnId}:` : `${threadId}:`;
+    const prefix = providerThreadPrefix(threadId) + (turnId ? JSON.stringify(turnId) + ":" : "");
     const status =
       terminalEvent.type === "runtime.error" ||
       terminalEvent.type === "turn.aborted" ||
@@ -1703,7 +1715,7 @@ const make = Effect.gen(function* () {
       if (statesForThread?.size === 0) {
         segmentStateByThreadId.delete(threadId);
       }
-      yield* Cache.invalidate(bufferedAssistantTextByMessageId, messageId);
+      yield* Cache.invalidate(bufferedAssistantTextByMessageKey, segmentKey);
     });
 
   const resolveAssistantCompletionMessageId = (input: {
@@ -1844,7 +1856,7 @@ const make = Effect.gen(function* () {
     commandTag: string;
   }) =>
     Effect.gen(function* () {
-      const bufferedText = yield* getBufferedAssistantText(input.messageId);
+      const bufferedText = yield* getBufferedAssistantText(input.threadId, input.messageId);
       if (!hasRenderableAssistantText(bufferedText)) {
         const segmentKey = assistantMessageSegmentKey(input.threadId, input.messageId);
         bufferedTextSegmentsByMessageKey.delete(segmentKey);
@@ -1864,7 +1876,7 @@ const make = Effect.gen(function* () {
       const segmentKey = assistantMessageSegmentKey(input.threadId, input.messageId);
       bufferedTextSegmentsByMessageKey.delete(segmentKey);
       bufferedTextSpilledByMessageKey.delete(segmentKey);
-      yield* Cache.invalidate(bufferedAssistantTextByMessageId, input.messageId);
+      yield* Cache.invalidate(bufferedAssistantTextByMessageKey, segmentKey);
       return true;
     });
 
@@ -2056,7 +2068,7 @@ const make = Effect.gen(function* () {
     asyncQuestions?: import("@synara/contracts").AsyncUserInputQuestions;
   }) =>
     Effect.gen(function* () {
-      const bufferedText = yield* getBufferedAssistantText(input.messageId);
+      const bufferedText = yield* getBufferedAssistantText(input.threadId, input.messageId);
       const text =
         bufferedText.length > 0
           ? bufferedText
@@ -2382,7 +2394,7 @@ const make = Effect.gen(function* () {
 
   const clearTurnStateForSession = (threadId: ThreadId) =>
     Effect.gen(function* () {
-      const prefix = `${threadId}:`;
+      const prefix = providerThreadPrefix(threadId);
       yield* Effect.forEach(Array.from(yield* Cache.keys(turnMessageIdsByTurnKey)), (key) =>
         Effect.gen(function* () {
           if (!key.startsWith(prefix)) {
@@ -3744,9 +3756,7 @@ const make = Effect.gen(function* () {
         }
       }
 
-      const toolOutputKey = event.itemId
-        ? [event.threadId, event.turnId ?? "no-turn", event.itemId].join(":")
-        : null;
+      const toolOutputKey = event.itemId ? providerItemBufferKey(thread.id, event) : null;
       if (
         toolOutputKey &&
         event.type === "content.delta" &&
@@ -3881,7 +3891,7 @@ const make = Effect.gen(function* () {
           // A retried row whose buffering already committed must not append
           // its delta again.
           if (!alreadyApplied(segmentState.bufferedThroughSequence, runtimeSequence)) {
-            const existingText = yield* getBufferedAssistantText(assistantMessageId);
+            const existingText = yield* getBufferedAssistantText(thread.id, assistantMessageId);
             const nextText = `${existingText}${assistantDelta}`;
             if (nextText.length > MAX_BUFFERED_ASSISTANT_CHARS) {
               // Safety valve: flush the whole buffered text to cap memory. The
@@ -3905,7 +3915,7 @@ const make = Effect.gen(function* () {
               // the single-delta flush at completion.
               bufferedTextSegmentsByMessageKey.delete(bufferedSegmentKey);
               bufferedTextSpilledByMessageKey.add(bufferedSegmentKey);
-              yield* Cache.invalidate(bufferedAssistantTextByMessageId, assistantMessageId);
+              yield* Cache.invalidate(bufferedAssistantTextByMessageKey, bufferedSegmentKey);
             } else {
               // Buffer the delta as part of the current segment: a row-making
               // provider event between deltas closes the current segment and
@@ -3936,7 +3946,7 @@ const make = Effect.gen(function* () {
                   ]);
                 }
               }
-              yield* Cache.set(bufferedAssistantTextByMessageId, assistantMessageId, nextText);
+              yield* Cache.set(bufferedAssistantTextByMessageKey, bufferedSegmentKey, nextText);
             }
             segmentState.bufferedThroughSequence = runtimeSequence;
           }
@@ -3997,7 +4007,9 @@ const make = Effect.gen(function* () {
           hasRenderableAssistantText(existingAssistantMessage?.text) ||
           (shouldApplyFallbackCompletionText &&
             hasRenderableAssistantText(assistantCompletion.fallbackText)) ||
-          hasRenderableAssistantText(yield* getBufferedAssistantText(assistantMessageId));
+          hasRenderableAssistantText(
+            yield* getBufferedAssistantText(thread.id, assistantMessageId),
+          );
         if (turnId) {
           yield* rememberAssistantMessageId(thread.id, turnId, assistantMessageId);
         }
@@ -4922,7 +4934,7 @@ const make = Effect.gen(function* () {
     const messageId = MessageId.makeUnsafe(
       `assistant:${event.itemId ?? event.turnId ?? event.eventId}`,
     );
-    const messageKey = `${turnKey}:${messageId}`;
+    const messageKey = JSON.stringify([turnKey, messageId]);
     if (deliveryModeProbedMessageKeys.has(messageKey)) return;
     deliveryModeProbedMessageKeys.add(messageKey);
     const streamingReceipt = yield* commandReceipts.getByCommandId({
@@ -5000,6 +5012,8 @@ const make = Effect.gen(function* () {
       }
       if (page.length < PROVIDER_RUNTIME_REPLAY_PAGE_SIZE) break;
     }
+    deliveryModeProbedMessageKeys.clear();
+    streamingProvenTurnKeys.clear();
     if (failedTurns.size > 0) {
       yield* Effect.logWarning("provider runtime ingestion encountered open-turn replay failures", {
         failedTurns: failedTurns.size,

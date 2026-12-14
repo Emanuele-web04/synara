@@ -1848,6 +1848,67 @@ describe("ProviderRuntimeIngestion", () => {
       );
     }, 30_000);
 
+    it("isolates buffered replies when threads reuse provider turn and item ids", async () => {
+      const harness = await createHarness();
+      const now = new Date().toISOString();
+      const turnId = asTurnId("same-turn");
+      const itemId = asItemId("same-item");
+      const ids = [asThreadId("thread-1"), asThreadId("thread-plan")];
+      await seedPlanThread(harness, {
+        threadId: asThreadId("thread-plan"),
+        title: "Second thread",
+        interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+        suffix: "second",
+        createdAt: now,
+      });
+      for (const threadId of ids) {
+        await requestTurn(
+          harness,
+          `cmd-${threadId}`,
+          threadId,
+          `user-${threadId}`,
+          "reply",
+          "buffered",
+          now,
+        );
+      }
+      await harness.drain();
+      for (const threadId of ids) {
+        emitCodex(harness, now, {
+          type: "turn.started",
+          eventId: asEventId(`start-${threadId}`),
+          threadId,
+          turnId,
+        });
+        emitCodex(harness, now, {
+          type: "content.delta",
+          eventId: asEventId(`delta-${threadId}`),
+          threadId,
+          turnId,
+          itemId,
+          payload: { streamKind: "assistant_text", delta: `private-${threadId}` },
+        });
+      }
+      await harness.drain();
+      for (const threadId of ids) {
+        emitCodex(harness, now, {
+          type: "item.completed",
+          eventId: asEventId(`done-${threadId}`),
+          threadId,
+          turnId,
+          itemId,
+          payload: { itemType: "assistant_message", status: "completed" },
+        });
+      }
+      await harness.drain();
+      for (const threadId of ids) {
+        const thread = await harness.readProjectedThread(threadId);
+        expect(thread?.messages.find((message) => message.id === `assistant:${itemId}`)?.text).toBe(
+          `private-${threadId}`,
+        );
+      }
+    });
+
     it("keeps a buffered turn's text when ingestion restarts before its completion", async () => {
       const harness = await createHarness();
       const sql = await runtime!.runPromise(Effect.service(SqlClient.SqlClient));
