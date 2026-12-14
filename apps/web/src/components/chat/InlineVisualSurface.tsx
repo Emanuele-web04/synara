@@ -1,44 +1,58 @@
 // FILE: InlineVisualSurface.tsx
-// Purpose: The shared frame and color helpers of native inline visual blocks: the rounded
-//          surface with an optional title row, series colors and swatches, and tone colors.
+// Purpose: The shared group and color helpers of native inline visual blocks: a titled
+//          group (or bordered card), series colors and swatches, and tone colors.
 // Layer: Chat transcript row content
 // Exports: InlineVisualSurface, SeriesSwatch, seriesColor, toneTextClassName, toneColor
 
 import type { InlineVisualTone } from "@synara/contracts";
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
 
 /**
- * A block that needs an edge (charts, tables, cards) sits on this surface; prose
- * and stats sit directly on the chat background like the reply around them.
+ * A titled group inside the visual's panel: the panel draws the edges and the
+ * hairlines between groups, so a group is only its heading row and content.
+ * `card` draws a bordered card instead, for options shown side by side.
  */
 export function InlineVisualSurface({
   title,
   aside,
+  card = false,
   highlighted = false,
   className,
+  style,
   children,
 }: {
   readonly title?: string | undefined;
   readonly aside?: ReactNode;
+  readonly card?: boolean;
   readonly highlighted?: boolean;
   readonly className?: string;
+  readonly style?: CSSProperties;
   readonly children: ReactNode;
 }) {
   return (
     <section
+      style={style}
       className={cn(
-        "min-w-0 rounded-2xl border px-4 py-3.5",
-        highlighted
-          ? "border-[color:color-mix(in_srgb,var(--chart-accent)_55%,transparent)]"
-          : "border-[color:var(--rule)]",
+        "min-w-0",
+        card &&
+          cn(
+            "rounded-2xl border px-4 py-3.5",
+            highlighted
+              ? "border-[color:color-mix(in_srgb,var(--chart-accent)_55%,transparent)]"
+              : "border-[color:var(--rule)]",
+          ),
         className,
       )}
     >
       {title !== undefined || aside ? (
-        <header className="mb-3 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-          {title !== undefined ? <h4 className="m-0 text-chat font-medium">{title}</h4> : <span />}
+        <header className="mb-3 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1.5">
+          {title !== undefined ? (
+            <h4 className="m-0 min-w-0 text-chat font-semibold text-pretty">{title}</h4>
+          ) : (
+            <span />
+          )}
           {aside}
         </header>
       ) : null}
