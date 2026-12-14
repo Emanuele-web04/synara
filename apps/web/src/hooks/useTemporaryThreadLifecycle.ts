@@ -4,10 +4,15 @@
 // Exports: useTemporaryThreadLifecycle
 
 import type { ThreadId } from "@synara/contracts";
-import { useEffect, useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
+import { composerDraftsMatchForCleanup } from "../composerDraftDomain";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { reconcileDeletedThreadFromClient } from "../lib/deletedThreadClientReconciliation";
-import { resolveTemporaryThreadIdToDelete } from "../lib/temporaryThread";
+import {
+  cancelTemporaryThreadCleanup,
+  leaveTemporaryThread,
+  resolveTemporaryThreadIdToDelete,
+} from "../lib/temporaryThread";
 import { newCommandId } from "../lib/utils";
 import { readNativeApi } from "../nativeApi";
 import { useSplitViewStore } from "../splitViewStore";
@@ -35,9 +40,9 @@ export function useTemporaryThreadLifecycle(activeThreadId: ThreadId | null): vo
       (activeThreadId ? temporaryThreadIds[activeThreadId] === true : false) ||
       initialDraftIsTemporary,
   });
-  const disposingThreadIdsRef = useRef<Set<ThreadId>>(new Set());
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (activeThreadId) cancelTemporaryThreadCleanup(activeThreadId);
     const previousThreadState = previousThreadStateRef.current;
     const draftThreadsByThreadId = useComposerDraftStore.getState().draftThreadsByThreadId;
     previousThreadStateRef.current = {
@@ -54,19 +59,20 @@ export function useTemporaryThreadLifecycle(activeThreadId: ThreadId | null): vo
       previousThreadWasTemporary: previousThreadState.wasTemporary,
       draftThreadsByThreadId,
     });
-    if (!temporaryThreadId || disposingThreadIdsRef.current.has(temporaryThreadId)) {
-      return;
+    if (!temporaryThreadId) return;
+    if (draftThreadsByThreadId[temporaryThreadId]?.isTemporary) {
+      useTemporaryThreadStore.getState().markTemporaryThread(temporaryThreadId);
     }
-
-    disposingThreadIdsRef.current.add(temporaryThreadId);
-    void disposeTemporaryThread({
-      temporaryThreadId,
-      disposingThreadIds: disposingThreadIdsRef.current,
-      clearDraftThread,
-      clearTerminalState,
-      removeThreadFromSplitViews,
-      clearTemporaryThread,
-    });
+    leaveTemporaryThread(temporaryThreadId, (stillCurrent) =>
+      disposeTemporaryThread({
+        temporaryThreadId,
+        stillCurrent,
+        clearDraftThread,
+        clearTerminalState,
+        removeThreadFromSplitViews,
+        clearTemporaryThread,
+      }),
+    );
   }, [
     activeThreadId,
     clearDraftThread,
@@ -77,63 +83,63 @@ export function useTemporaryThreadLifecycle(activeThreadId: ThreadId | null): vo
   ]);
 }
 
-// Module-level so the try/finally stays outside the compiled hook body —
-// React Compiler does not yet support try/finally and would otherwise skip
-// optimizing the whole hook.
-async function disposeTemporaryThread(input: {
+export async function disposeTemporaryThread(input: {
   temporaryThreadId: ThreadId;
-  disposingThreadIds: Set<ThreadId>;
+  stillCurrent: () => boolean;
   clearDraftThread: (threadId: ThreadId) => void;
   clearTerminalState: (threadId: ThreadId) => void;
   removeThreadFromSplitViews: (threadId: ThreadId) => void;
   clearTemporaryThread: (threadId: ThreadId) => void;
 }): Promise<void> {
-  const { temporaryThreadId } = input;
-  try {
-    const api = readNativeApi();
-    const storeState = useStore.getState();
-    const serverThread = getThreadFromState(storeState, temporaryThreadId) ?? null;
-
-    if (api) {
-      if (serverThread?.session && serverThread.session.status !== "closed") {
-        await api.orchestration
-          .dispatchCommand({
-            type: "thread.session.stop",
-            commandId: newCommandId(),
-            threadId: temporaryThreadId,
-            createdAt: new Date().toISOString(),
-          })
-          .catch(() => undefined);
-      }
-
-      await api.terminal
-        .close({ threadId: temporaryThreadId, deleteHistory: true })
-        .catch(() => undefined);
-
-      if (serverThread) {
-        const deletedOnServer = await api.orchestration
-          .dispatchCommand({
-            type: "thread.delete",
-            commandId: newCommandId(),
-            threadId: temporaryThreadId,
-          })
-          .then(() => true)
-          .catch(() => false);
-        if (deletedOnServer) {
-          void reconcileDeletedThreadFromClient({
-            threadId: temporaryThreadId,
-            removeDeletedThreadFromClientState:
-              useStore.getState().removeDeletedThreadFromClientState,
-          });
-        }
-      }
-    }
-
-    input.clearDraftThread(temporaryThreadId);
-    input.clearTerminalState(temporaryThreadId);
-    input.removeThreadFromSplitViews(temporaryThreadId);
-    input.clearTemporaryThread(temporaryThreadId);
-  } finally {
-    input.disposingThreadIds.delete(temporaryThreadId);
+  const { temporaryThreadId: threadId } = input;
+  const captured = useComposerDraftStore.getState().draftsByThreadId[threadId];
+  const canDelete = () =>
+    input.stillCurrent() &&
+    composerDraftsMatchForCleanup(
+      useComposerDraftStore.getState().draftsByThreadId[threadId],
+      captured,
+    ) &&
+    useTemporaryThreadStore.getState().temporaryThreadIds[threadId] === true;
+  if (!canDelete()) return;
+  const api = readNativeApi();
+  const readThread = () => getThreadFromState(useStore.getState(), threadId);
+  const session = readThread()?.session;
+  if (api && session && session.status !== "closed") {
+    await api.orchestration
+      .dispatchCommand({
+        type: "thread.session.stop",
+        commandId: newCommandId(),
+        threadId,
+        createdAt: new Date().toISOString(),
+      })
+      .catch(() => undefined);
+    if (!canDelete()) return;
   }
+  if (api) {
+    await api.terminal.close({ threadId, deleteHistory: true }).catch(() => undefined);
+    if (!canDelete()) return;
+  }
+
+  // A successful creation can precede its shell. Failed or uncertain deletes
+  // must leave the local draft and attachments available for recovery.
+  if (
+    readThread() ||
+    useComposerDraftStore.getState().getDraftThread(threadId)?.promotedTo === threadId
+  ) {
+    if (!api) return;
+    await api.orchestration.dispatchCommand({
+      type: "thread.delete",
+      commandId: newCommandId(),
+      threadId,
+    });
+    if (!canDelete()) return;
+    void reconcileDeletedThreadFromClient({
+      threadId,
+      removeDeletedThreadFromClientState: useStore.getState().removeDeletedThreadFromClientState,
+    });
+  }
+  input.clearDraftThread(threadId);
+  input.clearTerminalState(threadId);
+  input.removeThreadFromSplitViews(threadId);
+  input.clearTemporaryThread(threadId);
 }
