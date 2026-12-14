@@ -404,6 +404,10 @@ export function createGitHubCliWithFakeGh(scenario: FakeGhScenario = {}): {
         ghCalls.push(`pr comment ${input.number} --repo ${input.repository}`);
         return scenario.failWith ? Effect.fail(scenario.failWith) : Effect.void;
       },
+      editPullRequestTitle: (input) => {
+        ghCalls.push(`pr edit-title ${input.number} --repo ${input.repository}`);
+        return scenario.failWith ? Effect.fail(scenario.failWith) : Effect.void;
+      },
       listOpenPullRequests: (input) =>
         listPullRequestsWithState(input, { state: "open", defaultLimit: 1 }),
       listPullRequests: (input) =>

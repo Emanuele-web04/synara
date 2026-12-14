@@ -301,6 +301,7 @@ import { ProviderCompactThreadInput, ProviderPrewarmThreadInput } from "./provid
 import {
   PullRequestActionInput,
   PullRequestCommentInput,
+  PullRequestEditTitleInput,
   PullRequestDetailInput,
   PullRequestSetPinnedInput,
 } from "./pullRequests";
@@ -428,6 +429,7 @@ export const WS_METHODS = {
   pullRequestsDiff: "pullRequests.diff",
   pullRequestsAction: "pullRequests.action",
   pullRequestsComment: "pullRequests.comment",
+  pullRequestsEditTitle: "pullRequests.editTitle",
   pullRequestsSetPinned: "pullRequests.setPinned",
   pullRequestsGetAutoFix: "pullRequests.getAutoFix",
   pullRequestsSetAutoFix: "pullRequests.setAutoFix",
@@ -830,6 +832,7 @@ const WebSocketRequestBody = Schema.Union([
   tagRequestBody(WS_METHODS.pullRequestsDiff, PullRequestDetailInput),
   tagRequestBody(WS_METHODS.pullRequestsAction, PullRequestActionInput),
   tagRequestBody(WS_METHODS.pullRequestsComment, PullRequestCommentInput),
+  tagRequestBody(WS_METHODS.pullRequestsEditTitle, PullRequestEditTitleInput),
   tagRequestBody(WS_METHODS.pullRequestsSetPinned, PullRequestSetPinnedInput),
   tagRequestBody(WS_METHODS.pullRequestsGetAutoFix, PullRequestAutoFixGetInput),
   tagRequestBody(WS_METHODS.pullRequestsSetAutoFix, PullRequestAutoFixSetInput),

@@ -5,7 +5,8 @@
 //          the floating composer's "+" menu list, one per project.
 // Layer: Pull request presentation
 // Exports: GitHubItemAgentActions, SendToAgentMenuItems, GitHubItemSendTarget,
-//          TOP_BAR_NARROW_LABEL_CLASS_NAME
+//          TOP_BAR_NARROW_LABEL_CLASS_NAME, TOP_BAR_COMPACT_LABEL_CLASS_NAME,
+//          TOP_BAR_PILL_CLASS_NAME
 
 import type { ProjectId } from "@synara/contracts";
 
@@ -21,6 +22,18 @@ import { useTranslation } from "~/i18n";
  * glyph carries the meaning and the words drop, so tabs and actions stay on one row.
  */
 export const TOP_BAR_NARROW_LABEL_CLASS_NAME = "@max-[46rem]/topbar:sr-only";
+
+/**
+ * The words of a top bar control that gives up its label first, while the bar is still wide
+ * enough for the ones beside it (a pull request's Send to agent next to Approve and Merge).
+ */
+export const TOP_BAR_COMPACT_LABEL_CLASS_NAME = "@max-[60rem]/topbar:sr-only";
+
+/**
+ * A text pill in the page top bar: as tall as the tab and icon tracks beside it (32px) and on
+ * the same rounded shape. Pair with `shape="capsule"`.
+ */
+export const TOP_BAR_PILL_CLASS_NAME = "h-8 gap-1.5 px-3 font-medium sm:h-8";
 
 export interface GitHubItemSendTarget {
   projectId: ProjectId;
@@ -65,16 +78,21 @@ export function GitHubItemAgentActions({
   sendTargets,
   sending,
   onSendToAgent,
+  labelClassName: labelClassNameProp,
 }: {
   /** Projects Send to agent can open the thread in; one skips the picker. */
   sendTargets: ReadonlyArray<GitHubItemSendTarget>;
   sending: boolean;
   onSendToAgent: (projectId: ProjectId) => void;
+  /** When the words drop to the glyph; defaults to the narrow top bar. */
+  labelClassName?: string;
 }) {
   const { t } = useTranslation();
 
   const sendLabel = sending ? t("git:preparing") : t("git:sendToAgent");
-  const label = <span className={TOP_BAR_NARROW_LABEL_CLASS_NAME}>{sendLabel}</span>;
+  const label = (
+    <span className={labelClassNameProp ?? TOP_BAR_NARROW_LABEL_CLASS_NAME}>{sendLabel}</span>
+  );
   const icon = sending ? <LoaderIcon className="animate-spin" /> : <BotIcon />;
   const [onlyTarget] = sendTargets;
   if (sendTargets.length > 1) {
@@ -83,10 +101,11 @@ export function GitHubItemAgentActions({
         <MenuTrigger
           render={
             <Button
-              variant="outline"
-              size="sm"
+              variant="subtle"
+              shape="capsule"
               disabled={sending}
               aria-label={t("git:sendToAgentChooseProject")}
+              className={TOP_BAR_PILL_CLASS_NAME}
             />
           }
         >
@@ -107,11 +126,12 @@ export function GitHubItemAgentActions({
   if (!onlyTarget) return null;
   return (
     <Button
-      variant="outline"
-      size="sm"
+      variant="subtle"
+      shape="capsule"
       disabled={sending}
       onClick={() => onSendToAgent(onlyTarget.projectId)}
       title={sendLabel}
+      className={TOP_BAR_PILL_CLASS_NAME}
     >
       {icon}
       {label}

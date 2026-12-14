@@ -2878,6 +2878,8 @@ const makeWsRpcHandlersLayer = () =>
           ),
         [WS_METHODS.pullRequestsComment]: (input) =>
           pullRequestsEffect(pullRequests.comment(input), "Could not post the comment"),
+        [WS_METHODS.pullRequestsEditTitle]: (input) =>
+          pullRequestsEffect(pullRequests.editTitle(input), "Could not rename the pull request"),
         [WS_METHODS.pullRequestsSetPinned]: (input) =>
           rpcEffect(pullRequests.setPinned(input), "Failed to update pull request pin"),
         [WS_METHODS.pullRequestsGetAutoFix]: (input) =>

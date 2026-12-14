@@ -30,11 +30,14 @@ function DetailsSection({
   body,
   cwd,
   onImageExpand,
+  className,
 }: {
   summary: string;
   body: string;
   cwd: string;
   onImageExpand: ImageExpandHandler;
+  /** The body's prose classes, shared with the sections around it. */
+  className: string;
 }) {
   // Closed by default, matching GitHub: these blocks are boilerplate by convention.
   const [open, setOpen] = useState(false);
@@ -57,7 +60,7 @@ function DetailsSection({
               cwd={cwd}
               isStreaming={false}
               onImageExpand={onImageExpand}
-              className={cn("pull-request-prose", PR_BODY_TEXT_CLASS_NAME)}
+              className={className}
             />
           ) : null}
         </div>
@@ -70,12 +73,20 @@ export function PullRequestMarkdown({
   text,
   fallback,
   cwd,
+  appearance: appearanceProp,
 }: {
   text: string;
   /** Rendered (as markdown) when the prepared body is empty. */
   fallback: string;
   cwd: string;
+  /** `page`: the code review page's description, with document-sized headings. */
+  appearance?: "default" | "page";
 }) {
+  const proseClassName = cn(
+    "pull-request-prose",
+    (appearanceProp ?? "default") === "page" && "pull-request-prose--page",
+    PR_BODY_TEXT_CLASS_NAME,
+  );
   const containerRef = useRef<HTMLDivElement>(null);
   const { expandedImage, setExpandedImage, closeExpandedImage, navigateExpandedImage } =
     useExpandedImagePreview();
@@ -95,12 +106,7 @@ export function PullRequestMarkdown({
   const sections = splitPullRequestMarkdownSections(preparePullRequestMarkdown(text));
   if (sections.length === 0) {
     return (
-      <ChatMarkdown
-        text={fallback}
-        cwd={cwd}
-        isStreaming={false}
-        className={cn("pull-request-prose", PR_BODY_TEXT_CLASS_NAME)}
-      />
+      <ChatMarkdown text={fallback} cwd={cwd} isStreaming={false} className={proseClassName} />
     );
   }
   return (
@@ -115,7 +121,7 @@ export function PullRequestMarkdown({
             cwd={cwd}
             isStreaming={false}
             onImageExpand={expandImage}
-            className={cn("pull-request-prose", PR_BODY_TEXT_CLASS_NAME)}
+            className={proseClassName}
           />
         ) : (
           <DetailsSection
@@ -125,6 +131,7 @@ export function PullRequestMarkdown({
             body={section.body}
             cwd={cwd}
             onImageExpand={expandImage}
+            className={proseClassName}
           />
         ),
       )}

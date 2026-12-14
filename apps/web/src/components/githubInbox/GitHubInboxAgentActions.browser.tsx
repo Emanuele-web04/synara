@@ -786,9 +786,9 @@ describe("Ask", () => {
     await expect.poll(() => inboxDock().open).toBe(false);
 
     await expect.element(page.getByTestId("dock-sidechat")).not.toBeInTheDocument();
-    const details = page.getByRole("complementary", { name: "Details" });
-    await expect.element(details).toBeVisible();
-    await details.getByRole("button", { name: "Crash on launch", exact: true }).click();
+    const threads = page.getByRole("region", { name: "Threads" });
+    await expect.element(threads).toBeVisible();
+    await threads.getByRole("button", { name: "Crash on launch", exact: true }).click();
     await expect.poll(() => inboxDock().open).toBe(true);
     await expect.poll(shownSidechat).toBe(sidechatId);
   });
