@@ -1021,11 +1021,16 @@ report in the background with the selected account, using the sign-in already ma
 
 On macOS, managed Claude accounts keep the system home and username for Keychain access.
 Separate `CLAUDE_CONFIG_DIR` and `CLAUDE_SECURESTORAGE_CONFIG_DIR` values isolate each account;
-login, chats, health checks, and usage use the same resolved account directories. Explicit home
-overrides remain supported, but a private home can select a different macOS Keychain. Prefer the
-system home with separate config and secure-storage directories. Existing credential files are
-left in place. If an older sign-in saved credentials under `unknown` or in a private Keychain,
-sign in again from the account settings; Synara does not copy or delete Keychain entries.
+login, chats, health checks, and usage use the same resolved account directories. A Claude home
+path, including the default account's, keeps the system home on macOS and uses `<home>/.claude` as
+both directories, so that account has a Keychain sign-in of its own instead of sharing the `claude`
+login used in a terminal. Its sessions stay in `<home>/.claude`, and a sign-in previously saved
+there as a file keeps working; Claude reads that account's `.claude.json` from the same directory.
+A `HOME` set in an account's environment variables still replaces the home and can select a
+different macOS Keychain. Prefer a home path or separate config and secure-storage directories.
+Existing credential files are left in place. If an older sign-in saved credentials under `unknown`
+or in a private Keychain, sign in again from the account settings; Synara does not copy or
+delete Keychain entries.
 
 Claude's account status says **Signed in locally** when the CLI reports stored authentication.
 This is not a guarantee that Anthropic will accept the next request. Usage authentication errors
