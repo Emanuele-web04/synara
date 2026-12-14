@@ -280,23 +280,19 @@ it
           ["Tasks", "/tasks"],
         ] as const) {
           await page.getByRole("button", { name: label, exact: true }).click();
-          // The shell re-creates the routed surface once while startup settles, which drops a
-          // menu opened in that same frame. Re-open the switcher until its menu survives.
-          await expect
-            .poll(
-              async () => {
-                const hostItem = page.getByRole("menuitem", { name: /E2E host/ });
-                if ((await hostItem.count()) === 0) {
-                  await page
-                    .getByRole("button", { name: "Computer: This computer", exact: true })
-                    .click()
-                    .catch(() => undefined);
-                }
-                return hostItem.count();
-              },
-              { timeout: 15_000 },
-            )
-            .toBeGreaterThan(0);
+          // The rail can open the cross-computer Inbox chat. Its page owns the
+          // computer switcher, including when the recap service is unavailable.
+          const computer = page.getByRole("button", {
+            name: "Computer: This computer",
+            exact: true,
+          });
+          if (route === "/inbox") {
+            const openPage = page.getByRole("button", { name: "Open the Inbox page", exact: true });
+            await openPage.or(computer).first().waitFor();
+            if (await openPage.isVisible()) await openPage.click();
+          }
+          await page.waitForURL((url) => url.pathname === route);
+          await computer.click();
           await page.getByRole("menuitem", { name: /E2E host/ }).click();
           await remotePage.getByRole("button", { name: /^Computer: E2E host/ }).waitFor();
           await expect.poll(() => new URL(page.url()).searchParams.get("path")).toBe(route);

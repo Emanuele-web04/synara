@@ -6,7 +6,7 @@
 // Depends on: the shared restore/create route surface plus the home-chat new-chat handler.
 
 import type { ProjectId } from "@synara/contracts";
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, useLocation, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 
 import { SpaceEmptyState } from "../components/SpaceEmptyState";
@@ -48,6 +48,8 @@ export interface ChatIndexSearch {
 function ChatIndexRouteView() {
   const { handleNewChat } = useHandleNewChat();
   const activeSpaceId = useSpaceFilter(useSpacesEnabled());
+  const creatingProject = useCreateProjectDialogStore((state) => state.isOpen);
+  const leavingIndex = useLocation({ select: (location) => location.pathname !== "/" });
   const requestedSpace = Route.useSearch({ select: (search) => search.space });
   // History can contain a landing from a deleted or previously selected space.
   const landingSpaceId =
@@ -143,12 +145,18 @@ function ChatIndexRouteView() {
     );
   // The create receipt can precede the shell snapshot. Wait for the Space instead of opening a home chat.
   if (landingSpaceId && !space) return <SplashScreen />;
+  // The first project can reach the sidebar before the router commits its chat.
+  // Keep setup mounted during creation so local draft restoration cannot replace
+  // the destination chosen by the dialog, including a connected computer.
+  if (leavingIndex) return <SplashScreen />;
   if (
     space &&
-    !hasRemote &&
-    !projects.some(
-      (project) => project.spaceId === space.id && isOrdinarySpaceProject(project, workspacePaths),
-    )
+    (creatingProject ||
+      (!hasRemote &&
+        !projects.some(
+          (project) =>
+            project.spaceId === space.id && isOrdinarySpaceProject(project, workspacePaths),
+        )))
   ) {
     return (
       <main className="flex min-h-0 flex-1 items-center justify-center overflow-auto p-6">
