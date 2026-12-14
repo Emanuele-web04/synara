@@ -75,6 +75,7 @@ export function ChatText({
       threadId={threadId ?? null}
       variant={tone === "user" ? "user" : "assistant"}
       isStreaming={streaming}
+      defaultWrapCode
       className=""
       onOpenThread={openThread}
       renderThreadLink={renderThreadLink}
