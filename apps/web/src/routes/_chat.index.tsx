@@ -26,7 +26,6 @@ import { SplashScreen } from "../components/SplashScreen";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { useSpacesEnabled } from "../hooks/useSpacesEnabled";
 import { useHandleNewChat } from "../hooks/useHandleNewChat";
-import { spaceKey } from "../lib/spaceGrouping";
 import { useSpaceFilter } from "../spacesUiStore";
 import { collectGroupProjectIds } from "../lib/groupProjects";
 import { resolveSplitViewThreadIds, useSplitViewStore } from "../splitViewStore";
@@ -51,11 +50,9 @@ function ChatIndexRouteView() {
   const creatingProject = useCreateProjectDialogStore((state) => state.isOpen);
   const leavingIndex = useLocation({ select: (location) => location.pathname !== "/" });
   const requestedSpace = Route.useSearch({ select: (search) => search.space });
-  // History can contain a landing from a deleted or previously selected space.
-  const landingSpaceId =
-    activeSpaceId !== undefined && requestedSpace === spaceKey(activeSpaceId)
-      ? activeSpaceId
-      : undefined;
+  // The switcher updates selection before the router commits the new search.
+  // Keep restoration scoped to the live selection even while the URL is stale.
+  const landingSpaceId = requestedSpace ? activeSpaceId : undefined;
   const navigate = useNavigate();
   // Read once: the Mates page the window was on when it closed (a Space landing is not a launch).
   const [matesPage] = useState(() =>
@@ -176,7 +173,7 @@ function ChatIndexRouteView() {
 
   return (
     <RestoreOrCreateChatRoute
-      creationKey={JSON.stringify([requestedSpace, homeDir, chatWorkspaceRoot])}
+      creationKey={JSON.stringify({ landingSpaceId, homeDir, chatWorkspaceRoot })}
       resolveRestoreRoute={resolveRestoreRoute}
       createFreshChat={createFreshChat}
     />

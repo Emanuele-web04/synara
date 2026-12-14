@@ -4864,17 +4864,15 @@ describe("ChatView transcript geometry (full app)", () => {
       viewport: DEFAULT_VIEWPORT,
       snapshot: {
         ...snapshot,
-        spaces: [
-          {
-            id: SpaceId.makeUnsafe("empty-space"),
-            name: "Empty",
-            icon: "bag",
-            sortOrder: 0,
-            createdAt: NOW_ISO,
-            updatedAt: NOW_ISO,
-            deletedAt: null,
-          },
-        ],
+        spaces: ["Empty", "Design"].map((name, sortOrder) => ({
+          id: SpaceId.makeUnsafe(name.toLowerCase()),
+          name,
+          icon: "bag",
+          sortOrder,
+          createdAt: NOW_ISO,
+          updatedAt: NOW_ISO,
+          deletedAt: null,
+        })),
       },
     });
     try {
@@ -4888,6 +4886,12 @@ describe("ChatView transcript geometry (full app)", () => {
       await page.getByRole("button", { name: "Move projects here" }).click();
       await expect.element(page.getByRole("dialog")).toBeVisible();
       await userEvent.keyboard("{Escape}");
+      // Switching between empty Spaces must not restore the last project in Unassigned.
+      await picker.click();
+      await page.getByRole("menuitemradio", { name: /^Design/ }).click();
+      await expect
+        .element(page.getByRole("heading", { name: "Design", exact: true }))
+        .toBeVisible();
       await picker.click();
       await page.getByRole("menuitemradio", { name: /^Unassigned/ }).click();
       await expect.poll(() => mounted.router.state.location.pathname).toBe(`/${THREAD_ID}`);
