@@ -213,6 +213,19 @@ it
       await page.getByText("REMOTE checkout", { exact: true }).first().waitFor();
       await page.getByText(/^Opening E2E host/).waitFor({ state: "hidden" });
       await page.getByText("LOCAL checkout", { exact: true }).first().waitFor();
+      if (scenario === "automations" || scenario === "surfaces") {
+        // Secondary destinations start hidden on the default rail.
+        const items = scenario === "automations" ? ["Automations"] : ["Code review", "Tasks"];
+        await page
+          .getByRole("navigation", { name: "Primary" })
+          .getByRole("button", { name: "More", exact: true })
+          .click();
+        await page.getByRole("menuitem", { name: "Customize…", exact: true }).click();
+        for (const item of items) {
+          await page.getByRole("checkbox", { name: `Show ${item} in the sidebar` }).check();
+        }
+        await page.getByText("Done", { exact: true }).click();
+      }
       if (scenario === "handoffs") {
         await using local = await workspaceRpc(controller.origin);
         const connection = await local.request<HostConnection>("hosts.connect", {
@@ -273,19 +286,19 @@ it
       if (scenario === "surfaces") {
         await using local = await workspaceRpc(controller.origin);
         const remotePage = page.frameLocator('iframe[title^="Synara workspace on"]');
+        const computer = page.getByRole("button", { name: "Computer: This computer", exact: true });
         // Browse owner-scoped surfaces through their actual UI, never a handcrafted remote URL.
         for (const [label, route] of [
           ["Inbox", "/inbox"],
           ["Code review", "/pull-requests"],
           ["Tasks", "/tasks"],
         ] as const) {
+          // The URL changes before the new page replaces the identically named picker.
+          const previous = route === "/inbox" ? null : await computer.elementHandle();
           await page.getByRole("button", { name: label, exact: true }).click();
+          await previous?.waitForElementState("hidden");
           // The rail can open the cross-computer Inbox chat. Its page owns the
           // computer switcher, including when the recap service is unavailable.
-          const computer = page.getByRole("button", {
-            name: "Computer: This computer",
-            exact: true,
-          });
           if (route === "/inbox") {
             const openPage = page.getByRole("button", { name: "Open the Inbox page", exact: true });
             await openPage.or(computer).first().waitFor();
@@ -301,12 +314,10 @@ it
           );
           await remotePage.getByRole("button", { name: /^Computer: E2E host/ }).click();
           await remotePage.getByRole("menuitem", { name: /This computer/ }).click();
-          await page
-            .getByRole("button", { name: "Computer: This computer", exact: true })
-            .waitFor();
+          await computer.waitFor();
           expect(new URL(page.url()).pathname).toBe(route);
         }
-        await page.getByRole("button", { name: "Computer: This computer", exact: true }).click();
+        await computer.click();
         await page.getByRole("menuitem", { name: /E2E host/ }).click();
         await remotePage
           .getByRole("textbox", { name: "New task", exact: true })
