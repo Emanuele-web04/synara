@@ -86,11 +86,10 @@ export const shrinkRuntimeEventStrings = (value: unknown): unknown => {
     return value.map(shrinkRuntimeEventStrings);
   }
   if (value !== null && typeof value === "object") {
-    const shrunk: Record<string, unknown> = {};
-    for (const [key, leaf] of Object.entries(value as Record<string, unknown>)) {
-      shrunk[key] = shrinkRuntimeEventStrings(leaf);
-    }
-    return shrunk;
+    // Preserve provider-supplied keys such as "__proto__" as own data.
+    return Object.fromEntries(
+      Object.entries(value).map(([key, leaf]) => [key, shrinkRuntimeEventStrings(leaf)]),
+    );
   }
   return value;
 };

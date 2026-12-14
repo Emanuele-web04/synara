@@ -20,6 +20,7 @@ import {
 import {
   ProviderRuntimeEventRepositoryLive,
   truncateUtf8ToBytes,
+  shrinkRuntimeEventStrings,
 } from "./ProviderRuntimeEvents.ts";
 import { SqlitePersistenceMemory } from "./Sqlite.ts";
 import { assignDerivedProviderRuntimeEventIds } from "../../provider/providerRuntimeEventIdentity.ts";
@@ -964,6 +965,29 @@ layer("ProviderRuntimeEventRepository", (it) => {
       } satisfies ProviderRuntimeEvent;
 
       const failure = yield* Effect.flip(repository.append(oversizedEvent));
+      assert.strictEqual(failure._tag, "PersistenceDecodeError");
+    }),
+  );
+
+  it("keeps special JSON keys as data when compacting provider arguments", () => {
+    const args = { ["__proto__"]: { inherited: true }, nested: "x".repeat(100_000) };
+    const compacted = shrinkRuntimeEventStrings(args) as Record<string, unknown>;
+    assert.isTrue(Object.hasOwn(compacted, "__proto__"));
+    assert.isUndefined(compacted.inherited);
+    assert.deepStrictEqual(Object.getOwnPropertyDescriptor(compacted, "__proto__")?.value, {
+      inherited: true,
+    });
+  });
+
+  it.effect("rejects a malformed detail through the journal schema without a defect", () =>
+    Effect.gen(function* () {
+      const repository = yield* ProviderRuntimeEventRepository;
+      const malformed = {
+        ...runtimeEvent("invalid-detail", ""),
+        type: "event.unmapped",
+        payload: { nativeType: "future", detail: 42 },
+      } as unknown as ProviderRuntimeEvent;
+      const failure = yield* Effect.flip(repository.append(malformed));
       assert.strictEqual(failure._tag, "PersistenceDecodeError");
     }),
   );
