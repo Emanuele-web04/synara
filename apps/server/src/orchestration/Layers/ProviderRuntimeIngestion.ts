@@ -2798,6 +2798,22 @@ const make = Effect.gen(function* () {
       }
       const thread = targetThreadResolution.thread;
 
+      // A late completion can empty the replacement's buffer if a provider
+      // reuses its item ID. Discard obsolete assistant events before they can
+      // claim a delivery mode or touch message state. Dispatch checks again
+      // in case a rewind commits while this event is being processed.
+      if (
+        ((event.type === "content.delta" && event.payload.streamKind === "assistant_text") ||
+          (event.type === "item.completed" && event.payload.itemType === "assistant_message")) &&
+        event.turnId !== undefined &&
+        (yield* orchestrationEngine.isAssistantTurnRemoved(
+          thread.id,
+          TurnId.makeUnsafe(event.turnId),
+        ))
+      ) {
+        return;
+      }
+
       // A subagent's brief (or a later message it got on resume) arrives as a
       // user-message item on its child thread. Record it there as a message
       // from the agent that launched it; the main thread's own user messages

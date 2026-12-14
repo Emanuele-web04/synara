@@ -835,11 +835,14 @@ const makeOrchestrationEngine = Effect.gen(function* () {
   // The aggregate worker serializes this lookup with rewinds. Memoize only
   // the last turn per thread so streaming never scans history per token.
   const lastAssistantTurn = new Map<ThreadId, { turnId: TurnId; removed: boolean }>();
-  const isRemovedAssistantTurn = Effect.fnUntraced(function* (threadId: ThreadId, turnId: TurnId) {
+  const isAssistantTurnRemovedUnderLock = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    turnId: TurnId,
+  ) {
     const cached = lastAssistantTurn.get(threadId);
     if (cached?.turnId === turnId) return cached.removed;
     const rows = yield* selectTurnRemoval(sql, threadId, turnId).pipe(
-      Effect.mapError(toPersistenceSqlError("OrchestrationEngine.isRemovedAssistantTurn")),
+      Effect.mapError(toPersistenceSqlError("OrchestrationEngine.isAssistantTurnRemovedUnderLock")),
     );
     const removed = rows.length > 0;
     if (lastAssistantTurn.size >= 256) lastAssistantTurn.clear();
@@ -1478,7 +1481,7 @@ const makeOrchestrationEngine = Effect.gen(function* () {
             (command.type === "thread.message.assistant.delta" ||
               command.type === "thread.message.assistant.complete") &&
             command.turnId !== undefined &&
-            (yield* isRemovedAssistantTurn(command.threadId, command.turnId))
+            (yield* isAssistantTurnRemovedUnderLock(command.threadId, command.turnId))
           ) {
             return yield* new OrchestrationTurnRemovedError({
               threadId: command.threadId,
@@ -2434,6 +2437,15 @@ const makeOrchestrationEngine = Effect.gen(function* () {
     readThreadEvents,
     readThreadEventsThrough,
     getEventHighWaterSequence,
+    isAssistantTurnRemoved: (threadId, turnId) =>
+      Effect.suspend(() => {
+        // Only populate the shared memo under the writer lock. A lookup started
+        // before a rewind must never repopulate it after invalidation.
+        const cached = lastAssistantTurn.get(threadId);
+        return cached?.turnId === turnId
+          ? Effect.succeed(cached.removed)
+          : maintenanceLock.withPermits(1)(isAssistantTurnRemovedUnderLock(threadId, turnId));
+      }),
     hasThreadStopAfter: (threadId, sequenceExclusive, turnId) =>
       eventStore.hasThreadStopAfter(threadId, sequenceExclusive, turnId),
     getThreadTitleHighWaterSequence,

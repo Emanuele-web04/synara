@@ -1225,6 +1225,86 @@ describe("ProviderRuntimeIngestion", () => {
     );
   });
 
+  it("isolates a buffered replacement from discarded text and completions reusing its item ID", async () => {
+    const harness = await createHarness();
+    const threadId = asThreadId("thread-1");
+    const createdAt = new Date().toISOString();
+    const itemId = asItemId("shared");
+    const old = asTurnId("discarded");
+    const fresh = asTurnId("replacement");
+    const start = async (turnId: TurnId) => {
+      await requestTurn(
+        harness,
+        "cmd-" + turnId,
+        threadId,
+        turnId,
+        "Question",
+        "buffered",
+        new Date().toISOString(),
+        "queue",
+      );
+      await harness.drain();
+      await push({
+        ...base,
+        turnId,
+        type: "turn.started",
+        eventId: asEventId("start-" + turnId),
+        payload: {},
+      });
+    };
+    const base = { provider: "codex", threadId, createdAt, itemId };
+    const push = async (event: ProviderRuntimeEvent) => {
+      await Effect.runPromise(harness.runtimeEventRepository.append(event));
+      await harness.drain();
+    };
+    const delta = (turnId: TurnId, text: string) =>
+      push({
+        ...base,
+        turnId,
+        type: "content.delta",
+        eventId: asEventId(text),
+        payload: { streamKind: "assistant_text", delta: text },
+      });
+    const finish = (turnId: TurnId) =>
+      push({
+        ...base,
+        turnId,
+        type: "item.completed",
+        eventId: asEventId("finish-" + turnId),
+        payload: { itemType: "assistant_message", status: "completed" },
+      });
+    await start(old);
+    await delta(old, "initial");
+    await push({
+      ...base,
+      turnId: old,
+      type: "turn.completed",
+      eventId: asEventId("settled"),
+      payload: { state: "completed" },
+    });
+    await Effect.runPromise(
+      harness.engine.dispatch({
+        type: "thread.conversation.rollback.complete",
+        threadId,
+        createdAt,
+        commandId: CommandId.makeUnsafe("rewind"),
+        messageId: asMessageId(old),
+        numTurns: 1,
+        removedTurnIds: [old],
+      }),
+    );
+    await harness.drain();
+    await start(fresh);
+    await delta(fresh, "correct");
+    expect(await projectedMessage(harness, "assistant:shared")).toBeUndefined();
+    await delta(old, "obsolete");
+    await finish(old);
+    await finish(fresh);
+    expect((await projectedMessage(harness, asMessageId("assistant:shared")))?.text).toBe(
+      "correct",
+    );
+  });
+
   it.each([
     ...ProviderKind.literals.map((provider) => ({ provider, rewind: "rollback" })),
     { provider: "devin", rewind: "rollback without turn IDs" },
