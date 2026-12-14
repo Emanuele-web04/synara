@@ -98,7 +98,7 @@ export function forwardBoundedRelayResponses(source: WebSocket, target: RelaySoc
       }
       return;
     }
-    const end = Math.min(active.bytes.length, active.offset + 256 * 1024);
+    const end = Math.min(active.bytes.length, active.offset + 64 * 1024);
     const part = active.bytes.subarray(active.offset, end);
     if (target.bufferedAmount + part.length > MAX_PENDING_BYTES)
       return fail(1009, "Remote consumer is too slow");

@@ -2154,6 +2154,14 @@ const makeWsRpcHandlersLayer = () =>
               resumeFromSequence: input.afterSequence,
               batchReplay: input.batchReplay,
               emitEmptyBatchReplay: input.batchReplay === true,
+              validateReplaySuffix: (cursor, limit) =>
+                eventStore
+                  .hasCompleteShellReplaySuffix(cursor, limit)
+                  .pipe(
+                    Effect.mapError((cause) =>
+                      toWsRpcError(cause, "Failed to verify shell replay"),
+                    ),
+                  ),
               subscribeLive: orchestrationEngine.subscribeDomainEvents.pipe(
                 Effect.map((stream) => stream.pipe(Stream.filter(isShellRelevantEvent))),
               ),

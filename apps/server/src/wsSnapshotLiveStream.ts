@@ -231,6 +231,8 @@ export function makeCursorSafeSnapshotLiveStream<Snapshot, E>(input: {
    * and stream an empty replay forever instead of surfacing the deletion.
    */
   readonly resumeSubjectExists?: Effect.Effect<boolean, E>;
+  /** A global replay must still have its entire durable suffix after reading its rows. */
+  readonly validateReplaySuffix?: (cursor: number, limit: number) => Effect.Effect<boolean, E>;
   readonly onResnapshotRequired?: (report: ResnapshotReport) => Effect.Effect<void, never>;
   /**
    * Loop guard: pairs a stable stream key with a process-wide tracker so a
@@ -299,10 +301,8 @@ export function makeCursorSafeSnapshotLiveStream<Snapshot, E>(input: {
         // deletes remove rows from `orchestration_events` (see the thread purge
         // in profileStatsArchive.ts), which can lower the journal-wide
         // MAX(sequence) below a cursor a client legitimately held. Such a
-        // cursor must never be trusted for a gap replay — fall through to the
-        // full snapshot instead. Sequences themselves are never reused
-        // (`sequence INTEGER PRIMARY KEY AUTOINCREMENT`), so a non-negative
-        // gap cannot silently alias deleted history onto new events.
+        // cursor must never be trusted for a gap replay. Global replays also
+        // validate against the allocation watermark to detect holes and purged tails.
         const canAttemptResume =
           resumeGap >= 0 &&
           (input.resumeSubjectExists === undefined ||
@@ -353,7 +353,13 @@ export function makeCursorSafeSnapshotLiveStream<Snapshot, E>(input: {
               ),
             ),
           );
-          if (canResume) {
+          if (
+            canResume &&
+            (input.validateReplaySuffix === undefined ||
+              (yield* duringLive(
+                input.validateReplaySuffix(resumeFromSequence, ORCHESTRATION_RESUME_REPLAY_LIMIT),
+              )))
+          ) {
             yield* bufferedLive.retainAfter((event) => event.sequence > highWaterSequence);
             input.resnapshotEscalation?.tracker.recordHealthyStart(
               input.resnapshotEscalation.streamKey,
@@ -377,6 +383,7 @@ export function makeCursorSafeSnapshotLiveStream<Snapshot, E>(input: {
             const replay = replayItems.pipe(Stream.ensuring(Effect.sync(releaseResumeRows)));
             return Stream.concat(finite(replay), liveAfterFence);
           }
+          releaseResumeRows();
         }
       }
       const loadFullSnapshotStream = (): Stream.Stream<

@@ -709,6 +709,7 @@ function makeHarnessLayer(
   const eventStoreLayer = Layer.succeed(OrchestrationEventStore, {
     append: () => Effect.die("append is not used by the gateway harness"),
     getHighWaterSequence: () => Effect.succeed(0),
+    hasCompleteShellReplaySuffix: () => Effect.die("shell replay is unused by this harness"),
     getThreadHighWaterSequence: (threadId: string) =>
       Effect.succeed(
         Math.max(

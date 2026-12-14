@@ -719,6 +719,35 @@ describe("makeCursorSafeSnapshotLiveStream", () => {
     ]);
   });
 
+  it("loads a fresh snapshot if a purge made the captured global replay incomplete", async () => {
+    let eventsRead = false;
+    const items = await Effect.runPromise(
+      makeCursorSafeSnapshotLiveStream({
+        subscribeLive: Effect.succeed(Stream.empty),
+        snapshot: Effect.succeed({ snapshotSequence: 6 }),
+        snapshotSequence: (snapshot) => snapshot.snapshotSequence,
+        getHighWaterSequence: Effect.succeed(6),
+        resumeFromSequence: 3,
+        batchReplay: true,
+        emitEmptyBatchReplay: true,
+        replay: () =>
+          Stream.fromEffect(
+            Effect.sync(() => {
+              eventsRead = true;
+              return event(6);
+            }),
+          ),
+        validateReplaySuffix: (cursor) =>
+          Effect.sync(() => {
+            expect(eventsRead).toBe(true);
+            expect(cursor).toBe(3);
+            return false;
+          }),
+      }).pipe(Stream.take(1), Stream.runCollect),
+    );
+    expect(Array.from(items)).toEqual([{ kind: "snapshot", snapshot: { snapshotSequence: 6 } }]);
+  });
+
   it("emits no replay item when the batched resume gap is empty", async () => {
     const items = await Effect.runPromise(
       Effect.scoped(
