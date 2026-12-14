@@ -13,6 +13,7 @@ import { RouteInsetSurface } from "../components/RouteInsetSurface";
 import { RouteSurfaceHeader } from "../components/RouteSurface";
 import { SpaceEmptyState } from "../components/SpaceEmptyState";
 import { useCreateProjectDialogStore } from "../createProjectDialogStore";
+import { VOID_SPACE_KEY } from "../lib/spaceGrouping";
 import { isOrdinarySpaceProject } from "../lib/spaces";
 import { useWorkspaceSessions } from "../lib/hosts/workspaceSessions";
 import { checkoutKey } from "../lib/projectCatalog/model";
@@ -28,7 +29,7 @@ import { SplashScreen } from "../components/SplashScreen";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { useSpacesEnabled } from "../hooks/useSpacesEnabled";
 import { useHandleNewChat } from "../hooks/useHandleNewChat";
-import { useSpaceFilter } from "../spacesUiStore";
+import { useSpaceFilter, useSpacesUiStore } from "../spacesUiStore";
 import { collectGroupProjectIds } from "../lib/groupProjects";
 import { resolveSplitViewThreadIds, useSplitViewStore } from "../splitViewStore";
 import { EMPTY_THREAD_IDS, useStore } from "../store";
@@ -46,15 +47,33 @@ export interface ChatIndexSearch {
   readonly space?: string | undefined;
 }
 
+function useSpaceLanding() {
+  const activeSpaceId = useSpaceFilter(useSpacesEnabled());
+  const requestedSpace = Route.useSearch({ select: (search) => search.space });
+  const landingSpaceId = requestedSpace ? activeSpaceId : undefined;
+  const historySpaceId = useStore((state) => {
+    if (landingSpaceId === undefined) return undefined;
+    if (requestedSpace === VOID_SPACE_KEY) return null;
+    return state.spaces.find((space) => space.id === requestedSpace)?.id;
+  });
+  // History changes the URL without a switcher click. Only sync on a new destination,
+  // never when a click changes the live selection ahead of navigation.
+  useEffect(() => {
+    if (historySpaceId === undefined) return;
+    const selection = useSpacesUiStore.getState();
+    if (selection.activeSpaceId !== historySpaceId) selection.setActiveSpaceId(historySpaceId);
+  }, [historySpaceId]);
+  return {
+    landingSpaceId,
+    syncing: historySpaceId !== undefined && historySpaceId !== activeSpaceId,
+  };
+}
+
 function ChatIndexRouteView() {
   const { handleNewChat } = useHandleNewChat();
-  const activeSpaceId = useSpaceFilter(useSpacesEnabled());
+  const { landingSpaceId, syncing } = useSpaceLanding();
   const creatingProject = useCreateProjectDialogStore((state) => state.isOpen);
   const leavingIndex = useLocation({ select: (location) => location.pathname !== "/" });
-  const requestedSpace = Route.useSearch({ select: (search) => search.space });
-  // The switcher updates selection before the router commits the new search.
-  // Keep restoration scoped to the live selection even while the URL is stale.
-  const landingSpaceId = requestedSpace ? activeSpaceId : undefined;
   const navigate = useNavigate();
   // Read once: the Mates page the window was on when it closed (a Space landing is not a launch).
   const [matesPage] = useState(() =>
@@ -142,12 +161,11 @@ function ChatIndexRouteView() {
           ] === space.id,
       ),
     );
-  // The create receipt can precede the shell snapshot. Wait for the Space instead of opening a home chat.
-  if (landingSpaceId && !space) return <SplashScreen />;
+  // Wait for the create snapshot or history selection before restoring over the destination.
+  if (leavingIndex || syncing || (landingSpaceId && !space)) return <SplashScreen />;
   // The first project can reach the sidebar before the router commits its chat.
   // Keep setup mounted during creation so local draft restoration cannot replace
   // the destination chosen by the dialog, including a connected computer.
-  if (leavingIndex) return <SplashScreen />;
   if (
     space &&
     (creatingProject ||

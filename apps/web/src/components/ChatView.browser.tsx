@@ -4894,6 +4894,19 @@ describe("ChatView transcript geometry (full app)", () => {
       await expect
         .element(page.getByRole("heading", { name: "Design", exact: true }))
         .toBeVisible();
+      mounted.router.history.back();
+      await expect.element(page.getByRole("heading", { name: "Empty", exact: true })).toBeVisible();
+      await expect.element(page.getByRole("button", { name: /^Spaces, Empty/ })).toBeVisible();
+      mounted.router.history.back();
+      await expect.element(page.getByTestId("composer-editor")).toBeVisible();
+      await expect.element(page.getByRole("button", { name: /^Spaces, Unassigned/ })).toBeVisible();
+      mounted.router.history.forward();
+      await expect.element(page.getByRole("heading", { name: "Empty", exact: true })).toBeVisible();
+      await expect.element(page.getByRole("button", { name: /^Spaces, Empty/ })).toBeVisible();
+      mounted.router.history.forward();
+      await expect
+        .element(page.getByRole("heading", { name: "Design", exact: true }))
+        .toBeVisible();
       await picker.click();
       await page.getByRole("menuitemradio", { name: /^Unassigned/ }).click();
       await expect.poll(() => mounted.router.state.location.pathname).toBe(`/${THREAD_ID}`);
