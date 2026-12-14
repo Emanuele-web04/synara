@@ -481,6 +481,8 @@ import {
   ServerLifecycleStreamEvent,
   ServerGetSettingsResult,
   ServerKeepAwakeUpdatedPayload,
+  ServerPreviewWebsiteInput,
+  ServerPreviewWebsiteResult,
   ServerListLocalServersResult,
   ServerListWorktreesResult,
   ServerProviderUpdateError,
@@ -664,6 +666,12 @@ export const WsOrchestrationRepairStateRpc = Rpc.make(ORCHESTRATION_WS_METHODS.r
 export const WsOrchestrationGetTurnDiffRpc = Rpc.make(ORCHESTRATION_WS_METHODS.getTurnDiff, {
   payload: OrchestrationRpcSchemas.getTurnDiff.input,
   success: OrchestrationRpcSchemas.getTurnDiff.output,
+  error: WsRpcError,
+});
+
+export const WsOrchestrationArtifactRpc = Rpc.make(ORCHESTRATION_WS_METHODS.artifact, {
+  payload: OrchestrationRpcSchemas.artifact.input,
+  success: OrchestrationRpcSchemas.artifact.output,
   error: WsRpcError,
 });
 
@@ -1714,6 +1722,12 @@ export const WsServerListWorktreesRpc = Rpc.make(WS_METHODS.serverListWorktrees,
   error: WsRpcError,
 });
 
+export const WsServerPreviewWebsiteRpc = Rpc.make(WS_METHODS.serverPreviewWebsite, {
+  payload: ServerPreviewWebsiteInput,
+  success: ServerPreviewWebsiteResult,
+  error: WsRpcError,
+});
+
 export const WsServerListLocalServersRpc = Rpc.make(WS_METHODS.serverListLocalServers, {
   payload: Schema.Struct({}),
   success: ServerListLocalServersResult,
@@ -2652,6 +2666,7 @@ export type WsFeatureRpc =
   | typeof WsOrchestrationSearchThreadsRpc
   | typeof WsOrchestrationRepairStateRpc
   | typeof WsOrchestrationGetTurnDiffRpc
+  | typeof WsOrchestrationArtifactRpc
   | typeof WsOrchestrationGetInlineVisualRpc
   | typeof WsOrchestrationGetFullThreadDiffRpc
   | typeof WsOrchestrationReplayEventsRpc
@@ -2756,6 +2771,7 @@ export type WsFeatureRpc =
   | typeof WsServerDisconnectMcpConnectorRpc
   | typeof WsServerGetMcpConnectorSetupRpc
   | typeof WsServerListWorktreesRpc
+  | typeof WsServerPreviewWebsiteRpc
   | typeof WsServerListLocalServersRpc
   | typeof WsServerStopLocalServerRpc
   | typeof WsServerGetProviderUsageSnapshotRpc
@@ -2891,6 +2907,7 @@ const wsOrchestrationRpcGroup = RpcGroup.make(
   WsOrchestrationRepairStateRpc,
   WsOrchestrationGetTurnDiffRpc,
   WsOrchestrationGetFullThreadDiffRpc,
+  WsOrchestrationArtifactRpc,
   WsOrchestrationGetInlineVisualRpc,
   WsOrchestrationReplayEventsRpc,
   WsOrchestrationListProviderDeliveryBlockersRpc,
@@ -2997,6 +3014,7 @@ const wsApplicationRpcGroup = RpcGroup.make(
   WsServerDisconnectMcpConnectorRpc,
   WsServerGetMcpConnectorSetupRpc,
   WsServerListWorktreesRpc,
+  WsServerPreviewWebsiteRpc,
   WsServerListLocalServersRpc,
   WsServerStopLocalServerRpc,
   WsServerGetProviderUsageSnapshotRpc,

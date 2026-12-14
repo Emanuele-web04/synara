@@ -13,7 +13,11 @@ import { readNativeApi } from "../nativeApi";
 import { useStore } from "../store";
 import { getThreadFromState, getThreadsFromState } from "../threadDerivation";
 import type { Thread } from "../types";
-import { formatWorktreePathForDisplay, getOrphanedWorktreePathForThread } from "../worktreeCleanup";
+import {
+  formatWorktreePathForDisplay,
+  getOrphanedWorktreePathForThread,
+  isThreadAssociatedWithWorktree,
+} from "../worktreeCleanup";
 import { reconcileDeletedThreadFromClient } from "./deletedThreadClientReconciliation";
 import { newCommandId } from "./utils";
 
@@ -44,6 +48,8 @@ export async function deleteActiveThreadFromClient<TPrepared = undefined>(input:
   readonly deletedThreadIds?: ReadonlySet<ThreadId>;
   readonly reconcileDeletedThread?: boolean;
   readonly worktreeCleanupMode?: "prompt" | "skip";
+  /** Family deletes run approved removals only once all planned deletes were accepted. */
+  readonly deferredWorktreeRemovals?: Map<string, (() => Promise<void>) | null>;
   readonly prepareForDelete?: (thread: Thread) => TPrepared;
   readonly onDeleted: (input: {
     thread: Thread;
@@ -77,10 +83,13 @@ export async function deleteActiveThreadFromClient<TPrepared = undefined>(input:
   const displayWorktreePath = orphanedWorktreePath
     ? formatWorktreePathForDisplay(orphanedWorktreePath)
     : null;
-  const shouldDeleteWorktree =
+  const shouldPromptForWorktree =
     (input.worktreeCleanupMode ?? "prompt") === "prompt" &&
     orphanedWorktreePath !== null &&
     project !== null &&
+    !input.deferredWorktreeRemovals?.has(orphanedWorktreePath);
+  const shouldDeleteWorktree =
+    shouldPromptForWorktree &&
     (await api.dialogs.confirm(
       [
         "This thread is the only one linked to this worktree:",
@@ -98,6 +107,7 @@ export async function deleteActiveThreadFromClient<TPrepared = undefined>(input:
       type: "thread.delete",
       commandId: newCommandId(),
       threadId: deletedThread.id,
+      ...(input.deferredWorktreeRemovals ? { requireActive: true } : {}),
     });
     // Provider and terminal cleanup are owned by the server-side lifecycle
     // reactor. Dispose only the local renderer after the durable delete intent
@@ -112,31 +122,51 @@ export async function deleteActiveThreadFromClient<TPrepared = undefined>(input:
     await input.onDeleted({ thread: deletedThread, prepared });
   }
 
-  if (!shouldDeleteWorktree || !orphanedWorktreePath || !project) return;
-  try {
-    await input.removeWorktree({
-      cwd: project.cwd,
-      path: orphanedWorktreePath,
-      force: true,
-    });
-  } catch (error) {
-    const message =
-      error instanceof Error
-        ? error.message
-        : (input.unknownWorktreeErrorMessage ?? t("workspace:removeWorktreeUnknown"));
-    console.error("Failed to remove orphaned worktree after thread deletion", {
-      threadId: input.threadId,
-      projectCwd: project.cwd,
-      worktreePath: orphanedWorktreePath,
-      error,
-    });
-    toastManager.add({
-      type: "error",
-      title: t("workspace:threadDeletedWorktreeFailed"),
-      description: t("workspace:removeWorktreeFailedDescription", {
-        path: displayWorktreePath ?? orphanedWorktreePath,
-        message,
-      }),
-    });
+  if (!shouldPromptForWorktree || !orphanedWorktreePath || !project) return;
+  const removeWorktree = async () => {
+    if (
+      input.deferredWorktreeRemovals &&
+      getThreadsFromState(useStore.getState()).some(
+        (candidate) =>
+          !deletedThreadIds.has(candidate.id) &&
+          isThreadAssociatedWithWorktree(candidate, orphanedWorktreePath),
+      )
+    ) {
+      return;
+    }
+    try {
+      await input.removeWorktree({
+        cwd: project.cwd,
+        path: orphanedWorktreePath,
+        force: true,
+      });
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : (input.unknownWorktreeErrorMessage ?? t("workspace:removeWorktreeUnknown"));
+      console.error("Failed to remove orphaned worktree after thread deletion", {
+        threadId: input.threadId,
+        projectCwd: project.cwd,
+        worktreePath: orphanedWorktreePath,
+        error,
+      });
+      toastManager.add({
+        type: "error",
+        title: t("workspace:threadDeletedWorktreeFailed"),
+        description: t("workspace:removeWorktreeFailedDescription", {
+          path: displayWorktreePath ?? orphanedWorktreePath,
+          message,
+        }),
+      });
+    }
+  };
+  if (input.deferredWorktreeRemovals) {
+    input.deferredWorktreeRemovals.set(
+      orphanedWorktreePath,
+      shouldDeleteWorktree ? removeWorktree : null,
+    );
+  } else if (shouldDeleteWorktree) {
+    await removeWorktree();
   }
 }

@@ -1,6 +1,8 @@
 // Anonymous daily host counters reuse usage_turns; short-lived receipts admit updates once.
 // New rows contain a fixed placeholder instead of installation/account/device identifiers.
-import type { HostUsageWindow } from "@synara/contracts/hostUsage";
+import { PROVIDER_DISPLAY_NAMES, type ProviderKind } from "@synara/contracts";
+import { HOST_USAGE_RETENTION_DAYS, type HostUsageWindow } from "@synara/contracts/hostUsage";
+import { HOST_USAGE_DAY_MS } from "@synara/shared/hostUsage";
 import { USAGE_TURN_CATEGORIES_SQL } from "./usagePrivacySql";
 
 /** Atomically admit one fixed day, then add each dimension only for that admission. */
@@ -90,6 +92,123 @@ export async function storeHostUsage(db: D1Database, window: HostUsageWindow, re
   await db.batch(statements);
 }
 
+const utcDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+
+// Host reports have their own retention window. Compare adjacent UTC periods,
+// including models that disappeared. A day without a report is a gap, never zero.
+async function readModelTrends(db: D1Database, from: string, to: string, channel: string | null) {
+  const count = (Date.parse(to) - Date.parse(from)) / HOST_USAGE_DAY_MS + 1;
+  const before = Date.parse(from) - count * HOST_USAGE_DAY_MS;
+  const previousFrom = utcDay(before);
+  const now = Date.now();
+  const canCompare =
+    previousFrom >= utcDay(now - HOST_USAGE_RETENTION_DAYS * HOST_USAGE_DAY_MS) && to < utcDay(now);
+  const scope = channel ? " AND channel = ?" : "";
+  const binds = [canCompare ? previousFrom : from, to, ...(channel ? [channel] : [])];
+  const { results } = await db
+    .prepare(`WITH categorized AS (
+    SELECT day, turns, input_tokens, input_samples, output_tokens, output_samples, ${USAGE_TURN_CATEGORIES_SQL}
+    FROM usage_turns WHERE source='product' AND day>=? AND day<=?${scope}
+  )
+  SELECT day, provider, model, SUM(turns) AS turns, SUM(input_tokens) AS inputTokens,
+    SUM(input_samples) AS inputSamples, SUM(output_tokens) AS outputTokens, SUM(output_samples) AS outputSamples
+  FROM categorized GROUP BY day, provider, model
+  UNION ALL
+  SELECT day, NULL, NULL, 0, 0, 0, 0, 0 FROM host_usage_daily_quality
+  WHERE day>=? AND day<=?${scope} AND report_windows>0 GROUP BY day`)
+    .bind(...binds, ...binds)
+    .all<{
+      day: string;
+      provider: string | null;
+      model: string | null;
+      turns: number;
+      inputTokens: number;
+      inputSamples: number;
+      outputTokens: number;
+      outputSamples: number;
+    }>();
+  const reported = new Set(results.filter((r) => r.provider === null).map((r) => r.day));
+  const currentDays = [...reported].filter((day) => day >= from).length;
+  const comparable = canCompare && reported.size === 2 * count;
+  const models = new Map<
+    string,
+    {
+      provider: string;
+      model: string;
+      turns: number;
+      previous: number;
+      daily: number[];
+      inputTokens: number;
+      inputSamples: number;
+      outputTokens: number;
+      outputSamples: number;
+    }
+  >();
+  let total = 0,
+    previousTotal = 0;
+  for (const row of results) {
+    if (row.provider === null || row.model === null || (row.day < from && !comparable)) continue;
+    const key = row.provider + "|" + row.model;
+    let entry = models.get(key);
+    if (!entry) {
+      entry = {
+        provider: row.provider,
+        model: row.model,
+        turns: 0,
+        previous: 0,
+        daily: Array<number>(count).fill(0),
+        inputTokens: 0,
+        inputSamples: 0,
+        outputTokens: 0,
+        outputSamples: 0,
+      };
+      models.set(key, entry);
+    }
+    if (row.day < from) {
+      entry.previous += row.turns;
+      previousTotal += row.turns;
+      continue;
+    }
+    total += row.turns;
+    entry.turns += row.turns;
+    entry.daily[(Date.parse(row.day) - Date.parse(from)) / HOST_USAGE_DAY_MS] = row.turns;
+    entry.inputTokens += row.inputTokens;
+    entry.inputSamples += row.inputSamples;
+    entry.outputTokens += row.outputTokens;
+    entry.outputSamples += row.outputSamples;
+  }
+  return {
+    previousFrom: comparable ? previousFrom : null,
+    previousTo: comparable ? utcDay(Date.parse(from) - HOST_USAGE_DAY_MS) : null,
+    currentDays,
+    count,
+    rows: [...models.values()]
+      .toSorted(
+        (a, b) => b.turns - a.turns || b.previous - a.previous || a.model.localeCompare(b.model),
+      )
+      .map((row) => {
+        const share = total ? (row.turns / total) * 100 : null;
+        return {
+          provider: row.provider,
+          model: row.model,
+          turns: row.turns,
+          inputSamples: row.inputSamples,
+          outputSamples: row.outputSamples,
+          providerLabel: PROVIDER_DISPLAY_NAMES[row.provider as ProviderKind] ?? "Other",
+          share,
+          previous: comparable ? row.previous : null,
+          changePoints:
+            share !== null && previousTotal ? share - (row.previous / previousTotal) * 100 : null,
+          daily: currentDays === count ? row.daily : null,
+          inputTokens: row.inputSamples ? row.inputTokens : null,
+          outputTokens: row.outputSamples ? row.outputTokens : null,
+        };
+      }),
+  };
+}
+
+export type ModelTrends = Awaited<ReturnType<typeof readModelTrends>>;
+
 /** Host observations and their field-specific coverage remain separate from renderer events. */
 export async function readHostUsage(
   db: D1Database,
@@ -99,7 +218,7 @@ export async function readHostUsage(
 ) {
   const scope = channel ? " AND channel = ?" : "",
     binds = channel ? [from, to, channel] : [from, to];
-  const [turns, coverage] = await Promise.all([
+  const [turns, coverage, modelTrends] = await Promise.all([
     db
       .prepare(`WITH categorized AS (SELECT turns,outcome,duration_ms,duration_samples,input_tokens,output_tokens,cached_input_tokens,
       input_samples,output_samples,cached_input_samples,${USAGE_TURN_CATEGORIES_SQL}
@@ -119,9 +238,11 @@ export async function readHostUsage(
       COALESCE(SUM(capped_measurements),0) AS cappedMeasurements FROM host_usage_daily_quality WHERE day>=? AND day<=?${scope}`)
       .bind(...binds)
       .first<Record<string, number>>(),
+    readModelTrends(db, from, to, channel),
   ]);
   return {
     coverage,
+    modelTrends,
     rows: turns.results.map((r) => ({
       ...r,
       inputTokens: Number(r.inputSamples) > 0 ? Number(r.inputTokens) : null,

@@ -16,6 +16,7 @@ vi.mock("../../mates/matesGate.ts", async (importOriginal) => {
     isServerMatesEnabled: () => true,
     requiresServerAlto: () => !matesHost.altoGranted,
     checkServerAltoAccess: async () => matesHost.altoGranted,
+    checkServerAltoDecision: async () => (matesHost.altoGranted ? "pro" : "not-subscribed"),
   };
 });
 afterEach(() => {
@@ -3403,6 +3404,43 @@ describe("AgentGateway", () => {
     }).pipe(Effect.provide(gatewayLayer));
   });
 
+  it.effect("requires threadId for a rename forwarded from another computer", () => {
+    const { gatewayLayer, makeHarness } = makeHarnessLayer(baseThreads, [], {
+      remoteEnvironment: true,
+    });
+    return Effect.gen(function* () {
+      const harness = yield* makeHarness;
+      const gateway = yield* AgentGateway;
+      // The caller's thread lives on the other computer, so "your own thread" has
+      // no meaning here even though a local thread shares its id.
+      const call: RemoteAgentCall = {
+        environmentId: EnvironmentId.makeUnsafe("mini"),
+        caller: {
+          environmentId: EnvironmentId.makeUnsafe("book"),
+          threadId: ThreadId.makeUnsafe("thread-parent"),
+          turnId: TurnId.makeUnsafe("turn"),
+          provider: "codex",
+          runtimeMode: "approval-required",
+          envMode: "local",
+          capabilities: ["thread:write"],
+        },
+        tool: "synara_set_thread_title",
+        arguments: { title: "Remote rename" },
+      };
+      const missing = yield* gateway.handleRemoteTool!(call, "remote-device:fixture");
+      assert.isTrue(missing.isError);
+      assert.include(JSON.stringify(missing), "threadId");
+      assert.lengthOf(harness.dispatched, 0);
+
+      const explicit = yield* gateway.handleRemoteTool!(
+        { ...call, arguments: { threadId: "thread-parent", title: "Remote rename" } },
+        "remote-device:fixture",
+      );
+      assert.isNotTrue(explicit.isError, JSON.stringify(explicit));
+      assert.lengthOf(harness.dispatched, 1);
+    }).pipe(Effect.provide(gatewayLayer));
+  });
+
   it.effect("diagnoses an abandoned startup even without delivery blockers or incidents", () => {
     const thread = makeThreadShell("thread-parent", {
       latestTurn: {
@@ -3740,8 +3778,8 @@ describe("AgentGateway", () => {
         [
           {
             type: "thread.delete",
-            commandId: "agent:restart-child:compensate-delete",
-            threadId: "agent:restart-child",
+            commandId: CommandId.makeUnsafe("agent:restart-child:compensate-delete"),
+            threadId: ThreadId.makeUnsafe("agent:restart-child"),
           },
         ],
       );
@@ -5697,6 +5735,88 @@ describe("AgentGateway", () => {
     }).pipe(Effect.provide(gatewayLayer));
   });
 
+  for (const { provider, expected } of [
+    { provider: "codex", expected: "steer" },
+    { provider: "claudeAgent", expected: "steer" },
+    { provider: "cursor", expected: "queue" },
+  ] as const) {
+    it.effect(
+      `delivers a coordinator's added context to its live ${provider} task as ${expected}`,
+      () => {
+        const sourceId = MessageId.makeUnsafe("added-human-context");
+        const caller = makeThreadDetail(makeThreadShell("thread-parent"));
+        const source = {
+          id: sourceId,
+          role: "user" as const,
+          text: "Also keep the old endpoint",
+          attachments: [],
+          turnId: null,
+          streaming: false,
+          source: "native" as const,
+          createdAt: NOW,
+          updatedAt: NOW,
+        };
+        const liveChild = (providerName: string) =>
+          makeThreadShell("thread-child", {
+            session: {
+              threadId: ThreadId.makeUnsafe("thread-child"),
+              status: "running",
+              providerName,
+              runtimeMode: "approval-required",
+              activeTurnId: TurnId.makeUnsafe("turn-child-live"),
+              lastError: null,
+              updatedAt: NOW,
+            },
+          });
+        const { gatewayLayer, makeHarness } = makeHarnessLayer(
+          [makeThreadShell("thread-parent"), liveChild(provider)],
+          [],
+          {
+            hubCoordinator: true,
+            threadDetails: new Map([[caller.id, { ...caller, messages: [source] }]]),
+          },
+        );
+        return Effect.gen(function* () {
+          const harness = yield* makeHarness;
+          const response = yield* harness.callTool({
+            token: "token-parent",
+            name: "synara_send_message",
+            args: {
+              threadId: "thread-child",
+              message: "The user adds: keep the old endpoint.",
+              contextMessageIds: [sourceId],
+            },
+          });
+          assert.isFalse(isToolError(response.result), toolErrorText(response.result));
+          assert.equal(toolResultJson(response.result).dispatched, expected);
+          assert.lengthOf(harness.dispatched, 1);
+          const turn = harness.dispatched[0]!;
+          if (turn.type !== "thread.turn.start") throw new Error("Expected dispatched turn");
+          assert.equal(turn.threadId, "thread-child");
+          assert.equal(turn.dispatchMode, expected);
+          assert.equal(turn.dispatchOrigin, "agent");
+          // A retry after the task's turn ended resolves to a queued turn, but keeps the
+          // delivery id, so the first delivery is found instead of being sent twice.
+          harness.setThreadDetail(makeThreadDetail(makeThreadShell("thread-child")));
+          const retry = yield* harness.callTool({
+            token: "token-parent",
+            name: "synara_send_message",
+            args: {
+              threadId: "thread-child",
+              message: "The user adds: keep the old endpoint.",
+              contextMessageIds: [sourceId],
+            },
+          });
+          assert.isFalse(isToolError(retry.result), toolErrorText(retry.result));
+          assert.equal(toolResultJson(retry.result).dispatched, "queue");
+          const retried = harness.dispatched[1]!;
+          if (retried.type !== "thread.turn.start") throw new Error("Expected dispatched turn");
+          assert.equal(retried.message.messageId, turn.message.messageId);
+        }).pipe(Effect.provide(gatewayLayer));
+      },
+    );
+  }
+
   it.effect("passes an idle steer through so the reactor's live-state guard decides", () => {
     const { gatewayLayer, makeHarness } = makeHarnessLayer(baseThreads);
     return Effect.gen(function* () {
@@ -6831,6 +6951,26 @@ describe("AgentGateway", () => {
       assert.isTrue(isToolError(conflicting.result));
       assert.include(toolErrorText(conflicting.result), "suggested");
       assert.equal(harness.automationCreates.length, 1);
+    }).pipe(Effect.provide(gatewayLayer));
+  });
+
+  it.effect("renames the caller's own thread when threadId is omitted", () => {
+    const { gatewayLayer, makeHarness } = makeHarnessLayer(baseThreads);
+    return Effect.gen(function* () {
+      const harness = yield* makeHarness;
+      const renamed = yield* harness.callTool({
+        token: "token-parent",
+        name: "synara_set_thread_title",
+        args: { title: "Rename tool for changed goals" },
+      });
+
+      assert.isFalse(isToolError(renamed.result), toolErrorText(renamed.result));
+      assert.lengthOf(harness.dispatched, 1);
+      assert.deepInclude(harness.dispatched[0] as unknown as Record<string, unknown>, {
+        type: "thread.meta.update",
+        threadId: "thread-parent",
+        title: "Rename tool for changed goals",
+      });
     }).pipe(Effect.provide(gatewayLayer));
   });
 

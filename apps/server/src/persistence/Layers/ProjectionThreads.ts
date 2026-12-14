@@ -4,7 +4,7 @@ import { Effect, Layer, Schema, Struct } from "effect";
 import * as SchemaGetter from "effect/SchemaGetter";
 
 import { toPersistenceSqlError } from "../Errors.ts";
-import { PullRequestLinksJsonColumn } from "../pullRequestLinksColumn.ts";
+import { projectionThreadColumns, projectionThreadJsonFields } from "../projectionThreadRow.ts";
 import {
   DeleteProjectionThreadInput,
   GetProjectionThreadInput,
@@ -13,17 +13,7 @@ import {
   ProjectionThreadRepository,
   type ProjectionThreadRepositoryShape,
 } from "../Services/ProjectionThreads.ts";
-import {
-  ModelSelection,
-  OrchestrationThreadPullRequest,
-  PendingClaudeCacheReview,
-  ThreadPinnedMessages,
-  ThreadHandoff,
-  ThreadGoalAchievements,
-  ThreadSidechatContext,
-  UsageLimitRecovery,
-  UsageLimitRecoverySource,
-} from "@synara/contracts";
+import { ModelSelection } from "@synara/contracts";
 
 const SqliteBoolean = Schema.Number.pipe(
   Schema.decodeTo(Schema.Boolean, {
@@ -36,25 +26,10 @@ const ProjectionThreadDbRow = ProjectionThread.mapFields(
   Struct.assign({
     createBranchFlowCompleted: SqliteBoolean,
     isPinned: SqliteBoolean,
-    usageLimitRecovery: Schema.optional(Schema.NullOr(Schema.fromJsonString(UsageLimitRecovery))),
-    usageLimitRecoverySource: Schema.optional(
-      Schema.NullOr(Schema.fromJsonString(UsageLimitRecoverySource)),
-    ),
-    handoff: Schema.NullOr(Schema.fromJsonString(ThreadHandoff)),
-    claudeCacheReview: Schema.optional(
-      Schema.NullOr(Schema.fromJsonString(PendingClaudeCacheReview)),
-    ),
-    lastKnownPr: Schema.NullOr(Schema.fromJsonString(OrchestrationThreadPullRequest)),
-    pullRequests: Schema.optional(PullRequestLinksJsonColumn),
-    sidechatContext: Schema.optional(Schema.NullOr(Schema.fromJsonString(ThreadSidechatContext))),
-    pinnedMessages: Schema.NullOr(Schema.fromJsonString(ThreadPinnedMessages)),
-    goalAchievements: Schema.optional(
-      Schema.NullOr(Schema.fromJsonString(ThreadGoalAchievements)),
-    ).pipe(Schema.withDecodingDefault(() => null)),
+    ...projectionThreadJsonFields,
     modelSelection: Schema.fromJsonString(ModelSelection),
   }),
 );
-type ProjectionThreadDbRow = typeof ProjectionThreadDbRow.Type;
 
 const makeProjectionThreadRepository = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -276,71 +251,15 @@ const makeProjectionThreadRepository = Effect.gen(function* () {
       `,
   });
 
+  const { full } = projectionThreadColumns(sql);
+  const selectThreads = sql`SELECT ${full} FROM projection_threads`;
+
   const getProjectionThreadRow = SqlSchema.findOneOption({
     Request: GetProjectionThreadInput,
     Result: ProjectionThreadDbRow,
     execute: ({ threadId }) =>
       sql`
-        SELECT
-          thread_id AS "threadId",
-          project_id AS "projectId",
-          title,
-          model_selection_json AS "modelSelection",
-          runtime_mode AS "runtimeMode",
-          interaction_mode AS "interactionMode",
-          env_mode AS "envMode",
-          branch,
-          worktree_path AS "worktreePath",
-          working_directory AS "workingDirectory",
-          associated_worktree_path AS "associatedWorktreePath",
-          associated_worktree_branch AS "associatedWorktreeBranch",
-          associated_worktree_ref AS "associatedWorktreeRef",
-          create_branch_flow_completed AS "createBranchFlowCompleted",
-          is_pinned AS "isPinned",
-          parent_thread_id AS "parentThreadId",
-          creation_source AS "creationSource",
-          source_thread_id AS "sourceThreadId",
-          source_turn_id AS "sourceTurnId",
-          gateway_operation_id AS "gatewayOperationId",
-          gateway_operation_index AS "gatewayOperationIndex",
-          subagent_agent_id AS "subagentAgentId",
-          subagent_nickname AS "subagentNickname",
-          subagent_role AS "subagentRole",
-          fork_source_thread_id AS "forkSourceThreadId",
-          fork_source_message_id AS "forkSourceMessageId",
-          sidechat_source_thread_id AS "sidechatSourceThreadId",
-          sidechat_context_json AS "sidechatContext",
-          sidechat_last_activity_at AS "sidechatLastActivityAt",
-          sidechat_expired_at AS "sidechatExpiredAt",
-          last_known_pr_json AS "lastKnownPr",
-          pull_requests_json AS "pullRequests",
-          latest_turn_id AS "latestTurnId",
-          handoff_json AS "handoff",
-          claude_cache_review_json AS "claudeCacheReview",
-          pinned_messages_json AS "pinnedMessages",
-          notes,
-          goal,
-          goal_started_at AS "goalStartedAt",
-          goal_paused_at AS "goalPausedAt",
-          goal_achievements_json AS "goalAchievements",
-          latest_user_message_at AS "latestUserMessageAt",
-          latest_human_message_at AS "latestHumanMessageAt",
-          pending_approval_count AS "pendingApprovalCount",
-          pending_user_input_count AS "pendingUserInputCount",
-          has_actionable_proposed_plan AS "hasActionableProposedPlan",
-          created_at AS "createdAt",
-          updated_at AS "updatedAt",
-          archived_at AS "archivedAt",
-          settled_at AS "settledAt",
-          usage_limit_recovery_source_json AS "usageLimitRecoverySource",
-          usage_limit_recovery_json AS "usageLimitRecovery",
-          usage_limit_recovery_cancelled_at AS "usageLimitRecoveryCancelledAt",
-          usage_limit_recovery_cancelled_turn_id AS "usageLimitRecoveryCancelledTurnId",
-          usage_limit_recovery_last_reset_at AS "usageLimitRecoveryLastResetAt",
-          snoozed_until AS "snoozedUntil",
-          snooze_reminder_at AS "snoozeReminderAt",
-          deleted_at AS "deletedAt"
-        FROM projection_threads
+        ${selectThreads}
         WHERE thread_id = ${threadId}
       `,
   });
@@ -350,66 +269,7 @@ const makeProjectionThreadRepository = Effect.gen(function* () {
     Result: ProjectionThreadDbRow,
     execute: ({ projectId }) =>
       sql`
-        SELECT
-          thread_id AS "threadId",
-          project_id AS "projectId",
-          title,
-          model_selection_json AS "modelSelection",
-          runtime_mode AS "runtimeMode",
-          interaction_mode AS "interactionMode",
-          env_mode AS "envMode",
-          branch,
-          worktree_path AS "worktreePath",
-          working_directory AS "workingDirectory",
-          associated_worktree_path AS "associatedWorktreePath",
-          associated_worktree_branch AS "associatedWorktreeBranch",
-          associated_worktree_ref AS "associatedWorktreeRef",
-          create_branch_flow_completed AS "createBranchFlowCompleted",
-          is_pinned AS "isPinned",
-          parent_thread_id AS "parentThreadId",
-          creation_source AS "creationSource",
-          source_thread_id AS "sourceThreadId",
-          source_turn_id AS "sourceTurnId",
-          gateway_operation_id AS "gatewayOperationId",
-          gateway_operation_index AS "gatewayOperationIndex",
-          subagent_agent_id AS "subagentAgentId",
-          subagent_nickname AS "subagentNickname",
-          subagent_role AS "subagentRole",
-          fork_source_thread_id AS "forkSourceThreadId",
-          fork_source_message_id AS "forkSourceMessageId",
-          sidechat_source_thread_id AS "sidechatSourceThreadId",
-          sidechat_context_json AS "sidechatContext",
-          sidechat_last_activity_at AS "sidechatLastActivityAt",
-          sidechat_expired_at AS "sidechatExpiredAt",
-          last_known_pr_json AS "lastKnownPr",
-          pull_requests_json AS "pullRequests",
-          latest_turn_id AS "latestTurnId",
-          handoff_json AS "handoff",
-          claude_cache_review_json AS "claudeCacheReview",
-          pinned_messages_json AS "pinnedMessages",
-          notes,
-          goal,
-          goal_started_at AS "goalStartedAt",
-          goal_paused_at AS "goalPausedAt",
-          goal_achievements_json AS "goalAchievements",
-          latest_user_message_at AS "latestUserMessageAt",
-          latest_human_message_at AS "latestHumanMessageAt",
-          pending_approval_count AS "pendingApprovalCount",
-          pending_user_input_count AS "pendingUserInputCount",
-          has_actionable_proposed_plan AS "hasActionableProposedPlan",
-          created_at AS "createdAt",
-          updated_at AS "updatedAt",
-          archived_at AS "archivedAt",
-          settled_at AS "settledAt",
-          usage_limit_recovery_source_json AS "usageLimitRecoverySource",
-          usage_limit_recovery_json AS "usageLimitRecovery",
-          usage_limit_recovery_cancelled_at AS "usageLimitRecoveryCancelledAt",
-          usage_limit_recovery_cancelled_turn_id AS "usageLimitRecoveryCancelledTurnId",
-          usage_limit_recovery_last_reset_at AS "usageLimitRecoveryLastResetAt",
-          snoozed_until AS "snoozedUntil",
-          snooze_reminder_at AS "snoozeReminderAt",
-          deleted_at AS "deletedAt"
-        FROM projection_threads
+        ${selectThreads}
         WHERE project_id = ${projectId}
         ORDER BY created_at ASC, thread_id ASC
       `,

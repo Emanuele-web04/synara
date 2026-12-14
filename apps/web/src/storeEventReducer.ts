@@ -317,17 +317,25 @@ function buildLatestTurn(params: {
   completedAt: string | null;
   assistantMessageId: NonNullable<Thread["latestTurn"]>["assistantMessageId"];
   sourceProposedPlan?: Thread["pendingSourceProposedPlan"];
+  /** The request a newly started turn answers; a known turn keeps its own. */
+  pendingMessageId?: NonNullable<Thread["latestTurn"]>["pendingMessageId"];
 }): NonNullable<Thread["latestTurn"]> {
-  const sourceProposedPlan =
-    params.previous?.turnId === params.turnId
-      ? (params.previous.sourceProposedPlan ?? params.sourceProposedPlan)
-      : params.sourceProposedPlan;
+  const sameTurn = params.previous?.turnId === params.turnId;
+  const sourceProposedPlan = sameTurn
+    ? (params.previous?.sourceProposedPlan ?? params.sourceProposedPlan)
+    : params.sourceProposedPlan;
+  // Mirror of the server turn projection: the request stays linked to its turn
+  // so a turn that fails before any output can still be edited and resent.
+  const pendingMessageId = sameTurn
+    ? (params.previous?.pendingMessageId ?? params.pendingMessageId)
+    : params.pendingMessageId;
   return {
     turnId: params.turnId,
     state: params.state,
     requestedAt: params.requestedAt,
     startedAt: params.startedAt,
     completedAt: params.completedAt,
+    ...(pendingMessageId != null ? { pendingMessageId } : {}),
     assistantMessageId: params.assistantMessageId,
     ...(sourceProposedPlan ? { sourceProposedPlan } : {}),
   };
@@ -344,13 +352,8 @@ function bindPendingTurnStartMessage(
   if (!isSessionRunningTurn(session)) {
     return null;
   }
-  const pendingMessageId = thread.pendingTurnStartMessageId;
-  if (
-    pendingMessageId === null ||
-    pendingMessageId === undefined ||
-    thread.claudeCacheReview?.status === "compacting" ||
-    thread.claudeCacheReview?.compactionTurnId === session.activeTurnId
-  ) {
+  const pendingMessageId = pendingTurnStartRequestId(thread, session);
+  if (pendingMessageId === null) {
     return null;
   }
   // A cancelled prompt can remain unanswered after a cold reload. Only an
@@ -371,6 +374,23 @@ function bindPendingTurnStartMessage(
     return rest;
   }
   return { ...rest, messages: thread.messages.with(messageIndex, { ...message, turnId }) };
+}
+
+// The observed request a running turn answers; a compaction turn has none.
+function pendingTurnStartRequestId(
+  thread: Thread,
+  session: NonNullable<ReadModelThread["session"]>,
+): NonNullable<Thread["pendingTurnStartMessageId"]> | null {
+  const pendingMessageId = thread.pendingTurnStartMessageId;
+  if (
+    pendingMessageId === null ||
+    pendingMessageId === undefined ||
+    thread.claudeCacheReview?.status === "compacting" ||
+    thread.claudeCacheReview?.compactionTurnId === session.activeTurnId
+  ) {
+    return null;
+  }
+  return pendingMessageId;
 }
 
 function isUnboundTurnRequest(message: Thread["messages"][number]): boolean {
@@ -405,6 +425,7 @@ function reconcileLatestTurnFromSession(
           ? thread.latestTurn.assistantMessageId
           : null,
       sourceProposedPlan: thread.pendingSourceProposedPlan,
+      pendingMessageId: pendingTurnStartRequestId(thread, session),
     });
   }
 

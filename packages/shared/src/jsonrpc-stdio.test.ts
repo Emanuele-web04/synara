@@ -206,6 +206,47 @@ describe("shared JSON-RPC stdio transport", () => {
     expect(registry.size).toBe(0);
   });
 
+  it("releases an explicit id after an asynchronous write failure", async () => {
+    const registry = new JsonRpcStdioRequestRegistry();
+    const failure = new Error("write failed");
+    const failed = registry.requestWithId(7, "first", {}, () => Promise.reject(failure));
+    await expect(failed).rejects.toBe(failure);
+    expect(registry.size).toBe(0);
+
+    const next = registry.requestWithId(7, "next", {}, () => undefined);
+    expect(registry.handleResponse({ id: 7, result: "done" })).toBe(true);
+    await expect(next).resolves.toBe("done");
+  });
+
+  it.each(["response", "exit"])(
+    "ignores a late write error after id reuse following %s",
+    async (settlement) => {
+      const registry = new JsonRpcStdioRequestRegistry();
+      registry.processStarted();
+      let failWrite!: (cause: Error) => void;
+      const write = new Promise<void>((_, reject) => {
+        failWrite = reject;
+      });
+      const first = registry.requestWithId("same", "first", {}, () => write);
+      if (settlement === "exit") {
+        const exit = new Error("process exited");
+        registry.processExited(exit);
+        await expect(first).rejects.toBe(exit);
+        registry.processStarted();
+      } else {
+        registry.handleResponse({ id: "same", result: "first" });
+        await expect(first).resolves.toBe("first");
+      }
+
+      const next = registry.requestWithId("same", "next", {}, () => undefined);
+      failWrite(new Error("old write failed"));
+      await Promise.resolve();
+      expect(registry.handleResponse({ id: "same", result: "next" })).toBe(true);
+      await expect(next).resolves.toBe("next");
+      expect(registry.size).toBe(0);
+    },
+  );
+
   it("rejects duplicate request ids and ignores unknown responses", async () => {
     const registry = new JsonRpcStdioRequestRegistry();
     const first = registry.requestWithId("same", "first", {}, () => undefined);

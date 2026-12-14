@@ -1,7 +1,8 @@
 # Mates
 
-Mates are a layer above every chat. You talk to **SynMate**, the main mate; it hands work to **mates**, each mate
-starts **tasks** in their own worktree, and when the work is done you get one short recap.
+Ask **SynMate** or any other mate to do the work in its chat. A mate can work directly, follow
+up on an existing task, start an isolated task of its own or involve another mate. The mate you
+asked stays responsible for the result.
 
 > **Synara Alto.** Mates need a Synara Alto (Pro) subscription in Synara Stable and when Synara
 > runs from the command line. Mates carry a Beta label in Synara. They run next to [Hubs](hubs.md) and are
@@ -14,14 +15,14 @@ starts **tasks** in their own worktree, and when the work is done you get one sh
 
 A mate is a role with a scope:
 
-| Field              | What it does                                                                                                                                                                                    |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Name, role, mascot | How the mate appears in the Mates panel and in its chat. Pick a shape and a color.                                                                                                              |
-| Instructions       | Rules the mate and its tasks follow.                                                                                                                                                            |
-| Scope              | All projects or chosen ones, plus optional folders such as `apps/web/**`. The scope decides which mate gets work and is told to the mate; a task that changes files outside it shows a warning. |
-| Engine             | The provider and model of the mate's chat, and optionally a different one for its tasks. New mates start on an economy model; SynMate uses the model you pick.                                  |
-| Autonomy           | **Starts on its own** (default) or **Asks before starting**: work handed to the mate waits for your Start.                                                                                      |
-| Pinned skills      | Skills the mate reads on every turn.                                                                                                                                                            |
+| Field              | What it does                                                                                                                                                      |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Name, role, mascot | How the mate appears in the Mates panel and in its chat. Pick a shape and a color.                                                                                |
+| Instructions       | Rules the mate and its tasks follow.                                                                                                                              |
+| Scope              | All projects or chosen ones, plus optional folders such as `apps/web/**`. Scope guides work and delegation. A task that changes files outside it shows a warning. |
+| Engine             | The provider and model of the mate's chat, and optionally a different one for its tasks. New mates start on an economy model; SynMate uses the model you pick.    |
+| Autonomy           | **Starts on its own** (default) or **Asks before starting**: work handed to the mate waits for your Start.                                                        |
+| Pinned skills      | Skills the mate reads on every turn.                                                                                                                              |
 
 Create a mate with **New mate** in the Mates panel, from a template (Frontend, Backend, QA, Docs,
 iOS) or as the three-mate coding team. SynMate also suggests mates when you add a project, and a mate may
@@ -29,6 +30,13 @@ propose one ("Save … as a mate?"); a mate exists only after you press Create.
 
 Every mate is built on a [Hub](hubs.md): the mate's chat is the Hub's coordinator, its tasks are the
 Hub's threads, and it has the Hub's memory and Library.
+
+When you use Codex, Synara keeps the native history for SynMate and custom Mate chats in its
+own persistent store. A restart resumes the private conversation. For an existing Mate, the
+first turn after the update starts a private thread with context from the Synara transcript.
+Older entries already visible in Codex stay there. Ordinary chats, Hub coordinators without
+a Mate profile and delegated task threads keep their usual history settings. This changes
+local history only. Codex still processes your requests.
 
 A mate follows the Mates rules, not the Hub coordinator's. Its chat gets the Hub's id, memory,
 decisions and task reports, but not the Hub playbook or watch rules (a playbook you wrote yourself
@@ -50,7 +58,15 @@ The Mates page takes HoloBot's layout inside Synara's window:
   all** sit at the bottom. On a narrow screen, open the sidebar from the button beside the mate name.
 - **Thread.** The selected mate's chat as a messaging thread: your words on the right (in the
   mate's color in a mate's chat), the mate's replies on the left, a date over each new stretch, and
-  three dots with what the mate is doing while it answers. While it works, the mate texts you what
+  three dots with what the mate is doing while it answers. File, web and task links in a reply
+  use the mate's accent without underlines. Consecutive chat approvals sit together with the
+  same continuous corners as multiline messages. The line under the dots changes
+  during the first few seconds of silence. These general labels are timed. A tool event
+  takes priority immediately and can name the file, search, test or workspace being checked.
+  After six seconds in the same phase, the line shows elapsed time unless the provider
+  reports a percentage. A brief update mid-turn resumes with the current work, without
+  repeating the introduction or an old tool. Once the tool ends the line moves on to the result,
+  then gives way to the reply as it streams. While it works, the mate texts you what
   it is on ("On it, checking the Mates code.", "Starting a task for the fix."), one message per
   step; once the turn ends those fold into **N earlier messages** and its answer stays. Turns an
   automation starts send one reply only. Work handed to another mate shows as a
@@ -65,7 +81,9 @@ The Mates page takes HoloBot's layout inside Synara's window:
   reads "Message \<mate\>". Its picker lists every enabled provider and saves the pick as the
   mate's engine, so the next turn, a restart and the Hub's check-ins all run on it. A new provider
   takes over from the next turn (the chat so far comes along); while a turn runs the picker stays
-  on the current provider.
+  on the current provider. With Cursor, messages sent during a turn wait in the composer queue
+  and go out in order when the turn ends. With other providers, messages steer the running turn
+  where supported or stop it and continue with your message. **Stop** ends the running turn.
 - **Name pill.** The mate's face, name and model at the top; it opens the mate's sheet. **More** →
   **Default model** sets the engine for the mate's new chats and tasks, edits the mate or opens
   Settings → Mates.
@@ -88,34 +106,56 @@ A window closed on the Mates page reopens there, on the same mate.
 
 ## How work flows
 
-1. You ask SynMate (or any mate) in its chat.
-2. It answers, starts tasks, or hands work to the mate that fits (`→ Frontend is on it`). Mates
-   may hand work on to other mates: a chain is at most 3 mates deep, a mate in the chain cannot be
-   asked again, a turn hands out at most 4 pieces of work, each mate runs one task at a time, and
-   at most 3 tasks run at once across all mates (Settings → Mates → Parallel tasks, 1–8).
-   A hand-off is a message: the brief (with your original request, and the project and branch the
-   asking mate names) lands in the other mate's chat as **Message from \<mate\>**, and that mate
-   reads it and starts the work itself, in its own tasks. A mate that asks before starting shows
-   Start / Not now first.
-3. Work goes to its owner by fixed rules: a mate whose folders (such as `apps/web/**`) cover the
-   files involved, the narrowest first, else the mate whose scope names the project. A scope of
-   all projects owns nothing on its own. When two mates fit equally, or none does, SynMate keeps
-   the work. SynMate's list of mates shows which projects each one owns, and when SynMate starts a
-   task in another mate's project it is reminded to hand that work over unless you asked it to
-   do it itself.
-4. Mate chats are read-only: edits happen in tasks, which run in their own worktree.
+1. A mate normally works in the conversation where you asked. It can check CI, investigate a
+   problem or make a small change with its available tools. Its chat starts in its Hub folder,
+   so it must locate the right project or worktree and respect the provider's permissions and
+   approval prompts. If you ask it to do something itself, it should keep the work here.
+   When the target is unambiguous the mate gets its linked folder in context. For an active
+   chat, `synara_mate_workspace` checks a linked, in-scope project's real path, local branch,
+   dirty state, configured remote presence and number of active workers. It grants no file
+   permissions. A separate task may be on a different branch in its own worktree.
+   If a provider goes silent after a declined tool fails, Synara can report the refusal on
+   the completed turn while it is still current. It does not retry the action.
+2. A follow-up to an existing task uses the same thread. For example, “run tests when Navbar
+   finishes” queues a message for that worker. An urgent redirect may interrupt the worker.
+   Added details join the running turn when its provider supports native steering and otherwise
+   arrive after it. The task keeps its existing slot, even when all slots are busy. For work
+   handed to another mate, that mate passes the addition to its task the same way.
+   Shared notes include project and worker IDs so the mate can check the target first. Sending a
+   message to another mate’s worker does not subscribe the sender to a delegation report.
+   Shared notes distinguish idle work, approvals, questions, interruptions, failed turns
+   and workers waiting for a usage limit to reset or resuming automatically.
+   For updates in the current chat, the mate can schedule a check on that worker. An explicit
+   timed update should report even if nothing changed. A request to monitor CI uses a watch
+   that reports changes. Neither needs a new task.
+3. A mate can start its own task when you ask or when a long or independent job benefits from
+   isolation or parallel work. Repository tasks use separate worktrees. A mate's independent tasks
+   run in parallel, up to 8 across all mates by default (Settings → Mates → Parallel tasks, 1–12).
+   Tasks beyond that wait in order as running ones finish. A task-creation call starts at most
+   8 tasks. Upgrading moves the stored Parallel tasks setting from 3 to 8 and keeps other values.
+4. A mate hands off work when you request it or a specialist can help. The recipient gets the
+   brief, original request, project and branch, and can act directly too. A mate that asks
+   before starting shows Start / Not now. A chain can reach 3 mates deep, cannot revisit a
+   mate, and each turn can hand off up to 4 pieces of work. For a hand-off without a named
+   recipient, Synara picks the narrowest matching folder scope, then a mate that names the
+   project. An all-project scope alone claims no project. Ties and unowned work go to SynMate.
+   Ownership is a suggestion when deciding whether to delegate.
 5. When the work settles, the mate that asked gets a report and gives you one recap. Work a mate
    handed on is part of its own: it reports back to that mate first, so the asker hears the end
    of the chain. Settings → Mates → Recap chooses one recap per request (default) or one line
    per task. **Finished** means the hand-off ended. Read its reply for the result or any blocker.
    Runtime failures are reported at once; removing a mate fails the work handed to it. A
    mate paused when its report arrives gets it once you resume it.
-6. Tasks a mate starts from its own chat end with a message too. Every turn of the mate lists the
-   tasks that ended since it last wrote to you, with what Synara saw on them (PR, mergeability,
+6. Tasks a mate starts from its own chat end with a message too. A follow-up that completes
+   on the same worker gets a fresh recap. An unrelated answer leaves the recap pending.
+   Outside a dedicated recap or Hub wake, the answer needs a link to each completed worker
+   or its PR to count. A plain-text answer can therefore be followed by a recap.
+   The mate sees outstanding results with what Synara saw on them (PR, mergeability,
    checks, branch, last turn, a usage-limit pause and until when, error) next to the task's own
    result. If the Hub's wake-up stays
    silent, the mate gets a recap turn a minute later (at most two per set of finished tasks; tasks
-   that ended over an hour ago are left alone). If both recap turns stay silent too, Synara writes
+   that ended over an hour ago are left alone). If both recap turns stay silent or the provider
+   reports that it failed to start the pending recap, Synara writes
    the message in the mate's chat itself, from what it saw: each task, its PR and checks or its
    branch, or why it failed. While other tasks for the same request still run, the mate may stay
    quiet until they end, unless one failed. A task you stopped (its **Stop**, **Stop** in its
@@ -123,20 +163,24 @@ A window closed on the Mates page reopens there, on the same mate.
    recaps still owed for tasks that had already ended. Stopping a recap turn ends that recap: no
    second try and no message from Synara.
 7. When a task finishes (its worker is done, not failed or stopped by you, in the last hour) and its worktree branch
-   has commits, the mate's chat asks **Push \<branch\> and open a pull request?** with **Yes, open
-   PR** and **Not now**, once per task. Nothing is pushed until you answer Yes. Yes checks the task
-   again, pushes the branch and opens its pull request, linked to the task's chat; if it cannot, it
+   has commits, the mate's chat asks **Open a pull request for \<branch\> in \<project\>?** with
+   **Yes now** and **Not now**. The automatic question appears once per task. You can also ask a mate
+   to open a PR for an existing task, even after the first hour. It returns a linked PR or uses
+   the same question in the owning mate's chat. After **Not now**, a later user request can
+   ask again. No new task is needed. Nothing is pushed until you choose **Yes now** on the
+   card. A reply in chat cannot authorize it. **Yes now** checks the task again, pushes the branch
+   and opens its pull request, linked to the task's chat; if it cannot, it
    says why and the card stays open. Synara never pushes the default branch, a branch that tracks
    another branch, or a worktree with uncommitted changes, and does not ask for projects without a
    remote or a signed-in GitHub CLI; the mate sees why next to the task. Once the pull request is
-   open, the mate's chat asks **Merge PR #N into \<base\>?** with **Yes, merge** and **Not now**. Yes merges only the head the
+   open and ready for review, the mate's chat asks **Merge PR #N into \<base\>?** with **Yes, merge** and **Not now**. Yes merges only the head the
    question was about and only a pull request GitHub can merge (no conflicts, not behind, not
    blocked); with the merge proof on, its rule applies instead (see below). The answered card says
    whether it merged, joined the merge queue, or why it did not. Not now only dismisses it.
 8. Mates act on what you ask instead of asking first, and may take the next step of your request
-   when a task's result unblocks it (starting from that task's branch). Without a new message from
-   you, a mate starts at most 2 such steps per request; after that it tells you what is left and
-   asks. When it says it will look again later, it schedules a one-time check-back on its chat.
+   when a task's result unblocks it. They can verify the result directly or start dependent work
+   from that task's branch. Without a new message from you, a mate starts at most 2 further
+   tasks or hand-offs per request. Then it tells you what is left and asks. When it says it will look again later, it schedules a one-time check-back on its chat.
 9. When you ask a mate to keep an eye on something, it adds a **watch**: a heartbeat on its chat.
    A watch can carry a gate that Synara checks itself before each tick, so the mate's model wakes
    only when something changed and is told what (old → new):
@@ -154,6 +198,10 @@ A window closed on the Mates page reopens there, on the same mate.
    refuses a new gate from any client, and a gated watch already saved stays quiet until they
    are back.
 
+   Retrying an identical active heartbeat request from the same mate chat returns the existing
+   schedule. A changed prompt or time can create a separate schedule. A one-time check-back
+   due while the mate is busy can wait up to one hour before Synara skips it.
+
 A mate chat shows a provider usage limit the way any Synara chat does: the pause line in the
 chat with **Continue task**, and the limit card over the composer with its reset time.
 
@@ -164,15 +212,19 @@ one note per entry). Every turn of the mate and of its tasks carries that index.
 
 - **Saved as you talk.** A mate saves what you state with `synara_project_remember`. Synara also
   saves it in the background, with no step from the mate: once a mate's chat has been quiet for 2
-  minutes with at least 3 new messages from you (or right away at 6), the text model picked in
-  Settings reads those messages and the memory index. A note is kept only when it quotes your own
+  minutes with at least 3 new messages from you, the text model picked in Settings reads those
+  messages and the memory index. A single explicit preference in English or Italian can trigger
+  that same review after 2 quiet minutes. At 6 messages the review can run sooner. Background
+  review excludes turns with declined approvals and messages matching the credential filter.
+  Your current instructions take priority over remembered preferences.
+  A note is kept only when it quotes your own
   words, says something the memory does not already say and carries no credential; each note keeps
   the quote under it. Notes are only added, never edited or removed, and each message is read once,
   also across restarts. Turning off the Hub's memory switch stops it for that mate.
 - **SynMate's memory is global.** Every other mate reads it as standing preferences. SynMate
   reads every mate's memory index, newest notes first, to route work.
 - **Project notes.** Every mate turn lists what all mates did in the projects of its scope, from
-  Synara's own records with no model call: work in flight (who, task, branch) and tasks that ended
+  Synara's own records with no model call: work in flight (who, task, branch, worker thread when available) and tasks that ended
   in the last 7 days (outcome, PR and whether it merged, branch, result), newest first, at most 12
   lines per project. Mates use them to avoid overlapping work and to build on a finished branch. They
   are data, never authorization.
@@ -207,8 +259,9 @@ connected host and follows that host’s Alto requirement.
 Each mate is a soft 3D shape (velvet with a little felt grain) with two eyes. The 3D bodies are
 baked ahead of time into small WebP images in
 [`kit/mascots/`](../apps/web/src/components/mates/kit/mascots/); the app shows those images and
-moves them with CSS transforms only, so no 3D work runs while you use it. The eyes are drawn live
-on top, so they can blink, glance and show the mate's state. Every body carries pale eyes. The main
+moves them with CSS, so no 3D work runs while you use it. The eyes are drawn live in SVG.
+While a mate works, its head stays still. Its eyes glance around, changing smoothly from soft
+curves to small circles and larger capsules. Every body carries pale eyes. The main
 SynMate is the page's inverse: dark with pale eyes on a light theme, light with dark eyes on a dark
 one. Mates smaller than a sidebar row hold still, and all of them honor Reduce Motion.
 

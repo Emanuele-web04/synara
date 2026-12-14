@@ -1,5 +1,5 @@
 // Stable without Synara Alto: every way in to SynMate and Inbox chat recaps is refused with
-// SUBSCRIPTION_REQUIRED and no mate ever runs. Signed out, signed in on Free, after losing Alto,
+// a specific access code and no mate ever runs. Signed out, signed in on Free, after losing Alto,
 // and during an Account API outage that follows a Free answer (an outage never grants). Stopping
 // is never refused. Alto is the shared Synara Pro decision: a billing read the page makes
 // (`account.billingStatus`) reaches the next request. The second test checks what the gate costs
@@ -105,32 +105,36 @@ const endCalls = (threadId: string) =>
     ["mates.cardAction", { threadId, cardId: "mates:card:x", optionId: "dismiss" }],
   ] as const;
 
-async function expectAllRefused(browser: Browser, mateId: string, threadId: string) {
+async function expectAllRefused(
+  browser: Browser,
+  mateId: string,
+  threadId: string,
+  refusal = "SUBSCRIPTION_REQUIRED",
+) {
   const outcomes: Record<string, string> = {};
   for (const [method, input] of mateCalls(mateId, threadId)) {
     outcomes[method] = codeOf(await call(browser, method, input));
   }
   expect(outcomes).toEqual(
-    Object.fromEntries(
-      mateCalls(mateId, threadId).map(([method]) => [method, "SUBSCRIPTION_REQUIRED"]),
-    ),
+    Object.fromEntries(mateCalls(mateId, threadId).map(([method]) => [method, refusal])),
   );
   const ends: string[] = [];
   for (const [method, input] of endCalls(threadId)) {
     ends.push(`${method}:${codeOf(await call(browser, method, input))}`);
   }
   expect(ends[0]).toBe("mates.stopAll:ALLOWED");
-  for (const end of ends) expect(end).not.toContain("SUBSCRIPTION_REQUIRED");
+  for (const end of ends) expect(end).not.toContain(refusal);
 }
 
 async function expectGateOnRoutes(
   browser: Browser,
   screen: TestFixtures["screen"],
   mateId: string,
+  title = "Mates require Synara Alto (Pro)",
 ) {
   for (const path of [`/mates?mate=${mateId}`, "/mates?new=mate", "/mates"]) {
     await navigate(browser, path);
-    await expect(screen.getByText("Mates require Synara Alto (Pro)").first()).toBeVisible({
+    await expect(screen.getByText(title).first()).toBeVisible({
       timeout: 30_000,
     });
     await expect(screen.getByTestId("composer-editor")).toHaveCount(0);
@@ -152,14 +156,24 @@ test("Stable without Alto refuses every SynMate entry point and never runs a mat
 
   // 1. Signed out.
   await subscribe(browser, "signedOutStream");
-  await expectAllRefused(browser, FAKE_MATE_ID, fakeThread);
-  await expectGateOnRoutes(browser, screen, FAKE_MATE_ID);
+  await expectAllRefused(browser, FAKE_MATE_ID, fakeThread, "SIGN_IN_REQUIRED");
+  await expectGateOnRoutes(
+    browser,
+    screen,
+    FAKE_MATE_ID,
+    "Sign in to Synara on the computer running Mates.",
+  );
   await app.screenshot("signed-out-gate");
 
   // 2. Signed in on Free.
   await signIn(browser);
   expect((await call(browser, "account.billingStatus")).ok).toBe(true);
   await expectAllRefused(browser, FAKE_MATE_ID, fakeThread);
+  // This probe signs in directly by RPC, bypassing the renderer account store.
+  // Recheck Mates as the sign-in UI would, keeping the stream probes alive.
+  await browser.evaluate(async () => {
+    (await import("/src/mates/matesStore.ts")).restartMatesLiveSync();
+  });
   await expectGateOnRoutes(browser, screen, FAKE_MATE_ID);
   await app.screenshot("free-gate");
   await subscribe(browser, "freeStream");

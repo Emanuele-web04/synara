@@ -251,6 +251,34 @@ export interface GroupNeedsAttentionGroup {
   readonly needsYouThreadIds?: ReadonlySet<ThreadId>;
 }
 
+function memberNeedsAttention(summary: SidebarThreadSummary, group: GroupNeedsAttentionGroup) {
+  return (
+    summary.id !== group.coordinatorThreadId &&
+    (summary.projectId === group.projectId || group.memberThreadIds?.has(summary.id) === true) &&
+    groupThreadNeedsAttention({
+      ...summary,
+      needsYou: group.needsYouThreadIds?.has(summary.id) === true,
+    })
+  );
+}
+
+// Streaming transcript deltas update the store far more often than the shell.
+// Count each thread once and reuse the result until the summaries change.
+export function createGroupAttentionCountSelector(group: GroupNeedsAttentionGroup | undefined) {
+  let previous: AppState["sidebarThreadSummaryById"] | undefined;
+  let count = 0;
+  return (state: AppState) => {
+    if (!group) return 0;
+    if (previous === state.sidebarThreadSummaryById) return count;
+    previous = state.sidebarThreadSummaryById;
+    count = 0;
+    for (const summary of Object.values(previous)) {
+      if (summary && memberNeedsAttention(summary, group)) count++;
+    }
+    return count;
+  };
+}
+
 const EMPTY_ATTENTION_SET: ReadonlySet<ProjectId> = new Set();
 
 /**
@@ -279,17 +307,7 @@ export function createGroupNeedsAttentionSelector(input: {
     for (const summary of Object.values(summaryById)) {
       if (summary === undefined) continue;
       for (const group of input.groups.values()) {
-        if (summary.id === group.coordinatorThreadId) continue;
-        if (next.has(group.projectId)) continue;
-        const isMember =
-          summary.projectId === group.projectId || group.memberThreadIds?.has(summary.id) === true;
-        if (
-          isMember &&
-          groupThreadNeedsAttention({
-            ...summary,
-            needsYou: group.needsYouThreadIds?.has(summary.id) === true,
-          })
-        ) {
+        if (!next.has(group.projectId) && memberNeedsAttention(summary, group)) {
           next.add(group.projectId);
         }
       }

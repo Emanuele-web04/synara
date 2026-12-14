@@ -56,6 +56,7 @@ export * from "./mates";
 export * from "./chatRecaps";
 export * from "./projectImport";
 export * from "./studio";
+export * from "./artifact";
 export * from "./inlineVisual";
 export * from "./inlineVisualSpec";
 export * from "./filesystem";

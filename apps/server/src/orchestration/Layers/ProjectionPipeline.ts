@@ -2327,6 +2327,18 @@ const makeOrchestrationProjectionPipeline = Effect.gen(function* () {
     });
   });
 
+  // Mirrors what a replay would read: the same filter from the committed cursor, without the
+  // boundary event a replay always tacks onto its tail. A hit means the gap still holds an
+  // event this projector would apply.
+  const hasPendingReplayEvents = (
+    projector: ProjectorDefinition,
+    cursor: number,
+    throughSequenceInclusive: number,
+  ) =>
+    Stream.runHead(
+      eventStore.readFromSequence(cursor, 1, throughSequenceInclusive, projector.replayFilter),
+    ).pipe(Effect.map(Option.isSome));
+
   const fastForwardHotProjectorCursors = Effect.gen(function* () {
     const stateRows = yield* projectionStateRepository.listAll();
     const stateByProjector = new Map(stateRows.map((row) => [row.projector, row] as const));
@@ -2351,12 +2363,29 @@ const makeOrchestrationProjectionPipeline = Effect.gen(function* () {
       return;
     }
 
-    // The hot cursor commits in the same transaction as every selected hot projector. A
-    // lagging per-projector cursor therefore covers only events that its predicate rejected.
-    // Align existing cursors before replay so a long-lived process does not rescan that backlog
-    // on its next restart. Missing cursors still replay from the beginning for upgrade safety.
+    // The hot cursor commits in the same transaction as every selected hot projector, so a
+    // lagging per-projector cursor normally covers only events that its predicate rejected.
+    // An interrupted bootstrap replay commits its batches without the hot cursor and leaves the
+    // same shape, so the gap is checked rather than assumed: a projector that still has an event
+    // to replay keeps its committed cursor and resumes there. Aligning the cursors whose gap only
+    // holds rejected events keeps a long-lived process from walking that backlog on its next
+    // restart. Missing cursors still replay from the beginning for upgrade safety.
+    const pendingReplayByProjector = yield* Effect.forEach(laggingProjectors, (projector) =>
+      hasPendingReplayEvents(
+        projector,
+        stateByProjector.get(projector.name)?.lastAppliedSequence ?? 0,
+        hotState.lastAppliedSequence,
+      ).pipe(Effect.map((hasPendingReplay) => ({ projector, hasPendingReplay }))),
+    );
+    const rejectionOnlyProjectors = pendingReplayByProjector.flatMap((entry) =>
+      entry.hasPendingReplay ? [] : [entry.projector],
+    );
+    if (rejectionOnlyProjectors.length === 0) {
+      return;
+    }
+
     yield* sql.withTransaction(
-      Effect.forEach(laggingProjectors, (projector) =>
+      Effect.forEach(rejectionOnlyProjectors, (projector) =>
         projectionStateRepository.upsert({
           projector: projector.name,
           lastAppliedSequence: hotState.lastAppliedSequence,

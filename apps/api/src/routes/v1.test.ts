@@ -51,6 +51,9 @@ import {
 
 const TEST_DATABASE_URL = process.env.TEST_DATABASE_URL;
 
+const queryText = (query: string | pg.QueryConfig) =>
+  typeof query === "string" ? query : query.text;
+
 function authHeaders(token: string): Record<string, string> {
   return { authorization: `Bearer ${token}`, "content-type": "application/json" };
 }
@@ -2713,6 +2716,44 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
       expect(body.hours.reduce((total, row) => total + row.prompts, 0)).toBe(4);
     });
 
+    it("keeps historical minutes in lifetime groups but outside the heatmap in one model read", async () => {
+      const { app } = buildApp();
+      const { token } = await signIn();
+      const other = await signIn();
+      const environmentId = randomUUID();
+      const midnight = new Date();
+      midnight.setUTCHours(0, 0, 0, 0);
+      const minute = midnight.toISOString();
+      const models = [
+        modelBucket({ minute, tokens: 2, prompts: 4 }),
+        modelBucket({ minute: minuteIso(-370 * 1440), tokens: 10, prompts: 6, model: "old" }),
+      ];
+      for (const owner of [token, other.token]) {
+        expect(
+          (await pushUsage(app, owner, usageBody(environmentId, { models }), "203.0.121.22"))
+            .status,
+        ).toBe(202);
+      }
+      const statements = vi.spyOn(pool, "query");
+      try {
+        const res = await app.request("/api/v1/usage/summary", {
+          headers: usageHeaders(token, "203.0.121.23"),
+        });
+        const body = Schema.decodeUnknownSync(UsageSummary)(await res.json());
+        expect(body.lifetimeTokens).toBe(12);
+        expect(body.models.map((m) => m.tokens)).toEqual([10, 2]);
+        expect(body.days).toEqual([{ day: minute.slice(0, 10), tokens: 2, prompts: 4, turns: 2 }]);
+        expect(body.hours.some((h) => h.hour === 0 && h.prompts >= 4)).toBe(true);
+        expect(body.hours.reduce((n, h) => n + h.prompts, 0)).toBe(10);
+        expect(body.environments).toEqual([{ environmentId, tokens: 12, prompts: 10 }]);
+        const queries = statements.mock.calls.map(([q]) => queryText(q));
+        expect(queries.filter((q) => q.includes("usage_model_stats"))).toHaveLength(1);
+        expect(queries.filter((q) => q.includes("usage_skill_stats"))).toHaveLength(1);
+      } finally {
+        statements.mockRestore();
+      }
+    });
+
     it("localizes day bucketing to the caller's UTC offset", async () => {
       const { app } = buildApp();
       const { token } = await signIn();
@@ -2773,6 +2814,37 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
       expect(unknownBody.error).toBe("profile_not_found");
       // Indistinguishable: an existence probe learns nothing from the body.
       expect(privateBody).toEqual(unknownBody);
+    });
+
+    it("preserves the original positive peak tie and exposes only public day fields", async () => {
+      const { app } = buildApp();
+      const owner = await onboardedUser(app, { public: true });
+      const anchor = Date.now();
+      const models = Array.from({ length: 10 }, (_, i) =>
+        modelBucket({
+          minute: new Date(Math.floor(anchor / 60000) * 60000 - (i + 1) * 86400000).toISOString(),
+          tokens: 42,
+        }),
+      );
+      expect(
+        (await pushUsage(app, owner.token, usageBody(randomUUID(), { models }), "203.0.117.33"))
+          .status,
+      ).toBe(202);
+      const before = await pool.query<{ day: string }>(
+        `
+        SELECT to_char((minute + make_interval(mins => 0)) AT TIME ZONE 'UTC','YYYY-MM-DD') AS day,
+          COALESCE(SUM(tokens),0), COALESCE(SUM(prompts),0)
+        FROM usage_model_stats WHERE user_id = $1 AND minute >= now() - interval '366 days'
+        GROUP BY 1`,
+        [owner.userId],
+      );
+      const res = await getProfile(app, owner.handle, "203.0.117.34");
+      const body = (await res.json()) as PublicProfile;
+      expect(body.peakDay).toEqual({ day: before.rows[0]!.day, tokens: 42 });
+      expect(body.heatmap).toHaveLength(10);
+      for (const day of body.heatmap)
+        expect(Object.keys(day).toSorted()).toEqual(["day", "prompts", "tokens"]);
+      expect(body.longestStreakDays).toBe(10);
     });
 
     it("serves identity, cross-environment aggregates, lifetime totals, and the heatmap", async () => {

@@ -1084,6 +1084,9 @@ describe("ProviderCommandReactor", () => {
       expect(harness.sendTurn.mock.calls[0]?.[0].input).toBe(
         "/compact Keep the established context",
       );
+      // The chat's next turns reuse this process, so it keeps the chat origin.
+      expect(harness.sendTurn.mock.calls[0]?.[1]?.interactiveChat).toEqual({});
+      expect(harness.sendTurn.mock.calls[0]?.[1]).toHaveProperty("claudeCompactionCancellation");
     });
 
     it("retains compaction cancellation when a native steer settles during preflight", async () => {

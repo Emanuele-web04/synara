@@ -1281,27 +1281,51 @@ it.layer(TestLayer)("git integration", (it) => {
   // ── checkoutGitBranch ──
 
   describe("checkoutGitBranch", () => {
-    it.effect("refreshes upstream behind count after checkout when remote branch advanced", () =>
-      Effect.gen(function* () {
+    function setupTrackingBranch(branch: string) {
+      return Effect.gen(function* () {
         const remote = yield* makeTmpDir();
         const source = yield* makeTmpDir();
-        const clone = yield* makeTmpDir();
         yield* git(remote, ["init", "--bare"]);
-
-        yield* initRepoWithCommit(source);
-        const defaultBranch = yield* currentBranchName(source);
+        const { initialBranch } = yield* initRepoWithCommit(source);
         yield* git(source, ["remote", "add", "origin", remote]);
-        yield* git(source, ["push", "-u", "origin", defaultBranch]);
-
-        const featureBranch = "feature-behind";
-        yield* (yield* GitCore).createBranch({ cwd: source, branch: featureBranch });
-        yield* (yield* GitCore).checkoutBranch({ cwd: source, branch: featureBranch });
+        yield* git(source, ["push", "-u", "origin", initialBranch]);
+        yield* git(source, ["checkout", "-b", branch]);
         yield* writeTextFile(path.join(source, "feature.txt"), "feature base\n");
         yield* git(source, ["add", "feature.txt"]);
         yield* git(source, ["commit", "-m", "feature base"]);
-        yield* git(source, ["push", "-u", "origin", featureBranch]);
-        yield* (yield* GitCore).checkoutBranch({ cwd: source, branch: defaultBranch });
+        yield* git(source, ["push", "-u", "origin", branch]);
+        yield* git(source, ["checkout", initialBranch]);
+        return { source, remote, initialBranch };
+      });
+    }
 
+    // Observe the checkout's own fetch. Polling statusDetails can start a second
+    // refresh and make the test pass even if checkout never requested one.
+    function checkoutWithRefresh(cwd: string, branch: string, fetch?: GitCoreShape["execute"]) {
+      return Effect.gen(function* () {
+        const real = yield* GitCore;
+        const refreshed = yield* Deferred.make<ReadonlyArray<string>, GitCommandError>();
+        const core = yield* makeIsolatedGitCore((input) => {
+          if (input.args[0] !== "fetch") return real.execute(input);
+          return (fetch ?? real.execute)(input).pipe(
+            Effect.onExit((exit) =>
+              Deferred.done(
+                refreshed,
+                Exit.map(exit, () => input.args),
+              ),
+            ),
+          );
+        });
+        yield* core.checkoutBranch({ cwd, branch });
+        return { core, refresh: Deferred.await(refreshed) };
+      });
+    }
+
+    it.effect("refreshes upstream behind count after checkout when remote branch advanced", () =>
+      Effect.gen(function* () {
+        const featureBranch = "feature-behind";
+        const { source, remote } = yield* setupTrackingBranch(featureBranch);
+        const clone = yield* makeTmpDir();
         yield* git(clone, ["clone", remote, "."]);
         yield* git(clone, ["config", "user.email", "test@test.com"]);
         yield* git(clone, ["config", "user.name", "Test"]);
@@ -1311,112 +1335,41 @@ it.layer(TestLayer)("git integration", (it) => {
         yield* git(clone, ["commit", "-m", "remote feature update"]);
         yield* git(clone, ["push", "origin", featureBranch]);
 
-        yield* (yield* GitCore).checkoutBranch({ cwd: source, branch: featureBranch });
-        const core = yield* GitCore;
-        yield* Effect.promise(() =>
-          vi.waitFor(
-            async () => {
-              const details = await Effect.runPromise(core.statusDetails(source));
-              expect(details.branch).toBe(featureBranch);
-              expect(details.aheadCount).toBe(0);
-              expect(details.behindCount).toBe(1);
-            },
-            { timeout: 20_000 },
-          ),
-        );
+        const { core, refresh } = yield* checkoutWithRefresh(source, featureBranch);
+        yield* refresh;
+        const details = yield* core.statusDetails(source);
+        expect(details.branch).toBe(featureBranch);
+        expect(details.aheadCount).toBe(0);
+        expect(details.behindCount).toBe(1);
       }),
     );
 
     it.effect("keeps checkout successful when upstream refresh fails", () =>
       Effect.gen(function* () {
-        const remote = yield* makeTmpDir();
-        const source = yield* makeTmpDir();
-        yield* git(remote, ["init", "--bare"]);
-
-        yield* initRepoWithCommit(source);
-        const defaultBranch = yield* currentBranchName(source);
-        yield* git(source, ["remote", "add", "origin", remote]);
-        yield* git(source, ["push", "-u", "origin", defaultBranch]);
-
         const featureBranch = "feature-refresh-failure";
-        yield* git(source, ["branch", featureBranch]);
-        yield* git(source, ["checkout", featureBranch]);
-        yield* writeTextFile(path.join(source, "feature.txt"), "feature base\n");
-        yield* git(source, ["add", "feature.txt"]);
-        yield* git(source, ["commit", "-m", "feature base"]);
-        yield* git(source, ["push", "-u", "origin", featureBranch]);
-        yield* git(source, ["checkout", defaultBranch]);
-
-        const realGitCore = yield* GitCore;
-        let refreshFetchAttempts = 0;
-        const core = yield* makeIsolatedGitCore((input) => {
-          if (input.args[0] === "fetch") {
-            refreshFetchAttempts += 1;
-            return Effect.fail(
-              new GitCommandError({
-                operation: "git.test.refreshFailure",
-                command: `git ${input.args.join(" ")}`,
-                cwd: input.cwd,
-                detail: "simulated fetch timeout",
-              }),
-            );
-          }
-          return realGitCore.execute(input);
+        const { source } = yield* setupTrackingBranch(featureBranch);
+        const failure = new GitCommandError({
+          operation: "git.test.refreshFailure",
+          command: "git fetch",
+          cwd: source,
+          detail: "simulated fetch timeout",
         });
-        yield* core.checkoutBranch({ cwd: source, branch: featureBranch });
-        yield* Effect.promise(() =>
-          vi.waitFor(() => {
-            expect(refreshFetchAttempts).toBe(1);
-          }),
-        );
+        const fetch = vi.fn(() => Effect.fail(failure));
+        const { refresh } = yield* checkoutWithRefresh(source, featureBranch, fetch);
+        expect(yield* Effect.flip(refresh)).toBe(failure);
+        expect(fetch).toHaveBeenCalledTimes(1);
         expect(yield* git(source, ["branch", "--show-current"])).toBe(featureBranch);
       }),
     );
 
     it.effect("refreshes only the checked out upstream without changing FETCH_HEAD", () =>
       Effect.gen(function* () {
-        const remote = yield* makeTmpDir();
-        const source = yield* makeTmpDir();
-        yield* git(remote, ["init", "--bare"]);
-
-        yield* initRepoWithCommit(source);
-        const defaultBranch = yield* currentBranchName(source);
-        yield* git(source, ["remote", "add", "origin", remote]);
-        yield* git(source, ["push", "-u", "origin", defaultBranch]);
-
         const featureBranch = "feature/scoped-fetch";
-        yield* git(source, ["checkout", "-b", featureBranch]);
-        yield* writeTextFile(path.join(source, "feature.txt"), "feature base\n");
-        yield* git(source, ["add", "feature.txt"]);
-        yield* git(source, ["commit", "-m", "feature base"]);
-        yield* git(source, ["push", "-u", "origin", featureBranch]);
-        yield* git(source, ["checkout", defaultBranch]);
-
-        yield* git(source, ["fetch", "origin", defaultBranch]);
+        const { source, initialBranch } = yield* setupTrackingBranch(featureBranch);
+        yield* git(source, ["fetch", "origin", initialBranch]);
         const userFetchHead = yield* git(source, ["rev-parse", "FETCH_HEAD"]);
-        const realGitCore = yield* GitCore;
-        let fetchArgs: readonly string[] | null = null;
-        let refreshCompleted = false;
-        const core = yield* makeIsolatedGitCore((input) => {
-          if (input.args[0] === "fetch") {
-            fetchArgs = [...input.args];
-            return realGitCore.execute(input).pipe(
-              Effect.tap(() =>
-                Effect.sync(() => {
-                  refreshCompleted = true;
-                }),
-              ),
-            );
-          }
-          return realGitCore.execute(input);
-        });
-        yield* core.checkoutBranch({ cwd: source, branch: featureBranch });
-        yield* Effect.promise(() =>
-          vi.waitFor(() => {
-            expect(fetchArgs).not.toBeNull();
-            expect(refreshCompleted).toBe(true);
-          }),
-        );
+        const { refresh } = yield* checkoutWithRefresh(source, featureBranch);
+        const fetchArgs = yield* refresh;
 
         expect(yield* git(source, ["branch", "--show-current"])).toBe(featureBranch);
         expect(yield* git(source, ["rev-parse", "FETCH_HEAD"])).toBe(userFetchHead);
@@ -1433,46 +1386,20 @@ it.layer(TestLayer)("git integration", (it) => {
 
     it.effect("returns checkout result before background upstream refresh completes", () =>
       Effect.gen(function* () {
-        const remote = yield* makeTmpDir();
-        const source = yield* makeTmpDir();
-        yield* git(remote, ["init", "--bare"]);
-
-        yield* initRepoWithCommit(source);
-        const defaultBranch = yield* currentBranchName(source);
-        yield* git(source, ["remote", "add", "origin", remote]);
-        yield* git(source, ["push", "-u", "origin", defaultBranch]);
-
         const featureBranch = "feature/background-refresh";
-        yield* git(source, ["checkout", "-b", featureBranch]);
-        yield* writeTextFile(path.join(source, "feature.txt"), "feature base\n");
-        yield* git(source, ["add", "feature.txt"]);
-        yield* git(source, ["commit", "-m", "feature base"]);
-        yield* git(source, ["push", "-u", "origin", featureBranch]);
-        yield* git(source, ["checkout", defaultBranch]);
-
-        const realGitCore = yield* GitCore;
-        let fetchStarted = false;
-        let releaseFetch!: () => void;
-        const waitForReleasePromise = new Promise<void>((resolve) => {
-          releaseFetch = resolve;
-        });
-        const core = yield* makeIsolatedGitCore((input) => {
-          if (input.args[0] === "fetch") {
-            fetchStarted = true;
-            return Effect.promise(() =>
-              waitForReleasePromise.then(() => ({ code: 0, stdout: "", stderr: "" })),
-            );
-          }
-          return realGitCore.execute(input);
-        });
-        yield* core.checkoutBranch({ cwd: source, branch: featureBranch });
-        yield* Effect.promise(() =>
-          vi.waitFor(() => {
-            expect(fetchStarted).toBe(true);
-          }),
+        const { source } = yield* setupTrackingBranch(featureBranch);
+        const started = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const { refresh } = yield* checkoutWithRefresh(source, featureBranch, () =>
+          Deferred.succeed(started, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+            Effect.as({ code: 0, stdout: "", stderr: "" }),
+          ),
         );
+        yield* Deferred.await(started);
         expect(yield* git(source, ["branch", "--show-current"])).toBe(featureBranch);
-        releaseFetch();
+        yield* Deferred.succeed(release, undefined);
+        yield* refresh;
       }),
     );
 
@@ -1868,6 +1795,37 @@ it.layer(TestLayer)("git integration", (it) => {
 
         yield* (yield* GitCore).removeWorktree({ cwd: tmp, path: wtPath });
         expect(existsSync(wtPath)).toBe(false);
+      }),
+    );
+
+    // A mate may start up to 12 tasks at once, each in its own worktree of the same repository.
+    it.effect("creates twelve worktrees of one repository at once without a collision", () =>
+      Effect.gen(function* () {
+        const tmp = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(tmp);
+        const core = yield* GitCore;
+        const indexes = Array.from({ length: 12 }, (_, index) => index);
+        const created = yield* Effect.forEach(
+          indexes,
+          (index) =>
+            core.createWorktree({
+              cwd: tmp,
+              branch: initialBranch,
+              newBranch: `mate-task-${index}`,
+              path: path.join(tmp, `wt-parallel-${index}`),
+            }),
+          { concurrency: "unbounded" },
+        );
+        expect(new Set(created.map((result) => result.worktree.path)).size).toBe(12);
+        for (const index of indexes) {
+          expect(existsSync(path.join(tmp, `wt-parallel-${index}`, "README.md"))).toBe(true);
+        }
+        const listed = yield* core.execute({
+          operation: "test.worktreeList",
+          cwd: tmp,
+          args: ["worktree", "list", "--porcelain"],
+        });
+        expect(listed.stdout.match(/^branch refs\/heads\/mate-task-/gmu)?.length).toBe(12);
       }),
     );
 
@@ -2906,6 +2864,37 @@ it.layer(TestLayer)("git integration", (it) => {
             detail: "fatal: detected dubious ownership in repository at 'C:\\repo'",
           });
         }
+      }),
+    );
+
+    // A Git that translates its messages unless it is run with the C locale.
+    const localizedNotARepository: GitCoreShape["execute"] = (input) =>
+      Effect.succeed({
+        code: 128,
+        stdout: "",
+        stderr:
+          input.env?.LC_ALL === "C"
+            ? "fatal: not a git repository (or any of the parent directories): .git"
+            : "fatal: kein Git-Repository (oder irgendein Elternverzeichnis): .git",
+      });
+
+    it.effect("probes the status repository check with Git's messages in English", () =>
+      Effect.gen(function* () {
+        const core = yield* makeIsolatedGitCore(localizedNotARepository);
+
+        const details = yield* core.statusDetails("/plain");
+
+        expect(details.isRepo).toBe(false);
+      }),
+    );
+
+    it.effect("lists branches of a plain folder with Git's messages in English", () =>
+      Effect.gen(function* () {
+        const core = yield* makeIsolatedGitCore(localizedNotARepository);
+
+        const result = yield* core.listBranches({ cwd: "/plain" });
+
+        expect(result).toEqual({ branches: [], isRepo: false, hasOriginRemote: false });
       }),
     );
 

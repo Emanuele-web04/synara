@@ -11,7 +11,7 @@
 // invalidate the on-disk/keychain login and force the user to re-authenticate.
 
 import { createHash } from "node:crypto";
-import { readdir, stat } from "node:fs/promises";
+import { lstat, readFile, readdir, realpath, stat } from "node:fs/promises";
 import nodePath from "node:path";
 import { promisify } from "node:util";
 
@@ -25,6 +25,7 @@ import { execProcessFile } from "@synara/shared/processRuntime";
 import { createLogger } from "../../logger";
 import { acquireClaudeAuthStatusLock } from "../../provider/claudeAuthStatusLock";
 import { buildClaudeProcessEnv } from "../../provider/claudeProcessEnv";
+import { parseManagedWorktreeWorkspaceRoot } from "../../workspace/managedWorktree";
 import {
   credentialFingerprint,
   decodeKeychainJson,
@@ -246,8 +247,28 @@ function hasRecoveryAuthOverride(record: Record<string, unknown>): boolean {
   );
 }
 
-async function claudeRecoveryIdentity(ctx: ProviderUsageContext): Promise<string | null> {
+// Match the existing CLI health snapshot locally. A chat launch needs no
+// credential-store read, login refresh or usage request for this check.
+export async function hasNativeClaudeChatProfile(
+  ctx: ProviderUsageContext,
+  accountEmail: string,
+): Promise<boolean> {
+  return (await claudeNativeIdentity(ctx, { accountEmail })) !== null;
+}
+
+async function claudeNativeIdentity(
+  ctx: ProviderUsageContext,
+  chat?: { readonly accountEmail: string },
+): Promise<string | null> {
   if (CLAUDE_RECOVERY_AUTH_OVERRIDES.some((name) => ctx.env[name]?.trim())) return null;
+  const conflictsWithChat = (env: Record<string, unknown> | null) =>
+    chat !== undefined &&
+    (env?.CLAUDE_CODE_ENTRYPOINT != null ||
+      env?.CLAUDE_AGENT_SDK_CLIENT_APP != null ||
+      env?.ANTHROPIC_CUSTOM_HEADERS != null ||
+      env?.CLAUDE_CODE_CLIENT_CERT != null ||
+      env?.CLAUDE_CODE_CLIENT_KEY != null);
+  if (conflictsWithChat(ctx.env)) return null;
   if (ctx.env.CLAUDE_CODE_ENTRYPOINT === "claude-desktop-3p") return null;
   if (!ctx.workingDirectory || !nodePath.isAbsolute(ctx.workingDirectory)) return null;
   if (ctx.projectRoot !== undefined && !nodePath.isAbsolute(ctx.projectRoot)) return null;
@@ -276,6 +297,8 @@ async function claudeRecoveryIdentity(ctx: ProviderUsageContext): Promise<string
   ]);
   let linkedCheckout = false;
   let knownMainCheckout = false;
+  const linkedRoots: string[] = [];
+  const mainCheckouts: string[] = [];
   for (const start of new Set([
     ctx.workingDirectory,
     ...(ctx.projectRoot ? [ctx.projectRoot] : []),
@@ -286,9 +309,24 @@ async function claudeRecoveryIdentity(ctx: ProviderUsageContext): Promise<string
       settingsPaths.add(nodePath.join(directory, ".claude", "settings.local.json"));
       const gitPath = nodePath.join(directory, ".git");
       if (await recoveryFileExists(gitPath)) {
-        const git = await stat(gitPath);
-        if (git.isDirectory()) knownMainCheckout = true;
-        else linkedCheckout = true;
+        const git = chat ? await lstat(gitPath) : await stat(gitPath);
+        if (git.isDirectory()) {
+          knownMainCheckout = true;
+          mainCheckouts.push(directory);
+        } else {
+          linkedCheckout = true;
+          if (chat) {
+            // The pointer is only compared to the server's project below, never read from.
+            if (!ctx.projectRoot || !git.isFile() || git.size > 4096) return null;
+            const root = parseManagedWorktreeWorkspaceRoot({
+              gitPointerFileContents: await readFile(gitPath, "utf8"),
+              path: nodePath,
+              worktreePath: directory,
+            });
+            if (root === null) return null;
+            linkedRoots.push(root);
+          }
+        }
         break;
       }
       const parent = nodePath.dirname(directory);
@@ -298,6 +336,16 @@ async function claudeRecoveryIdentity(ctx: ProviderUsageContext): Promise<string
   }
   // Gitdir file contents cannot grant reads outside authoritative task/project roots.
   if (linkedCheckout && !knownMainCheckout) return null;
+  if (linkedRoots.length > 0) {
+    // The pointer must name the checkout found from the server's project root.
+    // Git records a resolved path, and a project may sit in a repository subfolder.
+    const canonical = (path: string) => realpath(path).catch(() => null);
+    const known = new Set(await Promise.all(mainCheckouts.map(canonical)));
+    for (const root of linkedRoots) {
+      const resolved = await canonical(root);
+      if (resolved === null || !known.has(resolved)) return null;
+    }
+  }
   const managedSettings =
     ctx.platform === "darwin"
       ? "/Library/Application Support/ClaudeCode/managed-settings.json"
@@ -316,9 +364,14 @@ async function claudeRecoveryIdentity(ctx: ProviderUsageContext): Promise<string
   for (const path of settingsPaths) {
     if (!(await recoveryFileExists(path))) continue;
     const settings = asRecord(await readJsonFile(path));
-    if (settings === null || hasRecoveryAuthOverride(settings)) return null;
+    if (
+      settings === null ||
+      hasRecoveryAuthOverride(settings) ||
+      conflictsWithChat(asRecord(settings.env))
+    )
+      return null;
   }
-  if ((await resolveClaudeCredCandidates(ctx)).length === 0) return null;
+  if (!chat && (await resolveClaudeCredCandidates(ctx)).length === 0) return null;
   // The native legacy profile wins over .claude.json; malformed legacy state
   // stays manual rather than falling through to a different account profile.
   const legacyPath = nodePath.join(configHome, ".config.json");
@@ -328,6 +381,15 @@ async function claudeRecoveryIdentity(ctx: ProviderUsageContext): Promise<string
   const profile = asRecord(await readJsonFile(profilePath));
   if (profile === null || hasRecoveryAuthOverride(profile)) return null;
   const oauthAccount = asRecord(profile.oauthAccount);
+  if (
+    chat &&
+    (profile.primaryApiKey ||
+      conflictsWithChat(asRecord(profile.env)) ||
+      !chat.accountEmail.trim() ||
+      asString(oauthAccount?.emailAddress)?.toLowerCase() !==
+        chat.accountEmail.trim().toLowerCase())
+  )
+    return null;
   const accountUuid = asString(oauthAccount?.accountUuid);
   const organizationUuid = asString(oauthAccount?.organizationUuid);
   const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
@@ -567,7 +629,7 @@ export const claudeUsageFetcher: ProviderUsageFetcher = {
     }
     return claudeCredentialsCacheKey(ctx, await resolveClaudeCredCandidates(ctx));
   },
-  recoveryIdentity: claudeRecoveryIdentity,
+  recoveryIdentity: (ctx) => claudeNativeIdentity(ctx),
   async fetch(ctx) {
     if (ctx.env.CLAUDE_CODE_OAUTH_TOKEN?.trim()) {
       return unsupportedSnapshot(

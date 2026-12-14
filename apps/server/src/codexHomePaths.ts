@@ -18,7 +18,7 @@ export const SYNARA_CODEX_HOME_OVERLAY_DIR = "codex-home-overlay";
 export const SYNARA_CODEX_HOME_ACCOUNT_OVERLAYS_DIR = "accounts";
 const CODEX_IMPORT_HOME_NAME = "codex-imports";
 
-/** Native history created by external Codex imports lives under this server's state. */
+/** Private native history for external imports and Mate chats lives under this server's state. */
 export function resolveCodexImportHome(stateDir: string): string {
   return path.join(stateDir, CODEX_IMPORT_HOME_NAME);
 }

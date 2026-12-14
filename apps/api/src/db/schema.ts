@@ -42,6 +42,43 @@ export const accountDeletions = pgTable("account_deletions", {
   leaseUntil: timestamp("lease_until", { withTimezone: true }),
 }).enableRLS();
 
+// Only explicitly published snapshots live here. A fresh public id after
+// deletion makes previously revoked links permanently invalid.
+export const artifactPublications = pgTable(
+  "artifact_publications",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: text("user_id").notNull(),
+    artifactId: text("artifact_id").notNull(),
+    revision: text("revision").notNull(),
+    title: text("title").notNull(),
+    html: text("html"),
+    objectKey: text("object_key"),
+    storageAttemptAt: timestamp("storage_attempt_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("artifact_publications_owner_idx").on(t.userId, t.artifactId),
+    index("artifact_publications_pending_idx")
+      .on(t.storageAttemptAt, t.id)
+      .where(sql`${t.html} IS NOT NULL`),
+    check(
+      "artifact_publications_has_body",
+      sql`${t.html} IS NOT NULL OR ${t.objectKey} IS NOT NULL`,
+    ),
+  ],
+).enableRLS();
+
+// One durable cleanup record per in-flight or retired immutable object.
+export const artifactObjectCleanup = pgTable(
+  "artifact_object_cleanup",
+  {
+    key: text("key").primaryKey(),
+    uploading: boolean("uploading").notNull().default(false),
+    deleteAfter: timestamp("delete_after", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("artifact_object_cleanup_due_idx").on(t.deleteAfter)],
+).enableRLS();
+
 // Account-owned history survives host deletion; provenance is a snapshot, not a FK.
 export const inboxRecaps = pgTable(
   "inbox_recaps",
@@ -416,7 +453,6 @@ export const usageModelStats = pgTable(
       table.model,
       table.reasoning,
     ),
-    index("usage_model_stats_user_minute").on(table.userId, table.minute),
   ],
 ).enableRLS();
 

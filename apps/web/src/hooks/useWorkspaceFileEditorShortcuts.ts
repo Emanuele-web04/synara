@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useEffectEvent, type RefObject } from "react";
 
 import { CODE_EDITOR_SHORTCUT_CONTEXT, isEditorFileSaveShortcut } from "../keybindings";
+import { CODE_EDITOR_ATTRIBUTE } from "../lib/codeEditorFocus";
 import { serverConfigQueryOptions } from "../lib/serverReactQuery";
 
 const EMPTY_KEYBINDINGS: ResolvedKeybindingsConfig = [];
@@ -60,4 +61,16 @@ export function useWorkspaceFileEditorSaveShortcut({
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
   }, [enabled, keybindings, surfaceRef]);
+
+  // The whole pane answers the save chord, not only the text surface: with focus
+  // on its header or conflict-bar buttons the global dispatcher must still see
+  // the editor, or it claims the chord for the sidebar and the file stays unsaved.
+  useEffect(() => {
+    const surface = surfaceRef.current;
+    if (!enabled || !surface || surface.hasAttribute(CODE_EDITOR_ATTRIBUTE)) {
+      return;
+    }
+    surface.setAttribute(CODE_EDITOR_ATTRIBUTE, "");
+    return () => surface.removeAttribute(CODE_EDITOR_ATTRIBUTE);
+  }, [enabled, surfaceRef]);
 }

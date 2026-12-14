@@ -7,7 +7,12 @@ import { Cause, Effect, Exit, Fiber, Option } from "effect";
 export interface TurnCancellationResult {
   readonly cancelRequest: "sent" | "failed" | "timedOut";
   readonly cancelFailure?: string;
-  readonly prompt: "notStarted" | "settled" | "timedOut";
+  readonly prompt: "notStarted" | "settled" | "timedOut" | "interrupted";
+}
+
+// Neither outcome proves that the provider acknowledged the prompt's end.
+export function promptNeedsTeardown(prompt: TurnCancellationResult["prompt"]): boolean {
+  return prompt === "timedOut" || prompt === "interrupted";
 }
 
 export function cancelTurnAndWait(input: {
@@ -24,28 +29,22 @@ export function cancelTurnAndWait(input: {
         : "sent";
     const cancelFailure = Exit.isFailure(cancelExit) ? Cause.pretty(cancelExit.cause) : undefined;
 
-    if (input.promptFiber === undefined) {
-      return {
-        cancelRequest,
-        ...(cancelFailure ? { cancelFailure } : {}),
-        prompt: "notStarted",
-      };
-    }
-
-    const settled = yield* Fiber.join(input.promptFiber).pipe(Effect.timeoutOption(input.graceMs));
-    if (Option.isNone(settled)) {
-      yield* Fiber.interrupt(input.promptFiber);
-      return {
-        cancelRequest,
-        ...(cancelFailure ? { cancelFailure } : {}),
-        prompt: "timedOut",
-      };
-    }
-
-    return {
+    const result = (prompt: TurnCancellationResult["prompt"]): TurnCancellationResult => ({
       cancelRequest,
       ...(cancelFailure ? { cancelFailure } : {}),
-      prompt: "settled",
-    };
+      prompt,
+    });
+    if (input.promptFiber === undefined) return result("notStarted");
+
+    // Stop can win before the adapter dispatches its prompt. Joining an
+    // interrupted child would interrupt the caller before it can clean up.
+    const exit = yield* Fiber.await(input.promptFiber).pipe(Effect.timeoutOption(input.graceMs));
+    if (Option.isNone(exit)) {
+      yield* Fiber.interrupt(input.promptFiber);
+      return result("timedOut");
+    }
+    if (Exit.isSuccess(exit.value)) return result("settled");
+    if (Cause.hasInterruptsOnly(exit.value.cause)) return result("interrupted");
+    return yield* Effect.failCause(exit.value.cause);
   });
 }

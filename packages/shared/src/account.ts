@@ -1,4 +1,6 @@
 import {
+  ArtifactShareResult,
+  type ArtifactShareRequest,
   AccountBillingStatus,
   AccountBillingRedirect,
   type AccountBillingCheckoutRequest,
@@ -334,7 +336,8 @@ export interface AccountClient {
   authenticateOtp(request: OtpAuthenticateRequest): Promise<AuthTokensResponse>;
   me(token: string): Promise<AccountMe>;
   recordOpening(token: string): Promise<void>;
-  billingStatus(token: string): Promise<AccountBillingStatus>;
+  /** A background entitlement refresh skips price cards on servers that support it. */
+  billingStatus(token: string, view?: "entitlement"): Promise<AccountBillingStatus>;
   /**
    * Whether this account may use remote access now (Alto when enforced, otherwise the beta
    * allowlist). Desktop-managed SSH hosts never call the API, so their desktop asks (ADR 0017).
@@ -347,6 +350,7 @@ export interface AccountClient {
   ): Promise<AccountBillingRedirect>;
   billingPortal(token: string): Promise<AccountBillingRedirect>;
   deleteAccount(token: string, input: DeleteAccountRequest): Promise<void>;
+  artifactShare(token: string, input: ArtifactShareRequest): Promise<ArtifactShareResult>;
   saveInboxRecap(token: string, request: SaveInboxRecapRequest): Promise<SavedInboxRecap>;
   /** Background upsert; respects deleted days instead of restoring them. */
   syncInboxRecap(token: string, request: SaveInboxRecapRequest): Promise<void>;
@@ -662,6 +666,19 @@ export function createAccountClient(options: CreateAccountClientOptions): Accoun
       );
     },
 
+    async artifactShare(token, input) {
+      return requestJson(
+        `/api/v1/artifacts/${encodeURIComponent(input.artifactId)}`,
+        input.action === "publish"
+          ? {
+              method: "PUT",
+              headers: { ...authHeaders(token), "content-type": "application/json" },
+              body: JSON.stringify(input.snapshot),
+            }
+          : { method: input.action === "status" ? "GET" : "DELETE", headers: authHeaders(token) },
+        ArtifactShareResult,
+      );
+    },
     async saveInboxRecap(token, request) {
       return requestJson(
         "/api/v1/inbox/recaps",
@@ -724,9 +741,12 @@ export function createAccountClient(options: CreateAccountClientOptions): Accoun
         8_000,
       );
     },
-    billingStatus(token) {
+    billingStatus(token, view) {
+      // Older servers ignore the query and return the normal, compatible status.
       return requestJson(
-        "/api/v1/billing/status",
+        view === "entitlement"
+          ? "/api/v1/billing/status?view=entitlement"
+          : "/api/v1/billing/status",
         { method: "GET", headers: authHeaders(token) },
         AccountBillingStatus,
       );

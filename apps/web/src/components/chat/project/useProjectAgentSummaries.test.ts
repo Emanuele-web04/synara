@@ -110,7 +110,7 @@ describe("useProjectAgentSummaries store", () => {
       });
       const summary = useProjectAgentSummariesStore.getState().summariesByProjectId.get(groupId);
       expect(summary?.hasGoal).toBe(true);
-      expect(summary?.coordinatorStatus).toBe("running");
+      expect(summary?.coordinatorStatus).toBe("idle");
 
       useProjectAgentSummariesStore.getState().applyEvent({
         type: "goal-upserted",

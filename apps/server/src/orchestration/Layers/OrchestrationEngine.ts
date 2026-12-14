@@ -7,6 +7,11 @@ import type {
   SpaceId,
 } from "@synara/contracts";
 import { OrchestrationCommand, ORCHESTRATION_WS_METHODS, ThreadId } from "@synara/contracts";
+import { canSessionFinishBackgroundTasks } from "@synara/shared/backgroundTasks";
+import {
+  collectArchivedWithThread,
+  isAgentCreatedChildThread,
+} from "@synara/shared/threadHierarchy";
 import { makeKeyedDrainableWorker } from "@synara/shared/KeyedDrainableWorker";
 import { SIDECHAT_INACTIVITY_EXPIRY_MS, sidechatExpiryMs } from "@synara/shared/sidechatExpiry";
 import {
@@ -1476,10 +1481,44 @@ const makeOrchestrationEngine = Effect.gen(function* () {
                 goal: resolvedGoal,
               });
           }
+          let backgroundTaskThreadIds: ReadonlySet<ThreadId> | undefined;
+          if (command.type === "thread.archive" && command.includeAgentCreatedChildren) {
+            // Compacted command state omits task activities; read the same persisted
+            // thread-wide counts the client receives in its sidebar shells.
+            const candidates = collectArchivedWithThread(
+              deciderReadModel.threads,
+              command.threadId,
+              true,
+            )
+              .filter(
+                (thread) =>
+                  isAgentCreatedChildThread(thread) &&
+                  canSessionFinishBackgroundTasks(thread.session?.status),
+              )
+              .map((thread) => thread.id);
+            if (candidates.length > 0) {
+              const shells = yield* projectionSnapshotQuery
+                .getThreadShellsByIds(candidates)
+                .pipe(
+                  Effect.mapError((error) =>
+                    makeCommandInternalError(
+                      command,
+                      `Failed to verify background tasks before archiving: ${error.message}`,
+                    ),
+                  ),
+                );
+              backgroundTaskThreadIds = new Set(
+                shells
+                  .filter((thread) => (thread.pendingBackgroundTaskCount ?? 0) > 0)
+                  .map((thread) => thread.id),
+              );
+            }
+          }
           const eventBase = yield* decideOrchestrationCommand({
             command,
             readModel: deciderReadModel,
             workspacePaths: deciderWorkspacePaths,
+            backgroundTaskThreadIds,
           });
           const eventBases = Array.isArray(eventBase) ? eventBase : [eventBase];
           const transactionalCommitEffect: Effect.Effect<

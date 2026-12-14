@@ -80,6 +80,7 @@ import {
 } from "../Errors.ts";
 import type {
   ProviderAdapterShape,
+  ProviderInteractiveChat,
   ProviderTurnDispatchOptions,
 } from "../Services/ProviderAdapter.ts";
 import { ProviderAdapterRegistry } from "../Services/ProviderAdapterRegistry.ts";
@@ -145,6 +146,7 @@ const isStaleNativeSessionLoadError = (
 
 export interface ProviderServiceLiveOptions {
   readonly codexImportHome?: string;
+  readonly isMateCoordinator?: (threadId: ThreadId) => Effect.Effect<boolean, unknown>;
   readonly canonicalEventLogPath?: string;
   readonly canonicalEventLogger?: EventNdjsonLogger;
   readonly runtimeIdleStopMs?: number;
@@ -1107,6 +1109,20 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
         ? options?.codexImportHome
         : undefined;
     };
+    const isMateCoordinator = (threadId: ThreadId, operation: string) =>
+      options?.isMateCoordinator
+        ? options
+            .isMateCoordinator(threadId)
+            .pipe(
+              Effect.mapError((cause) =>
+                toValidationError(
+                  operation,
+                  "Could not verify Mate conversation ownership.",
+                  cause,
+                ),
+              ),
+            )
+        : Effect.succeed(false);
     const ensureProviderEnabled = (provider: ProviderKind, operation: string) =>
       options?.providerIsEnabled
         ? options.providerIsEnabled(provider).pipe(
@@ -2538,6 +2554,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
     const recoverSessionForThread = (input: {
       readonly binding: ProviderRuntimeBinding;
       readonly operation: string;
+      readonly interactiveChat?: ProviderInteractiveChat;
     }) =>
       Effect.gen(function* () {
         const threadId = input.binding.threadId;
@@ -2665,6 +2682,17 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                 : {}),
             });
             const codexImportHome = codexImportHomeForBinding(binding);
+            if (
+              binding.provider === "codex" &&
+              !codexImportHome &&
+              (yield* isMateCoordinator(threadId, input.operation))
+            ) {
+              // Only a full start can replay the transcript into a new private session.
+              return yield* toValidationError(
+                input.operation,
+                "Start the Mate chat before resuming it privately.",
+              );
+            }
             const currentContinuationIdentity =
               hasPersistedResumeCursor && binding.provider === resolved.instance.driver
                 ? yield* prepareContinuationIdentityForCompatibility({
@@ -2788,6 +2816,9 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
             const resumeStartInput = {
               threadId,
               provider: resolved.instance.driver,
+              ...(resolved.instance.driver === "claudeAgent" && input.interactiveChat
+                ? { interactiveChat: input.interactiveChat }
+                : {}),
               providerInstanceId: resolved.instance.instanceId,
               lifecycleGeneration: lease.generation,
               ...(persistedCwd ? { cwd: persistedCwd } : {}),
@@ -3057,6 +3088,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
       readonly threadId: ThreadId;
       readonly operation: string;
       readonly allowRecovery: boolean;
+      readonly interactiveChat?: ProviderInteractiveChat;
       /** Stop/cleanup paths must still route sessions of disabled instances. */
       readonly allowDisabled?: boolean;
       /**
@@ -3220,7 +3252,11 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
         }
 
         return {
-          adapter: yield* recoverSessionForThread({ binding, operation: input.operation }),
+          adapter: yield* recoverSessionForThread({
+            binding,
+            operation: input.operation,
+            ...(input.interactiveChat ? { interactiveChat: input.interactiveChat } : {}),
+          }),
           providerInstanceId: routedProviderInstanceId,
           isActive: true,
           lifecycleGeneration: lifecycle.currentGeneration(input.threadId),
@@ -3346,13 +3382,39 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                 outcomeOptions?.startFreshForAccountHandoff === true &&
                 persistedBinding?.provider === resolved.instance.driver &&
                 persistedProviderInstanceId !== resolved.instance.instanceId;
-              const codexImportHome =
+              const boundPrivateHome =
                 resolved.instance.driver === "codex"
                   ? codexImportHomeForBinding(persistedBinding)
                   : undefined;
+              const startPrivateMate =
+                resolved.instance.driver === "codex" &&
+                !boundPrivateHome &&
+                (yield* isMateCoordinator(threadId, "ProviderService.startSession"));
+              const codexImportHome = startPrivateMate
+                ? options?.codexImportHome
+                : boundPrivateHome;
+              if (startPrivateMate && !codexImportHome) {
+                return yield* toValidationError(
+                  "ProviderService.startSession",
+                  "Private Codex storage is unavailable.",
+                );
+              }
+              const exactPersistedLaunchMatch =
+                persistedBinding !== undefined &&
+                persistedLaunchMatchesExactly({
+                  binding: persistedBinding,
+                  provider: resolved.instance.driver,
+                  providerInstanceId: resolved.instance.instanceId,
+                  providerOptions: resolved.providerOptions,
+                  credentialsFingerprintKey,
+                });
+              // A pre-isolation cursor points into the user's Codex history. Leave it intact
+              // and let the reactor seed a new private thread from Synara's transcript once.
+              const freshContinuation =
+                freshAccountHandoff || (startPrivateMate && exactPersistedLaunchMatch);
               const hasExplicitResumeCursor = input.resumeCursor !== undefined;
               const currentContinuationIdentity =
-                !freshAccountHandoff &&
+                !freshContinuation &&
                 ((hasExplicitResumeCursor && resolved.instance.driver === "codex") ||
                   persistedBinding?.provider === resolved.instance.driver)
                   ? yield* prepareContinuationIdentityForCompatibility({
@@ -3371,15 +3433,6 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
               const bindingMatchesResolvedInstance =
                 persistedBinding?.provider === resolved.instance.driver &&
                 persistedProviderInstanceId === resolved.instance.instanceId;
-              const exactPersistedLaunchMatch =
-                persistedBinding !== undefined &&
-                persistedLaunchMatchesExactly({
-                  binding: persistedBinding,
-                  provider: resolved.instance.driver,
-                  providerInstanceId: resolved.instance.instanceId,
-                  providerOptions: resolved.providerOptions,
-                  credentialsFingerprintKey,
-                });
               const continuationCompatible =
                 persistedBinding !== undefined &&
                 persistedContinuationMatchesLaunch({
@@ -3411,7 +3464,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                 persistedBinding !== undefined &&
                 !continuationResetRequested &&
                 !abandonsOtherProviderContinuation &&
-                !freshAccountHandoff &&
+                !freshContinuation &&
                 ((!hasAvailableResumeCursor && !exactPersistedLaunchMatch) ||
                   (hasAvailableResumeCursor && !continuationCompatible)) &&
                 (providerUsesProtectedNativeContinuation(persistedBinding.provider) ||
@@ -3430,7 +3483,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                 );
               }
               const effectiveResumeCursor =
-                freshAccountHandoff || input.forkSourceResumeCursor !== undefined
+                freshContinuation || input.forkSourceResumeCursor !== undefined
                   ? undefined
                   : (input.resumeCursor ??
                     // A replacement retired for another account or endpoint must
@@ -3486,6 +3539,9 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                 });
                 const resolvedAdapterStartInput = {
                   ...adapterStartInput,
+                  ...(resolved.instance.driver === "claudeAgent" && outcomeOptions?.interactiveChat
+                    ? { interactiveChat: outcomeOptions.interactiveChat }
+                    : {}),
                   provider: resolved.instance.driver,
                   providerInstanceId: resolved.instance.instanceId,
                   enableComputerControl: effectiveComputerControl,
@@ -3573,7 +3629,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                   persistedPriorTranscriptBootstrapPending ||
                   staleSessionFallbackOccurred ||
                   abandonsOtherProviderContinuation ||
-                  freshAccountHandoff ||
+                  freshContinuation ||
                   ((nativeResumeAttempted ||
                     outcomeOptions?.registerPriorTranscriptBootstrapOnFreshStart === true) &&
                     !nativeResumeSucceeded);
@@ -3588,7 +3644,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                   ...session,
                   providerInstanceId: resolved.instance.instanceId,
                   // An account can start before it has a cursor to persist.
-                  ...(freshAccountHandoff && session.resumeCursor === undefined
+                  ...(freshContinuation && session.resumeCursor === undefined
                     ? { resumeCursor: null }
                     : {}),
                 };
@@ -3957,6 +4013,14 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
           return null;
         }
         const effectiveProviderOptions = resolvedSource.providerOptions;
+        // A native fork inherits the source store. Keep ordinary forks on the transcript path.
+        if (
+          sourceBinding.provider === "codex" &&
+          ((yield* isMateCoordinator(input.sourceThreadId, "ProviderService.forkThread")) ||
+            (yield* isMateCoordinator(input.threadId, "ProviderService.forkThread")))
+        ) {
+          return null;
+        }
         const codexImportHome = codexImportHomeForBinding(sourceBinding);
         const hasSourceResumeCursor = hasResumeCursor(sourceBinding.resumeCursor);
         const currentContinuationIdentity = hasSourceResumeCursor
@@ -4483,6 +4547,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
               threadId: input.threadId,
               operation: "ProviderService.sendTurn",
               allowRecovery: true,
+              ...(options?.interactiveChat ? { interactiveChat: options.interactiveChat } : {}),
             });
             const routeValidationError = validateModelSelectionMatchesRoute({
               operation: "ProviderService.sendTurn",
@@ -4568,6 +4633,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
               threadId: input.threadId,
               operation: "ProviderService.steerTurn",
               allowRecovery: options?.expectedTurnId === undefined,
+              ...(options?.interactiveChat ? { interactiveChat: options.interactiveChat } : {}),
             });
             if (
               !routed.adapter.steerTurn ||
@@ -6066,6 +6132,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
             draftPrewarmHolder = { threadId, instanceId, adapter };
             return yield* adapter.prewarmSession({
               ...parsed,
+              ...(driver === "claudeAgent" ? { interactiveChat: {} } : {}),
               threadId,
               provider: driver,
               providerInstanceId: instanceId,
@@ -6108,6 +6175,8 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                 threadId: input.threadId,
                 operation: "ProviderService.prewarmSession",
                 allowRecovery: true,
+                // The turn that adopts this process sends the same origin.
+                interactiveChat: input.projectRoot ? { projectRoot: input.projectRoot } : {},
               });
               return true;
             }),

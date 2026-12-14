@@ -322,6 +322,7 @@ export function renameLibraryEntry(
 export function listLibraryEntries(
   root: string,
   relativePath?: string | undefined,
+  budget?: { remaining: number; truncated: boolean },
 ): Effect.Effect<LibraryEntry[], LibraryError> {
   return Effect.gen(function* () {
     const normalizedParent =
@@ -330,12 +331,29 @@ export function listLibraryEntries(
         : yield* normalizeLibraryRelativePath(relativePath);
     const dir = yield* resolveLibraryDir(root, normalizedParent);
     const dirents = yield* Effect.tryPromise({
-      try: () => fs.readdir(dir, { withFileTypes: true }),
+      try: async () => {
+        if (!budget) return fs.readdir(dir, { withFileTypes: true });
+        const entries = [];
+        for await (const entry of await fs.opendir(dir)) {
+          if (budget.remaining === 0) {
+            budget.truncated = true;
+            break;
+          }
+          budget.remaining--;
+          entries.push(entry);
+        }
+        return entries;
+      },
       catch: toPathError("Failed to list the library directory."),
     });
     const entries: LibraryEntry[] = [];
     for (const dirent of dirents) {
-      if (IGNORED_ENTRY_NAMES.has(dirent.name) || isGitDirName(dirent.name)) continue;
+      if (
+        IGNORED_ENTRY_NAMES.has(dirent.name) ||
+        isGitDirName(dirent.name) ||
+        isReservedEntryName(dirent.name)
+      )
+        continue;
       const absolutePath = path.join(dir, dirent.name);
       const stat = yield* Effect.tryPromise({
         try: () => fs.lstat(absolutePath),
@@ -363,6 +381,56 @@ export function listLibraryEntries(
       a.kind !== b.kind ? (a.kind === "directory" ? -1 : 1) : a.name.localeCompare(b.name),
     );
     return entries;
+  });
+}
+
+// Reuse the listing path on each descent so the same containment, symlink
+// and metadata rules apply even when a nested directory changes mid-scan.
+export function searchLibraryEntries(
+  root: string,
+  input: { query: string; cursor?: number | undefined; relativePath?: string | undefined },
+  limit = 50,
+  maxEntries = 5000,
+) {
+  return Effect.gen(function* () {
+    const matches: LibraryEntry[] = [];
+    const needle = input.query.trim().toLowerCase();
+    const budget = { remaining: maxEntries, truncated: false };
+    const pending = [{ dir: input.relativePath ?? "", depth: 0 }];
+    const offset = input.cursor ?? 0;
+    let skipped = 0;
+    while (pending.length) {
+      const current = pending.pop()!;
+      const listing = listLibraryEntries(root, current.dir, budget);
+      const entries = yield* current.depth === 0
+        ? listing
+        : listing.pipe(
+            Effect.catch(() => {
+              budget.truncated = true;
+              return Effect.succeed([] as LibraryEntry[]);
+            }),
+          );
+      for (const entry of entries) {
+        if (entry.kind === "directory") {
+          if (current.depth < 24)
+            pending.push({ dir: entry.relativePath, depth: current.depth + 1 });
+          else budget.truncated = true;
+        }
+        if (!entry.relativePath.toLowerCase().includes(needle)) continue;
+        if (skipped < offset) {
+          skipped++;
+          continue;
+        }
+        if (matches.length === limit)
+          return { entries: matches, nextCursor: offset + limit, truncated: budget.truncated };
+        matches.push(entry);
+      }
+      if (budget.remaining === 0 && pending.length) {
+        budget.truncated = true;
+        break;
+      }
+    }
+    return { entries: matches, nextCursor: null, truncated: budget.truncated };
   });
 }
 
