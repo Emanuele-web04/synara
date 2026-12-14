@@ -221,6 +221,25 @@ describe("buildComposerPredictionConversation", () => {
     );
   });
 
+  it("keeps the user's oversized request and its answer when a background update finishes last", () => {
+    const request = `ASK-START ${"r".repeat(16_000)} ASK-END`;
+    const reply = `${"a".repeat(16_000)} ANSWER-END`;
+    const status = `${"s".repeat(16_000)} STATUS-END`;
+    const conversation = buildComposerPredictionConversation({
+      finalReplyMessageId: FINAL_REPLY,
+      messages: [
+        message("user", request),
+        message("assistant", reply, { turnId: TURN }),
+        finalReply(status, { turnId: TurnId.makeUnsafe("background") }),
+      ],
+    })!;
+
+    expect(conversation.length).toBeLessThanOrEqual(COMPOSER_PREDICTION_CONTEXT_BUDGET.maxChars);
+    expect(conversation).toMatch(/^User: ASK-START[\s\S]*ASK-END\n\nAssistant:/);
+    expect(conversation).toContain("ANSWER-END\n\nAssistant:");
+    expect(conversation.endsWith("STATUS-END")).toBe(true);
+  });
+
   it.each([
     ["the final reply is missing", [message("user", "Hi"), message("assistant", "Hello")]],
     [

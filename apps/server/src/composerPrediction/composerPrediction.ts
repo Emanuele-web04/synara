@@ -199,9 +199,12 @@ export function buildComposerPredictionConversation(input: {
     return null;
   }
 
+  // A background update does not replace the latest user request in the budget.
+  const requestedIndex = exchanges.findLastIndex((exchange) => exchange.requests.length > 0);
+  const requested = exchanges[requestedIndex]!;
   // The latest request (newest message first) gets its own share of the budget.
   const requestLines: string[] = [];
-  for (const request of latest.requests.toReversed()) {
+  for (const request of requested.requests.toReversed()) {
     const line =
       requestLines.length === 0
         ? `${USER_LABEL}${keepHeadAndTail(request, budget.maxLatestRequestChars - USER_LABEL.length)}`
@@ -214,22 +217,47 @@ export function buildComposerPredictionConversation(input: {
     joinedLength(requestLines) -
     MESSAGE_SEPARATOR.length -
     ASSISTANT_LABEL.length;
-  const latestLines = [...requestLines, `${ASSISTANT_LABEL}${keepTail(latest.reply, replyBudget)}`];
+  const requestBlock = [...requestLines];
+  let finalStatus: string[] = [];
+  if (requested === latest) {
+    requestBlock.push(`${ASSISTANT_LABEL}${keepTail(latest.reply, replyBudget)}`);
+  } else {
+    const reply = requested.reply ?? "";
+    const sharedBudget = replyBudget - MESSAGE_SEPARATOR.length - ASSISTANT_LABEL.length;
+    const statusBudget = Math.min(
+      latest.reply.length,
+      Math.max(Math.floor(sharedBudget / 2), sharedBudget - reply.length),
+    );
+    requestBlock.push(`${ASSISTANT_LABEL}${keepTail(reply, sharedBudget - statusBudget)}`);
+    finalStatus = [`${ASSISTANT_LABEL}${keepTail(latest.reply, statusBudget)}`];
+  }
 
-  // Older exchanges fill what is left, newest first, and only whole.
-  const olderBlocks: string[][] = [];
-  let used = joinedLength(latestLines);
-  for (const exchange of exchanges.slice(-budget.maxExchanges, -1).toReversed()) {
+  // Other exchanges fill what is left, newest first, and only whole.
+  const earlierBlocks: string[][] = [];
+  const interimBlocks: string[][] = [];
+  let used = joinedLength([...requestBlock, ...finalStatus]);
+  let exchangeCount = finalStatus.length + 1;
+  for (
+    let index = exchanges.length - 2;
+    index >= 0 && exchangeCount < budget.maxExchanges;
+    index--
+  ) {
+    if (index === requestedIndex) continue;
+    const exchange = exchanges[index]!;
     const lines = [
       ...exchange.requests.map((request) => `${USER_LABEL}${request}`),
       ...(exchange.reply === null ? [] : [`${ASSISTANT_LABEL}${exchange.reply}`]),
     ];
     const nextUsed = used + joinedLength(lines) + MESSAGE_SEPARATOR.length;
     if (nextUsed > budget.maxChars) break;
-    olderBlocks.unshift(lines);
+    const blocks = index > requestedIndex ? interimBlocks : earlierBlocks;
+    blocks.unshift(lines);
     used = nextUsed;
+    exchangeCount++;
   }
-  return [...olderBlocks.flat(), ...latestLines].join(MESSAGE_SEPARATOR);
+  return [...earlierBlocks.flat(), ...requestBlock, ...interimBlocks.flat(), ...finalStatus].join(
+    MESSAGE_SEPARATOR,
+  );
 }
 
 /** Option key each dedicated text-generation provider reads its effort from. */
