@@ -51,6 +51,13 @@ const ALTO_SETTLE_TIMEOUT_MS = 10_000;
  * nothing. With no monitor registered (a test layer, a CLI command) the answer is no.
  */
 export async function checkServerAltoDecision(): Promise<AltoDecision> {
+  // A confirmed Pro grant already covers this request; do not block startup or
+  // turns up to 10s waiting on a background refresh. Any revocation propagates
+  // immediately via `onServerAltoAccessRevoked`.
+  const initial = currentProEntitlement();
+  if (initial.pro) {
+    return initial.reason;
+  }
   let timer: ReturnType<typeof setTimeout> | undefined;
   const settled = await Promise.race([
     settledProEntitlement().then(() => true),

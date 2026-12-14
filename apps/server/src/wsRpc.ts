@@ -1904,6 +1904,19 @@ const makeWsRpcHandlersLayer = () =>
                   message:
                     "Cross-computer handoff metadata and command IDs are reserved by the server.",
                 });
+              // Reserve server-owned Mates provenance prefixes at WS ingress so clients cannot
+              // forge delegation, report, recap, or card-activity identities.
+              if (
+                command.commandId.startsWith("mates:") ||
+                (command.type === "thread.turn.start" &&
+                  command.message.messageId.startsWith("mates:")) ||
+                (command.type === "thread.activity.append" &&
+                  command.activity.id.startsWith("mates:"))
+              ) {
+                return yield* new WsRpcError({
+                  message: "Mates command, message, and activity IDs are reserved by the server.",
+                });
+              }
               const principal = yield* CurrentManagedAttachmentPrincipal;
               if (
                 principal.ownerId.startsWith("remote-device:") &&

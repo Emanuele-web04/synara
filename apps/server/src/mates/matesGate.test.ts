@@ -100,6 +100,19 @@ describe("matesGate on the shared Pro decision", () => {
     expect(await checkServerAltoAccess()).toBe(false);
   });
 
+  it("returns immediately when a confirmed Pro grant is already held during a slow refresh", async () => {
+    const monitor = fakeMonitor(PRO);
+    const finish = monitor.read(PRO);
+    let answered = false;
+    const decision = checkServerAltoDecision().then((value) => {
+      answered = true;
+      return value;
+    });
+    expect(await decision).toBe("pro");
+    expect(answered).toBe(true);
+    finish();
+  });
+
   it("waits for a billing read in flight, so a checkout reaches the next request", async () => {
     const monitor = fakeMonitor(LOCKED);
     const finish = monitor.read(PRO);

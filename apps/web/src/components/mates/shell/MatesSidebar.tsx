@@ -27,7 +27,6 @@
 // Exports: MatesSidebar
 
 import type { Mate, ContextMenuItem } from "@synara/contracts";
-import { useQuery } from "@tanstack/react-query";
 import { useLocation, useNavigate, useSearch } from "@tanstack/react-router";
 import {
   memo,
@@ -44,7 +43,6 @@ import {
 
 import { toastManager } from "~/components/ui/toast";
 import { useTranslation } from "~/i18n";
-import { CentralIcon } from "~/lib/central-icons";
 import { THREAD_CONTEXT_MENU_ICONS } from "~/lib/contextMenuIcons";
 import { AddPlusIcon, EllipsisIcon, GlobeIcon } from "~/lib/icons";
 import type { WorkspaceMateNotice } from "~/lib/hosts/workspaceFrame";
@@ -53,12 +51,10 @@ import {
   useWorkspaceSessions,
 } from "~/lib/hosts/workspaceSessions";
 import { POPOVER_ENTER_MOTION_CLASS } from "~/lib/disclosureMotion";
-import { mcpConnectorsQueryOptions } from "~/lib/mcpConnectorsReactQuery";
 import { cn } from "~/lib/utils";
 import { formatRelativeTime } from "~/lib/relativeTime";
 import { readNativeApi } from "~/nativeApi";
 import { useNowMs } from "~/hooks/useNowMs";
-import { isSettingsSectionAvailable } from "~/settingsNavigation";
 import {
   SIDEBAR_ROW_ACTIVE_CLASS_NAME,
   SIDEBAR_ROW_FOCUS_CLASS_NAME,
@@ -95,7 +91,6 @@ import { SidebarMetaChipStack } from "../../SidebarMetaChip";
 import { SidebarPanelTitle } from "../../SidebarPanelTitle";
 import { SidebarUnreadCompletionGlyph } from "../../SidebarStatusTrailingGlyph";
 import { Badge } from "../../ui/badge";
-import { Button } from "../../ui/button";
 import { Skeleton } from "../../ui/skeleton";
 import { StatusDot } from "../../ui/status-chip";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../ui/tooltip";
@@ -110,9 +105,6 @@ import "./shell.css";
 
 /** Placeholder rows while the mates load. */
 const SKELETON_ROWS = 3;
-
-/** Whether this build offers Connectors at all; without them the foot has nothing to open. */
-const CONNECTORS_AVAILABLE = isSettingsSectionAvailable("connectors");
 
 type MateMenuAction = "open" | "edit" | "toggle-pin" | "toggle-unread" | "stop" | "remove";
 
@@ -839,35 +831,6 @@ function RemoteMateRow({
   );
 }
 
-/** The foot: one row opening Settings › Connectors on this computer, where the mates run and
- * their connectors live. It reads "MCP connected" only while a connector really is connected;
- * with none, or while the list loads or fails, it names Connectors instead. */
-function ConnectorsFoot() {
-  const { t } = useTranslation();
-  const navigate = useNavigate();
-  const connectors = useQuery({ ...mcpConnectorsQueryOptions(), enabled: CONNECTORS_AVAILABLE });
-  const connected = (connectors.data ?? []).some((connector) => connector.status === "connected");
-  if (!CONNECTORS_AVAILABLE) return null;
-  return (
-    <footer className="sidebar__foot">
-      <Button
-        variant="ghost"
-        size="sm"
-        className="h-auto w-full justify-between py-1.5 ps-2 pe-1.5"
-        onClick={() =>
-          void navigate({ to: "/settings", search: { section: "connectors", computer: "local" } })
-        }
-      >
-        {/* Muted like any ghost row until a connector is connected; hover brightens either. */}
-        <span className={connected ? "text-foreground" : undefined}>
-          {connected ? t("mates:mcpConnected") : t("settings:connectors")}
-        </span>
-        <CentralIcon name="connectors-1" className="size-4" />
-      </Button>
-    </footer>
-  );
-}
-
 export function MatesSidebar() {
   const { t } = useTranslation();
   const root = useFillScrollView();
@@ -1004,7 +967,6 @@ export function MatesSidebar() {
             {t("mates:moreUnreads")}
           </button>
         ) : null}
-        <ConnectorsFoot />
       </>
     );
   }

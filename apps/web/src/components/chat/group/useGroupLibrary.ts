@@ -71,6 +71,8 @@ export function useGroupLibrary(input: {
     dirs.add(ROOT_DIRECTORY);
     let refreshFailed = false;
     const run = (async () => {
+      const updates = new Map<string, readonly LibraryEntry[]>();
+      let nextRoot: string | null = null;
       await Promise.all(
         Array.from(dirs, async (dir) => {
           const listArgs =
@@ -78,8 +80,8 @@ export function useGroupLibrary(input: {
           try {
             const listed = await api.projectAgent.library.list(listArgs);
             if (!stillCurrent()) return;
-            setEntriesByDir((current) => new Map(current).set(dir, listed.entries));
-            if (dir === ROOT_DIRECTORY) setRoot(listed.root);
+            updates.set(dir, listed.entries);
+            if (dir === ROOT_DIRECTORY) nextRoot = listed.root;
           } catch (cause) {
             if (!stillCurrent()) return;
             refreshFailed = true;
@@ -87,6 +89,16 @@ export function useGroupLibrary(input: {
           }
         }),
       );
+      if (stillCurrent() && updates.size > 0) {
+        setEntriesByDir((current) => {
+          const next = new Map(current);
+          for (const [dir, entries] of updates) {
+            next.set(dir, entries);
+          }
+          return next;
+        });
+        if (nextRoot !== null) setRoot(nextRoot);
+      }
       await refreshStatus(projectId);
       if (stillCurrent() && !refreshFailed) setError(null);
     })();

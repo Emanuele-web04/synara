@@ -152,7 +152,7 @@ export function makeMateMemory(deps: MateMemoryDeps) {
    * model with the memory index, and each note that quotes the user is saved. Returns the number
    * of notes saved. Never runs twice at once for one mate.
    */
-  const captureFor = (mate: Mate, nowMs: number) =>
+  const captureFor = (mate: Pick<Mate, "id" | "threadId" | "status">, nowMs: number) =>
     Effect.suspend(() => {
       if (capturing.has(mate.id) || nowMs < (retryAfter.get(mate.id) ?? 0)) {
         return Effect.succeed(0);

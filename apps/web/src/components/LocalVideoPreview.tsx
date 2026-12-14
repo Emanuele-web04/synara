@@ -219,18 +219,44 @@ export function LocalVideoPreview(props: LocalVideoPreviewProps) {
     );
   }
 
+  // Defer inline video metadata fetches & decoder allocation until the player nears the viewport.
+  const containerRef = useRef<HTMLSpanElement | null>(null);
+  const [inViewport, setInViewport] = useState(
+    () => variant !== "inline" || typeof IntersectionObserver !== "function",
+  );
+  useEffect(() => {
+    if (variant !== "inline" || inViewport) return;
+    const node = containerRef.current;
+    if (!node || typeof IntersectionObserver !== "function") {
+      setInViewport(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setInViewport(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: "200px" },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [variant, inViewport]);
+
   // A linked frame on an unsupported host has nothing to wait for.
   const status = unsupportedHost ? "error" : load.status;
   const showControls = !(inline && props.isLinked);
+  const loadMedia = !unsupportedHost && inViewport;
   const video = (
     // This previews an arbitrary local file chosen by the user or an agent, so
     // there is no caption track to offer; the rule targets authored media.
     // oxlint-disable-next-line jsx-a11y/media-has-caption
     <video
-      src={unsupportedHost ? undefined : load.url}
+      src={loadMedia ? load.url : undefined}
       controls={showControls}
       controlsList="nodownload"
-      preload="metadata"
+      preload={loadMedia ? "metadata" : "none"}
       playsInline
       aria-label={accessibleName}
       className={cn(
@@ -264,6 +290,7 @@ export function LocalVideoPreview(props: LocalVideoPreviewProps) {
     // transcript row never changes height when the video loads.
     return (
       <span
+        ref={containerRef}
         className={cn("chat-generated-image chat-generated-video", props.className)}
         data-status={status}
       >

@@ -4638,7 +4638,7 @@ describe("ChatView transcript geometry (full app)", () => {
     async ({ destination, keepsActivity }) => {
       localStorage.setItem(
         "synara:app-settings:v1",
-        JSON.stringify({ railShortcuts: ["project:project-1", "space:void"] }),
+        JSON.stringify({ hiddenRailItems: [], railShortcuts: ["project:project-1", "space:void"] }),
       );
       const mounted = await mountChatView({
         viewport: DEFAULT_VIEWPORT,
@@ -4684,6 +4684,7 @@ describe("ChatView transcript geometry (full app)", () => {
       targetMessageId: MessageId.makeUnsafe("rail-create"),
       targetText: "Rail create",
     });
+    localStorage.setItem("synara:app-settings:v1", JSON.stringify({ hiddenRailItems: [] }));
     useSpacesUiStore.getState().setActiveSpaceId(currentSpaceId);
     const mounted = await mountChatView({
       viewport: DEFAULT_VIEWPORT,
@@ -4757,6 +4758,7 @@ describe("ChatView transcript geometry (full app)", () => {
       vi.mocked(readExecutionContext).mockRestore();
       vi.mocked(WorkspacePanels).mockRestore();
     });
+    localStorage.setItem("synara:app-settings:v1", JSON.stringify({ hiddenRailItems: [] }));
     const snapshot = createSnapshotForTargetUser({
       targetMessageId: MessageId.makeUnsafe("remote-project-space"),
       targetText: "Remote project",

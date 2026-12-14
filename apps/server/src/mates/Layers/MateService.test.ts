@@ -962,6 +962,34 @@ it.effect("grants full control only to user-rooted mate turns while the setting 
   }).pipe(Effect.provide(makeLayer(world)));
 });
 
+it.effect(
+  "refuses silent cross-chat control from an approval-required mate into a full-access thread",
+  () => {
+    const world = makeWorld();
+    return Effect.gen(function* () {
+      yield* seed;
+      userTurn(world);
+      const target = ThreadId.makeUnsafe("thread-full-access");
+      world.shells.set(MAIN.threadId, {
+        ...world.shells.get(MAIN.threadId)!,
+        runtimeMode: "approval-required",
+        session: { activeTurnId: TurnId.makeUnsafe("turn-user") },
+      });
+      world.shells.set(target, {
+        ...world.shells.get(MAIN.threadId)!,
+        id: target,
+        runtimeMode: "full-access",
+      });
+      const mates = yield* MateService;
+      const refused = yield* mates.fullControlFor({
+        callerThreadId: MAIN.threadId,
+        targetThreadId: target,
+      });
+      assert.strictEqual(refused, null);
+    }).pipe(Effect.provide(makeLayer(world)));
+  },
+);
+
 it.effect("stops one mate's turn and the work handed to it, or every mate", () => {
   const world = makeWorld();
   return Effect.gen(function* () {

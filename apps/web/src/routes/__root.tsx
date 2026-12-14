@@ -371,10 +371,15 @@ function RootRouteView() {
     const bridge = productAnalyticsBridge();
     if (!bridge) return;
     let disposed = false;
+    let lastReportedAtMs = 0;
+    const RECORD_OPENING_THROTTLE_MS = 30 * 60_000;
     const reportOpening = async () => {
       if (document.visibilityState !== "visible" || !document.hasFocus()) return;
+      const nowMs = Date.now();
+      if (nowMs - lastReportedAtMs < RECORD_OPENING_THROTTLE_MS) return;
       const sharing = await bridge.getState();
       if (!disposed && sharing.enabled && document.hasFocus()) {
+        lastReportedAtMs = Date.now();
         await readNativeApi()?.account.recordOpening();
       }
     };

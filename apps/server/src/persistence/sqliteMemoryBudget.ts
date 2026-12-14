@@ -20,10 +20,10 @@ export interface SqliteMemoryBudget {
 export function resolveSqliteMemoryBudget(totalMemoryBytes: number): SqliteMemoryBudget {
   const total = Number.isFinite(totalMemoryBytes) && totalMemoryBytes > 0 ? totalMemoryBytes : 0;
   if (total >= 24 * GIB) {
-    return { cacheSizePragma: -(32 * MIB) / 1024, mmapSizeBytes: GIB };
+    return { cacheSizePragma: -(64 * MIB) / 1024, mmapSizeBytes: GIB };
   }
   if (total >= 12 * GIB) {
-    return { cacheSizePragma: -(24 * MIB) / 1024, mmapSizeBytes: 512 * MIB };
+    return { cacheSizePragma: -(48 * MIB) / 1024, mmapSizeBytes: 512 * MIB };
   }
-  return { cacheSizePragma: -(16 * MIB) / 1024, mmapSizeBytes: 256 * MIB };
+  return { cacheSizePragma: -(24 * MIB) / 1024, mmapSizeBytes: 256 * MIB };
 }
