@@ -315,6 +315,40 @@ describe("resolveFollowUpDispatchMode", () => {
     ).toBe("steer");
   });
 
+  it("treats a turn that is about to start as live", () => {
+    // Between a send (or a steer that restarts the turn) and the turn's start,
+    // the phase is not running yet; steer must still steer, not fall back to queue.
+    expect(
+      resolveFollowUpDispatchMode({
+        behavior: "steer",
+        hasLiveTurn: false,
+        turnStarting: true,
+      }),
+    ).toBe("steer");
+    expect(
+      resolveFollowUpDispatchMode({
+        behavior: "queue",
+        hasLiveTurn: false,
+        turnStarting: true,
+      }),
+    ).toBe("queue");
+    expect(
+      resolveFollowUpDispatchMode({
+        behavior: "queue",
+        hasLiveTurn: false,
+        turnStarting: true,
+        useOppositeBehavior: true,
+      }),
+    ).toBe("steer");
+    expect(
+      resolveFollowUpDispatchMode({
+        behavior: "steer",
+        hasLiveTurn: false,
+        turnStarting: false,
+      }),
+    ).toBe("queue");
+  });
+
   it("uses Ctrl/Cmd+Enter as a one-message inversion", () => {
     expect(
       resolveFollowUpDispatchMode({

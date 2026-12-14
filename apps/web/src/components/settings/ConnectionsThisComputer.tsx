@@ -25,9 +25,9 @@ import { readExecutionContext } from "~/lib/hosts/executionContext";
 import {
   activeTrustedDevices,
   callRemoteAccess,
-  pendingApprovals,
   remoteAccessErrorMessage,
 } from "~/lib/hosts/remoteAccess";
+import { pendingApprovals } from "@synara/shared/remotePairing";
 import { RotateCcwIcon } from "~/lib/icons";
 import { ensureNativeApi, readNativeApi } from "~/nativeApi";
 import { Button } from "../ui/button";

@@ -7,6 +7,7 @@ import {
   type ResolvedKeybindingsConfig,
 } from "@synara/contracts";
 import {
+  CODE_EDITOR_SHORTCUT_CONTEXT,
   formatKeybindingWhenExpression,
   formatShortcutLabel,
   isEditorFileSaveShortcut,
@@ -468,8 +469,16 @@ const DEFAULT_BINDINGS = compile([
   { shortcut: modShortcut("o"), command: "editor.openFavorite" },
   {
     shortcut: modShortcut("s"),
+    command: "sidebar.toggle",
+    whenAst: whenAnd(
+      whenNot(whenIdentifier("editorFocus")),
+      whenOr(whenNot(whenIdentifier("terminalFocus")), whenIdentifier("isMac")),
+    ),
+  },
+  {
+    shortcut: modShortcut("s"),
     command: "editor.file.save",
-    whenAst: whenNot(whenIdentifier("terminalFocus")),
+    whenAst: whenIdentifier("editorFocus"),
   },
 ]);
 
@@ -962,23 +971,100 @@ describe("chat/editor shortcuts", () => {
     );
   });
 
-  it("matches editor.file.save shortcut outside terminal focus", () => {
+  it("keeps the save chord in the editor and hands it to the sidebar elsewhere", () => {
+    const save = event({ key: "s", metaKey: true });
+    // The editor owns Mod+S while it has focus.
+    assert.equal(
+      resolveShortcutCommand(save, DEFAULT_BINDINGS, {
+        platform: "MacIntel",
+        context: { editorFocus: true },
+      }),
+      "editor.file.save",
+    );
+    // Everywhere else the same chord toggles the sidebar; Mod+B still does too.
+    assert.equal(
+      resolveShortcutCommand(save, DEFAULT_BINDINGS, {
+        platform: "MacIntel",
+        context: { editorFocus: false, terminalFocus: false },
+      }),
+      "sidebar.toggle",
+    );
+    assert.equal(
+      resolveShortcutCommand(event({ key: "b", metaKey: true }), DEFAULT_BINDINGS, {
+        platform: "MacIntel",
+        context: { editorFocus: false, terminalFocus: false },
+      }),
+      "sidebar.toggle",
+    );
+    assert.equal(
+      resolveShortcutCommand(event({ key: "s", ctrlKey: true }), DEFAULT_BINDINGS, {
+        platform: "Linux",
+        context: { editorFocus: false, terminalFocus: false },
+      }),
+      "sidebar.toggle",
+    );
+  });
+
+  it("leaves the save chord to a focused terminal on Windows and Linux only", () => {
+    // Ctrl+S is real shell input (flow control, a pager, an editor inside the PTY).
+    assert.isNull(
+      resolveShortcutCommand(event({ key: "s", ctrlKey: true }), DEFAULT_BINDINGS, {
+        platform: "Win32",
+        context: { editorFocus: false, terminalFocus: true },
+      }),
+    );
+    assert.isNull(
+      resolveShortcutCommand(event({ key: "s", ctrlKey: true }), DEFAULT_BINDINGS, {
+        platform: "Linux",
+        context: { editorFocus: false, terminalFocus: true },
+      }),
+    );
+    // Cmd chords never reach the PTY on macOS, so the sidebar still gets it there.
+    assert.equal(
+      resolveShortcutCommand(event({ key: "s", metaKey: true }), DEFAULT_BINDINGS, {
+        platform: "MacIntel",
+        context: { editorFocus: false, terminalFocus: true },
+      }),
+      "sidebar.toggle",
+    );
+    // Editing a file in a split pane outranks a background terminal.
+    assert.equal(
+      resolveShortcutCommand(event({ key: "s", ctrlKey: true }), DEFAULT_BINDINGS, {
+        platform: "Linux",
+        context: { editorFocus: true, terminalFocus: true },
+      }),
+      "editor.file.save",
+    );
+  });
+
+  it("still matches the save chord from the editor's own handler", () => {
+    // The editor's capture handler names its own surface through the shared context,
+    // so the gated save binding resolves there and nowhere else.
     assert.isTrue(
       isEditorFileSaveShortcut(event({ key: "s", metaKey: true }), DEFAULT_BINDINGS, {
+        ...CODE_EDITOR_SHORTCUT_CONTEXT,
         platform: "MacIntel",
-        context: { terminalFocus: false },
       }),
     );
     assert.isTrue(
       isEditorFileSaveShortcut(event({ key: "s", ctrlKey: true }), DEFAULT_BINDINGS, {
+        ...CODE_EDITOR_SHORTCUT_CONTEXT,
         platform: "Linux",
-        context: { terminalFocus: false },
       }),
     );
     assert.isFalse(
+      isEditorFileSaveShortcut(
+        event({ key: "s", metaKey: true, shiftKey: true }),
+        DEFAULT_BINDINGS,
+        { ...CODE_EDITOR_SHORTCUT_CONTEXT, platform: "MacIntel" },
+      ),
+    );
+    // Without that context the same call is honestly false: the helper assumes nothing
+    // about which surface asked.
+    assert.isFalse(
       isEditorFileSaveShortcut(event({ key: "s", metaKey: true }), DEFAULT_BINDINGS, {
         platform: "MacIntel",
-        context: { terminalFocus: true },
+        context: { terminalFocus: false },
       }),
     );
   });

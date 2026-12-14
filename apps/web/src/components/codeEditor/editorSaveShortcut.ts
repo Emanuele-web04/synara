@@ -8,7 +8,7 @@ import type { ResolvedKeybindingsConfig } from "@synara/contracts";
 import { useCallback, useLayoutEffect, useRef, type KeyboardEvent } from "react";
 
 import { isBrowserSaveChord } from "~/hooks/useWorkspaceFileEditorShortcuts";
-import { isEditorFileSaveShortcut } from "~/keybindings";
+import { CODE_EDITOR_SHORTCUT_CONTEXT, isEditorFileSaveShortcut } from "~/keybindings";
 import { serverConfigQueryOptions } from "~/lib/serverReactQuery";
 
 const EMPTY_KEYBINDINGS: ResolvedKeybindingsConfig = [];
@@ -30,7 +30,7 @@ export function useCodeEditorSaveKeyDownHandler(onSave: () => void) {
       if (isBrowserSaveChord(event)) {
         event.preventDefault();
       }
-      if (!isEditorFileSaveShortcut(event, keybindings)) {
+      if (!isEditorFileSaveShortcut(event, keybindings, CODE_EDITOR_SHORTCUT_CONTEXT)) {
         return;
       }
       event.preventDefault();

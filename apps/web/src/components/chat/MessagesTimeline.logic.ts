@@ -18,6 +18,7 @@ import { type TimelineEntry, type WorkLogEntry, formatElapsed } from "../../sess
 import {
   isCodexRuntimeWarningType,
   isFileChangeWorkLogEntry,
+  startsNewUserTurn,
   type WorkLogUserInputExchangeItem,
 } from "../../workLog";
 import { normalizeCompactToolLabel as normalizeCompactToolLabelValue } from "../../lib/toolCallLabel";
@@ -1974,16 +1975,47 @@ function findSettledPrefixLength(
   activeTurnId: TurnId | null,
   lastRequestIndex: number,
 ): number {
-  if (activeTurnId == null) return lastRequestIndex;
+  if (activeTurnId == null) return findTurnOpeningRequestIndex(entries, lastRequestIndex);
   const activeRequestIndex = entries.findLastIndex(
     (entry) =>
       entry.kind === "message" &&
       entry.message.role === "user" &&
       entry.message.turnId === activeTurnId,
   );
-  return activeRequestIndex >= 0
-    ? Math.min(lastRequestIndex, activeRequestIndex)
-    : lastRequestIndex;
+  return findTurnOpeningRequestIndex(
+    entries,
+    activeRequestIndex >= 0 ? Math.min(lastRequestIndex, activeRequestIndex) : lastRequestIndex,
+  );
+}
+
+// A native steer is a user message inside the turn it steers. Splitting there
+// would leave that turn's rows on both sides of the boundary, and the per-turn
+// passes (stop markers, folding) read a turn from one range only. Walk back to
+// the request that opened the turn.
+function findTurnOpeningRequestIndex(
+  entries: ReadonlyArray<TimelineEntry>,
+  requestIndex: number,
+): number {
+  let openingIndex = requestIndex;
+  while (openingIndex > 0) {
+    const request = entries[openingIndex];
+    if (request?.kind !== "message" || request.message.role !== "user") break;
+    let previousRequestIndex = openingIndex - 1;
+    while (previousRequestIndex >= 0) {
+      const candidate = entries[previousRequestIndex]!;
+      if (candidate.kind === "message" && candidate.message.role === "user") break;
+      previousRequestIndex -= 1;
+    }
+    if (previousRequestIndex < 0) break;
+    const previousRequest = entries[previousRequestIndex]!;
+    const sameTurn =
+      request.message.turnId != null &&
+      previousRequest.kind === "message" &&
+      previousRequest.message.turnId === request.message.turnId;
+    if (!sameTurn && startsNewUserTurn(request.message)) break;
+    openingIndex = previousRequestIndex;
+  }
+  return openingIndex;
 }
 
 /**
@@ -3046,6 +3078,22 @@ function workLogLiveActivitiesEqual(
   );
 }
 
+function workLogNestedToolCallsEqual(
+  a: WorkLogEntry["nestedToolCalls"],
+  b: WorkLogEntry["nestedToolCalls"],
+): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  return a.every((call, index) => {
+    const other = b[index]!;
+    return (
+      call.tool === other.tool &&
+      call.status === other.status &&
+      (call.input === other.input || JSON.stringify(call.input) === JSON.stringify(other.input))
+    );
+  });
+}
+
 function workLogEntryContentEqual(a: WorkLogEntry, b: WorkLogEntry): boolean {
   return (
     a.id === b.id &&
@@ -3066,6 +3114,8 @@ function workLogEntryContentEqual(a: WorkLogEntry, b: WorkLogEntry): boolean {
     a.toolName === b.toolName &&
     a.toolCallId === b.toolCallId &&
     a.toolStatus === b.toolStatus &&
+    a.mcpServer === b.mcpServer &&
+    workLogNestedToolCallsEqual(a.nestedToolCalls, b.nestedToolCalls) &&
     stringArraysEqual(a.changedFiles, b.changedFiles) &&
     workLogSubagentActionsEqual(a.subagentAction, b.subagentAction) &&
     workLogSubagentsEqual(a.subagents, b.subagents) &&

@@ -551,6 +551,7 @@ it("restores host accessibility on resize, thread changes, collapse and final cl
   const host = document.querySelector<HTMLElement>('[data-testid="host"]')!;
   const covered = host.firstElementChild as HTMLElement;
   const dock = host.querySelector<HTMLElement>('[data-slot="sidebar-container"]')!;
+  const gap = host.querySelector<HTMLElement>('[data-slot="sidebar-gap"]')!;
   const draft = document.querySelector<HTMLInputElement>('[aria-label="Document draft"]')!;
   await screen.getByRole("button", { name: "Maximize panel", exact: true }).click();
   expect(covered.inert).toBe(true);
@@ -572,12 +573,7 @@ it("restores host accessibility on resize, thread changes, collapse and final cl
   await screen.getByRole("button", { name: "Close note.md", exact: true }).click();
   expect(covered.inert).toBe(false);
   expect(covered.style.visibility).toBe("");
-  await expect
-    .poll(
-      () =>
-        host.querySelector<HTMLElement>('[data-slot="sidebar-gap"]')!.getBoundingClientRect().width,
-    )
-    .toBe(0);
+  await expect.poll(() => gap.getBoundingClientRect().width).toBe(0);
   expect(document.querySelector('[aria-label="Chat composer"]')).toBe(chat);
   expect(chat.value).toBe("Retained draft");
   chat.focus();
@@ -585,18 +581,11 @@ it("restores host accessibility on resize, thread changes, collapse and final cl
   await screen.getByRole("button", { name: "Reopen", exact: true }).click();
   await screen.getByRole("button", { name: "Maximize panel", exact: true }).click();
   await screen.getByRole("button", { name: "Close from document", exact: true }).click();
-  await expect
-    .poll(
-      () =>
-        host.querySelector<HTMLElement>('[data-slot="sidebar-gap"]')!.getBoundingClientRect().width,
-    )
-    .toBe(0);
+  await expect.poll(() => gap.getBoundingClientRect().width).toBe(0);
   expect(covered.inert).toBe(false);
   await screen.getByRole("button", { name: "Reopen", exact: true }).click();
   await screen.getByRole("button", { name: "Close note.md", exact: true }).click();
-  expect(
-    host.querySelector<HTMLElement>('[data-slot="sidebar-gap"]')!.getBoundingClientRect().width,
-  ).toBeGreaterThan(0);
+  await expect.poll(() => gap.getBoundingClientRect().width).toBe(0);
   await screen.getByRole("button", { name: "Reopen", exact: true }).click();
   await screen.getByRole("button", { name: "Maximize panel", exact: true }).click();
   await page.viewport(600, 800);
@@ -729,10 +718,11 @@ it("shows its panes as content tabs that close, keep their width, and reorder", 
   document.dispatchEvent(mousePointerEvent("pointermove", from.left + from.width / 2 + 8, y));
   await nextFrame();
   document.dispatchEvent(mousePointerEvent("pointermove", targetX, y));
-  await nextFrame();
-  document.dispatchEvent(mousePointerEvent("pointermove", targetX + 1, y));
-  await nextFrame();
-  document.dispatchEvent(mousePointerEvent("pointerup", targetX + 1, y));
+  // Release only after the drag has taken the neighbour's slot, which slides it out of the
+  // way. React renders these moves later than a frame on a busy runner, and releasing
+  // first drops the tab back where it started.
+  await expect.poll(() => dockTabs()[1]!.getBoundingClientRect().left).toBeLessThan(to.left - 1);
+  document.dispatchEvent(mousePointerEvent("pointerup", targetX, y));
   await expect.poll(dockTabLabels).toEqual(["c.md", "b.md"]);
   await expect.element(screen.getByText("Document b.md", { exact: true })).toBeVisible();
   await screen.unmount();

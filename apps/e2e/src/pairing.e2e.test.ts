@@ -9,16 +9,14 @@ import type { HostConnection } from "@synara/contracts";
 import { requestLocalRemoteAccess } from "../../server/src/remotePairing/cli";
 
 async function settings(page: Page, origin: string) {
-  for (const name of ["Skip setup", "Not now", "Skip tour"]) {
-    await page.addLocatorHandler(
-      page.getByRole("button", { name, exact: true }),
-      async (button) => {
-        await button.click();
-      },
-    );
+  // First-run surfaces can open over Settings at any time; dismiss them when they appear.
+  for (const name of [/^Skip intro$/, /^Get started/, /^(Skip|Close) tour$/, /^Not now$/]) {
+    await page.addLocatorHandler(page.getByRole("button", { name }), async (button) => {
+      await button.click();
+    });
   }
   await page.goto(`${origin}/settings?section=connections`);
-  await page.getByRole("button", { name: "Add", exact: true }).waitFor();
+  await page.getByRole("radio", { name: "Control other devices", exact: true }).waitFor();
 }
 
 it.skipIf(process.env.SYNARA_E2E_WORKSPACE !== "1")(
@@ -43,7 +41,7 @@ it.skipIf(process.env.SYNARA_E2E_WORKSPACE !== "1")(
       });
       await settings(hostPage, host.origin);
       await settings(controllerPage, controller.origin);
-      await hostPage.getByRole("button", { name: "Add", exact: true }).click();
+      await hostPage.getByRole("button", { name: "Connect a device", exact: true }).click();
       await hostPage.getByRole("radio", { name: "Computer", exact: true }).click();
       const code = hostPage.getByText(/^[A-Z2-9]{4}-[A-Z2-9]{4}$/);
       await code.waitFor();

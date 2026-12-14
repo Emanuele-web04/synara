@@ -39,6 +39,9 @@ export const DESKTOP_IPC_CHANNELS = {
   setAttentionBadgeCount: "desktop:set-attention-badge-count",
   quitConfirmationRequest: "desktop:quit-confirmation-request",
   quitConfirmationResponse: "desktop:quit-confirmation-response",
+  quitConfirmationBegin: "desktop:quit-confirmation-begin",
+  quitConfirmationRepeat: "desktop:quit-confirmation-repeat",
+  quitConfirmationWithdrawn: "desktop:quit-confirmation-withdrawn",
   betaDiagnostics: {
     enabled: "desktop:beta-diagnostics-enabled",
     rendererReady: "desktop:beta-diagnostics-renderer-ready",

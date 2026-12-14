@@ -27,6 +27,15 @@ export type AvatarStorageConfig = {
   region: string;
 };
 
+/** Private object storage for published artifact HTML. */
+export type ArtifactStorageConfig = {
+  mode: "read" | "copy" | "migrate" | "restore";
+  endpoint: string;
+  bucket: string;
+  accessKeyId: string;
+  secretAccessKey: string;
+};
+
 export type ApnsConfig = {
   privateKey: string;
   keyId: string;
@@ -312,6 +321,9 @@ export type ApiConfigBase = {
   baseUrl: string;
   /** Exact JWT issuer and public origin for API-facing host auth. */
   apiPublicUrl: string;
+  /** Optional dedicated site for shared artifacts. */
+  artifactPublicOrigin?: string;
+  artifactStorage?: ArtifactStorageConfig;
   /** Base64url 32-byte Ed25519 seed used for API-signed grants. */
   apiSigningKey: string;
   /** Previous seed served through JWKS during rotation, verification-only. */
@@ -540,6 +552,57 @@ export function loadAvatarStorageConfig(env: Env): AvatarStorageConfig | undefin
   };
 }
 
+const ARTIFACT_STORAGE_VARS = [
+  "ARTIFACT_R2_ENDPOINT",
+  "ARTIFACT_R2_BUCKET",
+  "ARTIFACT_R2_ACCESS_KEY_ID",
+  "ARTIFACT_R2_SECRET_ACCESS_KEY",
+] as const;
+
+/** Validate the destination before signing, including for directly constructed configs. */
+export function assertArtifactStorageConfig(config: ArtifactStorageConfig): void {
+  const endpoint =
+    /^https:\/\/[a-f0-9]{32}(?:\.(?:eu|us|fedramp))?\.r2\.cloudflarestorage\.com\/?$/;
+  if (!config.endpoint || endpoint.exec(config.endpoint)?.[0] !== config.endpoint) {
+    throw new ApiConfigError("ARTIFACT_R2_ENDPOINT must be an HTTPS Cloudflare R2 account origin");
+  }
+  const bucket = /^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$/;
+  if (!config.bucket || bucket.exec(config.bucket)?.[0] !== config.bucket) {
+    throw new ApiConfigError("ARTIFACT_R2_BUCKET must be a Cloudflare R2 bucket name");
+  }
+  if (
+    !config.accessKeyId ||
+    !config.secretAccessKey ||
+    /^[a-zA-Z0-9_-]+$/.exec(config.accessKeyId)?.[0] !== config.accessKeyId ||
+    /^[\x21-\x7e]+$/.exec(config.secretAccessKey)?.[0] !== config.secretAccessKey
+  ) {
+    throw new ApiConfigError("Invalid ARTIFACT_R2 credentials");
+  }
+}
+
+function loadArtifactStorageConfig(env: Env): ArtifactStorageConfig | undefined {
+  if (
+    env.ARTIFACT_R2_MODE === undefined &&
+    ARTIFACT_STORAGE_VARS.every((name) => env[name] === undefined)
+  ) {
+    return undefined;
+  }
+  const mode = env.ARTIFACT_R2_MODE ?? "read";
+  if (mode !== "read" && mode !== "copy" && mode !== "migrate" && mode !== "restore") {
+    throw new ApiConfigError("ARTIFACT_R2_MODE must be read, copy, migrate, or restore");
+  }
+  requireVars(env, ARTIFACT_STORAGE_VARS);
+  const config = {
+    mode,
+    endpoint: env.ARTIFACT_R2_ENDPOINT!,
+    bucket: env.ARTIFACT_R2_BUCKET!,
+    accessKeyId: env.ARTIFACT_R2_ACCESS_KEY_ID!,
+    secretAccessKey: env.ARTIFACT_R2_SECRET_ACCESS_KEY!,
+  } satisfies ArtifactStorageConfig;
+  assertArtifactStorageConfig(config);
+  return { ...config, endpoint: new URL(config.endpoint).origin };
+}
+
 export function loadApiConfig(env: Env): ApiConfig {
   const identityProvider = env.IDENTITY_PROVIDER ?? "workos";
   if (identityProvider !== "workos" && identityProvider !== "dev") {
@@ -550,11 +613,21 @@ export function loadApiConfig(env: Env): ApiConfig {
 
   const port = env.PORT ? Number.parseInt(env.PORT, 10) : 8788;
   const trustedProxyHops = resolveTrustedProxyHops(env.TRUSTED_PROXY_HOPS);
+  const artifactPublicOrigin = env.ARTIFACT_PUBLIC_ORIGIN;
+  if (
+    artifactPublicOrigin !== undefined &&
+    (!URL.canParse(artifactPublicOrigin) ||
+      !artifactPublicOrigin.startsWith("https://") ||
+      new URL(artifactPublicOrigin).origin !== artifactPublicOrigin)
+  ) {
+    throw new ApiConfigError("ARTIFACT_PUBLIC_ORIGIN must be an HTTPS origin without a path");
+  }
   const profileProxySecret = env.PROFILE_PROXY_SECRET?.trim() || undefined;
   const accountActivityHmacKey = env.ACCOUNT_ACTIVITY_HMAC_KEY?.trim() || undefined;
   if (accountActivityHmacKey && !/^[0-9a-f]{64}$/i.test(accountActivityHmacKey))
     throw new ApiConfigError("ACCOUNT_ACTIVITY_HMAC_KEY must be a 32-byte hexadecimal key");
   const avatarStorage = loadAvatarStorageConfig(env);
+  const artifactStorage = loadArtifactStorageConfig(env);
   const polarBilling = loadPolarBillingConfig(env);
   const remoteBilling = env.POLAR_REMOTE_ACCESS_ENFORCED;
   if (remoteBilling !== undefined && remoteBilling !== "true" && remoteBilling !== "false")
@@ -598,6 +671,8 @@ export function loadApiConfig(env: Env): ApiConfig {
       profileBillingEnforced,
       databaseUrl: env.DATABASE_URL as string,
       baseUrl: env.ACCOUNT_BASE_URL as string,
+      ...(artifactPublicOrigin ? { artifactPublicOrigin } : {}),
+      ...(artifactStorage ? { artifactStorage } : {}),
       apiPublicUrl: (env.API_PUBLIC_URL as string).replace(/\/+$/, ""),
       apiSigningKey,
       ...(apiSigningKeyPrevious ? { apiSigningKeyPrevious } : {}),
@@ -631,6 +706,8 @@ export function loadApiConfig(env: Env): ApiConfig {
     profileBillingEnforced,
     databaseUrl: env.DATABASE_URL as string,
     baseUrl: env.ACCOUNT_BASE_URL as string,
+    ...(artifactPublicOrigin ? { artifactPublicOrigin } : {}),
+    ...(artifactStorage ? { artifactStorage } : {}),
     apiPublicUrl: (env.API_PUBLIC_URL as string).replace(/\/+$/, ""),
     apiSigningKey,
     ...(apiSigningKeyPrevious ? { apiSigningKeyPrevious } : {}),

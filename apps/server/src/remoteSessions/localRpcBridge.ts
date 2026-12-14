@@ -1,3 +1,4 @@
+import { bindArtifactDevice } from "../artifactSessions";
 import { bindRemoteAttachmentSession } from "../managedAttachmentPrincipal";
 import { authorizeRemoteDesktopUpdateSession } from "../desktopUpdateRpc";
 import {
@@ -59,6 +60,7 @@ export async function bridgeRemoteSocketToLocalRpc(
   let externalClosed: Error | undefined;
   let rejectSetup: ((error: Error) => void) | undefined;
   let revoked = false;
+  let unbindArtifactDevice: (() => void) | undefined;
   let unbindAttachments: (() => void) | undefined;
   let revokeDesktopUpdateAuthority: (() => void) | undefined;
   let stopResponses: (() => void) | undefined;
@@ -66,6 +68,7 @@ export async function bridgeRemoteSocketToLocalRpc(
     if (!issuedSessionId || revoked) return;
     revoked = true;
     unbindAttachments?.();
+    unbindArtifactDevice?.();
     revokeDesktopUpdateAuthority?.();
     await Effect.runPromise(options.sessions.revoke(issuedSessionId));
   };
@@ -124,6 +127,8 @@ export async function bridgeRemoteSocketToLocalRpc(
     );
     issuedSessionId = issued.sessionId;
     if (options.attachmentScope) {
+      if (peer.userId === options.attachmentScope.userId)
+        unbindArtifactDevice = bindArtifactDevice(issued.sessionId, peer.userId);
       unbindAttachments = bindRemoteAttachmentSession(issued.sessionId, options.attachmentScope);
       revokeDesktopUpdateAuthority = authorizeRemoteDesktopUpdateSession(issued.sessionId);
     }
@@ -143,9 +148,12 @@ export async function bridgeRemoteSocketToLocalRpc(
       search.set(WS_COMPATIBILITY_QUERY.serverInstanceId, peer.compatibility.serverInstanceId);
     }
     search.set("wsToken", websocketToken.token);
+    // Loopback stays uncompressed: the remote inner WebSocket already negotiates
+    // permessage-deflate for the network leg, so compressing 127.0.0.1 would
+    // double-deflate/inflate every large shell and thread snapshot in-process.
     internal = new WebSocket(
       `ws://127.0.0.1:${options.listeningPort}${WS_FEATURE_PATH}?${search.toString()}`,
-      { perMessageDeflate: true, handshakeTimeout: 15_000, maxPayload: MAX_RELAY_RESPONSE_BYTES },
+      { perMessageDeflate: false, handshakeTimeout: 15_000, maxPayload: MAX_RELAY_RESPONSE_BYTES },
     );
     internal.on("close", (code, reason) => {
       cleanupForwarder();

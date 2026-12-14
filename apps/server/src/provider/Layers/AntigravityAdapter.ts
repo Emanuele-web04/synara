@@ -10,13 +10,13 @@
  * @module AntigravityAdapterLive
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Effect FileSystem has no filesystem capacity API.
+import { freshMappedRuntimeEvents } from "../providerRuntimeTextBatch.ts";
 import { mkdtemp, rm, statfs } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
   ApprovalRequestId,
-  EventId,
   type ProviderApprovalDecision,
   type ProviderComposerCapabilities,
   type ProviderInteractionMode,
@@ -32,7 +32,6 @@ import {
 import { unsupportedAutoRuntimeModeMessage } from "@synara/shared/runtimeMode";
 import {
   Cause,
-  DateTime,
   Deferred,
   Effect,
   Exit,
@@ -41,7 +40,6 @@ import {
   Layer,
   Option,
   PubSub,
-  Random,
   Scope,
   Stream,
 } from "effect";
@@ -62,7 +60,8 @@ import {
   withAgentGatewayTurnCancellation,
 } from "../../agentGateway/sessionLease.ts";
 import { buildProviderProcessEnv } from "../providerProcessEnv.ts";
-import { ServerConfig, type ServerConfigShape } from "../../config.ts";
+import { isObject } from "effect/Predicate";
+import { ServerConfig } from "../../config.ts";
 import {
   ProviderAdapterRequestError,
   ProviderAdapterSessionNotFoundError,
@@ -86,6 +85,7 @@ import {
   finalizeAcpActiveTurnCost,
   forkAcpAdapterTurnIdleWatchdog,
   makeAcpThreadLock,
+  makeAcpSessionLookup,
   recordAcpSessionCost,
   resolveAcpSessionCwd,
   scopeAcpRuntimeItemIdForTurn,
@@ -102,6 +102,7 @@ import {
   makeAcpRequestResolvedEvent,
   makeAcpTokenUsageEvent,
   makeAcpToolCallEvent,
+  makeAcpSessionEvents,
   stampAcpRuntimeEventLifecycleGeneration,
 } from "../acp/AcpCoreRuntimeEvents.ts";
 import { makeAcpNativeLoggers } from "../acp/AcpNativeLogging.ts";
@@ -153,7 +154,7 @@ import {
   isFormElicitationRequest,
 } from "../acp/AcpElicitationSupport.ts";
 import { makeSessionTeardownGate } from "../acp/SessionTeardownGate.ts";
-import { cancelTurnAndWait } from "../acp/TurnCancellation.ts";
+import { cancelTurnAndWait, promptNeedsTeardown } from "../acp/TurnCancellation.ts";
 import {
   parseAntigravityCliModelLabel,
   parseAntigravityModelLines,
@@ -286,32 +287,15 @@ type TurnOutcome = {
   readonly item: unknown;
 };
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function trim(value: string | null | undefined): string | undefined {
   const result = value?.trim();
   return result ? result : undefined;
 }
 
-export function resolveAntigravitySessionCwd(
-  inputCwd: string | undefined,
-  serverConfig: ServerConfigShape,
-  sessionCwd?: string,
-): string | undefined {
-  return resolveAcpSessionCwd({
-    inputCwd,
-    sessionCwd,
-    serverCwd: serverConfig.cwd,
-    homeDir: serverConfig.homeDir,
-  });
-}
-
 /** Daemons (dev servers, watchers) run until stopped; a turn must not wait on them. */
 export function isAntigravityDaemonToolCall(toolCall: AcpToolCallState): boolean {
   const rawInput = toolCall.data.rawInput;
-  return isRecord(rawInput) && rawInput.IsDaemon === true;
+  return isObject(rawInput) && rawInput.IsDaemon === true;
 }
 
 function antigravityAcpTimeoutError(method: string): ProviderAdapterRequestError {
@@ -347,17 +331,40 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
     const agentGatewayCredentials = Option.getOrUndefined(
       yield* Effect.serviceOption(AgentGatewayCredentials),
     );
-    const accountEnvironment = (
+    const prepareAccountEnvironment = (
+      method: "session/start" | "model/list",
       instanceId?: string,
       environment?: Readonly<Record<string, string>>,
-    ) =>
-      buildProviderProcessEnv({
-        driver: "antigravity",
-        instanceId,
-        environment,
-        homeDir: serverConfig.homeDir,
-        isolationRootDir: serverConfig.stateDir,
+    ) => {
+      const homeError = (cause: unknown) =>
+        new ProviderAdapterRequestError({
+          provider: PROVIDER,
+          method,
+          detail: `Failed to prepare the private provider account home. ${cause instanceof Error ? cause.message : String(cause)}`,
+          cause,
+        });
+      return Effect.gen(function* () {
+        const baseEnvironment = yield* Effect.try({
+          try: () =>
+            buildProviderProcessEnv({
+              driver: "antigravity",
+              instanceId,
+              environment,
+              homeDir: serverConfig.homeDir,
+              isolationRootDir: serverConfig.stateDir,
+            }),
+          catch: homeError,
+        });
+        if (environment !== undefined && baseEnvironment.HOME) {
+          // Configured homes bypass the synthetic-home preparation above.
+          // Recursive creation also verifies an existing home is a directory.
+          yield* fileSystem
+            .makeDirectory(baseEnvironment.HOME, { recursive: true, mode: 0o700 })
+            .pipe(Effect.mapError(homeError));
+        }
+        return baseEnvironment;
       });
+    };
     const makeRuntime = dependencies.makeRuntime ?? makeAntigravityAcpRuntime;
     const runHelper = dependencies.runHelper ?? runAntigravityHelperProcess;
     const backgroundQuietMs = dependencies.backgroundQuietMs ?? ANTIGRAVITY_BACKGROUND_QUIET_MS;
@@ -371,10 +378,6 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
       PROVIDER_ADAPTER_RUNTIME_EVENT_BUFFER_CAPACITY,
     );
 
-    const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
-    const nextEventId = Effect.map(Random.nextUUIDv4, (id) => EventId.makeUnsafe(id));
-    const makeEventStamp = () => Effect.all({ eventId: nextEventId, createdAt: nowIso });
-
     const offerRuntimeEvent = (
       lifecycleGeneration: string | undefined,
       event: ProviderRuntimeEvent,
@@ -384,38 +387,13 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
         stampAcpRuntimeEventLifecycleGeneration(event, lifecycleGeneration),
       ).pipe(Effect.asVoid);
 
-    const logNative = (threadId: ThreadId, method: string, payload: unknown) =>
-      Effect.gen(function* () {
-        if (!nativeEventLogger) return;
-        const observedAt = new Date().toISOString();
-        yield* nativeEventLogger.write(
-          {
-            observedAt,
-            event: {
-              id: crypto.randomUUID(),
-              kind: "notification",
-              provider: PROVIDER,
-              createdAt: observedAt,
-              method,
-              threadId,
-              payload,
-            },
-          },
-          threadId,
-        );
-      });
+    const { nowIso, makeEventStamp, logNative } = makeAcpSessionEvents<AntigravitySessionContext>(
+      PROVIDER,
+      nativeEventLogger,
+      (ctx, event) => offerRuntimeEvent(ctx.lifecycleGeneration, event),
+    );
 
-    const requireSession = (
-      threadId: ThreadId,
-    ): Effect.Effect<AntigravitySessionContext, ProviderAdapterSessionNotFoundError> => {
-      const ctx = sessions.get(threadId);
-      if (!ctx || ctx.stopped) {
-        return Effect.fail(
-          new ProviderAdapterSessionNotFoundError({ provider: PROVIDER, threadId }),
-        );
-      }
-      return Effect.succeed(ctx);
-    };
+    const requireSession = makeAcpSessionLookup(PROVIDER, sessions);
 
     const stopSessionInternal = (
       ctx: AntigravitySessionContext,
@@ -429,9 +407,9 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
         Effect.gen(function* () {
           if (!ctx.stopped) {
             ctx.stopped = true;
+            sessionTeardownGate.track(ctx.threadId, ctx.teardownComplete);
             yield* cancelAgentGatewayTurn(ctx.gatewaySessionLease, ctx.activeTurnId);
             ctx.gatewaySessionLease?.release();
-            sessionTeardownGate.track(ctx.threadId, ctx.teardownComplete);
             if (sessions.get(ctx.threadId) === ctx) {
               sessions.delete(ctx.threadId);
             }
@@ -856,7 +834,7 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
             });
           }
           yield* sessionTeardownGate.awaitPending(input.threadId);
-          const cwd = resolveAntigravitySessionCwd(input.cwd, serverConfig);
+          const cwd = resolveAcpSessionCwd(input.cwd, serverConfig);
           if (cwd === undefined) {
             return yield* new ProviderAdapterValidationError({
               provider: PROVIDER,
@@ -866,6 +844,13 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
           }
           const modelSelection =
             input.modelSelection?.provider === PROVIDER ? input.modelSelection : undefined;
+          const providerOptions = input.providerOptions?.antigravity;
+          // A failed home preparation must leave the current session available.
+          const baseEnvironment = yield* prepareAccountEnvironment(
+            "session/start",
+            input.providerInstanceId,
+            providerOptions?.environment,
+          );
           const existing = sessions.get(input.threadId);
           if (existing && !existing.stopped) {
             yield* stopSessionInternal(existing);
@@ -940,13 +925,9 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
             );
 
           const resumeSessionId = readAntigravityResumeSessionId(input.resumeCursor);
-          const providerOptions = input.providerOptions?.antigravity;
           const antigravitySettings = {
             ...(providerOptions?.binaryPath ? { binaryPath: providerOptions.binaryPath } : {}),
-            baseEnvironment: accountEnvironment(
-              input.providerInstanceId,
-              providerOptions?.environment,
-            ),
+            baseEnvironment,
           };
           const acp = yield* makeRuntime({
             antigravitySettings,
@@ -1980,7 +1961,7 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
               });
             }
             if (
-              result.prompt === "timedOut" ||
+              promptNeedsTeardown(result.prompt) ||
               result.cancelRequest !== "sent" ||
               ctx.activeSteerRequests > 0
             ) {
@@ -2065,13 +2046,16 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
         }),
       );
 
-    const listLegacyModels: NonNullable<AntigravityAdapterShape["listModels"]> = (input) =>
+    const listLegacyModels = (
+      input: Parameters<NonNullable<AntigravityAdapterShape["listModels"]>>[0],
+      baseEnvironment: NodeJS.ProcessEnv,
+    ) =>
       Effect.tryPromise({
         try: async () => {
           const result = await runHelper(trim(input.binaryPath) ?? "agy", ["models"], {
             ...(input.cwd ? { cwd: input.cwd } : {}),
             timeoutMs: ANTIGRAVITY_MODEL_DISCOVERY_TIMEOUT_MS,
-            baseEnvironment: accountEnvironment(input.instanceId, input.environment),
+            baseEnvironment,
           });
           if (result.code !== 0) throw new Error(result.stderr || "agy models failed");
           const models = parseAntigravityModelLines(result.stdout);
@@ -2103,6 +2087,11 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
 
     const listModels: NonNullable<AntigravityAdapterShape["listModels"]> = (input) =>
       Effect.gen(function* () {
+        const baseEnvironment = yield* prepareAccountEnvironment(
+          "model/list",
+          input.instanceId,
+          input.environment,
+        );
         // A disposable session reads this instance's catalog without changing the active thread.
         // The catalog belongs to the account, not to a project, so the session runs in an empty
         // folder: no project's settings shape it, and every project can share one cached catalog.
@@ -2120,7 +2109,7 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
             antigravitySettings: {
               ...(input.binaryPath ? { binaryPath: input.binaryPath } : {}),
               baseEnvironment: {
-                ...accountEnvironment(input.instanceId, input.environment),
+                ...baseEnvironment,
                 AGY_CLI_DISABLE_AUTO_UPDATE: "true",
                 NO_BROWSER: "true",
               },
@@ -2188,7 +2177,7 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
         );
         if (discovered) return discovered;
         const { cwd: _projectCwd, ...accountInput } = input;
-        return yield* listLegacyModels(accountInput);
+        return yield* listLegacyModels(accountInput, baseEnvironment);
       });
 
     const stopAll = () => settleConcurrentTeardowns(sessions.values(), stopSessionInternal);
@@ -2236,7 +2225,7 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
           supportsThreadCompaction: false,
           supportsThreadImport: false,
         } satisfies ProviderComposerCapabilities),
-      streamEvents: Stream.fromPubSub(runtimeEventPubSub),
+      ...freshMappedRuntimeEvents(Stream.fromPubSub(runtimeEventPubSub), "acp.jsonrpc"),
     } satisfies AntigravityAdapterShape;
   });
 }

@@ -39,6 +39,7 @@ import { OrchestrationEngineLive } from "./OrchestrationEngine.ts";
 import { OrchestrationProjectionPipelineLive } from "./ProjectionPipeline.ts";
 import { OrchestrationProjectionSnapshotQueryLive as OrchestrationProjectionSnapshotQueryBase } from "./ProjectionSnapshotQuery.ts";
 import { OrchestrationEngineService } from "../Services/OrchestrationEngine.ts";
+import { ProjectionSnapshotQuery } from "../Services/ProjectionSnapshotQuery.ts";
 import {
   OrchestrationProjectionPipeline,
   type OrchestrationProjectionPipelineShape,
@@ -99,6 +100,7 @@ const makeThreadEventReadMethods = (
   events: ReadonlyArray<OrchestrationEvent>,
 ): Pick<
   OrchestrationEventStoreShape,
+  | "hasCompleteShellReplaySuffix"
   | "getThreadHighWaterSequence"
   | "getThreadTitleHighWaterSequence"
   | "hasThreadStopAfter"
@@ -106,6 +108,7 @@ const makeThreadEventReadMethods = (
   | "readThreadEvents"
   | "readThreadEventsFromSequence"
 > => ({
+  hasCompleteShellReplaySuffix: () => Effect.die("shell replay is unused by this harness"),
   getThreadHighWaterSequence: (threadId) =>
     Effect.succeed(
       events
@@ -179,7 +182,7 @@ async function createOrchestrationSystem(pipeline?: OrchestrationProjectionPipel
         ? Layer.succeed(OrchestrationProjectionPipeline, pipeline)
         : OrchestrationProjectionPipelineLive,
     ),
-    Layer.provide(OrchestrationProjectionSnapshotQueryLive),
+    Layer.provideMerge(OrchestrationProjectionSnapshotQueryLive),
     Layer.provideMerge(OrchestrationEventStoreLive),
     Layer.provideMerge(OrchestrationCommandReceiptRepositoryLive),
     Layer.provideMerge(ProviderRuntimeEventRepositoryLive),
@@ -205,9 +208,11 @@ async function createOrchestrationSystem(pipeline?: OrchestrationProjectionPipel
   const projectionPipeline = await runtime.runPromise(
     Effect.service(OrchestrationProjectionPipeline),
   );
+  const snapshotQuery = await runtime.runPromise(Effect.service(ProjectionSnapshotQuery));
   return {
     engine,
     sql,
+    snapshotQuery,
     receiptRepository,
     runtimeRepository,
     eventStore,
@@ -1808,6 +1813,31 @@ describe("OrchestrationEngine", () => {
     );
 
     await system.run(system.engine.quiesce);
+    const lateMessageId = MessageId.makeUnsafe("message-quiesce-late-native-output");
+    await system.run(
+      system.engine.dispatch({
+        type: "thread.message.assistant.delta",
+        commandId: CommandId.makeUnsafe("provider:quiesce-late-chunk"),
+        threadId,
+        messageId: lateMessageId,
+        delta: "Late native output",
+        createdAt,
+      }),
+    );
+    await system.run(
+      system.engine.dispatch({
+        type: "thread.message.assistant.complete",
+        commandId: CommandId.makeUnsafe("provider:quiesce-late-completion"),
+        threadId,
+        messageId: lateMessageId,
+        createdAt,
+      }),
+    );
+    const lateEvents = Array.from(await system.run(Stream.runCollect(system.engine.readEvents(0))));
+    expect(
+      lateEvents.findLast((event) => event.type === "thread.message-sent")?.payload,
+    ).toMatchObject({ text: "Late native output", streaming: false });
+
     const diagnostic = {
       type: "thread.activity.append",
       commandId: CommandId.makeUnsafe("cmd-engine-quiesce-diagnostic"),
@@ -3703,6 +3733,127 @@ describe("OrchestrationEngine", () => {
     }
   });
 
+  it("serves the repaired shell snapshot, not the one memoized before repair", async () => {
+    const system = await createOrchestrationSystem();
+    const { engine, snapshotQuery, sql } = system;
+    try {
+      const projectId = asProjectId("repair-shell-memo-project");
+      const threadId = ThreadId.makeUnsafe("repair-shell-memo-thread");
+      await system.run(
+        engine.dispatch({
+          type: "project.create",
+          commandId: CommandId.makeUnsafe("repair-shell-memo-project"),
+          projectId,
+          title: "Repair memo",
+          workspaceRoot: "/tmp/repair-shell-memo",
+          defaultModelSelection: null,
+          createdAt: now(),
+        }),
+      );
+      await system.run(
+        engine.dispatch({
+          type: "thread.create",
+          commandId: CommandId.makeUnsafe("repair-shell-memo-thread"),
+          threadId,
+          projectId,
+          title: "Journal title",
+          modelSelection: { provider: "codex", model: "gpt-5-codex" },
+          interactionMode: "default",
+          runtimeMode: "full-access",
+          branch: null,
+          worktreePath: null,
+          createdAt: now(),
+        }),
+      );
+      // Settle every projector cursor at the journal head, where repair leaves them.
+      await system.run(system.projectionPipeline.bootstrap);
+      // Drift the projection away from the journal without moving any cursor or
+      // timestamp, the state repair exists to correct.
+      await system.run(sql`UPDATE projection_threads SET title = 'Drifted title'
+        WHERE thread_id = ${threadId}`);
+      const cursorsBefore = await system.run(
+        sql`SELECT * FROM projection_state ORDER BY projector`,
+      );
+      const drifted = await system.run(snapshotQuery.getShellSnapshot());
+      expect(drifted.threads.map((thread) => thread.title)).toEqual(["Drifted title"]);
+
+      await system.run(engine.repairState());
+
+      // Replay lands every cursor back where it was, so only the invalidation
+      // keeps the memoized drift from being served.
+      expect(await system.run(sql`SELECT * FROM projection_state ORDER BY projector`)).toEqual(
+        cursorsBefore,
+      );
+      const repaired = await system.run(snapshotQuery.getShellSnapshot());
+      expect(repaired.threads.map((thread) => thread.title)).toEqual(["Journal title"]);
+    } finally {
+      await system.dispose();
+    }
+  });
+
+  it("never serves the pre-repair shell snapshot to a reader while repair finishes", async () => {
+    const system = await createOrchestrationSystem();
+    const { engine, projectionPipeline, snapshotQuery, sql } = system;
+    const originalBootstrap = projectionPipeline.bootstrap;
+    try {
+      const projectId = asProjectId("repair-window-project");
+      const threadId = ThreadId.makeUnsafe("repair-window-thread");
+      await system.run(
+        engine.dispatch({
+          type: "project.create",
+          commandId: CommandId.makeUnsafe("repair-window-project"),
+          projectId,
+          title: "Repair window",
+          workspaceRoot: "/tmp/repair-window",
+          defaultModelSelection: null,
+          createdAt: now(),
+        }),
+      );
+      await system.run(
+        engine.dispatch({
+          type: "thread.create",
+          commandId: CommandId.makeUnsafe("repair-window-thread"),
+          threadId,
+          projectId,
+          title: "Journal title",
+          modelSelection: { provider: "codex", model: "gpt-5-codex" },
+          interactionMode: "default",
+          runtimeMode: "full-access",
+          branch: null,
+          worktreePath: null,
+          createdAt: now(),
+        }),
+      );
+      await system.run(projectionPipeline.bootstrap);
+      await system.run(sql`UPDATE projection_threads SET title = 'Drifted title'
+        WHERE thread_id = ${threadId}`);
+      const drifted = await system.run(snapshotQuery.getShellSnapshot());
+      expect(drifted.threads.map((thread) => thread.title)).toEqual(["Drifted title"]);
+
+      // A reader (say a reconnecting subscribeShell) arrives after replay has landed
+      // every cursor back where it was, before repair verifies its fence and ends.
+      const readsDuringRepair: Array<ReadonlyArray<string>> = [];
+      Object.assign(projectionPipeline, {
+        bootstrap: originalBootstrap.pipe(
+          Effect.andThen(snapshotQuery.getShellSnapshot()),
+          Effect.tap((snapshot) =>
+            Effect.sync(() => readsDuringRepair.push(snapshot.threads.map((t) => t.title))),
+          ),
+          Effect.asVoid,
+        ),
+      });
+      await system.run(engine.repairState());
+
+      expect(readsDuringRepair).toEqual([["Journal title"]]);
+      const repaired = await system.run(snapshotQuery.getShellSnapshot());
+      expect(repaired.threads.map((thread) => thread.title)).toEqual(["Journal title"]);
+      expect(await system.run(snapshotQuery.getShellSnapshot())).toBe(repaired);
+    } finally {
+      Object.assign(projectionPipeline, { bootstrap: originalBootstrap });
+      await system.dispose();
+    }
+  });
+
   it("retires an empty existing project when re-adding the same workspace root", async () => {
     const system = await createOrchestrationSystem();
     const { engine } = system;
@@ -4238,6 +4389,23 @@ describe("OrchestrationEngine", () => {
           payload: { sourceTurnId: turnIds[0] },
         });
 
+        const lateText = (turnId: TurnId) =>
+          dispatch({
+            type: "thread.message.assistant.delta",
+            commandId: CommandId.makeUnsafe(`late-${turnId}`),
+            threadId,
+            turnId,
+            messageId: asMessageId(`answer-${turnId}`),
+            delta: "late",
+            createdAt: rewindAt,
+          });
+        await expect(lateText(turnIds[1]!)).rejects.toMatchObject({
+          _tag: "OrchestrationTurnRemovedError",
+        });
+        await expect(lateText(turnIds[0]!)).resolves.toMatchObject({
+          sequence: expect.any(Number),
+        });
+
         if (responseThreadId !== threadId) {
           await createThread(responseThreadId);
           await recordQuestion(responseThreadId, rewindAt);
@@ -4268,6 +4436,134 @@ describe("OrchestrationEngine", () => {
       }
     },
   );
+
+  it("uses persisted task state to keep a completed child with background work active", async () => {
+    const system = await createOrchestrationSystem();
+    const createdAt = now();
+    const projectId = asProjectId("archive-task-project");
+    const creatorId = ThreadId.makeUnsafe("archive-task-creator");
+    const childId = ThreadId.makeUnsafe("archive-task-child");
+    const turnId = asTurnId("archive-child-turn");
+    const modelSelection = { provider: "claudeAgent", model: "claude-opus-4-6" } as const;
+    const runtimeMode = "approval-required";
+    const dispatch = (command: OrchestrationCommand) => system.run(system.engine.dispatch(command));
+
+    try {
+      await dispatch({
+        type: "project.create",
+        commandId: CommandId.makeUnsafe("archive-task-project-create"),
+        projectId,
+        title: "Archive task project",
+        workspaceRoot: "/tmp/archive-task-project",
+        defaultModelSelection: modelSelection,
+        createdAt,
+      });
+      for (const threadId of [creatorId, childId]) {
+        await dispatch({
+          type: "thread.create",
+          commandId: CommandId.makeUnsafe(`create-${threadId}`),
+          threadId,
+          projectId,
+          title: threadId,
+          modelSelection,
+          runtimeMode,
+          interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+          branch: null,
+          worktreePath: null,
+          ...(threadId === childId
+            ? { creationSource: "synara_mcp", sourceThreadId: creatorId }
+            : {}),
+          createdAt,
+        });
+      }
+      await dispatch({
+        type: "thread.turn.start",
+        commandId: CommandId.makeUnsafe("archive-child-turn-start"),
+        threadId: childId,
+        message: {
+          messageId: asMessageId("archive-child-message"),
+          role: "user",
+          text: "Run task",
+          attachments: [],
+        },
+        runtimeMode,
+        interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+        createdAt,
+      });
+      for (const status of ["running", "ready"] as const) {
+        await dispatch({
+          type: "thread.session.set",
+          commandId: CommandId.makeUnsafe(`archive-child-${status}`),
+          threadId: childId,
+          session: {
+            threadId: childId,
+            providerName: "claudeAgent",
+            status,
+            activeTurnId: status === "running" ? turnId : null,
+            runtimeMode,
+            lastError: null,
+            updatedAt: createdAt,
+          },
+          createdAt,
+        });
+      }
+
+      // Model persisted activity no longer in the compacted command read model.
+      await system.run(system.sql`INSERT INTO projection_thread_activities
+        (activity_id, thread_id, tone, kind, summary, payload_json, sequence, created_at)
+        VALUES ('archive-background-task', ${childId}, 'info', 'task.updated', 'Background task',
+          '{"taskId":"child-task","isBackgrounded":true}', 1, ${createdAt})`);
+      const before = await system.run(system.engine.getReadModel());
+      expect(before.threads.find((thread) => thread.id === childId)).toMatchObject({
+        latestTurn: { state: "completed" },
+        activities: [],
+      });
+      const archive = (commandId: string) =>
+        dispatch({
+          type: "thread.archive",
+          commandId: CommandId.makeUnsafe(commandId),
+          threadId: creatorId,
+          includeAgentCreatedChildren: true,
+        });
+      await archive("archive-creator-while-child-busy");
+      expect(
+        (await system.run(system.engine.getReadModel())).threads.find(
+          (thread) => thread.id === childId,
+        )?.archivedAt,
+      ).toBeNull();
+
+      await dispatch({
+        type: "thread.unarchive",
+        commandId: CommandId.makeUnsafe("restore-creator"),
+        threadId: creatorId,
+      });
+      await dispatch({
+        type: "thread.activity.append",
+        commandId: CommandId.makeUnsafe("background-task-completed"),
+        threadId: childId,
+        activity: {
+          id: EventId.makeUnsafe("archive-background-task-complete"),
+          tone: "info",
+          kind: "task.completed",
+          summary: "Background task completed",
+          payload: { taskId: "child-task", status: "completed" },
+          turnId,
+          createdAt,
+        },
+        createdAt,
+      });
+      await archive("archive-creator-once-child-idle");
+      const [creator, child] = await system
+        .run(system.engine.getReadModel())
+        .then((model) =>
+          [creatorId, childId].map((id) => model.threads.find((thread) => thread.id === id)),
+        );
+      expect(creator?.archivedAt).toEqual(expect.any(String));
+      expect(child?.archivedAt).toBe(creator?.archivedAt);
+    } finally {
+      await system.dispose();
+    }
+  });
 
   it("compacts idle thread detail in commandReadModel beyond LRU cap while preserving durable replay and bind-turn", async () => {
     const system = await createOrchestrationSystem();

@@ -91,23 +91,27 @@ describe("billing account scope", () => {
     canManage: false,
   };
 
-  it("does not return a billing response after another renderer changes the account", async () => {
-    const baseDir = makeBaseDir();
-    await writeAccountCredentials(baseDir, credentials({ userId: "user_1" }));
-    const client = makeClient({
-      billingStatus: async () => {
-        await writeAccountCredentials(
-          baseDir,
-          credentials({ userId: "user_2", accessToken: "access-2", refreshToken: "refresh-2" }),
-        );
-        return billing;
-      },
-    });
-    await expect(
-      createAccountSession({ baseDir, accountUrl: ACCOUNT_URL, client }).billingStatus(),
-    ).rejects.toBeInstanceOf(WorkspaceAccessChangedError);
-    expect((await readAccountFile(baseDir))?.userId).toBe("user_2");
-  });
+  it.each([undefined, "entitlement"] as const)(
+    "does not return a billing response after an account switch (view=%s)",
+    async (view) => {
+      const baseDir = makeBaseDir();
+      await writeAccountCredentials(baseDir, credentials({ userId: "user_1" }));
+      const client = makeClient({
+        billingStatus: async (_token, requestedView) => {
+          expect(requestedView).toBe(view);
+          await writeAccountCredentials(
+            baseDir,
+            credentials({ userId: "user_2", accessToken: "access-2", refreshToken: "refresh-2" }),
+          );
+          return billing;
+        },
+      });
+      await expect(
+        createAccountSession({ baseDir, accountUrl: ACCOUNT_URL, client }).billingStatus(view),
+      ).rejects.toBeInstanceOf(WorkspaceAccessChangedError);
+      expect((await readAccountFile(baseDir))?.userId).toBe("user_2");
+    },
+  );
 
   it("lifts a registration refusal when access becomes granted, not on every granted read", async () => {
     vi.stubEnv("SYNARA_REMOTE_CONNECTIONS", "1");
@@ -867,6 +871,12 @@ describe("OTP sign-in", () => {
     vi.stubEnv("SYNARA_REMOTE_CONNECTIONS", "1");
     const baseDir = makeBaseDir();
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    // A slow early step can take longer than the independent enrollment step.
+    const instanceMs = 500;
+    const registrationMs = 25;
+    let elapsed = 0;
+    const now = vi.spyOn(performance, "now").mockImplementation(() => elapsed);
+    const client = otpClient();
     let failRegistration!: (error: Error) => void;
     const registerDevice = vi.fn(
       () =>
@@ -880,6 +890,10 @@ describe("OTP sign-in", () => {
       baseDir,
       accountUrl: ACCOUNT_URL,
       client: otpClient({
+        instance: () => {
+          elapsed += instanceMs;
+          return client.instance();
+        },
         registerDevice,
         startHostLink,
         listHosts,
@@ -898,6 +912,9 @@ describe("OTP sign-in", () => {
       await new Promise((resolve) => setTimeout(resolve, 30));
       expect(listHosts).not.toHaveBeenCalled();
 
+      expect(warn).not.toHaveBeenCalledWith("[account] session sign_in_timing", expect.anything());
+
+      elapsed += registrationMs;
       failRegistration(new Error("Account service unavailable"));
       expect(await enrollment).toMatchObject({ host: null });
       expect(await hosts).toEqual({ hosts: [] });
@@ -910,10 +927,13 @@ describe("OTP sign-in", () => {
 
       const lines = warn.mock.calls.filter(([line]) => line === "[account] session sign_in_timing");
       expect(lines).toHaveLength(1);
-      const detail = lines[0]![1] as Record<string, number>;
-      expect(detail).toHaveProperty("host_link_ms");
-      expect(detail.returned_ms).toBeLessThan(detail.device_registration_ms!);
+      expect(lines[0]![1]).toMatchObject({
+        returned_ms: instanceMs,
+        device_registration_ms: registrationMs,
+        host_link_ms: expect.any(Number),
+      });
     } finally {
+      now.mockRestore();
       warn.mockRestore();
     }
   });

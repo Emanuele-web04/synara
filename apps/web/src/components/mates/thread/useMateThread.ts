@@ -12,7 +12,7 @@
 // Exports: MateThread, useMateThread, useMateAnswering
 
 import type { Mate, HubWorkItem, ThreadId, TurnId } from "@synara/contracts";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { derivePhase } from "~/session-logic";
 import { useStore } from "~/store";
@@ -47,7 +47,7 @@ export function useMateAnswering(threadId: ThreadId): boolean {
   );
 }
 
-export function useMateThread(mate: Mate) {
+export function useMateThread(mate: Mate, hasPendingTurn = false) {
   const threadId: ThreadId = mate.threadId;
   // Messages and activities stream only for subscribed threads.
   useEffect(() => retainThreadDetailSubscription(threadId), [threadId]);
@@ -95,17 +95,44 @@ export function useMateThread(mate: Mate) {
     () =>
       buildMateThreadRows({
         entries,
+        activeTurnId,
         tasks,
         briefOf: (id) => delegationBrief(delegations, id),
         answered,
       }),
-    [answered, delegations, entries, tasks],
+    [activeTurnId, answered, delegations, entries, tasks],
   );
 
-  const running = isRunningPhase(derivePhase(thread?.session ?? null));
+  // Some adapters briefly announce "ready" between connecting and starting the turn.
+  // Hold only a local send that has not acquired a turn yet, never a finished reply.
+  const phase = derivePhase(thread?.session ?? null);
+  const tail = thread?.messages.at(-1);
+  const starting = hasPendingTurn && !activeTurnId && phase !== "running";
+  const [startingThread, setStartingThread] = useState<ThreadId | null>(null);
+  const between =
+    phase === "ready" &&
+    !activeTurnId &&
+    tail?.role === "user" &&
+    !tail.turnId &&
+    !thread?.error &&
+    !thread?.session?.lastError;
+  useEffect(() => {
+    if (starting) {
+      setStartingThread(threadId);
+    } else if (startingThread !== null) {
+      if (!between || startingThread !== threadId) {
+        setStartingThread(null);
+        return;
+      }
+      const timer = window.setTimeout(() => setStartingThread(null), 1500);
+      return () => window.clearTimeout(timer);
+    }
+  }, [between, starting, startingThread, threadId]);
+  const running =
+    hasPendingTurn || isRunningPhase(phase) || (between && startingThread === threadId);
   // Dots while it answers (a check-in once it does something), with its step: a hand-off's step
   // names the mate it asks.
-  const { answering, step } = mateTyping({
+  const { answering, step, activity, continuing } = mateTyping({
     running,
     activeTurnId,
     messages: thread?.messages ?? EMPTY_MESSAGES,
@@ -133,7 +160,9 @@ export function useMateThread(mate: Mate) {
     rows,
     entryAt,
     answering,
+    continuing,
     step,
+    activity,
     /** The turn at work: its replies stay open until it is over. */
     runningTurnId: running ? activeTurnId : null,
     stoppedTurnIds,

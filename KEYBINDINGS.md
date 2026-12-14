@@ -26,7 +26,6 @@ Settings → Keybindings lists every built-in command with its shortcuts and wri
   - Synara's own chords:
     - Settings and the keybindings sheet;
     - back and forward in the desktop app (⌘[ / ⌘] on macOS, Alt+← / Alt+→ elsewhere);
-    - file search (Mod+P) and search in files (Mod+Shift+F);
     - terminal search (Mod+F, only while the terminal has focus).
 - If the chord types a character on your keyboard layout (for example ⌥L types "@" on a German Mac), the recorder warns that saving stops those keys from typing it.
 - When the keys already run another command in a context that can overlap, the recorder names it and saving moves the shortcut over. If it has no other shortcuts, the other command is left unassigned. Commands for two different focused surfaces, such as `composerFocus` and `terminalFocus`, never overlap, because only one surface has focus at a time.
@@ -38,6 +37,8 @@ Settings → Keybindings lists every built-in command with its shortcuts and wri
 A new shortcut takes the `when` condition its command ships with. Edit the file to change a condition.
 
 In the desktop app, the View menu's New Terminal Tab, Toggle Sidebar, and Toggle Browser items follow unconditional shortcuts that do not share their keys with a conditional command. Conditional shortcuts stay in the app's keyboard dispatcher so their `when` conditions are respected; those menu items have no native accelerator. Unassigned commands also have no native accelerator. Menu clicks remain available.
+
+⌘S (Ctrl+S on Windows and Linux) toggles the sidebar, as ⌘B always has. The save shortcut still owns the chord while the in-app code editor — the file editor, the diff editor, or its plain-text preview — has focus. A focused terminal keeps the chord on Windows and Linux, where Ctrl+S is real shell input (flow control, a pager, an editor running in the PTY); on macOS the sidebar still toggles, because Cmd chords never reach the terminal. Both rows show in Settings → Keybindings, so a rebind of either surface is visible in one place.
 
 Shortcuts follow the character your layout types: on AZERTY, the key labelled A fires a binding on `a`. A key that types something other than a letter or digit, such as Option+S typing "ß" on macOS or Shift+1 typing "!", matches by its physical key.
 
@@ -67,6 +68,11 @@ Shortcuts follow the character your layout types: on AZERTY, the key labelled A 
   { "key": "mod+w", "command": "terminal.close", "when": "terminalFocus" },
   { "key": "mod+shift+j", "command": "terminal.workspace.newFullWidth" },
   { "key": "mod+w", "command": "terminal.workspace.closeActive", "when": "terminalWorkspaceOpen" },
+  {
+    "key": "mod+w",
+    "command": "threadTab.close",
+    "when": "!terminalFocus && !terminalWorkspaceOpen"
+  },
   { "key": "ctrl+1", "command": "terminal.workspace.terminal", "when": "terminalWorkspaceOpen" },
   { "key": "ctrl+2", "command": "terminal.workspace.chat", "when": "terminalWorkspaceOpen" },
   { "key": "mod+shift+b", "command": "browser.toggle", "when": "!terminalFocus" },
@@ -154,7 +160,12 @@ Shortcuts follow the character your layout types: on AZERTY, the key labelled A 
   { "key": "meta+ctrl+p", "command": "git.commitAndPush", "when": "!terminalFocus && isMac" },
   { "key": "ctrl+alt+p", "command": "git.commitAndPush", "when": "!terminalFocus && !isMac" },
   { "key": "mod+o", "command": "editor.openFavorite" },
-  { "key": "mod+s", "command": "editor.file.save", "when": "!terminalFocus" },
+  {
+    "key": "mod+s",
+    "command": "sidebar.toggle",
+    "when": "!editorFocus && (!terminalFocus || isMac)"
+  },
+  { "key": "mod+s", "command": "editor.file.save", "when": "editorFocus" },
   { "key": "f1", "command": "editor.commands", "when": "!terminalFocus" },
   { "key": "f2", "command": "editor.rename", "when": "!terminalFocus" },
   { "key": "f12", "command": "editor.goToDefinition", "when": "!terminalFocus" },
@@ -246,6 +257,7 @@ The command identifiers are defined by [`STATIC_KEYBINDING_COMMANDS`](packages/c
 | `chat.visible.next`, `chat.visible.previous`             | Cycle threads currently visible in the sidebar.                                                      |
 | `chat.attention.next`                                    | Cycle through chats needing attention: waiting on you first, then unseen work.                       |
 | `threadTab.next`, `threadTab.previous`                   | Select the next or previous open thread tab.                                                         |
+| `threadTab.close`                                        | Close the active open-thread tab, like a browser tab.                                                |
 | `threadTab.jump.1` … `threadTab.jump.9`                  | Select an open thread tab by its position in the tab strip; no default binding.                      |
 | `editor.openFavorite`                                    | Open the current project or worktree in the last-used editor.                                        |
 | `editor.file.save`                                       | Save the focused file editor's unsaved changes.                                                      |
@@ -307,6 +319,7 @@ Context keys supplied by the relevant shortcut surface include:
 - `terminalOpen`: the terminal surface is open.
 - `terminalWorkspaceOpen`: the full-width terminal workspace is open.
 - `composerFocus`: the composer or its effort control has focus.
+- `editorFocus`: the in-app code editor (file or diff editor, including the plain-text preview) has focus.
 - `isMac`: the resolved platform is macOS.
 
 `true` and `false` are also accepted. A surface that does not supply a context key treats it as false.

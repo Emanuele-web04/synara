@@ -7,6 +7,8 @@ import { ProjectAgentConfig, ProjectAgentOverview, ProjectId, ThreadId } from "@
 import { describe, expect, it } from "vitest";
 
 import {
+  appendActivityPage,
+  mergeReloadedActivityPage,
   projectAgentOverviewConfigured,
   projectAgentOverviewWithConfig,
 } from "./projectAgentOverview.logic";
@@ -62,5 +64,26 @@ describe("projectAgentOverviewWithConfig", () => {
     // The stale input is not mutated.
     expect(unconfiguredOverview.configured).toBe(false);
     expect(unconfiguredOverview.config).toBeNull();
+  });
+});
+
+describe("Activity paging", () => {
+  const rows = (...sequences: number[]) =>
+    sequences.map((sequence) => ({ id: `activity-${sequence}`, sequence }));
+
+  it("keeps rows streamed during a reload on top and drops rows below the page", () => {
+    // Loaded: 50..1 plus an earlier "load more". Rows 51-53 streamed in while the
+    // first page (53..4) was being reloaded.
+    const previous = rows(53, 52, 51, 50, 49, 4, 3, 2, 1);
+    const page = rows(51, 50, 49, 4);
+    expect(mergeReloadedActivityPage(previous, page)).toEqual(rows(53, 52, 51, 50, 49, 4));
+  });
+
+  it("keeps every streamed row when the reloaded page is empty", () => {
+    expect(mergeReloadedActivityPage(rows(2, 1), [])).toEqual(rows(2, 1));
+  });
+
+  it("does not repeat a row when the next page overlaps the loaded rows", () => {
+    expect(appendActivityPage(rows(5, 4, 3), rows(3, 2, 1))).toEqual(rows(5, 4, 3, 2, 1));
   });
 });

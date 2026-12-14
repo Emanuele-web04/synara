@@ -286,98 +286,45 @@ export function detectOpenCodeBackgroundTaskStart(
 
 export interface OpenCodeBackgroundShellStart {
   readonly taskId: string;
-  readonly shellId: string | null;
   readonly command: string;
-  readonly workdir: string | undefined;
-  readonly pid: number | null;
-  readonly logPath: string | null;
 }
 
-const BACKGROUND_SHELL_ID_REGEX = /shell ID:\s*([A-Za-z0-9_.:-]+)/i;
-const BACKGROUND_SHELL_PID_REGEX = /^PID:\s*(\d+)\s*$/m;
-const BACKGROUND_SHELL_LOG_REGEX = /Output is streaming to:\s*(\S+)/i;
+const BACKGROUND_SHELL_NOTICE =
+  /^Command moved to the background \(shell ID: ([A-Za-z0-9_.:-]+)\)\./i;
 
-function positiveInteger(value: unknown): number | null {
-  if (typeof value === "number" && Number.isInteger(value) && value > 0) {
-    return value;
-  }
-  if (typeof value === "string" && /^\d+$/.test(value)) {
-    const parsed = Number(value);
-    return parsed > 0 ? parsed : null;
-  }
-  return null;
-}
-
-function backgroundShellFields(source: {
-  readonly state: Record<string, unknown> | undefined;
-  readonly stateStatus: string | undefined;
-  readonly metadata: Record<string, unknown> | undefined;
-  readonly toolInput: Record<string, unknown> | undefined;
-  readonly output: string;
-  readonly fallbackId: string;
-  readonly toolResult?: boolean;
-}): OpenCodeBackgroundShellStart | null {
-  const { state, metadata, toolInput, output } = source;
-  const shellId =
-    nonEmptyString(metadata?.shellID) ??
-    nonEmptyString(metadata?.shellId) ??
-    nonEmptyString(state?.shellID) ??
-    BACKGROUND_SHELL_ID_REGEX.exec(output)?.[1] ??
-    null;
+function backgroundShellResult(
+  input: Record<string, unknown> | undefined,
+  metadata: Record<string, unknown> | undefined,
+  output: string,
+): OpenCodeBackgroundShellStart | null {
+  const notice = BACKGROUND_SHELL_NOTICE.exec(output.trimStart());
   const status = nonEmptyString(metadata?.status)?.toLowerCase();
-  const movedToBackground = /command moved to the background/i.test(output);
-  const background =
-    toolInput?.background === true ||
-    metadata?.background === true ||
-    movedToBackground ||
-    (status === "running" &&
-      shellId !== null &&
-      (source.toolResult === true || source.stateStatus === "completed"));
-  if (!background) {
+  if (
+    typeof metadata?.exit === "number" ||
+    (status !== "running" && !(status === undefined && (metadata?.background === true || notice)))
+  ) {
     return null;
   }
-  const command =
-    nonEmptyString(toolInput?.command) ??
-    nonEmptyString(state?.command) ??
-    nonEmptyString(metadata?.command);
-  if (!command) {
-    return null;
-  }
-  const pid =
-    positiveInteger(metadata?.pid) ??
-    positiveInteger(metadata?.processId) ??
-    positiveInteger((BACKGROUND_SHELL_PID_REGEX.exec(output) ?? [])[1]);
-  const logPath =
-    nonEmptyString(metadata?.logPath) ??
-    nonEmptyString((BACKGROUND_SHELL_LOG_REGEX.exec(output) ?? [])[1]) ??
-    null;
-  return {
-    taskId: shellId ?? source.fallbackId,
-    shellId,
-    command,
-    workdir: nonEmptyString(toolInput?.workdir),
-    pid,
-    logPath,
-  };
+
+  const taskId =
+    nonEmptyString(metadata?.shellID) ?? nonEmptyString(metadata?.shellId) ?? notice?.[1];
+  const command = nonEmptyString(input?.command) ?? nonEmptyString(metadata?.command);
+  return taskId && command ? { taskId, command } : null;
 }
 
-/** A `bash` tool result that handed a still-running process to OpenCode's shell. */
+function isOpenCodeShellTool(name: string | undefined) {
+  const normalized = name?.trim().toLowerCase();
+  return normalized === "bash" || normalized === "shell";
+}
+
+/** A tool result that handed a still-running shell to OpenCode. */
 export function detectOpenCodeBackgroundShell(
   part: OpenCodeToolPart,
 ): OpenCodeBackgroundShellStart | null {
-  const toolName = part.tool.trim().toLowerCase();
-  if (toolName !== "bash" && toolName !== "shell") {
+  if (!isOpenCodeShellTool(part.tool) || part.state.status !== "completed") {
     return null;
   }
-  const state = asRecord(part.state);
-  return backgroundShellFields({
-    state,
-    stateStatus: nonEmptyString(state?.status)?.toLowerCase(),
-    metadata: asRecord(state?.metadata),
-    toolInput: asRecord(state?.input),
-    output: nonEmptyString(state?.output) ?? "",
-    fallbackId: part.callID,
-  });
+  return backgroundShellResult(part.state.input, part.state.metadata, part.state.output);
 }
 
 export interface OpenCodeToolResultShellInput {
@@ -385,26 +332,15 @@ export interface OpenCodeToolResultShellInput {
   readonly input?: Record<string, unknown> | undefined;
   readonly structured?: Record<string, unknown> | undefined;
   readonly outputText?: string | undefined;
-  readonly fallbackId: string;
 }
 
 /** The live `session.next.tool.*` result shape of the same background hand-off. */
 export function detectOpenCodeBackgroundShellFromToolResult(
   result: OpenCodeToolResultShellInput,
 ): OpenCodeBackgroundShellStart | null {
-  const toolName = result.tool?.trim().toLowerCase();
-  if (toolName !== "bash" && toolName !== "shell") {
-    return null;
-  }
-  return backgroundShellFields({
-    state: undefined,
-    stateStatus: undefined,
-    metadata: result.structured,
-    toolInput: result.input,
-    output: result.outputText ?? "",
-    fallbackId: result.fallbackId,
-    toolResult: true,
-  });
+  return isOpenCodeShellTool(result.tool)
+    ? backgroundShellResult(result.input, result.structured, result.outputText ?? "")
+    : null;
 }
 
 const TASK_TAG_REGEX = /<task\b([^>]*)>/gi;

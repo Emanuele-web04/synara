@@ -2506,6 +2506,9 @@ const makeGitHubCli = Effect.gen(function* () {
               case "reopen":
                 args = ["pr", "reopen", reference, ...repoArgs];
                 break;
+              case "approve":
+                args = ["pr", "review", reference, ...repoArgs, "--approve"];
+                break;
             }
             return execute({ cwd: input.cwd, args }).pipe(
               Effect.as({ mergeOutcome: null } as const),
@@ -2547,6 +2550,29 @@ const makeGitHubCli = Effect.gen(function* () {
               "-",
             ],
             stdin: input.body,
+          }),
+        ),
+        Effect.asVoid,
+      ),
+    editPullRequestTitle: (input) =>
+      validateRepository(input.repository, "editPullRequestTitle").pipe(
+        Effect.flatMap((repository) =>
+          // The REST update instead of `gh pr edit --title`: the title is user-authored, and
+          // only `--input -` keeps it on stdin, off argv (visible in process listings and echoed
+          // back inside process-runner failure messages).
+          execute({
+            cwd: input.cwd,
+            args: [
+              "api",
+              "--hostname",
+              GITHUB_HOST,
+              "--method",
+              "PATCH",
+              `repos/${repository}/pulls/${input.number}`,
+              "--input",
+              "-",
+            ],
+            stdin: JSON.stringify({ title: input.title }),
           }),
         ),
         Effect.asVoid,

@@ -8,7 +8,14 @@ import {
   buildHtmlFilePreviewDocument,
   readInlineVisualFrameMessage,
 } from "@synara/shared/inlineVisual";
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  type RefObject,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import { useTranslation } from "~/i18n";
 import { isDesktopPresentation } from "~/lib/hosts/workspacePresentation";
@@ -22,6 +29,7 @@ export interface HtmlFilePreviewProps {
   /** Incremented by the parent header Reload action to remount the iframe. */
   readonly reloadNonce: number;
   readonly desktopPresentation?: boolean;
+  readonly frameRef?: RefObject<HTMLIFrameElement | null> | undefined;
 }
 
 export function HtmlFilePreview(props: HtmlFilePreviewProps) {
@@ -54,13 +62,14 @@ export function HtmlFilePreview(props: HtmlFilePreviewProps) {
   return (
     <SandboxedHtmlFileFrame
       key={`${props.reloadNonce}\0${props.html}`}
+      frameRef={props.frameRef}
       html={props.html}
       title={props.title}
     />
   );
 }
 
-function SandboxedHtmlFileFrame(props: { readonly html: string; readonly title: string }) {
+function SandboxedHtmlFileFrame(props: Pick<HtmlFilePreviewProps, "html" | "title" | "frameRef">) {
   const { t } = useTranslation();
   const [generation, setGeneration] = useState(0);
   const [stopped, setStopped] = useState(false);
@@ -88,6 +97,7 @@ function SandboxedHtmlFileFrame(props: { readonly html: string; readonly title: 
   return (
     <SandboxedHtmlFileDocument
       key={generation}
+      frameRef={props.frameRef}
       html={props.html}
       title={props.title}
       onStopped={() => setStopped(true)}
@@ -99,8 +109,10 @@ function SandboxedHtmlFileDocument(props: {
   readonly html: string;
   readonly title: string;
   readonly onStopped: () => void;
+  readonly frameRef?: RefObject<HTMLIFrameElement | null> | undefined;
 }) {
   const frameRef = useRef<HTMLIFrameElement>(null);
+  useImperativeHandle(props.frameRef, () => frameRef.current!, []);
   const srcDoc = useMemo(() => buildHtmlFilePreviewDocument(props.html), [props.html]);
   const onStoppedRef = useRef(props.onStopped);
   const loads = useRef(0);

@@ -321,7 +321,7 @@ describe("detectOpenCodeBackgroundTaskStartFromToolResult marker strictness", ()
 });
 
 describe("detectOpenCodeBackgroundShell", () => {
-  it("reads the background shell id, command, and PID from a completed bash part", () => {
+  it("reads the background shell id and command from a completed bash part", () => {
     const part = makeToolPart({
       tool: "bash",
       metadata: {
@@ -342,11 +342,7 @@ describe("detectOpenCodeBackgroundShell", () => {
 
     expect(detectOpenCodeBackgroundShell(part)).toEqual({
       taskId: "sh_2657b4596001YwXxiIu78WXtfi",
-      shellId: "sh_2657b4596001YwXxiIu78WXtfi",
       command: "scripts/release.sh",
-      workdir: "/repo/payments-v2",
-      pid: 1647233,
-      logPath: "/home/mohamad/.local/share/opencode/shell/abc/sh_1.out",
     });
   });
 
@@ -360,6 +356,16 @@ describe("detectOpenCodeBackgroundShell", () => {
     expect(detectOpenCodeBackgroundShell(part)).toBeNull();
   });
 
+  it("does not register a shell that already exited even if background was requested", () => {
+    const part = makeToolPart({
+      tool: "shell",
+      toolInput: { background: true, command: "exit 7" },
+      metadata: { shellID: "sh_exited", status: "running", exit: 7 },
+      output: "Already exited",
+    });
+    expect(detectOpenCodeBackgroundShell(part)).toBeNull();
+  });
+
   it("reads the live tool-result shape of the same hand-off", () => {
     expect(
       detectOpenCodeBackgroundShellFromToolResult({
@@ -367,12 +373,10 @@ describe("detectOpenCodeBackgroundShell", () => {
         input: { background: true, command: "scripts/release.sh" },
         structured: { status: "running", shellID: "sh_live" },
         outputText: "Command moved to the background (shell ID: sh_live).\nPID: 42",
-        fallbackId: "call-live",
       }),
     ).toMatchObject({
       taskId: "sh_live",
       command: "scripts/release.sh",
-      pid: 42,
     });
   });
 });

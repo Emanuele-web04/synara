@@ -23,6 +23,7 @@ import {
   isLegacyHomeChatContainerRow as isSharedLegacyHomeChatContainerRow,
   isOrdinaryProjectRow as isSharedOrdinaryProjectRow,
 } from "@synara/shared/projectContainers";
+import { threadHasInFlightTurn } from "@synara/shared/groupThreadState";
 import { isPendingInteractionAwaitingResponse } from "@synara/shared/pendingInteractions";
 import { findProjectFolderProblem } from "@synara/shared/projectFolders";
 import { normalizeWorkspaceRootForComparison } from "@synara/shared/threadWorkspace";
@@ -40,26 +41,8 @@ function invariantError(commandType: string, detail: string): OrchestrationComma
   });
 }
 
-/**
- * True when the thread still has an in-flight / unsettled turn:
- * session mid-lifecycle ("starting"/"running"), a non-error session with an
- * activeTurnId, or a latestTurn still projected as "running".
- *
- * Runtime errors can retain the failed turn id for attribution even though the
- * session and turn are terminal, so an errored session's activeTurnId is stale.
- */
-export function threadHasInFlightTurn(thread: {
-  readonly session: Pick<OrchestrationSession, "status" | "activeTurnId"> | null;
-  readonly latestTurn: Pick<OrchestrationLatestTurn, "state"> | null;
-}): boolean {
-  const session = thread.session;
-  return (
-    (session?.status !== "error" && session?.activeTurnId != null) ||
-    session?.status === "starting" ||
-    session?.status === "running" ||
-    thread.latestTurn?.state === "running"
-  );
-}
+// Shared with the web, which predicts archive cascades with the same rule.
+export { threadHasInFlightTurn };
 
 /**
  * True when a Stop, or a stop of the idle session, cancelled `turnId`. Work Synara
@@ -507,7 +490,8 @@ export type ThreadResumePreconditionViolation =
   | "thread-archived"
   | "turn-completed"
   | "turn-in-flight"
-  | "turn-replaced";
+  | "turn-replaced"
+  | "turn-stopped";
 
 export interface ThreadResumePrecondition {
   /** Turn in flight when the chat was recorded; null while the provider was still connecting. */
@@ -528,6 +512,8 @@ export interface ThreadResumePrecondition {
 export function threadResumePreconditionViolation(
   thread: {
     readonly archivedAt?: string | null | undefined;
+    readonly usageLimitRecoveryCancelledAt?: string | null | undefined;
+    readonly usageLimitRecoveryCancelledTurnId?: TurnId | null | undefined;
     readonly session: Pick<OrchestrationSession, "status" | "activeTurnId"> | null;
     readonly latestTurn: Pick<
       OrchestrationLatestTurn,
@@ -543,6 +529,19 @@ export function threadResumePreconditionViolation(
     return "turn-in-flight";
   }
   const latestTurn = thread.latestTurn;
+  const recordedTurnId =
+    precondition.recordedTurnId ??
+    (latestTurn && latestTurn.requestedAt >= precondition.recordedAt ? latestTurn.turnId : null);
+  if (
+    (recordedTurnId !== null && threadTurnWasStopped(thread, recordedTurnId)) ||
+    (thread.usageLimitRecoveryCancelledAt != null &&
+      thread.usageLimitRecoveryCancelledAt >= precondition.recordedAt &&
+      (thread.usageLimitRecoveryCancelledTurnId == null ||
+        (precondition.recordedTurnId === null &&
+          thread.usageLimitRecoveryCancelledTurnId === latestTurn?.turnId)))
+  ) {
+    return "turn-stopped";
+  }
   if (
     latestTurn !== null &&
     latestTurn.state === "completed" &&
@@ -581,5 +580,7 @@ export function threadResumePreconditionDetail(
       return `Thread '${threadId}' already has a turn in flight.`;
     case "turn-replaced":
       return `Thread '${threadId}' started another turn after it was remembered for resume.`;
+    case "turn-stopped":
+      return `The turn remembered for '${threadId}' was stopped.`;
   }
 }

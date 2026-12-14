@@ -18,7 +18,8 @@ import {
   ThreadId,
   type ProviderMentionReference,
 } from "@synara/contracts";
-import { isLocalAbsolutePath } from "@synara/shared/path";
+import { isSupportedLocalVideoPath } from "@synara/shared/localPreviewFiles";
+import { isLocalAbsolutePath, isUncPath } from "@synara/shared/path";
 import type { ChatAttachment } from "~/types";
 import { matchWikiLinkAt, remarkWikiLinks } from "../lib/remarkWikiLinks";
 import { remarkGithubAlerts, type GithubAlertKind } from "../lib/remarkGithubAlerts";
@@ -161,6 +162,8 @@ interface ChatMarkdownProps {
   text: string;
   cwd: string | undefined;
   threadId?: string | null | undefined;
+  /** Only assistant transcript rows opt into loading media from ordinary file links. */
+  previewVideoLinks?: boolean;
   /** Attachments belong only to this message; source aliases never cross transcript rows. */
   imageAttachments?: ReadonlyArray<ChatAttachment> | undefined;
   wikiLinkRoot?: string | undefined;
@@ -175,6 +178,8 @@ interface ChatMarkdownProps {
    */
   directionMode?: "off" | "auto-blocks";
   isStreaming?: boolean;
+  /** Initial soft-wrap state for fenced code blocks (defaults to false). */
+  defaultWrapCode?: boolean | undefined;
   className?: string | undefined;
   style?: CSSProperties | undefined;
   onImageExpand?:
@@ -290,8 +295,8 @@ interface ParsedMarkdownProps {
 // a fully read 300-message prose thread); 14 is used. One entry may not exceed
 // `PARSED_MARKDOWN_CACHE_MAX_SOURCE_CHARS`: the LRU admits an entry larger than its
 // whole budget by evicting everything else, so a huge message would flush the cache.
-const PARSED_MARKDOWN_CACHE_MAX_ENTRIES = 250;
-const PARSED_MARKDOWN_CACHE_MAX_BYTES = 10 * 1024 * 1024;
+const PARSED_MARKDOWN_CACHE_MAX_ENTRIES = 400;
+const PARSED_MARKDOWN_CACHE_MAX_BYTES = 20 * 1024 * 1024;
 const PARSED_MARKDOWN_BYTES_PER_SOURCE_CHAR = 14;
 const PARSED_MARKDOWN_CACHE_MAX_SOURCE_CHARS = 64 * 1024;
 const parsedMarkdownCache = new LRUCache<readonly ReactNode[]>(
@@ -1230,9 +1235,10 @@ function OpenableFileChip(props: {
   href?: string;
 }) {
   const opener = useWorkspaceFileOpener();
+  const { previewVideoLinks, cwd, threadId } = useContext(MarkdownRenderContext)!;
   const chipPath = props.targetPath.replace(MARKDOWN_LINK_POSITION_SUFFIX_PATTERN, "");
   const revealPath = isLocalAbsolutePath(chipPath) ? chipPath : undefined;
-  return (
+  const chip = (
     <InlineMentionChip
       path={chipPath}
       theme={props.theme}
@@ -1261,6 +1267,33 @@ function OpenableFileChip(props: {
         : {})}
       {...(props.label !== undefined ? { label: props.label } : {})}
     />
+  );
+  if (
+    !previewVideoLinks ||
+    !isSupportedLocalVideoPath(chipPath) ||
+    chipPath.startsWith("//") ||
+    isUncPath(chipPath)
+  ) {
+    return chip;
+  }
+
+  // An image used as a link label already owns its preview. Keep the player
+  // outside text links so its controls never activate the file opener.
+  const label = nodeToPlainText(props.label);
+  if (props.href && !label.trim()) return chip;
+  return (
+    <>
+      {chip}
+      <span className={MARKDOWN_IMAGE_ROW_CLASS_NAME}>
+        {/* File targets are already decoded. Protect literal escapes like %20. */}
+        <GeneratedMarkdownVideo
+          src={encodeURI(chipPath)}
+          alt={label}
+          cwd={cwd}
+          threadId={threadId}
+        />
+      </span>
+    </>
   );
 }
 
@@ -1324,16 +1357,18 @@ function MarkdownCodeBlock({
   fence,
   children,
   direction,
+  defaultWrap: defaultWrapProp,
 }: {
   code: string;
   fence: CodeFenceInfo;
   children: ReactNode;
   direction?: "ltr" | undefined;
+  defaultWrap?: boolean | undefined;
 }) {
   const { t } = useTranslation();
 
   const [copied, setCopied] = useState(false);
-  const [wrap, setWrap] = useState(false);
+  const [wrap, setWrap] = useState(defaultWrapProp ?? false);
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const handleCopy = () => {
     void copyTextToClipboard(code)
@@ -1596,12 +1631,14 @@ function AsyncShikiCodeBlock({
 
 interface MarkdownRenderContextValue {
   isInsideLink: boolean;
+  previewVideoLinks: boolean;
   cwd: ChatMarkdownProps["cwd"];
   threadId: ChatMarkdownProps["threadId"];
   imageAttachmentIdsBySource: ReadonlyMap<string, string>;
   knownAbsoluteFilePaths: string[] | undefined;
   diffThemeName: DiffThemeName;
   isStreaming: boolean;
+  defaultWrapCode: boolean;
   isUserVariant: boolean;
   usesAutomaticBlockDirection: boolean;
   mentionReferences: ChatMarkdownProps["mentionReferences"];
@@ -1698,7 +1735,7 @@ const MARKDOWN_COMPONENTS: Components = {
       return (
         <button
           type="button"
-          className="inline p-0 text-inherit underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground/70"
+          className="chat-markdown-thread-link inline p-0 text-inherit underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground/70"
           onClick={() => onOpenThread(ThreadId.makeUnsafe(threadHref))}
         >
           {linkedChildren}
@@ -1801,8 +1838,13 @@ const MARKDOWN_COMPONENTS: Components = {
     );
   },
   pre: function MarkdownPre({ node, children, ...props }) {
-    const { diffThemeName, isStreaming, isUserVariant, usesAutomaticBlockDirection } =
-      useContext(MarkdownRenderContext)!;
+    const {
+      diffThemeName,
+      isStreaming,
+      defaultWrapCode,
+      isUserVariant,
+      usesAutomaticBlockDirection,
+    } = useContext(MarkdownRenderContext)!;
     const sourceText = useContext(MarkdownSourceTextContext);
     const renderInlineVisual = useContext(InlineVisualEmbedContext);
     const codeBlock = extractCodeBlock(children);
@@ -1843,6 +1885,7 @@ const MARKDOWN_COMPONENTS: Components = {
         code={code}
         fence={fence}
         direction={usesAutomaticBlockDirection ? "ltr" : undefined}
+        defaultWrap={defaultWrapCode}
       >
         {code.length > MAX_SYNTAX_HIGHLIGHT_INPUT_CHARS ? (
           highlightedFallback
@@ -2059,10 +2102,12 @@ function ChatMarkdown({
   text,
   cwd,
   threadId,
+  previewVideoLinks,
   imageAttachments,
   directionMode: directionModeProp,
   wikiLinkRoot,
   isStreaming: isStreamingProp,
+  defaultWrapCode: defaultWrapCodeProp,
   className: classNameProp,
   style,
   onImageExpand,
@@ -2082,6 +2127,7 @@ function ChatMarkdown({
   // values in parameter destructuring make React Compiler 1.0.0 bail on the
   // whole component (BuildHIR AssignmentPattern), losing its auto-memoization.
   const isStreaming = isStreamingProp ?? false;
+  const defaultWrapCode = defaultWrapCodeProp ?? false;
   const className = classNameProp ?? "text-chat leading-relaxed";
   const variant = variantProp ?? "assistant";
   const directionMode = directionModeProp ?? "off";
@@ -2265,12 +2311,14 @@ function ChatMarkdown({
   const renderContext = useMemo<MarkdownRenderContextValue>(
     () => ({
       isInsideLink: false,
+      previewVideoLinks: !isUserVariant && !!previewVideoLinks,
       cwd,
       threadId,
       imageAttachmentIdsBySource,
       knownAbsoluteFilePaths,
       diffThemeName,
       isStreaming,
+      defaultWrapCode,
       isUserVariant,
       usesAutomaticBlockDirection,
       mentionReferences,
@@ -2284,10 +2332,12 @@ function ChatMarkdown({
     [
       cwd,
       threadId,
+      previewVideoLinks,
       imageAttachmentIdsBySource,
       knownAbsoluteFilePaths,
       diffThemeName,
       isStreaming,
+      defaultWrapCode,
       isUserVariant,
       usesAutomaticBlockDirection,
       mentionReferences,

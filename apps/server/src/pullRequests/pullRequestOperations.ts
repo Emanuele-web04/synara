@@ -9,7 +9,7 @@ import type { PullRequestServiceShape } from "./Services/PullRequestService";
 
 type PullRequestOperations = Pick<
   PullRequestServiceShape,
-  "detail" | "diff" | "action" | "comment" | "setPinned" | "updateBranch"
+  "detail" | "diff" | "action" | "comment" | "editTitle" | "setPinned" | "updateBranch"
 >;
 
 export function makePullRequestOperations(dependencies: {
@@ -223,6 +223,33 @@ export function makePullRequestOperations(dependencies: {
       };
     });
 
+  const editTitle: PullRequestServiceShape["editTitle"] = (input) =>
+    Effect.gen(function* () {
+      const project = yield* dependencies.findProject(input.projectId);
+      const repository = yield* dependencies.validateProjectRepository(project, input.repository);
+      yield* dependencies.github
+        .editPullRequestTitle({
+          cwd: project.workspaceRoot,
+          repository,
+          number: input.number,
+          title: input.title,
+        })
+        .pipe(
+          Effect.ensuring(
+            dependencies.finalizeMutationCaches(repository, input.number, {
+              wholeRepository: false,
+            }),
+          ),
+        );
+      return {
+        projectId: project.id,
+        repository,
+        number: input.number,
+        workspaceRoot: project.workspaceRoot,
+        mergeOutcome: null,
+      };
+    });
+
   const setPinned: PullRequestServiceShape["setPinned"] = (input) =>
     Effect.gen(function* () {
       const project = yield* dependencies.findProject(input.projectId);
@@ -263,5 +290,5 @@ export function makePullRequestOperations(dependencies: {
         );
     });
 
-  return { detail, diff, action, comment, setPinned, updateBranch };
+  return { detail, diff, action, comment, editTitle, setPinned, updateBranch };
 }

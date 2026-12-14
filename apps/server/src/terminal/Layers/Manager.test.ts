@@ -8,7 +8,7 @@ import {
   type TerminalOpenInput,
   type TerminalRestartInput,
 } from "@synara/contracts";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   PtySpawnError,
@@ -30,6 +30,17 @@ import {
   type ProcessChildrenSnapshotObserver,
 } from "../windowsProcessSnapshot";
 import { Effect, Encoding } from "effect";
+
+// Pass-through spies: every test runs the real snapshot captures unless it
+// replaces an implementation, which `beforeEach` restores.
+const snapshotCaptures = vi.hoisted(() => ({
+  captureLinuxProcChildrenMap: vi.fn(),
+  captureProcessChildrenMap: vi.fn(),
+}));
+vi.mock("../subprocessActivity", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../subprocessActivity")>()),
+  ...snapshotCaptures,
+}));
 
 class FakePtyProcess implements PtyProcess {
   readonly writes: string[] = [];
@@ -191,6 +202,17 @@ function multiTerminalHistoryLogPath(
 
 describe("TerminalManager", () => {
   const tempDirs: string[] = [];
+
+  beforeEach(async () => {
+    const actual =
+      await vi.importActual<typeof import("../subprocessActivity")>("../subprocessActivity");
+    snapshotCaptures.captureLinuxProcChildrenMap
+      .mockReset()
+      .mockImplementation(actual.captureLinuxProcChildrenMap);
+    snapshotCaptures.captureProcessChildrenMap
+      .mockReset()
+      .mockImplementation(actual.captureProcessChildrenMap);
+  });
 
   afterEach(() => {
     vi.useRealTimers();
@@ -594,6 +616,45 @@ describe("TerminalManager", () => {
 
     expect(process.paused).toBe(false);
     manager.dispose();
+  });
+
+  it("sends output after a quiet frame at once and coalesces the rest at most every 16ms", async () => {
+    const { manager, ptyAdapter } = makeManager(5, {
+      subprocessChecker: async () => false,
+      subprocessPollIntervalMs: 60_000,
+    });
+    const outputs: Array<{ data: string; at: number }> = [];
+    manager.on("event", (event) => {
+      if (event.type === "output") outputs.push({ data: event.data, at: performance.now() });
+    });
+    try {
+      await manager.open(openInput());
+      const pty = ptyAdapter.processes[0]!;
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+      await vi.advanceTimersByTimeAsync(100);
+
+      pty.emitData("a");
+      expect(outputs.map((output) => output.data)).toEqual(["a"]);
+
+      pty.emitData("b");
+      await vi.advanceTimersByTimeAsync(5);
+      pty.emitData("c");
+      await vi.advanceTimersByTimeAsync(10);
+      expect(outputs.map((output) => output.data)).toEqual(["a"]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(outputs.map((output) => output.data)).toEqual(["a", "bc"]);
+
+      await vi.advanceTimersByTimeAsync(4);
+      pty.emitData("d");
+      expect(outputs.map((output) => output.data)).toEqual(["a", "bc"]);
+      await vi.advanceTimersByTimeAsync(12);
+      expect(outputs.map((output) => output.data)).toEqual(["a", "bc", "d"]);
+
+      const gaps = outputs.slice(1).map((output, index) => output.at - outputs[index]!.at);
+      expect(gaps).toEqual([16, 16]);
+    } finally {
+      manager.dispose();
+    }
   });
 
   it("drains output into history without emitting output events when streamOutput is false", async () => {
@@ -1184,6 +1245,48 @@ describe("TerminalManager", () => {
     expect(reopened.history).toBe("before \u001b(Bafter\n");
 
     manager.dispose();
+  });
+
+  it("guards Linux idle-only closes with the ps snapshot and reads /proc only for polling", async () => {
+    const originalPlatform = Object.getOwnPropertyDescriptor(process, "platform")!;
+    Object.defineProperty(process, "platform", { ...originalPlatform, value: "linux" });
+    // /proc would report an idle shell; the destructive guard must not trust it.
+    snapshotCaptures.captureLinuxProcChildrenMap.mockResolvedValue(new Map());
+    snapshotCaptures.captureProcessChildrenMap.mockResolvedValue(null);
+    const { manager, ptyAdapter } = makeManager(5, { subprocessPollIntervalMs: 60_000 });
+    try {
+      const opened = await manager.open(openInput());
+      await waitFor(() => snapshotCaptures.captureLinuxProcChildrenMap.mock.calls.length === 1);
+      expect(snapshotCaptures.captureLinuxProcChildrenMap).toHaveBeenCalledWith([opened.pid]);
+      expect(snapshotCaptures.captureProcessChildrenMap).not.toHaveBeenCalled();
+
+      await expect(
+        manager.close({ threadId: "thread-1", terminalId: "default", onlyIfIdle: true }),
+      ).rejects.toThrow(/unable to verify terminal activity/i);
+      expect(snapshotCaptures.captureLinuxProcChildrenMap).toHaveBeenCalledTimes(1);
+      expect(snapshotCaptures.captureProcessChildrenMap).toHaveBeenCalledTimes(1);
+      expect(ptyAdapter.processes[0]?.killed).toBe(false);
+    } finally {
+      manager.dispose();
+      Object.defineProperty(process, "platform", originalPlatform);
+    }
+  });
+
+  it("keeps polling after a process snapshot capture throws", async () => {
+    const capture = vi
+      .fn<ProcessChildrenSnapshotObserver["capture"]>()
+      .mockRejectedValueOnce(new Error("snapshot failed"))
+      .mockResolvedValue(new Map());
+    const { manager } = makeManager(5, {
+      processSnapshotObserver: { capture, retryDelayMs: () => 0, dispose: vi.fn() },
+      subprocessPollIntervalMs: 10,
+    });
+    try {
+      await manager.open(openInput());
+      await waitFor(() => capture.mock.calls.length >= 2);
+    } finally {
+      manager.dispose();
+    }
   });
 
   it("checks current processes before an idle-only close, even without an activity event", async () => {

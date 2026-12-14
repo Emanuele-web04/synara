@@ -26,6 +26,7 @@ import { vi } from "vitest";
 import { SYNARA_CODEX_HOME_OVERLAY_DIR } from "../../codexHomePaths";
 import { CODEX_CLI_UNPARSEABLE_VERSION_MESSAGE } from "../codexCliVersion.ts";
 import { claudeIsolatedHomePath } from "../claudeEnvironment";
+import { claudeConfigDirForEnvironment } from "../claudeSessionStore";
 import { ServerConfig } from "../../config";
 import { ServerSettingsService } from "../../serverSettings";
 import { ProviderHealth } from "../Services/ProviderHealth";
@@ -2366,7 +2367,10 @@ it.layer(NodeServices.layer)("ProviderHealth", (it) => {
         "/tmp/synara-test-home",
       );
 
-      assert.strictEqual(env.HOME, "/tmp/synara-test-home/.claude-work");
+      assert.strictEqual(
+        claudeConfigDirForEnvironment(env),
+        join("/tmp/synara-test-home", ".claude-work", ".claude"),
+      );
       assert.strictEqual(env.PROVIDER_TEST_INSTANCE, "claude-work");
     });
 

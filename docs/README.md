@@ -11,6 +11,7 @@ folder keeps a small set of focused guides that stay in sync with the repository
 - [Connectors](./mcp-connectors.md) — sign in to remote MCP servers (Supabase, Linear, ...) for agents in Synara.
 - [Release process](./release.md) — release and signing setup checklist.
 - [Synara Remote](./remote.md) — the packaged Remote early-access flavor: identity, updater lane, account API and diagnostics.
+- [Linux server or VPS](./vps.md) — run agents on a server and control them from the iPhone or iPad app.
 - [Canary workflow](./canary.md) — install, update, operate, and roll back an isolated Canary build.
 - [Product end-to-end suite](./e2e-product.md) — one-command disposable stack covering sign-in, chat, steering, models, and provider recovery.
 

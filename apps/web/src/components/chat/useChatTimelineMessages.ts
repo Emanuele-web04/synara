@@ -9,6 +9,7 @@ import {
   revokeUserMessagePreviewUrls,
 } from "../ChatView.logic";
 import type { PendingAutomationConversation } from "./useChatAutomationSetup";
+type OptimisticUserMessage = ChatMessage & { queuedTurnId?: string };
 const ATTACHMENT_PREVIEW_HANDOFF_TTL_MS = 5000;
 function revokeBlobPreviewUrlsAfterPaint(previewUrls: readonly string[]): void {
   if (previewUrls.length === 0 || typeof window === "undefined") {
@@ -33,7 +34,7 @@ export function useChatTimelineMessages({
   activeThread,
   pendingAutomationConversation,
 }: ChatTimelineMessagesInput) {
-  const [optimisticUserMessages, setOptimisticUserMessages] = useState<ChatMessage[]>([]);
+  const [optimisticUserMessages, setOptimisticUserMessages] = useState<OptimisticUserMessage[]>([]);
   const optimisticUserMessagesRef = useRef(optimisticUserMessages);
   // Mirror during the commit, before events or async continuations can observe
   // the new UI with the previous render's preview URLs.

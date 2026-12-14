@@ -133,3 +133,63 @@ it("negotiates permessage-deflate with no-context-takeover and stays compatible 
 
   expect(compressed.outerWireBytes).toBeLessThan(uncompressed.outerWireBytes / 5);
 });
+
+it("frees the slot of a peer that stops answering pings and keeps one that answers", async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "synara-tunnel-heartbeat-"));
+  cleanups.push(() => fs.rm(directory, { recursive: true, force: true }));
+  const identity = await initializeRemoteTlsIdentity(
+    path.join(directory, "identity.json"),
+    "heartbeat-fixture",
+  );
+  const tunnel = new RemoteTlsServer({
+    identity,
+    accept: () => {},
+    heartbeatIntervalMs: 20,
+    maxConnections: 1,
+  });
+  cleanups.push(() => tunnel.close());
+  const listener = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  listener.on("connection", (socket) => tunnel.accept(socket));
+  cleanups.push(async () => {
+    for (const socket of listener.clients) socket.terminate();
+    await new Promise<void>((resolve) => listener.close(() => resolve()));
+  });
+  await once(listener, "listening");
+  const address = listener.address();
+  if (!address || typeof address === "string") throw new Error("Expected TCP");
+
+  const open = async (autoPong: boolean) => {
+    const outer = new WebSocket(`ws://127.0.0.1:${address.port}`);
+    cleanups.push(() => outer.terminate());
+    await once(outer, "open");
+    const secure = await connectRemoteTls(outer, remoteTlsAnchor(identity));
+    const inner = new WebSocket(`ws://host-heartbeat-fixture.synara.invalid/v2/rpc`, {
+      createConnection: () => secure,
+      perMessageDeflate: false,
+      autoPong,
+    });
+    cleanups.push(() => inner.terminate());
+    inner.on("error", () => {});
+    await once(inner, "open");
+    return { outer, inner };
+  };
+
+  // A suspended phone: the socket stays open but nothing answers.
+  const silent = await open(false);
+  expect(tunnel.connectionCount).toBe(1);
+  await vi.waitFor(
+    () => {
+      expect(silent.inner.readyState).toBe(WebSocket.CLOSED);
+      expect(tunnel.connectionCount).toBe(0);
+    },
+    { timeout: 2_000 },
+  );
+
+  // The freed slot admits the next dial, which stays up while it answers.
+  const live = await open(true);
+  let pings = 0;
+  live.inner.on("ping", () => (pings += 1));
+  await vi.waitFor(() => expect(pings).toBeGreaterThanOrEqual(4), { timeout: 2_000 });
+  expect(live.inner.readyState).toBe(WebSocket.OPEN);
+  expect(tunnel.connectionCount).toBe(1);
+});

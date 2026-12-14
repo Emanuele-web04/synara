@@ -3,6 +3,7 @@ import { Schema } from "effect";
 import { SynaraCreateThreadSpec } from "./agentGateway";
 import {
   IsoDateTime,
+  CommandId,
   MessageId,
   NonNegativeInt,
   ProjectId,
@@ -110,6 +111,16 @@ export const HubWorkRecord = Schema.Struct({
   admissionMessageId: Schema.NullOr(MessageId),
   admissionPreviousState: Schema.NullOr(HubWorkState),
   admissionPreviousSlotHeld: Schema.Boolean,
+  /** Follow-ups admitted against the same already-held worker slot. */
+  overlappingFollowups: Schema.optional(
+    Schema.Array(
+      Schema.Struct({ commandId: CommandId, messageId: MessageId, admittedAt: IsoDateTime }),
+    ),
+  ),
+  /** SynMate: when the user stopped this task (Stop, or Stop all, which also settles a task that
+   * had already ended but was not recapped yet). Its mate never recaps the run that was going
+   * then; a run its worker starts afterwards is reported as usual. Absent when never stopped. */
+  recapSettledAt: Schema.optional(IsoDateTime),
   revision: NonNegativeInt,
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,

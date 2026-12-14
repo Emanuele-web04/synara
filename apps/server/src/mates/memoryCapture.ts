@@ -2,7 +2,7 @@
 // Purpose: Automatic memory capture for mates: what the user states in a mate's chat
 //          (conventions, preferences, facts about the project or the user) is saved to the mate's
 //          memory in the background, with no tool call from the mate. Decides when a chat is due
-//          for a review (quiet for 2 minutes with 3 new user messages, or 6 at once), which
+//          for a review (quiet for 2 minutes with a preference or 3 messages, or 6 at once), which
 //          messages one review covers, and which of the model's candidates are kept: only notes
 //          that quote the user's own words, are new to the memory index and are not secrets.
 // Layer: Pure domain logic (no I/O)
@@ -100,6 +100,11 @@ export type MemoryCapturePlan =
       readonly cursor: MemoryCaptureCursor;
     };
 
+// Only accelerates the normal quote-checked review. Other languages and implicit
+// preferences still use the full batch. A cue never grants permission to save a note.
+const PREFERENCE_CUE =
+  /^(?:please |per favore )?(?:remember (?:that |for )|i (?:always )?prefer |from now on[, ]|ricorda(?:ti)? (?:che |per |di |la mia )|preferisco |da ora in poi[, ])/iu;
+
 /**
  * Whether the chat is due for a review now: MEMORY_CAPTURE_EAGER_MESSAGES new messages, or
  * MEMORY_CAPTURE_MIN_MESSAGES once the chat has been quiet (no turn running, nothing new) for
@@ -114,7 +119,13 @@ export function planMemoryCapture(input: {
 }): MemoryCapturePlan {
   const count = input.pending.length;
   const quiet = !input.turnRunning && input.nowMs - input.lastActivityMs >= MEMORY_CAPTURE_QUIET_MS;
-  if (count < MEMORY_CAPTURE_EAGER_MESSAGES && !(count >= MEMORY_CAPTURE_MIN_MESSAGES && quiet)) {
+  const dueAfterQuiet =
+    quiet &&
+    (count >= MEMORY_CAPTURE_MIN_MESSAGES ||
+      input.pending.some(
+        ({ text }) => PREFERENCE_CUE.test(text.trimStart()) && canReviewForMemory(text),
+      ));
+  if (count < MEMORY_CAPTURE_EAGER_MESSAGES && !dueAfterQuiet) {
     return { kind: "wait" };
   }
   const capped = input.pending.slice(0, MEMORY_CAPTURE_BATCH_MAX);
@@ -149,6 +160,9 @@ const comparable = (text: string) =>
 /** Strings that look like a credential: provider key prefixes or long unbroken tokens. */
 const SECRET_PATTERN =
   /\b(?:sk-[a-z0-9_-]{8,}|gh[pousr]_[a-z0-9]{8,}|xox[a-z]-[a-z0-9-]{8,}|AKIA[0-9A-Z]{12,})|[A-Za-z0-9]{32,}|password\s*[:=]|api[_ -]?key\s*[:=]|secret\s*[:=]|token\s*[:=]/i;
+
+/** Keep the same credential screen on both sides of background extraction. */
+export const canReviewForMemory = (text: string) => !SECRET_PATTERN.test(text);
 
 /** The saved note: the statement, then the user's own words it rests on. */
 export const captureNoteBody = (note: string, quote: string) =>

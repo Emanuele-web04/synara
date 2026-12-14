@@ -1,11 +1,11 @@
 import "../../index.css";
 
-import { useState } from "react";
+import { type ReactNode, Suspense, use, useState } from "react";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
-import { ChatPaneKeepAliveProvider, KeptChatPane } from "./ChatPaneKeepAlive";
+import { ChatPaneKeepAliveProvider, KeptChatPane, KeptChatPanesHold } from "./ChatPaneKeepAlive";
 
 let mounts = 0;
 
@@ -27,26 +27,44 @@ function Chat({ label }: { label: string }) {
 function Harness({
   surface = "single",
   splitThreadId = "thread-a",
+  splitReady,
 }: {
   surface?: "single" | "split" | "parked";
   splitThreadId?: string;
+  // Suspends the split surface until it settles, like the route's lazy split surface.
+  splitReady?: Promise<void>;
 }) {
   return (
     <ChatPaneKeepAliveProvider>
       {surface === "parked" ? null : surface === "split" ? (
-        <section>
-          <div>
+        <Suspense fallback={<KeptChatPanesHold />}>
+          <SplitSurface ready={splitReady}>
             <KeptChatPane slotKey="pane-1" threadId={splitThreadId}>
               <Chat label="split" />
             </KeptChatPane>
-          </div>
-        </section>
+          </SplitSurface>
+        </Suspense>
       ) : (
         <KeptChatPane slotKey="single" threadId="thread-a">
           <Chat label="single" />
         </KeptChatPane>
       )}
     </ChatPaneKeepAliveProvider>
+  );
+}
+
+function SplitSurface({
+  ready,
+  children,
+}: {
+  ready: Promise<void> | undefined;
+  children: ReactNode;
+}) {
+  if (ready) use(ready);
+  return (
+    <section>
+      <div>{children}</div>
+    </section>
   );
 }
 
@@ -156,6 +174,28 @@ describe("chat pane keep-alive", () => {
       }
     },
   );
+
+  it("keeps the pane for a replacing surface that suspends past the grace period", async () => {
+    const screen = await render(<Harness />);
+    try {
+      const before = chat();
+      let load!: () => void;
+      const splitReady = new Promise<void>((resolve) => {
+        load = resolve;
+      });
+      await screen.rerender(<Harness surface="split" splitReady={splitReady} />);
+      // Well past the grace a released pane gets without a hold. The parked pane is
+      // aria-hidden, so look it up in the DOM rather than by its accessible label.
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(document.querySelector('[aria-label="chat"]')).toBe(before);
+      load();
+      await expect.element(page.getByText("split")).toBeInTheDocument();
+      expect(chat()).toBe(before);
+      expect(page.getByLabelText("chat").all()).toHaveLength(1);
+    } finally {
+      await screen.unmount();
+    }
+  });
 
   it("mounts a fresh pane when the replacing slot shows another thread", async () => {
     const screen = await render(<Harness />);

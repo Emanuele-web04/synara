@@ -14,6 +14,8 @@ import type {
   OrchestrationCommand,
   OrchestrationEvent,
   OrchestrationReadModel,
+  ThreadId,
+  TurnId,
 } from "@synara/contracts";
 import { ServiceMap } from "effect";
 import type { Effect, Scope, Stream } from "effect";
@@ -97,6 +99,12 @@ export interface OrchestrationEngineShape {
     eventTypes?: ReadonlyArray<string>,
     limit?: number,
   ) => Stream.Stream<OrchestrationEvent, OrchestrationEventStoreError, never>;
+
+  /** Check durable rewind history before consuming turn-scoped assistant output. */
+  readonly isAssistantTurnRemoved: (
+    threadId: ThreadId,
+    turnId: TurnId,
+  ) => Effect.Effect<boolean, ProjectionRepositoryError>;
 
   /** Durable Stop evidence for an executing send whose native id may not exist yet. */
   readonly hasThreadStopAfter?: (

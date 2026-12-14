@@ -5,8 +5,15 @@ import type {
   OrchestrationThreadActivity,
   ProjectId,
   SpaceId,
+  TurnId,
 } from "@synara/contracts";
 import { OrchestrationCommand, ORCHESTRATION_WS_METHODS, ThreadId } from "@synara/contracts";
+import { collectTailTurnIds } from "@synara/shared/conversationEdit";
+import { canSessionFinishBackgroundTasks } from "@synara/shared/backgroundTasks";
+import {
+  collectArchivedWithThread,
+  isAgentCreatedChildThread,
+} from "@synara/shared/threadHierarchy";
 import { makeKeyedDrainableWorker } from "@synara/shared/KeyedDrainableWorker";
 import { SIDECHAT_INACTIVITY_EXPIRY_MS, sidechatExpiryMs } from "@synara/shared/sidechatExpiry";
 import {
@@ -41,6 +48,7 @@ import { ManagedAttachmentRepository } from "../../persistence/Services/ManagedA
 import { ManagedAttachmentRepositoryLive } from "../../persistence/Layers/ManagedAttachments.ts";
 import { ProjectionThreadMessageRepository } from "../../persistence/Services/ProjectionThreadMessages.ts";
 import { ProjectionThreadMessageRepositoryLive } from "../../persistence/Layers/ProjectionThreadMessages.ts";
+import { selectTurnRemoval, selectRevertedTurnIds } from "../../persistence/turnRemoval.ts";
 import { orchestrationMessageFromStoredMessage } from "../../persistence/projectionThreadMessageRow.ts";
 import {
   LOCAL_LOOPBACK_ATTACHMENT_PRINCIPAL,
@@ -54,6 +62,7 @@ import {
   OrchestrationCommandInternalError,
   OrchestrationCommandPreviouslyRejectedError,
   OrchestrationCommandTimeoutError,
+  OrchestrationTurnRemovedError,
   type OrchestrationDispatchError,
 } from "../Errors.ts";
 import {
@@ -823,6 +832,24 @@ const makeOrchestrationEngine = Effect.gen(function* () {
       ),
     );
 
+  // The aggregate worker serializes this lookup with rewinds. Memoize only
+  // the last turn per thread so streaming never scans history per token.
+  const lastAssistantTurn = new Map<ThreadId, { turnId: TurnId; removed: boolean }>();
+  const isAssistantTurnRemovedUnderLock = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    turnId: TurnId,
+  ) {
+    const cached = lastAssistantTurn.get(threadId);
+    if (cached?.turnId === turnId) return cached.removed;
+    const rows = yield* selectTurnRemoval(sql, threadId, turnId).pipe(
+      Effect.mapError(toPersistenceSqlError("OrchestrationEngine.isAssistantTurnRemovedUnderLock")),
+    );
+    const removed = rows.length > 0;
+    if (lastAssistantTurn.size >= 256) lastAssistantTurn.clear();
+    lastAssistantTurn.set(threadId, { turnId, removed });
+    return removed;
+  });
+
   const buildDeciderReadModel = (
     command: OrchestrationCommand,
   ): Effect.Effect<OrchestrationReadModel, OrchestrationDispatchError> => {
@@ -1444,6 +1471,24 @@ const makeOrchestrationEngine = Effect.gen(function* () {
             }
           }
 
+          if (
+            command.type === "thread.revert.complete" ||
+            command.type === "thread.conversation.rollback.complete"
+          ) {
+            // Invalidate before attempting the transaction, including uncertain commits.
+            lastAssistantTurn.delete(command.threadId);
+          } else if (
+            (command.type === "thread.message.assistant.delta" ||
+              command.type === "thread.message.assistant.complete") &&
+            command.turnId !== undefined &&
+            (yield* isAssistantTurnRemovedUnderLock(command.threadId, command.turnId))
+          ) {
+            return yield* new OrchestrationTurnRemovedError({
+              threadId: command.threadId,
+              turnId: command.turnId,
+            });
+          }
+
           let deciderReadModel = yield* buildDeciderReadModel(command);
           if (command.type === "thread.turn.start" && command.gatewayCompletionPrecondition) {
             const thread = deciderReadModel.threads.find((entry) => entry.id === command.threadId);
@@ -1476,10 +1521,44 @@ const makeOrchestrationEngine = Effect.gen(function* () {
                 goal: resolvedGoal,
               });
           }
+          let backgroundTaskThreadIds: ReadonlySet<ThreadId> | undefined;
+          if (command.type === "thread.archive" && command.includeAgentCreatedChildren) {
+            // Compacted command state omits task activities; read the same persisted
+            // thread-wide counts the client receives in its sidebar shells.
+            const candidates = collectArchivedWithThread(
+              deciderReadModel.threads,
+              command.threadId,
+              true,
+            )
+              .filter(
+                (thread) =>
+                  isAgentCreatedChildThread(thread) &&
+                  canSessionFinishBackgroundTasks(thread.session?.status),
+              )
+              .map((thread) => thread.id);
+            if (candidates.length > 0) {
+              const shells = yield* projectionSnapshotQuery
+                .getThreadShellsByIds(candidates)
+                .pipe(
+                  Effect.mapError((error) =>
+                    makeCommandInternalError(
+                      command,
+                      `Failed to verify background tasks before archiving: ${error.message}`,
+                    ),
+                  ),
+                );
+              backgroundTaskThreadIds = new Set(
+                shells
+                  .filter((thread) => (thread.pendingBackgroundTaskCount ?? 0) > 0)
+                  .map((thread) => thread.id),
+              );
+            }
+          }
           const eventBase = yield* decideOrchestrationCommand({
             command,
             readModel: deciderReadModel,
             workspacePaths: deciderWorkspacePaths,
+            backgroundTaskThreadIds,
           });
           const eventBases = Array.isArray(eventBase) ? eventBase : [eventBase];
           const transactionalCommitEffect: Effect.Effect<
@@ -1553,7 +1632,31 @@ const makeOrchestrationEngine = Effect.gen(function* () {
                   SELECT COALESCE(MAX(sequence), 0) AS sequence FROM provider_runtime_events
                 `)[0]?.sequence ?? 0)
               : undefined;
-            for (const nextEvent of eventBases) {
+            for (let nextEvent of eventBases) {
+              if (nextEvent.type === "thread.reverted") {
+                const removed = yield* selectRevertedTurnIds(sql, nextEvent.payload);
+                nextEvent = {
+                  ...nextEvent,
+                  payload: {
+                    ...nextEvent.payload,
+                    removedTurnIds: removed.map((row) => row.turnId),
+                  },
+                };
+              } else if (
+                nextEvent.type === "thread.conversation-rolled-back" &&
+                nextEvent.payload.numTurns > 0 &&
+                nextEvent.payload.removedTurnIds === undefined
+              ) {
+                // Older callers can omit the tail identities. Resolve them
+                // against the same ordered rows as the rollback projection.
+                const { threadId, messageId } = nextEvent.payload;
+                const rows = yield* messageRepository.listByThreadId({ threadId });
+                const removedTurnIds = collectTailTurnIds({
+                  messages: rows.map((row) => ({ id: row.messageId, turnId: row.turnId })),
+                  messageId,
+                });
+                nextEvent = { ...nextEvent, payload: { ...nextEvent.payload, removedTurnIds } };
+              }
               const savedEvent = yield* eventStore.append(
                 checkpointRuntimeSequence === undefined
                   ? nextEvent
@@ -2261,7 +2364,12 @@ const makeOrchestrationEngine = Effect.gen(function* () {
             });
           }),
         );
-      }),
+      }).pipe(
+        // Replay can rewrite rows while every cursor lands back where it was, so a
+        // shell snapshot memoized before or during repair (or a partial replay a
+        // failed restore left behind) must not be served or kept until it ends.
+        (repair) => projectionSnapshotQuery.withShellSnapshotMemoSuspended?.(repair) ?? repair,
+      ),
     );
 
   const repairState: OrchestrationEngineShape["repairState"] = () =>
@@ -2329,6 +2437,15 @@ const makeOrchestrationEngine = Effect.gen(function* () {
     readThreadEvents,
     readThreadEventsThrough,
     getEventHighWaterSequence,
+    isAssistantTurnRemoved: (threadId, turnId) =>
+      Effect.suspend(() => {
+        // Only populate the shared memo under the writer lock. A lookup started
+        // before a rewind must never repopulate it after invalidation.
+        const cached = lastAssistantTurn.get(threadId);
+        return cached?.turnId === turnId
+          ? Effect.succeed(cached.removed)
+          : maintenanceLock.withPermits(1)(isAssistantTurnRemovedUnderLock(threadId, turnId));
+      }),
     hasThreadStopAfter: (threadId, sequenceExclusive, turnId) =>
       eventStore.hasThreadStopAfter(threadId, sequenceExclusive, turnId),
     getThreadTitleHighWaterSequence,

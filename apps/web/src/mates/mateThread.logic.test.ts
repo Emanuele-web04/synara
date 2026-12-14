@@ -10,7 +10,8 @@ import {
 import { describe, expect, it } from "vitest";
 
 import type { ChatMessage } from "../types";
-import type { TimelineEntry, WorkLogEntry } from "../workLog";
+import { deriveWorkLogEntries, type TimelineEntry, type WorkLogEntry } from "../workLog";
+import { makeActivity } from "../storeTestFixtures";
 import {
   answeredApprovalsOf,
   buildMateThreadRows,
@@ -79,6 +80,53 @@ const task = (overrides: Partial<HubWorkItem>): HubWorkItem =>
   });
 
 describe("buildMateThreadRows", () => {
+  const artifact = {
+    format: "artifact",
+    artifactId: "a".repeat(32),
+    artifactOwnerScope: "b".repeat(64),
+    visualId: "vis_" + "1".repeat(32),
+    title: "Report",
+    height: 320,
+    sha256: "a".repeat(64),
+    byteLength: 42,
+  } as const;
+  const turnId = TurnId.makeUnsafe("publish");
+  const fence = ["```synara-visual", artifact.visualId, "```"].join("\n");
+
+  it("embeds an artifact only in its publishing reply, without a second card", () => {
+    const rows = buildMateThreadRows({
+      entries: [
+        message("u", "user", 0, fence, { turnId }),
+        work("site", 1, { turnId, inlineVisual: artifact }),
+        message("a", "assistant", 2, fence, { turnId }),
+        message("later", "assistant", 3, fence, { turnId: TurnId.makeUnsafe("other") }),
+      ],
+      tasks: [],
+    });
+    expect(rows.filter((row) => row.kind === "artifact")).toHaveLength(0);
+    expect(rows.filter((row) => row.kind === "message").map((row) => row.artifacts)).toEqual([
+      undefined,
+      [artifact],
+      undefined,
+    ]);
+  });
+
+  it("keeps a settled artifact without a fence and waits for a running turn's reply", () => {
+    const entries = [
+      work("site", 1, { turnId, inlineVisual: artifact }),
+      work("tool", 2, {}),
+      message("a", "assistant", 3, "Ready", { turnId }),
+    ];
+    expect(
+      buildMateThreadRows({ entries, tasks: [], activeTurnId: turnId }).map((row) => row.kind),
+    ).toEqual(["separator", "message"]);
+    expect(buildMateThreadRows({ entries, tasks: [] }).map((row) => row.kind)).toEqual([
+      "separator",
+      "artifact",
+      "message",
+    ]);
+  });
+
   it("opens with a date, groups each side within five minutes and splits after an hour", () => {
     const rows = buildMateThreadRows({
       entries: [
@@ -273,6 +321,40 @@ describe("buildMateThreadRows", () => {
 });
 
 describe("latestStep and replyStreaming", () => {
+  it("uses structured read and search updates before the provider sends a result", () => {
+    const turn = TurnId.makeUnsafe("live");
+    const inspect = (data: OrchestrationThreadActivity["payload"]) => {
+      const event = makeActivity({
+        id: "call",
+        kind: "tool.updated",
+        tone: "tool",
+        turnId: turn,
+        createdAt: at(1),
+        payload: { itemType: "dynamic_tool_call", status: "inProgress", data },
+      });
+      const log = deriveWorkLogEntries([event], turn, {
+        activeTurnId: turn,
+        latestTurnState: "running",
+      });
+      const entries = log.map((entry) => work(entry.id, 1, entry));
+      return mateTyping({
+        running: true,
+        activeTurnId: turn,
+        messages: [],
+        entries,
+        work: log,
+        rows: [],
+      });
+    };
+    expect(inspect({ kind: "read", locations: [{ path: "src/preferences.ts" }] })).toMatchObject({
+      step: "Reading preferences.ts",
+      activity: { status: "running" },
+    });
+    expect(inspect({ kind: "search", rawInput: { pattern: "theme" } }).step).toBe(
+      "Searching for “theme”",
+    );
+  });
+
   it("words the newest tool step of the running turn, skipping bookkeeping and thinking", () => {
     const turn = TurnId.makeUnsafe("t1");
     const entries = [
@@ -426,6 +508,21 @@ describe("mateTyping", () => {
     expect(typing({ messages: [prompt], work: [thinking] })).toEqual({
       answering: false,
       step: null,
+    });
+  });
+
+  it("does not replay the previous tool when Codex has finished a message mid-turn", () => {
+    const said = message("a1", "assistant", 2, "Checking Atlas", { turnId: turn });
+    const previous = { ...toolCall, toolStatus: "completed" as const };
+    expect(typing({ messages: [prompt, said], work: [previous] })).toEqual({
+      answering: true,
+      step: null,
+      continuing: true,
+    });
+    const next = { ...toolCall, id: "next", createdAt: at(3), command: "npm test" };
+    expect(typing({ messages: [prompt, said], work: [previous, next] })).toEqual({
+      answering: true,
+      step: "Running the tests",
     });
   });
 

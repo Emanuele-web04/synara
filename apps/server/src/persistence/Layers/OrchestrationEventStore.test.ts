@@ -43,6 +43,38 @@ const providerInstanceSettingsLayer = it.layer(
 );
 
 layer("OrchestrationEventStore", (it) => {
+  it.effect("rejects a shell cursor when a purge removes the journal tail or leaves a hole", () =>
+    Effect.gen(function* () {
+      const store = yield* OrchestrationEventStore;
+      const sql = yield* SqlClient.SqlClient;
+      const threadId = ThreadId.makeUnsafe("shell-resume-test");
+      const at = "2026-10-31T19:30:00.000Z";
+      const append = () =>
+        store.append({
+          type: "thread.unarchived",
+          eventId: EventId.makeUnsafe(crypto.randomUUID()),
+          aggregateKind: "thread",
+          aggregateId: threadId,
+          occurredAt: at,
+          commandId: CommandId.makeUnsafe(crypto.randomUUID()),
+          causationEventId: null,
+          correlationId: null,
+          metadata: {},
+          payload: { threadId, updatedAt: at },
+        });
+      const cursor = (yield* append()).sequence;
+      const removed = (yield* append()).sequence;
+      assert.isTrue(yield* store.hasCompleteShellReplaySuffix(cursor, 1));
+      assert.isFalse(yield* store.hasCompleteShellReplaySuffix(cursor, 0));
+      yield* sql`DELETE FROM orchestration_events WHERE sequence = ${removed}`;
+      assert.equal(yield* store.getHighWaterSequence(), cursor);
+      assert.isFalse(yield* store.hasCompleteShellReplaySuffix(cursor, 128));
+      const newHead = (yield* append()).sequence;
+      assert.isFalse(yield* store.hasCompleteShellReplaySuffix(cursor, 128));
+      assert.isTrue(yield* store.hasCompleteShellReplaySuffix(newHead, 128));
+    }),
+  );
+
   it.effect("finds only this thread's Stops strictly after the source admission sequence", () =>
     Effect.gen(function* () {
       const store = yield* OrchestrationEventStore;

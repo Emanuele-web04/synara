@@ -2391,4 +2391,50 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice A host account API", () => {
       expect(row?.discoverable).toBe(true);
     });
   });
+
+  describe("11. multi-host batch grants", () => {
+    it("issues per-host grants and endpoints in one call while isolating missing hosts", async () => {
+      const { app } = buildApp();
+      const owner = await signIn();
+      const device = await registerDevice(app, owner);
+      const first = await linkHost(app, owner, { environmentId: randomUUID() });
+      const second = await linkHost(app, owner, { environmentId: randomUUID() });
+      const missingId = randomUUID();
+
+      const response = await app.request("/api/v1/hosts/grants", {
+        method: "POST",
+        headers: authHeaders(owner.token),
+        body: JSON.stringify({
+          deviceJkt: device.jkt,
+          hostIds: [first.id, second.id, missingId],
+        }),
+      });
+      expect(response.status).toBe(200);
+      const body = (await response.json()) as {
+        results: Record<
+          string,
+          | {
+              ok: true;
+              grant: string;
+              environmentId: string;
+              endpoints: Array<{ transport: string; url: string }>;
+            }
+          | { ok: false; status: number; error: string }
+        >;
+      };
+      expect(body.results[first.id]).toMatchObject({
+        ok: true,
+        environmentId: first.environmentId,
+      });
+      expect(body.results[second.id]).toMatchObject({
+        ok: true,
+        environmentId: second.environmentId,
+      });
+      expect(body.results[missingId]).toEqual({
+        ok: false,
+        status: 404,
+        error: "host_not_found",
+      });
+    });
+  });
 });

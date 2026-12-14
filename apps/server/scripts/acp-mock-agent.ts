@@ -48,6 +48,9 @@ const loadReplayDelaysMs = (process.env.SYNARA_ACP_LOAD_REPLAY_DELAYS_MS ?? "")
 const rejectPromptDuringLoadReplay =
   process.env.SYNARA_ACP_REJECT_PROMPT_DURING_LOAD_REPLAY === "1";
 const rejectForkDuringLoadReplay = process.env.SYNARA_ACP_REJECT_FORK_DURING_LOAD_REPLAY === "1";
+// Sent after the last replay update, once the mock stops rejecting requests.
+// A client that has received it knows the replay is over without timing it.
+const loadReplayDoneMarker = process.env.SYNARA_ACP_LOAD_REPLAY_DONE_MARKER?.trim();
 const loadReplayModeId = process.env.SYNARA_ACP_LOAD_REPLAY_MODE_ID?.trim();
 const loadReplayAvailableCommands = process.env.SYNARA_ACP_LOAD_REPLAY_AVAILABLE_COMMANDS === "1";
 const modeConfigId = process.env.SYNARA_ACP_MODE_CONFIG_ID || "mode";
@@ -301,6 +304,16 @@ function scheduleLoadReplayUpdates(
           .pipe(Effect.andThen(modeUpdate), Effect.andThen(commandsUpdate)),
       ).finally(() => {
         pendingLoadReplayUpdates -= 1;
+        if (pendingLoadReplayUpdates > 0 || !loadReplayDoneMarker) return;
+        void runEffect(
+          client.sessionUpdate({
+            sessionId: requestedSessionId,
+            update: {
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: loadReplayDoneMarker },
+            },
+          }),
+        );
       });
     }, delayMs);
   });

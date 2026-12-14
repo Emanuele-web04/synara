@@ -3,7 +3,7 @@
 //          delegations between mates with provenance and settlement, cards, merge proof and the
 //          global Stop. Built on ProjectAgentService (the Hub engine).
 // Layer: Server domain service
-// See: docs/plans/mates.md
+// See: docs/mates.md
 
 import type {
   ApprovalRequestId,
@@ -55,6 +55,9 @@ export class MateServiceError extends Schema.TaggedErrorClass<MateServiceError>(
       "conflict",
       "limit",
       "subscription-required",
+      "sign-in-required",
+      "billing-pending",
+      "billing-unavailable",
       "unavailable",
       "storage",
     ]),
@@ -136,7 +139,34 @@ export interface MateServiceShape {
     readonly threadId: ThreadId;
     readonly messageId: string;
   }) => Effect.Effect<string, never>;
+  /** Request the existing PR approval in the task owner's chat. Never pushes or merges. */
+  readonly requestTaskPr: (input: {
+    readonly assertActive: () => Effect.Effect<void, unknown>;
+    readonly caller: MateCaller;
+    readonly threadId: ThreadId;
+  }) => Effect.Effect<
+    | { readonly status: "linked"; readonly url: string; readonly state: string }
+    | { readonly status: "awaiting-approval"; readonly mateName: string; readonly branch: string },
+    MateServiceError
+  >;
   readonly roster: () => Effect.Effect<readonly Mate[], MateServiceError>;
+  /** Inspect the registered checkout of one linked project using local metadata only. */
+  readonly workspaceForCaller: (input: {
+    readonly caller: MateCaller;
+    readonly projectId: ProjectId;
+  }) => Effect.Effect<
+    {
+      readonly projectId: ProjectId;
+      readonly workspaceRoot: string;
+      readonly isRepo: boolean;
+      readonly branch: string | null;
+      readonly dirty: boolean;
+      readonly upstream: string | null;
+      readonly hasRemote: boolean;
+      readonly activeWorkerCount: number;
+    },
+    MateServiceError
+  >;
   /**
    * Hands work to another mate: the brief goes to the target's chat as a message and starts its
    * turn, and the target starts the work itself (a target that asks before starting shows the
@@ -160,7 +190,14 @@ export interface MateServiceShape {
     readonly caller: MateCaller;
     readonly draft: MateDraft;
     readonly reason?: string;
-  }) => Effect.Effect<{ readonly cardId: string }, MateServiceError>;
+  }) => Effect.Effect<
+    {
+      readonly cardId: string;
+      /** A mate with the draft's name already exists, so accepting would add a second one. */
+      readonly existingMate?: { readonly id: ProjectId; readonly name: string };
+    },
+    MateServiceError
+  >;
   readonly suggestForCaller: (input: {
     readonly caller: MateCaller;
     readonly projectId: ProjectId;
@@ -202,8 +239,8 @@ export interface MateServiceShape {
     messageId: string,
   ) => Effect.Effect<readonly HubWorkSourceMessage[] | null, MateServiceError>;
   /**
-   * SynMate's hint after starting tasks of its own: the mates that own those projects, so it
-   * hands such work to them next time; null when none does or the caller is not SynMate.
+   * SynMate's hint after starting tasks of its own: the mates that own those projects, for
+   * possible independent work; null when none does or the caller is not SynMate.
    */
   readonly ownerNote: (input: {
     readonly callerThreadId: ThreadId;
@@ -223,6 +260,8 @@ export interface MateServiceShape {
   }) => Effect.Effect<string | null, never>;
 
   // ── Reactor API ──────────────────────────────────────────────────
+  /** Whether this host has at least one mate profile and active Mates access for periodic sweeps. */
+  readonly hasActiveProfiles: () => Effect.Effect<boolean, never>;
   readonly evaluateDelegations: (reason: {
     readonly threadId?: ThreadId;
   }) => Effect.Effect<void, never>;
@@ -263,6 +302,7 @@ export interface MateServiceShape {
   }) => Effect.Effect<void, never>;
   /** An approval request was answered or went away; it is forgotten. */
   readonly noteApprovalResolved: (input: {
+    readonly declinedTurnId?: TurnId;
     readonly threadId: ThreadId;
     readonly requestId: string;
   }) => Effect.Effect<void, never>;

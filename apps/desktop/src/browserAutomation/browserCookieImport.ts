@@ -6,6 +6,14 @@ import { synaraHostTarget } from "./betterwrightHostTarget";
 
 const SOURCES = new Set(["chrome", "safari", "edge"]);
 
+function cookieImportPlatform() {
+  return process.platform === "darwin"
+    ? "macos"
+    : process.platform === "win32"
+      ? "windows"
+      : "linux";
+}
+
 // Lazily load the full betterwright package only when a user invokes cookie import.
 function loadBetterwright() {
   return import("betterwright");
@@ -98,7 +106,11 @@ export class BrowserCookieImport {
       runtime.webContents.on("did-start-navigation", navigation);
       const destroyed = () => stop(true);
       runtime.webContents.once("destroyed", destroyed);
-      const timeout = setTimeout(() => stop(true), 60_000);
+      let ownerTimedOut = false;
+      const timeout = setTimeout(() => {
+        ownerTimedOut = true;
+        stop(true);
+      }, 60_000);
       try {
         await assertTarget();
         interrupt.signal.throwIfAborted();
@@ -147,12 +159,7 @@ export class BrowserCookieImport {
           return {
             ok: false,
             code,
-            platform:
-              process.platform === "darwin"
-                ? "macos"
-                : process.platform === "win32"
-                  ? "windows"
-                  : "linux",
+            platform: cookieImportPlatform(),
             ...(stage ? { stage } : {}),
           };
         }
@@ -167,12 +174,7 @@ export class BrowserCookieImport {
           return {
             ok: false,
             code: "persistence_failed",
-            platform:
-              process.platform === "darwin"
-                ? "macos"
-                : process.platform === "win32"
-                  ? "windows"
-                  : "linux",
+            platform: cookieImportPlatform(),
           };
         }
         interrupt.signal.throwIfAborted();
@@ -182,6 +184,11 @@ export class BrowserCookieImport {
           skipped: result.skipped,
           warnings: (result.warnings ?? []).map(({ code, count }) => ({ code, count })),
         };
+      } catch (error) {
+        if (ownerTimedOut) {
+          return { ok: false, code: "timed_out", platform: cookieImportPlatform() };
+        }
+        throw error;
       } finally {
         clearTimeout(timeout);
         runtime.webContents.removeListener("did-start-navigation", navigation);

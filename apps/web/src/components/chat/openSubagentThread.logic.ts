@@ -45,6 +45,7 @@ export function resolveSubagentOpenPlan(input: {
   hostThreadId: ThreadId | null;
   /** The split view on screen, if any. */
   splitView: SplitView | null;
+  hubMemberIds?: ReadonlySet<ThreadId> | undefined;
   readThread: (threadId: ThreadId) => SubagentOpenThreadInfo | null;
 }): SubagentOpenPlan {
   const { targetThreadId, hostThreadId, splitView, readThread } = input;
@@ -61,14 +62,20 @@ export function resolveSubagentOpenPlan(input: {
   }
 
   const target = readThread(targetThreadId);
+  // Hub members can live in another repository and need not be subagents.
+  // Never repurpose an unrelated split pane as a Hub detail.
+  const hubMember = input.hubMemberIds?.has(targetThreadId) === true;
+  if (input.hubMemberIds && !hubMember) return navigate;
   // Only subagents open beside their launcher; the parent row, links and other
   // threads keep the usual navigation.
-  if (!target?.parentThreadId) return navigate;
-  const isSubagent = (threadId: ThreadId | null) =>
-    threadId !== null && Boolean(readThread(threadId)?.parentThreadId);
+  if (!target || (!hubMember && !target.parentThreadId)) return navigate;
+  const isDetail = (threadId: ThreadId | null) =>
+    threadId !== null &&
+    (input.hubMemberIds?.has(threadId) ?? Boolean(readThread(threadId)?.parentThreadId));
   // Opened from the chat that launched it: that chat must stay on screen beside it.
   const hostLaunchedTarget =
-    hostThreadId !== null && (target.sourceThreadId ?? target.parentThreadId) === hostThreadId;
+    hostThreadId !== null &&
+    (hubMember || (target.sourceThreadId ?? target.parentThreadId) === hostThreadId);
 
   if (splitView) {
     const hostLeaf = leaves.find((leaf) => leaf.threadId === hostThreadId) ?? null;
@@ -76,8 +83,8 @@ export function resolveSubagentOpenPlan(input: {
     // A subagent pane opening a sibling (from its dock list) is itself the slot, but
     // never when it launched the target.
     const subagentLeaf =
-      (hostLeaf && !hostLaunchedTarget && isSubagent(hostLeaf.threadId) ? hostLeaf : null) ??
-      leaves.find((leaf) => leaf !== hostLeaf && isSubagent(leaf.threadId)) ??
+      (hostLeaf && !hostLaunchedTarget && isDetail(hostLeaf.threadId) ? hostLeaf : null) ??
+      leaves.find((leaf) => leaf !== hostLeaf && isDetail(leaf.threadId)) ??
       null;
     if (subagentLeaf) {
       return {
@@ -107,7 +114,7 @@ export function resolveSubagentOpenPlan(input: {
     // below the launcher. A root chat with a single neighbor uses that pane.
     if (
       hostLaunchedTarget &&
-      (isSubagent(hostLeaf.threadId) || sibling?.kind === "split") &&
+      (isDetail(hostLeaf.threadId) || sibling?.kind === "split") &&
       canSubdividePane(splitView.root, hostLeaf.id, "vertical")
     ) {
       return {
@@ -120,7 +127,7 @@ export function resolveSubagentOpenPlan(input: {
     }
     // No room for another column: the pane beside the launcher takes the subagent,
     // so the launcher itself always stays on screen.
-    if (sibling?.kind === "leaf") {
+    if (!hubMember && sibling?.kind === "leaf") {
       return {
         kind: "replace-pane",
         splitViewId: splitView.id,

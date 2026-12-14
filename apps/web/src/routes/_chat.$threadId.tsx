@@ -23,7 +23,7 @@ import { isSplitRoute } from "../splitViewRoute";
 import { selectSplitView, useSplitViewStore } from "../splitViewStore";
 import { useStore } from "../store";
 import { createThreadExistsSelector, createThreadProjectIdSelector } from "../storeSelectors";
-import { ChatPaneKeepAliveProvider } from "../components/chat/ChatPaneKeepAlive";
+import { ChatPaneKeepAliveProvider, KeptChatPanesHold } from "../components/chat/ChatPaneKeepAlive";
 import { SingleChatSurface } from "../components/chat/SingleChatSurface";
 import { resolveSingleProjectId } from "./-chatThreadRoute.logic";
 
@@ -222,7 +222,7 @@ function ChatThreadRouteContent() {
 
   if (splitView && search.splitViewId) {
     return (
-      <Suspense fallback={null}>
+      <Suspense fallback={<KeptChatPanesHold />}>
         <SplitChatSurface splitViewId={search.splitViewId} routeThreadId={threadId} />
       </Suspense>
     );

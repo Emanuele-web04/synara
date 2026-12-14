@@ -533,7 +533,12 @@ export function makeRemoteAccessManagement(
               account.hostId,
               bundle,
             );
-            return { kind: "pairing-code", ...code, rootFingerprint: bundle.rootFingerprint };
+            return {
+              kind: "pairing-code",
+              ...code,
+              rootFingerprint: bundle.rootFingerprint,
+              accountAuthority: scope.accountAuthority,
+            };
           } catch (error) {
             await Effect.runPromise(
               options.control.remotePairing.revoke(scope, invitation.inviteId),

@@ -38,7 +38,13 @@ import { parseGitHubRepositoryNameWithOwnerFromRemoteUrl } from "@synara/shared/
 import { isWorkspaceRelativePathSafe } from "@synara/shared/path";
 import { decodeJsonResult } from "@synara/shared/schemaJson";
 
-import { GitCheckoutDirtyWorktreeError, GitCommandError } from "../Errors.ts";
+import {
+  GIT_ENGLISH_MESSAGES_ENV,
+  GitCheckoutDirtyWorktreeError,
+  GitCommandError,
+  isMissingGitCwdError,
+  isNotAGitRepositoryResult,
+} from "../Errors.ts";
 import { parseGitBlamePorcelain } from "../gitBlameParsing.ts";
 import {
   cloneWorktreeDependencies,
@@ -82,7 +88,7 @@ const STATUS_UPSTREAM_REFRESH_FAILURE_INTERVAL_MAX = Duration.seconds(300);
 // latency). Align with the success refresh interval.
 const STATUS_UPSTREAM_REFRESH_TIMEOUT = Duration.seconds(15);
 const STATUS_UPSTREAM_REFRESH_CACHE_CAPACITY = 2_048;
-type StatusUpstreamRefreshResult = "refreshed" | "failed" | "skipped";
+type StatusUpstreamRefreshResult = "refreshed" | "failed" | "skipped" | "missing-remote";
 
 interface StatusUpstreamRefreshCacheKeyFields {
   readonly cwd: string;
@@ -110,7 +116,7 @@ export function makeStatusUpstreamRefreshCacheTimeToLive() {
     ): Duration.Duration {
       const mapKey = statusUpstreamRefreshBackoffMapKey(key);
       if (Exit.isSuccess(exit) && exit.value === "skipped") return Duration.seconds(1);
-      if (Exit.isSuccess(exit) && exit.value === "refreshed") {
+      if (Exit.isSuccess(exit) && (exit.value === "refreshed" || exit.value === "missing-remote")) {
         consecutiveFailures.delete(mapKey);
         return STATUS_UPSTREAM_REFRESH_INTERVAL;
       }
@@ -483,16 +489,6 @@ function deriveLocalBranchNameFromRemoteRef(branchName: string): string | null {
 
 function commandLabel(args: readonly string[]): string {
   return `git ${args.join(" ")}`;
-}
-
-function isMissingGitCwdError(error: GitCommandError): boolean {
-  const normalized = `${error.detail}\n${error.message}`.toLowerCase();
-  return (
-    normalized.includes("no such file or directory") ||
-    normalized.includes("notfound: filesystem.access") ||
-    normalized.includes("enoent") ||
-    normalized.includes("not a directory")
-  );
 }
 
 function parseDefaultBranchFromRemoteHeadRef(value: string, remoteName: string): string | null {
@@ -1368,6 +1364,40 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
         };
       });
 
+    // `git remote get-url` exits 2 for a remote that is not configured, which is
+    // the only answer that proves a remote is gone. Any other failure proves
+    // nothing, so callers must treat "unknown" as "still there".
+    // "wait" queues for a Git read slot. "skip-when-busy" answers "unknown" while
+    // the slots are busy, which only a background refresh can afford: a caller
+    // that picks a remote from the answer would treat a busy Git as "origin".
+    const remotePresence = (
+      cwd: string,
+      remoteName: string,
+      operation: string,
+      admission: "wait" | "skip-when-busy",
+    ): Effect.Effect<"present" | "missing" | "unknown", GitCommandError> => {
+      const input = {
+        operation,
+        cwd,
+        args: ["remote", "get-url", "--", remoteName],
+        allowNonZeroExit: true,
+        timeoutMs: 5_000,
+      } satisfies ExecuteGitInput;
+      return (
+        admission === "wait" ? execute(input).pipe(Effect.map(Option.some)) : tryExecute(input)
+      ).pipe(
+        Effect.map((result) =>
+          Option.isNone(result)
+            ? ("unknown" as const)
+            : result.value.code === 0
+              ? ("present" as const)
+              : result.value.code === 2
+                ? ("missing" as const)
+                : ("unknown" as const),
+        ),
+      );
+    };
+
     const fetchUpstreamRefForStatus = (
       cwd: string,
       upstream: { upstreamRef: string; remoteName: string; upstreamBranch: string },
@@ -1411,10 +1441,17 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
     const statusUpstreamRefreshCache = yield* Cache.makeWith({
       capacity: STATUS_UPSTREAM_REFRESH_CACHE_CAPACITY,
       lookup: (cacheKey: StatusUpstreamRefreshCacheKey) =>
-        fetchUpstreamRefForStatus(cacheKey.cwd, {
-          upstreamRef: cacheKey.upstreamRef,
-          remoteName: cacheKey.remoteName,
-          upstreamBranch: cacheKey.upstreamBranch,
+        Effect.gen(function* () {
+          // An upstream can still resolve from tracking configuration after its
+          // remote is removed. A gone remote is configuration, not a failure.
+          const presence = yield* remotePresence(
+            cacheKey.cwd,
+            cacheKey.remoteName,
+            "GitCore.checkStatusUpstreamRemote",
+            "skip-when-busy",
+          );
+          if (presence === "missing") return "missing-remote" as const;
+          return yield* fetchUpstreamRefForStatus(cacheKey.cwd, cacheKey);
         }).pipe(
           Effect.catch((cause) => {
             const failures = upstreamRefreshPolicy.getFailureCount(cacheKey);
@@ -1497,10 +1534,12 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
         },
       ).pipe(Effect.map((result) => result.code === 0));
 
+    // Only a proven absence may read as "no origin": an unanswered probe must
+    // never promote another remote, because callers then target it for fetch.
     const originRemoteExists = (cwd: string): Effect.Effect<boolean, GitCommandError> =>
-      executeGit("GitCore.originRemoteExists", cwd, ["remote", "get-url", "origin"], {
-        allowNonZeroExit: true,
-      }).pipe(Effect.map((result) => result.code === 0));
+      remotePresence(cwd, "origin", "GitCore.originRemoteExists", "wait").pipe(
+        Effect.map((presence) => presence !== "missing"),
+      );
 
     const listRemoteNames = (cwd: string): Effect.Effect<ReadonlyArray<string>, GitCommandError> =>
       runGitStdout("GitCore.listRemoteNames", cwd, ["remote"]).pipe(
@@ -1714,15 +1753,14 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
         const isInsideWorkTree = yield* executeGit(operation, cwd, args, {
           allowNonZeroExit: true,
           timeoutMs: 5_000,
+          // Matched against Git's English fatal line below.
+          env: GIT_ENGLISH_MESSAGES_ENV,
         }).pipe(
           Effect.flatMap((result) => {
             if (result.code === 0) {
               return Effect.succeed(result.stdout.trim() === "true");
             }
-            if (
-              result.code === 128 &&
-              result.stderr.toLowerCase().includes("not a git repository")
-            ) {
+            if (isNotAGitRepositoryResult(result)) {
               return Effect.succeed(false);
             }
             return Effect.fail(
@@ -3204,7 +3242,9 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
 
     const pullCurrentBranch: GitCoreShape["pullCurrentBranch"] = (cwd) =>
       Effect.gen(function* () {
-        const details = yield* statusDetails(cwd);
+        // Pull already refreshes its upstream. An extra fetch would compete
+        // with the pull to update the same remote-tracking ref.
+        const details = yield* readStatusDetails(cwd, false);
         const branch = details.branch;
         if (!branch) {
           return yield* createGitCommandError(
@@ -3251,7 +3291,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
           true,
         ).pipe(Effect.map((stdout) => stdout.trim()));
 
-        const refreshed = yield* statusDetails(cwd);
+        const refreshed = yield* readStatusDetails(cwd, false);
         return {
           status: beforeSha.length > 0 && beforeSha === afterSha ? "skipped_up_to_date" : "pulled",
           branch,
@@ -3302,6 +3342,8 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
           {
             timeoutMs: 10_000,
             allowNonZeroExit: true,
+            // Matched against Git's English fatal line below.
+            env: GIT_ENGLISH_MESSAGES_ENV,
           },
         ).pipe(
           Effect.catchIf(isMissingGitCwdError, () =>
@@ -3315,7 +3357,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
 
         if (localBranchResult.code !== 0) {
           const stderr = localBranchResult.stderr.trim();
-          if (stderr.toLowerCase().includes("not a git repository")) {
+          if (isNotAGitRepositoryResult(localBranchResult)) {
             return { branches: [], isRepo: false, hasOriginRemote: false };
           }
           return yield* createGitCommandError(

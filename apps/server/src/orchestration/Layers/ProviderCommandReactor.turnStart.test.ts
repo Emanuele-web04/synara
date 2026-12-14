@@ -250,14 +250,15 @@ describe("ProviderCommandReactor", () => {
             createdAt,
           }),
         );
-        if (stale) {
-          await waitFor(() => harness.steerTurn.mock.calls.length === 1);
-          expect(harness.startSession).not.toHaveBeenCalled();
-          expect(harness.interruptTurn).not.toHaveBeenCalled();
-        } else {
-          await waitFor(() => harness.interruptTurn.mock.calls.length === 1);
-          expect(harness.steerTurn).not.toHaveBeenCalled();
-          expect(harness.sendTurn).not.toHaveBeenCalled();
+        // Switching chat-mode Computer on never interrupts a live turn: the
+        // steer rides it with the current catalog either way.
+        await waitFor(() => harness.steerTurn.mock.calls.length === 1);
+        await harness.drain();
+        expect(harness.startSession).not.toHaveBeenCalled();
+        expect(harness.interruptTurn).not.toHaveBeenCalled();
+        expect(harness.sendTurn).not.toHaveBeenCalled();
+        if (!stale) {
+          // The next turn boundary installs the Computer catalog.
           harness.setRuntimeSessionTurnState({ threadId, status: "ready" });
           await harness.emitRuntimeEvent({
             type: "turn.completed",
@@ -269,6 +270,25 @@ describe("ProviderCommandReactor", () => {
             payload: { state: "completed" },
             providerRefs: {},
           } as ProviderRuntimeEvent);
+          await harness.drain();
+          await Effect.runPromise(
+            harness.engine.dispatch({
+              type: "thread.turn.start",
+              commandId: CommandId.makeUnsafe("coding-next-turn"),
+              threadId,
+              message: {
+                messageId: asMessageId("coding-next-message"),
+                role: "user",
+                text: "Now check it on screen",
+                attachments: [],
+              },
+              enableComputerControl: true,
+              computerControlGeneration: 0,
+              runtimeMode: "approval-required",
+              interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+              createdAt,
+            }),
+          );
           await waitFor(() => harness.sendTurn.mock.calls.length === 1);
           expect(harness.startSession.mock.calls.at(-1)?.[1].enableComputerControl).toBe(true);
         }
@@ -1400,6 +1420,40 @@ describe("ProviderCommandReactor", () => {
       expect(skipped).toHaveLength(mode === "git-failed" ? 1 : 0);
     },
   );
+
+  it("reports a failed git probe as an unavailable baseline, not as not applicable", async () => {
+    const probeFailure = new GitCommandError({
+      operation: "CheckpointStore.isGitRepository",
+      command: "git rev-parse --is-inside-work-tree",
+      cwd: "/tmp/provider-project",
+      detail: "git rev-parse --is-inside-work-tree timed out.",
+    });
+    const harness = await createHarness({
+      checkpointStore: {
+        isGitRepository: () => Effect.fail(probeFailure),
+        captureCheckpoint: () => Effect.die("capture must not run when the probe fails"),
+      },
+      hubOutputReactor: {
+        captureBaselineBeforeTurn: () => Effect.succeed({ status: "completed" as const }),
+        cancelPendingTurnBaseline: () => Effect.void,
+      },
+    });
+    await dispatchHarnessUserTurn(harness, {
+      messageId: "git-probe-failed",
+      text: "Continue after an unreadable workspace",
+      createdAt: new Date().toISOString(),
+    });
+    await waitFor(() => harness.sendTurn.mock.calls.length === 1, 500);
+    const notices = (await readHarnessThread(harness))?.activities.filter(
+      (activity) => activity.kind === "checkpoint.baseline.skipped",
+    );
+    expect(notices).toHaveLength(1);
+    expect(notices?.[0]?.payload).toMatchObject({
+      checkpointBaseline: "unavailable",
+      studioPreparation: "completed",
+      detail: expect.stringContaining("timed out"),
+    });
+  });
 
   it.each(["git", "studio"] as const)(
     "continues after a slow %s baseline deadline only after capture cleanup",

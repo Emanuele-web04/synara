@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit && tsc -p cloudflare/tsconfig.json",
     "cf:types": "wrangler types cloudflare/worker-configuration.d.ts --include-runtime=false",
     "cf:deploy": "wrangler deploy",
+    "cf:artifacts": "wrangler deploy --config wrangler.artifacts.jsonc",
     "test": "vitest run",
     "db:generate": "drizzle-kit generate",
     "db:weekly-active": "bun run scripts/weekly-active-accounts.ts",

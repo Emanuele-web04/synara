@@ -1,5 +1,6 @@
 // FILE: MatesCards.tsx
 // Purpose: SynMate's cards in a mate's thread: choice cards (suggestions, proposals, git init,
+//          "Open a pull request for <branch> in <project>?" with Not now / Yes now buttons,
 //          "Merge PR #N into <base>?" with what its Yes did) answered through mates.cardAction
 //          (a confirmed mate proposal settles into the mate it created: its face, "<name>
 //          created", Created, Open); a hand-off as a quiet line in both mates' threads,
@@ -69,8 +70,15 @@ function MateChoiceCard({
     );
   }
   const open = chosen === null && threadId !== null;
-  const close = card.options.find((option) => option.tone === "dismiss");
-  const choices = card.options.filter((option) => option.tone !== "dismiss");
+  // A consent question (open a pull request) offers Not now as a button beside Yes now, Not now
+  // first and the primary last, as a hand-off's Start; other cards keep their dismiss as the ×.
+  const consent = isConsentCard(card);
+  const close = consent ? undefined : card.options.find((option) => option.tone === "dismiss");
+  const choices = consent
+    ? card.options.toSorted(
+        (left, right) => Number(left.tone === "primary") - Number(right.tone === "primary"),
+      )
+    : card.options.filter((option) => option.tone !== "dismiss");
   const rows: ChoiceRow[] = (open ? choices : card.options)
     .filter((option) => open || option.id === chosen?.optionId)
     .map((option) => {
@@ -126,9 +134,27 @@ function MateChoiceCard({
 
 type Translate = ReturnType<typeof useTranslation>["t"];
 
-/** A card's question and answers in the user's language where Synara knows them (a merge
- * question); else the text the server wrote. */
+/** A card that asks the user's consent to publish (push a finished task's branch and open its
+ * pull request): its two answers are buttons, Not now and Yes now. */
+function isConsentCard(card: MateCard): boolean {
+  return card.kind === "ship-pr" && card.task !== undefined;
+}
+
+/** A card's question and answers in the user's language where Synara knows them (a pull request
+ * or merge question); else the text the server wrote. */
 function choiceCardText(card: MateCard, t: Translate) {
+  const task = card.kind === "ship-pr" ? card.task : undefined;
+  if (task) {
+    return {
+      title: task.projectName
+        ? t("mates:shipCard_titleInProject", { branch: task.branch, project: task.projectName })
+        : t("mates:shipCard_title", { branch: task.branch }),
+      labels: new Map([
+        ["ship", t("mates:shipCard_yes")],
+        ["not-now", t("mates:shipCard_notNow")],
+      ]),
+    };
+  }
   const pr = card.kind === "merge-pr" ? card.pullRequest : undefined;
   if (!pr) return { title: card.title, labels: new Map<string, string>() };
   return {

@@ -19,7 +19,7 @@ import {
 import { resolveProviderSendAvailabilityWithRefresh } from "~/lib/providerAvailability";
 import { newMessageId, randomUUID } from "~/lib/utils";
 import { readNativeApi } from "~/nativeApi";
-import { resolveFollowUpDispatchMode } from "../../appSettings";
+import { cloneComposerImageAttachment } from "../../composerDraftDomain";
 import {
   stageQueuedComposerImageBlobs,
   useComposerDraftStore,
@@ -53,6 +53,7 @@ import {
   queuedChatTurnDispatchFields,
   queuedPlanFollowUpDispatchFields,
   resolveBlockedComposerSendReason,
+  resolveComposerSendDispatchMode,
   resolveEnvironmentPanelPreferenceAfterFirstSend,
   resolveQueuedTurnDispatchSettings,
   turnNeedsProviderHandoff,
@@ -98,183 +99,116 @@ function notifyBlockedComposerSend(threadId: ThreadId, reason: BlockedComposerSe
   });
 }
 
-export function useChatTurnSubmission({
-  threadId,
-  hasLiveTurn,
-  steerFollowUps: steerFollowUpsOption,
-  canSendWithProviderHandoff,
-  prepareProviderHandoffForSend,
-  lateComposerSendHandlersRef,
-  activeThread,
-  isConnecting,
-  sendPreflightInFlightRef,
-  sendInFlightRef,
-  composerReplyQuoteRef,
-  showPlanFollowUpPrompt,
-  activeProposedPlan,
-  canQueueFollowUp,
-  clearComposerInput,
-  scheduleComposerFocus,
-  activeProject,
-  threadWorkspaceCwd,
-  refreshProviderStatuses,
-  isServerThread,
-  hasNativeUserMessages,
-  chatWorkspaceRoot,
-  isHomeChatContainer,
-  isGroupContainer,
-  resolvedThreadWorktreePath,
-  resolvedThreadWorkingDirectory,
-  currentActiveGitBranch,
-  isContainerLandingProject,
-  syncServerShellSnapshot,
-  gitBranchSourceCwd,
-  setStoreThreadError,
-  queryClient,
-  isCenteredEmptyLanding,
-  setEnvironmentPanelPreferenceOpen,
-  environmentPanelPreferenceOpen,
-  setTailAnchor,
-  setThreadError,
-  setComposerHighlightedItemId,
-  setStoreThreadWorkspace,
-  createWorktreeMutation,
-  isLocalDraftThread,
-  threadNotes,
-  setSettledThreadBranchWarningDismissedThreadId,
-  setQueuedSteerGate,
-  planSidebarDismissedForTurnRef,
-  setPlanSidebarOpen,
-  settings,
-  isSendBusy,
-  worktreeSetupResolutionRef,
-  setWorktreeSetupPendingAction,
-  beginLocalDispatch,
-  clearLocalDispatchWorktreeSetup,
-  armLocalDispatchAckFallback,
-  failLocalDispatchWorktreeSetup,
-  scheduleFailedWorktreeSetupDispatchReset,
-  resetLocalDispatch,
-  isVoiceTranscribing,
-  waitForPendingComposerImages,
-  activePendingProgress,
-  activePendingUserInputKey,
-  pendingUserInputAnswersByRequestIdRef,
-  setPendingUserInputAnswersByRequestId,
-  composerEditorRef,
-  promptRef,
-  composerImages,
-  composerFiles,
-  composerAssistantSelections,
-  composerBrowserAnnotations,
-  composerFileComments,
-  composerTerminalContexts,
-  composerPastedTexts,
-  composerPullRequestContexts,
-  restoredQueuedSourceProposedPlanRef,
-  enqueueQueuedComposerTurn,
-  setComposerDraftPrompt,
-  setComposerTrigger,
-  clearProjectDraftThreadId,
-  setDraftThreadContext,
-  promptHistoryNavigationRef,
-  applyingPromptHistoryNavigationRef,
-  expectedPromptHistoryPromptRef,
-  clearComposerDraftContent,
-  setComposerDraftInteractionMode,
-  setComposerCursor,
-  setRestoredQueuedSourceProposedPlan,
-  setPrompt,
-  addComposerImagesToDraft,
-  addComposerFilesToDraft,
-  addComposerAssistantSelectionToDraft,
-  addComposerDraftBrowserAnnotations,
-  addComposerFileCommentToDraft,
-  addComposerTerminalContextsToDraft,
-  addComposerPastedTextsToDraft,
-  addComposerPullRequestContextsToDraft,
-  selectedComposerSkillsRef,
-  selectedComposerMentionsRef,
-  updateSelectedComposerSkills,
-  updateSelectedComposerMentions,
-  selectedProvider,
-  selectedModel,
-  selectedPromptEffort,
-  turnDispatchSettings,
-  computerControlChangeSequence,
-  setComposerDraftComputerControlMode,
-  pendingAutomationConversationRef,
-  setPendingAutomationConversation,
-  pendingAutomationConversation,
-  activeThreadIdRef,
-  hasLiveTurnRef,
-  automationProjects,
-  setAutomationDraftWarningContext,
-  setAutomationDraftForm,
-  setAutomationDraftWarnings,
-  setAcknowledgedAutomationWarnings,
-  setAutomationDraftOpen,
-  armTranscriptAutoFollow,
-  tailAnchorScrollInFlightRef,
-  prepareAutomationFormForCreate,
-  createAutomationFromForm,
-  providerStatuses,
-  rememberCustomBinaryPathForDispatch,
-  setOptimisticUserMessages,
-  runProjectScript,
-  persistThreadSettingsForNextTurn,
-}: ChatTurnSubmissionInput) {
+export function useChatTurnSubmission(input: ChatTurnSubmissionInput) {
+  const {
+    threadId,
+    hasLiveTurn,
+    mateFollowUpMode: mateFollowUpModeOption,
+    canSendWithProviderHandoff,
+    lateComposerSendHandlersRef,
+    activeThread,
+    isConnecting,
+    sendPreflightInFlightRef,
+    sendInFlightRef,
+    composerReplyQuoteRef,
+    showPlanFollowUpPrompt,
+    activeProposedPlan,
+    canQueueFollowUp,
+    clearComposerInput,
+    scheduleComposerFocus,
+    activeProject,
+    threadWorkspaceCwd,
+    refreshProviderStatuses,
+    isServerThread,
+    hasNativeUserMessages,
+    chatWorkspaceRoot,
+    isHomeChatContainer,
+    isGroupContainer,
+    resolvedThreadWorktreePath,
+    resolvedThreadWorkingDirectory,
+    currentActiveGitBranch,
+    isContainerLandingProject,
+    syncServerShellSnapshot,
+    gitBranchSourceCwd,
+    setStoreThreadError,
+    queryClient,
+    isCenteredEmptyLanding,
+    setEnvironmentPanelPreferenceOpen,
+    environmentPanelPreferenceOpen,
+    setTailAnchor,
+    setThreadError,
+    setComposerHighlightedItemId,
+    settings,
+    isVoiceTranscribing,
+    waitForPendingComposerImages,
+    turnDispatchSettings,
+    computerControlChangeSequence,
+    armTranscriptAutoFollow,
+    tailAnchorScrollInFlightRef,
+    providerStatuses,
+    setOptimisticUserMessages,
+  } = input;
+  const {
+    isAwaitingTurnStart,
+    isSendBusy,
+    worktreeSetupResolutionRef,
+    setWorktreeSetupPendingAction,
+    beginLocalDispatch,
+  } = input.localDispatchState;
+  const {
+    activePendingProgress,
+    activePendingUserInputKey,
+    pendingUserInputAnswersByRequestIdRef,
+    setPendingUserInputAnswersByRequestId,
+  } = input.pendingInteractions;
+  const {
+    composerEditorRef,
+    promptRef,
+    composerImages,
+    composerFiles,
+    composerAssistantSelections,
+    composerBrowserAnnotations,
+    composerFileComments,
+    composerTerminalContexts,
+    composerPastedTexts,
+    composerPullRequestContexts,
+    restoredQueuedSourceProposedPlanRef,
+    enqueueQueuedComposerTurn,
+    setComposerDraftPrompt,
+    setComposerTrigger,
+    clearProjectDraftThreadId,
+    setDraftThreadContext,
+    promptHistoryNavigationRef,
+    applyingPromptHistoryNavigationRef,
+    expectedPromptHistoryPromptRef,
+    clearComposerDraftContent,
+    setComposerDraftInteractionMode,
+    setComposerCursor,
+  } = input.draftState;
+  const { selectedComposerSkillsRef, selectedComposerMentionsRef } = input.composerReferences;
+  const { selectedProvider, selectedModel, selectedPromptEffort } = input.providerModels;
+  const {
+    pendingAutomationConversationRef,
+    setPendingAutomationConversation,
+    pendingAutomationConversation,
+    activeThreadIdRef,
+    hasLiveTurnRef,
+    automationProjects,
+    setAutomationDraftWarningContext,
+    setAutomationDraftForm,
+    setAutomationDraftWarnings,
+    setAcknowledgedAutomationWarnings,
+    setAutomationDraftOpen,
+  } = input.automationState;
+  const { prepareAutomationFormForCreate, createAutomationFromForm } = input.automationCreation;
   // Defaulted here, not in the parameter list: the React Compiler bails out on that pattern.
-  const steerFollowUps = steerFollowUpsOption ?? false;
+  const mateFollowUpMode = mateFollowUpModeOption ?? null;
   const anchorSentMessagesToTopRef = useRef(settings.anchorSentMessagesToTop);
   useLayoutEffect(() => {
     anchorSentMessagesToTopRef.current = settings.anchorSentMessagesToTop;
   }, [settings.anchorSentMessagesToTop]);
 
-  const executePreparedTurn = useChatTurnExecution({
-    prepareProviderHandoffForSend,
-    activeThreadIdRef,
-    isServerThread,
-    setStoreThreadWorkspace,
-    clearLocalDispatchWorktreeSetup,
-    createWorktreeMutation,
-    beginLocalDispatch,
-    isLocalDraftThread,
-    threadNotes,
-    runProjectScript,
-    persistThreadSettingsForNextTurn,
-    rememberCustomBinaryPathForDispatch,
-    computerControlChangeSequence,
-    setComposerDraftComputerControlMode,
-    setSettledThreadBranchWarningDismissedThreadId,
-    armLocalDispatchAckFallback,
-    setQueuedSteerGate,
-    threadId,
-    planSidebarDismissedForTurnRef,
-    setPlanSidebarOpen,
-    setRestoredQueuedSourceProposedPlan,
-    failLocalDispatchWorktreeSetup,
-    setOptimisticUserMessages,
-    promptRef,
-    setPrompt,
-    setComposerCursor,
-    addComposerImagesToDraft,
-    addComposerFilesToDraft,
-    addComposerAssistantSelectionToDraft,
-    addComposerDraftBrowserAnnotations,
-    addComposerFileCommentToDraft,
-    addComposerTerminalContextsToDraft,
-    addComposerPastedTextsToDraft,
-    addComposerPullRequestContextsToDraft,
-    updateSelectedComposerSkills,
-    updateSelectedComposerMentions,
-    setComposerTrigger,
-    setThreadError,
-    sendInFlightRef,
-    worktreeSetupResolutionRef,
-    scheduleFailedWorktreeSetupDispatchReset,
-    resetLocalDispatch,
-  });
+  const executePreparedTurn = useChatTurnExecution(input);
 
   const onSend = useCallback(
     async (
@@ -282,14 +216,14 @@ export function useChatTurnSubmission({
       requestedDispatchMode?: "queue" | "steer",
       queuedTurn?: QueuedComposerChatTurn,
     ): Promise<boolean> => {
-      const dispatchMode =
-        steerFollowUps && hasLiveTurn && !queuedTurn
-          ? "steer"
-          : (requestedDispatchMode ??
-            resolveFollowUpDispatchMode({
-              behavior: settings.followUpBehavior,
-              hasLiveTurn,
-            }));
+      const dispatchMode = resolveComposerSendDispatchMode({
+        mateFollowUpMode,
+        requestedDispatchMode,
+        isQueuedTurn: queuedTurn !== undefined,
+        hasLiveTurn,
+        turnStarting: isAwaitingTurnStart,
+        behavior: settings.followUpBehavior,
+      });
       e?.preventDefault();
       const api = readNativeApi();
       const lateSendHandlers = lateComposerSendHandlersRef.current;
@@ -871,18 +805,22 @@ export function useChatTurnSubmission({
           : {}),
       });
 
-      const composerImagesSnapshot = [...composerImagesForSend];
-      const composerFilesSnapshot = [...composerFilesForSend];
-      const composerAssistantSelectionsSnapshot = [...composerAssistantSelectionsForSend];
-      const composerBrowserAnnotationsSnapshot = composerBrowserAnnotationsForSend.map(
-        (annotation) => ({ ...annotation, source: { ...annotation.source } }),
-      );
-      const composerFileCommentsSnapshot = [...composerFileCommentsForSend];
-      const composerTerminalContextsSnapshot = [...sendableComposerTerminalContexts];
-      const composerPastedTextsSnapshot = [...sendableComposerPastedTexts];
-      const composerPullRequestContextsSnapshot = [...sendableComposerPullRequestContexts];
-      const composerSkillsSnapshot = [...selectedComposerSkillsForSend];
-      const composerMentionsSnapshot = [...selectedComposerMentionsForSend];
+      const content = {
+        prompt: promptForSend,
+        images: [...composerImagesForSend],
+        files: [...composerFilesForSend],
+        assistantSelections: [...composerAssistantSelectionsForSend],
+        browserAnnotations: composerBrowserAnnotationsForSend.map((annotation) => ({
+          ...annotation,
+          source: { ...annotation.source },
+        })),
+        fileComments: [...composerFileCommentsForSend],
+        terminalContexts: [...sendableComposerTerminalContexts],
+        pastedTexts: [...sendableComposerPastedTexts],
+        pullRequestContexts: [...sendableComposerPullRequestContexts],
+        skills: [...selectedComposerSkillsForSend],
+        mentions: [...selectedComposerMentionsForSend],
+      };
       // Trailing blocks are appended innermost-to-outermost: assistant selections,
       // terminal contexts, file comments, pasted text, pull request contexts, then
       // browser annotations (outermost). The display extractors unwrap them in the
@@ -892,25 +830,21 @@ export function useChatTurnSubmission({
           appendPastedTextsToPrompt(
             appendFileCommentsToPrompt(
               appendTerminalContextsToPrompt(
-                appendAssistantSelectionsToPrompt(
-                  promptForSend,
-                  composerAssistantSelectionsSnapshot,
-                ),
-                composerTerminalContextsSnapshot,
+                appendAssistantSelectionsToPrompt(promptForSend, content.assistantSelections),
+                content.terminalContexts,
               ),
-              composerFileCommentsSnapshot,
+              content.fileComments,
             ),
-            composerPastedTextsSnapshot,
+            content.pastedTexts,
           ),
-          composerPullRequestContextsSnapshot,
+          content.pullRequestContexts,
         ),
-        composerBrowserAnnotationsSnapshot,
+        content.browserAnnotations,
         messageIdForSend,
       );
       const messageCreatedAt = new Date().toISOString();
       const outgoingTextSeed =
-        messageTextForSend ||
-        (composerImagesSnapshot.length > 0 ? IMAGE_ONLY_BOOTSTRAP_PROMPT : "");
+        messageTextForSend || (content.images.length > 0 ? IMAGE_ONLY_BOOTSTRAP_PROMPT : "");
       const outgoingMessageText = formatOutgoingComposerPrompt({
         provider: selectedProviderForSend,
         model: selectedModelForSend,
@@ -928,23 +862,31 @@ export function useChatTurnSubmission({
       );
       const turnAttachmentsPromise = stageUploadComposerAttachments({
         threadId: threadIdForSend,
-        images: composerImagesSnapshot,
-        files: composerFilesSnapshot,
-        assistantSelections: composerAssistantSelectionsSnapshot,
+        images: content.images,
+        files: content.files,
+        assistantSelections: content.assistantSelections,
       });
       // Preparation may outlast a failed upload; the original promise still drives rollback.
       void turnAttachmentsPromise.catch(() => undefined);
       const optimisticAttachments = [
-        ...composerAssistantSelectionsSnapshot,
-        ...composerImagesSnapshot.map((image) => ({
-          type: "image" as const,
-          id: image.id,
-          name: image.name,
-          mimeType: image.mimeType,
-          sizeBytes: image.sizeBytes,
-          previewUrl: image.previewUrl,
-        })),
-        ...composerFilesSnapshot.map((file) => ({
+        ...content.assistantSelections,
+        ...content.images.map((image) => {
+          // The queue and the optimistic transcript have independent preview lifetimes.
+          const preview = queuedChatTurn === null ? image : cloneComposerImageAttachment(image);
+          const sharesQueuedBlob =
+            queuedChatTurn !== null &&
+            preview.previewUrl === image.previewUrl &&
+            image.previewUrl.startsWith("blob:");
+          return {
+            type: "image" as const,
+            id: image.id,
+            name: image.name,
+            mimeType: image.mimeType,
+            sizeBytes: image.sizeBytes,
+            ...(sharesQueuedBlob ? {} : { previewUrl: preview.previewUrl }),
+          };
+        }),
+        ...content.files.map((file) => ({
           type: "file" as const,
           id: file.id,
           name: file.name,
@@ -971,6 +913,7 @@ export function useChatTurnSubmission({
           role: "user",
           text: outgoingMessageText,
           dispatchMode,
+          ...(queuedChatTurn === null ? {} : { queuedTurnId: queuedChatTurn.id }),
           ...(optimisticAttachments.length > 0 ? { attachments: optimisticAttachments } : {}),
           ...(mentionedSkillsForSend.length > 0 ? { skills: mentionedSkillsForSend } : {}),
           ...(mentionedPluginMentionsForSend.length > 0
@@ -1031,7 +974,6 @@ export function useChatTurnSubmission({
         nextAssociatedWorktreeBranch,
         nextAssociatedWorktreeRef,
         turnDispatchSettings: dispatchSettings,
-        computerControlSequenceForSend,
         api,
         targetProjectCwdForSend,
         threadIdForSend,
@@ -1053,7 +995,6 @@ export function useChatTurnSubmission({
         messageCreatedAt,
         turnAttachmentsPromise,
         messageIdForSend,
-        providerOptionsForDispatchForSend,
         outgoingMessageText,
         mentionedSkillsForSend,
         mentionedPluginMentionsForSend,
@@ -1062,29 +1003,18 @@ export function useChatTurnSubmission({
         shouldResumeSettledLocalThread,
         currentActiveGitBranchForSend,
         queuedChatTurn,
-        promptForSend,
-        composerImagesSnapshot,
-        composerFilesSnapshot,
-        composerAssistantSelectionsSnapshot,
-        composerBrowserAnnotationsSnapshot,
-        composerFileCommentsSnapshot,
-        composerTerminalContextsSnapshot,
-        composerPastedTextsSnapshot,
-        composerPullRequestContextsSnapshot,
-        composerSkillsSnapshot,
-        composerMentionsSnapshot,
+        content,
       });
       // A message the user sends by hand (or steers from the queue) resumes a queue
       // paused by Stop; it goes first and the queue follows once its turn ends.
-      if (sent) {
-        resumeQueueAfterSend?.();
-      }
+      if (sent) resumeQueueAfterSend?.();
       return sent;
     },
     [
       threadId,
       hasLiveTurn,
-      steerFollowUps,
+      isAwaitingTurnStart,
+      mateFollowUpMode,
       lateComposerSendHandlersRef,
       activeThread,
       isConnecting,

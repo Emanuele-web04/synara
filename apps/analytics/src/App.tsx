@@ -146,6 +146,7 @@ export function App() {
         )}
         {route.view === "issue" && (
           <IssueDetail
+            key={route.key}
             issueKey={route.key}
             filters={filters}
             onFilterChange={setFilters}

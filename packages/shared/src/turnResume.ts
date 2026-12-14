@@ -2,6 +2,7 @@ import type { MessageId, OrchestrationLatestTurn, TurnId } from "@synara/contrac
 
 // The hidden request ID links provider checkpoint and restart recovery to the same turn.
 export const TURN_RESUME_MESSAGE_ID_PREFIX = "turn-resume:";
+export const QUIT_RESUME_INTERRUPT_COMMAND_PREFIX = "quit-resume-interrupt:";
 
 /**
  * What Resume continues after an interrupted turn:

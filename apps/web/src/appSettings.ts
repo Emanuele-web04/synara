@@ -98,9 +98,8 @@ function hasCompletedServerSettingsMigration(): boolean {
 const HUBS_RAIL_DEFAULT_MIGRATION_STORAGE_KEY = "synara:hubs-rail-default:v1";
 
 /**
- * Rewrites the stored settings once, before the app renders: every `useAppSettings` mount
- * normalizes its own copy of the stored value, so a reveal applied by one of them would be
- * written back over by the others.
+ * Reveal before the first settings read so mount-time normalization cannot write back
+ * the previous rail.
  */
 export function revealHubsRailItemOnce(storage: Storage | undefined = globalThis.localStorage) {
   try {
@@ -460,6 +459,9 @@ export const AppSettingsSchema = Schema.Struct({
   archiveDeletesOrphanedWorktree: Schema.Boolean.pipe(withDefaults(() => false)),
   // Desktop quit dialog: remember interrupted chats and continue them on the next launch.
   resumeChatsAfterQuit: Schema.Boolean.pipe(withDefaults(() => true)),
+  // Desktop quit dialog: ask before quitting while chats are running. Off means
+  // never ask, and the question itself can turn this off.
+  askBeforeQuitting: Schema.Boolean.pipe(withDefaults(() => true)),
   confirmThreadArchive: Schema.Boolean.pipe(withDefaults(() => false)),
   confirmTerminalTabClose: Schema.Boolean.pipe(withDefaults(() => true)),
   diffWordWrap: Schema.Boolean.pipe(withDefaults(() => false)),
@@ -2799,14 +2801,18 @@ export function resolveAssistantDeliveryMode(
 
 /**
  * Resolves the dispatch mode for a composer submit. The preference applies only
- * while a turn is live; Ctrl/Cmd+Enter temporarily selects the opposite mode.
+ * while a turn is live or about to start; Ctrl/Cmd+Enter temporarily selects
+ * the opposite mode. A turn this composer just sent counts as live: in the gap
+ * before it starts (or while a steer restarts it) a message would otherwise
+ * fall back to the queue and wait for the whole turn, even with steer chosen.
  */
 export function resolveFollowUpDispatchMode(input: {
   behavior: FollowUpBehavior;
   hasLiveTurn: boolean;
+  turnStarting?: boolean;
   useOppositeBehavior?: boolean;
 }): FollowUpBehavior {
-  if (!input.hasLiveTurn) {
+  if (!input.hasLiveTurn && !input.turnStarting) {
     return "queue";
   }
   if (!input.useOppositeBehavior) {
@@ -2907,8 +2913,12 @@ function resolveAppSettings(
   return settings;
 }
 
-let lastNormalizedLocalSettingsRef: AppSettings | null = null;
-let lastNormalizedMigrationCompleted: boolean | null = null;
+// Subscribers share a decoded input, but normalization always creates a new object.
+// Coalesce only this mount batch so a later mount can retry a failed storage write.
+const normalizingSettings = new WeakMap<
+  AppSettings,
+  { migrated: boolean; patch: ServerUpdateSettingsInput | null }
+>();
 // Shared seed for every hook's mutation queue, so the ref initializer does not allocate
 // a throwaway promise on each render.
 const SETTLED_SERVER_SETTINGS_MUTATION: Promise<void> = Promise.resolve();
@@ -2948,10 +2958,10 @@ export function useAppSettings() {
     }
     normalizedStoredSettingsRef.current = true;
     const migrationCompleted = hasCompletedServerSettingsMigration();
-    if (
-      lastNormalizedLocalSettingsRef === localSettings &&
-      lastNormalizedMigrationCompleted === migrationCompleted
-    ) {
+    const pending = normalizingSettings.get(localSettings);
+    if (pending && pending.migrated === migrationCompleted) {
+      // Any subscriber can receive the server settings first.
+      pendingServerSettingsMigrationPatchRef.current = pending.patch;
       return;
     }
 
@@ -2967,8 +2977,11 @@ export function useAppSettings() {
         previous,
         currentMigrationCompleted,
       );
-      lastNormalizedLocalSettingsRef = next;
-      lastNormalizedMigrationCompleted = currentMigrationCompleted;
+      normalizingSettings.set(previous, {
+        migrated: currentMigrationCompleted,
+        patch: pendingServerSettingsMigrationPatchRef.current,
+      });
+      queueMicrotask(() => normalizingSettings.delete(previous));
       return next;
     });
   }, [localSettings, setSettings]);

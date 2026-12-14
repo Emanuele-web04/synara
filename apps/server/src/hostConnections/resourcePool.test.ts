@@ -145,11 +145,12 @@ it("streams encrypted resources with client authority, stable attachment ownersh
         response.end(hash(Buffer.concat(chunks)));
         return;
       }
-      if (request.headers.range) {
+      if (request.headers.range && request.headers["if-range"] === '"fixture-video-version"') {
         response.writeHead(206, {
           "content-range": `bytes 11-99/${payload.length}`,
           "content-length": "89",
           "accept-ranges": "bytes",
+          etag: '"fixture-video-version"',
           "set-cookie": "must-not-leak=1",
         });
         response.end(payload.subarray(11, 100));
@@ -242,8 +243,13 @@ it("streams encrypted resources with client authority, stable attachment ownersh
   const downloaded = new Uint8Array(await (await fetchOwned(url())).arrayBuffer());
   expect(downloaded.length).toBe(payload.length);
   expect(hash(downloaded)).toBe(hash(payload));
-  const ranged = await fetchOwned(url(), { headers: { range: "bytes=11-99" } });
+  resource = { kind: "workspace-preview", path: "demo.mp4", cwd: "/tmp/workspace" };
+  const ranged = await fetchOwned(url(), {
+    headers: { range: "bytes=11-99", "if-range": '"fixture-video-version"' },
+  });
   expect(ranged.status).toBe(206);
+  expect(new URL(observed.at(-1)!.path, "http://127.0.0.1").pathname).toBe("/api/local-image");
+  expect(ranged.headers.get("etag")).toBe('"fixture-video-version"');
   expect(ranged.headers.get("content-range")).toBe(`bytes 11-99/${payload.length}`);
   expect(ranged.headers.get("set-cookie")).toBeNull();
   expect(Buffer.from(await ranged.arrayBuffer())).toEqual(payload.subarray(11, 100));

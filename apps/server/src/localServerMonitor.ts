@@ -90,6 +90,11 @@ const CHROMIUM_CHILD_ARGS_PATTERN =
 // (GPU)") — matched by name so they're filtered even when the full arg list is unavailable.
 const APP_HELPER_COMMAND_PATTERN = /\bhelper\s*\((?:renderer|gpu|plugin|alerts)\)/i;
 
+// Turbo in the ancestry can make a Vitest fixture look like a dev server.
+// Match the listener itself so a real Vite child or a directory named vitest survives.
+const VITEST_LISTENER_PATTERN =
+  /(?:^vitest|\/vitest\/dist\/workers\/[^/\s]+\.js|\/\.bin\/vitest(?:\.cmd)?|\/vitest\/vitest\.mjs)(?=[\s"']|$)/i;
+
 const DEV_COMMAND_LABELS = new Map<string, string>([
   ["air", "Air"],
   ["artisan", "Laravel"],
@@ -133,7 +138,10 @@ function execFileText(command: string, args: readonly string[]): Promise<string>
       [...args],
       { encoding: "utf8", maxBuffer: PROCESS_OUTPUT_MAX_BUFFER_BYTES },
       (error, stdout) => {
-        if (error) {
+        // lsof returns 1 for a batch when even one process has gone away or
+        // is inaccessible. Preserve only the cwd records it actually returned.
+        const partialCwds = command === "lsof" && args.includes("cwd") && error?.code === 1;
+        if (error && !partialCwds) {
           reject(error);
           return;
         }
@@ -145,7 +153,7 @@ function execFileText(command: string, args: readonly string[]): Promise<string>
 
 function parseLsofEndpoint(
   name: string,
-  protocol: ParsedLsofListener["protocol"],
+  wildcardFamily: ParsedLsofListener["family"],
 ): Pick<ParsedLsofListener, "host" | "port" | "family"> | null {
   const cleaned = name.replace(/\s+\(LISTEN\)$/i, "").trim();
   const bracketMatch = /^\[([^\]]+)\]:(\d+)$/.exec(cleaned);
@@ -172,16 +180,16 @@ function parseLsofEndpoint(
   return {
     host,
     port,
-    family: host.includes(":") ? "tcp6" : protocol === "tcp" && host === "*" ? "tcp" : "tcp4",
+    family: host === "*" ? wildcardFamily : host.includes(":") ? "tcp6" : "tcp4",
   };
 }
 
-// Parses `lsof -F pcPn` listener records into one row per listening address.
+// Parses `lsof -F pcftPn` listener records into one row per listening address.
 export function parseLsofTcpListenOutput(output: string): ParsedLsofListener[] {
   const listeners: ParsedLsofListener[] = [];
   let currentPid: number | null = null;
   let currentCommand = "";
-  let currentProtocol: ParsedLsofListener["protocol"] = "tcp";
+  let wildcardFamily: ParsedLsofListener["family"] = "tcp";
 
   for (const rawLine of output.split(/\r?\n/g)) {
     const line = rawLine.trim();
@@ -195,29 +203,33 @@ export function parseLsofTcpListenOutput(output: string): ParsedLsofListener[] {
       const pid = Number(value);
       currentPid = Number.isInteger(pid) && pid > 0 ? pid : null;
       currentCommand = "";
-      currentProtocol = "tcp";
+      wildcardFamily = "tcp";
       continue;
     }
     if (field === "c") {
       currentCommand = value.trim();
       continue;
     }
-    if (field === "P") {
-      currentProtocol = "tcp";
+    if (field === "f") {
+      wildcardFamily = "tcp";
+      continue;
+    }
+    if (field === "t") {
+      wildcardFamily = value === "IPv4" ? "tcp4" : value === "IPv6" ? "tcp6" : "tcp";
       continue;
     }
     if (field !== "n" || currentPid === null) {
       continue;
     }
 
-    const endpoint = parseLsofEndpoint(value, currentProtocol);
+    const endpoint = parseLsofEndpoint(value, wildcardFamily);
     if (!endpoint) {
       continue;
     }
     listeners.push({
       pid: currentPid,
       command: currentCommand || "unknown",
-      protocol: currentProtocol,
+      protocol: "tcp",
       ...endpoint,
     });
   }
@@ -808,6 +820,9 @@ function toServerProcess(
   const command = listeners[0]?.command ?? "unknown";
   const processInfo = processInfoByPid.get(pid);
   const args = processInfo?.commandLine ?? command;
+  if (VITEST_LISTENER_PATTERN.test((processInfo?.rawCommandLine ?? args).replaceAll("\\", "/"))) {
+    return null;
+  }
   const detectionArgs = processLineageCommandLines(pid, processInfoByPid) ?? args;
   const candidate = { command, args: detectionArgs, ports };
   if (isIgnoredLocalServerProcess(candidate)) {
@@ -883,7 +898,7 @@ async function readLsofListeners(): Promise<ParsedLsofListener[]> {
   if (process.platform === "win32") {
     return [];
   }
-  const output = await execFileText("lsof", ["-nP", "-iTCP", "-sTCP:LISTEN", "-F", "pcPn"]).catch(
+  const output = await execFileText("lsof", ["-nP", "-iTCP", "-sTCP:LISTEN", "-F", "pcftPn"]).catch(
     () => "",
   );
   return parseLsofTcpListenOutput(output);
@@ -961,18 +976,48 @@ export function buildLocalServerProcesses(
   );
 }
 
-export async function listLocalServers(): Promise<ServerListLocalServersResult> {
+export async function scanLocalServers(options?: {
+  requireListenerCwd: boolean;
+}): Promise<ServerLocalServerProcess[]> {
   const listeners = await readLsofListeners();
   const pids = [...new Set(listeners.map((listener) => listener.pid))];
   const processInfoByPid = await readProcessInfoWithAncestors(pids);
   // Resolve cwd across the full lineage so a generic port-holding child can fall
   // back to its dev-tool parent's directory (cwd is inherited across fork/exec).
   const cwdByPid = await readProcessCwdBatch([...new Set([...pids, ...processInfoByPid.keys()])]);
-  const servers = buildLocalServerProcesses(listeners, processInfoByPid, cwdByPid);
-  return {
-    generatedAt: new Date().toISOString(),
-    servers: await enrichLocalServerProcessesWithPageTitles(servers),
-  };
+  // An ancestor is useful for display, but cannot establish project ownership.
+  if (options?.requireListenerCwd) {
+    return buildLocalServerProcesses(
+      listeners.filter(({ pid }) => cwdByPid.has(pid)),
+      processInfoByPid,
+      cwdByPid,
+    );
+  }
+  return buildLocalServerProcesses(listeners, processInfoByPid, cwdByPid);
+}
+
+// Only share overlapping display requests. There is no timer or retained snapshot.
+let pendingList: Promise<ServerListLocalServersResult> | undefined;
+export function listLocalServers(): Promise<ServerListLocalServersResult> {
+  pendingList ??= scanLocalServers()
+    .then(async (servers) => ({
+      generatedAt: new Date().toISOString(),
+      servers: await enrichLocalServerProcessesWithPageTitles(servers),
+    }))
+    .finally(() => {
+      pendingList = undefined;
+    });
+  return pendingList;
+}
+
+// Stop needs a fresh identity check, never a pending display scan or an HTTP probe.
+export async function findLocalServerForStop(
+  input: ServerStopLocalServerInput,
+): Promise<ServerLocalServerProcess | null> {
+  const servers = await scanLocalServers();
+  return (
+    servers.find((server) => server.pid === input.pid && server.ports.includes(input.port)) ?? null
+  );
 }
 
 function isProcessAlive(pid: number): boolean {
@@ -994,11 +1039,7 @@ export async function stopLocalServer(
   prevalidatedTarget?: ServerLocalServerProcess | null,
 ): Promise<ServerStopLocalServerResult> {
   const target =
-    prevalidatedTarget !== undefined
-      ? prevalidatedTarget
-      : (await listLocalServers()).servers.find(
-          (server) => server.pid === input.pid && server.ports.includes(input.port),
-        );
+    prevalidatedTarget !== undefined ? prevalidatedTarget : await findLocalServerForStop(input);
 
   if (!target) {
     return {

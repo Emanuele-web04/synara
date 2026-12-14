@@ -1,4 +1,5 @@
 import { importedUserMessageText } from "@synara/shared/threadTranscript";
+import { QUIT_RESUME_INTERRUPT_COMMAND_PREFIX } from "@synara/shared/turnResume";
 import { isDeepStrictEqual } from "node:util";
 import type {
   OrchestrationCommand,
@@ -9,6 +10,7 @@ import type {
   OrchestrationThreadPullRequestLink,
   ProjectKind,
   ThreadGoalAchievement,
+  ThreadId,
 } from "@synara/contracts";
 import {
   ASYNC_USER_INPUT_ALREADY_ANSWERED,
@@ -31,7 +33,10 @@ import {
   deriveAssociatedWorktreeMetadataPatch,
   workspaceRootsEqual,
 } from "@synara/shared/threadWorkspace";
-import { collectSubagentDescendants } from "@synara/shared/threadHierarchy";
+import {
+  collectArchivedWithThread,
+  collectRestoredWithThread,
+} from "@synara/shared/threadHierarchy";
 import {
   findPullRequestLink,
   linkPullRequest,
@@ -703,8 +708,10 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
   command,
   readModel,
   workspacePaths,
+  backgroundTaskThreadIds,
 }: {
   readonly command: OrchestrationCommand;
+  readonly backgroundTaskThreadIds?: ReadonlySet<ThreadId> | undefined;
   readonly readModel: OrchestrationReadModel;
   /** Reserved container roots; when provided, space assignment rejects legacy chat containers. */
   readonly workspacePaths?: SpaceAssignmentWorkspacePaths | undefined;
@@ -1884,7 +1891,8 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
     }
 
     case "thread.delete": {
-      const thread = yield* requireThread({
+      const getThreadForDelete = command.requireActive ? requireThreadNotArchived : requireThread;
+      const thread = yield* getThreadForDelete({
         readModel,
         command,
         threadId: command.threadId,
@@ -1934,12 +1942,17 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
       });
       const occurredAt = nowIso();
       // Subagent threads are only reachable through their parent, so archiving a
-      // thread archives its still-active subagent subtree with it. The commanded
-      // thread goes last: the command receipt records the final event's aggregate.
-      const subagentThreadIds = collectSubagentDescendants(readModel.threads, command.threadId)
-        .filter((thread) => thread.deletedAt === null && (thread.archivedAt ?? null) === null)
-        .map((thread) => thread.id);
-      return [...subagentThreadIds, command.threadId].flatMap(
+      // thread archives its still-active subagent subtree with it. A user archive
+      // also takes the idle agent-created children the sidebar nests under it. The
+      // commanded thread goes last: the command receipt records the final event's
+      // aggregate.
+      const familyThreadIds = collectArchivedWithThread(
+        readModel.threads,
+        command.threadId,
+        command.includeAgentCreatedChildren === true,
+        backgroundTaskThreadIds,
+      ).map((thread) => thread.id);
+      return [...familyThreadIds, command.threadId].flatMap(
         (threadId): Array<Omit<OrchestrationEvent, "sequence">> => {
           const review = readModel.threads.find(
             (entry) => entry.id === threadId,
@@ -1984,12 +1997,12 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
       });
       const occurredAt = nowIso();
       // Restoring a parent brings back the subagent subtree that was archived with
-      // it. The commanded thread goes last: the command receipt records the final
-      // event's aggregate.
-      const subagentThreadIds = collectSubagentDescendants(readModel.threads, command.threadId)
-        .filter((thread) => thread.deletedAt === null && (thread.archivedAt ?? null) !== null)
-        .map((thread) => thread.id);
-      return [...subagentThreadIds, command.threadId].map(
+      // it, and the agent-created children its archive took along. The commanded
+      // thread goes last: the command receipt records the final event's aggregate.
+      const familyThreadIds = collectRestoredWithThread(readModel.threads, command.threadId).map(
+        (thread) => thread.id,
+      );
+      return [...familyThreadIds, command.threadId].map(
         (threadId): Omit<OrchestrationEvent, "sequence"> => ({
           ...withEventBase({
             aggregateKind: "thread",
@@ -3956,6 +3969,10 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommandW
       thread.session?.activeTurnId ??
       thread.latestTurn?.turnId ??
       null;
+    const isQuitResumeInterrupt =
+      command.type === "thread.turn.interrupt" &&
+      command.requestedBy !== "user" &&
+      command.commandId.startsWith(QUIT_RESUME_INTERRUPT_COMMAND_PREFIX);
     if (
       command.type === "thread.turn.start" &&
       sourceTurnId === null &&
@@ -3968,9 +3985,16 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommandW
       ...(command.type === "thread.turn.start" || metadataChange
         ? { usageLimitRecoverySource: null }
         : {}),
-      usageLimitRecoveryCancelledTurnId: sourceTurnId,
-      usageLimitRecoveryCancelledAt:
-        sourceTurnId === null && command.type === "thread.turn.start" ? null : nowIso(),
+      // Preserve any earlier Stop fence. A quit interrupt pauses the turn so it
+      // can be resumed and must not replace the user's independent decision.
+      usageLimitRecoveryCancelledTurnId: isQuitResumeInterrupt
+        ? (thread.usageLimitRecoveryCancelledTurnId ?? null)
+        : sourceTurnId,
+      usageLimitRecoveryCancelledAt: isQuitResumeInterrupt
+        ? (thread.usageLimitRecoveryCancelledAt ?? null)
+        : sourceTurnId === null && command.type === "thread.turn.start"
+          ? null
+          : nowIso(),
     });
     const original = Array.isArray(events) ? events : [events];
     const metadataIndex = original.findIndex(

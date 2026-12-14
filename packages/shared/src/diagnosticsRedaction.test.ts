@@ -340,6 +340,58 @@ describe("redactDiagnosticText", () => {
     expect(redact(redact(input))).toBe(input);
   });
 
+  it("masks new Authorization credentials and preserves text after masked headers", () => {
+    const report = [
+      "Authorization: [redacted] Retry was delayed.",
+      "Authorization: Basic dXNlcjpwYXNz",
+      "Composer lost focus.",
+    ].join("\n");
+    const expected = [
+      "Authorization: [redacted] Retry was delayed.",
+      "Authorization: [redacted]",
+      "Composer lost focus.",
+    ].join("\n");
+
+    expect(redact(report)).toBe(expected);
+    expect(redact(redact(report))).toBe(expected);
+  });
+
+  it.each([
+    "Authorization: [redacted], retry delayed.",
+    "Authorization: [redacted]. Retry delayed.",
+    "Authorization: [redacted]—retry delayed.",
+    "Authorization:\nRetry delayed.",
+  ])("keeps punctuation and report text after an empty or masked header: %s", (report) => {
+    expect(redact(report)).toBe(report);
+  });
+
+  it.each([
+    "synthetic-test",
+    "Basic synthetic-test",
+    "Basic\r\n synthetic-test",
+    'Bearer\n\t"synthetic token"',
+    "Negotiate \r\n\tsynthetic-test",
+    'Digest username="user",\r\n response="synthetic-test"',
+    "Bearer synthetic-test",
+    "Bearer\u00a0synthetic-test",
+    "Bearer",
+  ])("masks Authorization credentials without reading the next line: %s", (value) => {
+    const report = `Authorization: ${value}\nRetry delayed.`;
+    const expected = "Authorization: [redacted]\nRetry delayed.";
+    expect(redact(report)).toBe(expected);
+    expect(redact(redact(report))).toBe(expected);
+  });
+
+  it("masks an Authorization value folded immediately after the colon", () => {
+    const report = "Authorization:\r\n Basic synthetic-test\nRetry delayed.";
+    expect(redact(redact(report))).toBe("Authorization: [redacted]\nRetry delayed.");
+  });
+
+  it("masks a folded Bearer credential outside the Authorization header", () => {
+    const report = "Bearer\r\n synthetic-test\nRetry delayed.";
+    expect(redact(redact(report))).toBe("Bearer [redacted]\nRetry delayed.");
+  });
+
   it("truncates to maxLength", () => {
     const out = redactDiagnosticText("log line ".repeat(500), { maxLength: 100 });
     expect(out.length).toBeLessThanOrEqual(100);
@@ -375,4 +427,26 @@ describe("redactDiagnosticText", () => {
     const out = redactDiagnosticText("email me at a@b.co", { maxLength: 1024 });
     expect(out).toContain("<email>");
   });
+});
+
+it.each([
+  'Authorization: Bearer "left private"',
+  "Bearer 'left private'",
+  "auth=Token private",
+  "password=left;private",
+  "password=left&private",
+  'password=left,token="right private"',
+  "keyMaterial=private",
+  "--client-secret private",
+  "--refresh-token private",
+])("masks complete credentials in %s", (input) => {
+  const output = redact(input + "\nRetry failed");
+  expect(output).not.toContain("private");
+  expect(output).toContain("Retry failed");
+  expect(redact(output)).toEqual(output);
+});
+
+it("preserves common UI labels in bug reports", () => {
+  const report = "Keyboard: Enter failed\nSidebar: Missing after restart";
+  expect(redact(report)).toBe(report);
 });

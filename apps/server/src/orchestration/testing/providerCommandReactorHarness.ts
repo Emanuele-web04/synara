@@ -107,6 +107,7 @@ import { TextGeneration, type TextGenerationShape } from "../../git/Services/Tex
 import { OrchestrationEngineLive } from "../Layers/OrchestrationEngine.ts";
 import { TurnCheckpointCoordinatorLive } from "../Layers/TurnCheckpointCoordinator.ts";
 import { TurnCheckpointCoordinator } from "../Services/TurnCheckpointCoordinator.ts";
+import type { TurnCheckpointCoordinatorShape } from "../Services/TurnCheckpointCoordinator.ts";
 import { OrchestrationProjectionPipelineLive } from "../Layers/ProjectionPipeline.ts";
 import { OrchestrationProjectionSnapshotQueryLive } from "../Layers/ProjectionSnapshotQuery.ts";
 import { ProjectionSnapshotQuery } from "../Services/ProjectionSnapshotQuery.ts";
@@ -406,6 +407,8 @@ export function useProviderCommandReactorHarness(options?: {
     readonly startReactor?: boolean;
     readonly interruptTurn?: ProviderServiceShape["interruptTurn"];
     readonly commandEventTimeout?: Duration.Duration;
+    readonly commandLeaseAcquireTimeout?: Duration.Duration;
+    readonly threadLease?: TurnCheckpointCoordinatorShape["withThreadLease"];
     readonly preTurnBaselineTimeout?: Duration.Duration;
     readonly cacheResponseTimeout?: Duration.Duration;
     readonly usageLimitBindingReadTimeout?: Duration.Duration;
@@ -887,7 +890,17 @@ export function useProviderCommandReactorHarness(options?: {
       Layer.provideMerge(projectAgentRepositoryLayer),
       Layer.provideMerge(orchestrationLayer),
       Layer.provideMerge(OrchestrationProjectionSnapshotQueryLive),
-      Layer.provideMerge(TurnCheckpointCoordinatorLive),
+      Layer.provideMerge(
+        input?.threadLease
+          ? Layer.effect(
+              TurnCheckpointCoordinator,
+              Effect.gen(function* () {
+                const coordinator = yield* TurnCheckpointCoordinator;
+                return { ...coordinator, withThreadLease: input.threadLease! };
+              }),
+            ).pipe(Layer.provide(TurnCheckpointCoordinatorLive))
+          : TurnCheckpointCoordinatorLive,
+      ),
       Layer.provideMerge(input?.providerServiceLayer ?? Layer.succeed(ProviderService, service)),
       Layer.provideMerge(
         input?.computerService
