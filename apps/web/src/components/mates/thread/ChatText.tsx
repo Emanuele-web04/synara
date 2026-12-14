@@ -9,10 +9,10 @@
 // Layer: SynMate thread UI
 // Exports: ChatText
 
-import type { ThreadId } from "@synara/contracts";
+import type { ProviderMentionReference, ThreadId } from "@synara/contracts";
 import { useCallback, useMemo, type ReactNode } from "react";
 
-import { linkMateMentions } from "~/mates/mateMentions.logic";
+import { linkAuthoredMateMentions, linkMateMentions } from "~/mates/mateMentions.logic";
 import { useMatesStore } from "~/mates/matesStore";
 
 import ChatMarkdown from "../../ChatMarkdown";
@@ -25,12 +25,14 @@ export function ChatText({
   tone = "mate",
   threadId,
   streaming = false,
+  mentions,
 }: {
   readonly text: string;
   /** Whose words: the user's keep exactly what was typed. */
   readonly tone?: "mate" | "user";
   readonly threadId?: ThreadId | null;
   readonly streaming?: boolean;
+  readonly mentions?: ReadonlyArray<ProviderMentionReference>;
 }) {
   const openThread = useOpenThreadLink();
   const mates = useMatesStore((store) => store.data.mates);
@@ -42,8 +44,11 @@ export function ChatText({
     [mates, threadId],
   );
   const shown = useMemo(
-    () => (tone === "mate" ? linkMateMentions(text, others) : text),
-    [others, text, tone],
+    () =>
+      tone === "mate"
+        ? linkMateMentions(text, others)
+        : linkAuthoredMateMentions(text, mentions ?? [], mates),
+    [mates, mentions, others, text, tone],
   );
   const renderThreadLink = useCallback(
     (linked: ThreadId, label: ReactNode): ReactNode => {

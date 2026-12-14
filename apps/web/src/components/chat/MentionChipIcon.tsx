@@ -14,7 +14,13 @@ import {
   type MentionChipKind,
 } from "~/lib/composerMentions";
 import { CentralIcon, createCentralIconElement } from "~/lib/central-icons";
-import { MessageCircleIcon, PluginIcon, FolderIcon } from "~/lib/icons";
+import {
+  AGENT_ROBOT_ICON_NAME,
+  BotIcon,
+  MessageCircleIcon,
+  PluginIcon,
+  FolderIcon,
+} from "~/lib/icons";
 import { COMPOSER_INLINE_MENTION_CHIP_ICON_CLASS_NAME } from "../composerInlineChip";
 import type { ProviderMentionReference } from "@synara/contracts";
 import { threadIdFromThreadMentionPath } from "@synara/shared/threadMentions";
@@ -30,6 +36,7 @@ function composerMentionChipCentralIconName(
   path: string,
   kind: MentionChipKind = "path",
 ): string | null {
+  if (kind === "mate") return AGENT_ROBOT_ICON_NAME;
   if (kind === "plugin" || path.startsWith("plugin://")) {
     return "puzzle";
   }
@@ -67,6 +74,9 @@ export const MentionChipIcon = function MentionChipIcon(props: {
     const thread = state.sidebarThreadSummaryById[threadId];
     return thread ? resolveThreadDisplayProvider(thread) : null;
   });
+  if (resolvedKind === "mate") {
+    return <BotIcon className={className} />;
+  }
   if (resolvedKind === "thread") {
     return (
       <ProviderIcon

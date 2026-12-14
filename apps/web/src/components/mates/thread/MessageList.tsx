@@ -157,7 +157,11 @@ function UserBubble({
       toggleClassName="bubble__more"
       onToggle={() => setExpanded((value) => !value)}
     >
-      <ChatText text={words} tone="user" />
+      <ChatText
+        text={words}
+        tone="user"
+        {...(message.mentions ? { mentions: message.mentions } : {})}
+      />
     </UserMessageCollapsibleText>
   ) : null;
   if (images.length === 0) return bubble;
