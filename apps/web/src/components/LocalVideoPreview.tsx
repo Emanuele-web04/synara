@@ -194,31 +194,6 @@ export function LocalVideoPreview(props: LocalVideoPreviewProps) {
   const inline = variant === "inline";
   const errorCardClassName = cn(inline && "local-image-error--prose", props.className);
 
-  // Inside a markdown link the card's download anchor would nest; keep the frame.
-  if (!(inline && props.isLinked) && (unsupportedHost || load.status === "error")) {
-    return (
-      <LocalImageErrorCard
-        downloadUrl={downloadUrl}
-        downloadName={downloadName}
-        className={errorCardClassName}
-        title={
-          unsupportedHost
-            ? t("common:video_inlinePlaybackUnavailable")
-            : t("common:video_couldNotPlay")
-        }
-        subtitle={
-          unsupportedHost
-            ? t("common:video_inlinePlaybackUnavailableDescription")
-            : t("common:video_couldNotPlayDescription")
-        }
-        downloadAriaLabel={t("common:video_downloadVideo")}
-        retryAriaLabel={t("common:video_retryPreview")}
-        onDownloadClick={handleDownloadClick}
-        onRetry={unsupportedHost ? undefined : props.onRetry}
-      />
-    );
-  }
-
   // Defer inline video metadata fetches & decoder allocation until the player nears the viewport.
   const containerRef = useRef<HTMLSpanElement | null>(null);
   const [inViewport, setInViewport] = useState(
@@ -243,6 +218,31 @@ export function LocalVideoPreview(props: LocalVideoPreviewProps) {
     observer.observe(node);
     return () => observer.disconnect();
   }, [variant, inViewport]);
+
+  // Inside a markdown link the card's download anchor would nest; keep the frame.
+  if (!(inline && props.isLinked) && (unsupportedHost || load.status === "error")) {
+    return (
+      <LocalImageErrorCard
+        downloadUrl={downloadUrl}
+        downloadName={downloadName}
+        className={errorCardClassName}
+        title={
+          unsupportedHost
+            ? t("common:video_inlinePlaybackUnavailable")
+            : t("common:video_couldNotPlay")
+        }
+        subtitle={
+          unsupportedHost
+            ? t("common:video_inlinePlaybackUnavailableDescription")
+            : t("common:video_couldNotPlayDescription")
+        }
+        downloadAriaLabel={t("common:video_downloadVideo")}
+        retryAriaLabel={t("common:video_retryPreview")}
+        onDownloadClick={handleDownloadClick}
+        onRetry={unsupportedHost ? undefined : props.onRetry}
+      />
+    );
+  }
 
   // A linked frame on an unsupported host has nothing to wait for.
   const status = unsupportedHost ? "error" : load.status;
