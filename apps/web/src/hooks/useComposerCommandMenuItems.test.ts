@@ -1,7 +1,9 @@
+import { ProjectId, ThreadId } from "@synara/contracts";
 import { describe, expect, it } from "vitest";
 
 import type { ComposerThreadMentionSource, Project } from "../types";
 import {
+  buildMateMentionComposerItems,
   buildThreadMentionComposerItems,
   resolveThreadMentionForThreadId,
 } from "./useComposerCommandMenuItems";
@@ -234,5 +236,38 @@ describe("resolveThreadMentionForThreadId", () => {
         }),
       ).toBeNull();
     }
+  });
+});
+
+describe("buildMateMentionComposerItems", () => {
+  it("finds another Mate by name and disambiguates a chat sharing that name", () => {
+    const currentThreadId = ThreadId.makeUnsafe("current");
+    const items = buildMateMentionComposerItems({
+      mates: [
+        {
+          id: ProjectId.makeUnsafe("exclude"),
+          threadId: currentThreadId,
+          name: "Design current",
+          role: "Design",
+        },
+        {
+          id: ProjectId.makeUnsafe("mate-design"),
+          threadId: ThreadId.makeUnsafe("other"),
+          name: "Design Engineer",
+          role: "UI",
+        },
+      ],
+      currentThreadId,
+      query: "des",
+      otherMentionNames: new Set(["design engineer"]),
+    });
+    expect(items).toMatchObject([
+      {
+        type: "mate",
+        label: "Design Engineer",
+        description: "UI",
+        mention: { name: "Design Engineer (design)", path: "mate://mate-design" },
+      },
+    ]);
   });
 });

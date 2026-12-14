@@ -1,4 +1,5 @@
 import type {
+  Mate,
   McpConnector,
   ProjectEntry,
   ProviderAgentDescriptor,
@@ -32,7 +33,10 @@ import {
   shouldHideProviderNativeCommandFromComposerMenu,
 } from "../composerSlashCommands";
 import { mcpConnectorMentionPath } from "@synara/shared/mcpConnectors";
-import { threadMentionPathForThreadId } from "@synara/shared/threadMentions";
+import {
+  mateMentionPathForMateId,
+  threadMentionPathForThreadId,
+} from "@synara/shared/threadMentions";
 import { isGroupContainerKind } from "@synara/shared/projectContainers";
 
 import type { ComposerCommandItem } from "../components/chat/ComposerCommandMenu";
@@ -299,6 +303,50 @@ export function buildSearchableModelOptions(input: {
     });
 }
 
+type MateMentionSource = Pick<Mate, "id" | "name" | "role" | "threadId">;
+
+export function buildMateMentionComposerItems(input: {
+  mates: readonly MateMentionSource[];
+  currentThreadId: string | null;
+  query: string;
+  otherMentionNames: ReadonlySet<string>;
+}): ComposerCommandItem[] {
+  const available = input.mates.filter((mate) => mate.threadId !== input.currentThreadId);
+  const names = new Map<string, number>();
+  for (const mate of available) {
+    const key = mentionNameKey(mate.name);
+    names.set(key, (names.get(key) ?? 0) + 1);
+  }
+  const reservedNames = new Set([...names.keys(), ...input.otherMentionNames]);
+  const usedNames = new Set<string>();
+  return rankProviderDiscoveryItems(
+    available,
+    normalizeProviderDiscoveryText(input.query),
+    ({ name, role }) => [{ value: name }, { value: role, weight: 150 }],
+  )
+    .slice(0, THREAD_MENTION_SUGGESTION_LIMIT)
+    .map((mate) => {
+      const key = mentionNameKey(mate.name);
+      const name =
+        names.get(key) === 1 && !input.otherMentionNames.has(key)
+          ? mate.name
+          : makeUniqueMentionName({
+              preferredName: mate.name,
+              threadId: mate.id,
+              reservedNames,
+              usedNames,
+            });
+      usedNames.add(mentionNameKey(name));
+      return {
+        id: `mate:${mate.id}`,
+        type: "mate" as const,
+        label: mate.name,
+        description: mate.role,
+        mention: { name, path: mateMentionPathForMateId(mate.id) },
+      };
+    });
+}
+
 export function useComposerCommandMenuItems(input: {
   composerTrigger: ComposerTrigger | null;
   provider: ProviderKind;
@@ -323,6 +371,7 @@ export function useComposerCommandMenuItems(input: {
     readonly projects: readonly Project[];
     readonly currentThreadId: string | null;
   };
+  mates?: readonly MateMentionSource[] | null;
   /** Connected connectors this provider's sessions receive. */
   connectors?: readonly McpConnector[];
 }): ComposerCommandItem[] {
@@ -347,6 +396,7 @@ export function useComposerCommandMenuItems(input: {
     providerArtifacts,
     dynamicAgents,
     threadMentionSources,
+    mates,
     connectors,
   } = input;
 
@@ -432,14 +482,31 @@ export function useComposerCommandMenuItems(input: {
       label: basenameOfPath(entry.path),
       description: entry.parentPath ?? "",
     }));
-    const threadItems = threadMentionSources
-      ? buildThreadMentionComposerItems(
-          {
-            ...threadMentionSources,
-            query: composerTrigger.query,
-          },
-          t,
-        )
+    const mateThreadIds = mates?.length ? new Set(mates.map((mate) => mate.threadId)) : null;
+    const threads =
+      threadMentionSources && mateThreadIds
+        ? threadMentionSources.threads.filter((thread) => !mateThreadIds.has(thread.id))
+        : threadMentionSources?.threads;
+    const threadItems =
+      threadMentionSources && threads
+        ? buildThreadMentionComposerItems(
+            { ...threadMentionSources, threads, query: composerTrigger.query },
+            t,
+          )
+        : [];
+    const mateItems = mates?.length
+      ? buildMateMentionComposerItems({
+          mates,
+          currentThreadId: threadMentionSources?.currentThreadId ?? null,
+          query: composerTrigger.query,
+          otherMentionNames: new Set([
+            ...pluginItems.map(({ mention }) => mentionNameKey(mention.name)),
+            ...connectorItems.map(({ mention }) => mentionNameKey(mention.name)),
+            ...threadItems.flatMap((item) =>
+              item.type === "thread" ? [mentionNameKey(item.mention.name)] : [],
+            ),
+          ]),
+        })
       : [];
     // Keep mention suggestions ordered by primary intent: connectors, plugins,
     // and chats first, then local context, then subagent delegation targets.
@@ -447,6 +514,7 @@ export function useComposerCommandMenuItems(input: {
       ...connectorItems,
       ...pluginItems,
       ...threadItems,
+      ...mateItems,
       ...localRootItems,
       ...pathItems,
       ...agentItems,

@@ -5,7 +5,11 @@
 
 import type { ProviderMentionReference, ProviderSkillReference } from "@synara/contracts";
 import { isMcpConnectorMentionPath } from "@synara/shared/mcpConnectors";
-import { isThreadMentionPath, threadIdFromThreadMentionPath } from "@synara/shared/threadMentions";
+import {
+  isMateMentionPath,
+  isThreadMentionPath,
+  threadIdFromThreadMentionPath,
+} from "@synara/shared/threadMentions";
 
 export function skillMentionPrefix(provider: string): string {
   return provider === "pi" ? "/skill:" : "/";
@@ -148,7 +152,7 @@ export function providerMentionMatchesToken(
   );
 }
 
-export type MentionChipKind = "path" | "plugin" | "thread" | "connector";
+export type MentionChipKind = "path" | "plugin" | "thread" | "connector" | "mate";
 
 export function isPluginProviderMentionReference(mention: ProviderMentionReference): boolean {
   return mention.path.startsWith("plugin://");
@@ -188,6 +192,15 @@ export function findThreadProviderMentionReferenceForToken(
   );
 }
 
+export function findMateMentionReferenceForToken(
+  token: string,
+  mentions: ReadonlyArray<ProviderMentionReference> | undefined,
+): ProviderMentionReference | undefined {
+  return mentions?.find(
+    (mention) => isMateMentionPath(mention.path) && providerMentionMatchesToken(mention, token),
+  );
+}
+
 export function resolveMentionChipKind(
   path: string,
   options?: {
@@ -195,6 +208,13 @@ export function resolveMentionChipKind(
     mentionReferences?: ReadonlyArray<ProviderMentionReference>;
   },
 ): MentionChipKind {
+  if (
+    options?.kind === "mate" ||
+    isMateMentionPath(path) ||
+    findMateMentionReferenceForToken(path, options?.mentionReferences)
+  ) {
+    return "mate";
+  }
   if (options?.kind === "thread" || isThreadMentionPath(path)) {
     return "thread";
   }
