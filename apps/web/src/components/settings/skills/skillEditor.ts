@@ -43,16 +43,15 @@ export function skillContentFor(input: {
 }
 
 /** `rootPath` and `directory` use platform separators; the UI only shows the result. */
-export function relativeSkillPath(rootPath: string, directory: string): string {
+export function relativeSkillPath(rootPath: string, directory: string): string | null {
   const root = rootPath.replace(/[\\/]+$/u, "");
   const target = directory.replace(/[\\/]+$/u, "");
-  if (target === root) return ".";
+  if (!root || target === root) return null;
   const prefix = `${root}/`;
   if (target.startsWith(prefix)) return target.slice(prefix.length);
   const windowsPrefix = `${root}\\`;
   if (target.startsWith(windowsPrefix)) return target.slice(windowsPrefix.length);
-  const segments = target.split(/[\\/]+/u);
-  return segments[segments.length - 1] ?? target;
+  return null;
 }
 
 export function skillFolderName(name: string): string {

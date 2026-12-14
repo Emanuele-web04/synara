@@ -56,7 +56,7 @@ describe("skill editor helpers", () => {
       "plugin/alpha",
     );
     expect(relativeSkillPath("C:\\skills", "C:\\skills\\alpha")).toBe("alpha");
-    expect(relativeSkillPath("/home/.synara/skills", "/outside/alpha")).toBe("alpha");
+    expect(relativeSkillPath("/home/.synara/skills", "/outside/alpha")).toBeNull();
   });
 
   it("slugifies a display name for the destination folder", () => {

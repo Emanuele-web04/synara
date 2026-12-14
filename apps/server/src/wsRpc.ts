@@ -264,12 +264,18 @@ import { buildSkillsInventory } from "./provider/skillsInventory";
 import {
   createSkill,
   deleteSkill,
+  listSkillTrash,
+  restoreSkill,
   importSkill,
   readSkillAtPath,
   SkillOperationError,
   writeSkill,
 } from "./provider/skillsManager";
-import { requireRegisteredSkillWorkspace, validateProjectSkillRoot } from "./provider/skillsPaths";
+import {
+  assertSeparateProjectSkills,
+  requireRegisteredSkillWorkspace,
+  validateProjectSkillRoot,
+} from "./provider/skillsPaths";
 import { recoverUnregisteredGitHubCheckout } from "./project/githubProjectRegistration";
 import { ProviderAdapterRegistry } from "./provider/Services/ProviderAdapterRegistry";
 import { ProviderHealth } from "./provider/Services/ProviderHealth";
@@ -3550,6 +3556,22 @@ const makeWsRpcHandlersLayer = () =>
             return yield* skillOperation(
               () => createSkill({ ...args, contents: input.contents }),
               "Failed to create skill",
+            );
+          }),
+        [WS_METHODS.skillsListTrash]: (input) =>
+          Effect.gen(function* () {
+            const cwd = input.cwd ? yield* canonicalSkillWorkspace(input.cwd) : undefined;
+            return yield* skillOperation(() => {
+              if (cwd) assertSeparateProjectSkills(config.homeDir, config.baseDir, cwd);
+              return listSkillTrash({ baseDir: config.baseDir, cwd });
+            }, "Failed to list skill trash");
+          }),
+        [WS_METHODS.skillsRestore]: (input) =>
+          Effect.gen(function* () {
+            const args = yield* skillMutationArgs(input.target);
+            return yield* skillOperation(
+              () => restoreSkill({ ...args, item: input.item }),
+              "Failed to restore skill",
             );
           }),
         [WS_METHODS.skillsDelete]: (input) =>

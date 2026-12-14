@@ -2,9 +2,9 @@
 // Purpose: Read-only detail view for a grouped skill, including every on-disk copy.
 // Layer: Settings UI components
 
+import { lazy, Suspense, useState } from "react";
+import { formatBytes } from "@synara/shared/formatBytes";
 import { useQuery } from "@tanstack/react-query";
-
-import type { SkillInventoryResult } from "@synara/contracts";
 
 import { skillContentQueryOptions } from "~/lib/skillsReactQuery";
 import { Badge } from "~/components/ui/badge";
@@ -20,7 +20,7 @@ import {
   SheetPopup,
   SheetTitle,
 } from "~/components/ui/sheet";
-import { relativeSkillPath } from "./skillEditor";
+
 import {
   canDeleteEntry,
   canEditEntry,
@@ -30,53 +30,60 @@ import {
 } from "../skillsSettingsModel";
 import { useTranslation } from "~/i18n";
 
+const SkillComparison = lazy(() => import("./SkillComparison"));
+
 function CopyRow(props: {
-  readonly inventory: SkillInventoryResult;
+  readonly selected: boolean;
+  readonly onSelect: () => void;
   readonly copy: SkillManagerEntry["copies"][number];
 }) {
   const { t } = useTranslation();
-  const root = props.inventory.roots.find((candidate) => {
-    const directory = props.copy.directory;
-    const rootPath = candidate.path.replace(/[\\/]+$/u, "");
-    return (
-      directory === rootPath ||
-      directory.startsWith(`${rootPath}/`) ||
-      directory.startsWith(`${rootPath}\\`)
-    );
-  });
   return (
-    <div className="rounded-xl border border-border p-3">
-      <div className="flex flex-wrap items-center gap-1.5">
-        <span className="font-medium text-foreground">
-          {formatSkillOriginLabel(props.copy.origin)}
+    <div className="relative">
+      <button
+        type="button"
+        aria-pressed={props.selected}
+        onClick={props.onSelect}
+        className="block w-full rounded-xl border border-border p-3 pr-10 text-left text-ui hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-pressed:border-ring aria-pressed:bg-muted"
+      >
+        <span className="flex flex-wrap items-center gap-1.5">
+          <span className="font-medium text-foreground">
+            {formatSkillOriginLabel(props.copy.origin)}
+          </span>
+          {!props.copy.visible ? (
+            <Badge variant="outline" size="sm">
+              {t("settings:skillsManager_hidden")}
+            </Badge>
+          ) : (
+            <Badge variant={props.copy.active ? "success" : "outline"} size="sm">
+              {props.copy.active
+                ? t("settings:skillsManager_active")
+                : t("settings:skillsManager_shadowed")}
+            </Badge>
+          )}
+          {props.copy.scope === "project" ? (
+            <Badge variant="outline" size="sm">
+              {t("settings:skillsManager_project")}
+            </Badge>
+          ) : null}
+          {props.copy.link === "symlink" ? (
+            <Badge variant="outline" size="sm">
+              {t("settings:skillsManager_symlink")}
+            </Badge>
+          ) : null}
+          {!props.copy.writable ? (
+            <Badge variant="outline" size="sm">
+              {t("settings:skillsManager_readOnly")}
+            </Badge>
+          ) : null}
         </span>
-        <Badge variant={props.copy.active ? "success" : "outline"} size="sm">
-          {props.copy.active
-            ? t("settings:skillsManager_active")
-            : t("settings:skillsManager_shadowed")}
-        </Badge>
-        {props.copy.scope === "project" ? (
-          <Badge variant="outline" size="sm">
-            {t("settings:skillsManager_project")}
-          </Badge>
-        ) : null}
-        {props.copy.link === "symlink" ? (
-          <Badge variant="outline" size="sm">
-            {t("settings:skillsManager_symlink")}
-          </Badge>
-        ) : null}
-        {!props.copy.writable ? (
-          <Badge variant="outline" size="sm">
-            {t("settings:skillsManager_readOnly")}
-          </Badge>
-        ) : null}
+        <span className="mt-1 block break-all font-mono text-ui-sm text-muted-foreground">
+          {props.copy.path}
+        </span>
+      </button>
+      <div className="absolute right-2 top-2">
+        <CopyTextButton text={props.copy.directory} label={props.copy.directory} iconOnly />
       </div>
-      <p className="mt-1 break-all font-mono text-ui-sm text-muted-foreground">{props.copy.path}</p>
-      {root ? (
-        <p className="mt-1 text-ui-sm text-muted-foreground">
-          {relativeSkillPath(root.path, props.copy.directory)}
-        </p>
-      ) : null}
       {props.copy.issues.length > 0 ? (
         <ul className="mt-2 space-y-1 text-ui-sm text-warning">
           {props.copy.issues.map((issue) => (
@@ -90,7 +97,8 @@ function CopyRow(props: {
 
 export function SkillDetailSheet(props: {
   readonly entry: SkillManagerEntry | null;
-  readonly inventory: SkillInventoryResult | undefined;
+  readonly canReveal: boolean;
+  readonly onSelect: (copy: SkillManagerEntry["copies"][number]) => void;
   readonly cwd: string | null;
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
@@ -99,6 +107,7 @@ export function SkillDetailSheet(props: {
   readonly onReveal: () => void;
 }) {
   const { t } = useTranslation();
+  const [compare, setCompare] = useState(false);
   const path = props.entry?.primaryCopy?.path ?? null;
   const contentQuery = useQuery(
     skillContentQueryOptions({ cwd: props.cwd, path, enabled: props.open }),
@@ -106,27 +115,68 @@ export function SkillDetailSheet(props: {
 
   return (
     <Sheet open={props.open} onOpenChange={props.onOpenChange}>
-      <SheetPopup side="right" variant="inset" className="sm:max-w-lg">
+      <SheetPopup
+        side="right"
+        variant="inset"
+        className={compare ? "sm:w-[92vw] sm:max-w-6xl" : "sm:max-w-lg"}
+      >
         <SheetHeader>
           <SheetTitle>
             {props.entry?.displayName ?? t("settings:skillsManager_detailTitle")}
           </SheetTitle>
-          <SheetDescription>{props.entry?.description}</SheetDescription>
+          <SheetDescription>
+            {props.entry?.primaryCopy?.description ?? props.entry?.description}
+          </SheetDescription>
         </SheetHeader>
         <SheetPanel className="space-y-4">
+          {props.entry ? (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-ui font-medium">{t("settings:skillsManager_copiesTitle")}</h3>
+                {props.entry.copies.length > 1 && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    aria-pressed={compare}
+                    onClick={() => setCompare(!compare)}
+                  >
+                    {t("settings:skillsManager_compare")}
+                  </Button>
+                )}
+              </div>
+              <div className={compare ? "grid gap-2 sm:grid-cols-2" : "space-y-2"}>
+                {props.entry.copies.map((copy) => (
+                  <CopyRow
+                    key={copy.id}
+                    selected={copy.id === props.entry?.primaryCopy?.id}
+                    onSelect={() => props.onSelect(copy)}
+                    copy={copy}
+                  />
+                ))}
+              </div>
+            </div>
+          ) : null}
           {contentQuery.isLoading ? (
             <Skeleton className="h-40 w-full rounded-xl" />
           ) : contentQuery.isError ? (
             <p className="text-ui-sm text-destructive">
               {t("settings:skillsManager_detailLoadFailed")}
             </p>
+          ) : compare && props.entry && contentQuery.data ? (
+            <Suspense fallback={<Skeleton className="h-56" />}>
+              <SkillComparison
+                entry={props.entry}
+                cwd={props.cwd}
+                contents={contentQuery.data.contents}
+              />
+            </Suspense>
           ) : contentQuery.data ? (
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="text-ui font-medium">{t("settings:skillsManager_skillFile")}</h3>
                 <div className="flex items-center gap-1">
                   <Badge variant="outline" size="sm">
-                    {contentQuery.data.sizeBytes.toLocaleString()} B
+                    {formatBytes(contentQuery.data.sizeBytes)}
                   </Badge>
                   <CopyTextButton
                     text={contentQuery.data.contents}
@@ -140,39 +190,24 @@ export function SkillDetailSheet(props: {
               </pre>
             </div>
           ) : null}
-
-          {props.entry && props.inventory ? (
-            <div className="space-y-2">
-              <h3 className="text-ui font-medium">{t("settings:skillsManager_copiesTitle")}</h3>
-              {props.entry.copies.map((copy) => (
-                <CopyRow key={copy.id} inventory={props.inventory!} copy={copy} />
-              ))}
-            </div>
-          ) : null}
         </SheetPanel>
-        <SheetFooter>
-          <Button
-            variant="outline"
-            onClick={props.onReveal}
-            disabled={!props.entry || !canRevealEntry(props.entry)}
-          >
-            {t("settings:skillsManager_reveal")}
-          </Button>
-          <Button
-            variant="outline"
-            onClick={props.onEdit}
-            disabled={!props.entry || !canEditEntry(props.entry)}
-          >
-            {t("settings:skillsManager_edit")}
-          </Button>
-          <Button
-            variant="destructive"
-            onClick={props.onDelete}
-            disabled={!props.entry || !canDeleteEntry(props.entry)}
-          >
-            {t("settings:skillsManager_delete")}
-          </Button>
-        </SheetFooter>
+        {props.entry && (props.canReveal || canDeleteEntry(props.entry)) && (
+          <SheetFooter>
+            {props.canReveal && canRevealEntry(props.entry) && (
+              <Button variant="outline" onClick={props.onReveal}>
+                {t("settings:skillsManager_reveal")}
+              </Button>
+            )}
+            {canEditEntry(props.entry) && (
+              <Button onClick={props.onEdit}>{t("settings:skillsManager_edit")}</Button>
+            )}
+            {canDeleteEntry(props.entry) && (
+              <Button variant="destructive-outline" onClick={props.onDelete}>
+                {t("settings:skillsManager_delete")}
+              </Button>
+            )}
+          </SheetFooter>
+        )}
       </SheetPopup>
     </Sheet>
   );

@@ -685,6 +685,20 @@ describe("wsNativeApi", () => {
       ["write", WS_METHODS.skillsWrite, { target, contents: "# alpha\n" }],
       ["create", WS_METHODS.skillsCreate, { target, contents: "# alpha\n" }],
       ["delete", WS_METHODS.skillsDelete, { target }],
+      ["listTrash", WS_METHODS.skillsListTrash, {}],
+      [
+        "restore",
+        WS_METHODS.skillsRestore,
+        {
+          target,
+          item: {
+            id: "trash",
+            relativePath: "alpha",
+            version: "v",
+            deletedAt: new Date(0).toISOString(),
+          },
+        },
+      ],
       ["import", WS_METHODS.skillsImport, { sourcePath: "/tmp/source", target }],
     ] as const;
 

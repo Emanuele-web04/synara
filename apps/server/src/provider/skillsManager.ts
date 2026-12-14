@@ -13,11 +13,14 @@ import * as fs from "node:fs/promises";
 import * as nodePath from "node:path";
 
 import {
+  SKILL_NAME_MAX_LENGTH,
   SKILL_FILE_MAX_BYTES,
   SKILL_IMPORT_MAX_BYTES,
   SkillNamePattern,
   SKILL_IMPORT_MAX_DEPTH,
   SKILL_IMPORT_MAX_FILES,
+  SkillTrashItem,
+  type SkillTrashResult,
   type SkillCreateResult,
   type SkillDeleteResult,
   type SkillImportResult,
@@ -27,7 +30,7 @@ import {
   type SkillTarget,
   type SkillWriteResult,
 } from "@synara/contracts";
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
 import { supportsPosixPermissions } from "@synara/shared/filesystemPlatform";
 
 import { createFileStringExclusively, writeFileStringAtomically } from "../atomicWrite.ts";
@@ -37,6 +40,7 @@ import {
   resolveRealPathWithinRoot,
 } from "../workspace/realPathContainment.ts";
 import {
+  parseSkillRelativePath,
   isSkillOperationError,
   resolveOwnedSkillDirectory,
   resolveSkillTarget,
@@ -47,7 +51,13 @@ import {
   type ResolvedSkillRoot,
   type ResolvedSkillTarget,
 } from "./skillsPaths.ts";
-import { collectSkillRoots, parseSkillFrontmatter, skillRootWritable } from "./skillsCatalog.ts";
+import {
+  SKILL_STAGE_PREFIX,
+  skipSkillDirectory,
+  collectSkillRoots,
+  parseSkillFrontmatter,
+  skillRootWritable,
+} from "./skillsCatalog.ts";
 
 export { SkillOperationError } from "./skillsPaths.ts";
 
@@ -55,7 +65,7 @@ const READ_FILE_FLAGS =
   fsConstants.O_RDONLY |
   (supportsPosixPermissions() ? fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK : 0);
 const TRASH_MANIFEST_FILE_NAME = "manifest.json";
-const STAGE_DIRECTORY_PREFIX = ".skill-stage-";
+
 const SKIPPED_DIRECTORY_NAMES = new Set([
   ".git",
   ".hg",
@@ -189,6 +199,8 @@ function assertWritableSkillMarkdown(contents: string): void {
   if (typeof name !== "string" || name.trim().length === 0) {
     throw new SkillOperationError("INVALID", "SKILL.md frontmatter needs a name");
   }
+  if (name.trim().length > SKILL_NAME_MAX_LENGTH)
+    throw new SkillOperationError("INVALID", "Skill names cannot exceed 256 characters");
   if (typeof description !== "string" || description.trim().length === 0) {
     throw new SkillOperationError("INVALID", "SKILL.md frontmatter needs a description");
   }
@@ -624,7 +636,7 @@ export async function writeSkill(input: SkillWriteOperationInput): Promise<Skill
   assertWritableSkillMarkdown(input.contents);
 
   try {
-    await withSkillCommit(directory, () =>
+    await withSkillCommit(commitKey(realRoot, target), () =>
       runEffect(
         writeFileStringAtomically({
           filePath: skillFile,
@@ -669,6 +681,37 @@ export async function writeSkill(input: SkillWriteOperationInput): Promise<Skill
   return { path: skillFile, directory, version: versionOfBytes(bytes) };
 }
 
+// A skill stops the scanner's descent. A namespace and its children must
+// share a commit lock, otherwise two successful installs can hide one another.
+function commitKey(realRoot: string, target: ResolvedSkillTarget) {
+  return nodePath.join(realRoot, target.segments[0]!);
+}
+
+async function checkSkillLocation(realRoot: string, target: ResolvedSkillTarget) {
+  let parent = realRoot;
+  for (const name of target.segments) {
+    if (skipSkillDirectory(name))
+      throw new SkillOperationError("INVALID", "Reserved skill directory");
+    const siblings: string[] = await fs.readdir(parent).catch((cause: unknown) => {
+      if (hasErrno(cause, "ENOENT")) return [];
+      throw mapFsError(cause, "Read of skill directory");
+    });
+    if (await lstatOrNull(nodePath.join(parent, SKILL_FILE_NAME)))
+      throw new SkillOperationError(
+        "CONFLICT",
+        "A skill cannot be installed inside another skill.",
+      );
+    if (
+      siblings.some((sibling) => sibling !== name && sibling.toLowerCase() === name.toLowerCase())
+    )
+      throw new SkillOperationError(
+        "CONFLICT",
+        "A skill folder with different capitalization already exists.",
+      );
+    parent = nodePath.join(parent, name);
+  }
+}
+
 // ── Create ───────────────────────────────────────────────────────────
 
 export async function createSkill(input: SkillCreateOperationInput): Promise<SkillCreateResult> {
@@ -679,38 +722,14 @@ export async function createSkill(input: SkillCreateOperationInput): Promise<Ski
   const directory = nodePath.join(realRoot, ...target.segments);
   const skillFile = nodePath.join(directory, SKILL_FILE_NAME);
 
-  const existing = await lstatOrNull(directory);
-  if (existing !== null) {
-    throw new SkillOperationError(
-      "CONFLICT",
-      `Skill folder already exists: ${target.relativePath}`,
-      {
-        path: directory,
-      },
-    );
-  }
-  assertWritableSkillMarkdown(input.contents);
-
-  await assertNoSymlinkedComponents(realRoot, nodePath.dirname(directory), {
-    allowMissing: true,
-  });
-
-  let preparedDirectory: string | null;
-  try {
-    preparedDirectory = await prepareRealPathForWriteWithinRoot(realRoot, directory);
-  } catch (cause) {
-    throw mapFsError(cause, `Create of ${directory}`);
-  }
-  if (preparedDirectory === null) {
-    throw new SkillOperationError("FORBIDDEN", "Skill folder escapes the skills root", {
-      path: directory,
+  await withSkillCommit(commitKey(realRoot, target), async () => {
+    await assertSkillRootUnchanged(target, realRoot);
+    await assertNoSymlinkedComponents(realRoot, nodePath.dirname(directory), {
+      allowMissing: true,
     });
-  }
-
-  try {
-    await fs.mkdir(directory, { mode: 0o700 });
-  } catch (cause) {
-    if (hasErrno(cause, "EEXIST")) {
+    await checkSkillLocation(realRoot, target);
+    const existing = await lstatOrNull(directory);
+    if (existing !== null) {
       throw new SkillOperationError(
         "CONFLICT",
         `Skill folder already exists: ${target.relativePath}`,
@@ -719,37 +738,63 @@ export async function createSkill(input: SkillCreateOperationInput): Promise<Ski
         },
       );
     }
-    throw mapFsError(cause, `Create of ${directory}`);
-  }
+    assertWritableSkillMarkdown(input.contents);
 
-  const createdDirectoryStat = await lstatOrNull(directory);
-  if (
-    createdDirectoryStat === null ||
-    createdDirectoryStat.isSymbolicLink() ||
-    !createdDirectoryStat.isDirectory()
-  ) {
-    throw new SkillOperationError("FORBIDDEN", "Skill folder is not a real directory", {
-      path: directory,
-    });
-  }
+    let preparedDirectory: string | null;
+    try {
+      preparedDirectory = await prepareRealPathForWriteWithinRoot(realRoot, directory);
+    } catch (cause) {
+      throw mapFsError(cause, `Create of ${directory}`);
+    }
+    if (preparedDirectory === null) {
+      throw new SkillOperationError("FORBIDDEN", "Skill folder escapes the skills root", {
+        path: directory,
+      });
+    }
 
-  let created: boolean;
-  try {
-    created = await runEffect(
-      createFileStringExclusively({ filePath: skillFile, contents: bytes }),
-    );
-  } catch (cause) {
-    // Only remove the folder this call created; rmdir refuses a non-empty tree.
-    await fs.rmdir(directory).catch(() => undefined);
-    throw mapFsError(cause, `Create of ${skillFile}`);
-  }
-  if (!created) {
-    await fs.rmdir(directory).catch(() => undefined);
-    throw new SkillOperationError("CONFLICT", `${SKILL_FILE_NAME} already exists`, {
-      path: skillFile,
-    });
-  }
+    try {
+      await fs.mkdir(directory, { mode: 0o700 });
+    } catch (cause) {
+      if (hasErrno(cause, "EEXIST")) {
+        throw new SkillOperationError(
+          "CONFLICT",
+          `Skill folder already exists: ${target.relativePath}`,
+          {
+            path: directory,
+          },
+        );
+      }
+      throw mapFsError(cause, `Create of ${directory}`);
+    }
 
+    const createdDirectoryStat = await lstatOrNull(directory);
+    if (
+      createdDirectoryStat === null ||
+      createdDirectoryStat.isSymbolicLink() ||
+      !createdDirectoryStat.isDirectory()
+    ) {
+      throw new SkillOperationError("FORBIDDEN", "Skill folder is not a real directory", {
+        path: directory,
+      });
+    }
+
+    let created: boolean;
+    try {
+      created = await runEffect(
+        createFileStringExclusively({ filePath: skillFile, contents: bytes }),
+      );
+    } catch (cause) {
+      // Only remove the folder this call created; rmdir refuses a non-empty tree.
+      await fs.rmdir(directory).catch(() => undefined);
+      throw mapFsError(cause, `Create of ${skillFile}`);
+    }
+    if (!created) {
+      await fs.rmdir(directory).catch(() => undefined);
+      throw new SkillOperationError("CONFLICT", `${SKILL_FILE_NAME} already exists`, {
+        path: skillFile,
+      });
+    }
+  });
   await notifyChanged(input.onChanged);
   return { path: skillFile, directory, version: versionOfBytes(bytes) };
 }
@@ -771,7 +816,7 @@ export async function deleteSkill(input: SkillDeleteOperationInput): Promise<Ski
     });
   }
 
-  const trashed = await withSkillCommit(directory, async () => {
+  const trashed = await withSkillCommit(commitKey(realRoot, target), async () => {
     await assertSkillRootUnchanged(target, realRoot);
     const directoryStat = await lstatOrNull(directory);
     if (directoryStat === null) {
@@ -789,6 +834,9 @@ export async function deleteSkill(input: SkillDeleteOperationInput): Promise<Ski
     // A symlinked parent would make the rename move an entry outside the root.
     await assertNoSymlinkedComponents(realRoot, nodePath.dirname(directory));
 
+    if (!isSymlink && !(await lstatOrNull(nodePath.join(directory, SKILL_FILE_NAME)))) {
+      throw new SkillOperationError("CONFLICT", "This folder no longer contains a skill.");
+    }
     const versionLookup = await lookupSkillVersion(realRoot, directory);
     const currentVersion = versionLookup.kind === "found" ? versionLookup.version : undefined;
     if (input.expectedVersion !== undefined && input.expectedVersion !== currentVersion) {
@@ -834,8 +882,7 @@ async function copyFileNoFollow(input: {
   readonly expectedSize: number;
   readonly maxBytes: number;
 }): Promise<void> {
-  const noFollow = supportsPosixPermissions() ? fsConstants.O_NOFOLLOW : 0;
-  const handle = await fs.open(input.sourcePath, fsConstants.O_RDONLY | noFollow);
+  const handle = await fs.open(input.sourcePath, READ_FILE_FLAGS);
   try {
     const stat = await handle.stat();
     if (!stat.isFile()) {
@@ -1050,6 +1097,7 @@ async function installSkillFolder(input: {
   }
 
   await assertNoSymlinkedComponents(realRoot, parentDirectory, { allowMissing: true });
+  await checkSkillLocation(realRoot, input.target);
   let preparedDestination: string | null;
   try {
     // Preparing the destination creates every parent and validates the leaf name.
@@ -1064,24 +1112,7 @@ async function installSkillFolder(input: {
   }
   await assertNoSymlinkedComponents(realRoot, parentDirectory);
 
-  const lowerName = name.toLowerCase();
-  const assertNoCaseCollision = async () => {
-    const siblings = await fs.readdir(parentDirectory).catch((cause: unknown) => {
-      throw mapFsError(cause, `Read of ${parentDirectory}`);
-    });
-    const collision = siblings.find(
-      (sibling) => sibling !== name && sibling.toLowerCase() === lowerName,
-    );
-    if (collision !== undefined) {
-      throw new SkillOperationError(
-        "CONFLICT",
-        `A skill folder named ${collision} already exists (case-insensitive collision)`,
-        { path: nodePath.join(parentDirectory, collision) },
-      );
-    }
-  };
-  await assertNoCaseCollision();
-
+  await checkSkillLocation(realRoot, input.target);
   const existing = await lstatOrNull(destinationDirectory);
   if (existing !== null && !input.overwrite) {
     throw new SkillOperationError(
@@ -1091,7 +1122,14 @@ async function installSkillFolder(input: {
     );
   }
 
-  const stageDirectory = nodePath.join(parentDirectory, `${STAGE_DIRECTORY_PREFIX}${randomUUID()}`);
+  const original = existing?.isDirectory()
+    ? await lookupSkillVersion(realRoot, destinationDirectory)
+    : null;
+  if (existing && (!existing.isDirectory() || original?.kind !== "found")) {
+    throw new SkillOperationError("CONFLICT", "Only an existing skill folder can be replaced.");
+  }
+
+  const stageDirectory = nodePath.join(parentDirectory, `${SKILL_STAGE_PREFIX}${randomUUID()}`);
   await fs.mkdir(stageDirectory, { mode: 0o700 }).catch((cause: unknown) => {
     throw mapFsError(cause, `Staging directory ${stageDirectory}`);
   });
@@ -1112,27 +1150,48 @@ async function installSkillFolder(input: {
       });
     }
 
-    await withSkillCommit(destinationDirectory, async () => {
+    await readBoundedFile(
+      nodePath.join(stageDirectory, SKILL_FILE_NAME),
+      SKILL_FILE_MAX_BYTES,
+      "Staged skill",
+    );
+    await withSkillCommit(commitKey(realRoot, input.target), async () => {
       await assertSkillRootUnchanged(input.target, realRoot);
       await assertNoSymlinkedComponents(realRoot, parentDirectory);
-      await assertNoCaseCollision();
+      await checkSkillLocation(realRoot, input.target);
       let trashed: { entryDirectory: string; movedPath: string } | null = null;
-      if ((await lstatOrNull(destinationDirectory)) !== null) {
-        if (!input.overwrite) {
+      const current = await lstatOrNull(destinationDirectory);
+      if (current !== null) {
+        if (
+          !input.overwrite ||
+          !existing ||
+          !current.isDirectory() ||
+          current.dev !== existing.dev ||
+          current.ino !== existing.ino
+        ) {
           throw new SkillOperationError("CONFLICT", "Destination folder appeared while copying", {
             path: destinationDirectory,
           });
         }
         const overwrittenVersion = await lookupSkillVersion(realRoot, destinationDirectory);
+        if (
+          original?.kind !== "found" ||
+          overwrittenVersion.kind !== "found" ||
+          original.version !== overwrittenVersion.version
+        ) {
+          throw new SkillOperationError("CONFLICT", "Skill changed during import.");
+        }
         trashed = await moveEntryToTrash({
           baseDir: input.baseDir,
           scope: input.target.scope,
           cwd: input.target.cwd,
           entryPath: destinationDirectory,
           relativePath: input.target.relativePath,
-          ...(overwrittenVersion.kind === "found" ? { version: overwrittenVersion.version } : {}),
+          version: overwrittenVersion.version,
           deletedAt: new Date().toISOString(),
         });
+      } else if (existing) {
+        throw new SkillOperationError("CONFLICT", "Skill was removed during import.");
       }
 
       try {
@@ -1196,4 +1255,120 @@ export async function importSkill(input: SkillImportOperationInput): Promise<Ski
     directory: installed.directory,
     warnings: [...installed.warnings],
   };
+}
+
+// The trash is user-editable, including in checked-out projects. Never accept a
+// filesystem path from a manifest without applying the normal skill target rules.
+type TrashOwner = { baseDir: string; cwd: string | undefined };
+const trashId =
+  /^\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}Z-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/u;
+
+async function readTrashItem(owner: TrashOwner, id: string) {
+  if (!trashId.test(id)) throw new SkillOperationError("INVALID", "Invalid skill trash entry");
+  const scope = owner.cwd ? "project" : "global";
+  const root = skillTrashRoot({ ...owner, scope });
+  const entry = nodePath.join(root, id);
+  const manifest = nodePath.join(entry, TRASH_MANIFEST_FILE_NAME);
+  const base = owner.cwd ?? owner.baseDir;
+  await assertNoSymlinkedComponents(base, manifest);
+  const data = JSON.parse(
+    (await readBoundedFile(manifest, 8192, "Skill trash manifest")).toString("utf8"),
+  );
+  if (data?.scope !== scope) throw new SkillOperationError("INVALID", "Invalid trash scope");
+  const item = Schema.decodeUnknownSync(SkillTrashItem)({ ...data, id });
+  const { segments } = parseSkillRelativePath(item.relativePath);
+  const name = segments.at(-1);
+  if (!name || segments.some(skipSkillDirectory))
+    throw new SkillOperationError("INVALID", "Invalid skill name");
+  const source = nodePath.join(entry, name === TRASH_MANIFEST_FILE_NAME ? "skill" : name);
+  const file = nodePath.join(source, SKILL_FILE_NAME);
+  await assertNoSymlinkedComponents(base, file);
+  if (!(await fs.lstat(file)).isFile())
+    throw new SkillOperationError("INVALID", "Missing skill file");
+  return { item, source, manifest, entry, file };
+}
+
+export async function listSkillTrash(owner: TrashOwner): Promise<SkillTrashResult> {
+  const root = skillTrashRoot({ ...owner, scope: owner.cwd ? "project" : "global" });
+  await assertNoSymlinkedComponents(owner.cwd ?? owner.baseDir, root, { allowMissing: true });
+  if (!(await lstatOrNull(root))) return { items: [], unavailable: 0 };
+  const ids = (await fs.readdir(root))
+    .filter((id) => trashId.test(id))
+    .toSorted((left, right) => right.localeCompare(left));
+  const items: SkillTrashItem[] = [];
+  let unavailable = 0;
+  for (const id of ids) {
+    try {
+      items.push((await readTrashItem(owner, id)).item);
+    } catch {
+      unavailable++;
+    }
+  }
+  return { items, unavailable };
+}
+
+// A rename preserves supporting files (including dotfiles) exactly. Refuse
+// links and special files that would gain a different meaning at the new path.
+async function checkRestoreTree(
+  directory: string,
+  budget = { remaining: SKILL_IMPORT_MAX_FILES },
+  depth = 0,
+): Promise<void> {
+  if (depth > SKILL_IMPORT_MAX_DEPTH)
+    throw new SkillOperationError("TOO_LARGE", "Skill tree too deep to restore automatically.");
+  const entries = await fs.opendir(directory);
+  for await (const child of entries) {
+    if (--budget.remaining < 0)
+      throw new SkillOperationError("TOO_LARGE", "Too many files to restore automatically.");
+    if (child.isDirectory())
+      await checkRestoreTree(nodePath.join(directory, child.name), budget, depth + 1);
+    else if (!child.isFile())
+      throw new SkillOperationError("FORBIDDEN", "Cannot restore links or special files.");
+  }
+}
+
+export async function restoreSkill(
+  input: SkillMutationInput & { item: SkillTrashItem },
+): Promise<SkillCreateResult> {
+  const target = resolveSkillTarget(input);
+  const owner = { baseDir: input.baseDir, cwd: target.cwd };
+  if (target.relativePath !== input.item.relativePath)
+    throw new SkillOperationError("INVALID", "Trash destination mismatch");
+  const realRoot = await ensureRootDirectory(target);
+  const directory = nodePath.join(realRoot, ...target.segments);
+  const parent = nodePath.dirname(directory);
+  const path = nodePath.join(directory, SKILL_FILE_NAME);
+  await withSkillCommit(commitKey(realRoot, target), async () => {
+    const { item, source, manifest, entry, file } = await readTrashItem(owner, input.item.id);
+    if (
+      item.relativePath !== target.relativePath ||
+      item.version !== input.item.version ||
+      item.deletedAt !== input.item.deletedAt
+    )
+      throw new SkillOperationError("CONFLICT", "Trash entry changed. Refresh and try again.");
+    await checkRestoreTree(source);
+    const bytes = await readBoundedFile(file, SKILL_FILE_MAX_BYTES, "Trashed skill");
+    if (versionOfBytes(bytes) !== item.version)
+      throw new SkillOperationError("CONFLICT", "Trashed skill changed on disk.");
+    await assertSkillRootUnchanged(target, realRoot);
+    await assertNoSymlinkedComponents(realRoot, parent, { allowMissing: true });
+    await checkSkillLocation(realRoot, target);
+    if (!(await prepareRealPathForWriteWithinRoot(realRoot, directory)))
+      throw new SkillOperationError("FORBIDDEN", "Restore path escapes the skills root");
+    await assertNoSymlinkedComponents(realRoot, parent);
+    if (await lstatOrNull(directory))
+      throw new SkillOperationError(
+        "CONFLICT",
+        "A folder already exists at the original location.",
+      );
+    await assertNoSymlinkedComponents(owner.cwd ?? owner.baseDir, file);
+    await fs.rename(source, directory);
+    // Only remove the now-empty record, never recursively remove other files.
+    await fs
+      .unlink(manifest)
+      .then(() => fs.rmdir(entry))
+      .catch(() => undefined);
+  });
+  await notifyChanged(input.onChanged);
+  return { path, directory, version: input.item.version };
 }

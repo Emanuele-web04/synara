@@ -12,6 +12,7 @@ import type {
   ProviderKind,
   SkillCreateInput,
   SkillCreateResult,
+  SkillRestoreInput,
   SkillDeleteInput,
   SkillDeleteResult,
   SkillImportInput,
@@ -40,6 +41,7 @@ export const SKILLS_INVENTORY_STALE_TIME_MS = 15_000;
 
 export const skillsQueryKeys = {
   all: ["skills"] as const,
+  trash: (cwd: string | null) => ["skills", "trash", cwd] as const,
   inventoryAll: ["skills", "inventory"] as const,
   inventory: (cwd: string | null, provider?: string | null, instanceId?: string | null) =>
     ["skills", "inventory", cwd, provider ?? null, instanceId ?? null] as const,
@@ -99,12 +101,15 @@ export function skillsInventoryQueryOptions(input: {
  * composer `@` menu and Settings.
  */
 export async function invalidateSkillsQueries(queryClient: QueryClient): Promise<void> {
-  await Promise.all([
-    queryClient.invalidateQueries({ queryKey: skillsQueryKeys.inventoryAll }),
-    queryClient.invalidateQueries({ queryKey: skillsQueryKeys.contentAll }),
-    queryClient.invalidateQueries({ queryKey: LEGACY_SKILL_LIST_QUERY_KEY }),
-    queryClient.invalidateQueries({ queryKey: LEGACY_SKILL_CATALOG_QUERY_KEY }),
-  ]);
+  const prefixes = [
+    skillsQueryKeys.inventoryAll,
+    skillsQueryKeys.contentAll,
+    LEGACY_SKILL_LIST_QUERY_KEY,
+    LEGACY_SKILL_CATALOG_QUERY_KEY,
+  ];
+  // Invalidation alone can reuse an initial request that predates the mutation.
+  await Promise.all(prefixes.map((queryKey) => queryClient.cancelQueries({ queryKey })));
+  await Promise.all(prefixes.map((queryKey) => queryClient.invalidateQueries({ queryKey })));
 }
 
 /**
@@ -237,6 +242,9 @@ export const writeSkill = skillMutation((input: SkillWriteInput) =>
 );
 export const createSkill = skillMutation((input: SkillCreateInput) =>
   ensureNativeApi().skills.create(input),
+);
+export const restoreSkill = skillMutation((input: SkillRestoreInput) =>
+  ensureNativeApi().skills.restore(input),
 );
 export const deleteSkill = skillMutation((input: SkillDeleteInput) =>
   ensureNativeApi().skills.delete(input),

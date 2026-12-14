@@ -444,3 +444,37 @@ describe("buildSkillsInventory", () => {
     expect(entries[0]?.copies).toHaveLength(2);
   });
 });
+
+it("ignores unfinished imports and skips oversized skills before assigning priority", async () => {
+  const skills = path.join(synaraBaseDir, "skills");
+  await writeSkill(path.join(skills, ".skill-stage-in-progress"), "partial", "Incomplete");
+  await writeSkill(path.join(skills, "too-big"), "alpha", "Too big");
+  await writeFile(
+    path.join(skills, "too-big", "SKILL.md"),
+    "---\nname: alpha\n---\n" + "x".repeat(1_000_001),
+  );
+  await writeSkill(path.join(homeDir, ".agents", "skills", "alpha"), "alpha", "Fallback");
+  const input = { homeDir, synaraBaseDir, cwd: null };
+  const inv = await buildSkillsInventory(input);
+  expect(inv.entries.map((e) => e.description)).toEqual(["Fallback"]);
+  expect(inv.diagnostics.some((d) => d.code === "oversized-skill")).toBe(true);
+  expect(inv.diagnostics.some((d) => d.path?.includes(".skill-stage-"))).toBe(false);
+  expect((await discoverSkillsCatalog(input)).map((e) => e.description)).toEqual(["Fallback"]);
+});
+it("keeps distinct long invocation names and accepts a UTF-8 BOM", async () => {
+  const prefix = "a".repeat(128);
+  const skills = path.join(synaraBaseDir, "skills");
+  for (const suffix of ["one", "two"])
+    await writeSkill(path.join(skills, suffix), prefix + suffix, "Long");
+  await writeSkill(path.join(skills, "folder"), "x", "BOM");
+  await writeFile(
+    path.join(skills, "folder", "SKILL.md"),
+    "\uFEFF---\r\nname: bom-name\r\ndescription: BOM\r\n---\r\n",
+  );
+  const input = { homeDir, synaraBaseDir, cwd: null };
+  const inv = await buildSkillsInventory(input);
+  expect(inv.entries.map((e) => e.name)).toEqual([prefix + "one", prefix + "two", "bom-name"]);
+  expect((await discoverSkillsCatalog(input)).map((e) => e.name).toSorted()).toEqual(
+    inv.entries.map((e) => e.name),
+  );
+});

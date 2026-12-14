@@ -4,7 +4,7 @@
 
 import { SkillNamePattern } from "@synara/contracts";
 import type { NativeApi, SkillInventoryResult } from "@synara/contracts";
-import { QueryClient } from "@tanstack/react-query";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ensureNativeApi } from "~/nativeApi";
@@ -177,6 +177,21 @@ describe("importSkillFolderName", () => {
 });
 
 describe("invalidateSkillsQueries", () => {
+  it("replaces a pending initial read when a mutation completes", async () => {
+    const client = new QueryClient();
+    const queryFn = vi
+      .fn(async () => "fresh")
+      .mockImplementationOnce(() => new Promise<string>(() => {}));
+    const observer = new QueryObserver(client, { queryKey: skillsQueryKeys.inventoryAll, queryFn });
+    const unsubscribe = observer.subscribe(() => {});
+    try {
+      await invalidateSkillsQueries(client);
+      expect(observer.getCurrentResult().data).toBe("fresh");
+    } finally {
+      unsubscribe();
+      client.clear();
+    }
+  });
   it("refreshes the inventory and both legacy provider-discovery keys", async () => {
     const queryClient = new QueryClient();
     const invalidateQueries = vi.spyOn(queryClient, "invalidateQueries").mockResolvedValue();

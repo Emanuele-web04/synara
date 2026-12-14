@@ -17,6 +17,7 @@ import type {
   SkillScope,
 } from "@synara/contracts";
 import { PROVIDER_DISPLAY_NAMES } from "@synara/contracts";
+import { disabledSkillNameSets, normalizeSkillName } from "@synara/shared/skills";
 import { formatBytes } from "@synara/shared/formatBytes";
 import { DEFAULT_PROVIDER_ORDER } from "~/providerOrdering";
 import {
@@ -100,9 +101,7 @@ export function providersForSkillOrigin(origin: string): ProviderKind[] {
   return provider ? [provider] : [];
 }
 
-export function settingsSkillNameKey(name: string): string {
-  return name.trim().toLowerCase();
-}
+export const settingsSkillNameKey = normalizeSkillName;
 
 export function skillDisplayName(skill: ProviderSkillDescriptor): string {
   return skill.interface?.displayName ?? skill.name;
@@ -241,6 +240,7 @@ export type SkillManagerEntryStatus = "active" | "shadowed" | "hidden";
 export interface SkillManagerCopy {
   readonly id: string;
   readonly rootId: string;
+  readonly description: string;
   readonly name: string;
   readonly path: string;
   readonly directory: string;
@@ -304,6 +304,8 @@ export interface SkillManagerView {
 }
 
 export interface SkillManagerViewOptions {
+  readonly source?: string;
+  readonly filter?: "all" | "editable" | "hidden" | "duplicates" | "visible";
   readonly query: string;
   readonly scope: SkillScope;
   readonly selectedProvider?: ProviderKind | undefined;
@@ -397,31 +399,19 @@ export function buildSkillIssueSummary(inventory: SkillInventoryResult): SkillIs
 
 function copySortKey(copy: SkillManagerCopy): string {
   const activeRank = copy.visible ? 0 : 1;
-  const activeCopyRank = copy.active ? 0 : activeRank;
+  const activeCopyRank = copy.active ? 0 : 1 + activeRank;
   return `${activeCopyRank.toString()}\u0000${originRank(copy.origin)
     .toString()
     .padStart(2, "0")}\u0000${copy.path}`;
 }
 
-// Edit and delete act on one writable copy. Prefer a real file, then the copy
-// that belongs to the scope the user is looking at, so a project view never
-// silently edits the global copy of the same skill (or the reverse).
-function pickActionCopy(
-  copies: ReadonlyArray<SkillManagerCopy>,
-  scope: SkillScope,
-): SkillManagerCopy | null {
-  const scopeRank = (copy: SkillManagerCopy): number => {
-    if (scope === "project") return copy.scope === "project" ? 0 : 1;
-    return copy.scope === "global" ? 0 : 1;
+// Keep preview, reveal and mutations on the same physical copy.
+export function skillCopySelection(primaryCopy: SkillManagerCopy | null) {
+  return {
+    primaryCopy,
+    writable: primaryCopy?.writable ?? false,
+    actionCopy: primaryCopy?.writable ? primaryCopy : null,
   };
-  const writable = copies
-    .filter((copy) => copy.writable)
-    .toSorted(
-      (left, right) =>
-        (left.link === "real" ? 0 : 1) - (right.link === "real" ? 0 : 1) ||
-        scopeRank(left) - scopeRank(right),
-    );
-  return writable[0] ?? null;
 }
 
 function buildManagerCopy(copy: SkillCopy): SkillManagerCopy {
@@ -429,6 +419,7 @@ function buildManagerCopy(copy: SkillCopy): SkillManagerCopy {
   return {
     id: copy.id,
     rootId: copy.rootId,
+    description: copy.description?.trim() || NO_SKILL_DESCRIPTION,
     name: copy.name,
     path: copy.path,
     directory: copy.directory,
@@ -478,7 +469,7 @@ function buildManagerEntry(
   const applicableCopies = copies.filter((copy) => copyAppliesToScope(copy, scope));
   const visible = applicableCopies.some((copy) => copy.visible);
   const primaryCopy = pickPrimaryCopy(copies, scope, selectedProvider);
-  const actionCopy = pickActionCopy(copies, scope);
+
   const providers = sortProviderStack(
     copies
       .flatMap((copy) => (copy.provider ? [copy.provider] : []))
@@ -502,9 +493,7 @@ function buildManagerEntry(
     copies,
     visible,
     disabled: !visible,
-    writable: primaryCopy?.writable ?? false,
-    primaryCopy,
-    actionCopy,
+    ...skillCopySelection(primaryCopy),
     providers,
     origins,
     issues: dedupeIssues([...entry.issues, ...copies.flatMap((copy) => copy.issues)]),
@@ -563,18 +552,16 @@ export function skillVisibilityForScope(
   inventory: SkillInventoryResult,
   entry: SkillManagerEntry,
   scope: SkillScope,
+  disabled = disabledSkillNameSets(inventory.disabled),
 ): SkillVisibility {
   const applicable = entry.copies.filter((copy) => copyAppliesToScope(copy, scope));
   if (applicable.length === 0) {
     return { checked: false, disabled: true, reason: scope === "global" ? "project" : "global" };
   }
   const key = settingsSkillNameKey(entry.name);
-  const namesInScope = scope === "global" ? inventory.disabled.global : inventory.disabled.project;
-  const disabledHere = namesInScope.some((name) => settingsSkillNameKey(name) === key);
+  const disabledHere = disabled[scope].has(key);
   if (scope === "global") return { checked: !disabledHere, disabled: false };
-  const globalDisabled = inventory.disabled.global.some(
-    (name) => settingsSkillNameKey(name) === key,
-  );
+  const globalDisabled = disabled.global.has(key);
   const hasGlobalCopy = entry.copies.some((copy) => copy.scope !== "project");
   if (globalDisabled && hasGlobalCopy) {
     return { checked: false, disabled: true, reason: "global" };
@@ -679,7 +666,22 @@ export function buildSkillManagerView(
       )
     : scopeEntries;
 
-  const entries = filterSkillEntries(providerEntries, options.query);
+  const entries = filterSkillEntries(providerEntries, options.query).filter((entry) => {
+    if (options.source && !entry.copies.some((copy) => copy.origin === options.source))
+      return false;
+    switch (options.filter) {
+      case "editable":
+        return entry.copies.some((copy) => copy.writable && copy.link === "real");
+      case "duplicates":
+        return entry.copies.length > 1;
+      case "hidden":
+        return entry.disabled;
+      case "visible":
+        return entry.visible;
+      default:
+        return true;
+    }
+  });
 
   const diagnostics = dedupeIssues([
     ...inventory.diagnostics,
@@ -689,7 +691,10 @@ export function buildSkillManagerView(
 
   return {
     entries,
-    sections: buildManagerSections(entries, options.scope),
+    sections:
+      options.query.trim() && entries.length
+        ? [{ key: "results", title: "Search results", entries }]
+        : buildManagerSections(entries, options.scope),
     counts: {
       total: providerEntries.length,
       visible: entries.length,

@@ -245,6 +245,17 @@ export function parseSkillRelativePath(relativePath: string): {
   return { segments, relativePath: segments.join(nodePath.sep) };
 }
 
+export function assertSeparateProjectSkills(homeDir: string, baseDir: string, cwd: string) {
+  if (
+    !nodePath.relative(homeDir, cwd) ||
+    !nodePath.relative(baseDir, nodePath.join(cwd, ".synara"))
+  )
+    throw new SkillOperationError(
+      "INVALID",
+      "The global skills directory cannot be used as a project.",
+    );
+}
+
 /**
  * Resolves the only two writable skill roots. Every provider-native folder is
  * read-only by construction because no target can point at it.
@@ -266,6 +277,7 @@ export function resolveSkillRoot(input: SkillRootInput): ResolvedSkillRoot {
   if (segments.has("..") || segments.has(".")) {
     throw new SkillOperationError("INVALID", "Project directory must be canonical", { path: cwd });
   }
+  assertSeparateProjectSkills(input.homeDir, baseDir, cwd);
   return { scope: "project", root: nodePath.join(cwd, ".synara", "skills"), cwd };
 }
 

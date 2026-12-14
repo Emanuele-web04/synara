@@ -427,6 +427,9 @@ import {
 import {
   SkillCreateInput,
   SkillCreateResult,
+  SkillTrashInput,
+  SkillRestoreInput,
+  SkillTrashResult,
   SkillDeleteInput,
   SkillDeleteResult,
   SkillImportInput,
@@ -1973,6 +1976,18 @@ export const WsSkillsCreateRpc = Rpc.make(WS_METHODS.skillsCreate, {
   error: WsRpcError,
 });
 
+export const WsSkillsListTrashRpc = Rpc.make(WS_METHODS.skillsListTrash, {
+  payload: SkillTrashInput,
+  success: SkillTrashResult,
+  error: WsRpcError,
+});
+
+export const WsSkillsRestoreRpc = Rpc.make(WS_METHODS.skillsRestore, {
+  payload: SkillRestoreInput,
+  success: SkillCreateResult,
+  error: WsRpcError,
+});
+
 export const WsSkillsDeleteRpc = Rpc.make(WS_METHODS.skillsDelete, {
   payload: SkillDeleteInput,
   success: SkillDeleteResult,
@@ -2843,6 +2858,8 @@ export type WsFeatureRpc =
   | typeof WsSkillsReadRpc
   | typeof WsSkillsWriteRpc
   | typeof WsSkillsCreateRpc
+  | typeof WsSkillsListTrashRpc
+  | typeof WsSkillsRestoreRpc
   | typeof WsSkillsDeleteRpc
   | typeof WsSkillsImportRpc
   | typeof WsAccountStatusRpc
@@ -3090,6 +3107,8 @@ const wsApplicationRpcGroup = RpcGroup.make(
   WsSkillsReadRpc,
   WsSkillsWriteRpc,
   WsSkillsCreateRpc,
+  WsSkillsListTrashRpc,
+  WsSkillsRestoreRpc,
   WsSkillsDeleteRpc,
   WsSkillsImportRpc,
   WsAccountStatusRpc,

@@ -107,3 +107,12 @@ describe("canonicalSkillProjectCwd", () => {
     );
   });
 });
+
+it("uses the worktree owner even when checked out under another configured project", async () => {
+  const other = path.join(root, "other");
+  const worktree = path.join(other, "branches", "feature");
+  await writeLinkedWorktree(worktree, "feature");
+  expect(
+    await canonicalSkillProjectCwd(worktree, { [project]: ["owner"], [other]: ["unrelated"] }),
+  ).toBe(project);
+});

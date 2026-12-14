@@ -297,6 +297,8 @@ import {
 } from "./providerDiscovery";
 import {
   SkillCreateInput,
+  SkillTrashInput,
+  SkillRestoreInput,
   SkillDeleteInput,
   SkillImportInput,
   SkillInventoryInput,
@@ -515,6 +517,8 @@ export const WS_METHODS = {
   skillsRead: "skills.read",
   skillsWrite: "skills.write",
   skillsCreate: "skills.create",
+  skillsListTrash: "skills.listTrash",
+  skillsRestore: "skills.restore",
   skillsDelete: "skills.delete",
   skillsImport: "skills.import",
 
@@ -929,6 +933,8 @@ const WebSocketRequestBody = Schema.Union([
   tagRequestBody(WS_METHODS.skillsRead, SkillReadInput),
   tagRequestBody(WS_METHODS.skillsWrite, SkillWriteInput),
   tagRequestBody(WS_METHODS.skillsCreate, SkillCreateInput),
+  tagRequestBody(WS_METHODS.skillsListTrash, SkillTrashInput),
+  tagRequestBody(WS_METHODS.skillsRestore, SkillRestoreInput),
   tagRequestBody(WS_METHODS.skillsDelete, SkillDeleteInput),
   tagRequestBody(WS_METHODS.skillsImport, SkillImportInput),
 

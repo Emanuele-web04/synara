@@ -507,6 +507,9 @@ import type {
 import type {
   SkillCreateInput,
   SkillCreateResult,
+  SkillTrashInput,
+  SkillRestoreInput,
+  SkillTrashResult,
   SkillDeleteInput,
   SkillDeleteResult,
   SkillImportInput,
@@ -1605,6 +1608,8 @@ export interface NativeApi {
     read: (input: SkillReadInput) => Promise<SkillReadResult>;
     write: (input: SkillWriteInput) => Promise<SkillWriteResult>;
     create: (input: SkillCreateInput) => Promise<SkillCreateResult>;
+    listTrash: (input: SkillTrashInput) => Promise<SkillTrashResult>;
+    restore: (input: SkillRestoreInput) => Promise<SkillCreateResult>;
     delete: (input: SkillDeleteInput) => Promise<SkillDeleteResult>;
     import: (input: SkillImportInput) => Promise<SkillImportResult>;
   };

@@ -484,9 +484,9 @@ describe("action eligibility", () => {
     });
     const sharedEntry = managerEntry(shared, "shared");
     expect(sharedEntry.primaryCopy?.origin).toBe("claude");
-    expect(sharedEntry.actionCopy?.origin).toBe("synara");
-    expect(canEditEntry(sharedEntry)).toBe(true);
-    expect(canDeleteEntry(sharedEntry)).toBe(true);
+    expect(sharedEntry.actionCopy).toBeNull();
+    expect(canEditEntry(sharedEntry)).toBe(false);
+    expect(canDeleteEntry(sharedEntry)).toBe(false);
   });
 
   it("prefers the copy from the visible scope for edit and delete", () => {
@@ -497,6 +497,7 @@ describe("action eligibility", () => {
           copies: [
             copy({
               name: "scoped",
+              active: false,
               scope: "global",
               directory: "/Users/test/.synara/skills/scoped",
               path: "/Users/test/.synara/skills/scoped/SKILL.md",

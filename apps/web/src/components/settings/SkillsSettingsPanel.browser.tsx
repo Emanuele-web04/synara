@@ -118,11 +118,25 @@ const settings: ServerSettings = {
 const api = {
   skills: {
     getInventory: vi.fn(async () => inventory),
-    read: vi.fn(async () => ({
+    listTrash: vi.fn(async () => ({
+      items: [
+        {
+          id: "record",
+          relativePath: "alpha",
+          version: "v1",
+          deletedAt: "2026-01-01T01:00:00.000Z",
+        },
+      ],
+      unavailable: 0,
+    })),
+    restore: vi.fn(async () => ({})),
+    read: vi.fn(async (input?: { path: string }) => ({
       path: "/Users/test/.synara/skills/alpha/SKILL.md",
       directory: "/Users/test/.synara/skills/alpha",
       realPath: "/Users/test/.synara/skills/alpha/SKILL.md",
-      contents: "---\nname: alpha\ndescription: Alpha skill\n---\n",
+      contents: input?.path.includes(".codex")
+        ? "# Provider copy"
+        : "---\nname: alpha\ndescription: Alpha skill\n---\n",
       version: "sha256:alpha",
       link: "real" as const,
       writable: true,
@@ -146,7 +160,7 @@ const api = {
     updateSettings: vi.fn(async () => settings),
   },
   shell: { showInFolder: vi.fn(async () => undefined) },
-  dialogs: { pickFolder: vi.fn(async () => null) },
+  dialogs: { confirm: vi.fn(async () => true), pickFolder: vi.fn(async () => null) },
 };
 
 vi.mock("~/nativeApi", () => ({ ensureNativeApi: () => api }));
@@ -169,7 +183,13 @@ import { SkillsSettingsPanel } from "./SkillsSettingsPanel";
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: false } },
 });
+function clearTestDrafts() {
+  for (const name of Object.keys(sessionStorage)) {
+    if (name.includes("skill-draft:v1:")) sessionStorage.removeItem(name);
+  }
+}
 beforeEach(() => {
+  clearTestDrafts();
   queryClient.clear();
   queryClient.setQueryData(serverQueryKeys.settings(), settings);
 });
@@ -184,6 +204,7 @@ function Harness() {
 
 afterEach(() => {
   cleanup();
+  clearTestDrafts();
   vi.clearAllMocks();
 });
 
@@ -202,12 +223,11 @@ it("renders the inventory, toggles visibility, opens details, and creates a skil
     });
   });
 
-  await page.getByRole("button", { name: "Alpha" }).click();
+  await page.getByRole("button", { name: "alpha", exact: true }).click();
   await expect.element(page.getByText("On-disk copies")).toBeVisible();
   await vi.waitFor(() => {
     expect(api.skills.read).toHaveBeenCalledWith({
       path: "/Users/test/.synara/skills/alpha/SKILL.md",
-      cwd: "/Users/test/repo",
     });
   });
 
@@ -279,16 +299,20 @@ it("keeps unsaved text and its original version across an external edit", async 
   await page.getByRole("menuitem", { name: /Edit/ }).click();
   const editor = page.getByRole("dialog").getByRole("textbox");
   await editor.fill("Local edits");
+  await userEvent.keyboard("{Escape}");
+  await page.getByRole("button", { name: "Skill actions for alpha" }).click();
+  await page.getByRole("menuitem", { name: /Edit/ }).click();
+  await expect.element(editor).toHaveValue("Local edits");
   const source = await api.skills.read();
-  queryClient.setQueryData(skillsQueryKeys.content("/Users/test/repo", source.path), {
+  queryClient.setQueryData(skillsQueryKeys.content(null, source.path), {
     ...source,
     contents: "Changed on disk",
     version: "sha256:new",
   });
   await vi.waitFor(() =>
-    expect(
-      queryClient.getQueryData(skillsQueryKeys.content("/Users/test/repo", source.path)),
-    ).toMatchObject({ version: "sha256:new" }),
+    expect(queryClient.getQueryData(skillsQueryKeys.content(null, source.path))).toMatchObject({
+      version: "sha256:new",
+    }),
   );
   await page.getByRole("button", { name: "Save" }).click();
   await vi.waitFor(() =>
@@ -299,4 +323,139 @@ it("keeps unsaved text and its original version across an external edit", async 
     }),
   );
   await expect.element(editor).toHaveValue("Local edits");
+});
+
+it("combines search with filters and previews provider priority without changing settings", async () => {
+  await page.viewport(800, 850);
+  await render(<Harness />);
+  await expect.element(page.getByText("Alpha skill")).toBeVisible();
+  await page.getByRole("combobox", { name: "Filter skills" }).click();
+  await page.getByRole("option", { name: "Editable" }).click();
+  await expect.element(page.getByText("Beta provider skill")).not.toBeInTheDocument();
+  await page.getByRole("searchbox").fill("beta");
+  await expect.element(page.getByText("No skills match these filters.")).toBeVisible();
+  await page.getByRole("button", { name: "Clear filters" }).click();
+  await expect.element(page.getByText("Beta provider skill")).toBeVisible();
+  await page.getByRole("combobox", { name: "Preview provider priority" }).click();
+  await page.getByRole("option", { name: "Codex", exact: true }).click();
+  await vi.waitFor(() =>
+    expect(api.skills.getInventory).toHaveBeenCalledWith({ provider: "codex" }),
+  );
+  expect(api.server.updateSettings).not.toHaveBeenCalled();
+});
+
+it("only offers file changes for the selected writable copy", async () => {
+  const alpha = inventory.entries[0]!;
+  const native = {
+    ...alpha.copies[0]!,
+    origin: "codex" as const,
+    id: "native",
+    writable: false,
+    directory: "/Users/test/.codex/skills/alpha",
+    path: "/Users/test/.codex/skills/alpha/SKILL.md",
+  };
+  api.skills.getInventory.mockResolvedValueOnce({
+    ...inventory,
+    entries: [
+      {
+        ...alpha,
+        activeCopyId: native.id,
+        copies: [native, { ...alpha.copies[0]!, active: false }],
+      },
+    ],
+  });
+  await page.viewport(800, 850);
+  await render(<Harness />);
+  await page.getByRole("button", { name: "Compare copies of alpha" }).click();
+  await vi.waitFor(() => expect(api.skills.read).toHaveBeenCalledWith({ path: native.path }));
+  const edit = page.getByRole("button", { name: "Edit skill file" });
+  await expect.element(edit).not.toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: "Move to trash" })).not.toBeInTheDocument();
+  await page.getByRole("button", { name: /Synara Shadowed/ }).click();
+  await expect.element(edit).toBeVisible();
+  await vi.waitFor(() =>
+    expect(api.skills.read).toHaveBeenCalledWith({ path: alpha.copies[0]!.path }),
+  );
+  await page.getByRole("button", { name: "Compare files" }).click();
+  await expect.element(page.getByRole("combobox", { name: "Compare with" })).toBeVisible();
+  await vi.waitFor(() => expect(document.querySelector("diffs-container")).toBeTruthy());
+  await page.getByRole("button", { name: /Codex Active/ }).click();
+  await expect.element(edit).not.toBeInTheDocument();
+});
+
+it("tracks the import path until the name is customized and resets replacement consent", async () => {
+  await page.viewport(800, 850);
+  await render(<Harness />);
+  await page.getByRole("button", { name: "Import", exact: true }).click();
+  const path = page.getByRole("textbox", { name: "Folder path" });
+  const name = page.getByLabelText("Folder name");
+  await path.fill("/tmp/r");
+  await path.fill("/tmp/review");
+  await expect.element(name).toHaveValue("review");
+  const replace = page.getByRole("checkbox");
+  await replace.click();
+  await name.fill("custom");
+  await expect.element(replace).not.toBeChecked();
+  await path.fill("/tmp/release");
+  await expect.element(name).toHaveValue("custom");
+});
+
+it("recovers a template draft in this tab, previews Markdown without fetching images, and discards it", async () => {
+  await page.viewport(1024, 900);
+  await render(<Harness />);
+  const add = page.getByRole("button", { name: "Add skill" });
+  await add.click();
+  await page.getByRole("combobox", { name: "Start from template" }).click();
+  await page.getByRole("option", { name: "handoff" }).click();
+  await expect.element(page.getByLabelText("Name", { exact: true })).toHaveValue("handoff");
+  await page
+    .getByLabelText("Instructions")
+    .fill("## Next steps\n\n- Check the tests\n\n![remote](https://example.invalid/photo)");
+  await page.getByRole("radio", { name: "Preview" }).click();
+  await expect.element(page.getByRole("heading", { name: "Next steps" })).toBeVisible();
+  expect(document.querySelector('img[src*="example.invalid"]')).toBeNull();
+  await page.getByRole("button", { name: "Keep draft" }).click();
+  await add.click();
+  await expect.element(page.getByText("Draft recovered")).toBeVisible();
+  await expect.element(page.getByLabelText("Name", { exact: true })).toHaveValue("handoff");
+  api.dialogs.confirm.mockResolvedValueOnce(false);
+  await page.getByRole("button", { name: "Discard draft" }).click();
+  await expect.element(page.getByLabelText("Name", { exact: true })).toHaveValue("handoff");
+  await page.getByRole("button", { name: "Discard draft" }).click();
+  await expect.element(page.getByLabelText("Name", { exact: true })).toHaveValue("");
+  expect(api.skills.create).not.toHaveBeenCalled();
+});
+
+it("applies one visibility update only to the current source results", async () => {
+  await page.viewport(900, 850);
+  await render(<Harness />);
+  await expect.element(page.getByText("Alpha skill")).toBeVisible();
+  await page.getByRole("button", { name: "Select", exact: true }).click();
+  await page.getByRole("button", { name: "Select all results" }).click();
+  await expect.element(page.getByText("Selected · 2")).toBeVisible();
+  await page.getByRole("combobox", { name: "Skill source" }).click();
+  await page.getByRole("option", { name: /Synara/ }).click();
+  await expect.element(page.getByText("Selected · 0")).toBeVisible();
+  await page.getByRole("button", { name: "Select all results" }).click();
+  await page.getByRole("button", { name: "Hide from picker" }).click();
+  await vi.waitFor(() =>
+    expect(api.server.updateSettings).toHaveBeenCalledWith({
+      skills: { disabled: ["alpha"], projectDisabled: {} },
+    }),
+  );
+  expect(api.server.updateSettings).toHaveBeenCalledTimes(1);
+});
+
+it("restores the original project target and refreshes trash", async () => {
+  await page.viewport(900, 850);
+  await render(<Harness />);
+  await page.getByRole("radio", { name: "This project" }).click();
+  await page.getByRole("button", { name: "Trash", exact: true }).click();
+  await page.getByRole("button", { name: "Restore alpha" }).click();
+  await expect.element(page.getByText("Restored alpha")).toBeVisible();
+  expect(api.skills.listTrash).toHaveBeenCalledWith({ cwd: PROJECT.cwd });
+  expect(api.skills.restore).toHaveBeenCalledWith({
+    target: { scope: "project", cwd: PROJECT.cwd, relativePath: "alpha" },
+    item: expect.objectContaining({ id: "record" }),
+  });
 });

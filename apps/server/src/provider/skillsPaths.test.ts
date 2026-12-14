@@ -70,6 +70,18 @@ describe("resolveSkillRoot", () => {
   const homeDir = nodePath.join("/tmp", "synara-home");
   const cwd = nodePath.join("/tmp", "synara-project");
 
+  it("keeps the home skill folder outside project mutations in every flavor", () => {
+    expectCode(
+      () =>
+        resolveSkillRoot({
+          homeDir,
+          baseDir,
+          target: { scope: "project", cwd: homeDir, relativePath: "alpha" },
+        }),
+      "INVALID",
+    );
+  });
+
   it("resolves the global root under the Synara base directory", () => {
     const resolved = resolveSkillRoot({
       baseDir,

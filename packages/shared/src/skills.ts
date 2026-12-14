@@ -6,10 +6,18 @@ import type {
   ProviderSkillDescriptor,
   ProviderSkillReference,
   SkillsServerSettings,
+  SkillDisabledNames,
 } from "@synara/contracts";
 
 export function normalizeSkillName(name: string): string {
   return name.trim().toLowerCase();
+}
+
+export function disabledSkillNameSets(names: SkillDisabledNames) {
+  return {
+    global: new Set(names.global.map(normalizeSkillName)),
+    project: new Set(names.project.map(normalizeSkillName)),
+  };
 }
 
 /**
@@ -97,9 +105,20 @@ export function setSkillNameDisabled(
   name: string,
   disabled: boolean,
 ): string[] {
-  const key = normalizeSkillName(name);
-  const next = new Set(names.map(normalizeSkillName).filter((entry) => entry.length > 0));
-  if (disabled) next.add(key);
-  else next.delete(key);
+  return setSkillNamesDisabled(names, [name], disabled);
+}
+
+export function setSkillNamesDisabled(
+  names: ReadonlyArray<string>,
+  changes: ReadonlyArray<string>,
+  disabled: boolean,
+): string[] {
+  const next = new Set(names.map(normalizeSkillName).filter(Boolean));
+  for (const name of changes) {
+    const key = normalizeSkillName(name);
+    if (!key) continue;
+    if (disabled) next.add(key);
+    else next.delete(key);
+  }
   return [...next].toSorted();
 }

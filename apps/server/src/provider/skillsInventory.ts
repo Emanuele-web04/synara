@@ -4,6 +4,7 @@
 //          folders, and marks the active and shadowed copies for a chosen provider.
 // Layer: Server provider discovery helper
 
+import { disabledSkillNameSets } from "@synara/shared/skills";
 import type { Dirent } from "node:fs";
 import * as fs from "node:fs/promises";
 import { createHash } from "node:crypto";
@@ -26,6 +27,8 @@ import {
   collectSkillMarkdownPaths,
   collectSkillRoots,
   parseSkillFrontmatter,
+  readDiscoveryFile,
+  skipSkillDirectory,
   skillInvocationName,
   skillNameKey,
   skillRootWritable,
@@ -56,7 +59,6 @@ interface InventoryRoot {
   readonly namespace?: string;
 }
 
-const SKIP_NAMES = new Set([".git", ".hg", ".svn", ".trash", "node_modules", "__MACOSX"]);
 const MAX_DESCRIPTION = 4_096;
 
 function rootId(root: Pick<InventoryRoot, "scope" | "origin" | "path">): string {
@@ -136,31 +138,6 @@ async function buildRoots(input: SkillsInventoryInput): Promise<InventoryRoot[]>
   });
 }
 
-async function skillVersion(contents: string): Promise<string> {
-  return `sha256:${createHash("sha256").update(contents).digest("hex")}`;
-}
-
-/** Read at most the manager's file limit so one huge SKILL.md cannot exhaust memory. */
-async function readSkillTextBounded(path: string, maxBytes: number): Promise<string | null> {
-  const handle = await fs.open(path, "r").catch(() => null);
-  if (handle === null) return null;
-  try {
-    const stat = await handle.stat();
-    if (!stat.isFile()) return null;
-    const length = Math.min(stat.size, maxBytes + 1);
-    const buffer = Buffer.alloc(length);
-    let offset = 0;
-    while (offset < length) {
-      const { bytesRead } = await handle.read(buffer, offset, length - offset, offset);
-      if (bytesRead === 0) break;
-      offset += bytesRead;
-    }
-    return buffer.subarray(0, offset).toString("utf8");
-  } finally {
-    await handle.close().catch(() => undefined);
-  }
-}
-
 function frontmatterString(
   values: Record<string, string | boolean>,
   keys: readonly string[],
@@ -178,27 +155,24 @@ async function readCopy(input: {
   disabled: DisabledNameSets;
   providerInstanceId?: string | undefined;
 }): Promise<{ copy: SkillCopy; issues: SkillIssue[] } | null> {
-  const stat = await fs.stat(input.skillPath).catch(() => null);
-  if (stat === null || !stat.isFile()) return null;
-  const contents = await readSkillTextBounded(input.skillPath, SKILL_FILE_MAX_BYTES);
-  if (contents === null) return null;
+  const file = await readDiscoveryFile(input.skillPath);
+  if (!file) return null;
+  const { bytes, stat } = file;
   const directory = nodePath.dirname(input.skillPath);
-  const frontmatter = parseSkillFrontmatter(contents);
-  const name = skillInvocationName(input.skillPath, frontmatter, input.root.namespace).slice(
-    0,
-    128,
-  );
+  const frontmatter = parseSkillFrontmatter(bytes.toString("utf8"));
+  const name = skillInvocationName(input.skillPath, frontmatter, input.root.namespace);
+  if (!name) return null;
   const description = frontmatterString(frontmatter, ["description"])?.slice(0, MAX_DESCRIPTION);
-  const displayName = frontmatterString(frontmatter, [
-    "display-name",
-    "displayName",
-    "title",
-  ])?.slice(0, 256);
+  const displayName = frontmatterString(frontmatter, ["display-name", "displayName", "title"])
+    ?.slice(0, 256)
+    .trimEnd();
   const shortDescription = frontmatterString(frontmatter, [
     "short-description",
     "shortDescription",
     "summary",
-  ])?.slice(0, 512);
+  ])
+    ?.slice(0, 512)
+    .trimEnd();
   const issues: SkillIssue[] = [];
   if (Object.keys(frontmatter).length === 0) {
     issues.push(
@@ -290,9 +264,9 @@ async function readCopy(input: {
     // for this project is hidden in this project whichever copy is being read, and a
     // global name only applies while a global copy of the skill still exists.
     visible: !(input.disabled.global.has(key) || input.disabled.project.has(key)),
-    writable: input.root.writable,
+    writable: input.root.writable && directory !== input.root.path,
     active: false,
-    version: await skillVersion(contents),
+    version: `sha256:${createHash("sha256").update(bytes).digest("hex")}`,
     sizeBytes: stat.size,
     modifiedAt: stat.mtime.toISOString(),
     issues,
@@ -320,8 +294,8 @@ async function scanRoot(input: {
     } else if (!stat.isDirectory()) {
       state = "not-directory";
     }
-  } catch {
-    state = "missing";
+  } catch (cause) {
+    state = (cause as NodeJS.ErrnoException).code === "ENOENT" ? "missing" : "unreadable";
   }
   if (state === "missing") {
     if (input.root.writable) {
@@ -350,11 +324,14 @@ async function scanRoot(input: {
       diagnostics,
     };
   }
-  if (state === "not-directory") {
+  if (state === "not-directory" || state === "unreadable") {
     const diagnostic = issue({
-      code: "root-not-directory",
+      code: state === "unreadable" ? "root-unreadable" : "root-not-directory",
       severity: "warning",
-      message: "This skill path is not a directory.",
+      message:
+        state === "unreadable"
+          ? "Synara could not read this skill folder."
+          : "This skill path is not a directory.",
       path: input.root.path,
       rootId: input.root.id,
     });
@@ -431,13 +408,28 @@ async function scanRoot(input: {
       disabled: input.disabled,
       ...(input.providerInstanceId ? { providerInstanceId: input.providerInstanceId } : {}),
     });
-    if (!result) continue;
+    if (!result) {
+      const stat = await fs.stat(skillPath).catch(() => null);
+      const oversized = stat && stat.size > SKILL_FILE_MAX_BYTES;
+      diagnostics.push(
+        issue({
+          code: oversized ? "oversized-skill" : "root-unreadable",
+          severity: "warning",
+          message: oversized
+            ? "Skill file exceeds the size limit."
+            : "Could not read a valid skill from this file.",
+          path: skillPath,
+          rootId: input.root.id,
+        }),
+      );
+      continue;
+    }
     copies.push(result.copy);
     diagnostics.push(...result.issues);
   }
 
   for (const entry of entries) {
-    if (SKIP_NAMES.has(entry.name)) continue;
+    if (skipSkillDirectory(entry.name)) continue;
     const entryPath = nodePath.join(input.root.path, entry.name);
     if (knownDirs.has(entryPath)) continue;
     if (entry.isSymbolicLink()) {
@@ -518,7 +510,9 @@ function groupCopies(
   const byName = new Map<string, SkillCopy[]>();
   for (const copy of allCopies) {
     const key = skillNameKey(copy.name);
-    byName.set(key, [...(byName.get(key) ?? []), copy]);
+    const group = byName.get(key);
+    if (group) group.push(copy);
+    else byName.set(key, [copy]);
   }
   const entries: SkillEntry[] = [];
   for (const [key, copies] of byName.entries()) {
@@ -560,10 +554,7 @@ export async function buildSkillsInventory(
   input: SkillsInventoryInput,
 ): Promise<SkillInventoryResult> {
   const configured = input.disabled ?? { global: [], project: [] };
-  const disabled: DisabledNameSets = {
-    global: new Set(configured.global.map((name) => skillNameKey(name))),
-    project: new Set(configured.project.map((name) => skillNameKey(name))),
-  };
+  const disabled = disabledSkillNameSets(configured);
   const roots = await buildRoots(input);
   const rootResults = await Promise.all(
     roots.map((root) =>
@@ -582,7 +573,7 @@ export async function buildSkillsInventory(
   // the Settings list has to say which one holds the stale name.
   for (const scope of ["global", "project"] as const) {
     for (const name of new Set(configured[scope])) {
-      if (knownNames.has(skillNameKey(name))) continue;
+      if (!name.trim() || knownNames.has(skillNameKey(name))) continue;
       diagnostics.push(
         issue({
           code: "stale-disabled",
@@ -591,7 +582,7 @@ export async function buildSkillsInventory(
             scope === "global"
               ? "This skill is disabled everywhere but no longer exists on disk."
               : "This skill is disabled in this project but no longer exists on disk.",
-          skillName: name,
+          skillName: name.trim(),
         }),
       );
     }

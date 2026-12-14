@@ -37,7 +37,8 @@ export function SkillImportDialog(props: {
 }) {
   const { t } = useTranslation();
   const [sourcePath, setSourcePath] = useState("");
-  const [folderName, setFolderName] = useState("");
+  const [customName, setCustomName] = useState<string | null>(null);
+  const folderName = customName ?? importSkillFolderName(sourcePath);
   const [overwrite, setOverwrite] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -49,7 +50,7 @@ export function SkillImportDialog(props: {
   useEffect(() => {
     if (!props.open) return;
     setSourcePath("");
-    setFolderName("");
+    setCustomName(null);
     setOverwrite(false);
     setError(null);
     setSaving(false);
@@ -63,7 +64,8 @@ export function SkillImportDialog(props: {
       setSourcePath(picked);
       // Prefill only what the folder-name validator accepts; an unusable basename
       // leaves the field empty so the placeholder asks for a name.
-      setFolderName(importSkillFolderName(picked));
+      setCustomName(null);
+      setOverwrite(false);
     }
   };
 
@@ -91,7 +93,12 @@ export function SkillImportDialog(props: {
   };
 
   return (
-    <Dialog open={props.open} onOpenChange={props.onOpenChange}>
+    <Dialog
+      open={props.open}
+      onOpenChange={(open) => {
+        if (!saving) props.onOpenChange(open);
+      }}
+    >
       <DialogPopup className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{t("settings:skillsManager_importTitle")}</DialogTitle>
@@ -107,7 +114,10 @@ export function SkillImportDialog(props: {
             </Badge>
           </div>
           {error ? (
-            <p className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-ui-sm text-destructive">
+            <p
+              role="alert"
+              className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-ui-sm text-destructive"
+            >
               {error}
             </p>
           ) : null}
@@ -118,11 +128,12 @@ export function SkillImportDialog(props: {
             <div className="flex gap-2">
               <Input
                 id="skill-import-path"
+                disabled={saving}
                 value={sourcePath}
                 onChange={(event) => {
                   const next = event.target.value;
                   setSourcePath(next);
-                  if (folderName.trim().length === 0) setFolderName(importSkillFolderName(next));
+                  setOverwrite(false);
                 }}
                 placeholder="/Users/you/skills/my-skill"
                 autoComplete="off"
@@ -144,8 +155,12 @@ export function SkillImportDialog(props: {
             </label>
             <Input
               id="skill-import-name"
+              disabled={saving}
               value={folderName}
-              onChange={(event) => setFolderName(event.target.value)}
+              onChange={(event) => {
+                setCustomName(event.target.value);
+                setOverwrite(false);
+              }}
               placeholder="my-skill"
               autoComplete="off"
               spellCheck={false}

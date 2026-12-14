@@ -23,6 +23,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   createSkill,
   deleteSkill,
+  listSkillTrash,
+  restoreSkill,
   importSkill,
   readSkillAtPath,
   SkillOperationError,
@@ -785,5 +787,110 @@ describe("readSkillAtPath", () => {
     );
 
     await expectSkillError(readPath(env, nodePath.join(directory, "SKILL.md")), "TOO_LARGE");
+  });
+});
+
+describe("skill trash restore", () => {
+  it.each(["global", "project"] as const)(
+    "restores %s folders intact and only once",
+    async (scope) => {
+      const cwd = scope === "project" ? env.cwd : undefined;
+      const opts = {
+        ...baseOptions(env),
+        target: { scope, relativePath: "team/alpha", ...(cwd ? { cwd } : {}) },
+      };
+      const directory = nodePath.join(
+        cwd ? env.projectSkillsRoot : env.skillsRoot,
+        "team",
+        "alpha",
+      );
+      await writeSkillFixture(directory, SKILL_MARKDOWN, { "docs/a": "A", ".notes": "private" });
+      await deleteSkill(opts);
+      const owner = { baseDir: env.baseDir, cwd };
+      const { items } = await listSkillTrash(owner);
+      expect(items).toHaveLength(1);
+      expect((await listSkillTrash({ ...owner, cwd: cwd ? undefined : env.cwd })).items).toEqual(
+        [],
+      );
+      const attempts = await Promise.allSettled(
+        [1, 2].map(() => restoreSkill({ ...opts, item: items[0]! })),
+      );
+      expect(attempts.filter((a) => a.status === "fulfilled")).toHaveLength(1);
+      expect(await fs.readFile(nodePath.join(directory, "docs/a"), "utf8")).toBe("A");
+      expect(await fs.readFile(nodePath.join(directory, ".notes"), "utf8")).toBe("private");
+      expect(await listSkillTrash(owner)).toEqual({ items: [], unavailable: 0 });
+    },
+  );
+  it("preserves a new destination and rejects modified and redirected records", async () => {
+    await createGlobal(env, "alpha", SKILL_MARKDOWN);
+    const { trashedPath } = await deleteGlobal(env, "alpha");
+    const owner = { baseDir: env.baseDir, cwd: undefined };
+    const item = (await listSkillTrash(owner)).items[0]!;
+    const opts = { ...baseOptions(env), target: globalTarget("alpha"), item };
+    await expectSkillError(
+      restoreSkill({ ...opts, item: { ...item, id: "../escape" } }),
+      "INVALID",
+    );
+    await createGlobal(env, "alpha", SKILL_MARKDOWN + "New");
+    await expectSkillError(restoreSkill(opts), "CONFLICT");
+    expect(await fs.readFile(nodePath.join(env.skillsRoot, "alpha", "SKILL.md"), "utf8")).toBe(
+      SKILL_MARKDOWN + "New",
+    );
+    await fs.writeFile(nodePath.join(trashedPath, "alpha", "SKILL.md"), "changed");
+    await expectSkillError(restoreSkill(opts), "CONFLICT");
+    await fs.writeFile(
+      nodePath.join(trashedPath, "manifest.json"),
+      JSON.stringify({ ...item, scope: "global", relativePath: "../alpha" }),
+    );
+    expect(await listSkillTrash(owner)).toEqual({ items: [], unavailable: 1 });
+  });
+  it("refuses a nested link before putting a folder back into discovery", async () => {
+    await createGlobal(env, "alpha", SKILL_MARKDOWN);
+    const { trashedPath } = await deleteGlobal(env, "alpha");
+    const item = (await listSkillTrash({ baseDir: env.baseDir, cwd: undefined })).items[0]!;
+    await fs.symlink(env.homeDir, nodePath.join(trashedPath, "alpha", "linked"), directoryLink);
+    await expectSkillError(
+      restoreSkill({ ...baseOptions(env), target: globalTarget("alpha"), item }),
+      "FORBIDDEN",
+    );
+  });
+});
+
+describe("skill namespace integrity", () => {
+  it("protects namespaces on overwrite and delete", async () => {
+    const nested = await createGlobal(env, "team/alpha", SKILL_MARKDOWN);
+    const source = nodePath.join(env.root, "incoming");
+    await writeSkillFixture(source);
+    await expectSkillError(importGlobal(env, source, "team", { overwrite: true }), "CONFLICT");
+    await expectSkillError(deleteGlobal(env, "team"), "CONFLICT");
+    expect(await fs.readFile(nested.path, "utf8")).toBe(SKILL_MARKDOWN);
+  });
+  it("refuses to hide nested installs inside a skill or a reserved directory", async () => {
+    await createGlobal(env, "team", SKILL_MARKDOWN);
+    const source = nodePath.join(env.root, "incoming");
+    await writeSkillFixture(source);
+    await expectSkillError(createGlobal(env, "team/alpha", SKILL_MARKDOWN), "CONFLICT");
+    await expectSkillError(importGlobal(env, source, "team/alpha"), "CONFLICT");
+    await expectSkillError(createGlobal(env, ".git/alpha", SKILL_MARKDOWN), "INVALID");
+    await expectSkillError(importGlobal(env, source, "node_modules/alpha"), "INVALID");
+    await expect(fs.stat(nodePath.join(env.skillsRoot, "node_modules"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  });
+  it("does not install two case variants on case-sensitive filesystems", async () => {
+    await writeSkillFixture(nodePath.join(env.skillsRoot, "Alpha"));
+    await expectSkillError(createGlobal(env, "alpha", SKILL_MARKDOWN), "CONFLICT");
+  });
+  it("does not let restore hide a skill under a replacement parent", async () => {
+    await createGlobal(env, "team/alpha", SKILL_MARKDOWN);
+    await deleteGlobal(env, "team/alpha");
+    await writeSkillFixture(nodePath.join(env.skillsRoot, "team"));
+    const owner = { baseDir: env.baseDir, cwd: undefined };
+    const item = (await listSkillTrash(owner)).items[0]!;
+    await expectSkillError(
+      restoreSkill({ ...baseOptions(env), target: globalTarget("team/alpha"), item }),
+      "CONFLICT",
+    );
+    expect((await listSkillTrash(owner)).items).toEqual([item]);
   });
 });

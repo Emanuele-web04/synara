@@ -12,6 +12,7 @@ import {
   isSkillNameDisabled,
   normalizeSkillName,
   setSkillNameDisabled,
+  setSkillNamesDisabled,
   skillHasGlobalCopy,
   skillReferenceForPick,
 } from "./skills.ts";
@@ -46,6 +47,18 @@ describe("skill visibility helpers", () => {
     expect(isSkillNameDisabled(value, "local", "/repo")).toBe(true);
     expect(isSkillNameDisabled(value, "local", "/other")).toBe(false);
     expect(isSkillNameDisabled(value, "other", "/repo")).toBe(false);
+  });
+
+  it("normalizes bulk changes, keeping unrelated names and the original settings", () => {
+    const original = ["Kept", "hidden"];
+    expect(setSkillNamesDisabled(original, ["New", " new ", "other"], true)).toEqual([
+      "hidden",
+      "kept",
+      "new",
+      "other",
+    ]);
+    expect(setSkillNamesDisabled(original, ["Hidden", "other"], false)).toEqual(["kept"]);
+    expect(original).toEqual(["Kept", "hidden"]);
   });
 
   it("adds and removes one name without dropping the others", () => {

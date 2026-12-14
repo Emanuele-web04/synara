@@ -4,6 +4,44 @@ Synara Settings → Skills is the cross-provider skill manager. It shows every
 `SKILL.md` folder Synara can find, marks which copy wins for the current provider,
 and lets you create, edit, import, reveal, and trash skills in Synara-owned folders.
 
+## Find a skill and inspect its copies
+
+Choose **This computer** or **This project**, then search by name, description,
+provider, or path. Search results are ranked across sources. Use the filter to see
+skills shown in the picker, hidden skills, skills with an editable copy, or names
+with multiple copies. **All sources** shows the number of distinct skill names
+in each source. Filtering by a source includes its shadowed copies, too.
+**Clear filters** resets search and filtering.
+
+Use the priority menu to preview which copy Synara would select for another
+provider. This changes the preview only. It leaves your chat provider and visibility
+settings alone. **Default priority** follows the current context.
+
+Open a skill by name or copy count, then select a path under **On-disk copies**.
+The preview, reveal, edit, and trash actions follow that selection. Selecting a
+copy does not activate it. If the active file is read-only, select a writable
+Synara copy to edit it. Check the path before saving, especially when a project
+inherits a computer-wide skill.
+
+Choose **Compare files** to see the differences between two `SKILL.md` files.
+The selected copy stays on the right. Choose a different comparison file on the
+left if there are more than two copies. The actions at the bottom always apply
+to the selected copy.
+
+## Write and recover drafts
+
+**Add skill** starts a blank file. Choose **Start from template** before typing
+to start with a code review, debugging, or handoff checklist. **Write** edits the
+skill and **Preview** renders its Markdown body without fetching images or
+opening links. The copy button copies the full source including frontmatter.
+
+**Keep draft** and Escape keep unsaved text in this tab's session storage.
+Reopen the same file or choose **Add skill** in the same scope to resume after
+a reload. There is one new-skill draft per scope and one edit draft per file.
+Saving or confirming **Discard draft** clears the draft. If the disk version
+changed, copy your draft before discarding it and reopening the current file.
+Save your work to disk before closing the tab.
+
 ## What it scans
 
 Home-level roots:
@@ -39,20 +77,35 @@ Synara writes only these roots:
 Every provider-native folder is read-only. Synara can reveal it, read it, and copy
 it into a Synara root, but it does not edit another tool's files.
 
-- **Add skill** creates a `SKILL.md` in the selected library.
+- **Add skill** creates a `SKILL.md` in the selected library. A skill cannot
+  contain another install. Synara preserves folders that group multiple skills
+  and rejects names that differ from an existing folder only by capitalization.
+  Your home folder cannot double as a project skills library.
 - **Edit** saves `SKILL.md` with an atomic write and a version check. If the file
   changed on disk after you opened it, Synara refuses the save instead of
   overwriting the newer version.
 - **Copy to portable library** copies a readable provider or project skill into
   `~/.synara/skills` without changing the source copy.
-- **Import** copies a whole folder that contains a `SKILL.md`. Symlinks and special
+- **Import** copies a whole folder that contains a `SKILL.md`. The suggested
+  destination follows the source until you customize it. Changing either path
+  clears the replacement checkbox. If the destination skill changes during
+  the copy, the replacement stops. Symlinks and special
   files are refused; `.git`, `node_modules`, `.trash`, and dot-directories are
   skipped. The import is capped at 2,000 files, 32 MB, and 16 directory levels.
 - **Move to trash** moves the skill folder to `~/.synara/trash/skills/` or
   `<project>/.synara/trash/skills/`, writes a manifest, and leaves other copies
-  with the same name alone. Recover files from that trash folder.
+  with the same name alone.
+- Open **Trash** in the original scope and choose **Restore** to return a folder
+  and its supporting files. If the original path is occupied, move the conflicting
+  folder first. Changed files, broken records, links, special files, and trees over
+  2,000 entries or 16 levels require manual recovery from the trash directory.
 
 ## Visibility versus availability
+
+Use **Select** to change several skills together. Select rows or choose
+**Select all results**, then **Show in picker** or **Hide from picker**. This
+saves one visibility update. Changing search or filters clears the selection.
+Project selection skips globally hidden skills. File operations remain individual.
 
 The switch controls whether Synara shows a skill in its composer picker and
 injects it into prompts. It does not delete the file and does not force a provider

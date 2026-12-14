@@ -17,7 +17,8 @@ export const SKILL_INLINE_MAX_BYTES = 24_000;
 
 const SkillPath = TrimmedNonEmptyString.check(Schema.isMaxLength(512));
 const SkillAbsolutePath = TrimmedNonEmptyString.check(Schema.isMaxLength(4_096));
-const SkillName = TrimmedNonEmptyString.check(Schema.isMaxLength(128));
+export const SKILL_NAME_MAX_LENGTH = 256;
+const SkillName = TrimmedNonEmptyString.check(Schema.isMaxLength(SKILL_NAME_MAX_LENGTH));
 const SkillDescription = Schema.String.check(Schema.isMaxLength(4_096));
 const SkillVersion = TrimmedNonEmptyString.check(Schema.isMaxLength(128));
 
@@ -139,10 +140,10 @@ export const SkillInventoryInput = Schema.Struct({
 export type SkillInventoryInput = typeof SkillInventoryInput.Type;
 
 export const SkillDisabledNames = Schema.Struct({
-  global: Schema.Array(Schema.String.check(Schema.isMaxLength(256))).pipe(
+  global: Schema.Array(Schema.String.check(Schema.isMaxLength(SKILL_NAME_MAX_LENGTH))).pipe(
     Schema.withDecodingDefault(() => []),
   ),
-  project: Schema.Array(Schema.String.check(Schema.isMaxLength(256))).pipe(
+  project: Schema.Array(Schema.String.check(Schema.isMaxLength(SKILL_NAME_MAX_LENGTH))).pipe(
     Schema.withDecodingDefault(() => []),
   ),
 });
@@ -225,6 +226,23 @@ export const SkillDeleteResult = Schema.Struct({
   trashedPath: SkillAbsolutePath,
 });
 export type SkillDeleteResult = typeof SkillDeleteResult.Type;
+
+export const SkillTrashInput = Schema.Struct({ cwd: Schema.optional(SkillAbsolutePath) });
+export type SkillTrashInput = typeof SkillTrashInput.Type;
+export const SkillTrashItem = Schema.Struct({
+  id: TrimmedNonEmptyString.check(Schema.isMaxLength(96)),
+  relativePath: SkillPath,
+  deletedAt: IsoDateTime,
+  version: SkillVersion,
+});
+export type SkillTrashItem = typeof SkillTrashItem.Type;
+export const SkillTrashResult = Schema.Struct({
+  items: Schema.Array(SkillTrashItem),
+  unavailable: NonNegativeInt,
+});
+export type SkillTrashResult = typeof SkillTrashResult.Type;
+export const SkillRestoreInput = Schema.Struct({ target: SkillTarget, item: SkillTrashItem });
+export type SkillRestoreInput = typeof SkillRestoreInput.Type;
 
 export const SkillImportInput = Schema.Struct({
   sourcePath: SkillAbsolutePath,
