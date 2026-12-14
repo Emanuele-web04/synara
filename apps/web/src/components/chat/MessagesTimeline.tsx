@@ -700,7 +700,10 @@ export const MessagesTimeline = memo(function MessagesTimeline({
   // an `AssignmentPattern` in the parameter list makes React Compiler bail out on the
   // entire component (silently, since `panicThreshold` is unset), which would drop
   // memoization for the whole transcript. See MessagesTimeline.compiler.test.ts.
-  const workingLabel = workingLabelProp ?? t("chat:timeline_thinking");
+  const workingLabel =
+    typeof workingLabelProp === "object"
+      ? t("chat:timeline_reconnectingProvider", { provider: workingLabelProp.reconnectingTo })
+      : (workingLabelProp ?? t("chat:timeline_thinking"));
   // "Thinking" reads as plain shimmering text, and gives way to the call of the
   // moment; loading, delivery checks and provider startup keep their icon. A
   // turn waiting on the user is stopped: its label neither shimmers nor wears
