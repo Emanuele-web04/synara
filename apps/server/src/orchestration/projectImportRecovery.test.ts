@@ -495,7 +495,11 @@ it("follows a transcript after the command cache is refreshed and respects opt-o
       await runtime.runPromise(imports.listProjectImports({ providers: ["opencode"] }))
     ).projects[0]!;
     const { threadId } = await runtime.runPromise(
-      imports.importProject({ projectKey: project.key, threadKey: project.threads[0]!.key }),
+      imports.importProject({
+        sync: true,
+        projectKey: project.key,
+        threadKey: project.threads[0]!.key,
+      }),
     );
     const texts = async () =>
       (await runtime.runPromise(repository.getTranscript(threadId!))).map((m) => m.text);

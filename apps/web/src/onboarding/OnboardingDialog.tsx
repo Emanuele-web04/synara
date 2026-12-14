@@ -5,7 +5,7 @@
 //          Owns step navigation and the per-run results the final receipt reads.
 // Layer: Web UI overlay (mounted once from the root route)
 
-import type { ProjectImportProvider, ProviderKind } from "@synara/contracts";
+import { ProjectImportProvider, type ProviderKind } from "@synara/contracts";
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 
 import { APP_BASE_NAME } from "~/branding";
@@ -120,10 +120,10 @@ function OnboardingFlow(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [liveProviderKey],
   );
-  // Projects from Codex and Claude Code are looked up in the background as soon as one
-  // of them is connected, so the import step opens with its results.
+  // Look up projects for connected providers in the background so the import step
+  // opens with its results.
   const importProviders = useMemo<readonly ProjectImportProvider[]>(
-    () => (["codex", "claudeAgent"] as const).filter((provider) => liveProviders.has(provider)),
+    () => ProjectImportProvider.literals.filter((provider) => liveProviders.has(provider)),
     [liveProviders],
   );
   const importScan = useOnboardingImportScan(importProviders);

@@ -26,7 +26,7 @@ import { FilterPillGroup } from "~/components/FilterPillGroup";
 import { Button } from "~/components/ui/button";
 import { SearchInput } from "~/components/ui/search-input";
 import { useTranslation } from "~/i18n";
-import { LoaderCircleIcon } from "~/lib/icons";
+import { RefreshCwIcon, LoaderCircleIcon } from "~/lib/icons";
 import { ensureNativeApi } from "~/nativeApi";
 import { useStore } from "~/store";
 import {
@@ -51,7 +51,11 @@ import {
 import { ProjectImportProjectRow, type ProjectImportThreadPage } from "./ProjectImportProjectRow";
 import { ProjectImportRunStatus } from "./ProjectImportRunStatus";
 import { ProjectImportSourcesRail } from "./ProjectImportSourcesRail";
-import { prepareProjectImportQueue, useProjectImportRun } from "./useProjectImportRun";
+import {
+  prepareProjectImportQueue,
+  useProjectImportRun,
+  useEnableImportSync,
+} from "./useProjectImportRun";
 
 const LOOKUP_DEBOUNCE_MS = 250;
 
@@ -343,9 +347,10 @@ export function ProjectImportPanel(props: {
     destinationChoices,
   );
 
-  const startImport = () =>
-    void run.run((isStopped) =>
-      prepareProjectImportQueue({
+  const enableSync = useEnableImportSync();
+  const startImport = (sync: boolean) =>
+    void run.run(async (isStopped) => {
+      const queue = await prepareProjectImportQueue({
         projects,
         picks,
         loadedThreads,
@@ -355,8 +360,14 @@ export function ProjectImportPanel(props: {
         destinations,
         isStopped,
         t,
-      }),
-    );
+      });
+      if (sync && !isStopped() && queue.items.some((item) => item.input.threadKey !== null))
+        await enableSync();
+      return {
+        ...queue,
+        items: queue.items.map((item) => ({ ...item, input: { ...item.input, sync } })),
+      };
+    });
 
   const enableSource = props.onEnableSource
     ? async (source: ProjectImportSourceSummary) => {
@@ -415,7 +426,11 @@ export function ProjectImportPanel(props: {
       <div className="flex min-h-0 flex-1 max-sm:flex-col">
         <ProjectImportSourcesRail
           className="shrink-0 border-border max-sm:max-h-44 max-sm:border-b sm:w-[300px] sm:border-e"
-          sources={catalog?.sources ?? []}
+          sources={
+            catalog?.sources.toSorted(
+              (a, b) => Number(b.sessionCount > 0) - Number(a.sessionCount > 0),
+            ) ?? []
+          }
           checked={checkedSources}
           onCheckedChange={(providerInstanceId, checked) =>
             setCheckedSources((current) => {
@@ -537,14 +552,16 @@ export function ProjectImportPanel(props: {
               ].join(" · ")}
             </p>
             <p className="text-ui-sm text-muted-foreground">
-              {t(
-                destinations.size > 0
-                  ? "workspace:projectImport_ruleChosenAccounts"
-                  : "workspace:projectImport_rule",
-              )}
+              {selectedConversations > 0 && !destinations.size
+                ? t("workspace:projectImport_syncHint")
+                : t(
+                    destinations.size > 0
+                      ? "workspace:projectImport_ruleChosenAccounts"
+                      : "workspace:projectImport_rule",
+                  )}
             </p>
           </div>
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex flex-wrap justify-end items-center gap-2">
             {props.onClose ? (
               <Button
                 variant="ghost"
@@ -583,12 +600,24 @@ export function ProjectImportPanel(props: {
                   size="sm"
                   className="h-8 rounded-lg px-3"
                   disabled={controlsDisabled || selectedProjects === 0}
-                  onClick={startImport}
+                  variant={selectedConversations > 0 ? "outline" : "default"}
+                  onClick={() => startImport(false)}
                 >
                   {selectedProjects > 0
                     ? t("workspace:projectImport_importProjects", { count: selectedProjects })
                     : t("workspace:importProjects")}
                 </Button>
+                {selectedConversations > 0 ? (
+                  <Button
+                    size="sm"
+                    className="h-8 gap-2 rounded-lg px-3"
+                    disabled={controlsDisabled}
+                    onClick={() => startImport(true)}
+                  >
+                    <RefreshCwIcon className="size-3.5" aria-hidden />
+                    {t("workspace:projectImport_sync")}
+                  </Button>
+                ) : null}
               </>
             )}
           </div>

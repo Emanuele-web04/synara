@@ -14,6 +14,7 @@ import {
 } from "@synara/contracts";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { useAppSettings } from "~/appSettings";
 import { useTranslation } from "~/i18n";
 import { ensureNativeApi } from "~/nativeApi";
 import { useStore } from "~/store";
@@ -284,5 +285,15 @@ export function useProjectImportRun(options: {
     retry,
     stop,
     reset,
+  };
+}
+
+// Both entry points wait for the server preference to persist before enrolling
+// any chats. A failed settings write must not silently create a static import.
+export function useEnableImportSync() {
+  const { settings, updateSettingsAndWait } = useAppSettings();
+  return async () => {
+    if (!settings.syncImportedTranscripts)
+      await updateSettingsAndWait({ syncImportedTranscripts: true });
   };
 }

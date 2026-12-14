@@ -455,6 +455,298 @@ describe("project import routes", () => {
     );
   });
 
+  it.each(["cursor", "antigravity", "grok", "droid", "pi", "omp", "opencode", "codex"] as const)(
+    "discovers %s directly and follows the selected account across restart",
+    async (provider) => {
+      const { directory, root } = await workspace();
+      const home = path.join(directory, "server-home");
+      const id = "88b52435-effe-4721-bae4-c8a9af561d05";
+      const files = {
+        cursor: ".cursor/projects/project/agent-transcripts/" + id + "/" + id + ".jsonl",
+        antigravity:
+          ".gemini/antigravity-cli/brain/" + id + "/.system_generated/logs/transcript.jsonl",
+        grok: ".grok/sessions/project/" + id + "/updates.jsonl",
+        droid: ".factory/sessions/project/" + id + ".jsonl",
+        pi: ".pi/agent/sessions/--project--/2026-09-01T10-00-00-000Z_" + id + ".jsonl",
+        omp: ".omp/agent/sessions/--project--/2026-09-01T10-00-00-000Z_" + id + ".jsonl",
+        opencode: ".local/share/opencode/opencode.db",
+        codex: ".codex/sessions/2026/09/01/rollout-2026-09-01T10-00-00-" + id + ".jsonl",
+      };
+      const file = path.join(home, files[provider]);
+      await mkdir(path.dirname(file), { recursive: true });
+      for (const key of [
+        "OPENCODE_DB",
+        "XDG_DATA_HOME",
+        "GROK_HOME",
+        "CURSOR_DATA_DIR",
+        "CURSOR_CONFIG_DIR",
+        "PI_CODING_AGENT_DIR",
+        "PI_CODING_AGENT_SESSION_DIR",
+        "PI_CONFIG_DIR",
+        "CODEX_SQLITE_HOME",
+      ])
+        vi.stubEnv(key, undefined);
+      if (provider === "grok")
+        await writeFile(
+          path.join(path.dirname(file), "summary.json"),
+          JSON.stringify({ info: { cwd: root } }),
+        );
+      if (provider === "codex") {
+        const db = new DatabaseSync(path.join(home, ".codex", "state_5.sqlite"));
+        try {
+          db.exec(
+            "CREATE TABLE threads(id TEXT,cwd TEXT,source TEXT,created_at INTEGER,updated_at INTEGER,rollout_path TEXT)",
+          );
+          db.prepare("INSERT INTO threads VALUES (?,?,'cli',1,2,?)").run(id, root, file);
+        } finally {
+          db.close();
+        }
+      }
+      const write = async (extend: boolean) => {
+        const messages = ["question", "answer", ...(extend ? ["follow up"] : [])].map(
+          (text, index) => ({
+            role: index === 1 ? "assistant" : "user",
+            text,
+            timestamp: new Date(Date.parse(CREATED_AT) + index * 1000).toISOString(),
+          }),
+        );
+        if (provider === "opencode") {
+          const db = new DatabaseSync(file);
+          try {
+            db.exec(`CREATE TABLE IF NOT EXISTS session (id TEXT, directory TEXT, title TEXT, parent_id TEXT,revert TEXT,time_archived INTEGER,time_created INTEGER,time_updated INTEGER);
+            CREATE TABLE IF NOT EXISTS session_message (session_id TEXT,type TEXT,data TEXT,time_created INTEGER,seq INTEGER);
+            DELETE FROM session; DELETE FROM session_message;`);
+            db.prepare("INSERT INTO session VALUES (?,?,'OpenCode',NULL,NULL,NULL,1,2)").run(
+              id,
+              root,
+            );
+            for (const [index, m] of messages.entries()) {
+              db.prepare("INSERT INTO session_message VALUES (?,?,?,?,?)").run(
+                id,
+                m.role,
+                JSON.stringify({
+                  text: m.text,
+                  content: [
+                    { type: "reasoning", text: "secret" },
+                    { type: "text", text: m.text },
+                  ],
+                }),
+                Date.parse(m.timestamp),
+                index,
+              );
+            }
+          } finally {
+            db.close();
+          }
+          return;
+        }
+        const rows: unknown[] = [];
+        if (provider === "codex") rows.push({ type: "session_meta", payload: { id, cwd: root } });
+        if (provider === "droid") rows.push({ type: "session_start", id, cwd: root });
+        if (provider === "pi" || provider === "omp")
+          rows.push(
+            { type: "session", id, cwd: root, version: 3 },
+            {
+              type: "model_change",
+              id: "model",
+              parentId: null,
+              ...(provider === "pi"
+                ? { provider: "test", modelId: "small" }
+                : { model: "test/small" }),
+            },
+          );
+        for (const [index, { role, text, timestamp }] of messages.entries()) {
+          const user = role === "user";
+          const message = {
+            role,
+            content: [
+              { type: "thinking", text: "secret" },
+              { type: "text", text },
+            ],
+          };
+          switch (provider) {
+            case "cursor":
+              rows.push({ role, message, timestamp, cwd: root });
+              break;
+            case "grok":
+              rows.push({
+                method: "session/update",
+                timestamp,
+                params: {
+                  sessionId: id,
+                  update: {
+                    sessionUpdate: user ? "user_message_chunk" : "agent_message_chunk",
+                    content: { type: "text", text },
+                  },
+                },
+              });
+              break;
+            case "antigravity":
+              rows.push({
+                status: "DONE",
+                source: user ? "USER_EXPLICIT" : "MODEL",
+                type: user ? "USER_INPUT" : "PLANNER_RESPONSE",
+                created_at: timestamp,
+                thinking: "secret",
+                content: user
+                  ? "<USER_REQUEST>" +
+                    text +
+                    "</USER_REQUEST><ADDITIONAL_METADATA>secret</ADDITIONAL_METADATA>"
+                  : text,
+                workspacePaths: [root],
+              });
+              break;
+            case "codex":
+              rows.push({
+                type: "event_msg",
+                timestamp,
+                payload: { type: user ? "user_message" : "agent_message", message: text },
+              });
+              break;
+            default:
+              rows.push({
+                type: "message",
+                id: String(index),
+                parentId: index ? String(index - 1) : "model",
+                message,
+                timestamp,
+              });
+          }
+        }
+        await writeFile(file, rows.map((r) => JSON.stringify(r)).join("\n"));
+      };
+      await write(false);
+      const test = harness({
+        root,
+        providers: [provider],
+        useProviderStore: true,
+        sync: true,
+        paths: { codexHomePath: path.join(home, ".codex") },
+      });
+      const catalog = await test.preview();
+      expect(catalog.sources[0]?.error).toBeNull();
+      expect(catalog.projects[0]?.workspaceRoot).toBe(root);
+      const request = { ...(await test.request(provider)), sync: true };
+      const result = await Effect.runPromise(test.importProject(request));
+      const texts = () => test.importedMessages.get(result.threadId!)?.map((m) => m.text);
+      expect(texts()).toEqual(["question", "answer"]);
+      expect(test.threads[0]?.modelSelection?.provider).toBe(provider);
+      expect(test.importExternalThread).not.toHaveBeenCalled();
+      await write(true);
+      await Effect.runPromise(test.restart().syncTranscripts());
+      await Effect.runPromise(test.syncTranscripts());
+      expect(texts()).toEqual(["question", "answer", "follow up"]);
+      expect((await test.preview()).projects[0]?.importedCount).toBe(1);
+      expect(test.projects).toHaveLength(1);
+    },
+  );
+
+  it("keeps pathless Cursor history in a dedicated workspace and only follows explicit selections", async () => {
+    const { root, directory } = await workspace();
+    const home = path.join(directory, "server-home");
+    vi.stubEnv("CURSOR_CONFIG_DIR", undefined);
+    vi.stubEnv("CURSOR_DATA_DIR", undefined);
+    const folder = path.join(home, ".cursor/projects/ambiguous-slug/agent-transcripts");
+    await mkdir(folder, { recursive: true });
+    const file = path.join(folder, "pathless.jsonl");
+    const write = (texts: string[]) =>
+      writeFile(
+        file,
+        texts
+          .map((text) =>
+            JSON.stringify({
+              role: "user",
+              message: { content: [{ type: "text", text }] },
+              timestamp: CREATED_AT,
+            }),
+          )
+          .join("\n"),
+      );
+    await write(["first"]);
+    const test = harness({ root, providers: ["cursor"], sync: true, useProviderStore: true });
+    const project = (await test.preview()).projects[0]!;
+    expect(project.emptyWorkspace).toBe(true);
+    expect(project.workspaceRoot).toBe(
+      path.join(directory, "server-state/import-workspaces/cursor/Cursor chats"),
+    );
+    const request = await test.request();
+    const result = await Effect.runPromise(test.importProject(request));
+    expect(await readdir(project.workspaceRoot)).toEqual([]);
+    await write(["first", "later"]);
+    await Effect.runPromise(test.restart().syncTranscripts());
+    expect(test.importedMessages.get(result.threadId!)?.map((m) => m.text)).toEqual(["first"]);
+  });
+
+  it("does not leave a project or chat when the selected local transcript becomes unreadable", async () => {
+    const { root, directory } = await workspace();
+    const folder = path.join(directory, "server-home/.factory/sessions/project");
+    await mkdir(folder, { recursive: true });
+    const file = path.join(folder, "session.jsonl");
+    await writeFile(
+      file,
+      [
+        { type: "session_start", id: "session", cwd: root },
+        { type: "message", timestamp: CREATED_AT, message: { role: "user", content: "question" } },
+      ]
+        .map((x) => JSON.stringify(x))
+        .join("\n"),
+    );
+    const test = harness({ root, providers: ["droid"], useProviderStore: true });
+    const request = await test.request();
+    await writeFile(file, "{");
+    await expect(
+      Effect.runPromise(test.importProject({ ...request, sync: true })),
+    ).rejects.toBeDefined();
+    expect(test.projects).toHaveLength(0);
+    expect(test.threads).toHaveLength(0);
+  });
+
+  it("syncs the visible Claude SDK chain without forking or writing to the source", async () => {
+    const { root, directory } = await workspace();
+    const home = path.join(directory, "claude");
+    vi.stubEnv("CLAUDE_CONFIG_DIR", home);
+    const id = "17fc3627-eccb-4f91-8263-866024c63c21";
+    const folder = path.join(home, "projects", root.replace(/[^a-zA-Z0-9]/gu, "-"));
+    await mkdir(folder, { recursive: true });
+    const file = path.join(folder, id + ".jsonl");
+    const rows = ["question", "answer", "follow up", "second reply"].map((text, index) => {
+      const role = index % 2 ? "assistant" : "user";
+      return {
+        type: role,
+        uuid: "11111111-1111-4111-8111-11111111111" + index,
+        parentUuid: index ? "11111111-1111-4111-8111-11111111111" + (index - 1) : null,
+        isSidechain: false,
+        sessionId: id,
+        cwd: root,
+        timestamp: new Date(Date.parse(CREATED_AT) + index * 1000).toISOString(),
+        message: {
+          role,
+          content: [{ type: "text", text }],
+          ...(role === "assistant" ? { id: "msg_" + index, stop_reason: "end_turn" } : {}),
+        },
+      };
+    });
+    const write = (length: number) =>
+      writeFile(
+        file,
+        rows
+          .slice(0, length)
+          .map((entry) => JSON.stringify(entry))
+          .join("\n") + "\n",
+      );
+    await write(2);
+    const test = harness({ root, providers: ["claudeAgent"], sync: true, useProviderStore: true });
+    const request = await test.request();
+    const result = await Effect.runPromise(test.importProject({ ...request, sync: true }));
+    const texts = () => test.importedMessages.get(result.threadId!)?.map((m) => m.text);
+    expect(texts()).toEqual(["question", "answer"]);
+    expect(test.importExternalThread).not.toHaveBeenCalled();
+    await write(4);
+    await Effect.runPromise(test.restart().syncTranscripts());
+    expect(texts()).toEqual(["question", "answer", "follow up", "second reply"]);
+    expect(await readdir(folder)).toEqual([id + ".jsonl"]);
+  });
+
   const piMessage = (id: string, parentId: string, role: string, content: unknown) => ({
     type: "message",
     id,
@@ -536,7 +828,9 @@ describe("project import routes", () => {
         sync: true,
         accounts: [{ instanceId: provider, provider, catalog: nativeCatalog(root, provider) }],
       });
-      const result = await Effect.runPromise(test.importProject(await test.request(provider)));
+      const result = await Effect.runPromise(
+        test.importProject({ ...(await test.request(provider)), sync: true }),
+      );
       expect((await test.preview()).sources.find((s) => s.provider === provider)?.error).toBe(
         "Could not import broken.json.",
       );
@@ -587,7 +881,7 @@ describe("project import routes", () => {
         accounts: [{ instanceId: provider, provider, catalog: nativeCatalog(root, provider) }],
       });
       const request = await test.request(provider);
-      const result = await Effect.runPromise(test.importProject(request));
+      const result = await Effect.runPromise(test.importProject({ ...request, sync: true }));
       expect(result.status).toBe("imported");
       expect(test.importExternalThread).not.toHaveBeenCalled();
       expect(test.threads[0]?.modelSelection?.provider).toBe(provider);
@@ -674,6 +968,7 @@ describe("project import routes", () => {
     const test = harness({
       root,
       providers: ["devin"],
+      sync: true,
       useProviderStore: true,
       paths: { codexHomePath: path.join(directory, "empty-codex-store") },
       accounts: [
@@ -700,6 +995,7 @@ describe("project import routes", () => {
         .map((source) => source.providerInstanceId),
     ).toEqual(["devin_work"]);
     const request = {
+      sync: true,
       projectKey: project.key,
       threadKey: thread.key,
       session: {
@@ -712,6 +1008,20 @@ describe("project import routes", () => {
     expect(result.status).toBe("imported");
     expect(test.importedMessages.get(result.threadId!)?.map((message) => message.text)).toEqual([
       "Synthetic Devin input",
+    ]);
+    const updated = new DatabaseSync(storePath);
+    try {
+      updated
+        .prepare("INSERT INTO message_nodes VALUES (?, 2, 1, ?, 2)")
+        .run(sessionId, JSON.stringify({ role: "assistant", content: "Devin reply" }));
+      updated.exec("UPDATE sessions SET main_chain_id=2");
+    } finally {
+      updated.close();
+    }
+    await Effect.runPromise(test.restart().syncTranscripts());
+    expect(test.importedMessages.get(result.threadId!)?.map((m) => m.text)).toEqual([
+      "Synthetic Devin input",
+      "Devin reply",
     ]);
     expect(test.importExternalThread).not.toHaveBeenCalled();
     expect(test.stopRuntimeSession).not.toHaveBeenCalled();

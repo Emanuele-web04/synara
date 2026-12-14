@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 
 const api = vi.hoisted(() => ({
+  updateSettingsAndWait: vi.fn(),
   listProjectImports: vi.fn(),
   listProjectImportThreads: vi.fn(),
   findProjectImportSessions: vi.fn(),
@@ -27,7 +28,7 @@ vi.mock("../nativeApi", async (importOriginal) => ({
 }));
 vi.mock("../appSettings", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../appSettings")>()),
-  useAppSettings: () => ({ settings: {}, updateSettingsAndWait: vi.fn() }),
+  useAppSettings: () => ({ settings: {}, updateSettingsAndWait: api.updateSettingsAndWait }),
 }));
 vi.mock("../store", () => ({
   useStore: (
@@ -164,6 +165,7 @@ const imported = {
 
 beforeEach(async () => {
   await page.viewport(1280, 800);
+  api.updateSettingsAndWait.mockReset().mockResolvedValue(undefined);
   api.listProjectImports.mockReset().mockResolvedValue(catalog);
   api.listProjectImportThreads.mockReset().mockResolvedValue({ threads: [], nextCursor: null });
   api.findProjectImportSessions
@@ -175,6 +177,17 @@ beforeEach(async () => {
 });
 
 describe("project import panel", () => {
+  it("enables sync once before enrolling selected chats and keeps one-time imports separate", async () => {
+    await render(<ProjectImportPanel onBusyChange={vi.fn()} />);
+    api.updateSettingsAndWait.mockRejectedValueOnce(new Error("Settings unavailable"));
+    await page.getByRole("button", { name: "Import & sync" }).click();
+    await expect.element(page.getByText("Settings unavailable")).toBeVisible();
+    expect(api.importProject).not.toHaveBeenCalled();
+    await page.getByRole("button", { name: "Import & sync" }).click();
+    await vi.waitFor(() => expect(api.importProject).toHaveBeenCalledTimes(2));
+    expect(api.updateSettingsAndWait).toHaveBeenLastCalledWith({ syncImportedTranscripts: true });
+    expect(api.importProject.mock.calls.map(([input]) => input.sync)).toEqual([true, true]);
+  });
   it("scans on open, preselects recommended projects and retries only failures", async () => {
     const onResult = vi.fn();
     await render(<ProjectImportPanel onBusyChange={vi.fn()} onResult={onResult} />);
@@ -260,9 +273,7 @@ describe("project import panel", () => {
       .element(page.getByRole("button", { name: /^Continues with/ }))
       .not.toBeInTheDocument();
     await expect
-      .element(
-        page.getByText("Each chat continues with the account it was found in.", { exact: false }),
-      )
+      .element(page.getByText("Sync adds new messages every 5 minutes", { exact: false }))
       .toBeVisible();
 
     api.listProjectImports.mockResolvedValue({

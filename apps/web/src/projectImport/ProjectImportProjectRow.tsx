@@ -85,29 +85,30 @@ export function ProjectImportProjectRow(props: {
     }
   };
 
-  const status = !project.directoryExists ? (
-    relinking ? (
-      <span className="text-warning">{t("workspace:projectImport_folderMoved")}</span>
+  const status =
+    !project.directoryExists && !project.emptyWorkspace ? (
+      relinking ? (
+        <span className="text-warning">{t("workspace:projectImport_folderMoved")}</span>
+      ) : (
+        <Button
+          variant="outline"
+          size="xs"
+          className="rounded-lg px-2.5 font-normal"
+          disabled={props.disabled}
+          onClick={() => props.onRelinkedRootChange(project.suggestedWorkspaceRoot ?? "")}
+        >
+          {t("workspace:projectImport_locateFolder")}
+        </Button>
+      )
+    ) : props.pending === 0 ? (
+      t("workspace:projectImport_alreadyImported")
+    ) : project.existingProjectId ? (
+      t("workspace:projectImport_addsTo", {
+        value0: props.existingProjectName ?? t("workspace:projectImport_existingProject"),
+      })
     ) : (
-      <Button
-        variant="outline"
-        size="xs"
-        className="rounded-lg px-2.5 font-normal"
-        disabled={props.disabled}
-        onClick={() => props.onRelinkedRootChange(project.suggestedWorkspaceRoot ?? "")}
-      >
-        {t("workspace:projectImport_locateFolder")}
-      </Button>
-    )
-  ) : props.pending === 0 ? (
-    t("workspace:projectImport_alreadyImported")
-  ) : project.existingProjectId ? (
-    t("workspace:projectImport_addsTo", {
-      value0: props.existingProjectName ?? t("workspace:projectImport_existingProject"),
-    })
-  ) : (
-    t("workspace:projectPicker_newProject")
-  );
+      t("workspace:projectPicker_newProject")
+    );
 
   const count = linkOnly
     ? t("workspace:projectImport_folderOnly")
@@ -143,22 +144,31 @@ export function ProjectImportProjectRow(props: {
           <span
             className={cn(
               "block truncate text-ui-sm",
-              project.directoryExists ? "text-muted-foreground" : "text-warning",
+              project.directoryExists || project.emptyWorkspace
+                ? "text-muted-foreground"
+                : "text-warning",
             )}
             title={project.workspaceRoot}
           >
-            {[
-              project.workspaceRoot,
-              project.directoryExists ? null : t("workspace:projectImport_folderMoved"),
-              project.worktreeCount > 0
-                ? t("workspace:projectImport_worktreeCount", { count: project.worktreeCount })
-                : null,
-            ]
-              .filter((part) => part !== null)
-              .join(" · ")}
+            {project.emptyWorkspace
+              ? t("workspace:projectImport_emptyWorkspace")
+              : [
+                  project.workspaceRoot,
+                  project.directoryExists ? null : t("workspace:projectImport_folderMoved"),
+                  project.worktreeCount > 0
+                    ? t("workspace:projectImport_worktreeCount", { count: project.worktreeCount })
+                    : null,
+                ]
+                  .filter((part) => part !== null)
+                  .join(" · ")}
           </span>
         </CollapsibleTrigger>
-        <span className="flex w-40 shrink-0 justify-end truncate text-right text-ui-sm text-muted-foreground max-sm:hidden">
+        <span className="hidden items-center gap-1.5 md:flex" aria-hidden>
+          {project.providers.slice(0, 4).map((provider) => (
+            <ProviderIcon key={provider} provider={provider} className="size-3.5" />
+          ))}
+        </span>
+        <span className="flex w-36 shrink-0 justify-end truncate text-right text-ui-sm text-muted-foreground max-sm:hidden">
           {status}
         </span>
         {/* Pointer shortcut for the same toggle; the name above is the accessible trigger. */}
@@ -171,7 +181,7 @@ export function ProjectImportProjectRow(props: {
           <DisclosureChevron open={expanded} />
         </CollapsibleTrigger>
       </div>
-      {!project.directoryExists ? (
+      {!project.directoryExists && !project.emptyWorkspace ? (
         <DisclosureRegion open={relinking}>
           <div className="space-y-2 px-3 pt-1 pb-3 ps-10">
             <p className="text-ui-sm text-muted-foreground">

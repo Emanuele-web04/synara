@@ -46,6 +46,7 @@ import { formatRelativeTimeAgo } from "~/lib/relativeTime";
 import { cn } from "~/lib/utils";
 import { ensureNativeApi } from "~/nativeApi";
 import { useStore } from "~/store";
+import { useEnableImportSync } from "./useProjectImportRun";
 import { projectImportAccountName } from "./logic";
 import { ProjectImportDestinationMenu } from "./ProjectImportDestinationMenu";
 
@@ -134,7 +135,11 @@ export function ImportChatPanel(props: {
       )
     : [];
 
-  const importCard = async (hit: ProjectImportSessionHit, options?: { historyOnly: boolean }) => {
+  const enableSync = useEnableImportSync();
+  const importCard = async (
+    hit: ProjectImportSessionHit,
+    options?: { historyOnly: boolean; sync?: boolean },
+  ) => {
     const { thread } = hit;
     if (thread.alreadyImported && thread.importedThreadId) {
       props.onOpenThread(thread.importedThreadId);
@@ -155,7 +160,9 @@ export function ImportChatPanel(props: {
       : null;
     try {
       const api = ensureNativeApi();
+      if (options?.sync) await enableSync();
       const imported = await api.orchestration.importProject({
+        ...(options?.sync ? { sync: true } : {}),
         projectKey: hit.project.key,
         threadKey: thread.key,
         session: {
@@ -207,6 +214,7 @@ export function ImportChatPanel(props: {
   const canImportCard =
     !!card &&
     (card.project.directoryExists ||
+      card.project.emptyWorkspace ||
       card.thread.alreadyImported ||
       !!current?.relinkedRoot?.trim());
 
@@ -326,7 +334,7 @@ export function ImportChatPanel(props: {
             importing={importing}
             canImport={canImportCard}
             error={importError?.key === cardKey ? importError.message : null}
-            onImport={(historyOnly) => void importCard(card, { historyOnly })}
+            onImport={(historyOnly, sync = false) => void importCard(card, { historyOnly, sync })}
           />
         </div>
       ) : (
@@ -431,12 +439,12 @@ function ImportChatCard(props: {
   readonly importing: boolean;
   readonly canImport: boolean;
   readonly error: string | null;
-  readonly onImport: (historyOnly: boolean) => void;
+  readonly onImport: (historyOnly: boolean, sync?: boolean) => void;
 }) {
   const { t } = useTranslation();
   const { hit } = props;
   const { thread } = hit;
-  const missingFolder = !hit.project.directoryExists;
+  const missingFolder = !hit.project.directoryExists && !hit.project.emptyWorkspace;
   const account = (
     <span className="flex max-w-full min-w-0 items-center gap-2">
       <ProviderIcon provider={thread.provider} className="size-3.5 shrink-0" />
@@ -538,16 +546,19 @@ function ImportChatCard(props: {
           {props.error}
         </p>
       ) : null}
-      <div className="flex items-center justify-between gap-3">
-        <p className="min-w-0 text-ui-sm text-muted-foreground">
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <p className="min-w-0 flex-1 basis-40 text-ui-sm text-muted-foreground">
           {thread.alreadyImported
             ? t("workspace:projectImport_alreadyInSynara")
-            : t("workspace:projectImport_independentCopy")}
+            : hit.project.emptyWorkspace
+              ? t("workspace:projectImport_emptyWorkspace")
+              : t("workspace:projectImport_syncHint")}
         </p>
         <Button
           size="sm"
           className="h-8 shrink-0 gap-2 rounded-lg px-3"
           disabled={props.importing || !props.canImport}
+          variant={thread.alreadyImported ? "default" : "outline"}
           onClick={() => props.onImport(false)}
         >
           {props.importing ? (
@@ -560,6 +571,16 @@ function ImportChatCard(props: {
             ↵
           </span>
         </Button>
+        {!thread.alreadyImported ? (
+          <Button
+            size="sm"
+            className="h-8 shrink-0 rounded-lg px-3"
+            disabled={props.importing || !props.canImport}
+            onClick={() => props.onImport(false, true)}
+          >
+            {t("workspace:projectImport_sync")}
+          </Button>
+        ) : null}
       </div>
     </div>
   );

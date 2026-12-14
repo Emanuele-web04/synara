@@ -1,0 +1,128 @@
+// Read the local OpenCode database without starting a server, loading plugins or running migrations.
+import { lstat } from "node:fs/promises";
+import path from "node:path";
+import { Predicate } from "effect";
+import { openReadOnlyDatabase, statement, type ReadonlyDatabase } from "./historySqlite";
+import { visibleText } from "./exportProjectImport";
+import type { NativeImportSession, NativeProjectImportCatalog } from "./projectImportTypes";
+
+type Row = Record<string, unknown>;
+const sessionSelect = `SELECT id, directory, title, time_created, time_updated, time_archived
+  FROM session WHERE parent_id IS NULL AND revert IS NULL`;
+
+async function snapshot<T>(file: string, read: (db: ReadonlyDatabase) => T) {
+  const db = await openReadOnlyDatabase(file);
+  try {
+    db.exec("PRAGMA trusted_schema=OFF; BEGIN");
+    try {
+      return read(db);
+    } finally {
+      db.exec("ROLLBACK");
+    }
+  } finally {
+    db.close();
+  }
+}
+
+export async function discoverOpenCodeStore(
+  sourceHome: string,
+  limit: number,
+  externalId?: string,
+): Promise<NativeProjectImportCatalog> {
+  const info = await lstat(sourceHome).catch((e: NodeJS.ErrnoException) => {
+    if (e.code !== "ENOENT") throw e;
+    return null;
+  });
+  if (!info) return { sourceHome, sessions: [], projects: [] };
+  if (!info.isFile()) throw new Error("Expected a local OpenCode database.");
+  return snapshot(sourceHome, (db) => {
+    const rows =
+      externalId === undefined
+        ? statement(db, sessionSelect + " ORDER BY time_updated DESC,id LIMIT ?").all(limit + 1)
+        : statement(db, sessionSelect + " AND id=?").all(externalId);
+    const sessions: NativeImportSession[] = [];
+    for (const row of rows.slice(0, limit) as Row[]) {
+      if (
+        typeof row.id !== "string" ||
+        typeof row.directory !== "string" ||
+        !path.isAbsolute(row.directory)
+      )
+        continue;
+      const created = new Date(Number(row.time_created));
+      const updated = new Date(Number(row.time_updated));
+      if (!Number.isFinite(+created) || !Number.isFinite(+updated)) continue;
+      sessions.push({
+        id: row.id,
+        cwd: row.directory,
+        title: typeof row.title === "string" ? row.title : row.id,
+        createdAt: created.toISOString(),
+        updatedAt: updated.toISOString(),
+        projectId: null,
+        archived: row.time_archived != null,
+        transcriptFile: ".",
+      });
+    }
+    return { sourceHome, projects: [], sessions, truncated: rows.length > limit };
+  });
+}
+
+export async function readOpenCodeStore(file: string, session: string) {
+  if (!(await lstat(file)).isFile()) throw new Error("Expected a local OpenCode database.");
+  return snapshot(file, (db) => {
+    const info = statement(db, sessionSelect + " AND id=?").get(session) as Row | undefined;
+    if (typeof info?.directory !== "string")
+      throw new Error("OpenCode session changed. Refresh and retry.");
+    const messages: { role: "user" | "assistant"; text: string; createdAt: string }[] = [];
+    const modern = statement(
+      db,
+      "SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_message'",
+    ).get()
+      ? (statement(
+          db,
+          `SELECT type,data,time_created FROM session_message
+        WHERE session_id=? AND type IN ('user','assistant','location-switched') ORDER BY seq LIMIT 10001`,
+        ).all(session) as Row[])
+      : [];
+    if (modern.length > 10000) throw new Error("OpenCode history is too large.");
+    for (const row of modern) {
+      if (row.type === "location-switched")
+        throw new Error("This conversation changed workspaces.");
+      const message: unknown = JSON.parse(String(row.data));
+      if (!Predicate.isObject(message)) throw new Error();
+      const role = row.type;
+      if (role !== "user" && role !== "assistant") continue;
+      const text = visibleText(role === "user" ? message.text : message.content);
+      if (text.trim())
+        messages.push({ role, text, createdAt: new Date(Number(row.time_created)).toISOString() });
+    }
+    // The current release can have both layouts, even in a newly created store.
+    if (!modern.length) {
+      const parts = statement(
+        db,
+        `SELECT m.id,m.time_created,json_extract(m.data,'$.role') AS role,p.data
+        FROM message m JOIN part p ON p.message_id=m.id AND p.session_id=m.session_id
+        WHERE m.session_id=? AND json_extract(p.data,'$.type')='text'
+          AND json_extract(m.data,'$.role') IN ('user','assistant')
+          AND coalesce(json_extract(m.data,'$.summary'),0)=0
+        ORDER BY m.time_created,m.id,p.id LIMIT 10001`,
+      ).all(session) as Row[];
+      if (parts.length > 10000) throw new Error("OpenCode history is too large.");
+      let previous: unknown;
+      for (const row of parts) {
+        const role = row.role;
+        if (role !== "user" && role !== "assistant") continue;
+        const text = visibleText([JSON.parse(String(row.data))]);
+        if (!text.trim()) continue;
+        if (previous === row.id && messages.length) messages.at(-1)!.text += "\n" + text;
+        else
+          messages.push({
+            role,
+            text,
+            createdAt: new Date(Number(row.time_created)).toISOString(),
+          });
+        previous = row.id;
+      }
+    }
+    return { session, cwd: info.directory, messages };
+  });
+}

@@ -1398,6 +1398,41 @@ describe("ProviderCommandReactor", () => {
     expect(input?.input).toContain("Continue after restarting");
   });
 
+  it("sends imported text as prior context only when the user continues a fresh session", async () => {
+    const harness = await createHarness({
+      threadModelSelection: { provider: "droid", model: "model-a" },
+    });
+    const createdAt = new Date(Date.now() - 1000).toISOString();
+    await Effect.runPromise(
+      harness.engine.dispatch({
+        type: "thread.messages.import",
+        commandId: CommandId.makeUnsafe("project-import:fixture:history:0:0"),
+        threadId: ThreadId.makeUnsafe("thread-1"),
+        createdAt,
+        messages: [
+          {
+            messageId: asMessageId("export-" + "a".repeat(64)),
+            role: "assistant",
+            text: "Previous review findings",
+            createdAt,
+            updatedAt: createdAt,
+          },
+        ],
+      }),
+    );
+    expect(harness.sendTurn).not.toHaveBeenCalled();
+    await dispatchHarnessUserTurn(harness, {
+      messageId: "first-local",
+      text: "Explain the findings",
+      createdAt: new Date().toISOString(),
+    });
+    await waitFor(() => harness.sendTurn.mock.calls.length === 1);
+    const input = harness.sendTurn.mock.calls[0]?.[0].input;
+    expect(input).toContain("<thread_context>");
+    expect(input).toContain("Previous review findings");
+    expect(input).toContain("Explain the findings");
+  });
+
   const forkDroidThread = (
     harness: Awaited<ReturnType<typeof createHarness>>,
     threadId: ThreadId,

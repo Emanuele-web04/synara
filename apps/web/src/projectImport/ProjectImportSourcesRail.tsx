@@ -59,7 +59,7 @@ export function ProjectImportSourcesRail(props: {
           return (
             <li
               key={source.providerInstanceId}
-              className="flex items-center gap-3 rounded-xl px-2.5 py-2 hover:bg-foreground/[0.04]"
+              className="flex items-center gap-3 rounded-xl px-2.5 py-1 hover:bg-foreground/[0.04]"
             >
               <Checkbox
                 aria-label={name}

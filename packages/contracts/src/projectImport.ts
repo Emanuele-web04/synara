@@ -73,6 +73,7 @@ export const ProjectImportProject = Schema.Struct({
   title: Schema.String,
   workspaceRoot: Schema.String,
   directoryExists: Schema.Boolean,
+  emptyWorkspace: Schema.optional(Schema.Boolean),
   existingProjectId: Schema.NullOr(ProjectId),
   providers: Schema.Array(ProjectImportProvider),
   /**
@@ -258,6 +259,7 @@ export const ProjectImportSessionHit = Schema.Struct({
     title: Schema.String,
     workspaceRoot: Schema.String,
     directoryExists: Schema.Boolean,
+    emptyWorkspace: Schema.optional(Schema.Boolean),
     existingProjectId: Schema.NullOr(ProjectId),
   }),
   /** Where the conversation ran relative to the project folder. */
@@ -286,6 +288,8 @@ export type FindProjectImportSessionsResult = typeof FindProjectImportSessionsRe
 // One item per request gives progress and cancellation between durable imports.
 // A null thread key links an empty project without creating any conversation.
 export const ImportProjectInput = Schema.Struct({
+  /** Follow the source transcript instead of forking its native session. */
+  sync: Schema.optional(Schema.Boolean),
   projectKey: TrimmedNonEmptyString,
   threadKey: Schema.NullOr(TrimmedNonEmptyString),
   workspaceRoot: Schema.optional(TrimmedNonEmptyString),

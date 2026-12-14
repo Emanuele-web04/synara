@@ -9,38 +9,12 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 
-// Loaded dynamically so bundlers don't try to resolve the runtime-only
-// "bun:sqlite" specifier (same pattern as providerUsage/sqlite.ts).
-const importRuntimeModule = (specifier: string): Promise<unknown> =>
-  Function("specifier", "return import(specifier)")(specifier) as Promise<unknown>;
-
-interface ReadonlyStatement {
-  get: (...params: ReadonlyArray<unknown>) => unknown;
-  all: (...params: ReadonlyArray<unknown>) => ReadonlyArray<unknown>;
-}
-
-interface ReadonlyDatabase {
-  query?: (sql: string) => ReadonlyStatement; // bun:sqlite
-  prepare?: (sql: string) => ReadonlyStatement; // node:sqlite
-  exec: (sql: string) => unknown;
-  close: () => unknown;
-}
-
-async function openBunDatabase(dbPath: string, readonly: boolean): Promise<ReadonlyDatabase> {
-  const { Database } = (await importRuntimeModule("bun:sqlite")) as {
-    Database: new (path: string, options: { readonly: boolean }) => ReadonlyDatabase;
-  };
-  return new Database(dbPath, { readonly });
-}
-
-async function openReadOnlyDatabase(dbPath: string): Promise<ReadonlyDatabase> {
-  if (process.versions.bun !== undefined) {
-    return openBunDatabase(dbPath, true);
-  }
-  const { DatabaseSync } = await import("node:sqlite");
-  return new DatabaseSync(dbPath, { readOnly: true }) as unknown as ReadonlyDatabase;
-}
-
+import {
+  openBunDatabase,
+  openReadOnlyDatabase,
+  statement,
+  type ReadonlyDatabase,
+} from "./historySqlite";
 /** Errors this reader raises with a message meant for the user. */
 class DevinStoreError extends Error {}
 
@@ -158,12 +132,6 @@ function requireColumns(
       `This Devin version stores ${table} differently (missing ${missing.join(", ")}); its history cannot be imported.`,
     );
   }
-}
-
-function statement(database: ReadonlyDatabase, sql: string): ReadonlyStatement {
-  const prepared = database.prepare?.(sql) ?? database.query?.(sql);
-  if (!prepared) throw new DevinStoreError("SQLite reader is unavailable on this runtime.");
-  return prepared;
 }
 
 function sessionRow(raw: unknown): DevinSessionRow | null {

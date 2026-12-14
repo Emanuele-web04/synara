@@ -1,22 +1,25 @@
 # Import projects and conversations
 
-The importer reads local Codex, Claude Code and Devin history and can copy transcript files for seven more providers. There are three ways in:
+Open **Import projects from… → From all supported tools** in the command palette. Recent
+projects with new conversations are preselected. Choose **Import & sync** to bring them in
+and follow new messages. Expand a project to change the selection, or use **Import thread**
+(`sidebar.importThread`) for one chat. First-run onboarding also offers project import.
 
-- **Import projects from…** in the command palette lets you choose Claude Code, Codex, or all
-  supported tools, then opens the Import projects dialog for many projects at once.
-- **Import thread** in the command palette (keybinding `sidebar.importThread`) imports one chat.
-- First-run onboarding offers an import step when Codex or Claude Code is connected.
-
-Discovery reads local history stores on the machine running the Synara server. A browser connected
-to a remote server sees that server's stores. Codex's configured home and `CODEX_SQLITE_HOME`, and
-Claude Code's `CLAUDE_CONFIG_DIR`, are respected. Devin discovery uses the selected account's local
-session database. Cloud-only conversations are not supported.
+Discovery reads local stores on the machine running the Synara server, using each enabled
+account's configured paths. For a remote server, those are the remote machine's files.
+You don't need to export conversations, convert files or start a provider to sync. Cloud-only
+history is unavailable. To send a new message you need a working provider and account.
 
 ## What an import does
 
-- A project links the existing folder. Nothing is moved, cloned, or created on disk.
-- Codex and Claude Code conversations become independent provider-native copies. Devin import copies
-  the visible transcript into a new Synara chat. The original conversation stays in its source store.
+- **Import & sync** copies visible user and assistant text. When you first reply, Synara starts a
+  fresh provider session with bounded transcript context. Hidden reasoning, tools, attachments
+  and the original provider session state do not transfer.
+- The regular **Import** action makes a one-time copy. Codex and Claude Code use independent
+  native copies for this action. Other providers use the same transcript path without sync.
+- Existing folders stay in place. If a Cursor or Antigravity record has no absolute workspace
+  path, Synara identifies it in the preview and creates an empty workspace for that account
+  under the server's data directory. It never guesses a filesystem path from a chat title.
 - By default the copy continues with the account (provider instance) whose history store it was
   found in. Another account can be chosen where one is possible (see below).
 - Synara stores new Codex copies in its own server data. Imports and later turns use that copy
@@ -29,36 +32,33 @@ Existing Synara projects keep their names, settings, and conversations. Equal na
 alone do not make two folders the same project. Existing Git worktrees keep their task working
 directories. Codex projects with multiple roots are listed as separate folders.
 
-## Import a local transcript file
+## Local history sources
 
-Use the account’s import folder for files. Synara never starts a provider to export its history.
-Review the file before copying it to the server. An export can contain secrets even when the
-importer skips those fields.
+These are the supported local layouts. CLI storage formats can change independently of the
+documented session commands. Unreadable or unsupported records can be skipped or fail individually.
 
-- **OpenCode** — use a [session export](https://opencode.ai/docs/cli/commands/) in JSON.
-  Both the current message format and earlier message parts are supported. Use a session
-  with one working directory, no pending revert and an intact project path.
-- **Pi** — copy a [version 3 session file](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/session-format.md)
-  with its `.jsonl` extension. Only the branch ending at the last entry is imported. Include
-  a model change or an assistant message that identifies the model.
-- **Cursor, Antigravity, Grok Build, Oh My Pi and Factory Droid** — convert the chat to
-  the Synara JSON format below. OpenCode and Pi also accept this format.
+| Provider                                                                                                          | History used for sync                                                                           |
+| ----------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| [Codex](https://developers.openai.com/codex/app-server)                                                           | Thread index and managed rollout under the configured Codex home. Respects `CODEX_SQLITE_HOME`. |
+| [Claude Code](https://code.claude.com/docs/en/how-claude-code-works)                                              | SDK-selected message chain under `CLAUDE_CONFIG_DIR` or `~/.claude`.                            |
+| [Cursor](https://cursor.com/docs/cli/reference/parameters)                                                        | Local project `agent-transcripts` JSONL files, including nested chat directories.               |
+| [Antigravity](https://antigravity.google/docs/hooks/)                                                             | Completed user requests and model responses from CLI brain transcript logs.                     |
+| [Grok Build](https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-shell/src/session/export.rs) | Local session summaries and text chunks in `updates.jsonl`.                                     |
+| [Factory Droid](https://docs.factory.com/harness/hooks)                                                           | Factory session JSONL logs.                                                                     |
+| [OpenCode](https://opencode.ai/docs/cli/commands/)                                                                | Local SQLite database, including the message and part tables.                                   |
+| [Pi](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/session-format.md)                 | Version 3 session JSONL, following the branch ending at the last entry.                         |
+| [Oh My Pi](https://github.com/can1357/oh-my-pi/blob/main/docs/session-switching-and-recent-listing.md)            | Pi-style local sessions with model information.                                                 |
+| [Devin](https://docs.devin.ai/cli/essential-commands)                                                             | Main chain in the local CLI session database.                                                   |
 
-For native files Synara copies user and assistant text. It omits tool calls, attachments,
-hidden reasoning and system messages. These imports are transcript copies and cannot resume
-the original provider session.
+### Optional staged files
 
-1. Open **Import projects from… → From all supported tools**. Find the source account's
-   folder in the source list. It is under the running server's data directory at
-   `project-import/<provider>/<account>/` (for example, `project-import/opencode/opencode/`).
-2. Put one UTF-8 file per conversation there. Use a stable name like `example-42.json` with
-   1–128 letters, digits, underscores or hyphens before the extension. Keep it under 4 MiB.
-   Include only text you want copied. Remove secrets and tool output. For Pi and Oh My Pi in
-   the Synara format, include a `model` field with the configured model name alongside `title`.
-3. Refresh, review the folder and account, then select the chats to copy. The folder in
-   `cwd` must be an absolute path on the server. Timestamps are in UTC, oldest first.
-   If a file cannot be read, the source shows the first skipped filename. Other valid chats
-   remain available. Fix the file and refresh to try again.
+For compatibility the seven providers other than Codex, Claude Code and Devin also read
+`project-import/<provider>/<account>/` under the server's data directory. Existing OpenCode
+session exports and Pi v3 files are supported. The following JSON format works for all seven.
+Use a stable filename like `example-42.json`, under 4 MiB, with an absolute server folder and
+ordered UTC timestamps. Include a configured `model` for Pi and Oh My Pi. Review files for
+secrets before copying. To update a staged file, replace it atomically with the same history
+and new messages at the end.
 
 ```json
 {
@@ -73,23 +73,20 @@ the original provider session.
 
 ## Follow new messages
 
-**Settings → Chats → Sync imported transcripts** starts off. When enabled, the server checks
-previously imported local Devin chats and transcript files at startup and every five minutes.
-Replace the same file atomically with an updated export from the same session. Keep the original
-messages and timestamps intact. Synara does not refresh the source files for you. The server
-adds only new messages when the entire saved conversation matches. Replying in Synara, rewriting the original or archiving a chat stops
-updates to that chat. Turning the switch off keeps existing messages.
+Sync is one-way and limited to the chats you select. **Import & sync** turns on
+**Settings → Chats → Sync imported transcripts**. The server checks at startup and every
+five minutes. It appends messages only when the saved transcript still matches the beginning
+of the source. A rewritten or truncated source cannot overwrite the copy. Replying in Synara
+or archiving the chat stops updates. Turning the setting off pauses sync and keeps the messages.
 
-This is one-way. New chats and projects still need selection. Codex and Claude Code copies
-keep their independent provider sessions. No provider is started by a sync pass. Devin
-documents [local session history](https://docs.devin.ai/cli/essential-commands), but the
-SQLite layout is a compatibility assumption. Cloud-only Devin chats are unavailable here.
+New conversations still need selection. Repeating an import returns the existing chat and
+does not change its original import mode. Neither importing nor syncing sends a model turn.
 
 ## Continuing with another account
 
 The account a copy continues with can differ from the account it was found in:
 
-- **Claude Code:** any enabled Claude Code account. The copy is made inside the store that holds
+- **Claude Code:** any enabled Claude Code account. For a one-time import, the copy is made inside the store that holds
   the original, then moved (with any folder named after the copy) into the chosen account's store
   under the same project folder name, keeping its session ID. A rename is used on the same file
   system; otherwise the copy is written, flushed and verified before it leaves the source store.
@@ -97,9 +94,8 @@ The account a copy continues with can differ from the account it was found in:
   The selected account supplies the Codex settings and authentication. The copy and its
   continuation stay in Synara's storage. Other Codex accounts are refused with an error naming
   both stores.
-- **Devin:** only enabled accounts that share the source history store. When you send the first new
-  message in the imported chat, Devin starts a fresh provider session without the original session's
-  native context.
+- **Other providers:** enabled accounts sharing the same history store. Transcript copies start
+  fresh sessions on the first reply.
 
 The original conversation never moves and is never resumed. Credentials are not read or copied. The
 native copy is bound to the chosen account before it moves, so it stays hidden from discovery in
@@ -163,8 +159,7 @@ stays listed and is marked as imported.
 
 ### Running the import
 
-The footer shows the selection count, the line "Folders stay where they are. Each chat continues
-with the account it was found in.", **Cancel**, and **Import N projects**.
+The footer shows the selection count and offers **Cancel**, a one-time import and **Import & sync**.
 
 While running, the footer shows **Importing X of Y** and **Stop after current**. The dialog cannot
 be dismissed mid-import. Afterwards, failures are listed and **Retry failed (n)** retries only those.
@@ -200,7 +195,7 @@ creates the chat in the active project and resumes the provider session.
 
 ## First-run onboarding
 
-A step after **Agents** appears when Codex or Claude Code is connected. Synara looks for projects in
+A step after **Agents** appears when a supported agent is connected. Synara looks for projects in
 the background. The step is skipped silently when nothing is found or the scan fails.
 
 The step shows one tile per account with its conversation count and store path, and previews the
@@ -226,7 +221,7 @@ Earlier Codex imports still use the native copies saved by those versions.
 ## Imported history
 
 Native copies preserve provider conversation context independently of the messages displayed in
-Synara. Devin displays the original's visible user and assistant text in the new Synara chat. Initially, Codex
+Synara. Devin displays the original's visible user and assistant text in the new Synara chat. For one-time native copies, Codex
 imports display up to ten recent turn summaries (the user message and final assistant reply), and
 Claude imports display up to twenty recent text messages from the SDK-selected conversation chain.
 Original timestamps are retained where available; older pages stay ordered before newer messages.

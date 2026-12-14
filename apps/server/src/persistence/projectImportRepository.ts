@@ -15,6 +15,9 @@ export const ProjectImportHistoryState = Schema.Struct({
   provider: ProjectImportProvider,
   providerInstanceId: ProviderInstanceId,
   nativeId: Schema.String,
+  sync: Schema.optional(Schema.Boolean),
+  transcriptFile: Schema.optional(Schema.String),
+  sourceInstanceId: Schema.optional(ProviderInstanceId),
   codexImportGeneration: Schema.optional(Schema.String),
   sourceHome: Schema.String,
   sourceCwd: Schema.String,
@@ -127,7 +130,7 @@ export const makeProjectImportRepository = Effect.gen(function* () {
     SELECT json_extract(state_json, '$.provider') AS provider,
       json_extract(state_json, '$.nativeId') AS "nativeId"
     FROM project_import_history
-    WHERE revision = 0 AND json_valid(state_json)
+    WHERE revision = 0 AND json_valid(state_json) AND json_extract(state_json, '$.sync') IS NOT 1
   `.pipe(
       Effect.map((rows) =>
         rows.flatMap((row) =>

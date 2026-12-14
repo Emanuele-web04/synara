@@ -559,10 +559,10 @@ mean the Monitor finished, and tool-only notifications do not enable assistant a
 
 ## Provider sessions
 
-Use [Import projects](project-import.md) to bring local Codex, Claude Code, and Devin projects and
-conversations into Synara. The flow links existing folders and groups matching project destinations.
-It creates independent conversations for Codex and Claude Code and copies visible Devin transcripts.
-For other providers, prepare a local transcript file in the format linked above. In Chats settings, you can follow new messages from local Devin history and transcript files.
+[Import projects](project-import.md) discovers local conversations across all ten providers
+and groups them by folder. **Import & sync** follows new messages in selected chats until
+you reply in Synara. A reply starts a new session with bounded transcript context. One-time
+imports of Codex and Claude Code conversations use independent native copies.
 
 Each task owns a provider session.
 

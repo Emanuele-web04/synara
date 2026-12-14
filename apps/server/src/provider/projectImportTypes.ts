@@ -13,6 +13,10 @@ export interface NativeImportSession {
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly archived: boolean;
+  /** Server-discovered location relative to the selected store. Never accepted from an RPC. */
+  readonly transcriptFile?: string;
+  readonly unassigned?: boolean;
+  readonly exportDir?: string;
   readonly rolloutPath?: string;
   readonly exportModel?: string;
 }

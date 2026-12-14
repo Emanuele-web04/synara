@@ -178,7 +178,7 @@ export async function buildProjectImportCatalog(
   let sessionCount = 0;
   for (const { provider, catalog, providerInstanceId } of sources) {
     if (!isAbsoluteDirectory(catalog.sourceHome)) continue;
-    const sourceHome = await canonical(catalog.sourceHome);
+    const store = await canonical(catalog.sourceHome);
     const sourceProjects = new Map<
       string,
       { title: string; roots: string[]; hasUnavailableRoot: boolean }
@@ -227,6 +227,7 @@ export async function buildProjectImportCatalog(
     for (const session of catalog.sessions) {
       if (++sessionCount % 128 === 0) await setImmediate();
       if (!session.id.trim() || !isAbsoluteDirectory(session.cwd)) continue;
+      const sourceHome = session.exportDir ? await canonical(session.exportDir) : store;
       const key = projectImportKey(provider, sourceHome, session.id);
       if (importedSessionKeys.has(key)) continue;
       const cwd = await availableImportEntry(() => canonical(session.cwd));

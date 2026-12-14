@@ -31,7 +31,7 @@ const decode = Schema.decodeUnknownSync(
 
 // Only visible text crosses the import boundary. Never carry tool results,
 // reasoning, provider metadata or synthetic prompts into another conversation.
-function visibleText(parts: unknown): string {
+export function visibleText(parts: unknown): string {
   if (typeof parts === "string") return parts;
   if (!Array.isArray(parts)) throw new Error();
   return parts
@@ -70,14 +70,15 @@ function openCodeExport(input: unknown) {
   return { session: info.id, data: decode({ cwd, title: info.title ?? "", messages: rows }) };
 }
 
-function piExport(source: string) {
+export function piExport(source: string, omp = false) {
   const entries = new Map<string, Record<string, unknown>>();
   const [first, ...lines] = source.trim().split("\n");
   const header: unknown = JSON.parse(first!);
   if (
     !Predicate.isObject(header) ||
     header.type !== "session" ||
-    header.version !== 3 ||
+    (header.version !== 3 && !(omp && header.version === "3")) ||
+    header.parentSession ||
     typeof header.id !== "string" ||
     !header.id ||
     header.id.length > 256
@@ -112,13 +113,22 @@ function piExport(source: string) {
     const id = selection?.modelId ?? selection?.model;
     if (typeof id === "string" && typeof selection?.provider === "string")
       model ??= selection.provider + "/" + id;
+    if (omp && typeof id === "string" && id.includes("/")) model ??= id;
     if (!msg || (msg.role !== "user" && msg.role !== "assistant")) continue;
-    const text = visibleText(msg.content);
+    const text = visibleText(msg.content).replace(
+      /<synara_host_context>[\s\S]*?<\/synara_host_context>/gu,
+      "",
+    );
     if (text.trim()) messages.push({ role: msg.role, text, createdAt: entry.timestamp });
   }
   return {
     session: header.id,
-    data: decode({ cwd: header.cwd, title: title ?? "", model, messages: messages.toReversed() }),
+    data: decode({
+      cwd: header.cwd,
+      title: title ?? header.title ?? "",
+      model,
+      messages: messages.toReversed(),
+    }),
   };
 }
 
@@ -242,9 +252,19 @@ export async function readExportHistory(input: {
     path.normalize(input.sourceCwd)
   )
     throw new Error("Transcript folder changed. Refresh and retry.");
+  return transcriptPage(input.threadId, data);
+}
+
+export function transcriptPage(
+  threadId: string,
+  data: {
+    session?: string | undefined;
+    messages: readonly { text: string; role: "user" | "assistant"; createdAt: string }[];
+  },
+) {
   // A replacement session may start with the same greeting. Preserve old
   // portable file IDs but bind provider exports to their own session.
-  const identity = data.session ? [input.threadId, data.session] : [input.threadId];
+  const identity = data.session ? [threadId, data.session] : [threadId];
   let last = -Infinity;
   const messages = data.messages.map((message, index): ThreadHandoffImportedMessage => {
     last = Math.max(last + 1, Date.parse(message.createdAt));

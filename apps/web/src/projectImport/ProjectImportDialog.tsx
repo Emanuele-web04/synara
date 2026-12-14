@@ -30,7 +30,7 @@ export function ProjectImportDialog() {
     >
       <DialogPopup
         showCloseButton
-        className="h-[min(660px,85dvh)] max-w-[1040px] overflow-hidden max-sm:h-[85dvh]"
+        className="h-[min(710px,85dvh)] max-w-[1040px] overflow-hidden max-sm:h-[85dvh]"
       >
         {open ? (
           <ProjectImportPanel

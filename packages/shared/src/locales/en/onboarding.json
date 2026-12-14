@@ -192,7 +192,7 @@
   "importFoundMac_other": "{{amount}} projects are already on this Mac.",
   "importFoundComputer_one": "One project is already on this computer.",
   "importFoundComputer_other": "{{amount}} projects are already on this computer.",
-  "importDescription": "Synara found them in Claude Code and Codex. Folders stay where they are, and each conversation continues as an independent copy in the account it was found in.",
+  "importDescription": "Synara found these projects in your local tools. Import recent projects once or choose which chats to keep in sync.",
   "importRecent_one": "Import {{count}} recent project",
   "importRecent_other": "Import {{count}} recent projects",
   "importChooseWhich": "Choose which",

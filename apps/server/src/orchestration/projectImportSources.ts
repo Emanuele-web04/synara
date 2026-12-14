@@ -31,12 +31,17 @@ import { canonicalImportPath, importPathIdentity } from "./projectImportPaths";
 import { resolveCodexProjectImportHome } from "../provider/codexProjectImport";
 import { devinStorePathForEnvironment } from "../provider/devinSessionHistory";
 import {
+  buildProviderProcessEnv,
   normalizeProviderProcessEnvironment,
   providerHomeEnvironment,
   providerIsolatedHomePath,
 } from "../provider/providerProcessEnv";
 
+import { defaultPiSdkAgentDir, makePiStoragePaths } from "../provider/piStoragePaths";
+import { resolveOmpAgentDir } from "../provider/acp/OmpAcpSupport";
+
 export interface ProjectImportSource {
+  readonly transcriptStore?: string;
   readonly provider: ProjectImportProvider;
   readonly instanceId: ProviderInstanceId;
   readonly isDefault: boolean;
@@ -154,6 +159,12 @@ function projectImportSourceFor(paths: {
         ...base,
         provider: instance.driver,
         environment: {},
+        transcriptStore: transcriptStore(
+          instance.driver,
+          instance.instanceId,
+          providerOptions,
+          paths,
+        ),
         exportDir: nodePath.join(
           paths.stateDir ?? paths.homeDir ?? homedir(),
           "project-import",
@@ -230,7 +241,7 @@ export function resolveProjectImportAccountStores(
 
 /** The storage identity a source was discovered from; import revalidates it. */
 export function resolveProjectImportSourceHome(source: ProjectImportSource): Promise<string> {
-  if (source.exportDir) return canonicalImportPath(source.exportDir);
+  if (source.transcriptStore) return canonicalImportPath(source.transcriptStore);
   if (source.provider === "codex") {
     return resolveCodexProjectImportHome({
       env: source.environment,
@@ -250,4 +261,62 @@ export function displayProjectImportPath(value: string, homeDir: string = homedi
   }
   const relative = nodePath.relative(homeDir, value);
   return relative ? `~${nodePath.sep}${relative}` : "~";
+}
+
+// Resolve paths without creating account directories or inheriting a different account's store.
+function transcriptStore(
+  driver: Exclude<ProjectImportProvider, "codex" | "claudeAgent" | "devin">,
+  instanceId: ProviderInstanceId,
+  options: ProviderStartOptions | undefined,
+  paths: { homeDir?: string | undefined; stateDir?: string | undefined },
+) {
+  const homeDir = paths.homeDir ?? homedir();
+  const environment = options?.[driver]?.environment;
+  const account = { instanceId, homeDir, isolationRootDir: paths.stateDir, environment };
+  if (driver === "pi") {
+    const pi = makePiStoragePaths({
+      ...account,
+      stateDir: paths.stateDir,
+      agentDir: options?.pi?.agentDir,
+      sdkAgentDir: defaultPiSdkAgentDir(process.env, homeDir),
+    });
+    return (
+      pi.sessionDir ||
+      process.env.PI_CODING_AGENT_SESSION_DIR?.trim() ||
+      nodePath.join(pi.agentDir, "sessions")
+    );
+  }
+  if (driver === "omp") {
+    return nodePath.join(
+      resolveOmpAgentDir({
+        ...account,
+        ...(options?.omp?.agentDir ? { agentDir: options.omp.agentDir } : {}),
+        skipHomePreparation: true,
+      }),
+      "sessions",
+    );
+  }
+  if (driver === "droid") {
+    const home = environment?.HOME?.trim() || environment?.USERPROFILE?.trim() || homeDir;
+    return nodePath.join(home, ".factory", "sessions");
+  }
+  const env = buildProviderProcessEnv({ ...account, driver, skipHomePreparation: true });
+  const home = env === process.env ? homeDir : env.HOME || env.USERPROFILE || homeDir;
+  switch (driver) {
+    case "opencode": {
+      const data = env.XDG_DATA_HOME?.trim() || nodePath.join(home, ".local", "share");
+      return nodePath.resolve(data, "opencode", env.OPENCODE_DB?.trim() || "opencode.db");
+    }
+    case "cursor":
+      return nodePath.join(
+        env.CURSOR_DATA_DIR?.trim() ||
+          env.CURSOR_CONFIG_DIR?.trim() ||
+          nodePath.join(home, ".cursor"),
+        "projects",
+      );
+    case "grok":
+      return nodePath.join(env.GROK_HOME?.trim() || nodePath.join(home, ".grok"), "sessions");
+    case "antigravity":
+      return nodePath.join(home, ".gemini", "antigravity-cli", "brain");
+  }
 }
