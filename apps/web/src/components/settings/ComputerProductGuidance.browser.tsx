@@ -249,6 +249,13 @@ it.each<{
         expect(appSnap.showPermissionGuide).toHaveBeenCalledWith("accessibility");
         await screen.getByRole("button", { name: "Hide steps" }).click();
         await expect.poll(() => appSnap.hidePermissionGuide.mock.calls.length).toBe(1);
+        await screen.getByRole("button", { name: "Grant" }).first().click();
+        await screen.getByRole("button", { name: "Hide", exact: true }).click();
+        await expect.poll(() => appSnap.hidePermissionGuide.mock.calls.length).toBe(2);
+        await screen.getByRole("button", { name: "Show", exact: true }).click();
+        await expect
+          .element(screen.getByRole("button", { name: "Hide steps" }))
+          .not.toBeInTheDocument();
       }
     } else {
       await expect

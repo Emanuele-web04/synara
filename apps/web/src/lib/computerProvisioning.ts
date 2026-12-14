@@ -31,22 +31,26 @@ import { localizedComputerPermissions } from "./computerToolPresentation";
 import { computerStatusNeedsSetup } from "~/components/ComputerPanel.logic";
 import { isLoopbackHostname } from "~/components/Sidebar.logic";
 
-/** The desktop bridge identifies its live server; remote servers own their own grants. */
-export function readLocalComputerPermissionBridge(): DesktopBridge["appSnap"] | null {
-  // An injected NativeApi can target a different host than the desktop bridge.
-  if (globalThis.window?.nativeApi || readExecutionContext()?.remote) return null;
+/** A remote host owns its own permissions and may run a different OS. */
+export function readLocalComputerDesktop(): DesktopBridge | undefined {
+  if (globalThis.window?.nativeApi || readExecutionContext()?.remote) return;
   const bridge = globalThis.window?.desktopBridge;
-  if (!bridge?.appSnap) return null;
+  if (!bridge?.getWsUrl) return bridge;
   try {
-    const endpoint = bridge.getWsUrl?.();
-    if (!endpoint) return null;
+    const endpoint = bridge.getWsUrl();
+    if (!endpoint) return;
     const url = new URL(endpoint);
-    return (url.protocol === "ws:" || url.protocol === "wss:") && isLoopbackHostname(url.hostname)
-      ? bridge.appSnap
-      : null;
+    if ((url.protocol === "ws:" || url.protocol === "wss:") && isLoopbackHostname(url.hostname)) {
+      return bridge;
+    }
   } catch {
-    return null;
+    return;
   }
+}
+
+export function readLocalComputerPermissionBridge(): DesktopBridge["appSnap"] | null {
+  const bridge = readLocalComputerDesktop();
+  return bridge?.getWsUrl ? (bridge.appSnap ?? null) : null;
 }
 
 export function computerPermissionSetupSupported(state: DesktopAppSnapState | null): boolean {

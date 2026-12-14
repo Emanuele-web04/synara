@@ -18,6 +18,7 @@ import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-quer
 
 import { toastManager } from "~/components/ui/toast";
 import {
+  readLocalComputerDesktop,
   computerProvisionErrorToast,
   computerProvisionNote,
   computerProvisionOutcome,
@@ -55,7 +56,8 @@ export function useProvisionComputer(options?: {
   const onReady = options?.onReady;
   // One reading of the running macOS for both surfaces, so the toast and the
   // settings note name the same grant the setup card does.
-  const osVersion = globalThis.window?.desktopBridge?.systemVersion;
+  const desktop = readLocalComputerDesktop();
+  const osVersion = desktop?.systemVersion;
   const queryClient = useQueryClient();
 
   const mutation = useMutation({
@@ -63,17 +65,14 @@ export function useProvisionComputer(options?: {
     mutationFn: provisionComputer,
     onSuccess: (result) => {
       // Legacy setup returns its final status; the native guide also pushes later grants.
-      if (globalThis.window?.desktopBridge?.appSnap) {
+      if (desktop?.appSnap) {
         // Native setup can advance while the initiating RPC is returning.
         // Do not overwrite a newer grant push with its earlier status snapshot.
         void queryClient.invalidateQueries({ queryKey: serverQueryKeys.computerStatus() });
       } else {
         queryClient.setQueryData(serverQueryKeys.computerStatus(), result.status);
       }
-      if (
-        notify &&
-        (!globalThis.window?.desktopBridge?.appSnap || computerProvisionOutcome(result) === "ready")
-      )
+      if (notify && (!desktop?.appSnap || computerProvisionOutcome(result) === "ready"))
         toastManager.add(computerProvisionResultToast(result));
       if (computerProvisionOutcome(result) === "ready") onReady?.(result);
     },
@@ -101,7 +100,7 @@ export function useProvisionComputer(options?: {
       ...(missing ? { missing } : {}),
       ...(osVersion === undefined ? {} : { osVersion }),
       error: mutation.error,
-      result: globalThis.window?.desktopBridge?.appSnap ? undefined : mutation.data,
+      result: desktop?.appSnap ? undefined : mutation.data,
     }),
   };
 }

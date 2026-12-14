@@ -1223,6 +1223,7 @@
   "noArchivedThreadsMatchQuery": "No archived threads match “{{query}}”.",
   "sidebarUsageAccountLimit_one": "Sidebar · up to {{count}} account",
   "sidebarUsageAccountLimit_other": "Sidebar · up to {{count}} accounts",
+  "permissionSettingsOpenFailed": "Could not open System Settings. Open Privacy & Security on your Mac and follow the steps here.",
   "permissionGuideOpenPrivacySettings": "Open Privacy & Security settings",
   "permissionGuideSelectPane": "In Privacy & Security, open {{value0}}.",
   "permissionGuideChooseApps": "If macOS asks, click Choose Apps and select only the apps {{app}} should control.",

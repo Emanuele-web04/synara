@@ -267,6 +267,30 @@ describe("AppSnapSettingsPanel", () => {
     await mounted.unmount();
   });
 
+  it("keeps a newer native permission state when the opening read returns late", async () => {
+    let finishRead!: (state: DesktopAppSnapState) => void;
+    const initial = new Promise<DesktopAppSnapState>((resolve) => {
+      finishRead = resolve;
+    });
+    const onState = vi.fn((_listener: (state: DesktopAppSnapState) => void) => vi.fn());
+    setDesktopBridge({
+      appSnap: {
+        getState: () => initial,
+        onState,
+        onPermissionGuideState: () => vi.fn(),
+      },
+    });
+    const mounted = await render(<AppSnapActivityHarness />);
+    await vi.waitFor(() => expect(onState).toHaveBeenCalledOnce());
+    onState.mock.calls[0]![0](READY_STATE);
+    await expect.element(mounted.getByText(/Listening — press/)).toBeVisible();
+    finishRead(DENIED_STATE);
+    await mounted.getByRole("button", { name: "Leave AppSnap" }).click();
+    await mounted.getByRole("button", { name: "Return to AppSnap" }).click();
+    await expect.element(mounted.getByText(/Listening — press/)).toBeVisible();
+    await mounted.unmount();
+  });
+
   it("walks through a denied permission with the guided flow", async () => {
     const pushedStateRef: { current: ((state: DesktopAppSnapState) => void) | null } = {
       current: null,
@@ -418,6 +442,16 @@ describe("AppSnapSettingsPanel", () => {
       expect(showPermissionGuide).toHaveBeenCalledWith("input-monitoring");
     });
 
+    openPermissionSettings.mockResolvedValueOnce(false);
+    await mounted.getByRole("button", { name: "Open Input Monitoring settings" }).click();
+    await vi.waitFor(() =>
+      expect(harness.toastAdd).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "error",
+          title: expect.stringContaining("Privacy & Security"),
+        }),
+      ),
+    );
     pushedGuideStateRef.current?.("closed");
     await vi.waitFor(async () => {
       expect(hidePermissionGuide).toHaveBeenCalled();

@@ -287,13 +287,15 @@ function LocalAppSnapSettingsPanel({
     const bridge = window.desktopBridge?.appSnap;
     if (!bridge) return;
     let disposed = false;
+    let receivedPush = false;
     const unsubscribe = bridge.onState((state) => {
+      receivedPush = true;
       if (!disposed) setAppSnapState(state);
     });
     void bridge
       .getState()
       .then((state) => {
-        if (!disposed) setAppSnapState(state);
+        if (!disposed && !receivedPush) setAppSnapState(state);
       })
       .catch(() => undefined);
     return () => {
@@ -332,7 +334,9 @@ function LocalAppSnapSettingsPanel({
         } else if (state.screenRecordingPermission !== "granted") {
           setOpenGuidePane("screen-recording");
         }
-      } else if (nextEnabled && state.status === "error") {
+      } else if (!nextEnabled) {
+        setOpenGuidePane(null);
+      } else if (state.status === "error") {
         toastManager.add({
           type: "warning",
           title: t("settings:finishAppSnapSetup"),

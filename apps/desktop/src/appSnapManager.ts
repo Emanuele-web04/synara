@@ -3,6 +3,10 @@
 // Layer: Desktop main-process service
 // Depends on: A signed Swift helper plus narrow filesystem/process adapters.
 
+import {
+  computerPermissionForPane,
+  listComputerPermissionPages,
+} from "@synara/shared/computerGrants";
 import { stopNativeHelper } from "./stopNativeHelper";
 
 import * as ChildProcess from "node:child_process";
@@ -158,7 +162,7 @@ export interface DesktopAppSnapManagerOptions {
    * sessions started inside the manager; renderer-driven guides open the pane
    * through IPC themselves.
    */
-  openSettingsPane?: (pane: DesktopAppSnapSettingsPane) => void;
+  openSettingsPane?: (pane: DesktopAppSnapSettingsPane) => void | Promise<boolean>;
   /**
    * Closes System Settings after a setup session lands every grant. Only used
    * when the session opened Settings itself; a dismissed or timed-out session
@@ -482,18 +486,16 @@ export function isPathInsideDirectory(directory: string, candidate: string): boo
   return relative.length > 0 && !relative.startsWith(`..${Path.sep}`) && relative !== "..";
 }
 
-function permissionRequiredMessage(permissions: {
-  accessibility?: DesktopAppSnapPermission | undefined;
-  inputMonitoring: DesktopAppSnapPermission;
-  screenRecording: DesktopAppSnapPermission;
-}): string {
-  const missing: string[] = [];
-  if (permissions.accessibility !== undefined && permissions.accessibility !== "granted") {
-    missing.push("Accessibility");
-  }
-  if (permissions.inputMonitoring !== "granted") missing.push("Input Monitoring");
-  if (permissions.screenRecording !== "granted") missing.push("Screen Recording");
-  return `Allow ${missing.join(" and ")} in macOS System Settings, then try again.`;
+function permissionRequiredMessage(
+  permissions: Record<"inputMonitoring" | "screenRecording", DesktopAppSnapPermission>,
+): string {
+  const missing = APP_SNAP_LEGACY_PERMISSION_KINDS.filter(
+    (kind) => permissions[kind] !== "granted",
+  );
+  const labels = listComputerPermissionPages(missing, process.getSystemVersion?.());
+  return labels
+    ? `Allow ${labels} in macOS System Settings, then try again.`
+    : "Check AppSnap permissions in macOS System Settings, then try again.";
 }
 
 const APP_SNAP_PERMISSION_KIND_GUIDE_PANES: Record<
@@ -515,10 +517,7 @@ const APP_SNAP_PERMISSION_SETUP_ORDER: readonly DesktopAppSnapPermissionKind[] =
 
 // The helper defaults to this set when no --permission selectors are passed,
 // so the legacy check can keep running against helpers that predate the flag.
-const APP_SNAP_LEGACY_PERMISSION_KINDS: readonly DesktopAppSnapPermissionKind[] = [
-  "inputMonitoring",
-  "screenRecording",
-];
+const APP_SNAP_LEGACY_PERMISSION_KINDS = ["inputMonitoring", "screenRecording"] as const;
 
 function isLegacyPermissionSet(permissions: readonly DesktopAppSnapPermissionKind[]): boolean {
   return (
@@ -526,15 +525,6 @@ function isLegacyPermissionSet(permissions: readonly DesktopAppSnapPermissionKin
     APP_SNAP_LEGACY_PERMISSION_KINDS.every((kind) => permissions.includes(kind))
   );
 }
-
-const APP_SNAP_GUIDE_PANE_PERMISSION_KINDS: Record<
-  DesktopAppSnapSettingsPane,
-  DesktopAppSnapPermissionKind
-> = {
-  accessibility: "accessibility",
-  "input-monitoring": "inputMonitoring",
-  "screen-recording": "screenRecording",
-};
 
 function isPermissionErrorCode(code: string): boolean {
   return (
@@ -606,13 +596,10 @@ export class DesktopAppSnapManager {
     startedAt: number;
     pending: boolean;
   } | null = null;
-  // A setup session guides each missing pane in turn. A renderer-driven guide
-  // leaves this queue empty, so its close never spawns a follow-on coach.
-  #guidePaneQueue: DesktopAppSnapSettingsPane[] = [];
+  // Inline guides have no session and never advance to another pane.
   #guideSessionKinds: readonly DesktopAppSnapPermissionKind[] = [];
   #guideSessionGeneration = 0;
   #lastEmittedStateJson: string | null = null;
-  #guideSessionOpensSettings = false;
   // Whether this session opened System Settings at least once. Only then may
   // a successful drain close it again; a renderer-driven guide or a session
   // that never reached a pane leaves the user's Settings alone.
@@ -774,7 +761,9 @@ export class DesktopAppSnapManager {
   ): Promise<DesktopAppSnapState> {
     if (this.#platform !== "macos" || this.#disposed) return this.getState();
     if (permissions.length === 0) return this.getState();
+    const replacingInlineGuide = this.#guideProcess && !this.#guideSessionKinds.length;
     this.hidePermissionGuide();
+    if (replacingInlineGuide) this.#options.onPermissionGuideState("closed");
     const generation = this.#guideSessionGeneration;
     this.#permissionSetupFailure = null;
     this.#permissionCheckCache.clear();
@@ -787,12 +776,9 @@ export class DesktopAppSnapManager {
       generation,
     );
     if (prepared && !this.#disposed && generation === this.#guideSessionGeneration) {
-      this.#guidePaneQueue = APP_SNAP_PERMISSION_SETUP_ORDER.filter((kind) =>
+      this.#guideSessionKinds = APP_SNAP_PERMISSION_SETUP_ORDER.filter((kind) =>
         permissions.includes(kind),
-      ).map((kind) => APP_SNAP_PERMISSION_KIND_GUIDE_PANES[kind]);
-      this.#guideSessionKinds = [...permissions];
-      this.#guideSessionOpensSettings = true;
-      this.#guideSessionOpenedSettings = false;
+      );
       this.#advancePermissionGuide();
       await this.#reconcileWatchProcess();
     }
@@ -886,9 +872,7 @@ export class DesktopAppSnapManager {
   #finishGuideSession(success: boolean): void {
     this.#guideSessionGeneration += 1;
     const shouldCloseSettings = success && this.#guideSessionOpenedSettings;
-    this.#guidePaneQueue = [];
     this.#guideSessionKinds = [];
-    this.#guideSessionOpensSettings = false;
     this.#guideSessionOpenedSettings = false;
     if (shouldCloseSettings) {
       try {
@@ -902,7 +886,6 @@ export class DesktopAppSnapManager {
 
   #spawnPermissionGuide(pane: DesktopAppSnapSettingsPane): void {
     if (this.#platform !== "macos" || this.#disposed) return;
-    if (!FS.existsSync(this.#options.helperPath)) return;
     this.#stopGuideProcess();
     try {
       const child = this.#options.spawn(
@@ -939,6 +922,7 @@ export class DesktopAppSnapManager {
         this.#handleGuideMessage(child, message),
       );
       child.once("exit", () => {
+        if (this.#guideProcess === child) this.#activeGuidePane = null;
         this.#stopGuideGrantWatch(child);
       });
       // An exiting helper can still have a final structured setup error in
@@ -956,7 +940,7 @@ export class DesktopAppSnapManager {
           this.#lastGuideState = "closed";
           this.#options.onPermissionGuideState("closed");
         }
-        if (this.#guidePaneQueue.length === 0) return;
+        if (this.#guideSessionKinds.length === 0) return;
         if (finalState !== "granted") {
           // A dismissed (or crashed) coach ends the setup session rather than
           // respawning panes the user just waved away.
@@ -966,7 +950,8 @@ export class DesktopAppSnapManager {
         this.#recheckGuideSession();
       });
     } catch {
-      // The guide is best-effort; the inline steps remain usable without it.
+      this.#finishGuideSession(false);
+      this.#options.onPermissionGuideState("closed");
     }
   }
 
@@ -981,15 +966,11 @@ export class DesktopAppSnapManager {
     }
   }
 
-  // Advances a setup session to the first queued pane still missing its grant.
+  // A previously granted permission can be revoked while another pane is open.
   #advancePermissionGuide(): void {
-    while (
-      this.#guidePaneQueue.length > 0 &&
-      this.#panePermission(this.#guidePaneQueue[0]!) === "granted"
-    ) {
-      this.#guidePaneQueue.shift();
-    }
-    const pane = this.#guidePaneQueue[0];
+    const pane = this.#guideSessionKinds
+      .map((kind) => APP_SNAP_PERMISSION_KIND_GUIDE_PANES[kind])
+      .find((candidate) => this.#panePermission(candidate) !== "granted");
     if (!pane) {
       // Every queued grant landed: close the Settings this session opened.
       // When nothing was ever queued (all granted up front) the opened flag
@@ -997,15 +978,26 @@ export class DesktopAppSnapManager {
       this.#finishGuideSession(true);
       return;
     }
-    if (this.#guideSessionOpensSettings && this.#options.openSettingsPane) {
-      try {
-        this.#options.openSettingsPane(pane);
-      } catch {
-        // The coach still follows System Settings when it opens by itself.
-      }
-      this.#guideSessionOpenedSettings = true;
-    }
+    void this.#openGuideSettings(pane);
     this.#spawnPermissionGuide(pane);
+  }
+
+  async #openGuideSettings(pane: DesktopAppSnapSettingsPane): Promise<void> {
+    if (!this.#options.openSettingsPane) return;
+    const generation = this.#guideSessionGeneration;
+    try {
+      const opened = await this.#options.openSettingsPane(pane);
+      if (opened !== false && generation === this.#guideSessionGeneration) {
+        this.#guideSessionOpenedSettings = true;
+      }
+    } catch {
+      // Keep following Settings if the user opens it manually.
+    }
+  }
+
+  // Cleanup from an old settings row must not cancel a newer setup session.
+  hideInlinePermissionGuide(): void {
+    if (!this.#guideSessionKinds.length && this.#guideProcess) this.hidePermissionGuide();
   }
 
   hidePermissionGuide(): void {
@@ -1061,7 +1053,7 @@ export class DesktopAppSnapManager {
       const kinds =
         this.#guideSessionKinds.length > 0
           ? this.#guideSessionKinds
-          : [APP_SNAP_GUIDE_PANE_PERMISSION_KINDS[pane]];
+          : [computerPermissionForPane(pane)];
       watch.pending = true;
       void this.#runPermissionCommand("--check-permissions", kinds)
         .then((ok) => {
@@ -1099,11 +1091,13 @@ export class DesktopAppSnapManager {
     this.#lastGuideState = "granted";
     this.#options.onPermissionGuideState("granted");
     this.#stopGuideProcess();
-    this.#recheckGuideSession();
+    // The watch just checked every requested permission in one fresh report.
+    if (this.#guideSessionKinds.length) this.#advancePermissionGuide();
+    if (this.#enabled) void this.#reconcileWatchProcess();
   }
 
   #recheckGuideSession(): void {
-    if (this.#guidePaneQueue.length === 0) return;
+    if (this.#guideSessionKinds.length === 0) return;
     const sessionKinds = this.#guideSessionKinds;
     const generation = this.#guideSessionGeneration;
     void this.#runPermissionCommand("--check-permissions", sessionKinds)
@@ -1127,6 +1121,11 @@ export class DesktopAppSnapManager {
       return;
     }
     if (message.type !== "permission-guide") return;
+    // A check can still be in flight between the close message and process exit.
+    if (message.state === "closed") {
+      this.#activeGuidePane = null;
+      this.#stopGuideGrantWatch(child);
+    }
     this.#lastGuideState = message.state;
     this.#options.onPermissionGuideState(message.state);
   }

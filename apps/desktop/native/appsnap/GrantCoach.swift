@@ -39,7 +39,6 @@ final class GrantCoach: NSObject {
     private let appPath: String
     private let pane: String
     private var isPresented = false
-    private var settingsOpen = false
     private var panel: NSPanel?
     private var followTimer: Timer?
     private var escapeMonitor: Any?
@@ -55,7 +54,6 @@ final class GrantCoach: NSObject {
         self.onDismissed = onDismissed
         if panel == nil { build() }
         isPresented = true
-        settingsOpen = false
         lastFollow = .null
         installEscapeMonitor()
         follow()
@@ -67,7 +65,6 @@ final class GrantCoach: NSObject {
     func dismiss() {
         guard isPresented else { return }
         isPresented = false
-        settingsOpen = false
         followTimer?.invalidate()
         followTimer = nil
         removeEscapeMonitor()
@@ -156,7 +153,7 @@ final class GrantCoach: NSObject {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .stationary]
         panel.isMovableByWindowBackground = true
         panel.contentView = card
         let close = NSButton(title: "", target: self, action: #selector(closeGuide))
@@ -171,27 +168,18 @@ final class GrantCoach: NSObject {
     }
     private func follow() {
         guard isPresented, let panel else { return }
+        // A status-level panel must not float over another app or Space.
         guard let settings = settingsCocoaFrame() else {
-            // System Settings is closed: hide the coach instead of parking it
-            // mid-screen. The session survives; reopening Settings (or pressing
-            // Grant again) brings the coach back.
-            if settingsOpen {
-                settingsOpen = false
-                panel.orderOut(nil)
-            }
+            if panel.isVisible { panel.orderOut(nil) }
+            lastFollow = .null
             return
         }
-        let size = panel.frame.size
-        let next = attachedFrame(settings: settings, size: size)
-        if !settingsOpen {
-            settingsOpen = true
-            panel.orderFrontRegardless()
-        }
-        if !lastFollow.isNull {
-            if abs(next.midX - lastFollow.midX) < 3, abs(next.midY - lastFollow.midY) < 3 { return }
-        }
+        let next = attachedFrame(settings: settings, size: panel.frame.size)
+        if !lastFollow.isNull, panel.isVisible,
+           abs(next.midX - lastFollow.midX) < 3, abs(next.midY - lastFollow.midY) < 3 { return }
         lastFollow = next
         panel.setFrame(next, display: true)
+        if !panel.isVisible { panel.orderFrontRegardless() }
     }
     private func attachedFrame(settings: CGRect, size: CGSize) -> CGRect {
         let screen = NSScreen.screens.first { $0.frame.contains(CGPoint(x: settings.midX, y: settings.midY)) } ?? NSScreen.main
@@ -210,13 +198,14 @@ final class GrantCoach: NSObject {
                       width: size.width, height: size.height)
     }
     private func settingsCocoaFrame() -> CGRect? {
+        guard let app = NSWorkspace.shared.frontmostApplication,
+              app.bundleIdentifier == "com.apple.systempreferences" else { return nil }
         let opts: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
         guard let info = CGWindowListCopyWindowInfo(opts, kCGNullWindowID) as? [[String: Any]] else { return nil }
-        guard let pid = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.systempreferences").first?.processIdentifier else { return nil }
         var best: CGRect?
         var bestArea: CGFloat = 0
         for w in info {
-            guard w[kCGWindowOwnerPID as String] as? pid_t == pid else { continue }
+            guard w[kCGWindowOwnerPID as String] as? pid_t == app.processIdentifier else { continue }
             guard (w[kCGWindowLayer as String] as? Int ?? 0) == 0 else { continue }
             let raw = w[kCGWindowBounds as String] as? [String: CGFloat] ?? [:]
             let cg = CGRect(x: raw["X"] ?? 0, y: raw["Y"] ?? 0, width: raw["Width"] ?? 0, height: raw["Height"] ?? 0)

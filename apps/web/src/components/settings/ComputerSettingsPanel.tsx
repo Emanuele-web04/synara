@@ -194,7 +194,6 @@ function LocalComputerSettingsPanel({
   active,
 }: AppSettingsBinding & { readonly active: boolean }) {
   const { t } = useTranslation();
-  const osVersion = globalThis.window?.desktopBridge?.systemVersion;
 
   const statusQuery = useQuery({
     ...computerStatusQueryOptions(),
@@ -212,6 +211,7 @@ function LocalComputerSettingsPanel({
   // The native permission surface is the AppSnap helper: the same coach that
   // AppSnap's own settings drive, asked about the computer-use grant set.
   const localPermissionBridge = readLocalComputerPermissionBridge();
+  const osVersion = localPermissionBridge ? window.desktopBridge?.systemVersion : undefined;
   const hasNativePermissionSetup =
     localPermissionBridge !== null && computerPermissionSetupSupported(appSnapState);
   const nativePermissionSetupError =
@@ -247,13 +247,15 @@ function LocalComputerSettingsPanel({
     const bridge = readLocalComputerPermissionBridge();
     if (!bridge || !active) return;
     let disposed = false;
+    let receivedPush = false;
     const unsubscribe = bridge.onState((state) => {
+      receivedPush = true;
       if (!disposed) setAppSnapState(state);
     });
     void bridge
       .getState(COMPUTER_PERMISSION_KINDS)
       .then((next) => {
-        if (!disposed) setAppSnapState(next);
+        if (!disposed && !receivedPush) setAppSnapState(next);
       })
       .catch(() => undefined);
     return () => {
@@ -586,7 +588,10 @@ function LocalComputerSettingsPanel({
             size="xs"
             variant="ghost"
             aria-expanded={advancedOpen}
-            onClick={() => setAdvancedOpen((open) => !open)}
+            onClick={() => {
+              if (advancedOpen) setGuidePane(null);
+              setAdvancedOpen(!advancedOpen);
+            }}
           >
             <DisclosureChevron open={advancedOpen} />
             {advancedOpen ? t("chat:hide") : t("chat:show")}

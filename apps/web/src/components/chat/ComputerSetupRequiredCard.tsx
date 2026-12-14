@@ -3,6 +3,7 @@
 // Layer: Chat transcript UI
 
 import { useQuery } from "@tanstack/react-query";
+import { readLocalComputerDesktop } from "~/lib/computerProvisioning";
 import { useProvisionComputer } from "~/hooks/useProvisionComputer";
 import { useRefreshOnWindowReturn } from "~/hooks/useRefreshOnWindowReturn";
 import {
@@ -69,7 +70,7 @@ export function ComputerSetupRequiredCard({
   readonly onRecheck?: () => void;
 }) {
   const { t } = useTranslation();
-  const osVersion = globalThis.window?.desktopBridge?.systemVersion;
+  const osVersion = readLocalComputerDesktop()?.systemVersion;
 
   const ready =
     !statusError &&

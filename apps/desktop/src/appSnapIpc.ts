@@ -196,6 +196,6 @@ export function registerAppSnapIpcHandlers(
 
   ipcMain.removeHandler(APPSNAP_IPC_CHANNELS.hidePermissionGuide);
   ipcMain.handle(APPSNAP_IPC_CHANNELS.hidePermissionGuide, async () => {
-    manager.hidePermissionGuide();
+    manager.hideInlinePermissionGuide();
   });
 }

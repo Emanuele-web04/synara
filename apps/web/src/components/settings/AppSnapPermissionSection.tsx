@@ -26,7 +26,7 @@ import { StatusDot } from "~/components/ui/status-chip";
 import { toastManager } from "~/components/ui/toast";
 import { AppSnapPermissionGuide } from "./AppSnapPermissionGuide";
 import { SettingsRow, SettingsSection } from "./SettingsPanelPrimitives";
-import { t, useTranslation } from "~/i18n";
+import { useTranslation } from "~/i18n";
 import { settleAfter } from "~/lib/settle";
 
 export interface AppSnapPermissionPaneDescriptor {
@@ -73,22 +73,6 @@ const PERMISSION_LABELS: Record<DesktopAppSnapPermission, string> = {
   restricted: "settings:restricted",
   unknown: "common:common_unknown",
 };
-
-/**
- * The page holding a pane's grant, named for the macOS the app is running; the
- * grant's own name when the macOS is unknown, because no page name is true on
- * every version.
- */
-function paneName(
-  translate: typeof t,
-  pane: DesktopAppSnapSettingsPane,
-  osVersion: string | undefined,
-): string {
-  return translate(
-    computerPermissionPaneMessageKey(computerPermissionForPane(pane), osVersion) ??
-      computerPermissionGrantMessageKey(pane, osVersion),
-  );
-}
 
 function AppSnapPermissionBadge({ permission }: { permission: DesktopAppSnapPermission }) {
   const { t } = useTranslation();
@@ -246,7 +230,7 @@ export function AppSnapPermissionSection({
     if (!bridge || !guidePane) return;
     void bridge.showPermissionGuide(guidePane).catch(() => undefined);
     return () => {
-      void bridge.hidePermissionGuide?.();
+      void bridge.hidePermissionGuide?.()?.catch(() => undefined);
     };
   }, [guidePane]);
 
@@ -263,6 +247,15 @@ export function AppSnapPermissionSection({
       }),
     });
   }, [guidePane, state, feature, onGuidePaneChange, t, osVersion]);
+
+  async function openSettings(pane: DesktopAppSnapSettingsPane) {
+    const opened = await window.desktopBridge?.appSnap
+      ?.openPermissionSettings(pane)
+      .catch(() => false);
+    if (!opened) {
+      toastManager.add({ type: "error", title: t("settings:permissionSettingsOpenFailed") });
+    }
+  }
 
   async function recheckPermissions() {
     const bridge = window.desktopBridge?.appSnap;
@@ -305,10 +298,14 @@ export function AppSnapPermissionSection({
       {panes.map(({ pane, description }) => {
         const permission = appSnapPanePermission(state, pane);
         const guideOpen = guidePane === pane;
+        const title = t(
+          computerPermissionPaneMessageKey(computerPermissionForPane(pane), osVersion) ??
+            computerPermissionGrantMessageKey(pane, osVersion),
+        );
         return (
           <SettingsRow
             key={pane}
-            title={paneName(t, pane, osVersion)}
+            title={title}
             description={t(description)}
             control={
               <div className="flex items-center gap-2">
@@ -319,15 +316,11 @@ export function AppSnapPermissionSection({
                     size="xs"
                     variant="outline"
                     aria-expanded={guideOpen}
-                    aria-description={paneName(t, pane, osVersion)}
+                    aria-description={title}
                     onClick={() => {
                       const nextPane = guideOpen ? null : pane;
                       onGuidePaneChange(nextPane);
-                      if (nextPane) {
-                        void window.desktopBridge?.appSnap
-                          ?.openPermissionSettings(pane)
-                          .catch(() => undefined);
-                      }
+                      if (nextPane) void openSettings(nextPane);
                     }}
                   >
                     {guideOpen ? t("settings:hideSteps") : t("settings:grant")}
@@ -343,11 +336,7 @@ export function AppSnapPermissionSection({
                   appDisplayName={state.appDisplayName}
                   osVersion={osVersion ?? null}
                   waiting={permission !== "granted"}
-                  onOpenSettings={() => {
-                    void window.desktopBridge?.appSnap
-                      ?.openPermissionSettings(pane)
-                      .catch(() => undefined);
-                  }}
+                  onOpenSettings={() => void openSettings(pane)}
                   onRestart={() => {
                     void window.desktopBridge?.appSnap?.restartApp();
                   }}
