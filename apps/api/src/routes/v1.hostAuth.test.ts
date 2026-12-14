@@ -868,6 +868,10 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice A host account API", () => {
       try {
         const registry = createHostKeyRegistry(counted.db, config.apiPublicUrl);
         await perf.job("read", () => registry.readAuthenticatedHost(proof, host.id));
+        const repeat = await perf.job("repeat", () =>
+          registry.readAuthenticatedHost(proof, host.id),
+        );
+        expect(repeat.ownerUserId).toBe(owner.userId);
         await perf.job("locked", () =>
           registry.withAuthenticatedHost(proof, host.id, async (verified) => verified),
         );
@@ -875,7 +879,12 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice A host account API", () => {
           perf.snapshot().rows.map((row) => [row.key, row.dbRoundTripsPerCall]),
         );
         // BEGIN, SELECT ... FOR UPDATE, COMMIT before: one SELECT now.
-        expect(rows).toEqual({ "job:read": 1, "job:locked": 3 });
+        expect(rows).toEqual({ "job:read": 1, "job:repeat": 1, "job:locked": 3 });
+        const bytes = Object.fromEntries(
+          perf.snapshot().rows.map((row) => [row.key, row.dbResponseBytes]),
+        );
+        expect(bytes["job:repeat"]).toBeGreaterThan(0);
+        expect(bytes["job:repeat"]).toBeLessThan(bytes["job:read"]! / 2);
       } finally {
         await counted.pool.end();
       }
@@ -895,6 +904,40 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice A host account API", () => {
         await holder.query("ROLLBACK");
         holder.release();
       }
+    });
+
+    it("cannot use a previously verified host when the database is unavailable", async () => {
+      const { app } = buildApp();
+      const owner = await signIn();
+      const host = await linkHost(app, owner, { environmentId: randomUUID() });
+      const proof = `HostProof ${await hostProof(host.key, host)}`;
+      const isolated = createDb(databaseUrl);
+      const registry = createHostKeyRegistry(isolated.db, config.apiPublicUrl);
+      const read = () => registry.readAuthenticatedHost(proof, host.id);
+      try {
+        expect((await read()).id).toBe(host.id);
+      } finally {
+        await isolated.pool.end();
+      }
+      await expect(read()).rejects.toThrow();
+    });
+
+    it("observes visibility and key changes on the very next read even without a generation bump", async () => {
+      const { app, db } = buildApp();
+      const owner = await signIn();
+      const host = await linkHost(app, owner, { environmentId: randomUUID() });
+      const proof = `HostProof ${await hostProof(host.key, host)}`;
+      const registry = createHostKeyRegistry(db, config.apiPublicUrl);
+      const read = () => registry.readAuthenticatedHost(proof, host.id);
+      expect((await read()).discoverable).toBe(true);
+      await db.update(hosts).set({ discoverable: false }).where(eq(hosts.id, host.id));
+      expect((await read()).discoverable).toBe(false);
+      const replacement = await hostKeyPair();
+      await db
+        .update(hosts)
+        .set({ publicKeyJwk: replacement.publicJwk })
+        .where(eq(hosts.id, host.id));
+      await expect(read()).rejects.toMatchObject({ status: 401 });
     });
 
     it("accepts valid proof and rejects stale expiry, audience, generation, and unlink", async () => {

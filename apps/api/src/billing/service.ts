@@ -82,33 +82,24 @@ function isAccessReusable(row: AccessRow, now: number): boolean {
   );
 }
 
-/** Ledger columns are null when `present` is false: the row does not exist yet. */
-type Probe = AccessRow &
-  Pick<Row, "deleted_at"> & {
-    present: boolean;
-    pending_webhook: boolean;
-    deleting: boolean;
-  };
-/** A probe plus the product and checkout scope a provider snapshot is requested for. */
-type LedgerProbe = Probe & Pick<Row, "product_ids" | "checkout_attempt_id" | "checkout_product_id">;
+type SnapshotScope = Pick<Row, "product_ids" | "checkout_attempt_id" | "checkout_product_id">;
+type Probe = AccessRow & { present: boolean; pending_webhook: boolean; deleting: boolean };
+type LedgerProbe = Probe & SnapshotScope;
 
-/** The single-statement answer: reusable, no pending webhook, no erasure. */
 function isProbeReusable(probe: Probe, now: number): boolean {
-  return (
-    probe.present &&
-    !probe.deleted_at &&
-    !probe.deleting &&
-    !probe.pending_webhook &&
-    isAccessReusable(probe, now)
-  );
+  return probe.present && !probe.deleting && !probe.pending_webhook && isAccessReusable(probe, now);
 }
+
+type RefreshRow = AccessRow &
+  SnapshotScope &
+  Pick<Row, "customer_id" | "subscription_status" | "cancel_at_period_end" | "has_subscription">;
 
 /**
  * Whether the locked row still holds what a provider snapshot was requested
  * for: the same last check, product scope and open checkout attempt. A row
  * missing at probe time must still hold the defaults its upsert created.
  */
-function isUnchangedSince(row: Row, before: LedgerProbe): boolean {
+function isUnchangedSince(row: RefreshRow, before: LedgerProbe): boolean {
   return (
     (row.checked_at?.getTime() ?? null) === (before.checked_at?.getTime() ?? null) &&
     JSON.stringify(row.product_ids) === JSON.stringify(before.product_ids ?? []) &&
@@ -127,7 +118,7 @@ function serializeAccess(row: AccessRow): BillingAccess {
 }
 
 function serialize(
-  row: Row,
+  row: RefreshRow,
   plans: AccountBillingStatus["plans"],
   environment: AccountBillingEnvironment,
 ): AccountBillingStatus {
@@ -176,7 +167,7 @@ export function createBillingService(options: { pool: pg.Pool; provider: Billing
   async function withAccount<T>(
     userId: string,
     action: (client: pg.PoolClient, row: Row) => Promise<T>,
-    before?: LedgerProbe,
+    optimistic?: { before: LedgerProbe; apply: (client: pg.PoolClient) => Promise<T> },
   ) {
     await initialize();
     const client = await pool.connect();
@@ -188,7 +179,32 @@ export function createBillingService(options: { pool: pg.Pool; provider: Billing
       // Presence is only a hint. Recheck erasure under the same advisory lock
       // as account deletion, even when the provider saw an active subscription.
       let row: Row | undefined;
-      if (before?.present) {
+      if (optimistic?.before.present) {
+        const { before } = optimistic;
+        // Match the provider inputs under the row lock. On success we already
+        // have every value needed to apply the snapshot. No checkout URL or
+        // full ledger row needs to travel back to the API.
+        const match = await client.query(
+          `SELECT 1 FROM billing_accounts WHERE user_id=$1 AND deleted_at IS NULL
+           AND date_trunc('milliseconds', checked_at) IS NOT DISTINCT FROM $2::timestamptz
+           AND product_ids=$3::jsonb
+           AND checkout_attempt_id IS NOT DISTINCT FROM $4
+           AND checkout_product_id IS NOT DISTINCT FROM $5
+           AND NOT EXISTS (SELECT 1 FROM account_deletions WHERE user_id=$1)
+           FOR UPDATE`,
+          [
+            userId,
+            before.checked_at,
+            JSON.stringify(before.product_ids),
+            before.checkout_attempt_id,
+            before.checkout_product_id,
+          ],
+        );
+        if (match.rowCount === 1) {
+          const result = await optimistic.apply(client);
+          await client.query("COMMIT");
+          return result;
+        }
         const { rows } = await client.query<Row>(
           `SELECT * FROM billing_accounts WHERE user_id=$1
            AND NOT EXISTS (SELECT 1 FROM account_deletions WHERE user_id=$1)
@@ -231,14 +247,44 @@ export function createBillingService(options: { pool: pg.Pool; provider: Billing
     // The lease evaluator and its successful check use the same API clock.
     return applySnapshot(client, userId, existing.rows[0]!, state, new Date());
   }
-  async function applySnapshot(
+  async function applySnapshot<T extends SnapshotScope>(
     client: pg.PoolClient,
     userId: string,
-    existing: Pick<Row, "product_ids" | "checkout_attempt_id" | "checkout_product_id">,
+    existing: T,
     state: BillingSnapshot | null,
     checkedAt: Date,
-  ): Promise<Row> {
-    const { rows } = await client.query<Row>(
+  ) {
+    const products = [...new Set([...existing.product_ids, ...(state?.productIds ?? [])])];
+    const settled =
+      state?.settledCheckoutAttempts.some(
+        (attempt) =>
+          attempt.attemptId === existing.checkout_attempt_id &&
+          attempt.productId === existing.checkout_product_id,
+      ) ?? false;
+    // Build the result and the bindings from the same values. Only the
+    // checkout path needs the remaining fields of its already locked row.
+    const updated = {
+      ...existing,
+      access_granted: state?.accessGranted ?? false,
+      checked_at: checkedAt,
+      customer_id: state?.customerId ?? null,
+      subscription_status: state?.subscriptionStatus ?? null,
+      cancel_at_period_end: state?.cancelAtPeriodEnd ?? false,
+      has_subscription: state?.hasSubscription ?? false,
+      product_ids: products,
+      ...(settled
+        ? {
+            checkout_id: null,
+            checkout_attempt_id: null,
+            checkout_product_id: null,
+            checkout_interval: null,
+            checkout_url: null,
+            checkout_expires_at: null,
+          }
+        : {}),
+    };
+    // Let Postgres normalize provider timestamps exactly as on later reads.
+    const { rows } = await client.query<Pick<Row, "valid_until">>(
       `UPDATE billing_accounts SET customer_id=$2,
       access_granted=$3, subscription_status=$4, valid_until=$5, cancel_at_period_end=$6,
       has_subscription=$7, checked_at=$10, product_ids=$8::jsonb,
@@ -248,47 +294,68 @@ export function createBillingService(options: { pool: pg.Pool; provider: Billing
       checkout_interval=CASE WHEN $9 THEN NULL ELSE checkout_interval END,
       checkout_url=CASE WHEN $9 THEN NULL ELSE checkout_url END,
       checkout_expires_at=CASE WHEN $9 THEN NULL ELSE checkout_expires_at END
-      WHERE user_id=$1 AND deleted_at IS NULL RETURNING *`,
+      WHERE user_id=$1 AND deleted_at IS NULL RETURNING valid_until`,
       [
         userId,
-        state?.customerId ?? null,
-        state?.accessGranted ?? false,
-        state?.subscriptionStatus ?? null,
+        updated.customer_id,
+        updated.access_granted,
+        updated.subscription_status,
         state?.validUntil ?? null,
-        state?.cancelAtPeriodEnd ?? false,
-        state?.hasSubscription ?? false,
-        JSON.stringify([...new Set([...existing.product_ids, ...(state?.productIds ?? [])])]),
-        state?.settledCheckoutAttempts.some(
-          (attempt) =>
-            attempt.attemptId === existing.checkout_attempt_id &&
-            attempt.productId === existing.checkout_product_id,
-        ) ?? false,
+        updated.cancel_at_period_end,
+        updated.has_subscription,
+        JSON.stringify(products),
+        settled,
         checkedAt,
       ],
     );
     if (!rows[0]) throw new BillingError(409, "This account is being deleted");
-    return rows[0];
+    return { ...updated, valid_until: rows[0].valid_until };
   }
-  /**
-   * The stored authorization, read without a transaction or lock. Always one
-   * row, so the erasure fence is seen before the ledger row exists. This is
-   * the statement every authorization poll runs, so it returns only what the
-   * reuse decision needs; `detail` adds the scope a refresh is requested for.
-   */
-  async function readProbe<T extends Probe>(userId: string, detail: string): Promise<T> {
-    const { rows } = await pool.query<T>(
-      `SELECT b.user_id IS NOT NULL AS present,
-        b.access_granted, b.checked_at, b.valid_until, b.deleted_at,${detail}
-        EXISTS(SELECT 1 FROM billing_webhook_events WHERE user_id=$1 AND handled_at IS NULL) AS pending_webhook,
-        EXISTS(SELECT 1 FROM account_deletions WHERE user_id=$1) AS deleting
+  // One JSON column avoids a PostgreSQL field description per flag on every
+  // poll. Keep provider inputs out of the ordinary access check. The outer
+  // join still returns the deletion fence for accounts with no ledger row.
+  async function readProbe(userId: string, detail: boolean) {
+    type Fields = [
+      present: boolean,
+      granted: boolean | null,
+      checked: string | null,
+      until: string | null,
+      pendingWebhook: boolean,
+      deleting: boolean,
+    ];
+    const scopeColumns = detail
+      ? `, json_build_object(
+          'product_ids', coalesce(b.product_ids, '[]'::jsonb),
+          'checkout_attempt_id', b.checkout_attempt_id,
+          'checkout_product_id', b.checkout_product_id
+        ) AS scope`
+      : "";
+    const { rows } = await pool.query<{ flags: Fields; scope?: SnapshotScope }>(
+      `SELECT json_build_array(
+        b.user_id IS NOT NULL, b.access_granted, b.checked_at, b.valid_until,
+        EXISTS(SELECT 1 FROM billing_webhook_events WHERE user_id=$1 AND handled_at IS NULL),
+        b.deleted_at IS NOT NULL OR EXISTS(SELECT 1 FROM account_deletions WHERE user_id=$1)
+      ) AS flags${scopeColumns}
       FROM (SELECT $1::text AS user_id) AS u LEFT JOIN billing_accounts AS b ON b.user_id=u.user_id`,
       [userId],
     );
-    return rows[0]!;
+    const { flags, scope } = rows[0]!;
+    const [present, granted, checked, until, pending_webhook, deleting] = flags;
+    const probe: Probe = {
+      present,
+      access_granted: granted === true,
+      pending_webhook,
+      deleting,
+      checked_at: checked === null ? null : new Date(checked),
+      valid_until: until === null ? null : new Date(until),
+    };
+    return { probe, scope };
   }
-  const probe = (userId: string) => readProbe<Probe>(userId, "");
-  const probeLedger = (userId: string) =>
-    readProbe<LedgerProbe>(userId, " b.product_ids, b.checkout_attempt_id, b.checkout_product_id,");
+  async function probeLedger(userId: string): Promise<LedgerProbe> {
+    const { probe, scope } = await readProbe(userId, true);
+    if (!scope) throw new BillingError(503, "Billing state unavailable");
+    return { ...probe, ...scope };
+  }
   /**
    * Reconciles without holding a pooled connection, transaction or lock while
    * the provider answers: read the ledger, ask the provider, then lock and
@@ -298,7 +365,11 @@ export function createBillingService(options: { pool: pg.Pool; provider: Billing
    * `allowReuse` is the authorization path's 30 s reuse; the full status
    * read always reconciles.
    */
-  async function refresh(userId: string, before: LedgerProbe, allowReuse: boolean): Promise<Row> {
+  async function refresh(
+    userId: string,
+    before: LedgerProbe,
+    allowReuse: boolean,
+  ): Promise<RefreshRow> {
     const decideLocked = async (client: pg.PoolClient, row: Row) => {
       assertAvailable(row);
       if (allowReuse && isAccessReusable(row, Date.now())) {
@@ -312,11 +383,11 @@ export function createBillingService(options: { pool: pg.Pool; provider: Billing
       return reconcile(client, userId);
     };
     // Erasure answers from the lock without asking the provider, as before.
-    if (before.deleted_at || before.deleting) return withAccount(userId, decideLocked);
+    if (before.deleting) return withAccount(userId, decideLocked);
     const state = await provider.state(userId, before.product_ids ?? []);
     // The lease evaluator and its successful check use the same API clock.
     const checkedAt = new Date();
-    return withAccount(
+    return withAccount<RefreshRow>(
       userId,
       async (client, row) => {
         assertAvailable(row);
@@ -324,7 +395,10 @@ export function createBillingService(options: { pool: pg.Pool; provider: Billing
           ? applySnapshot(client, userId, row, state, checkedAt)
           : decideLocked(client, row);
       },
-      before,
+      {
+        before,
+        apply: (client) => applySnapshot(client, userId, before, state, checkedAt),
+      },
     );
   }
   /**
@@ -333,7 +407,7 @@ export function createBillingService(options: { pool: pg.Pool; provider: Billing
    * connection; they now queue here and take a connection only for their own
    * statements. The advisory lock still orders writers across processes.
    */
-  type StatusBatch = { started: boolean; row?: Row };
+  type StatusBatch = { started: boolean; row?: RefreshRow };
   const refreshQueue = new Map<string, { done: Promise<void>; status: StatusBatch | undefined }>();
   async function oneAtATime<T>(
     userId: string,
@@ -392,7 +466,7 @@ export function createBillingService(options: { pool: pg.Pool; provider: Billing
   // before the customer lookup starts may share its successful result.
   // Intervening mutations break the batch. A failed leader leaves no row,
   // so its followers still get their own reconciliation in queue order.
-  function freshStatus(userId: string): Promise<Row> {
+  function freshStatus(userId: string): Promise<RefreshRow> {
     const tail = refreshQueue.get(userId)?.status;
     const batch: StatusBatch = tail && !tail.started ? tail : { started: false };
     return oneAtATime(
@@ -434,7 +508,7 @@ export function createBillingService(options: { pool: pg.Pool; provider: Billing
       // lock or write. The erasure fence is read from account_deletions too,
       // because the locked path's upsert is what copies it into deleted_at.
       await initialize();
-      const stored = await probe(userId);
+      const { probe: stored } = await readProbe(userId, false);
       if (isProbeReusable(stored, Date.now())) return serializeAccess(stored);
       // Anything else re-decides under the same locks, tombstone check and
       // webhook freshness as the full ledger read.

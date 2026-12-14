@@ -48,6 +48,7 @@ function providerLabel(input: unknown): string {
 
 type Scope = {
   dbCount: number;
+  dbResponseBytes: number | null;
   dbMs: number;
   poolWaitMs: number;
   extCount: number;
@@ -56,7 +57,15 @@ type Scope = {
 };
 
 function newScope(): Scope {
-  return { dbCount: 0, dbMs: 0, poolWaitMs: 0, extCount: 0, extMs: 0, ext: new Map() };
+  return {
+    dbCount: 0,
+    dbResponseBytes: 0,
+    dbMs: 0,
+    poolWaitMs: 0,
+    extCount: 0,
+    extMs: 0,
+    ext: new Map(),
+  };
 }
 
 /**
@@ -86,6 +95,7 @@ type Bucket = {
   next: number;
   maxMs: number;
   dbCount: number;
+  dbResponseBytes: number | null;
   dbMs: number;
   poolWaitMs: number;
   extCount: number;
@@ -102,6 +112,7 @@ function newBucket(): Bucket {
     next: 0,
     maxMs: 0,
     dbCount: 0,
+    dbResponseBytes: 0,
     dbMs: 0,
     poolWaitMs: 0,
     extCount: 0,
@@ -128,6 +139,8 @@ export type PerfRow = {
   p95Ms: number;
   maxMs: number;
   dbRoundTripsPerCall: number;
+  /** Total PostgreSQL response bytes in the window, or null without a socket counter. */
+  dbResponseBytes: number | null;
   dbMsPerCall: number;
   poolWaitMsPerCall: number;
   externalCallsPerCall: number;
@@ -170,6 +183,10 @@ export function createPerfRecorder(now: () => number = () => performance.now()):
     }
     bucket.maxMs = Math.max(bucket.maxMs, durationMs);
     bucket.dbCount += scope.dbCount;
+    bucket.dbResponseBytes =
+      bucket.dbResponseBytes === null || scope.dbResponseBytes === null
+        ? null
+        : bucket.dbResponseBytes + scope.dbResponseBytes;
     bucket.dbMs += scope.dbMs;
     bucket.poolWaitMs += scope.poolWaitMs;
     bucket.extCount += scope.extCount;
@@ -217,6 +234,10 @@ export function createPerfRecorder(now: () => number = () => performance.now()):
     const marked = client as unknown as { __synaraPerf?: true };
     if (marked.__synaraPerf) return;
     marked.__synaraPerf = true;
+    // Read only the counter, never the stream contents. Queued queries can
+    // overlap in time on one client, but each byte belongs to one response.
+    const stream = client.connection?.stream as { readonly bytesRead?: number } | undefined;
+    let accountedThrough = 0;
     const original = client.query.bind(client) as (...args: unknown[]) => unknown;
     (client as unknown as { query: (...args: unknown[]) => unknown }).query = (
       ...args: unknown[]
@@ -224,9 +245,18 @@ export function createPerfRecorder(now: () => number = () => performance.now()):
       const scope = scopes.getStore();
       if (!scope) return original(...args);
       const startedAt = now();
+      const startBytes = stream?.bytesRead;
       const done = () => {
         scope.dbCount += 1;
         scope.dbMs += now() - startedAt;
+        const endBytes = stream?.bytesRead;
+        if (startBytes === undefined || endBytes === undefined || endBytes < startBytes) {
+          scope.dbResponseBytes = null;
+        } else {
+          if (scope.dbResponseBytes !== null)
+            scope.dbResponseBytes += Math.max(0, endBytes - Math.max(startBytes, accountedThrough));
+          accountedThrough = endBytes;
+        }
       };
       const last = args[args.length - 1];
       if (typeof last === "function") {
@@ -242,6 +272,7 @@ export function createPerfRecorder(now: () => number = () => performance.now()):
       } else {
         // A submittable (cursor/stream) is one round trip of unknown duration.
         scope.dbCount += 1;
+        scope.dbResponseBytes = null;
       }
       return result;
     };
@@ -322,6 +353,7 @@ export function createPerfRecorder(now: () => number = () => performance.now()):
           p95Ms: round(percentile(sorted, 0.95)),
           maxMs: round(bucket.maxMs),
           dbRoundTripsPerCall: round(bucket.dbCount / bucket.count),
+          dbResponseBytes: bucket.dbResponseBytes,
           dbMsPerCall: round(bucket.dbMs / bucket.count),
           poolWaitMsPerCall: round(bucket.poolWaitMs / bucket.count),
           externalCallsPerCall: round(bucket.extCount / bucket.count),

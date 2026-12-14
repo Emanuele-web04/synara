@@ -35,6 +35,11 @@ type ActivityRow = {
   last_payload: string | null;
   attempts: number;
 };
+type DeliveryRow = Omit<ActivityRow, "id" | "notification_source" | "ended" | "request"> & {
+  request: Omit<ActivityRow["request"], "preview"> & {
+    preview?: Pick<CompletionPreviewRecipient, "key">;
+  };
+};
 const fail = (message: string) => {
   throw new HostAuthDomainError(403, "unauthorized", message);
 };
@@ -394,10 +399,17 @@ export function createLiveActivityService(options: {
         : undefined,
     ]);
     await transaction(async (db) => {
+      // The host watch needs the recipient proof. Delivery only needs its
+      // key, and only Live Activities use the per-source grace timestamps.
       const activity = (
-        await db.query<ActivityRow>(
-          `SELECT * FROM live_activities
-        WHERE id=$1 AND NOT ended AND next_attempt_at<=now() FOR UPDATE SKIP LOCKED`,
+        await db.query<DeliveryRow>(
+          `SELECT delivery_kind, user_id, org_id, session_id, device_id,
+            CASE WHEN delivery_kind='notification'
+              THEN (request #- '{preview,proof}') - 'sourcesRegisteredAt'
+              ELSE request END AS request,
+            created_at, expires_at, last_timestamp, last_payload, attempts
+          FROM live_activities
+          WHERE id=$1 AND NOT ended AND next_attempt_at<=now() FOR UPDATE SKIP LOCKED`,
           [id],
         )
       ).rows[0];
@@ -436,10 +448,17 @@ export function createLiveActivityService(options: {
         snapshot: LiveActivityHostSnapshot | null;
         updated_at: Date | null;
       }>(
-        `SELECT h.id,h.key_generation,s.snapshot,s.updated_at
+        `SELECT h.id,h.key_generation,
+          CASE WHEN $4::boolean THEN s.snapshot ELSE s.snapshot - 'previews' END AS snapshot,
+          s.updated_at
         FROM hosts h LEFT JOIN live_activity_hosts s ON s.host_id=h.id AND s.key_generation=h.key_generation
         WHERE h.id=ANY($1::uuid[]) AND h.owner_user_id=$2 AND h.owner_org_id=$3 AND h.public_key_jwk IS NOT NULL`,
-        [hostIds, activity.user_id, activity.org_id],
+        [
+          hostIds,
+          activity.user_id,
+          activity.org_id,
+          activity.delivery_kind === "notification" && !!activity.request.preview,
+        ],
       );
       if (
         rows.rowCount !== hostIds.length ||

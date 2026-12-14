@@ -126,14 +126,8 @@ describe("database pool connection acquire timeout", () => {
       rows: [
         {
           environment: "sandbox",
-          present: false,
-          deleting: false,
-          pending_webhook: false,
-          product_ids: null,
-          checked_at: null,
-          checkout_attempt_id: null,
-          checkout_product_id: null,
-          deleted_at: null,
+          flags: [false, null, null, null, false, false],
+          scope: { product_ids: [], checkout_attempt_id: null, checkout_product_id: null },
         },
       ],
     })) as never);

@@ -227,6 +227,37 @@ export function createHostKeyRegistry(
   // (replaceEndpoints) carry their own fresh lastSeenAt.
   const LAST_SEEN_GRANULARITY_MS = 60_000;
 
+  // An equality hint, never a proof or an authorization decision. Only keep
+  // verified hosts, bounded per registry even if the fleet keeps changing.
+  const proofHints = new Map<string, HostRecord>();
+  const MAX_PROOF_HINTS = 1024;
+
+  async function readProofRow(id: string): Promise<HostProofRow | undefined> {
+    const hint = proofHints.get(id);
+    if (hint?.publicKeyJwk) {
+      // Check every field against the same committed row. On a match only
+      // the heartbeat needs to cross the wire. A database error propagates.
+      const [match] = await db
+        .select({ lastSeenAt: hosts.lastSeenAt })
+        .from(hosts)
+        .where(
+          and(
+            eq(hosts.id, id),
+            eq(hosts.ownerUserId, hint.ownerUserId),
+            eq(hosts.ownerOrgId, hint.ownerOrgId),
+            eq(hosts.environmentId, hint.environmentId),
+            eq(hosts.publicKeyJwk, hint.publicKeyJwk),
+            eq(hosts.keyGeneration, hint.keyGeneration),
+            eq(hosts.discoverable, hint.discoverable),
+          ),
+        );
+      if (match) return { ...hint, ...match };
+      proofHints.delete(id);
+    }
+    const [row] = await db.select(hostProofColumns).from(hosts).where(eq(hosts.id, id)).limit(1);
+    return row;
+  }
+
   async function withAuthenticatedHost<T>(
     authorization: string | undefined | null,
     expectedHostId: string,
@@ -264,12 +295,11 @@ export function createHostKeyRegistry(
     expectedHostId: string,
   ): Promise<HostRecord> {
     const { proof, claims } = parseHostProof(authorization, expectedHostId);
-    const [selected] = await db
-      .select(hostProofColumns)
-      .from(hosts)
-      .where(eq(hosts.id, claims.sub))
-      .limit(1);
-    const row = await verifyHostProof(proof, claims, selected);
+    const row = await verifyHostProof(proof, claims, await readProofRow(claims.sub));
+    if (!proofHints.has(row.id)) {
+      if (proofHints.size >= MAX_PROOF_HINTS) proofHints.delete(proofHints.keys().next().value!);
+      proofHints.set(row.id, hostRecordFromRow(row));
+    }
     const now = new Date();
     const staleBefore = new Date(now.getTime() - LAST_SEEN_GRANULARITY_MS);
     if (row.lastSeenAt.getTime() < staleBefore.getTime()) {

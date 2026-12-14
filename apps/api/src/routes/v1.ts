@@ -1114,7 +1114,7 @@ export function createV1Routes(deps: {
       // Lock the source while saving so a concurrent removal or visibility
       // change cannot race the authorization check. Historical rows have no FK.
       const [host] = await tx
-        .select()
+        .select({ id: hostRows.id, name: hostRows.name })
         .from(hostRows)
         .where(
           and(
@@ -1128,7 +1128,7 @@ export function createV1Routes(deps: {
         .limit(1)
         .for("share");
       if (!host) return undefined;
-      const [row] = await tx
+      const upsert = tx
         .insert(inboxRecaps)
         .values({
           userId: session.userId,
@@ -1155,8 +1155,14 @@ export function createV1Routes(deps: {
           },
           // A manual Save may restore a deleted day; automatic retries never do.
           ...(automatic ? { setWhere: isNull(inboxRecaps.deletedAt) } : {}),
-        })
-        .returning();
+        });
+      // Sync acknowledges both a saved snapshot and a skipped tombstone with
+      // 204. Only an explicit Save needs the private payload back from Postgres.
+      if (automatic) {
+        await upsert;
+        return null;
+      }
+      const [row] = await upsert.returning();
       return row ?? null;
     });
     if (stored === undefined)

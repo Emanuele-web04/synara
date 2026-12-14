@@ -902,10 +902,12 @@ Provider references: [connections](https://supabase.com/docs/guides/database/con
 [Data API settings](https://supabase.com/docs/guides/api/securing-your-api),
 [RLS](https://supabase.com/docs/guides/database/postgres/row-level-security).
 
-Host polling keeps its authorization and notification cadence. To limit database
-egress, proof verification projects only identity and heartbeat fields under the
-existing row lock, and skips the heartbeat UPDATE while that locked timestamp is
-less than a minute old. Authorization reads all three bounded revocation sources
+Host polling keeps its authorization and notification cadence. Read-only polls
+compare the last verified host identity, public key, generation and visibility
+with the current database row. A match returns only the heartbeat. A mismatch
+requires a full identity read. Every request still verifies the proof, and a
+failed database check cannot authorize a request. Mutations retain the host
+row lock. Authorization reads all three bounded revocation sources
 in one statement, retaining pending-delivery precedence on equal timestamps and
 requiring acknowledgements even beyond ordinary event retention. The
 authorization snapshot reads the owner's membership live; the watch poll takes
@@ -958,8 +960,8 @@ egress, so the hot paths are built to make few round trips and to hold no
 connection while a provider answers:
 
 - **Read-only host polls** (`GET /hosts/:id/authorization`,
-  `GET /hosts/:id/live-activities`) verify the host proof with one plain
-  `SELECT`; `last_seen_at` is written at most once a minute. Every route that
+  `GET /hosts/:id/live-activities`) normally verify the host proof with one
+  `SELECT`. A changed host needs a second read. `last_seen_at` is written at most once a minute. Every route that
   changes state, signs or issues something keeps the transaction and
   `FOR UPDATE` on the host row.
 - **Authorization snapshot**: the live membership read and the revocation query
@@ -968,14 +970,20 @@ connection while a provider answers:
 - **Billing reconcile**: the stored authorization is one read-only statement
   for 30 seconds. After that the provider is asked first, outside any
   transaction. Under the per-user lock, a refresh locks an existing ledger row
-  directly and checks for erasure again. A missing row or erasure intent goes
+  directly and checks for erasure again. When the provider inputs still match,
+  the lock query returns only a confirmation. A successful update returns
+  just the stored expiry and uses its write values for the remaining fields.
+  A missing row or erasure intent goes
   through initialization so the deletion fence is preserved. The snapshot is
   applied only if its inputs still match, otherwise the service re-evaluates
   access under the lock. Concurrent
   checks for one user queue in the process and share the result. Webhook
   flush, checkout, portal and erasure cleanup take the same queue; they still
   call the provider under the lock.
-- **Push delivery** reads membership and billing before the row transaction.
+- **Automatic Inbox sync** locks the source for its ID and name and writes
+  the recap without returning the payload. Explicit saves still return the saved recap.
+- **Push delivery** omits host-only recipient proofs and skips encrypted previews
+  for destinations that cannot use them. It reads membership and billing before the row transaction.
   Each read is used only within two seconds of its own answer; an older one
   (a slow sibling read, a wait for a connection) is made again inside the
   transaction. The send and its bookkeeping stay in the row-locked
@@ -992,7 +1000,12 @@ then carries a `Server-Timing` header and the process logs one `[api-perf]`
 JSON line a minute with, per route pattern and status class: count, latency
 p50/p95/max, database round trips and time, pool wait, outbound calls by
 provider, and bytes. Only route patterns, provider labels and numbers are
-recorded.
+recorded. `dbResponseBytes` totals the PostgreSQL socket bytes read during
+queries in the window, or is null when the counter is unavailable. Sort by this
+field to find expensive routes. Compare representative windows at similar
+traffic levels with [Shared Pooler Egress](https://supabase.com/docs/guides/platform/manage-your-usage/egress)
+in Supabase Usage. HTTP bytes and PostgreSQL response bytes are separate, and
+neither measures the organization's total billed egress.
 
 `bun run scripts/measure-perf.ts public` times unauthenticated endpoints from
 the caller's machine; `bun run scripts/measure-perf.ts tail` aggregates live
