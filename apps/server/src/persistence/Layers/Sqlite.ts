@@ -17,6 +17,7 @@ import {
 import { createMigrationSchemaTooNewStartupBlockError } from "../MigrationSchemaTooNewStartupBlock.ts";
 import { platformMigrationSnapshotCopier } from "../MigrationSnapshotCopier.ts";
 import { ensurePrivateFileSync, repairPrivateFile } from "../../privatePathPermissions.ts";
+import { guardSqliteTransactions } from "../sqliteTransactions.ts";
 import { resolveSqliteMemoryBudget } from "../sqliteMemoryBudget.ts";
 import {
   reclaimFreedSqlitePages,
@@ -51,7 +52,12 @@ const makeRuntimeSqliteLayer = (
     const clientModule = yield* Effect.promise<Loader>(loader);
     // Bun otherwise creates a WAL database before setup can choose auto_vacuum
     // and exclusive locking. Node leaves these pragmas to setup already.
-    return clientModule.layer({ ...config, disableWAL: true });
+    const layer = clientModule.layer({ ...config, disableWAL: true });
+    if (runtime === "node") return layer;
+    return Layer.effect(
+      SqlClient.SqlClient,
+      Effect.map(Effect.service(SqlClient.SqlClient), (client) => guardSqliteTransactions(client)),
+    ).pipe(Layer.provide(layer));
   }).pipe(Layer.unwrap);
 
 function errnoCode(cause: unknown): string | undefined {

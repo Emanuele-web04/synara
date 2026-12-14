@@ -18,9 +18,10 @@ import * as ServiceMap from "effect/ServiceMap";
 import * as Stream from "effect/Stream";
 import * as Reactivity from "effect/unstable/reactivity/Reactivity";
 import * as Client from "effect/unstable/sql/SqlClient";
-import type { Connection } from "effect/unstable/sql/SqlConnection";
 import { SqlError } from "effect/unstable/sql/SqlError";
 import * as Statement from "effect/unstable/sql/Statement";
+
+import { guardSqliteTransactions, type SqliteConnection } from "./sqliteTransactions.ts";
 
 const ATTR_DB_SYSTEM_NAME = "db.system.name";
 
@@ -197,7 +198,27 @@ const makeWithDatabase = (
             }),
         );
 
-      return identity<Connection>({
+      return identity<SqliteConnection>({
+        isTransactionActive(probeIfNeeded) {
+          const active = db.isTransaction;
+          if (typeof active === "boolean") return active;
+          // Some supported Node versions lack the native getter. Only probe on
+          // failure or cleanup. BEGIN cannot nest, so a successful probe owns
+          // an empty transaction that must be closed immediately.
+          if (!probeIfNeeded) return true;
+          try {
+            db.exec("BEGIN DEFERRED");
+          } catch (error) {
+            if (
+              error instanceof Error &&
+              error.message === "cannot start a transaction within a transaction"
+            )
+              return true;
+            throw error;
+          }
+          db.exec("ROLLBACK");
+          return false;
+        },
         execute(sql, params, rowTransform) {
           return rowTransform ? Effect.map(run(sql, params), rowTransform) : run(sql, params);
         },
@@ -232,16 +253,18 @@ const makeWithDatabase = (
       );
     });
 
-    return yield* Client.make({
+    const spanAttributes: Client.SqlClient.MakeOptions["spanAttributes"] = [
+      ...(options.spanAttributes ? Object.entries(options.spanAttributes) : []),
+      [ATTR_DB_SYSTEM_NAME, "sqlite"],
+    ];
+    const client = yield* Client.make({
       acquirer,
       compiler,
       transactionAcquirer,
-      spanAttributes: [
-        ...(options.spanAttributes ? Object.entries(options.spanAttributes) : []),
-        [ATTR_DB_SYSTEM_NAME, "sqlite"],
-      ],
+      spanAttributes,
       transformRows,
     });
+    return guardSqliteTransactions(client, spanAttributes);
   });
 
 const make = (
