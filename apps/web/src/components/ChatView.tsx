@@ -2585,7 +2585,7 @@ export default function ChatView({
     ? threadWorkspaceCwd
     : activeProject
       ? resolveThreadBranchSourceCwd({
-          projectCwd: activeProject.cwd,
+          projectCwd: resolvedThreadWorkingDirectory ?? activeProject.cwd,
           worktreePath: resolvedThreadWorktreePath,
         })
       : null;
@@ -2991,7 +2991,8 @@ export default function ChatView({
   // not be preserved (the compiler cannot prove `threadWorkspaceCwd` is never mutated), which
   // bailed the whole component out of compilation. The empty case returns a module-level
   // constant so its identity is stable no matter how the value is memoized.
-  const terminalRuntimeProjectCwd = isGroupContainer ? threadWorkspaceCwd : activeProjectCwd;
+  const terminalRuntimeProjectCwd =
+    isGroupContainer || !activeThreadWorktreePath ? threadWorkspaceCwd : activeProjectCwd;
   const threadTerminalRuntimeEnv = terminalRuntimeProjectCwd
     ? projectScriptRuntimeEnv({
         project: {

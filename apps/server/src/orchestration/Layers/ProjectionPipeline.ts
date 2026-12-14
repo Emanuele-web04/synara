@@ -653,6 +653,13 @@ const makeOrchestrationProjectionPipeline = Effect.gen(function* () {
         }
 
         case "thread.meta-updated": {
+          if (event.payload.projectId !== undefined) {
+            // A repeated import must reopen the same conversation in its new project.
+            yield* sql`UPDATE project_import_origins SET project_id = ${event.payload.projectId}
+              WHERE thread_id = ${event.payload.threadId}`.pipe(
+              Effect.mapError(toPersistenceSqlError("ProjectionPipeline.moveThreadOrigin")),
+            );
+          }
           const currentThread = yield* projectionThreadRepository.getById({
             threadId: event.payload.threadId,
           });
@@ -675,6 +682,9 @@ const makeOrchestrationProjectionPipeline = Effect.gen(function* () {
                   : undefined;
             return {
               ...thread,
+              ...(event.payload.projectId !== undefined
+                ? { projectId: event.payload.projectId }
+                : {}),
               ...(event.payload.title !== undefined ? { title: event.payload.title } : {}),
               ...(event.payload.modelSelection !== undefined
                 ? { modelSelection: event.payload.modelSelection }
