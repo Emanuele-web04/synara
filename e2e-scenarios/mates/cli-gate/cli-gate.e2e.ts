@@ -24,13 +24,15 @@ test("a server with no desktop flavor requires Alto for SynMate", async ({
   await skipFirstRunSheets(browser, CLI.WORKTREES_DIR);
   await loadApp(app, browser);
 
-  // Signed out: refused, and the Mates page shows the Alto gate.
-  expect(codeOf(await call(browser, "mates.list", {}))).toBe("SUBSCRIPTION_REQUIRED");
-  expect(codeOf(await call(browser, "mates.ensureMain", {}))).toBe("SUBSCRIPTION_REQUIRED");
+  // Signed out: refused, and the Mates page asks for sign-in.
+  expect(codeOf(await call(browser, "mates.list", {}))).toBe("SIGN_IN_REQUIRED");
+  expect(codeOf(await call(browser, "mates.ensureMain", {}))).toBe("SIGN_IN_REQUIRED");
   // Stopping still answers.
   expect(codeOf(await call(browser, "mates.stopAll", {}))).toBe("ALLOWED");
   await loadApp(app, browser, "/mates");
-  await expect(screen.getByText("Mates require Synara Alto (Pro)").first()).toBeVisible({
+  await expect(
+    screen.getByText("Sign in to Synara on the computer running Mates.").first(),
+  ).toBeVisible({
     timeout: 30_000,
   });
   await app.screenshot("cli-signed-out-gate");

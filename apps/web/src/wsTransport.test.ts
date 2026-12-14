@@ -1597,6 +1597,42 @@ describe("WsTransport", () => {
     );
   });
 
+  it.each([
+    ["mates.events", WS_CHANNELS.matesEvent],
+    ["inbox.recaps.events", WS_CHANNELS.inboxRecapsEvent],
+  ] as const)(
+    "reports a temporary access failure only to active %s listeners",
+    async (key, channel) => {
+      vi.useFakeTimers();
+      bindWindowTimersToCurrentGlobals();
+      try {
+        const { transport, internals } = makeBareTransport();
+        Object.assign(internals, {
+          listeners: new Map(),
+          accessErrorListeners: new Map(),
+          startChannelStream: vi.fn(),
+          stopChannelStream: vi.fn(),
+        });
+        const notify = vi.fn();
+        const obsolete = vi.fn();
+        const stop = transport.subscribe(channel, vi.fn(), { onAccessError: notify });
+        transport.subscribe(channel, vi.fn(), { onAccessError: obsolete })();
+        const restart = vi.fn();
+        const error = { code: "BILLING_PENDING", retryable: true };
+        internals.startStream({}, key, Stream.fail(error), () => undefined, restart);
+        await Promise.resolve();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(notify).toHaveBeenCalledWith(error);
+        expect(obsolete).not.toHaveBeenCalled();
+        expect(internals.reconnect).not.toHaveBeenCalled();
+        expect(restart).not.toHaveBeenCalled();
+        stop();
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it("clears the thread resume cursor and retries in place on a resnapshot demand", async () => {
     // The retried subscription must request a fresh full snapshot: resending
     // the stale cursor would demand the same overflowing gap replay again.

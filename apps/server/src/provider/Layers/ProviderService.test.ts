@@ -971,6 +971,96 @@ const stoppedOpenCodeDisabledRouting = makeProviderServiceLayer(
   { includeOpenCode: true },
 );
 
+const privateMateHome = path.join(routingImportRoot, "mate-history");
+const mateRouting = makeProviderServiceLayer({
+  codexImportHome: privateMateHome,
+  isMateCoordinator: (id) =>
+    id === "lookup-error"
+      ? Effect.fail(new Error("storage unavailable"))
+      : Effect.succeed(id === "mate"),
+});
+
+mateRouting.layer("Codex Mate history", (it) => {
+  it.effect("keeps a private native cursor across restarts without changing ordinary chats", () =>
+    Effect.gen(function* () {
+      const service = yield* ProviderService;
+      const threadId = asThreadId("mate");
+      const input = { provider: "codex", threadId, runtimeMode: "full-access" } as const;
+      // The fake adapter does not create the real app-server's overlay.
+      yield* Effect.promise(() => prepareCodexHomeOverlay({ codexImportHome: privateMateHome }));
+      const first = yield* service.startSession(threadId, input);
+      assert.equal(
+        mateRouting.codex.startSession.mock.lastCall?.[0].codexImportHome,
+        privateMateHome,
+      );
+      yield* service.stopRuntimeSession!({ threadId });
+      yield* service.startSession(threadId, input);
+      const resumed = mateRouting.codex.startSession.mock.lastCall?.[0];
+      assert.deepEqual(resumed?.resumeCursor, first.resumeCursor);
+      assert.equal(resumed?.codexImportHome, privateMateHome);
+      assert.isString(resumed?.expectedCodexContinuationGeneration);
+
+      const ordinary = asThreadId("ordinary");
+      assert.isNull(
+        yield* service.forkThread!({
+          sourceThreadId: threadId,
+          threadId: ordinary,
+          runtimeMode: input.runtimeMode,
+        }),
+      );
+      yield* service.startSession(ordinary, { ...input, threadId: ordinary });
+      assert.isUndefined(mateRouting.codex.startSession.mock.lastCall?.[0].codexImportHome);
+    }),
+  );
+
+  it.effect("fails closed when ownership cannot be checked and leaves other providers alone", () =>
+    Effect.gen(function* () {
+      const service = yield* ProviderService;
+      const threadId = asThreadId("lookup-error");
+      const calls = mateRouting.codex.startSession.mock.calls.length;
+      const input = { threadId, runtimeMode: "full-access" } as const;
+      const outcome = yield* Effect.result(
+        service.startSession(threadId, { ...input, provider: "codex" }),
+      );
+      assert.equal(outcome._tag, "Failure");
+      assert.equal(mateRouting.codex.startSession.mock.calls.length, calls);
+      yield* service.startSession(threadId, { ...input, provider: "claudeAgent" });
+      assert.isUndefined(mateRouting.claude.startSession.mock.lastCall?.[0].codexImportHome);
+    }),
+  );
+});
+
+it.effect("moves an existing Mate off shared Codex history with one transcript bootstrap", () => {
+  let isMate = false;
+  const codexImportHome = path.join(routingImportRoot, "legacy-mate");
+  const legacy = makeProviderServiceLayer({
+    codexImportHome,
+    isMateCoordinator: () => Effect.succeed(isMate),
+  });
+  return Effect.gen(function* () {
+    const service = yield* ProviderService;
+    const threadId = asThreadId("legacy-mate");
+    const input = { provider: "codex", threadId, runtimeMode: "full-access" } as const;
+    const shared = yield* service.startSession(threadId, input);
+    yield* service.stopRuntimeSession!({ threadId });
+    isMate = true;
+    yield* Effect.promise(() => prepareCodexHomeOverlay({ codexImportHome }));
+    const first = yield* service.startSessionWithOutcome!(threadId, {
+      ...input,
+      resumeCursor: shared.resumeCursor,
+    });
+    assert.isTrue(first.priorTranscriptBootstrapPending);
+    assert.isFalse(first.nativeResumeAttempted);
+    assert.isUndefined(legacy.codex.startSession.mock.lastCall?.[0].resumeCursor);
+    assert.equal(legacy.codex.startSession.mock.lastCall?.[0].codexImportHome, codexImportHome);
+    yield* service.completePriorTranscriptBootstrap!({ threadId });
+    yield* service.stopRuntimeSession!({ threadId });
+    const next = yield* service.startSessionWithOutcome!(threadId, input);
+    assert.isTrue(next.nativeResumeSucceeded);
+    assert.isFalse(next.priorTranscriptBootstrapPending);
+  }).pipe(Effect.provide(legacy.rawLayer));
+});
+
 routing.layer("ProviderServiceLive native forks", (it) => {
   it.effect("forks across Codex account instances sharing continuation storage", () =>
     Effect.gen(function* () {
@@ -2647,6 +2737,84 @@ it.effect(
 );
 
 routing.layer("ProviderServiceLive routing", (it) => {
+  it.effect("keeps Claude chat launch provenance out of stored and client inputs", () =>
+    Effect.gen(function* () {
+      const provider = yield* ProviderService;
+      const threadId = asThreadId("thread-claude-interactive");
+      const input = { provider: "claudeAgent", threadId, runtimeMode: "full-access" } as const;
+      const adapter = routing.claude.adapter;
+      const prewarmSession = vi.fn<NonNullable<typeof adapter.prewarmSession>>(() =>
+        Effect.succeed(true),
+      );
+      Object.assign(adapter, { prewarmSession });
+      yield* Effect.gen(function* () {
+        yield* provider.prewarmDraftSession!(threadId, input);
+        assert.deepInclude(prewarmSession.mock.calls[0]?.[0], { interactiveChat: {} });
+        yield* provider.startSessionWithOutcome!(threadId, input, { interactiveChat: {} });
+        assert.deepInclude(routing.claude.startSession.mock.calls.at(-1)?.[0], {
+          interactiveChat: {},
+        });
+        yield* provider.stopSession({ threadId });
+        const untrusted = { ...input, interactiveChat: {} };
+        yield* provider.startSession(threadId, untrusted);
+        assert.notProperty(routing.claude.startSession.mock.calls.at(-1)?.[0], "interactiveChat");
+        yield* provider.stopSession({ threadId });
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            Reflect.deleteProperty(adapter, "prewarmSession");
+          }),
+        ),
+      );
+    }),
+  );
+
+  for (const action of [
+    "prewarm",
+    "prewarmWorktree",
+    "sendTurn",
+    "steerTurn",
+    "automation",
+  ] as const) {
+    it.effect(`uses the current Claude dispatch origin on recovery for ${action}`, () =>
+      Effect.gen(function* () {
+        const provider = yield* ProviderService;
+        const threadId = asThreadId(`thread-claude-recover-${action}`);
+        const input = { provider: "claudeAgent", threadId, runtimeMode: "full-access" } as const;
+        yield* provider.startSessionWithOutcome!(
+          threadId,
+          input,
+          action === "automation" ? { interactiveChat: {} } : {},
+        );
+        yield* routing.claude.stopSession(threadId);
+        const count = routing.claude.startSession.mock.calls.length;
+        if (action === "prewarm") {
+          assert.isTrue(yield* provider.prewarmSession!({ threadId }));
+        } else if (action === "prewarmWorktree") {
+          // The turn that adopts this process names the same main checkout.
+          assert.isTrue(yield* provider.prewarmSession!({ threadId, projectRoot: "/tmp/main" }));
+        } else if (action === "automation") {
+          const untrusted = { threadId, input: "background", interactiveChat: {} };
+          yield* provider.sendTurn(untrusted);
+        } else {
+          yield* provider[action](
+            { threadId, input: "continue" },
+            { interactiveChat: { projectRoot: "/tmp/main" } },
+          );
+        }
+        assert.lengthOf(routing.claude.startSession.mock.calls, count + 1);
+        const resumed = routing.claude.startSession.mock.calls.at(-1)?.[0];
+        assert.deepEqual(resumed?.resumeCursor, { opaque: `resume-${threadId}` });
+        if (action === "automation") assert.notProperty(resumed, "interactiveChat");
+        else
+          assert.deepInclude(resumed, {
+            interactiveChat: action === "prewarm" ? {} : { projectRoot: "/tmp/main" },
+          });
+        yield* provider.stopSession({ threadId });
+      }),
+    );
+  }
+
   it.effect("does not stop a replacement runtime even when its createdAt is unchanged", () =>
     Effect.gen(function* () {
       const provider = yield* ProviderService;

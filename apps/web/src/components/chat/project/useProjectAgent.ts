@@ -14,11 +14,13 @@ import {
   type ProjectThreadIndexEntry,
   type ThreadId,
 } from "@synara/contracts";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { mergeHubWorkItems } from "./hubWorkItems";
 import { readNativeApi } from "~/nativeApi";
 import {
+  appendActivityPage,
+  mergeReloadedActivityPage,
   projectAgentOverviewWithConfig,
   projectAgentOverviewConfigured,
 } from "./projectAgentOverview.logic";
@@ -63,9 +65,23 @@ export function useProjectAgent(input: {
   }, []);
   const applyOverview = useCallback(
     (next: ProjectAgentOverview) => {
-      setOverview({
-        ...next,
-        hubWorkItems: mergeWorkItems(next.projectId, next.hubWorkItems ?? []),
+      const hubWorkItems = mergeWorkItems(next.projectId, next.hubWorkItems ?? []);
+      setOverview((previous) => {
+        if (previous?.projectId !== next.projectId) return { ...next, hubWorkItems };
+        const newer =
+          previous.config && previous.config.revision > (next.config?.revision ?? 0)
+            ? projectAgentOverviewWithConfig(next, previous.config)
+            : next;
+        return {
+          ...newer,
+          hubWorkItems,
+          goal:
+            previous.goal &&
+            previous.goal.id === next.goal?.id &&
+            previous.goal.revision > next.goal.revision
+              ? previous.goal
+              : next.goal,
+        };
       });
     },
     [mergeWorkItems],
@@ -90,62 +106,132 @@ export function useProjectAgent(input: {
   // Mirrors the rendered overview's configured flag so stream events can tell a
   // first-configure transition (load the lists) from a relink (index refresh only).
   const overviewConfiguredRef = useRef(false);
-  // Published before any effect, stream event or handler of this commit reads them.
+  const projectId = input.enabled ? input.projectId : null;
+  const api = readNativeApi()?.projectAgent;
+  // Each visit has its own identity, even when navigating A → B → A.
+  const owner = useMemo(() => ({ projectId, api }), [projectId, api]);
+  const active = useRef<typeof owner | null>(null);
+  const isCurrent = useCallback(
+    () => active.current === owner && owner.api === readNativeApi()?.projectAgent,
+    [owner],
+  );
+  const indexGeneration = useRef(0);
+  const threadIndexRefreshRef = useRef({ inFlight: false, queued: false });
+  const pendingLoad = useRef<Set<ProjectAgentStreamEvent["type"]> | null>(null);
   useLayoutEffect(() => {
-    projectIdRef.current = input.projectId;
-    overviewConfiguredRef.current = projectAgentOverviewConfigured(overview);
-  });
-
-  const stillCurrent = (projectId: ProjectId, generation: number) =>
-    projectIdRef.current === projectId && loadGeneration.current === generation;
+    active.current = owner;
+    projectIdRef.current = owner.projectId;
+    threadIndexRefreshRef.current = { inFlight: false, queued: false };
+    workItemsRef.current = { projectId: null, items: [] };
+    overviewConfiguredRef.current = false;
+    setOverview(null);
+    setTasks([]);
+    setActivity([]);
+    setActivityCursor(null);
+    setDocuments([]);
+    setThreads([]);
+    setBusy(false);
+    reportError(null);
+    return () => {
+      active.current = null;
+      projectIdRef.current = null;
+      pendingLoad.current = null;
+      ++loadGeneration.current;
+      ++indexGeneration.current;
+    };
+  }, [owner, reportError]);
+  useLayoutEffect(() => {
+    overviewConfiguredRef.current =
+      overview?.projectId === owner.projectId && projectAgentOverviewConfigured(overview);
+  }, [overview, owner]);
 
   const load = useCallback(async () => {
-    const api = readNativeApi();
-    const projectId = projectIdRef.current;
+    if (!isCurrent() || !api || !projectId) return;
     const generation = ++loadGeneration.current;
-    if (!api?.projectAgent || !projectId) {
-      setOverview(null);
-      setTasks([]);
-      setActivity([]);
-      setDocuments([]);
-      setThreads([]);
-      return;
-    }
+    const changes = new Set<ProjectAgentStreamEvent["type"]>();
+    pendingLoad.current = changes;
+    const current = () => isCurrent() && generation === loadGeneration.current;
     try {
-      const next = await api.projectAgent.getOverview({ projectId });
-      if (!stillCurrent(projectId, generation)) return;
-      applyOverview(next);
-      if (next.configured) {
-        const [listed, activityPage, docs, index] = await Promise.all([
-          api.projectAgent.listTasks({ projectId, includeArchived: true }),
-          api.projectAgent.listActivity({ projectId }),
-          api.projectAgent.listDocuments({ projectId }),
-          api.projectAgent.listThreadIndex({ projectId }),
+      const next = await api.getOverview({ projectId });
+      if (!current() || next.projectId !== projectId) return;
+      if (!changes.has("snapshot")) {
+        const items = mergeWorkItems(projectId, next.hubWorkItems ?? []);
+        setOverview((previous) => {
+          if (previous?.projectId !== projectId) return { ...next, hubWorkItems: items };
+          const merged =
+            changes.has("config-upserted") && previous.config
+              ? projectAgentOverviewWithConfig(next, previous.config)
+              : next;
+          return {
+            ...merged,
+            hubWorkItems: items,
+            goal: changes.has("goal-upserted") ? previous.goal : next.goal,
+            digest: changes.has("digest-upserted") ? previous.digest : next.digest,
+          };
+        });
+      }
+      if (next.configured || changes.has("snapshot")) {
+        const indexRequest = ++indexGeneration.current;
+        const results = await Promise.allSettled([
+          api.listTasks({ projectId, includeArchived: true }).then((list) => {
+            if (current())
+              setTasks((previous) => {
+                if (!changes.has("task-upserted")) return list.tasks;
+                const tasks = new Map(list.tasks.map((task) => [task.id, task]));
+                for (const task of previous)
+                  if ((tasks.get(task.id)?.revision ?? -1) < task.revision)
+                    tasks.set(task.id, task);
+                return [...tasks.values()];
+              });
+          }),
+          api.listActivity({ projectId }).then((page) => {
+            if (!current()) return;
+            setActivity((previous) =>
+              changes.has("activity-appended")
+                ? mergeReloadedActivityPage(previous, page.activity)
+                : page.activity,
+            );
+            setActivityCursor(page.nextCursor);
+          }),
+          api.listDocuments({ projectId }).then((list) => {
+            if (current())
+              setDocuments((previous) => {
+                if (!changes.has("document-head-updated")) return list.documents;
+                const heads = new Map(list.documents.map((doc) => [doc.logicalPath, doc]));
+                for (const doc of previous) {
+                  if ((heads.get(doc.logicalPath)?.revision ?? 0) < doc.revision)
+                    heads.set(doc.logicalPath, doc);
+                }
+                return [...heads.values()];
+              });
+          }),
+          api.listThreadIndex({ projectId }).then((index) => {
+            if (current() && indexRequest === indexGeneration.current) setThreads(index.threads);
+          }),
         ]);
-        if (!stillCurrent(projectId, generation)) return;
-        setTasks(listed.tasks);
-        setActivity(activityPage.activity);
-        setActivityCursor(activityPage.nextCursor);
-        setDocuments(docs.documents);
-        setThreads(index.threads);
+        if (!current()) return;
+        const failure = results.find((result) => result.status === "rejected");
+        if (failure) throw failure.reason;
       } else {
         setTasks([]);
         setActivity([]);
+        setActivityCursor(null);
         setDocuments([]);
         setThreads([]);
       }
       reportError(null);
     } catch (cause) {
-      if (!stillCurrent(projectId, generation)) return;
-      reportError(cause instanceof Error ? cause.message : "Failed to load project coordinator.");
+      if (current())
+        reportError(cause instanceof Error ? cause.message : "Failed to load project coordinator.");
+    } finally {
+      if (current()) pendingLoad.current = null;
     }
-  }, [reportError, applyOverview]);
+  }, [isCurrent, api, projectId, mergeWorkItems, reportError]);
 
   // `thread-index-upserted` events patch membership directly; a full re-list
   // still runs when config links/unlinks or task upserts could change it.
   // One refresh in flight at a time; a burst coalesces into a single
   // follow-up listing.
-  const threadIndexRefreshRef = useRef({ inFlight: false, queued: false });
   const refreshThreadIndex = useCallback(() => {
     if (!readNativeApi()?.projectAgent || !projectIdRef.current) return;
     const pending = threadIndexRefreshRef.current;
@@ -158,11 +244,11 @@ export function useProjectAgent(input: {
     drainThreadIndexRefreshes(pending, async () => {
       const api = readNativeApi();
       const projectId = projectIdRef.current;
-      if (!api?.projectAgent || !projectId) return false;
-      const generation = loadGeneration.current;
+      if (!isCurrent() || !api?.projectAgent || !projectId) return false;
+      const generation = ++indexGeneration.current;
       try {
         const index = await api.projectAgent.listThreadIndex({ projectId });
-        if (projectIdRef.current === projectId && loadGeneration.current === generation) {
+        if (isCurrent() && indexGeneration.current === generation) {
           setThreads(index.threads);
         }
       } catch {
@@ -170,7 +256,7 @@ export function useProjectAgent(input: {
       }
       return true;
     });
-  }, []);
+  }, [isCurrent]);
 
   useEffect(() => {
     if (!input.enabled || !input.projectId) {
@@ -186,11 +272,14 @@ export function useProjectAgent(input: {
     void api.projectAgent.subscribe({ projectId: subscribedProjectId }).catch(() => undefined);
     const unsubscribeEvents = api.projectAgent.onEvent((event: ProjectAgentStreamEvent) => {
       const current = projectIdRef.current;
-      if (!current) return;
+      if (!current || !isCurrent()) return;
       // Events stream for every subscribed project on the client — apply only this
       // project's events and only the slice each event actually changed.
       if (event.type === "snapshot") {
-        if (event.overview.projectId === current) applyOverview(event.overview);
+        if (event.overview.projectId === current) {
+          pendingLoad.current?.add(event.type);
+          applyOverview(event.overview);
+        }
         return;
       }
       if (event.type === "work-item-upserted") {
@@ -209,6 +298,7 @@ export function useProjectAgent(input: {
       }
       if (event.type === "config-upserted") {
         if (event.config.projectId === current) {
+          pendingLoad.current?.add(event.type);
           const wasConfigured = overviewConfiguredRef.current;
           setOverview((overview) =>
             overview && overview.projectId === current
@@ -227,6 +317,7 @@ export function useProjectAgent(input: {
       }
       if (event.type === "goal-upserted") {
         if (event.goal.projectId === current) {
+          pendingLoad.current?.add(event.type);
           setOverview((overview) =>
             overview && overview.projectId === current
               ? { ...overview, goal: event.goal }
@@ -237,6 +328,7 @@ export function useProjectAgent(input: {
       }
       if (event.type === "digest-upserted") {
         if (event.digest.projectId === current) {
+          pendingLoad.current?.add(event.type);
           setOverview((overview) =>
             overview && overview.projectId === current
               ? { ...overview, digest: event.digest }
@@ -247,9 +339,11 @@ export function useProjectAgent(input: {
       }
       if (event.type === "task-upserted") {
         if (event.task.projectId === current) {
+          pendingLoad.current?.add(event.type);
           setTasks((tasks) => {
             const index = tasks.findIndex((task) => task.id === event.task.id);
             if (index === -1) return [...tasks, event.task];
+            if ((tasks[index]?.revision ?? 0) > event.task.revision) return tasks;
             const next = [...tasks];
             next[index] = event.task;
             return next;
@@ -260,6 +354,10 @@ export function useProjectAgent(input: {
       }
       if (event.type === "thread-index-upserted") {
         if (event.projectId === current) {
+          if (pendingLoad.current || threadIndexRefreshRef.current.inFlight) {
+            ++indexGeneration.current;
+            refreshThreadIndex();
+          }
           // The coordinator's own thread creations (e.g. a worker in a linked
           // repo) land here — merge rows so the Threads tab shows them without
           // waiting for the next full index listing.
@@ -280,6 +378,7 @@ export function useProjectAgent(input: {
       }
       if (event.type === "activity-appended") {
         if (event.activity.projectId === current) {
+          pendingLoad.current?.add(event.type);
           setActivity((activity) =>
             activity.some((entry) => entry.id === event.activity.id)
               ? activity
@@ -290,11 +389,13 @@ export function useProjectAgent(input: {
       }
       if (event.type === "document-head-updated") {
         if (event.head.projectId === current) {
+          pendingLoad.current?.add(event.type);
           setDocuments((documents) => {
             const index = documents.findIndex(
               (document) => document.logicalPath === event.head.logicalPath,
             );
             if (index === -1) return [...documents, event.head];
+            if ((documents[index]?.revision ?? 0) > event.head.revision) return documents;
             const next = [...documents];
             next[index] = event.head;
             return next;
@@ -307,7 +408,15 @@ export function useProjectAgent(input: {
       unsubscribeEvents();
       void api.projectAgent.unsubscribe({ projectId: subscribedProjectId }).catch(() => undefined);
     };
-  }, [input.enabled, input.projectId, load, refreshThreadIndex, applyOverview, mergeWorkItems]);
+  }, [
+    input.enabled,
+    input.projectId,
+    isCurrent,
+    load,
+    refreshThreadIndex,
+    applyOverview,
+    mergeWorkItems,
+  ]);
 
   const runMutation = useCallback(
     async (
@@ -318,27 +427,27 @@ export function useProjectAgent(input: {
     ) => {
       const api = readNativeApi();
       const projectId = projectIdRef.current;
-      if (!api?.projectAgent || !projectId) return false;
+      if (!isCurrent() || !api?.projectAgent || !projectId) return false;
       const projectAgent = api.projectAgent;
       setBusy(true);
       return settleAttempt(
         async () => {
           await work(projectAgent, projectId);
-          if (projectIdRef.current === projectId) await load();
-          return true;
+          if (isCurrent() && projectIdRef.current === projectId) await load();
+          return isCurrent();
         },
         (cause) => {
-          if (projectIdRef.current === projectId) {
+          if (isCurrent() && projectIdRef.current === projectId) {
             reportError(cause instanceof Error ? cause.message : "Project action failed.");
           }
           return false;
         },
         () => {
-          if (projectIdRef.current === projectId) setBusy(false);
+          if (isCurrent() && projectIdRef.current === projectId) setBusy(false);
         },
       );
     },
-    [load, reportError],
+    [load, reportError, isCurrent],
   );
 
   const configure = useCallback(
@@ -394,9 +503,9 @@ export function useProjectAgent(input: {
             ? { libraryPushOnChange: input.libraryPushOnChange }
             : {}),
         });
-        useProjectAgentSummariesStore.getState().applyOverview(overview);
+        if (isCurrent()) useProjectAgentSummariesStore.getState().applyOverview(overview);
       }),
-    [runMutation],
+    [runMutation, isCurrent],
   );
 
   const linkProject = useCallback(
@@ -407,9 +516,9 @@ export function useProjectAgent(input: {
           projectId,
           linkedProjectId,
         });
-        useProjectAgentSummariesStore.getState().applyOverview(overview);
+        if (isCurrent()) useProjectAgentSummariesStore.getState().applyOverview(overview);
       }),
-    [runMutation],
+    [runMutation, isCurrent],
   );
 
   const unlinkProject = useCallback(
@@ -420,9 +529,9 @@ export function useProjectAgent(input: {
           projectId,
           linkedProjectId,
         });
-        useProjectAgentSummariesStore.getState().applyOverview(overview);
+        if (isCurrent()) useProjectAgentSummariesStore.getState().applyOverview(overview);
       }),
-    [runMutation],
+    [runMutation, isCurrent],
   );
 
   // Lifecycle ops share the same runMutation wrapper but take the input's
@@ -436,28 +545,28 @@ export function useProjectAgent(input: {
       ) => Promise<ProjectAgentOverview>,
     ) => {
       const api = readNativeApi();
-      if (!api?.projectAgent) return null;
+      if (!isCurrent() || !api?.projectAgent) return null;
       const projectAgent = api.projectAgent;
       setBusy(true);
       return settleAttempt(
         async () => {
           const overview = await call(projectAgent);
-          useProjectAgentSummariesStore.getState().applyOverview(overview);
-          if (projectIdRef.current === projectId) await load();
-          return overview;
+          if (isCurrent()) useProjectAgentSummariesStore.getState().applyOverview(overview);
+          if (isCurrent() && projectIdRef.current === projectId) await load();
+          return isCurrent() ? overview : null;
         },
         (cause) => {
-          if (projectIdRef.current === projectId) {
+          if (isCurrent() && projectIdRef.current === projectId) {
             setError(cause instanceof Error ? cause.message : "Hub action failed.");
           }
           return null;
         },
         () => {
-          if (projectIdRef.current === projectId) setBusy(false);
+          if (isCurrent() && projectIdRef.current === projectId) setBusy(false);
         },
       );
     },
-    [load],
+    [load, isCurrent],
   );
 
   const pauseGroup = useCallback(
@@ -503,7 +612,7 @@ export function useProjectAgent(input: {
   const deleteGroup = useCallback(
     async (projectId: ProjectId, confirmName: string, options?: { requireEmpty?: boolean }) => {
       const api = readNativeApi();
-      if (!api?.projectAgent) return null;
+      if (!isCurrent() || !api?.projectAgent) return null;
       const projectAgent = api.projectAgent;
       setBusy(true);
       return settleAttempt(
@@ -517,17 +626,17 @@ export function useProjectAgent(input: {
           return result;
         },
         (cause) => {
-          if (projectIdRef.current === projectId) {
+          if (isCurrent() && projectIdRef.current === projectId) {
             setError(cause instanceof Error ? cause.message : "Hub action failed.");
           }
           return null;
         },
         () => {
-          if (projectIdRef.current === projectId) setBusy(false);
+          if (isCurrent() && projectIdRef.current === projectId) setBusy(false);
         },
       );
     },
-    [],
+    [isCurrent],
   );
 
   const startGoal = useCallback(
@@ -600,6 +709,7 @@ export function useProjectAgent(input: {
   const acceptTask = useCallback(
     async (task: ProjectTask) =>
       runMutation(async (projectAgent, projectId) => {
+        if (task.projectId !== projectId) return;
         await projectAgent.updateTask({
           requestId: crypto.randomUUID(),
           projectId,
@@ -614,6 +724,7 @@ export function useProjectAgent(input: {
   const archiveTask = useCallback(
     async (task: ProjectTask) =>
       runMutation(async (projectAgent, projectId) => {
+        if (task.projectId !== projectId) return;
         await projectAgent.updateTask({
           requestId: crypto.randomUUID(),
           projectId,
@@ -628,6 +739,7 @@ export function useProjectAgent(input: {
   const updateTaskStatus = useCallback(
     async (task: ProjectTask, input: { status?: ProjectTask["status"]; archived?: boolean }) =>
       runMutation(async (projectAgent, projectId) => {
+        if (task.projectId !== projectId) return;
         await projectAgent.updateTask({
           requestId: crypto.randomUUID(),
           projectId,
@@ -640,23 +752,27 @@ export function useProjectAgent(input: {
     [runMutation],
   );
 
-  const loadEvidence = useCallback(async (taskId: ProjectTask["id"]) => {
-    const api = readNativeApi();
-    const projectId = projectIdRef.current;
-    if (!api?.projectAgent || !projectId) return [] as ReadonlyArray<ProjectEvidence>;
-    const listed = await api.projectAgent.listEvidence({ projectId, taskId });
-    return listed.evidence;
-  }, []);
+  const loadEvidence = useCallback(
+    async (taskId: ProjectTask["id"]) => {
+      const api = readNativeApi();
+      const projectId = projectIdRef.current;
+      if (!isCurrent() || !api?.projectAgent || !projectId)
+        return [] as ReadonlyArray<ProjectEvidence>;
+      const listed = await api.projectAgent.listEvidence({ projectId, taskId });
+      return listed.evidence;
+    },
+    [isCurrent],
+  );
 
   const loadMoreActivity = useCallback(async () => {
     const api = readNativeApi();
     const projectId = projectIdRef.current;
-    if (!api?.projectAgent || !projectId || !activityCursor) return;
+    if (!isCurrent() || !api?.projectAgent || !projectId || !activityCursor) return;
     const page = await api.projectAgent.listActivity({ projectId, cursor: activityCursor });
-    if (projectIdRef.current !== projectId) return;
-    setActivity((current) => [...current, ...page.activity]);
+    if (!isCurrent() || projectIdRef.current !== projectId) return;
+    setActivity((current) => appendActivityPage(current, page.activity));
     setActivityCursor(page.nextCursor);
-  }, [activityCursor]);
+  }, [activityCursor, isCurrent]);
 
   const excludeThread = useCallback(
     async (threadId: ThreadId, excluded: boolean) =>
@@ -693,16 +809,19 @@ export function useProjectAgent(input: {
     [runMutation],
   );
 
-  const readDocument = useCallback(async (logicalPath: string, revision?: number) => {
-    const api = readNativeApi();
-    const projectId = projectIdRef.current;
-    if (!api?.projectAgent || !projectId) return null;
-    return api.projectAgent.readDocument({
-      projectId,
-      logicalPath,
-      ...(revision ? { revision } : {}),
-    });
-  }, []);
+  const readDocument = useCallback(
+    async (logicalPath: string, revision?: number) => {
+      const api = readNativeApi();
+      const projectId = projectIdRef.current;
+      if (!isCurrent() || !api?.projectAgent || !projectId) return null;
+      return api.projectAgent.readDocument({
+        projectId,
+        logicalPath,
+        ...(revision ? { revision } : {}),
+      });
+    },
+    [isCurrent],
+  );
 
   const writeDocument = useCallback(
     async (input: {
@@ -713,7 +832,7 @@ export function useProjectAgent(input: {
     }) => {
       const api = readNativeApi();
       const projectId = projectIdRef.current;
-      if (!api?.projectAgent || !projectId) {
+      if (!isCurrent() || !api?.projectAgent || !projectId) {
         throw new Error("Project coordinator is unavailable.");
       }
       return api.projectAgent.writeDocument({
@@ -727,14 +846,14 @@ export function useProjectAgent(input: {
         ...(input.importExternal ? { importExternal: true } : {}),
       });
     },
-    [],
+    [isCurrent],
   );
 
   const exportDocuments = useCallback(
     async (logicalPaths: ReadonlyArray<string>, destinationDirectory: string) => {
       const api = readNativeApi();
       const projectId = projectIdRef.current;
-      if (!api?.projectAgent || !projectId) return;
+      if (!isCurrent() || !api?.projectAgent || !projectId) return;
       await api.projectAgent.exportDocuments({
         requestId: crypto.randomUUID(),
         projectId,
@@ -742,7 +861,7 @@ export function useProjectAgent(input: {
         destinationDirectory,
       });
     },
-    [],
+    [isCurrent],
   );
 
   return {

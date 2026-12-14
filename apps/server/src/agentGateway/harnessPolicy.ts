@@ -8,7 +8,7 @@ import { computerToolInstructions } from "./computerGuidance.ts";
 import { AUTOMATION_AUTHORING_GUIDANCE } from "./automationAuthoringGuidance.ts";
 
 /** Canonical, versioned host policy delivered to every supported provider. */
-export const SYNARA_HARNESS_POLICY_VERSION = "2026-12-07.1";
+export const SYNARA_HARNESS_POLICY_VERSION = "2026-12-12.2";
 export const SYNARA_HARNESS_POLICY_MARKER = `[Synara harness policy ${SYNARA_HARNESS_POLICY_VERSION}]`;
 
 export interface SynaraHarnessCapabilities {
@@ -31,6 +31,7 @@ export function renderSynaraHarnessPolicy(capabilities: SynaraHarnessCapabilitie
   const controlPolicy = capabilities.gatewayControlAvailable
     ? [
         "Use the synara_* tools for threads, projects, and automations.",
+        "For artifacts or sharing, use synara_write_artifact when available (localVisualId to convert). Read with synara_read_artifact before editing. Only the creator publishes.",
         "Give a completion report: outcome, checks, limitations. Inspect browser_screenshot({kind:'proof'}); embed artifactPath as ![Result description](/absolute/path.png) (also for generated images). No secrets or invented proof; skip open-only proof.",
         "Verify with the checks that cover your change; run a whole suite only when the user or the repository's instructions ask for it.",
         "When explicitly asked for E2E/end-to-end tests, call synara_e2e_review. Do not load it for unrelated work.",
@@ -50,7 +51,7 @@ export function renderSynaraHarnessPolicy(capabilities: SynaraHarnessCapabilitie
           : [AUTOMATION_AUTHORING_GUIDANCE]),
         ...(capabilities.inlineVisuals === true
           ? [
-              "When a chart, table, or comparison says more than prose, call synara_show_visual and place its block in your reply.",
+              "For charts, tables or comparisons, call synara_show_visual and place its block in your reply. Standalone sites use website=local, or website=share if sharing needs Alto. Read via synara_read_website.",
             ]
           : []),
         'Automations: prefer synara_create_automation with suggested: true unless explicitly requested (see tool schemas for modes, schedules, completionPolicy). Before synara_update_automation, call synara_view_automation and resend all mutable fields. Automation-dispatched turns receive a run envelope only for that turn — never for a later manual follow-up such as "continue" — persist state via synara_update_automation_memory and finish with synara_report_automation_result (Never call this tool for a manual follow-up turn).',

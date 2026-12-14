@@ -22,6 +22,14 @@ export const STATE_DIR = process.env.MATES_FAKE_STATE_DIR ?? nodePath.resolve(HE
 const SCRIPT_PATH = nodePath.join(STATE_DIR, "script.json");
 const LOG_PATH = nodePath.join(STATE_DIR, "log.ndjson");
 
+interface ScriptedWork {
+  readonly title: string;
+  readonly kind: "read" | "search" | "edit" | "execute";
+  readonly holdMs: number;
+  readonly rawInput?: unknown;
+  readonly locations?: readonly { readonly path: string }[];
+}
+
 export type Step =
   | { readonly say: string }
   | { readonly think: string }
@@ -33,8 +41,8 @@ export type Step =
       readonly force?: boolean;
     }
   | { readonly sleepMs: number }
-  /** A finished read step with this title, as a real agent's file read shows (a work row). */
-  | { readonly work: string }
+  /** Emits a synthetic ACP tool call without reading a file or executing a command. */
+  | { readonly work: string | ScriptedWork }
   /** Asks the client for permission to run a shell command (ACP session/request_permission). */
   | { readonly ask: { readonly title: string; readonly command: string } }
   | { readonly stop: "end_turn" | "refusal" | "max_tokens" | "cancelled" }
@@ -377,13 +385,21 @@ export function startFakeAgent(options: {
           } else if ("work" in step) {
             toolCounter += 1;
             const toolCallId = `${state.id}-work-${Date.now()}-${toolCounter}`;
+            const work: ScriptedWork =
+              typeof step.work === "string"
+                ? { title: step.work, kind: "read", holdMs: 0 }
+                : step.work;
             await update({
               sessionUpdate: "tool_call",
               toolCallId,
-              title: step.work,
-              kind: "read",
+              title: work.title,
+              kind: work.kind,
               status: "in_progress",
+              rawInput: work.rawInput,
+              locations: work.locations,
             });
+            if (work.holdMs > 0) await sleep(work.holdMs, abort.signal);
+            if (abort.signal.aborted) return { stopReason: "cancelled" };
             await update({ sessionUpdate: "tool_call_update", toolCallId, status: "completed" });
           } else if ("ask" in step) {
             toolCounter += 1;

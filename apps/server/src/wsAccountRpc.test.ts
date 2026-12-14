@@ -99,6 +99,7 @@ function spySession(): { session: AccountSession; calls: () => string[] } {
       skills: [],
       environments: [],
     }),
+    artifactShare: record("artifactShare", { publication: null }),
     saveInboxRecap: record("saveInboxRecap", {} as SavedInboxRecap),
     listInboxRecaps: record("listInboxRecaps", { recaps: [], nextCursor: null }),
     deleteInboxRecap: record("deleteInboxRecap", undefined),

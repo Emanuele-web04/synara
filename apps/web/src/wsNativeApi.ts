@@ -975,6 +975,7 @@ export function createWsNativeApi(): NativeApi {
         }),
       repairState: () => executionRequest(ORCHESTRATION_WS_METHODS.repairState),
       getTurnDiff: (input) => executionRequest(ORCHESTRATION_WS_METHODS.getTurnDiff, input),
+      artifact: (input) => executionRequest(ORCHESTRATION_WS_METHODS.artifact, input),
       getInlineVisual: (input) => executionRequest(ORCHESTRATION_WS_METHODS.getInlineVisual, input),
       getFullThreadDiff: (input) =>
         executionRequest(ORCHESTRATION_WS_METHODS.getFullThreadDiff, input),
@@ -1161,22 +1162,30 @@ export function createWsNativeApi(): NativeApi {
       markRead: (input) => executionRequest(WS_METHODS.matesMarkRead, input),
       addRule: (input) => executionRequest(WS_METHODS.matesAddRule, input),
       removeRule: (input) => executionRequest(WS_METHODS.matesRemoveRule, input),
-      onEvent: (callback) => {
+      onEvent: (callback, onAccessError) => {
         if (!MATES_ON) return () => undefined;
-        return transport.subscribe(WS_CHANNELS.matesEvent, (message) => {
-          callback(message.data);
-        });
+        return transport.subscribe(
+          WS_CHANNELS.matesEvent,
+          (message) => {
+            callback(message.data);
+          },
+          { onAccessError },
+        );
       },
     },
     inboxRecaps: {
       list: (input) => executionRequest(WS_METHODS.inboxRecapsList, input ?? {}),
       markRead: (input) => executionRequest(WS_METHODS.inboxRecapsMarkRead, input),
       markAllRead: () => executionRequest(WS_METHODS.inboxRecapsMarkAllRead, {}),
-      onEvent: (callback) => {
+      onEvent: (callback, onAccessError) => {
         if (!CHAT_RECAPS_ON) return () => undefined;
-        return transport.subscribe(WS_CHANNELS.inboxRecapsEvent, (message) => {
-          callback(message.data);
-        });
+        return transport.subscribe(
+          WS_CHANNELS.inboxRecapsEvent,
+          (message) => {
+            callback(message.data);
+          },
+          { onAccessError },
+        );
       },
     },
     automation: {

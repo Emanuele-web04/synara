@@ -1,3 +1,5 @@
+import { createArtifactStorage } from "./artifactStorage";
+import { sweepArtifactStorage } from "./artifactMigration";
 import { createBillingService } from "./billing/service";
 import { decideRemoteBillingAccess } from "./billing/accessPolicy";
 import { createPolarBillingProvider } from "./billing/polar";
@@ -19,10 +21,11 @@ import { createDb } from "./db";
 import { createIdentityAdapters } from "./identity";
 import type { PerfRecorder } from "./perf";
 import type { IdentityAdapters } from "./identity/interfaces";
+import { ARTIFACT_MAX_HTML_BYTES } from "@synara/contracts";
 import { AVATAR_MAX_BYTES, createV1Routes } from "./routes/v1";
 
 /**
- * The largest request body any JSON /api/v1 route accepts. Every JSON payload
+ * The default request limit outside avatar and artifact uploads. Each regular payload
  * this API takes is small structured data — an email address, a token, a
  * profile, a host record whose contract-level field bounds sum to a few tens
  * of KB — so 64 KB is comfortably above any honest request while stopping an
@@ -48,11 +51,14 @@ export async function createApp(
   tunnels?: ReturnType<typeof createTunnelCoordinator>;
   cleanup: () => Promise<void>;
   flushLiveActivities: () => Promise<void>;
+  flushArtifacts?: () => Promise<void>;
   flushBilling?: () => Promise<void>;
 }> {
   const { db, pool } = createDb(config.databaseUrl);
   dependencies.perf?.instrumentPool(pool);
   const identity = await createIdentityAdapters(config, db);
+  const artifactConfig = config.artifactStorage;
+  const artifactStorage = artifactConfig ? createArtifactStorage(artifactConfig) : undefined;
   const avatarStorage = config.avatarStorage
     ? createAvatarStorage(config.avatarStorage)
     : undefined;
@@ -132,7 +138,14 @@ export async function createApp(
   app.use("/api/*", async (c, next) =>
     c.req.path === "/api/v1/profile/avatar"
       ? next()
-      : bodyLimit({ maxSize: API_MAX_BODY_BYTES, onError: oversizedBody })(c, next),
+      : bodyLimit({
+          // Allow for JSON escaping without relaxing unrelated routes.
+          maxSize:
+            c.req.method === "PUT" && /^\/api\/v1\/artifacts\/[0-9a-f]{32}$/.test(c.req.path)
+              ? 2 * ARTIFACT_MAX_HTML_BYTES + 2048
+              : API_MAX_BODY_BYTES,
+          onError: oversizedBody,
+        })(c, next),
   );
 
   app.route(
@@ -159,6 +172,8 @@ export async function createApp(
       hostSecrets: identity.hostSecrets,
       accountBaseUrl: config.baseUrl,
       apiIssuer: config.apiPublicUrl,
+      ...(artifactStorage ? { artifactStorage } : {}),
+      ...(config.artifactPublicOrigin ? { artifactPublicOrigin: config.artifactPublicOrigin } : {}),
       db,
       ...(avatarStorage ? { avatarStorage } : {}),
       trustedProxyHops: config.trustedProxyHops,
@@ -213,6 +228,9 @@ export async function createApp(
     identity,
     pool,
     ...(tunnels ? { tunnels } : {}),
+    ...(artifactStorage && artifactConfig
+      ? { flushArtifacts: () => sweepArtifactStorage(db, artifactStorage, artifactConfig.mode) }
+      : {}),
     flushLiveActivities: () => liveActivities?.flush() ?? Promise.resolve(),
     ...(billing ? { flushBilling: () => billing.flush() } : {}),
     cleanup: async () => {

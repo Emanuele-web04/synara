@@ -111,14 +111,17 @@ export const WORKER_DISCONNECT_GRACE_MS = 90_000;
 
 export function formatWorkerWatchLine(input: {
   readonly title: string;
+  /** Lets the coordinator address a running worker (synara_send_message) without a lookup. */
+  readonly threadId?: string | undefined;
   readonly status: string | null | undefined;
   readonly lastError: string | null | undefined;
 }): string {
   const status = input.status ?? "unknown";
+  const name = input.threadId ? `${input.title} (thread ${input.threadId})` : input.title;
   if (input.lastError && input.lastError.trim().length > 0) {
-    return `- ${input.title}: ${status} — ${input.lastError.trim()}`;
+    return `- ${name}: ${status} — ${input.lastError.trim()}`;
   }
-  return `- ${input.title}: ${status}`;
+  return `- ${name}: ${status}`;
 }
 
 export const WORKER_INBOX_REPORT_FILE = "report.md";

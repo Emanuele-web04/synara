@@ -23,7 +23,7 @@ import {
 
 const GATE = "Mates require Synara Alto (Pro)";
 
-test("Stable: the paywall holds signed out and on Free, and checkout unlocks SynMate without a restart", async ({
+test("Stable: sign-in is separate from the Free paywall, and checkout unlocks SynMate without a restart", async ({
   app,
   browser,
   screen,
@@ -40,23 +40,25 @@ test("Stable: the paywall holds signed out and on Free, and checkout unlocks Syn
   await reset(browser);
   await recordMatesStatuses(browser);
 
-  // 1. Signed out: the gate with its Beta badge, Sign in and View Alto plans.
+  // 1. Signed out: the gate with its Beta badge, Sign in and no purchase prompt.
   await navigate(browser, "/mates");
   const gate = browser.locator(".mates-shell__alto");
-  await expect(gate.getByText(GATE)).toBeVisible({ timeout: 30_000 });
+  await expect(gate.getByText("Sign in to Synara on the computer running Mates.")).toBeVisible({
+    timeout: 30_000,
+  });
   await expect(gate.getByText("Beta", { exact: true })).toBeVisible();
   await expect(gate.getByRole("button", "Sign in")).toBeVisible();
-  await expect(gate.getByRole("button", "View Alto plans")).toBeVisible();
+  await expect(gate.getByRole("button", "View Alto plans")).toHaveCount(0);
   await expect(screen.getByTestId("composer-editor")).toHaveCount(0);
-  await app.screenshot("signed-out-paywall");
+  await app.screenshot("signed-out-sign-in");
   // No flicker: once refused, the page stays on the gate and keeps its socket.
   const settled = await probe(browser);
   await sleep(10_000);
   const later = await probe(browser);
   expect(later.sockets - settled.sockets).toBe(0);
   expect(later.statuses.slice(settled.statuses.length)).toEqual([]);
-  expect(later.statuses.filter((status) => status === "subscription_required")).toHaveLength(1);
-  await expect(gate.getByText(GATE)).toBeVisible();
+  expect(later.statuses.filter((status) => status === "sign_in_required")).toHaveLength(1);
+  await expect(gate.getByText("Sign in to Synara on the computer running Mates.")).toBeVisible();
 
   // 2. Signed in on Free (through the gate's Sign in, with the fake account's one code): still
   // locked; View Alto plans leads to Usage & Billing.

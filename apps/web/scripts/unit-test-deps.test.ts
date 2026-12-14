@@ -20,6 +20,7 @@ describe("CI unit pre-bundle entries", () => {
   it("bundles every export of @synara/contracts", () => {
     expect(contractsEntries()).toEqual([
       "@synara/contracts",
+      "@synara/contracts/artifactLimits",
       "@synara/contracts/composerSlashCommands",
       "@synara/contracts/hostUsage",
       "@synara/contracts/productAnalytics",
@@ -125,5 +126,7 @@ describe.runIf(guardActive)("Web Unit pre-bundle guard", () => {
     const index = await import("@synara/contracts");
     const uiLocale = await import("@synara/contracts/uiLocale");
     expect(uiLocale.UI_LOCALES).toBe(index.UI_LOCALES);
+    const limits = await import("@synara/contracts/artifactLimits");
+    expect(limits.ARTIFACT_MAX_HTML_BYTES).toBe(index.ARTIFACT_MAX_HTML_BYTES);
   });
 });

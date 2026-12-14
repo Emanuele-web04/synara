@@ -425,28 +425,48 @@ export function answeredApprovalsOf(
   );
 }
 
-/** What the mate is doing now, for the typing row: its newest tool step of the running turn in
- * plain words (stepWords.ts), or null before its first step ("Thinking"). A bookkeeping step
- * says nothing, so the step before it stays. */
-export function latestStep(
+/** Keep the lifecycle of the named call. Updated rows keep their original timeline position. */
+function latestToolStep(
   entries: readonly TimelineEntry[],
   activeTurnId: TurnId | null | undefined,
   names?: StepNames,
-): string | null {
+  afterReplyId?: ChatMessage["id"],
+) {
   if (!activeTurnId) return null;
   for (let index = entries.length - 1; index >= 0; index -= 1) {
     const entry = entries[index]!;
+    if (
+      afterReplyId &&
+      (entry.kind === "message" || entry.kind === "message-segment") &&
+      entry.message.id === afterReplyId
+    )
+      break;
     if (entry.kind !== "work") continue;
     const work = entry.entry;
     if (work.turnId !== activeTurnId) continue;
     if (work.matesNotice || work.synaraWorkerNotice) continue;
     if (work.tone !== "tool") continue;
-    // A declined (or otherwise cancelled) step never ran: the mate is past it, thinking.
-    if (work.toolStatus === "cancelled") return null;
+    if (work.toolStatus === "cancelled" || work.toolStatus === "failed") {
+      return { work, words: null };
+    }
     const words = stepWords(work, names);
-    if (words) return words;
+    if (words) return { work, words };
   }
   return null;
+}
+
+export function latestStep(
+  entries: readonly TimelineEntry[],
+  activeTurnId: TurnId | null | undefined,
+  names?: StepNames,
+): string | null {
+  return latestToolStep(entries, activeTurnId, names)?.words ?? null;
+}
+
+export interface MateStepActivity {
+  readonly id: string;
+  readonly status: NonNullable<WorkLogEntry["toolStatus"]>;
+  readonly progress?: number | undefined;
 }
 
 /**
@@ -546,7 +566,12 @@ export function mateTyping(input: {
   readonly work: readonly WorkLogEntry[];
   readonly rows: readonly MateThreadRow[];
   readonly names?: StepNames;
-}): { readonly answering: boolean; readonly step: string | null } {
+}): {
+  readonly answering: boolean;
+  readonly step: string | null;
+  readonly activity?: MateStepActivity;
+  readonly continuing?: boolean;
+} {
   if (!input.running) return { answering: false, step: null };
   const { activeTurnId } = input;
   const streaming = replyStreaming(input.rows);
@@ -558,9 +583,25 @@ export function mateTyping(input: {
     if (!toolCall && !streaming) return { answering: false, step: null };
     if (activeTurnId != null) entries = withTurnWork(entries, input.work, activeTurnId);
   }
+  // A short update can finish streaming well before the turn ends. Never replay a
+  // previous tool or restart the initial reading sequence under that message.
+  const last = input.rows.findLast((row) => row.kind === "message");
+  const replyId =
+    activeTurnId && last?.message.role === "assistant" && last.message.turnId === activeTurnId
+      ? last.message.id
+      : undefined;
+  const tool = latestToolStep(entries, activeTurnId, input.names, replyId);
+  const work = tool?.work;
+  const answering = !streaming || workingAfterReply(entries, activeTurnId);
   return {
-    answering: !streaming || workingAfterReply(entries, activeTurnId),
-    step: latestStep(entries, activeTurnId, input.names),
+    answering,
+    ...(answering && replyId && !work ? { continuing: true } : {}),
+    step: tool?.words ?? null,
+    ...(work?.toolStatus
+      ? {
+          activity: { id: work.id, status: work.toolStatus, progress: work.liveActivity?.progress },
+        }
+      : {}),
   };
 }
 

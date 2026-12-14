@@ -143,9 +143,13 @@ export const useProjectAgentSummariesStore = create<ProjectAgentSummariesState>(
           coordinatorIcon: event.config.coordinatorIcon ?? null,
           coordinatorColor: event.config.coordinatorColor ?? null,
           coordinatorStatus:
-            previous?.coordinatorStatus && previous.coordinatorStatus !== "unconfigured"
-              ? previous.coordinatorStatus
-              : "idle",
+            event.config.pausedAt != null
+              ? "paused"
+              : previous?.coordinatorStatus &&
+                  previous.coordinatorStatus !== "unconfigured" &&
+                  previous.pausedAt == null
+                ? previous.coordinatorStatus
+                : "idle",
           revision: event.config.revision,
           pausedAt: event.config.pausedAt ?? null,
           archivedAt: event.config.archivedAt ?? null,
@@ -169,10 +173,12 @@ export const useProjectAgentSummariesStore = create<ProjectAgentSummariesState>(
           pausedAt: previous.pausedAt ?? null,
           archivedAt: previous.archivedAt ?? null,
           coordinatorStatus:
-            event.goal.status === "paused"
+            previous.pausedAt != null || event.goal.status === "paused"
               ? "paused"
               : event.goal.status === "active"
-                ? "running"
+                ? previous.coordinatorStatus === "running"
+                  ? "running"
+                  : "idle"
                 : event.goal.status === "stopped"
                   ? "stopped"
                   : previous.coordinatorStatus,
@@ -317,7 +323,8 @@ export async function loadProjectAgentSummaries(): Promise<void> {
     try {
       const requestBaseline = useProjectAgentSummariesStore.getState().summariesByProjectId;
       const result = await api.projectAgent.listSummaries({});
-      useProjectAgentSummariesStore.getState().setSummaries(result.summaries, requestBaseline);
+      if (api.projectAgent.listSummaries === readNativeApi()?.projectAgent?.listSummaries)
+        useProjectAgentSummariesStore.getState().setSummaries(result.summaries, requestBaseline);
     } catch {
       // Preserve membership and cards through a transient failure. The shared
       // visible poll (including an unfinished initial load) retries next period.

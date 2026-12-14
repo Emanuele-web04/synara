@@ -196,6 +196,10 @@ const SYNARA_GATEWAY_OWNED_TOOL_NAMES = [
   "synara_update_todo",
   // Inline visuals (inlineVisualTools.ts; available in all builds)
   "synara_show_visual",
+  // Private, thread-scoped artifacts. Publishing is exclusively an owner RPC.
+  "synara_read_website",
+  "synara_read_artifact",
+  "synara_write_artifact",
   // Canvas (canvasLibraryTools.ts; Stable and Beta with Synara Pro)
   "synara_canvas_guide",
   "synara_list_canvases",
@@ -265,6 +269,8 @@ const SYNARA_GATEWAY_OWNED_TOOL_NAMES = [
   "synara_hub_cancel_work",
   // SynMate tools (mateTools.ts; Beta, mate chats only)
   "synara_mates_list",
+  "synara_mate_workspace",
+  "synara_mate_request_pr",
   "synara_mate_delegate",
   "synara_mate_delegations",
   "synara_mate_propose",

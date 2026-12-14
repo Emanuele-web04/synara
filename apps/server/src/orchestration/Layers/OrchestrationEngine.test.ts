@@ -4418,6 +4418,134 @@ describe("OrchestrationEngine", () => {
     },
   );
 
+  it("uses persisted task state to keep a completed child with background work active", async () => {
+    const system = await createOrchestrationSystem();
+    const createdAt = now();
+    const projectId = asProjectId("archive-task-project");
+    const creatorId = ThreadId.makeUnsafe("archive-task-creator");
+    const childId = ThreadId.makeUnsafe("archive-task-child");
+    const turnId = asTurnId("archive-child-turn");
+    const modelSelection = { provider: "claudeAgent", model: "claude-opus-4-6" } as const;
+    const runtimeMode = "approval-required";
+    const dispatch = (command: OrchestrationCommand) => system.run(system.engine.dispatch(command));
+
+    try {
+      await dispatch({
+        type: "project.create",
+        commandId: CommandId.makeUnsafe("archive-task-project-create"),
+        projectId,
+        title: "Archive task project",
+        workspaceRoot: "/tmp/archive-task-project",
+        defaultModelSelection: modelSelection,
+        createdAt,
+      });
+      for (const threadId of [creatorId, childId]) {
+        await dispatch({
+          type: "thread.create",
+          commandId: CommandId.makeUnsafe(`create-${threadId}`),
+          threadId,
+          projectId,
+          title: threadId,
+          modelSelection,
+          runtimeMode,
+          interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+          branch: null,
+          worktreePath: null,
+          ...(threadId === childId
+            ? { creationSource: "synara_mcp", sourceThreadId: creatorId }
+            : {}),
+          createdAt,
+        });
+      }
+      await dispatch({
+        type: "thread.turn.start",
+        commandId: CommandId.makeUnsafe("archive-child-turn-start"),
+        threadId: childId,
+        message: {
+          messageId: asMessageId("archive-child-message"),
+          role: "user",
+          text: "Run task",
+          attachments: [],
+        },
+        runtimeMode,
+        interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+        createdAt,
+      });
+      for (const status of ["running", "ready"] as const) {
+        await dispatch({
+          type: "thread.session.set",
+          commandId: CommandId.makeUnsafe(`archive-child-${status}`),
+          threadId: childId,
+          session: {
+            threadId: childId,
+            providerName: "claudeAgent",
+            status,
+            activeTurnId: status === "running" ? turnId : null,
+            runtimeMode,
+            lastError: null,
+            updatedAt: createdAt,
+          },
+          createdAt,
+        });
+      }
+
+      // Model persisted activity no longer in the compacted command read model.
+      await system.run(system.sql`INSERT INTO projection_thread_activities
+        (activity_id, thread_id, tone, kind, summary, payload_json, sequence, created_at)
+        VALUES ('archive-background-task', ${childId}, 'info', 'task.updated', 'Background task',
+          '{"taskId":"child-task","isBackgrounded":true}', 1, ${createdAt})`);
+      const before = await system.run(system.engine.getReadModel());
+      expect(before.threads.find((thread) => thread.id === childId)).toMatchObject({
+        latestTurn: { state: "completed" },
+        activities: [],
+      });
+      const archive = (commandId: string) =>
+        dispatch({
+          type: "thread.archive",
+          commandId: CommandId.makeUnsafe(commandId),
+          threadId: creatorId,
+          includeAgentCreatedChildren: true,
+        });
+      await archive("archive-creator-while-child-busy");
+      expect(
+        (await system.run(system.engine.getReadModel())).threads.find(
+          (thread) => thread.id === childId,
+        )?.archivedAt,
+      ).toBeNull();
+
+      await dispatch({
+        type: "thread.unarchive",
+        commandId: CommandId.makeUnsafe("restore-creator"),
+        threadId: creatorId,
+      });
+      await dispatch({
+        type: "thread.activity.append",
+        commandId: CommandId.makeUnsafe("background-task-completed"),
+        threadId: childId,
+        activity: {
+          id: EventId.makeUnsafe("archive-background-task-complete"),
+          tone: "info",
+          kind: "task.completed",
+          summary: "Background task completed",
+          payload: { taskId: "child-task", status: "completed" },
+          turnId,
+          createdAt,
+        },
+        createdAt,
+      });
+      await archive("archive-creator-once-child-idle");
+      const [creator, child] = await system
+        .run(system.engine.getReadModel())
+        .then((model) =>
+          [creatorId, childId].map((id) => model.threads.find((thread) => thread.id === id)),
+        );
+      expect(creator?.archivedAt).toEqual(expect.any(String));
+      expect(child?.archivedAt).toBe(creator?.archivedAt);
+    } finally {
+      await system.dispose();
+    }
+  });
+
   it("compacts idle thread detail in commandReadModel beyond LRU cap while preserving durable replay and bind-turn", async () => {
     const system = await createOrchestrationSystem();
     const { engine } = system;

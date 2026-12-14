@@ -3,8 +3,12 @@
 // Layer: Shared app loading presentation
 
 import { SynaraLogo } from "@synara/profile-ui/logo";
+import { useRef } from "react";
 import { RouteInsetSurface } from "~/components/RouteInsetSurface";
+import { Spinner } from "~/components/ui/spinner";
 import { useTranslation } from "~/i18n";
+import { useTimelineSynchronizedAnimations } from "~/lib/animationTimelineSync";
+import { useStore } from "~/store";
 
 export function SplashScreen({
   errorMessage,
@@ -14,6 +18,10 @@ export function SplashScreen({
   onRetry?: (() => void) | null;
 }) {
   const { t } = useTranslation();
+  const threadsHydrated = useStore((state) => state.threadsHydrated);
+  const progress = useRef<HTMLSpanElement>(null);
+  // Continue the HTML splash's delay across the first React mount.
+  useTimelineSynchronizedAnimations(progress);
 
   const showRetry = Boolean(errorMessage && onRetry);
 
@@ -22,8 +30,13 @@ export function SplashScreen({
     // (under the rail layout's top band) and goes clear with whole-window glass.
     <RouteInsetSurface>
       <div className="flex min-h-0 min-w-0 flex-1 items-center justify-center">
-        <div className="flex flex-col items-center gap-5 select-none">
+        <div className="relative flex flex-col items-center gap-5 select-none">
           <SynaraLogo aria-label="Synara" className="size-24" />
+          {!threadsHydrated && !errorMessage ? (
+            <span className="app-boot-splash__progress" ref={progress}>
+              <Spinner className="size-5 text-muted-foreground motion-reduce:animate-none" />
+            </span>
+          ) : null}
 
           {errorMessage ? (
             <div className="flex max-w-sm flex-col items-center gap-3 px-6 text-center">

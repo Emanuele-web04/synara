@@ -418,6 +418,7 @@ function asPositiveFiniteNumber(value: unknown): number | undefined {
 }
 
 interface CompactModelUsage {
+  readonly costUSD?: number;
   readonly cacheReadInputTokens?: number;
   readonly cacheCreationInputTokens?: number;
   readonly inputTokens: number;
@@ -453,7 +454,11 @@ function compactTurnModelUsage(
     // Preserve reported zeroes; missing cache counters must remain unknown.
     const cacheReadInputTokens = usage.cacheReadInputTokens;
     const cacheCreationInputTokens = usage.cacheCreationInputTokens;
+    const costUSD = usage.costUSD;
     compact[model] = {
+      ...(typeof costUSD === "number" && Number.isFinite(costUSD) && costUSD >= 0
+        ? { costUSD }
+        : {}),
       inputTokens,
       outputTokens,
       totalTokens,

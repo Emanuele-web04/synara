@@ -48,6 +48,10 @@
       "types": "./src/mcpConnectors.ts",
       "import": "./src/mcpConnectors.ts"
     },
+    "./htmlFilePreview": {
+      "types": "./src/htmlFilePreview.ts",
+      "import": "./src/htmlFilePreview.ts"
+    },
     "./inlineVisual": {
       "types": "./src/inlineVisual.ts",
       "import": "./src/inlineVisual.ts"
