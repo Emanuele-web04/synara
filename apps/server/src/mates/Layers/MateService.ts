@@ -700,16 +700,21 @@ const make = Effect.gen(function* () {
   // message and the first message never gets a turn. Two hand-offs to one mate in a single turn
   // hit that window, so a mate's turn start waits until the slot clears (bounded: a start that
   // never runs must not block the mate forever).
+  const readPendingTurnStart = (threadId: ThreadId) =>
+    projectionTurns
+      .getPendingTurnStartByThreadId({ threadId })
+      .pipe(Effect.orElseSucceed(() => Option.none()));
   const awaitPendingTurnStartCleared = (threadId: ThreadId) =>
     Effect.gen(function* () {
+      let expiredMessageId: MessageId | undefined;
       for (let attempt = 0; attempt < PENDING_TURN_START_MAX_POLLS; attempt += 1) {
-        const pending = yield* projectionTurns
-          .getPendingTurnStartByThreadId({ threadId })
-          .pipe(Effect.orElseSucceed(() => Option.none()));
-        if (Option.isNone(pending)) return;
+        const pending = yield* readPendingTurnStart(threadId);
+        if (Option.isNone(pending)) return undefined;
+        expiredMessageId = pending.value.messageId;
         yield* Effect.sleep(PENDING_TURN_START_POLL_MS);
       }
       yield* Effect.logWarning("mates.turn_start.pending_slot_timeout", { threadId });
+      return expiredMessageId;
     });
 
   const dispatchTurn = (input: {
@@ -3202,52 +3207,80 @@ const make = Effect.gen(function* () {
 
   const deliverReport = (messageId: string, records: readonly MateDelegationRecord[]) =>
     Effect.gen(function* () {
-      const ids = records.map((record) => record.id).toSorted();
       const requester = records[0]!;
+      const owedRecords = Effect.forEach(records, ({ id }) => repository.getDelegation(id)).pipe(
+        Effect.map((current) =>
+          current.filter(
+            (record): record is MateDelegationRecord =>
+              record !== null && record.reportMessageId === messageId && record.reportedAt === null,
+          ),
+        ),
+      );
+      const acknowledge = Effect.suspend(() =>
+        repository.acknowledgeDelegationReport({ messageId, reportedAt: isoNow() }),
+      );
       const shell = yield* snapshotQuery.getThreadShellById(requester.fromThreadId);
       if (Option.isNone(shell)) {
         // A deleted thread can receive neither a card nor a turn.
-        yield* repository.acknowledgeDelegationReport({ messageId, reportedAt: isoNow() });
+        yield* settleLock.withPermits(1)(acknowledge);
         return;
       }
       const fromMate = yield* loadMate(requester.fromMateId);
       // A paused requester keeps the report owed: its recap turn is the only place the result
       // shows, so the report is delivered once it resumes (the sweep retries until then).
       if (fromMate?.status === "paused") return;
-      const now = isoNow();
-      const notice: MateReportNotice = {
-        messageId,
-        delegationIds: ids,
-        entries: records.map((record) => ({
-          delegationId: record.id,
-          toMateId: record.toMateId,
-          state: record.state,
-          resultSummary: record.resultSummary,
-        })),
-        createdAt: now,
-      };
-      yield* appendActivity({
-        threadId: requester.fromThreadId,
-        id: `${messageId}:card`,
-        kind: MATE_REPORT_ACTIVITY_KIND,
-        summary:
-          records.length === 1
-            ? "Delegated work finished"
-            : `${records.length} delegations finished`,
-        payload: notice,
-      });
-      // A removed requester keeps the report card but is not woken.
-      if (fromMate) {
-        const entries = yield* reportFor(records);
-        yield* awaitPendingTurnStartCleared(requester.fromThreadId);
-        yield* dispatchTurn({
-          threadId: requester.fromThreadId,
-          commandId: `${messageId}:start`,
-          messageId,
-          text: renderDelegationReport(entries),
-        });
-      }
-      yield* repository.acknowledgeDelegationReport({ messageId, reportedAt: isoNow() });
+      const posted = yield* settleLock.withPermits(1)(
+        Effect.gen(function* () {
+          const owed = yield* owedRecords;
+          if (owed.length === 0) return [];
+          const notice: MateReportNotice = {
+            messageId,
+            delegationIds: owed.map((record) => record.id).toSorted(),
+            entries: owed.map((record) => ({
+              delegationId: record.id,
+              toMateId: record.toMateId,
+              state: record.state,
+              resultSummary: record.resultSummary,
+            })),
+            createdAt: isoNow(),
+          };
+          yield* appendActivity({
+            threadId: requester.fromThreadId,
+            id: `${messageId}:card`,
+            kind: MATE_REPORT_ACTIVITY_KIND,
+            summary:
+              owed.length === 1 ? "Delegated work finished" : `${owed.length} delegations finished`,
+            payload: notice,
+          });
+          // A removed requester keeps the card without starting a turn.
+          if (!fromMate) {
+            yield* acknowledge;
+            return [];
+          }
+          return owed;
+        }),
+      );
+      if (posted.length === 0) return;
+      const entries = yield* reportFor(posted);
+      const expiredMessageId = yield* awaitPendingTurnStartCleared(requester.fromThreadId);
+      yield* settleLock.withPermits(1)(
+        Effect.gen(function* () {
+          // Stop can suppress reports while preparation or the pending-turn wait runs.
+          const owed = yield* owedRecords;
+          if (owed.length === 0) return;
+          const pending = yield* readPendingTurnStart(requester.fromThreadId);
+          // Another sweep may have taken the slot after our wait. Leave the report owed.
+          if (Option.isSome(pending) && pending.value.messageId !== expiredMessageId) return;
+          const ids = new Set(owed.map((record) => record.id));
+          yield* dispatchTurn({
+            threadId: requester.fromThreadId,
+            commandId: `${messageId}:start`,
+            messageId,
+            text: renderDelegationReport(entries.filter((entry) => ids.has(entry.delegationId))),
+          });
+          yield* acknowledge;
+        }),
+      );
     }).pipe(
       // Accepted commands are idempotent. Until acknowledgement, the next sweep can retry.
       Effect.catch((error) =>
@@ -4481,34 +4514,12 @@ const make = Effect.gen(function* () {
       }
       const activeDelegations = yield* requireActiveDelegations();
       for (const record of activeDelegations) {
-        if (record.settledAt !== null) {
-          // Suppress already-settled-but-unreported delegations so the next sweep cannot wake
-          // the requester right after Stop all.
-          if (
-            record.reportedAt === null &&
-            (only === null || record.toMateId === only || record.fromMateId === only)
-          ) {
-            yield* settleLock
-              .withPermits(1)(
-                Effect.gen(function* () {
-                  const latest = yield* repository
-                    .getDelegation(record.id)
-                    .pipe(Effect.orElseSucceed(() => null));
-                  if (!latest || latest.reportedAt !== null) return;
-                  const now = isoNow();
-                  yield* repository
-                    .saveDelegation({ ...latest, reportedAt: now, updatedAt: now })
-                    .pipe(Effect.catch(() => Effect.void));
-                }),
-              )
-              .pipe(Effect.catch(() => Effect.void));
-          }
+        const stopsTarget = only === null || record.toMateId === only;
+        if (
+          (!stopsTarget && record.fromMateId !== only) ||
+          cancelledDelegationIds.includes(record.id)
+        )
           continue;
-        }
-        // One mate stops the work handed to it; what it handed to others keeps going. Stop all
-        // ends everything, so it may follow each hand-off down its chain.
-        if (only !== null && record.toMateId !== only) continue;
-        if (cancelledDelegationIds.includes(record.id)) continue;
         const ended = new Set<string>();
         yield* settleLock
           .withPermits(1)(
@@ -4516,7 +4527,17 @@ const make = Effect.gen(function* () {
               const latest = yield* repository
                 .getDelegation(record.id)
                 .pipe(Effect.mapError(toServiceError("Could not load the delegation.")));
-              if (!latest || MATE_DELEGATION_TERMINAL_STATES.has(latest.state)) return;
+              if (!latest) return;
+              // A sweep may have settled this hand-off since the initial read.
+              if (latest.settledAt !== null) {
+                if (latest.reportedAt === null) {
+                  const now = isoNow();
+                  yield* repository.saveDelegation({ ...latest, reportedAt: now, updatedAt: now });
+                }
+                return;
+              }
+              // One mate stops work it received. Global Stop can also follow the delegation chain.
+              if (!stopsTarget || MATE_DELEGATION_TERMINAL_STATES.has(latest.state)) return;
               yield* endDelegation(latest, { state: "cancelled" }, ended, {
                 cascade: only === null,
               });

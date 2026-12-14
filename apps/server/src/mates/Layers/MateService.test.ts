@@ -1749,6 +1749,38 @@ it.effect("stopAll suppresses already-settled-but-unreported delegations", () =>
   }).pipe(Effect.provide(makeLayer(world)));
 });
 
+it.effect("Stop all prevents a report waiting for a turn slot from waking its requester", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* seed;
+    userTurn(world);
+    const mates = yield* MateService;
+    const repository = yield* MateRepository;
+    const delegation = yield* mates.delegate({
+      caller: yield* mainCaller(mates),
+      targetMateId: FRONTEND.projectId,
+      brief: "Add multiply()",
+      requestId: "multiply",
+    });
+    putTurn(world, FRONTEND.threadId, "turn-frontend", delegationMessage(delegation.id), "Done.");
+    world.pendingStarts.set(MAIN.threadId, "earlier-start");
+
+    const sweep = yield* Effect.forkChild(mates.evaluateDelegations({}));
+    yield* TestClock.adjust("200 millis");
+    const claimed = yield* repository.getDelegation(delegation.id);
+    assert.isString(claimed?.reportMessageId);
+    assert.isNull(claimed?.reportedAt);
+    assert.lengthOf(reportsTo(world, MAIN.threadId), 0);
+    yield* within(2_000, mates.stopAll({}));
+    assert.isString((yield* repository.getDelegation(delegation.id))?.reportedAt);
+
+    world.pendingStarts.delete(MAIN.threadId);
+    yield* TestClock.adjust("200 millis");
+    yield* Fiber.join(sweep);
+    assert.lengthOf(reportsTo(world, MAIN.threadId), 0);
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
 it.effect("proposing the same mate again after Not now creates a fresh answerable card", () => {
   const world = makeWorld();
   return Effect.gen(function* () {
