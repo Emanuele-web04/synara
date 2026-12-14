@@ -221,12 +221,12 @@ function SubagentRunRowView({
           </Button>
         ) : null}
         {live && onStop ? (
-          // The model holds the row's end; Stop reveals on hover or keyboard focus.
+          // Stop is visible on touch and reveals on hover or keyboard focus.
           <Button
             type="button"
             variant="ghost"
             size="icon-xs"
-            className="shrink-0 opacity-0 transition-opacity group-hover/subagent-row:opacity-100 group-focus-within/subagent-row:opacity-100 focus-visible:opacity-100"
+            className="shrink-0 opacity-0 transition-opacity group-hover/subagent-row:opacity-100 group-focus-within/subagent-row:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"
             onClick={() => void onStop(row.item)}
             aria-label={t("chat:stop2", { value0: row.item.primaryLabel })}
             title={t("chat:stop")}

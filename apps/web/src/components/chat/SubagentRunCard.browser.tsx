@@ -91,7 +91,8 @@ afterEach(async () => {
 });
 
 it("ends each row with its model and effort, keeps row controls reachable, and nested rows collapsed until expanded", async () => {
-  const value = context();
+  const onStop = vi.fn();
+  const value = context({ onStop });
   const screen = await render(
     <div style={{ width: 850 }}>
       <SubagentRunContext.Provider value={value}>
@@ -127,6 +128,14 @@ it("ends each row with its model and effort, keeps row controls reachable, and n
   await vi.waitFor(() => expect(getComputedStyle(message.element()).opacity).toBe("1"));
   await userEvent.keyboard("{Enter}");
   expect(value.onOpenThread).toHaveBeenCalledWith(outer);
+  await userEvent.tab();
+  expect(document.activeElement).toBe(stop.element());
+  await vi.waitFor(() => expect(getComputedStyle(stop.element()).opacity).toBe("1"));
+  await userEvent.keyboard("{Enter}");
+  expect(onStop).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ providerThreadId: "outer" }),
+  );
+  onStop.mockClear();
   await screen.getByRole("button", { name: "launched 1 subagent" }).click();
   await expect.element(screen.getByText("Inner count", { exact: true })).toBeVisible();
   expect(
