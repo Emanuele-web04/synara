@@ -1,29 +1,22 @@
-// FILE: PointAskPanel.tsx
-// Purpose: The Point and ask panel, drawn by the pointer in its own window (PointAskCoordinator
-//          portals it there). First a one-line ask bar under what the pointer is on; once asked,
-//          a small SynMate chat: the question with where it was asked, SynMate's replies in its
-//          own bubbles, its typing row and step words, and a line to reply on. Everything else
-//          SynMate does (tasks, cards) stays in Synara, one click away.
-//          No tooltips, menus or popovers here: those portal into the main window's document.
-// Layer: SynMate surface (desktop, macOS)
-// Exports: PointAskPanel, PointAskCaptureState
-
+// The ask and the reply share one editor. An @mate pick addresses one
+// thread directly. The recipient remains visible even with a nonempty draft.
+import { POPOVER_ENTER_MOTION_CLASS } from "~/lib/disclosureMotion";
+import { PointAskComposer } from "./PointAskComposer";
 import type { DesktopAppSnapCapture, Mate, MessageId } from "@synara/contracts";
-import { useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 
 import { useAppSettings } from "~/appSettings";
-import { COMPOSER_ACTION_CIRCLE_CLASS_NAME } from "~/components/chat/composerPickerStyles";
 import { MateFace, mateMood } from "~/components/mates/MateFace";
 import { MateBubble } from "~/components/mates/thread/MateBubble";
 import { Typing } from "~/components/mates/thread/Typing";
 import { useMateThread } from "~/components/mates/thread/useMateThread";
 import { Button } from "~/components/ui/button";
 import { useTranslation } from "~/i18n";
-import { ArrowUpRightIcon, ComposerSendArrowIcon, XIcon } from "~/lib/icons";
-import { orderedMates } from "~/mates/matesState.logic";
+import { ArrowUpRightIcon, MinusIcon, XIcon } from "~/lib/icons";
+import { orderedMates, mateById } from "~/mates/matesState.logic";
 import { useMatesStore } from "~/mates/matesStore";
 
-import { askSynMate } from "./askSynMate";
+import { askSynMate, type PointAskDraft } from "./askSynMate";
 import { pointAskSource, rowsAnsweringPointAsk, type PointAskSource } from "./pointAsk.logic";
 import "./pointAsk.css";
 
@@ -100,74 +93,6 @@ function SourceLine({
   );
 }
 
-function AskLine({
-  placeholder,
-  disabled,
-  holdSend = false,
-  leading,
-  onAsk,
-  inputRef,
-}: {
-  readonly placeholder: string;
-  readonly disabled: boolean;
-  /** Typing goes on, sending waits (the screenshot is still being taken). */
-  readonly holdSend?: boolean;
-  readonly leading?: ReactNode;
-  /** Resolves false when the question did not go; the words stay to try again. */
-  readonly onAsk: (question: string) => Promise<boolean>;
-  readonly inputRef: React.RefObject<HTMLInputElement | null>;
-}) {
-  const { t } = useTranslation();
-  const [question, setQuestion] = useState("");
-  const [sending, setSending] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const canSend = !disabled && !holdSend && !sending && question.trim().length > 0;
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!canSend) return;
-    setSending(true);
-    setFailed(false);
-    const sent = await onAsk(question).catch(() => false);
-    setSending(false);
-    if (sent) setQuestion("");
-    else setFailed(true);
-  };
-  return (
-    <>
-      {failed ? (
-        <p className="point-ask__source" data-state="failed" role="alert">
-          {t("mates:pointAsk_sendFailed")}
-        </p>
-      ) : null}
-      <form className="point-ask__line" onSubmit={submit}>
-        {leading}
-        <input
-          ref={inputRef}
-          className="point-ask__input"
-          value={question}
-          placeholder={placeholder}
-          aria-label={placeholder}
-          disabled={disabled}
-          onChange={(event) => setQuestion(event.target.value)}
-          autoComplete="off"
-          spellCheck
-        />
-        {/* The composer's own send button. */}
-        <Button
-          type="submit"
-          variant="prominent"
-          size="icon-xs"
-          className={COMPOSER_ACTION_CIRCLE_CLASS_NAME}
-          aria-label={t("mates:pointAsk_send")}
-          disabled={!canSend}
-        >
-          <ComposerSendArrowIcon aria-hidden className="size-5 shrink-0 translate-y-px" />
-        </Button>
-      </form>
-    </>
-  );
-}
-
 function UserAsk({
   text,
   source,
@@ -194,68 +119,43 @@ function Conversation({
   mate,
   sent,
   capture,
-  inputRef,
-  onAsk,
   onOpenSynara,
-  onClose,
 }: {
   readonly mate: Mate;
   readonly sent: SentAsk;
   readonly capture: PointAskCaptureState;
-  readonly inputRef: React.RefObject<HTMLInputElement | null>;
-  readonly onAsk: (question: string) => Promise<boolean>;
   readonly onOpenSynara: () => void;
-  readonly onClose: () => void;
 }) {
   const { t } = useTranslation();
-  // Until the ask's own message reaches the thread, SynMate is about to answer it.
+  // Until the ask's own message reaches the thread, the mate is about to answer it.
   const [arrived, setArrived] = useState(false);
   const thread = useMateThread(mate, !arrived);
   const rows = rowsAnsweringPointAsk(thread.rows, sent.messageId);
   if (rows !== null && !arrived) setArrived(true);
   const log = useRef<HTMLDivElement>(null);
+  const following = useRef(true);
   const messages = (rows ?? []).filter((row) => row.kind === "message");
-  // SynMate's other work (tasks it started, cards) lives in Synara.
+  // The mate's other work (tasks it started, cards) lives in Synara.
   const more = (rows?.length ?? 0) > messages.length;
   const source = capture.status === "ready" ? pointAskSource(capture.capture) : null;
 
   // Follow the newest words.
   useLayoutEffect(() => {
     const element = log.current;
-    if (element) element.scrollTop = element.scrollHeight;
+    if (element && following.current) element.scrollTop = element.scrollHeight;
   });
 
   return (
     <>
-      <header className="point-ask__head">
-        <MateFace
-          mate={mate}
-          size="pill"
-          mood={thread.answering ? "working" : mateMood(mate.status)}
-        />
-        <span className="point-ask__name">{mate.name}</span>
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          shape="capsule"
-          aria-label={t("mates:pointAsk_openInSynara")}
-          title={t("mates:pointAsk_openInSynara")}
-          onClick={onOpenSynara}
-        >
-          <ArrowUpRightIcon aria-hidden className="size-4" />
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          shape="capsule"
-          aria-label={t("mates:pointAsk_close")}
-          title={t("mates:pointAsk_close")}
-          onClick={onClose}
-        >
-          <XIcon aria-hidden className="size-4" />
-        </Button>
-      </header>
-      <div className="point-ask__log" ref={log} aria-live="polite">
+      <div
+        className="point-ask__log"
+        ref={log}
+        aria-live="polite"
+        onScroll={(event) => {
+          const log = event.currentTarget;
+          following.current = log.scrollHeight - log.clientHeight - log.scrollTop < 2;
+        }}
+      >
         {rows === null ? <UserAsk text={sent.question} source={source} /> : null}
         {messages.map((row) => {
           const first = row.message.id === sent.messageId;
@@ -287,12 +187,6 @@ function Conversation({
           </button>
         ) : null}
       </div>
-      <AskLine
-        placeholder={t("mates:pointAsk_replyPlaceholder", { name: mate.name })}
-        disabled={false}
-        onAsk={onAsk}
-        inputRef={inputRef}
-      />
     </>
   );
 }
@@ -303,69 +197,172 @@ export function PointAskPanel({
   onOpenSynara,
   onClose,
   onAsked,
+  mode,
+  onHide,
+  onPeek,
+  onShow,
 }: {
   readonly capture: PointAskCaptureState;
-  readonly inputRef: React.RefObject<HTMLInputElement | null>;
-  readonly onOpenSynara: () => void;
+  readonly inputRef: RefObject<HTMLInputElement | null>;
+  readonly onOpenSynara: (mate: Mate) => void;
   readonly onClose: () => void;
-  /** The first question went: the panel now stays until it is closed. */
   readonly onAsked: () => void;
+  readonly mode: "open" | "tucking" | "hidden" | "peek";
+  readonly onHide: () => void;
+  readonly onPeek: () => void;
+  readonly onShow: () => void;
 }) {
   const { t } = useTranslation();
   const { settings } = useAppSettings();
   const ready = useMatesStore((store) => store.status === "ready");
-  const mate = useMatesStore((store) => orderedMates(store.data.mates).main);
+  const mates = useMatesStore((store) => store.data.mates);
+  const [recipientId, setRecipientId] = useState(settings.pointAskMateId);
   const [sent, setSent] = useState<SentAsk | null>(null);
-  const name = mate?.name ?? t("mates:pointAsk_defaultName");
-
-  const ask = async (question: string): Promise<boolean> => {
-    if (!mate) return false;
-    // Follow-ups are about the same spot; only the first question carries the screenshot.
+  const main = orderedMates(mates).main;
+  // Never silently forward a screenshot to a different mate if this one disappears.
+  const mate = recipientId === null ? main : mateById({ mates }, recipientId);
+  const name =
+    mate?.name ?? (recipientId ? t("mates:pointAsk_missing") : t("mates:pointAsk_defaultName"));
+  const ask = async (draft: PointAskDraft) => {
+    if (!mate || !ready) return false;
     const messageId = await askSynMate({
+      ...draft,
       mate,
-      question,
-      capture: sent === null && capture.status === "ready" ? capture.capture : null,
       settings,
+      capture: !sent && capture.status === "ready" ? capture.capture : null,
     });
-    if (messageId === null) return false;
-    if (sent === null) {
-      setSent({ question: question.trim(), messageId });
+    if (!messageId) return false;
+    if (!sent) {
+      setSent({ question: draft.question.trim(), messageId });
       onAsked();
     }
     return true;
   };
 
-  if (sent && mate) {
-    return (
-      <Conversation
-        mate={mate}
-        sent={sent}
-        capture={capture}
-        inputRef={inputRef}
-        onAsk={ask}
-        onOpenSynara={onOpenSynara}
-        onClose={onClose}
-      />
-    );
-  }
-  const available = ready && mate !== null;
+  const editorMate = mate ?? main;
   return (
     <>
-      <SourceLine capture={capture} mateName={name} />
-      <AskLine
-        placeholder={
-          available
-            ? t("mates:pointAsk_placeholder", { name })
-            : t("mates:pointAsk_unavailable", { name })
-        }
-        disabled={!available}
-        holdSend={capture.status === "pending"}
-        leading={
-          <MateFace mate={mate} size="pill" mood={mate ? mateMood(mate.status) : undefined} />
-        }
-        onAsk={ask}
-        inputRef={inputRef}
-      />
+      {mode !== "open" ? (
+        <button
+          type="button"
+          className="point-ask__handle"
+          aria-label={t("mates:pointAsk_show", { name })}
+          onMouseEnter={onPeek}
+          onClick={onShow}
+          style={
+            { "--lens-tint": mate?.mascot.color ?? "var(--foreground)" } as React.CSSProperties
+          }
+          onPointerMove={(event) => {
+            const handle = event.currentTarget;
+            const rect = handle.getBoundingClientRect();
+            handle.style.setProperty(
+              "--look-x",
+              String((event.clientX - rect.left) / rect.width - 0.5),
+            );
+            handle.style.setProperty(
+              "--look-y",
+              String((event.clientY - rect.top) / rect.height - 0.5),
+            );
+          }}
+        >
+          <span className="point-ask__lens">
+            <MateFace mate={mate} size={38} mood={mateMood(mate?.status)} />
+          </span>
+        </button>
+      ) : null}
+      <div
+        className={"point-ask__card " + POPOVER_ENTER_MOTION_CLASS}
+        hidden={mode === "hidden"}
+        inert={mode === "tucking"}
+      >
+        <header className="point-ask__head drag-region">
+          {sent ? (
+            <>
+              <MateFace mate={mate} size="pill" mood={mateMood(mate?.status)} />
+              <span className="point-ask__name">{name}</span>
+            </>
+          ) : (
+            <SourceLine capture={capture} mateName={name} />
+          )}
+          {sent && mate ? (
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              shape="capsule"
+              aria-label={t("mates:pointAsk_openInSynara")}
+              title={t("mates:pointAsk_openInSynara")}
+              onClick={() => onOpenSynara(mate)}
+            >
+              <ArrowUpRightIcon aria-hidden className="size-4" />
+            </Button>
+          ) : null}
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            shape="capsule"
+            aria-label={t("mates:pointAsk_hide")}
+            title={t("mates:pointAsk_hide")}
+            onClick={onHide}
+          >
+            <MinusIcon aria-hidden className="size-4" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            shape="capsule"
+            aria-label={t("mates:pointAsk_close")}
+            title={t("mates:pointAsk_close")}
+            onClick={onClose}
+          >
+            <XIcon aria-hidden className="size-4" />
+          </Button>
+        </header>
+        {sent && mate ? (
+          <Conversation
+            mate={mate}
+            sent={sent}
+            capture={capture}
+            onOpenSynara={() => onOpenSynara(mate)}
+          />
+        ) : null}
+        {editorMate ? (
+          <PointAskComposer
+            mate={editorMate}
+            leading={
+              sent || !mate ? null : (
+                <>
+                  <MateFace mate={mate} size="pill" mood={mateMood(mate.status)} />
+                  {mate.kind !== "main" ? (
+                    <span className="point-ask__recipient" title={name}>
+                      @{name}
+                    </span>
+                  ) : null}
+                </>
+              )
+            }
+            inputRef={inputRef}
+            placeholder={
+              !mate
+                ? name
+                : sent
+                  ? t("mates:pointAsk_replyPlaceholder", { name })
+                  : mate.kind === "main"
+                    ? t("mates:pointAsk_placeholder", { name })
+                    : t("mates:pointAsk_addressedPlaceholder")
+            }
+            holdSend={!ready || !mate || capture.status === "pending"}
+            onAsk={ask}
+            onSelectMate={(next) => {
+              if (next.id !== mate?.id) {
+                setRecipientId(next.id);
+                setSent(null);
+              }
+            }}
+          />
+        ) : (
+          <p className="point-ask__source">{t("mates:pointAsk_unavailable", { name })}</p>
+        )}
+      </div>
     </>
   );
 }

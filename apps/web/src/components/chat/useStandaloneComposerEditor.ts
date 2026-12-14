@@ -1,7 +1,7 @@
-// FILE: useKanbanTaskComposerEditor.ts
-// Purpose: Handles kanban task composer insertion, cursor, and menu key behavior.
-// Layer: Kanban UI hook
-// Exports: useKanbanTaskComposerEditor
+// FILE: useStandaloneComposerEditor.ts
+// Purpose: Handles standalone composer insertion, cursor, and menu key behavior.
+// Layer: Chat UI hook shared by Kanban and Point and ask
+// Exports: useStandaloneComposerEditor
 
 import type {
   ModelSlug,
@@ -10,11 +10,10 @@ import type {
   ProviderKind,
   ProviderMentionReference,
   ProviderSkillReference,
-  ThreadId,
+  Mate,
 } from "@synara/contracts";
 import { type Dispatch, type MutableRefObject, type RefObject, type SetStateAction } from "react";
 
-import type { ComposerPromptEditorHandle } from "~/components/ComposerPromptEditor";
 import type { ComposerCommandItem } from "~/components/chat/ComposerCommandMenu";
 import type { ComposerLocalDirectoryMenuHandle } from "~/components/chat/ComposerLocalDirectoryMenu";
 import {
@@ -39,12 +38,14 @@ import {
   terminalContextIdListsEqual,
   type TerminalContextDraft,
 } from "~/lib/terminalContext";
-import { useComposerDraftStore } from "../../composerDraftStore";
 
-interface UseKanbanTaskComposerEditorInput {
+interface UseStandaloneComposerEditorInput {
   readonly promptRef: MutableRefObject<string>;
   readonly setPrompt: (nextPrompt: string) => void;
-  readonly composerEditorRef: RefObject<ComposerPromptEditorHandle | null>;
+  readonly readSnapshot: () =>
+    | { value: string; cursor: number; expandedCursor: number }
+    | undefined;
+  readonly scheduleFocusAt: (cursor?: number) => void;
   readonly localDirectoryMenuRef: RefObject<ComposerLocalDirectoryMenuHandle | null>;
   readonly composerCursor: number;
   readonly setComposerCursor: Dispatch<SetStateAction<number>>;
@@ -58,22 +59,27 @@ interface UseKanbanTaskComposerEditorInput {
   readonly composerTerminalContexts: readonly TerminalContextDraft[];
   readonly composerSkills: readonly ProviderSkillReference[];
   readonly composerMentions: readonly ProviderMentionReference[];
-  readonly scratchThreadId: ThreadId;
+  readonly setSkills: (skills: ProviderSkillReference[]) => void;
+  readonly setMentions: (mentions: ProviderMentionReference[]) => void;
+  readonly setTerminalContexts?: (contexts: TerminalContextDraft[]) => void;
+  readonly onSelectMate?: (mate: Mate) => void;
+  readonly onClear?: () => void;
   readonly selectedProvider: ProviderKind;
-  readonly handleProviderModelChange: (
+  readonly handleProviderModelChange?: (
     provider: ProviderKind,
     model: ModelSlug,
     instanceId?: ProviderInstanceId,
   ) => void;
-  readonly setInteractionMode: Dispatch<SetStateAction<ProviderInteractionMode>>;
+  readonly setInteractionMode?: Dispatch<SetStateAction<ProviderInteractionMode>>;
   readonly onCreate: () => void;
 }
 
-export function useKanbanTaskComposerEditor(input: UseKanbanTaskComposerEditorInput) {
+export function useStandaloneComposerEditor(input: UseStandaloneComposerEditorInput) {
   const {
     promptRef,
     setPrompt,
-    composerEditorRef,
+    readSnapshot,
+    scheduleFocusAt,
     localDirectoryMenuRef,
     composerCursor,
     setComposerCursor,
@@ -87,18 +93,18 @@ export function useKanbanTaskComposerEditor(input: UseKanbanTaskComposerEditorIn
     composerTerminalContexts,
     composerSkills,
     composerMentions,
-    scratchThreadId,
+    setSkills,
+    setMentions,
+    setTerminalContexts,
+    onSelectMate,
+    onClear,
     selectedProvider,
     handleProviderModelChange,
     setInteractionMode,
     onCreate,
   } = input;
 
-  const scheduleComposerFocus = () => {
-    window.requestAnimationFrame(() => {
-      composerEditorRef.current?.focusAtEnd();
-    });
-  };
+  const scheduleComposerFocus = () => scheduleFocusAt();
 
   const applyPromptReplacement = (
     rangeStart: number,
@@ -126,14 +132,12 @@ export function useKanbanTaskComposerEditor(input: UseKanbanTaskComposerEditorIn
     setComposerTrigger(
       detectComposerTrigger(next.text, expandCollapsedComposerCursor(next.text, nextCursor)),
     );
-    window.requestAnimationFrame(() => {
-      composerEditorRef.current?.focusAt(nextCursor);
-    });
+    scheduleFocusAt(nextCursor);
     return nextCursor;
   };
 
   const readComposerSnapshot = () => {
-    const editorSnapshot = composerEditorRef.current?.readSnapshot();
+    const editorSnapshot = readSnapshot();
     if (editorSnapshot) {
       return editorSnapshot;
     }
@@ -230,6 +234,15 @@ export function useKanbanTaskComposerEditor(input: UseKanbanTaskComposerEditorIn
   const onSelectComposerItem = (item: ComposerCommandItem) => {
     const { snapshot, trigger } = resolveActiveComposerTrigger();
     if (!trigger) return;
+    if (item.type === "recipient" && onSelectMate) {
+      applyComposerTriggerReplacement({
+        snapshot,
+        trigger,
+        base: "",
+        onApplied: () => onSelectMate(item.mate),
+      });
+      return;
+    }
     if (item.type === "path") {
       applyComposerTriggerReplacement({
         snapshot,
@@ -260,15 +273,13 @@ export function useKanbanTaskComposerEditor(input: UseKanbanTaskComposerEditorIn
             (skill) => skill.name === nextSkill.name && skill.path === nextSkill.path,
           );
           if (!exists) {
-            useComposerDraftStore
-              .getState()
-              .setSkills(scratchThreadId, [...composerSkills, nextSkill]);
+            setSkills([...composerSkills, nextSkill]);
           }
         },
       });
       return;
     }
-    if (item.type === "plugin" || item.type === "thread") {
+    if (item.type === "plugin" || item.type === "thread" || item.type === "connector") {
       applyComposerTriggerReplacement({
         snapshot,
         trigger,
@@ -277,14 +288,12 @@ export function useKanbanTaskComposerEditor(input: UseKanbanTaskComposerEditorIn
           const nextWithoutSameName = composerMentions.filter(
             (mention) => mention.name !== item.mention.name,
           );
-          useComposerDraftStore
-            .getState()
-            .setMentions(scratchThreadId, [...nextWithoutSameName, item.mention]);
+          setMentions([...nextWithoutSameName, item.mention]);
         },
       });
       return;
     }
-    if (item.type === "model") {
+    if (item.type === "model" && handleProviderModelChange) {
       handleProviderModelChange(item.provider, item.model, item.instanceId);
       applyComposerTriggerReplacement({ snapshot, trigger, base: "" });
       return;
@@ -298,9 +307,9 @@ export function useKanbanTaskComposerEditor(input: UseKanbanTaskComposerEditorIn
       });
       return;
     }
-    if (item.type === "slash-command") {
+    if (item.type === "slash-command" && setInteractionMode) {
       if (item.command === "clear") {
-        useComposerDraftStore.getState().clearComposerContent(scratchThreadId);
+        onClear?.();
         setComposerCursor(0);
         setComposerTrigger(null);
         return;
@@ -322,12 +331,9 @@ export function useKanbanTaskComposerEditor(input: UseKanbanTaskComposerEditorIn
     promptRef.current = nextPrompt;
     setPrompt(nextPrompt);
     if (!terminalContextIdListsEqual(composerTerminalContexts, terminalContextIds)) {
-      useComposerDraftStore
-        .getState()
-        .setTerminalContexts(
-          scratchThreadId,
-          syncTerminalContextsByIds(composerTerminalContexts, terminalContextIds),
-        );
+      setTerminalContexts?.(
+        syncTerminalContextsByIds(composerTerminalContexts, terminalContextIds),
+      );
     }
     setComposerCursor(nextCursor);
     setComposerTrigger(
@@ -351,10 +357,12 @@ export function useKanbanTaskComposerEditor(input: UseKanbanTaskComposerEditorIn
 
   const onComposerCommandKey = (key: ComposerCommandKey, event: KeyboardEvent) => {
     if (key === "Tab" && event.shiftKey) {
+      if (!setInteractionMode) return false;
       setInteractionMode((current) => (current === "plan" ? "default" : "plan"));
       return true;
     }
 
+    if (event.isComposing) return false;
     const { trigger } = resolveActiveComposerTrigger();
     const menuIsActive = trigger !== null;
 

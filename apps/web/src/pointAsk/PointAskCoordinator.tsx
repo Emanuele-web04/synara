@@ -1,15 +1,10 @@
-// FILE: PointAskCoordinator.tsx
-// Purpose: Point and ask SynMate in the main window's renderer (desktop, macOS, Mates on): turns
-//          the desktop shortcut on while the setting is, and for each ask opens the panel's
-//          window, portals PointAskPanel into it, reports its height (the desktop app places it
-//          by the pointer), and closes it on Escape, on a click away before anything was asked,
-//          or from its own buttons. The desktop status (shortcut taken or not) feeds Settings.
-// Layer: Root coordinator (mounted once)
-// Exports: PointAskCoordinator, usePointAskStatus
-
-import type { DesktopPointAskEvent, DesktopPointAskState } from "@synara/contracts";
-import { pointAskFrameName } from "@synara/shared/pointAsk";
-import { useNavigate } from "@tanstack/react-router";
+// One local shortcut and one portal. Tucking the panel away keeps the same
+// editor, screenshot, message subscription and draft alive.
+import type { DesktopPointAskEvent, DesktopPointAskState, Mate } from "@synara/contracts";
+import { useOpenMate } from "~/components/mates/matesNav";
+import { useMediaQuery } from "~/hooks/useMediaQuery";
+import { DISCLOSURE_POP_CLOSE_MS, DISCLOSURE_POP_OPEN_MS } from "~/lib/disclosureMotion";
+import { POINT_ASK_HANDLE, pointAskFrameName } from "@synara/shared/pointAsk";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { create } from "zustand";
@@ -41,7 +36,7 @@ export function PointAskCoordinator() {
 type PointAskBridge = NonNullable<NonNullable<typeof window.desktopBridge>["pointAsk"]>;
 
 function LocalPointAsk({ bridge }: { readonly bridge: PointAskBridge }) {
-  const navigate = useNavigate();
+  const openMate = useOpenMate();
   const { settings } = useAppSettings();
   const enabled = settings.matesPointAndAsk;
   const [ask, setAsk] = useState<Ask | null>(null);
@@ -57,7 +52,7 @@ function LocalPointAsk({ bridge }: { readonly bridge: PointAskBridge }) {
   useEffect(() => {
     let live = true;
     bridge
-      .setEnabled(enabled)
+      .setEnabled(enabled, settings.pointAskShortcut)
       .then((state) => {
         if (live) usePointAskStatus.setState({ state });
       })
@@ -65,7 +60,7 @@ function LocalPointAsk({ bridge }: { readonly bridge: PointAskBridge }) {
     return () => {
       live = false;
     };
-  }, [bridge, enabled]);
+  }, [bridge, enabled, settings.pointAskShortcut]);
 
   const onEvent = useEffectEvent((event: DesktopPointAskEvent) => {
     if (event.type === "opened") {
@@ -100,8 +95,9 @@ function LocalPointAsk({ bridge }: { readonly bridge: PointAskBridge }) {
       onEnded={() => {
         if (current.current?.requestId === ask.requestId) show(null);
       }}
-      onOpenSynara={() => {
-        void navigate({ to: "/mates", search: {} });
+      edge={settings.pointAskEdge}
+      onOpenSynara={(mate) => {
+        openMate(mate);
         void bridge.openSynara();
       }}
     />
@@ -112,33 +108,78 @@ function AskWindow({
   ask,
   bridge,
   onEnded,
+  edge,
   onOpenSynara,
 }: {
   readonly ask: Ask;
   readonly bridge: PointAskBridge;
   readonly onEnded: () => void;
-  readonly onOpenSynara: () => void;
+  readonly edge: "left" | "right";
+  readonly onOpenSynara: (mate: Mate) => void;
 }) {
   const { requestId, view } = ask;
   const frame = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
-  const asked = useRef(false);
-  const shownHeight = useRef(0);
+  // A departing preview keeps its narrower layout until the card disappears.
+  const [phase, setPhase] = useState<"open" | "tucking" | "hidden" | "peek" | "retracting">("open");
+  const mode = phase === "retracting" ? "tucking" : phase;
+  const hidden = mode === "hidden";
+  const reduced = useMediaQuery("(prefers-reduced-motion: reduce)");
+  const tuck = () => setPhase(reduced ? "hidden" : "tucking");
+  // Keep the full native surface until the card has folded into the handle.
+  useEffect(() => {
+    if (mode !== "tucking") return;
+    const timer = view.window.setTimeout(() => setPhase("hidden"), DISCLOSURE_POP_CLOSE_MS);
+    return () => view.window.clearTimeout(timer);
+  }, [mode, view]);
+  const leaveTimer = useRef<number | null>(null);
+  const cancelLeave = () => {
+    if (leaveTimer.current !== null) view.window.clearTimeout(leaveTimer.current);
+    leaveTimer.current = null;
+  };
+  const pinned = useRef(false);
+  const pin = () => {
+    cancelLeave();
+    pinned.current = true;
+    setPhase("open");
+    view.window.requestAnimationFrame(() => {
+      if (view.window.document.activeElement === view.window.document.body) input.current?.focus();
+    });
+  };
+  const shown = useRef<{ height: number; mode: typeof mode; edge: typeof edge } | null>(null);
 
   // Size the window to the card after every change; the first report shows it.
   const present = useEffectEvent(() => {
     const element = frame.current;
     if (!element) return;
     const height = Math.ceil(element.getBoundingClientRect().height);
-    if (height === shownHeight.current) return;
-    const first = shownHeight.current === 0;
-    shownHeight.current = height;
-    void bridge.present({ requestId, height }).then(() => {
-      if (first) input.current?.focus();
-    });
+    const first = !shown.current;
+    if (
+      shown.current?.height === height &&
+      shown.current.mode === mode &&
+      shown.current.edge === edge
+    )
+      return;
+    shown.current = { height, mode, edge };
+    const folding = mode === "tucking";
+    void bridge
+      .present({ requestId, height, ...(hidden || folding ? { edge, folding } : {}) })
+      .then(() => {
+        if (first) input.current?.focus();
+      });
   });
   useLayoutEffect(() => present());
   const ended = useEffectEvent(onEnded);
+  const onBlur = useEffectEvent(() => {
+    if (mode !== "open") return;
+    if (pinned.current) return;
+    if (input.current?.value.trim()) tuck();
+    else void bridge.dismiss(requestId);
+  });
+  const onFocus = useEffectEvent(() => {
+    if (mode === "open" && view.window.document.activeElement === view.window.document.body)
+      input.current?.focus();
+  });
 
   useEffect(() => {
     const child = view.window;
@@ -150,17 +191,10 @@ function AskWindow({
     const close = () => void bridge.dismiss(requestId);
     const onKeyDown = (event: KeyboardEvent) => {
       // Escape first ends an input method's composition, not the ask.
-      if (event.key === "Escape" && !event.isComposing) {
+      if (event.key === "Escape" && !event.isComposing && !event.defaultPrevented) {
         event.preventDefault();
         close();
       }
-    };
-    const onFocus = () => {
-      if (child.document.activeElement === child.document.body) input.current?.focus();
-    };
-    // A click away before anything was asked lets the pointing go, as Spotlight does.
-    const onBlur = () => {
-      if (!asked.current) close();
     };
     // The desktop closed the window (Escape, a new ask, the shortcut turned off).
     const onGone = () => ended();
@@ -170,6 +204,7 @@ function AskWindow({
     child.addEventListener("pagehide", onGone);
     return () => {
       observer?.disconnect();
+      if (leaveTimer.current !== null) child.clearTimeout(leaveTimer.current);
       child.removeEventListener("keydown", onKeyDown);
       child.removeEventListener("focus", onFocus);
       child.removeEventListener("blur", onBlur);
@@ -178,18 +213,58 @@ function AskWindow({
   }, [bridge, requestId, view]);
 
   return createPortal(
-    <div ref={frame} className="hb point-ask">
-      <div className="point-ask__card">
-        <PointAskPanel
-          capture={ask.capture}
-          inputRef={input}
-          onOpenSynara={onOpenSynara}
-          onClose={() => void bridge.dismiss(requestId)}
-          onAsked={() => {
-            asked.current = true;
-          }}
-        />
-      </div>
+    <div
+      ref={frame}
+      className="hb point-ask"
+      data-mode={mode}
+      data-preview={phase === "peek" || phase === "retracting" ? "" : undefined}
+      data-edge={edge}
+      style={
+        {
+          "--handle-width": POINT_ASK_HANDLE.width + "px",
+          "--handle-height": POINT_ASK_HANDLE.height + "px",
+          "--fold-in": DISCLOSURE_POP_CLOSE_MS + "ms",
+          "--fold-out": DISCLOSURE_POP_OPEN_MS + "ms",
+        } as React.CSSProperties
+      }
+      onMouseEnter={() => {
+        cancelLeave();
+        if (phase === "retracting") setPhase("peek");
+      }}
+      onMouseLeave={() => {
+        if (mode !== "peek") return;
+        cancelLeave();
+        leaveTimer.current = view.window.setTimeout(
+          () =>
+            setPhase((current) =>
+              current === "peek" ? (reduced ? "hidden" : "retracting") : current,
+            ),
+          DISCLOSURE_POP_CLOSE_MS,
+        );
+      }}
+      onPointerDownCapture={() => {
+        if (mode === "peek") pin();
+      }}
+      onKeyDownCapture={() => {
+        if (mode === "peek") pin();
+      }}
+    >
+      <PointAskPanel
+        mode={mode}
+        onHide={() => {
+          input.current?.blur();
+          tuck();
+        }}
+        onPeek={() => setPhase("peek")}
+        onShow={pin}
+        capture={ask.capture}
+        inputRef={input}
+        onOpenSynara={onOpenSynara}
+        onClose={() => void bridge.dismiss(requestId)}
+        onAsked={() => {
+          pinned.current = true;
+        }}
+      />
     </div>,
     view.root,
   );

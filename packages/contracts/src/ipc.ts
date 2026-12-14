@@ -819,6 +819,18 @@ export type DesktopPointAskEvent =
   | { type: "captured"; requestId: string; capture: DesktopAppSnapCapture }
   | { type: "failed"; requestId: string; code: string | null; message: string };
 
+export const POINT_ASK_SHORTCUTS = ["Alt+Space", "Alt+Shift+Space", "Control+Alt+Space"] as const;
+export type PointAskShortcut = (typeof POINT_ASK_SHORTCUTS)[number];
+
+export interface DesktopPointAskLayout {
+  requestId: string;
+  height: number;
+  /** While tucked away, only the small handle occupies screen space. */
+  edge?: "left" | "right";
+  /** Move to the edge at full size before shrinking the native surface. */
+  folding?: boolean;
+}
+
 export interface DesktopPointAskState {
   enabled: boolean;
   /** Electron accelerator of the shortcut, such as "Alt+Space". */
@@ -1350,12 +1362,12 @@ export interface DesktopBridge {
     onError: (listener: (error: DesktopAppSnapErrorEvent) => void) => () => void;
     onState: (listener: (state: DesktopAppSnapState) => void) => () => void;
   };
-  /** Point and ask SynMate (macOS): a shortcut, a capture of what the pointer is on, a panel. */
+  /** Point and ask (macOS): a shortcut, a capture of what the pointer is on, a panel. */
   pointAsk?: {
-    setEnabled: (enabled: boolean) => Promise<DesktopPointAskState>;
+    setEnabled: (enabled: boolean, shortcut: PointAskShortcut) => Promise<DesktopPointAskState>;
     onEvent: (listener: (event: DesktopPointAskEvent) => void) => () => void;
     /** Shows the ask panel by the pointer at this height (CSS px); later calls resize it. */
-    present: (input: { requestId: string; height: number }) => Promise<void>;
+    present: (input: DesktopPointAskLayout) => Promise<void>;
     /** Closes the panel; the app the user pointed at keeps focus. */
     dismiss: (requestId: string) => Promise<void>;
     /** Closes the panel and brings Synara forward. */

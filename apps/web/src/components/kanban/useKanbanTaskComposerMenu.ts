@@ -33,7 +33,8 @@ import {
   useKanbanTaskComposerDiscovery,
   type UseKanbanTaskComposerDiscoveryInput,
 } from "./useKanbanTaskComposerDiscovery";
-import { useKanbanTaskComposerEditor } from "./useKanbanTaskComposerEditor";
+import { useStandaloneComposerEditor } from "../chat/useStandaloneComposerEditor";
+import { useComposerDraftStore } from "../../composerDraftStore";
 
 interface UseKanbanTaskComposerMenuInput extends Omit<
   UseKanbanTaskComposerDiscoveryInput,
@@ -97,10 +98,16 @@ export function useKanbanTaskComposerMenu(input: UseKanbanTaskComposerMenuInput)
     composerMenuItems.find((item) => item.id === composerHighlightedItemId) ??
     composerMenuItems[0] ??
     null;
-  const editor = useKanbanTaskComposerEditor({
+  const editor = useStandaloneComposerEditor({
     promptRef,
     setPrompt,
-    composerEditorRef,
+    readSnapshot: () => composerEditorRef.current?.readSnapshot(),
+    scheduleFocusAt: (cursor) => {
+      window.requestAnimationFrame(() => {
+        if (cursor === undefined) composerEditorRef.current?.focusAtEnd();
+        else composerEditorRef.current?.focusAt(cursor);
+      });
+    },
     localDirectoryMenuRef,
     composerCursor,
     setComposerCursor,
@@ -114,7 +121,12 @@ export function useKanbanTaskComposerMenu(input: UseKanbanTaskComposerMenuInput)
     composerTerminalContexts,
     composerSkills,
     composerMentions,
-    scratchThreadId,
+    setSkills: (skills) => useComposerDraftStore.getState().setSkills(scratchThreadId, skills),
+    setMentions: (mentions) =>
+      useComposerDraftStore.getState().setMentions(scratchThreadId, mentions),
+    setTerminalContexts: (contexts) =>
+      useComposerDraftStore.getState().setTerminalContexts(scratchThreadId, contexts),
+    onClear: () => useComposerDraftStore.getState().clearComposerContent(scratchThreadId),
     selectedProvider,
     handleProviderModelChange,
     setInteractionMode,

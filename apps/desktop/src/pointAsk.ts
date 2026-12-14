@@ -1,5 +1,5 @@
 // FILE: pointAsk.ts
-// Purpose: Point and ask SynMate (macOS): the global shortcut, the capture of what the pointer is
+// Purpose: Point and ask (macOS): the global shortcut, the capture of what the pointer is
 //          on, and the floating ask panel by the pointer. The main window's renderer draws the
 //          panel: it opens a child window named for the ask (pointAskFrameName) and renders into it, so the
 //          panel shares the app's stores, components and styles. This service owns where that
@@ -19,9 +19,12 @@ import type {
 import type {
   DesktopAppSnapCapture,
   DesktopPointAskEvent,
+  DesktopPointAskLayout,
+  PointAskShortcut,
   DesktopPointAskState,
 } from "@synara/contracts";
-import { POINT_ASK_ACCELERATOR, pointAskFrameName } from "@synara/shared/pointAsk";
+import { POINT_ASK_SHORTCUTS } from "@synara/contracts";
+import { POINT_ASK_HANDLE, pointAskFrameName } from "@synara/shared/pointAsk";
 
 /** The panel's window, shadow margin included (the renderer draws the card and its shadow). */
 export const POINT_ASK_PANEL_WIDTH = 464;
@@ -50,20 +53,41 @@ export function placePointAskPanel(anchor: Point, workArea: Rectangle): PointAsk
 
 export function pointAskPanelBounds(placement: PointAskPlacement, height: number): Rectangle {
   const { anchor, workArea, above } = placement;
-  const left = workArea.x + SCREEN_MARGIN;
-  const right = workArea.x + workArea.width - SCREEN_MARGIN - POINT_ASK_PANEL_WIDTH;
-  const x = Math.round(Math.max(left, Math.min(right, anchor.x - CARD_INSET - 12)));
-  const room = above
-    ? anchor.y - POINTER_GAP - (workArea.y + SCREEN_MARGIN)
-    : workArea.y + workArea.height - SCREEN_MARGIN - (anchor.y + POINTER_GAP);
-  const clamped = Math.round(
-    Math.max(
-      PANEL_MIN_HEIGHT,
-      Math.min(PANEL_MAX_HEIGHT, room, Number.isFinite(height) ? height : 0),
-    ),
+  const size = panelSize(workArea, height);
+  return fitPanel(
+    {
+      x: anchor.x - CARD_INSET - 12,
+      y: above ? anchor.y - POINTER_GAP - size.height : anchor.y + POINTER_GAP,
+      ...size,
+    },
+    workArea,
+    SCREEN_MARGIN,
   );
-  const y = above ? anchor.y - POINTER_GAP - clamped : anchor.y + POINTER_GAP;
-  return { x, y: Math.round(y), width: POINT_ASK_PANEL_WIDTH, height: clamped };
+}
+
+function panelSize(area: Rectangle, height: number) {
+  return {
+    width: Math.min(POINT_ASK_PANEL_WIDTH, area.width - 2 * SCREEN_MARGIN),
+    height: Math.round(
+      Math.min(
+        area.height - 2 * SCREEN_MARGIN,
+        PANEL_MAX_HEIGHT,
+        Math.max(PANEL_MIN_HEIGHT, Number.isFinite(height) ? height : 0),
+      ),
+    ),
+  };
+}
+
+function fitPanel(bounds: Rectangle, area: Rectangle, inset = 0): Rectangle {
+  return {
+    ...bounds,
+    x: Math.round(
+      Math.max(area.x + inset, Math.min(bounds.x, area.x + area.width - bounds.width - inset)),
+    ),
+    y: Math.round(
+      Math.max(area.y + inset, Math.min(bounds.y, area.y + area.height - bounds.height - inset)),
+    ),
+  };
 }
 
 /** The child window the renderer opens for the panel: frameless, see-through, above every app. */
@@ -77,7 +101,7 @@ export function pointAskPanelWindowOptions(): BrowserWindowConstructorOptions {
     backgroundColor: "#00000000",
     hasShadow: false,
     resizable: false,
-    movable: false,
+    movable: true,
     minimizable: false,
     maximizable: false,
     fullscreenable: false,
@@ -110,12 +134,16 @@ export interface DesktopPointAskOptions {
 interface PointAskSession {
   readonly requestId: string;
   readonly placement: PointAskPlacement;
+  lastBounds?: Rectangle;
+  positioned?: boolean;
+  edge?: DesktopPointAskLayout["edge"];
 }
 
 export class DesktopPointAsk {
   readonly #options: DesktopPointAskOptions;
   #enabled = false;
   #registered = false;
+  #accelerator: PointAskShortcut = POINT_ASK_SHORTCUTS[0];
   #session: PointAskSession | null = null;
   #panel: BrowserWindow | null = null;
   /** The helper takes one capture at a time: a new ask's waits for the cancelled one to let go. */
@@ -128,26 +156,29 @@ export class DesktopPointAsk {
   get state(): DesktopPointAskState {
     return {
       enabled: this.#enabled,
-      accelerator: POINT_ASK_ACCELERATOR,
+      accelerator: this.#accelerator,
       registered: this.#registered,
     };
   }
 
-  setEnabled(enabled: boolean): DesktopPointAskState {
+  setEnabled(
+    enabled: boolean,
+    shortcut: PointAskShortcut = this.#accelerator,
+  ): DesktopPointAskState {
+    if (this.#registered && (!enabled || shortcut !== this.#accelerator)) {
+      this.#options.shortcuts.unregister(this.#accelerator);
+      this.#registered = false;
+    }
+    this.#accelerator = shortcut;
+    if (!enabled) this.#end();
     this.#enabled = enabled;
     if (enabled && !this.#registered) {
       try {
-        this.#registered = this.#options.shortcuts.register(POINT_ASK_ACCELERATOR, () =>
-          this.#start(),
-        );
+        this.#registered = this.#options.shortcuts.register(this.#accelerator, () => this.#start());
       } catch (error) {
         this.#registered = false;
         this.#options.onError?.(error instanceof Error ? error.message : String(error));
       }
-    } else if (!enabled && this.#registered) {
-      this.#options.shortcuts.unregister(POINT_ASK_ACCELERATOR);
-      this.#registered = false;
-      this.#end();
     }
     return this.state;
   }
@@ -177,11 +208,34 @@ export class DesktopPointAsk {
     });
   }
 
-  present(requestId: string, height: number): void {
+  present({ requestId, height, edge, folding }: DesktopPointAskLayout): void {
     const session = this.#session;
     const panel = this.#panel;
     if (!session || session.requestId !== requestId || !panel || panel.isDestroyed()) return;
-    panel.setBounds(pointAskPanelBounds(session.placement, height));
+    const previous = session.lastBounds;
+    const current = panel.getBounds();
+    // Native drags move the actual window. Once moved, growing replies must never
+    // snap it back to the pointer (which may be on a different display now).
+    if (edge || (previous && (current.x !== previous.x || current.y !== previous.y))) {
+      session.positioned = true;
+    }
+    let bounds: Rectangle;
+    if (session.positioned) {
+      const area = this.#options.workAreaAt({
+        x: current.x + Math.floor(current.width / 2),
+        y: current.y + Math.floor(current.height / 2),
+      });
+      const size = edge && !folding ? POINT_ASK_HANDLE : panelSize(area, height);
+      const side = edge ?? session.edge;
+      const x =
+        side === "right" ? area.x + area.width - size.width : side === "left" ? area.x : current.x;
+      bounds = fitPanel({ x, y: current.y, ...size }, area);
+    } else {
+      bounds = pointAskPanelBounds(session.placement, height);
+    }
+    session.edge = edge;
+    session.lastBounds = bounds;
+    panel.setBounds(bounds, !!folding && current.x !== bounds.x);
     if (!panel.isVisible()) {
       panel.show();
       panel.focus();

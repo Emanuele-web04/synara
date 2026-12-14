@@ -392,6 +392,7 @@ import {
   sendAppSnapPermissionGuideState,
   sendAppSnapState,
 } from "./appSnapIpc";
+import { POINT_ASK_SHORTCUTS } from "@synara/contracts";
 import { DesktopPointAsk, pointAskPanelWindowOptions } from "./pointAsk";
 
 const requestedSourceBuildMarker = process.env.SYNARA_SOURCE_DESKTOP_BUILD_MARKER;
@@ -2465,18 +2466,26 @@ function isPointAskRequestId(value: unknown): value is string {
 function registerPointAskIpcHandlers(): void {
   const channels = POINT_ASK_IPC_CHANNELS;
   ipcMain.removeHandler(channels.setEnabled);
-  ipcMain.handle(channels.setEnabled, (event, enabled: unknown) => {
+  ipcMain.handle(channels.setEnabled, (event, enabled: unknown, shortcut: unknown) => {
     if (event.sender !== mainWindow?.webContents) throw new Error("Point and ask is unavailable.");
     const service = getPointAsk();
     if (!service) throw new Error("Point and ask is unavailable.");
-    return service.setEnabled(enabled === true);
+    const accelerator = POINT_ASK_SHORTCUTS.find((key) => key === shortcut);
+    if (!accelerator) throw new Error("Unknown Point and ask shortcut.");
+    return service.setEnabled(enabled === true, accelerator);
   });
   ipcMain.removeHandler(channels.present);
   ipcMain.handle(channels.present, (event, input: unknown) => {
     if (event.sender !== mainWindow?.webContents || !input || typeof input !== "object") return;
-    const { requestId, height } = input as { requestId?: unknown; height?: unknown };
+    const { requestId, height, edge, folding } = input as {
+      requestId?: unknown;
+      height?: unknown;
+      edge?: unknown;
+      folding?: unknown;
+    };
     if (!isPointAskRequestId(requestId) || typeof height !== "number") return;
-    pointAsk?.present(requestId, height);
+    if (edge !== undefined && edge !== "left" && edge !== "right") return;
+    pointAsk?.present({ requestId, height, ...(edge ? { edge, folding: folding === true } : {}) });
   });
   ipcMain.removeHandler(channels.dismiss);
   ipcMain.handle(channels.dismiss, (event, requestId: unknown) => {

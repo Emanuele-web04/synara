@@ -145,7 +145,15 @@
   "workSectionHint": "How mates act on chats, merges and the queue.",
   "desktopSection": "On this Mac",
   "pointAndAsk": "Point and ask",
-  "pointAndAskDescription": "Press ⌥ Space in any app to ask SynMate about what's under your pointer. Uses AppSnap's Screen Recording and Accessibility access.",
-  "pointAndAskKeywords": "point ask shortcut option space screen pointer cursor anywhere",
-  "pointAndAskTaken": "⌥ Space is in use by another app. Free it there, then turn this on again."
+  "pointAndAskDescription": "Ask a mate about what’s under your pointer in any app. Uses AppSnap's Screen Recording and Accessibility access.",
+  "pointAndAskKeywords": "point ask shortcut option space screen pointer cursor anywhere default mate hide edge left right dock",
+  "pointAndAskTaken": "That shortcut is unavailable. Choose another one.",
+  "pointAskShortcut": "Keyboard shortcut",
+  "pointAskShortcutDetail": "Capture the window under your pointer and open a new question.",
+  "pointAskMate": "Default mate",
+  "pointAskMateDetail": "Type @ to choose another mate before sending.",
+  "pointAskEdge": "Hide at screen edge",
+  "pointAskEdgeDetail": "Hover to peek. Click to keep the panel open.",
+  "pointAskLeft": "Left",
+  "pointAskRight": "Right"
 }

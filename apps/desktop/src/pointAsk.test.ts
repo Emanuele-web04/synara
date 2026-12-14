@@ -90,6 +90,19 @@ describe("DesktopPointAsk", () => {
     expect(sent.map((event) => event.type)).toEqual(["opened", "opened"]);
   });
 
+  it("releases the old shortcut and reports a conflict on the replacement", () => {
+    const { pointAsk, options } = service();
+    pointAsk.setEnabled(true);
+    options.shortcuts.register.mockReturnValueOnce(false);
+    expect(pointAsk.setEnabled(true, "Alt+Shift+Space")).toMatchObject({
+      registered: false,
+      accelerator: "Alt+Shift+Space",
+    });
+    expect(options.shortcuts.unregister).toHaveBeenCalledExactlyOnceWith("Alt+Space");
+    pointAsk.dispose();
+    expect(options.shortcuts.unregister).toHaveBeenCalledTimes(1);
+  });
+
   it("lets the shortcut go and ends the ask when turned off", () => {
     const { pointAsk, press, options } = service();
     pointAsk.setEnabled(true);
