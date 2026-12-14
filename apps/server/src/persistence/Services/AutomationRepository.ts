@@ -13,6 +13,7 @@ import {
   AutomationRun,
   AutomationRunResult,
   AutomationRunId,
+  AutomationRunStatus,
   AutomationTrigger,
   AutomationWatchGate,
   AutomationWatchGateState,
@@ -201,10 +202,21 @@ export const MarkAutomationRunFailedInput = Schema.Struct({
 });
 export type MarkAutomationRunFailedInput = typeof MarkAutomationRunFailedInput.Type;
 
+export const PendingAutomationDisableActivity = Schema.Struct({
+  runId: AutomationRunId,
+  automationId: AutomationId,
+  automationName: Schema.String,
+  threadId: ThreadId,
+  consecutiveFailureCount: NonNegativeInt,
+  createdAt: Schema.String,
+});
+export type PendingAutomationDisableActivity = typeof PendingAutomationDisableActivity.Type;
+
 export interface MarkAutomationRunFailedResult {
   readonly run: AutomationRun;
   readonly transitioned: boolean;
   readonly failureAccounting: Option.Option<RecordAutomationDefinitionRunFailureResult>;
+  readonly pendingDisableActivity: Option.Option<PendingAutomationDisableActivity>;
 }
 
 export const MarkAutomationRunSkippedInput = Schema.Struct({
@@ -233,6 +245,7 @@ export const MarkAutomationRunResultInput = Schema.Struct({
   id: AutomationRunId,
   result: Schema.NullOr(AutomationRunResult),
   updatedAt: Schema.String,
+  expectedStatus: Schema.optional(AutomationRunStatus),
 });
 export type MarkAutomationRunResultInput = typeof MarkAutomationRunResultInput.Type;
 
@@ -445,6 +458,13 @@ export interface AutomationRepositoryShape {
   readonly markRunFailed: (
     input: MarkAutomationRunFailedInput,
   ) => Effect.Effect<MarkAutomationRunFailedResult, AutomationRepositoryError>;
+  readonly listPendingDisableActivities: (input: {
+    readonly excludeProjectManaged: boolean;
+    readonly limit: number;
+  }) => Effect.Effect<ReadonlyArray<PendingAutomationDisableActivity>, AutomationRepositoryError>;
+  readonly acknowledgeDisableActivity: (
+    input: GetAutomationRunInput,
+  ) => Effect.Effect<void, AutomationRepositoryError>;
   readonly markRunSkipped: (
     input: MarkAutomationRunSkippedInput,
   ) => Effect.Effect<AutomationRun, AutomationRepositoryError>;

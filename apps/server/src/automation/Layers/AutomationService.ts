@@ -10,6 +10,7 @@ import {
   DEFAULT_AUTOMATION_MAX_RUNTIME_SECONDS,
   DEFAULT_AUTOMATION_MINIMUM_INTERVAL_SECONDS,
   DEFAULT_AUTOMATION_STOP_AFTER_CONSECUTIVE_FAILURES,
+  EventId,
   MessageId,
   ThreadId,
   type AutomationAllowedCapability,
@@ -65,6 +66,7 @@ import {
   AutomationRepository,
   type AutomationWatchGateStateWrite,
   type MarkAutomationRunFailedResult,
+  type PendingAutomationDisableActivity,
 } from "../../persistence/Services/AutomationRepository.ts";
 import { MateRepository } from "../../persistence/Services/MateRepository.ts";
 import { ProjectAgentRepository } from "../../persistence/Services/ProjectAgentRepository.ts";
@@ -86,8 +88,8 @@ import {
   type AutomationCompletionEvaluation,
   automationCompletionRunResult,
   automationRunResultSummary,
-  automationRunResultSummaryWithNotice,
   failedAutomationCompletionEvaluation,
+  failedAutomationRunResult,
   normalizeAutomationCompletionReason,
 } from "../runResult.ts";
 import { buildAutomationRunEnvelope } from "../runEnvelope.ts";
@@ -406,13 +408,14 @@ function resultForRunStatus(
         archivedAt: null,
       };
     case "failed":
+      return failedAutomationRunResult(input.summary);
     case "interrupted":
     case "cancelled":
     case "waiting-for-approval":
       return {
         outcome: "needs-attention",
         summary: resultSummary(input.summary, "Automation run needs attention."),
-        severity: status === "failed" ? "error" : "warning",
+        severity: "warning",
         unread: true,
         archivedAt: null,
       };
@@ -1683,12 +1686,7 @@ export const AutomationServiceLive = Layer.effect(
                 finishedAt: failedAt,
               })
               .pipe(Effect.mapError(toServiceError("Failed to update automation run.")));
-            if (!failedResult.transitioned) {
-              yield* publish({ type: "run-upserted", run: failedResult.run });
-              return yield* Effect.fail(error);
-            }
-            const updated = yield* publishRunResult(failedResult.run, "failed", failedAt, summary);
-            yield* finishFailedRunAccounting({ ...failedResult, run: updated }, failedAt);
+            yield* publishFailedRun(failedResult, failedAt);
             return yield* Effect.fail(error);
           }).pipe(Effect.catch(() => Effect.fail(error))),
         ),
@@ -1841,6 +1839,7 @@ export const AutomationServiceLive = Layer.effect(
             : automationRepository
                 .markRunResult({
                   id: interrupted.id,
+                  expectedStatus: "interrupted",
                   result: resultForRunStatus("interrupted", {
                     summary: "Automation run was interrupted during recovery.",
                     now,
@@ -1929,6 +1928,7 @@ export const AutomationServiceLive = Layer.effect(
         const updated = yield* automationRepository
           .markRunResultPreservingTriage({
             id: latestRun.id,
+            expectedStatus: "succeeded",
             result: automationCompletionRunResult({
               baseResult: latestRun.result,
               evaluation: input.evaluation,
@@ -2327,44 +2327,6 @@ export const AutomationServiceLive = Layer.effect(
       Effect.forkScoped,
     );
 
-    const appendFailureAutoDisableResult = (
-      run: AutomationRun,
-      consecutiveFailureCount: number,
-      now: string,
-    ) => {
-      const notice = `Automation was stopped after ${consecutiveFailureCount} consecutive failed runs.`;
-      const baseResult =
-        run.result ??
-        resultForRunStatus("failed", {
-          summary: run.error,
-          now,
-        });
-      if (!baseResult) {
-        return Effect.void;
-      }
-      return automationRepository
-        .markRunResultPreservingTriage({
-          id: run.id,
-          result: {
-            ...baseResult,
-            summary: automationRunResultSummaryWithNotice(baseResult.summary, notice),
-          },
-          updatedAt: now,
-        })
-        .pipe(
-          Effect.mapError(toServiceError("Failed to update automation run result.")),
-          Effect.tap((updated) => publish({ type: "run-upserted", run: updated })),
-          Effect.tap(() =>
-            Effect.logWarning("automation disabled after consecutive failed runs", {
-              automationId: run.automationId,
-              runId: run.id,
-              consecutiveFailureCount,
-            }),
-          ),
-          Effect.asVoid,
-        );
-    };
-
     const disableDefinitionAtMaxIterations = (definition: AutomationDefinition, now: string) =>
       automationRepository
         .disableDefinition({ id: definition.id, now, reason: "max-iterations" })
@@ -2389,18 +2351,99 @@ export const AutomationServiceLive = Layer.effect(
         ),
       );
 
+    const publishDisableActivity = (activity: PendingAutomationDisableActivity) =>
+      Effect.gen(function* () {
+        const { automationId, automationName, runId, consecutiveFailureCount } = activity;
+        const commandId = CommandId.makeUnsafe(`automation:${automationId}:disabled:${runId}`);
+        const logRejected = () =>
+          Effect.logDebug("automation disable activity has no accepting transcript", { runId });
+        yield* orchestrationEngine
+          .dispatch({
+            type: "thread.activity.append",
+            commandId,
+            threadId: activity.threadId,
+            activity: {
+              id: EventId.makeUnsafe(commandId),
+              tone: "error",
+              kind: "automation.disabled",
+              summary:
+                consecutiveFailureCount === 1
+                  ? `${automationName} stopped after 1 failed run.`
+                  : `${automationName} stopped after ${consecutiveFailureCount} consecutive failures.`,
+              payload: { automationId, automationName, runId, consecutiveFailureCount },
+              turnId: null,
+              createdAt: activity.createdAt,
+            },
+            createdAt: activity.createdAt,
+          })
+          .pipe(
+            Effect.asVoid,
+            // Only the command owner decides whether the thread still exists. A
+            // lagging shell snapshot must not drop a deliverable notice.
+            Effect.catchTags({
+              OrchestrationCommandInvariantError: logRejected,
+              OrchestrationCommandPreviouslyRejectedError: logRejected,
+            }),
+          );
+        yield* automationRepository.acknowledgeDisableActivity({ id: runId });
+      }).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("automation disable activity could not be delivered", {
+            runId: activity.runId,
+            error: errorMessage(error),
+          }),
+        ),
+      );
+
+    const recoverPendingDisableActivities = () =>
+      automationRepository
+        .listPendingDisableActivities({
+          limit: 100,
+          excludeProjectManaged: !isServerGroupsEnabled(),
+        })
+        .pipe(
+          Effect.flatMap((activities) => Effect.forEach(activities, publishDisableActivity)),
+          Effect.asVoid,
+          Effect.catch((error) =>
+            Effect.logWarning("automation disable activities could not be recovered", {
+              error: errorMessage(error),
+            }),
+          ),
+        );
+
+    // Due runs and definition changes can wake the scheduler sooner than its idle interval.
+    const recoverPendingDisableActivitiesOnScheduler = yield* Effect.cachedWithTTL(
+      recoverPendingDisableActivities(),
+      "1 minute",
+    );
+
     const finishFailedRunAccounting = (result: MarkAutomationRunFailedResult, now: string) =>
       Option.match(result.failureAccounting, {
         onNone: () => Effect.void,
         onSome: ({ autoDisabled, consecutiveFailureCount }) =>
           autoDisabled
             ? publishDefinition(result.run.automationId).pipe(
+                Effect.tap(() =>
+                  Effect.logWarning("automation disabled after consecutive failed runs", {
+                    automationId: result.run.automationId,
+                    runId: result.run.id,
+                    consecutiveFailureCount,
+                  }),
+                ),
                 Effect.andThen(
-                  appendFailureAutoDisableResult(result.run, consecutiveFailureCount, now),
+                  Option.match(result.pendingDisableActivity, {
+                    onNone: () => Effect.void,
+                    onSome: publishDisableActivity,
+                  }),
                 ),
               )
             : stopFailedRunAtMaxIterations(result.run, now),
       });
+
+    const publishFailedRun = (result: MarkAutomationRunFailedResult, now: string) =>
+      publish({ type: "run-upserted", run: result.run }).pipe(
+        Effect.andThen(result.transitioned ? finishFailedRunAccounting(result, now) : Effect.void),
+      );
 
     const processSuccessfulRun = (
       run: AutomationRun,
@@ -2460,6 +2503,7 @@ export const AutomationServiceLive = Layer.effect(
       automationRepository
         .markRunResult({
           id: run.id,
+          expectedStatus: status,
           result: resultForRunStatus(status, {
             ...(summary !== undefined ? { summary } : {}),
             now,
@@ -2623,6 +2667,7 @@ export const AutomationServiceLive = Layer.effect(
             const cleared = yield* automationRepository
               .markRunResult({
                 id: running.id,
+                expectedStatus: "running",
                 result: null,
                 updatedAt: now,
               })
@@ -2664,12 +2709,7 @@ export const AutomationServiceLive = Layer.effect(
               finishedAt: now,
             })
             .pipe(Effect.mapError(toServiceError("Failed to update automation run.")));
-          if (!failedResult.transitioned) {
-            yield* publish({ type: "run-upserted", run: failedResult.run });
-            return;
-          }
-          const failed = yield* publishRunResult(failedResult.run, "failed", now, summary);
-          yield* finishFailedRunAccounting({ ...failedResult, run: failed }, now);
+          yield* publishFailedRun(failedResult, now);
           return;
         } else {
           const interrupted = yield* automationRepository
@@ -2696,12 +2736,7 @@ export const AutomationServiceLive = Layer.effect(
         const failedResult = yield* automationRepository
           .markRunFailed({ id: run.id, error: summary, finishedAt: now })
           .pipe(Effect.mapError(toServiceError("Failed to time out automation run.")));
-        if (!failedResult.transitioned) {
-          yield* publish({ type: "run-upserted", run: failedResult.run });
-          return;
-        }
-        const failed = yield* publishRunResult(failedResult.run, "failed", now, summary);
-        yield* finishFailedRunAccounting({ ...failedResult, run: failed }, now);
+        yield* publishFailedRun(failedResult, now);
       });
 
     const reconcileActiveRun = (run: AutomationRun, now: string) =>
@@ -2741,6 +2776,7 @@ export const AutomationServiceLive = Layer.effect(
               { concurrency: 1 },
             ),
           ),
+          Effect.andThen(recoverPendingDisableActivitiesOnScheduler),
           Effect.flatMap(() => enqueuePendingCompletionEvaluations()),
           Effect.asVoid,
         );
@@ -2810,8 +2846,9 @@ export const AutomationServiceLive = Layer.effect(
             ),
           );
 
-      return recoverPage().pipe(
-        Effect.flatMap(() => enqueuePendingCompletionEvaluations()),
+      return recoverPendingDisableActivities().pipe(
+        Effect.andThen(recoverPage()),
+        Effect.andThen(enqueuePendingCompletionEvaluations()),
         Effect.asVoid,
       );
     };
@@ -2975,7 +3012,7 @@ export const AutomationServiceLive = Layer.effect(
           unread: false,
         };
         const updated = yield* automationRepository
-          .markRunResult({ id: run.id, result, updatedAt: now })
+          .markRunResult({ id: run.id, result, updatedAt: now, expectedStatus: run.status })
           .pipe(Effect.mapError(toServiceError("Failed to report automation result.")));
         yield* publish({ type: "run-upserted", run: updated });
         return updated;
