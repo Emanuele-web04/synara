@@ -3749,11 +3749,17 @@ diffs-container {
 
 /* In native fullscreen, center the sidebar toggle (size-7, sm:size-6) over the
    rail regardless of whether the strip or the route header provides its anchor. */
-:root[data-runtime="electron"][data-macos-fullscreen] [data-sidebar-leading-rail] {
+:root[data-runtime="electron"][data-macos-fullscreen]
+  :is([data-sidebar-leading-rail], [data-sidebar-leading-space]) {
   --fullscreen-leading-controls-x: calc((var(--app-rail-width) - 1.75rem) / 2);
   @media (width >= 40rem) {
     --fullscreen-leading-controls-x: calc((var(--app-rail-width) - 1.5rem) / 2);
   }
+}
+
+/* A covering header reserves just the part of the controls extending past the rail. */
+:root[data-runtime="electron"][data-macos-fullscreen] [data-sidebar-leading-space] {
+  margin-left: calc(var(--fullscreen-leading-controls-x) - var(--app-rail-width));
 }
 
 /* In macOS fullscreen the collapsed header starts after the rail, but the leading

@@ -23,10 +23,6 @@ import {
 } from "react";
 
 import { useAppSettings } from "~/appSettings";
-import {
-  useDesktopTopBarTrafficLightGutterClassName,
-  useDesktopTopBarWindowControlsGutterClassName,
-} from "~/hooks/useDesktopTopBarGutter";
 import { useTranslation } from "~/i18n";
 import { ArrowUpRightIcon, ComposerSendArrowIcon, InboxIcon, ReplyIcon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
@@ -41,14 +37,13 @@ import {
   RAISED_SURFACE_BORDER_CLASS_NAME,
 } from "../chat/composerPickerStyles";
 import { MateFace } from "../mates/MateFace";
-import { CapsuleButton, IconButton, StatusChip, Strip, type Tone } from "../mates/kit/controls";
-import { useBarHeights } from "../mates/thread/ThreadPane";
+import { CapsuleButton, IconButton, StatusChip, type Tone } from "../mates/kit/controls";
+import { ThreadStrip, useBarHeights } from "../mates/thread/ThreadPane";
 import { Transcript, type TranscriptEdges } from "../mates/thread/Transcript";
 import { Typing } from "../mates/thread/Typing";
-import { SidebarHeaderNavigationControls } from "../SidebarHeaderNavigationControls";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
-import { SidebarTrigger, useSidebar } from "../ui/sidebar";
+import { SidebarTrigger } from "../ui/sidebar";
 import "../mates/kit/holobot.css";
 import "../mates/shell/shell.css";
 import "../mates/thread/thread.css";
@@ -408,9 +403,6 @@ export function InboxChatView({
 }) {
   const { t } = useTranslation();
   const { settings } = useAppSettings();
-  const { isMobile } = useSidebar();
-  const trafficLightGutter = useDesktopTopBarTrafficLightGutterClassName();
-  const windowControlsGutter = useDesktopTopBarWindowControlsGutterClassName();
   const pane = useRef<HTMLElement>(null);
   const top = useRef<HTMLDivElement>(null);
   const composer = useRef<HTMLDivElement>(null);
@@ -437,18 +429,15 @@ export function InboxChatView({
         data-under-bottom={edges.bottom || undefined}
       >
         <div className="thread-pane__top" ref={top}>
-          <Strip
-            className={cn("thread-strip", trafficLightGutter, windowControlsGutter)}
+          <ThreadStrip
+            mobileNavigation={
+              <SidebarTrigger
+                aria-label={t("workspace:sidebar_toggleThreadSidebar")}
+                className="size-11 shrink-0"
+              />
+            }
             leading={
               <>
-                {isMobile ? (
-                  <SidebarTrigger
-                    aria-label={t("workspace:sidebar_toggleThreadSidebar")}
-                    className="size-11 shrink-0"
-                  />
-                ) : (
-                  <SidebarHeaderNavigationControls collapsedGapClassName="-me-[var(--hb-gap-sm)]" />
-                )}
                 <span className="thread-pill inbox-chat__pill">
                   <InboxFace />
                   <span className="thread-pill__name">{t("workspace:inboxChat_name")}</span>

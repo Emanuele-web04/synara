@@ -9,6 +9,8 @@ import { render } from "vitest-browser-react";
 
 import { useSyncDesktopTopBarTrafficLightGutterZoom } from "~/hooks/useDesktopTopBarGutter";
 import { deferred } from "~/lib/pullRequestReactQuery.testUtils";
+import { createDefaultRightDockState, openPaneInState } from "~/rightDockStore.logic";
+import { RightDock } from "./chat/RightDock";
 import { AppShellTopStrip } from "./AppShellTopStrip";
 import {
   SidebarHeaderNavigationControls,
@@ -566,55 +568,86 @@ it.each([true, false])(
   },
 );
 
-it("keeps the collapsed sidebar controls clear of the Inbox chat icon on macOS", async () => {
-  await page.viewport(1440, 900);
-  const root = document.documentElement;
-  const previousRuntime = root.getAttribute("data-runtime");
-  const platform = vi.spyOn(window.navigator, "platform", "get").mockReturnValue("MacIntel");
-  const client = new QueryClient({ defaultOptions: { queries: { enabled: false } } });
-  root.setAttribute("data-runtime", "electron");
-  const view = await render(
-    <QueryClientProvider client={client}>
-      <DesktopGutterShell>
-        <InboxChatView
-          rows={[]}
-          running={[]}
-          waiting={[]}
-          nowMs={0}
-          placeholder={<div />}
-          hasEarlier={false}
-          loadingEarlier={false}
-          replyTarget={null}
-          onLoadEarlier={vi.fn()}
-          onOpen={vi.fn()}
-          onOpenPage={vi.fn()}
-          onReply={vi.fn()}
-          onClearReply={vi.fn()}
-          onSend={vi.fn()}
-        />
-      </DesktopGutterShell>
-    </QueryClientProvider>,
-  );
-  try {
-    const toggle = page.getByRole("button", { name: "Toggle thread sidebar" });
-    const forward = page.getByRole("button", { name: "Forward", exact: true });
-    const icon = view.container.querySelector("header .inbox-chat__face")!;
-    const clearance = () =>
-      icon.getBoundingClientRect().left - forward.element().getBoundingClientRect().right;
-    await userEvent.click(toggle.element());
-    await expect.poll(clearance).toBeGreaterThan(0);
-    root.setAttribute("data-macos-fullscreen", "");
-    const rail = view.container.querySelector("[data-testid='app-rail']")!;
-    await expect.poll(() => centerX(toggle.element()) - centerX(rail)).toBeCloseTo(0);
-    await expect.poll(clearance).toBeGreaterThan(0);
-  } finally {
-    await view.unmount();
-    client.clear();
-    platform.mockRestore();
-    if (previousRuntime === null) root.removeAttribute("data-runtime");
-    else root.setAttribute("data-runtime", previousRuntime);
-  }
-});
+it.each(["Inbox chat", "maximized panel"])(
+  "keeps the collapsed sidebar controls clear of the %s on macOS",
+  async (surface) => {
+    await page.viewport(1440, 900);
+    const root = document.documentElement;
+    const previousRuntime = root.getAttribute("data-runtime");
+    const platform = vi.spyOn(window.navigator, "platform", "get").mockReturnValue("MacIntel");
+    const client = new QueryClient({ defaultOptions: { queries: { enabled: false } } });
+    root.setAttribute("data-runtime", "electron");
+    const view = await render(
+      <QueryClientProvider client={client}>
+        <DesktopGutterShell>
+          {surface === "Inbox chat" ? (
+            <InboxChatView
+              rows={[]}
+              running={[]}
+              waiting={[]}
+              nowMs={0}
+              placeholder={<div />}
+              hasEarlier={false}
+              loadingEarlier={false}
+              replyTarget={null}
+              onLoadEarlier={vi.fn()}
+              onOpen={vi.fn()}
+              onOpenPage={vi.fn()}
+              onReply={vi.fn()}
+              onClearReply={vi.fn()}
+              onSend={vi.fn()}
+            />
+          ) : (
+            <div className="flex h-full">
+              <div className="flex-1">
+                <RouteSurfaceHeader>Chat</RouteSurfaceHeader>
+              </div>
+              <RightDock
+                state={openPaneInState(createDefaultRightDockState(), {
+                  paneId: "browser",
+                  kind: "browser",
+                })}
+                minWidth={300}
+                defaultWidth="500px"
+                shouldAcceptWidth={() => true}
+                addMenuKinds={[]}
+                onClosePane={vi.fn()}
+                onCollapse={vi.fn()}
+                onOpenChange={vi.fn()}
+                onAddPane={vi.fn()}
+                renderPane={() => null}
+              />
+            </div>
+          )}
+        </DesktopGutterShell>
+      </QueryClientProvider>,
+    );
+    try {
+      const toggle = page.getByRole("button", { name: "Toggle thread sidebar" });
+      const forward = page.getByRole("button", { name: "Forward", exact: true });
+      await userEvent.click(toggle.element());
+      if (surface === "maximized panel") {
+        await page.getByRole("button", { name: "Maximize panel", exact: true }).click();
+      }
+      const firstItem = view.container.querySelector(
+        surface === "Inbox chat" ? "header .inbox-chat__face" : "[data-surface-tab]",
+      )!;
+      const clearance = () =>
+        firstItem.getBoundingClientRect().left - forward.element().getBoundingClientRect().right;
+      await expect.poll(clearance).toBeGreaterThan(0);
+      root.setAttribute("data-macos-fullscreen", "");
+      const rail = view.container.querySelector("[data-testid='app-rail']")!;
+      await expect.poll(() => centerX(toggle.element()) - centerX(rail)).toBeCloseTo(0);
+      await expect.poll(clearance).toBeGreaterThan(0);
+    } finally {
+      await view.unmount();
+      client.clear();
+      platform.mockRestore();
+      if (previousRuntime === null) root.removeAttribute("data-runtime");
+      else root.setAttribute("data-runtime", previousRuntime);
+    }
+  },
+);
 
 it("keeps controls reachable when leaving fullscreen on a route with no header", async () => {
   await page.viewport(1280, 800);
