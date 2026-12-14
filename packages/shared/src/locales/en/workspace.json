@@ -224,6 +224,7 @@
   "quickActions": "Quick actions",
   "contextMenu_renameThread": "Rename thread",
   "sendFeedback": "Send feedback",
+  "reportABug": "Report a bug",
   "sort_sortProjects": "Sort projects",
   "sourceFolder": "Source folder",
   "status_terminalOpen": "Terminal open",
