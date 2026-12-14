@@ -17940,6 +17940,13 @@ describe("ChatView transcript geometry (full app)", () => {
         expect(writes()).toHaveLength(0);
         await page.getByRole("button", { name: "Save", exact: true }).click();
         await expect.element(page.getByText("Saved release-notes")).toBeVisible();
+        await mounted.router.navigate({ to: "/settings", search: { section: "skills" } });
+        await expect.element(page.getByText("Saved release-notes")).not.toBeInTheDocument();
+        mounted.router.history.back();
+        await expect.element(page.getByText("Saved release-notes")).toBeVisible();
+        await expect
+          .element(page.getByRole("button", { name: "Review skill" }))
+          .not.toBeInTheDocument();
         expect(writes()).toMatchObject([
           {
             target: {

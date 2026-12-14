@@ -1,5 +1,8 @@
 import { lazy, Suspense, useState } from "react";
+import * as Schema from "effect/Schema";
 import { ThreadId, type SkillProposal } from "@synara/contracts";
+import { useLocalStorage } from "~/hooks/useLocalStorage";
+import { executionKey } from "~/lib/hosts/executionContext";
 import { useStore } from "~/store";
 import { useTranslation } from "~/i18n";
 import { Button } from "~/components/ui/button";
@@ -16,7 +19,11 @@ export function SkillProposalCard(props: {
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
-  const [saved, setSaved] = useState("");
+  const [saved, setSaved] = useLocalStorage(
+    executionKey(`skill-proposal-saved:v1:${props.threadId}:${props.id}`),
+    "",
+    Schema.String,
+  );
   const project = useStore((state) => {
     const thread = state.threadShellById?.[ThreadId.makeUnsafe(props.threadId)];
     return state.projects.find((item) => item.id === thread?.projectId);
