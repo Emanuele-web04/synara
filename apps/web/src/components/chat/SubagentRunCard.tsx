@@ -2,9 +2,9 @@
 // Purpose: The transcript row a turn's subagents fold into, at the point the
 // parent launched them. It reads like a tool row: the subagents' avatars and
 // "Created 2 subagents · 1 running · 12s" (Stop all while live), with one
-// unboxed line per subagent underneath (avatar, name, role, live state with the
-// current command, or the past-tense outcome with a one-line result, and the
-// provider glyph with the model name at the end; per-row Stop shows on hover).
+// unboxed line per subagent underneath: avatar, name, state and duration, and
+// the provider glyph with the model and effort at the end. The current command
+// or one-line result stays in the row's tooltip; per-row Stop shows on hover.
 // Nested subagents sit collapsed under the row that launched them. The row
 // starts collapsed and expands on click.
 // Layer: Chat transcript UI
@@ -31,9 +31,11 @@ import {
   deriveSubagentRunCard,
   describeSubagentRunHeader,
   describeSubagentRunRow,
+  formatSubagentRunModelLabel,
   isLaunchTurnLive,
   type SubagentRunAction,
   type SubagentRunRow,
+  type SubagentRunRowDetail,
 } from "./SubagentRunCard.logic";
 import { SubagentAvatar, SubagentAvatarStack } from "./SubagentAvatar";
 import { useSubagentRunContext, type SubagentRunContextValue } from "./subagentRunContext";
@@ -45,20 +47,13 @@ const EMPTY_TASK_ENDS: SubagentRunContextValue["taskEndByToolUseId"] = new Map()
 // Avatars in the header before the rest collapse into "+N".
 const HEADER_AVATAR_LIMIT = 3;
 
-/** Name and role of one subagent: the identity line every row shares. */
+/** Name of one subagent; its role rides in the tooltip with the full label. */
 export function SubagentIdentityLine({ item }: { item: ComposerSubagentStripItem }) {
   const { t } = useTranslation();
 
   return (
     <span className="flex min-w-0 items-baseline gap-1.5" title={item.fullLabel}>
       <span className="min-w-0 truncate font-medium text-foreground">{item.primaryLabel}</span>
-      {/* The role gives up width before the name does, so it never paints over the
-          status and command in the next flex item. */}
-      {item.role ? (
-        <span className="min-w-0 shrink-[9999] truncate text-ui-sm text-[var(--color-text-foreground-tertiary)]">
-          {item.role}
-        </span>
-      ) : null}
       {item.isBackground ? (
         <span className="shrink-0 text-ui-sm text-[var(--color-text-foreground-tertiary)]">
           {t("chat:background")}
@@ -74,20 +69,44 @@ function plainPreview(text: string): string {
   return text.replaceAll("`", "");
 }
 
-function ActionText({ action }: { action: SubagentRunAction }) {
-  return <span className="min-w-0 truncate">{action.command ?? action.label}</span>;
+function actionText(action: SubagentRunAction): string {
+  return action.command ?? action.label ?? "";
 }
 
-/** The provider glyph and model name at the end of a row. */
+// What the row used to spell out beside its state: the current command, the
+// one-line result, or the failure cause. It reads on hover, not in the row.
+function rowDetailTooltip(
+  detail: SubagentRunRowDetail | null,
+  wasRunning: string,
+): string | undefined {
+  switch (detail?.kind) {
+    case "action":
+      return actionText(detail.action);
+    case "outcome":
+      return plainPreview(detail.text);
+    case "was-running":
+      return `${wasRunning} ${actionText(detail.action)}`;
+    default:
+      return undefined;
+  }
+}
+
+/** The provider glyph, model, and effort at the end of a row. */
 function SubagentModelLabel({ row }: { row: SubagentRunRow }) {
-  const { modelLabel } = row.item;
+  const { t } = useTranslation();
+  const { model } = row;
+  const label = useMemo(
+    () => (model ? formatSubagentRunModelLabel(model, t) : undefined),
+    [model, t],
+  );
+  const modelLabel = label ?? row.item.modelLabel;
   if (!modelLabel) return null;
   return (
     <span
-      className="flex max-w-[40%] shrink-0 items-center gap-1 px-1 text-ui-sm text-[var(--color-text-foreground-tertiary)]"
+      className="flex max-w-[45%] shrink-0 items-center gap-1 px-1 text-ui-sm text-[var(--color-text-foreground-tertiary)]"
       data-subagent-run-model="true"
     >
-      <ProviderIcon provider={row.provider} className="size-3 shrink-0" />
+      <ProviderIcon provider={model?.selection.provider ?? null} className="size-3 shrink-0" />
       <span className="min-w-0 truncate">{modelLabel}</span>
     </span>
   );
@@ -136,6 +155,7 @@ function SubagentRunRowView({
           disabled={!openThread}
           onClick={openThread}
           aria-label={t("workspace:open", { value0: row.item.primaryLabel })}
+          title={rowDetailTooltip(description.detail, t("chat:wasRunning"))}
         >
           <span className="flex min-w-0 flex-1 items-center gap-2">
             <SubagentAvatar
@@ -149,26 +169,11 @@ function SubagentRunRowView({
               <span className={cn("shrink-0", wordToneClassName, live && "shimmer")}>
                 {description.word}
               </span>
-              {description.detail?.kind === "action" ? (
-                <ActionText action={description.detail.action} />
-              ) : null}
               {description.durationLabel ? (
                 <>
                   <Separator />
                   <span className="shrink-0 tabular-nums">{description.durationLabel}</span>
                 </>
-              ) : null}
-              {description.detail?.kind === "outcome" ? (
-                <span className="min-w-0 truncate">
-                  <span aria-hidden="true">→ </span>
-                  {plainPreview(description.detail.text)}
-                </span>
-              ) : null}
-              {description.detail?.kind === "was-running" ? (
-                <span className="flex min-w-0 items-center gap-1.5">
-                  <span className="shrink-0">{t("chat:wasRunning")}</span>
-                  <ActionText action={description.detail.action} />
-                </span>
               ) : null}
             </span>
           </span>

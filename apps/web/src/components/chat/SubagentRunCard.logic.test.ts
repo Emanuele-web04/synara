@@ -17,6 +17,7 @@ import {
   EMPTY_SUBAGENT_RUN_SCAN,
   findLatestSubagentThreadRun,
   firstLinePreview,
+  formatSubagentRunModelLabel,
   foldSubagentRunWorkEntries,
   NO_RUNNING_AGENTS,
   scanSubagentRunCards,
@@ -349,29 +350,75 @@ const collab = (id: string, createdAt: string, rawStatus: string) =>
   });
 
 describe("deriveSubagentRunCard", () => {
-  it("names each row's provider from its child thread, else from the parent", () => {
+  it("labels each row with its full model and effort, from the launch, its child, or the parent", () => {
     const work = spawn("launch", launchedAtIso, [
-      { threadId: "a", rawStatus: "running", resolvedThreadId: "subagent:parent:a" },
-      { threadId: "b", rawStatus: "running" },
+      // A bare Claude alias names its release; effort is the parent session's.
+      { threadId: "a", rawStatus: "running", model: "opus" },
+      // A worker tier's effort wins over the parent's.
+      { threadId: "b", rawStatus: "running", model: "sonnet", effort: "low" },
+      // No requested model: the child thread's own selection.
+      { threadId: "c", rawStatus: "running", resolvedThreadId: "subagent:parent:c" },
     ]);
     const [folded] = foldSubagentRunWorkEntries([work]);
-    const model = deriveSubagentRunCard({
+    const card = deriveSubagentRunCard({
       subagents: folded!.subagents ?? [],
       run: folded!.subagentRun!,
       threads: [
         childThread(PARENT, {
           parentThreadId: null,
           sourceThreadId: null,
-          modelSelection: { provider: "codex", model: "gpt-5.5" },
+          modelSelection: {
+            provider: "claudeAgent",
+            model: "claude-sonnet-5-5",
+            options: { effort: "high" },
+          },
         }),
-        childThread("subagent:parent:a"),
+        childThread("subagent:parent:c", {
+          modelSelection: {
+            provider: "claudeAgent",
+            model: "claude-opus-5-5",
+            options: { effort: "max" },
+          },
+        }),
       ],
       parentThreadId: PARENT,
     });
-    expect(model.rows.map((row) => [row.provider, row.item.modelLabel])).toEqual([
-      ["claudeAgent", "Haiku 5.5"],
-      ["codex", undefined],
+    expect(
+      card.rows.map((row) => [
+        row.model?.selection.provider,
+        row.model ? formatSubagentRunModelLabel(row.model) : undefined,
+      ]),
+    ).toEqual([
+      ["claudeAgent", "Opus 5.5 · High"],
+      ["claudeAgent", "Sonnet 5.5 · Low"],
+      ["claudeAgent", "Opus 5.5 · Max"],
     ]);
+  });
+
+  it("names a Codex row's requested effort, and has no model before any thread is known", () => {
+    const work = spawn("launch", launchedAtIso, [
+      { threadId: "a", rawStatus: "running", model: "gpt-5.5", effort: "high" },
+    ]);
+    const [folded] = foldSubagentRunWorkEntries([work]);
+    const input = { subagents: folded!.subagents ?? [], run: folded!.subagentRun! };
+    const codex = deriveSubagentRunCard({
+      ...input,
+      threads: [
+        childThread(PARENT, {
+          parentThreadId: null,
+          sourceThreadId: null,
+          modelSelection: {
+            provider: "codex",
+            model: "gpt-5.5",
+            options: { reasoningEffort: "low" },
+          },
+        }),
+      ],
+      parentThreadId: PARENT,
+    });
+    expect(formatSubagentRunModelLabel(codex.rows[0]!.model!)).toBe("GPT-5.5 · High");
+    const unknown = deriveSubagentRunCard({ ...input, threads: [], parentThreadId: PARENT });
+    expect(unknown.rows[0]!.model).toBeNull();
   });
 
   it.each([
