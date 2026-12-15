@@ -219,6 +219,7 @@ export {
   dialogCapsuleSecondaryButtonClassName,
   dialogFieldLabelClassName,
   dialogFooterButtonClassName,
+  dialogPopupClassName,
   DialogCreateHandle,
   Dialog,
   DialogTrigger,
