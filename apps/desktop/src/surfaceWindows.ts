@@ -5,7 +5,7 @@
 //          Every kind's window stays inert (no navigation, popups or webviews).
 // Layer: Desktop main process
 // Exports: ChildWindowKind, childWindowKindFor, guardChildWindow, surfaceWindowOptions,
-//          SurfaceWindows
+//          resolveSurfaceZoomShortcut, SurfaceWindows, SurfaceWindowGone
 
 import type { BrowserWindow, BrowserWindowConstructorOptions } from "electron";
 import {
@@ -14,7 +14,7 @@ import {
   surfaceIdFromFrameName,
 } from "@synara/shared/surfaces";
 
-import { resolveDesktopZoomShortcutAction, type DesktopZoomShortcutAction } from "./menuShortcuts";
+import type { DesktopZoomShortcutAction } from "./menuShortcuts";
 import { resolveVisibleWindowBounds, type DesktopWindowBounds } from "./windowState";
 
 export interface ChildWindowKind {
@@ -65,11 +65,32 @@ export function surfaceWindowOptions(): BrowserWindowConstructorOptions {
   };
 }
 
+/** How a surface window went away without its surface being closed in the app. */
+export type SurfaceWindowGone = "closed" | "lost";
+
+/** Matches the renderer's cap on open surfaces. */
+const MAX_SURFACE_WINDOWS = 8;
+
+/** ⌘/Ctrl with = + - 0 (and the numpad keys): zoom for the surface, never the page. */
+export function resolveSurfaceZoomShortcut(
+  platform: NodeJS.Platform,
+  input: Pick<Electron.Input, "type" | "key" | "code" | "meta" | "control" | "alt">,
+): DesktopZoomShortcutAction | null {
+  const modifier = platform === "darwin" ? input.meta : input.control;
+  if (input.type !== "keyDown" || !modifier || input.alt) return null;
+  if (input.key === "=" || input.key === "+" || input.code === "NumpadAdd") return "zoomIn";
+  if (input.key === "-" || input.key === "_" || input.code === "NumpadSubtract") return "zoomOut";
+  if (input.key === "0" || input.code === "Numpad0") return "resetZoom";
+  return null;
+}
+
 export class SurfaceWindows implements ChildWindowKind {
+  /** Surfaces the renderer registered, with whether each stays above other apps. */
+  readonly #allowed = new Map<string, { alwaysOnTop: boolean }>();
   readonly #windows = new Map<string, BrowserWindow>();
   readonly #workAreas: () => readonly DesktopWindowBounds[];
   readonly #onZoom: (surfaceId: string, action: DesktopZoomShortcutAction) => void;
-  readonly #onClosedByUser: (surfaceId: string) => void;
+  readonly #onGone: (surfaceId: string, how: SurfaceWindowGone) => void;
   readonly #appLeaving: () => boolean;
   #closingAll = false;
 
@@ -77,19 +98,36 @@ export class SurfaceWindows implements ChildWindowKind {
     readonly workAreas: () => readonly DesktopWindowBounds[];
     /** A zoom shortcut pressed in a surface: the renderer zooms that surface (CSS), not the page. */
     readonly onZoom: (surfaceId: string, action: DesktopZoomShortcutAction) => void;
-    /** The user closed a surface's window (⌘W, the window menu): it is gone for good. */
-    readonly onClosedByUser: (surfaceId: string) => void;
+    /**
+     * "closed": the user closed the window (⌘W, the window menu), so the surface is done.
+     * "lost": the window had to go (it reloaded) and the renderer should open it again.
+     */
+    readonly onGone: (surfaceId: string, how: SurfaceWindowGone) => void;
     /** Quitting closes every window too, but the surfaces must come back on the next launch. */
     readonly appLeaving: () => boolean;
   }) {
     this.#workAreas = options.workAreas;
     this.#onZoom = options.onZoom;
-    this.#onClosedByUser = options.onClosedByUser;
+    this.#onGone = options.onGone;
     this.#appLeaving = options.appLeaving;
   }
 
+  /** The renderer registers a surface before opening its window; only registered names open. */
+  prepare(surfaceId: string, alwaysOnTop: boolean): boolean {
+    if (surfaceIdFromFrameName(`synara-surface:${surfaceId}`) !== surfaceId) return false;
+    if (!this.#allowed.has(surfaceId) && this.#allowed.size >= MAX_SURFACE_WINDOWS) return false;
+    this.#allowed.set(surfaceId, { alwaysOnTop });
+    return true;
+  }
+
   accepts(frameName: string): boolean {
-    return surfaceIdFromFrameName(frameName) !== null;
+    const id = surfaceIdFromFrameName(frameName);
+    return id !== null && this.#allowed.has(id);
+  }
+
+  owns(window: BrowserWindow): boolean {
+    for (const surface of this.#windows.values()) if (surface === window) return true;
+    return false;
   }
 
   options(): BrowserWindowConstructorOptions {
@@ -98,7 +136,8 @@ export class SurfaceWindows implements ChildWindowKind {
 
   attach(window: BrowserWindow, frameName: string): void {
     const id = surfaceIdFromFrameName(frameName);
-    if (!id) {
+    const allowed = id ? this.#allowed.get(id) : undefined;
+    if (!id || !allowed) {
       window.destroy();
       return;
     }
@@ -114,17 +153,18 @@ export class SurfaceWindows implements ChildWindowKind {
         minimumHeight: SURFACE_COLLAPSED_HEIGHT,
       }),
     );
-    this.setAlwaysOnTop(id, true);
+    this.setAlwaysOnTop(id, allowed.alwaysOnTop);
     // Page zoom is per site, so the View menu's zoom would reach the main window too.
     window.webContents.on("before-input-event", (event, input) => {
-      const action = resolveDesktopZoomShortcutAction(process.platform, input);
+      const action = resolveSurfaceZoomShortcut(process.platform, input);
       if (!action) return;
       event.preventDefault();
       this.#onZoom(id, action);
     });
     window.on("close", () => {
       if (!this.#closingAll && !this.#appLeaving() && this.#windows.get(id) === window) {
-        this.#onClosedByUser(id);
+        this.#allowed.delete(id);
+        this.#onGone(id, "closed");
       }
     });
     window.once("closed", () => {
@@ -133,11 +173,18 @@ export class SurfaceWindows implements ChildWindowKind {
   }
 
   reloaded(window: BrowserWindow): void {
-    // An empty window helps no one; the renderer reopens its surfaces from their saved state.
+    // An empty window helps no one: drop it and let the renderer draw a fresh one.
+    for (const [id, surface] of this.#windows) {
+      if (surface !== window) continue;
+      this.#windows.delete(id);
+      this.#onGone(id, "lost");
+    }
     window.destroy();
   }
 
   setAlwaysOnTop(surfaceId: string, onTop: boolean): void {
+    const allowed = this.#allowed.get(surfaceId);
+    if (allowed) allowed.alwaysOnTop = onTop;
     const window = this.#windows.get(surfaceId);
     if (!window || window.isDestroyed()) return;
     window.setAlwaysOnTop(onTop, "floating");
@@ -148,7 +195,7 @@ export class SurfaceWindows implements ChildWindowKind {
   }
 
   /** The renderer that drew them reloaded, died or closed: their documents are gone, so are
-   *  they. Their surfaces stay saved and reopen with the renderer. */
+   *  they. Their surfaces stay saved and reopen (registered anew) with the renderer. */
   closeAll(): void {
     this.#closingAll = true;
     try {
@@ -157,5 +204,6 @@ export class SurfaceWindows implements ChildWindowKind {
       this.#closingAll = false;
     }
     this.#windows.clear();
+    this.#allowed.clear();
   }
 }

@@ -556,6 +556,7 @@ import { Skeleton } from "./ui/skeleton";
 import { toastManager } from "./ui/toast";
 import { isSidechatThread, isStandaloneSidechatThread } from "@synara/shared/sidechatThread";
 import { useTranslation } from "~/i18n";
+import { useHostWindow } from "~/lib/hostWindow";
 import { Translation } from "~/i18n/Translation";
 
 // The terminal panel loads xterm plus its addons (~223 KB gzip). Its mount point
@@ -4064,6 +4065,8 @@ export default function ChatView({
     threadId,
   ]);
 
+  // Esc closes the composer menu in the window this chat renders in (it may be a pop-out).
+  const hostWindow = useHostWindow();
   useEffect(() => {
     if (!composerMenuOpen) {
       return;
@@ -4081,9 +4084,10 @@ export default function ChatView({
       setComposerTrigger(null);
     };
 
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    hostWindow.addEventListener("keydown", onKeyDown);
+    return () => hostWindow.removeEventListener("keydown", onKeyDown);
   }, [
+    hostWindow,
     setComposerTrigger,
     setComposerCommandPicker,
     setComposerHighlightedItemId,

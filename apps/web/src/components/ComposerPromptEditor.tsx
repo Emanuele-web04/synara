@@ -1008,8 +1008,10 @@ function ComposerPromptEditorInner({
   useEffect(() => {
     if (disabled) {
       const rootElement = editor.getRootElement();
+      // The composer may live in another window (a pop-out): ask its own document.
+      const ownerDocument = rootElement?.ownerDocument;
       restoreFocusOnEnableRef.current = Boolean(
-        rootElement && document.hasFocus() && document.activeElement === rootElement,
+        rootElement && ownerDocument?.hasFocus() && ownerDocument.activeElement === rootElement,
       );
       editor.setEditable(false);
       return;
@@ -1023,9 +1025,11 @@ function ComposerPromptEditorInner({
     if (disabled || !isEditable || !restoreFocusOnEnableRef.current) return;
     restoreFocusOnEnableRef.current = false;
     const rootElement = editor.getRootElement();
+    const ownerDocument = rootElement?.ownerDocument;
     if (
-      document.hasFocus() &&
-      (document.activeElement === document.body || document.activeElement === rootElement)
+      ownerDocument?.hasFocus() &&
+      (ownerDocument.activeElement === ownerDocument.body ||
+        ownerDocument.activeElement === rootElement)
     ) {
       rootElement?.focus();
     }
@@ -1061,7 +1065,9 @@ function ComposerPromptEditorInner({
 
     const rootElement = editor.getRootElement();
     const isFocused = Boolean(
-      rootElement && document.hasFocus() && document.activeElement === rootElement,
+      rootElement &&
+      rootElement.ownerDocument.hasFocus() &&
+      rootElement.ownerDocument.activeElement === rootElement,
     );
     if (previousSnapshot.value === value && !contextsChanged && !mentionsChanged && !isFocused) {
       return;
@@ -1149,9 +1155,8 @@ function ComposerPromptEditorInner({
     const rootElement = editor.getRootElement();
     return Boolean(
       rootElement &&
-      typeof document !== "undefined" &&
-      document.hasFocus() &&
-      document.activeElement === rootElement,
+      rootElement.ownerDocument.hasFocus() &&
+      rootElement.ownerDocument.activeElement === rootElement,
     );
   }, [editor]);
 

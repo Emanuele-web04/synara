@@ -938,7 +938,9 @@ export function ChatHeader({
 function PopOutThreadButton({ threadId }: { readonly threadId: ThreadId }) {
   const { t } = useTranslation();
   const { settings } = useAppSettings();
-  if (!settings.popOutWindows || !window.desktopBridge?.surfaces) return null;
+  // A draft has no saved chat yet for the window to show.
+  const saved = useStore((store) => threadId in store.sidebarThreadSummaryById);
+  if (!settings.popOutWindows || !window.desktopBridge?.surfaces || !saved) return null;
   return (
     <Tooltip>
       <TooltipTrigger

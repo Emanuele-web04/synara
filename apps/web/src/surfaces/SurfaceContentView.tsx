@@ -53,8 +53,23 @@ export function SurfaceContentView({
     case "tasks":
       return <TasksView />;
     case "project":
-      return <KanbanView projectId={content.projectId} />;
+      return <SurfaceProject projectId={content.projectId} />;
   }
+}
+
+/** The board navigates the main window away from a project it doesn't know, so check first. */
+function SurfaceProject({ projectId }: { readonly projectId: string }) {
+  const { t } = useTranslation();
+  const exists = useStore((store) => store.projects.some((project) => project.id === projectId));
+  const hydrated = useStore((store) => store.threadsHydrated);
+  if (!exists) {
+    return (
+      <PanelStateMessage>
+        {hydrated ? t("common:surface_projectMissing") : t("common:surface_loading")}
+      </PanelStateMessage>
+    );
+  }
+  return <KanbanView projectId={projectId} />;
 }
 
 function SurfaceThread({
@@ -78,7 +93,8 @@ function SurfaceThread({
     <DeferredChatView
       threadId={ThreadId.makeUnsafe(threadId)}
       hideHeader
-      // Its own scope: drafts, scroll and panes never mix with the same chat in the main window.
+      // Its own pane scope (terminal context). The composer draft is the chat's, shared with
+      // the same chat open in the main window.
       paneScopeId={`surface:${surfaceId}`}
       deferMount={false}
       surfaceMode="split"

@@ -1263,5 +1263,6 @@
   "surface_popOutThread": "Pop out into a window",
   "surface_popOutPage": "Pop out this page",
   "surface_popOutPageDescription": "Show it in a small window of its own, above other apps",
-  "surface_popOutNamed": "Pop out {{name}}"
+  "surface_popOutNamed": "Pop out {{name}}",
+  "surface_projectMissing": "This project is no longer available."
 }

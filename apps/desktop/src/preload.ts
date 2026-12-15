@@ -495,6 +495,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       }
     : {}),
   surfaces: {
+    prepare: (surfaceId: string, onTop: boolean) =>
+      ipcRenderer.invoke(IPC.surfaces.prepare, surfaceId, onTop),
     setAlwaysOnTop: (surfaceId: string, onTop: boolean) =>
       ipcRenderer.invoke(IPC.surfaces.setAlwaysOnTop, surfaceId, onTop),
     showMain: () => ipcRenderer.invoke(IPC.surfaces.showMain),
@@ -507,12 +509,12 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       ipcRenderer.on(IPC.surfaces.zoom, wrappedListener);
       return () => ipcRenderer.removeListener(IPC.surfaces.zoom, wrappedListener);
     },
-    onClosed: (listener: (surfaceId: string) => void) => {
-      const wrappedListener = (_event: Electron.IpcRendererEvent, id: unknown) => {
-        if (typeof id === "string") listener(id);
+    onWindowGone: (listener: (surfaceId: string, how: "closed" | "lost") => void) => {
+      const wrappedListener = (_event: Electron.IpcRendererEvent, id: unknown, how: unknown) => {
+        if (typeof id === "string" && (how === "closed" || how === "lost")) listener(id, how);
       };
-      ipcRenderer.on(IPC.surfaces.closed, wrappedListener);
-      return () => ipcRenderer.removeListener(IPC.surfaces.closed, wrappedListener);
+      ipcRenderer.on(IPC.surfaces.gone, wrappedListener);
+      return () => ipcRenderer.removeListener(IPC.surfaces.gone, wrappedListener);
     },
   },
   notifications: {

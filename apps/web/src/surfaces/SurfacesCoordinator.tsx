@@ -8,12 +8,13 @@
 // Exports: SurfacesCoordinator
 
 import { surfaceFrameName, SURFACE_COLLAPSED_HEIGHT } from "@synara/shared/surfaces";
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useRouter } from "@tanstack/react-router";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 import { useAppSettings } from "~/appSettings";
 import { useTranslation } from "~/i18n";
+import { HostWindowContext } from "~/lib/hostWindow";
 import { readExecutionContext } from "~/lib/hosts/executionContext";
 import {
   ArrowUpRightIcon,
@@ -71,11 +72,13 @@ function LocalSurfaces({ bridge }: { readonly bridge: SurfacesBridge }) {
   const [views, setViews] = useState<ReadonlyMap<string, DetachedWindow>>(new Map());
 
   // One window per surface: open the missing ones, close the ones whose surface is gone. Windows
-  // are opened and closed here, never by an effect cleanup that may re-run.
+  // are opened and closed here, never by an effect cleanup that may re-run. The desktop app opens
+  // only surfaces registered first, with their saved pin.
+  const opening = useRef(new Set<string>());
+  const [generation, setGeneration] = useState(0);
   const ids = surfaces.map((surface) => surface.id).join(",");
   useEffect(() => {
-    const store = useSurfaceStore.getState();
-    const wanted = new Set(store.surfaces.map((surface) => surface.id));
+    const wanted = new Set(useSurfaceStore.getState().surfaces.map((surface) => surface.id));
     let changed = false;
     for (const [id, view] of live.current) {
       if (wanted.has(id)) continue;
@@ -83,22 +86,58 @@ function LocalSurfaces({ bridge }: { readonly bridge: SurfacesBridge }) {
       view.close();
       changed = true;
     }
-    for (const surface of store.surfaces) {
-      if (live.current.has(surface.id)) continue;
-      const view = openDetachedWindow({
-        name: surfaceFrameName(surface.id),
-        title: "Synara",
-        features: surfaceWindowFeatures(surface.bounds),
-      });
-      if (!view) {
-        store.close(surface.id);
-        continue;
-      }
-      live.current.set(surface.id, view);
-      changed = true;
-    }
     if (changed) setViews(new Map(live.current));
-  }, [ids]);
+    for (const surface of useSurfaceStore.getState().surfaces) {
+      if (live.current.has(surface.id) || opening.current.has(surface.id)) continue;
+      opening.current.add(surface.id);
+      void bridge
+        .prepare(surface.id, surface.alwaysOnTop)
+        .catch(() => false)
+        .then((allowed) => {
+          opening.current.delete(surface.id);
+          const current = useSurfaceStore
+            .getState()
+            .surfaces.find((entry) => entry.id === surface.id);
+          // Refused or closed meanwhile: it stays saved and gets another try on the next launch.
+          if (!allowed || !current || live.current.has(surface.id)) return;
+          const view = openDetachedWindow({
+            name: surfaceFrameName(surface.id),
+            title: "Synara",
+            features: surfaceWindowFeatures(current.bounds),
+          });
+          if (!view) return;
+          live.current.set(surface.id, view);
+          setViews(new Map(live.current));
+        });
+    }
+  }, [bridge, ids, generation]);
+
+  // The desktop app reports windows that went away while the app stays: closed by the user (the
+  // surface goes too) or lost to a reload (it opens again). Quitting never reports one.
+  useEffect(
+    () =>
+      bridge.onWindowGone((id, how) => {
+        if (!live.current.delete(id)) return;
+        setViews(new Map(live.current));
+        if (how === "closed") useSurfaceStore.getState().close(id);
+        else setGeneration((value) => value + 1);
+      }),
+    [bridge],
+  );
+
+  // A popped page that opens something (a chat from Tasks, say) moves the main window: bring it
+  // forward, or the click looks like it did nothing.
+  const router = useRouter();
+  useEffect(
+    () =>
+      router.subscribe("onBeforeNavigate", () => {
+        const fromSurface = [...live.current.values()].some(
+          (view) => !view.window.closed && view.window.document.hasFocus(),
+        );
+        if (fromSurface) void bridge.showMain().catch(() => undefined);
+      }),
+    [bridge, router],
+  );
 
   // Leaving the app's tree (a reload) takes the windows with it; the saved list brings them back.
   useEffect(
@@ -109,21 +148,15 @@ function LocalSurfaces({ bridge }: { readonly bridge: SurfacesBridge }) {
     [],
   );
 
+  // Bring a surface forward once per request: its window may open a moment after the request.
+  const focused = useRef<number | null>(null);
   useEffect(() => {
-    if (focusRequest) live.current.get(focusRequest.id)?.window.focus();
+    if (!focusRequest || focused.current === focusRequest.at) return;
+    const view = views.get(focusRequest.id);
+    if (!view) return;
+    focused.current = focusRequest.at;
+    view.window.focus();
   }, [focusRequest, views]);
-
-  // Closed from outside (⌘W, the window menu): the surface goes too. The desktop app reports
-  // only these, never the windows that close because the app quits or reloads.
-  useEffect(
-    () =>
-      bridge.onClosed((id) => {
-        if (!live.current.delete(id)) return;
-        setViews(new Map(live.current));
-        useSurfaceStore.getState().close(id);
-      }),
-    [bridge],
-  );
 
   useEffect(
     () =>
@@ -140,9 +173,11 @@ function LocalSurfaces({ bridge }: { readonly bridge: SurfacesBridge }) {
     const view = views.get(surface.id);
     if (!view) return null;
     return createPortal(
-      <PortalContainerContext.Provider value={view.window.document.body}>
-        <SurfaceFrame surface={surface} view={view} bridge={bridge} />
-      </PortalContainerContext.Provider>,
+      <HostWindowContext.Provider value={view.window}>
+        <PortalContainerContext.Provider value={view.window.document.body}>
+          <SurfaceFrame surface={surface} view={view} bridge={bridge} />
+        </PortalContainerContext.Provider>
+      </HostWindowContext.Provider>,
       view.root,
       surface.id,
     );

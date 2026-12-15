@@ -23,6 +23,7 @@ import { TasksViewSwitch } from "./TasksViewSwitch";
 import { buildTaskSections, summarizeTaskList, type TaskRowModel } from "./tasks.logic";
 import { useTaskRows, useTodoList, useTodoMutations } from "./useTodos";
 import { useTranslation } from "~/i18n";
+import { useHostWindow } from "~/lib/hostWindow";
 
 /** Finished to-dos shown before "Show all". */
 const DONE_PREVIEW_COUNT = 2;
@@ -51,15 +52,16 @@ export default function TasksView() {
   const [showsAllDone, setShowsAllDone] = useState(false);
   const quickAddRef = useRef<HTMLInputElement>(null);
 
+  const hostWindow = useHostWindow();
   useEffect(() => {
     function onKeyDown(event: globalThis.KeyboardEvent) {
       if (!isNewTaskShortcut(event)) return;
       event.preventDefault();
       quickAddRef.current?.focus();
     }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+    hostWindow.addEventListener("keydown", onKeyDown);
+    return () => hostWindow.removeEventListener("keydown", onKeyDown);
+  }, [hostWindow]);
 
   const renderRow = (row: TaskRowModel) => (
     <TaskListItem

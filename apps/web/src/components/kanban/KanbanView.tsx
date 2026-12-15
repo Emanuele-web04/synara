@@ -29,6 +29,7 @@ import { useKanbanCardContextMenu } from "./useKanbanCardContextMenu";
 import { overviewVisibleKanbanCards, type KanbanCard } from "./kanban.logic";
 import { useKanbanUiStore, type KanbanViewMode } from "../../kanbanUiStore";
 import { useTranslation } from "~/i18n";
+import { useHostWindow } from "~/lib/hostWindow";
 
 const BOARD_VIEW_OPTIONS: ReadonlyArray<{ value: KanbanViewMode; labelKey: string }> = [
   { value: "v2", labelKey: "common:attention" },
@@ -116,6 +117,7 @@ export default function KanbanView({ projectId }: { projectId: string | null }) 
   // doesn't remount an already-open dialog and wipe a half-typed prompt — and so
   // the listener stays registered once instead of re-binding on every open/close.
   const isNewTaskDialogOpenRef = useRef(false);
+  const hostWindow = useHostWindow();
   useEffect(() => {
     isNewTaskDialogOpenRef.current = newTaskDialog !== null;
   }, [newTaskDialog]);
@@ -130,11 +132,11 @@ export default function KanbanView({ projectId }: { projectId: string | null }) 
       event.preventDefault();
       handleNewTask(projectBoardId);
     }
-    window.addEventListener("keydown", onKeyDown);
+    hostWindow.addEventListener("keydown", onKeyDown);
     return () => {
-      window.removeEventListener("keydown", onKeyDown);
+      hostWindow.removeEventListener("keydown", onKeyDown);
     };
-  }, [handleNewTask, newTaskProjectOptions.length, projectBoardId]);
+  }, [handleNewTask, hostWindow, newTaskProjectOptions.length, projectBoardId]);
 
   useEffect(() => {
     // Unknown/stale project id (deleted project, old link): fall back to the overview

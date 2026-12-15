@@ -13,6 +13,7 @@ import { SelectionNewChatComposer } from "./SelectionNewChatComposer";
 import { type PendingTranscriptSelectionAction } from "./useTranscriptAssistantSelectionAction";
 import { TranscriptSelectionAction } from "./TranscriptSelectionAction";
 import { useTranslation } from "~/i18n";
+import { useHostWindow } from "~/lib/hostWindow";
 
 interface TranscriptSelectionActionLayerProps {
   action: PendingTranscriptSelectionAction | null;
@@ -38,6 +39,8 @@ export function TranscriptSelectionActionLayer(props: TranscriptSelectionActionL
   );
   const [sideBusy, setSideBusy] = useState(false);
   const sideInFlightRef = useRef(false);
+  // A chat can render in a pop-out window: its selection and popups live in that window.
+  const hostWindow = useHostWindow();
 
   if (composerAction) {
     return createPortal(
@@ -53,7 +56,7 @@ export function TranscriptSelectionActionLayer(props: TranscriptSelectionActionL
         }
         onClose={() => setComposerAction(null)}
       />,
-      document.body,
+      hostWindow.document.body,
     );
   }
   const action = props.action;
@@ -75,7 +78,7 @@ export function TranscriptSelectionActionLayer(props: TranscriptSelectionActionL
           .onAddToSide(action.selection)
           .then(() => {
             props.onDismiss();
-            window.getSelection()?.removeAllRanges();
+            hostWindow.getSelection()?.removeAllRanges();
           })
           .catch((error: unknown) => {
             toastManager.add({
@@ -92,9 +95,9 @@ export function TranscriptSelectionActionLayer(props: TranscriptSelectionActionL
       onAddToNewChat={() => {
         setComposerAction(action);
         props.onDismiss();
-        window.getSelection()?.removeAllRanges();
+        hostWindow.getSelection()?.removeAllRanges();
       }}
     />,
-    document.body,
+    hostWindow.document.body,
   );
 }

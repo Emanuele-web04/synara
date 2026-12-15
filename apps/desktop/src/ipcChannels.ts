@@ -117,7 +117,8 @@ export const DESKTOP_IPC_CHANNELS = {
     setAlwaysOnTop: "desktop:surface-set-always-on-top",
     showMain: "desktop:surface-show-main",
     zoom: "desktop:surface-zoom",
-    closed: "desktop:surface-closed",
+    gone: "desktop:surface-gone",
+    prepare: "desktop:surface-prepare",
   },
   browser: {
     vault: {

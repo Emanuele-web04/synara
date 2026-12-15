@@ -741,9 +741,9 @@ const surfaceWindows = new SurfaceWindows({
       mainWindow.webContents.send(DESKTOP_IPC_CHANNELS.surfaces.zoom, surfaceId, action);
     }
   },
-  onClosedByUser: (surfaceId) => {
+  onGone: (surfaceId, how) => {
     if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send(DESKTOP_IPC_CHANNELS.surfaces.closed, surfaceId);
+      mainWindow.webContents.send(DESKTOP_IPC_CHANNELS.surfaces.gone, surfaceId, how);
     }
   },
   appLeaving: () => isQuitting || desktopShutdownComplete,
@@ -2023,8 +2023,12 @@ function registerDesktopProtocol(): void {
 
 function dispatchMenuAction(action: string): void {
   if (isQuitting || isMacUpdateShuttingDown()) return;
+  const focused = BrowserWindow.getFocusedWindow();
+  // A surface window has no app of its own listening: its menu actions belong to the main window.
   const existingWindow =
-    BrowserWindow.getFocusedWindow() ?? mainWindow ?? BrowserWindow.getAllWindows()[0];
+    (focused && !surfaceWindows.owns(focused) ? focused : null) ??
+    mainWindow ??
+    BrowserWindow.getAllWindows()[0];
   const targetWindow = existingWindow ?? createWindow();
   if (!existingWindow) {
     mainWindow = targetWindow;
@@ -2542,6 +2546,12 @@ function registerPointAskIpcHandlers(): void {
 }
 
 function registerSurfaceIpcHandlers(): void {
+  const prepare = DESKTOP_IPC_CHANNELS.surfaces.prepare;
+  ipcMain.removeHandler(prepare);
+  ipcMain.handle(prepare, (event, surfaceId: unknown, onTop: unknown) => {
+    if (event.sender !== mainWindow?.webContents || typeof surfaceId !== "string") return false;
+    return surfaceWindows.prepare(surfaceId, onTop !== false);
+  });
   const channel = DESKTOP_IPC_CHANNELS.surfaces.setAlwaysOnTop;
   ipcMain.removeHandler(channel);
   ipcMain.handle(channel, (event, surfaceId: unknown, onTop: unknown) => {

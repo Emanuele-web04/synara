@@ -1387,6 +1387,8 @@ export interface DesktopBridge {
   };
   /** Surfaces: pages the renderer draws into windows of their own. */
   surfaces?: {
+    /** Registers a surface so its window may open; false when refused (bad id, too many). */
+    prepare: (surfaceId: string, alwaysOnTop: boolean) => Promise<boolean>;
     /** Pins the surface's window above other apps, or lets it go behind them. */
     setAlwaysOnTop: (surfaceId: string, onTop: boolean) => Promise<void>;
     /** Brings the main window forward (after the renderer routed it somewhere). */
@@ -1395,8 +1397,11 @@ export interface DesktopBridge {
     onZoomShortcut: (
       listener: (surfaceId: string, action: DesktopSurfaceZoomAction) => void,
     ) => () => void;
-    /** The user closed a surface's window itself; quitting or a reload never reports one. */
-    onClosed: (listener: (surfaceId: string) => void) => () => void;
+    /**
+     * A surface's window went away while the app stays: "closed" by the user (⌘W, the window
+     * menu), or "lost" (it reloaded) and to be opened again. Quitting never reports one.
+     */
+    onWindowGone: (listener: (surfaceId: string, how: "closed" | "lost") => void) => () => void;
   };
   storageMigration: {
     readSnapshot: () => SynaraStorageSnapshot | null;
