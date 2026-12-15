@@ -5547,6 +5547,55 @@ layer("AutomationService", (it) => {
     }),
   );
 
+  it.effect("reaches later notices when a full page cannot be acknowledged", () =>
+    Effect.gen(function* () {
+      resetHarness();
+      const service = yield* AutomationService;
+      const repository = yield* AutomationRepository;
+      const sql = yield* SqlClient.SqlClient;
+      const definition = yield* service.create({
+        ...createInput("local"),
+        stopAfterConsecutiveFailures: 1,
+      });
+      const { run } = yield* service.runNow({ automationId: definition.id });
+      yield* repository.markRunFailed({ id: run.id, error: "failed", finishedAt: now });
+      // Simulate 100 older notices whose delivery keeps failing, all at the same instant.
+      yield* sql`WITH RECURSIVE backlog(n) AS (
+        VALUES(1) UNION ALL SELECT n+1 FROM backlog WHERE n < 100
+      )
+      INSERT INTO automation_runs
+        (run_id, automation_id, project_id, thread_id, trigger_type, status, scheduled_for,
+         finished_at, result_json, permission_snapshot_json, created_at, updated_at)
+      SELECT '!' || n, automation_id, project_id, thread_id, trigger_type, status, scheduled_for,
+        finished_at, json_set(result_json, '$._pendingAutoDisableActivity.runId', '!' || n),
+        permission_snapshot_json, created_at, updated_at
+      FROM automation_runs, backlog WHERE run_id = ${run.id}`;
+      const attempts = () =>
+        dispatchedCommands
+          .filter(
+            (command) =>
+              command.type === "thread.activity.append" &&
+              command.activity.kind === "automation.disabled",
+          )
+          .map((command) => command.commandId);
+      yield* sql`CREATE TEMP TRIGGER keep_backlog BEFORE UPDATE ON automation_runs
+        WHEN OLD.run_id LIKE '!%' BEGIN SELECT RAISE(IGNORE); END`;
+      yield* service.recoverPendingRuns();
+      assert.strictEqual(new Set(attempts()).size, 100);
+      yield* service.recoverPendingRuns();
+      assert.strictEqual(
+        attempts().at(-1),
+        CommandId.makeUnsafe(`automation:${definition.id}:disabled:${run.id}`),
+      );
+      yield* sql`DROP TRIGGER keep_backlog`;
+      yield* service.recoverPendingRuns();
+      assert.deepEqual(
+        yield* repository.listPendingDisableActivities({ limit: 1, excludeProjectManaged: false }),
+        [],
+      );
+    }),
+  );
+
   it.effect(
     "replays a durable failure notice after losing the acknowledgement without duplicating the activity",
     () =>

@@ -1049,6 +1049,12 @@ layer("AutomationRepository", (it) => {
           },
         }),
         JSON.stringify({ _pendingAutoDisableActivity: notice }),
+        JSON.stringify({
+          _pendingAutoDisableActivity: { ...notice, runId: "recover-notice-4" },
+        }).replace(
+          '"runId":"recover-notice-4"',
+          '"runId":"recover-notice-4","runId":"another-run"',
+        ),
       ];
       for (const [index, result] of invalid.entries()) {
         yield* sql`INSERT INTO automation_runs

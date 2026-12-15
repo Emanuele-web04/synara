@@ -459,6 +459,7 @@ export interface AutomationRepositoryShape {
     input: MarkAutomationRunFailedInput,
   ) => Effect.Effect<MarkAutomationRunFailedResult, AutomationRepositoryError>;
   readonly listPendingDisableActivities: (input: {
+    readonly after?: Pick<PendingAutomationDisableActivity, "createdAt" | "runId">;
     readonly excludeProjectManaged: boolean;
     readonly limit: number;
   }) => Effect.Effect<ReadonlyArray<PendingAutomationDisableActivity>, AutomationRepositoryError>;

@@ -2395,21 +2395,30 @@ export const AutomationServiceLive = Layer.effect(
         ),
       );
 
+    // Continue past a full page even when none of its acknowledgements stuck.
+    // Wrap after the last page so earlier failures are retried on the next sweep.
+    let noticeCursor: Pick<PendingAutomationDisableActivity, "createdAt" | "runId"> | undefined;
     const recoverPendingDisableActivities = () =>
-      automationRepository
-        .listPendingDisableActivities({
-          limit: 100,
+      Effect.gen(function* () {
+        const limit = 100;
+        const activities = yield* automationRepository.listPendingDisableActivities({
+          limit,
           excludeProjectManaged: !isServerGroupsEnabled(),
-        })
-        .pipe(
-          Effect.flatMap((activities) => Effect.forEach(activities, publishDisableActivity)),
-          Effect.asVoid,
-          Effect.catch((error) =>
-            Effect.logWarning("automation disable activities could not be recovered", {
-              error: errorMessage(error),
-            }),
-          ),
-        );
+          ...(noticeCursor ? { after: noticeCursor } : {}),
+        });
+        yield* Effect.forEach(activities, publishDisableActivity, { discard: true });
+        const last = activities.at(-1);
+        noticeCursor =
+          last && activities.length === limit
+            ? { createdAt: last.createdAt, runId: last.runId }
+            : undefined;
+      }).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("automation disable activities could not be recovered", {
+            error: errorMessage(error),
+          }),
+        ),
+      );
 
     // Due runs and definition changes can wake the scheduler sooner than its idle interval.
     const recoverPendingDisableActivitiesOnScheduler = yield* Effect.cachedWithTTL(

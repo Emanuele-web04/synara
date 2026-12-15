@@ -858,9 +858,15 @@ const makeAutomationRepository = Effect.gen(function* () {
   });
 
   const listPendingDisableActivityRows = SqlSchema.findAll({
-    Request: Schema.Struct({ excludeProjectManaged: Schema.Boolean, limit: NonNegativeInt }),
+    Request: Schema.Struct({
+      excludeProjectManaged: Schema.Boolean,
+      limit: NonNegativeInt,
+      after: Schema.optional(
+        Schema.Struct({ createdAt: Schema.String, runId: AutomationRun.fields.id }),
+      ),
+    }),
     Result: Schema.Struct({ activity: Schema.fromJsonString(PendingAutomationDisableActivity) }),
-    execute: ({ excludeProjectManaged, limit }) =>
+    execute: ({ excludeProjectManaged, limit, after }) =>
       sql`
         -- A malformed legacy result must not prevent other runs from recovering.
         -- Verify ownership before LIMIT: the activity selects both the destination
@@ -873,10 +879,18 @@ const makeAutomationRepository = Effect.gen(function* () {
                  END AS activity
           FROM automation_runs
           WHERE status = 'failed' AND instr(result_json, ${pendingDisableActivityKey}) > 0
+            ${after ? sql`AND (finished_at, run_id) > (${after.createdAt}, ${after.runId})` : sql``}
             ${excludeProjectManaged ? sql`AND automation_id NOT IN (${projectManagedAutomationIds})` : sql``}
         )
         SELECT activity FROM pending
-        WHERE json_extract(activity, '$.runId') = run_id
+        -- SQLite reads the first occurrence of a key and JSON.parse the last.
+        -- Do not dispatch an object different from the one validated here.
+        WHERE NOT EXISTS (SELECT 1 FROM json_each(activity) GROUP BY key HAVING COUNT(*) > 1)
+          AND json_type(activity, '$.runId') = 'text'
+          AND json_type(activity, '$.automationId') = 'text'
+          AND json_type(activity, '$.threadId') = 'text'
+          AND json_type(activity, '$.createdAt') = 'text'
+          AND json_extract(activity, '$.runId') = run_id
           AND json_extract(activity, '$.automationId') = automation_id
           AND json_extract(activity, '$.threadId') = COALESCE(thread_id, (
             SELECT source_thread_id FROM automation_definitions
