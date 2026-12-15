@@ -35,16 +35,17 @@
  *
  * @module startupTurnReconciliation
  */
-import type {
-  OrchestrationCommand,
-  ModelSelection,
-  OrchestrationMessage,
-  OrchestrationPendingInteraction,
-  OrchestrationThreadActivity,
-  OrchestrationSession,
-  RuntimeMode,
-  ThreadId,
-  TurnId,
+import {
+  CHECKPOINT_REVERT_FAILED_ACTIVITY_KIND,
+  type OrchestrationCommand,
+  type ModelSelection,
+  type OrchestrationMessage,
+  type OrchestrationPendingInteraction,
+  type OrchestrationThreadActivity,
+  type OrchestrationSession,
+  type RuntimeMode,
+  type ThreadId,
+  type TurnId,
 } from "@synara/contracts";
 import { CommandId, EventId } from "@synara/contracts";
 import {
@@ -55,11 +56,7 @@ import { Array as Arr, Effect, Option } from "effect";
 import type { ProjectionPendingInteraction } from "../persistence/Services/ProjectionPendingInteractions.ts";
 import { ProjectionPendingInteractionRepository } from "../persistence/Services/ProjectionPendingInteractions.ts";
 import { ProviderSessionRuntimeRepository } from "../persistence/Services/ProviderSessionRuntime.ts";
-import {
-  CHECKPOINT_REVERT_FAILED_ACTIVITY_KIND,
-  threadHasCheckpointRevertInProgress,
-  threadHasInFlightTurn,
-} from "./commandInvariants.ts";
+import { threadHasCheckpointRevertInProgress, threadHasInFlightTurn } from "./commandInvariants.ts";
 import {
   buildStalePendingRequestSettlementCommand,
   isUnsettledPendingInteraction,

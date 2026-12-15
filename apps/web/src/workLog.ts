@@ -4,6 +4,11 @@ import {
   normalizeCodexUserVisibleErrorMessage,
 } from "@synara/shared/codexStderr";
 import {
+  CHECKPOINT_REVERT_FAILED_ACTIVITY_KIND,
+  PROVIDER_CONTEXT_LIFECYCLE_ACTIVITY_KIND,
+  PROVIDER_HANDOFF_ACTIVITY_KIND,
+  PROVIDER_HANDOFF_FAILED_ACTIVITY_KIND,
+  PROVIDER_HANDOFF_BACKGROUND_TASKS_REASON,
   type ComputerPermission,
   type ComputerBuildSignature,
   COMPUTER_CONTROL_DENIED_ACTIVITY_KIND,
@@ -82,17 +87,8 @@ import type { ChatMessage, ProposedPlan } from "./types";
 const isMatesReportMessageId = (id: string) => id.startsWith(MATE_REPORT_MESSAGE_PREFIX);
 export type WorkLogRequestKind = ApprovalRequestKind;
 
-// Mirrors CHECKPOINT_REVERT_FAILED_ACTIVITY_KIND in
-// apps/server/src/orchestration/commandInvariants.ts, which the web app cannot
-// import.
-const CHECKPOINT_REVERT_FAILED_ACTIVITY_KIND = "checkpoint.revert.failed";
-export const PROVIDER_CONTEXT_LIFECYCLE_ACTIVITY_KIND = "provider.context.changed";
 const SESSION_CONTEXT_RECAP_PREVIEW_MAX_CHARS = 600;
 const sourceTranslate: typeof t = (message, values) => t(message, { ...values, lng: "en" });
-// Mirror the same-thread Hand off activities in ProviderCommandReactor.ts.
-export const PROVIDER_HANDOFF_ACTIVITY_KIND = "provider.handoff";
-export const PROVIDER_HANDOFF_FAILED_ACTIVITY_KIND = "provider.handoff.failed";
-export const PROVIDER_HANDOFF_BACKGROUND_TASKS_REASON = "background-tasks";
 
 export interface ProviderHandoffInfo {
   status: "completed" | "failed";

@@ -1,5 +1,8 @@
 import { t } from "~/i18n";
 import {
+  PROVIDER_HANDOFF_ACTIVITY_KIND,
+  PROVIDER_HANDOFF_BACKGROUND_TASKS_REASON,
+  PROVIDER_HANDOFF_FAILED_ACTIVITY_KIND,
   EventId,
   MessageId,
   type OrchestrationThreadActivity,
@@ -13,13 +16,7 @@ import {
 import { getDefaultModel } from "@synara/shared/model";
 import type { ProviderInstanceOption } from "../appSettings";
 import { type Thread } from "../types";
-import {
-  extractProviderHandoffInfo,
-  PROVIDER_HANDOFF_ACTIVITY_KIND,
-  PROVIDER_HANDOFF_BACKGROUND_TASKS_REASON,
-  PROVIDER_HANDOFF_FAILED_ACTIVITY_KIND,
-  type ProviderHandoffInfo,
-} from "../workLog";
+import { extractProviderHandoffInfo, type ProviderHandoffInfo } from "../workLog";
 import { DEFAULT_PROVIDER_ORDER } from "../providerOrdering";
 import { importedUserMessageText } from "@synara/shared/threadTranscript";
 import { isCompletedContextCompaction } from "./contextWindow";

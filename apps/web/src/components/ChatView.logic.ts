@@ -3,6 +3,8 @@ import {
   type ComposerComputerControlMode,
 } from "../computerControlMode";
 import {
+  CHECKPOINT_REVERT_FAILED_ACTIVITY_KIND,
+  PROVIDER_HANDOFF_ACTIVITY_KIND,
   ProjectId,
   ThreadId,
   type AssistantDeliveryMode,
@@ -122,7 +124,7 @@ export function hasFileUndoSettled(input: {
   const existingFailureActivityIdSet = new Set(input.pending.existingFailureActivityIds);
   return input.thread.activities.some((activity) => {
     if (
-      activity.kind !== "checkpoint.revert.failed" ||
+      activity.kind !== CHECKPOINT_REVERT_FAILED_ACTIVITY_KIND ||
       existingFailureActivityIdSet.has(activity.id) ||
       typeof activity.payload !== "object" ||
       activity.payload === null ||
@@ -1108,7 +1110,7 @@ export function createdAtAfterProviderHandoff(input: {
   readonly createdAt: string;
 }): string {
   const handoffCreatedAt = input.activities?.findLast(
-    (activity) => activity.kind === "provider.handoff",
+    (activity) => activity.kind === PROVIDER_HANDOFF_ACTIVITY_KIND,
   )?.createdAt;
   return new Date(
     Math.max(Date.now(), Date.parse(handoffCreatedAt ?? input.createdAt) + 1),

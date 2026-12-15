@@ -1,5 +1,8 @@
 import { t } from "~/i18n";
-import type { OrchestrationThreadActivity } from "@synara/contracts";
+import {
+  PROVIDER_HANDOFF_ACTIVITY_KIND,
+  type OrchestrationThreadActivity,
+} from "@synara/contracts";
 
 /** Why a requested fast mode is not the speed the thread is getting. */
 export interface FastModeNotice {
@@ -34,7 +37,7 @@ export function deriveFastModeNotice(
     const activity = activities[index]!;
     // A successful handoff starts a different session/account. An older SDK
     // may never report its state, so the previous account is no longer evidence.
-    if (activity.kind === "provider.handoff") return null;
+    if (activity.kind === PROVIDER_HANDOFF_ACTIVITY_KIND) return null;
     if (activity.kind === FAST_MODE_STATE_ACTIVITY_KIND)
       return fastModeNoticeFromActivity(activity, translate);
   }

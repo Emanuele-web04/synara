@@ -1,4 +1,5 @@
 import {
+  CHECKPOINT_REVERT_FAILED_ACTIVITY_KIND,
   CheckpointRef,
   CommandId,
   EventId,
@@ -68,11 +69,7 @@ import { RuntimeReceiptBus } from "../Services/RuntimeReceiptBus.ts";
 import { TurnCheckpointCoordinator } from "../Services/TurnCheckpointCoordinator.ts";
 import { CheckpointInvariantError, type CheckpointStoreError } from "../../checkpointing/Errors.ts";
 import { OrchestrationDispatchError } from "../Errors.ts";
-import {
-  CHECKPOINT_REVERT_FAILED_ACTIVITY_KIND,
-  checkpointRevertActiveTurnDetail,
-  threadHasInFlightTurn,
-} from "../commandInvariants.ts";
+import { checkpointRevertActiveTurnDetail, threadHasInFlightTurn } from "../commandInvariants.ts";
 import {
   canonicalImportPath,
   findImportGitWorkspace,

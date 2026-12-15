@@ -17,6 +17,10 @@ import { makeKeyedLock } from "../../provider/keyedLock.ts";
 import { reportReliabilityIssue } from "../../reliability";
 
 import {
+  PROVIDER_CONTEXT_LIFECYCLE_ACTIVITY_KIND,
+  PROVIDER_HANDOFF_ACTIVITY_KIND,
+  PROVIDER_HANDOFF_FAILED_ACTIVITY_KIND,
+  PROVIDER_HANDOFF_BACKGROUND_TASKS_REASON,
   type ChatAttachment,
   type ClaudeCacheObservation,
   type PendingClaudeCacheReview,
@@ -579,12 +583,6 @@ const TURN_RESUME_INPUT =
 
 const serverCommandId = (tag: string): CommandId =>
   CommandId.makeUnsafe(`server:${tag}:${crypto.randomUUID()}`);
-
-const PROVIDER_CONTEXT_LIFECYCLE_ACTIVITY_KIND = "provider.context.changed";
-const PROVIDER_HANDOFF_ACTIVITY_KIND = "provider.handoff";
-const PROVIDER_HANDOFF_FAILED_ACTIVITY_KIND = "provider.handoff.failed";
-// Failure reason the web reads to offer "stop tasks and switch" instead of the raw error.
-const PROVIDER_HANDOFF_BACKGROUND_TASKS_REASON = "background-tasks";
 
 // Activity payloads are plain JSON; a model selection already is, so a JSON
 // round-trip only drops absent optional fields for the payload's Json type.

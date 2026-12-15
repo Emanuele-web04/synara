@@ -1,18 +1,19 @@
-import type {
-  ApprovalRequestId,
-  OrchestrationCommand,
-  OrchestrationLatestTurn,
-  OrchestrationProject,
-  OrchestrationReadModel,
-  OrchestrationSpace,
-  OrchestrationSession,
-  OrchestrationThread,
-  OrchestrationThreadActivity,
-  ProjectKind,
-  ProjectId,
-  SpaceId,
-  ThreadId,
-  TurnId,
+import {
+  CHECKPOINT_REVERT_FAILED_ACTIVITY_KIND,
+  type ApprovalRequestId,
+  type OrchestrationCommand,
+  type OrchestrationLatestTurn,
+  type OrchestrationProject,
+  type OrchestrationReadModel,
+  type OrchestrationSpace,
+  type OrchestrationSession,
+  type OrchestrationThread,
+  type OrchestrationThreadActivity,
+  type ProjectKind,
+  type ProjectId,
+  type SpaceId,
+  type ThreadId,
+  type TurnId,
 } from "@synara/contracts";
 import {
   APPROVAL_ALREADY_ANSWERED_INVARIANT_MARKER,
@@ -60,7 +61,6 @@ export function checkpointRevertActiveTurnDetail(threadId: ThreadId): string {
 
 export const CHECKPOINT_REVERT_STARTED_ACTIVITY_KIND = "checkpoint.revert.started";
 export const CHECKPOINT_REVERT_SUCCEEDED_ACTIVITY_KIND = "checkpoint.revert.succeeded";
-export const CHECKPOINT_REVERT_FAILED_ACTIVITY_KIND = "checkpoint.revert.failed";
 
 const CHECKPOINT_REVERT_LIFECYCLE_ACTIVITY_KINDS = new Set([
   CHECKPOINT_REVERT_STARTED_ACTIVITY_KIND,

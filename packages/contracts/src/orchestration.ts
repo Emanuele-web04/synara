@@ -938,6 +938,13 @@ const ActivityPayloadJson: Schema.Codec<Schema.Json, Schema.Json> = Schema.decla
   },
 );
 
+export const CHECKPOINT_REVERT_FAILED_ACTIVITY_KIND = "checkpoint.revert.failed";
+export const PROVIDER_CONTEXT_LIFECYCLE_ACTIVITY_KIND = "provider.context.changed";
+export const PROVIDER_HANDOFF_ACTIVITY_KIND = "provider.handoff";
+export const PROVIDER_HANDOFF_FAILED_ACTIVITY_KIND = "provider.handoff.failed";
+/** `reason` on a failed handoff that stopping the thread's background tasks would unblock. */
+export const PROVIDER_HANDOFF_BACKGROUND_TASKS_REASON = "background-tasks";
+
 export const OrchestrationThreadActivity = Schema.Struct({
   id: EventId,
   tone: OrchestrationThreadActivityTone,

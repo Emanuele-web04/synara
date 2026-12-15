@@ -7,6 +7,7 @@ import {
 } from "@synara/shared/computerInvocation";
 import { resolveComputerControlDefault } from "../computerControlMode";
 import {
+  CHECKPOINT_REVERT_FAILED_ACTIVITY_KIND,
   type Mate,
   MessageId,
   OrchestrationThreadActivity,
@@ -4688,7 +4689,7 @@ export default function ChatView({
         threadId: activeThread.id,
         turnCounts: orderedTurnCounts,
         existingFailureActivityIds: activeThread.activities
-          .filter((activity) => activity.kind === "checkpoint.revert.failed")
+          .filter((activity) => activity.kind === CHECKPOINT_REVERT_FAILED_ACTIVITY_KIND)
           .map((activity) => activity.id),
       });
       const dispatchReverts = async () => {

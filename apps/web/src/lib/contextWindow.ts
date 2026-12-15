@@ -1,4 +1,5 @@
 import {
+  PROVIDER_HANDOFF_ACTIVITY_KIND,
   ClaudeCacheObservation,
   type ProviderKind,
   type OrchestrationThreadActivity,
@@ -196,7 +197,7 @@ export function deriveObservedClaudeContextBudget(
     if (!activity) continue;
     // A completed handoff can change accounts even with the same model and Auto
     // configuration. Its previous runtime budget is no longer evidence.
-    if (activity.kind === "provider.handoff") break;
+    if (activity.kind === PROVIDER_HANDOFF_ACTIVITY_KIND) break;
     if (activity.kind === "context-window.configured") {
       const key = configuredContextWindowKey(activity);
       newestConfiguredKey ??= key;
