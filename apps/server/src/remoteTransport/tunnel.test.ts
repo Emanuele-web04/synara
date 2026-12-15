@@ -134,6 +134,84 @@ it("negotiates permessage-deflate with no-context-takeover and stays compatible 
   expect(compressed.outerWireBytes).toBeLessThan(uncompressed.outerWireBytes / 5);
 });
 
+it("compresses paired-computer connectRemoteWebSocket streaming deltas with context takeover", async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "synara-tunnel-paired-deflate-"));
+  cleanups.push(() => fs.rm(directory, { recursive: true, force: true }));
+  const identity = await initializeRemoteTlsIdentity(
+    path.join(directory, "identity.json"),
+    "paired-deflate-fixture",
+  );
+  const deltas = Array.from({ length: 40 }, (_, i) =>
+    JSON.stringify({
+      _tag: "Chunk",
+      requestId: "10",
+      values: [
+        {
+          kind: "event",
+          event: {
+            sequence: 1000 + i,
+            eventId: `evt-delta-${i}`,
+            aggregateKind: "thread",
+            aggregateId: "thread-0001-a1b2c3d4",
+            occurredAt: "2026-12-15T12:00:00.000Z",
+            type: "thread.message-sent",
+            payload: {
+              threadId: "thread-0001-a1b2c3d4",
+              messageId: "msg-live-001",
+              role: "assistant",
+              text: `Streaming token batch ${i} across remote tunnel.`,
+              streaming: true,
+            },
+          },
+        },
+      ],
+    }),
+  );
+  const rawTotalBytes = deltas.reduce((sum, frame) => sum + Buffer.byteLength(frame), 0);
+  const tunnel = new RemoteTlsServer({
+    identity,
+    accept: (socket) => {
+      socket.on("message", () => {
+        for (const frame of deltas) socket.send(frame);
+      });
+    },
+  });
+  cleanups.push(() => tunnel.close());
+  const listener = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  listener.on("connection", (socket) => tunnel.accept(socket));
+  cleanups.push(async () => {
+    for (const socket of listener.clients) socket.terminate();
+    await new Promise<void>((resolve) => listener.close(() => resolve()));
+  });
+  await once(listener, "listening");
+  const address = listener.address();
+  if (!address || typeof address === "string") throw new Error("Expected TCP");
+
+  const outer = new WebSocket(`ws://127.0.0.1:${address.port}`);
+  cleanups.push(() => outer.terminate());
+  await once(outer, "open");
+  let outerWireBytes = 0;
+  outer.on("message", (chunk: WebSocket.RawData) => {
+    outerWireBytes += Buffer.isBuffer(chunk) ? chunk.length : Buffer.byteLength(String(chunk));
+  });
+  const inner = await connectRemoteWebSocket(outer, remoteTlsAnchor(identity));
+  cleanups.push(() => inner.terminate());
+  outerWireBytes = 0;
+
+  const received: string[] = [];
+  const allReceived = new Promise<void>((resolve) => {
+    inner.on("message", (chunk: WebSocket.RawData) => {
+      received.push(Buffer.isBuffer(chunk) ? chunk.toString("utf8") : String(chunk));
+      if (received.length === deltas.length) resolve();
+    });
+  });
+  inner.send("start");
+  await allReceived;
+
+  expect(received).toEqual(deltas);
+  expect(outerWireBytes).toBeLessThan(rawTotalBytes * 0.4);
+});
+
 it("frees the slot of a peer that stops answering pings and keeps one that answers", async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "synara-tunnel-heartbeat-"));
   cleanups.push(() => fs.rm(directory, { recursive: true, force: true }));

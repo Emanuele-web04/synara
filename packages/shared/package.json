@@ -619,6 +619,10 @@
     "./sshRuntime": {
       "types": "./src/sshRuntime.ts",
       "import": "./src/sshRuntime.ts"
+    },
+    "./wsCompactWire": {
+      "types": "./src/wsCompactWire.ts",
+      "import": "./src/wsCompactWire.ts"
     }
   },
   "scripts": {

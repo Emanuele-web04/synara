@@ -12,12 +12,124 @@ import type {
 import { normalizeDesktopWsUrl, resolveDesktopWsUrlFromEnv } from "./desktopWsBridge";
 import { DESKTOP_IPC_CHANNELS } from "./ipcChannels";
 import {
+  createContextMenuIconWireSender,
+  createNotificationIconWireSender,
+  encodeClipboardPngForIpc,
+  encodeVoiceTranscriptionForIpc,
+  type BrowserPreviewWireResult,
+} from "./ipcWireCodec";
+import {
   parseQuitConfirmationReference,
   parseQuitConfirmationResponse,
 } from "./runningChatsQuitGuard";
 import { createRendererIdleMemoryReclamation } from "./rendererIdleMemoryReclamation";
 
 const IPC = DESKTOP_IPC_CHANNELS;
+const contextMenuIconWireSender = createContextMenuIconWireSender();
+const notificationIconWireSender = createNotificationIconWireSender();
+const MAX_BROWSER_PREVIEW_CACHE_ENTRIES = 16;
+type PreviewFrame = { readonly hash: string; readonly url: string };
+const browserPreviewCache = new Map<string, { frame: PreviewFrame | undefined }>();
+
+function clearBrowserPreviewCacheForTab(key: string): void {
+  const existing = browserPreviewCache.get(key);
+  if (existing?.frame) URL.revokeObjectURL(existing.frame.url);
+  browserPreviewCache.delete(key);
+}
+
+function clearBrowserPreviewCacheForThread(threadId: string): void {
+  const prefix = `${threadId}:`;
+  for (const key of Array.from(browserPreviewCache.keys())) {
+    if (key.startsWith(prefix)) {
+      clearBrowserPreviewCacheForTab(key);
+    }
+  }
+}
+
+function clearAllBrowserPreviewCache(): void {
+  for (const entry of browserPreviewCache.values()) {
+    if (entry.frame) URL.revokeObjectURL(entry.frame.url);
+  }
+  browserPreviewCache.clear();
+}
+
+function beginBrowserPreviewCapture(key: string) {
+  // Reserve a slot even for the first capture. A close, eviction or newer
+  // request invalidates this exact slot while the IPC reply is in flight.
+  const entry = { frame: browserPreviewCache.get(key)?.frame };
+  browserPreviewCache.delete(key);
+  while (browserPreviewCache.size >= MAX_BROWSER_PREVIEW_CACHE_ENTRIES) {
+    const oldestKey = browserPreviewCache.keys().next();
+    if (oldestKey.done) break;
+    clearBrowserPreviewCacheForTab(oldestKey.value);
+  }
+  browserPreviewCache.set(key, entry);
+  return entry;
+}
+
+ipcRenderer.on(IPC.browser.state, (_event, rawState: unknown) => {
+  if (typeof rawState !== "object" || rawState === null) return;
+  const state = rawState as {
+    readonly threadId?: unknown;
+    readonly open?: unknown;
+    readonly tabs?: unknown;
+  };
+  if (typeof state.threadId !== "string") return;
+  if (state.open === false) {
+    clearBrowserPreviewCacheForThread(state.threadId);
+    return;
+  }
+  if (!Array.isArray(state.tabs)) return;
+  const activeTabIds = new Set<string>();
+  for (const tab of state.tabs) {
+    if (
+      typeof tab === "object" &&
+      tab !== null &&
+      typeof (tab as { id?: unknown }).id === "string"
+    ) {
+      activeTabIds.add((tab as { id: string }).id);
+    }
+  }
+  const prefix = `${state.threadId}:`;
+  for (const key of Array.from(browserPreviewCache.keys())) {
+    if (key.startsWith(prefix) && !activeTabIds.has(key.slice(prefix.length))) {
+      clearBrowserPreviewCacheForTab(key);
+    }
+  }
+});
+
+if (typeof window !== "undefined") {
+  window.addEventListener("beforeunload", clearAllBrowserPreviewCache);
+}
+
+async function captureBrowserPreviewViaIpc(input: {
+  readonly threadId: string;
+  readonly tabId: string;
+}): Promise<string | null> {
+  const key = `${input.threadId}:${input.tabId}`;
+  const entry = beginBrowserPreviewCapture(key);
+  const cached = entry.frame;
+  const result = (await ipcRenderer.invoke(IPC.browser.capturePreview, {
+    ...input,
+    ...(cached ? { lastHash: cached.hash } : {}),
+  })) as BrowserPreviewWireResult | string | null;
+  if (browserPreviewCache.get(key) !== entry) return null;
+  if (result === null) {
+    clearBrowserPreviewCacheForTab(key);
+    return null;
+  }
+  if (typeof result === "string") {
+    return result;
+  }
+  if (result.kind === "unchanged") {
+    return cached?.url ?? null;
+  }
+  const bytes = new Uint8Array(result.jpeg);
+  const url = URL.createObjectURL(new Blob([bytes], { type: "image/jpeg" }));
+  if (cached) URL.revokeObjectURL(cached.url);
+  entry.frame = { hash: result.hash, url };
+  return url;
+}
 // Live computerPreview.onFrame listeners in this renderer.
 let computerPreviewListenerCount = 0;
 
@@ -321,7 +433,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   ...(windowTranslucency ? { windowTranslucency } : {}),
   getAppIcon: () => ipcRenderer.invoke(IPC.getAppIcon),
   setAppIcon: (icon) => ipcRenderer.invoke(IPC.setAppIcon, icon),
-  showContextMenu: (items, position) => ipcRenderer.invoke(IPC.contextMenu, items, position),
+  showContextMenu: (items, position) =>
+    ipcRenderer.invoke(IPC.contextMenu, contextMenuIconWireSender.encode(items), position),
   openExternal: (url: string) => ipcRenderer.invoke(IPC.openExternal, url),
   safariAccess: {
     getInfo: () => ipcRenderer.invoke(IPC.safariAccess.getInfo),
@@ -333,7 +446,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     showInFolder: (path: string) => ipcRenderer.invoke(IPC.showInFolder, path),
   },
   clipboard: {
-    writeImagePngDataUrl: (dataUrl: string) => ipcRenderer.invoke(IPC.clipboardWriteImage, dataUrl),
+    writeImagePngDataUrl: (dataUrl: string) =>
+      ipcRenderer.invoke(IPC.clipboardWriteImage, encodeClipboardPngForIpc(dataUrl)),
   },
   windowControls: {
     minimize: () => ipcRenderer.invoke(IPC.windowMinimize),
@@ -470,7 +584,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   },
   notifications: {
     isSupported: () => ipcRenderer.invoke(IPC.notificationsIsSupported),
-    show: (input) => ipcRenderer.invoke(IPC.notificationsShow, input),
+    show: (input) =>
+      ipcRenderer.invoke(IPC.notificationsShow, notificationIconWireSender.encode(input)),
   },
   appSnap: {
     captureCurrentApp: (requestId) => ipcRenderer.invoke(IPC.appSnap.captureCurrentApp, requestId),
@@ -533,7 +648,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     acknowledgeSnapshot: () => ipcRenderer.invoke(IPC.storageMigration.acknowledge),
   },
   server: {
-    transcribeVoice: (input) => ipcRenderer.invoke(IPC.transcribeVoice, input),
+    transcribeVoice: (input) =>
+      ipcRenderer.invoke(IPC.transcribeVoice, encodeVoiceTranscriptionForIpc(input)),
   },
   browser: {
     vault: {
@@ -560,8 +676,14 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       recordBrowserActivity("browser.open");
       return ipcRenderer.invoke(IPC.browser.open, input);
     },
-    close: (input) => ipcRenderer.invoke(IPC.browser.close, input),
-    hide: (input) => ipcRenderer.invoke(IPC.browser.hide, input),
+    close: (input) => {
+      clearBrowserPreviewCacheForThread(input.threadId);
+      return ipcRenderer.invoke(IPC.browser.close, input);
+    },
+    hide: (input) => {
+      clearBrowserPreviewCacheForThread(input.threadId);
+      return ipcRenderer.invoke(IPC.browser.hide, input);
+    },
     getState: (input) => ipcRenderer.invoke(IPC.browser.getState, input),
     setPanelBounds: async (input) => {
       recordBrowserActivity("browser.resize");
@@ -573,7 +695,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     copyScreenshotToClipboard: (input) =>
       ipcRenderer.invoke(IPC.browser.copyScreenshotToClipboard, input),
     captureScreenshot: (input) => ipcRenderer.invoke(IPC.browser.captureScreenshot, input),
-    capturePreview: (input) => ipcRenderer.invoke(IPC.browser.capturePreview, input),
+    capturePreview: (input) => captureBrowserPreviewViaIpc(input),
     navigate: (input) => {
       recordBrowserActivity("browser.navigate");
       return ipcRenderer.invoke(IPC.browser.navigate, input);
@@ -582,7 +704,10 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     goBack: (input) => ipcRenderer.invoke(IPC.browser.goBack, input),
     goForward: (input) => ipcRenderer.invoke(IPC.browser.goForward, input),
     newTab: (input) => ipcRenderer.invoke(IPC.browser.newTab, input),
-    closeTab: (input) => ipcRenderer.invoke(IPC.browser.closeTab, input),
+    closeTab: (input) => {
+      clearBrowserPreviewCacheForTab(`${input.threadId}:${input.tabId}`);
+      return ipcRenderer.invoke(IPC.browser.closeTab, input);
+    },
     selectTab: (input) => ipcRenderer.invoke(IPC.browser.selectTab, input),
     openDevTools: (input) => ipcRenderer.invoke(IPC.browser.openDevTools, input),
     annotations: {

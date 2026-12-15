@@ -13,6 +13,10 @@ import {
 } from "./lib/productAnalytics";
 import { recordFeedbackError } from "./lib/feedbackLog";
 import { diagnosticIssueReason } from "@synara/shared/diagnosticIssue";
+import {
+  createCompactShellStreamDecoder,
+  createCompactThreadStreamDecoder,
+} from "@synara/shared/wsCompactWire";
 import { recordRendererActivity, rendererRpcActivity } from "./lib/rendererErrorDiagnostics";
 
 import {
@@ -38,6 +42,8 @@ import {
   WS_GIT_ACTION_RECOVERY_CAPABILITY,
   WS_MATES_CAPABILITY,
   WS_INBOX_CHAT_RECAPS_CAPABILITY,
+  WS_SHELL_RESUME_CAPABILITY,
+  WS_COMPACT_WIRE_CAPABILITY,
   WsRpcError,
   type ClientOrchestrationCommand,
   type OrchestrationSettleTurnDispatchResult,
@@ -68,7 +74,9 @@ import {
   type GitHubProjectProvisionResult,
   type OrchestrationEvent,
   type OrchestrationShellStreamItem,
+  type OrchestrationShellWireStreamItem,
   type OrchestrationThreadStreamItem,
+  type OrchestrationThreadWireStreamItem,
   type ProjectAgentStreamEvent,
   type ProjectDevServerEvent,
   type ProjectFileChangeEvent,
@@ -1345,6 +1353,14 @@ export class WsTransport {
   // snapshot of the just-started stream will satisfy the caller, so the call
   // is absorbed (bootstrap coalescing).
   private shellSnapshotDelivered = false;
+  // Last shell sequence delivered to the app on this server generation; used
+  // for cursor-resumed shell reconnects (`WS_SHELL_RESUME_CAPABILITY`).
+  private lastShellSequence: number | null = null;
+  // Whether the active `server.config` stream requested initial settings inline.
+  private serverConfigIncludesInitialSettings = false;
+  // Latest provider statuses delivered over `server.config` so late subscribers
+  // still receive an immediate replay even after `configUpdated` clears the config snapshot.
+  private latestProviderStatuses: ServerProviderStatusesUpdatedPayload | null = null;
   // Items of streams started by `prefetchStartupStreams` before the app subscribed. They are
   // held (latest snapshot plus the events after it) until the app's first matching subscribe
   // claims them; claimed items are delivered together in one task so the shell and the open
@@ -1532,6 +1548,7 @@ export class WsTransport {
     try {
       if (method === ORCHESTRATION_WS_METHODS.unsubscribeShell) {
         this.shellSubscribed = false;
+        this.lastShellSequence = null;
         this.dropShellPrefetch();
         await awaitWithAbort(this.stopStream("orchestration.shell"), abortScope.signal);
         return undefined as T;
@@ -2090,6 +2107,8 @@ export class WsTransport {
     if (serverIdentityChanged(this.lastServerInstanceId, compatibility.serverInstanceId)) {
       this.latestPushByChannel.clear();
       this.sequence = 0;
+      this.lastShellSequence = null;
+      this.latestProviderStatuses = null;
       this.options.onGenerationChanged?.();
     }
     this.lastServerInstanceId = compatibility.serverInstanceId;
@@ -2820,30 +2839,62 @@ export class WsTransport {
         if (isServerLifecyclePushChannel(channel)) {
           this.startLifecycleStream(client);
         } else if (channel === WS_CHANNELS.serverConfigUpdated) {
+          const supportsCompact =
+            this.compatibility?.capabilities.includes(WS_COMPACT_WIRE_CAPABILITY) === true;
+          const wantsInitialSettings =
+            supportsCompact && this.listeners.has(WS_CHANNELS.serverSettingsUpdated);
+          this.serverConfigIncludesInitialSettings = wantsInitialSettings;
           this.startStream(
             client,
             "server.config",
-            client[WS_METHODS.subscribeServerConfig]({}),
+            client[WS_METHODS.subscribeServerConfig](
+              wantsInitialSettings ? { includeInitialSettings: true } : {},
+            ),
             (event: ServerConfigStreamEvent) => {
               if (event.type === "snapshot") {
                 this.serverConfigStreamSettled = true;
                 this.latestServerConfigSnapshot = event.config;
                 this.latestServerConfigSnapshotAtMs = Date.now();
+                this.latestProviderStatuses = { providers: event.config.providers };
                 this.resolveInitialServerConfigWaiters(event.config);
                 this.emit(WS_CHANNELS.serverConfigUpdated, {
                   issues: event.config.issues,
                   providers: event.config.providers,
                 });
+                if (this.listeners.has(WS_CHANNELS.serverProviderStatusesUpdated)) {
+                  this.emit(WS_CHANNELS.serverProviderStatusesUpdated, {
+                    providers: event.config.providers,
+                  });
+                }
               } else if (event.type === "configUpdated") {
                 this.serverConfigStreamSettled = true;
                 this.latestServerConfigSnapshot = null;
                 this.resolveInitialServerConfigWaiters(null);
                 this.emit(WS_CHANNELS.serverConfigUpdated, event.payload);
+              } else if (event.type === "providerStatuses") {
+                this.latestProviderStatuses = event.payload;
+                if (this.listeners.has(WS_CHANNELS.serverProviderStatusesUpdated)) {
+                  this.emit(WS_CHANNELS.serverProviderStatusesUpdated, event.payload);
+                }
+              } else if (event.type === "settingsUpdated") {
+                this.latestServerSettingsSnapshot = event.payload.settings;
+                this.resolveInitialServerSettingsWaiters(event.payload.settings);
+                if (this.listeners.has(WS_CHANNELS.serverSettingsUpdated)) {
+                  this.emit(WS_CHANNELS.serverSettingsUpdated, event.payload);
+                }
               }
             },
             restartChannel,
           );
         } else if (channel === WS_CHANNELS.serverProviderStatusesUpdated) {
+          // `server.config` already streams initial `config.providers` and live
+          // `providerStatuses` updates; skip opening a duplicate RPC stream when it is active.
+          if (this.listeners.has(WS_CHANNELS.serverConfigUpdated)) {
+            if (this.latestProviderStatuses) {
+              this.emit(WS_CHANNELS.serverProviderStatusesUpdated, this.latestProviderStatuses);
+            }
+            return;
+          }
           this.startStream(
             client,
             "server.providers",
@@ -2853,6 +2904,24 @@ export class WsTransport {
             restartChannel,
           );
         } else if (channel === WS_CHANNELS.serverSettingsUpdated) {
+          // When `server.config` is active on a server supporting `includeInitialSettings`,
+          // initial and live settings ride on that single stream with zero duplication.
+          const supportsCompact =
+            this.compatibility?.capabilities.includes(WS_COMPACT_WIRE_CAPABILITY) === true;
+          if (this.listeners.has(WS_CHANNELS.serverConfigUpdated) && supportsCompact) {
+            if (this.latestServerSettingsSnapshot) {
+              this.emit(WS_CHANNELS.serverSettingsUpdated, {
+                settings: this.latestServerSettingsSnapshot,
+              });
+              return;
+            }
+            if (
+              this.serverConfigIncludesInitialSettings ||
+              !this.streamCleanups.has("server.config")
+            ) {
+              return;
+            }
+          }
           this.startStream(
             client,
             "server.settings",
@@ -2978,8 +3047,16 @@ export class WsTransport {
   private stopChannelStream(channel: WsPushChannel): void {
     if (isServerLifecyclePushChannel(channel)) {
       if (!this.shouldKeepLifecycleStream()) this.stopStream("server.lifecycle");
-    } else if (channel === WS_CHANNELS.serverConfigUpdated) this.stopStream("server.config");
-    else if (channel === WS_CHANNELS.serverProviderStatusesUpdated)
+    } else if (channel === WS_CHANNELS.serverConfigUpdated) {
+      this.serverConfigIncludesInitialSettings = false;
+      this.stopStream("server.config");
+      if (this.listeners.has(WS_CHANNELS.serverProviderStatusesUpdated)) {
+        this.startChannelStream(WS_CHANNELS.serverProviderStatusesUpdated);
+      }
+      if (this.listeners.has(WS_CHANNELS.serverSettingsUpdated)) {
+        this.startChannelStream(WS_CHANNELS.serverSettingsUpdated);
+      }
+    } else if (channel === WS_CHANNELS.serverProviderStatusesUpdated)
       this.stopStream("server.providers");
     else if (channel === WS_CHANNELS.serverSettingsUpdated) this.stopStream("server.settings");
     else if (channel === WS_CHANNELS.serverKeepAwakeUpdated) this.stopStream("server.keep-awake");
@@ -3023,13 +3100,19 @@ export class WsTransport {
     );
   }
 
-  private async startShellStream(client: RpcClientInstance, forceRestart = false): Promise<void> {
+  private async startShellStream(
+    client: RpcClientInstance,
+    forceRestart = false,
+    options?: { readonly resetCursor?: boolean },
+  ): Promise<void> {
     if (this.disposed || !this.shellSubscribed) return;
+    if (options?.resetCursor === true) {
+      this.lastShellSequence = null;
+    }
     if (forceRestart) {
-      // An explicit resubscribe expects a fresh snapshot: the caller has reset
-      // its shell fence and buffers events until one arrives. A surviving
-      // stream whose snapshot was already delivered would dedupe the start and
-      // leave the caller buffering forever.
+      // An explicit resubscribe restarts the shell stream so a fresh fence
+      // (cursor-resumed replay on the same server, or snapshot after reset)
+      // lands for the caller's current subscription generation.
       const sessionVersion = this.sessionVersion;
       await this.stopStream("orchestration.shell", { resetCapacityRetry: false });
       if (this.disposed || this.sessionVersion !== sessionVersion || !this.shellSubscribed) {
@@ -3047,14 +3130,27 @@ export class WsTransport {
     }
     const restartAfterOverflow = () => {
       void this.getClient()
-        .then((nextClient) => this.startShellStream(nextClient, true))
+        .then((nextClient) => this.startShellStream(nextClient, true, { resetCursor: true }))
         .catch((error) => console.warn("WebSocket RPC shell stream failed to restart", error));
     };
+    const supportsCompact =
+      this.compatibility?.capabilities.includes(WS_COMPACT_WIRE_CAPABILITY) === true;
+    const supportsResume =
+      this.compatibility?.capabilities.includes(WS_SHELL_RESUME_CAPABILITY) === true;
+    const canResume = supportsResume && this.lastShellSequence !== null;
+    const shellInput = {
+      ...(canResume ? { afterSequence: this.lastShellSequence!, batchReplay: true } : {}),
+      ...(supportsCompact ? { compact: true } : {}),
+    };
+    const shellDecoder = supportsCompact ? createCompactShellStreamDecoder() : null;
     this.startStream(
       client,
       "orchestration.shell",
-      client[ORCHESTRATION_WS_METHODS.subscribeShell]({}),
-      (event: OrchestrationShellStreamItem) => {
+      client[ORCHESTRATION_WS_METHODS.subscribeShell](shellInput),
+      (wireEvent: OrchestrationShellWireStreamItem) => {
+        const event: OrchestrationShellStreamItem = shellDecoder
+          ? shellDecoder.decode(wireEvent)
+          : (wireEvent as OrchestrationShellStreamItem);
         const prefetch = this.shellPrefetch;
         if (prefetch) {
           // The shell can arrive while the app bundle is still evaluating. That
@@ -3070,6 +3166,7 @@ export class WsTransport {
             this.dropShellPrefetch();
             if (!prefetch.claimed) {
               this.shellSubscribed = false;
+              this.lastShellSequence = null;
               void this.stopStream("orchestration.shell");
               return;
             }
@@ -3084,6 +3181,12 @@ export class WsTransport {
         }
         if (event.kind === "snapshot") {
           this.shellSnapshotDelivered = true;
+          this.lastShellSequence = event.snapshot.snapshotSequence;
+        } else if (event.kind === "replay") {
+          this.shellSnapshotDelivered = true;
+          this.lastShellSequence = Math.max(this.lastShellSequence ?? 0, event.highWaterSequence);
+        } else {
+          this.lastShellSequence = Math.max(this.lastShellSequence ?? 0, event.sequence);
         }
         this.emit(ORCHESTRATION_WS_CHANNELS.shellEvent, event);
       },
@@ -3275,7 +3378,14 @@ export class WsTransport {
       this.shellPrefetch = null;
       if (this.shellSubscribed) {
         for (const item of shell.items) {
-          if (item.kind === "snapshot") this.shellSnapshotDelivered = true;
+          if (item.kind === "snapshot") {
+            this.shellSnapshotDelivered = true;
+            this.lastShellSequence = item.snapshot.snapshotSequence;
+          } else if (item.kind === "replay") {
+            this.lastShellSequence = Math.max(this.lastShellSequence ?? 0, item.highWaterSequence);
+          } else {
+            this.lastShellSequence = Math.max(this.lastShellSequence ?? 0, item.sequence);
+          }
           this.emit(ORCHESTRATION_WS_CHANNELS.shellEvent, item);
         }
       }
@@ -3341,11 +3451,23 @@ export class WsTransport {
         .catch((error) => console.warn("WebSocket RPC thread stream failed to restart", error));
     };
     this.activeThreadStreamInputs.set(key, input);
+    const supportsCompact =
+      this.compatibility?.capabilities.includes(WS_COMPACT_WIRE_CAPABILITY) === true;
+    const wireInput =
+      supportsCompact && input && typeof input === "object"
+        ? { ...(input as Record<string, unknown>), compact: true }
+        : input;
+    const threadDecoder = supportsCompact
+      ? createCompactThreadStreamDecoder(ThreadId.makeUnsafe(threadId))
+      : null;
     this.startStream(
       client,
       key,
-      client[ORCHESTRATION_WS_METHODS.subscribeThread](input as never),
-      (event: OrchestrationThreadStreamItem) => {
+      client[ORCHESTRATION_WS_METHODS.subscribeThread](wireInput as never),
+      (wireEvent: OrchestrationThreadWireStreamItem) => {
+        const event: OrchestrationThreadStreamItem = threadDecoder
+          ? threadDecoder.decode(wireEvent)
+          : (wireEvent as OrchestrationThreadStreamItem);
         const prefetch = this.threadPrefetch;
         if (prefetch?.threadId === threadId && prefetch.input === input) {
           if (event.kind === "snapshot") {
@@ -3503,12 +3625,9 @@ export class WsTransport {
                       : this.streamResnapshotRetries;
               retries.set(key, admissionRetry.attempt);
               if (admissionRetry.kind === "resnapshot") {
-                // The server refused the stream because its snapshot trails the
-                // journal beyond the replay limit. A resume cursor makes the
-                // retry ask for the same gap replay again; dropping it makes
-                // the restart request a full fresh snapshot instead. The store
-                // discards its cached detail when the new snapshot arrives, so
-                // the cursor's coherence invariant is preserved.
+                // A failed projection read or an oversized gap needs a fresh
+                // snapshot. Reset only the cursor for the affected stream.
+                if (key === "orchestration.shell") this.lastShellSequence = null;
                 const threadId = threadIdFromStreamKey(key);
                 if (threadId !== null) {
                   clearThreadDetailResumeCursor(ThreadId.makeUnsafe(threadId));
@@ -3629,6 +3748,9 @@ export class WsTransport {
               key === "orchestration.shell" &&
               getStreamFailureCode(exit.cause) === ORCHESTRATION_STREAM_OVERFLOW_CODE
             ) {
+              // Retry updates resets the router's shell sequence. A replay
+              // cannot initialize that empty state, so request a snapshot.
+              this.lastShellSequence = null;
               this.emitShellStreamFailure({ code: ORCHESTRATION_STREAM_OVERFLOW_CODE, error });
             }
             // Server-diagnosed snapshot faults clear only when the server

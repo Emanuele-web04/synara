@@ -4,6 +4,7 @@
 // Depends on: Electron BrowserWindow/WebContentsView, shared browser IPC contracts
 
 import * as Crypto from "node:crypto";
+import { hashBytesHex, sliceTightUint8Array, type BrowserPreviewWireResult } from "./ipcWireCodec";
 
 import {
   BrowserWindow,
@@ -2202,16 +2203,17 @@ export class DesktopBrowserManager {
   // it directly to the composer without introducing temp-file disk churn.
   async captureScreenshot(input: BrowserTabInput): Promise<BrowserCaptureScreenshotResult> {
     const { name, pngBytes } = await this.captureScreenshotPng(input);
+    const bytes = sliceTightUint8Array(pngBytes);
 
     return {
       name,
       mimeType: "image/png",
-      sizeBytes: pngBytes.byteLength,
-      bytes: Uint8Array.from(pngBytes),
+      sizeBytes: bytes.byteLength,
+      bytes,
     };
   }
 
-  async capturePreview(input: BrowserTabInput): Promise<string | null> {
+  private async capturePreviewJpegBuffer(input: BrowserTabInput): Promise<Buffer | null> {
     const state = this.states.get(input.threadId);
     const runtime = this.runtimes.get(buildRuntimeKey(input.threadId, input.tabId));
     if (
@@ -2239,7 +2241,29 @@ export class DesktopBrowserManager {
       this.previewThreadIds.has(input.threadId) && image.getSize().width > 640
         ? image.resize({ width: 640 })
         : image;
-    return `data:image/jpeg;base64,${thumbnail.toJPEG(70).toString("base64")}`;
+    return thumbnail.toJPEG(70);
+  }
+
+  async capturePreview(input: BrowserTabInput): Promise<string | null> {
+    const jpeg = await this.capturePreviewJpegBuffer(input);
+    if (!jpeg) return null;
+    return `data:image/jpeg;base64,${jpeg.toString("base64")}`;
+  }
+
+  async capturePreviewWire(
+    input: BrowserTabInput & { readonly lastHash?: string },
+  ): Promise<BrowserPreviewWireResult> {
+    const jpeg = await this.capturePreviewJpegBuffer(input);
+    if (!jpeg) return null;
+    const hash = hashBytesHex(jpeg);
+    if (typeof input.lastHash === "string" && input.lastHash === hash) {
+      return { kind: "unchanged" };
+    }
+    return {
+      kind: "frame",
+      hash,
+      jpeg: sliceTightUint8Array(jpeg),
+    };
   }
 
   // Copies the active tab's URL via the native clipboard and emits the copy-link

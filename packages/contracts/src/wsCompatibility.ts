@@ -81,6 +81,8 @@ export const WS_SHELL_RESUME_CAPABILITY = "orchestration.shell-resume";
 /** Thread subscriptions accept `progressiveSnapshot` to stream a fast tail preview ahead of full history. */
 export const WS_THREAD_PROGRESSIVE_SNAPSHOT_CAPABILITY =
   "orchestration.thread-progressive-snapshot";
+/** Shell and thread subscriptions accept `compact: true` for lossless compact wire encoding and sparse deltas. */
+export const WS_COMPACT_WIRE_CAPABILITY = "orchestration.compact-wire-v1";
 
 // Capabilities the current client refuses to run without. Kept separate from
 // the advertised server list so a newer client can still negotiate with an
@@ -119,6 +121,7 @@ export const WS_SERVER_CAPABILITIES = [
   WS_MCP_CONNECTOR_PAIRED_APPROVAL_CAPABILITY,
   WS_SHELL_RESUME_CAPABILITY,
   WS_THREAD_PROGRESSIVE_SNAPSHOT_CAPABILITY,
+  WS_COMPACT_WIRE_CAPABILITY,
   // Single-handshake connect: negotiation is available over plain HTTP at
   // WS_NEGOTIATE_HTTP_PATH, so a connect costs exactly one WebSocket upgrade.
   "transport.http-negotiate",
