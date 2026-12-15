@@ -219,7 +219,14 @@ async function smoke() {
   const allowedUrl = `http://127.0.0.1:${allowedPort}`;
   const window = new BrowserWindow({
     show: false,
-    webPreferences: { partition: "lifecycle-smoke", sandbox: true, contextIsolation: true },
+    webPreferences: {
+      partition: "lifecycle-smoke",
+      sandbox: true,
+      contextIsolation: true,
+      // A hidden Wayland surface may never receive the compositor frames that
+      // Playwright needs for its actionability checks. Render the fixture offscreen.
+      offscreen: process.platform === "linux" && Boolean(process.env.WAYLAND_DISPLAY),
+    },
   });
   const sibling = new BrowserWindow({
     show: false,

@@ -128,15 +128,20 @@ export function validateDesktopNativeBuildHost(input: DesktopNativeBuildHostInpu
 export function createDesktopPlatformBuildConfig(
   input: CreateDesktopPlatformBuildConfigInput,
 ): DesktopPlatformBuildConfig {
+  const browserExtension = {
+    from: "apps/desktop/dist-electron/browser-extension",
+    to: "browser-extension",
+  };
   const files = createDesktopBundleFilePatterns(input.platform, {
     diagnostics: preserveDependencyDiagnostics(process.env),
   });
+  files.push("!apps/desktop/dist-electron/browser-extension/**");
   const connectorResources = { from: "apps/desktop/resources/cloudflared", to: "cloudflared" };
   const nativePackaging = {
     asarUnpack: [...NODE_PTY_ASAR_UNPACK_GLOBS],
     electronLanguages: electronLanguagesForFlavor(),
     files,
-    extraResources: [connectorResources],
+    extraResources: [connectorResources, browserExtension],
     // TypeScript reads these declarations at runtime in the intelligence worker.
     // electron-builder otherwise removes every dependency .d.ts file.
     onNodeModuleFile: fileURLToPath(new URL("./desktop-runtime-files.cjs", import.meta.url)),
@@ -259,7 +264,7 @@ export function createDesktopPlatformBuildConfig(
         "!apps/desktop/prod-resources/cua-driver/**",
       ],
       extraResources: [
-        connectorResources,
+        ...nativePackaging.extraResources,
         { from: "apps/desktop/resources/cua-driver", to: "cua-driver" },
       ],
       linux: {

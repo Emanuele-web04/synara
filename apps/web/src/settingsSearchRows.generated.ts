@@ -547,6 +547,30 @@ export const GENERATED_SETTINGS_SEARCH_ROWS: readonly GeneratedSettingsSearchRow
     description: "",
   },
   {
+    target: "setting-browser-extension",
+    section: "computer",
+    title: "settings:browserExtensionPair",
+    description: "settings:browserExtensionDescription",
+  },
+  {
+    target: "setting-browser-extension-blocked-sites",
+    section: "computer",
+    title: "settings:browserExtensionBlockedSites",
+    description: "settings:browserExtensionBlockedSitesDescription",
+  },
+  {
+    target: "setting-browser-extension-allowed-sites",
+    section: "computer",
+    title: "settings:browserExtensionAllowedSites",
+    description: "settings:browserExtensionAllowedSitesDescription",
+  },
+  {
+    target: "setting-browser-extension-idle-cleanup",
+    section: "computer",
+    title: "settings:browserExtensionIdleCleanup",
+    description: "settings:browserExtensionIdleCleanupDescription",
+  },
+  {
     target: "setting-name",
     section: "integrations",
     title: "common:scripts_name",

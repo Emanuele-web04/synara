@@ -121,6 +121,8 @@ import { makeAgentGatewayAutomationTools } from "../automationTools.ts";
 import { makeConnectorTools } from "../connectorTools.ts";
 import { McpConnectors } from "../../mcpConnectors/Services/McpConnectors.ts";
 import { makeAgentGatewayBrowserTools } from "../browserTools.ts";
+import { makeBrowseTool } from "../browseTool.ts";
+import { makeBrowserExtensionTools } from "../browserExtensionTools.ts";
 import { makeAgentGatewayComputerBrowserTools } from "../computerBrowserTools.ts";
 import { computerApprovalDisplayArgs } from "../computerApprovalDisplay.ts";
 import { makeAgentGatewayDeviceTools } from "../deviceTools.ts";
@@ -1377,6 +1379,10 @@ export const makeAgentGateway = Effect.gen(function* () {
   const browserTools = makeAgentGatewayBrowserTools(browserAutomationHost, {
     resolveWorkspaceRoot,
   });
+  // Synara Browser: the person's own Chrome, gated on the host by Synara Pro.
+  const browserExtensionTools = makeBrowserExtensionTools(browserAutomationHost, {
+    resolveWorkspaceRoot,
+  });
   const connectorTools = mcpConnectors
     ? makeConnectorTools({
         connectors: mcpConnectors,
@@ -1955,6 +1961,8 @@ export const makeAgentGateway = Effect.gen(function* () {
       ...automationTools,
       ...connectorTools,
       ...browserTools,
+      makeBrowseTool(browserTools, browserExtensionTools),
+      ...browserExtensionTools,
       ...kanbanTools,
       // Same switch as the todo.* RPCs: a build without Tasks offers agents no to-do tools.
       ...(isServerBetaFeatureEnabled("tasks") ? todoTools : []),

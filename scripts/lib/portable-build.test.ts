@@ -22,6 +22,9 @@ function fixture() {
       "languageWorker",
       "editorDiscoveryWorker",
     ].map((name) => `apps/server/dist/${name}.mjs`),
+    ...["manifest.json", "background.js", "options.js", "options.html", "NOTICE"].map(
+      (name) => `apps/desktop/dist-electron/browser-extension/${name}`,
+    ),
     "apps/server/dist/client/index.html",
     "apps/server/dist/device-helper/build.sh",
   ]) {
