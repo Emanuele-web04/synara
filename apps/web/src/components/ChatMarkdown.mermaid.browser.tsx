@@ -11,6 +11,7 @@ import { render } from "vitest-browser-react";
 import ChatMarkdown from "./ChatMarkdown";
 
 const diagram = "flowchart LR\n  accTitle: Review flow\n  A[Ready] --> B[Review]";
+const fenceWith = (info: string, code: string) => "```" + info + "\n" + code + "\n```";
 const fence = (code: string) => `\`\`\`mermaid\n${code}\n\`\`\``;
 
 function renderedImage(title: string): HTMLImageElement | null {
@@ -85,6 +86,24 @@ it("does not let diagram directives enable active HTML, links or application CSS
     expect(parsed.querySelector("script, iframe, [onerror], [onclick], a[href]")).toBeNull();
     expect(document.querySelector(".chat-markdown script, .chat-markdown iframe")).toBeNull();
     expect(getComputedStyle(document.body).opacity).toBe(opacity);
+  } finally {
+    await screen.unmount();
+  }
+});
+
+it("matches the fence language without regard to casing but keeps file references as source", async () => {
+  const capitalized = fenceWith("Mermaid", diagram);
+  const fileReference = fenceWith(
+    "docs/flow.mmd",
+    "flowchart LR\n  accTitle: File flow\n  A[File] --> B[Source]",
+  );
+  const screen = await render(
+    <ChatMarkdown text={`${capitalized}\n\n${fileReference}`} cwd={undefined} />,
+  );
+  try {
+    await settledSvg("Review flow");
+    expect(renderedImage("File flow")).toBeNull();
+    expect(document.querySelector(".chat-markdown pre")?.textContent).toContain("File flow");
   } finally {
     await screen.unmount();
   }

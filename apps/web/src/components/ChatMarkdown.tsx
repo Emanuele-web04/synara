@@ -1890,6 +1890,15 @@ const MARKDOWN_COMPONENTS: Components = {
       </pre>
     );
 
+    // A fenced file reference keeps its code view; only an authored mermaid fence
+    // becomes a diagram, and the info string is matched without regard to casing.
+    const rendersDiagram =
+      fence.language.toLowerCase() === "mermaid" &&
+      !fence.isFileReference &&
+      !isStreaming &&
+      !chatFindActive &&
+      code.length <= MAX_MERMAID_DIAGRAM_LENGTH;
+
     return (
       <MarkdownCodeBlock
         code={code}
@@ -1897,10 +1906,7 @@ const MARKDOWN_COMPONENTS: Components = {
         direction={usesAutomaticBlockDirection ? "ltr" : undefined}
         defaultWrap={defaultWrapCode}
       >
-        {fence.language === "mermaid" &&
-        !isStreaming &&
-        !chatFindActive &&
-        code.length <= MAX_MERMAID_DIAGRAM_LENGTH ? (
+        {rendersDiagram ? (
           <CodeHighlightErrorBoundary fallback={highlightedFallback}>
             <Suspense fallback={highlightedFallback}>
               <LazyMermaidDiagram
