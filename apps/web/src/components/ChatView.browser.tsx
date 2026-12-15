@@ -2620,6 +2620,16 @@ async function openHandoffMenu() {
   await expect.element(page.getByText("Continue in a new thread")).toBeVisible();
 }
 
+// Passing a DOM node to userEvent generates a selector that can include the
+// enclosing pane's transient "Loading" text. Resolve the scoped editor among
+// the mounted composers instead, without assuming a particular split order.
+async function clickSplitComposer(editor: HTMLElement) {
+  const composers = page.getByTestId("composer-editor");
+  const index = composers.elements().indexOf(editor);
+  expect(index).toBeGreaterThanOrEqual(0);
+  await composers.nth(index).click();
+}
+
 function openEnvironmentPanel() {
   return document.querySelector('[data-environment-panel-variant][aria-hidden="false"]');
 }
@@ -3960,7 +3970,7 @@ describe("ChatView transcript geometry (full app)", () => {
         // The dropped pane (the survivor) starts focused, so only the closing variant needs to
         // move focus. Pane focus follows mousedown, so that variant clicks the closing editor.
         if (focused === "closing") {
-          await userEvent.click(closingEditor);
+          await clickSplitComposer(closingEditor);
         }
         await vi.waitFor(() => {
           const focusedThreadId = focused === "surviving" ? THREAD_ID : OTHER_THREAD_ID;
@@ -4115,7 +4125,7 @@ describe("ChatView transcript geometry (full app)", () => {
           )!;
         };
         const retainedEditor = editorForThread(thirdId);
-        await userEvent.click(retainedEditor);
+        await clickSplitComposer(retainedEditor);
         await vi.waitFor(() => expect(mounted.router.state.location.pathname).toBe(`/${thirdId}`));
         const closingThreadId = closing === "source" ? THREAD_ID : OTHER_THREAD_ID;
         const closingPane = editorForThread(closingThreadId).closest(
@@ -4213,7 +4223,7 @@ describe("ChatView transcript geometry (full app)", () => {
           )!;
         };
         const retainedEditor = editorForThread(targetThreadId);
-        await userEvent.click(editorForThread(closingThreadId));
+        await clickSplitComposer(editorForThread(closingThreadId));
         await vi.waitFor(() =>
           expect(mounted.router.state.location.pathname).toBe(`/${closingThreadId}`),
         );
