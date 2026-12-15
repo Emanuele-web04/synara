@@ -346,6 +346,8 @@
   "advanced_restoreDefaults": "Restore defaults",
   "screenRecording": "Screen Recording",
   "shadowAuthHome": "Shadow auth home",
+  "backgroundCompaction": "Background compaction",
+  "backgroundCompactionDescription": "Let Codex and Claude Code prepare a summary while they work to reduce pauses in long chats. Applies on the next turn when supported. May use extra tokens.",
   "sideChatExpiry": "Side chat expiry",
   "maxTitleWords": "Max title words",
   "general_sidebarSections": "Sidebar sections",

@@ -159,6 +159,9 @@ export function useSettingsRestoreDefaults({
       ? ["settings:followUpBehavior"]
       : []),
     ...(settings.sidechatExpiry !== defaults.sidechatExpiry ? ["settings:sideChatExpiry"] : []),
+    ...(settings.backgroundCompactionEnabled !== defaults.backgroundCompactionEnabled
+      ? ["settings:backgroundCompaction"]
+      : []),
     ...(settings.threadTitleMaxWords !== defaults.threadTitleMaxWords
       ? ["settings:maxTitleWords"]
       : []),

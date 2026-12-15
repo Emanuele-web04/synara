@@ -94,6 +94,20 @@ describe("turn inactivity settings", () => {
   });
 });
 
+describe("background compaction", () => {
+  it("defaults to off", () => {
+    expect(Schema.decodeSync(AppSettingsSchema)({}).backgroundCompactionEnabled).toBe(false);
+  });
+
+  it.each([true, false])("round trips %s", (backgroundCompactionEnabled) => {
+    const patch = { backgroundCompactionEnabled };
+    expect(appSettingsPatchToServerSettingsPatch(patch)).toEqual(patch);
+    expect(
+      serverSettingsToAppSettings({ ...DEFAULT_SERVER_SETTINGS_VIEW, ...patch }),
+    ).toMatchObject(patch);
+  });
+});
+
 describe("provider process priority settings", () => {
   it("defaults on and forwards explicit opt-out and reset to the server", () => {
     expect(Schema.decodeSync(AppSettingsSchema)({}).lowerProviderProcessPriority).toBe(true);
