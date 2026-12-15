@@ -563,6 +563,7 @@ export default function BranchToolbar({
              branch while the new thread's workspace query is resolving. */
           <BranchToolbarBranchSelector
             key={threadId}
+            projectId={activeProject.id}
             activeProjectCwd={branchProjectCwd ?? activeProject.cwd}
             activeThreadBranch={activeThreadBranch}
             activeWorktreePath={activeWorktreePath}

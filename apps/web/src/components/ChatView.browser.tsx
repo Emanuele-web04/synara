@@ -201,6 +201,8 @@ interface TestFixture {
   providerStatusesSnapshot: ServerConfig["providers"] | null;
   welcome: WsWelcomePayload;
   gitBranchByCwd: Record<string, string>;
+  /** Branches listed next to the checkout's current one. */
+  gitOtherBranches: string[];
   projectAgentOverviews: Record<string, unknown>;
   projectAgentSummariesPending?: boolean;
   connectorProposals: McpConnectorProposal[];
@@ -626,6 +628,7 @@ function buildFixture(snapshot: OrchestrationReadModel): TestFixture {
     serverSettings: createBrowserTestServerSettings(NOW_ISO),
     providerStatusesSnapshot: null,
     gitBranchByCwd: {},
+    gitOtherBranches: [],
     projectAgentOverviews: {},
     connectorProposals: [],
     welcome: {
@@ -1455,6 +1458,12 @@ function resolveWsRpc(body: WsRequestEnvelope["body"]): unknown {
           isDefault: true,
           worktreePath: null,
         },
+        ...fixture.gitOtherBranches.map((name) => ({
+          name,
+          current: false,
+          isDefault: false,
+          worktreePath: null,
+        })),
       ],
     };
   }
@@ -2820,7 +2829,7 @@ describe("ChatView transcript geometry (full app)", () => {
     useOpenThreadTabsStore.setState({ threadIds: [] });
     // Clearing localStorage does not reset the live Zustand dock state.
     useRightDockStore.setState({ dockStateByThreadId: {} });
-    useProjectEnvironmentStore.setState({ envModeByProjectId: {} });
+    useProjectEnvironmentStore.setState(useProjectEnvironmentStore.getInitialState(), true);
     useThreadDispatchStore.setState({ threads: {} });
     useLatestProjectStore.setState({ latestProjectId: null });
     useWorkspacePathsStore.setState({
@@ -13909,6 +13918,65 @@ describe("ChatView transcript geometry (full app)", () => {
     }
   });
 
+  it("starts later worktree chats from the base branch picked last, not the checkout", async () => {
+    useProjectEnvironmentStore.setState({ envModeByProjectId: { [PROJECT_ID]: "worktree" } });
+    const mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createSnapshotForTargetUser({
+        targetMessageId: "msg-user-remembered-worktree-base" as MessageId,
+        targetText: "remembered worktree base",
+      }),
+      configureFixture: (nextFixture) => {
+        nextFixture.gitBranchByCwd["/repo/project"] = "feature/checkout";
+        nextFixture.gitOtherBranches = ["main"];
+      },
+    });
+    const openFreshDraft = async (previousPath: string) => {
+      await page.getByTestId("new-thread-button").click();
+      const path = await waitForURL(
+        mounted.router,
+        (value) => UUID_ROUTE_RE.test(value) && value !== previousPath,
+        "New thread should open a fresh draft.",
+      );
+      return ThreadId.makeUnsafe(path.slice(1));
+    };
+    const expectBase = (draftId: ThreadId, branch: string) =>
+      vi.waitFor(() => {
+        expect(useComposerDraftStore.getState().getDraftThread(draftId)).toMatchObject({
+          envMode: "worktree",
+          branch,
+        });
+        expect(trayPickerLabels().some((label) => label.includes(branch))).toBe(true);
+      });
+
+    try {
+      const firstDraftId = await openFreshDraft(`/${THREAD_ID}`);
+      await expectBase(firstDraftId, "feature/checkout");
+
+      await page.getByRole("combobox").filter({ hasText: "feature/checkout" }).click();
+      await page.getByRole("option", { name: "main" }).click();
+      await expectBase(firstDraftId, "main");
+
+      await mounted.router.navigate({ to: "/$threadId", params: { threadId: THREAD_ID } });
+      useComposerDraftStore.getState().clearDraftThread(firstDraftId);
+      const secondDraftId = await openFreshDraft(`/${firstDraftId}`);
+      await expectBase(secondDraftId, "main");
+
+      // Local mirrors the checkout, so returning to Worktree must restore the picked base.
+      (await waitForWorktreeCheckbox()).click();
+      await vi.waitFor(() =>
+        expect(useComposerDraftStore.getState().getDraftThread(secondDraftId)).toMatchObject({
+          envMode: "local",
+          branch: "feature/checkout",
+        }),
+      );
+      (await waitForWorktreeCheckbox()).click();
+      await expectBase(secondDraftId, "main");
+    } finally {
+      await mounted.cleanup();
+    }
+  });
+
   it("remembers the Worktree checkbox choice for subsequent project chats", async () => {
     const mounted = await mountChatView({
       viewport: DEFAULT_VIEWPORT,
@@ -15070,7 +15138,8 @@ describe("ChatView transcript geometry (full app)", () => {
               request.cwd === "/repo/project" &&
               request.ref === "main" &&
               request.copyChangesFrom === "/repo/project" &&
-              request.seedDependencies === true,
+              request.seedDependencies === true &&
+              request.startFromUpstream === true,
           );
           expect(createWorktreeRequest).toBeTruthy();
           const temporaryBranch = createWorktreeRequest?.newBranch;
@@ -15118,6 +15187,53 @@ describe("ChatView transcript geometry (full app)", () => {
       expect(sentRows).toHaveLength(1);
     } finally {
       releaseBranchRead();
+      await mounted.cleanup();
+      restoreNativeApi();
+    }
+  });
+
+  it("starts a worktree from the local branch when fetching first is turned off", async () => {
+    localStorage.setItem(
+      "synara:app-settings:v1",
+      JSON.stringify({ fetchBeforeCreatingWorktree: false }),
+    );
+    useProjectEnvironmentStore.setState({ envModeByProjectId: { [PROJECT_ID]: "worktree" } });
+    const restoreNativeApi = installDeterministicSendNativeApi();
+    const mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createSnapshotForTargetUser({
+        targetMessageId: "msg-user-worktree-without-fetch" as MessageId,
+        targetText: "worktree without fetch",
+      }),
+    });
+
+    try {
+      await page.getByTestId("new-thread-button").click();
+      const newThreadPath = await waitForURL(
+        mounted.router,
+        (path) => UUID_ROUTE_RE.test(path) && path !== `/${THREAD_ID}`,
+        "New thread should open a fresh draft.",
+      );
+      const newThreadId = ThreadId.makeUnsafe(newThreadPath.slice(1));
+      await vi.waitFor(() =>
+        expect(useComposerDraftStore.getState().getDraftThread(newThreadId)).toMatchObject({
+          envMode: "worktree",
+          branch: "main",
+        }),
+      );
+      useComposerDraftStore.getState().setPrompt(newThreadId, "Ship it");
+      const composerEditor = await waitForComposerEditor();
+      await vi.waitFor(() => expect(composerEditor.textContent ?? "").toContain("Ship it"));
+      (await waitForSendButton()).click();
+
+      await vi.waitFor(() => {
+        const request = wsRequests.find(
+          (candidate) => candidate._tag === WS_METHODS.gitCreateDetachedWorktree,
+        );
+        expect(request).toMatchObject({ cwd: "/repo/project", ref: "main" });
+        expect(request).not.toHaveProperty("startFromUpstream");
+      });
+    } finally {
       await mounted.cleanup();
       restoreNativeApi();
     }

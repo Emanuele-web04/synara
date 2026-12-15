@@ -1,4 +1,5 @@
 import {
+  type GitBranch,
   type NativeApi,
   type OrchestrationShellSnapshot,
   type ProjectId,
@@ -21,6 +22,7 @@ import { useProjectEnvironmentStore } from "../../projectEnvironmentStore";
 import { useStore } from "../../store";
 import type { Project, Thread } from "../../types";
 import { useWorkspacePathsStore } from "../../workspacePathsStore";
+import { resolveDefaultWorktreeBaseBranch } from "../BranchToolbar.logic";
 import { type ComposerPromptEditorHandle } from "../ComposerPromptEditor";
 const LOCAL_PROJECT_DRAFT_CONTEXT = {
   envMode: "local",
@@ -65,6 +67,7 @@ interface ChatWorkspaceSelectionInput {
   activeThread: Thread | undefined;
   activeProject: Project | undefined;
   activeRootBranch: string | null;
+  gitBranches: ReadonlyArray<GitBranch> | undefined;
   isServerThread: boolean;
   isLocalDraftThread: boolean;
   isHomeChatContainer: boolean;
@@ -80,6 +83,7 @@ export function useChatWorkspaceSelection({
   activeThread,
   activeProject,
   activeRootBranch,
+  gitBranches,
   isServerThread,
   isLocalDraftThread,
   isHomeChatContainer,
@@ -105,7 +109,15 @@ export function useChatWorkspaceSelection({
       }
       const nextBranch =
         mode === "worktree"
-          ? (activeThread?.branch ?? draftThread?.branch ?? activeRootBranch ?? null)
+          ? resolveDefaultWorktreeBaseBranch({
+              rememberedBranch: activeProject
+                ? useProjectEnvironmentStore.getState().worktreeBaseBranchByProjectId[
+                    activeProject.id
+                  ]
+                : undefined,
+              branches: gitBranches ?? [],
+              fallbackBranch: activeThread?.branch ?? draftThread?.branch ?? activeRootBranch,
+            })
           : (activeThread?.branch ?? draftThread?.branch ?? null);
       if (isLocalDraftThread) {
         setDraftThreadContext(threadId, {
@@ -134,6 +146,7 @@ export function useChatWorkspaceSelection({
       activeThread,
       activeRootBranch,
       draftThread?.branch,
+      gitBranches,
       hasNativeUserMessages,
       isLocalDraftThread,
       isServerThread,

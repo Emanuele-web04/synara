@@ -943,6 +943,7 @@ export function gitCreateDetachedWorktreeMutationOptions(input: { queryClient: Q
       newBranch,
       progressId,
       seedDependencies,
+      startFromUpstream,
     }: {
       cwd: string;
       ref: string;
@@ -951,6 +952,7 @@ export function gitCreateDetachedWorktreeMutationOptions(input: { queryClient: Q
       newBranch?: string;
       progressId?: string;
       seedDependencies?: boolean;
+      startFromUpstream?: boolean;
     }) => {
       const api = ensureNativeApi();
       if (!cwd) throw new Error("Git worktree creation is unavailable.");
@@ -962,6 +964,7 @@ export function gitCreateDetachedWorktreeMutationOptions(input: { queryClient: Q
         ...(newBranch ? { newBranch } : {}),
         ...(progressId ? { progressId } : {}),
         ...(seedDependencies ? { seedDependencies } : {}),
+        ...(startFromUpstream ? { startFromUpstream } : {}),
       });
     },
     mutationKey: ["git", "mutation", "create-detached-worktree"] as const,
