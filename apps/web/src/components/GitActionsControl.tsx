@@ -268,7 +268,7 @@ export default function GitActionsControl({
   const isPanel = variant === "panel";
   const createBranchNameFieldId = useId();
   const { settings } = useAppSettings();
-  // Manual memoization kept: this file does not compile under React Compiler (see compile-report).
+  // Manual memoization kept: React Compiler cannot compile this component.
   const providerOptions = useMemo(
     () =>
       getProviderStartOptions(

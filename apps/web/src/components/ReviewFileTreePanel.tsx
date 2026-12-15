@@ -54,8 +54,9 @@ const ReviewTreeRow = forwardRef<
   );
 });
 
-// Manual memoization kept: this file does not compile under React Compiler (see compile-report).
-const ReviewFileTreeNodes = memo(function ReviewFileTreeNodes(props: {
+const ReviewFileTreeNodes = memo(ReviewFileTreeNodeList);
+
+function ReviewFileTreeNodeList(props: {
   nodes: ReadonlyArray<FileDiffTreeNode>;
   depth: number;
   selectedFilePath: string | null;
@@ -120,7 +121,7 @@ const ReviewFileTreeNodes = memo(function ReviewFileTreeNodes(props: {
       })}
     </>
   );
-});
+}
 
 const REVIEW_TREE_SKELETON_ROW_WIDTHS = ["w-9/12", "w-6/12", "w-8/12", "w-5/12", "w-7/12"];
 
