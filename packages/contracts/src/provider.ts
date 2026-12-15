@@ -46,6 +46,8 @@ export const ProviderSession = Schema.Struct({
   threadId: ThreadId,
   resumeCursor: Schema.optional(Schema.Unknown),
   activeTurnId: Schema.optional(TurnId),
+  /** Launch preference, even when the native CLI defers to its own configuration. */
+  backgroundCompactionEnabled: Schema.optional(Schema.Boolean),
   supportsNativeTurnSteering: Schema.optional(Schema.Boolean),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,

@@ -111,7 +111,10 @@ export interface ProviderContinuationLaunchRequirements {
   readonly codexImportHome?: string;
 }
 
+export type ProviderCompactionOptions = Pick<ProviderSession, "backgroundCompactionEnabled">;
+
 export type ProviderAdapterSessionStartInput = ProviderSessionStartInput &
+  ProviderCompactionOptions &
   ProviderContinuationLaunchRequirements & {
     readonly interactiveChat?: ProviderInteractiveChat;
   };
@@ -124,6 +127,7 @@ export interface ProviderImportSourceStore {
 }
 
 export type ProviderAdapterForkThreadInput = ProviderForkThreadInput &
+  ProviderCompactionOptions &
   ProviderContinuationLaunchRequirements &
   ProviderImportSourceStore;
 

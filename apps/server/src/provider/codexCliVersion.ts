@@ -12,6 +12,7 @@ export const MINIMUM_CODEX_CLI_VERSION = "0.105.0";
 export const CODEX_CLI_UNPARSEABLE_VERSION_MESSAGE = `Codex CLI version check succeeded but returned an unrecognized version. Synara requires a verifiable v${MINIMUM_CODEX_CLI_VERSION} or newer installation; upgrade or reinstall Codex and restart Synara.`;
 export const MINIMUM_CODEX_AUTO_REVIEW_CLI_VERSION = "0.124.0";
 export const MINIMUM_CODEX_EXCLUDE_TURNS_CLI_VERSION = "0.125.0";
+export const MINIMUM_CODEX_ASYNC_COMPACTION_CLI_VERSION = "0.169.0";
 
 function parseSemver(version: string): ParsedCliVersion | null {
   const normalized = normalizeCliVersion(version);
