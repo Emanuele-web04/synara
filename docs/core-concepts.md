@@ -26,10 +26,13 @@ is cancelled, the task and its prompt remain available for retry. Pressing Send 
 message for the same task is still being sent shows a notice and keeps the new text in the
 composer; it is not sent twice.
 
-If the server creates a chat but rejects its first message, the chat stays in the sidebar
-and the composer restores the prompt for retry. This also applies when another client created
-the chat first. Leaving a temporary chat starts cleanup. Returning to it or making it permanent
-before deletion is requested cancels that deletion.
+If the server creates a chat but rejects its first message, the chat stays in the sidebar,
+even if another client created it first. The rejected message leaves the transcript and
+the composer restores the prompt for retry. If you’ve already started a new draft, the
+composer keeps your newer input.
+
+Leaving a temporary chat starts cleanup. Returning to it or making it permanent before
+deletion is requested cancels that deletion.
 
 Empty chats show an animated ASCII background by default. Turn it off in **Settings →
 Appearance → ASCII background**. With reduced motion enabled, the field stays still; deliberate
