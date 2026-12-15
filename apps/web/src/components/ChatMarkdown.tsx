@@ -1366,14 +1366,17 @@ function MarkdownCodeBlock({
   children,
   direction,
   defaultWrap: defaultWrapProp,
+  allowWrap: allowWrapProp,
 }: {
   code: string;
   fence: CodeFenceInfo;
   children: ReactNode;
   direction?: "ltr" | undefined;
   defaultWrap?: boolean | undefined;
+  allowWrap?: boolean | undefined;
 }) {
   const { t } = useTranslation();
+  const allowWrap = allowWrapProp ?? true;
 
   const [copied, setCopied] = useState(false);
   const [wrap, setWrap] = useState(defaultWrapProp ?? false);
@@ -1409,18 +1412,20 @@ function MarkdownCodeBlock({
       <div className="chat-markdown-codeblock__header">
         <CodeBlockHeaderTitle fence={fence} />
         <div className="chat-markdown-codeblock__actions">
-          <IconButton
-            className="chat-markdown-codeblock__action"
-            onClick={toggleWrap}
-            title={wrap ? t("chat:disableSoftWrap") : t("chat:enableSoftWrap")}
-            label={wrap ? t("chat:disableSoftWrap") : t("chat:enableSoftWrap")}
-            aria-pressed={wrap}
-            data-active={wrap ? "true" : "false"}
-            size="icon-xs"
-            variant="ghost"
-          >
-            <TextWrapIcon className="size-3" />
-          </IconButton>
+          {allowWrap ? (
+            <IconButton
+              className="chat-markdown-codeblock__action"
+              onClick={toggleWrap}
+              title={wrap ? t("chat:disableSoftWrap") : t("chat:enableSoftWrap")}
+              label={wrap ? t("chat:disableSoftWrap") : t("chat:enableSoftWrap")}
+              aria-pressed={wrap}
+              data-active={wrap ? "true" : "false"}
+              size="icon-xs"
+              variant="ghost"
+            >
+              <TextWrapIcon className="size-3" />
+            </IconButton>
+          ) : null}
           <IconButton
             className="chat-markdown-codeblock__action"
             onClick={handleCopy}
@@ -1905,6 +1910,7 @@ const MARKDOWN_COMPONENTS: Components = {
         fence={fence}
         direction={usesAutomaticBlockDirection ? "ltr" : undefined}
         defaultWrap={defaultWrapCode}
+        allowWrap={!rendersDiagram}
       >
         {rendersDiagram ? (
           <CodeHighlightErrorBoundary fallback={highlightedFallback}>

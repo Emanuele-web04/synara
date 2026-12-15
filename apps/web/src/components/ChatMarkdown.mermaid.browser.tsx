@@ -44,6 +44,8 @@ it("renders a settled fence, keeps source copying, and yields to in-thread find"
     expect(svg).toContain("Review");
     expect(document.querySelector(".chat-markdown-codeblock")).not.toBeNull();
     expect(document.querySelector(".chat-markdown-codeblock__body svg")).toBeNull();
+    // The wrap control would toggle nothing on an image, so the card omits it.
+    expect(document.querySelectorAll(".chat-markdown-codeblock__actions button")).toHaveLength(1);
 
     await screen.rerender(<ChatMarkdown text={text} cwd={undefined} findQuery="Ready" />);
     await expect.poll(() => renderedImage("Review flow"), { timeout: 15_000 }).toBeNull();
