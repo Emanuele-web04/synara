@@ -13,8 +13,9 @@ import {
   SUPPORTED_PROVIDERS,
 } from "@/data/product";
 import { releaseDateIso } from "@/lib/releaseDates";
+import { SITE_URL } from "@/lib/siteOrigin";
 
-export const SITE_URL = "https://www.trysynara.com";
+export { SITE_URL };
 
 export const SITE_NAME = PRODUCT_NAME;
 
