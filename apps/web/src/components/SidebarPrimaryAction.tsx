@@ -10,7 +10,7 @@ import {
   SIDEBAR_HEADER_ROW_CLASS_NAME,
   SIDEBAR_ROW_ACTIVE_CLASS_NAME,
   SIDEBAR_ROW_HOVER_CLASS_NAME,
-  SIDEBAR_ROW_IDLE_TEXT_CLASS_NAME,
+  SIDEBAR_NAV_LABEL_CLASS_NAME,
 } from "~/sidebarRowStyles";
 import type { SidebarActionBadge } from "./Sidebar.logic";
 import { SidebarGlyph } from "./sidebarGlyphs";
@@ -61,7 +61,7 @@ export function SidebarPrimaryAction({
         SIDEBAR_HEADER_ROW_CLASS_NAME,
         active
           ? SIDEBAR_ROW_ACTIVE_CLASS_NAME
-          : cn(SIDEBAR_ROW_IDLE_TEXT_CLASS_NAME, SIDEBAR_ROW_HOVER_CLASS_NAME),
+          : cn(SIDEBAR_NAV_LABEL_CLASS_NAME, SIDEBAR_ROW_HOVER_CLASS_NAME),
       )}
       aria-disabled={disabled || undefined}
       disabled={disabled}
@@ -86,7 +86,7 @@ export function SidebarPrimaryAction({
           {badge.text}
         </span>
       ) : shortcutLabel ? (
-        <span className="ml-auto opacity-0 transition-opacity group-hover/sidebar-primary-action:opacity-100 group-focus-visible/sidebar-primary-action:opacity-100">
+        <span className="ml-auto opacity-0 transition-opacity motion-reduce:transition-none group-hover/sidebar-primary-action:opacity-100 group-focus-visible/sidebar-primary-action:opacity-100">
           <ShortcutKbd shortcutLabel={shortcutLabel} />
         </span>
       ) : null}

@@ -9,6 +9,8 @@
 // Layer: GitHub inbox presentation
 // Exports: GitHubInbox
 
+import { scopeInboxItemsToProjects } from "../pullRequest/pullRequestList.logic";
+import { useSpaceProjectIds } from "~/hooks/useSpacesEnabled";
 import type { GitHubInboxItem, GitHubInboxListError, ProjectId, ThreadId } from "@synara/contracts";
 import { isGitLabRepositoryReference } from "@synara/shared/gitlabRepository";
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -316,7 +318,12 @@ export function GitHubInbox({
   const { settings, updateSettings } = useAppSettings();
   const dockOpen = dockOpenProp ?? false;
   const isMobile = useIsMobile();
-  const projects = useStore((store) => store.projects);
+  const ids = useSpaceProjectIds();
+  const allProjects = useStore((store) => store.projects);
+  const projects = useMemo(
+    () => (ids ? allProjects.filter((project) => ids.has(project.id)) : allProjects),
+    [ids, allProjects],
+  );
   const queryClient = useQueryClient();
 
   const repositoryProjects = useMemo(
@@ -351,7 +358,20 @@ export function GitHubInbox({
     mutationKey: pullRequestMutationKeys.action,
   });
   const { initialError, backgroundError } = pullRequestQueryErrorState(listQuery);
-  const listData = listQuery.data;
+  const listData = useMemo(() => {
+    const data = listQuery.data;
+    if (!data || !ids) return data;
+    return {
+      ...data,
+      items: existingProjectIds.size
+        ? scopeInboxItemsToProjects(data.items, [...existingProjectIds])
+        : [],
+      repositoryBatches: data.repositoryBatches.filter((batch) =>
+        batch.projectIds.some((id) => existingProjectIds.has(id)),
+      ),
+      errors: data.errors.filter((error) => existingProjectIds.has(error.projectId)),
+    };
+  }, [listQuery.data, existingProjectIds, ids]);
 
   // Large result sets: keep typing responsive while React catches the rows up in a
   // lower-priority render. Virtualization can wait for measured need.

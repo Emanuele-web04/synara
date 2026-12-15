@@ -1,10 +1,11 @@
-import { ProjectId, ThreadId, type ProjectAgentSummary } from "@synara/contracts";
+import { SpaceId, ProjectId, ThreadId, type ProjectAgentSummary } from "@synara/contracts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AppState } from "../store";
 import type { SidebarThreadSummary } from "../types";
 
 const harness = vi.hoisted(() => ({
+  spaceId: undefined as SpaceId | null | undefined,
   state: {} as AppState,
   coordinatorIds: new Set<string>(),
   summaries: new Map<ProjectId, Pick<ProjectAgentSummary, "memberThreadIds">>(),
@@ -16,6 +17,8 @@ vi.mock("react", async () => ({
   ...(await vi.importActual<typeof import("react")>("react")),
   useMemo: <T>(factory: () => T) => factory(),
 }));
+vi.mock("./useSpacesEnabled", () => ({ useSpacesEnabled: () => true }));
+vi.mock("../spacesUiStore", () => ({ useSpaceFilter: () => harness.spaceId }));
 vi.mock("../store", () => ({
   useStore: (selector: (state: AppState) => unknown) => selector(harness.state),
 }));
@@ -79,12 +82,34 @@ function setThreads(threads: SidebarThreadSummary[]) {
 }
 
 beforeEach(() => {
+  harness.spaceId = undefined;
   harness.coordinatorIds = new Set();
   harness.summaries = new Map();
   harness.mateIds = new Set();
 });
 
 describe("useActivityThreads snooze visibility", () => {
+  it("changes both activity and the bell without dropping projects from global search", () => {
+    const spaceId = SpaceId.makeUnsafe("work");
+    const a = makeThread("a"),
+      b = makeThread("b", { projectId: ProjectId.makeUnsafe("b") });
+    setThreads([a, b]);
+    harness.state.projects = [
+      { id: a.projectId, spaceId, kind: "project", cwd: "/a" },
+      { id: b.projectId, kind: "project", cwd: "/b" },
+    ] as AppState["projects"];
+    for (const [scope, expected] of [
+      [spaceId, ["a"]],
+      [null, ["b"]],
+      [undefined, ["a", "b"]],
+    ] as const) {
+      harness.spaceId = scope;
+      const result = useActivityThreads({ hideAutomationRunThreads: true });
+      expect(result.visibleNonGroupThreads.map((t) => t.id)).toEqual(expected);
+      expect(result.activityNonGroupThreads.map((t) => t.id)).toEqual(expected);
+      expect(result.sidebarThreads).toHaveLength(2);
+    }
+  });
   it("retains an overdue snoozed pin for its section while excluding it from ordinary lists", () => {
     setThreads([
       makeThread("normal"),

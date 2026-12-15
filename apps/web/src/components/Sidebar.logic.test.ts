@@ -771,7 +771,7 @@ describe("pin helpers", () => {
     ).toEqual([]);
   });
 
-  it("derives at most three pinned projects and keeps persisted order first", () => {
+  it("keeps persisted project pins first and honors optimistic unpins", () => {
     const projects = [
       { ...makePinProject("project-1"), isPinned: true },
       { ...makePinProject("project-2"), isPinned: true },

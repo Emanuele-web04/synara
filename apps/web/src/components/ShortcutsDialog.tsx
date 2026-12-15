@@ -24,6 +24,7 @@ import {
 } from "../shortcutsSheet";
 import { useDesignCanvasAccess } from "./canvas/designCanvasAccess";
 import type { ProjectScript } from "../types";
+import { useSpacesEnabled } from "~/hooks/useSpacesEnabled";
 import { useTranslation } from "~/i18n";
 
 export default function ShortcutsDialog(props: {
@@ -75,8 +76,11 @@ function ShortcutsDialogContent(props: {
 
   // The canvas's own keys are listed only where this host serves the canvas (Synara Pro).
   const canvas = useDesignCanvasAccess() === "granted";
+  const spacesEnabled = useSpacesEnabled();
   const sections = buildShortcutSheetSections({
-    keybindings: props.keybindings,
+    keybindings: spacesEnabled
+      ? props.keybindings
+      : props.keybindings.filter(({ command }) => !command.startsWith("space.")),
     projectScripts: props.projectScripts,
     platform: props.platform,
     context: props.context,

@@ -66,16 +66,13 @@ const EFFORT_CYCLE_DEFINITION: ShortcutDefinition = {
   description: "Cycle the model's available effort levels and briefly show the selected level.",
 };
 
-// Space jumps address the switcher's visual tab order, so slot 1 is always Void.
+// Space jumps follow the sidebar menu order, starting with All projects.
 const SPACE_JUMP_DEFINITIONS: readonly ShortcutDefinition[] = Array.from(
   { length: 9 },
   (_, index) => ({
     command: `space.jump.${index + 1}` as KeybindingCommand,
-    label: index === 0 ? "Jump to Void" : `Jump to space ${index + 1}`,
-    description:
-      index === 0
-        ? "Switch straight to the Void tab of the space switcher."
-        : "Switch straight to this tab of the space switcher.",
+    label: index === 0 ? "Show all projects" : `Jump to space ${index + 1}`,
+    description: "Switch to this item in the sidebar space menu.",
   }),
 );
 
@@ -518,7 +515,7 @@ export function listShortcutEditorDefinitions(): ShortcutEditorDefinition[] {
     {
       id: "space.jump",
       label: "Jump to space 1–9",
-      description: "Switch straight to a tab of the space switcher. 1 is always Void.",
+      description: "Switch by menu position. 1 shows all projects.",
       commands: SPACE_JUMP_KEYBINDING_COMMANDS,
       members: singleCommandEditorDefinitions(SPACE_JUMP_DEFINITIONS),
     },

@@ -1,3 +1,4 @@
+import { useSpaceProjectIds } from "~/hooks/useSpacesEnabled";
 import { AutomationComputerPicker } from "~/components/automation/AutomationComputerPicker";
 import type { WorkspaceAutomationDraft } from "~/lib/hosts/automationWorkspace";
 // FILE: -automations.list.tsx
@@ -246,7 +247,9 @@ export function AutomationCreateDialog({
   readonly initialDraft?: WorkspaceAutomationDraft | undefined;
 }) {
   const { settings } = useAppSettings();
-  const projects = useStore((state) => state.projects);
+  const ids = useSpaceProjectIds();
+  const allProjects = useStore((state) => state.projects);
+  const projects = ids ? allProjects.filter((project) => ids.has(project.id)) : allProjects;
   const threads = useStore(selectAllThreads);
   const fallbackProjectId = projects[0]?.id ?? "";
   const [form, setForm] = useState<AutomationFormState>(() => ({

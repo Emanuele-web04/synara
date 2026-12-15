@@ -474,6 +474,8 @@
   "ohMyPiBinaryPath": "Oh My Pi binary path",
   "openCodeBinaryPath": "OpenCode binary path",
   "behavior_safetyConfirmations": "Safety confirmations",
+  "enableSpaces": "Enable spaces",
+  "enableSpacesDescription": "Group projects in the sidebar. Turning this off shows all projects and keeps their assignments.",
   "general_sidebarOrganization": "Sidebar organization",
   "skills_synaraSkillsFolder": "Synara skills folder",
   "terminalFontFamily": "Terminal font family",

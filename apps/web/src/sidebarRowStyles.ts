@@ -39,10 +39,16 @@ export const SIDEBAR_ROW_SNOOZE_REMINDER_CLASS_NAME = "bg-info/8 ring-1 ring-inf
  */
 export const SIDEBAR_ROW_LABEL_TEXT_CLASS_NAME = "text-foreground";
 
+export const SIDEBAR_NAV_LABEL_CLASS_NAME = "text-foreground/90";
+export const SIDEBAR_PROJECT_GROUP_CLASS_NAME =
+  "group/collapsible rounded-xl bg-foreground/4 p-0.5 dark:bg-foreground/5";
+export const SIDEBAR_SESSION_HEIGHT_CLASS_NAME =
+  "[--app-density-row-height:max(2.75rem,calc(3rem*var(--density-scale,1)))]";
+
 /** A project's display name in sidebar project rows and headers. */
 export const SIDEBAR_PROJECT_NAME_CLASS_NAME = [
   "min-w-0 flex-1 truncate font-system-ui text-ui font-normal",
-  SIDEBAR_ROW_LABEL_TEXT_CLASS_NAME,
+  SIDEBAR_NAV_LABEL_CLASS_NAME,
 ].join(" ");
 
 /**
@@ -82,7 +88,7 @@ export const SIDEBAR_THREAD_ROW_BASE_CLASS_NAME = [
   "w-full translate-x-0 cursor-pointer justify-start text-left select-none",
   SIDEBAR_ROW_HEIGHT_CLASS_NAME,
   SIDEBAR_ROW_RADIUS_CLASS_NAME,
-  "pl-8 text-ui-lg",
+  "pl-8 text-ui",
   SIDEBAR_ROW_FOCUS_CLASS_NAME,
 ].join(" ");
 

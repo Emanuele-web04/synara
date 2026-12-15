@@ -2,18 +2,20 @@ import { ProjectId, ThreadId } from "@synara/contracts";
 import { describe, expect, it, vi } from "vitest";
 
 import {
-  addOpenThreadTab,
   buildOpenThreadTabs,
   closeOpenThreadTab,
   closeOpenThreadTabs,
   createOpenThreadTabCloseQueue,
-  moveOpenThreadTab,
   replaceLastTabWithFreshChat,
-  normalizeOpenThreadTabIds,
   type OpenThreadTabSource,
   resolveOpenThreadTabCloseTarget,
   resolveOpenThreadTabsInCloseScope,
 } from "./openThreadTabs.logic";
+import {
+  addOpenThreadTab,
+  moveOpenThreadTab,
+  normalizeOpenThreadTabIds,
+} from "./openThreadTabs.state";
 import type { SidebarThreadSummary, Thread } from "./types";
 
 const projectA = ProjectId.makeUnsafe("project-a");

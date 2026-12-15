@@ -1,4 +1,10 @@
 {
+  "showAllProjects": "Show projects from every space",
+  "allProjects": "All projects",
+  "backToProjects": "Back to projects",
+  "manageSpaces": "Manage spaces",
+  "moveSpaceUp": "Move up",
+  "moveSpaceDown": "Move down",
   "aa": "Aa",
   "in": "in",
   "i": "⌘I",

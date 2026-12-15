@@ -4,7 +4,7 @@ import { ComputerPicker, useWorkspaceComputers } from "./hosts/ComputerPicker";
 import { FolderPathInput } from "../lib/hosts/FolderPathInput";
 import { showExecutionFolderPicker } from "../lib/hosts/ExecutionFolderPicker";
 import { readAvailableWorkspaceNavigation } from "../lib/hosts/workspaceSessions";
-import { workspaceRoute } from "../lib/hosts/workspaceFrame";
+import { readWorkspaceFrame, workspaceRoute } from "../lib/hosts/workspaceFrame";
 import { useRemoteProjectSpacesStore } from "../remoteProjectSpacesStore";
 // FILE: CreateProjectDialog.tsx
 // Purpose: Single entry point for adding a project — typed path, source folders
@@ -99,9 +99,11 @@ export function CreateProjectDialog(props: {
   open: boolean;
   githubProvisioningAvailable: boolean;
   spaces: ReadonlyArray<Space>;
+  spacesEnabled?: boolean;
   activeSpaceId: SpaceId | null;
   defaultCloneParent: string;
   onOpenChange: (open: boolean) => void;
+  onOpenRemoteProject?: (href: string) => Promise<void>;
   onSubmit: (value: CreateProjectSubmitValue, options: CreateProjectSubmitOptions) => Promise<void>;
 }) {
   const { t } = useTranslation();
@@ -424,7 +426,9 @@ export function CreateProjectDialog(props: {
     submitAbortRef.current = abortController;
     await settleAttempt(
       async () => {
-        const spaceId = spaces.find((space) => space.id === selectedSpaceKey)?.id ?? null;
+        const spaceId = props.spacesEnabled
+          ? (spaces.find((space) => space.id === selectedSpaceKey)?.id ?? null)
+          : null;
         if (remote) {
           const navigation = remoteSession?.navigation;
           if (!navigation) throw new Error("This computer is no longer connected.");
@@ -465,12 +469,19 @@ export function CreateProjectDialog(props: {
           if (generation !== dialogGeneration.current) return;
           if (readAvailableWorkspaceNavigation(remoteSession) !== navigation)
             throw new Error("The connection changed. Reconnect to view the project.");
-          if (spaceId !== null && (source === "local" || result.created)) {
+          if (spaceId !== null && result.created) {
             useRemoteProjectSpacesStore
               .getState()
               .assignSpace({ environmentId: computerId, projectId: result.projectId }, spaceId);
           }
-          navigate(workspaceRoute(computerId, result.path));
+          // Keep the dialog open until the controller commits the destination.
+          // Closing earlier lets empty-Space recovery restore a competing local draft.
+          const href = workspaceRoute(computerId, result.path);
+          if (props.onOpenRemoteProject && !readWorkspaceFrame()) {
+            await props.onOpenRemoteProject(href);
+          } else {
+            navigate(href);
+          }
         } else if (source === "github") {
           const operationId = randomUUID();
           activeOperationIdRef.current = operationId;
@@ -790,7 +801,7 @@ export function CreateProjectDialog(props: {
             </>
           )}
 
-          {!remote ? (
+          {props.spacesEnabled ? (
             <div className="space-y-2">
               <span
                 id={spaceLabelId}
@@ -890,7 +901,7 @@ export function CreateProjectDialog(props: {
           </Button>
         </DialogFooter>
         <SpaceEditorDialog
-          open={spaceEditorOpen}
+          open={Boolean(props.spacesEnabled && spaceEditorOpen)}
           mode="create"
           existingNames={[...spaces.map((space) => space.name), voidSpace.name]}
           onOpenChange={setSpaceEditorOpen}

@@ -1,4 +1,6 @@
 import {
+  SpaceId,
+  ProjectId,
   ThreadId,
   TodoId,
   type Todo,
@@ -13,7 +15,8 @@ import { renderHook } from "vitest-browser-react";
 
 import { deriveTaskStatus, todoQueryKey } from "./tasks.logic";
 import { useStore } from "../../store";
-import { makeThread } from "../../storeTestFixtures";
+import { useSpacesUiStore } from "../../spacesUiStore";
+import { makeProject, makeThread } from "../../storeTestFixtures";
 import { useTodoEventSubscription, useTodoMutations, useTaskRows, useTodoList } from "./useTodos";
 
 const transport = vi.hoisted(() => ({
@@ -156,6 +159,42 @@ it("preserves a newer remote delegation while a local title edit and its older r
   }
 });
 
+it("keeps general tasks visible while project tasks follow Space changes", async () => {
+  const id = SpaceId.makeUnsafe("work");
+  const a = makeProject({ spaceId: id });
+  const b = makeProject({ id: ProjectId.makeUnsafe("other") });
+  const todos = [
+    makeTodo("general"),
+    { ...makeTodo("a"), projectId: a.id },
+    { ...makeTodo("b"), projectId: b.id },
+  ];
+  try {
+    useStore.setState({
+      projects: [a, b],
+      spaces: [
+        {
+          id,
+          name: "Work",
+          icon: "bag",
+          sortOrder: 0,
+          createdAt: "2026-01-01T00:00:00Z",
+          updatedAt: "2026-01-01T00:00:00Z",
+        },
+      ],
+    });
+    useSpacesUiStore.setState({ allProjects: false, activeSpaceId: id });
+    const hook = await renderHook(() => useTaskRows(todos).map((row) => row.todo.id));
+    expect(hook.result.current).toEqual(["general", "a"]);
+    flushSync(() => useSpacesUiStore.setState({ activeSpaceId: null }));
+    expect(hook.result.current).toEqual(["general", "b"]);
+    flushSync(() => useSpacesUiStore.setState({ allProjects: true }));
+    expect(hook.result.current).toEqual(["general", "a", "b"]);
+    await hook.unmount();
+  } finally {
+    useStore.setState(useStore.getInitialState(), true);
+    useSpacesUiStore.setState(useSpacesUiStore.getInitialState(), true);
+  }
+});
 it("ignores unrelated chat updates for empty and unlinked task lists, while following linked chats", async () => {
   const previous = useStore.getState().sidebarThreadSummaryById;
   const unrelated = {

@@ -213,6 +213,19 @@ it
       await page.getByText("REMOTE checkout", { exact: true }).first().waitFor();
       await page.getByText(/^Opening E2E host/).waitFor({ state: "hidden" });
       await page.getByText("LOCAL checkout", { exact: true }).first().waitFor();
+      if (scenario === "automations" || scenario === "surfaces") {
+        // Secondary destinations start hidden on the default rail.
+        const items = scenario === "automations" ? ["Automations"] : ["Code review", "Tasks"];
+        await page
+          .getByRole("navigation", { name: "Primary" })
+          .getByRole("button", { name: "More", exact: true })
+          .click();
+        await page.getByRole("menuitem", { name: "Customize…", exact: true }).click();
+        for (const item of items) {
+          await page.getByRole("checkbox", { name: `Show ${item} in the sidebar` }).check();
+        }
+        await page.getByText("Done", { exact: true }).click();
+      }
       if (scenario === "handoffs") {
         await using local = await workspaceRpc(controller.origin);
         const connection = await local.request<HostConnection>("hosts.connect", {
@@ -273,14 +286,26 @@ it
       if (scenario === "surfaces") {
         await using local = await workspaceRpc(controller.origin);
         const remotePage = page.frameLocator('iframe[title^="Synara workspace on"]');
+        const computer = page.getByRole("button", { name: "Computer: This computer", exact: true });
         // Browse owner-scoped surfaces through their actual UI, never a handcrafted remote URL.
         for (const [label, route] of [
           ["Inbox", "/inbox"],
           ["Code review", "/pull-requests"],
           ["Tasks", "/tasks"],
         ] as const) {
+          // The URL changes before the new page replaces the identically named picker.
+          const previous = route === "/inbox" ? null : await computer.elementHandle();
           await page.getByRole("button", { name: label, exact: true }).click();
-          await page.getByRole("button", { name: "Computer: This computer", exact: true }).click();
+          await previous?.waitForElementState("hidden");
+          // The rail can open the cross-computer Inbox chat. Its page owns the
+          // computer switcher, including when the recap service is unavailable.
+          if (route === "/inbox") {
+            const openPage = page.getByRole("button", { name: "Open the Inbox page", exact: true });
+            await openPage.or(computer).first().waitFor();
+            if (await openPage.isVisible()) await openPage.click();
+          }
+          await page.waitForURL((url) => url.pathname === route);
+          await computer.click();
           await page.getByRole("menuitem", { name: /E2E host/ }).click();
           await remotePage.getByRole("button", { name: /^Computer: E2E host/ }).waitFor();
           await expect.poll(() => new URL(page.url()).searchParams.get("path")).toBe(route);
@@ -289,12 +314,10 @@ it
           );
           await remotePage.getByRole("button", { name: /^Computer: E2E host/ }).click();
           await remotePage.getByRole("menuitem", { name: /This computer/ }).click();
-          await page
-            .getByRole("button", { name: "Computer: This computer", exact: true })
-            .waitFor();
+          await computer.waitFor();
           expect(new URL(page.url()).pathname).toBe(route);
         }
-        await page.getByRole("button", { name: "Computer: This computer", exact: true }).click();
+        await computer.click();
         await page.getByRole("menuitem", { name: /E2E host/ }).click();
         await remotePage
           .getByRole("textbox", { name: "New task", exact: true })
@@ -521,13 +544,18 @@ it
         icon: "bag",
         createdAt: new Date().toISOString(),
       });
-      const destination = page.getByRole("tab", { name: /^Remote destination/ });
-      await destination.click();
+      const spacesButton = page.getByRole("button", { name: /^Spaces, / });
+      const selectSpace = async (name: RegExp) => {
+        await spacesButton.click();
+        await page.getByRole("menuitemradio", { name }).click();
+      };
+      await selectSpace(/^Remote destination/);
       const addedRoot = path.join(host.baseDir, "added-from-picker");
       await fs.mkdir(addedRoot);
       await fs.writeFile(path.join(addedRoot, "README.md"), "PICKED ON REMOTE");
-      await page.getByText("Projects", { exact: true }).first().hover();
-      await page.getByRole("button", { name: "Add project", exact: true }).click();
+      await page
+        .getByRole("button", { name: "Add project, Remote destination", exact: true })
+        .click();
       await page
         .getByRole("textbox", { name: "Project name", exact: true })
         .fill("Named remote project");
@@ -572,15 +600,15 @@ it
       const assignedProject = projectsList.getByText("Named remote project", { exact: true });
       await assignedProject.waitFor();
       await page.reload();
-      await destination.click();
+      await selectSpace(/^Remote destination/);
       await assignedProject.waitFor();
-      await page.getByRole("tab", { name: /^Void/ }).click();
+      await selectSpace(/^Unassigned/);
       await assignedProject.waitFor({ state: "hidden" });
       await page
         .getByRole("button", { name: /^REMOTE checkout, E2E host/ })
         .first()
         .waitFor();
-      // Move an already-linked Remote project out of Void through the same menu as local projects.
+      // Move an already-linked Remote project out of Unassigned through the same menu as local projects.
       const existingRemoteProject = page
         .getByRole("button", { name: /^REMOTE checkout, E2E host/ })
         .first();
@@ -592,8 +620,11 @@ it
       await page.getByRole("menuitem", { name: "Move to space", exact: true }).press("ArrowRight");
       await page.getByRole("menuitemradio", { name: "Remote destination", exact: true }).click();
       await existingRemoteProject.waitFor({ state: "hidden" });
-      await destination.click();
+      await selectSpace(/^Remote destination/);
       await existingRemoteProject.waitFor();
+      const destination = projectsList.getByRole("group", { name: "Remote destination" });
+      await destination.getByText("Named remote project", { exact: true }).waitFor();
+      await destination.getByRole("button", { name: /^REMOTE checkout, E2E host/ }).waitFor();
 
       const secondRemoteThreadId = randomUUID();
       await remoteRpc.request("orchestration.dispatchCommand", {
@@ -611,8 +642,7 @@ it
         createdAt: new Date().toISOString(),
       });
       const primary = page.getByRole("navigation", { name: "Primary" });
-      const spacesButton = primary.getByRole("button", { name: "Spaces", exact: true });
-      await spacesButton.click();
+      expect(await primary.getByRole("button", { name: "Spaces", exact: true }).count()).toBe(0);
       const remoteRailThread = page.getByRole("button", {
         name: /^Remote navigation fixture, E2E host/,
       });
@@ -662,9 +692,9 @@ it
         commandId: randomUUID(),
         spaceId: destinationSpaceId,
       });
-      const railVoid = page.getByText("Void", { exact: true }).locator("xpath=../../..");
-      await railVoid.getByText("Named remote project", { exact: true }).waitFor();
-      await railVoid.getByText("REMOTE checkout", { exact: true }).waitFor();
+      await spacesButton.waitFor({ state: "hidden" });
+      await assignedProject.waitFor();
+      await existingRemoteProject.waitFor();
       await remoteRpc.request("orchestration.dispatchCommand", {
         type: "thread.delete",
         commandId: randomUUID(),
@@ -739,7 +769,7 @@ it
       await remotePage.locator('[contenteditable="true"]').first().focus();
       for (let index = 0; index < 10 && new URL(page.url()).pathname !== `/${threadId}`; index++) {
         const before = page.url();
-        await page.keyboard.press("Meta+Shift+]");
+        await page.keyboard.press(`${modifier}+Shift+]`);
         await expect.poll(() => page.url()).not.toBe(before);
       }
       expect(new URL(page.url()).pathname).toBe(`/${threadId}`);

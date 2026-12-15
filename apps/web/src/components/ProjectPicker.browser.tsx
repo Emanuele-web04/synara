@@ -1,12 +1,13 @@
 import "../index.css";
 
-import { ProjectId, ThreadId } from "@synara/contracts";
+import { ProjectId, SpaceId, ThreadId } from "@synara/contracts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ComponentProps } from "react";
 import { page } from "vitest/browser";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 
+import { APP_SETTINGS_STORAGE_KEY } from "../appSettingsStorage";
 import { ProjectPicker } from "./chat/ProjectPicker";
 import { useSpacesUiStore } from "../spacesUiStore";
 import { useStore } from "../store";
@@ -64,6 +65,7 @@ function setThreads(threads: SidebarThreadSummary[]) {
 }
 
 const clients: QueryClient[] = [];
+const originalSettings = localStorage.getItem(APP_SETTINGS_STORAGE_KEY);
 
 beforeEach(() => {
   useStore.setState({ ...initialState, projects: [project], threadsHydrated: true });
@@ -75,6 +77,9 @@ beforeEach(() => {
 afterEach(() => {
   for (const client of clients.splice(0)) client.clear();
   useStore.setState(initialState);
+  useSpacesUiStore.setState(useSpacesUiStore.getInitialState(), true);
+  if (originalSettings === null) localStorage.removeItem(APP_SETTINGS_STORAGE_KEY);
+  else localStorage.setItem(APP_SETTINGS_STORAGE_KEY, originalSettings);
 });
 
 async function mountPicker(props: ComponentProps<typeof ProjectPicker> = {}) {
@@ -90,6 +95,46 @@ async function mountPicker(props: ComponentProps<typeof ProjectPicker> = {}) {
 }
 
 describe("ProjectPicker workspace choices", () => {
+  it("keeps assigned projects selectable without space labels or space search when disabled", async () => {
+    const spaceId = SpaceId.makeUnsafe("work-space");
+    const createdAt = "2026-10-02T10:00:00.000Z";
+    localStorage.setItem(APP_SETTINGS_STORAGE_KEY, JSON.stringify({ spacesEnabled: false }));
+    useStore.setState({
+      projects: [
+        { ...project, spaceId },
+        { ...project, id: ProjectId.makeUnsafe("other"), cwd: "/Users/tester/projects/other" },
+      ],
+      spaces: [
+        {
+          id: spaceId,
+          name: "Experiments",
+          icon: "bag",
+          sortOrder: 0,
+          createdAt,
+          updatedAt: createdAt,
+        },
+      ],
+    });
+    useSpacesUiStore.setState({ activeSpaceId: spaceId, allProjects: false });
+    const onSelectProject = vi.fn();
+    const screen = await mountPicker({ onSelectProject, selectionMode: "project" });
+    try {
+      await page.getByTestId("project-picker-trigger").click();
+      const search = page.getByPlaceholder("Search projects");
+      await expect.element(search).toBeVisible();
+      expect(page.getByRole("option").elements()).toHaveLength(2);
+      expect(page.getByText(/Experiments|Unassigned/).elements()).toHaveLength(0);
+      await search.fill("Experiments");
+      await expect.poll(() => page.getByRole("option").elements().length).toBe(0);
+      await search.fill("synara");
+      await page.getByRole("option", { name: "synara", exact: true }).click();
+      expect(onSelectProject).toHaveBeenCalledExactlyOnceWith(PROJECT_ID);
+      expect(useStore.getState().projects[0]?.spaceId).toBe(spaceId);
+    } finally {
+      await screen.unmount();
+    }
+  });
+
   it("lists a registered project once despite its active thread worktrees", async () => {
     setThreads([
       worktreeThread("first", "/Users/tester/worktrees/first/synara"),

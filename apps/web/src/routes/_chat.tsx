@@ -62,7 +62,8 @@ import {
 import { isModelPickerShortcutScopeActive } from "../components/chat/ComposerModelPicker.logic";
 import { useStore } from "../store";
 import { createProjectLastActivityAtSelector } from "../storeSelectors";
-import { useSpacesUiStore } from "../spacesUiStore";
+import { useSpacesEnabled } from "../hooks/useSpacesEnabled";
+import { useSpaceFilter } from "../spacesUiStore";
 import { railItemShowsPanel } from "../appRail.logic";
 import { useRailShellStore } from "../railShellStore";
 import { selectThreadTerminalState, useTerminalStateStore } from "../terminalStateStore";
@@ -267,7 +268,7 @@ function ChatRouteGlobalShortcuts() {
   const threadsHydrated = useStore((state) => state.threadsHydrated);
   const selectProjectLastActivityAt = useMemo(() => createProjectLastActivityAtSelector(), []);
   const projectLastActivityAt = useStore(selectProjectLastActivityAt);
-  const activeSpaceId = useSpacesUiStore((state) => state.activeSpaceId);
+  const activeSpaceId = useSpaceFilter(useSpacesEnabled());
   useTemporaryThreadLifecycle(activeContextThreadId);
   const serverConfigQuery = useQuery(serverConfigQueryOptions());
   const keybindings = serverConfigQuery.data?.keybindings ?? EMPTY_KEYBINDINGS;
@@ -300,7 +301,7 @@ function ChatRouteGlobalShortcuts() {
       projects.filter(
         (project) =>
           isOrdinarySpaceProject(project, workspacePaths) &&
-          (project.spaceId ?? null) === activeSpaceId,
+          (activeSpaceId === undefined || (project.spaceId ?? null) === activeSpaceId),
       ),
     [activeSpaceId, projects, workspacePaths],
   );

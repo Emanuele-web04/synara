@@ -13,6 +13,9 @@ import {
   SettingsToggleGroup,
 } from "~/components/settings/SettingsPanelPrimitives";
 import { SelectItem } from "~/components/ui/select";
+import { Switch } from "~/components/ui/switch";
+import { resolveSpacesEnabled } from "~/hooks/useSpacesEnabled";
+import { useStore } from "~/store";
 import { useTranslation } from "~/i18n";
 import { SETTINGS_TARGETS } from "~/settingsNavigation";
 
@@ -30,9 +33,32 @@ const SIDEBAR_THREAD_SORT_ORDER_LABELS = {
 export function LayoutSettingsView(binding: AppSettingsBinding) {
   const { settings, defaults, updateSettings } = binding;
   const { t } = useTranslation();
+  const spacesEnabled = useStore((state) =>
+    resolveSpacesEnabled(settings.spacesEnabled, state.spaces),
+  );
   return (
     <div className="space-y-6">
-      <SettingsSection title="settings:general_sidebarOrganization">
+      <SettingsSection title="workspace:sidebar">
+        <SettingsRow
+          id="setting-enable-spaces"
+          title="settings:enableSpaces"
+          description="settings:enableSpacesDescription"
+          resetAction={
+            settings.spacesEnabled !== undefined ? (
+              <SettingResetButton
+                label={t("settings:enableSpaces")}
+                onClick={() => updateSettings({ spacesEnabled: undefined })}
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={spacesEnabled}
+              onCheckedChange={(checked) => updateSettings({ spacesEnabled: checked })}
+              aria-label={t("settings:enableSpaces")}
+            />
+          }
+        />
         <SettingsRow
           id="setting-project-order"
           title="settings:general_projectOrder"

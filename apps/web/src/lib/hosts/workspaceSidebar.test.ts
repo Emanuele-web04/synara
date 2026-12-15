@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { ProjectId, ThreadId } from "@synara/contracts";
+import { checkoutKey } from "../projectCatalog/model";
+import { SpaceId, ProjectId, ThreadId } from "@synara/contracts";
 import type { Project } from "../../types";
 import type { WorkspaceSummary } from "./workspaceFrame";
 import type { WorkspaceSession } from "./workspaceSessions";
@@ -66,6 +67,19 @@ const session = (environmentId = "mini"): WorkspaceSession => ({
 });
 
 describe("unified workspace sidebar", () => {
+  it("scopes activity by checkout even with duplicate project IDs across computers", () => {
+    const spaceId = SpaceId.makeUnsafe("work");
+    const assignments = new Map([
+      [checkoutKey({ environmentId: "mini", projectId: "same-project" }), spaceId],
+    ]);
+    const sessions = [session("mini"), session("other")];
+    const selected = workspaceActivityRows(sessions, { spaceId, assignments });
+    const unassigned = workspaceActivityRows(sessions, { spaceId: null, assignments });
+    expect(selected.threads).toHaveLength(1);
+    expect(unassigned.threads).toHaveLength(1);
+    expect(selected.threads[0]?.id).not.toBe(unassigned.threads[0]?.id);
+    expect(workspaceActivityRows(sessions).threads).toHaveLength(2);
+  });
   it("keeps empty remote projects and technical containers out of Projects while retaining the active new project", () => {
     let host = session();
     host = {
@@ -118,6 +132,30 @@ describe("unified workspace sidebar", () => {
         (entry) => entry.key,
       ),
     ).toEqual(preferredOrder);
+  });
+  it("orders controller pins first across computers without changing the host pin", () => {
+    const hosts = [session("mini"), session("other")];
+    const key = checkoutKey({ environmentId: "other", projectId: "same-project" });
+    const assigned = new Map([[key, null]]);
+    const pins = { [key]: null };
+    const remote = remoteSidebarProjects(hosts, "projects", assigned, pins);
+    const sorted = mergeSidebarProjects({
+      localEnvironmentId: "book",
+      projects: [],
+      threads: [],
+      remote,
+      preferredOrder: [],
+      sortOrder: "manual",
+    });
+    expect(sorted[0]?.key).toBe(key);
+    expect(sorted[0]?.spacePin).toBeNull();
+    expect(sorted[0]?.project.isPinned).toBeFalsy();
+    expect(sorted[1]?.spacePin).toBeUndefined();
+    expect(
+      remoteSidebarProjects(hosts, "projects", assigned, {
+        [key]: SpaceId.makeUnsafe("deleted"),
+      })[1]?.spacePin,
+    ).toBeUndefined();
   });
   it("mixes home chats by activity and keeps Studio separate", () => {
     let host = session();

@@ -8,7 +8,8 @@ import { toastManager } from "./ui/toast";
 // Layer: App shell panel (rendered by ThreadSidebar while the Automations section is active)
 // Depends on: the shared automation list pieces and create dialog (routes/-automations.list).
 
-import type { AutomationDefinition } from "@synara/contracts";
+import { checkoutKey } from "~/lib/projectCatalog/model";
+import type { SpaceId, AutomationDefinition } from "@synara/contracts";
 import { useLocation, useNavigate, useParams } from "@tanstack/react-router";
 
 import { CentralIcon } from "~/lib/central-icons";
@@ -32,9 +33,15 @@ import { SidebarGroup, SidebarMenu } from "./ui/sidebar";
 import { useTranslation } from "~/i18n";
 
 export function RailAutomationsPanel({
+  spaceId,
+  projectIds: ids,
+  remoteProjectSpaces,
   createOpen,
   onCreateOpenChange,
 }: {
+  spaceId: SpaceId | null | undefined;
+  projectIds: ReadonlySet<string> | undefined;
+  remoteProjectSpaces: ReadonlyMap<string, SpaceId | null>;
   createOpen: boolean;
   onCreateOpenChange: (open: boolean) => void;
 }) {
@@ -48,15 +55,30 @@ export function RailAutomationsPanel({
   const { sessions, navigate: navigateComputer, computers, localId } = useWorkspaceComputers();
   const href = useLocation({ select: (location) => location.href });
   const remoteAutomations = sessions.flatMap((session) =>
-    (session.summary?.automations ?? []).map((automation) => ({ session, automation })),
+    (session.summary?.automations ?? [])
+      .filter(
+        (row) =>
+          spaceId === undefined ||
+          (row.projectId &&
+            (remoteProjectSpaces.get(
+              checkoutKey({
+                environmentId: session.host.executionScope.environmentId,
+                projectId: row.projectId,
+              }),
+            ) ?? null) === spaceId),
+      )
+      .map((automation) => ({ session, automation })),
   );
   const { data, isLoading, createMutation, runsByAutomationId } = useAutomations(
     (threadId) => void navigate({ to: "/$threadId", params: { threadId } }),
   );
   const now = useAutomationListClock();
 
-  const active = data.definitions.filter((definition) => definition.enabled);
-  const paused = data.definitions.filter((definition) => !definition.enabled);
+  const definitions = ids
+    ? data.definitions.filter((row) => ids.has(row.projectId))
+    : data.definitions;
+  const active = definitions.filter((definition) => definition.enabled);
+  const paused = definitions.filter((definition) => !definition.enabled);
 
   const renderRow = (definition: AutomationDefinition) => {
     const latestRun = runsByAutomationId.get(definition.id)?.[0] ?? null;
@@ -162,7 +184,7 @@ export function RailAutomationsPanel({
       <SidebarGroup className="gap-2 px-1.5 py-1.5">
         {isLoading ? (
           <div className={SIDEBAR_EMPTY_STATE_CLASS_NAME}>{t("automation:list_loading")}</div>
-        ) : data.definitions.length === 0 && remoteAutomations.length === 0 ? (
+        ) : definitions.length === 0 && remoteAutomations.length === 0 ? (
           <div className={SIDEBAR_EMPTY_STATE_CLASS_NAME}>{t("automation:list_emptyTitle")}</div>
         ) : (
           <>

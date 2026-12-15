@@ -18,6 +18,7 @@ import {
 import { groupItemsBySpace, resolveActiveSpaceId, spaceDisplayName } from "~/lib/spaceGrouping";
 import { useSpacesUiStore } from "~/spacesUiStore";
 import { useStore } from "~/store";
+import { useSpacesEnabled } from "~/hooks/useSpacesEnabled";
 import { useVoidSpace } from "~/voidSpaceStore";
 import { SpaceIcon } from "./SpaceIcon";
 import { useTranslation } from "~/i18n";
@@ -97,6 +98,8 @@ function ProjectMenuPickerList(props: {
   const storedActiveSpaceId = useSpacesUiStore((state) => state.activeSpaceId);
   const activeSpaceId = resolveActiveSpaceId(storedActiveSpaceId, spaces);
   const voidSpace = useVoidSpace();
+  const spacesEnabled = useSpacesEnabled();
+  const allProjects = useSpacesUiStore((state) => state.allProjects);
 
   const groupedOptions = useMemo(() => {
     const normalizedQuery = query.trim().toLocaleLowerCase();
@@ -112,8 +115,9 @@ function ProjectMenuPickerList(props: {
         return {
           ...option,
           resolvedSpaceId,
-          resolvedSpaceName:
-            option.spaceName ?? spaceDisplayName(resolvedSpaceId, spaces, voidSpace, t),
+          resolvedSpaceName: spacesEnabled
+            ? (option.spaceName ?? spaceDisplayName(resolvedSpaceId, spaces, voidSpace, t))
+            : "",
         };
       })
       .filter(
@@ -128,12 +132,24 @@ function ProjectMenuPickerList(props: {
         items: resolved,
         spaces,
         activeSpaceId,
+        spacesEnabled,
+        allProjects,
         spaceIdOf: (option) => option.resolvedSpaceId,
         voidSpace,
       },
       t,
     );
-  }, [activeSpaceId, projects, props.projectOptions, query, spaces, voidSpace, t]);
+  }, [
+    activeSpaceId,
+    allProjects,
+    projects,
+    props.projectOptions,
+    query,
+    spaces,
+    spacesEnabled,
+    voidSpace,
+    t,
+  ]);
 
   return (
     <PickerPanelShell
@@ -170,10 +186,12 @@ function ProjectMenuPickerList(props: {
             <Fragment key={group.key}>
               {index > 0 || props.noneOption ? <MenuSeparator /> : null}
               <MenuGroup>
-                <MenuGroupLabel className="flex items-center gap-1.5">
-                  <SpaceIcon icon={group.icon} className="size-3 shrink-0" />
-                  <span className="min-w-0 truncate">{group.label}</span>
-                </MenuGroupLabel>
+                {spacesEnabled ? (
+                  <MenuGroupLabel className="flex items-center gap-1.5">
+                    <SpaceIcon icon={group.icon} className="size-3 shrink-0" />
+                    <span className="min-w-0 truncate">{group.label}</span>
+                  </MenuGroupLabel>
+                ) : null}
                 {group.items.map((option) => (
                   <MenuRadioItem
                     key={option.id}
