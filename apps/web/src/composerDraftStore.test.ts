@@ -416,6 +416,26 @@ describe("composerDraftStore project draft thread mapping", () => {
     },
   );
 
+  it("keeps creator context changes and moves separate from ordinary drafts", () => {
+    const store = useComposerDraftStore.getState();
+    const creator = ThreadId.makeUnsafe("creator");
+    store.setProjectDraftThreadId(projectId, threadId);
+    store.setProjectDraftThreadId(otherProjectId, otherThreadId);
+    store.setPrompt(otherThreadId, "planning notes");
+    store.registerDraftThread(creator, { projectId, skillCreatorScope: "project" });
+    store.setDraftThreadContext(creator, { branch: "feature" });
+    expect(store.getDraftThreadByProjectId(projectId)?.threadId).toBe(threadId);
+    store.moveDraftThreadToProject(creator, otherProjectId, { branch: null });
+    expect(store.getDraftThread(creator)?.projectId).toBe(otherProjectId);
+    expect(store.getDraftThreadByProjectId(otherProjectId)?.threadId).toBe(otherThreadId);
+    expect(useComposerDraftStore.getState().draftsByThreadId[otherThreadId]?.prompt).toBe(
+      "planning notes",
+    );
+    store.clearProjectDraftThreads(otherProjectId);
+    expect(store.getDraftThread(creator)).toBeNull();
+    expect(store.getDraftThreadByProjectId(projectId)?.threadId).toBe(threadId);
+  });
+
   it("updates branch context on an existing draft thread", () => {
     const store = useComposerDraftStore.getState();
     store.setProjectDraftThreadId(projectId, threadId, {

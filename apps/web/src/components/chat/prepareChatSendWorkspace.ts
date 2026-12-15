@@ -274,7 +274,9 @@ export async function prepareChatSendWorkspace({
       }
     }
 
-    clearProjectDraftThreadId(targetProjectIdForSend);
+    if (!useComposerDraftStore.getState().getDraftThread(threadIdForSend)?.skillCreatorScope) {
+      clearProjectDraftThreadId(targetProjectIdForSend);
+    }
     setDraftThreadContext(threadIdForSend, {
       projectId: targetProjectIdForSend,
       envMode: "local",

@@ -950,6 +950,7 @@ function normalizePersistedDraftThreads(
         typeof threadId === "string" &&
         threadId.length > 0
       ) {
+        if (draftThreadsByThreadId[threadId as ThreadId]?.skillCreatorScope) continue;
         projectDraftThreadIdByProjectId[mappingKey] = threadId as ThreadId;
         if (!draftThreadsByThreadId[threadId as ThreadId]) {
           draftThreadsByThreadId[threadId as ThreadId] = {

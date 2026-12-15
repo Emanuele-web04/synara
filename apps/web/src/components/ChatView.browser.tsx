@@ -17889,6 +17889,11 @@ describe("ChatView transcript geometry (full app)", () => {
         },
       });
       try {
+        const projectId = scope === "project" ? PROJECT_ID : HOME_PROJECT_ID;
+        const ordinary = ThreadId.makeUnsafe("ordinary-draft");
+        const store = useComposerDraftStore.getState();
+        store.setProjectDraftThreadId(projectId, ordinary);
+        store.setPrompt(ordinary, "Outline next week's planning notes");
         await mounted.router.navigate({ to: "/settings", search: { section: "skills" } });
         if (scope === "project") await page.getByRole("radio", { name: "This project" }).click();
         await page.getByRole("button", { name: "Create with agent" }).click();
@@ -17896,9 +17901,7 @@ describe("ChatView transcript geometry (full app)", () => {
           const id = mounted.router.state.location.pathname.slice(1) as ThreadId;
           const state = useComposerDraftStore.getState();
           expect(state.draftsByThreadId[id]?.prompt).toContain("synara_propose_skill");
-          expect(state.draftThreadsByThreadId[id]?.projectId).toBe(
-            scope === "project" ? PROJECT_ID : HOME_PROJECT_ID,
-          );
+          expect(state.draftThreadsByThreadId[id]?.projectId).toBe(projectId);
         });
         await expect.element(page.getByText(/What I want to automate/).first()).toBeVisible();
         const original = mounted.router.state.location.pathname.slice(1) as ThreadId;
@@ -17931,6 +17934,14 @@ describe("ChatView transcript geometry (full app)", () => {
           .element(page.getByTestId("composer-editor"))
           .toHaveTextContent("Prepare the weekly changelog");
         expect(mounted.router.state.location.pathname).toBe(`/${original}`);
+        expect(store.getDraftThreadByProjectId(projectId)?.threadId).toBe(ordinary);
+        if (scope === "project") {
+          await page.getByLabelText("Create new thread in Project").click();
+          await expect
+            .element(page.getByTestId("composer-editor"))
+            .toHaveTextContent("Outline next week's planning notes");
+          expect(mounted.router.state.location.pathname).toBe(`/${ordinary}`);
+        }
       } finally {
         await mounted.cleanup();
       }

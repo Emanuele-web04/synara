@@ -495,9 +495,7 @@ export function useHandleNewThread() {
         // Verify the committed route before deleting the previous project draft.
         isDestinationActive: () =>
           navigation?.deferNavigation === true || router.state.location.pathname === `/${threadId}`,
-        finalize: () => {
-          if (!skillCreatorScope) setProjectDraftThreadId(projectId, threadId, draftSeed);
-        },
+        finalize: () => setProjectDraftThreadId(projectId, threadId, draftSeed),
         rollback: () => {
           clearDraftThread(threadId);
           clearTerminalState(threadId);
