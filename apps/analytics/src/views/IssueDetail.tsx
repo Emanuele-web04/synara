@@ -44,7 +44,6 @@ export function IssueDetail({
   const t = useChartTheme();
   const [statusBusy, setStatusBusy] = useState(false);
   const [optimisticStatus, setOptimisticStatus] = useState<string | null>(null);
-  // Only the params this view's filter bar exposes go on the request.
   const reqFilters = useMemo(() => pickFilters(filters, REQ_FIELDS), [filters]);
   const { data, error, busy, retry } = useApiData(
     () => api.issue(issueKey, reqFilters),
@@ -62,8 +61,6 @@ export function IssueDetail({
       new Date(todayMs - (n - 1 - i) * DAY_MS).toISOString().slice(0, 10),
     );
     const showYear = rangeSpansYears(days.map((day) => ({ day })));
-    // Bound the axis to the data's useful span: at most one day of run-up
-    // before the issue's first sighting.
     const firstSeenDay = Date.parse(data.issue.firstSeen.slice(0, 10));
     const firstIdx = Math.max(0, n - 1 - Math.round((todayMs - firstSeenDay) / DAY_MS) - 1);
     const color = t.gray1000;

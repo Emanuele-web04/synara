@@ -1,7 +1,5 @@
-// Fonts for the share images. next/og ships only Geist Regular; the poster sets its number
-// and sentence in Instrument Serif and the receipt is monospaced, so those load from Google
-// Fonts as TTF (the format next/og reads) and stay cached for the isolate's lifetime. A
-// failed load falls back to the default font rather than failing the image.
+// next/og ships only Geist Regular, so other fonts load from Google Fonts as TTF (the format next/og reads);
+// a failed load falls back to the default font.
 
 export type ImageFont = {
   name: string;
@@ -24,7 +22,6 @@ export function parseFontFaces(css: string): { weight: number; url: string }[] {
   return faces;
 }
 
-/** An HTTP error page is not a font: throw so the caller falls back instead of caching it. */
 async function fetchOk(url: string): Promise<Response> {
   const response = await fetch(url);
   if (!response.ok) throw new Error(`Font request failed with HTTP ${response.status}`);

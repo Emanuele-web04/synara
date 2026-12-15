@@ -241,8 +241,7 @@ describe.skipIf(!url)("sandbox billing durable PostgreSQL ledger", () => {
       vi.setSystemTime(checkedAt + 30_000);
       expect(await service.access(userId)).toEqual(original);
       expect(provider.state).toHaveBeenCalledTimes(1);
-      // pool.query checks a client out through connect(callback) internally;
-      // a transaction needs an explicit checkout, which never happens here.
+      // pool.query checks a client out through connect(callback); a transaction needs an explicit checkout, which never happens here.
       expect(connect.mock.calls.filter((args) => typeof args[0] !== "function")).toHaveLength(0);
       expect(query).toHaveBeenCalledTimes(1);
       expect(String(query.mock.calls[0]![0])).not.toMatch(

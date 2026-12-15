@@ -3,19 +3,8 @@
 import { useEffect } from "react";
 
 /**
- * Minimal docs-page accessibility augmentation.
- *
- * Two fumadocs rendering gaps are patched here (no CSS-only fix exists for either):
- *
- * 1. GFM task lists (remark-gfm, e.g. the checklist in /docs/workflows/studio) render as
- *    `<input type="checkbox" disabled>` inside `li.task-list-item` with no accessible name.
- *    Axe flags all of them (region/checkbox naming). We label each one.
- * 2. Fumadocs code blocks wrap `<pre>` in a scrollable `div[role="region"][tabindex="0"]`
- *    (`.fd-scroll-container`) with no accessible name. We label those regions — but only the
- *    ones that actually contain a `<pre>`, so table/other scroll regions are not mislabeled.
- *
- * Labels are numbered per label type ("Code block 1", "Checklist item 1", ...) so pages with
- * several code blocks or task lists keep unique accessible names (axe landmark-unique).
+ * fumadocs task-list checkboxes and code-block scroll regions have no accessible name and no CSS-only fix;
+ * label them, numbered per type so axe landmark-unique passes.
  */
 export function DocsA11yLabels() {
   useEffect(() => {

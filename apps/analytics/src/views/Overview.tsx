@@ -68,7 +68,6 @@ export function Overview({
   onAuthError: () => void;
 }) {
   const t = useChartTheme();
-  // Only the params this view's filter bar exposes go on the request.
   const reqFilters = useMemo(() => pickFilters(filters, REQ_FIELDS), [filters]);
   const { data, error, busy, retry } = useApiData(
     () => api.overview(reqFilters),
@@ -145,7 +144,6 @@ export function Overview({
           <Loading />
         )
       ) : (
-        // Stale data stays on screen dimmed while the refetch runs.
         <div aria-busy={busy} className={busy ? "stale" : undefined}>
           {error && <ErrorState error={error} onRetry={retry} />}
           <OverviewBody

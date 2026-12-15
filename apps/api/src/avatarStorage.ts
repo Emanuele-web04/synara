@@ -1,38 +1,17 @@
-// The object-storage seam behind profile avatar uploads. Routes
-// depend on the small AvatarStorage interface only; the concrete
-// implementation is a minimal AWS SigV4 client for any S3-compatible store
-// (Cloudflare R2, MinIO, AWS S3, …) — deliberately not the AWS SDK, which
-// would add a dependency tree three orders of magnitude larger than the two
-// requests this service makes.
-
 import { createHash, createHmac } from "node:crypto";
 import type { AvatarStorageConfig } from "./config";
 
-/**
- * What the routes need from object storage — small on purpose so tests can
- * hand the routes a fake instead of a network.
- */
 export interface AvatarStorage {
   put(key: string, body: Uint8Array, contentType: string): Promise<void>;
-  /** Deletes an object. Throws on failure; callers decide whether that matters. */
   delete(key: string): Promise<void>;
   publicUrl(key: string): string;
 }
 
 const SIGV4_SERVICE = "s3";
 
-/**
- * Abort deadline on every storage request, mirroring the identity provider's
- * bounded fetches (WORKOS_REQUEST_TIMEOUT_MS): a stalling endpoint must fail
- * the RPC, never hang it. Generous for the payload — avatars are ≤2MB.
- */
 export const AVATAR_STORAGE_TIMEOUT_MS = 30_000;
 
-/**
- * Uploaded avatars are immutable by construction — the key contains the
- * content hash, so a changed avatar is a new key — which is what makes a
- * year-long immutable cache lifetime safe.
- */
+/** The key contains the content hash, so avatars are immutable and a year-long immutable cache is safe. */
 const AVATAR_CACHE_CONTROL = "public, max-age=31536000, immutable";
 
 function sha256Hex(data: Uint8Array | string): string {
@@ -57,12 +36,7 @@ type S3RequestOptions = {
 
 export type S3Fetch = (url: string, init: RequestInit) => Promise<Response>;
 
-/**
- * An S3-compatible client speaking AWS Signature Version 4 over path-style
- * URLs (`https://{endpoint-host}/{bucket}/{key}`). The signing region comes
- * from config (S3_REGION): "auto" by default — the spelling R2 requires and
- * MinIO accepts — while real AWS wants the bucket's actual region.
- */
+/** Signing region comes from S3_REGION: "auto" for R2 (MinIO accepts it), while real AWS needs the bucket's region. */
 export function createSignedS3Request(config: S3SigningConfig, fetchFn: S3Fetch) {
   const endpoint = new URL(config.endpoint);
   const region = config.region;
@@ -139,8 +113,6 @@ export function createSignedS3Request(config: S3SigningConfig, fetchFn: S3Fetch)
 export function createAvatarStorage(
   config: AvatarStorageConfig,
   fetchFn: typeof fetch = fetch,
-  // Overridable the same way the identity provider's request timeout is —
-  // production always takes the default; tests shrink it.
   timeoutMs: number = AVATAR_STORAGE_TIMEOUT_MS,
 ): AvatarStorage {
   const signedRequest = createSignedS3Request(config, fetchFn);
@@ -159,8 +131,6 @@ export function createAvatarStorage(
         signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (error) {
-      // Surface the abort as the same error shape a failed status throws, so
-      // callers keep one storage-failure path; the cause carries the detail.
       if (error instanceof DOMException && error.name === "TimeoutError") {
         throw new Error(`avatar storage ${method} ${key} timed out after ${timeoutMs}ms`, {
           cause: error,

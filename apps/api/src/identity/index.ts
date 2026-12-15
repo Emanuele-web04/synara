@@ -20,9 +20,7 @@ export async function createIdentityAdapters(
     seed: config.apiSigningKey,
     ...(config.apiSigningKeyPrevious ? { previousSeed: config.apiSigningKeyPrevious } : {}),
   });
-  // The membership probe is late-bound: the registry is constructed before
-  // the identity provider exists, but only *uses* the probe when a link
-  // arrives, long after wiring completes.
+  // Late-bound: the registry is built before the identity provider and only uses the probe once a link arrives.
   let grantIssuer: EnvironmentGrantIssuer | undefined;
   const hostKeys = createHostKeyRegistry(db, config.apiPublicUrl, async (orgId) => {
     if (!grantIssuer) throw new Error("identity provider is not wired yet");

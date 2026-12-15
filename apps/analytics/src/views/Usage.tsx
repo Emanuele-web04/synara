@@ -58,7 +58,6 @@ export function Usage({
   onAuthError: () => void;
 }) {
   const t = useChartTheme();
-  // Only the params this view's filter bar exposes go on the request.
   const reqFilters = useMemo(() => pickFilters(filters, REQ_FIELDS), [filters]);
   const { data, error, busy, retry } = useApiData(
     () => api.usage(reqFilters),
@@ -66,7 +65,6 @@ export function Usage({
     onAuthError,
   );
 
-  // Fill missing days client-side so a sparse day shows as 0, not a gap.
   const installsByDay = useMemo(() => {
     if (!data) return [];
     const n = Math.min(filters.days, 365);

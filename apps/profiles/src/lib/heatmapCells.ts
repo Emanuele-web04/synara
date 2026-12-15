@@ -1,6 +1,3 @@
-// Builds the profile-ui `HeatmapCell` grid from the API's sparse day buckets.
-// Pure date/rank math (no I/O) so the page can stay fully SSR.
-
 import type { HeatmapCell } from "@synara/profile-ui/heatmap";
 import { HEATMAP_WINDOW_DAYS, heatmapIntensity } from "@synara/shared/profileHeatmap";
 
@@ -14,15 +11,8 @@ function utcMsOf(day: string): number {
 }
 
 /**
- * The trailing ~274-day cell grid, tokens per owner-local day, ending on the
- * owner's most recent day. Usage pushes land in the owner's local day
- * buckets, so the window's anchor must be the owner's local today
- * (`localToday` off the API) — the server's UTC today skews by a day around
- * midnight for offsets far from UTC (extra not-yet-local day at UTC-12,
- * missing current day at UTC+14). The window still ends at the later of that
- * anchor and the newest bucket, so the grid never truncates a bucket the
- * owner already has; the anchor falls back to the server's UTC today against
- * a pre-localToday API.
+ * The anchor is the owner's local today: the server's UTC today skews a day around midnight;
+ * the window ends at the later of anchor and newest bucket so no bucket is truncated.
  */
 export function buildHeatmapCells(
   days: readonly PublicProfileHeatmapDay[],

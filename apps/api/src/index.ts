@@ -39,7 +39,6 @@ async function main(): Promise<void> {
         pushMaintenance = undefined;
       });
   };
-  // Keep R2 latency independent of account erasure, push and billing.
   let artifactMaintenance: Promise<void> | undefined;
   const artifactSweep = () => {
     if (shuttingDown || !flushArtifacts || artifactMaintenance) return;
@@ -52,7 +51,6 @@ async function main(): Promise<void> {
   const artifactTimer = flushArtifacts ? setInterval(artifactSweep, 30_000) : undefined;
   artifactTimer?.unref();
   artifactSweep();
-  // Billing outages must not hold tunnel/account housekeeping behind a slow provider.
   let billingMaintenance: Promise<void> | undefined;
   const billingSweep = () => {
     if (shuttingDown || !flushBilling || billingMaintenance) return;

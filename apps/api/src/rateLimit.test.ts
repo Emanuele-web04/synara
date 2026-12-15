@@ -36,9 +36,6 @@ describe("createRateLimiter", () => {
     expect(limiter.tryConsume("a")).toBe(true);
   });
 
-  // The prune is amortized: limiting stays correct while a large expired
-  // burst is reclaimed piecemeal by the requests that follow it, and a key
-  // deleted mid-pass that comes back is limited afresh.
   it("keeps limiting correct while an expired burst is reclaimed incrementally", () => {
     let clock = 0;
     const limiter = createRateLimiter({
@@ -56,8 +53,6 @@ describe("createRateLimiter", () => {
     expect(limiter.tryConsume("live")).toBe(true);
     expect(limiter.tryConsume("live")).toBe(false);
 
-    // Burst keys aged out: each is allowed again, and re-limited, regardless
-    // of whether the incremental prune has reached it yet.
     for (let i = 0; i < 100; i += 1) {
       expect(limiter.tryConsume(`burst-${i}`)).toBe(true);
     }

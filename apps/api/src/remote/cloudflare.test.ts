@@ -82,7 +82,6 @@ describe("Cloudflare boundary", () => {
         status,
         message: `Cloudflare tunnel operation failed (${status})`,
       });
-      // Error.message, stack and cause are non-enumerable: JSON alone cannot prove redaction.
       expect(failure).not.toHaveProperty("cause");
       for (const secret of ["admin-secret", "connector-secret"]) {
         expect(failure).toHaveProperty("stack", expect.not.stringContaining(secret));

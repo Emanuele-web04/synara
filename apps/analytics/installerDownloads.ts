@@ -32,7 +32,6 @@ function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-// Unknown historical tags stay in a finite bucket and never become arbitrary dimensions.
 function channelFor(tag: unknown): Channel {
   if (typeof tag !== "string" || tag.length > 128) throw new Error("Invalid release tag");
   if (/^v?\d+\.\d+\.\d+$/.test(tag)) return "stable";
@@ -72,7 +71,6 @@ async function readPage(response: Response, remaining: number): Promise<Uint8Arr
   return bytes;
 }
 
-// A partial traversal cannot replace a previous source observation, even with valid pages.
 async function fetchAssets(): Promise<SourceAsset[]> {
   const signal = AbortSignal.timeout(20_000);
   const assets: SourceAsset[] = [];
@@ -149,7 +147,6 @@ async function fetchAssets(): Promise<SourceAsset[]> {
   throw new Error("GitHub snapshot exceeds pagination bounds");
 }
 
-// Deltas require continuous comparable asset identities; uncertain scope coverage stays null.
 function scopeCounts(
   current: SourceAsset[],
   previous: AssetHead[],
@@ -190,7 +187,6 @@ function scopeCounts(
   return scopes;
 }
 
-// All pages validate before one transactional D1 batch claims the new snapshot and head.
 export async function captureInstallerDownloads(db: D1Database): Promise<void> {
   const startedAt = new Date().toISOString();
   const assets = await fetchAssets();
@@ -199,7 +195,6 @@ export async function captureInstallerDownloads(db: D1Database): Promise<void> {
     .prepare("SELECT MAX(observed_at) AS observedAt FROM installer_download_snapshots")
     .first<{ observedAt: string | null }>();
   const previousAt = latest?.observedAt ?? null;
-  // A traversal started before a newer writer finished cannot replace that writer's head.
   if (previousAt !== null && previousAt >= startedAt) {
     throw new Error("Overlapping GitHub snapshot");
   }
@@ -209,7 +204,6 @@ export async function captureInstallerDownloads(db: D1Database): Promise<void> {
   const scopes = scopeCounts(assets, previous.results, previousAt);
   const cutoff = new Date(Date.parse(observedAt) - RETENTION_MS).toISOString();
   await db.batch([
-    // Migration 0011 rejects duplicate, stale and racing claims, rolling back the entire batch.
     db
       .prepare(
         "INSERT INTO installer_download_snapshots (observed_at, previous_observed_at) VALUES (?, ?)",

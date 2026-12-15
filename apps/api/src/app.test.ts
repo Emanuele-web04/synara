@@ -123,8 +123,6 @@ describe.skipIf(!TEST_DATABASE_URL)("createApp", () => {
     expect(typeof body.message).toBe("string");
   });
 
-  // The net under every /api/ route: whatever throws, the client still gets the
-  // documented JSON shape instead of Hono's plain-text "Internal Server Error".
   it("maps an unhandled throw under /api/ onto the error contract", async () => {
     const built = await createApp(baseConfig);
     pool = built.pool;
@@ -141,10 +139,6 @@ describe.skipIf(!TEST_DATABASE_URL)("createApp", () => {
     expect(typeof body.message).toBe("string");
   });
 
-  // An unauthenticated caller must not be able to make the server buffer an
-  // arbitrarily large body before schema validation runs. At the boundary the
-  // limiter admits the request (it then fails ordinary validation); one byte
-  // over answers 413 in the documented error shape.
   it("rejects a request body over the size limit with a 413 error body", async () => {
     const built = await createApp(baseConfig);
     pool = built.pool;

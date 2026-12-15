@@ -58,7 +58,6 @@ function authHeaders(token: string): Record<string, string> {
   return { authorization: `Bearer ${token}`, "content-type": "application/json" };
 }
 
-/** JSON POST with a per-test client IP, so rate budgets never couple tests. */
 function postJson(app: Hono, path: string, body: unknown, clientIp: string) {
   return app.request(path, {
     method: "POST",
@@ -75,10 +74,6 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
   let config: WorkosApiConfig;
   let testSigning: ApiSigningService;
 
-  /**
-   * A signed-in user acting inside their own organization — the state the CLI
-   * reaches after the 403/refresh dance, and what every host route requires.
-   */
   async function signIn(): Promise<{
     token: string;
     userId: string;
@@ -96,10 +91,6 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
     return { token, userId: user.id, orgId: organization.id, orgName: organization.name };
   }
 
-  /**
-   * A user with a token that names no organization — exactly what the first
-   * sign-in grant hands back, before the client refreshes into a workspace.
-   */
   async function signInWithoutOrg(): Promise<{ token: string; userId: string }> {
     const user = workos.addUser({ first_name: "Orgless", last_name: "User" });
     const token = await workos.signAccessToken({ sub: user.id, sid: `session_${randomUUID()}` });
@@ -135,12 +126,6 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
     profileBillingEnforced?: boolean;
   };
 
-  /**
-   * Routes wired to a full adapter set built from `config`. One trusted hop
-   * unless a test says otherwise: synthetic requests have no socket, so
-   * per-test client IPs travel in x-forwarded-for — the proxied deployment
-   * shape, opted into explicitly the way production sets TRUSTED_PROXY_HOPS.
-   */
   function routesFor(
     db: ReturnType<typeof createDb>["db"],
     forConfig: WorkosApiConfig,
@@ -198,9 +183,6 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
     await workos?.close();
   });
 
-  // The membership and user caches are process-global and outlive a single
-  // request, so a test that changes someone's memberships or account would
-  // otherwise leak into the next.
   beforeEach(() => {
     clearOrgCache();
     clearUserCache();
@@ -429,7 +411,6 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
         },
       };
       const deletion = createAccountDeletionService({ db, verifier, avatarStorage: storage });
-      // Keep the actual avatar transport middleware and its declared-length behavior.
       const app = new Hono();
       app.use(
         "/api/v1/profile/avatar",
@@ -601,7 +582,6 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
       const response = await app.request("/api/v1/me", {
         method: "DELETE",
         headers: authHeaders(owner.token),
-        // A supplied target must never redirect the authenticated owner's deletion.
         body: JSON.stringify({
           confirmation: "delete",
           email: user.email,
@@ -674,7 +654,6 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
       expect(
         await db.select().from(inboxRecaps).where(eq(inboxRecaps.userId, neighbor.userId)),
       ).toHaveLength(1);
-      // An old admitted write cannot republish a deleted profile and is swept again.
       await db.insert(profiles).values({
         userId: owner.userId,
         handle: handles.get(owner.userId)!,
@@ -1028,15 +1007,8 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
     });
   });
 
-  // The 502 body says nothing on purpose, so the log is the only place an
-  // operator can tell a rejected API key from an outage. Asserted so it cannot
-  // be dropped silently later.
   it("returns 502 in the error contract and logs when the identity provider fails", async () => {
     const { db } = buildApp();
-    // Point at a closed port so the user lookup fails as a transport error
-    // rather than a 404 — the upstream-fault branch, not the deleted-user one.
-    // Issuer and JWKS stay pinned at the live fake so token verification still
-    // succeeds; otherwise discovery would fail first and answer 401.
     const brokenConfig: WorkosApiConfig = {
       ...config,
       workosApiUrl: "http://127.0.0.1:1",
@@ -1113,8 +1085,6 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
     it("checks the session and erasure tombstones in one database statement", async () => {
       const { app } = buildApp();
       const session = await signIn();
-      // Without a Live Activity service this route touches nothing past the
-      // session gate, so every statement observed belongs to that gate.
       const statements = vi.spyOn(pool, "query");
       try {
         const response = await app.request(`/api/v1/live-activities/${randomUUID()}`, {
@@ -1244,8 +1214,6 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
       expect(auth.user.email).toBe(email);
       expect(typeof auth.accessToken).toBe("string");
 
-      // The account is real afterwards: a second send-and-redeem signs the
-      // same user in again rather than provisioning a duplicate.
       const { code: secondCode } = await sendCode(app, email, "203.0.113.20");
       const again = await postJson(
         app,
@@ -1314,8 +1282,6 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
       expect(current.status).toBe(200);
     });
 
-    // A send that said "unknown email" would let anyone enumerate which
-    // addresses have accounts; existing and new addresses answer identically.
     it("answers the same 202 shape whether or not the address has an account", async () => {
       const { app } = buildApp();
       const existing = workos.addUser({ email: `known-${randomUUID()}@example.com` });
@@ -1375,8 +1341,6 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
       expect(limited.status).toBe(429);
       expect(await limited.json()).toMatchObject({ error: "rate_limited" });
 
-      // The redemption budget is separate: authenticate is still reachable
-      // from the same client, and another client can still send.
       const live = workos.currentMagicAuth(email);
       if (!live) throw new Error("fake WorkOS minted no magic auth code");
       const auth = await postJson(
@@ -1395,9 +1359,6 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
       expect(other.status).toBe(202);
     });
 
-    // The spoof the leftmost-entry key allowed: with one trusted hop only the
-    // rightmost entry counts, so an attacker-chosen prefix lands in the same
-    // bucket as the honest request and cannot mint fresh budgets.
     it("does not grant a fresh budget to a spoofed leftmost x-forwarded-for entry", async () => {
       const { app } = buildApp();
       const email = `ada-${randomUUID()}@example.com`;
@@ -1421,8 +1382,6 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
       expect(await limited.json()).toMatchObject({ error: "rate_limited" });
     });
 
-    // The target-side bound: even when the caller rotates real IPs, mail into
-    // one mailbox stops at the per-email budget.
     it("throttles repeated sends to one address across differing client IPs", async () => {
       const { app } = buildApp();
       const email = `Ada-${randomUUID()}@Example.com`;
@@ -1449,9 +1408,6 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
       expect(other.status).toBe(202);
     });
 
-    // Multi-org fail-closed (personal-org-only V1): a provider that wants an
-    // organization chosen gets a clear classified 403, never a silent
-    // first-organization pick and never an unclassified 502.
     it("answers 403 multiple_organizations_unsupported when the provider requires org selection", async () => {
       const { app } = buildApp();
       const email = `ada-${randomUUID()}@example.com`;
@@ -1472,8 +1428,6 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
       });
     });
 
-    // hops=0 is the no-proxy deployment: the forwarded header must be inert,
-    // so every synthetic request (no socket) shares the one fallback bucket.
     it("keys on the socket and ignores x-forwarded-for entirely with zero trusted hops", async () => {
       const { app } = buildApp({ trustedProxyHops: 0 });
       const email = `ada-${randomUUID()}@example.com`;
@@ -1483,14 +1437,10 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
           (await postJson(app, "/api/v1/auth/otp/send", { email }, `203.0.115.${i + 1}`)).status,
         ).toBe(202);
       }
-      // A fresh forwarded value would have escaped the budget under header
-      // keying; with hops=0 it must not.
       const limited = await postJson(app, "/api/v1/auth/otp/send", { email }, "203.0.115.99");
       expect(limited.status).toBe(429);
     });
 
-    // codex H7 tail: the grant calls forward the sanitized caller identity so
-    // WorkOS risk controls see the caller, not this proxy.
     it("forwards the sanitized client ip and user agent to the provider on authenticate", async () => {
       const { app } = buildApp();
       const email = `ada-${randomUUID()}@example.com`;
@@ -1549,16 +1499,10 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
       );
       expect(other.status).toBe(401);
 
-      // The sending budget is separate: the same client can still request a
-      // fresh code after burning its redemption attempts.
       const send = await postJson(app, "/api/v1/auth/otp/send", { email }, clientIp);
       expect(send.status).toBe(202);
     });
 
-    // WorkOS refuses Magic Auth outright for a domain governed by an SSO
-    // connection. Surfaced as its own 403 — "use your company sign-on" is the
-    // only actionable answer — identically whether or not an account exists,
-    // since the refusal is domain policy, not an account property.
     it("surfaces an SSO-governed domain as 403 sso_required on send", async () => {
       const ssoWorkos = await startFakeWorkos({ ssoRequiredDomains: ["example.com"] });
       try {
@@ -1580,11 +1524,6 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
       }
     });
 
-    // The OTP code is a credential — and the WorkOS create-magic-auth
-    // response literally contains it. Asserted rather than trusted, because
-    // the natural implementations of the send route (return the upstream
-    // body) and of every refusal (schema decoder message, upstream echo)
-    // leak it.
     it("never emits the code in a response body or a log line", async () => {
       const { app } = buildApp();
       const email = `ada-${randomUUID()}@example.com`;
@@ -1597,8 +1536,6 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
       const logSpy = vi.spyOn(console, "log").mockImplementation(capture);
       const warnSpy = vi.spyOn(console, "warn").mockImplementation(capture);
       try {
-        // The send response is where the code most plausibly leaks: the
-        // WorkOS body carries it, and only allowlist parsing keeps it out.
         const sendRes = await postJson(app, "/api/v1/auth/otp/send", { email }, "203.0.113.34");
         expect(sendRes.status).toBe(202);
         const live = workos.currentMagicAuth(email);
@@ -1632,11 +1569,6 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
       }
     });
 
-    // The adversarial variant: the refusal's `code`/`error` fields are
-    // free-form provider strings, and the unclassified-failure log line is
-    // the one place they used to travel verbatim. A provider edge case that
-    // echoes the submitted secret into them must still never reach a log —
-    // only allowlisted labels do.
     it("never logs unclassified provider code/error fields that echo the submitted secret", async () => {
       const { serve } = await import("@hono/node-server");
       const submittedCode = "654321";
@@ -1814,10 +1746,6 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
       });
     });
 
-    // The rejection must be mutation-free: a PUT carrying a different handle
-    // is refused without any of its other fields (display name, visibility,
-    // offset) landing — a rejected request that half-applied would let a
-    // buggy client silently flip a profile public.
     it("leaves every profile field untouched when a handle change is refused", async () => {
       const { app, db } = buildApp();
       const { token, userId } = await signIn();
@@ -1908,8 +1836,6 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
         { ...rename, displayName: "First writer", accentColor: "#112233" },
         { ...rename, displayName: "Second writer", accentColor: "#445566" },
       ];
-      // Hold the row until both requests have read the old handle and are
-      // waiting to write. This exercises the real PostgreSQL conflict path.
       const blocker = await pool.connect();
       await blocker.query("BEGIN");
       await blocker.query("SELECT user_id FROM profiles WHERE user_id = $1 FOR UPDATE", [userId]);
@@ -1986,7 +1912,6 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
         displayName: original.displayName,
         public: true,
       });
-      // Omitted fields preserve customization; null deliberately returns to theme.
       expect(
         (
           await put(first.token, {
@@ -2131,7 +2056,6 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
         const { app } = paidProfiles();
         const { token } = await signIn();
         const base = profileBody();
-        // Onboarding's handle setup is private and must never need a subscription.
         const saved = await putProfile(app, token, base);
         expect(saved.status).toBe(200);
         expect(await saved.json()).toMatchObject({ publicProfileAvailable: false });
@@ -2223,7 +2147,6 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
         pay(userId);
         const base = profileBody({ public: true });
         expect((await putProfile(app, token, base)).status).toBe(200);
-        // Fail closed: an unreadable ledger must never serve the page.
         const { app: broken } = buildApp({
           billing: {
             ...billing,
@@ -2247,7 +2170,6 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
     });
   });
 
-  /** Auth headers plus a per-test client IP, so usage budgets never couple tests. */
   function usageHeaders(token: string, clientIp: string): Record<string, string> {
     return { ...authHeaders(token), "x-forwarded-for": clientIp };
   }
@@ -2369,8 +2291,6 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
           await db.select().from(usageSkillStats).where(eq(usageSkillStats.userId, userId)),
         ).toHaveLength(count);
 
-        // A payload repeating one bucket key still fails as a whole and
-        // leaves the earlier minutes untouched.
         const duplicated = await pushUsage(
           app,
           token,
@@ -2394,8 +2314,6 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
       }
     });
 
-    // Buckets carry ABSOLUTE values: re-pushing the same key with grown
-    // counters must replace, not add — that is what makes retries idempotent.
     it("upserts absolutely: a re-pushed grown bucket replaces, never sums", async () => {
       const { app, db } = buildApp();
       const { token, userId } = await signIn();
@@ -2429,9 +2347,6 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
         .from(usageModelStats)
         .where(eq(usageModelStats.userId, userId));
       expect(modelRows).toHaveLength(1);
-      // The grown values, not 350/4/3.
-      // Null reasoning is stored as '' (NULLs are distinct under a unique index,
-      // so a NULL would duplicate the bucket on every push).
       expect(modelRows[0]).toMatchObject({ reasoning: "", tokens: 250, turns: 3, prompts: 2 });
 
       const skillRows = await db
@@ -2442,10 +2357,6 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
       expect(skillRows[0]).toMatchObject({ runs: 4 });
     });
 
-    // A push is minute-replacement, not row-upsert: a re-pushed minute whose
-    // KEYS changed (a full backfill re-attributing a deleted thread's usage
-    // to 'unknown'/'unknown') must replace the old attributed rows, not
-    // accumulate beside them into a permanent double count.
     it("replaces a re-pushed minute whose bucket keys changed", async () => {
       const { app, db } = buildApp();
       const { token, userId } = await signIn();
@@ -2489,8 +2400,6 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
       expect(skillRows[0]).toMatchObject({ name: "improve", runs: 2 });
     });
 
-    // Model and skill payloads may cover DIFFERENT minute sets; each table
-    // replaces only the minutes its own payload names.
     it("does not clear a table's minute the other table's payload names", async () => {
       const { app, db } = buildApp();
       const { token, userId } = await signIn();
@@ -2508,8 +2417,6 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
       );
       expect(first.status).toBe(202);
 
-      // A later push carries only skills for that minute: the model rows for
-      // the same minute must survive untouched.
       const second = await pushUsage(
         app,
         token,
@@ -2535,8 +2442,6 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
       expect(skillRows[0]).toMatchObject({ runs: 3 });
     });
 
-    // Reasoning is part of the key: the same model with and without a
-    // reasoning setting is two buckets, not one.
     it("keeps null and 'high' reasoning as distinct buckets", async () => {
       const { app, db } = buildApp();
       const { token, userId } = await signIn();
@@ -2570,8 +2475,6 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
         () =>
           usageBody(randomUUID(), { models: [modelBucket({ minute: "2026-08-11T21:34:05Z" })] }),
       ],
-      // Shape-valid but calendar-impossible: without semantic validation this
-      // decodes and the route builds an Invalid Date — a 500, not a 400.
       [
         "an impossible calendar date",
         () =>
@@ -2810,8 +2713,6 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
       const owner = await onboardedUser(app, { public: true });
       const minute = minuteIso();
 
-      // The same bucket key from two environments: the public view must sum
-      // them without ever naming either environment.
       for (const [environmentId, tokens, turns, prompts] of [
         [randomUUID(), 100, 2, 1],
         [randomUUID(), 250, 3, 2],
@@ -2853,7 +2754,6 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
       const day = minute.slice(0, 10);
       expect(body.heatmap).toEqual([{ day, tokens: 350, prompts: 3 }]);
 
-      // Environment ids never appear anywhere in a public payload.
       expect(JSON.stringify(body)).not.toContain("environment");
     });
 
@@ -2876,8 +2776,6 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
       expect(body.models[0]?.reasoning).toBeNull();
     });
 
-    // Which skills someone runs reveals what they work on. Skill rows exist
-    // for this user; the public payload must not carry a trace of them.
     it("never serves skill data, even when skill rows exist", async () => {
       const { app, db } = buildApp();
       const owner = await onboardedUser(app, { public: true });
@@ -2893,8 +2791,6 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
         "203.0.117.6",
       );
       expect(push.status).toBe(202);
-      // The rows are really there — the absence below is filtering, not a
-      // write that never happened.
       const skillRows = await db
         .select()
         .from(usageSkillStats)
@@ -2909,10 +2805,6 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
       expect(Object.keys(JSON.parse(raw) as Record<string, unknown>)).not.toContain("skills");
     });
 
-    // localToday is the heatmap window's anchor and must be the OWNER's
-    // local date, not the server's UTC date: around midnight the two differ
-    // by a day for offsets far from UTC and the public grid would disagree
-    // with the in-app grid.
     it("serves localToday in the owner's stored offset, not server UTC", async () => {
       const { app } = buildApp();
 
@@ -2988,9 +2880,6 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
       expect((await getProfile(app, handle, "203.0.117.10")).status).toBe(404);
     });
 
-    // The authenticated exception: the SSR proxy proves itself with the
-    // shared secret, and only then does the viewer header pick the bucket —
-    // per-visitor budgets instead of one bucket for the proxy's egress IP.
     it("keys per viewer when the proxy secret matches", async () => {
       const { app } = buildApp({ profileProxySecret: "proxy-s3cret" });
       const callerIp = "203.0.118.1";
@@ -3013,8 +2902,6 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
       expect((await getAsProxy("198.51.100.2")).status).toBe(404);
     });
 
-    // A wrong or absent secret means the viewer header is an unauthenticated
-    // claim and must not move the bucket — everything shares the caller's.
     it("falls back to the caller bucket on a wrong or absent secret", async () => {
       const { app } = buildApp({ profileProxySecret: "proxy-s3cret" });
       const callerIp = "203.0.118.2";
@@ -3151,12 +3038,6 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
       });
     });
 
-    /**
-     * A captured stand-in for the deferred-delete timer: replacement tests
-     * assert scheduling (not immediate deletion — the profiles app caches
-     * responses carrying the old URL for 15s) and then fire the tasks
-     * themselves to observe the delete.
-     */
     function capturedScheduler() {
       const tasks: (() => Promise<void>)[] = [];
       return {
@@ -3164,17 +3045,12 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
           tasks.push(task);
         },
         tasks,
-        // Awaits each task's own completion: the delete's DB re-read takes as
-        // long as it takes, and a fixed drain lost that race on a loaded box.
         async fire() {
           await Promise.all(tasks.splice(0).map((task) => task()));
         },
       };
     }
 
-    // Content-hashed keys mean re-uploading the original image within the
-    // window makes the "old" key current again — the deferred delete must
-    // re-check the row and leave it alone.
     it("skips the deferred delete when the key became current again", async () => {
       const fake = fakeAvatarStorage();
       const scheduler = capturedScheduler();
@@ -3187,8 +3063,6 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
 
       await putAvatar(app, token, PNG_BYTES, "image/png");
       const originalKey = [...fake.objects.keys()][0]!;
-      // Replace, then re-upload the original bytes before the delete fires:
-      // the same content hashes to the same key, which is current again.
       await putAvatar(app, token, new Uint8Array([9, 9, 9]), "image/webp");
       await putAvatar(app, token, PNG_BYTES, "image/png");
       expect(scheduler.tasks).toHaveLength(2);
@@ -3199,11 +3073,6 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
       expect(fake.objects.has(originalKey)).toBe(true);
     });
 
-    // Each write must schedule the key IT displaced — read under the row
-    // lock, not off a pre-write snapshot. Off a snapshot, two racing uploads
-    // can both read the same old key and both schedule it, orphaning the
-    // interim object forever. The A→B→C chain captures the contract: B
-    // displaced A, C displaced B, and C — current — is never scheduled.
     it("schedules exactly the displaced key across successive replacements", async () => {
       const fake = fakeAvatarStorage();
       const scheduler = capturedScheduler();
@@ -3221,9 +3090,6 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
       await putAvatar(app, token, new Uint8Array([8, 8, 8]), "image/jpeg");
       const keyC = [...fake.objects.keys()].find((key) => key !== keyA && key !== keyB)!;
 
-      // One deferred task per displaced key: A (displaced by B), B (by C).
-      // Scheduled, not deleted: pages cached before a replacement still
-      // reference the old URL and must keep rendering.
       expect(fake.deleted).toEqual([]);
       expect(scheduler.tasks).toHaveLength(2);
       await scheduler.fire();
@@ -3298,8 +3164,6 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
         profile: { avatarSource: "sso", avatarUrl: pictureUrl },
       });
 
-      // The /me read cached the URL, so the PUBLIC route serves it without
-      // ever calling the identity provider.
       const before = workos.requests.length;
       const pub = await app.request(`/api/v1/profiles/${handle}`, {
         headers: { "x-forwarded-for": "203.0.119.1" },
@@ -3352,8 +3216,6 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
       const pictureUrl = "https://cdn.example.com/ada-sso3.png";
       const { token } = await signInWithPicture(pictureUrl);
       const handle = await onboard(app, token, { public: true });
-      // Cache the sso URL first, so the placeholder below is a real override
-      // of an available image, not an accident of nothing being cached.
       await app.request("/api/v1/me", { headers: authHeaders(token) });
 
       const res = await app.request("/api/v1/profile", {
@@ -3430,9 +3292,6 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
       const { token, orgId } = await signIn();
       const teammate = workos.addUser({ first_name: "Team", last_name: "Mate" });
       workos.addMembership(orgId, teammate.id);
-      // The membership cache is process-wide and other suites now warm it
-      // (host linking consults member count for ADR 0002 consent), so a
-      // count taken before this teammate existed could still be cached.
       clearOrgCache();
 
       const res = await app.request("/api/v1/organization/member-count", {
@@ -3476,9 +3335,6 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
       expect(await res.json()).toMatchObject({ error: "validation_failed" });
     });
 
-    // V1 is personal-org-only: membership alone must not let one member of a
-    // shared team rename the workspace out from under the rest. With
-    // multi-org sign-in failing closed this is defense-in-depth.
     it("refuses to rename a multi-member organization", async () => {
       const { app } = buildApp();
       const { token, orgId, orgName } = await signIn();
@@ -3497,9 +3353,6 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
       expect(await meRes.json()).toMatchObject({ organization: { id: orgId, name: orgName } });
     });
 
-    // The guard requires EXACTLY one member: a count of 0 means the caller's
-    // membership was revoked between requireOrgSession's fresh check and the
-    // count — fail closed, never rename on behalf of nobody.
     it("refuses to rename when the member count comes back zero", async () => {
       const { db } = database;
       const { verifier, grants } = createWorkosIdentityProvider(config);
@@ -3547,12 +3400,6 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
   });
 
   describe("organization gate", () => {
-    /**
-     * The first call after `synara auth`: the sign-in grant mints an org-less
-     * token, so the caller is authenticated but has nowhere to act. Answering
-     * 403 with the list is what lets the client refresh into a workspace
-     * rather than dead-end.
-     */
     it("answers 403 organization_required for a token with no org, provisioning one lazily", async () => {
       const { app } = buildApp();
       const { token, userId } = await signInWithoutOrg();
@@ -3565,8 +3412,6 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
       expect(body.organizations).toHaveLength(1);
       expect(body.organizations[0]?.name).toContain("@example.com");
 
-      // And it is a real WorkOS organization the user is now a member of, not
-      // a value invented for the response.
       const { organizations } = createWorkosIdentityProvider(config);
       await expect(organizations.listUserOrganizationMemberships(userId)).resolves.toEqual([
         { orgId: body.organizations[0]?.id, orgName: body.organizations[0]?.name },
@@ -3588,9 +3433,6 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
       await expect(organizations.listUserOrganizationMemberships(userId)).resolves.toHaveLength(1);
     });
 
-    // Revoked membership. Verification is stateless, so the old token still
-    // has a valid signature and a real org_id — only the membership check
-    // stops it, which is what makes removal take effect at all.
     it("answers 403 for a token naming an organization the caller has left", async () => {
       const { app } = buildApp();
       const owner = await signIn();
@@ -3613,8 +3455,6 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
       expect(body.organizations.map((org) => org.name)).toEqual(["Somewhere Else"]);
     });
 
-    // A stale org id must not reach data, not merely be reported on. Asserted
-    // separately because the 403 above says nothing about the query.
     it("does not expose another organization's hosts to a stale token", async () => {
       const { app, db } = buildApp();
       const owner = await signIn();
@@ -3629,7 +3469,6 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
       });
 
       const intruder = workos.addUser({});
-      // Never a member, but names the org anyway — a forged or leaked claim.
       workos.addMembership(workos.addOrganization({ name: "Intruder Co" }).id, intruder.id);
       clearOrgCache();
       const intruderToken = await workos.signAccessToken({
@@ -3858,8 +3697,6 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
 
     it("scopes the new token to the named workspace", async () => {
       const { app } = buildApp();
-      // A user with a real membership: the fake refuses a refresh into a
-      // workspace the user does not belong to, exactly as the provider does.
       const fresh = workos.addUser({});
       const org = workos.addOrganization({ name: "Scoped Workspace" });
       workos.addMembership(org.id, fresh.id);
@@ -3916,8 +3753,6 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
       const limited = await postJson(app, "/api/v1/auth/refresh", { refreshToken: "rt_x" }, ip);
       expect(limited.status).toBe(429);
 
-      // Exhausting refresh must not lock the same client out of sending a
-      // fresh sign-in code.
       const send = await postJson(
         app,
         "/api/v1/auth/otp/send",

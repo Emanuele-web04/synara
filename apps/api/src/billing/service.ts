@@ -1,4 +1,3 @@
-// Durable billing ledger. Payment state never changes device/host ownership or trust.
 import type {
   AccountBillingEnvironment,
   AccountBillingInterval,
@@ -55,12 +54,7 @@ type Row = {
   deleted_at: Date | null;
 };
 
-/**
- * How long a reconciled authorization is reused without asking the provider.
- * Deliberately below REMOTE_BILLING_MAX_STATUS_AGE_MS in accessPolicy.ts,
- * which refuses older statuses outright: a longer reuse here would turn into
- * `billing_unavailable` there, not into fewer provider calls.
- */
+/** Kept below REMOTE_BILLING_MAX_STATUS_AGE_MS in accessPolicy.ts: a longer reuse would become billing_unavailable there. */
 const ACCESS_REUSE_MS = 30_000;
 
 type AccessRow = Pick<Row, "access_granted" | "checked_at" | "valid_until">;
@@ -69,12 +63,6 @@ type BillingAccess = Pick<
   "available" | "access" | "checkedAt" | "validUntil"
 >;
 
-/**
- * Whether a stored authorization may be served without reconciling: checked
- * within the reuse window by the API clock (a future timestamp is not
- * trusted), and its lease not yet over. Pending webhooks and the erasure
- * fence are checked separately by each caller.
- */
 function isAccessReusable(row: AccessRow, now: number): boolean {
   const age = row.checked_at ? now - row.checked_at.getTime() : Infinity;
   return (
@@ -94,11 +82,6 @@ type RefreshRow = AccessRow &
   SnapshotScope &
   Pick<Row, "customer_id" | "subscription_status" | "cancel_at_period_end" | "has_subscription">;
 
-/**
- * Whether the locked row still holds what a provider snapshot was requested
- * for: the same last check, product scope and open checkout attempt. A row
- * missing at probe time must still hold the defaults its upsert created.
- */
 function isUnchangedSince(row: RefreshRow, before: LedgerProbe): boolean {
   return (
     (row.checked_at?.getTime() ?? null) === (before.checked_at?.getTime() ?? null) &&
@@ -143,8 +126,7 @@ export function createBillingService(options: { pool: pg.Pool; provider: Billing
   function initialize(): Promise<void> {
     if (!initialization) {
       initialization = (async () => {
-        // Pre-existing commercial rows were created before production was supported.
-        // The singleton claim is atomic even when two environments start together.
+        // Rows that predate production support claim sandbox; the singleton claim is atomic if two environments start together.
         await pool.query(
           `INSERT INTO billing_environment(id,environment)
           SELECT 1,CASE WHEN EXISTS(SELECT 1 FROM billing_accounts)
@@ -176,14 +158,10 @@ export function createBillingService(options: { pool: pg.Pool; provider: Billing
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
         `billing:${userId}`,
       ]);
-      // Presence is only a hint. Recheck erasure under the same advisory lock
-      // as account deletion, even when the provider saw an active subscription.
+      // Presence is only a hint; recheck erasure under the same advisory lock as account deletion.
       let row: Row | undefined;
       if (optimistic?.before.present) {
         const { before } = optimistic;
-        // Match the provider inputs under the row lock. On success we already
-        // have every value needed to apply the snapshot. No checkout URL or
-        // full ledger row needs to travel back to the API.
         const match = await client.query(
           `SELECT 1 FROM billing_accounts WHERE user_id=$1 AND deleted_at IS NULL
            AND date_trunc('milliseconds', checked_at) IS NOT DISTINCT FROM $2::timestamptz
@@ -260,8 +238,6 @@ export function createBillingService(options: { pool: pg.Pool; provider: Billing
           attempt.attemptId === existing.checkout_attempt_id &&
           attempt.productId === existing.checkout_product_id,
       ) ?? false;
-    // Build the result and the bindings from the same values. Only the
-    // checkout path needs the remaining fields of its already locked row.
     const updated = {
       ...existing,
       access_granted: state?.accessGranted ?? false,
@@ -282,7 +258,6 @@ export function createBillingService(options: { pool: pg.Pool; provider: Billing
           }
         : {}),
     };
-    // Let Postgres normalize provider timestamps exactly as on later reads.
     const { rows } = await client.query<Pick<Row, "valid_until">>(
       `UPDATE billing_accounts SET customer_id=$2,
       access_granted=$3, subscription_status=$4, valid_until=$5, cancel_at_period_end=$6,
@@ -310,9 +285,6 @@ export function createBillingService(options: { pool: pg.Pool; provider: Billing
     if (!rows[0]) throw new BillingError(409, "This account is being deleted");
     return { ...updated, valid_until: rows[0].valid_until };
   }
-  // One JSON column avoids a PostgreSQL field description per flag on every
-  // poll. Keep provider inputs out of the ordinary access check. The outer
-  // join still returns the deletion fence for accounts with no ledger row.
   async function readProbe(userId: string, detail: boolean) {
     type Fields = [
       present: boolean,
@@ -355,15 +327,6 @@ export function createBillingService(options: { pool: pg.Pool; provider: Billing
     if (!scope) throw new BillingError(503, "Billing state unavailable");
     return { ...probe, ...scope };
   }
-  /**
-   * Reconciles without holding a pooled connection, transaction or lock while
-   * the provider answers: read the ledger, ask the provider, then lock and
-   * write only if nothing the snapshot depends on changed meanwhile. A ledger
-   * that did change (a concurrent checkout, webhook flush or erasure) is
-   * re-decided under the lock exactly as before, provider call included.
-   * `allowReuse` is the authorization path's 30 s reuse; the full status
-   * read always reconciles.
-   */
   async function refresh(
     userId: string,
     before: LedgerProbe,
@@ -378,10 +341,8 @@ export function createBillingService(options: { pool: pg.Pool; provider: Billing
         );
         if (pending.rows.length === 0) return row;
       }
-      // A failed refresh cannot extend an old authorization lease.
       return reconcile(client, userId);
     };
-    // Erasure answers from the lock without asking the provider, as before.
     if (before.deleting) return withAccount(userId, decideLocked);
     const state = await provider.state(userId, before.product_ids ?? []);
     const checkedAt = new Date();
@@ -399,12 +360,6 @@ export function createBillingService(options: { pool: pg.Pool; provider: Billing
       },
     );
   }
-  /**
-   * Per-user, in-process queue for refreshes. Concurrent requests for one
-   * user used to queue on the advisory lock while each held a pooled
-   * connection; they now queue here and take a connection only for their own
-   * statements. The advisory lock still orders writers across processes.
-   */
   type StatusBatch = { started: boolean; row?: RefreshRow };
   const refreshQueue = new Map<string, { done: Promise<void>; status: StatusBatch | undefined }>();
   async function oneAtATime<T>(
@@ -427,13 +382,6 @@ export function createBillingService(options: { pool: pg.Pool; provider: Billing
       if (refreshQueue.get(userId) === turn) refreshQueue.delete(userId);
     }
   }
-  /**
-   * The locked ledger action for callers other than `refresh` (webhook flush,
-   * checkout, portal, erasure cleanup), queued in process like a refresh.
-   * They still call the provider under the lock, so a concurrent authorization
-   * check for the same user waits here instead of holding a pooled connection
-   * on the advisory lock.
-   */
   function queuedAccount<T>(
     userId: string,
     action: (client: pg.PoolClient, row: Row) => Promise<T>,
@@ -446,7 +394,6 @@ export function createBillingService(options: { pool: pg.Pool; provider: Billing
   let catalog: ReturnType<BillingProvider["plans"]> | undefined;
   async function statusPlans() {
     try {
-      // A follower still has its own attempt if the shared request fails.
       if (catalog) return await catalog.catch(() => provider.plans());
       catalog = provider.plans().finally(() => {
         catalog = undefined;
@@ -458,18 +405,12 @@ export function createBillingService(options: { pool: pg.Pool; provider: Billing
     }
   }
 
-  // Reserve a queue slot for every caller. Only adjacent reads arriving
-  // before the customer lookup starts may share its successful result.
-  // Intervening mutations break the batch. A failed leader leaves no row,
-  // so its followers still get their own reconciliation in queue order.
   function freshStatus(userId: string): Promise<RefreshRow> {
     const tail = refreshQueue.get(userId)?.status;
     const batch: StatusBatch = tail && !tail.started ? tail : { started: false };
     return oneAtATime(
       userId,
       async () => {
-        // A webhook, erasure or another process may have changed the ledger
-        // while the first caller was waiting for Polar. Recheck in this slot.
         const before = await probeLedger(userId);
         const shared = batch.row;
         if (
@@ -498,28 +439,16 @@ export function createBillingService(options: { pool: pg.Pool; provider: Billing
       return serialize(await freshStatus(userId), plans, provider.environment);
     },
     async access(userId: string): Promise<BillingAccess> {
-      // Authorization needs no customer, product or checkout payload. The
-      // common case — a recent, unexpired grant with no pending webhook on a
-      // live account — is answered by one read-only statement: no transaction,
-      // lock or write. The erasure fence is read from account_deletions too,
-      // because the locked path's upsert is what copies it into deleted_at.
+      // The erasure fence is also read from account_deletions, because the locked path's upsert is what copies it into deleted_at.
       await initialize();
       const { probe: stored } = await readProbe(userId, false);
       if (isProbeReusable(stored, Date.now())) return serializeAccess(stored);
       return oneAtATime(userId, async () => {
-        // Read again with the refresh's scope. A caller that queued behind
-        // another refresh sees its result here, as it did when it waited on
-        // the row lock.
         const current = await probeLedger(userId);
         if (isProbeReusable(current, Date.now())) return serializeAccess(current);
         return serializeAccess(await refresh(userId, current, true));
       });
     },
-    /**
-     * The stored entitlement as last reconciled, with no provider call and no
-     * row lock — for anonymous reads such as public profile pages. `null`
-     * when the account has no ledger row or is being deleted.
-     */
     async storedAccess(userId: string): Promise<StoredBillingAccess | null> {
       await initialize();
       const { rows } = await pool.query<Pick<Row, "access_granted" | "valid_until" | "deleted_at">>(
@@ -576,7 +505,6 @@ export function createBillingService(options: { pool: pg.Pool; provider: Billing
             );
             return { kind: "existing" as const, url: found.url };
           }
-          // Only a fresh, known terminal vendor state authorizes a new POST.
           if (found.status !== "failed" && found.status !== "expired")
             throw new BillingError(409, "Your earlier checkout is still being verified");
         } else if (current.checkout_url) {
@@ -585,7 +513,6 @@ export function createBillingService(options: { pool: pg.Pool; provider: Billing
             "An earlier checkout requires verification before another purchase",
           );
         }
-        // Failed read-only preparation must not leave an uncertain POST fence.
         await provider.preflightCheckout(userId, current.product_ids);
         const attemptId = randomUUID();
         const productId = provider.productId(interval);
@@ -603,15 +530,12 @@ export function createBillingService(options: { pool: pg.Pool; provider: Billing
       });
       if (prepared.kind === "existing")
         return { url: prepared.url, environment: provider.environment };
-      // The fence above is already committed. Timeout or a failed local write
-      // cannot roll it back and authorize a duplicate vendor POST on retry.
+      // The fence is already committed; a timeout or failed local write cannot roll it back and authorize a duplicate vendor POST.
       let checkout: BillingCheckout;
       try {
         checkout = await provider.checkout(userId, email, interval, prepared.attemptId, ip);
       } catch (error) {
         if (!(error instanceof BillingCheckoutNotCreatedError)) throw error;
-        // A definitive schema refusal cannot have created a session. Clear only
-        // this request's intent; a concurrently recovered/newer one remains fenced.
         await queuedAccount(userId, async (client) => {
           await client.query(
             "UPDATE billing_accounts SET checkout_id=NULL,checkout_attempt_id=NULL,checkout_product_id=NULL,checkout_interval=NULL,checkout_url=NULL,checkout_expires_at=NULL WHERE user_id=$1 AND checkout_attempt_id=$2",

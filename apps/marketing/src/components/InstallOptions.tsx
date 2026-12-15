@@ -15,9 +15,6 @@ const OS_LABEL: Record<Exclude<OS, "unknown">, string> = {
   linux: "Linux",
 };
 
-// Detection is a one-time, client-only browser read, so we expose it through
-// useSyncExternalStore (like DownloadButton) instead of a setState-in-effect.
-// Results are memoized at module scope so the WebGL probe runs at most once.
 const subscribe = () => () => {};
 
 let cachedOS: OS | undefined;
@@ -169,7 +166,6 @@ function PlatformCard({
       </h2>
       <p className="mt-1 text-[12px] text-[var(--text-tertiary)]">{subtitle}</p>
 
-      {/* Pinned to the bottom so every card's Download button lines up. */}
       <div className="mt-auto w-full pt-6">
         {children ? <div className="mb-3 flex justify-center">{children}</div> : null}
         <a

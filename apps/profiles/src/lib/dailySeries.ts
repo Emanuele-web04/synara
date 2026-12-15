@@ -1,7 +1,3 @@
-// The trailing N owner-local days of tokens and prompts, zero-filled, for the page's
-// Tokens and Prompts charts. Same anchor as the heatmap: the owner's local today (or the
-// newest bucket when later), so both read the same days.
-
 import type { PublicProfileHeatmapDay } from "./publicProfile";
 
 const DAY_MS = 86_400_000;

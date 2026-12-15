@@ -11,8 +11,8 @@ import * as schema from "./db/schema";
 type Database = NodePgDatabase<typeof schema>;
 const stats = schema.usageModelStats;
 
-// The key columns are NOT NULL in storage. GROUPING SETS nulls the keys
-// outside each group. The all-null row covers days outside the heatmap.
+// Key columns are NOT NULL in storage; GROUPING SETS nulls keys outside each group,
+// and the all-null row covers days outside the heatmap.
 type Group = {
   provider: string | null;
   model: string | null;
@@ -31,8 +31,7 @@ export async function readUsageStats(
   offsetMinutes: number,
   view: "owner" | "public",
 ) {
-  // Compute local time once in the query text, so offset is a bound parameter.
-  // Never group by a private environment identifier on the public path.
+  // Local time is computed once in the query so the offset is a bound parameter; never group by environment id on the public path.
   const owner = view === "owner";
   const { rows } = await db.execute<Group>(sql`
     WITH input AS (
@@ -85,9 +84,7 @@ export async function readUsageStats(
   return { models, days, hours, environments };
 }
 
-// The public profile historically picked the first maximum from an unordered
-// day query. Only consult that order on positive ties. A concurrent write must
-// never introduce a peak outside the heatmap we are returning.
+// Only consult the unordered day-query order on positive ties; a concurrent write must never add a peak outside the returned heatmap.
 export async function publicPeakDay(
   db: Database,
   userId: string,

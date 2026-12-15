@@ -223,12 +223,6 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice A host account API", () => {
     return { ...body.host, key, challenge };
   }
 
-  /**
-   * Links a host and then opts it into org visibility, the way an owner does
-   * via the consent prompt. Shared-workspace links now start PRIVATE (ADR
-   * 0002), so any test about org-visible behavior must say so explicitly
-   * rather than inheriting it.
-   */
   async function linkSharedHost(
     app: Hono,
     owner: Session,
@@ -540,8 +534,6 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice A host account API", () => {
       const first = await linkHost(app, owner, { environmentId });
       const oldProof = await hostProof(first.key, first);
       const nextKey = await hostKeyPair();
-      // The start contract makes metadata optional. An existing row already
-      // has it, so an owner may relink by environment id alone.
       const start = await app.request("/api/v1/hosts/link/start", {
         method: "POST",
         headers: authHeaders(owner.token),
@@ -764,8 +756,6 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice A host account API", () => {
         SELECT $1,'{}',$2 || n::text,'Test','ios',$3 FROM generate_series(1,102) n`,
         [owner.userId, `${device.jkt}-`, at],
       );
-      // These keys may fall outside the owner's bounded branch. Equal timestamps
-      // must still give pending delivery precedence over that branch's 100 rows.
       await pool.query(
         `INSERT INTO device_revocation_deliveries(device_id,host_id,revoked_at)
         SELECT id,$1,$2 FROM devices WHERE user_id=$3 AND jkt=$4`,
@@ -792,9 +782,6 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice A host account API", () => {
       const member = await teammate(owner);
       const host = await linkSharedHost(app, owner, { environmentId: randomUUID() });
       const ownerDevice = await registerDevice(app, owner);
-      // Simulate the fail-open notification side of a membership-provider
-      // outage: the durable device revocation exists, but no host event could
-      // be fanned out. The owner's own host must still recover it directly.
       await db.update(devices).set({ revokedAt: new Date() }).where(eq(devices.id, ownerDevice.id));
       const memberDevice = await registerDevice(app, member);
       await app.request(`/api/v1/devices/${memberDevice.id}`, {
@@ -1315,9 +1302,6 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice A host account API", () => {
           })
         ).status,
       ).toBe(403);
-      // An outsider must not be able to tell a host they cannot see from one
-      // that does not exist — the grant route answers 404, exactly like
-      // requireHostOwner, so it is not an existence oracle.
       expect(
         (
           await app.request(`/api/v1/hosts/${host.id}/grant`, {
@@ -1336,8 +1320,6 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice A host account API", () => {
           })
         ).status,
       ).toBe(200);
-      // Undiscoverable makes the host invisible to org-mates too: 404, not a
-      // 403 that would confirm it exists.
       expect(
         (
           await app.request(`/api/v1/hosts/${host.id}/grant`, {
@@ -1553,9 +1535,6 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice A host account API", () => {
       const kinds = (
         await db.select().from(revocationEvents).where(eq(revocationEvents.hostId, host.id))
       ).map((event) => event.kind);
-      // Multiplicity matters and arrayContaining ignores it: the unlink and
-      // the delete must EACH emit host_unlinked, so a delete that silently
-      // dropped its event would still satisfy a containment-only assertion.
       expect(kinds.filter((kind) => kind === "discoverability_off")).toHaveLength(1);
       expect(kinds.filter((kind) => kind === "host_unlinked")).toHaveLength(2);
       expect(await db.select().from(hosts).where(eq(hosts.id, host.id))).toHaveLength(0);
@@ -1923,9 +1902,6 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice A host account API", () => {
             expect(providerReads(before)).toBe(suffix === "authorization" ? 1 : 0);
           }
           expect(provider.state).toHaveBeenCalledTimes(1);
-          // One read-only statement per poll. pool.query checks a client out
-          // through connect(callback) internally; a transaction would need an
-          // explicit checkout, and none happened.
           expect(statements).toHaveBeenCalledTimes(polls.length);
           for (const [text] of statements.mock.calls)
             expect(String(text)).not.toMatch(
@@ -2029,7 +2005,6 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice A host account API", () => {
         expect(tunnel.status).toBe(403);
         expect(await tunnel.json()).toMatchObject({ error: "subscription_required" });
         expect(provision).not.toHaveBeenCalled();
-        // An invitation issued before enforcement cannot bypass paid redemption.
         const { app: betaApp } = buildApp(undefined, true);
         const invitation = await betaApp.request(`/api/v1/hosts/${host.id}/pairing-codes`, {
           method: "POST",
@@ -2387,9 +2362,6 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice A host account API", () => {
 
   describe("10. consent before discoverability (ADR 0002)", () => {
     it("starts a host PRIVATE when the workspace has other members", async () => {
-      // ADR 0002 wants consent BEFORE a machine is reachable by a team.
-      // Starting discoverable and asking afterwards is a race the user can
-      // lose — and loses silently, since the window grants code execution.
       const { app, db } = buildApp();
       const owner = await signIn();
       await teammate(owner);

@@ -1,7 +1,3 @@
-// What the share images say about a profile: the poster's headline and sentence, the
-// receipt's lines, and the trailing month both draw. Pure data so the image route only
-// lays it out.
-
 import { formatCompact, formatHourLabel } from "@synara/profile-ui/formatting";
 import { buildDailySeries } from "./dailySeries";
 import { groupModelUsage } from "./modelUsage";
@@ -34,10 +30,8 @@ export type ShareCardData = {
   peakDay: string | null;
   topModel: string | null;
   busiestHour: string | null;
-  /** Tokens per day over the trailing month, oldest first. */
   month: { day: string; tokens: number }[];
   models: { name: string; turns: number; tokens: string; relative: number }[];
-  /** Prompts per hour of the owner's day, 0–23. */
   hours: number[];
 };
 

@@ -5,11 +5,6 @@ export { AntigravityIcon } from "@/components/AntigravityIcon";
 
 type IconProps = { className?: string };
 
-/**
- * Default worktrees glyph: Lucide's "split" icon, rotated 90° so the trunk
- * points up and the two branches diverge horizontally — reads as a worktree
- * fork rather than a left-to-right path split.
- */
 export function WorktreeIcon({ className }: IconProps) {
   return (
     <span className={`inline-flex rotate-90 ${className ?? ""}`}>
@@ -47,7 +42,6 @@ export function CursorIcon({ className }: IconProps) {
   );
 }
 
-/** Grok mark — solid xAI glyph normalized to currentColor for theme support. */
 export function GrokIcon({ className }: IconProps) {
   return (
     <svg viewBox="0 0 1024 1024" className={className} aria-hidden="true">

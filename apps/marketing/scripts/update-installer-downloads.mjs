@@ -23,7 +23,6 @@ function createGitHubHeaders() {
   return headers;
 }
 
-// Fetches every releases page so the stored figure remains a true all-time total.
 async function fetchAllReleases() {
   const releases = [];
 
@@ -50,8 +49,6 @@ async function fetchAllReleases() {
   return releases;
 }
 
-// Mirrors the website resolver's `/releases/latest` source, with the releases
-// list as a rate-limit fallback so the maintenance job can still refresh.
 async function fetchLatestRelease(releases) {
   const response = await fetch(latestReleaseApiUrl, {
     headers: createGitHubHeaders(),
@@ -112,8 +109,7 @@ function getReleaseDownloads(release, source) {
     source,
   };
 
-  // Releases that predate arm64 Linux still fall back to the release page for
-  // arm64, so only the Intel asset is required to keep the snapshot refreshable.
+  // Releases that predate arm64 Linux fall back to the release page for arm64, so only the Intel asset is required.
   if (
     !downloads.version ||
     downloads.mac.arm64 === releasesUrl ||

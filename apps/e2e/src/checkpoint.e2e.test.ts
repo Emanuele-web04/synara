@@ -59,7 +59,6 @@ describe.skipIf(!TEST_DATABASE_URL)("A → B → C slice checkpoint", () => {
       }),
     ).rejects.toMatchObject({ status: 409, code: "environment_already_linked" });
 
-    // Reproduce a pre-fix file: B's valid session still carries A's host authority.
     await writeAccountCredentials(fixture.baseDir, {
       ...stored,
       userId: member.userId,
@@ -229,7 +228,6 @@ describe.skipIf(!TEST_DATABASE_URL)("A → B → C slice checkpoint", () => {
     const cloudflareClosed = cloudflareSession.waitForClose();
 
     await fixture.stopConnector();
-    // The opaque proxy cannot inject an authenticated inner WebSocket close.
     await expect(cloudflareClosed).resolves.toMatchObject({ code: 1006 });
     await expect(
       directSession.echo({ sequence: 4, payload: "connector offline" }),
@@ -482,12 +480,6 @@ describe.skipIf(!TEST_DATABASE_URL)("A → B → C slice checkpoint", () => {
 
     const cloudflareClosed = cloudflareSession.waitForClose();
     await host.endSession(cloudflareRegistrySession.id);
-    // Pin the NUMBER, not just the constant. Host-session codes live in their
-    // own 45xx range precisely so a revoked session can never be read as a
-    // relay 44xx meaning (4403 = grant replay) after travelling verbatim
-    // through a splice — asserting only the symbol would let the collision be
-    // reintroduced by changing the constant, which is exactly how it shipped
-    // the first time.
     expect(HOST_SESSION_CLOSE_REVOKED).toBe(4503);
     expect(HOST_SESSION_CLOSE_REVOKED).not.toBe(4403);
     await expect(cloudflareClosed).resolves.toMatchObject({ code: HOST_SESSION_CLOSE_REVOKED });

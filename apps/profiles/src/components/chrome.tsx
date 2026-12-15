@@ -1,6 +1,3 @@
-// Shared page chrome for every route this app serves (profile, not-found): the
-// full-width top nav with the Synara lockup and the hairline footer. Pure SSR.
-
 import type { ReactNode } from "react";
 import { SynaraLogo } from "@synara/profile-ui/logo";
 import { ThemeToggle } from "./ThemeToggle";

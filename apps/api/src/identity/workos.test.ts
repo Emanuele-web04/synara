@@ -137,7 +137,6 @@ describe("verifyAccessToken", () => {
     await expect(
       grants.resolveEnvironmentScope(session, user.email, { freshMembership: true }),
     ).resolves.toMatchObject({ kind: "selection_required", why: "not_a_member" });
-    // Account erasure addresses the mapped Production identity, never the old ID.
     await verifier.deleteUser!("user_existing_migration");
     await expect(verifier.getUser("user_existing_migration")).rejects.toMatchObject({
       status: 404,
@@ -163,9 +162,6 @@ describe("verifyAccessToken", () => {
     await expect(auth.verifyAccessToken(token)).rejects.toThrow();
   });
 
-  // The access-token lifetime is a provider dashboard setting. A delivered
-  // session revocation only fences for a bounded window, so a long-lived
-  // token issued before it must stop verifying by age, whatever its `exp`.
   it("rejects an unexpired token older than the accepted age", async () => {
     const auth = createWorkosAuth(workos.config());
     const nowSeconds = Math.floor(Date.now() / 1000);
@@ -196,8 +192,6 @@ describe("verifyAccessToken", () => {
     await expect(auth.verifyAccessToken(token)).rejects.toThrow(/older than the accepted age/u);
   });
 
-  // A provider clock slightly ahead of this one must not look like a bad
-  // token: that would turn clock drift into a sign-out.
   it("accepts a token whose iat is slightly ahead of this clock", async () => {
     const auth = createWorkosAuth(workos.config());
     const token = await workos.signAccessToken({
@@ -219,8 +213,6 @@ describe("verifyAccessToken", () => {
     await expect(auth.verifyAccessToken(token)).rejects.toThrow();
   });
 
-  // Guards against a token minted by some other WorkOS tenant/environment that
-  // happens to be signature-valid against a JWKS we trust.
   it("rejects a token from an unexpected issuer", async () => {
     const auth = createWorkosAuth(workos.config());
     const token = await workos.signAccessToken({
@@ -231,9 +223,6 @@ describe("verifyAccessToken", () => {
     await expect(auth.verifyAccessToken(token)).rejects.toThrow();
   });
 
-  // The bug this discovery path exists to fix: `iss` is scoped to the
-  // environment's client id, so the old `${apiUrl}/` guess rejected every real
-  // token. Pinning that guess must still be rejected.
   it("rejects a token when a wrong issuer is pinned", async () => {
     const auth = createWorkosAuth(workos.config({ workosIssuer: `${workos.origin}/` }));
     const token = await workos.signAccessToken({ sub: "user_123", sid: "session_456" });
@@ -250,8 +239,6 @@ describe("verifyAccessToken", () => {
     await expect(auth.verifyAccessToken(token)).resolves.toMatchObject({ userId: "user_123" });
   });
 
-  // First sign-in mints org-less tokens, so "no org_id" is the ordinary
-  // case and must verify — the route layer, not this one, decides what to do.
   it("omits orgId for a token minted without the claim", async () => {
     const auth = createWorkosAuth(workos.config());
     const token = await workos.signAccessToken({ sub: "user_123", sid: "session_456" });
@@ -275,12 +262,6 @@ describe("verifyAccessToken", () => {
     });
   });
 
-  /**
-   * One WorkOS environment serves one issuer across every AuthKit application
-   * in it, and they all share a JWKS. Signature, expiry and issuer therefore
-   * all pass for a token minted for a *sibling* application — `client_id` is
-   * the only claim that says the token was meant for us.
-   */
   it("rejects a token minted for a different application in the same environment", async () => {
     const auth = createWorkosAuth(workos.config());
     const token = await workos.signAccessToken({
@@ -291,8 +272,6 @@ describe("verifyAccessToken", () => {
     await expect(auth.verifyAccessToken(token)).rejects.toThrow();
   });
 
-  // Strict by default: a token with no `client_id` at all cannot be shown to
-  // belong to this application, so it is refused rather than waved through.
   it("rejects a token carrying no client_id claim", async () => {
     const auth = createWorkosAuth(workos.config());
     const token = await workos.signAccessToken({
@@ -318,8 +297,6 @@ describe("verifyAccessToken", () => {
     await expect(auth.verifyAccessToken("not-a-jwt")).rejects.toThrow();
   });
 
-  // Without `sid` there is no session identity to hang logout or session
-  // listing on, so an otherwise well-signed token is still not usable.
   it("rejects a token missing the session id", async () => {
     const auth = createWorkosAuth(workos.config());
     const token = await workos.signAccessToken({ sub: "user_123" });
@@ -329,8 +306,6 @@ describe("verifyAccessToken", () => {
 
 describe("issuer discovery", () => {
   it("verifies against the environment-scoped issuer the metadata advertises", async () => {
-    // Load-bearing: the fake mints `iss` under an environment client id that
-    // is not the app's, so only a discovered issuer can match.
     expect(workos.issuer.endsWith(`/${workos.clientId}`)).toBe(false);
     const auth = createWorkosAuth(workos.config());
     const token = await workos.signAccessToken({ sub: "user_disco", sid: "session_disco" });
@@ -356,8 +331,6 @@ describe("issuer discovery", () => {
   });
 
   it("classifies unavailable discovery metadata as a provider fault", async () => {
-    // An unroutable origin: without a trusted issuer there is nothing safe to
-    // fall back to, so verification must fail loudly rather than relax.
     const auth = createWorkosAuth(workos.config({ workosApiUrl: "http://127.0.0.1:1" }));
     const token = await workos.signAccessToken({ sub: "user_123", sid: "session_456" });
     await expect(auth.verifyAccessToken(token)).rejects.toMatchObject({
@@ -366,10 +339,6 @@ describe("issuer discovery", () => {
     });
   });
 
-  // A stalled connection would otherwise wedge every verification behind a
-  // memoized promise that never settles — eviction only runs on rejection.
-  // Asserting the signal rather than simulating a real hang, which is
-  // expensive to stage and slow to run.
   it("bounds the discovery fetch with an abort signal", async () => {
     const realFetch = globalThis.fetch;
     const signals: Array<AbortSignal | null | undefined> = [];
@@ -457,8 +426,6 @@ describe("organizations", () => {
     await expect(auth.listUserOrganizationMemberships(workos.addUser({}).id)).resolves.toEqual([]);
   });
 
-  // Isolation is decided on the org id, so a listing that leaked another
-  // user's membership would hand them someone else's hosts.
   it("does not return another user's memberships", async () => {
     const auth = createWorkosAuth(workos.config());
     const owner = workos.addUser({});
@@ -469,12 +436,6 @@ describe("organizations", () => {
     await expect(auth.listUserOrganizationMemberships(stranger.id)).resolves.toEqual([]);
   });
 
-  /**
-   * A membership list is an authorization input: it decides which hosts the
-   * caller can see, and an empty one triggers personal-org provisioning. A 200
-   * whose body is not the documented shape must therefore fail the request
-   * rather than be read as "this user belongs to nothing".
-   */
   describe("malformed listing responses", () => {
     const malformed: Array<[string, unknown]> = [
       ["a body with no data array", { object: "list" }],
@@ -532,8 +493,6 @@ describe("organizations", () => {
     ]);
   });
 
-  // The conflict the provisioning race hinges on: WorkOS refuses a duplicate
-  // rather than absorbing it, so the caller must be able to see the refusal.
   it("throws a WorkosApiError when the membership already exists", async () => {
     const auth = createWorkosAuth(workos.config());
     const user = workos.addUser({});
@@ -593,7 +552,6 @@ async function testWorkosAuth(
   onGrant?: RequestListener,
 ) {
   const server = createServer((request, response) => {
-    // Without a handler, accept the request but never answer it.
     if (!onGrant) return;
     if (request.method !== "POST" || request.url !== "/user_management/authenticate") {
       response.writeHead(404).end();
@@ -614,23 +572,13 @@ async function testWorkosAuth(
 }
 
 describe("request deadlines", () => {
-  // A connection that is accepted and then stalls must fail the one call at
-  // the per-attempt deadline as a retryable provider fault (504) — never a
-  // refusal of whatever credential it carried, and never a hang that pins
-  // the request behind it.
   it("aborts a hung provider call at the deadline as a 504 provider fault", async () => {
     const auth = await testWorkosAuth({ workosRequestTimeoutMs: 200 });
     const caught = await auth.getUser("user_1").catch((error: unknown) => error);
     expect(caught).toMatchObject({ name: "IdentityProviderError", status: 504 });
-    // The message must name only the path — no request fields, which on
-    // credential routes include the secret.
     expect((caught as Error).message).toBe("WorkOS /user_management/users/user_1 timed out");
   });
 
-  // The grant deadline is the timeout-regression fix's backbone: a grant that
-  // outlives the cheap-call deadline must NOT be aborted, because aborting a
-  // call that spends a single-use credential turns a slow success into a
-  // reported failure for a user who is actually signed in.
   it("gives grant calls the longer grant deadline, not the request one", async () => {
     const { WORKOS_GRANT_TIMEOUT_MS, WORKOS_REQUEST_TIMEOUT_MS } = await import("./workos");
     expect(WORKOS_GRANT_TIMEOUT_MS).toBeGreaterThan(WORKOS_REQUEST_TIMEOUT_MS);
@@ -651,7 +599,6 @@ describe("request deadlines", () => {
     );
 
     workos.addUser({ email: "slow-grant@example.com" });
-    // Mint a live magic auth directly against the real fake.
     await fetch(`${workos.origin}/user_management/magic_auth`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -703,8 +650,6 @@ it("revokes the verified session across refresh rotations without ending other s
 });
 
 describe("refreshTokens", () => {
-  // A 2s budget fits three attempts (backoff 250ms, then 500ms) and not a
-  // fourth (1s more), with jitter pinned to its midpoint.
   const SHORT_REFRESH_BUDGET = { workosGrantTimeoutMs: 2_000 };
 
   async function refreshAgainst(status: number, body: unknown) {
@@ -728,7 +673,6 @@ describe("refreshTokens", () => {
     vi.restoreAllMocks();
   });
 
-  // Only the allowlisted OAuth refusal is terminal: HTTP 400 invalid_grant.
   it("classifies 400 invalid_grant as a terminal refusal", async () => {
     const { error, attempts } = await refreshAgainst(400, {
       error: "invalid_grant",
@@ -834,8 +778,6 @@ describe("refreshTokens", () => {
 });
 
 describe("grant failure classification", () => {
-  // The verification challenge flow was removed; the classified reason
-  // survives so the route can answer a terse dead-end instead of a 502.
   it("classifies email_verification_required off the Magic Auth grant", () => {
     expect(classifyMagicAuthFailure({ code: "email_verification_required" })).toBe(
       "email_verification_required",

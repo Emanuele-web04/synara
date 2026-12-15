@@ -1,8 +1,4 @@
-// Fetches the latest GitHub release and maps its assets to a per-platform
-// download map (macOS arm64/x64, Windows, Linux x64/arm64) for /install.
-// Note: The repo was renamed from its previous identity to synara. We hit the
-// canonical "synara" slug
-// directly so we don't depend on the API following GitHub's 301 redirect.
+// Hit the canonical synara slug directly so we do not depend on following GitHub's 301 redirect.
 
 import "server-only";
 
@@ -37,8 +33,6 @@ const FALLBACK: ReleaseDownloads = {
   linux: { x64: RELEASES_URL, arm64: RELEASES_URL },
 };
 
-// Uses the checked-in snapshot before the generic releases page so installer
-// links remain direct even when GitHub's API blocks the production server.
 function getFallbackDownloads(): ReleaseDownloads {
   return parseReleaseDownloadsSnapshot(STORED_FALLBACK) ?? FALLBACK;
 }
@@ -55,7 +49,6 @@ async function fetchGitHubReleaseDownloads(): Promise<ReleaseDownloads | null> {
 
     const response = await fetch(LATEST_RELEASE_API_URL, {
       headers,
-      // Keep fresh releases quick to appear on /install while bounding API traffic.
       next: { revalidate: REVALIDATE_SECONDS },
     });
 

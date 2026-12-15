@@ -1,8 +1,4 @@
-/* The whole dashboard design system. Tokens and type roles follow
-   Vercel's published Geist values — colors taken from
-   https://vercel.com/geist/vercel-brand.css (the published foundation) and
-   scale semantics from https://vercel.com/geist/colors; type roles per
-   https://vercel.com/geist/typography. No Vercel marks or assets are used. */
+/* Tokens follow Vercel's published Geist values (vercel.com/geist/colors, /typography); no Vercel marks or assets are used. */
 
 @font-face {
   font-family: "Geist";
@@ -400,7 +396,6 @@ a {
   display: inline-flex;
 }
 
-/* 1.5px stroke chevron-down; the mask keeps it on the secondary text token. */
 .select-wrap::after {
   content: "";
   position: absolute;
@@ -421,9 +416,6 @@ a {
 .input:hover {
   border-color: var(--gray-alpha-500);
 }
-
-/* Focus shows the 2px focus ring from the global rule; no extra border
-   change, which stacked two blues on inputs. */
 
 .filter-row {
   display: flex;
@@ -568,14 +560,11 @@ table.data .num {
   white-space: nowrap;
 }
 
-/* Fixed layout so the title column keeps a real share of the width and
-   truncation happens inside the cell, not across the table. */
 table.data-fixed {
   table-layout: fixed;
   min-width: 680px;
 }
 
-/* Column shares live in classes so the ≤560px rules can restyle them. */
 table.data-fixed col.c-issue {
   width: 33%;
 }
@@ -601,8 +590,6 @@ table.data-fixed col.c-last {
   width: 12%;
 }
 
-/* Fixed layout must clip at the cell edge or nowrap text bleeds into the
-   next column. */
 table.data-fixed td {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -910,7 +897,6 @@ button.activity-item:hover .activity-title {
     gap: 12px;
   }
 
-  /* Drop the secondary columns instead of clipping the header. */
   .col-hide-sm {
     display: none;
   }

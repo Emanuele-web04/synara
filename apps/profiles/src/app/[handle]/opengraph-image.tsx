@@ -10,17 +10,11 @@ export const alt = "Synara profile";
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
 
-// The card's palette, resolved to literal hexes: satori has no CSS variables,
-// so the CARD_HEATMAP_INTENSITY ramp (color-mix of --info toward white) is
-// hardcoded at its computed values. INK/MUTED mirror slate-900/slate-400.
+// satori has no CSS variables, so the heatmap ramp is hardcoded at its computed hex values.
 const HEATMAP_RAMP = ["#f8f8f8", "#d8e6fd", "#b0cbfa", "#79a8f8", "#3b82f6"] as const;
 const INK = "#0f172a";
 const MUTED = "#94a3b8";
 
-// Trailing window: ~26 weeks, mirroring the ShareCard's CARD_HEATMAP_DAYS
-// (183 days) trimmed to whole columns for the week-by-week grid.
-// 26 columns of 34px cells + 6px gaps ≈ 1034px, filling the 1056px content
-// width the way the ShareCard's heatmap fills its card.
 const HEATMAP_WEEKS = 26;
 const CELL = 34;
 const GAP = 6;
@@ -84,8 +78,6 @@ function initialsOf(displayName: string): string {
 
 function heatmapColumns(profile: PublicProfile): number[][] {
   const cells = buildHeatmapCells(profile.heatmap, profile.localToday);
-  // Pad leading slots so the first cell aligns to its weekday (0 = Sunday),
-  // matching ActivityHeatmap's Sunday-first week columns.
   const slots: number[] = [];
   for (let index = 0; index < cells[0]!.weekday; index += 1) {
     slots.push(0);
@@ -93,7 +85,6 @@ function heatmapColumns(profile: PublicProfile): number[][] {
   for (const cell of cells) {
     slots.push(cell.intensity);
   }
-  // Trim to whole weeks ending on the last slot so no partial column renders.
   const total = HEATMAP_WEEKS * 7;
   const trailing = slots.slice(-total);
   const columns: number[][] = [];
@@ -195,7 +186,6 @@ export default async function OgImage({ params }: Params) {
         ))}
       </div>
 
-      {/* Stat columns — left-aligned, no dividers, ShareCard's type scale. */}
       <div style={{ display: "flex" }}>
         {stats.map((stat) => (
           <div

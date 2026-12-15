@@ -7,8 +7,6 @@ const media =
 
 export function applySystemTheme(): void {
   document.documentElement.dataset.theme = media?.matches ? "dark" : "light";
-  // Attach the OS listener at init so every page follows theme changes, not
-  // just pages whose charts subscribe.
   if (!watching && media) {
     watching = true;
     media.addEventListener("change", () => {

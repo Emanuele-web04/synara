@@ -79,8 +79,6 @@ it.skipIf(process.env.SYNARA_E2E_WORKSPACE !== "1")(
           fullPage: true,
         });
       }
-      // A redeemed code must survive a failed dial: users should be able to
-      // retry the same reviewed identity after connectivity returns.
       await fixture.stopConnector();
       await controllerPage.getByRole("button", { name: "Request access", exact: true }).click();
       await controllerPage.getByRole("alert").waitFor();

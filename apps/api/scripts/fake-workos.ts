@@ -75,20 +75,12 @@ async function main(): Promise<void> {
     port: options.port,
     clientId: options.clientId,
     accessTokenTtl: options.accessTokenTtl,
-    // Stands in for a human finishing the hosted provider page: the SSO
-    // authorize endpoint 302s straight back to the loopback listener with a
-    // fresh code, signed in as the dev user.
     autoApproveAuthorizeAs: DEV_USER_EMAIL,
-    // Stands in for the inbox: the code real WorkOS would email is printed
-    // here, for the operator at this terminal to type into the dialog.
     onMagicAuth(email, code) {
       process.stdout.write(`  → OTP for ${email}: ${code}\n`);
     },
   });
 
-  // Joined up front, since the dev user is known. With none configured the
-  // user belongs to nothing, which is what makes the API's lazy provisioning
-  // the default path exercised.
   if (options.preCreateOrganizations.length > 0) {
     const user = workos.addUser({ email: DEV_USER_EMAIL, first_name: "Dev", last_name: "User" });
     for (const name of options.preCreateOrganizations) {

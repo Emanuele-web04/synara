@@ -1,21 +1,3 @@
-// Cloudflare Worker ingest + dashboard API for Synara desktop diagnostics
-// (Synara Remote today; retired Synara Beta history stays readable).
-//
-// Endpoints:
-// POST /v1/events   — NDJSON Remote diagnostics events -> D1 `events` table
-// (retired Beta-flavor events are acknowledged and dropped)
-// POST /v1/reliability-events — anonymous reliability receipts -> D1 daily totals
-// POST /v1/crash    — permanently retired; body is never consumed
-// POST /api/login   — password login -> signed session cookie
-// GET  /api/*       — dashboard reads (session cookie required)
-// GET  /healthz     — liveness
-// GET  /*           — dashboard SPA (session required; /login is public)
-//
-// The worker is deliberately allowlist-shaped: unknown event names, unexpected
-// field types, and oversized payloads are dropped rather than stored. Every flavor
-// keeps fixed technical metadata only, including old clients and historical reads.
-// Deploy: `cd apps/analytics && wrangler deploy`
-
 import {
   decodeAnonymousProductRecord,
   isInstallationEnvelope,
@@ -66,9 +48,7 @@ import { captureInstallerDownloads, loadInstallerDownloads } from "./installerDo
 
 export interface Env {
   DB: D1Database;
-  /** Existing objects are used only by the explicit bounded cleanup job. */
   CRASH_DUMPS?: R2Bucket;
-  /** Operator opt-in after receiver retirement; never enabled by deploying this source alone. */
   PURGE_LEGACY_DIAGNOSTICS?: string;
   ASSETS: Fetcher;
   /** Per-IP rate limit for ingest endpoints (120 req / 60 s). */
@@ -76,18 +56,11 @@ export interface Env {
   LOGIN_RATE_LIMITER?: RateLimit;
   FORWARDER_SECRET?: string;
   DASHBOARD_PASSWORD?: string;
-  /** Optional second dashboard password, e.g. for a teammate. */
   DASHBOARD_PASSWORD_2?: string;
   DASHBOARD_SESSION_KEY?: string;
-  /** Cloudflare Access app AUD tag. When set, dashboard auth comes from the
-   *  Cf-Access-Jwt-Assertion header instead of the password session. */
   POLICY_AUD?: string;
-  /** Access team domain, e.g. "https://synara.cloudflareaccess.com". */
   TEAM_DOMAIN?: string;
-  /** Comma-separated email allowlist checked against the Access JWT's email
-   *  claim. Defense in depth on top of the Access app policy. */
   ALLOWED_EMAILS?: string;
-  /** Optional shared ingest secret; required when set (Authorization: Bearer). */
   INGEST_TOKEN?: string;
 }
 
@@ -190,7 +163,6 @@ interface ProductFilters {
   surface: string | null;
   clause: string;
   binds: (string | number)[];
-  /** Channel + surface only, leading " AND ..."; for windows independent of the range. */
   scopeClause: string;
   scopeBinds: (string | number)[];
 }
@@ -247,7 +219,6 @@ function parseProductFilters(url: URL, now = Date.now()): ProductFilters | null 
   };
 }
 
-/** Product events intentionally have a separate, closed schema and table. */
 export function normalizeProductEvent(
   raw: unknown,
   now = Date.now(),
@@ -302,7 +273,6 @@ export function normalizeProductEvent(
     cohortDay = raw.cohortDay;
   }
 
-  // Reconstruct without unknown fields, including all legacy account identifiers.
   return {
     id: raw.id,
     ts: new Date(tsMs).toISOString(),
@@ -331,7 +301,6 @@ export function normalizeProductEvent(
   };
 }
 
-// Only day/scope aggregates survive raw retention; maturity includes the seven-day upload grace.
 async function loadProductCohorts(env: Env, filters: ProductFilters, now = Date.now()) {
   const today = new Date(now).toISOString().slice(0, 10);
   const through = new Date(Date.parse(today) - DAY_MS).toISOString().slice(0, 10);
@@ -384,21 +353,17 @@ const KNOWN_EVENTS = new Set([
   // Historical name: Synara Remote sends it once on first launch, always with outcome "fresh".
   "beta.installed",
 ]);
-/** Retired Synara Beta leave-flow event: never ingested, kept readable in stored history. */
 const LEGACY_BETA_EVENTS = new Set(["beta.left"]);
 
 const MAX_NDJSON_BYTES = 256 * 1024;
 const MAX_EVENTS_PER_POST = 400;
 const LOGIN_BODY_MAX_BYTES = 4 * 1024;
-// Client timestamps this far ahead are clock skew, not data.
 const MAX_EVENT_FUTURE_MS = 24 * 60 * 60 * 1000;
 const MAX_EVENT_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 const VERSION_PATTERN = /^[0-9]+\.[0-9]+\.[0-9]+(?:-(?:beta|remote|canary)\.[0-9]+)?$/;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SESSION_COOKIE = "synara_beta_dash";
 const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
-// General diagnostics and minidumps retain their existing policy; raw usage
-// samples expire separately. The widest dashboard range is capped here.
 const MAX_RANGE_DAYS = 365;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const OS_VERSION_PATTERN = /^\d{1,4}(\.\d{1,4})?$/;
@@ -406,7 +371,6 @@ const LOCALE_PATTERN = /^[a-z]{2,3}$/;
 const USAGE_RETENTION_DAYS = 90;
 const USAGE_COUNT_MAX = 100_000;
 
-/** Usage counts are floored, non-negative, and capped — never free text. */
 function clampUsageCount(value: unknown): number {
   const count = typeof value === "number" ? Math.floor(value) : Number.NaN;
   if (!Number.isFinite(count) || count < 0) return 0;
@@ -454,8 +418,7 @@ export function normalizeEvent(raw: unknown, now = Date.now()): NormalizedEvent 
     return null;
   }
   if (typeof raw.installId !== "string" || !UUID_PATTERN.test(raw.installId)) return null;
-  // Synara Beta diagnostics are retired. Beta-flavor events are dropped here, so the
-  // batch still gets a 2xx and installed Beta apps clear their queue instead of retrying.
+  // Beta events are dropped with a 2xx so installed Beta apps clear their queue instead of retrying.
   if (raw.flavor !== "remote") return null;
   const flavor: "remote" = raw.flavor;
   if (typeof raw.platform !== "string" || raw.platform.length > 16) return null;
@@ -476,8 +439,6 @@ export function normalizeEvent(raw: unknown, now = Date.now()): NormalizedEvent 
   const payload = isRecord(raw.payload) ? raw.payload : {};
   const kind = diagnosticPayloadKind(raw.event);
   if (!kind || payload.kind !== kind) return null;
-  // update.* uses ok/error. beta.installed (sent by Remote, which never imports) accepts
-  // only "fresh"; any other outcome drops the whole event.
   let outcome = payload.outcome === "error" ? "error" : "ok";
   if (raw.event === "beta.installed") {
     if (payload.outcome !== "fresh") return null;
@@ -485,7 +446,6 @@ export function normalizeEvent(raw: unknown, now = Date.now()): NormalizedEvent 
   }
   const crash = kind === "crash" ? sanitizeDiagnosticCrash(payload) : null;
   const processType = crash?.processType ?? "";
-  // Update reasons use the existing column, but accept only fixed failure categories.
   const reason =
     kind === "update" || raw.event.startsWith("update.")
       ? raw.event === "update.error" && kind === "update" && outcome === "error"
@@ -504,7 +464,6 @@ export function normalizeEvent(raw: unknown, now = Date.now()): NormalizedEvent 
       : "";
   const source =
     payload.source === "renderer" ? "renderer" : payload.source === "main" ? "main" : "";
-  // Rebuild old and handcrafted diagnostics; a flavor is never a content exemption.
   const technical =
     kind === "error"
       ? sanitizeDiagnosticError({
@@ -523,7 +482,6 @@ export function normalizeEvent(raw: unknown, now = Date.now()): NormalizedEvent 
       })
     : "";
 
-  // lifecycle (app.start): OS major.minor and UI language only.
   const osVersion =
     kind === "lifecycle" &&
     typeof payload.osVersion === "string" &&
@@ -537,7 +495,6 @@ export function normalizeEvent(raw: unknown, now = Date.now()): NormalizedEvent 
       ? payload.locale
       : "";
 
-  // Legacy provider/model execution payloads are ignored; only fixed health counts remain.
   let projects: number | null = null;
   let activeThreads: number | null = null;
   if (raw.event === "usage.daily") {
@@ -575,8 +532,6 @@ export function normalizeEvent(raw: unknown, now = Date.now()): NormalizedEvent 
   };
 }
 
-// INSERT OR IGNORE + the unique index on client_id make retried flushes
-// idempotent: the same client event id is stored at most once.
 const INSERT_EVENT_SQL = `INSERT OR IGNORE INTO events (
   client_id, ts, received_at, install_id, app_version, platform, arch, event,
   kind, outcome, process_type, reason, error_context, target_version,
@@ -614,12 +569,7 @@ function eventStatement(env: Env, event: NormalizedEvent, receivedAt: string): D
   );
 }
 
-/**
- * Reads a request body with a hard byte cap that does not trust
- * Content-Length. The stream is drained (never cancelled — workerd proxies
- * may drop the connection on mid-upload cancel) but at most maxBytes is
- * retained. Returns null when the cap is exceeded.
- */
+/** Drain rather than cancel: workerd proxies may drop the connection on a mid-upload cancel; Content-Length is not trusted. */
 async function readBodyBytes(request: Request, maxBytes: number): Promise<Uint8Array | null> {
   if (!request.body) return new Uint8Array(0);
   const reader = request.body.getReader();
@@ -645,7 +595,6 @@ async function readBodyBytes(request: Request, maxBytes: number): Promise<Uint8A
   return out;
 }
 
-/** Per-IP rate-limit check; a missing/failing limiter must not break ingest. */
 async function overRateLimit(
   limiter: RateLimit | undefined,
   request: Request,
@@ -732,9 +681,7 @@ export async function verifySessionCookie(
 }
 
 async function passwordMatches(input: string, env: Env): Promise<boolean> {
-  // Both sides are SHA-256 digests, so the compare is constant-time over equal
-  // lengths regardless of the inputs. Every configured password is checked
-  // without early exit so timing does not reveal which entry matched.
+  // All configured passwords are hashed to equal length and checked without early exit so timing reveals nothing.
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
   let matched = false;
   for (const expected of [env.DASHBOARD_PASSWORD, env.DASHBOARD_PASSWORD_2]) {
@@ -802,8 +749,6 @@ async function accessPublicKeys(teamDomain: string): Promise<Map<string, CryptoK
   return keys;
 }
 
-/** Verify the Access-injected JWT: RS256 signature by the team's cert, our app
- *  AUD, unexpired, and (when configured) an allowlisted email claim. */
 export async function verifyAccessJwt(
   token: string,
   env: Pick<Env, "POLICY_AUD" | "TEAM_DOMAIN" | "ALLOWED_EMAILS">,
@@ -847,11 +792,8 @@ async function hasSession(request: Request, env: Env): Promise<boolean> {
   return verifySessionCookie(request.headers.get("cookie"), env.DASHBOARD_SESSION_KEY);
 }
 
-// Issue keys are bound into SQL, never interpolated, so any printable text
-// keys contain only fixed categories or validated technical fingerprints.
 const ISSUE_KEY_PATTERN = /^(?:err:[0-9a-f]{8,32}|update:(?:check|download|install)?)$/i;
 
-/** Validate legacy crash keys through the same fixed-category boundary as ingestion. */
 function safeIssueKey(key: string): string {
   if (ISSUE_KEY_PATTERN.test(key)) return key;
   if (key.startsWith("crash:")) {
@@ -866,7 +808,6 @@ function safeIssueKey(key: string): string {
   return "err:0000000000000000";
 }
 const PLATFORM_OPTIONS = new Set(["darwin", "win32", "linux"]);
-/** Desktop build lanes with stored diagnostics; "beta" is retired history, only Remote still sends. */
 const DIAGNOSTICS_FLAVORS = new Set(["beta", "remote"]);
 const KIND_OPTIONS = new Set(["error", "crash", "update"]);
 const SOURCE_OPTIONS = new Set(["main", "renderer"]);
@@ -876,13 +817,9 @@ const STATUS_BODY_MAX_BYTES = 1024;
 
 interface ApiFilters {
   days: number;
-  /** ISO cutoff for `ts >= since` — rolling `days`x24h before `now`. */
   since: string;
-  /** Equal-length rolling window before `since` for "previous" deltas. */
   prevSince: string;
-  /** ISO cutoff for day-bucketed queries — UTC midnight of today-days+1. */
   bucketSince: string;
-  /** Single request instant so every bucket lands consistently. */
   now: number;
   version: string | null;
   platform: string | null;
@@ -892,10 +829,6 @@ interface ApiFilters {
   q: string | null;
   clause: string;
   binds: string[];
-  /**
-   * Version + platform only — used for install-level metrics (active installs,
-   * crash-free %) where kind/source/q would distort the denominator.
-   */
   scopeClause: string;
   scopeBinds: string[];
   eventScopeClause: string;
@@ -907,15 +840,11 @@ function escapeLike(text: string): string {
   return text.replace(/[\\%_]/g, (char) => `\\${char}`);
 }
 
-/** Parses dashboard query params; invalid values are dropped, never stored. */
 export function parseApiFilters(url: URL, now = Date.now()): ApiFilters {
   const daysParam = Number(url.searchParams.get("days") ?? "7");
   const days = Number.isFinite(daysParam)
     ? Math.min(MAX_RANGE_DAYS, Math.max(1, Math.floor(daysParam)))
     : 7;
-  // Stats and deltas use a rolling window [now - days*24h, now) so "24h" and
-  // "last 7 days" stay honest at any hour. Charts and sparklines bucket on
-  // calendar days instead: exactly `days` UTC days ending today.
   const since = new Date(now - days * DAY_MS).toISOString();
   const prevSince = new Date(now - 2 * days * DAY_MS).toISOString();
   const todayUtc = Date.parse(new Date(now).toISOString().slice(0, 10));
@@ -961,7 +890,6 @@ export function parseApiFilters(url: URL, now = Date.now()): ApiFilters {
   else if (kind === "crash") {
     parts.push("event IN ('app.renderer-crash','app.child-process-crash')");
   } else if (kind === "update") parts.push("event = 'update.error'");
-  // source only applies to error events; crashes and update rows keep no source.
   if (source) {
     parts.push("(event <> 'app.error' OR source = ?)");
     binds.push(source);
@@ -1099,7 +1027,6 @@ export function releaseHealth(
   return crashFreePct >= 99.5 ? "healthy" : crashFreePct >= 98 ? "watch" : "unhealthy";
 }
 
-// Bound once per query, before aggregation/ordering: old persisted metadata is untrusted too.
 const DIAGNOSTIC_METADATA_SQL = diagnosticMetadataSql(
   new Set([...KNOWN_EVENTS, ...LEGACY_BETA_EVENTS]),
 );
@@ -1136,8 +1063,6 @@ async function loadReleases(env: Env, f: ApiFilters): Promise<ReleaseRowData[]> 
         updateFailures: number;
         crashInstalls: number;
       }>(),
-    // Issues whose first-ever event ran this version. DISTINCT guards
-    // against two events tying on MIN(ts).
     prepareDiagnosticRead(
       env,
       `SELECT e.app_version AS version, COUNT(DISTINCT e.issue_key) AS n FROM diagnostic_events e
@@ -1187,12 +1112,7 @@ function placeholders(count: number): string {
   return Array.from({ length: count }, () => "?").join(",");
 }
 
-/**
- * Loads issue aggregates for `key` (or all issues with in-range events when
- * null). D1 caps bound parameters at 100 per query, so no IN lists of keys —
- * each facet query is `issue_key = ?` or `issue_key IS NOT NULL`.
- * Enrichment is one grouped query per facet — no per-issue round trips.
- */
+/** D1 caps bound parameters at 100 per query, so facet queries cannot use IN lists of keys. */
 async function loadIssues(env: Env, f: ApiFilters, key: string | null): Promise<IssueRow[]> {
   const keyWhere = key === null ? "issue_key IS NOT NULL" : "issue_key = ?";
   const keyBinds = key === null ? [] : [key];
@@ -1214,8 +1134,6 @@ async function loadIssues(env: Env, f: ApiFilters, key: string | null): Promise<
         lastSeen: string;
         versionsCsv: string | null;
       }>(),
-    // First-ever event per issue — deliberately unfiltered: firstSeen and
-    // firstVersion describe the issue, not the current view.
     prepareDiagnosticRead(
       env,
       `SELECT e.issue_key AS key, e.ts AS firstSeen, e.app_version AS firstVersion
@@ -1238,8 +1156,7 @@ async function loadIssues(env: Env, f: ApiFilters, key: string | null): Promise<
     )
       .bind(...keyBinds, f.since, ...f.binds)
       .all<{ key: string; message: string | null }>(),
-    // strftime normalizes client timestamps ("YYYY-MM-DD HH:MM:SS" or ISO) so
-    // the regressed comparison works regardless of the stored format.
+    // strftime normalizes client timestamps stored as "YYYY-MM-DD HH:MM:SS" or ISO so the comparison works.
     prepareDiagnosticRead(
       env,
       `SELECT s.issue_key AS key, s.status,
@@ -1406,8 +1323,6 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
   if (url.pathname === "/api/overview" && request.method === "GET") {
     const dayAgo = new Date(Date.now() - DAY_MS).toISOString();
     const [active24h, activeRange, crashInstalls, updateFailures, series] = await Promise.all([
-      // Install metrics use scopeClause only: kind/source/q would distort the
-      // install denominator and make crash-free meaningless.
       prepareDiagnosticRead(
         env,
         `SELECT COUNT(DISTINCT install_id) AS n FROM diagnostic_events WHERE ts >= ?${f.scopeClause}`,
@@ -1459,8 +1374,6 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
     }
 
     const active = activeRange?.n ?? 0;
-    // "All" has no meaningful previous window — deltas stay null there. The
-    // equal-length rolling window [prevSince, since) feeds the others.
     const hasPrevious = f.days < 365;
     const [activePrev, crashInstallsPrev, updatePrev, newIssuesPrev, lastEvent] = await Promise.all(
       [
@@ -1534,8 +1447,6 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
           hasPrevious && prevActive > 0
             ? Math.round(((prevActive - (crashInstallsPrev?.n ?? 0)) / prevActive) * 1000) / 10
             : null,
-        // "First seen in this version" has no meaningful previous window, so
-        // a version filter suppresses the delta entirely.
         newIssues: hasPrevious && f.version === null ? (newIssuesPrev?.n ?? 0) : null,
         updateFailures: hasPrevious ? (updatePrev?.n ?? 0) : null,
       },
@@ -1558,8 +1469,6 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
   }
 
   if (url.pathname === "/api/activity" && request.method === "GET") {
-    // The latest issue-class events plus installs (beta.installed, now sent by Remote) and the
-    // retired Beta leave event (stored history only).
     const rows = await prepareDiagnosticRead(
       env,
       `SELECT id, ts, event, kind, issue_key AS issueKey, app_version AS appVersion,
@@ -1701,7 +1610,6 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
         dayCounts[dayIndex(row.day, f.bucketSince, dayCount)] += row.n;
       }
 
-      // Historical text is sanitized on read while operators prepare the storage scrub.
       const technical =
         detailRow && key.startsWith("err:")
           ? sanitizeDiagnosticError({
@@ -2116,8 +2024,6 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
             .bind(...previousBinds)
             .all<{ provider: string; turns: number }>()
         : Promise.resolve(null),
-      // Rolling windows ending now, independent of the selected range. An
-      // installation is active on any event; engaged when it sent a chat request.
       env.DB.prepare(
         `SELECT
            COUNT(DISTINCT CASE WHEN ts >= ? THEN install_id END) AS day,
@@ -2213,8 +2119,6 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
           installations: number;
           lastSeen: string;
         }>(),
-      // Failed connection attempts by where they stopped. Older clients leave the
-      // category, route and network NULL; those rows still count as failures.
       env.DB.prepare(
         `SELECT substr(ts, 1, 10) AS day, surface, app_version AS appVersion, mode, route,
                   network, failure, http_status AS httpStatus, COUNT(*) AS attempts,
@@ -2356,14 +2260,12 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
     return jsonResponse({ releases: await loadReleases(env, f) });
   }
 
-  // Raw memory is never returned, including historical objects awaiting cleanup.
   if (url.pathname.startsWith("/api/dumps/"))
     return new Response("raw crash downloads retired", { status: 410 });
 
   return new Response("not found", { status: 404 });
 }
 
-/** Scrub at most 100 legacy events and triage keys; checkpoint advances in the same D1 batch. */
 export async function purgeLegacyDiagnosticContent(
   env: Env,
 ): Promise<{ eventsScrubbed: number; statusRowsDeleted: number; complete: boolean }> {
@@ -2427,7 +2329,6 @@ export async function purgeLegacyDiagnosticContent(
   };
 }
 
-/** Delete one bounded prefix page, then its index rows; retries also find orphan objects. */
 export async function purgeLegacyDiagnosticDumps(
   env: Env,
 ): Promise<{ objectsDeleted: number; rowsDeleted: number }> {
@@ -2435,7 +2336,6 @@ export async function purgeLegacyDiagnosticDumps(
   const page = await env.CRASH_DUMPS.list({ prefix: "dumps/", limit: 100 });
   const keys = page.objects.map((object) => object.key);
   if (keys.length > 0) {
-    // Delete objects first. Failed deletion never erases the only indexed evidence.
     await env.CRASH_DUMPS.delete(keys);
     const result = await env.DB.prepare(
       `DELETE FROM crash_dumps WHERE r2_key IN (${placeholders(keys.length)})`,
@@ -2445,15 +2345,13 @@ export async function purgeLegacyDiagnosticDumps(
     return { objectsDeleted: keys.length, rowsDeleted: result.meta?.changes ?? 0 };
   }
   if (page.truncated) return { objectsDeleted: 0, rowsDeleted: 0 };
-  // An empty prefix proves remaining index rows point to absent objects; clear a bounded batch.
   const result = await env.DB.prepare(
     "DELETE FROM crash_dumps WHERE id IN (SELECT id FROM crash_dumps ORDER BY id LIMIT 100)",
   ).run();
   return { objectsDeleted: 0, rowsDeleted: result.meta?.changes ?? 0 };
 }
 
-// The SPA is same-origin only: self-hosted scripts/styles, canvas charts, no
-// framing. style-src needs 'unsafe-inline' for ECharts' inline styles.
+// style-src needs 'unsafe-inline' for ECharts' inline styles.
 const SPA_CSP =
   "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
   "font-src 'self'; img-src 'self' data:; connect-src 'self'; " +
@@ -2589,7 +2487,6 @@ export default {
       const cohortEvents = normalized.filter((event) => event.cohortStage !== null);
       let cohortAcknowledged: string[] = [];
       if (cohortEvents.length > 0) {
-        // A persisted logical stage remains acknowledged if lost local state changes only its timestamp.
         const persisted = await env.DB.prepare(`SELECT event_id AS id, install_id AS installId,
           channel, surface, event, outcome, cohort_day AS cohortDay, cohort_stage AS cohortStage
           FROM product_events WHERE event_id IN (${cohortEvents.map(() => "?").join(",")})`)
@@ -2675,21 +2572,16 @@ export default {
       return Response.json({ accepted: written, received: lines.length });
     }
 
-    // Reject before body parsing, auth/rate-limit services or any storage access.
     if (/^\/v1\/crash(?:\/|$)/.test(url.pathname))
       return new Response("raw crash uploads retired", { status: 410 });
 
     if (url.pathname.startsWith("/api/")) {
-      // API responses are never cacheable: they carry session-scoped data.
       const response = await handleApi(request, env, url);
       const headers = new Headers(response.headers);
       headers.set("cache-control", "no-store");
       return new Response(response.body, { status: response.status, headers });
     }
 
-    // Dashboard SPA. Hashed static assets and the two public root files
-    // (app icon, favicon) skip the session gate; pages require a session
-    // except /login, which the SPA renders from its own session probe.
     if (
       url.pathname.startsWith("/assets/") ||
       ((request.method === "GET" || request.method === "HEAD") &&
@@ -2713,11 +2605,9 @@ export default {
     try {
       await captureInstallerDownloads(env.DB);
     } catch {
-      // A source outage, rate limit or stale writer preserves every last-good counter.
       console.warn("Installer download snapshot unavailable; preserving the last observation");
     }
     if (env.PURGE_LEGACY_DIAGNOSTICS === "true") {
-      // Optional storage repair must not block ordinary retention; never log object keys/errors.
       for (const purge of [purgeLegacyDiagnosticContent, purgeLegacyDiagnosticDumps]) {
         try {
           await purge(env);

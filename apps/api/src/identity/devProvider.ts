@@ -3,11 +3,6 @@ import { startFakeWorkos } from "../testing/fakeWorkos";
 import type { AccountIdentityVerifier, EnvironmentGrantIssuer } from "./interfaces";
 import { createWorkosIdentityProvider } from "./workos";
 
-/**
- * Builds the dev provider. Re-checks the safety gate on its own (not only in
- * config loading) so a hand-built config cannot reach it in production or on
- * a machine holding a real identity-provider secret.
- */
 export async function createDevIdentityProvider(): Promise<{
   verifier: AccountIdentityVerifier;
   grants: EnvironmentGrantIssuer;
@@ -16,28 +11,16 @@ export async function createDevIdentityProvider(): Promise<{
   assertDevIdentityAllowed(process.env);
 
   const fake = await startFakeWorkos({
-    // DELIBERATE, GATED EXCEPTION to the no-leak rules: the emailed one-time
-    // code goes to stdout, because there is no email here and the operator at
-    // this terminal IS the intended recipient. The gate above is what makes
-    // this printable — the dev provider cannot start anywhere a real user's
-    // code could end up in a production log.
+    // Deliberate exception to the no-leak rules: the operator at this terminal is the recipient.
+    // The gate above keeps the printed code out of production.
     onMagicAuth(email, code) {
       console.log(`[dev-identity] OTP for ${email}: ${code}`);
     },
-    // The PKCE authorize page self-approves as the dev user: the browser hits
-    // the fake's authorize endpoint and is 302'd straight back to the app's
-    // loopback listener with a code — the offline stand-in for the human
-    // finishing the hosted provider page.
     autoApproveAuthorizeAs: "dev-user@example.com",
   });
 
-  // The provider adapter pointed at the in-process double: same verification,
-  // same grants, same classification — proving the seam seals with a second
-  // deployment shape rather than forking the logic.
   const { verifier, grants } = createWorkosIdentityProvider({
     identityProvider: "workos",
-    // The db and server wiring never read these three through the provider;
-    // they exist because the adapter's config shape requires them.
     databaseUrl: "unused://dev-identity",
     baseUrl: "http://localhost",
     apiPublicUrl: "http://localhost/api/v1",

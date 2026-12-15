@@ -32,15 +32,10 @@ export async function openPage(
   resources.defer(() => context.close());
   await context.tracing.start({ screenshots: true, snapshots: true });
   if (options.worktreesDir) {
-    // The import announcement is a localStorage-gated one-time sheet that
-    // appears after startup settles. Mark it seen for this installation
-    // before the app boots instead of racing a dialog in every test.
     await context.addInitScript((installation: string) => {
       const storage = (
         globalThis as unknown as { localStorage: { setItem(key: string, value: string): void } }
       ).localStorage;
-      // One-time startup surfaces keyed by installation: import announcement
-      // and the five-step feature tour. Mark both seen before the app boots.
       storage.setItem("synara:project-import-announcement:v1", JSON.stringify([installation]));
       storage.setItem("synara:app-tour:v1", JSON.stringify([installation]));
     }, options.worktreesDir);
@@ -50,8 +45,6 @@ export async function openPage(
   page.on("console", (message) => consoleLines.push(`${message.type()}: ${message.text()}`));
   page.on("pageerror", (error) => consoleLines.push(`pageerror: ${error.message}`));
 
-  // First-run surfaces can appear after the shell renders; a locator handler
-  // dismisses them whenever they show up rather than racing a fixed delay.
   for (const namePattern of [/^Skip intro$/, /^Get started/, /^Close tour$/, /^Skip tour$/]) {
     await page.addLocatorHandler(
       page.getByRole("button", { name: namePattern }),
@@ -91,12 +84,6 @@ export async function waitForApp(page: Page): Promise<void> {
   await page.getByLabel("Toggle thread sidebar").waitFor({ timeout: 60_000 });
 }
 
-/**
- * Dismisses the one-time first-run surfaces that are not part of the flow under
- * test. Only called before a flow opens its own dialogs: the sign-in dialog has
- * its own "Not now", so a global locator handler for that name would close the
- * dialog a spec is trying to drive.
- */
 export async function dismissFirstRun(page: Page): Promise<void> {
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const dismiss = page.getByRole("button", {

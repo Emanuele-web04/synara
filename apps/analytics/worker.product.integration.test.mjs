@@ -1,5 +1,3 @@
-// Integration boundary: synthetic requests, SQLite-backed D1, migrations and retention.
-// No network, credentials or production data are used.
 import { appendFileSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -21,7 +19,6 @@ import {
 
 import { SQLiteD1 } from "./testing/sqliteD1.mjs";
 
-// Run the real ordered SQL migrations, optionally stopping at a deployed schema.
 function applyMigrations(database, through = "9999") {
   const files = readdirSync(new URL("./migrations/", import.meta.url))
     .filter((name) => /^\d{4}_.*\.sql$/.test(name) && name.slice(0, 4) <= through)
@@ -66,7 +63,6 @@ describe("analytics ingest and D1 storage", () => {
   let day;
 
   beforeEach(() => {
-    // Scheduled jobs must never reach the public network from a local fixture.
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("Fixture network disabled")));
     db = new SQLiteD1();
     applyMigrations(db.database);
@@ -587,7 +583,6 @@ describe("analytics ingest and D1 storage", () => {
       );
       expect(ingest.status).toBe(200);
       if (flavor === "beta") {
-        // Retired Beta uploads are acknowledged but never stored; seed a deployed Beta row instead.
         expect(db.database.prepare("SELECT COUNT(*) AS n FROM events").get()).toEqual({ n: 0 });
         const ts = new Date(now).toISOString();
         db.database
@@ -1257,7 +1252,6 @@ describe("analytics ingest and D1 storage", () => {
     const mac = "00000000-0000-4000-8000-0000000000a1";
     const phone = "00000000-0000-4000-8000-0000000000a2";
     const windows = "00000000-0000-4000-8000-0000000000a3";
-    // Legacy account fields never join the Mac and phone installations.
     const person = "0123456789abcdef0123456789abcdef";
     const response = await postEvents([
       remote({ installId: mac, accountHash: person, event: "app.active", outcome: "succeeded" }),

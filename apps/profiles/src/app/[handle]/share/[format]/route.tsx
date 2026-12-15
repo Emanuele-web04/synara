@@ -77,7 +77,6 @@ function Avatar({
   accent,
 }: {
   profile: PublicProfile;
-  /** A drawable data URL from drawableAvatar, or null for the initial. */
   avatar: string | null;
   edge: number;
   accent: string;
@@ -305,7 +304,6 @@ function Receipt({ profile, data }: { profile: PublicProfile; data: ShareCardDat
           <div style={{ display: "flex", alignItems: "flex-end", gap: 5, height: 88 }}>
             {data.hours.map((prompts, hour) => (
               <div
-                // The hour itself, not a list position: the 24 slots never reorder.
                 // oxlint-disable-next-line react/no-array-index-key
                 key={hour}
                 style={{

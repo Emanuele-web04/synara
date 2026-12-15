@@ -1,26 +1,11 @@
-// The public sponsor roll rendered on /sponsors and previewed on /sponsor.
-// Note: Maintained by hand — add an entry when GitHub reports a new sponsor.
-// ONLY list sponsors who are public on GitHub. Sponsorship can be private,
-// and a private sponsor must never be published here.
-// Never store a sponsor's contribution amount. GitHub keeps amounts to the
-// maintainer dashboard and does not publish them, so neither do we — `top`
-// records which side of the $49 line someone falls on, nothing more.
+// List only public GitHub sponsors and never store contribution amounts, which GitHub does not publish.
 
 export type Sponsor = {
-  /** GitHub login; also builds the profile link and the dedupe key. */
   login: string;
-  /** Display name — falls back to the login when someone has no name set. */
   name: string;
   avatarUrl: string;
-  /**
-   * True for the tiers that buy visible recognition: $49/mo and up, or a
-   * one-time gift of $49 or more. Drives the listing order and the
-   * "Top donors" group. Leave it off for everyone else, including sponsors
-   * whose tier you haven't looked up yet.
-   */
   top?: boolean;
   since?: string;
-  /** Optional company link used instead of the GitHub profile. */
   websiteUrl?: string;
   logoUrl?: string;
 };

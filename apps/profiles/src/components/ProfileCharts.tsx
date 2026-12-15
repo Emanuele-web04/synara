@@ -1,11 +1,5 @@
 "use client";
 
-// Minimal charts for the public profile, drawn as inline SVG/HTML: a thin-line daily area
-// chart (tokens), slim daily bars (prompts), the model-share ring, the hour-of-day arc and
-// the weekly capsules. Hovering (or tapping) a point reads it out. Every mark uses the
-// owner's accent (`--info`). A client component only for the hover state; the data is
-// computed on the server.
-
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ActivityHeatmap, type HeatmapCell } from "@synara/profile-ui/heatmap";
 import { formatCompact, formatHourLabel } from "@synara/profile-ui/formatting";
@@ -97,8 +91,6 @@ export function ProfileHeatmap({ cells, today }: { cells: readonly HeatmapCell[]
   );
 }
 
-// Fixed English, UTC: the page copy is English, and the server render and the visitor's
-// browser must print the same label (a locale-default formatter would differ by visitor).
 const DAY_LABEL = new Intl.DateTimeFormat("en-US", {
   month: "short",
   day: "numeric",
@@ -118,7 +110,6 @@ export function DailyAreaChart({ points }: { points: readonly DailyPoint[] }) {
   const [hovered, setHovered] = useState<number | null>(null);
   const max = Math.max(1, ...points.map((point) => point.tokens));
   const step = points.length > 1 ? AREA_WIDTH / (points.length - 1) : 0;
-  // Headroom so the peak never touches the label above.
   const y = (value: number) => AREA_HEIGHT - (value / max) * (AREA_HEIGHT * 0.92);
   const line = points
     .map(
@@ -236,10 +227,6 @@ const RING_RADIUS = 56;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 const RING_OPACITY = [1, 0.62, 0.36];
 
-/**
- * Share of tokens as a ring with round-capped slices and small gaps. Hovering a slice
- * or its legend row reads that model out in the middle of the ring.
- */
 export function ModelShareRing({
   shares,
   total,
@@ -327,11 +314,6 @@ export function ModelShareRing({
 const ARC_WIDTH = 280;
 const ARC_RADIUS = 128;
 
-/**
- * Prompts by hour of the owner's day as 24 dots on a half circle, midnight on the left,
- * 11 PM on the right; a dot grows with its hour's prompts. The middle reads the busiest
- * hour, or the hovered one.
- */
 export function HourArc({ hours }: { hours: readonly { hour: number; prompts: number }[] }) {
   const [hovered, setHovered] = useState<number | null>(null);
   const byHour = new Map(hours.map((entry) => [entry.hour, entry.prompts]));
@@ -357,7 +339,6 @@ export function HourArc({ hours }: { hours: readonly { hour: number; prompts: nu
             const radius = prompts > 0 ? 2.5 + (prompts / Math.max(1, max)) * 6 : 2;
             return (
               <g key={hour} onPointerEnter={() => setHovered(hour)}>
-                {/* A fixed-size hit area so small dots stay easy to hover. */}
                 <circle
                   cx={ARC_WIDTH / 2 + ARC_RADIUS * Math.cos(angle)}
                   cy={142 + ARC_RADIUS * Math.sin(angle)}

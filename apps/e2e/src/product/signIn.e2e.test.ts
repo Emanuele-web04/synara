@@ -48,8 +48,6 @@ it("signs in with an emailed code and keeps the session across reload", async ()
       .toBeTruthy();
 
     await page.getByLabel("Sign-in code").fill(code);
-    // The sixth digit submits on its own; Verify is only there for a paste +
-    // click path, so click it when it is still present.
     await page
       .getByRole("button", { name: "Verify", exact: true })
       .click({ timeout: 5_000 })

@@ -29,9 +29,7 @@ export function parseHash(hash: string): { route: Route; filters: Filters } {
     let key = issueMatch[1]!;
     try {
       key = decodeURIComponent(key);
-    } catch {
-      // keep the raw segment; the server validates it
-    }
+    } catch {}
     return { route: { view: "issue", key }, filters };
   }
   if (path === "issues") return { route: { view: "issues" }, filters };
@@ -77,7 +75,6 @@ export function routeHash(route: Route, filters: Filters): string {
 export function navigate(route: Route, filters: Filters, opts?: { replace?: boolean }): void {
   const hash = routeHash(route, filters);
   if (opts?.replace) {
-    // Debounced edits (search) must not stack history entries per keystroke.
     history.replaceState(null, "", hash);
     window.dispatchEvent(new HashChangeEvent("hashchange"));
     return;

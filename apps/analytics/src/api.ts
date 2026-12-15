@@ -18,8 +18,6 @@ export const EMPTY_FILTERS: Filters = {
   q: "",
 };
 
-/** A copy of `filters` with only the listed fields kept — a view sends just
-    the params its own filter bar exposes. `days` always goes along. */
 export function pickFilters(f: Filters, fields: readonly (keyof Filters)[]): Filters {
   const out: Filters = { ...EMPTY_FILTERS, days: f.days };
   for (const key of fields) {
@@ -38,7 +36,6 @@ export function filtersQuery(f: Filters): string {
   return `?${p}`;
 }
 
-/** Login error copy: network failure, rate limit, or wrong password. */
 export function loginErrorMessage(res: Response | null): string {
   if (res === null) return "Couldn't reach the server. Try again.";
   if (res.status === 429) return "Too many attempts. Wait a minute and try again.";
@@ -108,7 +105,6 @@ export interface OverviewData {
   previous: {
     activeInstalls: number | null;
     crashFreePct: number | null;
-    /** Null when a version filter is set — no meaningful previous window. */
     newIssues: number | null;
     updateFailures: number | null;
   };
@@ -177,7 +173,6 @@ export interface UsageTurnBreakdown {
 }
 
 export interface UsageData {
-  /** Finished turns by model, effort and mode; absent from older deployments. */
   turnBreakdown?: UsageTurnBreakdown[];
   activeInstalls: number;
   installsByDay: { day: string; n: number }[];
@@ -205,7 +200,6 @@ export interface ProductFilters {
 }
 
 export interface ProductData {
-  /** Completed UTC-day host windows; separate from renderer observations and legacy samples. */
   hostExecutions?: {
     modelTrends?: import("../hostUsage").ModelTrends;
     rows: UsageTurnBreakdown[];
@@ -246,7 +240,6 @@ export interface ProductData {
     total: number | null;
     history: { from: string | null; to: string; total: number; downloads: number | null }[];
   };
-  /** Installation-only rolling windows; engaged means a request attempt, including failures. */
   activeUsers?: {
     day: number;
     week: number;

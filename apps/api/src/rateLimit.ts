@@ -1,5 +1,4 @@
 export type RateLimiter = {
-  /** True when this key is still under its allowance; records the hit. */
   tryConsume(key: string): boolean;
 };
 
@@ -8,28 +7,10 @@ function liveHits(timestamps: number[] | undefined, cutoff: number): number[] {
   return timestamps.filter((at) => at > cutoff);
 }
 
-/**
- * How many stored keys each request may examine for expiry. Amortized: a
- * burst of B one-shot keys is fully reclaimed within B/`PRUNE_BATCH` later
- * requests, and no single request ever pays for more than this many entries —
- * the failure mode the old whole-map sweep had, where an attacker minting
- * unique keys made every request past the threshold O(map size).
- */
+/** The old whole-map sweep made each request O(map size) when an attacker minted unique keys; now each request examines at most this many. */
 const PRUNE_BATCH = 8;
 
-/**
- * Sliding window over per-key hit timestamps. Deliberately process-local: it
- * exists to keep a single instance from being turned into a free amplifier
- * against WorkOS, not to enforce a quota across a fleet — a distributed limit
- * would need shared state this service does not have.
- *
- * Expired keys are pruned as they are touched and, once the map grows past
- * `pruneThreshold`, incrementally: each request walks at most
- * {@link PRUNE_BATCH} entries of the map in insertion order via a persistent
- * cursor, deleting the fully expired ones. Work per request is O(1); a burst
- * of one-shot keys is reclaimed across the requests that follow it. No timer,
- * so nothing keeps the process (or a test) alive.
- */
+/** Process-local on purpose: it stops one instance becoming a free amplifier against WorkOS, not a fleet-wide quota. */
 export function createRateLimiter(options: {
   limit: number;
   windowMs: number;
@@ -41,12 +22,6 @@ export function createRateLimiter(options: {
   const pruneThreshold = options.pruneThreshold ?? 1024;
   const hits = new Map<string, number[]>();
 
-  /**
-   * Insertion-order cursor for incremental pruning. Invalidated (set to
-   * undefined) whenever it finishes a pass; deletions during iteration are
-   * safe on a Map, and a key re-inserted after deletion is simply visited
-   * again on a later pass.
-   */
   let pruneCursor: Iterator<[string, number[]]> | undefined;
 
   function pruneSome(cutoff: number): void {

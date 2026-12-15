@@ -220,8 +220,6 @@ describe("product chat critical paths", () => {
         .toContainEqual(
           expect.objectContaining({ kind: "provider-failure", text: "FAIL_FIXTURE" }),
         );
-      // The failed turn leaves a durable trace: the user message is journaled,
-      // no assistant message exists, and the session is not stuck running.
       await expectPersisted(
         "FAIL_FIXTURE",
         (thread) =>

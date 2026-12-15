@@ -13,9 +13,6 @@ describe("session revocation window", () => {
       ACCESS_TOKEN_MAX_AGE_SECONDS + SESSION_FENCE_CLOCK_SKEW_SECONDS,
     );
 
-    // The latest token a revocation covers was issued at delivery. Even with
-    // the provider clock ahead of the API host by the full allowance, that
-    // token stops verifying before the fence releases.
     const deliveredAtSeconds = 1_800_000_000;
     const issuedAt = deliveredAtSeconds + SESSION_FENCE_CLOCK_SKEW_SECONDS;
     const fenceReleasesAtMs = (deliveredAtSeconds + SESSION_FENCE_WINDOW_SECONDS) * 1000;

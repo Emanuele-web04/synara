@@ -52,17 +52,12 @@ function assertBoundedLifetime(
   if (issuedAt > nowSeconds + JWT_CLOCK_TOLERANCE_SECONDS) {
     throw new Error("JWT iat is too far in the future");
   }
-  // jose honors a token until exp + clockTolerance, which on a 60s proof adds
-  // another minute of replay window on top of the forward-stamping the iat
-  // tolerance already allows (~3x the intended window in the worst case).
-  // Skew tolerance belongs on the not-yet-valid side; an expired short-lived
-  // proof is simply expired.
+  // jose honors a token until exp + clockTolerance, adding a minute of replay to a 60s proof; skew tolerance belongs on the not-yet-valid side.
   if (expiresAt <= nowSeconds) {
     throw new Error("JWT has expired");
   }
 }
 
-/** Verifies signature/registered claims, then applies the spec's lifetime cap. */
 export async function verifyBoundedJwt(
   token: string,
   key: JwtVerificationKey,
@@ -152,12 +147,7 @@ export type ApiSigningService = {
     expiresInSeconds: number;
     claims?: JWTPayload;
   }): Promise<string>;
-  /**
-   * Verifies a token this service issued. The issuer is pinned to our own
-   * configured issuer and is deliberately NOT a caller option: two
-   * deployments sharing a signing seed must not accept each other's tokens
-   * because a call site forgot to pass it.
-   */
+  /** The issuer is pinned to our own and is not a caller option, so deployments sharing a signing seed cannot accept each other's tokens. */
   verify(
     token: string,
     options: Omit<BoundedJwtOptions, "algorithms" | "issuer">,

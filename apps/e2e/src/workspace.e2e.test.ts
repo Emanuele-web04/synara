@@ -194,8 +194,6 @@ it
       },
     );
     try {
-      // Startup announcements can dismiss an open menu. Use the public route
-      // and exercise the real connection control after those dialogs settle.
       await page.goto(`${controller.origin}/settings?section=connections`);
       await page.getByRole("radio", { name: "Control other devices", exact: true }).click();
       await page.evaluate(() => {
@@ -270,7 +268,6 @@ it
       if (scenario === "surfaces") {
         await using local = await workspaceRpc(controller.origin);
         const remotePage = page.frameLocator('iframe[title^="Synara workspace on"]');
-        // Browse owner-scoped surfaces through their actual UI, never a handcrafted remote URL.
         for (const [label, route] of [
           ["Inbox", "/inbox"],
           ["Code review", "/pull-requests"],
@@ -420,7 +417,6 @@ it
         await controller.stop();
         expect((await listAutomations(initialRemote)).runs).toEqual([]);
         await fs.writeFile(path.join(host.baseDir, "finish-fixture-turn"), "finish");
-        // Only the host remains alive. Its real scheduler, database and provider adapter run the job.
         await expect
           .poll(
             async () =>
@@ -459,8 +455,6 @@ it
         ),
       ).toBe("same-renderer");
       const remotePage = page.frameLocator('iframe[title^="Synara workspace on"]');
-      // The remote frame is hidden when creation begins: activating its old Home route
-      // must not supersede the project-specific draft navigation.
       await page.getByText("LOCAL checkout", { exact: true }).first().hover();
       await page
         .getByRole("button", { name: "Create new thread in LOCAL checkout", exact: true })
@@ -697,7 +691,6 @@ it
         worktreePath: null,
         createdAt: new Date().toISOString(),
       });
-      // Search and row actions must preserve the owner even when both servers use the same IDs.
       await page.getByText("Local continuity fixture", { exact: true }).first().click();
       await page.keyboard.press("Meta+k");
       await page.getByPlaceholder("Search chats or run a command").fill("continuity");
@@ -883,8 +876,6 @@ it
         .toBe(true);
       await page.getByText("Local continuity fixture", { exact: true }).first().click();
       expect(await localComposer.innerText()).toBe("LOCAL DRAFT stays here");
-      // The provider advances with the network down; automatic resubscription
-      // must recover this delta in the existing browser without replaying a turn.
       await fs.writeFile(path.join(host.baseDir, "connector-gap-fixture"), "emit");
       await expect
         .poll(async () =>
@@ -912,8 +903,6 @@ it
         fixture,
         controller.origin,
       );
-      // Recovery must restore durable intent without reloading the renderer,
-      // whose bootstrap would issue hosts.connect and mask a stopped supervisor.
       await using restartedLocal = await workspaceRpc(restartedController.origin);
       await expect
         .poll(
@@ -1082,7 +1071,6 @@ it
         .toBe(true);
       await page.reload();
       await page.getByText("LOCAL checkout", { exact: true }).first().waitFor();
-      // Local navigation still works when a remote runtime cannot bootstrap.
       await page.getByText("Local continuity fixture", { exact: true }).first().click();
       expect(await page.locator('[contenteditable="true"]').first().innerText()).toBe(
         "LOCAL DRAFT stays here",

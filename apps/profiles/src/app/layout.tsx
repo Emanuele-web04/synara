@@ -13,13 +13,7 @@ export function generateMetadata(): Metadata {
   };
 }
 
-/**
- * Applies `.dark` before first paint from the `synara-theme` localStorage
- * key. The marketing site currently persists its toggle under a legacy key,
- * so cross-surface carryover resumes once it migrates to this one; until
- * then each surface remembers its own choice. No stored value falls back to
- * the system scheme and tracks live preference changes.
- */
+/** Marketing still persists its toggle under a legacy key, so cross-surface theme carryover resumes once it migrates to this one. */
 const THEME_INIT = `(function(){try{var d=document.documentElement;var K="synara-theme";function stored(){try{return localStorage.getItem(K)}catch(e){return null}}function apply(){var t=stored();if(t==="dark"){d.classList.add("dark");return}if(t==="light"){d.classList.remove("dark");return}window.matchMedia("(prefers-color-scheme: dark)").matches?d.classList.add("dark"):d.classList.remove("dark")}apply();window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change",function(){if(!stored())apply()})}catch(e){}})()`;
 
 export default function RootLayout({ children }: { children: ReactNode }) {

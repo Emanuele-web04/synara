@@ -18,12 +18,6 @@ import { writeRevocationEvents } from "./revocationLog";
 
 type DeviceRow = typeof devices.$inferSelect;
 
-/**
- * Ceiling on device_revoked events written per revocation. Only hosts the
- * device could actually have connected to (linked, and owned-or-discoverable)
- * are notified, newest first; past this the credential TTL and reconnect
- * re-verification are the backstop.
- */
 const DEVICE_REVOKE_FANOUT_LIMIT = 200;
 
 function toAccountDevice(row: DeviceRow): AccountDevice {
@@ -82,15 +76,7 @@ export function createDeviceRegistry(
             "This device key was revoked. Create a new device identity and pair it explicitly.",
           );
         }
-        // Same rule as the request fence: a revocation blocks this session
-        // until its provider-side revocation has been delivered and the token
-        // it was asked to revoke has had time to expire. `verifyAccessToken`
-        // is stateless, so a delivered revocation stops the next refresh, not
-        // an access token already in hand; verification refuses every token
-        // old enough to outlast the window. Past that window the provider
-        // refuses the credential itself, and a tombstone kept any longer would
-        // permanently refuse a `(device, session id)` pair the provider may
-        // legitimately reissue — a device locked out of registering for good.
+        // Same rule as the request fence: kept only until the revoked token has expired, or a reissued (device, session id) would be locked out.
         const [revokedSession] = await tx
           .select()
           .from(deviceAccountSessions)
@@ -127,10 +113,7 @@ export function createDeviceRegistry(
           .onConflictDoUpdate({
             target: [deviceAccountSessions.deviceId, deviceAccountSessions.sessionId],
             set: { revokedAt: null, deliveredAt: null },
-            // A provider can reissue a session ID after the old credential's
-            // fence expires. Its new binding must be revocable again. The
-            // token registering here is younger than the access-token age
-            // bound, so the provider issued it after confirming the revocation.
+            // A provider can reissue a session ID after the old fence expires; the new binding must be revocable again.
             setWhere: sql`${deviceAccountSessions.revokedAt} IS NOT NULL
               AND ${deviceAccountSessions.deliveredAt} <= now() - ${SESSION_FENCE_WINDOW_SQL}`,
           });
@@ -226,13 +209,8 @@ export function createDeviceRegistry(
           )
           .returning();
         if (!revoked) return undefined;
-        // Over-notify, but bounded: the API keeps no session bookkeeping, so
-        // it cannot know which hosts the device actually touched. Fanning out
-        // to every host in every org the user belongs to lets one member of a
-        // large org flood the shared feed (org size x revokes, durable for
-        // 24h). Cap the fan-out; hosts beyond it still enforce at credential
-        // expiry, and a host that missed the signal re-verifies on its next
-        // control-socket reconnect.
+        // Fan-out is capped: no session bookkeeping exists and uncapped fan-out lets one member of a large org flood the shared feed.
+        // Hosts beyond the cap enforce at credential expiry.
         const uniqueOrgIds = [...new Set(affectedOrgIds)];
         const affectedHosts =
           uniqueOrgIds.length > 0

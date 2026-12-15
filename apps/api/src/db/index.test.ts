@@ -7,10 +7,6 @@ import { createLiveActivityService } from "../liveActivities/service";
 import { startFakeWorkos, type FakeWorkos } from "../testing/fakeWorkos";
 import { createDb, POOL_CONNECTION_TIMEOUT_MS, POOL_IDLE_TIMEOUT_MS } from "./index";
 
-/**
- * A database that accepts TCP connections and never answers: every pooled
- * acquisition must give up after the connection timeout. No PostgreSQL needed.
- */
 let silent: Server;
 const sockets = new Set<Socket>();
 let databaseUrl: string;
@@ -45,7 +41,6 @@ async function afterAcquireTimeout<T>(pending: Promise<T>): Promise<PromiseSettl
 function expectAcquireTimeout(result: PromiseSettledResult<unknown>) {
   expect(result.status).toBe("rejected");
   const reason = (result as PromiseRejectedResult).reason as Error;
-  // A TypeError here would mean ROLLBACK or release ran on a client never acquired.
   expect(reason).not.toBeInstanceOf(TypeError);
   expect(reason.message).toMatch(/timeout/i);
 }
@@ -68,7 +63,6 @@ describe("database pool connection acquire timeout", () => {
     const { pool } = createDb(databaseUrl);
     expect(pool.listenerCount("error")).toBe(1);
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
-    // Without a listener, emitting `error` throws: the process would crash.
     expect(() =>
       pool.emit(
         "error",
@@ -159,12 +153,9 @@ describe("database pool connection acquire timeout", () => {
       const pending = Promise.resolve(
         app.request("/api/v1/me", { headers: { authorization: `Bearer ${token}` } }),
       );
-      // The token is verified over real HTTP first; keep advancing until the
-      // session fence's database read gives up.
       let response: Response | undefined;
       for (let step = 0; step < 50; step += 1) {
         await vi.advanceTimersByTimeAsync(POOL_CONNECTION_TIMEOUT_MS / 5);
-        // An already settled `pending` wins the race; otherwise keep advancing.
         response = await Promise.race([pending, Promise.resolve(undefined)]);
         if (response) break;
       }

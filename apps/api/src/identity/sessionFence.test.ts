@@ -91,15 +91,11 @@ describe.skipIf(!TEST_DATABASE_URL)("account session fence", () => {
       .where(bindingFilter);
     expect(await fence.isSessionFenced(userId, sessionId)).toBe(true);
 
-    // An access token issued during the outage can still be valid. Measure
-    // the fence from delivery, even though the revocation request is old.
     const delivered = await registry.revokeSessions(userId, registered.id, async () => {});
     expect(delivered).toEqual({ confirmed: 1, pending: 0 });
     expect(await fence.isSessionFenced(userId, sessionId)).toBe(true);
     await expect(register()).rejects.toThrow(/Account session was revoked/u);
 
-    // A token issued at delivery verifies for up to the maximum access-token
-    // age, so the fence still holds at that age, inside the clock allowance.
     await db
       .update(deviceAccountSessions)
       .set({
@@ -115,8 +111,6 @@ describe.skipIf(!TEST_DATABASE_URL)("account session fence", () => {
       .where(bindingFilter);
     expect(await fence.isSessionFenced(userId, sessionId)).toBe(false);
 
-    // A provider may now legitimately reuse the ID. The new binding must
-    // support another revocation instead of keeping the delivered tombstone.
     expect((await register()).id).toBe(registered.id);
     const [rebound] = await db.select().from(deviceAccountSessions).where(bindingFilter);
     expect(rebound).toMatchObject({ revokedAt: null, deliveredAt: null });

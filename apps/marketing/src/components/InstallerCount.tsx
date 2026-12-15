@@ -1,8 +1,3 @@
-// Shows the installer total rendered by the server.
-// Notes: The count is a once-a-day number (see lib/installerCount.ts), so the
-// browser no longer polls /api/installer-count every 30s; the value the
-// page was rendered with is the value to show.
-
 const installerCountFormat = new Intl.NumberFormat("en-US");
 
 function formatInstallerCount(count: number): string {
