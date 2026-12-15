@@ -8,16 +8,21 @@ import type { ServerVoiceTranscriptionInput } from "@synara/contracts";
 import { outboundHttp, type OutboundHttpResponse } from "@synara/shared/outboundHttp";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { transcribeVoiceWithChatGptSession } from "./voiceTranscription";
+import { VOICE_WAV_FIXTURE } from "./__fixtures__/voiceWav";
+import {
+  decodeVoiceAudio,
+  validateBinaryVoiceAudio,
+  transcribeVoiceWithChatGptSession,
+} from "./voiceTranscription";
 
-const WAV_BASE64 = Buffer.from("RIFF0000WAVE", "ascii").toString("base64");
+const WAV_BASE64 = VOICE_WAV_FIXTURE.toString("base64");
 
 const baseRequest: ServerVoiceTranscriptionInput = {
   provider: "codex",
   cwd: "/tmp/project",
   mimeType: "audio/wav",
   sampleRateHz: 24_000,
-  durationMs: 1_000,
+  durationMs: 250,
   audioBase64: WAV_BASE64,
 };
 
@@ -32,6 +37,29 @@ function outboundJson(body: unknown, status = 200): OutboundHttpResponse {
 
 afterEach(() => {
   vi.restoreAllMocks();
+});
+
+describe("voice WAV validation", () => {
+  it.each([4, 8, 16, 20, 22, 24, 28, 32, 34, 40])(
+    "rejects invalid header field at byte %i on both transports",
+    (offset) => {
+      const wav = Buffer.from(VOICE_WAV_FIXTURE);
+      wav[offset] = wav[offset]! ^ 1;
+      expect(() => validateBinaryVoiceAudio(wav, baseRequest)).toThrow("valid WAV");
+      expect(() =>
+        decodeVoiceAudio({ ...baseRequest, audioBase64: wav.toString("base64") }),
+      ).toThrow("valid WAV");
+    },
+  );
+  it("checks actual duration and handles a padded ancillary chunk", () => {
+    const wav = Buffer.concat([VOICE_WAV_FIXTURE, Buffer.from("4a554e4b010000000000", "hex")]);
+    wav.writeUInt32LE(wav.length - 8, 4);
+    expect(() => validateBinaryVoiceAudio(wav, baseRequest)).not.toThrow();
+    expect(() => validateBinaryVoiceAudio(wav, { ...baseRequest, durationMs: 1 })).toThrow(
+      "valid WAV",
+    );
+    expect(() => validateBinaryVoiceAudio(wav.subarray(0, -1), baseRequest)).toThrow("valid WAV");
+  });
 });
 
 describe("transcribeVoiceWithChatGptSession", () => {

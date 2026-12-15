@@ -5,10 +5,11 @@
 // Exports: resolveHexEngine, probeHexEngine, hexSupportDirectory, hexSettingsPath
 
 import { createHash } from "node:crypto";
-import { accessSync, constants, createReadStream, existsSync, statSync } from "node:fs";
-import { delimiter, dirname, join, resolve } from "node:path";
+import { createReadStream } from "node:fs";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 
-import { spawnProcess } from "@synara/shared/processRuntime";
+import { executableCandidates, isExecutableFile } from "@synara/shared/executable";
+import { signalOwnedChildProcess, spawnProcess } from "@synara/shared/processRuntime";
 
 /** Environment variable a packaged app uses to point at its bundled helper. */
 export const HEX_ENGINE_PATH_ENV = "SYNARA_HEX_ENGINE";
@@ -39,38 +40,6 @@ export interface ResolveHexEngineOptions {
 const executableName = (platform: NodeJS.Platform): string =>
   platform === "win32" ? "hex.exe" : "hex";
 
-function isExecutableFile(path: string, platform: NodeJS.Platform): boolean {
-  try {
-    if (!statSync(path).isFile()) {
-      return false;
-    }
-    if (platform !== "win32") {
-      accessSync(path, constants.X_OK);
-    }
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function findOnPath(
-  name: string,
-  env: Readonly<Record<string, string | undefined>>,
-): string | null {
-  const raw = env.PATH ?? env.Path ?? "";
-  for (const directory of raw.split(delimiter)) {
-    const trimmed = directory.trim();
-    if (!trimmed) {
-      continue;
-    }
-    const candidate = join(trimmed, name);
-    if (existsSync(candidate)) {
-      return candidate;
-    }
-  }
-  return null;
-}
-
 /**
  * Resolves the helper in the order a user would expect: an explicit setting,
  * the environment a packaged app injects, the app bundle, then PATH.
@@ -100,14 +69,17 @@ export function resolveHexEngine(options: ResolveHexEngineOptions = {}): HexEngi
     searched.push(bundled);
     candidates.push({ path: bundled, source: "bundled" });
   }
-  const onPath = findOnPath(name, env);
-  if (onPath) {
-    searched.push(onPath);
-    candidates.push({ path: onPath, source: "path" });
+  // A relative PATH entry could select a helper from the open repository.
+  for (const candidate of executableCandidates(name, { platform, env })) {
+    if (!isAbsolute(candidate.directory) || !isExecutableFile(candidate.path, { platform, env }))
+      continue;
+    searched.push(candidate.path);
+    candidates.push({ path: candidate.path, source: "path" });
+    break;
   }
 
   for (const candidate of candidates) {
-    if (isExecutableFile(candidate.path, platform)) {
+    if (isExecutableFile(candidate.path, { platform, env })) {
       return {
         available: true,
         command: [candidate.path, "service", "--embedded"],
@@ -138,17 +110,25 @@ export interface HexEngineProbe {
 /** Runs `hex --version` once so a broken helper is reported as unavailable. */
 export async function probeHexEngine(
   command: readonly [string, ...string[]],
-  options: { readonly timeoutMs?: number } = {},
+  options: { readonly timeoutMs?: number; readonly signal?: AbortSignal } = {},
 ): Promise<HexEngineProbe> {
   const [executable] = command;
   return new Promise<HexEngineProbe>((resolveProbe) => {
+    if (options.signal?.aborted) {
+      resolveProbe({ ok: false, version: null, detail: "hex probe cancelled" });
+      return;
+    }
     let settled = false;
+    let stopped: string | null = null;
+    let stopTimer: ReturnType<typeof setTimeout> | undefined;
     const finish = (result: HexEngineProbe) => {
       if (settled) {
         return;
       }
       settled = true;
       clearTimeout(timer);
+      clearTimeout(stopTimer);
+      options.signal?.removeEventListener("abort", cancel);
       resolveProbe(result);
     };
     let child: ReturnType<typeof spawnProcess>;
@@ -161,6 +141,8 @@ export async function probeHexEngine(
       resolveProbe({ ok: false, version: null, detail: describeError(error) });
       return;
     }
+    // Drain both pipes even if a broken helper is noisy.
+    child.stderr?.resume();
     let output = "";
     child.stdout?.on("data", (chunk: Buffer) => {
       output = `${output}${chunk.toString("utf8")}`.slice(0, 4096);
@@ -169,6 +151,7 @@ export async function probeHexEngine(
       finish({ ok: false, version: null, detail: describeError(error) });
     });
     child.once("close", (code: number | null) => {
+      if (stopped) return finish({ ok: false, version: null, detail: stopped });
       const version = output.match(/\bhex\s+(\d+\.\d+\.\d+)\b/u)?.[1] ?? null;
       finish(
         code === 0 && version
@@ -180,10 +163,23 @@ export async function probeHexEngine(
             },
       );
     });
-    const timer = setTimeout(() => {
-      child.kill();
-      finish({ ok: false, version: null, detail: "hex --version timed out" });
-    }, options.timeoutMs ?? 5_000);
+    const stop = (reason: string) => {
+      if (stopped || settled) return;
+      stopped = reason;
+      stopTimer = setTimeout(
+        () => finish({ ok: false, version: null, detail: reason + " (exit unconfirmed)" }),
+        1000,
+      );
+      // Do not wait for inherited pipes held by another process.
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      if (child.exitCode === null && child.signalCode === null) {
+        signalOwnedChildProcess(child, "SIGKILL");
+      }
+    };
+    const cancel = () => stop("hex probe cancelled");
+    const timer = setTimeout(() => stop("hex --version timed out"), options.timeoutMs ?? 5_000);
+    options.signal?.addEventListener("abort", cancel, { once: true });
     timer.unref?.();
   });
 }

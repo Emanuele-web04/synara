@@ -242,6 +242,14 @@ describe("useComposerVoiceController", () => {
     expect(options.onTranscriptReady).toHaveBeenCalledWith("First clip. Second clip.");
   });
 
+  it("only drains a recording once for two simultaneous stops", async () => {
+    const first = result.submitComposerVoiceRecording();
+    const duplicate = result.submitComposerVoiceRecording();
+    expect(await Promise.all([first, duplicate])).toEqual([true, false]);
+    expect(recorder.stopRecording).toHaveBeenCalledOnce();
+    expect(options.onTranscriptReady).toHaveBeenCalledOnce();
+  });
+
   it("announces when a recording fell back to cloud transcription", async () => {
     nativeApi.transcribeVoice.mockResolvedValueOnce({
       text: "cloud transcript",
@@ -309,6 +317,7 @@ describe("useComposerVoiceController", () => {
         result.cancelComposerVoiceRecording();
       }
 
+      expect(nativeApi.transcribeVoice.mock.calls[0]![1].signal.aborted).toBe(true);
       transcription.resolve({ text: "stale" });
       await expect(submission).resolves.toBe(false);
       expect(nativeApi.transcribeVoice).toHaveBeenCalledTimes(1);

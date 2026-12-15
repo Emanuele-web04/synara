@@ -153,8 +153,12 @@ export class LocalTranscription {
     readonly controller: AbortController;
     readonly finished: Promise<void>;
   } | null = null;
-  private warming: Promise<void> | null = null;
+  private warming: { key: string; promise: Promise<void> } | null = null;
   private closed = false;
+  private readonly lifetime = new AbortController();
+  private checking: Promise<HexEngineResolution> | null = null;
+  private listing: Promise<readonly LocalVoiceModelStatus[]> | null = null;
+  private catalogGeneration = 0;
   private preparing: {
     readonly controller: AbortController;
     readonly finished: Promise<void>;
@@ -182,9 +186,19 @@ export class LocalTranscription {
 
   /** Resolves the helper and proves it runs. Cached for the process lifetime. */
   async ensureEngine(): Promise<HexEngineResolution> {
+    if (this.closed)
+      throw new LocalTranscriptionError("engine-unavailable", "Local dictation is shut down.");
+    if (this.checking) return this.checking;
     if (this.resolution?.available && this.probe?.ok) {
       return this.resolution;
     }
+    this.checking = this.checkEngine().finally(() => {
+      this.checking = null;
+    });
+    return this.checking;
+  }
+
+  private async checkEngine(): Promise<HexEngineResolution> {
     const resolution = resolveHexEngine({
       explicitPath: this.options.enginePath ?? null,
       bundledDirectory: this.options.bundledDirectory ?? null,
@@ -196,8 +210,8 @@ export class LocalTranscription {
       this.probe = { ok: false, version: null, detail: describeMissingEngine(resolution) };
       return resolution;
     }
-    this.probe = await probeHexEngine(resolution.command);
     this.verification = await this.verifyExecutable(resolution.executable);
+    this.probe = await probeHexEngine(resolution.command, { signal: this.lifetime.signal });
     return resolution;
   }
 
@@ -257,10 +271,24 @@ export class LocalTranscription {
     if (!force && this.catalog && Date.now() - this.catalog.at < ttl) {
       return this.catalog.models;
     }
+    if (this.closed || !this.resolution?.command) return [];
+    // Share idle polls, but never let a cached or failed poll authorize a
+    // download during a transcription. That check always uses a fresh host.
+    if (force || signal) return this.queryModels(force, signal, settings);
+    this.listing ??= this.queryModels(false, undefined, settings).finally(() => {
+      this.listing = null;
+    });
+    return this.listing;
+  }
+
+  private async queryModels(
+    force: boolean,
+    signal: AbortSignal | undefined,
+    settings?: Pick<TranscribeLocalOptions, "vocabulary" | "vocabularyBoost">,
+  ) {
     const resolution = this.resolution;
-    if (!resolution?.command) {
-      return [];
-    }
+    if (!resolution?.command) return [];
+    const generation = this.catalogGeneration;
     // Ultra is gated by the embedded helper at startup, including for catalog queries.
     // This is Synara's isolated settings file, never the standalone Hex installation.
     if (!this.settingsSignature && !this.preparing) {
@@ -271,7 +299,11 @@ export class LocalTranscription {
     }
     let host: Awaited<ReturnType<typeof createHost>> | null = null;
     const timeout = AbortSignal.timeout(CATALOG_QUERY_TIMEOUT_MS);
-    const querySignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+    const querySignal = AbortSignal.any([
+      this.lifetime.signal,
+      timeout,
+      ...(signal ? [signal] : []),
+    ]);
     try {
       host = await createHost({
         command: resolution.command,
@@ -293,7 +325,8 @@ export class LocalTranscription {
         detectsLanguage: model.supportsLanguageDetection,
         realtime: findHexModel(model.id)?.realtime ?? null,
       }));
-      this.catalog = { at: Date.now(), models };
+      querySignal.throwIfAborted();
+      if (generation === this.catalogGeneration) this.catalog = { at: Date.now(), models };
       return models;
     } catch {
       return force ? [] : (this.catalog?.models ?? []);
@@ -357,7 +390,6 @@ export class LocalTranscription {
         });
         signal.throwIfAborted();
         this.download = { state: "ready", model: info.id };
-        this.catalog = null;
       } catch (error) {
         if (signal.aborted) {
           this.download = { state: "idle" };
@@ -374,6 +406,10 @@ export class LocalTranscription {
       }
     })();
     const finished = run.finally(() => {
+      // Cancellation and failed verification can change files too. An older
+      // status poll must not repopulate the cache after setup completes.
+      this.catalogGeneration++;
+      this.catalog = null;
       this.preparing = null;
     });
     this.preparing = { controller, finished };
@@ -388,18 +424,45 @@ export class LocalTranscription {
   async transcribe(wav: Uint8Array, options: TranscribeLocalOptions): Promise<string> {
     // A microphone opening may have already started loading the same model.
     // Recheck the selection and cancellation before handing over any audio.
-    if (this.warming) await this.warming.catch(() => undefined);
+    const signal = options.signal;
+    if (signal?.aborted) throw new LocalTranscriptionError("cancelled", "Dictation was cancelled.");
+    if (this.warming) {
+      // One cancelled waiter must not cancel another owner's model load.
+      const warm = this.warming.promise;
+      await new Promise<void>((resolve, reject) => {
+        const abort = () =>
+          reject(new LocalTranscriptionError("cancelled", "Dictation was cancelled."));
+        const done = () => {
+          signal?.removeEventListener("abort", abort);
+          resolve();
+        };
+        signal?.addEventListener("abort", abort, { once: true });
+        void warm.then(done, done);
+      });
+    }
     return this.runInstalled(wav, options);
   }
 
   prewarm(options: TranscribeLocalOptions): Promise<void> {
-    if (this.warming) return this.warming;
-    this.warming = this.runInstalled(null, options)
+    if (options.signal?.aborted)
+      return Promise.reject(new LocalTranscriptionError("cancelled", "Dictation was cancelled."));
+    const key = JSON.stringify([
+      options.model,
+      options.language,
+      options.vocabulary ?? [],
+      options.vocabularyBoost ?? "normal",
+    ]);
+    if (this.warming) {
+      if (this.warming.key === key) return this.warming.promise;
+      return Promise.reject(new LocalTranscriptionError("busy", "Another model is still loading."));
+    }
+    const promise = this.runInstalled(null, options)
       .then(() => undefined)
       .finally(() => {
         this.warming = null;
       });
-    return this.warming;
+    this.warming = { key, promise };
+    return promise;
   }
 
   private async runInstalled(
@@ -482,7 +545,9 @@ export class LocalTranscription {
           cause: error,
         });
       }
-      throw this.toTranscriptionError(error);
+      const failure = this.toTranscriptionError(error);
+      if (failure.code === "engine-crashed") await this.closeTranscriber();
+      throw failure;
     } finally {
       clearTimeout(timeout);
       this.activeTranscription = null;
@@ -504,9 +569,15 @@ export class LocalTranscription {
   /** Closes the helper. Idempotent; model files stay on disk. */
   async close(): Promise<void> {
     this.closed = true;
+    this.lifetime.abort();
     const preparing = this.preparing;
     preparing?.controller.abort();
-    await Promise.all([this.cancel(), preparing?.finished.catch(() => undefined)]);
+    await Promise.all([
+      this.cancel(),
+      this.checking,
+      this.listing,
+      preparing?.finished.catch(() => undefined),
+    ]);
   }
 
   private toTranscriptionError(error: unknown): LocalTranscriptionError {
@@ -517,13 +588,9 @@ export class LocalTranscription {
     const code = (error as { code?: unknown } | null)?.code;
     const crash =
       code === "service-exited" ||
+      (code === "request-failed" && (error as { status?: number }).status === undefined) ||
       code === "exit" ||
       /service-exited|ECONNREFUSED|fetch failed|socket|EPIPE/iu.test(message);
-    if (crash) {
-      // The helper and its loaded model are gone; the next clip reloads from disk.
-      this.transcriber = null;
-      this.transcriberKey = null;
-    }
     return new LocalTranscriptionError(crash ? "engine-crashed" : "model-not-ready", message, {
       cause: error,
     });

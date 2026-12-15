@@ -61,7 +61,11 @@ export function registerGlobalDictation(options: {
   });
   let registeredKey: string | null = null;
   let owner: WebContents | null = null;
-  let session: { id: string; phase: "starting" | "recording" | "stopping" } | null = null;
+  let session: {
+    id: string;
+    phase: "starting" | "recording" | "stopping";
+    returnedToApp: boolean;
+  } | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   function send(action: DesktopGlobalDictationCommand["action"]) {
@@ -76,7 +80,8 @@ export function registerGlobalDictation(options: {
     session = null;
     clearTimeout(timer);
     globalShortcut.unregister("Escape");
-    const inserted = options.loadAddon()?.endDictation?.(text) ?? false;
+    const wrote = options.loadAddon()?.endDictation?.(text) ?? false;
+    const inserted = Boolean(text) && wrote;
     if (inserted || outcome === "cancel" || BrowserWindow.getFocusedWindow()) overlay.hide();
     else overlay.show("error");
     return inserted;
@@ -123,7 +128,7 @@ export function registerGlobalDictation(options: {
       return;
     }
     clearTimeout(timer);
-    session = { id: randomUUID(), phase: "starting" };
+    session = { id: randomUUID(), phase: "starting", returnedToApp: false };
     if (!addon.beginDictation()) {
       finish("error");
       return;
@@ -223,6 +228,7 @@ export function registerGlobalDictation(options: {
     if (phase === "processing") return true;
     if (phase !== "done" || typeof text !== "string") return false;
     const canInsert =
+      !session.returnedToApp &&
       !BrowserWindow.getFocusedWindow() &&
       text.trim() &&
       hasPermissions() &&
@@ -233,6 +239,9 @@ export function registerGlobalDictation(options: {
   function returnedToSynara() {
     // No invisible recording. Preserve captured speech for the copy fallback
     // when the original field loses focus instead of inserting into Synara.
+    // Keep the copy fallback even if focus leaves Synara again while the
+    // final decode is still running.
+    if (session) session.returnedToApp = true;
     if (session?.phase === "starting") cancel();
     if (session?.phase === "recording") toggle();
     overlay.hide();

@@ -160,7 +160,7 @@ export function DictationSettingsSection({ settings, updateSettings }: AppSettin
     isCancelling,
     downloadRequestFailed,
     refresh,
-  } = useLocalVoiceDictation(true);
+  } = useLocalVoiceDictation(voice.engine !== "cloud");
   const percent = localVoiceDownloadPercent(status);
   const selectedModelId =
     voice.model.trim() ||

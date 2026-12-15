@@ -85,6 +85,20 @@ describe("live dictation", () => {
     expect(show).not.toHaveBeenCalled();
     expect(decode).toHaveBeenCalledOnce();
   });
+  it("does not treat a long silence as part of the next 12-second speech window", async () => {
+    const { decode, feed, finish } = fixture(false);
+    decode.mockResolvedValueOnce("first").mockResolvedValueOnce("second");
+    feed(150, 0);
+    feed(5);
+    feed(5, 0);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    feed(150, 0);
+    feed(5);
+    feed(5, 0);
+    expect(await finish()).toBe("first second");
+    expect(decode).toHaveBeenCalledTimes(2);
+    for (const [wav] of decode.mock.calls) expect(wav.durationMs).toBeLessThan(1500);
+  });
   it("cannot lose a quiet ending or a long rolling window", async () => {
     const quiet = fixture();
     quiet.feed(4);

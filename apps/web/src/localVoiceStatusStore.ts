@@ -10,6 +10,7 @@ import { create } from "zustand";
 
 import { readNativeApi } from "~/nativeApi";
 
+export const LOCAL_VOICE_STATUS_QUERY_KEY = ["server", "localVoice", "status"] as const;
 const FRESH_FOR_MS = 10_000;
 const IDLE_REFRESH_MS = 30_000;
 const DOWNLOAD_REFRESH_MS = 1_000;
@@ -42,8 +43,9 @@ export const useLocalVoiceStatusStore = create<LocalVoiceStatusState>()((set) =>
     if (!call) {
       return null;
     }
-    inFlight = call()
+    const request = call()
       .then((status) => {
+        if (inFlight !== request) return null;
         set({ status, fetchedAt: Date.now() });
         return status;
       })
@@ -53,22 +55,29 @@ export const useLocalVoiceStatusStore = create<LocalVoiceStatusState>()((set) =>
         return null;
       })
       .finally(() => {
-        inFlight = null;
+        if (inFlight === request) inFlight = null;
       });
-    return inFlight;
+    inFlight = request;
+    return request;
   },
-  clear: () => set({ status: null, fetchedAt: 0 }),
+  clear: () => {
+    // A status request launched before a settings save or download may still
+    // resolve. Do not let it restore the previous model or clear a newer poll.
+    inFlight = null;
+    set({ status: null, fetchedAt: 0 });
+  },
 }));
 
 /**
  * True when the host can transcribe on this machine right now. Dictation then
  * needs no provider session, so the composer stops asking for one.
  */
-export function useOnDeviceDictationReady(): boolean {
+export function useOnDeviceDictationReady(selectedModel?: string): boolean {
   return useLocalVoiceStatusStore(
     ({ status }) =>
       status?.engine === "on-device" &&
       status.available &&
+      (!selectedModel || status.selected.model === selectedModel) &&
       status.models.some(
         (model) => model.id === status.selected.model && model.installed && model.verified,
       ),
@@ -79,12 +88,13 @@ export function useOnDeviceDictationReady(): boolean {
  * Mounted by the composer: refreshes a stale status on mount and polls faster
  * while a model is being prepared. Returns whether preparation is in progress.
  */
-export function useLocalVoiceStatusSync(): boolean {
+export function useLocalVoiceStatusSync(enabled = true): boolean {
   const refresh = useLocalVoiceStatusStore((state) => state.refresh);
   const fetchedAt = useLocalVoiceStatusStore((state) => state.fetchedAt);
   const downloading = useLocalVoiceStatusStore((state) => isLocalVoiceDownloadActive(state.status));
 
   useEffect(() => {
+    if (!enabled) return;
     let cancelled = false;
     let timer: number | null = null;
     const tick = () => {
@@ -108,11 +118,10 @@ export function useLocalVoiceStatusSync(): boolean {
         window.clearTimeout(timer);
       }
     };
-  }, [downloading, fetchedAt, refresh]);
+  }, [enabled, downloading, fetchedAt, refresh]);
   return downloading;
 }
 
 export function resetLocalVoiceStatusForTest(): void {
-  inFlight = null;
   useLocalVoiceStatusStore.getState().clear();
 }

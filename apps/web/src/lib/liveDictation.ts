@@ -167,6 +167,20 @@ export function createLiveDictation(
       if (speech) heardSpeech = true;
       if (!quiet) lastSound = chunks.length;
       quietSamples = quiet ? quietSamples + block.length : 0;
+      // Do not let a long gap push earlier words out of the preview window.
+      // Keep a block of pre-roll and all original samples for recovery.
+      if (
+        quiet &&
+        !heardSpeech &&
+        !pending &&
+        !misses &&
+        lastSound <= start &&
+        samples - committedSamples > PAUSE_SECONDS * sampleRate
+      ) {
+        start = chunks.length - 1;
+        committedSamples = samples - block.length;
+        nextPreview = samples + interval * sampleRate;
+      }
       const pause = heardSpeech && quietSamples >= PAUSE_SECONDS * sampleRate;
       if (loading || pending || !heardSpeech || (!pause && samples < nextPreview)) return;
       if (pause) {

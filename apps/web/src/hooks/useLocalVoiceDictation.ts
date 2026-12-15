@@ -6,10 +6,13 @@
 import type { ServerLocalVoiceStatus } from "@synara/contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { isLocalVoiceDownloadActive, useLocalVoiceStatusStore } from "~/localVoiceStatusStore";
+import {
+  isLocalVoiceDownloadActive,
+  useLocalVoiceStatusStore,
+  LOCAL_VOICE_STATUS_QUERY_KEY as STATUS_QUERY_KEY,
+} from "~/localVoiceStatusStore";
 import { readNativeApi } from "~/nativeApi";
 
-const STATUS_QUERY_KEY = ["server", "localVoice", "status"] as const;
 const ACTIVE_DOWNLOAD_REFETCH_MS = 700;
 const IDLE_REFETCH_MS = 15_000;
 
@@ -42,6 +45,10 @@ export function useLocalVoiceDictation(enabled: boolean): LocalVoiceDictation {
       isLocalVoiceDownloadActive(query.state.data) ? ACTIVE_DOWNLOAD_REFETCH_MS : IDLE_REFETCH_MS,
   });
 
+  const refreshAfterMutation = () => {
+    useLocalVoiceStatusStore.getState().clear();
+    return client.invalidateQueries({ queryKey: STATUS_QUERY_KEY });
+  };
   const startMutation = useMutation({
     mutationFn: async (model?: string) => {
       if (!api?.server?.prepareLocalVoiceModel) {
@@ -49,7 +56,7 @@ export function useLocalVoiceDictation(enabled: boolean): LocalVoiceDictation {
       }
       await api.server.prepareLocalVoiceModel(model ? { model } : {});
     },
-    onSettled: () => client.invalidateQueries({ queryKey: STATUS_QUERY_KEY }),
+    onSettled: refreshAfterMutation,
   });
 
   const cancelMutation = useMutation({
@@ -59,7 +66,7 @@ export function useLocalVoiceDictation(enabled: boolean): LocalVoiceDictation {
       }
       await api.server.cancelLocalVoiceDownload();
     },
-    onSettled: () => client.invalidateQueries({ queryKey: STATUS_QUERY_KEY }),
+    onSettled: refreshAfterMutation,
   });
 
   return {

@@ -117,8 +117,8 @@ export function useComposerVoiceController(
   // On-device dictation needs no provider session, so its readiness is what
   // gates the composer when the host has a model installed.
   const [dictation] = useDictationPreferences();
-  const preparingModel = useLocalVoiceStatusSync();
-  const onDeviceReady = useOnDeviceDictationReady();
+  const preparingModel = useLocalVoiceStatusSync(voiceEngine !== "cloud");
+  const onDeviceReady = useOnDeviceDictationReady(options.voiceModel?.trim());
   const localVoiceReady = voiceEngine !== "cloud" && onDeviceReady;
   const cloudVoiceAllowed = voiceEngine !== "on-device";
   const {
@@ -135,6 +135,14 @@ export function useComposerVoiceController(
   const [isVoiceTranscribing, setIsVoiceTranscribing] = useState(false);
   const [setupThreadId, setSetupThreadId] = useState<ThreadId | null>(null);
   const voiceTranscriptionRequestIdRef = useRef(0);
+  const submissionRef = useRef<AbortController | null>(null);
+  function invalidateSubmission() {
+    voiceTranscriptionRequestIdRef.current += 1;
+    submissionRef.current?.abort();
+    submissionRef.current = null;
+    voiceRecordingStartedAtRef.current = null;
+    return voiceTranscriptionRequestIdRef.current;
+  }
   const voiceThreadIdRef = useRef(threadId);
   const voiceProviderRef = useRef<ProviderKind>(selectedProvider);
   const composerProviderInstanceRef = useRef<ProviderInstanceId>(selectedProviderInstanceId);
@@ -166,9 +174,7 @@ export function useComposerVoiceController(
   });
 
   useEffect(() => {
-    const invalidatedRequestId = voiceTranscriptionRequestIdRef.current + 1;
-    voiceTranscriptionRequestIdRef.current = invalidatedRequestId;
-    voiceRecordingStartedAtRef.current = null;
+    const invalidatedRequestId = invalidateSubmission();
     // The spinner reset rides the cancel promise so no state is written
     // synchronously inside the effect (keeps the hook compiler-eligible).
     void cancelVoiceRecording().finally(() => {
@@ -186,8 +192,7 @@ export function useComposerVoiceController(
 
   useEffect(
     () => () => {
-      voiceTranscriptionRequestIdRef.current += 1;
-      voiceRecordingStartedAtRef.current = null;
+      invalidateSubmission();
     },
     [],
   );
@@ -201,9 +206,7 @@ export function useComposerVoiceController(
       voiceTranscriptionAvailable: activeProviderStatus?.voiceTranscriptionAvailable ?? null,
       isVoiceRecording,
     });
-    const invalidatedRequestId = voiceTranscriptionRequestIdRef.current + 1;
-    voiceTranscriptionRequestIdRef.current = invalidatedRequestId;
-    voiceRecordingStartedAtRef.current = null;
+    const invalidatedRequestId = invalidateSubmission();
     void cancelVoiceRecording().finally(() => {
       if (voiceTranscriptionRequestIdRef.current === invalidatedRequestId) {
         setIsVoiceTranscribing(false);
@@ -308,7 +311,7 @@ export function useComposerVoiceController(
   };
 
   const submitComposerVoiceRecording = (): Promise<boolean> => {
-    if (!activeProject || !isVoiceRecording) {
+    if (!activeProject || !isVoiceRecording || submissionRef.current) {
       return Promise.resolve(false);
     }
     if (!isVoiceActionArmed()) {
@@ -325,6 +328,10 @@ export function useComposerVoiceController(
       return Promise.resolve(false);
     }
 
+    // React may not have committed the first Stop before a second shortcut
+    // arrives. Claim this recording synchronously, before draining any audio.
+    const submission = new AbortController();
+    submissionRef.current = submission;
     setIsVoiceTranscribing(true);
     const startedAt = performance.now();
     let transcriptionStarted = false;
@@ -366,14 +373,17 @@ export function useComposerVoiceController(
             return false;
           }
           transcriptionStarted = true;
-          const result = await api.server.transcribeVoice({
-            provider: "codex",
-            providerInstanceId: requestVoiceProviderInstanceId,
-            cwd: activeProject.cwd,
-            ...(activeThreadId ? { threadId: activeThreadId } : {}),
-            ...clip,
-            ...(onDeviceOnly ? { onDeviceOnly: true } : {}),
-          });
+          const result = await api.server.transcribeVoice(
+            {
+              provider: "codex",
+              providerInstanceId: requestVoiceProviderInstanceId,
+              cwd: activeProject.cwd,
+              ...(activeThreadId ? { threadId: activeThreadId } : {}),
+              ...clip,
+              ...(onDeviceOnly ? { onDeviceOnly: true } : {}),
+            },
+            { signal: submission.signal },
+          );
           if (!isCurrentVoiceRequest()) {
             return false;
           }
@@ -429,6 +439,7 @@ export function useComposerVoiceController(
         return false;
       })
       .finally(() => {
+        if (submissionRef.current === submission) submissionRef.current = null;
         if (isCurrentVoiceRequest()) {
           voiceRecordingStartedAtRef.current = null;
           setIsVoiceTranscribing(false);
@@ -440,8 +451,7 @@ export function useComposerVoiceController(
     if (!isVoiceActionArmed()) {
       return;
     }
-    voiceTranscriptionRequestIdRef.current += 1;
-    voiceRecordingStartedAtRef.current = null;
+    invalidateSubmission();
     setIsVoiceTranscribing(false);
     void cancelVoiceRecording();
   };

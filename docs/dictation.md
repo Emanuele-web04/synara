@@ -116,11 +116,18 @@ A clip with additional speech keeps the new audio for final decoding. A
 failed preview, ambiguous ending or truncated window can fall back to decoding
 the original audio. Timing depends on hardware and model. Whisper uses a
 longer preview interval because its short-clip cost can be high on CPU.
+Long gaps leave a short lead-in for the next preview. During multi-clip uploads
+Synara skips chunks containing only digital silence. Both transports check
+the PCM format, sample count and duration before sending a clip to a decoder.
+Cancelling stops the pending browser upload and discards late responses.
+It cannot retract audio that has already reached the host.
 Only the final result enters the draft or the existing Enter-to-send flow.
 
 ## Settings
 
-Server-backed, so they apply to the host that transcribes:
+The connected host owns these settings. The browser keeps display and shortcut
+preferences locally and does not reuse a host’s cloud choice, helper path or
+vocabulary when connecting to another host.
 
 | Key                     | Meaning                                                                                                                  |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------ |
@@ -168,7 +175,8 @@ Synara registers these shortcuts without monitoring other keystrokes.
 The bottom-centered indicator uses the Synara theme and UI text size. Live
 words shows recent text there, so choose Waveform for greater privacy during
 screen sharing. External dictation uses the local desktop host and cannot
-fall back to cloud transcription. Returning to Synara stops external capture.
+fall back to cloud transcription. Returning to Synara stops external capture and keeps the copy fallback even if
+you switch away again before transcription finishes.
 
 Synara checks the original field and selection again before insertion. If
 either changed, use **Copy transcript** in Synara. The clipboard is untouched

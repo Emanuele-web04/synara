@@ -185,6 +185,30 @@ describe("server-backed provider enablement", () => {
     ).toEqual(["opencode", "pi"]);
   });
 
+  it("keeps voice consent, engine paths and vocabulary on the selected host", () => {
+    const voice = {
+      ...DEFAULT_SERVER_SETTINGS_VIEW.voice,
+      engine: "cloud" as const,
+      enginePath: "/custom/hex",
+      vocabulary: [{ term: "private", soundsLike: [] }],
+    };
+    const stored = AppSettingsSchema.makeUnsafe({ voice });
+    expect(normalizeInitialStoredAppSettingsForServerMigration(stored, false).voice).toEqual(
+      DEFAULT_SERVER_SETTINGS_VIEW.voice,
+    );
+    expect(normalizeStoredAppSettings(stored).voice).toEqual(DEFAULT_SERVER_SETTINGS_VIEW.voice);
+    expect(applyLocalAppSettingsPatch(stored, { voice }).voice).toEqual(
+      DEFAULT_SERVER_SETTINGS_VIEW.voice,
+    );
+    expect(
+      appSettingsPatchToServerSettingsPatch(
+        { voice: { ...voice, model: "parakeet_v3" } },
+        undefined,
+        voice,
+      ),
+    ).toEqual({ voice: { model: "parakeet_v3" } });
+  });
+
   it("keeps server-backed provider disablement out of local settings", () => {
     const stored = AppSettingsSchema.makeUnsafe({
       disabledProviders: ["opencode"],

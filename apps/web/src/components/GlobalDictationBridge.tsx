@@ -144,7 +144,6 @@ export default function GlobalDictationBridge({
             { ...clip, provider: "codex", cwd: ".", onDeviceOnly: true },
             signal,
           );
-          if (result.engine !== "on-device") throw new Error("Unexpected transcription engine");
           parts.push(result.text);
         }
         if (signal.aborted) return;

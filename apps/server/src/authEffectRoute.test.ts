@@ -17,6 +17,7 @@ import { DateTime, Effect, Exit, Layer, Option, Scope } from "effect";
 import { HttpRouter } from "effect/unstable/http";
 import { describe, expect, it, vi } from "vitest";
 
+import { VOICE_WAV_FIXTURE } from "./__fixtures__/voiceWav";
 import { AuthError, ServerAuth, type ServerAuthShape } from "./auth/Services/ServerAuth";
 import {
   RemoteSessionRegistry,
@@ -492,13 +493,6 @@ describe("authEffectRouteLayer", () => {
     });
   });
 });
-
-const VOICE_WAV_FIXTURE = Uint8Array.from(
-  Buffer.from(
-    "524946462600000057415645666d74201000000001000100c05d000080bb00000200100064617461020000000000",
-    "hex",
-  ),
-);
 
 describe("binaryUploadEffectRouteLayer", () => {
   it.each([

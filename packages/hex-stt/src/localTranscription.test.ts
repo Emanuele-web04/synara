@@ -318,6 +318,27 @@ describe("transcription", () => {
     expect(factory).toHaveBeenCalledTimes(2);
   });
 
+  it("closes an unreachable helper and starts a new one on the next recording", async () => {
+    const lost = fakeTranscriber(async () => {
+      throw Object.assign(new Error("Could not reach the embedded HEX service"), {
+        code: "request-failed",
+      });
+    });
+    const next = fakeTranscriber(async () => ({ transcript: "recovered", durationMs: 1 }));
+    const factory = vi.fn(async () => next).mockResolvedValueOnce(lost);
+    const local = new StubTranscription(
+      { stateDirectory: root, enginePath, transcriberFactory: factory },
+      status([{}]),
+    );
+    const options = { model: "parakeet_unified_en", language: "en" };
+    await expect(local.transcribe(new Uint8Array(44), options)).rejects.toMatchObject({
+      code: "engine-crashed",
+    });
+    expect(lost.close).toHaveBeenCalledOnce();
+    await expect(local.transcribe(new Uint8Array(44), options)).resolves.toBe("recovered");
+    await local.close();
+  });
+
   it("rejects an unknown model id without touching the engine", async () => {
     const factory = vi.fn();
     const local = new StubTranscription(
@@ -399,6 +420,10 @@ it("overlaps warm-up with recording, keeps Nano spelling corrections and loads o
     vocabulary: [{ term: "OpenCode", soundsLike: ["open code"] }],
   };
   const warm = local.prewarm(options);
+  expect(local.prewarm({ ...options })).toBe(warm);
+  await expect(local.prewarm({ ...options, language: "fr" })).rejects.toMatchObject({
+    code: "busy",
+  });
   const recording = local.transcribe(new Uint8Array(44), options);
   const transcriber = fakeTranscriber(async () => ({
     transcript: "Use open code.",
@@ -423,4 +448,38 @@ it("never downloads a model during microphone warm-up", async () => {
   });
   expect(factory).not.toHaveBeenCalled();
   await local.close();
+});
+
+it("lets an individual clip cancel without waiting for or killing shared warm-up", async () => {
+  const loading = deferred<Transcriber>();
+  const transcriber = fakeTranscriber(async () => ({ transcript: "ok", durationMs: 1 }));
+  const local = new StubTranscription(
+    { stateDirectory: root, enginePath, transcriberFactory: () => loading.promise },
+    status([{}]),
+  );
+  const options = { model: "parakeet_unified_en", language: "en" };
+  const warm = local.prewarm(options);
+  const controller = new AbortController();
+  const waiting = local.transcribe(new Uint8Array(44), { ...options, signal: controller.signal });
+  controller.abort();
+  try {
+    await expect(waiting).rejects.toMatchObject({ code: "cancelled" });
+  } finally {
+    loading.resolve(transcriber);
+    await warm;
+    await local.close();
+  }
+  expect(transcriber.close).toHaveBeenCalledOnce();
+});
+
+it("shares simultaneous discovery and rejects discovery after shutdown", async () => {
+  const log = join(root, "invocations");
+  writeFileSync(enginePath, `#!/bin/sh\necho "$1" >> "${log}"\necho 'hex 3.8.1'\n`);
+  const local = new LocalTranscription({ stateDirectory: root, enginePath });
+  const request = { model: "parakeet_unified_en", language: "en" };
+  await Promise.all([local.getStatus(request), local.getStatus(request)]);
+  await local.close();
+  await expect(local.getStatus(request)).rejects.toMatchObject({ code: "engine-unavailable" });
+  const { readFileSync } = await import("node:fs");
+  expect(readFileSync(log, "utf8").trim().split("\n")).toEqual(["--version", "service"]);
 });

@@ -865,10 +865,13 @@ export function createWsNativeApi(): NativeApi {
         executionRequest(WS_METHODS.serverPrepareLocalVoiceModel, input),
       cancelLocalVoiceDownload: () =>
         executionRequest(WS_METHODS.serverCancelLocalVoiceDownload, {}),
-      transcribeVoice: async (input) => {
+      transcribeVoice: async (input, options) => {
+        const signal = options?.signal;
+        signal?.throwIfAborted();
         try {
-          return await requestVoiceTranscriptionUpload(input);
+          return await requestVoiceTranscriptionUpload(input, signal);
         } catch (error) {
+          signal?.throwIfAborted();
           if (!(error instanceof VoiceUploadRouteUnavailableError)) {
             throw error;
           }
@@ -876,7 +879,10 @@ export function createWsNativeApi(): NativeApi {
           if (input.onDeviceOnly) {
             throw new Error("This host does not support on-device dictation.", { cause: error });
           }
-          return executionRequest(WS_METHODS.serverTranscribeVoice, input, { timeoutMs: null });
+          return executionRequest(WS_METHODS.serverTranscribeVoice, input, {
+            timeoutMs: null,
+            ...(signal ? { signal } : {}),
+          });
         }
       },
       upsertKeybinding: (input) => executionRequest(WS_METHODS.serverUpsertKeybinding, input),

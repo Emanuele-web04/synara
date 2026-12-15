@@ -68,6 +68,7 @@ import {
   normalizeRailItemOrder,
   RAIL_ORDERABLE_ITEM_IDS,
 } from "./appRail.logic";
+import { LOCAL_VOICE_STATUS_QUERY_KEY, useLocalVoiceStatusStore } from "./localVoiceStatusStore";
 import { ensureNativeApi } from "./nativeApi";
 import { githubInboxQueryKeys } from "./lib/githubInboxQueryOptions";
 import { providerDiscoveryQueryKeys } from "./lib/providerDiscoveryReactQuery";
@@ -1884,12 +1885,21 @@ function pruneProviderPatchAgainstCurrentSettings(
 export function appSettingsPatchToServerSettingsPatch(
   patch: Partial<AppSettings>,
   currentSettings?: Pick<ServerSettingsView, "providers">,
+  voiceBeforeEdit?: AppSettings["voice"],
 ): ServerSettingsPatch {
   const providers: MutableServerSettingsProvidersPatch = {};
   const serverPatch: MutableServerSettingsPatch = {};
 
   if (hasOwn(patch, "voice") && patch.voice) {
-    serverPatch.voice = patch.voice;
+    // A blur save and a model selection can be queued from the same render.
+    // Only send fields edited against that render, preserving the earlier save.
+    serverPatch.voice = voiceBeforeEdit
+      ? Object.fromEntries(
+          Object.entries(patch.voice).filter(
+            ([key, value]) => voiceBeforeEdit[key as keyof AppSettings["voice"]] !== value,
+          ),
+        )
+      : patch.voice;
   }
   if (hasOwn(patch, "enableAssistantStreaming")) {
     serverPatch.enableAssistantStreaming = Boolean(patch.enableAssistantStreaming);
@@ -2251,6 +2261,8 @@ export function normalizeStoredAppSettings(settings: AppSettings): AppSettings {
     // Provider enablement belongs to the connected server. Scrub legacy values
     // so a browser profile cannot project one server's shutdown state onto another.
     disabledProviders: [],
+    // Never reuse a different host's upload consent, executable or glossary.
+    voice: DEFAULT_VOICE_SETTINGS,
   });
 }
 
@@ -2277,7 +2289,11 @@ export function normalizeInitialStoredAppSettingsForServerMigration(
   const normalized = normalizeAppSettings(settings);
   return migrationCompleted
     ? normalizeStoredAppSettings(normalized)
-    : { ...normalized, openCodeServerPassword: settings.openCodeServerPassword };
+    : {
+        ...normalized,
+        voice: DEFAULT_VOICE_SETTINGS,
+        openCodeServerPassword: settings.openCodeServerPassword,
+      };
 }
 
 export function getCustomModelsForProvider(
@@ -3092,7 +3108,11 @@ export function useAppSettings() {
       const currentServerSettings =
         queryClient.getQueryData<ServerSettingsView>(serverQueryKeys.settings()) ??
         serverSettingsQuery.data;
-      const serverPatch = appSettingsPatchToServerSettingsPatch(patch, currentServerSettings);
+      const serverPatch = appSettingsPatchToServerSettingsPatch(
+        patch,
+        currentServerSettings,
+        settings.voice,
+      );
       if (isServerSettingsPatchEmpty(serverPatch)) {
         return;
       }
@@ -3101,6 +3121,16 @@ export function useAppSettings() {
       try {
         const nextSettings = await api.server.updateSettings(serverPatch);
         queryClient.setQueryData(serverQueryKeys.settings(), nextSettings);
+        if (
+          serverPatch.voice &&
+          ("model" in serverPatch.voice ||
+            "language" in serverPatch.voice ||
+            "engine" in serverPatch.voice ||
+            "enginePath" in serverPatch.voice)
+        ) {
+          useLocalVoiceStatusStore.getState().clear();
+          void queryClient.invalidateQueries({ queryKey: LOCAL_VOICE_STATUS_QUERY_KEY });
+        }
         if (hasOwn(patch, "githubInboxIncludeUpstreams")) {
           // The repository set changed, so the inbox lists (and the review badge) are stale.
           await queryClient

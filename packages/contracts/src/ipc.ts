@@ -1588,6 +1588,7 @@ export interface NativeApi {
     prewarmVoice?: (input: ServerVoicePrewarmInput) => Promise<ServerVoicePrewarmResult>;
     transcribeVoice: (
       input: ServerVoiceTranscriptionInput,
+      options?: { readonly signal?: AbortSignal },
     ) => Promise<ServerVoiceTranscriptionResult>;
     getLocalVoiceStatus?: () => Promise<ServerLocalVoiceStatus>;
     prepareLocalVoiceModel?: (

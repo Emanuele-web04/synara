@@ -107,10 +107,10 @@ export function useVoiceRecorder() {
     runtime.processorNode.disconnect();
     runtime.silentGainNode.disconnect();
     runtime.stream.getTracks().forEach((track) => track.stop());
-    await runtime.audioContext.close().catch(() => undefined);
-
-    const sampleRateHz = runtime.sampleRateHz;
+    // Never reset a newer session when an old AudioContext finishes closing.
     setDurationMs(0);
+    await runtime.audioContext.close().catch(() => undefined);
+    const sampleRateHz = runtime.sampleRateHz;
 
     return {
       chunks: runtime.chunks,
@@ -329,12 +329,13 @@ export function useVoiceRecorder() {
     liveRef.current?.cancel();
     liveRef.current = null;
     setLiveText(null);
-    await teardownRuntime();
+    const closing = teardownRuntime();
     waveformLevelsRef.current = [];
     waveformLastEmitAtRef.current = 0;
     // Cancelling with nothing recorded (every thread switch) must not hand the host a
     // fresh empty array to re-render for.
     setWaveformLevels((current) => (current.length === 0 ? current : []));
+    await closing;
   }, [teardownRuntime]);
 
   useEffect(
@@ -379,6 +380,15 @@ async function* readTranscriptionClips(
     TARGET_SAMPLE_RATE,
     SERVER_VOICE_TRANSCRIPTION_MAX_CLIP_DURATION_MS,
   )) {
+    // A silent chunk at a two-minute boundary can return "no speech" and
+    // discard earlier successful chunks. Only skip exact digital silence.
+    if (
+      clip !== wav &&
+      !new Int16Array(clip.bytes, clip.bytes.byteLength - clip.sampleCount * 2).some(
+        (sample) => sample !== 0,
+      )
+    )
+      continue;
     yield {
       audioBase64: await blobToBase64(new Blob([clip.bytes], { type: "audio/wav" })),
       mimeType: "audio/wav",

@@ -69,6 +69,15 @@ describe("resolveHexEngine", () => {
     expect(resolution.executable).toBe(executable);
   });
 
+  it("skips directories and non-executables shadowing the helper on PATH", () => {
+    const early = join(root, "early");
+    mkdirSync(early);
+    mkdirSync(join(early, "hex"));
+    const executable = fakeExecutable("hex", "#!/bin/sh\nexit 0\n");
+    const resolution = resolveHexEngine({ env: { PATH: early + ":" + root }, platform: "linux" });
+    expect(resolution.executable).toBe(executable);
+  });
+
   it("reports a configured but non-executable path instead of claiming readiness", () => {
     const path = join(root, "hex");
     writeFileSync(path, "not a program", "utf8");
@@ -93,6 +102,19 @@ describe("probeHexEngine", () => {
     const probe = await probeHexEngine([executable, "service", "--embedded"]);
     expect(probe.ok).toBe(true);
     expect(probe.version).toBe("3.6.1");
+  });
+
+  it("drains noisy version checks and stops hung probes", async () => {
+    const noisy = fakeExecutable(
+      "noisy",
+      "#!/bin/sh\ndd if=/dev/zero bs=65536 count=20 >&2 2>/dev/null\necho 'hex 3.8.1'\n",
+    );
+    expect((await probeHexEngine([noisy])).ok).toBe(true);
+    const stuck = fakeExecutable("stuck", "#!/bin/sh\nexec sleep 60\n");
+    await expect(probeHexEngine([stuck], { timeoutMs: 50 })).resolves.toMatchObject({
+      ok: false,
+      detail: "hex --version timed out",
+    });
   });
 
   it("treats a helper that exits non-zero as unavailable", async () => {

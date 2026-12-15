@@ -4524,13 +4524,21 @@ export default function ChatView({
       window.desktopBridge?.onGlobalDictationCommand?.(({ action }) => {
         if (
           action !== "composer" ||
+          !isFocusedPane ||
+          !shouldRenderChatPaneContent ||
+          settings.voice?.engine !== "on-device" ||
           !document.hasFocus() ||
           document.querySelector('[role="dialog"], [role="alertdialog"]')
         )
           return;
         toggleComposerVoiceRecording();
       }),
-    [toggleComposerVoiceRecording],
+    [
+      isFocusedPane,
+      shouldRenderChatPaneContent,
+      settings.voice?.engine,
+      toggleComposerVoiceRecording,
+    ],
   );
 
   // --- Composer attachment entry points -------------------------------------

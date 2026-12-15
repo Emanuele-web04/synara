@@ -1,5 +1,6 @@
 import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { app } from "electron";
 import { registerGlobalDictation } from "./globalDictation";
 import { DESKTOP_IPC_CHANNELS } from "./ipcChannels";
 
@@ -109,5 +110,21 @@ it("waits for the external indicator, rejects stale previews and never inserts a
   expect(invoke(report, { id, phase: "recording", preview: "too late" })).toBe(false);
   expect(invoke(report, { id, phase: "done", text: "final" })).toBe(true);
   expect(addon.endDictation).toHaveBeenCalledWith("final");
+  expect(state.keys.has("Escape")).toBe(false);
+});
+
+it("keeps copy fallback after a return to Synara even if focus leaves again before decoding finishes", () => {
+  const { sender, addon, invoke } = setup();
+  invoke(setEnabled, true);
+  state.keys.get("Control+Option+D")!();
+  state.visible();
+  const { id } = sender.send.mock.calls[0]![1];
+  invoke(report, { id, phase: "recording" });
+  state.focus.mockReturnValue({ webContents: sender });
+  app.emit("browser-window-focus");
+  expect(sender.send).toHaveBeenLastCalledWith(expect.anything(), { id, action: "stop" });
+  state.focus.mockReturnValue(null);
+  expect(invoke(report, { id, phase: "done", text: "do not paste" })).toBe(false);
+  expect(addon.endDictation).toHaveBeenCalledWith(undefined);
   expect(state.keys.has("Escape")).toBe(false);
 });

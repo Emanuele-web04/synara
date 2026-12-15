@@ -18,7 +18,6 @@ export async function decodeLocalVoice(wav: EncodedVoiceRecordingWav, signal: Ab
     new Uint8Array(wav.bytes),
     signal,
   );
-  if (result.engine !== "on-device") throw new Error("Unexpected transcription engine");
   return result.text;
 }
 
@@ -71,6 +70,9 @@ async function uploadVoiceBytes(
           ? "The voice transcription service returned an invalid response. Please try again."
           : `Voice transcription failed with status ${response.status}.`;
     throw new Error(message);
+  }
+  if (input.onDeviceOnly && payload.engine !== "on-device") {
+    throw new Error("Unexpected transcription engine");
   }
   return payload;
 }
