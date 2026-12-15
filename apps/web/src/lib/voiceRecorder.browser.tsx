@@ -60,6 +60,13 @@ describe("useVoiceRecorder", () => {
   });
 
   it.each([
+    {
+      length: "sub-PCM silence",
+      firstLevel: 0.000001,
+      tail: 0,
+      firstFrameSamples: 2048,
+      expectedClipSamples: [],
+    },
     { length: "short", tail: 0, firstFrameSamples: 2_048, expectedClipSamples: [4_096] },
     {
       length: "long",
@@ -75,7 +82,7 @@ describe("useVoiceRecorder", () => {
     },
   ])(
     "keeps $length recording audio after warm-up within the clip limit",
-    async ({ firstFrameSamples, expectedClipSamples, tail = 0 }) => {
+    async ({ firstLevel = 0.25, firstFrameSamples, expectedClipSamples, tail = 0 }) => {
       let processor!: { onaudioprocess: ((event: unknown) => void) | null };
 
       class FakeAudioContext {
@@ -120,7 +127,7 @@ describe("useVoiceRecorder", () => {
       expect(hook.result.current.hasAudioSignal).toBe(false);
       expect(hook.result.current.waveformLevels).toEqual([]);
 
-      frame(0.25, firstFrameSamples);
+      frame(firstLevel, firstFrameSamples);
       await vi.waitFor(() => expect(hook.result.current.hasAudioSignal).toBe(true));
       frame(tail);
 
@@ -141,6 +148,8 @@ describe("useVoiceRecorder", () => {
         expect(clip.durationMs).toBe(Math.round((expectedClipSamples[index]! * 1_000) / 24_000));
         expect(clip.durationMs).toBeLessThanOrEqual(120_000);
       }
+      // A silent clip skips FileReader, so Stop may settle before React commits.
+      await hook.rerender();
       expect(hook.result.current.hasAudioSignal).toBe(false);
 
       await hook.unmount();

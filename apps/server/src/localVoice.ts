@@ -17,7 +17,6 @@ import {
   findHexModel,
   recommendHexModel,
   resolveHexLanguage,
-  type VocabularyEntry,
   type LocalVoiceStatus,
 } from "@synara/hex-stt";
 
@@ -35,6 +34,21 @@ export interface LocalVoiceEngineOverrides {
 let processEngine: LocalTranscription | null = null;
 let processStateDirectory: string | null = null;
 let processEnginePath: string | null = null;
+let retiring: Promise<void> | null = null;
+let shutdownGeneration = 0;
+let downloadCancellation = 0;
+
+function retireEngine(): Promise<void> {
+  if (retiring) return retiring;
+  if (!processEngine) return Promise.resolve();
+  retiring = processEngine.close().then(() => {
+    processEngine = null;
+    processStateDirectory = null;
+    processEnginePath = null;
+    retiring = null;
+  });
+  return retiring;
+}
 
 function defaultEngine(stateDirectory: string, settings: VoiceSettings): LocalTranscription {
   return new LocalTranscription({
@@ -45,21 +59,27 @@ function defaultEngine(stateDirectory: string, settings: VoiceSettings): LocalTr
 }
 
 /** One helper per server process, shared by the HTTP and WebSocket paths. */
-export function getLocalVoiceEngine(
+export async function getLocalVoiceEngine(
   stateDirectory: string,
   settings: VoiceSettings,
   overrides: LocalVoiceEngineOverrides = {},
-): LocalTranscription {
+): Promise<LocalTranscription> {
   if (overrides.createEngine) {
     return overrides.createEngine(stateDirectory, settings);
   }
   const enginePath = settings.enginePath.trim() || null;
-  if (
-    processEngine === null ||
-    processStateDirectory !== stateDirectory ||
-    processEnginePath !== enginePath
+  const generation = shutdownGeneration;
+  // A concurrent request may have selected a different helper during teardown.
+  while (
+    retiring ||
+    (processEngine &&
+      (processStateDirectory !== stateDirectory || processEnginePath !== enginePath))
   ) {
-    void processEngine?.close();
+    await retireEngine();
+    if (generation !== shutdownGeneration)
+      throw new LocalVoiceUnavailableError("Local dictation is shut down.");
+  }
+  if (!processEngine) {
     processEngine = defaultEngine(stateDirectory, settings);
     processStateDirectory = stateDirectory;
     processEnginePath = enginePath;
@@ -67,31 +87,14 @@ export function getLocalVoiceEngine(
   return processEngine;
 }
 
-export function resetLocalVoiceEngineForTest(): void {
-  void closeLocalVoiceEngine();
-}
-
 export async function closeLocalVoiceEngine(): Promise<void> {
-  const engine = processEngine;
-  const download = activeDownload;
-  download?.controller.abort();
-  processEngine = null;
-  processStateDirectory = null;
-  processEnginePath = null;
-  await Promise.all([download?.finished, engine?.close()]);
+  shutdownGeneration++;
+  cancelLocalVoiceModelDownload();
+  await Promise.all([activeDownload?.finished, retireEngine()]);
 }
 
 function voiceSettingsOf(settings: { readonly voice?: VoiceSettings | undefined }): VoiceSettings {
   return settings.voice ?? DEFAULT_SERVER_SETTINGS.voice;
-}
-
-export function toVocabularyEntries(settings: VoiceSettings): readonly VocabularyEntry[] {
-  return settings.vocabulary
-    .map((entry) => ({
-      term: entry.term.trim(),
-      soundsLike: entry.soundsLike.map((value) => value.trim()).filter((value) => value.length > 0),
-    }))
-    .filter((entry) => entry.term.length > 0);
 }
 
 /** The selected model and the language the engine should be told about. */
@@ -124,12 +127,12 @@ export async function prewarmLocalVoice(input: {
 }): Promise<{ ready: boolean }> {
   const voice = input.settings.voice;
   if (voice.engine !== "on-device") return { ready: false };
-  const engine = getLocalVoiceEngine(input.stateDirectory, voice, input.overrides);
+  const engine = await getLocalVoiceEngine(input.stateDirectory, voice, input.overrides);
   const { selected } = await voiceStatusForSettings(engine, voice);
   input.signal.throwIfAborted();
   await engine.prewarm({
     ...selected,
-    vocabulary: toVocabularyEntries(voice),
+    vocabulary: voice.vocabulary,
     vocabularyBoost: voice.vocabularyBoost,
     signal: input.signal,
   });
@@ -152,7 +155,7 @@ export async function resolveVoiceTranscriptionMode(input: {
   if (voice.engine === "cloud") {
     return { mode: "cloud", reason: null };
   }
-  const engine = getLocalVoiceEngine(input.stateDirectory, voice, input.overrides);
+  const engine = await getLocalVoiceEngine(input.stateDirectory, voice, input.overrides);
   const status = await voiceStatusForSettings(engine, voice);
   return resolveVoiceModeFromStatus(voice, status);
 }
@@ -295,14 +298,14 @@ export async function transcribeVoiceLocally(input: {
   // missing helper, a bad state directory): on-device must not leak a clip
   // because of an error nobody anticipated.
   try {
-    const engine = getLocalVoiceEngine(input.stateDirectory, voice, input.overrides);
+    const engine = await getLocalVoiceEngine(input.stateDirectory, voice, input.overrides);
     const selection = voice.model.trim()
       ? resolveLocalVoiceSelection(voice)
       : (await voiceStatusForSettings(engine, voice)).selected;
     const text = await engine.transcribe(input.wav, {
       model: selection.model,
       language: selection.language,
-      vocabulary: toVocabularyEntries(voice),
+      vocabulary: voice.vocabulary,
       vocabularyBoost: voice.vocabularyBoost,
       ...(input.signal ? { signal: input.signal } : {}),
     });
@@ -312,14 +315,21 @@ export async function transcribeVoiceLocally(input: {
       result: { text, engine: "on-device", durationMs: Date.now() - startedAt },
     };
   } catch (error) {
-    const rawCode = isLocalTranscriptionError(error)
-      ? error.code
-      : (error as { readonly code?: unknown } | null)?.code;
-    code = input.signal?.aborted
-      ? "cancelled"
-      : typeof rawCode === "string" && rawCode.length > 0
-        ? rawCode
-        : "unknown";
+    // Cancellation and contention never authorize an upload. Do not pass
+    // arbitrary helper or filesystem error strings into the cloud response.
+    const rawCode = (error as { readonly code?: unknown } | null)?.code;
+    if (
+      input.signal?.aborted ||
+      rawCode === "cancelled" ||
+      rawCode === "ABORT_ERR" ||
+      (error instanceof Error && error.name === "AbortError")
+    ) {
+      code = "cancelled";
+    } else if (rawCode === "busy" || rawCode === "shutdown-failed") {
+      code = "busy";
+    } else if (isLocalTranscriptionError(error)) {
+      code = error.code;
+    }
   }
   if (voice.engine !== "auto-with-cloud-fallback" || code === "cancelled" || code === "busy") {
     throw new LocalVoiceUnavailableError(describeLocalFailure(code));
@@ -333,7 +343,7 @@ export async function getLocalVoiceStatus(input: {
   readonly overrides?: LocalVoiceEngineOverrides;
 }): Promise<ServerLocalVoiceStatus> {
   const voice = voiceSettingsOf(input.settings);
-  const engine = getLocalVoiceEngine(input.stateDirectory, voice, input.overrides);
+  const engine = await getLocalVoiceEngine(input.stateDirectory, voice, input.overrides);
   const status = await voiceStatusForSettings(engine, voice);
   const mode = resolveVoiceModeFromStatus(voice, status);
   return {
@@ -378,7 +388,10 @@ export async function startLocalVoiceModelDownload(input: {
   readonly overrides?: LocalVoiceEngineOverrides;
 }): Promise<{ readonly started: boolean; readonly model: string }> {
   const voice = voiceSettingsOf(input.settings);
-  const engine = getLocalVoiceEngine(input.stateDirectory, voice, input.overrides);
+  const cancellation = downloadCancellation;
+  const engine = await getLocalVoiceEngine(input.stateDirectory, voice, input.overrides);
+  if (cancellation !== downloadCancellation)
+    throw new LocalVoiceUnavailableError(describeLocalFailure("cancelled"));
   const requested = input.model?.trim() || voice.model.trim();
   const prior = activeDownload;
   if (
@@ -401,7 +414,7 @@ export async function startLocalVoiceModelDownload(input: {
     await engine.prepare({
       model,
       language: resolveHexLanguage(findHexModel(model), voice.language),
-      vocabulary: toVocabularyEntries(voice),
+      vocabulary: voice.vocabulary,
       vocabularyBoost: voice.vocabularyBoost,
       signal: controller.signal,
     });
@@ -417,5 +430,6 @@ export async function startLocalVoiceModelDownload(input: {
 }
 
 export function cancelLocalVoiceModelDownload(): void {
+  downloadCancellation++;
   activeDownload?.controller.abort();
 }

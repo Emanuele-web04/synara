@@ -109,7 +109,7 @@ export function useVoiceRecorder() {
     runtime.stream.getTracks().forEach((track) => track.stop());
     // Never reset a newer session when an old AudioContext finishes closing.
     setDurationMs(0);
-    await runtime.audioContext.close().catch(() => undefined);
+    void runtime.audioContext.close().catch(() => undefined);
     const sampleRateHz = runtime.sampleRateHz;
 
     return {
@@ -191,11 +191,7 @@ export function useVoiceRecorder() {
         const live = local
           ? createLiveDictation(
               runtime.sampleRateHz,
-              async (wav, signal) => {
-                if (local.canDecode && !local.canDecode())
-                  throw new Error("Local host unavailable");
-                return decodeLocalVoice(wav, signal);
-              },
+              decodeLocalVoice,
               (text) => {
                 showingWords = true;
                 setLiveText(text);
@@ -383,7 +379,6 @@ async function* readTranscriptionClips(
     // A silent chunk at a two-minute boundary can return "no speech" and
     // discard earlier successful chunks. Only skip exact digital silence.
     if (
-      clip !== wav &&
       !new Int16Array(clip.bytes, clip.bytes.byteLength - clip.sampleCount * 2).some(
         (sample) => sample !== 0,
       )

@@ -13,6 +13,8 @@ import {
   LocalVoiceUnavailableError,
   cancelLocalVoiceModelDownload,
   getLocalVoiceStatus,
+  getLocalVoiceEngine,
+  closeLocalVoiceEngine,
   prewarmLocalVoice,
   resolveVoiceTranscriptionMode,
   routeVoiceTranscription,
@@ -200,6 +202,24 @@ describe("transcribeVoiceLocally", () => {
         vocabulary: [{ term: "OpenCode", soundsLike: ["open code"] }],
         vocabularyBoost: "strong",
       }),
+    );
+  });
+
+  it("does not forward untrusted error codes or upload a cancelled recording", async () => {
+    const run = (error: Error) =>
+      transcribeVoiceLocally({
+        wav: new Uint8Array(96),
+        stateDirectory,
+        settings: { voice: voiceSettings() },
+        overrides: overrides(fakeEngine({ error }).engine),
+      });
+    await expect(run(Object.assign(new Error(), { code: "private filename" }))).resolves.toEqual({
+      outcome: "fallback",
+      reason: "on-device-unknown",
+    });
+    await expect(run(new DOMException("cancelled", "AbortError"))).rejects.toThrow("cancelled");
+    await expect(run(Object.assign(new Error(), { code: "ABORT_ERR" }))).rejects.toThrow(
+      "cancelled",
     );
   });
 
@@ -432,6 +452,43 @@ describe("transport routing", () => {
 });
 
 describe("model downloads", () => {
+  it("waits for an old engine to exit before resolving concurrent replacements", async () => {
+    const first = await getLocalVoiceEngine(stateDirectory, voiceSettings());
+    let release!: () => void;
+    const exit = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const close = vi.spyOn(first, "close").mockReturnValue(exit);
+    try {
+      const changed = voiceSettings({ enginePath: "/different/hex" });
+      const ready = vi.fn();
+      const second = getLocalVoiceEngine(stateDirectory, changed);
+      const third = getLocalVoiceEngine(stateDirectory, changed);
+      void second.then(ready);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(ready).not.toHaveBeenCalled();
+      release();
+      expect(await second).toBe(await third);
+      expect(await second).not.toBe(first);
+      expect(close).toHaveBeenCalledOnce();
+    } finally {
+      release();
+      close.mockRestore();
+      await closeLocalVoiceEngine();
+    }
+  });
+
+  it("honors cancellation during engine selection", async () => {
+    const { engine, prepare } = fakeEngine({});
+    const download = startLocalVoiceModelDownload({
+      stateDirectory,
+      settings: { voice: voiceSettings() },
+      overrides: overrides(engine),
+    });
+    cancelLocalVoiceModelDownload();
+    await expect(download).rejects.toThrow("cancelled");
+    expect(prepare).not.toHaveBeenCalled();
+  });
   it("restarts the same model download when the local engine is replaced", async () => {
     let finish!: () => void;
     const stopped = new Promise<void>((resolve) => {

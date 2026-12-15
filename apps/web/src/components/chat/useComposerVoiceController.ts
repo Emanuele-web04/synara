@@ -4,12 +4,12 @@
 // Depends on: useVoiceRecorder, ChatView voice helper logic, and the native API voice endpoint.
 
 import {
-  DEFAULT_VOICE_ENGINE_MODE,
+  DEFAULT_SERVER_SETTINGS,
   type ProviderInstanceId,
   type ProviderKind,
   type ServerProviderStatus,
   type ThreadId,
-  type VoiceEngineMode,
+  type VoiceSettings,
 } from "@synara/contracts";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
@@ -53,8 +53,7 @@ export interface UseComposerVoiceControllerOptions {
   selectedProviderInstanceId: ProviderInstanceId;
   voiceProviderInstanceId: ProviderInstanceId;
   activeProviderStatus: ServerProviderStatus | null;
-  voiceModel?: string | undefined;
-  voiceEngine?: VoiceEngineMode | undefined;
+  voice?: VoiceSettings | undefined;
   pendingUserInputCount: number;
   onTranscriptReady: (transcript: string) => void;
   refreshVoiceStatus: RefreshProviderStatusesNow;
@@ -105,7 +104,7 @@ export function useComposerVoiceController(
     selectedProviderInstanceId,
     voiceProviderInstanceId,
     activeProviderStatus,
-    voiceEngine = DEFAULT_VOICE_ENGINE_MODE,
+    voice = DEFAULT_SERVER_SETTINGS.voice,
     pendingUserInputCount,
     onTranscriptReady,
     refreshVoiceStatus,
@@ -113,12 +112,13 @@ export function useComposerVoiceController(
     failureCopy: failureCopyOverrides,
     onGuardWarning,
   } = options;
+  const voiceEngine = voice.engine;
   const actionArmDelayMs = actionArmDelayMsProp ?? 0;
   // On-device dictation needs no provider session, so its readiness is what
   // gates the composer when the host has a model installed.
   const [dictation] = useDictationPreferences();
   const preparingModel = useLocalVoiceStatusSync(voiceEngine !== "cloud");
-  const onDeviceReady = useOnDeviceDictationReady(options.voiceModel?.trim());
+  const onDeviceReady = useOnDeviceDictationReady(voice.model?.trim());
   const localVoiceReady = voiceEngine !== "cloud" && onDeviceReady;
   const cloudVoiceAllowed = voiceEngine !== "on-device";
   const {
@@ -136,7 +136,19 @@ export function useComposerVoiceController(
   const [setupThreadId, setSetupThreadId] = useState<ThreadId | null>(null);
   const voiceTranscriptionRequestIdRef = useRef(0);
   const submissionRef = useRef<AbortController | null>(null);
+  const startupRef = useRef<symbol | null>(null);
+  const previewSettings = useRef<VoiceSettings | null>(null);
+  // A status refresh can briefly clear readiness. Keep the original audio,
+  // but never stitch together previews from different decoder settings.
+  useLayoutEffect(() => {
+    const original = previewSettings.current;
+    if (original && original !== voice && JSON.stringify(original) !== JSON.stringify(voice)) {
+      previewSettings.current = null;
+    }
+  }, [voice]);
   function invalidateSubmission() {
+    startupRef.current = null;
+    previewSettings.current = null;
     voiceTranscriptionRequestIdRef.current += 1;
     submissionRef.current?.abort();
     submissionRef.current = null;
@@ -198,7 +210,7 @@ export function useComposerVoiceController(
   );
 
   useEffect(() => {
-    if (canStartVoiceNotes || !isVoiceRecording) {
+    if (canStartVoiceNotes || !isVoiceRecording || recordingOnDeviceOnly.current) {
       return;
     }
     onGuardWarning?.("cancelled active voice recording because voice became unavailable", {
@@ -236,7 +248,14 @@ export function useComposerVoiceController(
   };
 
   const startComposerVoiceRecording = async () => {
-    if (!activeProject || isVoiceRecording || isVoiceStarting || isVoiceTranscribing) {
+    if (
+      !activeProject ||
+      isVoiceRecording ||
+      isVoiceStarting ||
+      isVoiceTranscribing ||
+      startupRef.current ||
+      submissionRef.current
+    ) {
       return;
     }
     if (
@@ -270,18 +289,24 @@ export function useComposerVoiceController(
       return;
     }
 
+    const startup = Symbol();
+    startupRef.current = startup;
     try {
       // A setting change during capture must never widen consent for this clip.
       recordingOnDeviceOnly.current = voiceEngine === "on-device";
+      previewSettings.current = recordingOnDeviceOnly.current ? voice : null;
       await startVoiceRecording(
         voiceEngine === "on-device"
           ? {
               showWords: dictation.showWords,
-              model: options.voiceModel,
+              model: voice.model,
+              canDecode: () => previewSettings.current === voice,
               warmup: warmLocalDictation(readNativeApi()?.server),
             }
           : undefined,
       );
+      if (startupRef.current !== startup) return;
+      startupRef.current = null;
       voiceRecordingStartedAtRef.current = performance.now();
       if (cloudVoiceAllowed && !localVoiceReady) {
         const api = readNativeApi();
@@ -295,6 +320,9 @@ export function useComposerVoiceController(
           .catch(() => undefined);
       }
     } catch (error) {
+      if (startupRef.current !== startup) return;
+      startupRef.current = null;
+      previewSettings.current = null;
       if (isVoiceRecordingCancelledError(error)) {
         return;
       }
@@ -356,19 +384,9 @@ export function useComposerVoiceController(
         if (!isCurrentVoiceRequest()) {
           return false;
         }
-        if (!clips) {
-          toastManager.add({
-            type: "warning",
-            title: "No audio was captured.",
-          });
-          return false;
-        }
-        if (typeof clips === "string") {
-          onTranscriptReady(clips);
-          return true;
-        }
-        const transcript: string[] = [];
-        for await (const clip of clips) {
+        const transcript: string[] = typeof clips === "string" ? [clips] : [];
+        let announcedFallback = false;
+        for await (const clip of typeof clips === "string" ? [] : (clips ?? [])) {
           if (!isCurrentVoiceRequest()) {
             return false;
           }
@@ -387,7 +405,8 @@ export function useComposerVoiceController(
           if (!isCurrentVoiceRequest()) {
             return false;
           }
-          if (result.fallbackReason) {
+          if (result.fallbackReason && !announcedFallback) {
+            announcedFallback = true;
             toastManager.add({
               type: "warning",
               title: "Transcribed with ChatGPT",
@@ -400,7 +419,13 @@ export function useComposerVoiceController(
         if (!isCurrentVoiceRequest()) {
           return false;
         }
-        onTranscriptReady(joinDictationPieces(transcript));
+        const text = joinDictationPieces(transcript);
+        // Enter can submit the entire existing draft on success.
+        if (!text) {
+          toastManager.add({ type: "warning", title: "No audio was captured." });
+          return false;
+        }
+        onTranscriptReady(text);
         return true;
       })
       .catch((error: unknown) => {
@@ -412,7 +437,7 @@ export function useComposerVoiceController(
           error instanceof Error
             ? sanitizeVoiceErrorMessage(error.message)
             : failureCopy.fallbackDescription;
-        const authExpired = cloudVoiceAllowed && isVoiceAuthExpiredMessage(description);
+        const authExpired = !onDeviceOnly && isVoiceAuthExpiredMessage(description);
         if (authExpired) {
           void refreshVoiceStatus();
         }
@@ -441,6 +466,7 @@ export function useComposerVoiceController(
       .finally(() => {
         if (submissionRef.current === submission) submissionRef.current = null;
         if (isCurrentVoiceRequest()) {
+          previewSettings.current = null;
           voiceRecordingStartedAtRef.current = null;
           setIsVoiceTranscribing(false);
         }

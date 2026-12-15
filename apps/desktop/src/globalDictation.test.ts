@@ -93,6 +93,33 @@ it("routes a saved shortcut to the focused composer without an external panel or
   expect(state.keys.size).toBe(0);
 });
 
+it("does not drop Command from a saved Mac shortcut", () => {
+  const { invoke } = setup();
+  expect(invoke(setEnabled, true, { key: "q", ctrlKey: true, metaKey: true, altKey: true })).toBe(
+    true,
+  );
+  expect(state.keys.has("Control+Option+Command+Q")).toBe(true);
+});
+
+it("releases Escape after a native failure and rejects malformed initial previews", () => {
+  const { sender, addon, invoke } = setup();
+  invoke(setEnabled, true);
+  const toggle = state.keys.get("Control+Option+D")!;
+  addon.beginDictation.mockImplementationOnce(() => {
+    throw new Error("unavailable");
+  });
+  toggle();
+  expect(state.keys.has("Escape")).toBe(false);
+  sender.send.mockClear();
+  toggle();
+  state.visible();
+  const { id } = sender.send.mock.calls[0]![1];
+  expect(invoke(report, { id, phase: "recording", preview: "a".repeat(513) })).toBe(false);
+  toggle();
+  expect(sender.send).toHaveBeenLastCalledWith(expect.anything(), { id, action: "cancel" });
+  expect(state.keys.has("Escape")).toBe(false);
+});
+
 it("waits for the external indicator, rejects stale previews and never inserts a partial", () => {
   const { sender, addon, invoke } = setup();
   invoke(setEnabled, true);

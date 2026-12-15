@@ -1,10 +1,19 @@
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  statSync,
+  readdirSync,
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { Transcriber } from "./vendor/hexSdk/types";
+import * as host from "./vendor/hexSdk/host";
+import type { HexHost, ModelInfo, Transcriber } from "./vendor/hexSdk/types";
 import {
   LocalTranscription,
   LocalTranscriptionError,
@@ -23,6 +32,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -210,17 +220,72 @@ describe("transcription", () => {
       { stateDirectory: root, enginePath, transcriberFactory: async () => transcriber },
       status([{}]),
     );
+    mkdirSync(local.supportDirectory, { recursive: true });
+    writeFileSync(local.settingsPath, "old");
+    chmodSync(local.settingsPath, 0o644);
     await local.transcribe(new Uint8Array(44), {
       model: "parakeet_unified_en",
       language: "en",
-      vocabulary: [{ term: "Hex", soundsLike: ["hex"] }],
+      vocabulary: [{ term: "Hex", soundsLike: ["hex", "hecs", "HECS"] }],
       vocabularyBoost: "strong",
     });
     const written = JSON.parse(
       await import("node:fs/promises").then((fs) => fs.readFile(local.settingsPath, "utf8")),
     ) as { vocabulary: unknown; vocabulary_boost: string };
-    expect(written.vocabulary).toEqual([{ term: "Hex", sounds_like: ["hex"] }]);
+    expect(written.vocabulary).toEqual([{ term: "Hex", sounds_like: ["hecs"] }]);
+    if (process.platform !== "win32") expect(statSync(local.settingsPath).mode & 0o777).toBe(0o600);
     expect(written.vocabulary_boost).toBe("strong");
+  });
+
+  it("does not launch a helper with stale settings after a failed write", async () => {
+    const factory = vi.fn();
+    const local = new StubTranscription(
+      { stateDirectory: root, enginePath, transcriberFactory: factory },
+      status([{}]),
+    );
+    mkdirSync(local.settingsPath, { recursive: true });
+    await expect(
+      local.prepare({ model: "parakeet_unified_en", language: "en" }),
+    ).rejects.toMatchObject({ code: "engine-unavailable" });
+    expect(factory).not.toHaveBeenCalled();
+    expect(readdirSync(local.supportDirectory)).toEqual(["settings.json"]);
+    await local.close();
+  });
+
+  it("keeps a failed shutdown visible and never starts a competing decoder", async () => {
+    const helper = fakeTranscriber(async () => ({ transcript: "ok", durationMs: 1 }));
+    helper.close.mockRejectedValue(new Error("still running"));
+    const factory = vi.fn(async () => helper);
+    const local = new StubTranscription(
+      { stateDirectory: root, enginePath, transcriberFactory: factory },
+      status([{}]),
+    );
+    const input = { model: "parakeet_unified_en", language: "en" };
+    await local.prepare(input);
+    await expect(local.prepare({ ...input, vocabularyBoost: "light" })).rejects.toThrow(
+      "still running",
+    );
+    await expect(local.prepare(input)).rejects.toThrow("still running");
+    await expect(local.close()).rejects.toThrow("still running");
+    expect(factory).toHaveBeenCalledOnce();
+  });
+
+  it("makes all close callers wait for the same helper exit", async () => {
+    const helper = fakeTranscriber(async () => ({ transcript: "ok", durationMs: 1 }));
+    const exit = deferred();
+    helper.close.mockReturnValue(exit.promise);
+    const local = new StubTranscription(
+      { stateDirectory: root, enginePath, transcriberFactory: async () => helper },
+      status([{}]),
+    );
+    await local.prepare({ model: "parakeet_unified_en", language: "en" });
+    const settled = vi.fn();
+    const closing = [local.close().then(settled), local.close().then(settled)];
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(settled).not.toHaveBeenCalled();
+    exit.resolve();
+    await Promise.all(closing);
+    expect(helper.close).toHaveBeenCalledOnce();
   });
 
   it("rejects a second clip while one is running instead of queueing it", async () => {
@@ -470,6 +535,46 @@ it("lets an individual clip cancel without waiting for or killing shared warm-up
     await local.close();
   }
   expect(transcriber.close).toHaveBeenCalledOnce();
+});
+
+it("refreshes an outstanding catalog query when setup finishes before its result", async () => {
+  const pending = deferred<readonly ModelInfo[]>();
+  const model: ModelInfo = {
+    id: "parakeet_unified_en",
+    name: "English",
+    installed: true,
+    verified: true,
+    managed: true,
+    downloadBytes: null,
+    languages: ["en"],
+    supportsLanguageDetection: false,
+    source: null,
+  };
+  const list = vi
+    .fn(async (): Promise<readonly ModelInfo[]> => [model])
+    .mockReturnValueOnce(pending.promise);
+  const close = vi.fn(async () => undefined);
+  vi.spyOn(host, "create").mockResolvedValue({
+    client: { models: { list } },
+    close,
+  } as unknown as HexHost);
+  const local = new LocalTranscription({
+    stateDirectory: root,
+    enginePath,
+    transcriberFactory: async () =>
+      fakeTranscriber(async () => ({ transcript: "ok", durationMs: 1 })),
+  });
+  const options = { model: model.id, language: "en" };
+  await local.ensureEngine();
+  const before = local.getStatus(options);
+  await vi.waitFor(() => expect(list).toHaveBeenCalledOnce());
+  await local.prepare(options);
+  pending.resolve([{ ...model, installed: false, verified: false }]);
+  expect((await before).models[0]?.verified).toBe(true);
+  expect((await local.getStatus(options)).models[0]?.verified).toBe(true);
+  expect(list).toHaveBeenCalledTimes(2);
+  expect(close).toHaveBeenCalledTimes(2);
+  await local.close();
 });
 
 it("shares simultaneous discovery and rejects discovery after shutdown", async () => {

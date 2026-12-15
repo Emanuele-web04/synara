@@ -63,7 +63,9 @@ to ChatGPT.
   An explicit language helps with short clips. Older helpers and unsupported
   languages keep the language-specific recommendation. If that model is
   already installed, Synara keeps it until Nano is installed or the user
-  selects a different model. A saved choice always takes precedence.
+  selects a different model. If neither recommended model is installed,
+  Synara checks for other verified models compatible with the language before
+  offering a download. A saved choice always takes precedence.
 - Model files are downloaded by Hex into
   `<stateDir>/hex/models` (macOS/Linux/Windows paths are Hex's own; Synara
   points `HEX_APPLICATION_SUPPORT_DIR` at its state directory so dictation never
@@ -141,7 +143,9 @@ vocabulary when connecting to another host.
 Vocabulary is written to `<stateDir>/hex/settings.json` before the helper
 starts, because Hex reads it once at startup and biases Parakeet through
 `transcription_bias` and Whisper/Qwen through `transcription_prompt`. Editing the
-list restarts the helper on the next clip. Enter one spelling per line, for
+list restarts the helper on the next clip. Synara replaces this file atomically
+with owner-only permissions on POSIX. If saving fails, the local decoder stops
+before it can load outdated spellings. Enter one spelling per line, for
 example `OpenCode => open code, open coat`. Synara restores matching words and
 aliases in a single pass, preferring longer matches. Nano uses these saved
 spellings after decoding. Other models also offer **Vocabulary boost** with

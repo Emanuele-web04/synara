@@ -26,7 +26,9 @@ Local changes to vendored files:
    `node:child_process.spawn` and a bare `child.kill`, per this repository's rule
    that process creation and teardown stay behind the shared platform boundary.
    On POSIX the signal is Node's direct `child.kill`; on Windows it stops the
-   owned tree through the `taskkill /T` boundary.
+   owned tree through the `taskkill /T` boundary. Startup and teardown handle
+   cancellation, failed spawns and pipe failures. Shutdown waits for exit and
+   reports helpers that remain alive after escalation.
 3. `protocol.ts` ignores unknown model IDs when listing models from newer helpers.
 4. `types.ts` recognizes `cohere_transcribe_2_nano` from Hex 3.7.0 and newer.
 5. `sdk/typescript/src/effect.ts` is omitted: the Effect API is optional in the

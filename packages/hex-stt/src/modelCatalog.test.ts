@@ -21,6 +21,18 @@ describe("recommendHexModel", () => {
     expect(recommendHexModel("UK").id).toBe("parakeet_v3");
   });
 
+  it("selects compatible verified weights from a partial helper catalog", () => {
+    const v3 = { id: "parakeet_v3", installed: true, verified: true };
+    const nano = { ...v3, id: DEFAULT_HEX_MODEL };
+    expect(recommendHexModel("", [v3]).id).toBe(v3.id);
+    expect(recommendHexModel("en", [v3, { ...nano, verified: false }]).id).toBe(v3.id);
+    expect(recommendHexModel("en", [v3, nano]).id).toBe(nano.id);
+    expect(recommendHexModel("zh", [v3, { ...nano, installed: false }]).id).toBe(nano.id);
+    expect(recommendHexModel("th", [{ ...v3, id: "qwen3_asr06_b", installed: false }]).id).toBe(
+      "qwen3_asr06_b",
+    );
+  });
+
   it("supports Chinese, Cantonese and Thai", () => {
     expect(recommendHexModel("zh").id).toBe(DEFAULT_HEX_MODEL);
     expect(recommendHexModel("yue").id).toBe("qwen3_asr06_b");

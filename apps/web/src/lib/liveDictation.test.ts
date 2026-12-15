@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { createLiveDictation, joinDictationPieces } from "./liveDictation";
 
-function fixture(showWords = true, warmup?: Promise<unknown>) {
+function fixture(showWords = true, warmup?: Promise<unknown>, canDecode = () => true) {
   const decode = vi.fn(async (_wav: { durationMs: number }, _signal: AbortSignal) => "first");
   const show = vi.fn();
-  const session = createLiveDictation(24000, decode, show, { showWords, warmup });
+  const session = createLiveDictation(24000, decode, show, { showWords, warmup, canDecode });
   const chunks: Float32Array[] = [];
   const feed = (frames: number, rms = 0.1) => {
     for (let i = 0; i < frames; i++) {
@@ -111,6 +111,27 @@ describe("live dictation", () => {
     expect(long.decode.mock.calls[0]![0].durationMs).toBeLessThanOrEqual(12000);
     expect(await long.finish()).toBeNull();
   });
+  it("ignores pending and completed previews after a decoder change", async () => {
+    let valid = true;
+    const { feed, finish, show, decode } = fixture(true, undefined, () => valid);
+    feed(9);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    feed(9);
+    valid = false;
+    expect(await finish()).toBeNull();
+    expect(decode).toHaveBeenCalledTimes(2);
+    expect(show).toHaveBeenCalledOnce();
+  });
+
+  it("releases Stop when a cancelled decoder never answers", async () => {
+    const { feed, finish, session, decode } = fixture();
+    decode.mockReturnValueOnce(new Promise(() => {}));
+    feed(9);
+    const stopping = finish();
+    session.cancel();
+    await expect(stopping).rejects.toMatchObject({ name: "AbortError" });
+  });
+
   it("falls back on failure and discards aborted results", async () => {
     const failed = fixture();
     failed.decode.mockRejectedValueOnce(new Error("busy"));

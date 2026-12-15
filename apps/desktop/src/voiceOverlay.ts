@@ -169,6 +169,7 @@ export function createVoiceOverlay(onUnavailable?: () => void, onVisible?: () =>
         current.page.once("destroyed", lost);
         current.page.once("unresponsive", lost);
         current.window.once("closed", lost);
+        current.window.once("hide", lost);
       }
       if (theme) panel.theme = theme;
       if (preview !== undefined) panel.preview = preview;

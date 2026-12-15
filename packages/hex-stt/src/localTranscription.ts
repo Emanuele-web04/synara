@@ -4,7 +4,8 @@
 // Layer: Vendored speech engine runtime
 // Exports: LocalTranscription, LocalTranscriptionError, isLocalTranscriptionError
 
-import { mkdirSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { create as createHost } from "./vendor/hexSdk/host";
@@ -139,6 +140,8 @@ const CATALOG_QUERY_TIMEOUT_MS = 15_000;
 export class LocalTranscription {
   private readonly options: LocalTranscriptionOptions;
   private transcriber: Transcriber | null = null;
+  private closingTranscriber: Promise<void> | null = null;
+  private readonly queries = new Set<Promise<readonly LocalVoiceModelStatus[]>>();
   private transcriberKey: string | null = null;
   private settingsSignature: string | null = null;
   private resolution: HexEngineResolution | null = null;
@@ -268,15 +271,33 @@ export class LocalTranscription {
     settings?: Pick<TranscribeLocalOptions, "vocabulary" | "vocabularyBoost">,
   ): Promise<readonly LocalVoiceModelStatus[]> {
     const ttl = this.options.catalogTtlMs ?? DEFAULT_CATALOG_TTL_MS;
+    signal?.throwIfAborted();
+    if (this.closed) return [];
     if (!force && this.catalog && Date.now() - this.catalog.at < ttl) {
       return this.catalog.models;
     }
-    if (this.closed || !this.resolution?.command) return [];
+    if (!this.resolution?.command) return [];
     // Share idle polls, but never let a cached or failed poll authorize a
     // download during a transcription. That check always uses a fresh host.
-    if (force || signal) return this.queryModels(force, signal, settings);
-    this.listing ??= this.queryModels(false, undefined, settings).finally(() => {
-      this.listing = null;
+    const shared = !force && !signal;
+    if (shared && this.listing) return this.listing;
+    const generation = this.catalogGeneration;
+    const query = this.queryModels(force, signal, settings).finally(() => {
+      this.queries.delete(query);
+    });
+    this.queries.add(query);
+    const result = query.then((models) => {
+      signal?.throwIfAborted();
+      if (this.closed) return [];
+      // A setup that finished during this poll invalidates the response too.
+      if (generation !== this.catalogGeneration) return this.listModels(force, signal, settings);
+      if (models.length && this.catalog?.models !== models)
+        this.catalog = { at: Date.now(), models };
+      return models;
+    });
+    if (!shared) return result;
+    this.listing = result.finally(() => {
+      if (generation === this.catalogGeneration) this.listing = null;
     });
     return this.listing;
   }
@@ -288,11 +309,10 @@ export class LocalTranscription {
   ) {
     const resolution = this.resolution;
     if (!resolution?.command) return [];
-    const generation = this.catalogGeneration;
     // Ultra is gated by the embedded helper at startup, including for catalog queries.
     // This is Synara's isolated settings file, never the standalone Hex installation.
     if (!this.settingsSignature && !this.preparing) {
-      const vocabulary = settings?.vocabulary ?? [];
+      const vocabulary = normalizeVocabulary(settings?.vocabulary ?? []);
       const boost = settings?.vocabularyBoost ?? "normal";
       this.writeSettings(vocabulary, boost);
       this.settingsSignature = vocabularySignature(vocabulary, boost);
@@ -326,12 +346,12 @@ export class LocalTranscription {
         realtime: findHexModel(model.id)?.realtime ?? null,
       }));
       querySignal.throwIfAborted();
-      if (generation === this.catalogGeneration) this.catalog = { at: Date.now(), models };
       return models;
-    } catch {
+    } catch (error) {
+      if ((error as { code?: unknown } | null)?.code === "shutdown-failed") throw error;
       return force ? [] : (this.catalog?.models ?? []);
     } finally {
-      await host?.close().catch(() => undefined);
+      await host?.close();
     }
   }
 
@@ -381,7 +401,7 @@ export class LocalTranscription {
         await this.ensureTranscriber({
           model: info.id,
           language,
-          vocabulary: input.vocabulary ?? [],
+          vocabulary: normalizeVocabulary(input.vocabulary ?? []),
           vocabularyBoost: input.vocabularyBoost ?? "normal",
           signal,
           onProgress: (progress) => {
@@ -409,6 +429,7 @@ export class LocalTranscription {
       // Cancellation and failed verification can change files too. An older
       // status poll must not repopulate the cache after setup completes.
       this.catalogGeneration++;
+      this.listing = null;
       this.catalog = null;
       this.preparing = null;
     });
@@ -483,7 +504,7 @@ export class LocalTranscription {
       );
     }
     const language = resolveHexLanguage(info, options.language);
-    const vocabulary = options.vocabulary ?? [];
+    const vocabulary = normalizeVocabulary(options.vocabulary ?? []);
     const vocabularyBoost = options.vocabularyBoost ?? "normal";
     const controller = new AbortController();
     let finish!: () => void;
@@ -532,7 +553,7 @@ export class LocalTranscription {
       }
       return vocabularyBoost === "off" && info.id !== DEFAULT_HEX_MODEL
         ? text
-        : applyVocabularySpellings(text, normalizeVocabulary(vocabulary));
+        : applyVocabularySpellings(text, vocabulary);
     } catch (error) {
       if (signal.aborted || (error as { code?: unknown } | null)?.code === "cancelled") {
         await this.closeTranscriber();
@@ -575,9 +596,11 @@ export class LocalTranscription {
     await Promise.all([
       this.cancel(),
       this.checking,
-      this.listing,
+      ...this.queries,
       preparing?.finished.catch(() => undefined),
     ]);
+    // A preparation or cancelled transcription may have raced shutdown.
+    await this.closeTranscriber();
   }
 
   private toTranscriptionError(error: unknown): LocalTranscriptionError {
@@ -655,35 +678,51 @@ export class LocalTranscription {
             : {}),
           ...(this.options.fetch ? { fetch: this.options.fetch } : {}),
         });
+    this.transcriber = transcriber;
     if (this.closed || input.signal?.aborted) {
-      await transcriber.close();
+      await this.closeTranscriber();
       input.signal?.throwIfAborted();
       throw new LocalTranscriptionError("engine-unavailable", "Local dictation is shut down.");
     }
-    this.transcriber = transcriber;
     this.transcriberKey = key;
     return transcriber;
   }
 
   private async closeTranscriber(): Promise<void> {
+    if (this.closingTranscriber) return this.closingTranscriber;
     const transcriber = this.transcriber;
-    this.transcriber = null;
+    if (!transcriber) return;
+    // A failed shutdown must never authorize a second native decoder.
     this.transcriberKey = null;
-    if (transcriber) {
-      await transcriber.close().catch(() => undefined);
-    }
+    this.closingTranscriber = transcriber.close().then(() => {
+      this.transcriber = null;
+      this.closingTranscriber = null;
+    });
+    return this.closingTranscriber;
   }
 
   private writeSettings(vocabulary: readonly VocabularyEntry[], boost: VocabularyBoost): void {
+    const temporary = this.settingsPath + "." + randomUUID();
     try {
-      mkdirSync(this.supportDirectory, { recursive: true });
+      mkdirSync(this.supportDirectory, { recursive: true, mode: 0o700 });
       writeFileSync(
-        this.settingsPath,
+        temporary,
         `${JSON.stringify(hexVocabularyDocument({ vocabulary, boost }), null, 2)}\n`,
-        { encoding: "utf8", mode: 0o600 },
+        { encoding: "utf8", mode: 0o600, flag: "wx" },
       );
-    } catch {
-      // A read-only home still transcribes; it just loses the vocabulary bias.
+      renameSync(temporary, this.settingsPath);
+    } catch (cause) {
+      try {
+        rmSync(temporary, { force: true });
+      } catch {
+        // Preserve the original write failure.
+      }
+      // Never start using a stale vocabulary after a failed edit or deletion.
+      throw new LocalTranscriptionError(
+        "engine-unavailable",
+        "Could not save local dictation settings.",
+        { cause },
+      );
     }
   }
 }

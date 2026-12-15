@@ -76,6 +76,7 @@ export function createLiveDictation(
   show: (text: string) => void,
   options: {
     readonly showWords: boolean;
+    readonly canDecode?: () => boolean;
     readonly warmup?: Promise<unknown> | undefined;
     readonly model?: string | undefined;
   } = {
@@ -84,6 +85,16 @@ export function createLiveDictation(
 ) {
   const controller = new AbortController();
   const { signal } = controller;
+  const canDecode = () => !signal.aborted && (options.canDecode?.() ?? true);
+  // A transport may ignore cancellation. Stop must still settle on Escape.
+  async function waitForDecode<T>(task: Promise<T>): Promise<T> {
+    signal.throwIfAborted();
+    return new Promise<T>((resolve, reject) => {
+      const abort = () => reject(signal.reason);
+      signal.addEventListener("abort", abort, { once: true });
+      void task.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
+    });
+  }
   // Whisper can take seconds even on short clips. Prefer complete phrases
   // there, and skip speculative updates entirely when the user wants bars.
   const interval = !options.showWords
@@ -127,7 +138,7 @@ export function createLiveDictation(
     nextPreview = samples + interval * sampleRate;
     pending = decode(wav, signal)
       .then((value) => {
-        if (signal.aborted) return;
+        if (!canDecode()) return;
         const text = value.trim();
         // A very short first preview can be empty. Allow the next snapshot
         // to include more speech, without retrying a broken decoder forever.
@@ -160,7 +171,7 @@ export function createLiveDictation(
 
   return {
     push(chunks: readonly Float32Array[]) {
-      if (signal.aborted || stopped || misses >= 2) return;
+      if (stopped || signal.aborted || misses >= 2) return;
       const block = chunks[chunks.length - 1]!;
       samples += block.length;
       const { speech, quiet } = measure(block);
@@ -183,6 +194,7 @@ export function createLiveDictation(
       }
       const pause = heardSpeech && quietSamples >= PAUSE_SECONDS * sampleRate;
       if (loading || pending || !heardSpeech || (!pause && samples < nextPreview)) return;
+      if (!canDecode()) return;
       if (pause) {
         heardSpeech = false;
         // A preview can finish while the pause is being confirmed. If only
@@ -201,9 +213,9 @@ export function createLiveDictation(
     },
     async finish(chunks: readonly Float32Array[]): Promise<string | null> {
       stopped = true;
-      await pending;
+      if (pending) await waitForDecode(pending);
       signal.throwIfAborted();
-      if (misses || !last) return null;
+      if (!canDecode() || misses || !last) return null;
       if (last.end === chunks.length || lastSound <= last.end) return last.text;
       if (!committed) return null;
       // Keep every frame received during inference. An ambiguous or long
@@ -211,9 +223,9 @@ export function createLiveDictation(
       if (!heardSpeech || samples - committedSamples > windowSize) return null;
       const wav = encodeVoiceRecordingWav(chunks.slice(start), sampleRate, DICTATION_SAMPLE_RATE);
       if (!wav || wav.sampleCount > WINDOW_SECONDS * DICTATION_SAMPLE_RATE) return null;
-      const text = await decode(wav, signal).catch(() => "");
+      const text = await waitForDecode(decode(wav, signal).catch(() => ""));
       signal.throwIfAborted();
-      return text.trim() ? joinDictationPieces([committed, text]) : null;
+      return canDecode() && text.trim() ? joinDictationPieces([committed, text]) : null;
     },
   };
 }

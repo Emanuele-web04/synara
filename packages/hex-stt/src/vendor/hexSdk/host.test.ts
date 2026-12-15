@@ -59,6 +59,28 @@ afterEach(() => {
 });
 
 describe("HEX helper teardown", () => {
+  it("preserves spawn errors when there is no child to reap", async () => {
+    const child = new FakeHelper();
+    Object.defineProperty(child, "pid", { value: undefined });
+    spawnProcess.mockImplementationOnce(() => {
+      queueMicrotask(() => child.emit("error", new Error("ENOENT")));
+      return child;
+    });
+    await expect(startHost({ command: ["/missing/hex"] })).rejects.toMatchObject({
+      code: "startup-failed",
+    });
+    expect(child.stdin.end).not.toHaveBeenCalled();
+    expect(signalOwnedChildProcess).not.toHaveBeenCalled();
+  });
+
+  it("treats a broken control pipe as a lost service", async () => {
+    const { child, host } = await startTestHost();
+    child.stdin.emit("error", new Error("EPIPE"));
+    child.exit();
+    await host.close();
+    expect(signalOwnedChildProcess).not.toHaveBeenCalled();
+  });
+
   it("stops the owned helper through the shared boundary and waits for its exit", async () => {
     const { child, host } = await startTestHost();
 

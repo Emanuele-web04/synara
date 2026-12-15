@@ -11,9 +11,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppSettings, AppSettingsBinding } from "~/appSettings";
 import { DictationSettingsSection } from "./DictationSettingsSection";
 
+const host = vi.hoisted(() => ({ status: null as unknown }));
 vi.mock("~/hooks/useLocalVoiceDictation", () => ({
   useLocalVoiceDictation: () => ({
-    status: null,
+    status: host.status,
     startDownload: vi.fn(),
     cancelDownload: vi.fn(),
     isStartingDownload: false,
@@ -46,11 +47,26 @@ function render(voice: Partial<VoiceSettings> = {}) {
 
 describe("DictationSettingsSection vocabulary", () => {
   beforeEach(() => {
+    host.status = null;
     vi.stubGlobal("window", {});
   });
 
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it("only displays a failed download for the affected model", () => {
+    host.status = {
+      available: true,
+      verified: true,
+      selected: { model: "parakeet_v3" },
+      models: [],
+      download: { state: "failed", model: "parakeet_v3", message: "network unreachable" },
+    };
+    expect(render().markup).toContain("network unreachable");
+    expect(render({ model: "cohere_transcribe_2_nano" }).markup).not.toContain(
+      "network unreachable",
+    );
   });
 
   it("shows the saved boost strength", () => {

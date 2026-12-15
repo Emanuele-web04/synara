@@ -1,6 +1,6 @@
 // The primary desktop renderer owns capture. Electron owns the shortcut and
 // verifies the original destination before inserting the transcript.
-import { useEffect, useRef } from "react";
+import { useEffect, useEffectEvent, useRef } from "react";
 
 import { joinDictationPieces, warmLocalDictation } from "~/lib/liveDictation";
 import { useDictationPreferences } from "~/hooks/useDictationPreferences";
@@ -12,7 +12,9 @@ import { requestVoiceTranscriptionUpload } from "~/lib/voiceUpload";
 import { toastManager } from "./ui/toast";
 
 function isLocalDesktopHost() {
-  const url = new URL(window.desktopBridge?.getWsUrl() ?? "");
+  const address = window.desktopBridge?.getWsUrl();
+  if (!address || !URL.canParse(address)) return false;
+  const url = new URL(address);
   return (
     readExecutionContext()?.remote === null &&
     ["ws:", "wss:"].includes(url.protocol) &&
@@ -54,6 +56,10 @@ export default function GlobalDictationBridge({
   const { liveText, startRecording, stopRecording, cancelRecording, waveformLevels } =
     useVoiceRecorder();
   const recordingId = useRef<string | null>(null);
+  // Re-decoding preferences creates a new shortcut object even for a display
+  // change. Only a different accelerator should tear down an active recording.
+  const accelerator = JSON.stringify(shortcut);
+  const preferences = useEffectEvent(() => ({ shortcut, showWords }));
   useEffect(() => {
     const { onGlobalDictationCommand, setGlobalDictationEnabled, reportGlobalDictation } =
       window.desktopBridge ?? {};
@@ -105,7 +111,7 @@ export default function GlobalDictationBridge({
             throw new Error("Local dictation unavailable");
           }
           await startRecording({
-            showWords,
+            showWords: preferences().showWords,
             model: status.selected.model,
             canDecode: isLocalDesktopHost,
             warmup: warmLocalDictation(server),
@@ -169,7 +175,7 @@ export default function GlobalDictationBridge({
         toastManager.add({ type: "error", title: t("settings:dictationExternalFailed") });
       }
     });
-    void setGlobalDictationEnabled(true, shortcut)
+    void setGlobalDictationEnabled(true, preferences().shortcut)
       .catch(() => false)
       .then((registered) => {
         if (!registered && !disposed) {
@@ -183,7 +189,7 @@ export default function GlobalDictationBridge({
       cancel();
       void setGlobalDictationEnabled(false).catch(() => false);
     };
-  }, [startRecording, stopRecording, cancelRecording, setEnabled, shortcut, showWords]);
+  }, [startRecording, stopRecording, cancelRecording, setEnabled, accelerator]);
 
   useEffect(() => {
     const id = recordingId.current;

@@ -244,15 +244,18 @@ export function recommendHexModel(
   if (!models?.length) {
     return automatic || NANO.languages.includes(normalized) ? NANO : fallback;
   }
-  const nano = models.find((model) => model.id === NANO.id);
-  if (!nano || (!automatic && !NANO.languages.includes(normalized))) return fallback;
-  if (
-    !(nano.installed && nano.verified) &&
-    models.some((model) => model.id === fallback.id && model.installed && model.verified)
-  ) {
-    return fallback;
-  }
-  return NANO;
+  // Older or custom helpers may omit both recommended models. Never
+  // recommend a missing download when a compatible model is advertised.
+  const candidates = [NANO, fallback, ...HEX_MODEL_CATALOG].filter((model) => {
+    const languages = model.languages.includes("*") ? WHISPER_LANGUAGES : model.languages;
+    return (
+      (automatic || languages.includes(normalized)) && models.some((entry) => entry.id === model.id)
+    );
+  });
+  const ready = candidates.find((model) =>
+    models.some((entry) => entry.id === model.id && entry.installed && entry.verified),
+  );
+  return ready ?? candidates[0] ?? fallback;
 }
 
 /** Some language-detecting models can also accept a hint. */

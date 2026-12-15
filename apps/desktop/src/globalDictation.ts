@@ -23,14 +23,15 @@ const IPC = DESKTOP_IPC_CHANNELS.globalDictation;
 function accelerator(raw: unknown): string | null {
   if (raw === undefined) return "Control+Option+D";
   if (!raw || typeof raw !== "object") return null;
-  const { key, ctrlKey, altKey, shiftKey, modKey } = raw as Partial<KeybindingShortcut>;
+  const { key, ctrlKey, altKey, shiftKey, modKey, metaKey } = raw as Partial<KeybindingShortcut>;
   if (typeof key !== "string" || !/^[a-z0-9]$/u.test(key)) return null;
-  if (ctrlKey !== true && modKey !== true) return null;
+  const command = modKey === true || metaKey === true;
+  if (ctrlKey !== true && !command) return null;
   const modifiers = [
     ctrlKey === true && "Control",
     altKey === true && "Option",
     shiftKey === true && "Shift",
-    modKey === true && "Command",
+    command && "Command",
   ].filter(Boolean);
   return modifiers.length >= 2 ? [...modifiers, key.toUpperCase()].join("+") : null;
 }
@@ -80,7 +81,12 @@ export function registerGlobalDictation(options: {
     session = null;
     clearTimeout(timer);
     globalShortcut.unregister("Escape");
-    const wrote = options.loadAddon()?.endDictation?.(text) ?? false;
+    let wrote = false;
+    try {
+      wrote = options.loadAddon()?.endDictation?.(text) ?? false;
+    } catch {
+      // Preserve the copy fallback even if the accessibility bridge fails.
+    }
     const inserted = Boolean(text) && wrote;
     if (inserted || outcome === "cancel" || BrowserWindow.getFocusedWindow()) overlay.hide();
     else overlay.show("error");
@@ -129,7 +135,9 @@ export function registerGlobalDictation(options: {
     }
     clearTimeout(timer);
     session = { id: randomUUID(), phase: "starting", returnedToApp: false };
-    if (!addon.beginDictation()) {
+    try {
+      if (!addon.beginDictation()) return void finish("error");
+    } catch {
       finish("error");
       return;
     }
@@ -208,21 +216,21 @@ export function registerGlobalDictation(options: {
     if (phase === "recording" && session.phase !== "stopping") {
       if (level !== undefined && (typeof level !== "number" || !Number.isFinite(level)))
         return false;
+      if (preview !== undefined && (typeof preview !== "string" || preview.length > 512))
+        return false;
       if (session.phase === "starting") {
         session.phase = "recording";
         clearTimeout(timer);
         // Stop at the clip limit even when the hidden renderer throttles timers.
         timer = setTimeout(toggle, 120_000);
       }
-      if (preview !== undefined && (typeof preview !== "string" || preview.length > 512))
-        return false;
       overlay.show(
         "recording",
         level === undefined ? 0 : Math.max(0, Math.min(level, 1)),
         preview,
         theme,
       );
-      return true;
+      return session?.id === id;
     }
     if (session.phase !== "stopping") return false;
     if (phase === "processing") return true;

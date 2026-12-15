@@ -101,8 +101,7 @@ export function GitHubItemFloatingComposer({
     selectedProviderInstanceId: "codex",
     voiceProviderInstanceId: voiceProviderTarget?.instanceId ?? "codex",
     activeProviderStatus: voiceProviderTarget?.status ?? null,
-    voiceEngine: settings.voice?.engine,
-    voiceModel: settings.voice?.model,
+    voice: settings.voice,
     pendingUserInputCount: 0,
     onTranscriptReady: (transcript) =>
       setText((current) => (current.trim() ? `${current.trimEnd()} ${transcript}` : transcript)),

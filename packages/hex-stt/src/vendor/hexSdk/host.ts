@@ -48,7 +48,8 @@ const waitForExit = async (
 };
 
 const stop = async (child: ChildProcessWithoutNullStreams, timeoutMs: number): Promise<void> => {
-  if (child.exitCode !== null || child.signalCode !== null) return;
+  // A failed spawn has no process and may never emit exit.
+  if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
   child.stdin.end();
   if (await waitForExit(child, timeoutMs)) return;
   // Windows hides a helper behind cmd.exe when it is a `.cmd` shim, so the
@@ -139,6 +140,12 @@ export const startHost = async (options: Omit<CreateOptions, "model"> = {}): Pro
     stdio: ["pipe", "pipe", "pipe"],
   });
   const lifetime = new AbortController();
+  // Failed spawns can report an error after cancellation removed the startup
+  // listener. Pipe errors can also precede exit when a running helper dies.
+  const onFailure = (cause: Error) =>
+    lifetime.abort(new HexError("service-exited", "Embedded HEX stopped responding", { cause }));
+  child.on("error", onFailure);
+  child.stdin.on("error", onFailure);
   let closed: Promise<void> | undefined;
   const close = (): Promise<void> => {
     closed ??= (async () => {

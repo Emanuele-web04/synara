@@ -173,6 +173,10 @@ export function DictationSettingsSection({ settings, updateSettings }: AppSettin
   const languageValue = language === "auto" ? "" : language;
   const liveModel = status?.models.find((model) => model.id === selectedModelId);
   const installed = liveModel?.installed && liveModel.verified;
+  const failure =
+    status?.download.state === "failed" && status.download.model === selectedModelId
+      ? status.download
+      : null;
   const downloading = status?.download.state === "downloading";
   const busy =
     downloading || status?.download.state === "verifying" || status?.download.state === "loading";
@@ -188,8 +192,8 @@ export function DictationSettingsSection({ settings, updateSettings }: AppSettin
       return status.unavailableReason ?? t("settings:dictationEngineUnavailable");
     }
     if (downloadRequestFailed) return t("chat:dictationSetupError");
-    if (status.download.state === "failed") {
-      return t("settings:dictationDownloadFailed", { message: status.download.message });
+    if (failure) {
+      return t("settings:dictationDownloadFailed", { message: failure.message });
     }
     if (status.download.state === "verifying") {
       return t("settings:dictationVerifying");
@@ -269,11 +273,7 @@ export function DictationSettingsSection({ settings, updateSettings }: AppSettin
             status={
               <div className="flex flex-col gap-1" role="status">
                 <span className="flex items-center gap-1.5">
-                  {installed &&
-                  status?.verified &&
-                  !busy &&
-                  !downloadRequestFailed &&
-                  status.download.state !== "failed" ? (
+                  {installed && status?.verified && !busy && !downloadRequestFailed && !failure ? (
                     <CircleCheckIcon
                       aria-hidden="true"
                       className="size-3.5 shrink-0 text-success"
