@@ -1037,6 +1037,12 @@ function isOpenCodeToolCallFinish(value: unknown): boolean {
   return finish === "tool-call" || finish === "tool-calls" || finish === "function-call";
 }
 
+function isOpenCodeAssistantEntry<Entry extends { readonly info: { readonly role: string } }>(
+  entry: Entry,
+): entry is Entry & { readonly info: Extract<Entry["info"], { readonly role: "assistant" }> } {
+  return entry.info.role === "assistant";
+}
+
 function isOpenCodeCompletedAssistantMessage(entry: OpenCodeMessageSnapshot): boolean {
   if (entry.info.role !== "assistant") {
     return false;
@@ -2906,20 +2912,18 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
           if (context.activeTurnId !== input.turnId) {
             return false;
           }
-          const assistantEntry = (messagesResponse?.data ?? []).find((entry) => {
-            if (entry.info.id !== input.messageId || entry.info.role !== "assistant") {
-              return false;
-            }
-            // The generated SDK response keeps `info` typed as the broad Message union
-            // even after its role discriminator is checked.
-            return isOpenCodeCompletedAssistantMessage(entry as unknown as OpenCodeMessageSnapshot);
-          });
-          if (!assistantEntry || assistantEntry.info.role !== "assistant") {
+          const assistantEntry = (messagesResponse?.data ?? [])
+            .filter(isOpenCodeAssistantEntry)
+            .find(
+              (entry) =>
+                entry.info.id === input.messageId && isOpenCodeCompletedAssistantMessage(entry),
+            );
+          if (!assistantEntry) {
             return false;
           }
           return yield* recoverOpenCodeTurnFromAssistantMessage(context, {
             turnId: input.turnId,
-            assistantEntry: assistantEntry as unknown as OpenCodeMessageSnapshot,
+            assistantEntry,
             raw: input.raw,
           });
         },
