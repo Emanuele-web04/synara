@@ -122,6 +122,12 @@ Subagent activity shows the role and prompt for each launch. Synara shows child 
 
 Antigravity keeps its own settings and conversation data. Changes to its permission mode, sandbox, model, hooks, or workspace trust can alter behavior even when the same task is opened through Synara.
 
+## Inspect a project in Plan mode
+
+Synara uses native Plan when Antigravity offers it. File reads, searches, supported Synara reads and limited inspection commands such as `pwd` can request one-time permission. A pre-authorized coordinator can perform supported Synara reads directly. Edits and arbitrary shell commands stay blocked. Review the request to leave Plan before implementation begins.
+
+Source evidence: Synara v2.4.0 `docs/providers.md`.
+
 ## Updating
 
 Antigravity includes a native update path and its installer can install or upgrade the CLI. Keep the installation directory writable by your user and restart Synara after the executable changes.

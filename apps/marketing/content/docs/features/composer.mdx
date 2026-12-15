@@ -5,6 +5,37 @@ description: Everything you can feed an agent — files, images, folders, screen
 
 The composer is more than a text box. The more precise the context you attach, the less the agent has to guess — these are the tools for that.
 
+## Quick chat and mini chat on Mac
+
+With the Synara window open in the background, press **Shift–Command–Space** in any app. Quick chat (Beta) and the floating mini chat are free on macOS from Synara 2.4.0.
+
+1. Check the project before sending. Quick chat starts in the last project you used, or in Chats if you have none. You can change project, model and access, and attach a screenshot.
+2. Press **Enter** to send. The window grows into a mini chat that stays above your work across Spaces. Use its title bar to open the same thread in Synara.
+3. To put an unsent prompt aside, press **Escape** or repeat the shortcut. Open Quick chat again to recover the text.
+
+To float an existing thread, right-click the chat in the sidebar and choose **Pop Out in New Window**.
+
+If the main window is closed, the shortcut brings Synara forward. If another app uses the shortcut, change or remove **Quick chat** in [Keyboard shortcuts](/docs/reference/keyboard-shortcuts).
+
+## Notch island
+
+**Synara Alto · macOS**. While you work in another app, hover over the notch to see which chats need a decision, which agents are working and which replies are ready. On a display without a notch, hover over the small pill at the top center.
+
+<DocsScreenshot
+  src="/notch-island.png"
+  alt="Two chats need attention, one agent is working and one reply is ready for review."
+  width={1040}
+  height={760}
+  provenance="derived"
+  caption="The Notch island groups chats by status. This example shows an approval and a question waiting for you."
+/>
+
+Right-click or Control-click a row to read that chat in the island. You can reply, respond to a pending approval or stop a running turn. Choose **Pop out** for a floating mini chat, or press **Escape** to close the docked chat.
+
+The island is on by default for eligible accounts. Use **Settings → Notifications → Notch island** to turn it off. Quick chat and mini chat still work with the island off.
+
+Source evidence: Synara v2.4.0 `KEYBINDINGS.md`, `apps/desktop/src/notchIsland.ts`, `apps/desktop/native/appsnap/NotchIslandController.swift` and `apps/web/src/notchIsland/NotchIslandChatBridge.tsx`.
+
 ## Compact composer and work capsules
 
 In Stable 1.0.5 and later, a started chat uses a single row while its draft fits on one line. A newline or longer draft expands it; shortening the draft collapses it again. Goals, active tasks and changes appear in floating capsules above the input. Open a capsule for details, use **+** for extras, and open the plan from its control even when no task capsule is present. Queue and permission notices remain actionable above the composer.
@@ -24,6 +55,12 @@ A folder mention opens a real local directory picker, so you can drill into near
 ## Paste large text as cards
 
 Big pasted blocks collapse into attachment-style cards with line and character counts. They stay expandable, keep the composer readable, and survive message edits.
+
+## Comment on several Artifact elements
+
+Open the Artifact preview and enter comment mode. Select each element that needs the same change, such as a chart and its legend. Click an element again or remove its chip below the preview to drop it from the selection. Write one instruction and press **Enter** or use the arrow to submit the targets together. If the selection cannot be added to your draft, it stays available to correct.
+
+Source evidence: Synara v2.4.0 `apps/web/src/components/artifacts/ArtifactPreview.tsx`.
 
 ## Comment on specific lines
 

@@ -82,6 +82,14 @@ The advertised tool catalog is filtered by the integration’s granted scopes. I
 
 External MCP intentionally exposes a smaller surface than the internal Agent Gateway.
 
+### Follow up on an existing task
+
+Enable **Send follow-up messages** under **Advanced permissions** when creating the integration. It is off by default. To send to another integration’s task, also grant **Read other project tasks**. The project and runtime permissions still apply.
+
+Use `synara_send_message` to start a turn in an idle chat or queue a message behind the current turn. For retries, reuse the same `requestId` with the same integration, thread and message. Look for the returned `messageId` in `synara_read_task` to confirm delivery.
+
+Source evidence: Synara v2.4.0 `docs/external-mcp.md`.
+
 ## Create a task safely
 
 Task creation requires an explicit:

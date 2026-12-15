@@ -5,6 +5,14 @@ description: Read and interact with charts, tables, comparisons and small tools 
 
 Inline visuals are available in **Stable 1.0.5** and later. Ask your agent for a chart, comparison, checklist or calculator when it makes an answer easier to understand. Supported sessions publish the visual through `synara_show_visual` and place it in their reply.
 
+## Mermaid diagrams
+
+Ask for a flowchart in a fenced `mermaid` block, or open a Markdown file in preview. Synara shows the source while the reply streams, then draws the diagram. **Copy** copies the source. Open Find in the thread to search its labels as text.
+
+Invalid blocks, diagrams over 50,000 characters and flowcharts with image nodes stay visible as code. A rendered diagram is a read-only image. To change it, edit the Markdown or ask for a revised block.
+
+Source evidence: Synara v2.4.0 `apps/web/src/components/MermaidDiagram.tsx` and `apps/web/src/components/ChatMarkdown.tsx`.
+
 ## Native components
 
 Charts, tables, statistics, comparisons, checklists, tabs and calculators use Synara's theme and your chosen font size. Calculators update as you change their inputs. Choice buttons send their labelled follow-up as your next message; inspect the choice before selecting it. A chart is a presentation of the agent's data, not independent verification of that data.

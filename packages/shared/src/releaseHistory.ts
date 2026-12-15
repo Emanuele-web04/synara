@@ -16,6 +16,191 @@ export interface ChangelogEntry {
 }
 
 const archive = {
+  "2.4.0": {
+    date: "Dec 15",
+    features: [
+      {
+        id: "start-a-chat-from-any-mac-app",
+        title: "Start a chat from any Mac app",
+        description:
+          "Press Shift–Command–Space while Synara is running. Quick chat opens over your current app with your last project selected. Choose the project, model and access level, attach a file or screenshot, then press Enter. Quick chat is in Beta and free on macOS.",
+      },
+      {
+        id: "keep-the-conversation-beside-your-work",
+        title: "Keep the conversation beside your work",
+        description:
+          "Sending the first message expands the composer into an always-on-top mini chat. Watch the reply stream across Spaces, follow up there or open the same thread in the main window from its title bar. You can also right-click an existing chat and choose Pop Out in New Window. Mini chat is free on macOS.",
+      },
+      {
+        id: "see-which-agents-need-you-at-the-top-of-your-mac",
+        title: "See which agents need you at the top of your Mac",
+        description:
+          "With Synara Alto, hover over the Notch island to see requests for approval or input, work in progress and replies ready for review. On a display without a notch, look for a small pill at the top center.",
+      },
+      {
+        id: "reply-from-the-notch-island",
+        title: "Reply from the Notch island",
+        description:
+          "Right-click or Control-click a chat in the list to dock it. Read recent messages, respond to a pending approval, send a reply or stop the running turn. Choose Pop out to continue in a floating mini chat.",
+      },
+      {
+        id: "make-the-mac-shortcuts-and-notifications-yours",
+        title: "Make the Mac shortcuts and notifications yours",
+        description:
+          "Change or remove Quick chat in Settings → Keyboard shortcuts. If you use Shift–Command–Space for editor hints, choose another shortcut. Alto users can switch off the island under Settings → Notifications. Existing Mac installations get a one-time introduction with an option to open a mini chat.",
+      },
+      {
+        id: "put-a-prompt-aside-without-losing-it",
+        title: "Put a prompt aside without losing it",
+        description:
+          "Press Escape or use the shortcut again before sending. Your text is there when you reopen Quick chat. If the main window is closed, the shortcut brings Synara forward first.",
+      },
+      {
+        id: "read-mermaid-diagrams-in-replies-and-markdown-files",
+        title: "Read Mermaid diagrams in replies and Markdown files",
+        description:
+          "Ask an agent to draw a flowchart in a Mermaid code block, or preview a README that contains one. The diagram appears once the block settles. Copy gives you the editable source, and finding text in the thread reveals that source so you can search it.",
+      },
+      {
+        id: "keep-reading-when-a-diagram-cannot-render",
+        title: "Keep reading when a diagram cannot render",
+        description:
+          "Synara shows the code while a reply streams and falls back to it for invalid diagrams, blocks over 50,000 characters and flowcharts with image nodes. Diagrams load as you scroll near them and follow the current theme.",
+      },
+      {
+        id: "comment-on-several-parts-of-an-artifact-at-once",
+        title: "Comment on several parts of an Artifact at once",
+        description:
+          "Select a heading, a chart and its legend, then describe the change once in the composer below the preview. Click a selection again or remove its chip to leave it out. Press Enter or use the arrow to submit the set together.",
+      },
+      {
+        id: "send-an-external-mcp-follow-up-to-an-existing-chat",
+        title: "Send an External MCP follow-up to an existing chat",
+        description:
+          "Enable Send follow-up messages in Advanced permissions when creating an integration. The new synara_send_message tool starts a turn in an idle thread or queues the message behind an active turn. Existing integrations keep their permissions.",
+      },
+      {
+        id: "retry-an-integration-message-without-posting-twice",
+        title: "Retry an integration message without posting twice",
+        description:
+          "Reuse the same requestId for the same integration, thread and message. Match the returned messageId in synara_read_task to confirm delivery. Sending to a task the integration did not create also requires Read other project tasks.",
+      },
+      {
+        id: "remember-the-starting-branch-for-each-project",
+        title: "Remember the starting branch for each project",
+        description:
+          "Pick a branch in From once and later chats in that project reuse it. If you have never picked one or it disappears, Synara falls back to the branch checked out in the project folder.",
+      },
+      {
+        id: "start-new-chat-worktrees-from-a-fresh-base",
+        title: "Start new chat worktrees from a fresh base",
+        description:
+          "When your base is only behind its upstream, Synara can start from the newer remote commit without moving your local branch. If the fetch takes more than five seconds or fails, creation can continue with the last known state. Turn off Fetch before creating worktrees in Settings → Worktrees to always start locally.",
+      },
+      {
+        id: "keep-local-commits-and-copied-changes-together",
+        title: "Keep local commits and copied changes together",
+        description:
+          "A branch with unpublished or diverging work keeps its local starting point. Copying uncommitted changes also uses the local commit. The new fetch setting applies to chat worktrees. Automations, handoffs and agent-created threads keep their previous behavior.",
+      },
+      {
+        id: "review-a-pull-request-beside-the-chat",
+        title: "Review a pull request beside the chat",
+        description:
+          "The dock now matches Code review. Switch between Summary, Changes and Timeline, see added and removed line counts, check the source and target branches, and review checks, labels and conflicts. The title pencil, approval and merge actions are available in the same panel.",
+      },
+      {
+        id: "switch-between-computers-in-mates",
+        title: "Switch between computers in Mates",
+        description:
+          "When another computer shares Mates, choose a computer above the list. Each has its own SynMate, pinned Mates and Needs you section. An amber dot marks a computer waiting for you, and remote rows show the last activity time. Mates is in Beta with Alto.",
+      },
+      {
+        id: "jump-to-the-right-mate-by-keyboard",
+        title: "Jump to the right Mate by keyboard",
+        description:
+          "Command–1 through Command–9 follow the list on screen. The command palette still finds Mates across computers. When SynMate is working alone, the sidebar explains that instead of showing an empty team.",
+      },
+      {
+        id: "transfer-less-data-while-agents-work",
+        title: "Transfer less data while agents work",
+        description:
+          "Synara sends smaller changes to connected clients, compresses supported remote streams and avoids resending unchanged browser previews. A scripted workload measured 4.68 MB versus 15.99 MB, down 70.7% across WebSocket traffic and estimated desktop messaging. The simulated iOS cases were unchanged. Actual savings depend on the workload.",
+      },
+      {
+        id: "resume-sidebar-updates-after-a-disconnect",
+        title: "Resume sidebar updates after a disconnect",
+        description:
+          "On reconnect, Synara can pick up from the last update it received. If automatic recovery runs out of retries, Retry updates requests a fresh snapshot. An incomplete replay can no longer be mistaken for a successful refresh.",
+      },
+      {
+        id: "continue-an-approved-oh-my-pi-plan-in-the-same-turn",
+        title: "Continue an approved Oh My Pi plan in the same turn",
+        description:
+          "Choose Approve and execute on the active OMP plan to begin implementation and return the composer to Default. Refine plan, cancellation and answers to expired requests leave Plan mode in place. A trailing newline can no longer hide the approval question.",
+      },
+      {
+        id: "inspect-files-while-planning-with-antigravity",
+        title: "Inspect files while planning with Antigravity",
+        description:
+          "In Plan mode, Antigravity can ask once for a file read, search or supported inspection command. Writes and general execution stay blocked. Synara uses native Plan when available and handles the decision to leave it in the active turn. Initial file reads retain the title required by the provider.",
+      },
+      {
+        id: "finish-tracking-opencode-background-commands",
+        title: "Finish tracking OpenCode background commands",
+        description:
+          "A command can finish before its row appears or while the event stream is disconnected. Synara keeps early exit events and checks the OpenCode V2 shell record on reconnect so completed work can clear and the idle runtime can shut down.",
+      },
+      {
+        id: "capture-the-browser-at-the-requested-size",
+        title: "Capture the browser at the requested size",
+        description:
+          "Restored page zoom could change the size of screenshots after resizing a tab. Captures now use the display scale and retry once if the first image is empty or rejected. The panel restores its own zoom afterward.",
+      },
+      {
+        id: "keep-other-people-s-commits-out-of-your-diff",
+        title: "Keep other people’s commits out of your diff",
+        description:
+          "When your local base is only behind its upstream, branch comparisons, ahead counts and generated pull request descriptions use the upstream baseline so you can see what your branch actually changed.",
+      },
+      {
+        id: "keep-drafts-and-attachments-when-a-retry-fails",
+        title: "Keep drafts and attachments when a retry fails",
+        description:
+          "Closing a temporary chat can take time while its terminal shuts down. Cleanup now checks for a retry before discarding the draft. If deletion fails or the result is uncertain, your local text and attachments remain available.",
+      },
+      {
+        id: "see-why-an-automation-stopped-after-a-restart",
+        title: "See why an automation stopped after a restart",
+        description:
+          "When repeated failures disable an automation, Synara saves the failed run and its stop notice together. A late result, a read or an archive action can no longer overwrite the newer failure details.",
+      },
+      {
+        id: "prevent-a-late-steer-from-starting-another-turn",
+        title: "Prevent a late steer from starting another turn",
+        description:
+          "Clients can name the exact running turn they intend to steer. If it has ended or another turn has taken its place, the host rejects that message before saving it. Queued follow-ups and clients that omit the target keep their existing behavior.",
+      },
+      {
+        id: "keep-old-previews-from-replacing-a-newer-capture",
+        title: "Keep old previews from replacing a newer capture",
+        description:
+          "A browser preview that arrives after its tab closes, the panel hides or a newer capture takes over is discarded. Returning to the panel no longer brings back the outdated image.",
+      },
+      {
+        id: "reduce-data-returned-by-the-account-api-database",
+        title: "Reduce data returned by the Account API database",
+        description:
+          "Automatic Inbox sync no longer reads back an entire saved recap. Repeated host and account checks request fewer fields while retaining identity and access checks. This server change rolls out independently of desktop updates.",
+      },
+      {
+        id: "keep-the-provider-guide-and-developer-checks-current",
+        title: "Keep the provider guide and developer checks current",
+        description:
+          "The architecture guide now lists Oh My Pi among all ten providers. Shared helpers replace repeated workarounds, and the editor shortcut test waits for Monaco to load before checking which window handles the shortcut.",
+      },
+    ],
+  },
   "2.3.0": {
     date: "Dec 14",
     features: [

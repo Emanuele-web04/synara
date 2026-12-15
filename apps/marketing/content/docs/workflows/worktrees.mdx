@@ -16,6 +16,14 @@ A separate conversation is not filesystem isolation. Two tasks using the same lo
 
 ## Before creating the worktree
 
+Choose a branch in **From**. Synara remembers it per project. If it disappears or you have never chosen one, Synara uses the branch checked out in the project folder.
+
+**Settings → Worktrees → Fetch before creating worktrees** is on by default for new chat worktrees. If the local base is only behind its upstream, Synara starts from the newer remote commit without moving your local branch. If the fetch fails or takes over five seconds, it can use the last fetched state. Check the commit if freshness matters.
+
+Unpushed commits, divergent branches and copying local edits keep the local base. Turn the setting off to always use the local branch. Automations, handoffs and agent-created threads keep their existing starting rules.
+
+Source evidence: Synara v2.4.0 `apps/server/src/git/Layers/GitCore.ts` and `apps/web/src/components/chat/prepareChatSendWorkspace.ts`.
+
 Inspect the source checkout:
 
 ```bash
