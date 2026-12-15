@@ -78,6 +78,7 @@ The advertised tool catalog is filtered by the integration’s granted scopes. I
 - `synara_create_task` — one durable task for one stable `requestId`
 - `synara_wait_for_task` — wait for an authorized task without changing it
 - `synara_read_task` — read tasks owned by the integration, with broader project reads requiring a separate scope
+- `synara_send_message` queues a follow-up on a permitted task when **Send follow-up messages** is enabled. Reuse `requestId` on the same thread to get the original `messageId` without posting twice.
 
 External MCP intentionally exposes a smaller surface than the internal Agent Gateway.
 

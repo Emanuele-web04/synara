@@ -1,11 +1,17 @@
+import { randomUUID } from "node:crypto";
+
 import {
+  CommandId,
   EXTERNAL_MCP_DEFAULT_WAIT_MS,
   EXTERNAL_MCP_MAX_MESSAGE_CHARS,
   EXTERNAL_MCP_MAX_PROMPT_CHARS,
+  EXTERNAL_MCP_MAX_REQUEST_ID_LENGTH,
   EXTERNAL_MCP_MAX_WAIT_MS,
   ExternalMcpCreateTaskInput,
   ExternalMcpReadTaskInput,
+  ExternalMcpSendMessageInput,
   ExternalMcpWaitTaskInput,
+  MessageId,
   ProjectId,
   ThreadId,
   type ExternalMcpCapability,
@@ -19,11 +25,13 @@ import { GitCore } from "../../git/Services/GitCore.ts";
 import { ServerConfig } from "../../config.ts";
 import { OrchestrationEngineService } from "../../orchestration/Services/OrchestrationEngine.ts";
 import { ProjectionSnapshotQuery } from "../../orchestration/Services/ProjectionSnapshotQuery.ts";
+import { OrchestrationCommandReceiptRepository } from "../../persistence/Services/OrchestrationCommandReceipts.ts";
 import { ProjectionTurnRepository } from "../../persistence/Services/ProjectionTurns.ts";
 import { ProviderDiscoveryService } from "../../provider/Services/ProviderDiscoveryService.ts";
 import { ProviderHealth } from "../../provider/Services/ProviderHealth.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import { AgentGatewayOperationRepository } from "../../agentGateway/Services/AgentGatewayOperationRepository.ts";
+import { gatewayIsoNow, stableGatewayDigest } from "../../agentGateway/creationUtils.ts";
 import { makeCreateThreadsHandler } from "../../agentGateway/creationCoordinator.ts";
 import { recoverInterruptedAgentGatewayOperations } from "../../agentGateway/startupRecovery.ts";
 import { extractBearerToken } from "../../agentGateway/bearerToken.ts";
@@ -46,6 +54,7 @@ import {
   gatewayToolErrorResult,
   GatewayToolError,
   READ_ONLY_TOOL_ANNOTATIONS,
+  WRITE_TOOL_ANNOTATIONS,
   type ExternalClientPrincipal,
   type McpToolEntry,
 } from "../../agentGateway/toolRuntime.ts";
@@ -78,6 +87,7 @@ import {
   ExternalMcpService,
   type ExternalMcpVerifiedClient,
 } from "../Services/ExternalMcpService.ts";
+import { resolveExternalMcpRuntimePolicy } from "../runtimePolicy.ts";
 import { makeExternalMcpAuditCompletion } from "../auditCompletion.ts";
 import { verifyExternalMcpTransportCredential } from "../credentialVerification.ts";
 import {
@@ -129,6 +139,7 @@ export function filterExternalMcpTools(
 }
 
 const decodeExternalCreateTask = Schema.decodeUnknownEffect(ExternalMcpCreateTaskInput);
+const decodeExternalSendMessage = Schema.decodeUnknownEffect(ExternalMcpSendMessageInput);
 const decodeExternalReadTask = Schema.decodeUnknownEffect(ExternalMcpReadTaskInput);
 const decodeExternalWaitTask = Schema.decodeUnknownEffect(ExternalMcpWaitTaskInput);
 
@@ -176,6 +187,7 @@ export const makeExternalMcpGateway = Effect.gen(function* () {
   const providerDiscovery = yield* ProviderDiscoveryService;
   const providerHealth = yield* ProviderHealth;
   const settings = yield* ServerSettingsService;
+  const commandReceipts = yield* OrchestrationCommandReceiptRepository;
   const orchestrationEngine = yield* OrchestrationEngineService;
   const git = yield* GitCore;
   const serverConfig = yield* ServerConfig;
@@ -711,6 +723,107 @@ export const makeExternalMcpGateway = Effect.gen(function* () {
       }).pipe(Effect.catch((error) => Effect.succeed(externalErrorResult(error)))),
   };
 
+  const sendMessageTool: ExternalTool = {
+    requiredCapability: "tasks:message",
+    definition: {
+      name: "synara_send_message",
+      description:
+        "Send a follow-up to a permitted task. It queues behind a running turn. Reuse requestId on the same thread to get the original messageId without posting again.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          threadId: { type: "string" },
+          message: { type: "string", maxLength: EXTERNAL_MCP_MAX_PROMPT_CHARS },
+          requestId: { type: "string", maxLength: EXTERNAL_MCP_MAX_REQUEST_ID_LENGTH },
+        },
+        required: ["threadId", "message"],
+        additionalProperties: false,
+      },
+      annotations: {
+        title: "Send a message to a Synara task",
+        ...WRITE_TOOL_ANNOTATIONS,
+        openWorldHint: true,
+      },
+    },
+    handler: (args, context) =>
+      Effect.gen(function* () {
+        if (
+          typeof args.message === "string" &&
+          args.message.length > EXTERNAL_MCP_MAX_PROMPT_CHARS
+        ) {
+          return yield* Effect.fail(
+            new ToolInputError(
+              `Argument "message" must be at most ${EXTERNAL_MCP_MAX_PROMPT_CHARS} characters.`,
+            ),
+          );
+        }
+        const { threadId, message, requestId } = yield* decodeExternalSendMessage(args).pipe(
+          Effect.mapError((cause) => new ToolInputError(errorText(cause))),
+        );
+        yield* externalMcp.assertTaskRead(context.client, threadId);
+        const target = yield* requireThreadShell(threadId);
+        yield* externalMcp.assertProject(context.client, target.projectId);
+
+        const id = requestId
+          ? stableGatewayDigest({
+              integrationId: context.principal.integrationId,
+              threadId,
+              requestId,
+            })
+          : randomUUID();
+        const commandId = CommandId.makeUnsafe(`external:${id}:send`);
+        const messageId = MessageId.makeUnsafe(`external:${id}:message`);
+        const result = mcpToolResultJson({ threadId, messageId });
+        // The engine fingerprints createdAt too. Replay the committed receipt even
+        // when retries race and the second command has a different timestamp.
+        const accepted = requestId
+          ? commandReceipts
+              .getByCommandId({ commandId })
+              .pipe(
+                Effect.map(
+                  (receipt) => Option.isSome(receipt) && receipt.value.status === "accepted",
+                ),
+              )
+          : Effect.succeed(false);
+        if (yield* accepted) return result;
+
+        // Subagent messages steer the running child even in queue mode.
+        if (target.archivedAt || target.parentThreadId !== null) {
+          return yield* Effect.fail(
+            new ToolInputError("Cannot message archived tasks or subagents."),
+          );
+        }
+        yield* Effect.try({
+          try: () =>
+            resolveExternalMcpRuntimePolicy({
+              requestedEnvironment: target.envMode ?? "local",
+              requestedRuntimeMode: target.runtimeMode,
+              capabilities: context.client.capabilities,
+            }),
+          catch: (cause) =>
+            cause instanceof GatewayToolError ? cause : new ToolInputError(errorText(cause)),
+        });
+        yield* context.assertActive();
+        const dispatched = yield* Effect.result(
+          orchestrationEngine.dispatch({
+            type: "thread.turn.start",
+            commandId,
+            threadId,
+            message: { messageId, role: "user", text: message, attachments: [] },
+            dispatchMode: "queue",
+            dispatchOrigin: "agent",
+            runtimeMode: target.runtimeMode,
+            interactionMode: target.interactionMode,
+            createdAt: gatewayIsoNow(),
+          }),
+        );
+        if (dispatched._tag === "Failure" && !(yield* accepted)) {
+          return yield* Effect.fail(dispatched.failure);
+        }
+        return result;
+      }).pipe(Effect.catch((error) => Effect.succeed(externalErrorResult(error)))),
+  };
+
   const tools: ReadonlyArray<ExternalTool> = [
     overviewTool,
     capabilitiesTool,
@@ -718,6 +831,7 @@ export const makeExternalMcpGateway = Effect.gen(function* () {
     createTaskTool,
     waitTaskTool,
     readTaskTool,
+    sendMessageTool,
   ];
   const toolsByName = new Map(tools.map((tool) => [tool.definition.name, tool]));
 

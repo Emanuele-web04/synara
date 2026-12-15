@@ -17,6 +17,7 @@ export const ExternalMcpCapability = Schema.Literals([
   "tasks:create",
   "tasks:wait",
   "tasks:read",
+  "tasks:message",
   "tasks:read-project",
   "runtime:local",
   "runtime:full-access",
@@ -135,6 +136,15 @@ export const ExternalMcpCreateTaskInput = Schema.Struct({
   enableComputerControl: Schema.optional(Schema.Boolean),
 }).annotate({ parseOptions: { onExcessProperty: "error" } });
 export type ExternalMcpCreateTaskInput = typeof ExternalMcpCreateTaskInput.Type;
+
+export const ExternalMcpSendMessageInput = Schema.Struct({
+  threadId: ThreadId,
+  message: TrimmedNonEmptyString.check(Schema.isMaxLength(EXTERNAL_MCP_MAX_PROMPT_CHARS)),
+  requestId: Schema.optional(
+    TrimmedNonEmptyString.check(Schema.isMaxLength(EXTERNAL_MCP_MAX_REQUEST_ID_LENGTH)),
+  ),
+}).annotate({ parseOptions: { onExcessProperty: "error" } });
+export type ExternalMcpSendMessageInput = typeof ExternalMcpSendMessageInput.Type;
 
 export const ExternalMcpReadTaskInput = Schema.Struct({
   threadId: ThreadId,
