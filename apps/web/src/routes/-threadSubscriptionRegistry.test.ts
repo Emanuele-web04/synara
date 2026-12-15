@@ -45,6 +45,7 @@ function makeBackoff(): ThreadCatchupBackoff {
     appliedEventSerial: 4,
     emptyReplayAtEventSerial: null,
     lastProjectionReconciledAt: null,
+    liveDeferralAnchorAt: null,
   };
 }
 

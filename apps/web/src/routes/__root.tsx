@@ -1628,6 +1628,7 @@ function EventRouter() {
     let queueingThreadReplayBatch = false;
     let providerDiscoveryInvalidationFingerprint: string | null = null;
     let shellSnapshotSequence = -1;
+    let awaitingShellFence = true;
     let shellSubscriptionGeneration = 0;
     let shellSnapshotReceivedGeneration = -1;
     let pendingShellEvents: OrchestrationShellStreamEvent[] = [];
@@ -1676,6 +1677,7 @@ function EventRouter() {
           appliedEventSerial: 0,
           emptyReplayAtEventSerial: null,
           lastProjectionReconciledAt: null,
+          liveDeferralAnchorAt: null,
         };
         threadStates.set(threadId, "catchupBackoff", entry);
       }
@@ -2006,6 +2008,7 @@ function EventRouter() {
         return false;
       }
       const promotedDraftThreadIds = collectSubscribedDraftsInShell(snapshot.threads);
+      awaitingShellFence = false;
       shellSnapshotSequence = snapshot.snapshotSequence;
       syncServerShellSnapshot(snapshot);
       reconcilePromotedDraftsFromShellThreads(snapshot.threads);
@@ -2125,7 +2128,11 @@ function EventRouter() {
       }
       scheduleShellSnapshotFallback(generation);
       const refresh = (async () => {
-        shellSnapshotSequence = -1;
+        // Buffer live shell events until this subscription generation's fence
+        // (`snapshot` or cursor-resumed `replay`) lands, while keeping any
+        // already-applied `shellSnapshotSequence` so a same-server `replay`
+        // applies immediately without waiting for the 1.5s full-snapshot fallback.
+        awaitingShellFence = true;
         pendingShellEvents = [];
         // Pipeline shell and active-thread subscriptions concurrently so the
         // initial transcript streams alongside the sidebar snapshot instead of
@@ -2651,6 +2658,7 @@ function EventRouter() {
         flushThreadBuffer(threadId, snapshot.snapshotSequence);
         projectionConfirmed = true;
         catchupEntryBeforeApply.lastProjectionReconciledAt = Date.now();
+        catchupEntryBeforeApply.liveDeferralAnchorAt = null;
         // No-op: the live stream had already delivered everything the snapshot
         // contains AND applying it changed nothing (no divergence repaired).
         // Any real work — cursor advance or a store change — resets the streak.
@@ -2773,6 +2781,7 @@ function EventRouter() {
     const unsubShellEvent = api.orchestration.onShellEvent((item) => {
       if (item.kind === "snapshot") {
         toastManager.close("stream-overflow:shell");
+        awaitingShellFence = false;
         shellSnapshotReceivedGeneration = shellSubscriptionGeneration;
         const promotedDraftThreadIds = collectSubscribedDraftsInShell(item.snapshot.threads);
         shellSnapshotSequence = item.snapshot.snapshotSequence;
@@ -2844,11 +2853,15 @@ function EventRouter() {
 
       if (item.kind === "replay") {
         toastManager.close("stream-overflow:shell");
-        for (const event of item.events) {
-          if (shellSnapshotSequence < 0) {
+        if (shellSnapshotSequence < 0) {
+          for (const event of item.events) {
             appendBounded(pendingShellEvents, event, PENDING_SHELL_EVENT_BUFFER_LIMIT);
-            continue;
           }
+          return;
+        }
+        awaitingShellFence = false;
+        shellSnapshotReceivedGeneration = shellSubscriptionGeneration;
+        for (const event of item.events) {
           if (event.sequence <= shellSnapshotSequence) {
             continue;
           }
@@ -2858,10 +2871,12 @@ function EventRouter() {
         if (item.highWaterSequence > shellSnapshotSequence) {
           shellSnapshotSequence = item.highWaterSequence;
         }
+        flushShellBuffer(shellSnapshotSequence);
+        removeOrphanedTerminalsForCurrentState();
         return;
       }
 
-      if (shellSnapshotSequence < 0) {
+      if (awaitingShellFence || shellSnapshotSequence < 0) {
         appendBounded(pendingShellEvents, item, PENDING_SHELL_EVENT_BUFFER_LIMIT);
         return;
       }
@@ -3621,13 +3636,20 @@ function EventRouter() {
             nowMs: now,
             liveWindowMs: THREAD_DETAIL_CATCHUP_INTERVAL_MS,
             lastProjectionReconciledAt: catchupBackoff.lastProjectionReconciledAt,
+            deferralAnchorAt: catchupBackoff.liveDeferralAnchorAt,
             maxIntervalMs: THREAD_DETAIL_PROJECTION_RECONCILE_MAX_INTERVAL_MS,
           })
         ) {
+          catchupBackoff.liveDeferralAnchorAt ??= now;
+          const deadlineAnchorAt =
+            catchupBackoff.lastProjectionReconciledAt ?? catchupBackoff.liveDeferralAnchorAt;
           threadStates.set(
             threadId,
             "nextProjectionReconcileAt",
-            now + nextThreadProjectionReconcileDelayMs(threadId),
+            Math.min(
+              now + nextThreadProjectionReconcileDelayMs(threadId),
+              deadlineAnchorAt + THREAD_DETAIL_PROJECTION_RECONCILE_MAX_INTERVAL_MS,
+            ),
           );
           continue;
         }

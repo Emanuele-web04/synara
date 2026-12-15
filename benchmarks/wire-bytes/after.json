@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "recordedAt": "2026-12-15T13:31:29.452Z",
+  "recordedAt": "2026-12-15T14:29:22.863Z",
   "channels": {
     "idle": {
       "localWs": {
@@ -32,8 +32,8 @@
       },
       "remotePairedDesktop": {
         "sentBytes": 6455,
-        "receivedBytes": 15913,
-        "totalBytes": 22368
+        "receivedBytes": 15935,
+        "totalBytes": 22390
       },
       "remoteIos": {
         "sentBytes": 6687,
@@ -42,8 +42,8 @@
       },
       "sshHost": {
         "sentBytes": 1723,
-        "receivedBytes": 11805,
-        "totalBytes": 13528
+        "receivedBytes": 11825,
+        "totalBytes": 13548
       }
     },
     "openingBigThread": {
@@ -102,10 +102,10 @@
   },
   "totals": {
     "localWs": 831745,
-    "remotePairedDesktop": 124567,
+    "remotePairedDesktop": 124589,
     "remoteIos": 275080,
-    "sshHost": 114151,
+    "sshHost": 114171,
     "electronIpc": 3400853,
-    "grandTotal": 4746396
+    "grandTotal": 4746438
   }
 }

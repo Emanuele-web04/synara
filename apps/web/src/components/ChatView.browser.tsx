@@ -215,13 +215,20 @@ const wsLink = ws.link(/ws(s)?:\/\/.*/);
 let providerStatusStream: {
   client: Parameters<typeof sendEffectRpcChunk>[0];
   requestId: string;
+  viaConfigStream?: boolean;
 } | null = null;
 
 function pushProviderStatuses(providers: ServerConfig["providers"]): void {
   if (!providerStatusStream) {
     throw new Error("The provider status stream is not open.");
   }
-  sendEffectRpcChunk(providerStatusStream.client, providerStatusStream.requestId, { providers });
+  sendEffectRpcChunk(
+    providerStatusStream.client,
+    providerStatusStream.requestId,
+    providerStatusStream.viaConfigStream
+      ? { type: "providerStatuses", payload: { providers } }
+      : { providers },
+  );
 }
 
 interface ViewportSpec {
@@ -1696,10 +1703,21 @@ const worker = setupWorker(
         return;
       }
       if (method === WS_METHODS.subscribeServerConfig) {
+        providerStatusStream = {
+          client,
+          requestId: parsed.request.id,
+          viaConfigStream: true,
+        };
         sendEffectRpcChunk(client, parsed.request.id, {
           type: "snapshot",
           config: fixture.serverConfig,
         });
+        if (requestBody.includeInitialSettings === true) {
+          sendEffectRpcChunk(client, parsed.request.id, {
+            type: "settingsUpdated",
+            payload: { settings: fixture.serverSettings },
+          });
+        }
         return;
       }
       if (method === ORCHESTRATION_WS_METHODS.subscribeShell) {

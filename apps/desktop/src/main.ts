@@ -1267,31 +1267,62 @@ function getDestructiveMenuIcon(): Electron.NativeImage | undefined {
 const CONTEXT_MENU_ICON_DATA_URL_PREFIX = "data:image/png;base64,";
 const CONTEXT_MENU_ICON_MAX_DATA_URL_LENGTH = 64_000;
 const CONTEXT_MENU_ICON_MAX_BYTES = 48_000;
-const contextMenuIconCache = createContextMenuIconWireCache<Electron.NativeImage>((pngBytes) => {
-  if (process.platform !== "darwin" || pngBytes.byteLength > CONTEXT_MENU_ICON_MAX_BYTES) {
-    return undefined;
-  }
-  const icon = nativeImage.createFromBuffer(Buffer.from(pngBytes), { scaleFactor: 2 });
-  if (icon.isEmpty()) return undefined;
-  icon.setTemplateImage(true);
-  return icon;
-});
-const notificationIconCache = createNotificationIconWireCache<Electron.NativeImage>(
-  (pngBytes) => {
+const NOTIFICATION_ICON_MAX_BYTES = Math.floor((512 * 1024 * 3) / 4);
+const contextMenuIconCachesBySender = new Map<
+  number,
+  ReturnType<typeof createContextMenuIconWireCache<Electron.NativeImage>>
+>();
+const notificationIconCachesBySender = new Map<
+  number,
+  ReturnType<typeof createNotificationIconWireCache<Electron.NativeImage>>
+>();
+
+function getContextMenuIconCacheForSender(sender: Electron.WebContents) {
+  const existing = contextMenuIconCachesBySender.get(sender.id);
+  if (existing) return existing;
+  const created = createContextMenuIconWireCache<Electron.NativeImage>((pngBytes) => {
+    if (process.platform !== "darwin" || pngBytes.byteLength > CONTEXT_MENU_ICON_MAX_BYTES) {
+      return undefined;
+    }
+    const icon = nativeImage.createFromBuffer(Buffer.from(pngBytes), { scaleFactor: 2 });
+    if (icon.isEmpty()) return undefined;
+    icon.setTemplateImage(true);
+    return icon;
+  });
+  contextMenuIconCachesBySender.set(sender.id, created);
+  sender.once("destroyed", () => {
+    created.clear();
+    contextMenuIconCachesBySender.delete(sender.id);
+  });
+  return created;
+}
+
+function getNotificationIconCacheForSender(sender: Electron.WebContents) {
+  const existing = notificationIconCachesBySender.get(sender.id);
+  if (existing) return existing;
+  const created = createNotificationIconWireCache<Electron.NativeImage>((pngBytes) => {
     const icon = nativeImage.createFromBuffer(Buffer.from(pngBytes));
     return icon.isEmpty() ? undefined : icon;
-  },
-  Math.floor((512 * 1024 * 3) / 4),
-);
+  }, NOTIFICATION_ICON_MAX_BYTES);
+  notificationIconCachesBySender.set(sender.id, created);
+  sender.once("destroyed", () => {
+    created.clear();
+    notificationIconCachesBySender.delete(sender.id);
+  });
+  return created;
+}
 // NSMenu sizes to its widest title and Electron has no minimum width; trailing em
 // spaces add a little breathing room on the right of macOS context menus.
 const MAC_CONTEXT_MENU_LABEL_TRAILING_PADDING = "\u2003\u2003";
 
-function resolveContextMenuIcon(item: {
-  readonly iconCacheKey?: unknown;
-  readonly iconPngBytes?: unknown;
-  readonly iconDataUrl?: unknown;
-}): Electron.NativeImage | undefined {
+function resolveContextMenuIcon(
+  sender: Electron.WebContents,
+  item: {
+    readonly iconCacheKey?: unknown;
+    readonly iconPngBytes?: unknown;
+    readonly iconDataUrl?: unknown;
+  },
+): Electron.NativeImage | undefined {
   if (process.platform !== "darwin") return undefined;
   if (
     typeof item.iconDataUrl === "string" &&
@@ -1299,7 +1330,7 @@ function resolveContextMenuIcon(item: {
   ) {
     return undefined;
   }
-  return contextMenuIconCache.resolve(item);
+  return getContextMenuIconCacheForSender(sender).resolve(item);
 }
 let updatePollTimer: ReturnType<typeof setInterval> | null = null;
 let updateStartupTimer: ReturnType<typeof setTimeout> | null = null;
@@ -5964,7 +5995,7 @@ function registerIpcHandlers(waitForBrowserSessionReady?: () => Promise<void>): 
   ipcMain.removeHandler(IPC.contextMenu);
   ipcMain.handle(
     IPC.contextMenu,
-    async (_event, items: unknown, position?: { x: number; y: number }) => {
+    async (event, items: unknown, position?: { x: number; y: number }) => {
       const popupPosition =
         position &&
         Number.isFinite(position.x) &&
@@ -5989,6 +6020,7 @@ function registerIpcHandlers(waitForBrowserSessionReady?: () => Promise<void>): 
               : label,
           resolveIcon: (item) =>
             resolveContextMenuIcon(
+              event.sender,
               item as {
                 readonly iconCacheKey?: unknown;
                 readonly iconPngBytes?: unknown;
@@ -6334,8 +6366,8 @@ function registerIpcHandlers(waitForBrowserSessionReady?: () => Promise<void>): 
   ipcMain.removeHandler(IPC.notificationsShow);
   ipcMain.handle(
     IPC.notificationsShow,
-    async (_event, input: DesktopNotificationWireInput | null | undefined) => {
-      const iconImage = notificationIconCache.resolve(input);
+    async (event, input: DesktopNotificationWireInput | null | undefined) => {
+      const iconImage = getNotificationIconCacheForSender(event.sender).resolve(input);
       const iconDataUrl = iconImage ? null : readNotificationIconDataUrl(input?.icon);
       return showDesktopNotification({
         title: typeof input?.title === "string" ? input.title : "",

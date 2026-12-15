@@ -1246,6 +1246,7 @@ function buildStreamingTurnFrames(
       nowMs,
       liveWindowMs: 1_500,
       lastProjectionReconciledAt: null,
+      deferralAnchorAt: 4_500,
       maxIntervalMs: 36_000,
     });
     if (!deferred) {

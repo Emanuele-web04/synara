@@ -505,11 +505,14 @@ interface ActivityStreamState {
 
 const MAX_TRACKED_TOOL_INPUTS = 256;
 const MAX_TRACKED_ACTIVITY_DETAILS = 64;
-const ACTIVITY_PAYLOAD_RESERVED = new Set(["$ir", "$dd"]);
+const ACTIVITY_OUTER_RESERVED = new Set(["$ir", "$dd"]);
 
 function compactActivity(activity: unknown, state: ActivityStreamState): unknown {
   if (!isPlainObject(activity)) return activity;
   const copy: JsonObject = { ...activity };
+  let toolInputRef = false;
+  let detailDelta: string | undefined;
+
   if (isPlainObject(copy.payload)) {
     const payload = copy.payload;
     const nextPayload: JsonObject = { ...payload };
@@ -521,7 +524,7 @@ function compactActivity(activity: unknown, state: ActivityStreamState): unknown
       const existing = state.toolInputsByCallId.get(payload.toolCallId);
       if (existing !== undefined && deepEqual(existing, payload.input)) {
         delete nextPayload.input;
-        nextPayload.$ir = 1;
+        toolInputRef = true;
       } else {
         setBoundedMap(
           state.toolInputsByCallId,
@@ -540,7 +543,7 @@ function compactActivity(activity: unknown, state: ActivityStreamState): unknown
         payload.detail.startsWith(prevDetail)
       ) {
         delete nextPayload.detail;
-        nextPayload.$dd = payload.detail.slice(prevDetail.length);
+        detailDelta = payload.detail.slice(prevDetail.length);
       }
       setBoundedMap(
         state.detailByActivityId,
@@ -552,22 +555,20 @@ function compactActivity(activity: unknown, state: ActivityStreamState): unknown
 
     copy.payload = nextPayload;
   }
-  return encodeMappedObject(copy, ACTIVITY_CODEC);
+  const encoded = encodeMappedObject(copy, ACTIVITY_CODEC, undefined, ACTIVITY_OUTER_RESERVED);
+  if (toolInputRef) encoded.$ir = 1;
+  if (detailDelta !== undefined) encoded.$dd = detailDelta;
+  return encoded;
 }
 
 function expandActivity(raw: unknown, state: ActivityStreamState): unknown {
   if (!isPlainObject(raw)) return raw;
-  const decoded = decodeMappedObject(raw, ACTIVITY_CODEC);
+  const decoded = decodeMappedObject(raw, ACTIVITY_CODEC, undefined, ACTIVITY_OUTER_RESERVED);
   if (isPlainObject(decoded.payload)) {
-    const payload = decoded.payload;
-    const nextPayload: JsonObject = {};
-    for (const key of Object.keys(payload)) {
-      if (ACTIVITY_PAYLOAD_RESERVED.has(key)) continue;
-      nextPayload[key] = payload[key];
-    }
+    const nextPayload: JsonObject = { ...decoded.payload };
 
     if (typeof nextPayload.toolCallId === "string") {
-      if (payload.$ir === 1) {
+      if (raw.$ir === 1) {
         const cached = state.toolInputsByCallId.get(nextPayload.toolCallId);
         if (cached !== undefined) {
           nextPayload.input = cached;
@@ -583,9 +584,9 @@ function expandActivity(raw: unknown, state: ActivityStreamState): unknown {
     }
 
     if (typeof decoded.id === "string") {
-      if (typeof payload.$dd === "string") {
+      if (typeof raw.$dd === "string") {
         const prevDetail = state.detailByActivityId.get(decoded.id) ?? "";
-        const fullDetail = prevDetail + payload.$dd;
+        const fullDetail = prevDetail + raw.$dd;
         nextPayload.detail = fullDetail;
         setBoundedMap(
           state.detailByActivityId,

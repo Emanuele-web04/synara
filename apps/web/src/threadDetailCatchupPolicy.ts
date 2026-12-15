@@ -69,6 +69,7 @@ export function shouldDeferProjectionReconcileForActiveLiveStream(input: {
   readonly nowMs: number;
   readonly liveWindowMs: number;
   readonly lastProjectionReconciledAt: number | null;
+  readonly deferralAnchorAt: number | null;
   readonly maxIntervalMs: number;
 }): boolean {
   if (!input.hasSnapshot || input.hasRepairPending || input.draftAwaitingProjection) {
@@ -77,10 +78,8 @@ export function shouldDeferProjectionReconcileForActiveLiveStream(input: {
   if (!isLiveThreadStreamDelivering(input.lastLiveEventAt, input.nowMs, input.liveWindowMs)) {
     return false;
   }
-  if (
-    input.lastProjectionReconciledAt !== null &&
-    input.nowMs >= input.lastProjectionReconciledAt + input.maxIntervalMs
-  ) {
+  const anchorAt = input.lastProjectionReconciledAt ?? input.deferralAnchorAt;
+  if (anchorAt !== null && input.nowMs >= anchorAt + input.maxIntervalMs) {
     return false;
   }
   return true;

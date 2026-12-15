@@ -41,6 +41,8 @@ export interface ThreadCatchupBackoff {
   emptyReplayAtEventSerial: number | null;
   /** Time a full projection snapshot was last applied during this turn. */
   lastProjectionReconciledAt: number | null;
+  /** First time a periodic projection reconcile was deferred while live events streamed. */
+  liveDeferralAnchorAt: number | null;
 }
 
 /**

@@ -52,6 +52,7 @@ describe("shouldDeferProjectionReconcileForActiveLiveStream", () => {
     nowMs: 10_000,
     liveWindowMs: 1_500,
     lastProjectionReconciledAt: null,
+    deferralAnchorAt: null,
     maxIntervalMs: 36_000,
   };
 
@@ -81,5 +82,19 @@ describe("shouldDeferProjectionReconcileForActiveLiveStream", () => {
         lastProjectionReconciledAt: 10_000 - 36_000,
       }),
     ).toBe(false);
+    expect(
+      shouldDeferProjectionReconcileForActiveLiveStream({
+        ...base,
+        lastProjectionReconciledAt: null,
+        deferralAnchorAt: 10_000 - 36_000,
+      }),
+    ).toBe(false);
+    expect(
+      shouldDeferProjectionReconcileForActiveLiveStream({
+        ...base,
+        lastProjectionReconciledAt: null,
+        deferralAnchorAt: 10_000 - 10_000,
+      }),
+    ).toBe(true);
   });
 });

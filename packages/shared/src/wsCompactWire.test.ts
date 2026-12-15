@@ -379,4 +379,52 @@ describe("wsCompactWire", () => {
 
     expect(compactBytes).toBeLessThan(rawBytes * 0.35);
   });
+
+  it("preserves arbitrary activity.payload keys named $ir or $dd without collision", () => {
+    const encoder = createCompactThreadStreamEncoder(THREAD_ID);
+    const decoder = createCompactThreadStreamDecoder(THREAD_ID);
+    const sharedInput = { file: "wsCompactWire.ts", $ir: "user-val", $dd: 42 };
+    const mkEvent = (seq: number, detail: string): OrchestrationThreadStreamItem =>
+      ({
+        kind: "event",
+        event: {
+          sequence: seq,
+          eventId: EventId.makeUnsafe(`evt-col-${seq}`),
+          aggregateKind: "thread",
+          aggregateId: THREAD_ID,
+          occurredAt: TS,
+          commandId: `cmd-${seq}`,
+          causationEventId: null,
+          correlationId: `cmd-${seq}`,
+          metadata: {},
+          type: "thread.activity-appended",
+          payload: {
+            threadId: THREAD_ID,
+            activity: {
+              id: EventId.makeUnsafe("act-col"),
+              tone: "tool",
+              kind: "tool.updated",
+              summary: "Inspect",
+              payload: {
+                toolCallId: "toolu_col",
+                input: sharedInput,
+                detail,
+                $ir: "keep-me",
+                $dd: "keep-me-too",
+              },
+              turnId: TURN_ID,
+              sequence: seq,
+              createdAt: TS,
+            },
+          },
+        },
+      }) as unknown as OrchestrationThreadStreamItem;
+
+    const first = mkEvent(1, "prefix");
+    const second = mkEvent(2, "prefix-and-more");
+    expect(decoder.decode(JSON.parse(JSON.stringify(encoder.encode(first))))).toStrictEqual(first);
+    expect(decoder.decode(JSON.parse(JSON.stringify(encoder.encode(second))))).toStrictEqual(
+      second,
+    );
+  });
 });
