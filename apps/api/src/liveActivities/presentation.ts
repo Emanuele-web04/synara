@@ -41,7 +41,6 @@ function widgetConversation(item: LiveActivityConversation) {
   };
 }
 
-// ActivityKit decodes Swift Date values relative to 2001, unlike host Unix timestamps.
 export function liveActivityContent(conversations: readonly LiveActivityConversation[]) {
   const running = conversations.filter((item) => ongoingStates.has(item.state));
   const completed = conversations.filter((item) => item.state === "ready");

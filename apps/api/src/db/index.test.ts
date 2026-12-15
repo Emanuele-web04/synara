@@ -7,10 +7,6 @@ import { createLiveActivityService } from "../liveActivities/service";
 import { startFakeWorkos, type FakeWorkos } from "../testing/fakeWorkos";
 import { createDb, POOL_CONNECTION_TIMEOUT_MS, POOL_IDLE_TIMEOUT_MS } from "./index";
 
-/**
- * A database that accepts TCP connections and never answers: every pooled
- * acquisition must give up after the connection timeout. No PostgreSQL needed.
- */
 let silent: Server;
 const sockets = new Set<Socket>();
 let databaseUrl: string;
@@ -36,7 +32,6 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** Settles `pending` by advancing fake time past the acquire timeout. */
 async function afterAcquireTimeout<T>(pending: Promise<T>): Promise<PromiseSettledResult<T>> {
   const settled = Promise.allSettled([pending]).then(([result]) => result!);
   await vi.advanceTimersByTimeAsync(POOL_CONNECTION_TIMEOUT_MS + 100);
@@ -69,7 +64,6 @@ describe("database pool connection acquire timeout", () => {
     const { pool } = createDb(databaseUrl);
     expect(pool.listenerCount("error")).toBe(1);
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
-    // Without a listener, emitting `error` throws: the process would crash.
     expect(() =>
       pool.emit(
         "error",
@@ -121,7 +115,6 @@ describe("database pool connection acquire timeout", () => {
   it("fails the billing ledger lock before ROLLBACK or release", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const { pool } = createDb(databaseUrl);
-    // Statements outside the lock answer; only the locked path needs a client.
     vi.spyOn(pool, "query").mockImplementation((async () => ({
       rows: [
         {
@@ -161,8 +154,6 @@ describe("database pool connection acquire timeout", () => {
       const pending = Promise.resolve(
         app.request("/api/v1/me", { headers: { authorization: `Bearer ${token}` } }),
       );
-      // The token is verified over real HTTP first; keep advancing until the
-      // session fence's database read gives up.
       let response: Response | undefined;
       for (let step = 0; step < 50; step += 1) {
         await vi.advanceTimersByTimeAsync(POOL_CONNECTION_TIMEOUT_MS / 5);

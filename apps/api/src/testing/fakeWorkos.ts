@@ -1,11 +1,3 @@
-// FILE: testing/fakeWorkos.ts
-// Purpose: An in-process stand-in for the WorkOS API — serves a JWKS backed by
-// a freshly generated key pair, mints access tokens signed by it, and answers
-// the user-lookup, authorize, and authenticate endpoints. Lets the auth path
-// be exercised end to end with no network and no shared fixtures.
-// Layer: API test support (also drives `scripts/fake-workos.ts`, the dev stub)
-// Depends on: jose, hono, @hono/node-server.
-
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { serve } from "@hono/node-server";
@@ -51,17 +43,11 @@ export type FakeWorkos = {
   origin: string;
   clientId: string;
   apiKey: string;
-  /** The `iss` this server mints and advertises through OIDC discovery. */
   issuer: string;
-  /** Config pointed at this server; spread overrides on top as needed. */
   config(overrides?: Partial<WorkosApiConfig>): WorkosApiConfig;
-  /** Registers a user that `getUser` will return, and returns its id. */
   addUser(user: Partial<FakeWorkosUser> & { id?: string }): FakeWorkosUser;
-  /** Registers an organization, as the Organizations API would create it. */
   addOrganization(organization?: { id?: string; name?: string }): FakeWorkosOrganization;
-  /** Makes `userId` a member of `orgId`, so membership listing returns it. */
   addMembership(orgId: string, userId: string): void;
-  /** Drops a membership, standing in for a user being removed from a team. */
   removeMembership(orgId: string, userId: string): void;
   /**
    * Mints an access token with the given claims; `expiresIn` accepts jose spans.
@@ -88,11 +74,6 @@ export type FakeWorkos = {
      */
     issuedAt?: number | null;
   }): Promise<string>;
-  /**
-   * Mints an authorization code bound to a PKCE challenge, as completing the
-   * hosted authorize page would. Registers `email`'s user if needed. Tests
-   * that skip the hosted page drive the exchange with this directly.
-   */
   issueAuthorizationCode(email: string, params: { codeChallenge: string }): string;
   /**
    * Makes the next authenticate grant (any grant type) refuse with WorkOS's
@@ -108,16 +89,9 @@ export type FakeWorkos = {
    * accessor, never through the service under test.
    */
   currentMagicAuth(email: string): { code: string; expiresAt: string } | undefined;
-  /** Forces the live Magic Auth for `email` past its expiry. */
   expireMagicAuth(email: string): void;
-  /** Every request the server has seen, oldest first. */
   requests: FakeWorkosRequest[];
   failNextSessionRevocation(): void;
-  /**
-   * Holds the next request with this method and path until `release` is
-   * called. `arrived` settles once it is held — how a test proves that other
-   * work runs while a provider read is still outstanding.
-   */
   holdNext(method: string, path: string): { arrived: Promise<void>; release(): void };
   close(): Promise<void>;
 };
@@ -125,21 +99,12 @@ export type FakeWorkos = {
 export type StartFakeWorkosOptions = {
   apiKey?: string;
   clientId?: string;
-  /**
-   * Lifetime of minted access tokens, as a jose span. Short values are how the
-   * dev stub forces the CLI down its refresh path within one session.
-   */
   accessTokenTtl?: string;
   /**
    * Fixed port to listen on. Defaults to 0 (ephemeral) so parallel test files
    * never collide; the dev stub pins one so its URLs can be printed up front.
    */
   port?: number;
-  /**
-   * Email domains the fake treats as SSO-governed, refusing Magic Auth with
-   * the OAuth-shaped `sso_required` body WorkOS answers for them (observed
-   * live via its built-in example.com test connection).
-   */
   ssoRequiredDomains?: readonly string[];
   /**
    * Called whenever a Magic Auth code is minted — the seam the dev identity
@@ -147,18 +112,9 @@ export type StartFakeWorkosOptions = {
    * Deliberately an observation hook: the double never delivers codes itself.
    */
   onMagicAuth?: (email: string, code: string) => void;
-  /**
-   * When set, `GET /user_management/authorize` self-approves as this email:
-   * it answers the 302 to `redirect_uri` carrying a fresh authorization code
-   * (bound to the request's PKCE challenge) and the echoed `state` — standing
-   * in for the human finishing the hosted provider page. Unset, the endpoint
-   * refuses: approval stays an action performed on this double from the
-   * outside (`issueAuthorizationCode`), exactly like device approval.
-   */
   autoApproveAuthorizeAs?: string;
 };
 
-/** How long a fake Magic Auth code lives — WorkOS's documented 10 minutes. */
 const MAGIC_AUTH_TTL_MS = 10 * 60 * 1000;
 
 export async function startFakeWorkos(options: StartFakeWorkosOptions = {}): Promise<FakeWorkos> {
@@ -179,7 +135,6 @@ export async function startFakeWorkos(options: StartFakeWorkosOptions = {}): Pro
   const requests: FakeWorkosRequest[] = [];
   /** One-shot: the next authenticate grant refuses with org selection. */
   let organizationSelectionNext = false;
-  /** Live refresh tokens → the user they belong to. Single-use, as WorkOS's are. */
   const refreshTokens = new Map<string, { userId: string; sessionId: string }>();
   const revokedSessions = new Set<string>();
   let failSessionRevocation = false;
@@ -204,11 +159,6 @@ export async function startFakeWorkos(options: StartFakeWorkosOptions = {}): Pro
    * wrong) fails here as it would in production.
    */
   const authorizationCodes = new Map<string, { userId: string; codeChallenge: string }>();
-  /**
-   * Deterministic, sequential 6-digit codes. Sequential rather than random so
-   * a test that needs "a wrong code" can rely on any other six digits being
-   * wrong, and so a resend visibly changes the code.
-   */
   let nextVerificationCode = 0;
 
   function mintVerificationCode(): string {
@@ -225,15 +175,10 @@ export async function startFakeWorkos(options: StartFakeWorkosOptions = {}): Pro
     if (!hasMembership(orgId, userId)) memberships.push({ orgId, userId });
   }
 
-  // Declared up front rather than only on the returned object: the
-  // `authenticate` route below needs to mint tokens and register users too.
   let origin = "";
   let issuer = "";
 
   function addUser(user: Partial<FakeWorkosUser> & { id?: string }): FakeWorkosUser {
-    // Random, not sequential: host rows are keyed by WorkOS user id and the
-    // test database outlives a run, so a counter would make the second run
-    // against the same database inherit the first run's hosts.
     const id = user.id ?? `user_fake_${randomUUID()}`;
     // Explicitly-undefined keys are dropped before the spread: `{id: undefined}`
     // would otherwise overwrite the id resolved just above.
@@ -360,12 +305,6 @@ export async function startFakeWorkos(options: StartFakeWorkosOptions = {}): Pro
     }),
   );
 
-  /**
-   * The hosted authorize page, reduced to its outcome. Real WorkOS serves the
-   * provider's sign-in UI here; this double either self-approves (the dev
-   * provider's mode) with a 302 back to `redirect_uri` carrying the code and
-   * echoed state, or refuses so a test approves via `issueAuthorizationCode`.
-   */
   app.get("/user_management/authorize", (c) => {
     const redirectUri = c.req.query("redirect_uri") ?? "";
     const codeChallenge = c.req.query("code_challenge") ?? "";
@@ -434,17 +373,12 @@ export async function startFakeWorkos(options: StartFakeWorkosOptions = {}): Pro
       const submitted = typeof body?.code === "string" ? body.code : "";
       const live = magicAuths.get(email);
       if (!live || live.code !== submitted) {
-        // One OAuth-shaped answer for "no live code for that address" and
-        // "wrong code", as WorkOS answers a refused one-time code.
         return c.json({ error: "invalid_grant", error_description: "Invalid code" }, 401);
       }
       if (live.expiresAtMs <= Date.now()) {
         magicAuths.delete(email);
         return c.json({ error: "invalid_grant", error_description: "The code has expired" }, 401);
       }
-      // Redeemed: the code is single-use, and the user is provisioned on
-      // first successful redemption — WorkOS's create-on-redeem behavior when
-      // sign-up is allowed.
       magicAuths.delete(email);
       const record = [...users.values()].find((user) => user.email === email) ?? addUser({ email });
       return c.json(await issueTokenPair(record.id));
@@ -540,8 +474,6 @@ export async function startFakeWorkos(options: StartFakeWorkosOptions = {}): Pro
         400,
       );
     }
-    // A new code replaces any live one, so an earlier emailed code stops
-    // working — exactly the invalidation a resend must cause.
     const code = mintVerificationCode();
     const expiresAtMs = Date.now() + MAGIC_AUTH_TTL_MS;
     magicAuths.set(email, { code, expiresAtMs });
@@ -616,9 +548,6 @@ export async function startFakeWorkos(options: StartFakeWorkosOptions = {}): Pro
     return c.json({ object: "organization", ...organization }, 201);
   });
 
-  // Update Organization. PUT, not PATCH: WorkOS models the rename as a full
-  // replacement, and a caller that guessed PATCH would 404 here as it would
-  // there.
   app.put("/organizations/:id", async (c) => {
     const organization = organizations.get(c.req.param("id"));
     if (!organization) return c.json({ message: "Organization not found" }, 404);
@@ -711,8 +640,6 @@ export async function startFakeWorkos(options: StartFakeWorkosOptions = {}): Pro
       if (index >= 0) memberships.splice(index, 1);
     },
 
-    // No issuer or JWKS url by default: the service discovers both from the
-    // metadata document above, which is the path production takes.
     config(overrides = {}) {
       return {
         identityProvider: "workos",

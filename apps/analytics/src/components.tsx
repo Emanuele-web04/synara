@@ -1,8 +1,3 @@
-// FILE: src/components.tsx
-// Purpose: Local primitives and shared helpers. Small components built on
-// the Geist tokens in styles.css — no external UI kit. ECharts is the only
-// chart dependency and is always styled through useChartTheme().
-
 import { useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from "react";
 import * as echarts from "echarts";
 import { api, AuthError, EMPTY_FILTERS, type Filters, type Issue, type IssueStatus } from "./api";
@@ -38,15 +33,12 @@ export const KIND_LABELS: Record<string, string> = {
   update: "Update failure",
 };
 
-/** Short kind word for narrow Type columns ("Update failure" clips). */
 const KIND_SHORT: Record<string, string> = {
   error: "Error",
   crash: "Crash",
   update: "Update",
 };
 
-/** Activity meta word keyed on the event name (the stored `kind` is "beta"
-    for lifecycle rows, which means nothing to a reader). */
 export function activityKindWord(event: string, kind: string): string {
   const words: Record<string, string> = {
     "app.error": "Error",
@@ -84,8 +76,6 @@ export function platformLabel(p: string): string {
   return p === "darwin" ? "macOS" : p === "win32" ? "Windows" : p === "linux" ? "Linux" : p;
 }
 
-/** Shared data fetcher: resolves to data, an error string, or null while
-    loading. Auth errors are handed to the caller's handler, not rendered. */
 export function useApiData<T>(fetcher: () => Promise<T>, deps: unknown[], onAuthError: () => void) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -120,14 +110,12 @@ export function useApiData<T>(fetcher: () => Promise<T>, deps: unknown[], onAuth
     error,
     busy,
     retry: () => {
-      // Keep the stale data on screen — it dims while the refetch runs.
       setError(null);
       setTick((n) => n + 1);
     },
   };
 }
 
-/** Version/platform/lane option lists for the filter bar. */
 export function useFilterOptions(onAuthError: () => void) {
   const [versions, setVersions] = useState<string[]>([]);
   const [platforms, setPlatforms] = useState<string[]>([]);
@@ -153,13 +141,10 @@ export function rangeLabel(filters: Filters): string {
     : `last ${filters.days === 1 ? "24h" : `${filters.days} days`}`;
 }
 
-/** True when every filter sits at its default — the filter sentence stays
-    hidden in that case. */
 export function filtersAreDefault(f: Filters): boolean {
   return f.days === EMPTY_FILTERS.days && !f.version && !f.platform && !f.flavor && !f.kind && !f.q;
 }
 
-/** "Sep 17" — the year is appended only when the range crosses a boundary. */
 export function dayLabel(day: string, showYear = false): string {
   return new Date(`${day}T00:00:00Z`).toLocaleDateString("en-US", {
     month: "short",
@@ -169,7 +154,6 @@ export function dayLabel(day: string, showYear = false): string {
   });
 }
 
-/** Whether a day series crosses a year boundary (first vs last label). */
 export function rangeSpansYears(days: { day: string }[]): boolean {
   return days.length > 0 && days[0]!.day.slice(0, 4) !== days[days.length - 1]!.day.slice(0, 4);
 }
@@ -190,8 +174,6 @@ export function FilterBar({
   right?: ReactNode;
 }) {
   const { versions, platforms, flavors } = useFilterOptions(onAuthError);
-  // Controlled search: commits 300ms after the last keystroke via replaceState,
-  // and resyncs when Back/Forward or a link changes filters.q.
   const [searchValue, setSearchValue] = useState(filters.q);
   useEffect(() => setSearchValue(filters.q), [filters.q]);
   const [commitSearch] = useState(() =>
@@ -351,8 +333,6 @@ export function Stat({
   );
 }
 
-/** Delta phrasing: "Up 12% from the previous 30 days", "None in the
-    previous 30 days". `worse` when movement runs against upIsGood. */
 export function deltaDetail(
   current: number,
   previous: number | null,
@@ -389,7 +369,6 @@ export function deltaDetail(
   return { delta: `${dir} ${amount}`, suffix, worse };
 }
 
-/** Renders a deltaDetail result: only the Up/Down/None phrase carries color. */
 export function DeltaText({ d }: { d: { delta: string; suffix: string; worse: boolean } }) {
   return (
     <>
@@ -398,8 +377,6 @@ export function DeltaText({ d }: { d: { delta: string; suffix: string; worse: bo
   );
 }
 
-/** 80x24 sparkline, 1.25px currentColor stroke, no fill; dot for one point.
-    `scaleMax` shares one scale across a column of rows. */
 export function Sparkline({
   values,
   width = 80,
@@ -451,7 +428,6 @@ export function Sparkline({
   );
 }
 
-/** Quiet skeleton blocks matching the page's geometry; no shimmer. */
 export function Loading({ variant = "page" }: { variant?: "page" | "list" }) {
   if (variant === "list") {
     return (
@@ -482,7 +458,6 @@ export function Loading({ variant = "page" }: { variant?: "page" | "list" }) {
   );
 }
 
-/** Muted one-liner for an empty section that keeps its heading. */
 export function EmptyLine({ text }: { text: string }) {
   return <p className="empty-line">{text}</p>;
 }
@@ -500,7 +475,6 @@ export function ErrorState({ error, onRetry }: { error: string; onRetry?: () => 
   );
 }
 
-/** Code/log block with a Copy button in the corner. */
 export function CodeBlock({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
   return (
@@ -524,8 +498,6 @@ export function CodeBlock({ text }: { text: string }) {
   );
 }
 
-/** Same thresholds as worker.ts releaseHealth — the releases endpoint does
-    not carry a health field, so rows compute it client-side. */
 export function healthFor(
   crashFreePct: number | null,
   installs: number,
@@ -534,14 +506,12 @@ export function healthFor(
   return crashFreePct >= 99.5 ? "healthy" : crashFreePct >= 98 ? "watch" : "unhealthy";
 }
 
-/** Plain health word; only Watch/Unhealthy carry color. */
 export function HealthWord({ health }: { health: string | null }) {
   if (health === "watch") return <span className="health-watch">Watch</span>;
   if (health === "unhealthy") return <span className="health-unhealthy">Unhealthy</span>;
   return <span>{health === "healthy" ? "Healthy" : "Unknown"}</span>;
 }
 
-/** The status word shared by the issues table and the detail meta line. */
 export function issueStatusWord(issue: Issue): string {
   if (issue.isNew) return "New";
   const labels: Record<IssueStatus, string> = {
@@ -553,13 +523,11 @@ export function issueStatusWord(issue: Issue): string {
   return labels[issue.status] ?? issue.status;
 }
 
-/** Status column word: only New/Regressed surface; plain open stays blank. */
 export function StatusWord({ issue }: { issue: Issue }) {
   const word = issue.isNew ? "New" : issue.status === "regressed" ? "Regressed" : null;
   return word ? <span className="status-word">{word}</span> : null;
 }
 
-/** Horizontal scroller with a right-edge fade while more content exists. */
 export function TableWrap({ children }: { children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   const [fading, setFading] = useState(false);
@@ -586,7 +554,6 @@ export function TableWrap({ children }: { children: ReactNode }) {
   );
 }
 
-/** Full-width issues table shared by Overview (top 5) and the Issues page. */
 export function IssueTable({
   issues,
   filters,
@@ -600,7 +567,6 @@ export function IssueTable({
   showStatus?: boolean;
   caption: string;
 }) {
-  // One sparkline scale per column: the column max, not a per-row max.
   const trendMax = Math.max(1, ...issues.flatMap((issue) => issue.trend));
   return (
     <TableWrap>
@@ -642,8 +608,6 @@ export function IssueTable({
           {issues.map((issue) => (
             <tr key={issue.key} className="clickable">
               <td className="issue-title-cell">
-                {/* Stretched link: covers the whole row so keyboard focus and
-                    clicks both reach the issue detail. */}
                 <a
                   className="issue-title-link"
                   href={routeHash({ view: "issue", key: issue.key }, filters)}
@@ -684,8 +648,6 @@ export function IssueTable({
     </TableWrap>
   );
 }
-
-/* ---- Chart theming ---- */
 
 export interface ChartTheme {
   mode: ResolvedMode;
@@ -753,7 +715,6 @@ export function chartChrome(t: ChartTheme) {
   };
 }
 
-/** Minimal echarts mount: re-set option on theme change, resize with parent. */
 export function EChart({
   option,
   height,

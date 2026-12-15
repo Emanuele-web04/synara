@@ -94,7 +94,6 @@ export function registerArtifactRoutes(
         return c.json({ title, objectKey, ...(site.html === null ? {} : { html: site.html }) });
       }
     }
-    // Older viewers and self-hosted links retain their original contract.
     let html = site.html;
     if (html === null && objectKey && deps.storage) {
       html = await readArtifactObject(deps.storage, site.id, objectKey).catch(() => null);
@@ -115,7 +114,6 @@ export function registerArtifactRoutes(
       const [row] = await db.select(fields).from(sites).where(owned).limit(1);
       return c.json(describe(row));
     }
-    // A lapsed creator must still be able to remove their public content.
     if (c.req.method === "DELETE") {
       await db.delete(sites).where(owned);
       return c.json(describe());
@@ -134,8 +132,6 @@ export function registerArtifactRoutes(
     if (denied) return denied;
     const { html, title, revision, expectedPublicationUrl } = snapshot;
     return db.transaction(async (tx) => {
-      // Serialize with the account erasure fence and concurrent creates. Recheck
-      // after the external billing round-trip, without holding a lock across it.
       await tx.execute(
         sql`SELECT pg_advisory_xact_lock(hashtextextended(${`billing:${userId}`}, 0))`,
       );
@@ -154,7 +150,6 @@ export function registerArtifactRoutes(
         return stalePublication();
 
       if (existing) {
-        // A DELETE after the check must win over an in-flight update.
         const [updated] = await tx
           .update(sites)
           .set({ html, title, revision, objectKey: null, storageAttemptAt: null })

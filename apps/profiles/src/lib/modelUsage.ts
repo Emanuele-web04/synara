@@ -1,7 +1,3 @@
-// The profile's model usage grouped the way people think of models: one entry per provider and
-// model, summing the reasoning levels it ran at (the API reports each level separately), named
-// with the desktop's display names ("gpt-6-astra" → "GPT-6 Astra").
-
 import { humanizeModelSlug } from "@synara/shared/modelName";
 import type { PublicProfileModelUsage } from "./publicProfile";
 
@@ -11,11 +7,9 @@ export type ModelUsageGroup = {
   displayName: string;
   tokens: number;
   turns: number;
-  /** Reasoning levels it ran at, most used first. */
   reasoning: string[];
 };
 
-/** A provider's dated snapshot suffix ("claude-haiku-4-5-20251001"): the same model to a reader. */
 const BUILD_DATE_SUFFIX = /[-_]\d{8}$/u;
 
 export function groupModelUsage(rows: readonly PublicProfileModelUsage[]): ModelUsageGroup[] {

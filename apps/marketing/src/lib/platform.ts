@@ -1,14 +1,6 @@
-// FILE: platform.ts
-// Purpose: Detects the visitor's operating system and Mac CPU architecture from
-//          the browser, so download CTAs can recommend the right installer.
-// Layer: Shared client/server utility (pure, no React)
-// Depends on: browser navigator + WebGL (only when called in the browser)
-
 export type OS = "mac" | "windows" | "linux" | "unknown";
 export type MacArch = "arm64" | "x64";
 
-// Derives the OS from the user-agent/platform strings. Kept pure so it can run on
-// the server (for an initial guess) and the client (for the real detection).
 export function detectOS(userAgent: string, platform: string): OS {
   const fingerprint = `${userAgent} ${platform}`.toLowerCase();
 
@@ -22,8 +14,6 @@ export function detectOS(userAgent: string, platform: string): OS {
   return "unknown";
 }
 
-// Convenience wrapper that reads the live navigator. Returns "unknown" on the
-// server where navigator is undefined.
 export function detectCurrentOS(): OS {
   if (typeof navigator === "undefined") return "unknown";
   const withUaData = navigator as Navigator & {

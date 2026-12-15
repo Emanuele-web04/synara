@@ -11,8 +11,6 @@ import * as schema from "./db/schema";
 type Database = NodePgDatabase<typeof schema>;
 const stats = schema.usageModelStats;
 
-// The key columns are NOT NULL in storage. GROUPING SETS nulls the keys
-// outside each group. The all-null row covers days outside the heatmap.
 type Group = {
   provider: string | null;
   model: string | null;

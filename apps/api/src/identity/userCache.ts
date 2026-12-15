@@ -1,21 +1,5 @@
-// FILE: identity/userCache.ts
-// Purpose: Reuse a user the identity provider just described, so the routine
-// reads an authorized request makes do not each cost a provider round trip —
-// and so those reads survive a provider hiccup instead of failing with it.
-// Same discipline as the membership cache in orgProvisioning.ts: per process,
-// a short TTL, a `fresh` read for privileged callers, and failures never
-// cached. Provider-neutral: the provider's lookup arrives as an injected
-// function speaking seam types.
-// Layer: API identity (implementation support)
-// Depends on: interfaces.ts (seam types).
-
 import { IdentityProviderError, type IdentityUser } from "./interfaces";
 
-/**
- * How long a user is reused before the provider is asked again. Matches the
- * membership cache, so a read route has one staleness bound for both halves of
- * its authorization answer.
- */
 const CACHE_TTL_MS = 60_000;
 
 /**
@@ -40,10 +24,8 @@ const STALE_IF_ERROR_MS = 10 * 60_000;
  */
 const PRUNE_BATCH = 8;
 
-/** The provider surface this module needs, as a function rather than the whole client. */
 export type UserCacheDeps = {
   getUser(userId: string): Promise<IdentityUser>;
-  /** Injectable clock, so the TTL can be tested without waiting a minute. */
   now?: () => number;
 };
 
@@ -79,21 +61,13 @@ const inFlight = new Map<string, Promise<IdentityUser>>();
  */
 let generation = 0;
 
-/** Insertion-order cursor for incremental pruning; undefined between passes. */
 let pruneCursor: Iterator<[string, CacheEntry]> | undefined;
 
-/** Whether an entry is too old (or from a clock since moved back) to use at `maxAgeMs`. */
 function isWithin(entry: CacheEntry, now: number, maxAgeMs: number): boolean {
   const age = now - entry.fetchedAt;
   return age >= 0 && age < maxAgeMs;
 }
 
-/**
- * Deletes entries no read can use any more — older than the stale window —
- * walking at most {@link PRUNE_BATCH} of them per call. Deletions during
- * iteration are safe on a Map, and a user re-inserted after deletion is simply
- * visited again on a later pass.
- */
 function pruneSome(now: number): void {
   pruneCursor ??= cache.entries();
   for (let step = 0; step < PRUNE_BATCH; step += 1) {
@@ -107,7 +81,6 @@ function pruneSome(now: number): void {
   }
 }
 
-/** Drops every cached user. Exported for tests. */
 export function clearUserCache(): void {
   cache.clear();
   inFlight.clear();
@@ -115,7 +88,6 @@ export function clearUserCache(): void {
   generation += 1;
 }
 
-/** Drops `userId`'s cached user, for the paths that delete the provider account. */
 export function invalidateUserCache(userId: string): void {
   cache.delete(userId);
   // A lookup already in flight may predate the deletion: later readers must
@@ -124,16 +96,10 @@ export function invalidateUserCache(userId: string): void {
   generation += 1;
 }
 
-/** How many users are cached right now. Exported for tests. */
 export function userCacheSize(): number {
   return cache.size;
 }
 
-/**
- * Asks the provider and records the answer. A 404 (the account no longer
- * exists) evicts any copy, so the next read asks again rather than describing
- * a deleted user. Any other failure leaves the stored entry alone.
- */
 async function lookUp(deps: UserCacheDeps, userId: string, clock: () => number) {
   const startedIn = generation;
   let user: IdentityUser;
@@ -147,7 +113,6 @@ async function lookUp(deps: UserCacheDeps, userId: string, clock: () => number) 
   return user;
 }
 
-/** Runs a lookup, offering it to plain readers unless another is already in flight. */
 function startLookup(
   deps: UserCacheDeps,
   userId: string,
@@ -198,8 +163,6 @@ export async function getCachedUser(
     return await (inFlight.get(userId) ?? startLookup(deps, userId, clock));
   } catch (error) {
     if (error instanceof IdentityProviderError && error.status === 404) throw error;
-    // Read again: the 404 of a concurrent lookup, or an invalidation, may have
-    // dropped the entry while this one was in flight.
     const stale = cache.get(userId);
     if (stale && isWithin(stale, clock(), STALE_IF_ERROR_MS)) return stale.user;
     throw error;

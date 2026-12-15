@@ -1,5 +1,3 @@
--- Opt-in product usage events. This table is independent of diagnostic
--- reports and contains only the bounded fields accepted by worker.ts.
 CREATE TABLE IF NOT EXISTS product_events (
   event_id TEXT PRIMARY KEY,
   ts TEXT NOT NULL,

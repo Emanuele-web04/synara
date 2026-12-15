@@ -1,9 +1,3 @@
-// FILE: AskAISection.tsx
-// Purpose: Lets visitors ask external AI assistants whether Synara fits them.
-// Layer: Marketing UI section
-// Exports: AskAISection
-// Depends on: react-icons brand glyphs and homepage design tokens
-
 "use client";
 
 import type { MouseEvent } from "react";
@@ -42,8 +36,6 @@ const aiLinks: readonly AiLink[] = [
     iconClass: "text-[#D97757]",
   },
   {
-    // Gemini supports no prompt prefill and no app-scheme deep link, so this one
-    // copies the prompt to the clipboard and opens the web app for a paste.
     label: "Ask Gemini",
     appHref: "https://gemini.google.com/app",
     webHref: "https://gemini.google.com/app",
@@ -104,7 +96,7 @@ async function copyPromptToClipboard(): Promise<boolean> {
     await navigator.clipboard.writeText(ASK_AI_PROMPT);
     return true;
   } catch {
-    return false; // denied or unsupported — the visitor still lands on Gemini
+    return false;
   }
 }
 

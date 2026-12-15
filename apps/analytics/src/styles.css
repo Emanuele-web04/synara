@@ -1,10 +1,3 @@
-/* FILE: src/styles.css
-   Purpose: The whole dashboard design system. Tokens and type roles follow
-   Vercel's published Geist values — colors taken from
-   https://vercel.com/geist/vercel-brand.css (the published foundation) and
-   scale semantics from https://vercel.com/geist/colors; type roles per
-   https://vercel.com/geist/typography. No Vercel marks or assets are used. */
-
 @font-face {
   font-family: "Geist";
   src: url("./fonts/Geist-Variable.woff2") format("woff2");
@@ -116,8 +109,6 @@
   --green-1000: oklch(96.76% 0.056 154.18);
 }
 
-/* ---- Type roles (https://vercel.com/geist/typography) ---- */
-
 .heading-32 {
   font-size: 32px;
   line-height: 40px;
@@ -193,8 +184,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* ---- Base ---- */
-
 * {
   box-sizing: border-box;
 }
@@ -260,8 +249,6 @@ a {
   border: 0;
 }
 
-/* ---- Shell ---- */
-
 .shell {
   max-width: 1200px;
   margin: 0 auto;
@@ -322,8 +309,6 @@ a {
   padding: 32px 0 0;
   color: var(--text-secondary);
 }
-
-/* ---- Controls ---- */
 
 .btn {
   display: inline-flex;
@@ -431,9 +416,6 @@ a {
   border-color: var(--gray-alpha-500);
 }
 
-/* Focus shows the 2px focus ring from the global rule; no extra border
-   change, which stacked two blues on inputs. */
-
 .filter-row {
   display: flex;
   align-items: center;
@@ -446,8 +428,6 @@ a {
   margin-left: 8px;
   color: var(--text-secondary);
 }
-
-/* ---- Stat strip ---- */
 
 .stat-strip {
   display: grid;
@@ -478,8 +458,6 @@ a {
   color: var(--red-900);
 }
 
-/* ---- Stale data while refetching ---- */
-
 [aria-busy] {
   transition: opacity 150ms ease;
 }
@@ -487,8 +465,6 @@ a {
 .stale {
   opacity: 0.6;
 }
-
-/* ---- Sections ---- */
 
 .section {
   margin-bottom: 40px;
@@ -519,8 +495,6 @@ h1 + .section-head {
 .section-link:hover {
   color: var(--text-primary);
 }
-
-/* ---- Tables ---- */
 
 .table-wrap {
   overflow-x: auto;
@@ -585,14 +559,11 @@ table.data .num {
   white-space: nowrap;
 }
 
-/* Fixed layout so the title column keeps a real share of the width and
-   truncation happens inside the cell, not across the table. */
 table.data-fixed {
   table-layout: fixed;
   min-width: 680px;
 }
 
-/* Column shares live in classes so the ≤560px rules can restyle them. */
 table.data-fixed col.c-issue {
   width: 33%;
 }
@@ -618,14 +589,11 @@ table.data-fixed col.c-last {
   width: 12%;
 }
 
-/* Fixed layout must clip at the cell edge or nowrap text bleeds into the
-   next column. */
 table.data-fixed td {
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-/* The stretched link makes the whole row a keyboard-reachable target. */
 .issue-title-link {
   display: block;
   min-width: 0;
@@ -655,14 +623,10 @@ table.data-fixed td {
   white-space: nowrap;
 }
 
-/* ---- Sparkline ---- */
-
 .sparkline {
   display: inline-block;
   vertical-align: middle;
 }
-
-/* ---- Activity list ---- */
 
 .activity-list {
   margin: 0;
@@ -710,8 +674,6 @@ button.activity-item:hover .activity-title {
   white-space: nowrap;
 }
 
-/* ---- Provider share bar (inline in the Installs cell) ---- */
-
 .share-cell {
   display: flex;
   align-items: center;
@@ -740,8 +702,6 @@ button.activity-item:hover .activity-title {
   white-space: nowrap;
 }
 
-/* ---- Code block ---- */
-
 .code-block-wrap {
   position: relative;
 }
@@ -766,8 +726,6 @@ button.activity-item:hover .activity-title {
   top: 6px;
   right: 6px;
 }
-
-/* ---- Skeletons ---- */
 
 .skeleton-block {
   background: var(--gray-alpha-100);
@@ -803,8 +761,6 @@ button.activity-item:hover .activity-title {
 .skeleton-row {
   height: 18px;
 }
-
-/* ---- Status / helpers ---- */
 
 .empty-line {
   display: block;
@@ -889,8 +845,6 @@ button.activity-item:hover .activity-title {
   color: var(--text-primary);
 }
 
-/* ---- Login ---- */
-
 .login-wrap {
   min-height: 80vh;
   display: flex;
@@ -913,8 +867,6 @@ button.activity-item:hover .activity-title {
   font-size: 13px;
   min-height: 18px;
 }
-
-/* ---- Responsive ---- */
 
 @media (max-width: 1000px) {
   .split-2 {
@@ -944,7 +896,6 @@ button.activity-item:hover .activity-title {
     gap: 12px;
   }
 
-  /* Drop the secondary columns instead of clipping the header. */
   .col-hide-sm {
     display: none;
   }
@@ -953,7 +904,6 @@ button.activity-item:hover .activity-title {
     min-width: 0;
   }
 
-  /* Fixed pixel widths for what remains: the Issue column takes the rest. */
   table.data-fixed col.c-issue {
     width: auto;
   }
@@ -970,7 +920,6 @@ button.activity-item:hover .activity-title {
     width: 52px;
   }
 
-  /* Meta wraps under the title; the title keeps its full width. */
   .activity-item,
   button.activity-item {
     flex-direction: column;
@@ -1002,7 +951,6 @@ button.activity-item:hover .activity-title {
   }
 }
 
-/* Issues page status tabs — same underline pattern as the main nav. */
 .status-tabs {
   display: flex;
   gap: 20px;
@@ -1031,7 +979,6 @@ button.activity-item:hover .activity-title {
   border-bottom-color: var(--text-primary);
 }
 
-/* Product analytics reuses the dashboard's type, chart and table primitives. */
 .product-title-row,
 .product-chart-title {
   display: flex;

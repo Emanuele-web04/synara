@@ -1,9 +1,3 @@
-// FILE: product/chat.e2e.test.ts
-// Purpose: Product-level critical paths over the real web client, host server,
-// account API and database, with only the provider CLI process faked:
-// create a thread, send to the provider, steer and queue while running, switch
-// model, toggle the sidebar, and recover after a provider failure.
-// Layer: E2E product suite.
 import fs from "node:fs/promises";
 import path from "node:path";
 
@@ -132,7 +126,6 @@ describe("product chat critical paths", () => {
         timeout: 30_000,
       });
 
-      // Finish the held turn; the queued follow-up must start a new turn.
       await fs.writeFile(stack.workspace.finishTurnPath, "finish");
       await expect
         .poll(
@@ -227,8 +220,6 @@ describe("product chat critical paths", () => {
         .toContainEqual(
           expect.objectContaining({ kind: "provider-failure", text: "FAIL_FIXTURE" }),
         );
-      // The failed turn leaves a durable trace: the user message is journaled,
-      // no assistant message exists, and the session is not stuck running.
       await expectPersisted(
         "FAIL_FIXTURE",
         (thread) =>

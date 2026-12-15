@@ -32,8 +32,6 @@
   --chat-user-bubble: #e6e2d8;
   --chat-input-surface: #ebe7dd;
   --chat-file-card-bg: #f8f5ec;
-  /* shadcn tokens, remapped onto the site's warm palette so shadcn
-     components read as part of the same surface system. */
   --background: var(--page-bg);
   --foreground: var(--text-primary);
   --card: #fbfaf8;
@@ -143,7 +141,6 @@
   --color-fd-card: var(--card);
   --color-fd-card-foreground: var(--text-primary);
   --color-fd-border: var(--divide);
-  /* Monochrome like shadcn/ui docs: active states are ink, not accent. */
   --color-fd-primary: var(--text-primary);
   --color-fd-primary-foreground: var(--page-bg);
   --color-fd-secondary: var(--mock-row);
@@ -156,10 +153,6 @@
   --fd-nav-height: 3.25rem;
 }
 
-/* Slim columns: fumadocs defaults both rails to 268px. Narrower rails keep
-   the article wide and make the chrome read lighter. Scoped with :has() on
-   the layout root — the same scope fumadocs' own `layout:` variant compiles
-   to — so the mobile 0px defaults stay untouched. */
 @media (min-width: 48rem) {
   #nd-docs-layout:has([data-sidebar-placeholder]) {
     --fd-sidebar-width: 15rem;
@@ -172,14 +165,12 @@
   }
 }
 
-/* neutral.css re-tints the dark sidebar gray; keep the warm palette instead. */
 .dark #nd-sidebar {
   --color-fd-muted: var(--mock-row);
   --color-fd-secondary: var(--mock-row);
   --color-fd-muted-foreground: var(--text-secondary);
 }
 
-/* ---- Chrome: sidebar and TOC sit on the page surface itself. ---- */
 #nd-docs-layout {
   background: var(--page-bg);
 }
@@ -189,19 +180,15 @@
   background: transparent;
 }
 
-/* The mobile drawer overlays content, so it needs an opaque surface. */
 #nd-sidebar-mobile {
   background: var(--page-bg);
 }
 
-/* ---- Sidebar: flat shadcn-style list — no chevrons, no rails,
-   active page gets a soft ink pill via bg-fd-primary/10. ---- */
 :is(#nd-sidebar, #nd-sidebar-mobile) :is(a, button) {
   font-size: 0.8125rem;
   border-radius: 0.625rem;
 }
 
-/* Slim rows: tighter vertical padding than fumadocs' default item height. */
 :is(#nd-sidebar, #nd-sidebar-mobile) a {
   padding-block: 0.3125rem;
 }
@@ -210,26 +197,19 @@
   font-weight: 500;
 }
 
-/* Folder rows (collapsible triggers) are noise: sections are already
-   labelled by the meta.json separators, so hide the trigger rows and
-   keep every group open (defaultOpenLevel covers the whole tree). */
 :is(#nd-sidebar, #nd-sidebar-mobile) button[data-state] {
   display: none;
 }
 
-/* No vertical guide line next to folder children, no indent ladder,
-   and no active-item marker bar — just the pill. */
 :is(#nd-sidebar, #nd-sidebar-mobile) div[data-state]::before,
 :is(#nd-sidebar, #nd-sidebar-mobile) a[data-active="true"]::before {
   display: none;
 }
 
-/* Item indent is an inline style, so !important is required to flatten it. */
 :is(#nd-sidebar, #nd-sidebar-mobile) div[data-state] a {
   padding-inline-start: 0.5rem !important;
 }
 
-/* `---Section---` separators from meta.json render as bare <p> elements. */
 :is(#nd-sidebar, #nd-sidebar-mobile) p {
   margin-top: 1.375rem;
   margin-bottom: 0.25rem;
@@ -242,8 +222,6 @@
   margin-top: 0.5rem;
 }
 
-/* ---- Table of contents: plain text list, no rail, no icons.
-   Same treatment for the mobile TOC popover content. ---- */
 #nd-toc svg,
 [data-toc-popover-content] svg {
   display: none;
@@ -253,7 +231,7 @@
 [data-toc-popover-content] a {
   font-size: 0.78125rem;
   padding-block: 0.25rem;
-  padding-inline-start: 0 !important; /* rail offset is an inline style */
+  padding-inline-start: 0 !important;
 }
 
 #toc-title {
@@ -261,11 +239,6 @@
   font-weight: 500;
 }
 
-/* ---- Article ----
-   fumadocs ships the article as `py-6 gap-4 xl:pt-14` with an `mb-8` on the
-   description — that scatter of big gaps is what made pages feel randomly
-   spaced. Fixed rem rhythm instead: tight title block, 14px prose, and one
-   consistent step between blocks. */
 #nd-docs-layout article {
   padding-top: 2.25rem;
   padding-bottom: 3rem;
@@ -283,15 +256,11 @@
   margin-bottom: 0.875rem;
 }
 
-/* Prose: 14px docs scale with explicit heading sizes — no em cascades. */
 #nd-docs-layout .prose {
   font-size: 0.875rem;
   line-height: 1.7;
 }
 
-/* DocsBody ships as `prose flex-1`, which pins the footer to the viewport
-   bottom on short pages and leaves a random void after the content. Let the
-   body size to its content instead. */
 #nd-docs-layout article > .prose {
   flex: 0 0 auto;
 }
@@ -328,8 +297,6 @@
   color: var(--text-tertiary);
 }
 
-/* Exclusions: [data-card] covers heading anchors (fumadocs wraps heading
-   text in <a data-card>), .not-prose a covers links inside shadcn blocks. */
 #nd-docs-layout .prose a:not([data-card], .not-prose a) {
   font-weight: 500;
   text-decoration-line: underline;
@@ -342,7 +309,6 @@
   text-decoration-color: currentColor;
 }
 
-/* Inline code: quiet gray pill, no border. */
 #nd-docs-layout .prose :not(pre) > code {
   background: var(--mock-row-strong);
   border: none;
@@ -350,9 +316,6 @@
   padding: 0.125rem 0.375rem;
 }
 
-/* ---- Blocks: flatten fumadocs' code-block shadows into a bordered warm
-   surface. Cards, callouts, and steps are shadcn components (components/docs)
-   and style themselves. ---- */
 #nd-docs-layout figure.shiki {
   border-radius: 0.75rem;
   border-color: var(--divide);
@@ -370,8 +333,6 @@
   margin-bottom: 0;
 }
 
-/* Step titles: same size regardless of heading level, sized and line-heighted
-   to sit on the 24px number badge's centerline. */
 #nd-docs-layout .prose .docs-step > :is(h2, h3):first-child {
   font-size: 0.9375rem;
   font-weight: 600;
@@ -379,8 +340,6 @@
   margin-bottom: 0.5rem;
 }
 
-/* Footer meta row: fumadocs' PageLastUpdate ships its own type classes —
-   normalize it to the row's quiet 13px voice. */
 #nd-docs-layout .docs-meta p {
   margin: 0;
   font-size: 0.8125rem;
@@ -458,17 +417,12 @@ body {
   }
 }
 
-/*
- * Hide the scrollbar visually while keeping the element scrollable. Used by the
- * changelog rail so the overflow list scrolls without the OS scrollbar
- * intruding on the layout's aesthetic.
- */
 .no-scrollbar {
-  scrollbar-width: none; /* Firefox */
+  scrollbar-width: none;
   -ms-overflow-style: none; /* legacy Edge/IE */
 }
 .no-scrollbar::-webkit-scrollbar {
-  display: none; /* WebKit/Blink */
+  display: none;
 }
 
 ::selection {
@@ -476,7 +430,6 @@ body {
   color: inherit;
 }
 
-/* Subtle entrance for the install cards — fade + gentle rise. */
 @keyframes rise-in {
   from {
     opacity: 0;
@@ -498,12 +451,6 @@ body {
   }
 }
 
-/*
- * Showcase card backdrop. The hero painting sits behind each screenshot card.
- * Light mode shows the painting as-is (no wash, so it stays visible). Dark mode
- * keeps a light tint toward --block-elevated so the painting doesn't overpower
- * the framed screenshot.
- */
 .shot-card-bg {
   background-image: url("/hero-bg.jpg");
   background-size: cover;

@@ -1,23 +1,10 @@
-// FILE: data/sponsorTiers.ts
-// Purpose: Shared sponsorship copy — the GitHub Sponsors tiers and the public
-//          sponsor roll used by /sponsor and its structured data.
-// Layer: static content (server/client importable).
-// Note: `amount` and `perks` mirror the live tiers on
-//       https://github.com/sponsors/Emanuele-web04. GitHub is the source of
-//       truth — if a tier changes there, change it here too. `label` is
-//       presentation only; GitHub itself only shows the price.
-
 export type SponsorTier = {
-  /** Stable key + GitHub's `?frequency=` deep link discriminator. */
   id: string;
-  /** Monthly price in whole USD. */
   amount: number;
   label: string;
-  /** Group heading on /sponsors, e.g. "Backers". */
   plural: string;
   tagline: string;
   perks: string[];
-  /** Gives the tier a subtle fill in the grid to mark it as the top tier. */
   featured?: boolean;
 };
 
@@ -77,11 +64,6 @@ export const SPONSOR_TIERS: readonly SponsorTier[] = [
   },
 ];
 
-/**
- * GitHub always offers a custom amount alongside the published tiers, on both
- * the monthly and the one-time frequency — there are no fixed one-time tiers.
- * This is what a "One time (custom)" sponsorship in the dashboard means.
- */
 export const ONE_TIME_SPONSORSHIP = {
   label: "One-time",
   tagline:

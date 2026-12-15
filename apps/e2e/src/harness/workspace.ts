@@ -5,7 +5,6 @@ import { setTimeout as delay } from "node:timers/promises";
 import { discoverServerRuntime, verifyServerRuntime } from "../../../server/src/externalMcp/bridge";
 import { bindEphemeralHttpServer } from "./network";
 
-/** A built application, isolated from operator homes, credentials and inherited policy. */
 export async function startWorkspace(
   baseDir: string,
   remote: { connectorExecutable: string; publicCa: string },

@@ -596,7 +596,6 @@ describe("Cloudflare account API container configuration", () => {
       await first.fetch(new Request("https://api.example/"));
       state.process.running = false;
       state.start.mockRejectedValue(new Error("synthetic-private-startup-detail"));
-      // The real SDK returns a raw 500 if its automatic restart fails inside fetch.
       state.forward.mockImplementation(
         async () =>
           new Response("Failed to start container: synthetic-private-startup-detail", {
@@ -683,7 +682,6 @@ describe("Cloudflare account API container configuration", () => {
       expect(state.forward).not.toHaveBeenCalled();
     });
 
-    // Once forwarded, the API may have spent the token: that outcome is unknown.
     it.each([
       [
         "throws a transient error",
@@ -742,7 +740,6 @@ describe("Cloudflare account API container configuration", () => {
       expect(state.forward).toHaveBeenCalledTimes(1);
       expect(state.start).toHaveBeenCalledTimes(1);
       expect(renew).toHaveBeenCalledTimes(2);
-      // Other routes and methods still reach the API process.
       await container.fetch(instance("HEAD"));
       await container.fetch(new Request("https://api.example/api/v1/instance/"));
       await container.fetch(new Request("https://api.example/api/v1/me"));
@@ -769,7 +766,6 @@ describe("Cloudflare account API container configuration", () => {
       await expectInstance(await container.fetch(instance()));
       expect(state.start).toHaveBeenCalledTimes(2);
       expect(state.forward).toHaveBeenCalledTimes(2);
-      // An SDK-driven restart also drops the cached answer.
       container.onStart();
       await expectInstance(await container.fetch(instance()));
       expect(state.forward).toHaveBeenCalledTimes(3);

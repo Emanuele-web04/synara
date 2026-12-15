@@ -1,9 +1,3 @@
-// FILE: feedbackRateLimit.ts
-// Purpose: Rate limiting for /api/feedback that survives the Workers runtime.
-// Layer: Server utility
-// Depends on: Cloudflare rate limiting binding (FEEDBACK_RATE_LIMITER) when
-//             present, in-process counters otherwise.
-
 import "server-only";
 
 /**
@@ -33,7 +27,6 @@ interface RateLimitRecord {
 
 export interface RateLimitDecision {
   allowed: boolean;
-  /** Seconds the caller should wait. 0 when allowed. */
   retryAfter: number;
 }
 
@@ -83,11 +76,6 @@ function consumeInProcess(key: string, now: number): RateLimitDecision {
   return { allowed: true, retryAfter: 0 };
 }
 
-/**
- * Records a hit for `key` and reports whether it is allowed. The durable check
- * runs first so a distributed flood is rejected before it can also fill the
- * in-process map.
- */
 export async function consumeFeedbackRateLimit(
   key: string,
   now = Date.now(),

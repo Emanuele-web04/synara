@@ -1,20 +1,5 @@
-// FILE: identity/orgProvisioning.ts
-// Purpose: Resolve the organizations a user belongs to, provisioning a
-// personal one the first time they sign in. Organizations are the unit of host
-// ownership, so every authorized request needs this answer and most requests
-// need it more than once — hence the short-lived cache. Provider-neutral: the
-// provider's calls arrive as injected functions speaking seam types.
-// Layer: API identity (implementation support)
-// Depends on: interfaces.ts (seam types).
-
 import { IdentityProviderError, type OrganizationRef } from "./interfaces";
 
-/**
- * How long a membership list is reused before the provider is asked again. Long
- * enough that a burst of requests costs one round trip, short enough that
- * being added to or removed from an organization takes effect on its own
- * without anyone restarting the process.
- */
 const CACHE_TTL_MS = 60_000;
 
 /**
@@ -26,7 +11,6 @@ export type OrgProvisioningDeps = {
   listUserOrganizationMemberships(userId: string): Promise<OrganizationRef[]>;
   createOrganization(name: string): Promise<OrganizationRef>;
   createOrganizationMembership(orgId: string, userId: string): Promise<void>;
-  /** Injectable clock, so the TTL can be tested without waiting a minute. */
   now?: () => number;
 };
 
@@ -35,11 +19,6 @@ type CacheEntry = {
   fetchedAt: number;
 };
 
-/**
- * Per process, not per request: the point is to survive across the several
- * requests a single CLI command makes. A restart or a deploy simply refills
- * it, and nothing here is authoritative — the identity provider is.
- */
 const cache = new Map<string, CacheEntry>();
 
 /**
@@ -58,24 +37,11 @@ const cache = new Map<string, CacheEntry>();
 type ProvisioningFlight = { promise: Promise<OrganizationRef[]>; fresh: boolean };
 const provisioningInFlight = new Map<string, ProvisioningFlight>();
 
-/** Drops every cached membership list. Exported for tests. */
 export function clearOrgCache(): void {
   cache.clear();
   provisioningInFlight.clear();
 }
 
-/**
- * Drops every cached membership list that mentions `orgId`.
- *
- * Memberships carry the organization *name*, so this cache is also a name
- * cache — and a rename that did not evict it would keep serving the old
- * workspace name to every member for the rest of the TTL, including to the
- * user who just performed the rename and is watching for it to take effect.
- *
- * Every member is evicted, not just the caller: the rename is visible to all
- * of them, and scanning a per-process map of at most a few thousand entries is
- * cheaper than the confusion of a workspace that is renamed for one person.
- */
 export function invalidateOrgCacheForOrganization(orgId: string): void {
   for (const [userId, entry] of cache) {
     if (entry.memberships.some((membership) => membership.orgId === orgId)) {
@@ -84,14 +50,11 @@ export function invalidateOrgCacheForOrganization(orgId: string): void {
   }
 }
 
-/** What a user's own workspace is called when this service creates it. */
 export function personalOrgName(email: string): string {
   return `Personal — ${email}`;
 }
 
 function isConflict(error: unknown): boolean {
-  // 409 is the documented duplicate; 422 covers the provider answering an
-  // already-satisfied membership as unprocessable rather than conflicting.
   return error instanceof IdentityProviderError && (error.status === 409 || error.status === 422);
 }
 
@@ -105,7 +68,6 @@ async function readMemberships(
   return memberships;
 }
 
-/** Cached membership read without personal-workspace provisioning side effects. */
 export async function listUserOrganizations(
   deps: OrgProvisioningDeps,
   userId: string,
@@ -117,21 +79,12 @@ export async function listUserOrganizations(
   return readMemberships(deps, userId, clock);
 }
 
-/**
- * Creates the personal organization and joins the user to it. Only ever called
- * through the single-flight below, which is what makes the re-read at the top
- * meaningful: by the time a queued caller runs, the winner has already
- * provisioned, and this returns that result instead of creating a second one.
- */
 async function provisionPersonalOrg(
   deps: OrgProvisioningDeps,
   userId: string,
   email: string | (() => Promise<string>),
   clock: () => number,
 ): Promise<OrganizationRef[]> {
-  // Read again on the way in, not just before entering the single-flight: it
-  // costs one request and it shrinks the cross-process window to the gap
-  // between this read and the create.
   const existing = await readMemberships(deps, userId, clock);
   if (existing.length > 0) return existing;
 
@@ -141,7 +94,6 @@ async function provisionPersonalOrg(
     await deps.createOrganizationMembership(organization.orgId, userId);
   } catch (error) {
     if (!isConflict(error)) throw error;
-    // Another instance got there first — believe the list, not this error.
     const afterRace = await readMemberships(deps, userId, clock);
     if (afterRace.length === 0) throw error;
     return afterRace;
@@ -171,12 +123,6 @@ export async function ensurePersonalOrg(
   userId: string,
   email: string | (() => Promise<string>),
   options?: {
-    /**
-     * Skip the cached membership list and ask the provider now. For
-     * privileged/mutating callers, where a revoked membership must stop
-     * granting access immediately rather than after the TTL; the fresh
-     * answer still refills the cache for subsequent reads.
-     */
     fresh?: boolean;
   },
 ): Promise<OrganizationRef[]> {
@@ -191,10 +137,6 @@ export async function ensurePersonalOrg(
     const inFlight = provisioningInFlight.get(userId);
     if (!inFlight) break;
     if (!options?.fresh || inFlight.fresh) return inFlight.promise;
-    // A privileged caller may not inherit the membership snapshot of an
-    // ordinary read that began before revocation. Let that flight settle and
-    // retry the map: exactly one fresh waiter will claim the next flight; the
-    // rest share it, preserving the single-flight provisioning guarantee.
     await inFlight.promise.catch(() => undefined);
   }
 
@@ -203,9 +145,6 @@ export async function ensurePersonalOrg(
   try {
     return await pending;
   } catch (error) {
-    // The read that preceded the failure cached "no organizations". Keeping it
-    // would serve that answer for the rest of the TTL and suppress the retry
-    // that would have provisioned properly.
     cache.delete(userId);
     throw error;
   } finally {

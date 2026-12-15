@@ -40,10 +40,6 @@
   }
 }
 
-/* Tokens derived from apps/web/src/index.css `:root` / `@variant dark` — the same
-   values profile-ui's classes resolve against in the app, restricted to the roles
-   this page uses. Cal Sans is optional: no webfont ships here, the display stack
-   falls back to the UI stack when it isn't installed. */
 :root {
   color-scheme: light;
   --radius: 0.625rem;
@@ -60,7 +56,6 @@
   --border: --alpha(var(--color-black) / 5%);
   --info: var(--color-blue-500);
   --info-foreground: #526fff;
-  /* iOS grouped surfaces: borderless gray tiles and the hairline between list rows. */
   --tile: color-mix(in srgb, var(--color-black) 4%, var(--background));
   --hairline: --alpha(var(--color-black) / 7%);
 }
@@ -82,8 +77,6 @@
   --hairline: --alpha(var(--color-white) / 7%);
 }
 
-/* The owner's theme accent (set inline on the profile root by profileAccentStyle):
-   every accent surface — heatmap, charts, bars — reads `--info`. */
 .profile-accent {
   --info: var(--profile-accent-light, var(--color-blue-500));
 }
@@ -98,7 +91,6 @@
   }
   body {
     @apply bg-background font-sans text-foreground antialiased;
-    /* Match apps/web: let the system font use its own optical metrics. */
     letter-spacing: normal;
   }
 }

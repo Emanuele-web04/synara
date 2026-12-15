@@ -1,7 +1,3 @@
-// FILE: product/signIn.e2e.test.ts
-// Purpose: Product-level sign-in through the real web client, host RPC and
-// account API (fake WorkOS only), including session persistence across reload.
-// Layer: E2E product suite.
 import { afterAll, beforeAll, expect, it } from "vitest";
 
 import { launchBrowser, openPage, openWorkspace, type TestPage } from "./browser";
@@ -52,8 +48,6 @@ it("signs in with an emailed code and keeps the session across reload", async ()
       .toBeTruthy();
 
     await page.getByLabel("Sign-in code").fill(code);
-    // The sixth digit submits on its own; Verify is only there for a paste +
-    // click path, so click it when it is still present.
     await page
       .getByRole("button", { name: "Verify", exact: true })
       .click({ timeout: 5_000 })
@@ -65,7 +59,6 @@ it("signs in with an emailed code and keeps the session across reload", async ()
     await page.reload({ waitUntil: "domcontentloaded" });
     await page.getByLabel("Toggle thread sidebar").waitFor({ timeout: 60_000 });
     await account.click({ timeout: 60_000 });
-    // The fixture can use the email as both the account name and address.
     await page.getByRole("menu").getByText(email, { exact: true }).first().waitFor({
       timeout: 60_000,
     });

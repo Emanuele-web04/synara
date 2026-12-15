@@ -1,15 +1,11 @@
-// Anonymous daily host counters reuse usage_turns; short-lived receipts admit updates once.
-// New rows contain a fixed placeholder instead of installation/account/device identifiers.
 import { PROVIDER_DISPLAY_NAMES, type ProviderKind } from "@synara/contracts";
 import { HOST_USAGE_RETENTION_DAYS, type HostUsageWindow } from "@synara/contracts/hostUsage";
 import { HOST_USAGE_DAY_MS } from "@synara/shared/hostUsage";
 import { USAGE_TURN_CATEGORIES_SQL } from "./usagePrivacySql";
 
-/** Atomically admit one fixed day, then add each dimension only for that admission. */
 export async function storeHostUsage(db: D1Database, window: HostUsageWindow, receivedAt: string) {
   const attemptId = crypto.randomUUID(),
     day = window.windowStart.slice(0, 10);
-  // Aggregates retain only the bucket boundary; precise arrival stays on short-lived receipts.
   const aggregateAt = window.windowEnd;
   const statements = [
     db
@@ -18,7 +14,6 @@ export async function storeHostUsage(db: D1Database, window: HostUsageWindow, re
       )
       .bind(window.windowId, attemptId, receivedAt),
   ];
-  // Three category rows use 59 binds, below D1's 100-parameter ceiling.
   for (let offset = 0; offset < window.rows.length; offset += 3) {
     const rows = window.rows.slice(offset, offset + 3);
     const selects = rows
@@ -209,7 +204,6 @@ async function readModelTrends(db: D1Database, from: string, to: string, channel
 
 export type ModelTrends = Awaited<ReturnType<typeof readModelTrends>>;
 
-/** Host observations and their field-specific coverage remain separate from renderer events. */
 export async function readHostUsage(
   db: D1Database,
   from: string,

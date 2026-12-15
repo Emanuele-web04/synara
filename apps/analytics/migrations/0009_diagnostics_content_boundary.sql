@@ -1,5 +1,3 @@
--- Capture the legacy diagnostic range without rewriting a potentially large event table.
--- Deploy the technical-only receiver first; actual deletion requires explicit operator opt-in.
 CREATE TABLE diagnostic_content_cleanup (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   through_event_id INTEGER NOT NULL,

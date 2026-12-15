@@ -1,4 +1,3 @@
-// Verifies API key rotation and bounded proof validation at the signed-token boundary.
 import { randomUUID } from "node:crypto";
 import { decodeProtectedHeader, exportJWK, generateKeyPair, SignJWT } from "jose";
 import { describe, expect, it } from "vitest";
@@ -113,9 +112,6 @@ describe("API signing", () => {
   });
 
   it("rejects a host proof stamped with the wrong typ", async () => {
-    // typ is the only thing distinguishing a grant from a host proof from a
-    // device registration once they all share one signing key — see the
-    // ApiSigningService doc comment.
     const { privateKey, publicKey } = await generateKeyPair("EdDSA");
     const now = Math.floor(Date.now() / 1000);
     const token = await new SignJWT({ keyGeneration: 1 })
@@ -136,14 +132,10 @@ describe("API signing", () => {
         maxAgeSeconds: 60,
       }),
     ).rejects.toThrow(`JWT typ must be ${HOST_PROOF_JWT_TYP}`);
-    // Both sides of the wire read this constant; pin the literal too.
     expect(HOST_PROOF_JWT_TYP).toBe("synara-host-proof+jwt");
   });
 
   it("rejects a host proof forged without iat or exp claims", async () => {
-    // No lifetime claims at all makes the proof immortal: the subsequent
-    // expiresAt/issuedAt arithmetic on undefined is NaN, so every bound and
-    // expiry comparison silently fails open.
     const keys = await generateKeyPair("EdDSA", { extractable: true });
     const jwk = await exportJWK(keys.publicKey);
     const publicKeyJwk = { kty: "OKP", crv: "Ed25519", x: jwk.x as string } as const;
@@ -167,7 +159,6 @@ describe("API signing", () => {
   });
 
   it("rejects a host proof with fractional iat/exp claims", async () => {
-    // Number.isInteger rejects fractional seconds too, not just missing claims.
     const keys = await generateKeyPair("EdDSA", { extractable: true });
     const jwk = await exportJWK(keys.publicKey);
     const publicKeyJwk = { kty: "OKP", crv: "Ed25519", x: jwk.x as string } as const;
@@ -212,9 +203,6 @@ describe("API signing", () => {
         maxAgeSeconds: 60,
       }),
     ).rejects.toThrow();
-    // Issuer is deliberately not a caller option (see the ApiSigningService
-    // doc comment): even a call site that passes B's issuer explicitly must
-    // not make verify() trust it over A's own pinned issuer.
     await expect(
       a.verify(token, {
         typ: "synara-grant+jwt",
@@ -226,13 +214,9 @@ describe("API signing", () => {
   });
 
   it("stops honoring a proof the moment it expires, despite clock tolerance", async () => {
-    // jose accepts until exp + clockTolerance (60s here). On a 60s host proof
-    // that doubles the replay window, and combined with forward-stamped iat
-    // it reaches ~3x. Expiry must be absolute for these short-lived proofs.
     const keys = await generateKeyPair("EdDSA", { extractable: true });
     const jwk = await exportJWK(keys.publicKey);
     const publicKeyJwk = { kty: "OKP", crv: "Ed25519", x: jwk.x as string } as const;
-    // Freeze the verifier's existing clock input across asynchronous signing.
     const now = 1_792_000_000;
     const sign = (iat: number, exp: number) =>
       new SignJWT({ keyGeneration: 1 })
@@ -259,16 +243,12 @@ describe("API signing", () => {
     await expect(verifyJwtWithEmbeddedJwk(await sign(now - 60, now), options)).rejects.toThrow(
       /expired/,
     );
-    // Expired 30s ago: inside jose's tolerance, outside ours.
     await expect(
       verifyJwtWithEmbeddedJwk(await sign(now - 90, now - 30), options),
     ).rejects.toThrow();
-    // Forward-stamped 1s past the 60s clock tolerance: an attacker who
-    // obtains one proof must not be able to hold it for a future window.
     await expect(
       verifyJwtWithEmbeddedJwk(await sign(now + 61, now + 121), options),
     ).rejects.toThrow(/iat is too far in the future/);
-    // Exactly at the tolerance boundary: still accepted.
     await expect(
       verifyJwtWithEmbeddedJwk(await sign(now + 60, now + 120), options),
     ).resolves.toBeDefined();

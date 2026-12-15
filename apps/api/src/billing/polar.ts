@@ -1,4 +1,3 @@
-// Polar protocol stays here; callers receive only account-scoped commercial facts.
 import { PolarError } from "@polar-sh/sdk";
 import { createPolar, errors, webhooks, type models } from "@polar-sh/sdk/2026-10";
 import type {
@@ -8,7 +7,6 @@ import type {
 } from "@synara/contracts";
 import { assertPolarBillingConfig, type PolarBillingConfig } from "../config";
 
-// Only a documented checkout-request validation refusal proves no session was created.
 export class BillingCheckoutNotCreatedError extends Error {
   constructor() {
     super("Polar rejected the checkout details before creation");
@@ -16,7 +14,6 @@ export class BillingCheckoutNotCreatedError extends Error {
   }
 }
 
-// A catalog failure blocks purchases while the customer and portal APIs can still work.
 export class BillingCatalogUnavailableError extends Error {}
 
 export type BillingSnapshot = {
@@ -106,7 +103,6 @@ export function createPolarBillingProvider(config: PolarBillingConfig): BillingP
       product_id: scopedIds,
       limit: 100,
     });
-    // Refuse a truncated/ambiguous commercial state rather than accidentally permitting another purchase.
     if (result.pagination.total_count > 100) throw new Error("Too many Polar subscriptions");
     if (
       result.items.some(
@@ -245,8 +241,6 @@ export function createPolarBillingProvider(config: PolarBillingConfig): BillingP
       return {
         customerId: customer.id,
         productIds: all.map((item) => item.product_id),
-        // Checkout metadata is copied to its subscription. A started subscription
-        // settles only that exact purchase, even if it ended before our first sync.
         settledCheckoutAttempts: all.flatMap((item) => {
           const attemptId = item.metadata.synara_checkout_attempt_id;
           return item.customer.id === customer.id &&
@@ -259,7 +253,6 @@ export function createPolarBillingProvider(config: PolarBillingConfig): BillingP
         }),
         accessGranted: granted,
         subscriptionStatus: subscription?.status ?? null,
-        // A past-due benefit can remain granted during Polar's configured grace period.
         validUntil:
           subscription && subscription.status !== "past_due"
             ? (subscription.ends_at ?? subscription.current_period_end)
@@ -354,8 +347,6 @@ export function createPolarBillingProvider(config: PolarBillingConfig): BillingP
           : undefined;
       const eventId = headers["webhook-id"];
       if (!eventId || eventId.length > 200) throw new Error("Invalid Polar webhook scope");
-      // Unmapped Polar customers are legitimate. A known provider ID can resolve
-      // the immutable local mapping when customer deletion clears external_id.
       if (!userId && !customerId) return null;
       return { eventId, ...(userId ? { userId } : {}), ...(customerId ? { customerId } : {}) };
     },

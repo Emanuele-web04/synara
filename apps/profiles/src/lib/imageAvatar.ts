@@ -99,7 +99,6 @@ async function readBounded(body: ReadableStream<Uint8Array> | null): Promise<Buf
   return Buffer.concat(chunks, total);
 }
 
-/** A data URL next/og can draw, or null to draw the initials instead. */
 export async function drawableAvatar(url: string | null | undefined): Promise<string | null> {
   if (!url) return null;
   try {

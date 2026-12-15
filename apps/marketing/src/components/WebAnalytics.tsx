@@ -1,8 +1,3 @@
-// FILE: WebAnalytics.tsx
-// Purpose: Loads Cloudflare Web Analytics when a site token is configured.
-// Layer: Server component
-// Depends on: CLOUDFLARE_ANALYTICS_TOKEN, VISUAL_TEST
-
 import Script from "next/script";
 
 /**

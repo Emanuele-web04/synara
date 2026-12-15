@@ -1,12 +1,3 @@
-// FILE: privacy/page.tsx
-// Purpose: Full privacy page — the detailed, honest account of what Synara does
-//          (and doesn't do) with your data. Linked from the homepage + footer.
-// Layer: App Router page (static)
-// Depends on: Navbar, SiteFooter, react-icons/lu
-// Note: Claims verified against the synara codebase. Keep them in sync with the
-//       app: local workspaces, optional account features, explicit feedback,
-//       product analytics choices and Remote diagnostics.
-
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { LuCheck, LuX, LuArrowDownToLine } from "react-icons/lu";

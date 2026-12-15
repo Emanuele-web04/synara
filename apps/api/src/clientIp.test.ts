@@ -10,8 +10,6 @@ import {
 } from "./clientIp";
 
 describe("resolveClientIp", () => {
-  // The deployed shape: one trusted proxy appends the real peer as the
-  // rightmost entry; everything left of it is client-supplied.
   it("takes the rightmost entry with one trusted hop", () => {
     expect(
       resolveClientIp(
@@ -51,16 +49,12 @@ describe("resolveClientIp", () => {
     ).toBe("203.0.113.9");
   });
 
-  // hops=0 is the no-proxy deployment: the header is client-controlled end
-  // to end and must be ignored outright.
   it("ignores the header entirely with zero trusted hops", () => {
     expect(
       resolveClientIp({ forwardedFor: "203.0.113.9", remoteAddress: () => "198.51.100.4" }, 0),
     ).toBe("198.51.100.4");
   });
 
-  // A header with fewer entries than trusted hops did not traverse the
-  // expected proxies — degrade to the socket, never to a client value.
   it("falls back to the socket when the header has fewer entries than hops", () => {
     expect(
       resolveClientIp({ forwardedFor: "203.0.113.9", remoteAddress: () => "198.51.100.4" }, 2),
@@ -93,8 +87,6 @@ describe("resolveClientIp", () => {
 });
 
 describe("resolveTrustedProxyHops", () => {
-  // The no-proxy default: a direct/Docker self-host must never key rate
-  // limits on a header any caller can forge — proxies opt in explicitly.
   it("defaults to zero hops when unset or blank", () => {
     expect(resolveTrustedProxyHops(undefined)).toBe(0);
     expect(resolveTrustedProxyHops("")).toBe(0);
@@ -119,8 +111,6 @@ describe("sanitizeForwardableIp", () => {
     expect(sanitizeForwardableIp("::ffff:127.0.0.1")).toBe("::ffff:127.0.0.1");
   });
 
-  // The value originates in a client-controllable header: anything that is
-  // not shaped like an address must be dropped, not forwarded upstream.
   it("drops the shared bucket and non-address values", () => {
     expect(sanitizeForwardableIp("unknown")).toBeUndefined();
     expect(sanitizeForwardableIp("evil header\r\ninjection")).toBeUndefined();
@@ -140,9 +130,6 @@ describe("sanitizeForwardableUserAgent", () => {
   });
 });
 
-// resolveClientIp's fallback is only worth anything if the socket address is
-// actually reachable from a Hono context, which a synthetic app.request()
-// cannot demonstrate — so this drives a real listening server.
 describe("clientIp", () => {
   it("reads the socket address over a real connection, and honours the trusted hop", async () => {
     const app = new Hono();
@@ -153,13 +140,7 @@ describe("clientIp", () => {
       if (!address || typeof address === "string") throw new Error("server failed to bind");
       const url = `http://127.0.0.1:${address.port}/ip`;
 
-      // A dual-stack listener reports loopback in IPv4-mapped form. The exact
-      // spelling does not matter — it only has to be stable per client, which
-      // is all a bucket key needs — but it must be a real address, not the
-      // shared "unknown" bucket.
       expect(await (await fetch(url)).text()).toBe("::ffff:127.0.0.1");
-      // With one trusted hop, the rightmost entry is the caller — a spoofed
-      // prefix does not change the bucket.
       expect(
         await (await fetch(url, { headers: { "x-forwarded-for": "6.6.6.6, 203.0.113.9" } })).text(),
       ).toBe("203.0.113.9");

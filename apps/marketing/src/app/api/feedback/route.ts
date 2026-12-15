@@ -1,8 +1,3 @@
-// FILE: api/feedback/route.ts
-// Purpose: Receives explicit Synara feedback and delivers it to the maintainer through Resend.
-// Layer: App Router route handler (Node.js runtime)
-// Depends on: Server-only Resend, recipient, and verified sender configuration.
-
 import { FEEDBACK_DETAILS_MAX_LENGTH, FeedbackSubmission } from "@synara/contracts";
 import {
   redactDiagnosticText,
@@ -83,7 +78,6 @@ function jsonResponse(body: unknown, status: number, origin: string | null): Res
   });
 }
 
-// Web Request.text() buffers the entire body before the route can check its size.
 async function readFeedbackBody(body: ReadableStream<Uint8Array> | null): Promise<string | null> {
   if (!body) return "";
 

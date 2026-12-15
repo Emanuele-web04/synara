@@ -1,8 +1,3 @@
-// FILE: docs/DocsSmoothScroll.tsx
-// Purpose: Gives every in-page anchor on the docs pages the same smooth jump the
-//          homepage and changelog rails use.
-// Layer: Client component (behavior only; renders nothing).
-
 "use client";
 
 import { useEffect } from "react";
@@ -22,8 +17,6 @@ import { scrollToAnchor } from "@/lib/scrollToAnchor";
 export function DocsSmoothScroll() {
   useEffect(() => {
     const onClick = (event: MouseEvent) => {
-      // Anything but a plain left-click keeps native behavior: a modifier click
-      // opens the link in a new tab, where scrolling this page would be wrong.
       if (event.defaultPrevented || event.button !== 0) return;
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
 
@@ -34,8 +27,6 @@ export function DocsSmoothScroll() {
       const href = link.getAttribute("href");
       if (!href || !href.startsWith("#") || href.length === 1) return;
 
-      // Heading slugs are written raw in the markup but may arrive percent-encoded
-      // in the href; fall back to the raw value if the escape sequence is broken.
       const raw = href.slice(1);
       let id = raw;
       try {
@@ -44,7 +35,6 @@ export function DocsSmoothScroll() {
         id = raw;
       }
 
-      // Unknown id — leave the event alone so the browser's own jump still runs.
       scrollToAnchor(id, event);
     };
 

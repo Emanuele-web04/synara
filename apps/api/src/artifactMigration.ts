@@ -38,7 +38,6 @@ async function transfer(db: Database, storage: ArtifactStorage, mode: Mode, site
   }
   if (html === null || Buffer.byteLength(html) > ARTIFACT_MAX_HTML_BYTES) return;
   if (objectKey) {
-    // At cutover re-read every shadow copy before dropping the SQL body.
     if (mode !== "migrate") return;
     if ((await readArtifactObject(storage, id, objectKey)) !== html)
       throw new Error("Artifact copy mismatch");
@@ -47,8 +46,6 @@ async function transfer(db: Database, storage: ArtifactStorage, mode: Mode, site
   }
 
   const key = await artifactObjectKey(id, html);
-  // A crash even *during* PUT leaves a durable cleanup ticket. Its deadline
-  // exceeds the bounded PUT/GET timeouts by a wide margin.
   await db
     .insert(cleanup)
     .values({ key, uploading: true, deleteAfter: sql`now() + interval '1 hour'` });
@@ -111,8 +108,6 @@ export async function sweepArtifactStorage(db: Database, storage: ArtifactStorag
         : mode === "copy"
           ? isNull(sites.objectKey)
           : isNotNull(sites.html);
-    // Claim a bounded batch. A failed transfer backs off so the next rows
-    // can still progress. Process restarts automatically release stale claims.
     const ids = db
       .select({ id: sites.id })
       .from(sites)

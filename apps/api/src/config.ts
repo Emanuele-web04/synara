@@ -17,7 +17,6 @@ export type AvatarStorageConfig = {
   bucket: string;
   accessKeyId: string;
   secretAccessKey: string;
-  /** Public origin the bucket is served from (CDN/custom domain), no trailing slash. */
   publicBaseUrl: string;
   /**
    * SigV4 signing region, from S3_REGION. Defaults to "auto" — the spelling
@@ -27,7 +26,6 @@ export type AvatarStorageConfig = {
   region: string;
 };
 
-/** Private object storage for published artifact HTML. */
 export type ArtifactStorageConfig = {
   mode: "read" | "copy" | "migrate" | "restore";
   endpoint: string;
@@ -42,7 +40,6 @@ export type ApnsConfig = {
   teamId: string;
   bundleId: string;
   environment: "sandbox" | "production" | "both";
-  /** Environment-restricted Apple keys need a separate Production signer. */
   productionCredentials?: { privateKey: string; keyId: string };
 };
 
@@ -100,11 +97,9 @@ export function loadApnsConfig(env: Env): ApnsConfig | undefined {
   };
 }
 
-/** Billing remains off by default; live execution needs a separate explicit opt-in. */
 export type PolarBillingConfig = {
   environment: AccountBillingEnvironment;
   productionPaymentsEnabled?: boolean;
-  /** Exact operator-owned HTTPS return origins; required in production. */
   returnOrigins?: readonly string[];
   expectedCatalog?: {
     currency: string;
@@ -307,32 +302,20 @@ export function loadPolarBillingConfig(env: Env): PolarBillingConfig | undefined
 
 export type ApiConfigBase = {
   polarBilling?: PolarBillingConfig;
-  /** Paid Remote access is opt-in and takes precedence over open-beta enrollment. */
   remoteBillingEnforced?: boolean;
-  /** Paid public profiles are opt-in: when on, only Alto subscribers can publish or be viewed. */
   profileBillingEnforced?: boolean;
   apns?: ApnsConfig;
   cloudflareTunnel?: CloudflareTunnelConfig;
-  /** Explicit test enrollment only; this is not a paid-subscription entitlement. */
   remoteTestUserIds?: readonly string[];
-  /** Open beta enrollment; authentication and host/device authorization still apply. */
   remoteBetaAccessEnabled?: boolean;
   databaseUrl: string;
   baseUrl: string;
-  /** Exact JWT issuer and public origin for API-facing host auth. */
   apiPublicUrl: string;
-  /** Optional dedicated site for shared artifacts. */
   artifactPublicOrigin?: string;
   artifactStorage?: ArtifactStorageConfig;
-  /** Base64url 32-byte Ed25519 seed used for API-signed grants. */
   apiSigningKey: string;
-  /** Previous seed served through JWKS during rotation, verification-only. */
   apiSigningKeyPrevious?: string;
   port: number;
-  /**
-   * S3-compatible avatar storage, or undefined when the deployment has none
-   * configured (uploads answer 503; everything else works).
-   */
   avatarStorage?: AvatarStorageConfig;
   /**
    * How many proxies in front of this service append to `x-forwarded-for`,
@@ -365,15 +348,8 @@ export type WorkosApiConfig = ApiConfigBase & {
   identityProvider: "workos";
   workosApiKey: string;
   workosClientId: string;
-  /** Operator-approved old-to-current IDs; keeps existing Synara data ownership stable. */
   workosIdentityMap?: WorkosIdentityMap;
-  /** WorkOS API origin, no trailing slash. Overridable so tests can point at a local server. */
   workosApiUrl: string;
-  /**
-   * Full JWKS URL, from WORKOS_JWKS_URL. Undefined means "discover it": the
-   * OIDC metadata document is the single source of truth, and hand-deriving a
-   * second one here is how the two drift apart.
-   */
   workosJwksUrl?: string;
   /**
    * Expected `iss` claim on access tokens, from WORKOS_ISSUER. Undefined means
@@ -398,13 +374,6 @@ export type WorkosApiConfig = ApiConfigBase & {
   workosGrantTimeoutMs?: number;
 };
 
-/**
- * Configuration for the offline dev identity provider: an in-process identity
- * endpoint with codes printed to stdout, for hacking on Synara accounts with
- * no hosted-provider tenancy. Selected with IDENTITY_PROVIDER=dev and refused
- * outright in anything that looks like a deployment — see
- * {@link assertDevIdentityAllowed}.
- */
 export type DevApiConfig = ApiConfigBase & {
   identityProvider: "dev";
 };
@@ -460,7 +429,6 @@ const REQUIRED_VARS = [
   "API_SIGNING_KEY",
 ] as const;
 
-/** The dev provider stores rows and serves clients, so these it still needs. */
 const REQUIRED_DEV_VARS = ["DATABASE_URL", "ACCOUNT_BASE_URL", "API_PUBLIC_URL"] as const;
 
 const DEFAULT_WORKOS_API_URL = "https://api.workos.com";
@@ -515,7 +483,6 @@ function signingSeed(
   return value;
 }
 
-/** The five S3_* variables, valid only as a complete set. */
 const AVATAR_STORAGE_VARS = [
   "S3_ENDPOINT",
   "S3_BUCKET",
@@ -524,12 +491,6 @@ const AVATAR_STORAGE_VARS = [
   "S3_PUBLIC_BASE_URL",
 ] as const;
 
-/**
- * The avatar-storage config, or undefined when none of the S3_* variables are
- * set. A PARTIAL set is refused loudly rather than treated as absent: an
- * operator who set four of five variables was configuring storage, and a
- * silent 503 in production would hide the typo indefinitely.
- */
 export function loadAvatarStorageConfig(env: Env): AvatarStorageConfig | undefined {
   const present = AVATAR_STORAGE_VARS.filter((name) => env[name]);
   if (present.length === 0) return undefined;
@@ -559,7 +520,6 @@ const ARTIFACT_STORAGE_VARS = [
   "ARTIFACT_R2_SECRET_ACCESS_KEY",
 ] as const;
 
-/** Validate the destination before signing, including for directly constructed configs. */
 export function assertArtifactStorageConfig(config: ArtifactStorageConfig): void {
   const endpoint =
     /^https:\/\/[a-f0-9]{32}(?:\.(?:eu|us|fedramp))?\.r2\.cloudflarestorage\.com\/?$/;

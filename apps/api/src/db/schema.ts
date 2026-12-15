@@ -32,7 +32,6 @@ export const accountActivity = pgTable(
 
 export type HostEndpoint = { url: string; transport: "lan" | "tailscale" | "cloudflare" };
 
-// Durable erasure outbox and access tombstone. No email, credentials or chat content.
 export const accountDeletions = pgTable("account_deletions", {
   userId: text("user_id").primaryKey(),
   requestedAt: timestamp("requested_at", { withTimezone: true }).notNull().defaultNow(),
@@ -42,8 +41,6 @@ export const accountDeletions = pgTable("account_deletions", {
   leaseUntil: timestamp("lease_until", { withTimezone: true }),
 }).enableRLS();
 
-// Only explicitly published snapshots live here. A fresh public id after
-// deletion makes previously revoked links permanently invalid.
 export const artifactPublications = pgTable(
   "artifact_publications",
   {
@@ -79,7 +76,6 @@ export const artifactObjectCleanup = pgTable(
   (t) => [index("artifact_object_cleanup_due_idx").on(t.deleteAfter)],
 ).enableRLS();
 
-// Account-owned history survives host deletion; provenance is a snapshot, not a FK.
 export const inboxRecaps = pgTable(
   "inbox_recaps",
   {
@@ -90,7 +86,6 @@ export const inboxRecaps = pgTable(
     sourceHostName: text("source_host_name").notNull(),
     day: text("day").notNull(),
     timezone: text("timezone").notNull(),
-    // A deletion keeps only the source/day key, preventing background sync from restoring it.
     recap: jsonb("recap").$type<SavedInboxRecap["recap"]>(),
     deletedAt: timestamp("deleted_at", { withTimezone: true, precision: 3 }),
     savedAt: timestamp("saved_at", { withTimezone: true, precision: 3 }).notNull().defaultNow(),
@@ -115,13 +110,7 @@ export const hosts = pgTable(
   "hosts",
   {
     id: uuid("id").primaryKey().defaultRandom(),
-    // WorkOS organization id. Owner-or-discoverable authorization combines
-    // this membership scope with ownerUserId below.
-    // Identity and membership live in WorkOS, so there is no local table to
-    // reference; orphaned rows are tolerated until WorkOS webhook cleanup is
-    // built (future work).
     ownerOrgId: text("owner_org_id").notNull(),
-    // The user who owns and authorizes access to this host.
     ownerUserId: text("owner_user_id").notNull(),
     environmentId: text("environment_id").notNull(),
     name: text("name").notNull(),
@@ -185,7 +174,6 @@ export const deviceAccountSessions = pgTable(
   ],
 ).enableRLS();
 
-/** Durable host acknowledgements outlive the short-lived relay event feed. */
 export const deviceRevocationDeliveries = pgTable(
   "device_revocation_deliveries",
   {
@@ -223,10 +211,6 @@ export const linkChallenges = pgTable(
   },
   (table) => [
     uniqueIndex("link_challenges_device_code_hash_unique").on(table.deviceCodeHash),
-    // Expired challenges are deleted before issuance. This unique index then
-    // reserves every code still present, which is at least as strict as
-    // uniqueness among unexpired rows without relying on volatile now() in
-    // a Postgres partial-index predicate.
     uniqueIndex("link_challenges_user_code_unique").on(table.userCode),
     index("link_challenges_expires_at_idx").on(table.expiresAt),
   ],
@@ -310,13 +294,6 @@ export const hostSecretVersions = pgTable(
     supersededAt: timestamp("superseded_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
-    // Unique, and the only index this table needs: archiving the same
-    // (host, version) twice would mean two different ciphertexts claiming to
-    // be the same version, which is precisely the corruption the history
-    // exists to recover FROM. It also serves the trim's cut-point lookup and
-    // the newest-first read, both of which scan (host_id, version) — a
-    // separate non-unique index on the same columns would be dead weight on
-    // every write.
     uniqueIndex("host_secret_versions_host_version_unique").on(table.hostId, table.version),
   ],
 ).enableRLS();
@@ -341,9 +318,6 @@ export const syncKeyWraps = pgTable(
   {
     recipientDeviceId: uuid("recipient_device_id").primaryKey(),
     ownerUserId: text("owner_user_id").notNull(),
-    // The opaque WrappedSyncKey blob (both public JWKs plus the AES-KW
-    // output). jsonb rather than three columns: it is one indivisible
-    // cryptographic transcript, and splitting it would invite a partial write.
     wrap: jsonb("wrap").$type<SyncKeyWrap>().notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     // Undelivered wraps are swept at this bound. A pairing that never
@@ -370,42 +344,19 @@ export const syncKeyWraps = pgTable(
  */
 export const profiles = pgTable("profiles", {
   userId: text("user_id").primaryKey(),
-  // Lowercase by contract: the schema pattern rejects any non-lowercase
-  // handle at decode, so the unique index over the stored value only ever
-  // sees folded spellings — which is what makes the reservation real rather
-  // than one that "Dylan" and "dylan" could both pass.
   handle: text("handle").notNull().unique(),
   displayName: text("display_name").notNull(),
   avatarColor: text("avatar_color").notNull(),
-  // Published together; NULL keeps profiles from pre-accent clients compatible.
   themeAccentLight: text("theme_accent_light"),
   themeAccentDark: text("theme_accent_dark"),
-  // Null follows the synced app theme; custom color survives theme updates.
   accentColor: text("accent_color"),
-  // Validated usernames only; NULL means no published social accounts.
   socialLinks: jsonb("social_links").$type<SocialLinks>(),
-  // Opt-in, default private: a profile is served at trysynara.com/@handle
-  // exactly when its owner flipped this on.
   public: boolean("public").notNull().default(false),
-  // The owner's UTC offset at last profile save, so public day/hour
-  // bucketing shows the owner's rhythm rather than the viewer's clock.
   utcOffsetMinutes: integer("utc_offset_minutes").notNull().default(0),
-  // Where the avatar comes from. 'sso' mirrors the identity provider's
-  // picture, 'uploaded' serves the object behind avatar_key, 'placeholder'
-  // shows no image at all (the client renders initials on avatar_color).
-  // 'uploaded' is only ever written by the upload route — PUT /profile may
-  // not claim it, or a caller could point at a key no upload created.
   avatarSource: text("avatar_source", { enum: ["sso", "uploaded", "placeholder"] })
     .notNull()
     .default("sso"),
-  // Object key of the uploaded avatar in S3-compatible storage, or NULL when
-  // nothing was uploaded. Content-addressed (hash of the bytes), so replacing
-  // an avatar writes a new key and best-effort deletes this one.
   avatarKey: text("avatar_key"),
-  // Write-behind cache of the identity provider's avatar URL, refreshed on
-  // /me whenever it drifts. Exists so the PUBLIC profile route can serve an
-  // 'sso' avatar without ever calling the identity provider — the public
-  // read must stay provider-free.
   avatarSsoUrl: text("avatar_sso_url"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
@@ -430,14 +381,11 @@ export const usageModelStats = pgTable(
   "usage_model_stats",
   {
     userId: text("user_id").notNull(),
-    // Denormalized from the pushing session so future team views can
-    // aggregate by workspace without a WorkOS round trip per row.
     orgId: text("org_id").notNull(),
     environmentId: text("environment_id").notNull(),
     minute: timestamp("minute", { withTimezone: true }).notNull(),
     provider: text("provider").notNull(),
     model: text("model").notNull(),
-    /** '' means "ran without a reasoning setting"; see the table comment. */
     reasoning: text("reasoning").notNull().default(""),
     tokens: bigint("tokens", { mode: "number" }).notNull().default(0),
     turns: bigint("turns", { mode: "number" }).notNull().default(0),
@@ -537,7 +485,6 @@ export const remotePairingCodes = pgTable(
   ],
 ).enableRLS();
 
-/** Shared fixed-window budgets survive API restarts and multiple replicas. */
 export const remotePairingBudgets = pgTable("remote_pairing_budgets", {
   key: text("key").primaryKey(),
   attempts: integer("attempts").notNull(),
@@ -555,7 +502,6 @@ export const liveActivities = pgTable(
     deviceId: uuid("device_id")
       .notNull()
       .references(() => devices.id, { onDelete: "cascade" }),
-    // Both destinations share ownership/revocation and watched-turn reporting.
     deliveryKind: text("delivery_kind")
       .$type<"liveactivity" | "notification">()
       .notNull()

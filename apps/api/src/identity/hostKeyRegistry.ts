@@ -38,19 +38,11 @@ function deviceCodeHash(deviceCode: string): string {
   return createHash("sha256").update(deviceCode).digest("hex");
 }
 
-/**
- * Expired challenges are swept opportunistically, but rows that still carry
- * a device code are kept for a grace period: a polling CLI whose code just
- * expired must be told `challenge_expired`, and deleting the row would turn
- * that into a misleading `challenge_consumed`.
- */
 const EXPIRED_CHALLENGE_GRACE_MS = 60 * 60 * 1000;
 function expiredCleanupCutoff(): Date {
   return new Date(Date.now() - EXPIRED_CHALLENGE_GRACE_MS);
 }
 
-// Link-time appVersion was not refreshed on upgrade. Keep every registration
-// seen on or after the day Remote Connections shipped in Synara 1.5.0.
 const FIRST_STABLE_REMOTE_DAY = new Date("2026-11-10T00:00:00Z");
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -58,20 +50,16 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export const SUPERSEDED_HOST_IDLE_MS = 7 * DAY_MS;
 /** Longer grace period for legacy Remote entries that still advertise a managed tunnel. */
 export const ABANDONED_HOST_IDLE_MS = 30 * DAY_MS;
-/** Hosts unlinked per maintenance pass, oldest silence first. */
 export const STALE_HOST_SWEEP_BATCH = 25;
 
-/** Machine name as reinstalls report it: case-insensitive, mDNS `.local` suffix ignored. */
 function normalizedHostName(name: AnyPgColumn) {
   return sql`regexp_replace(lower(${name}), '\\.local$', '')`;
 }
 
-/** The pre-Stable Remote channel this maintenance sweep is migrating. */
 function isLegacyRemoteHost(appVersion: AnyPgColumn) {
   return sql`coalesce(${appVersion}, '') ~ '^1[.]0[.]6-remote[.][0-9]+$'`;
 }
 
-/** The one row→HostRecord projection, shared with the route layer. */
 export function hostRecordFromRow(row: HostRecord): HostRecord {
   return {
     id: row.id,
@@ -87,7 +75,6 @@ export function hostRecordFromRow(row: HostRecord): HostRecord {
 type LinkFailure = { ok: false; error: HostAuthDomainError };
 const failed = (error: HostAuthDomainError): LinkFailure => ({ ok: false, error });
 
-/** Route-layer dispatch check; the parse itself lives in withAuthenticatedHost. */
 export function isHostProofAuthorization(authorization: string | undefined | null): boolean {
   return HOST_PROOF_SCHEME.test(authorization ?? "");
 }
@@ -110,8 +97,6 @@ async function unlinkHostRows(
   },
   scope: UnlinkScope,
 ): Promise<(typeof hosts.$inferSelect)[]> {
-  // Only a linked row is unlinkable: re-unlinking would bump key_generation
-  // and emit another event for no state change.
   const where =
     "hostId" in scope
       ? and(eq(hosts.id, scope.hostId), isNotNull(hosts.publicKeyJwk))
@@ -177,7 +162,6 @@ export function createHostKeyRegistry(
   };
   type HostProofRow = HostRecord & { lastSeenAt: Date };
 
-  /** The proof's claims, checked against the route before any database work. */
   function parseHostProof(authorization: string | undefined | null, expectedHostId: string) {
     const match = authorization ? /^HostProof\s+(.+)$/i.exec(authorization) : null;
     const proof = match?.[1];
@@ -221,10 +205,6 @@ export function createHostKeyRegistry(
     return row;
   }
 
-  // Fleet hosts poll proof-authed routes constantly; rewriting the row each
-  // time is pure MVCC churn. One-minute granularity is plenty for a
-  // historical-metadata column, and actions that update the row anyway
-  // (replaceEndpoints) carry their own fresh lastSeenAt.
   const LAST_SEEN_GRANULARITY_MS = 60_000;
 
   // An equality hint, never a proof or an authorization decision. Only keep
@@ -235,8 +215,6 @@ export function createHostKeyRegistry(
   async function readProofRow(id: string): Promise<HostProofRow | undefined> {
     const hint = proofHints.get(id);
     if (hint?.publicKeyJwk) {
-      // Check every field against the same committed row. On a match only
-      // the heartbeat needs to cross the wire. A database error propagates.
       const [match] = await db
         .select({ lastSeenAt: hosts.lastSeenAt })
         .from(hosts)
@@ -265,8 +243,6 @@ export function createHostKeyRegistry(
   ): Promise<T> {
     const { proof, claims } = parseHostProof(authorization, expectedHostId);
     return db.transaction(async (tx) => {
-      // The lock is held through the protected action. A relink/unlink cannot
-      // land after proof verification but before the effect or signed ticket.
       const [selected] = await tx
         .select(hostProofColumns)
         .from(hosts)
@@ -484,10 +460,8 @@ export function createHostKeyRegistry(
         let target = challenge.hostId
           ? (await tx.select().from(hosts).where(eq(hosts.id, challenge.hostId)).limit(1))[0]
           : undefined;
-        // Deleting an explicitly selected host invalidates its outstanding challenge.
         if (challenge.hostId && !target)
           return failed(new HostAuthDomainError(409, "challenge_expired", "Start a new host link"));
-        // Device-code challenges leave the final environment selection to the host.
         target ??= (
           await tx
             .select()
@@ -528,13 +502,6 @@ export function createHostKeyRegistry(
         }
         if (!target) throw new Error("Host resolution returned no row");
 
-        // The one-machine-one-slot sweep is scoped to rows the SAME user
-        // owns. The environment id is self-asserted by the proof, so a
-        // cross-user sweep would let anyone who learns a visible
-        // environmentId force-unlink another user's host from an unrelated
-        // org. A machine re-linked under a different account leaves the old
-        // owner's row holding a key the machine no longer has — functionally
-        // dead, removed by the old owner via unlink/delete.
         await unlinkHostRows(tx, {
           environmentId,
           ownerUserId: challenge.ownerUserId,
@@ -678,9 +645,6 @@ export function createHostKeyRegistry(
       const row = await db.transaction(async (tx) => {
         const [unlinked] = await unlinkHostRows(tx, { hostId });
         if (unlinked) return unlinked;
-        // No row updated means either the host is gone or it was already
-        // unlinked. Unlinking is idempotent: report the settled state rather
-        // than a spurious 404 or a second revocation event.
         const [existing] = await tx.select().from(hosts).where(eq(hosts.id, hostId)).limit(1);
         return existing;
       });
@@ -689,8 +653,6 @@ export function createHostKeyRegistry(
     },
 
     unlinkWithProof(authorization, hostId) {
-      // withAuthenticatedHost already refuses unlinked hosts, so a proof-
-      // authenticated caller always finds a linked row to unlink.
       return withAuthenticatedHost(authorization, hostId, async (tx) => {
         const [updated] = await unlinkHostRows(tx, { hostId });
         if (!updated) throw new HostAuthDomainError(404, "host_not_found", "Host not found");
@@ -735,9 +697,6 @@ export function createHostKeyRegistry(
         ),
       );
       return db.transaction(async (tx) => {
-        // Row locks match the proof-authenticated paths. SKIP LOCKED leaves a
-        // host that is heartbeating or relinking right now to the next pass,
-        // and the lock re-checks the idle cutoff against its latest row.
         const stale = await tx
           .select({ id: hosts.id, abandoned: sql<boolean>`coalesce(${abandonedRule}, false)` })
           .from(hosts)

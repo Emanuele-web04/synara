@@ -1,6 +1,5 @@
 import type { AccountBillingStatus } from "@synara/contracts";
 
-// Commercial checks are separate from host ownership, pairing and local agent access.
 export const REMOTE_BILLING_MAX_STATUS_AGE_MS = 60_000;
 
 export type RemoteBillingAccessDecision =
@@ -22,7 +21,6 @@ export interface RemoteBillingAccessInput {
   readonly maxStatusAgeMs?: number;
 }
 
-/** Decide only new remote admission; callers retain all existing identity checks. */
 export function decideRemoteBillingAccess(
   input: RemoteBillingAccessInput = {},
 ): RemoteBillingAccessDecision {
@@ -50,7 +48,6 @@ export function decideRemoteBillingAccess(
       reason: status.access === "none" ? "subscription_required" : "billing_unavailable",
     };
 
-  // A granted past-due benefit may have no period end; its fresh check still expires.
   if (status.validUntil !== null) {
     const validUntilMs = Date.parse(status.validUntil);
     if (!Number.isFinite(validUntilMs) || validUntilMs <= nowMs)
@@ -59,7 +56,6 @@ export function decideRemoteBillingAccess(
   return { allowed: true, reason: "allowed" };
 }
 
-/** The ledger's last known entitlement for one account, read without a provider call. */
 export interface StoredBillingAccess {
   readonly accessGranted: boolean;
   readonly validUntil: string | null;

@@ -1,8 +1,3 @@
-// FILE: product/browser.ts
-// Purpose: Browser page helpers for the product e2e suite — headless/headed
-// launch, first-run dialog dismissal, app-ready conditions, and failure
-// artifacts (screenshot, page HTML, console log, Playwright trace).
-// Layer: E2E test support (product suite).
 import fs from "node:fs/promises";
 import path from "node:path";
 
@@ -20,16 +15,10 @@ export async function launchBrowser(): Promise<Browser> {
 export type TestPage = {
   readonly page: Page;
   readonly context: BrowserContext;
-  /** Console and page errors, persisted with a failure artifact. */
   readonly consoleLines: string[];
   finish(failed: boolean): Promise<void>;
 };
 
-/**
- * A fresh context and page with dialogs that the product shows once per
- * profile dismissed as they appear. Nothing here waits on wall-clock time:
- * every condition is a locator or an app-visible state.
- */
 export async function openPage(
   browser: Browser,
   name: string,
@@ -43,15 +32,10 @@ export async function openPage(
   resources.defer(() => context.close());
   await context.tracing.start({ screenshots: true, snapshots: true });
   if (options.worktreesDir) {
-    // The import announcement is a localStorage-gated one-time sheet that
-    // appears after startup settles. Mark it seen for this installation
-    // before the app boots instead of racing a dialog in every test.
     await context.addInitScript((installation: string) => {
       const storage = (
         globalThis as unknown as { localStorage: { setItem(key: string, value: string): void } }
       ).localStorage;
-      // One-time startup surfaces keyed by installation: import announcement
-      // and the five-step feature tour. Mark both seen before the app boots.
       storage.setItem("synara:project-import-announcement:v1", JSON.stringify([installation]));
       storage.setItem("synara:app-tour:v1", JSON.stringify([installation]));
     }, options.worktreesDir);
@@ -61,8 +45,6 @@ export async function openPage(
   page.on("console", (message) => consoleLines.push(`${message.type()}: ${message.text()}`));
   page.on("pageerror", (error) => consoleLines.push(`pageerror: ${error.message}`));
 
-  // First-run surfaces can appear after the shell renders; a locator handler
-  // dismisses them whenever they show up rather than racing a fixed delay.
   for (const namePattern of [/^Skip intro$/, /^Get started/, /^Close tour$/, /^Skip tour$/]) {
     await page.addLocatorHandler(
       page.getByRole("button", { name: namePattern }),
@@ -98,17 +80,10 @@ export async function openPage(
   };
 }
 
-/** Waits for the workspace shell to finish its first bootstrap. */
 export async function waitForApp(page: Page): Promise<void> {
   await page.getByLabel("Toggle thread sidebar").waitFor({ timeout: 60_000 });
 }
 
-/**
- * Dismisses the one-time first-run surfaces that are not part of the flow under
- * test. Only called before a flow opens its own dialogs: the sign-in dialog has
- * its own "Not now", so a global locator handler for that name would close the
- * dialog a spec is trying to drive.
- */
 export async function dismissFirstRun(page: Page): Promise<void> {
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const dismiss = page.getByRole("button", {
@@ -137,7 +112,6 @@ export function composer(page: Page) {
   return page.locator('[data-testid="composer-editor"]');
 }
 
-/** Types into the composer and submits with Enter (the product's own path). */
 export async function sendMessage(page: Page, text: string): Promise<void> {
   const editor = composer(page);
   await editor.waitFor({ timeout: 30_000 });
@@ -146,7 +120,6 @@ export async function sendMessage(page: Page, text: string): Promise<void> {
   await editor.press("Enter");
 }
 
-/** Creates a thread from the sidebar's primary new-thread control. */
 export async function newThread(page: Page): Promise<void> {
   await page.getByLabel("New thread in this workspace").click();
   await composer(page).waitFor({ timeout: 30_000 });

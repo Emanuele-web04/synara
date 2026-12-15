@@ -1,8 +1,3 @@
-// FILE: installerCount.ts
-// Purpose: Fetches, summarizes, and falls back for installer download totals.
-// Layer: Server utility
-// Depends on: GitHub Releases API, src/data/installer-downloads.json, optional GITHUB_TOKEN
-
 import "server-only";
 
 import { unstable_cache } from "next/cache";
@@ -24,8 +19,6 @@ export function getStoredInstallerCount(): number | null {
   return storedInstallerDownloads.count > 0 ? storedInstallerDownloads.count : null;
 }
 
-// Once a day is plenty for a marketing counter; the stored snapshot is refreshed
-// on the same cadence. One GitHub call per day per instance instead of per visit.
 const INSTALLER_COUNT_CACHE_TTL_SECONDS = 24 * 60 * 60;
 
 // Live GitHub total. Throws when the API is unavailable or reports zero so the
@@ -55,7 +48,6 @@ async function fetchLiveInstallerCount(): Promise<number> {
   const releases: unknown = await response.json();
   const count = countInstallerDownloads(releases);
 
-  // New releases can briefly report zero while assets/download counts settle.
   if (count <= 0) {
     throw new Error("GitHub releases reported no installer downloads");
   }
@@ -75,7 +67,6 @@ const fetchCachedInstallerCount = unstable_cache(
   },
 );
 
-// Fetches live GitHub totals first, then falls back to the daily Codex-updated snapshot.
 export async function getInstallerCount(): Promise<number | null> {
   if (process.env.VISUAL_TEST === "1") return getStoredInstallerCount();
 

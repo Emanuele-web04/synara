@@ -1,15 +1,9 @@
-// Builds the profile-ui `HeatmapCell` grid from the API's sparse day buckets.
-// Pure date/rank math (no I/O) so the page can stay fully SSR.
-
 import type { HeatmapCell } from "@synara/profile-ui/heatmap";
 import type { PublicProfileHeatmapDay } from "./publicProfile";
 
 const DAY_MS = 86_400_000;
 // Number of non-empty intensity levels (1–4); level 0 is reserved for empty days.
 const HEATMAP_LEVELS = 4;
-// Trailing window: the SAME ~9-month span the in-app dashboard uses
-// (HEATMAP_WINDOW_DAYS in apps/server/src/profileStats.ts) — the public page
-// must show the identical grid the owner sees in the app.
 const WINDOW_DAYS = 274;
 
 /**
@@ -22,7 +16,6 @@ export function heatmapIntensity(count: number, sortedActiveCounts: readonly num
   if (count <= 0 || sortedActiveCounts.length === 0) {
     return 0;
   }
-  // Days with a count <= this one, i.e. this day's rank in the active-day distribution.
   let low = 0;
   let high = sortedActiveCounts.length;
   while (low < high) {
@@ -87,7 +80,6 @@ export function buildHeatmapCells(
   return cells;
 }
 
-/** The owner's calendar year, with future dates empty and earlier years excluded. */
 export function buildCalendarYearCells(
   days: readonly PublicProfileHeatmapDay[],
   today: string,
@@ -102,7 +94,6 @@ export function buildCalendarYearCells(
   );
 }
 
-/** The heatmap window folded into weeks (Sunday first), oldest first: each week's first day and tokens. */
 export function weeklyTotals(cells: readonly HeatmapCell[]): { start: string; tokens: number }[] {
   const weeks: { start: string; tokens: number }[] = [];
   for (const cell of cells) {

@@ -1,5 +1,3 @@
-// Preserve Synara ownership when an operator migrates WorkOS environments.
-// Explicit ID pairs only: neither email nor provider-supplied external IDs authorize linking.
 import { Schema } from "effect";
 
 const IdMap = Schema.Record(Schema.String, Schema.String);

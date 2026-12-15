@@ -15,11 +15,6 @@ export interface DocumentationCatalogEntry {
 
 const FALLBACK_DOCUMENTATION_DESCRIPTION = "Synara product documentation.";
 
-/**
- * Canonical, generated documentation inventory shared by sitemaps and
- * AI-readable discovery routes. Keeping this derived from Fumadocs prevents a
- * second hand-maintained route list from drifting as guides are added.
- */
 export function getDocumentationCatalog(): DocumentationCatalogEntry[] {
   return docsSource
     .getPages()

@@ -1,10 +1,3 @@
-// FILE: identity/sessionRevocationWindow.ts
-// Purpose: How long a revocation keeps fencing requests after the identity
-//          provider confirmed it, and the access-token age bound that makes
-//          that window safe. Shared by the request fence, the device
-//          registry's registration check, and access-token verification.
-// Layer: API identity (constants and one pure check, no I/O).
-
 import { sql } from "drizzle-orm";
 
 /**
@@ -19,11 +12,6 @@ import { sql } from "drizzle-orm";
  */
 export const ACCESS_TOKEN_MAX_AGE_SECONDS = 60 * 60;
 
-/**
- * Clock difference tolerated between the identity provider (which stamps
- * `iat`), the API host (which checks the age), and the database (which stamps
- * `delivered_at` and evaluates the fence).
- */
 export const SESSION_FENCE_CLOCK_SKEW_SECONDS = 5 * 60;
 
 /**
@@ -36,7 +24,6 @@ export const SESSION_FENCE_CLOCK_SKEW_SECONDS = 5 * 60;
  * revocation — keeping it would lock that device out of registering for good.
  */
 export const SESSION_FENCE_WINDOW_SECONDS =
-  // Verification accepts the exact maximum age. Release on the next second.
   ACCESS_TOKEN_MAX_AGE_SECONDS + SESSION_FENCE_CLOCK_SKEW_SECONDS + 1;
 
 export const SESSION_FENCE_WINDOW_SQL = sql.raw(

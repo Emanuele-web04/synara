@@ -1,9 +1,3 @@
-// FILE: product/stack.ts
-// Purpose: One disposable local product stack for the product e2e suite — a
-// throwaway Postgres, the real account API with the fake WorkOS identity
-// provider, the real Synara host server, and the web client served by Vite —
-// each on an ephemeral port, torn down with the spec.
-// Layer: E2E test support (product suite).
 import { execFile, execFileSync, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
@@ -64,10 +58,6 @@ async function waitForPostgres(url: string, timeoutMs = 60_000): Promise<void> {
   throw new Error(`Postgres did not become ready: ${String(lastError)}`);
 }
 
-/**
- * A fresh database for the run. Uses E2E_DATABASE_URL when supplied (CI with a
- * service container); otherwise starts a disposable postgres container.
- */
 export async function startDisposableDatabase(): Promise<DisposableDatabase> {
   const external = process.env.E2E_DATABASE_URL?.trim();
   if (external) {
@@ -77,7 +67,6 @@ export async function startDisposableDatabase(): Promise<DisposableDatabase> {
 
   const name = `synara-e2e-${process.pid}-${randomUUID().slice(0, 8)}`;
   await using resources = new AsyncDisposableStack();
-  // Normal exit gets a last cleanup attempt if the suite was interrupted.
   const removeContainer = () => {
     try {
       execFileSync("docker", ["rm", "--force", name], { stdio: "ignore", timeout: 30_000 });
@@ -86,7 +75,6 @@ export async function startDisposableDatabase(): Promise<DisposableDatabase> {
     }
   };
   process.once("exit", removeContainer);
-  // Register before invoking Docker: the client might fail after creating it.
   resources.defer(async () => {
     try {
       await execFileAsync("docker", ["rm", "--force", name], { timeout: 30_000 });
@@ -128,8 +116,6 @@ export async function startDisposableDatabase(): Promise<DisposableDatabase> {
       { cause: error },
     );
   }
-  // Let Docker allocate and bind the loopback port atomically. An independent
-  // socket reservation leaves a race between releasing it and starting Docker.
   const { stdout } = await execFileAsync("docker", ["port", name, "5432/tcp"], {
     timeout: 10_000,
   });
@@ -209,8 +195,6 @@ function observeProductProcess(child: ChildProcess, label: string, logPath: stri
   child.on("error", (error) => {
     spawnError = error;
   });
-  // Observe close at spawn time so stopping an already-exited child does not
-  // wait for an event that has already fired (including spawn failures).
   const closed = new Promise<void>((resolve) => child.once("close", () => resolve()));
   return {
     async assertRunning() {
@@ -242,7 +226,6 @@ async function writeProviderSettings(baseDir: string, binaryPath: string): Promi
     path.join(settingsDir, "settings.json"),
     JSON.stringify(
       {
-        // Skips the welcome tour and the first-run import prompt.
         onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
         providers: {
           codex: { binaryPath, homePath: path.join(baseDir, "codex-home") },
@@ -381,18 +364,12 @@ export type ProductStack = {
   readonly workos: FakeWorkos;
   readonly databaseUrl: string;
   readProviderLog(): Promise<ProviderLogEntry[]>;
-  /** Reads the host's durable thread journal over a fresh WS session. */
   readThreads(): Promise<readonly OrchestrationThread[]>;
   close(): Promise<void>;
 };
 
 export type ProviderLogEntry = Record<string, unknown> & { kind: string };
 
-/**
- * Boots the whole product once per spec file: disposable database, account API
- * (fake WorkOS only), one host workspace with the fake provider binary, and the
- * web client. Test bodies only ever talk to the browser.
- */
 export async function startProductStack(): Promise<ProductStack> {
   await using resources = new AsyncDisposableStack();
   const baseDir = await fs.mkdtemp(path.join(os.tmpdir(), "synara-product-e2e-"));

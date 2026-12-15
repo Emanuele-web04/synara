@@ -1,13 +1,3 @@
-// FILE: avatarStorage.ts
-// Purpose: The object-storage seam behind profile avatar uploads. Routes
-// depend on the small AvatarStorage interface only; the concrete
-// implementation is a minimal AWS SigV4 client for any S3-compatible store
-// (Cloudflare R2, MinIO, AWS S3, …) — deliberately not the AWS SDK, which
-// would add a dependency tree three orders of magnitude larger than the two
-// requests this service makes.
-// Layer: API storage adapter
-// Depends on: node:crypto, config (AvatarStorageConfig) only.
-
 import { createHash, createHmac } from "node:crypto";
 import type { AvatarStorageConfig } from "./config";
 
@@ -16,11 +6,8 @@ import type { AvatarStorageConfig } from "./config";
  * hand the routes a fake instead of a network.
  */
 export interface AvatarStorage {
-  /** Writes an object. Throws on any non-2xx answer from the store. */
   put(key: string, body: Uint8Array, contentType: string): Promise<void>;
-  /** Deletes an object. Throws on failure; callers decide whether that matters. */
   delete(key: string): Promise<void>;
-  /** The public URL an uploaded key is served from. */
   publicUrl(key: string): string;
 }
 
@@ -33,11 +20,6 @@ const SIGV4_SERVICE = "s3";
  */
 export const AVATAR_STORAGE_TIMEOUT_MS = 30_000;
 
-/**
- * Uploaded avatars are immutable by construction — the key contains the
- * content hash, so a changed avatar is a new key — which is what makes a
- * year-long immutable cache lifetime safe.
- */
 const AVATAR_CACHE_CONTROL = "public, max-age=31536000, immutable";
 
 function sha256Hex(data: Uint8Array | string): string {
@@ -77,7 +59,6 @@ export function createSignedS3Request(config: S3SigningConfig, fetchFn: S3Fetch)
     key: string,
     { body, headers: extraHeaders, ...options }: S3RequestOptions,
   ): Promise<Response> => {
-    // Keep path separators literal in the canonical path as required by S3.
     const canonicalPath = `/${config.bucket}/${key
       .split("/")
       .map((segment) => encodeURIComponent(segment))
@@ -107,7 +88,7 @@ export function createSignedS3Request(config: S3SigningConfig, fetchFn: S3Fetch)
     const canonicalRequest = [
       method,
       canonicalPath,
-      "", // These requests have no query string.
+      "",
       canonicalHeaders,
       signedHeaders,
       payloadHash,
@@ -144,8 +125,6 @@ export function createSignedS3Request(config: S3SigningConfig, fetchFn: S3Fetch)
 export function createAvatarStorage(
   config: AvatarStorageConfig,
   fetchFn: typeof fetch = fetch,
-  // Overridable the same way the identity provider's request timeout is —
-  // production always takes the default; tests shrink it.
   timeoutMs: number = AVATAR_STORAGE_TIMEOUT_MS,
 ): AvatarStorage {
   const signedRequest = createSignedS3Request(config, fetchFn);
@@ -164,8 +143,6 @@ export function createAvatarStorage(
         signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (error) {
-      // Surface the abort as the same error shape a failed status throws, so
-      // callers keep one storage-failure path; the cause carries the detail.
       if (error instanceof DOMException && error.name === "TimeoutError") {
         throw new Error(`avatar storage ${method} ${key} timed out after ${timeoutMs}ms`, {
           cause: error,
@@ -173,8 +150,6 @@ export function createAvatarStorage(
       }
       throw error;
     }
-    // Deletes of a missing key answer 404 on some stores and 204 on others;
-    // both mean "the object is gone", which is all a caller ever wants.
     if (!response.ok && !(method === "DELETE" && response.status === 404)) {
       throw new Error(`avatar storage ${method} ${key} failed with status ${response.status}`);
     }

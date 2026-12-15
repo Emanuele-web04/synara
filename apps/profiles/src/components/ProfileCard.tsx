@@ -1,13 +1,5 @@
-// The public profile's building blocks: sections laid straight on the page under a small
-// muted caption, and the headline numbers as plain caption-over-value pairs. No tiles or
-// borders; the owner's accent is kept for data marks only.
-
 import type { ReactNode } from "react";
 
-/**
- * A section laid straight on the page: a small muted caption row (title left, detail
- * right) over the content.
- */
 export function ProfileSection({
   title,
   detail,
@@ -32,7 +24,6 @@ export function ProfileSection({
   );
 }
 
-/** One headline number: a small muted caption over the value. */
 export function Stat({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex min-w-0 flex-col gap-1.5">

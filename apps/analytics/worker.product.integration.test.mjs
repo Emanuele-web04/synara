@@ -1,5 +1,3 @@
-// Integration boundary: synthetic requests, SQLite-backed D1, migrations and retention.
-// No network, credentials or production data are used.
 import { appendFileSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -21,7 +19,6 @@ import {
 
 import { SQLiteD1 } from "./testing/sqliteD1.mjs";
 
-// Run the real ordered SQL migrations, optionally stopping at a deployed schema.
 function applyMigrations(database, through = "9999") {
   const files = readdirSync(new URL("./migrations/", import.meta.url))
     .filter((name) => /^\d{4}_.*\.sql$/.test(name) && name.slice(0, 4) <= through)
@@ -66,7 +63,6 @@ describe("analytics ingest and D1 storage", () => {
   let day;
 
   beforeEach(() => {
-    // Scheduled jobs must never reach the public network from a local fixture.
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("Fixture network disabled")));
     db = new SQLiteD1();
     applyMigrations(db.database);
@@ -416,7 +412,6 @@ describe("analytics ingest and D1 storage", () => {
         new Request("https://worker.invalid/v1/product-events", init),
         env,
       );
-      // The server committed, but the client did not receive the acknowledgement.
       if (requests.length === 1) {
         expect(response.status).toBe(200);
         return new Response(null, { status: 503 });
@@ -588,7 +583,6 @@ describe("analytics ingest and D1 storage", () => {
       );
       expect(ingest.status).toBe(200);
       if (flavor === "beta") {
-        // Retired Beta uploads are acknowledged but never stored; seed a deployed Beta row instead.
         expect(db.database.prepare("SELECT COUNT(*) AS n FROM events").get()).toEqual({ n: 0 });
         const ts = new Date(now).toISOString();
         db.database
@@ -600,7 +594,6 @@ describe("analytics ingest and D1 storage", () => {
       }
       const stored = db.database.prepare("SELECT * FROM events").get();
       expect(JSON.stringify(stored)).not.toMatch(/violet|private draft/);
-      // Existing deployed rows must stay safe before the cleanup migration is applied.
       db.database
         .prepare("UPDATE events SET message = ?, stack = ?, log_tail = ?, fingerprint = ?")
         .run(
@@ -667,7 +660,6 @@ describe("analytics ingest and D1 storage", () => {
       platform: "unknown",
       outcome: "unknown",
     });
-    // Reads protect old rows without silently mutating history; cleanup is opt-in and bounded.
     expect(db.database.prepare("SELECT app_version FROM events WHERE id = 1").get()).toEqual({
       app_version: "1.2.3-private-project",
     });
@@ -905,7 +897,6 @@ describe("analytics ingest and D1 storage", () => {
           .all()
           .map((column) => column.name),
       ).not.toContain("account_hash");
-      // Existing rows still participate in the installation-only aggregates.
       expect(
         legacy.database
           .prepare("SELECT COUNT(DISTINCT install_id) AS installations FROM product_events")
@@ -923,8 +914,6 @@ describe("analytics ingest and D1 storage", () => {
       legacy.database.exec(
         readFileSync(new URL("./migrations/0008_product_cohorts.sql", import.meta.url), "utf8"),
       );
-      // The current receiver also writes the turn-failure and connection-detail columns
-      // (0014 and 0015 deploy first).
       for (const name of ["0014_product_turn_failures.sql", "0015_product_connection_detail.sql"])
         legacy.database.exec(
           readFileSync(new URL(`./migrations/${name}`, import.meta.url), "utf8"),
@@ -972,7 +961,6 @@ describe("analytics ingest and D1 storage", () => {
           "cancelled",
           5,
         ],
-        // A catalog model is safe only for its own provider.
         ["codex", "claude-fable-5-1", "high", "plan", "full-access", "user", "succeeded", 1],
       ]) {
         legacy.database
@@ -1038,7 +1026,6 @@ describe("analytics ingest and D1 storage", () => {
         expect(response.status).toBe(200);
         return response.json();
       };
-      // Prepare additive API tables while leaving the privacy migration under test unapplied.
       for (const migration of [
         "0010_product_host_usage.sql",
         "0011_installer_downloads.sql",
@@ -1118,12 +1105,9 @@ describe("analytics ingest and D1 storage", () => {
     const legacy = new SQLiteD1();
     try {
       applyMigrations(legacy.database, "0006");
-      // The cohort receiver requires its additive columns; account removal is independent.
       legacy.database.exec(
         readFileSync(new URL("./migrations/0008_product_cohorts.sql", import.meta.url), "utf8"),
       );
-      // The current receiver also writes the turn-failure and connection-detail columns
-      // (0014 and 0015 deploy first).
       for (const name of ["0014_product_turn_failures.sql", "0015_product_connection_detail.sql"])
         legacy.database.exec(
           readFileSync(new URL(`./migrations/${name}`, import.meta.url), "utf8"),
@@ -1268,7 +1252,6 @@ describe("analytics ingest and D1 storage", () => {
     const mac = "00000000-0000-4000-8000-0000000000a1";
     const phone = "00000000-0000-4000-8000-0000000000a2";
     const windows = "00000000-0000-4000-8000-0000000000a3";
-    // Legacy account fields never join the Mac and phone installations.
     const person = "0123456789abcdef0123456789abcdef";
     const response = await postEvents([
       remote({ installId: mac, accountHash: person, event: "app.active", outcome: "succeeded" }),
@@ -1290,7 +1273,6 @@ describe("analytics ingest and D1 storage", () => {
         outcome: "failed",
         reason: "timeout",
       }),
-      // A cause on a success is malformed and dropped.
       remote({ installId: mac, event: "chat.request", outcome: "succeeded", reason: "timeout" }),
       remote({ installId: mac, event: "chat.request", outcome: "failed", reason: "made_up" }),
       remote({
@@ -1312,7 +1294,6 @@ describe("analytics ingest and D1 storage", () => {
         outcome: "succeeded",
         command: "shortcut:terminal.toggle",
       }),
-      // Free text, a missing command, or a command on another event is dropped.
       remote({
         installId: mac,
         event: "command.used",
@@ -1458,7 +1439,6 @@ describe("analytics ingest and D1 storage", () => {
       }),
       turn({ installId: mac, outcome: "cancelled", provider: "codex", failure: "network" }),
       turn({ installId: mac, outcome: "succeeded", provider: "claude" }),
-      // Free text, a category on a success, or a status without a category is dropped.
       turn({ installId: mac, outcome: "failed", provider: "claude", failure: "API Error: 403" }),
       turn({ installId: mac, outcome: "succeeded", provider: "claude", failure: "auth" }),
       turn({ installId: mac, outcome: "failed", provider: "claude", httpStatus: 401 }),
@@ -1530,7 +1510,6 @@ describe("analytics ingest and D1 storage", () => {
         network: null,
         route: null,
       });
-      // The columns hold only the fixed values.
       for (const [column, value] of [
         ["network", "5g"],
         ["route", "relay"],
@@ -1569,10 +1548,8 @@ describe("analytics ingest and D1 storage", () => {
       attempt({ installId: second, event: "connection.reconnect", ...tunnelUpgrade }),
       attempt({ installId: second, ...tunnelUpgrade }),
       attempt({ installId: first, failure: "no_route", network: "cellular" }),
-      // An older client without detail still counts as a failure.
       attempt({ installId: first }),
       attempt({ installId: first, outcome: "succeeded", network: "wifi", route: "local" }),
-      // Free text, a category on a success, a turn category or a stray dimension is dropped.
       attempt({ installId: first, failure: "getaddrinfo ENOTFOUND host.example.test" }),
       attempt({ installId: first, outcome: "succeeded", failure: "timeout" }),
       attempt({ installId: first, failure: "edge_blocked" }),
@@ -1733,7 +1710,6 @@ describe("analytics ingest and D1 storage", () => {
             event: "beta.installed",
             payload: { kind: "beta", outcome: "fresh" },
           },
-          // beta.left belonged to the retired leave-Beta flow and is dropped for every flavor.
           {
             ...diagnostic("remote", remoteId),
             event: "beta.left",
@@ -1766,7 +1742,6 @@ describe("analytics ingest and D1 storage", () => {
         .get(),
     ).toEqual({ message: "Error at renderer:10:5", stack: "at renderer:10:5", log_tail: null });
 
-    // Already-stored Beta rows stay readable and filterable.
     const ts = new Date(now).toISOString();
     db.database
       .prepare(`INSERT INTO events (ts, received_at, install_id, app_version, platform, arch,
@@ -1815,7 +1790,6 @@ describe("analytics ingest and D1 storage", () => {
       }),
       env,
     );
-    // Installed Beta apps treat any 2xx as delivered and clear their queue.
     expect(response.ok).toBe(true);
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ accepted: 0, received: 3 });
@@ -2412,7 +2386,6 @@ describe("analytics ingest and D1 storage", () => {
     expect(await (await postEvents(bad)).json()).toMatchObject({ accepted: 0 });
     const { cohortDay: _cohortDay, cohortStage: _cohortStage, ...plain } = entry;
     await postEvents([plain]);
-    // An older native receiver persisted the equivalent UTC instant without milliseconds.
     db.database
       .prepare("UPDATE product_events SET ts = ? WHERE event_id = ?")
       .run(entry.ts, entry.id);
@@ -2554,7 +2527,6 @@ describe("analytics ingest and D1 storage", () => {
         cohortAcknowledged: [],
       });
     }
-    // Losing only cohort state can reconstruct the same stage UUID later that day.
     const counted = entry();
     expect(await (await postEvents([counted])).json()).toMatchObject({
       accepted: 1,

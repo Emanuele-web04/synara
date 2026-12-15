@@ -1,4 +1,3 @@
--- Keep daily totals and short-lived, unlinked receipts for delivery retries.
 CREATE TABLE anonymous_product_daily (
   day TEXT NOT NULL,
   channel TEXT NOT NULL CHECK (channel IN ('stable', 'beta', 'remote')),

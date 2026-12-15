@@ -1,11 +1,3 @@
-// FILE: lib/tweets.ts
-// Purpose: Resolve testimonial tweets into render-ready cards.
-// Layer: Server utility
-// Notes: Mirrors the link-manager tweet pipeline — react-tweet's `fetchTweet`
-//        wrapped in `unstable_cache` (TTL via TWEET_CACHE_TTL_SECONDS) — so the
-//        homepage can show the real author, avatar, full text, likes and media
-//        for every post. Falls back to the seed data if a fetch fails.
-
 import { unstable_cache } from "next/cache";
 import { fetchTweet, type Tweet } from "react-tweet/api";
 import { TESTIMONIALS, type TestimonialTier } from "@/data/testimonials";
@@ -23,11 +15,8 @@ export interface TestimonialCard {
   likes: number | null;
   verified: boolean;
   image: { src: string; alt: string } | null;
-  /** English translation to surface in place of a non-English original. */
   translation: string | null;
-  /** Source language of the translated original (e.g. "zh"), for the label. */
   translationLang: string | null;
-  /** true when the live tweet resolved; false when we fell back to seed data. */
   live: boolean;
 }
 
@@ -43,15 +32,12 @@ function getTweetCacheTtlSeconds(envValue = process.env.TWEET_CACHE_TTL_SECONDS)
   return Math.floor(parsed);
 }
 
-// Cache the upstream fetch so a dynamic homepage doesn't hammer the syndication
-// API on every request — same approach as link-manager's /api/tweet/[id] route.
 const fetchCachedTweet = unstable_cache(
   async (tweetId: string) => fetchTweet(tweetId),
   ["synara-testimonial-tweet"],
   { revalidate: getTweetCacheTtlSeconds() },
 );
 
-// Twitter serves a tiny `_normal` avatar by default; request the crisp variant.
 function upscaleAvatar(url: string): string {
   return url.replace("_normal.", "_400x400.");
 }
@@ -113,7 +99,6 @@ export async function loadTestimonialCards(): Promise<TestimonialCard[]> {
         try {
           payload = await fetchCachedTweet(seed.id);
         } catch {
-          // Environments without the Next data cache still serve fresh data.
           payload = await fetchTweet(seed.id);
         }
 

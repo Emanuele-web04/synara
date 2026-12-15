@@ -1,12 +1,6 @@
-// FILE: clientIp.ts
-// Purpose: Best-effort caller identity for rate limiting.
-// Layer: API support
-// Depends on: @hono/node-server conninfo (socket address behind no proxy).
-
 import { getConnInfo } from "@hono/node-server/conninfo";
 import type { Context } from "hono";
 
-/** Injectable for tests; mirrors the two facts `clientIp` reads off a request. */
 export type ClientIpSource = {
   forwardedFor: string | undefined;
   remoteAddress: () => string | undefined;
@@ -62,8 +56,6 @@ export function clientIp(c: Context, trustedProxyHops: number): string {
   return resolveClientIp(
     {
       forwardedFor: c.req.header("x-forwarded-for"),
-      // Reaches into the Node socket, which a synthetic `app.request()` context
-      // does not have — a missing address must degrade, not throw.
       remoteAddress: () => {
         try {
           return getConnInfo(c).remote.address;
@@ -76,12 +68,6 @@ export function clientIp(c: Context, trustedProxyHops: number): string {
   );
 }
 
-/**
- * The trusted-proxy hop count from the environment. `TRUSTED_PROXY_HOPS`
- * accepts a small non-negative integer; anything else (including absence)
- * yields the safe no-proxy default of {@link DEFAULT_TRUSTED_PROXY_HOPS} —
- * a deployment behind a proxy must set the variable explicitly.
- */
 export function resolveTrustedProxyHops(value: string | undefined): number {
   if (value === undefined || value.trim().length === 0) return DEFAULT_TRUSTED_PROXY_HOPS;
   const parsed = Number.parseInt(value, 10);
@@ -104,10 +90,8 @@ export function sanitizeForwardableIp(ip: string): string | undefined {
   return /^[0-9A-Fa-f:.]+$/.test(ip) ? ip : undefined;
 }
 
-/** Maximum user-agent length forwarded upstream; longer values are truncated. */
 const MAX_FORWARDED_USER_AGENT_LENGTH = 256;
 
-/** A user agent fit to forward upstream, or undefined when absent/blank. */
 export function sanitizeForwardableUserAgent(userAgent: string | undefined): string | undefined {
   const trimmed = userAgent?.trim();
   if (!trimmed) return undefined;

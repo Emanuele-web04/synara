@@ -1,10 +1,5 @@
 "use client";
 
-// The profile's Share button and its sheet: pick how to send the profile (the link, a 4:5
-// poster, a 9:16 story receipt or the link-preview card), see it, then share it through the
-// system share sheet where the browser has one, or copy/download it otherwise. A bottom
-// sheet on phones, a centered panel on larger screens.
-
 import { useEffect, useRef, useState } from "react";
 
 type ShareChoice = "link" | "poster" | "story" | "card";
@@ -50,7 +45,6 @@ export function ShareProfileButton({ handle, title }: { handle: string; title: s
     return new File([await response.blob()], fileName(format), { type: "image/png" });
   };
 
-  // Promise chains, not try/catch: matches the app's React Compiler-friendly handlers.
   const share = () => {
     setStatus("working");
     const url = profileUrl();
@@ -63,11 +57,9 @@ export function ShareProfileButton({ handle, title }: { handle: string; title: s
         if (typeof navigator.share === "function" && (!data.files || navigator.canShare?.(data))) {
           return navigator.share(data).then(() => setStatus("idle"));
         }
-        // No share sheet (most desktops): copy the link, or save the image.
         return choice === "link" ? copyLink() : download();
       })
       .catch((error: unknown) => {
-        // Dismissing the system sheet is not a failure.
         setStatus(error instanceof DOMException && error.name === "AbortError" ? "idle" : "failed");
       });
   };
@@ -115,7 +107,6 @@ export function ShareProfileButton({ handle, title }: { handle: string; title: s
         ref={dialog}
         aria-labelledby="share-profile-title"
         onClick={(event) => {
-          // A click on the backdrop (the dialog element itself) closes it.
           if (event.target === event.currentTarget) event.currentTarget.close();
         }}
         className="m-0 mt-auto w-full max-w-none bg-transparent p-0 text-foreground backdrop:bg-black/40 backdrop:backdrop-blur-[2px] sm:m-auto sm:max-w-[440px]"
@@ -178,7 +169,6 @@ export function ShareProfileButton({ handle, title }: { handle: string; title: s
                 trysynara.com/@{handle}
               </span>
             ) : (
-              // The route renders the PNG on request; each format loads only once picked.
               <img
                 key={choice}
                 src={imagePath(choice)}

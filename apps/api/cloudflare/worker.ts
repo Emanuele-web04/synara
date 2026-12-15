@@ -77,7 +77,6 @@ export class AccountApi extends Container<Cloudflare.Env & OptionalSecrets> {
   override defaultPort = 8788;
   override sleepAfter = "30m";
   override enableInternet = true;
-  // Observe restarts without logging the runtime environment or its credentials.
   override onStart() {
     // A (re)started process may describe itself differently; never serve its predecessor's answer.
     this.instanceGeneration += 1;
@@ -101,7 +100,6 @@ export class AccountApi extends Container<Cloudflare.Env & OptionalSecrets> {
     POLAR_REMOTE_ACCESS_ENFORCED: this.env.POLAR_REMOTE_ACCESS_ENFORCED ?? "false",
     POLAR_PROFILE_ACCESS_ENFORCED: this.env.POLAR_PROFILE_ACCESS_ENFORCED ?? "false",
     ...Object.fromEntries(
-      // Empty configured values must reach the API's strict parser, not become defaults.
       [...POLAR_BINDINGS, ...ARTIFACT_R2_BINDINGS].flatMap((key) =>
         this.env[key] !== undefined ? [[key, this.env[key]]] : [],
       ),
@@ -119,7 +117,6 @@ export class AccountApi extends Container<Cloudflare.Env & OptionalSecrets> {
           "CLOUDFLARE_TUNNEL_DOMAIN",
           "REMOTE_TEST_USER_IDS",
           "REMOTE_BETA_ACCESS_ENABLED",
-          // Opt-in request timings; unset keeps the API uninstrumented.
           "SYNARA_API_PERF",
           "S3_ENDPOINT",
           "S3_BUCKET",
@@ -153,12 +150,6 @@ export class AccountApi extends Container<Cloudflare.Env & OptionalSecrets> {
   private runtimeConfiguration: Promise<void> | undefined;
   private retryReadiness: Promise<void> | undefined;
   private fingerprint: string | undefined;
-  /**
-   * `GET /api/v1/instance` is a pure function of the running process's
-   * configuration, and released desktops poll it every 15 s. Keep the last 200
-   * body the running process returned, tied to its configuration fingerprint,
-   * so those polls stop waking the container. `onStart` drops it.
-   */
   private instanceCache:
     | { fingerprint: string; body: ArrayBuffer; contentType: string }
     | undefined;
@@ -208,7 +199,6 @@ export class AccountApi extends Container<Cloudflare.Env & OptionalSecrets> {
             clearTimeout(timeout);
           }
         }
-        // The existing SDK bounds startup and port readiness; persist only a ready process.
         await this.startAndWaitForPorts();
         await this.ctx.storage.put(RUNTIME_CONFIG_KEY, fingerprint);
       })().catch((error) => {
@@ -220,8 +210,6 @@ export class AccountApi extends Container<Cloudflare.Env & OptionalSecrets> {
   }
 
   private checkRetryReadiness(): Promise<void> {
-    // The old instance can still be marked running while its port is being replaced.
-    // Concurrent retries share the check, which has its own deadline.
     this.retryReadiness ??= this.startAndWaitForPorts({
       cancellationOptions: {
         abort: AbortSignal.timeout(CONTAINER_RETRY_READINESS_TIMEOUT_MS),
@@ -246,11 +234,9 @@ export class AccountApi extends Container<Cloudflare.Env & OptionalSecrets> {
         await this.checkRetryReadiness();
         request.signal.throwIfAborted();
       } else if (!this.ctx.container?.running) {
-        // A matching stored config does not prove a process survived sleep or a crash.
         try {
           await this.startAndWaitForPorts();
         } catch (error) {
-          // Do not reuse a historical readiness claim after a failed restart.
           this.runtimeConfiguration = undefined;
           await this.ctx.storage.delete(RUNTIME_CONFIG_KEY);
           throw error;
@@ -263,7 +249,6 @@ export class AccountApi extends Container<Cloudflare.Env & OptionalSecrets> {
     if (!isInstanceRequest(request)) {
       if (request.method !== "HEAD") return super.fetch(request);
       const response = await super.fetch(request);
-      // Workerd drops HEAD response bodies when forwarding across the stub.
       if (response.status === 500 && isPlainText(response)) {
         return new Response(null, {
           status: 500,
@@ -279,7 +264,6 @@ export class AccountApi extends Container<Cloudflare.Env & OptionalSecrets> {
     const fingerprint = this.runtimeFingerprint();
     const cached = this.instanceCache;
     if (cached?.fingerprint === fingerprint) {
-      // Today every poll keeps the container awake; preserve that sleep behavior.
       this.renewActivityTimeout();
       return new Response(cached.body.slice(0), {
         status: 200,
@@ -293,7 +277,6 @@ export class AccountApi extends Container<Cloudflare.Env & OptionalSecrets> {
       return response;
     }
     const body = await response.arrayBuffer();
-    // A restart while this request was in flight makes its answer stale.
     if (generation === this.instanceGeneration && this.ctx.container?.running) {
       this.instanceCache = { fingerprint, body: body.slice(0), contentType };
     }
@@ -334,7 +317,6 @@ function isPlainText(response: Response): boolean {
 }
 
 async function classifySdk500(response: Response) {
-  // @cloudflare/containers 0.3.7 wraps exceptions from the TCP proxy in these responses.
   const detail = await response.text().catch(() => undefined);
   if (detail === "Container suddenly disconnected, try again") return "container_disconnected";
   if (detail?.startsWith("Failed to start container:")) return "container_startup_error";
@@ -349,7 +331,6 @@ async function forwardToContainer(
 ) {
   let response: Response;
   try {
-    // Keep the process-local rate limits shared and create a fresh stub after a failure.
     response = await namespace.getByName("account-api").fetch(new Request(request, { headers }));
   } catch (error) {
     if (typeof error === "object" && error !== null) {
@@ -359,7 +340,6 @@ async function forwardToContainer(
     return "durable_object_error";
   }
 
-  // The SDK can return raw errors. Preserve application JSON, streams and upgrades.
   if (!isPlainText(response)) return response;
   switch (response.status) {
     case 429:
@@ -387,7 +367,6 @@ async function forwardToContainer(
 export default {
   async fetch(request, env) {
     const headers = new Headers(request.headers);
-    // Replace caller-supplied proxy chains at the Cloudflare ingress boundary.
     headers.delete("x-forwarded-for");
     headers.delete(CONTAINER_RETRY_HEADER);
     // Cross-account subrequests have a shared Cloudflare IP. Only our legacy
@@ -404,7 +383,6 @@ export default {
     headers.delete("x-synara-client-ip");
     if (ip && isIP(ip)) headers.set("x-forwarded-for", ip);
     let result = await forwardToContainer(request, headers, env.ACCOUNT_API);
-    // Delivery can be uncertain. Replay only reads, and keep upgrades single-attempt.
     if (
       (result === "durable_object_retryable" ||
         result === "container_disconnected" ||
@@ -419,7 +397,6 @@ export default {
     }
     if (typeof result !== "string") return result;
 
-    // Startup and proxy failures can contain connection details.
     console.error("[account-api] Container unavailable", { failure: result });
     return Response.json(
       { error: "internal_error", message: "Account service temporarily unavailable" },

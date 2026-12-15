@@ -41,7 +41,6 @@ export async function createApp(
   config: ApiConfig,
   dependencies: {
     createTunnels?: typeof createTunnelCoordinator;
-    /** Opt-in instrumentation (SYNARA_API_PERF=1); absent means no overhead and no headers. */
     perf?: PerfRecorder;
   } = {},
 ): Promise<{
@@ -127,10 +126,6 @@ export async function createApp(
     };
     return c.json(body, 413);
   };
-  // The avatar upload is the one binary route and legitimately exceeds the
-  // JSON cap. Its transport limit sits ABOVE the route's own AVATAR_MAX_BYTES
-  // so the documented cap answers as the route's 400 (with the actionable
-  // message), and this middleware only stops grossly oversized streams.
   app.use(
     "/api/v1/profile/avatar",
     bodyLimit({ maxSize: AVATAR_MAX_BYTES + API_MAX_BODY_BYTES, onError: oversizedBody }),
@@ -139,7 +134,6 @@ export async function createApp(
     c.req.path === "/api/v1/profile/avatar"
       ? next()
       : bodyLimit({
-          // Allow for JSON escaping without relaxing unrelated routes.
           maxSize:
             c.req.method === "PUT" && /^\/api\/v1\/artifacts\/[0-9a-f]{32}$/.test(c.req.path)
               ? 2 * ARTIFACT_MAX_HTML_BYTES + 2048
@@ -196,7 +190,6 @@ export async function createApp(
    */
   app.onError((error, c) => {
     if (!c.req.path.startsWith("/api/") && !c.req.path.startsWith("/internal/")) throw error;
-    // Database errors can embed SQL parameters (including rendezvous secrets).
     console.error(`[api] unhandled error on ${c.req.method} ${c.req.routePath}`);
     const body: AccountErrorBody = {
       error: "internal_error",
@@ -205,13 +198,6 @@ export async function createApp(
     return c.json(body, 500);
   });
 
-  /**
-   * This service is an API and nothing else — there is no auth ceremony UI to
-   * serve: email-code sign-in happens in the app, and SSO finishes on the
-   * identity provider's own hosted page. A human who reaches the root (or any
-   * other non-API path) gets a sentence telling them where they are rather
-   * than a 404 that reads like an outage.
-   */
   app.notFound((c) => {
     if (c.req.path.startsWith("/api/") || c.req.path.startsWith("/internal/")) {
       const body: AccountErrorBody = { error: "validation_failed", message: "Unknown API route" };
@@ -237,7 +223,6 @@ export async function createApp(
       try {
         await accountDeletion.flush();
         await createPairingRendezvous(db, config.apiPublicUrl).cleanup();
-        // Before tunnel cleanup, so a host unlinked here retires its tunnel in the same pass.
         const retired = await identity.hostKeys.retireStaleHosts();
         if (retired.superseded > 0 || retired.abandoned > 0) {
           console.log(

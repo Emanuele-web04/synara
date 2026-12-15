@@ -1,15 +1,3 @@
-// FILE: identity/devProvider.ts
-// Purpose: The "dev" identity provider — a second, offline implementation of
-// the adapter seam so contributors can hack on Synara accounts with no hosted
-// identity tenancy. It runs the same in-process identity double the test
-// suite uses (testing/fakeWorkos.ts) on an ephemeral port and points the
-// hosted-provider adapter at it, so there is exactly one implementation of
-// the grant mechanics and the double stays the single source of fake
-// behavior. One-time sign-in codes are printed to stdout instead of emailed;
-// the SSO authorize page self-approves as the dev user.
-// Layer: API identity (implementation, development only)
-// Depends on: config (the safety gate), testing/fakeWorkos.ts, workos.ts.
-
 import { assertDevIdentityAllowed } from "../config";
 import { startFakeWorkos } from "../testing/fakeWorkos";
 import type { AccountIdentityVerifier, EnvironmentGrantIssuer } from "./interfaces";
@@ -36,16 +24,9 @@ export async function createDevIdentityProvider(): Promise<{
     onMagicAuth(email, code) {
       console.log(`[dev-identity] OTP for ${email}: ${code}`);
     },
-    // The PKCE authorize page self-approves as the dev user: the browser hits
-    // the fake's authorize endpoint and is 302'd straight back to the app's
-    // loopback listener with a code — the offline stand-in for the human
-    // finishing the hosted provider page.
     autoApproveAuthorizeAs: "dev-user@example.com",
   });
 
-  // The provider adapter pointed at the in-process double: same verification,
-  // same grants, same classification — proving the seam seals with a second
-  // deployment shape rather than forking the logic.
   const { verifier, grants } = createWorkosIdentityProvider({
     identityProvider: "workos",
     // The db and server wiring never read these three through the provider;

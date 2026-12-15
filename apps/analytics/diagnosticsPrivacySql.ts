@@ -1,4 +1,3 @@
-// Historical diagnostics use the same closed metadata before grouping, filtering or limits.
 import { DesktopUpdateFailureReason } from "@synara/contracts";
 import {
   DIAGNOSTIC_PROCESSES,
@@ -12,7 +11,6 @@ const list = (values: Iterable<string>): string => [...values].map(literal).join
 const category = (column: string, values: Iterable<string>, fallback = ""): string =>
   `CASE WHEN ${column} IN (${list(values)}) THEN ${column} ELSE ${literal(fallback)} END`;
 
-// SQLite has no built-in regexp. Validate the complete release grammar, including the suffix.
 function version(column: string, fallback: string): string {
   const base = `(CASE WHEN instr(${column}, '-') > 0 THEN substr(${column}, 1, instr(${column}, '-') - 1) ELSE ${column} END)`;
   const suffixes = ["beta", "remote", "canary"].map((tag) => {
@@ -45,7 +43,6 @@ const crashReason = `CASE
     || CASE WHEN instr(reason, ' ') = 0 THEN '' ELSE ' ' || ${exitSignal} END
   ELSE 'unknown' END`;
 
-/** Shared projection/UPDATE expressions keep pending cleanup and historical readers consistent. */
 export function diagnosticMetadataSql(events: ReadonlySet<string>): Record<string, string> {
   return {
     ts: "COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', ts), strftime('%Y-%m-%dT%H:%M:%fZ', received_at), '1970-01-01T00:00:00.000Z')",
@@ -68,7 +65,6 @@ export function diagnosticMetadataSql(events: ReadonlySet<string>): Record<strin
   };
 }
 
-/** Canonical issue keys are constructed before aggregation and are reused by detail lookups. */
 export function diagnosticReadCteSql(metadata: Record<string, string>): string {
   const unchanged = [
     "id",

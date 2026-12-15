@@ -1,11 +1,3 @@
-// FILE: lib/sponsors.ts
-// Purpose: Derives display groups and labels from the raw sponsor roll.
-// Layer: shared utility (server/client importable).
-// Note: The wall splits at the $49 tier, which is where the published perks
-//       start promising visible recognition. That split is the only thing the
-//       site knows about a sponsor's contribution — amounts are never stored,
-//       so they can never leak onto the page.
-
 import { SPONSORS, type Sponsor } from "@/data/sponsors";
 import { GITHUB_SPONSORS_URL } from "@/lib/seo";
 
@@ -28,18 +20,15 @@ function partitionByRecognition(sponsors: readonly Sponsor[]) {
   };
 }
 
-/** The roll as a single flat list, in the order the site always shows it. */
 export function orderedSponsors(sponsors: readonly Sponsor[] = SPONSORS): Sponsor[] {
   const { top, rest } = partitionByRecognition(sponsors);
   return [...top, ...rest];
 }
 
-/** Deep-links straight into GitHub's checkout for one monthly tier. */
 export function monthlyTierCheckoutUrl(amount: number) {
   return `${GITHUB_SPONSORS_URL}?frequency=recurring&amount=${amount}`;
 }
 
-/** GitHub has no fixed one-time tiers — this opens the custom-amount form. */
 export const ONE_TIME_CHECKOUT_URL = `${GITHUB_SPONSORS_URL}?frequency=one-time`;
 
 /**

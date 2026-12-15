@@ -3,17 +3,9 @@ import type { ReactNode } from "react";
 type SplitShowcaseProps = {
   title: string;
   description: string;
-  /** Swap text/mock columns at lg+. Ignored when `stacked` is true. */
   reverse?: boolean;
-  /** Force a vertical layout at every breakpoint (text on top, mock full width). */
   stacked?: boolean;
-  /**
-   * Keep the screenshot large on mobile/tablet (for detailed full-app shots
-   * that become illegible when shrunk). Default cards shrink the screenshot on
-   * narrow layouts so the painting backdrop reads around it.
-   */
   prominentMedia?: boolean;
-  /** Small sequence label tying the visual to the product story. */
   kicker?: string;
   children: ReactNode;
 };
@@ -61,12 +53,7 @@ export function SplitShowcase({
       </div>
       <div className={`relative flex min-h-0 min-w-0 flex-col ${mockOrderClass}`}>
         <div className="relative isolate flex min-h-0 flex-1 flex-col items-center justify-center overflow-hidden rounded-2xl p-3 sm:p-4">
-          {/* Painting backdrop, same as the hero — see .shot-card-bg. */}
           <div aria-hidden className="shot-card-bg absolute inset-0 -z-10" />
-          {/* Screenshot stays at 60% so the painting backdrop reads around it.
-              `prominentMedia` rows (detailed full-app shots like the split chat
-              and the browser) fill the card on mobile and ease back as the
-              viewport widens so they remain legible. */}
           <div className={prominentMedia ? "w-full sm:w-3/4 lg:w-3/5" : "w-3/5"}>{children}</div>
         </div>
       </div>
