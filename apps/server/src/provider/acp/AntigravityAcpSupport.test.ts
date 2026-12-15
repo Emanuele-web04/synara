@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   antigravityUpdateStepsPlan,
+  antigravityPlanRequest,
   buildAntigravityAcpSpawnInput,
   chooseAntigravityAcpModel,
   isAntigravityUpdateStepsCall,
@@ -118,7 +119,7 @@ describe("Antigravity ACP support", () => {
     expect(synara.rawInput).toEqual({ _toolName: "mcp__synara__computer_click" });
   });
 
-  it("exposes run_command lines and drops 'File' titles on located calls", () => {
+  it("exposes run_command lines and preserves the required initial title on located calls", () => {
     const command = updateOf(
       normalizeAntigravityToolCallUpdate(
         toolUpdate({
@@ -146,9 +147,55 @@ describe("Antigravity ACP support", () => {
         }),
       ),
     );
-    expect(read).not.toHaveProperty("title");
+    expect(read.title).toBe("File README.md");
+    expect(
+      updateOf(
+        normalizeAntigravityToolCallUpdate(
+          toolUpdate({ ...read, sessionUpdate: "tool_call_update" }),
+        ),
+      ),
+    ).not.toHaveProperty("title");
     const chunk = toolUpdate({ sessionUpdate: "agent_message_chunk", content: { text: "hi" } });
     expect(normalizeAntigravityToolCallUpdate(chunk)).toBe(chunk);
+  });
+
+  it("recognizes structured read-only requests without trusting display text or shell fragments", () => {
+    const call = { toolCallId: "a", title: "exit_plan_mode", kind: "execute" as const };
+    for (const command of ["pwd", "ls -la", "git status --short"]) {
+      expect(antigravityPlanRequest({ ...call, rawInput: { CommandLine: command } }, false)).toBe(
+        "read",
+      );
+    }
+    for (const command of [
+      "ls; touch x",
+      "pwd > x",
+      "git status && git add .",
+      "ls\nwhoami",
+      "echo hi",
+    ]) {
+      expect(
+        antigravityPlanRequest({ ...call, rawInput: { CommandLine: command } }, true),
+      ).toBeUndefined();
+    }
+    for (const tool of ["synara_context", "synara_create_todo"]) {
+      const msg = normalizeAntigravityToolCallUpdate(
+        {
+          method: "session/request_permission",
+          params: {
+            toolCall: {
+              toolCallId: "b",
+              name: "call_mcp_tool",
+              rawInput: { ServerName: "synara", ToolName: tool },
+            },
+          },
+        },
+        ["synara"],
+      ) as { params: Acp.RequestPermissionRequest };
+      expect(antigravityPlanRequest(msg.params.toolCall, false)).toBeUndefined();
+      expect(antigravityPlanRequest(msg.params.toolCall, true)).toBe(
+        tool === "synara_context" ? "gateway" : undefined,
+      );
+    }
   });
 
   it("previews a call with its toolSummary only when nothing better exists", () => {

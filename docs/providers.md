@@ -587,7 +587,12 @@ Capabilities vary. Do not assume a control available for one provider exists for
 
 Antigravity runs Google's official `agy acp` and uses the sign-in saved by the CLI.
 Use **Approval required** to review native permission requests in the conversation.
-**Full access** can grant a request once. Native Plan mode keeps its tool restrictions.
+**Full access** can grant a request once. Synara selects native Plan mode when offered
+and preserves an independently selected native Plan. In Plan mode, file reads, searches,
+supported Synara gateway reads and simple inspection commands like `pwd` and `ls -la`
+can request one-time permission. Pre-authorized coordinators can perform supported
+Synara reads directly. Edits and arbitrary shell commands remain blocked. An explicit
+`exit_plan_mode` permission requires a decision before Synara leaves Plan mode.
 Google documents personal Google sign-in for interactive, single-user development
 with eligible Gemini models. For automated Gemini workflows, use a Gemini API key
 or Gemini Enterprise. [Google ACP guidance](https://antigravity.google/docs/ide/extensions/acp/)

@@ -126,6 +126,7 @@ import {
   readAntigravityConfigModels,
   resolveAntigravityAcpModelId,
   antigravityUpdateStepsPlan,
+  antigravityPlanRequest,
   isAntigravityUpdateStepsCall,
   presentAntigravityToolCall,
   setAntigravityAcpModel,
@@ -223,6 +224,7 @@ interface AntigravitySessionContext {
   readonly turns: Array<{ id: TurnId; items: Array<unknown> }>;
   lastPlanFingerprint: string | undefined;
   activeInteractionMode: ProviderInteractionMode | undefined;
+  ownsNativePlan?: boolean;
   activeTurnId: TurnId | undefined;
   activeTurnHadAssistantContent: boolean;
   readonly activeAssistantItemsWithContent: Set<string>;
@@ -292,9 +294,19 @@ function sessionModelName(
 
 const readAntigravityPermissionMode = Effect.fnUntraced(function* (acp: AcpSessionRuntimeShape) {
   const config = findSelectConfig(yield* acp.getConfigOptions, { id: "mode", category: "mode" });
-  if (config) return { id: config.currentValue, configId: config.id };
+  if (config)
+    return {
+      id: config.currentValue,
+      configId: config.id,
+      supportsPlan: flattenConfigOptions(config.options).some((option) => option.value === "plan"),
+    };
   const legacyMode = yield* acp.getModeState;
-  return legacyMode ? { id: legacyMode.currentModeId } : undefined;
+  return legacyMode
+    ? {
+        id: legacyMode.currentModeId,
+        supportsPlan: legacyMode.availableModes.some((mode) => mode.id === "plan"),
+      }
+    : undefined;
 });
 
 export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependencies = {}) {
@@ -841,6 +853,7 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
             method: string,
             params: unknown,
             validate?: (answers: ProviderUserInputAnswers) => boolean,
+            approvesPlan?: (answers: ProviderUserInputAnswers) => boolean,
           ) =>
             Effect.uninterruptibleMask((restore) =>
               Effect.gen(function* () {
@@ -877,7 +890,10 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
                   threadId: input.threadId,
                   turnId,
                   requestId: runtimeRequestId,
-                  payload: { answers: resolved },
+                  payload: {
+                    answers: resolved,
+                    ...(approvesPlan?.(resolved) ? { planApproved: true } : {}),
+                  },
                 });
                 return resolved;
               }),
@@ -939,8 +955,28 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
               if (!ownsTurn()) return cancelled;
               yield* logNative(input.threadId, "session/request_permission", params);
               if (!ownsTurn()) return cancelled;
-              if (params.toolCall.toolCallId.startsWith("interaction_")) {
-                const question = antigravityInteractionQuestion(params);
+              const nativeMode = yield* Effect.exit(readAntigravityPermissionMode(acp));
+              if (Exit.isFailure(nativeMode) || !ownsTurn()) return cancelled;
+              const planning =
+                nativeMode.value?.id === "plan" || ctx.activeInteractionMode === "plan";
+              const planRequest = antigravityPlanRequest(
+                params.toolCall,
+                gatewaySessionLease !== undefined,
+              );
+              const exitPlan = planning && planRequest === "exit";
+              if (
+                planning &&
+                new Set(params.options.map((option) => option.optionId.trim())).size !==
+                  params.options.length
+              )
+                return cancelled;
+              const once = params.options.filter(
+                (o) => o.kind === "allow_once" || o.kind === "reject_once",
+              );
+              if (exitPlan || params.toolCall.toolCallId.startsWith("interaction_")) {
+                const question = antigravityInteractionQuestion(
+                  exitPlan ? { ...params, options: once } : params,
+                );
                 if (!question) return cancelled;
                 ctx.lastTurnActivityAt = Date.now();
                 const answers = yield* requestUserInput(
@@ -951,31 +987,53 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
                     Object.keys(reply).length === 1 &&
                     typeof reply[question.id] === "string" &&
                     question.options.some((option) => option.value === reply[question.id]),
+                  (reply) =>
+                    exitPlan &&
+                    ownsTurn() &&
+                    ctx.activeInteractionMode === "plan" &&
+                    once.some((o) => o.kind === "allow_once" && o.optionId === reply[question.id]),
                 );
                 ctx.lastTurnActivityAt = Date.now();
                 const optionId = answers[question.id];
+                if (
+                  exitPlan &&
+                  ownsTurn() &&
+                  once.some((o) => o.kind === "allow_once" && o.optionId === optionId)
+                )
+                  ctx.activeInteractionMode = "default";
                 return ownsTurn() && typeof optionId === "string"
                   ? { outcome: { outcome: "selected" as const, optionId } }
                   : cancelled;
               }
-              const nativeMode = yield* Effect.exit(readAntigravityPermissionMode(acp));
-              if (Exit.isFailure(nativeMode) || !ownsTurn()) return cancelled;
               // Full access may grant this call but must not install a lasting native rule.
               const policyOptions = params.options.filter(
                 (option) => option.kind !== "allow_always",
               );
-              const hasOneTimeGrant = policyOptions.some(
+              const grant = once.find(
                 (option) => option.kind === "allow_once" && option.optionId.trim(),
               );
-              const policyOutcome = resolveAcpPermissionPolicy({
-                runtimeMode: hasOneTimeGrant ? ctx.session.runtimeMode : "approval-required",
-                interactionMode:
-                  nativeMode.value?.id === "plan" ? "plan" : ctx.activeInteractionMode,
-                options: policyOptions,
-                computerControlEnabled: ctx?.enableComputerControl === true,
-                activeTurn: ctx?.activeTurnId !== undefined,
-                toolCall: params.toolCall,
-              });
+              if (
+                planning &&
+                grant &&
+                planRequest === "gateway" &&
+                input.autoApproveSynaraTools === true
+              ) {
+                return { outcome: { outcome: "selected" as const, optionId: grant.optionId } };
+              }
+              const promptForRead =
+                planning && grant && (planRequest === "read" || planRequest === "gateway");
+              const policyOutcome = promptForRead
+                ? undefined
+                : resolveAcpPermissionPolicy({
+                    autoApproveSynaraTools: input.autoApproveSynaraTools === true,
+                    gatewaySessionActive: gatewaySessionLease !== undefined,
+                    runtimeMode: grant ? ctx.session.runtimeMode : "approval-required",
+                    interactionMode: planning ? "plan" : ctx.activeInteractionMode,
+                    options: planning ? once : policyOptions,
+                    computerControlEnabled: ctx.enableComputerControl === true,
+                    activeTurn: true,
+                    toolCall: params.toolCall,
+                  });
               if (policyOutcome !== undefined) {
                 return policyOutcome.outcome === "selected"
                   ? {
@@ -1013,9 +1071,11 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
                 const stamp = yield* makeEventStamp();
                 const selectedOptionId = selectAcpPermissionOptionId(
                   ownsTurn() ? response : "cancel",
-                  response === "accept"
-                    ? params.options.filter((option) => option.kind === "allow_once")
-                    : params.options,
+                  planning
+                    ? once
+                    : response === "accept"
+                      ? params.options.filter((option) => option.kind === "allow_once")
+                      : params.options,
                 );
                 yield* offerRuntimeEvent(
                   input.lifecycleGeneration,
@@ -1537,12 +1597,19 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
             mapAcpToAdapterError(PROVIDER, ctx.threadId, "session/mode", error),
           ),
         );
-        if (nativeMode && nativeMode.id !== "default" && nativeMode.id !== "plan") {
+        const desiredMode =
+          input.interactionMode === "plan" && nativeMode?.supportsPlan ? "plan" : "default";
+        if (nativeMode && nativeMode.id !== "plan") ctx.ownsNativePlan = false;
+        if (
+          nativeMode &&
+          nativeMode.id !== desiredMode &&
+          (nativeMode.id !== "plan" || (ctx.ownsNativePlan && input.interactionMode !== "plan"))
+        ) {
           if (nativeMode.configId === undefined) {
             yield* withAcpTimeout(
               "session/set_mode",
               ctx.acp
-                .setMode("default", { legacy: true })
+                .setMode(desiredMode, { legacy: true })
                 .pipe(
                   Effect.mapError((error) =>
                     mapAcpToAdapterError(PROVIDER, ctx.threadId, "session/set_mode", error),
@@ -1553,7 +1620,7 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
             const config = yield* withAcpTimeout(
               "session/set_config_option",
               ctx.acp
-                .setConfigOption(nativeMode.configId, "default")
+                .setConfigOption(nativeMode.configId, desiredMode)
                 .pipe(
                   Effect.mapError((error) =>
                     mapAcpToAdapterError(
@@ -1566,14 +1633,15 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
                 ),
             );
             const mode = findSessionConfigOption(config.configOptions, nativeMode.configId);
-            if (mode?.type !== "select" || mode.currentValue !== "default") {
+            if (mode?.type !== "select" || mode.currentValue !== desiredMode) {
               return yield* new ProviderAdapterRequestError({
                 provider: PROVIDER,
                 method: "session/set_config_option",
-                detail: "Antigravity did not confirm the native Default permission mode.",
+                detail: `Antigravity did not confirm the native ${desiredMode === "plan" ? "Plan" : "Default"} permission mode.`,
               });
             }
           }
+          ctx.ownsNativePlan = desiredMode === "plan";
         }
         const harnessPolicy = takeAntigravitySynaraHarnessPolicyTextPart(
           ctx,

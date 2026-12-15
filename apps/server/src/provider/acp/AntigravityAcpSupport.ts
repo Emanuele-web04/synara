@@ -160,10 +160,78 @@ function antigravityMcpToolName(
   return server ? `mcp__${server}__${rest.slice(server.length + 1)}` : undefined;
 }
 
+// A plan may ask for one read. Never infer permission from a display title,
+// an agent-provided safety flag, or a persistent approval option.
+export function antigravityPlanRequest(
+  call: Acp.RequestPermissionRequest["toolCall"],
+  gateway: boolean,
+) {
+  const raw = isRecord(call.rawInput) ? call.rawInput : {};
+  const name = stringField(raw, "_toolName");
+  if (call.kind === "execute") {
+    const command = raw.CommandLine ?? raw.command;
+    if (
+      raw.CommandLine !== undefined &&
+      raw.command !== undefined &&
+      raw.CommandLine !== raw.command
+    )
+      return;
+    if (
+      (!name || name === "run_command") &&
+      typeof command === "string" &&
+      /^(?:pwd|ls(?: +-[alh]+)?|git +status(?: +--short)?)$/u.test(command)
+    )
+      return "read";
+    return;
+  }
+  if (call.kind && !["read", "search", "other"].includes(call.kind)) return;
+  if (name === "exit_plan_mode") return "exit";
+  if (
+    name?.startsWith("mcp_") ||
+    name?.startsWith("synara_") ||
+    name === "call_mcp_tool" ||
+    raw.ServerName !== undefined
+  ) {
+    if (
+      gateway &&
+      name &&
+      /^(?:mcp__synara__)?synara_(?:context|capabilities|list_projects|list_threads|read_thread|read_kanban_board|read_kanban_card|list_todos|read_artifact)$/u.test(
+        name,
+      )
+    )
+      return "gateway";
+    return;
+  }
+  if (call.kind === "read" || call.kind === "search") return "read";
+}
+
 export function normalizeAntigravityToolCallUpdate(
   message: unknown,
   serverNames: ReadonlyArray<string> = [],
 ): unknown {
+  if (
+    isRecord(message) &&
+    message.method === "session/request_permission" &&
+    isRecord(message.params) &&
+    isRecord(message.params.toolCall)
+  ) {
+    // The ACP SDK strips the non-standard name field before dispatch.
+    const call = message.params.toolCall;
+    const raw = isRecord(call.rawInput) ? call.rawInput : {};
+    const name =
+      stringField(call, "name") ?? (raw.ServerName && raw.ToolName ? "call_mcp_tool" : undefined);
+    if (!name) return message;
+    return {
+      ...message,
+      params: {
+        ...message.params,
+        toolCall: {
+          ...call,
+          rawInput: { ...raw, _toolName: antigravityMcpToolName(name, raw, serverNames) ?? name },
+        },
+      },
+    };
+  }
   if (!isRecord(message) || message.method !== "session/update" || !isRecord(message.params)) {
     return message;
   }
@@ -184,6 +252,7 @@ export function normalizeAntigravityToolCallUpdate(
     title = mcpName ?? name;
   }
   if (
+    update.sessionUpdate === "tool_call_update" &&
     title &&
     /^File\s/u.test(title) &&
     Array.isArray(update.locations) &&
@@ -191,6 +260,7 @@ export function normalizeAntigravityToolCallUpdate(
   ) {
     title = undefined;
   }
+  if (update.sessionUpdate === "tool_call" && !title?.trim()) title = mcpName ?? name;
   const commandLine = stringField(rawInput, "CommandLine");
   return {
     ...message,
