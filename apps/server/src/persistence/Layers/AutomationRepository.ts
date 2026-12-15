@@ -862,10 +862,30 @@ const makeAutomationRepository = Effect.gen(function* () {
     Result: Schema.Struct({ activity: Schema.fromJsonString(PendingAutomationDisableActivity) }),
     execute: ({ excludeProjectManaged, limit }) =>
       sql`
-        SELECT json_extract(result_json, ${pendingDisableActivityPath}) AS activity
-        FROM automation_runs
-        WHERE status = 'failed' AND json_type(result_json, ${pendingDisableActivityPath}) = 'object'
-          ${excludeProjectManaged ? sql`AND automation_id NOT IN (${projectManagedAutomationIds})` : sql``}
+        -- A malformed legacy result must not prevent other runs from recovering.
+        -- Verify ownership before LIMIT: the activity selects both the destination
+        -- chat and the run whose pending marker is cleared after dispatch.
+        WITH pending AS (
+          SELECT run_id, automation_id, thread_id, finished_at,
+                 CASE WHEN json_valid(result_json) THEN
+                   CASE WHEN json_type(result_json, ${pendingDisableActivityPath}) = 'object'
+                     THEN json_extract(result_json, ${pendingDisableActivityPath}) END
+                 END AS activity
+          FROM automation_runs
+          WHERE status = 'failed' AND instr(result_json, ${pendingDisableActivityKey}) > 0
+            ${excludeProjectManaged ? sql`AND automation_id NOT IN (${projectManagedAutomationIds})` : sql``}
+        )
+        SELECT activity FROM pending
+        WHERE json_extract(activity, '$.runId') = run_id
+          AND json_extract(activity, '$.automationId') = automation_id
+          AND json_extract(activity, '$.threadId') = COALESCE(thread_id, (
+            SELECT source_thread_id FROM automation_definitions
+            WHERE automation_id = pending.automation_id
+          ))
+          AND json_extract(activity, '$.createdAt') = finished_at
+          AND json_type(activity, '$.automationName') = 'text'
+          AND json_type(activity, '$.consecutiveFailureCount') = 'integer'
+          AND json_extract(activity, '$.consecutiveFailureCount') BETWEEN 1 AND 9007199254740991
         ORDER BY finished_at, run_id
         LIMIT ${limit}
       `,

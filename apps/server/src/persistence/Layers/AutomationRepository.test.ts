@@ -1012,6 +1012,65 @@ layer("AutomationRepository", (it) => {
     }),
   );
 
+  it.effect("skips damaged or misdirected notices before limiting recovery", () =>
+    Effect.gen(function* () {
+      const repository = yield* AutomationRepository;
+      const sql = yield* SqlClient.SqlClient;
+      const automationId = AutomationId.makeUnsafe("recover-valid-notice");
+      const projectId = ProjectId.makeUnsafe("recover-notice-project");
+      const threadId = ThreadId.makeUnsafe("recover-notice-thread");
+      const now = "2026-06-16T10:00:00.000Z";
+      yield* repository.createDefinition({
+        id: automationId,
+        input: { ...createInput, projectId, stopAfterConsecutiveFailures: 1 },
+        now,
+      });
+      const id = AutomationRunId.makeUnsafe("recover-notice-valid");
+      yield* repository.createRun({
+        id,
+        automationId,
+        projectId,
+        threadId,
+        trigger: { type: "manual" },
+        scheduledFor: now,
+        permissionSnapshot,
+        now,
+      });
+      const failure = yield* repository.markRunFailed({ id, error: "failed", finishedAt: now });
+      const notice = Option.getOrThrow(failure.pendingDisableActivity);
+      const invalid = [
+        "{",
+        JSON.stringify({ _pendingAutoDisableActivity: {} }),
+        JSON.stringify({
+          _pendingAutoDisableActivity: {
+            ...notice,
+            runId: "recover-notice-2",
+            threadId: "another-chat",
+          },
+        }),
+        JSON.stringify({ _pendingAutoDisableActivity: notice }),
+      ];
+      for (const [index, result] of invalid.entries()) {
+        yield* sql`INSERT INTO automation_runs
+          (run_id, automation_id, project_id, thread_id, trigger_type, status, scheduled_for,
+            finished_at, result_json, permission_snapshot_json, created_at, updated_at)
+          SELECT ${"recover-notice-" + index}, automation_id, project_id, thread_id, trigger_type,
+            status, scheduled_for, finished_at, ${result}, permission_snapshot_json, created_at, updated_at
+          FROM automation_runs WHERE run_id = ${id}`;
+      }
+      yield* repository
+        .listPendingDisableActivities({ limit: 1, excludeProjectManaged: false })
+        .pipe(
+          Effect.tap((notices) => Effect.sync(() => assert.deepEqual(notices, [notice]))),
+          Effect.ensuring(
+            sql`DELETE FROM automation_runs WHERE automation_id = ${automationId}`.pipe(
+              Effect.orDie,
+            ),
+          ),
+        );
+    }),
+  );
+
   it.effect("admits at most one active run for a thread", () =>
     Effect.gen(function* () {
       const repository = yield* AutomationRepository;
