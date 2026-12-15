@@ -206,8 +206,6 @@ export function ChatsSettingsView(binding: AppSettingsBinding) {
           }
         />
 
-        <DictationSettingsSection {...binding} />
-
         <BooleanSettingRow
           {...binding}
           id="setting-assistant-output"
@@ -304,6 +302,8 @@ export function ChatsSettingsView(binding: AppSettingsBinding) {
           />
         ) : null}
       </SettingsSection>
+
+      <DictationSettingsSection {...binding} />
 
       <SettingsSection title="chat:review">
         <SettingsRow

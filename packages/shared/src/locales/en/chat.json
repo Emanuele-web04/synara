@@ -419,6 +419,7 @@
   "composerPendingUserInputPanel_previousQuestion": "Previous question",
   "providerRetrying": "Provider retrying",
   "recordVoiceNote": "Record voice note",
+  "dictationListening": "Listening",
   "dictationSetup": "Set up dictation",
   "dictationSetupSize": "{{size}} MB",
   "dictationSetupRepair": "Repair",

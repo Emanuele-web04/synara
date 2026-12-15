@@ -319,6 +319,7 @@ import { decodeVoiceAudio } from "./voiceTranscription";
 import {
   cancelLocalVoiceModelDownload,
   getLocalVoiceStatus,
+  prewarmLocalVoice,
   routeVoiceTranscription,
   startLocalVoiceModelDownload,
   transcribeVoiceLocally,
@@ -3261,6 +3262,13 @@ const makeWsRpcHandlersLayer = () =>
           rpcEffect(
             Effect.gen(function* () {
               const settings = yield* serverSettings.getSettings;
+              if (input.onDeviceOnly) {
+                return yield* Effect.tryPromise({
+                  try: (signal) =>
+                    prewarmLocalVoice({ stateDirectory: config.stateDir, settings, signal }),
+                  catch: (error) => error,
+                });
+              }
               if (settings.voice.engine === "on-device") return { ready: false };
               const instance = resolveProviderInstance(settings, {
                 provider: input.provider,

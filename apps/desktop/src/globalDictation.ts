@@ -4,8 +4,9 @@
 
 import { randomUUID } from "node:crypto";
 
-import type { DesktopGlobalDictationCommand } from "@synara/contracts";
+import type { DesktopGlobalDictationCommand, KeybindingShortcut } from "@synara/contracts";
 import {
+  app,
   BrowserWindow,
   globalShortcut,
   ipcMain,
@@ -19,7 +20,20 @@ import { createVoiceOverlay } from "./voiceOverlay";
 import type { WindowMaterialAddon } from "./windowMaterial";
 
 const IPC = DESKTOP_IPC_CHANNELS.globalDictation;
-const SHORTCUT = "Control+Option+D";
+function accelerator(raw: unknown): string | null {
+  if (raw === undefined) return "Control+Option+D";
+  if (!raw || typeof raw !== "object") return null;
+  const { key, ctrlKey, altKey, shiftKey, modKey } = raw as Partial<KeybindingShortcut>;
+  if (typeof key !== "string" || !/^[a-z0-9]$/u.test(key)) return null;
+  if (ctrlKey !== true && modKey !== true) return null;
+  const modifiers = [
+    ctrlKey === true && "Control",
+    altKey === true && "Option",
+    shiftKey === true && "Shift",
+    modKey === true && "Command",
+  ].filter(Boolean);
+  return modifiers.length >= 2 ? [...modifiers, key.toUpperCase()].join("+") : null;
+}
 
 function reserve(key: string, callback: () => void): boolean {
   try {
@@ -45,6 +59,7 @@ export function registerGlobalDictation(options: {
     // Never open the mic without a visible indicator.
     if (session?.phase === "starting") send("start");
   });
+  let registeredKey: string | null = null;
   let owner: WebContents | null = null;
   let session: { id: string; phase: "starting" | "recording" | "stopping" } | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -62,7 +77,7 @@ export function registerGlobalDictation(options: {
     clearTimeout(timer);
     globalShortcut.unregister("Escape");
     const inserted = options.loadAddon()?.endDictation?.(text) ?? false;
-    if (inserted || outcome === "cancel") overlay.hide();
+    if (inserted || outcome === "cancel" || BrowserWindow.getFocusedWindow()) overlay.hide();
     else overlay.show("error");
     return inserted;
   }
@@ -87,8 +102,15 @@ export function registerGlobalDictation(options: {
       return;
     }
     if (!owner || owner.isDestroyed() || owner.isCrashed() || owner.isLoadingMainFrame()) return;
-    // The composer has its own mic. Never reveal or activate Synara for an external shortcut.
-    if (BrowserWindow.getFocusedWindow()) return;
+    const focused = BrowserWindow.getFocusedWindow();
+    if (focused) {
+      if (focused.webContents === owner)
+        owner.send(IPC.command, {
+          id: randomUUID(),
+          action: "composer",
+        } satisfies DesktopGlobalDictationCommand);
+      return;
+    }
     const addon = options.loadAddon();
     if (
       !hasPermissions() ||
@@ -130,10 +152,11 @@ export function registerGlobalDictation(options: {
     owner.off("render-process-gone", disable);
     owner.off("destroyed", disable);
     owner = null;
-    globalShortcut.unregister(SHORTCUT);
+    if (registeredKey) globalShortcut.unregister(registeredKey);
+    registeredKey = null;
   }
 
-  ipcMain.handle(IPC.setEnabled, (event, enabled: unknown) => {
+  ipcMain.handle(IPC.setEnabled, (event, enabled: unknown, shortcut: unknown) => {
     if (!options.isTrusted(event) || typeof enabled !== "boolean") return false;
     if (!enabled) {
       disable();
@@ -149,9 +172,12 @@ export function registerGlobalDictation(options: {
       disable();
       return false;
     }
-    if (owner === event.sender) return true;
+    const key = accelerator(shortcut);
+    if (!key) return false;
+    if (owner === event.sender && registeredKey === key) return true;
     disable();
-    if (!reserve(SHORTCUT, toggle)) return false;
+    if (!reserve(key, toggle)) return false;
+    registeredKey = key;
     owner = event.sender;
     owner.on("did-start-navigation", navigate);
     owner.once("render-process-gone", disable);
@@ -168,7 +194,7 @@ export function registerGlobalDictation(options: {
       typeof raw !== "object"
     )
       return false;
-    const { id, phase, text, level } = raw as Record<string, unknown>;
+    const { id, phase, text, level, preview, theme } = raw as Record<string, unknown>;
     if (id !== session.id) return false;
     if (phase === "error") {
       finish("error");
@@ -183,23 +209,43 @@ export function registerGlobalDictation(options: {
         // Stop at the clip limit even when the hidden renderer throttles timers.
         timer = setTimeout(toggle, 120_000);
       }
-      overlay.show("recording", level === undefined ? 0 : Math.max(0, Math.min(level, 1)));
+      if (preview !== undefined && (typeof preview !== "string" || preview.length > 512))
+        return false;
+      overlay.show(
+        "recording",
+        level === undefined ? 0 : Math.max(0, Math.min(level, 1)),
+        preview,
+        theme,
+      );
       return true;
     }
     if (session.phase !== "stopping") return false;
     if (phase === "processing") return true;
     if (phase !== "done" || typeof text !== "string") return false;
     const canInsert =
-      text.trim() && hasPermissions() && options.loadAddon()?.readScreenLocked?.() === false;
+      !BrowserWindow.getFocusedWindow() &&
+      text.trim() &&
+      hasPermissions() &&
+      options.loadAddon()?.readScreenLocked?.() === false;
     return finish("done", canInsert ? text : undefined);
   });
 
+  function returnedToSynara() {
+    // No invisible recording. Preserve captured speech for the copy fallback
+    // when the original field loses focus instead of inserting into Synara.
+    if (session?.phase === "starting") cancel();
+    if (session?.phase === "recording") toggle();
+    overlay.hide();
+  }
+
+  app.on("browser-window-focus", returnedToSynara);
   powerMonitor.on("lock-screen", cancel);
   powerMonitor.on("suspend", cancel);
   powerMonitor.on("user-did-resign-active", cancel);
   return () => {
     disable();
     overlay.dispose();
+    app.off("browser-window-focus", returnedToSynara);
     powerMonitor.off("lock-screen", cancel);
     powerMonitor.off("suspend", cancel);
     powerMonitor.off("user-did-resign-active", cancel);

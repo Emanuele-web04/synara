@@ -115,6 +115,27 @@ async function voiceStatusForSettings(
   return { ...status, selected: resolveLocalVoiceSelection(voice, status.models) };
 }
 
+/** Opening the mic may load verified weights, never download them or call a provider. */
+export async function prewarmLocalVoice(input: {
+  readonly stateDirectory: string;
+  readonly settings: { readonly voice: VoiceSettings };
+  readonly signal: AbortSignal;
+  readonly overrides?: LocalVoiceEngineOverrides;
+}): Promise<{ ready: boolean }> {
+  const voice = input.settings.voice;
+  if (voice.engine !== "on-device") return { ready: false };
+  const engine = getLocalVoiceEngine(input.stateDirectory, voice, input.overrides);
+  const { selected } = await voiceStatusForSettings(engine, voice);
+  input.signal.throwIfAborted();
+  await engine.prewarm({
+    ...selected,
+    vocabulary: toVocabularyEntries(voice),
+    vocabularyBoost: voice.vocabularyBoost,
+    signal: input.signal,
+  });
+  return { ready: true };
+}
+
 export type VoiceTranscriptionMode = "on-device" | "cloud";
 
 /**

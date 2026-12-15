@@ -32,6 +32,18 @@ Local changes to vendored files:
 5. `sdk/typescript/src/effect.ts` is omitted: the Effect API is optional in the
    upstream package (`peerDependenciesMeta.optional`) and Synara does not use it.
 
+## Adapted recorder logic
+
+`apps/web/src/lib/liveDictation.ts` adapts the adaptive floor and frame energy
+calculation from `src/transcription/pause_segmenter.rs` and the spacing rules
+from `src/transcription/cjk_spacing.rs` in
+[kartikkabadi/hex at 04108db](https://github.com/kartikkabadi/hex/tree/04108db/src/transcription).
+Synara applies these to browser audio blocks, limits concurrent previews and
+uses the embedded clip endpoint for every model. The model catalog uses the
+language lists in that revision’s `artifacts.rs` and `languages.rs`.
+These portions are copyright (c) 2026 Christopher Langton, under the MIT
+license reproduced below.
+
 ## The binary is not vendored
 
 The release build downloads the pinned [Hex 3.8.1](https://github.com/anomalyco/hex/releases/tag/v3.8.1)
@@ -75,14 +87,15 @@ Synara ships no model weights. Hex downloads them on request. The default is
 converted to [Q8_0 GGUF by handy-computer](https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf/tree/e964315c3683c5c767418452ccce0819f455ac11)
 under the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0).
 
-| Catalog id                 | Weights                                | License                   |
-| -------------------------- | -------------------------------------- | ------------------------- |
-| `cohere_transcribe_2_nano` | Cohere Transcribe 2 Nano               | Apache-2.0                |
-| `parakeet_unified_en`      | NVIDIA Parakeet Unified English (0.6B) | NVIDIA Open Model License |
-| `parakeet_v3`              | NVIDIA Parakeet TDT 0.6B v3            | CC-BY-4.0                 |
-| `whisper_large_v3_turbo`   | OpenAI Whisper large-v3-turbo          | MIT                       |
-| `qwen3_asr06_b`            | Qwen3-ASR 0.6B                         | Apache-2.0                |
-| `qwen3_asr_1_7b`           | Qwen3-ASR 1.7B                         | Apache-2.0                |
+| Catalog id                 | Weights                                                                       | License                   |
+| -------------------------- | ----------------------------------------------------------------------------- | ------------------------- |
+| `cohere_transcribe_2_nano` | Cohere Transcribe 2 Nano                                                      | Apache-2.0                |
+| `parakeet_unified_en`      | NVIDIA Parakeet Unified English (0.6B)                                        | NVIDIA Open Model License |
+| `parakeet_v3`              | NVIDIA Parakeet TDT 0.6B v3                                                   | CC-BY-4.0                 |
+| `parakeet_ultra`           | Moondream Parakeet Ultra, based on NVIDIA Parakeet v3, GGUF by handy-computer | CC-BY-4.0                 |
+| `whisper_large_v3_turbo`   | OpenAI Whisper large-v3-turbo                                                 | MIT                       |
+| `qwen3_asr06_b`            | Qwen3-ASR 0.6B                                                                | Apache-2.0                |
+| `qwen3_asr_1_7b`           | Qwen3-ASR 1.7B                                                                | Apache-2.0                |
 
 [Parakeet Unified English](https://huggingface.co/nvidia/parakeet-unified-en-0.6b)
 uses the [NVIDIA Open Model License](https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/).

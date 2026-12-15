@@ -3375,6 +3375,7 @@ export default function ChatView({
     isVoiceStarting,
     isVoiceWaitingForAudio,
     isVoiceTranscribing,
+    voiceLiveText,
     voiceWaveformLevels,
     voiceRecordingDurationLabel,
     showVoiceNotesControl,
@@ -3391,6 +3392,7 @@ export default function ChatView({
     voiceProviderInstanceId: voiceProviderTarget?.instanceId ?? "codex",
     activeProviderStatus: voiceProviderStatus,
     voiceEngine: settings.voice?.engine,
+    voiceModel: settings.voice?.model,
     pendingUserInputCount: pendingUserInputs.length,
     onTranscriptReady: appendVoiceTranscriptToComposer,
     refreshVoiceStatus: refreshProviderStatuses,
@@ -4516,6 +4518,20 @@ export default function ChatView({
     startComposerVoiceRecording,
     submitComposerVoiceRecording,
   ]);
+
+  useEffect(
+    () =>
+      window.desktopBridge?.onGlobalDictationCommand?.(({ action }) => {
+        if (
+          action !== "composer" ||
+          !document.hasFocus() ||
+          document.querySelector('[role="dialog"], [role="alertdialog"]')
+        )
+          return;
+        toggleComposerVoiceRecording();
+      }),
+    [toggleComposerVoiceRecording],
+  );
 
   // --- Composer attachment entry points -------------------------------------
   const addComposerImages = useCallback(
@@ -7203,6 +7219,7 @@ export default function ChatView({
                     waitingForAudio: isVoiceWaitingForAudio,
                     transcribing: isVoiceTranscribing,
                     durationLabel: voiceRecordingDurationLabel,
+                    liveText: voiceLiveText,
                     waveformLevels: voiceWaveformLevels,
                     onCancel: cancelComposerVoiceRecording,
                     onSubmit: submitComposerVoiceRecording,

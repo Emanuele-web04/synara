@@ -1114,19 +1114,31 @@ export const DesktopDiagnosticIssue = Schema.Struct({
 export type DesktopDiagnosticIssue = typeof DesktopDiagnosticIssue.Type;
 export type DesktopDiagnosticReportStatus = "queued" | "sent" | "unavailable";
 
+export interface DictationOverlayTheme {
+  readonly background: string;
+  readonly foreground: string;
+  readonly accent: string;
+  readonly fontSize: number;
+}
 export interface DesktopGlobalDictationCommand {
   readonly id: string;
-  readonly action: "start" | "stop" | "cancel";
+  readonly action: "start" | "stop" | "cancel" | "composer";
 }
 
 export type DesktopGlobalDictationReport =
-  | { readonly id: string; readonly phase: "recording"; readonly level?: number }
+  | {
+      readonly id: string;
+      readonly phase: "recording";
+      readonly level?: number;
+      readonly preview?: string;
+      readonly theme?: DictationOverlayTheme;
+    }
   | { readonly id: string; readonly phase: "processing" | "error" }
   | { readonly id: string; readonly phase: "done"; readonly text: string };
 
 export interface DesktopBridge {
   /** macOS only. The shortcut is off until the desktop renderer opts in. */
-  setGlobalDictationEnabled?: (enabled: boolean) => Promise<boolean>;
+  setGlobalDictationEnabled?: (enabled: boolean, shortcut?: KeybindingShortcut) => Promise<boolean>;
   onGlobalDictationCommand?: (
     listener: (command: DesktopGlobalDictationCommand) => void,
   ) => () => void;

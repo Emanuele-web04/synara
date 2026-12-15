@@ -14,13 +14,19 @@ import type { HexEngineProbe, HexEngineResolution, HexEngineVerification } from 
 import { probeHexEngine, resolveHexEngine, verifyHexEngineBinary } from "./engine";
 import { HEX_ENGINE_VERSION, findHexEngineArtifact } from "./engineManifest";
 import {
-  HEX_MODEL_CATALOG,
+  DEFAULT_HEX_MODEL,
   type HexModelInfo,
   findHexModel,
   recommendHexModel,
   resolveHexLanguage,
 } from "./modelCatalog";
-import { type VocabularyBoost, hexVocabularyDocument, type VocabularyEntry } from "./vocabulary";
+import {
+  applyVocabularySpellings,
+  normalizeVocabulary,
+  type VocabularyBoost,
+  hexVocabularyDocument,
+  type VocabularyEntry,
+} from "./vocabulary";
 
 export type LocalTranscriptionErrorCode =
   | "engine-unavailable"
@@ -147,6 +153,7 @@ export class LocalTranscription {
     readonly controller: AbortController;
     readonly finished: Promise<void>;
   } | null = null;
+  private warming: Promise<void> | null = null;
   private closed = false;
   private preparing: {
     readonly controller: AbortController;
@@ -211,10 +218,7 @@ export class LocalTranscription {
     return this.verification?.matchesPinnedArtifact === true;
   }
 
-  async getStatus(input: {
-    readonly model: string;
-    readonly language: string;
-  }): Promise<LocalVoiceStatus> {
+  async getStatus(input: TranscribeLocalOptions): Promise<LocalVoiceStatus> {
     const resolution = await this.ensureEngine();
     const selected = { model: input.model, language: input.language };
     if (!resolution.available || !resolution.command || !this.probe?.ok) {
@@ -237,14 +241,18 @@ export class LocalTranscription {
       pinnedVersion: HEX_ENGINE_VERSION,
       engineSource: resolution.source,
       unavailableReason: null,
-      models: await this.listModels(),
+      models: await this.listModels(false, input.signal, input),
       selected,
       download: this.download,
     };
   }
 
   /** Lists installed models, caching the result so idle polling rarely respawns helpers. */
-  async listModels(force = false, signal?: AbortSignal): Promise<readonly LocalVoiceModelStatus[]> {
+  async listModels(
+    force = false,
+    signal?: AbortSignal,
+    settings?: Pick<TranscribeLocalOptions, "vocabulary" | "vocabularyBoost">,
+  ): Promise<readonly LocalVoiceModelStatus[]> {
     const ttl = this.options.catalogTtlMs ?? DEFAULT_CATALOG_TTL_MS;
     if (!force && this.catalog && Date.now() - this.catalog.at < ttl) {
       return this.catalog.models;
@@ -252,6 +260,14 @@ export class LocalTranscription {
     const resolution = this.resolution;
     if (!resolution?.command) {
       return [];
+    }
+    // Ultra is gated by the embedded helper at startup, including for catalog queries.
+    // This is Synara's isolated settings file, never the standalone Hex installation.
+    if (!this.settingsSignature && !this.preparing) {
+      const vocabulary = settings?.vocabulary ?? [];
+      const boost = settings?.vocabularyBoost ?? "normal";
+      this.writeSettings(vocabulary, boost);
+      this.settingsSignature = vocabularySignature(vocabulary, boost);
     }
     let host: Awaited<ReturnType<typeof createHost>> | null = null;
     const timeout = AbortSignal.timeout(CATALOG_QUERY_TIMEOUT_MS);
@@ -309,8 +325,8 @@ export class LocalTranscription {
       this.download = { state: "failed", model: input.model, message };
       throw new LocalTranscriptionError("busy", message);
     }
-    const info = HEX_MODEL_CATALOG.find((model) => model.id === input.model);
-    if (!info) {
+    const info = findHexModel(input.model);
+    if (!info || info.id === "sense_voice_small") {
       const message = `Unknown dictation model '${input.model}'.`;
       this.download = { state: "failed", model: input.model, message };
       throw new LocalTranscriptionError("model-missing", message);
@@ -370,6 +386,26 @@ export class LocalTranscription {
    * transcription instead of blocking dictation on a gigabyte.
    */
   async transcribe(wav: Uint8Array, options: TranscribeLocalOptions): Promise<string> {
+    // A microphone opening may have already started loading the same model.
+    // Recheck the selection and cancellation before handing over any audio.
+    if (this.warming) await this.warming.catch(() => undefined);
+    return this.runInstalled(wav, options);
+  }
+
+  prewarm(options: TranscribeLocalOptions): Promise<void> {
+    if (this.warming) return this.warming;
+    this.warming = this.runInstalled(null, options)
+      .then(() => undefined)
+      .finally(() => {
+        this.warming = null;
+      });
+    return this.warming;
+  }
+
+  private async runInstalled(
+    wav: Uint8Array | null,
+    options: TranscribeLocalOptions,
+  ): Promise<string> {
     if (this.closed) {
       throw new LocalTranscriptionError("engine-unavailable", "Local dictation is shut down.");
     }
@@ -406,7 +442,7 @@ export class LocalTranscription {
         this.transcriberKey === `${info.id}\u0000${language}` &&
         this.settingsSignature === vocabularySignature(vocabulary, vocabularyBoost);
       if (!alreadyLoaded) {
-        const models = await this.listModels(true, signal);
+        const models = await this.listModels(true, signal, options);
         signal.throwIfAborted();
         // Hex prepare can replace an invalid file. Only an explicit setup may download it.
         if (!models.some((model) => model.id === info.id && model.installed && model.verified)) {
@@ -424,13 +460,16 @@ export class LocalTranscription {
         signal,
       });
       signal.throwIfAborted();
+      if (!wav) return "";
       const result = await transcriber.transcribe(wav, { signal });
       signal.throwIfAborted();
       const text = result.transcript.trim();
       if (!text) {
         throw new LocalTranscriptionError("empty-transcript", "The dictation was silent.");
       }
-      return text;
+      return vocabularyBoost === "off" && info.id !== DEFAULT_HEX_MODEL
+        ? text
+        : applyVocabularySpellings(text, normalizeVocabulary(vocabulary));
     } catch (error) {
       if (signal.aborted || (error as { code?: unknown } | null)?.code === "cancelled") {
         await this.closeTranscriber();
@@ -574,7 +613,7 @@ export class LocalTranscription {
       writeFileSync(
         this.settingsPath,
         `${JSON.stringify(hexVocabularyDocument({ vocabulary, boost }), null, 2)}\n`,
-        "utf8",
+        { encoding: "utf8", mode: 0o600 },
       );
     } catch {
       // A read-only home still transcribes; it just loses the vocabulary bias.

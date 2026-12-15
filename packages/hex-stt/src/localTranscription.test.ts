@@ -385,3 +385,42 @@ describe("prepare", () => {
     expect(local.downloadState).toEqual({ state: "ready", model: "parakeet_unified_en" });
   });
 });
+
+it("overlaps warm-up with recording, keeps Nano spelling corrections and loads only once", async () => {
+  const loading = deferred<Transcriber>();
+  const factory = vi.fn(() => loading.promise);
+  const local = new StubTranscription(
+    { stateDirectory: root, enginePath, transcriberFactory: factory },
+    status([{ id: "cohere_transcribe_2_nano" }]),
+  );
+  const options = {
+    model: "cohere_transcribe_2_nano",
+    language: "auto",
+    vocabulary: [{ term: "OpenCode", soundsLike: ["open code"] }],
+  };
+  const warm = local.prewarm(options);
+  const recording = local.transcribe(new Uint8Array(44), options);
+  const transcriber = fakeTranscriber(async () => ({
+    transcript: "Use open code.",
+    durationMs: 1,
+  }));
+  loading.resolve(transcriber);
+  await warm;
+  expect(await recording).toBe("Use OpenCode.");
+  expect(factory).toHaveBeenCalledOnce();
+  await local.close();
+  expect(transcriber.close).toHaveBeenCalledOnce();
+});
+
+it("never downloads a model during microphone warm-up", async () => {
+  const factory = vi.fn();
+  const local = new StubTranscription(
+    { stateDirectory: root, enginePath, transcriberFactory: factory },
+    [],
+  );
+  await expect(local.prewarm({ model: "parakeet_ultra", language: "auto" })).rejects.toMatchObject({
+    code: "model-missing",
+  });
+  expect(factory).not.toHaveBeenCalled();
+  await local.close();
+});

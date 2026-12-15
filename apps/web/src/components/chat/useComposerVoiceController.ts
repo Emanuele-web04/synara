@@ -13,6 +13,8 @@ import {
 } from "@synara/contracts";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
+import { joinDictationPieces, warmLocalDictation } from "~/lib/liveDictation";
+import { useDictationPreferences } from "../../hooks/useDictationPreferences";
 import type { Project } from "../../types";
 import {
   formatVoiceRecordingDuration,
@@ -51,6 +53,7 @@ export interface UseComposerVoiceControllerOptions {
   selectedProviderInstanceId: ProviderInstanceId;
   voiceProviderInstanceId: ProviderInstanceId;
   activeProviderStatus: ServerProviderStatus | null;
+  voiceModel?: string | undefined;
   voiceEngine?: VoiceEngineMode | undefined;
   pendingUserInputCount: number;
   onTranscriptReady: (transcript: string) => void;
@@ -67,6 +70,7 @@ export interface UseComposerVoiceControllerResult {
   // Recording, but the device has not delivered real audio yet.
   isVoiceWaitingForAudio: boolean;
   isVoiceTranscribing: boolean;
+  voiceLiveText: string | null;
   voiceWaveformLevels: readonly number[];
   voiceRecordingDurationLabel: string;
   showVoiceNotesControl: boolean;
@@ -112,6 +116,7 @@ export function useComposerVoiceController(
   const actionArmDelayMs = actionArmDelayMsProp ?? 0;
   // On-device dictation needs no provider session, so its readiness is what
   // gates the composer when the host has a model installed.
+  const [dictation] = useDictationPreferences();
   const preparingModel = useLocalVoiceStatusSync();
   const onDeviceReady = useOnDeviceDictationReady();
   const localVoiceReady = voiceEngine !== "cloud" && onDeviceReady;
@@ -121,6 +126,7 @@ export function useComposerVoiceController(
     isStarting: isVoiceStarting,
     hasAudioSignal: hasVoiceAudioSignal,
     durationMs: voiceRecordingDurationMs,
+    liveText: voiceLiveText,
     waveformLevels: voiceWaveformLevels,
     startRecording: startVoiceRecording,
     stopRecording: stopVoiceRecording,
@@ -264,7 +270,15 @@ export function useComposerVoiceController(
     try {
       // A setting change during capture must never widen consent for this clip.
       recordingOnDeviceOnly.current = voiceEngine === "on-device";
-      await startVoiceRecording();
+      await startVoiceRecording(
+        voiceEngine === "on-device"
+          ? {
+              showWords: dictation.showWords,
+              model: options.voiceModel,
+              warmup: warmLocalDictation(readNativeApi()?.server),
+            }
+          : undefined,
+      );
       voiceRecordingStartedAtRef.current = performance.now();
       if (cloudVoiceAllowed && !localVoiceReady) {
         const api = readNativeApi();
@@ -342,6 +356,10 @@ export function useComposerVoiceController(
           });
           return false;
         }
+        if (typeof clips === "string") {
+          onTranscriptReady(clips);
+          return true;
+        }
         const transcript: string[] = [];
         for await (const clip of clips) {
           if (!isCurrentVoiceRequest()) {
@@ -372,7 +390,7 @@ export function useComposerVoiceController(
         if (!isCurrentVoiceRequest()) {
           return false;
         }
-        onTranscriptReady(transcript.join(" "));
+        onTranscriptReady(joinDictationPieces(transcript));
         return true;
       })
       .catch((error: unknown) => {
@@ -433,6 +451,7 @@ export function useComposerVoiceController(
     isVoiceStarting,
     isVoiceWaitingForAudio: isVoiceRecording && !hasVoiceAudioSignal,
     isVoiceTranscribing,
+    voiceLiveText,
     voiceWaveformLevels,
     voiceRecordingDurationLabel,
     // The mic also opens setup. Keep recording gated on actual readiness.

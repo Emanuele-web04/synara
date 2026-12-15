@@ -367,28 +367,28 @@ export const GENERATED_SETTINGS_SEARCH_ROWS: readonly GeneratedSettingsSearchRow
     description: "settings:dictationEngineDescription",
   },
   {
-    target: "setting-dictation-global",
-    section: "behavior",
-    title: "settings:dictationShortcut",
-    description: "settings:dictationShortcutDescription",
-  },
-  {
-    target: "setting-dictation-engine-path",
-    section: "behavior",
-    title: "settings:dictationEnginePath",
-    description: "settings:dictationEnginePathDescription",
-  },
-  {
     target: "setting-dictation-model",
     section: "behavior",
     title: "settings:dictationModel",
-    description: "",
+    description: "settings:dictationModelDescription",
   },
   {
     target: "setting-dictation-language",
     section: "behavior",
     title: "settings:dictationLanguage",
     description: "settings:dictationLanguageDescription",
+  },
+  {
+    target: "setting-dictation-display",
+    section: "behavior",
+    title: "settings:dictationDisplay",
+    description: "settings:dictationDisplayDescription",
+  },
+  {
+    target: "setting-dictation-global",
+    section: "behavior",
+    title: "settings:dictationShortcut",
+    description: "settings:dictationShortcutDescription",
   },
   {
     target: "setting-dictation-vocabulary",
@@ -401,6 +401,12 @@ export const GENERATED_SETTINGS_SEARCH_ROWS: readonly GeneratedSettingsSearchRow
     section: "behavior",
     title: "settings:dictationVocabularyBoost",
     description: "settings:dictationVocabularyBoostDescription",
+  },
+  {
+    target: "setting-dictation-engine-path",
+    section: "behavior",
+    title: "settings:dictationEnginePath",
+    description: "settings:dictationEnginePathDescription",
   },
   {
     target: "setting-delete-worktree-on-archive",

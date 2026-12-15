@@ -1,11 +1,11 @@
 // FILE: ComposerVoiceRecorderBar.tsx
-// Purpose: Renders the expanded WhatsApp-style voice recorder UI inside the chat composer.
+// Purpose: Shows local dictation previews or a waveform inside the chat composer.
 // Layer: Chat composer presentation
 // Depends on: live waveform samples and caller-owned record/cancel/send actions.
 
 import { useEffect, useRef, useState } from "react";
 
-import { Loader2Icon, XIcon } from "~/lib/icons";
+import { Loader2Icon, MicIcon, XIcon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
 import { MAX_WAVEFORM_SAMPLES } from "~/lib/voiceRecorder";
 import { Button } from "../ui/button";
@@ -18,6 +18,7 @@ interface ComposerVoiceRecorderBarProps {
   // Recording has started but the device has not delivered real audio yet.
   isWaitingForAudio?: boolean;
   isTranscribing: boolean;
+  liveText?: string | null | undefined;
   waveformLevels: readonly number[];
   onDiscard: () => void;
   onStop: () => void;
@@ -69,33 +70,57 @@ export function ComposerVoiceRecorderBar(props: ComposerVoiceRecorderBarProps) {
   return (
     <div className="flex min-w-0 flex-1 items-center gap-2.5">
       <div ref={trackRef} className="relative flex h-7 min-w-0 flex-1 items-center overflow-hidden">
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 border-t border-dashed border-[color:var(--color-border)]"
-        />
-        <div className="relative ml-auto flex h-full items-center" style={{ gap: `${barGap}px` }}>
-          {visibleLevels.map((level, index) => {
-            const clamped = Math.max(0.04, Math.min(1, level));
-            const height = Math.round(
-              BAR_MIN_HEIGHT_PX + clamped * (BAR_MAX_HEIGHT_PX - BAR_MIN_HEIGHT_PX),
-            );
-            const positionFromRight = visibleLevels.length - index;
-            return (
-              <span
-                key={positionFromRight}
-                aria-hidden="true"
-                className={cn(
-                  "shrink-0 rounded-[1px] bg-foreground",
-                  props.isTranscribing && "opacity-55",
-                )}
-                style={{
-                  width: `${BAR_WIDTH_PX}px`,
-                  height: `${height}px`,
-                }}
-              />
-            );
-          })}
+        <div role="status" className="sr-only">
+          {props.isTranscribing
+            ? t("chat:composer_transcribingVoice")
+            : !isWaitingForAudio
+              ? t("chat:dictationListening")
+              : null}
         </div>
+        {props.liveText && !isWaitingForAudio ? (
+          <div className="flex w-full min-w-0 items-center gap-2">
+            <MicIcon aria-hidden="true" className="size-3.5 shrink-0 text-info" />
+            <div
+              dir="auto"
+              className="flex min-w-0 flex-1 justify-end overflow-hidden whitespace-nowrap text-ui leading-snug text-foreground [mask-image:linear-gradient(to_right,transparent,black_0.375rem)] rtl:[mask-image:linear-gradient(to_left,transparent,black_0.375rem)]"
+            >
+              <span className="min-w-full shrink-0 ps-1.5">{props.liveText}</span>
+            </div>
+          </div>
+        ) : (
+          <>
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 border-t border-dashed border-[color:var(--color-border)]"
+            />
+            <div
+              className="relative ml-auto flex h-full items-center"
+              style={{ gap: `${barGap}px` }}
+            >
+              {visibleLevels.map((level, index) => {
+                const clamped = Math.max(0.04, Math.min(1, level));
+                const height = Math.round(
+                  BAR_MIN_HEIGHT_PX + clamped * (BAR_MAX_HEIGHT_PX - BAR_MIN_HEIGHT_PX),
+                );
+                const positionFromRight = visibleLevels.length - index;
+                return (
+                  <span
+                    key={positionFromRight}
+                    aria-hidden="true"
+                    className={cn(
+                      "shrink-0 rounded-full bg-primary",
+                      props.isTranscribing && "opacity-55",
+                    )}
+                    style={{
+                      width: `${BAR_WIDTH_PX}px`,
+                      height: `${height}px`,
+                    }}
+                  />
+                );
+              })}
+            </div>
+          </>
+        )}
       </div>
 
       {isWaitingForAudio ? (
@@ -103,7 +128,7 @@ export function ComposerVoiceRecorderBar(props: ComposerVoiceRecorderBarProps) {
           role="status"
           className="flex shrink-0 items-center gap-1.5 text-ui-sm leading-snug text-muted-foreground"
         >
-          <Loader2Icon aria-hidden="true" className="size-3 animate-spin" />
+          <Loader2Icon aria-hidden="true" className="size-3 motion-safe:animate-spin" />
           {t("chat:waitingForMicrophone")}
         </span>
       ) : (
@@ -117,19 +142,10 @@ export function ComposerVoiceRecorderBar(props: ComposerVoiceRecorderBarProps) {
         variant="circle"
         size="icon-xs"
         className="size-7 sm:size-7"
-        aria-label={
-          props.isTranscribing
-            ? t("chat:composer_transcribingVoice")
-            : t("chat:cancelVoiceRecording")
-        }
-        disabled={props.disabled || props.isTranscribing}
+        aria-label={t("chat:cancelVoiceRecording")}
         onClick={props.onDiscard}
       >
-        {props.isTranscribing ? (
-          <Loader2Icon aria-hidden="true" className="size-3 animate-spin" />
-        ) : (
-          <XIcon aria-hidden="true" className="size-3.5" />
-        )}
+        <XIcon aria-hidden="true" className="size-3.5" />
       </Button>
 
       <Button
@@ -144,7 +160,7 @@ export function ComposerVoiceRecorderBar(props: ComposerVoiceRecorderBarProps) {
         onClick={props.onStop}
       >
         {props.isTranscribing ? (
-          <Loader2Icon aria-hidden="true" className="size-3 animate-spin" />
+          <Loader2Icon aria-hidden="true" className="size-3 motion-safe:animate-spin" />
         ) : (
           <span aria-hidden="true" className="block size-2 rounded-[1px] bg-current" />
         )}

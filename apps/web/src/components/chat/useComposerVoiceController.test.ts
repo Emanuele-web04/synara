@@ -100,6 +100,10 @@ vi.mock("react", () => ({
   useState: reactHarness.useState,
 }));
 
+vi.mock("../../hooks/useDictationPreferences", () => ({
+  useDictationPreferences: () => [{ showWords: true }],
+}));
+
 vi.mock("../../lib/voiceRecorder", () => ({
   formatVoiceRecordingDuration: () => "0:00",
   isVoiceRecordingCancelledError: (error: unknown) =>
@@ -271,8 +275,15 @@ describe("useComposerVoiceController", () => {
 
     await result.startComposerVoiceRecording();
 
-    expect(recorder.startRecording).toHaveBeenCalledOnce();
-    expect(nativeApi.prewarmVoice).not.toHaveBeenCalled();
+    expect(recorder.startRecording).toHaveBeenCalledWith({
+      showWords: true,
+      warmup: expect.any(Promise),
+    });
+    expect(nativeApi.prewarmVoice).toHaveBeenCalledWith({
+      onDeviceOnly: true,
+      provider: "codex",
+      cwd: ".",
+    });
   });
 
   it.each(["thread", "provider", "instance", "cancel"] as const)(

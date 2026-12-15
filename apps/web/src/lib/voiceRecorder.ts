@@ -13,7 +13,8 @@ import {
   type EncodedVoiceRecordingWav,
 } from "./voiceRecorderEncoding";
 
-const TARGET_SAMPLE_RATE = 24_000;
+import { createLiveDictation, DICTATION_SAMPLE_RATE as TARGET_SAMPLE_RATE } from "./liveDictation";
+import { decodeLocalVoice } from "./voiceUpload";
 const BUFFER_SIZE = 2_048;
 
 export interface VoiceRecordingPayload {
@@ -58,6 +59,8 @@ export function formatVoiceRecordingDuration(durationMs: number): string {
 let microphoneOwner: symbol | null = null;
 
 export function useVoiceRecorder() {
+  const liveRef = useRef<ReturnType<typeof createLiveDictation> | null>(null);
+  const [liveText, setLiveText] = useState<string | null>(null);
   const ownerRef = useRef<symbol | null>(null);
   const runtimeRef = useRef<RecorderRuntime | null>(null);
   const startGenerationRef = useRef(0);
@@ -115,167 +118,201 @@ export function useVoiceRecorder() {
     };
   }, [clearTimer]);
 
-  const startRecording = useCallback(async () => {
-    if (microphoneOwner) {
-      throw new Error("Voice recording is already running.");
-    }
-    if (!navigator.mediaDevices?.getUserMedia) {
-      throw new Error("Microphone recording is unavailable in this browser.");
-    }
-
-    const owner = Symbol();
-    ownerRef.current = owner;
-    microphoneOwner = owner;
-    const startGeneration = startGenerationRef.current + 1;
-    startGenerationRef.current = startGeneration;
-    setIsStarting(true);
-    const assertStartIsCurrent = () => {
-      if (startGenerationRef.current !== startGeneration) {
-        throw new VoiceRecordingCancelledError("Voice recording was cancelled.");
+  const startRecording = useCallback(
+    async (local?: {
+      showWords: boolean;
+      warmup?: Promise<unknown> | undefined;
+      model?: string | undefined;
+      canDecode?: () => boolean;
+    }) => {
+      if (microphoneOwner) {
+        throw new Error("Voice recording is already running.");
       }
-    };
+      if (!navigator.mediaDevices?.getUserMedia) {
+        throw new Error("Microphone recording is unavailable in this browser.");
+      }
 
-    let stream: MediaStream | null = null;
-    let audioContext: AudioContext | null = null;
-    let sourceNode: MediaStreamAudioSourceNode | null = null;
-    let processorNode: ScriptProcessorNode | null = null;
-    let silentGainNode: GainNode | null = null;
-
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          channelCount: 1,
-          echoCancellation: true,
-          noiseSuppression: true,
-          sampleRate: { ideal: TARGET_SAMPLE_RATE },
-        },
-      });
-      assertStartIsCurrent();
-      audioContext = createVoiceAudioContext();
-      pendingRef.current = { stream, audioContext };
-      await audioContext.resume();
-      assertStartIsCurrent();
-
-      sourceNode = audioContext.createMediaStreamSource(stream);
-      processorNode = audioContext.createScriptProcessor(
-        resolveVoiceProcessorBufferSize(audioContext.sampleRate),
-        1,
-        1,
-      );
-      silentGainNode = audioContext.createGain();
-      silentGainNode.gain.value = 0;
-
-      const runtime: RecorderRuntime = {
-        audioContext,
-        sourceNode,
-        processorNode,
-        silentGainNode,
-        stream,
-        chunks: [],
-        startedAt: performance.now(),
-        hasAudioSignal: false,
-        sampleRateHz: audioContext.sampleRate,
+      setLiveText(local?.showWords ? "" : null);
+      const owner = Symbol();
+      ownerRef.current = owner;
+      microphoneOwner = owner;
+      const startGeneration = startGenerationRef.current + 1;
+      startGenerationRef.current = startGeneration;
+      setIsStarting(true);
+      const assertStartIsCurrent = () => {
+        if (startGenerationRef.current !== startGeneration) {
+          throw new VoiceRecordingCancelledError("Voice recording was cancelled.");
+        }
       };
 
-      processorNode.onaudioprocess = (event) => {
-        const inputBuffer = event.inputBuffer;
-        const channelCount = inputBuffer.numberOfChannels;
-        const frameCount = inputBuffer.length;
-        const monoSamples = new Float32Array(frameCount);
+      let stream: MediaStream | null = null;
+      let audioContext: AudioContext | null = null;
+      let sourceNode: MediaStreamAudioSourceNode | null = null;
+      let processorNode: ScriptProcessorNode | null = null;
+      let silentGainNode: GainNode | null = null;
 
-        let sumOfSquares = 0;
-        if (channelCount === 1) {
-          const channelData = inputBuffer.getChannelData(0);
-          for (let sampleIndex = 0; sampleIndex < frameCount; sampleIndex += 1) {
-            const sample = channelData[sampleIndex] ?? 0;
-            monoSamples[sampleIndex] = sample;
-            sumOfSquares += sample * sample;
-          }
-        } else {
-          for (let channelIndex = 0; channelIndex < channelCount; channelIndex += 1) {
-            const channelData = inputBuffer.getChannelData(channelIndex);
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            channelCount: 1,
+            echoCancellation: true,
+            noiseSuppression: true,
+            sampleRate: { ideal: TARGET_SAMPLE_RATE },
+          },
+        });
+        assertStartIsCurrent();
+        audioContext = createVoiceAudioContext();
+        pendingRef.current = { stream, audioContext };
+        await audioContext.resume();
+        assertStartIsCurrent();
+
+        sourceNode = audioContext.createMediaStreamSource(stream);
+        processorNode = audioContext.createScriptProcessor(
+          resolveVoiceProcessorBufferSize(audioContext.sampleRate),
+          1,
+          1,
+        );
+        silentGainNode = audioContext.createGain();
+        silentGainNode.gain.value = 0;
+
+        const runtime: RecorderRuntime = {
+          audioContext,
+          sourceNode,
+          processorNode,
+          silentGainNode,
+          stream,
+          chunks: [],
+          startedAt: performance.now(),
+          hasAudioSignal: false,
+          sampleRateHz: audioContext.sampleRate,
+        };
+
+        let showingWords = false;
+        const live = local
+          ? createLiveDictation(
+              runtime.sampleRateHz,
+              async (wav, signal) => {
+                if (local.canDecode && !local.canDecode())
+                  throw new Error("Local host unavailable");
+                return decodeLocalVoice(wav, signal);
+              },
+              (text) => {
+                showingWords = true;
+                setLiveText(text);
+              },
+              local,
+            )
+          : null;
+        liveRef.current = live;
+        processorNode.onaudioprocess = (event) => {
+          const inputBuffer = event.inputBuffer;
+          const channelCount = inputBuffer.numberOfChannels;
+          const frameCount = inputBuffer.length;
+          const monoSamples = new Float32Array(frameCount);
+
+          let sumOfSquares = 0;
+          if (channelCount === 1) {
+            const channelData = inputBuffer.getChannelData(0);
             for (let sampleIndex = 0; sampleIndex < frameCount; sampleIndex += 1) {
-              monoSamples[sampleIndex] =
-                (monoSamples[sampleIndex] ?? 0) + (channelData[sampleIndex] ?? 0);
+              const sample = channelData[sampleIndex] ?? 0;
+              monoSamples[sampleIndex] = sample;
+              sumOfSquares += sample * sample;
+            }
+          } else {
+            for (let channelIndex = 0; channelIndex < channelCount; channelIndex += 1) {
+              const channelData = inputBuffer.getChannelData(channelIndex);
+              for (let sampleIndex = 0; sampleIndex < frameCount; sampleIndex += 1) {
+                monoSamples[sampleIndex] =
+                  (monoSamples[sampleIndex] ?? 0) + (channelData[sampleIndex] ?? 0);
+              }
+            }
+            const normalizer = channelCount > 0 ? channelCount : 1;
+            for (let sampleIndex = 0; sampleIndex < frameCount; sampleIndex += 1) {
+              const sample = (monoSamples[sampleIndex] ?? 0) / normalizer;
+              monoSamples[sampleIndex] = sample;
+              sumOfSquares += sample * sample;
             }
           }
-          const normalizer = channelCount > 0 ? channelCount : 1;
-          for (let sampleIndex = 0; sampleIndex < frameCount; sampleIndex += 1) {
-            const sample = (monoSamples[sampleIndex] ?? 0) / normalizer;
-            monoSamples[sampleIndex] = sample;
-            sumOfSquares += sample * sample;
-          }
-        }
 
-        // A device that is still warming up delivers exact digital silence;
-        // real input always carries some noise. Drop those frames instead of
-        // showing a live recorder that is not hearing anything yet.
-        if (!runtime.hasAudioSignal) {
-          if (sumOfSquares === 0) {
+          // A device that is still warming up delivers exact digital silence;
+          // real input always carries some noise. Drop those frames instead of
+          // showing a live recorder that is not hearing anything yet.
+          if (!runtime.hasAudioSignal) {
+            if (sumOfSquares === 0) {
+              return;
+            }
+            runtime.hasAudioSignal = true;
+            runtime.startedAt = performance.now();
+            setHasAudioSignal(true);
+          }
+
+          runtime.chunks.push(monoSamples);
+
+          const rms = Math.sqrt(sumOfSquares / Math.max(1, monoSamples.length));
+          live?.push(runtime.chunks);
+          if (showingWords) return;
+          const rmsLevel = Math.min(1, rms * 3.2);
+          const now = performance.now();
+          if (now - waveformLastEmitAtRef.current >= 45) {
+            waveformLastEmitAtRef.current = now;
+            const nextLevels = [...waveformLevelsRef.current, rmsLevel].slice(
+              -MAX_WAVEFORM_SAMPLES,
+            );
+            waveformLevelsRef.current = nextLevels;
+            setWaveformLevels(nextLevels);
+          }
+        };
+
+        sourceNode.connect(processorNode);
+        processorNode.connect(silentGainNode);
+        silentGainNode.connect(audioContext.destination);
+
+        // Publish the runtime only while this startup still owns the current
+        // generation. This keeps future async setup additions cancellation-safe.
+        assertStartIsCurrent();
+        runtimeRef.current = runtime;
+        pendingRef.current = null;
+        setIsStarting(false);
+        waveformLevelsRef.current = [];
+        waveformLastEmitAtRef.current = 0;
+        setWaveformLevels([]);
+        setDurationMs(0);
+        setIsRecording(true);
+        timerRef.current = window.setInterval(() => {
+          const activeRuntime = runtimeRef.current;
+          if (!activeRuntime?.hasAudioSignal) {
             return;
           }
-          runtime.hasAudioSignal = true;
-          runtime.startedAt = performance.now();
-          setHasAudioSignal(true);
+          setDurationMs(Math.max(0, performance.now() - activeRuntime.startedAt));
+        }, 200);
+      } catch (error) {
+        if (microphoneOwner === owner) microphoneOwner = null;
+        processorNode?.disconnect();
+        sourceNode?.disconnect();
+        silentGainNode?.disconnect();
+        if (!audioContext || pendingRef.current?.audioContext === audioContext) {
+          stream?.getTracks().forEach((track) => track.stop());
+          if (audioContext) {
+            pendingRef.current = null;
+            await audioContext.close().catch(() => undefined);
+          }
         }
-
-        runtime.chunks.push(monoSamples);
-
-        const rmsLevel = Math.min(
-          1,
-          Math.sqrt(sumOfSquares / Math.max(1, monoSamples.length)) * 3.2,
-        );
-        const now = performance.now();
-        if (now - waveformLastEmitAtRef.current >= 45) {
-          waveformLastEmitAtRef.current = now;
-          const nextLevels = [...waveformLevelsRef.current, rmsLevel].slice(-MAX_WAVEFORM_SAMPLES);
-          waveformLevelsRef.current = nextLevels;
-          setWaveformLevels(nextLevels);
-        }
-      };
-
-      sourceNode.connect(processorNode);
-      processorNode.connect(silentGainNode);
-      silentGainNode.connect(audioContext.destination);
-
-      // Publish the runtime only while this startup still owns the current
-      // generation. This keeps future async setup additions cancellation-safe.
-      assertStartIsCurrent();
-      runtimeRef.current = runtime;
-      pendingRef.current = null;
-      setIsStarting(false);
-      waveformLevelsRef.current = [];
-      waveformLastEmitAtRef.current = 0;
-      setWaveformLevels([]);
-      setDurationMs(0);
-      setIsRecording(true);
-      timerRef.current = window.setInterval(() => {
-        const activeRuntime = runtimeRef.current;
-        if (!activeRuntime?.hasAudioSignal) {
-          return;
-        }
-        setDurationMs(Math.max(0, performance.now() - activeRuntime.startedAt));
-      }, 200);
-    } catch (error) {
-      if (microphoneOwner === owner) microphoneOwner = null;
-      processorNode?.disconnect();
-      sourceNode?.disconnect();
-      silentGainNode?.disconnect();
-      if (!audioContext || pendingRef.current?.audioContext === audioContext) {
-        stream?.getTracks().forEach((track) => track.stop());
-        if (audioContext) {
-          pendingRef.current = null;
-          await audioContext.close().catch(() => undefined);
-        }
+        assertStartIsCurrent();
+        setIsStarting(false);
+        throw error;
       }
-      assertStartIsCurrent();
-      setIsStarting(false);
-      throw error;
-    }
-  }, []);
+    },
+    [],
+  );
 
   const stopRecording = useCallback(async () => {
+    const live = liveRef.current;
     const recorded = await teardownRuntime();
+    if (live && recorded) {
+      const transcript = await live.finish(recorded.chunks);
+      if (liveRef.current === live) liveRef.current = null;
+      if (transcript) return transcript;
+    }
     if (!recorded) {
       return null;
     }
@@ -289,6 +326,9 @@ export function useVoiceRecorder() {
   }, [teardownRuntime]);
 
   const cancelRecording = useCallback(async () => {
+    liveRef.current?.cancel();
+    liveRef.current = null;
+    setLiveText(null);
     await teardownRuntime();
     waveformLevelsRef.current = [];
     waveformLastEmitAtRef.current = 0;
@@ -299,12 +339,14 @@ export function useVoiceRecorder() {
 
   useEffect(
     () => () => {
+      liveRef.current?.cancel();
       void teardownRuntime();
     },
     [teardownRuntime],
   );
 
   return {
+    liveText,
     isRecording,
     isStarting,
     hasAudioSignal,

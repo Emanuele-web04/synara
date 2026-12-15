@@ -95,6 +95,7 @@ export function hexVocabularyDocument(input: {
   readonly boost: VocabularyBoost;
 }): Record<string, unknown> {
   return {
+    labs: { parakeet_ultra: true },
     vocabulary: input.vocabulary.map((entry) =>
       entry.soundsLike.length > 0
         ? { term: entry.term, sounds_like: [...entry.soundsLike] }
@@ -102,4 +103,41 @@ export function hexVocabularyDocument(input: {
     ),
     vocabulary_boost: input.boost,
   };
+}
+
+// The embedded service returns raw text. Apply saved spellings even when the
+// decoder (Nano) has no vocabulary prompt. Match once, longest first, so a
+// replacement never feeds another rule. No user input becomes a regex.
+export function applyVocabularySpellings(
+  text: string,
+  entries: readonly VocabularyEntry[],
+): string {
+  if (!entries.length) return text;
+  const spellings = new Map<string, string>();
+  for (const { term } of entries) spellings.set(term.toLowerCase(), term);
+  for (const { term, soundsLike } of entries) {
+    for (const alias of soundsLike) {
+      const key = alias.toLowerCase();
+      if (!spellings.has(key)) spellings.set(key, term);
+    }
+  }
+  const words = /[\p{L}\p{N}\p{M}_]+|\s+|[^\s]/gu;
+  const tokens = text.match(words) ?? [];
+  let result = "";
+  for (let i = 0; i < tokens.length; i++) {
+    let candidate = "";
+    let replacement = tokens[i]!;
+    for (let j = i; j < tokens.length; j++) {
+      const token = tokens[j]!;
+      candidate += token.trim() ? token.toLowerCase() : " ";
+      if (candidate.length > MAX_VOCABULARY_TERM_CHARS) break;
+      const term = spellings.get(candidate);
+      if (term) {
+        replacement = term;
+        i = j;
+      }
+    }
+    result += replacement;
+  }
+  return result;
 }

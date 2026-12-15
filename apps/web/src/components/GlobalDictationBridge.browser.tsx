@@ -77,6 +77,8 @@ it("sends generated audio to the local-only route and releases the mic on Escape
     tone.start();
     await source.resume();
     await expect.poll(() => typeof command).toBe("function");
+    command!({ id: "composer", action: "composer" });
+    expect(tracks).toHaveLength(0);
     for (const action of ["cancel", "stop"] as const) {
       command!({ id: action, action: "start" });
       await expect
@@ -87,6 +89,16 @@ it("sends generated audio to the local-only route and releases the mic on Escape
           ),
         )
         .toBe(true);
+      if (action === "stop") {
+        await expect
+          .poll(() =>
+            reports.some(
+              (report) => report.phase === "recording" && report.preview === "Synthetic transcript",
+            ),
+          )
+          .toBe(true);
+        expect(reports.some((report) => report.phase === "done")).toBe(false);
+      }
       command!({ id: action, action });
       await expect.poll(() => tracks.at(-1)?.readyState).toBe("ended");
       if (action === "cancel") expect(uploads).toHaveLength(0);
@@ -94,7 +106,9 @@ it("sends generated audio to the local-only route and releases the mic on Escape
     await expect
       .poll(() => reports.filter((report) => report.phase === "done"))
       .toEqual([{ id: "stop", phase: "done", text: "Synthetic transcript" }]);
-    expect(uploads).toEqual([{ path: "/api/voice/transcribe-on-device", header: "RIFF" }]);
+    expect(uploads.length).toBeGreaterThan(0);
+    for (const upload of uploads)
+      expect(upload).toEqual({ path: "/api/voice/transcribe-on-device", header: "RIFF" });
   } finally {
     await screen.unmount();
     tone.stop();

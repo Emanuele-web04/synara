@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   MAX_VOCABULARY_ENTRIES,
   formatVocabularyText,
+  applyVocabularySpellings,
   hexVocabularyDocument,
   normalizeVocabulary,
   parseVocabularyText,
@@ -83,8 +84,18 @@ describe("hexVocabularyDocument", () => {
         boost: "strong",
       }),
     ).toEqual({
+      labs: { parakeet_ultra: true },
       vocabulary: ["Hex", { term: "OpenCode", sounds_like: ["open code"] }],
       vocabulary_boost: "strong",
     });
   });
+});
+
+it("applies literal saved spellings once, preserving punctuation and whole words", () => {
+  const vocabulary = parseVocabularyText(
+    "Open => oh\nOpenCode => open code\nSynara => sin ara, OpenCode\nC++ => see plus plus\nCafé",
+  );
+  expect(
+    applyVocabularySpellings("OPEN  code, open source! sin ara. C++ café cafés; oh.", vocabulary),
+  ).toBe("OpenCode, Open source! Synara. C++ Café cafés; Open.");
 });

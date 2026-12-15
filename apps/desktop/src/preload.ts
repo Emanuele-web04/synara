@@ -412,8 +412,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   },
   ...(process.platform === "darwin"
     ? {
-        setGlobalDictationEnabled: (enabled) =>
-          ipcRenderer.invoke(IPC.globalDictation.setEnabled, enabled),
+        setGlobalDictationEnabled: (enabled, shortcut) =>
+          ipcRenderer.invoke(IPC.globalDictation.setEnabled, enabled, shortcut),
         onGlobalDictationCommand: (listener) => {
           const receive = (
             _event: Electron.IpcRendererEvent,

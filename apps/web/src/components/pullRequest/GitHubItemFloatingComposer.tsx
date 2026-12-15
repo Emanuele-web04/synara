@@ -19,6 +19,7 @@ import {
   COMPOSER_TOOLBAR_PICKER_TRIGGER_CLASS_NAME,
 } from "~/components/chat/composerPickerStyles";
 import { ComposerVoiceSetupDialog } from "~/components/chat/ComposerVoiceSetupDialog";
+import { ComposerVoiceRecorderBar } from "~/components/chat/ComposerVoiceRecorderBar";
 import { ComposerVoiceButton } from "~/components/chat/ComposerVoiceButton";
 import { useComposerVoiceController } from "~/components/chat/useComposerVoiceController";
 import { Button } from "~/components/ui/button";
@@ -101,6 +102,7 @@ export function GitHubItemFloatingComposer({
     voiceProviderInstanceId: voiceProviderTarget?.instanceId ?? "codex",
     activeProviderStatus: voiceProviderTarget?.status ?? null,
     voiceEngine: settings.voice?.engine,
+    voiceModel: settings.voice?.model,
     pendingUserInputCount: 0,
     onTranscriptReady: (transcript) =>
       setText((current) => (current.trim() ? `${current.trimEnd()} ${transcript}` : transcript)),
@@ -154,76 +156,86 @@ export function GitHubItemFloatingComposer({
             {LOCAL_ENVIRONMENT.shortLabel}
           </span>
         </div>
-        <div className="flex items-end gap-1.5">
-          <Menu>
-            <MenuTrigger
-              render={
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  className="mb-px shrink-0 text-muted-foreground"
-                  aria-label={t("git:moreWaysToUseThisItem")}
-                />
-              }
-            >
-              <PlusIcon className="size-4" />
-            </MenuTrigger>
-            <ComposerPickerMenuPopup align="start" side="top" className="w-56 min-w-56">
-              {plusMenu}
-            </ComposerPickerMenuPopup>
-          </Menu>
-          <textarea
-            ref={inputRef}
-            rows={1}
-            value={text}
-            placeholder={placeholder}
-            aria-label={placeholder}
-            onChange={(event) => setText(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-                event.preventDefault();
-                submit();
-              }
-            }}
-            className={cn(
-              COMPOSER_EDITOR_TYPOGRAPHY_CLASS_NAME,
-              "field-sizing-content max-h-40 min-h-8 min-w-0 flex-1 resize-none bg-transparent py-1 outline-none placeholder:text-[var(--color-text-foreground-tertiary)]",
-            )}
+        {voice.isVoiceRecording || voice.isVoiceTranscribing ? (
+          <ComposerVoiceRecorderBar
+            durationLabel={voice.voiceRecordingDurationLabel}
+            isRecording={voice.isVoiceRecording}
+            isWaitingForAudio={voice.isVoiceWaitingForAudio}
+            isTranscribing={voice.isVoiceTranscribing}
+            liveText={voice.voiceLiveText}
+            waveformLevels={voice.voiceWaveformLevels}
+            onDiscard={voice.cancelComposerVoiceRecording}
+            onStop={() => void voice.submitComposerVoiceRecording()}
           />
-          {voice.showVoiceNotesControl ? (
-            <ComposerVoiceButton
-              appearance="circle"
-              disabled={!project}
-              isRecording={voice.isVoiceRecording}
-              isTranscribing={voice.isVoiceTranscribing}
-              durationLabel={voice.voiceRecordingDurationLabel}
-              onClick={() =>
-                void (voice.isVoiceRecording
-                  ? voice.submitComposerVoiceRecording()
-                  : voice.startComposerVoiceRecording())
-              }
+        ) : (
+          <div className="flex items-end gap-1.5">
+            <Menu>
+              <MenuTrigger
+                render={
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    className="mb-px shrink-0 text-muted-foreground"
+                    aria-label={t("git:moreWaysToUseThisItem")}
+                  />
+                }
+              >
+                <PlusIcon className="size-4" />
+              </MenuTrigger>
+              <ComposerPickerMenuPopup align="start" side="top" className="w-56 min-w-56">
+                {plusMenu}
+              </ComposerPickerMenuPopup>
+            </Menu>
+            <textarea
+              ref={inputRef}
+              rows={1}
+              value={text}
+              placeholder={placeholder}
+              aria-label={placeholder}
+              onChange={(event) => setText(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  submit();
+                }
+              }}
+              className={cn(
+                COMPOSER_EDITOR_TYPOGRAPHY_CLASS_NAME,
+                "field-sizing-content max-h-40 min-h-8 min-w-0 flex-1 resize-none bg-transparent py-1 outline-none placeholder:text-[var(--color-text-foreground-tertiary)]",
+              )}
             />
-          ) : null}
-          {voice.voiceSetup ? <ComposerVoiceSetupDialog {...voice.voiceSetup} /> : null}
-          {/* The send control every composer uses. */}
-          <Button
-            variant="prominent"
-            size="icon-xs"
-            className="mb-0.5 size-7 shrink-0 rounded-full sm:size-7"
-            disabled={!canSend}
-            aria-label={pending ? t("git:startingSideChat") : t("git:askInASideChat")}
-            onClick={submit}
-          >
-            {pending ? (
-              <LoaderCircleIcon className="size-3 animate-spin" />
-            ) : (
-              <ComposerSendArrowIcon
-                aria-hidden="true"
-                className="size-5 shrink-0 translate-y-px"
+            {voice.showVoiceNotesControl ? (
+              <ComposerVoiceButton
+                appearance="circle"
+                disabled={!project}
+                isStarting={voice.isVoiceStarting}
+                isRecording={voice.isVoiceRecording}
+                isTranscribing={voice.isVoiceTranscribing}
+                durationLabel={voice.voiceRecordingDurationLabel}
+                onClick={() => void voice.startComposerVoiceRecording()}
               />
-            )}
-          </Button>
-        </div>
+            ) : null}
+            {voice.voiceSetup ? <ComposerVoiceSetupDialog {...voice.voiceSetup} /> : null}
+            {/* The send control every composer uses. */}
+            <Button
+              variant="prominent"
+              size="icon-xs"
+              className="mb-0.5 size-7 shrink-0 rounded-full sm:size-7"
+              disabled={!canSend}
+              aria-label={pending ? t("git:startingSideChat") : t("git:askInASideChat")}
+              onClick={submit}
+            >
+              {pending ? (
+                <LoaderCircleIcon className="size-3 animate-spin" />
+              ) : (
+                <ComposerSendArrowIcon
+                  aria-hidden="true"
+                  className="size-5 shrink-0 translate-y-px"
+                />
+              )}
+            </Button>
+          </div>
+        )}
       </div>
     </div>
   );

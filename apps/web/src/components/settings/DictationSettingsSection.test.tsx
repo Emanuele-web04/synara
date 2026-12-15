@@ -1,8 +1,5 @@
 // FILE: DictationSettingsSection.test.tsx
-// Purpose: Guards the dictation vocabulary controls — that the saved boost is
-//          what the row shows, that changing it writes the server-backed
-//          setting the engine reads, and that the models which ignore custom
-//          vocabulary keep both controls off screen.
+// Purpose: Saved spellings work for every model. Only compatible models show boost controls.
 // Layer: Component rendering tests
 // Depends on: DictationSettingsSection, React server rendering, and a stub of
 //             the voice status query (network belongs to the browser tests).
@@ -74,10 +71,12 @@ describe("DictationSettingsSection vocabulary", () => {
     expect(markup).not.toContain("Reset Vocabulary boost to default");
   });
 
-  it("keeps both vocabulary controls off screen for a model without custom vocabulary", () => {
+  it("keeps saved spellings and hides decoder boost for Nano", () => {
     const { markup } = render({ model: "cohere_transcribe_2_nano" });
 
-    expect(markup).not.toContain('id="setting-dictation-vocabulary"');
+    expect(markup).toContain('id="setting-dictation-vocabulary"');
+    expect(markup).toContain("Live words");
+    expect(markup).toContain("Waveform");
     expect(markup).not.toContain('id="setting-dictation-vocabulary-boost"');
   });
 });

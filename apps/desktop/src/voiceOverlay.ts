@@ -15,8 +15,8 @@ function overlayBounds() {
       ? screen.getPrimaryDisplay()
       : screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
   const { workArea } = display;
-  const width = 124;
-  const height = 32;
+  const width = Math.min(workArea.width, 360);
+  const height = 58;
   return resolveVisibleWindowBounds({
     savedBounds: {
       x: workArea.x + Math.round((workArea.width - width) / 2),
@@ -87,7 +87,15 @@ function openPanel() {
     const ready = page.loadURL(
       `data:text/html;charset=utf-8,${encodeURIComponent(VOICE_OVERLAY_HTML)}`,
     );
-    return { window, page, ready, pending: "", painting: false };
+    return {
+      window,
+      page,
+      ready,
+      pending: "",
+      painting: false,
+      preview: "",
+      theme: undefined as unknown,
+    };
   } catch (error) {
     if (!window.isDestroyed()) window.destroy();
     throw error;
@@ -145,7 +153,7 @@ export function createVoiceOverlay(onUnavailable?: () => void, onVisible?: () =>
   }
 
   return {
-    show(phase: VoiceOverlayPhase, level?: number) {
+    show(phase: VoiceOverlayPhase, level?: number, preview?: string, theme?: unknown) {
       if (disposed) return;
       clearTimeout(dismiss);
       if (!panel) {
@@ -162,7 +170,10 @@ export function createVoiceOverlay(onUnavailable?: () => void, onVisible?: () =>
         current.page.once("unresponsive", lost);
         current.window.once("closed", lost);
       }
-      panel.pending = voiceOverlayFrame(phase, level);
+      if (theme) panel.theme = theme;
+      if (preview !== undefined) panel.preview = preview;
+      if (phase !== "recording") panel.preview = "";
+      panel.pending = voiceOverlayFrame(phase, level, panel.preview, panel.theme);
       void paint(panel);
       if (phase === "error") dismiss = setTimeout(hide, 3_000);
     },

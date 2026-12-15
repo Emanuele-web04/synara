@@ -48,7 +48,6 @@ import {
   type ServerKeepAwakeUpdatedPayload,
   type ServerLifecycleStreamEvent,
   type ServerSettingsUpdatedPayload,
-  ServerVoiceTranscriptionResult,
   type TerminalEvent,
   ORCHESTRATION_WS_CHANNELS,
   WS_FILESYSTEM_CREATE_FOLDER_CAPABILITY,
@@ -72,7 +71,6 @@ import {
   COMPUTER_WS_METHODS,
   type ComputerEvent,
 } from "@synara/contracts";
-import { Schema } from "effect";
 
 import { showConfirmDialogFallback } from "./confirmDialogFallback";
 import { TASKS_OFFERED_BY_BUILD } from "./tasksSurface";
@@ -87,7 +85,10 @@ import {
   type WsThreadStreamFailure,
 } from "./wsTransport";
 import { emitWsCompatibilityIssue, emitWsTransportState } from "./wsTransportEvents";
-import { fetchExecutionResource } from "./lib/wsHttpUrl";
+import {
+  requestVoiceTranscriptionUpload,
+  VoiceUploadRouteUnavailableError,
+} from "./lib/voiceUpload";
 import type { HostsApi } from "./lib/hosts/api";
 import { normalizeProjectImportCatalog } from "./projectImport/normalizeCatalog";
 
@@ -280,53 +281,6 @@ async function requestAuthJson<T>(
   }
   return payload as T;
 }
-
-export async function requestVoiceTranscriptionUpload(
-  input: Parameters<NativeApi["server"]["transcribeVoice"]>[0],
-  signal?: AbortSignal,
-) {
-  const decoded = atob(input.audioBase64);
-  const bytes = new Uint8Array(decoded.length);
-  for (let index = 0; index < decoded.length; index += 1) {
-    bytes[index] = decoded.charCodeAt(index);
-  }
-  const response = await fetchExecutionResource(
-    {
-      kind: input.onDeviceOnly ? "on-device-voice-upload" : "voice-upload",
-      provider: input.provider,
-      cwd: input.cwd,
-      mimeType: input.mimeType,
-      sampleRateHz: input.sampleRateHz,
-      durationMs: input.durationMs,
-      ...(input.threadId ? { threadId: input.threadId } : {}),
-      ...(input.providerInstanceId ? { providerInstanceId: input.providerInstanceId } : {}),
-    },
-    {
-      body: bytes,
-      ...(signal ? { signal } : {}),
-    },
-  );
-  if (response.status === 404 || response.status === 405) {
-    void response.body?.cancel().catch(() => undefined);
-    throw new VoiceUploadRouteUnavailableError();
-  }
-  const payload: unknown = await response.json().catch(() => null);
-  if (!response.ok || !Schema.is(ServerVoiceTranscriptionResult)(payload)) {
-    const message =
-      payload !== null &&
-      typeof payload === "object" &&
-      "error" in payload &&
-      typeof payload.error === "string"
-        ? payload.error
-        : response.ok
-          ? "The voice transcription service returned an invalid response. Please try again."
-          : `Voice transcription failed with status ${response.status}.`;
-    throw new Error(message);
-  }
-  return payload;
-}
-
-class VoiceUploadRouteUnavailableError extends Error {}
 
 function createFallbackTab(url = "about:blank") {
   return {

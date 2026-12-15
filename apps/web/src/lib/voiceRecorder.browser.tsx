@@ -118,6 +118,7 @@ describe("useVoiceRecorder", () => {
       frame(0);
 
       const payload = await hook.result.current.stopRecording();
+      if (typeof payload === "string") throw new Error("Expected audio clips");
       const clips: VoiceRecordingPayload[] = [];
       for await (const clip of payload ?? []) {
         clips.push(clip);

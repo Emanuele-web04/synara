@@ -26,8 +26,11 @@ composer mic (24 kHz mono WAV)
   process, model preparation, cancel, and the serialized transcribe path.
 - **Not vendored:** the Hex desktop shell (its Rune UI, meetings, history,
   screenshot, annotation, and updater code). Synara keeps its own composer and
-  settings surfaces and only drives the engine. Stated as an assumption: the
-  task asked for the engine/SDK core, not a second dictation app.
+  settings surfaces. The web recorder adapts pause detection and transcript
+  spacing from [Kartik’s Hex fork](https://github.com/kartikkabadi/hex/tree/04108db/src/transcription).
+  The native helper remains the pinned Hex release. Fork-specific Apple
+  Silicon batching and speculative native decoder changes require a separate
+  helper build.
 - The helper is a **native child process**, not a Node module: it prints one
   `{"type":"ready","url":…,"token":…}` line on stdout and serves an idle-only,
   token-authenticated HTTP API on loopback. The on-device engine keeps
@@ -87,6 +90,34 @@ to ChatGPT.
   failed dictation (and re-prepared on the next clip) rather than silently
   uploading audio the user expected to stay local.
 
+## Live words and waveform
+
+Under **Settings › Chats › Dictation**, choose **Local Only** and **Live words**
+(the defaults) or **Waveform**. This display preference stays on this device.
+The first mic click offers the selected model download, about 528 MB for Nano.
+Setup requires confirmation and leaves the mic closed. The six choices are Nano,
+Parakeet Unified English, Parakeet v3, Parakeet Ultra, Whisper large-v3-turbo
+and Qwen3-ASR 0.6B. An existing Qwen3-ASR 1.7B selection still works.
+Ultra is enabled inside Synara’s isolated Hex settings. Language choices follow
+the model. Parakeet v3 and Ultra always detect the language, Unified is English,
+and Whisper offers 100 explicit languages plus Auto.
+
+Opening the microphone starts loading verified local weights. All six models
+use the same recorder. During capture it sends bounded WAV snapshots to the
+connected host’s local-only route. One request runs at a time. **Live words**
+shows tentative text inline and may revise recent words. **Waveform** skips
+mid-phrase previews. Both can decode complete phrases during pauses. On a
+remote connection this means audio reaches the Synara host before Stop,
+even if the recording is later discarded. Cloud and cloud-fallback modes keep
+the existing waveform and upload only after Stop.
+
+The recorder reuses an exact snapshot or a phrase ending in confirmed quiet.
+A clip with additional speech keeps the new audio for final decoding. A
+failed preview, ambiguous ending or truncated window can fall back to decoding
+the original audio. Timing depends on hardware and model. Whisper uses a
+longer preview interval because its short-clip cost can be high on CPU.
+Only the final result enters the draft or the existing Enter-to-send flow.
+
 ## Settings
 
 Server-backed, so they apply to the host that transcribes:
@@ -103,10 +134,11 @@ Server-backed, so they apply to the host that transcribes:
 Vocabulary is written to `<stateDir>/hex/settings.json` before the helper
 starts, because Hex reads it once at startup and biases Parakeet through
 `transcription_bias` and Whisper/Qwen through `transcription_prompt`. Editing the
-list restarts the helper on the next clip. Nano does not support vocabulary hints,
-so Settings › Chats › Dictation hides the vocabulary list and its boost strength
-while Nano is selected. **Vocabulary boost** picks one of `off`, `light`,
-`normal` (the default), and `strong`.
+list restarts the helper on the next clip. Enter one spelling per line, for
+example `OpenCode => open code, open coat`. Synara restores matching words and
+aliases in a single pass, preferring longer matches. Nano uses these saved
+spellings after decoding. Other models also offer **Vocabulary boost** with
+Off, Light, Normal (default) and Strong. Off disables corrections on those models.
 
 Mic permission stays where it already was: `getUserMedia` in
 `apps/web/src/lib/voiceRecorder.ts` prompts on the first recording and reports a
@@ -124,12 +156,19 @@ the composer mic to grant microphone access. Allow Accessibility in macOS
 for direct text insertion, then turn on **Dictate in other apps**. This setting
 is off by default and stays on this Mac.
 
-With a supported text field focused outside Synara, press Control + Option + D.
+The default shortcut is Control + Option + D. Click the keycap beside the
+switch and press a letter or digit with two modifiers including Control or
+Command to change it. In a focused Synara chat, the shortcut toggles composer
+dictation without opening the floating indicator.
+
+With a supported text field focused outside Synara, press the saved shortcut.
 Wait for the indicator to show recording. Press the shortcut again to finish
 or Escape to discard. Recording stops automatically after two minutes.
 Synara registers these shortcuts without monitoring other keystrokes.
-The indicator receives only a phase and sound level. External dictation uses
-the local desktop host and cannot fall back to cloud transcription.
+The bottom-centered indicator uses the Synara theme and UI text size. Live
+words shows recent text there, so choose Waveform for greater privacy during
+screen sharing. External dictation uses the local desktop host and cannot
+fall back to cloud transcription. Returning to Synara stops external capture.
 
 Synara checks the original field and selection again before insertion. If
 either changed, use **Copy transcript** in Synara. The clipboard is untouched

@@ -308,6 +308,7 @@ export function KanbanNewTaskDialog({
     voiceProviderInstanceId: voiceProviderTarget?.instanceId ?? "codex",
     activeProviderStatus: voiceProviderStatus,
     voiceEngine: settings.voice?.engine,
+    voiceModel: settings.voice?.model,
     pendingUserInputCount: 0,
     onTranscriptReady: handleTranscriptReady,
     refreshVoiceStatus: refreshProviderStatuses,
@@ -492,6 +493,7 @@ export function KanbanNewTaskDialog({
                 isRecording={voice.isVoiceRecording}
                 isWaitingForAudio={voice.isVoiceWaitingForAudio}
                 isTranscribing={voice.isVoiceTranscribing}
+                liveText={voice.voiceLiveText}
                 waveformLevels={voice.voiceWaveformLevels}
                 onDiscard={voice.cancelComposerVoiceRecording}
                 onStop={() => void voice.submitComposerVoiceRecording()}

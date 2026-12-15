@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   DEFAULT_HEX_MODEL,
+  hexLanguageChoices,
   acceptsLanguageHint,
   findHexModel,
   recommendHexModel,
@@ -15,13 +16,13 @@ describe("recommendHexModel", () => {
     expect(recommendHexModel("en").id).toBe(DEFAULT_HEX_MODEL);
   });
 
-  it("uses the European model for a language it covers", () => {
-    expect(recommendHexModel("de").id).toBe("parakeet_v3");
-    expect(recommendHexModel("PL").id).toBe("parakeet_v3");
+  it("prefers Nano for supported languages and v3 for other European languages", () => {
+    expect(recommendHexModel("de").id).toBe(DEFAULT_HEX_MODEL);
+    expect(recommendHexModel("UK").id).toBe("parakeet_v3");
   });
 
-  it("uses Qwen for Chinese and Cantonese and Whisper otherwise", () => {
-    expect(recommendHexModel("zh").id).toBe("qwen3_asr06_b");
+  it("supports Chinese, Cantonese and Thai", () => {
+    expect(recommendHexModel("zh").id).toBe(DEFAULT_HEX_MODEL);
     expect(recommendHexModel("yue").id).toBe("qwen3_asr06_b");
     expect(recommendHexModel("th").id).toBe("whisper_large_v3_turbo");
   });
@@ -36,8 +37,16 @@ describe("language hints", () => {
   });
 
   it("never sends a language to a model that would reject the hint", () => {
-    expect(resolveHexLanguage(findHexModel("parakeet_v3"), "de")).toBe("en");
-    expect(resolveHexLanguage(findHexModel("whisper_large_v3_turbo"), "auto")).toBe("en");
+    expect(resolveHexLanguage(findHexModel("parakeet_v3"), "de")).toBe("auto");
+    expect(resolveHexLanguage(findHexModel("whisper_large_v3_turbo"), "auto")).toBe("auto");
     expect(resolveHexLanguage(findHexModel("whisper_large_v3_turbo"), "FR")).toBe("fr");
   });
+});
+
+it("offers all supported hints and correctly defaults detection-only models", () => {
+  expect(hexLanguageChoices(findHexModel("whisper_large_v3_turbo")!)).toHaveLength(101);
+  expect(hexLanguageChoices(findHexModel("qwen3_asr06_b")!)).toHaveLength(31);
+  expect(hexLanguageChoices(findHexModel("parakeet_ultra")!)).toEqual([""]);
+  expect(resolveHexLanguage(findHexModel(DEFAULT_HEX_MODEL), "hi")).toBe("auto");
+  expect(resolveHexLanguage(findHexModel("parakeet_unified_en"), "es")).toBe("en");
 });

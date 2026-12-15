@@ -13,6 +13,7 @@ import {
   LocalVoiceUnavailableError,
   cancelLocalVoiceModelDownload,
   getLocalVoiceStatus,
+  prewarmLocalVoice,
   resolveVoiceTranscriptionMode,
   routeVoiceTranscription,
   startLocalVoiceModelDownload,
@@ -389,7 +390,7 @@ describe("getLocalVoiceStatus", () => {
       overrides: overrides(engine),
     });
     expect(status.engine).toBe("on-device");
-    expect(status.selected).toEqual({ model: "parakeet_v3", language: "en" });
+    expect(status.selected).toEqual({ model: "parakeet_v3", language: "auto" });
     expect(status.version).toBe("3.6.1");
     expect(status.models[0]?.installed).toBe(true);
   });
@@ -499,4 +500,24 @@ describe("model downloads", () => {
     cancelLocalVoiceModelDownload();
     expect(received?.aborted).toBe(true);
   });
+});
+
+it("warms the actual local selection and refuses a mode change", async () => {
+  const prewarm = vi.fn(async () => undefined);
+  const { engine } = fakeEngine({ modelId: "cohere_transcribe_2_nano" });
+  const input = {
+    stateDirectory,
+    signal: new AbortController().signal,
+    overrides: overrides({ ...engine, prewarm }),
+  };
+  await expect(
+    prewarmLocalVoice({ ...input, settings: { voice: voiceSettings({ engine: "cloud" }) } }),
+  ).resolves.toEqual({ ready: false });
+  expect(prewarm).not.toHaveBeenCalled();
+  await expect(
+    prewarmLocalVoice({ ...input, settings: { voice: voiceSettings({ engine: "on-device" }) } }),
+  ).resolves.toEqual({ ready: true });
+  expect(prewarm).toHaveBeenCalledWith(
+    expect.objectContaining({ model: "cohere_transcribe_2_nano", language: "auto" }),
+  );
 });

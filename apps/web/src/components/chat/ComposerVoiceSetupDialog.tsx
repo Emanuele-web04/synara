@@ -2,7 +2,7 @@
 // Purpose: Set up the host's selected model before requesting microphone access.
 // Layer: Chat composer presentation
 
-import { HEX_MODEL_CATALOG } from "@synara/hex-stt/modelCatalog";
+import { findHexModel } from "@synara/hex-stt/modelCatalog";
 
 import { localVoiceDownloadPercent, useLocalVoiceDictation } from "~/hooks/useLocalVoiceDictation";
 import { useTranslation } from "~/i18n";
@@ -39,7 +39,7 @@ export function ComposerVoiceSetupDialog({
     refresh,
   } = useLocalVoiceDictation(true);
   const model = status?.models.find((entry) => entry.id === status.selected.model);
-  const info = HEX_MODEL_CATALOG.find((entry) => entry.id === model?.id);
+  const info = findHexModel(model?.id);
   const download = status?.download;
   const busy = isLocalVoiceDownloadActive(status);
   const sameModel =
@@ -48,7 +48,8 @@ export function ComposerVoiceSetupDialog({
     status?.available === true &&
     status.engine === "on-device" &&
     model !== undefined &&
-    info !== undefined;
+    info !== null &&
+    (info.id !== "sense_voice_small" || (model.installed && model.verified));
   const installed = model?.installed === true && model.verified;
   const repair = model?.installed && !model.verified;
   const ready = supported && installed && !busy && onStart !== null;

@@ -36,8 +36,79 @@ const NANO: HexModelInfo = {
   languages: ["en", "fr", "de", "es", "it", "pt", "nl", "pl", "el", "ar", "ja", "zh", "vi", "ko"],
   realtime: "~110x",
   wordErrorRate: 1.59,
-  description: "Detects 14 languages. Does not use custom vocabulary.",
+  description: "Detects 14 languages. Uses saved spellings after transcription.",
 };
+
+const PARAKEET_V3: HexModelInfo = {
+  id: "parakeet_v3",
+  name: "Parakeet v3",
+  downloadBytes: 739_508_576,
+  detectsLanguage: true,
+  acceptsLanguageHint: false,
+  languages: [
+    "bg",
+    "hr",
+    "cs",
+    "da",
+    "nl",
+    "en",
+    "et",
+    "fi",
+    "fr",
+    "de",
+    "el",
+    "hu",
+    "it",
+    "lv",
+    "lt",
+    "mt",
+    "pl",
+    "pt",
+    "ro",
+    "ru",
+    "sk",
+    "sl",
+    "es",
+    "sv",
+    "uk",
+  ],
+  realtime: "~33x",
+  wordErrorRate: 1.94,
+  description: "25 European languages, detects the language itself. No language hint needed.",
+};
+
+const QWEN_LANGUAGES = [
+  "zh",
+  "en",
+  "yue",
+  "ar",
+  "de",
+  "fr",
+  "es",
+  "pt",
+  "id",
+  "it",
+  "ko",
+  "ru",
+  "th",
+  "vi",
+  "ja",
+  "tr",
+  "hi",
+  "ms",
+  "nl",
+  "sv",
+  "da",
+  "fi",
+  "pl",
+  "cs",
+  "fil",
+  "fa",
+  "el",
+  "ro",
+  "hu",
+  "mk",
+];
 
 export const HEX_MODEL_CATALOG: readonly HexModelInfo[] = [
   NANO,
@@ -52,42 +123,14 @@ export const HEX_MODEL_CATALOG: readonly HexModelInfo[] = [
     wordErrorRate: 1.6,
     description: "Fast English dictation with custom vocabulary.",
   },
+  PARAKEET_V3,
   {
-    id: "parakeet_v3",
-    name: "Parakeet v3",
-    downloadBytes: 739_508_576,
-    detectsLanguage: true,
-    acceptsLanguageHint: false,
-    languages: [
-      "bg",
-      "hr",
-      "cs",
-      "da",
-      "nl",
-      "en",
-      "et",
-      "fi",
-      "fr",
-      "de",
-      "el",
-      "hu",
-      "it",
-      "lv",
-      "lt",
-      "mt",
-      "pl",
-      "pt",
-      "ro",
-      "ru",
-      "sk",
-      "sl",
-      "es",
-      "sv",
-      "uk",
-    ],
-    realtime: "~33x",
-    wordErrorRate: 1.94,
-    description: "25 European languages, detects the language itself. No language hint needed.",
+    ...PARAKEET_V3,
+    id: "parakeet_ultra",
+    name: "Parakeet Ultra",
+    downloadBytes: 740_363_168,
+    wordErrorRate: 1.8,
+    description: "Fine-tuned Parakeet v3 with automatic language detection.",
   },
   {
     id: "whisper_large_v3_turbo",
@@ -106,24 +149,26 @@ export const HEX_MODEL_CATALOG: readonly HexModelInfo[] = [
     downloadBytes: 850_423_456,
     detectsLanguage: true,
     acceptsLanguageHint: true,
-    languages: ["zh", "en", "yue", "ar", "de", "fr", "es", "it", "ja", "ko", "pt", "ru"],
+    languages: QWEN_LANGUAGES,
     realtime: "~16x",
     wordErrorRate: 7.64,
     description: "Strong on Chinese, Cantonese, and mixed-language speech.",
   },
-  {
-    id: "qwen3_asr_1_7b",
-    name: "Qwen3-ASR 1.7B",
-    downloadBytes: 2_185_030_624,
-    detectsLanguage: true,
-    acceptsLanguageHint: true,
-    languages: ["zh", "en", "yue", "ar", "de", "fr", "es", "it", "ja", "ko", "pt", "ru"],
-    realtime: "~9x",
-    wordErrorRate: 7.14,
-    description:
-      "More accurate Qwen3-ASR for Chinese and mixed-language speech, about half the speed.",
-  },
 ] as const;
+
+// Keep saved installations usable without offering a second, larger Qwen download.
+const LEGACY_QWEN: HexModelInfo = {
+  id: "qwen3_asr_1_7b",
+  name: "Qwen3-ASR 1.7B",
+  downloadBytes: 2_185_030_624,
+  detectsLanguage: true,
+  acceptsLanguageHint: true,
+  languages: QWEN_LANGUAGES,
+  realtime: "~9x",
+  wordErrorRate: 7.14,
+  description:
+    "More accurate Qwen3-ASR for Chinese and mixed-language speech, about half the speed.",
+};
 
 // Older helpers can still transcribe with an installed copy. Hex retired this download.
 const LEGACY_SENSE_VOICE: HexModelInfo = {
@@ -142,45 +187,33 @@ export const DEFAULT_HEX_MODEL = NANO.id;
 /** Used when the host's engine is reachable but has no model installed yet. */
 export const DEFAULT_HEX_LANGUAGE = "auto";
 
-const LANGUAGE_NAMES: Readonly<Record<string, string>> = {
-  en: "English",
-  es: "Spanish",
-  fr: "French",
-  de: "German",
-  it: "Italian",
-  pt: "Portuguese",
-  nl: "Dutch",
-  pl: "Polish",
-  ru: "Russian",
-  uk: "Ukrainian",
-  zh: "Chinese",
-  yue: "Cantonese",
-  ja: "Japanese",
-  ko: "Korean",
-  vi: "Vietnamese",
-  ar: "Arabic",
-  he: "Hebrew",
-  hi: "Hindi",
-  tr: "Turkish",
-  sv: "Swedish",
-  da: "Danish",
-  no: "Norwegian",
-  fi: "Finnish",
-  cs: "Czech",
-  el: "Greek",
-  hu: "Hungarian",
-  ro: "Romanian",
-  auto: "Auto-detect",
-};
+// Whisper large-v3 language tokens, in Hex's languages.rs order.
+const WHISPER_LANGUAGES =
+  "en zh yue ja ko es fr de pt it ar hi bn vi ru uk nl pl tr sv da no fi cs el ro hu id ms th fa he bg hr et lv lt mt sk sl mk km az ca nn ta ur la mi ml cy te sr kn br eu is hy ne mn bs kk sq sw gl mr pa si sn yo so af oc ka be tg sd gu am yi lo uz fo ht ps tk sa lb my bo tl mg as tt haw ln ha ba jw su".split(
+    " ",
+  );
+const names = new Intl.DisplayNames(["en"], { type: "language", fallback: "none" });
 
 export function languageDisplayName(code: string): string {
-  return LANGUAGE_NAMES[code] ?? code.toUpperCase();
+  if (code === "auto") return "Auto-detect";
+  if (code === "yue") return "Cantonese";
+  return (/^[a-z]{2,3}$/u.test(code) && names.of(code)) || code.toUpperCase();
+}
+
+export function hexLanguageChoices(model: HexModelInfo): readonly string[] {
+  if (!model.acceptsLanguageHint) return [""];
+  const languages = model.languages.includes("*") ? WHISPER_LANGUAGES : model.languages;
+  const sorted = languages.toSorted((a, b) =>
+    languageDisplayName(a).localeCompare(languageDisplayName(b)),
+  );
+  return model.detectsLanguage ? ["", ...sorted] : sorted;
 }
 
 export function findHexModel(id: string | null | undefined): HexModelInfo | null {
   if (!id) {
     return null;
   }
+  if (id === LEGACY_QWEN.id) return LEGACY_QWEN;
   if (id === LEGACY_SENSE_VOICE.id) return LEGACY_SENSE_VOICE;
   return HEX_MODEL_CATALOG.find((model) => model.id === id) ?? null;
 }
@@ -209,7 +242,7 @@ export function recommendHexModel(
   const automatic = !normalized || normalized === "auto";
   const fallback = languageDefault(normalized);
   if (!models?.length) {
-    return automatic || normalized === "en" ? NANO : fallback;
+    return automatic || NANO.languages.includes(normalized) ? NANO : fallback;
   }
   const nano = models.find((model) => model.id === NANO.id);
   if (!nano || (!automatic && !NANO.languages.includes(normalized))) return fallback;
@@ -233,13 +266,11 @@ export function resolveHexLanguage(
   requested: string | null | undefined,
 ): string {
   const normalized = (requested ?? "").trim().toLowerCase();
-  if (!acceptsLanguageHint(model)) {
-    return "en";
-  }
-  if (!normalized || normalized === "auto") {
-    return model?.id === NANO.id ? DEFAULT_HEX_LANGUAGE : "en";
-  }
-  return normalized;
+  if (!model) return "en";
+  const fallback = model.detectsLanguage ? DEFAULT_HEX_LANGUAGE : (model.languages[0] ?? "en");
+  if (!model.acceptsLanguageHint || !normalized || normalized === "auto") return fallback;
+  const languages = model.languages.includes("*") ? WHISPER_LANGUAGES : model.languages;
+  return languages.includes(normalized) ? normalized : fallback;
 }
 
 export function describeHexModelForLanguage(model: HexModelInfo, language: string): string {
