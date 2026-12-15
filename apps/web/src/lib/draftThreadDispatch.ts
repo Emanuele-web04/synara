@@ -6,6 +6,7 @@
 // Exports: dispatchDraftThread, DraftThreadDispatchHooks, DraftThreadDispatchResult,
 //          DraftThreadOpenReason
 
+import { observeThreadWrite } from "./temporaryThread";
 import type {
   AssistantDeliveryMode,
   ModelSelection,
@@ -238,6 +239,7 @@ export function dispatchDraftThread(
       inFlightDispatchByThreadId.delete(input.threadId);
     });
   inFlightDispatchByThreadId.set(input.threadId, dispatchPromise);
+  observeThreadWrite(input.threadId, dispatchPromise, (result) => result.kind === "dispatched");
   return dispatchPromise;
 }
 

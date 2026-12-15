@@ -1,5 +1,6 @@
 // Composer sends outlive route changes, including worktree preparation. Keep
 // ownership by thread until the whole attempt settles, with no time-based expiry.
+import { observeThreadWrite } from "./temporaryThread";
 import type { ThreadId } from "@synara/contracts";
 
 const sendsByThreadId = new Map<ThreadId, Promise<boolean>>();
@@ -42,6 +43,7 @@ export function runComposerSendOnce(
       }
     });
   sendsByThreadId.set(threadId, operation);
+  observeThreadWrite(threadId, operation, (sent) => sent);
   notifyComposerSends();
   return operation;
 }
