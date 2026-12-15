@@ -3,6 +3,11 @@ import { createHash, timingSafeEqual } from "node:crypto";
 export const SSH_TRUSTED_RPC_PATH = "/ssh/v1/rpc";
 export const SSH_CAPABILITY_SCHEME = "SynaraSsh";
 export const SSH_TRUSTED_SESSION_SECONDS = 60 * 60;
+/**
+ * RFC 7692 permessage-deflate with context takeover for paired SSH RPC streams.
+ * Older SSH peers that do not advertise permessage-deflate transparently fall back to uncompressed.
+ */
+export const SSH_TRUSTED_WS_PER_MESSAGE_DEFLATE = true;
 
 export function sshCapabilityHeader(capability: string): string {
   return `${SSH_CAPABILITY_SCHEME} ${capability}`;

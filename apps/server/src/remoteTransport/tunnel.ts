@@ -107,11 +107,8 @@ export class RemoteTlsServer {
   readonly #ws = new WebSocketServer({
     noServer: true,
     maxPayload: MAX_MESSAGE_BYTES,
-    perMessageDeflate: {
-      serverNoContextTakeover: true,
-      clientNoContextTakeover: true,
-      threshold: 1024,
-    },
+    // Context takeover is affordable because maxConnections (32) bounds it, and it compresses small repetitive frames.
+    perMessageDeflate: true,
   });
   #secureContext: tls.SecureContext;
   readonly #contexts = new WeakMap<Duplex, RemoteIngressContext>();
@@ -322,7 +319,7 @@ export async function connectRemoteWebSocket(
       createConnection: () => secure,
       handshakeTimeout: REMOTE_HANDSHAKE_TIMEOUT_MS,
       maxPayload: MAX_RELAY_RESPONSE_BYTES,
-      perMessageDeflate: false,
+      perMessageDeflate: true,
     });
     const abort = () => {
       inner.terminate();

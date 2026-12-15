@@ -153,12 +153,14 @@ describe("remote TLS at the real Effect/Node HTTP boundary", () => {
 
   it("preserves the first text frame and binary boundaries without exposing plaintext to the outer socket", async () => {
     await fixture(async (url, tunnel, captured) => {
-      const socket = await connectRemoteWebSocket(await outer(url), remoteTlsAnchor(identity));
+      const transport = await outer(url);
+      const socket = await connectRemoteWebSocket(transport, remoteTlsAnchor(identity));
       const marker = `private-coding-payload-${randomBytes(32).toString("hex")}`;
       await echo(socket, marker, false);
       await echo(socket, randomBytes(512 * 1024), true);
       expect(Buffer.concat(captured).includes(Buffer.from(marker))).toBe(false);
-      expect(socket.extensions).toBe("");
+      expect(transport.extensions).toBe("");
+      expect(socket.extensions).toContain("permessage-deflate");
       const closed = once(socket, "close");
       tunnel.close();
       await closed;

@@ -35,6 +35,21 @@ export class ByteAccumulator {
     );
   }
 
+  readUInt32BE(offset: number): number {
+    if (offset < 0 || offset + 4 > this.length) {
+      throw new RangeError("Byte accumulator u32 read is out of range");
+    }
+    const first = this.chunks[0];
+    if (first && first.byteLength >= offset + 4) return first.readUInt32BE(offset);
+    return (
+      ((this.byteAt(offset) << 24) |
+        (this.byteAt(offset + 1) << 16) |
+        (this.byteAt(offset + 2) << 8) |
+        this.byteAt(offset + 3)) >>>
+      0
+    );
+  }
+
   take(byteLength: number): Buffer {
     const first = this.chunks[0];
     if (first && first.byteLength >= byteLength) {

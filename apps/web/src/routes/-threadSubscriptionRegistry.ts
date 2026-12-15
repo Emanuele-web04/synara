@@ -36,6 +36,8 @@ export interface ThreadCatchupBackoff {
   /** `appliedEventSerial` when the latest replay resolved empty; null until one does. */
   emptyReplayAtEventSerial: number | null;
   lastProjectionReconciledAt: number | null;
+  /** First time a periodic projection reconcile was deferred while live events streamed. */
+  liveDeferralAnchorAt: number | null;
 }
 
 export interface ThreadTerminalFence {
