@@ -6,6 +6,7 @@
 
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 
 import { PROVIDER_DISPLAY_NAMES, type ServerSettings, ThreadId } from "@synara/contracts";
 import { disabledSkillNameSets, setSkillNamesDisabled } from "@synara/shared/skills";
@@ -39,6 +40,7 @@ import { DEFAULT_PROVIDER_ORDER, isProviderKind } from "~/providerOrdering";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { IconButton } from "~/components/ui/icon-button";
+import { Menu, MenuItem, MenuPopupBase, MenuTrigger } from "~/components/ui/menu";
 import { SearchInput } from "~/components/ui/search-input";
 import { SelectItem } from "~/components/ui/select";
 import { Skeleton } from "~/components/ui/skeleton";
@@ -88,10 +90,12 @@ export function SkillsSettingsPanel() {
     route ? ThreadId.makeUnsafe(route.threadId) : null,
     route?.splitViewId ?? null,
   );
-  const draftSelection = useComposerDraftStore((state) => {
-    const draft = focused.focusedThreadId && state.draftsByThreadId[focused.focusedThreadId];
-    return draft?.activeProvider ? draft.modelSelectionByProvider[draft.activeProvider] : null;
-  });
+  const drafts = useComposerDraftStore((state) => state.draftsByThreadId);
+  const draftThreads = useComposerDraftStore((state) => state.draftThreadsByThreadId);
+  const draft = focused.focusedThreadId && drafts[focused.focusedThreadId];
+  const draftSelection = draft?.activeProvider
+    ? draft.modelSelectionByProvider[draft.activeProvider]
+    : null;
   const [scope, setScope] = useState<"global" | "project">("global");
   const [selectedProjectCwd, setSelectedProjectCwd] = useState<string | null>(null);
   const [issuesOpen, setIssuesOpen] = useState(false);
@@ -224,6 +228,29 @@ export function SkillsSettingsPanel() {
       });
   };
 
+  const goal =
+    scope === "global"
+      ? t("settings:skillsManager_creatorGlobal")
+      : t("settings:skillsManager_creatorProject");
+  const creatorPrompt = goal + " " + t("settings:skillsManager_creatorPrompt");
+  const creatorDrafts = Object.entries(draftThreads).flatMap(([threadId, thread]) => {
+    if (thread.promotedTo || thread.entryPoint !== "chat") return [];
+    if (scope === "project" && thread.projectId !== selectedProject?.id) return [];
+    if (thread.skillCreatorScope && thread.skillCreatorScope !== scope) return [];
+    const prompt = drafts[ThreadId.makeUnsafe(threadId)]?.prompt;
+    if (!prompt?.trim()) return [];
+    // Earlier builds seeded the same prompt without tagging the draft.
+    const seeded = prompt.startsWith(creatorPrompt);
+    if (!thread.skillCreatorScope && !seeded) return [];
+    if (
+      scope === "global" &&
+      !allProjects.some((item) => item.id === thread.projectId && item.kind === "chat")
+    )
+      return [];
+    const label = (seeded ? prompt.slice(creatorPrompt.length) : prompt).trim();
+    return [{ threadId, label: label || new Date(thread.createdAt).toLocaleString() }];
+  });
+
   const startCreator = async () => {
     if (starting) return;
     setStarting(true);
@@ -237,16 +264,12 @@ export function SkillsSettingsPanel() {
         const threadId = await handleNewThread(
           projectId,
           scope === "global" ? { envMode: "local", branch: null, worktreePath: null } : undefined,
-          { standalone: true },
+          { skillCreatorScope: scope },
         );
         if (!threadId) return;
         const store = useComposerDraftStore.getState();
         if (store.draftsByThreadId[threadId]?.prompt) return;
-        const goal =
-          scope === "global"
-            ? t("settings:skillsManager_creatorGlobal")
-            : t("settings:skillsManager_creatorProject");
-        store.setPrompt(threadId, goal + " " + t("settings:skillsManager_creatorPrompt"));
+        store.setPrompt(threadId, creatorPrompt);
         requestComposerFocus(threadId);
       },
       () => toastManager.add({ type: "error", title: t("chat:unableToPrepareANewChat") }),
@@ -416,6 +439,20 @@ export function SkillsSettingsPanel() {
             <SparklesIcon className="size-4" />
             {t("settings:skillsManager_createWithAgent")}
           </Button>
+          {creatorDrafts.length > 0 && (
+            <Menu>
+              <MenuTrigger render={<Button size="sm" variant="outline" />}>
+                {t("settings:skillsManager_resumeDraft")}
+              </MenuTrigger>
+              <MenuPopupBase align="start">
+                {creatorDrafts.map(({ threadId, label }) => (
+                  <MenuItem key={threadId} render={<Link to="/$threadId" params={{ threadId }} />}>
+                    <span className="max-w-64 truncate">{label}</span>
+                  </MenuItem>
+                ))}
+              </MenuPopupBase>
+            </Menu>
+          )}
           <Button
             size="sm"
             variant="outline"

@@ -63,7 +63,7 @@ import { useTranslation } from "~/i18n";
 
 export interface NewThreadNavigationOptions {
   /** Open an independent draft without replacing the project's unsent chat. */
-  standalone?: boolean;
+  skillCreatorScope?: DraftThreadState["skillCreatorScope"];
   /** Cancels staged draft creation before its route commits. */
   signal?: AbortSignal;
   /** Prepare the draft only; the controlling dialog commits the route after checking its lifetime. */
@@ -137,7 +137,8 @@ export function useHandleNewThread() {
     }
 
     const entryPoint = options?.entryPoint ?? "chat";
-    const shouldForceFreshThread = options?.fresh === true || navigation?.standalone === true;
+    const skillCreatorScope = navigation?.skillCreatorScope;
+    const shouldForceFreshThread = options?.fresh === true || Boolean(skillCreatorScope);
     const defaultEnvMode =
       (entryPoint === "chat"
         ? useProjectEnvironmentStore.getState().envModeByProjectId[projectId]
@@ -461,7 +462,11 @@ export function useHandleNewThread() {
         // Keep the previous routed draft alive while the destination loads. Replacing the
         // project's primary slot earlier makes the route guard redirect the old URL to Home.
         stage: () => {
-          registerDraftThread(threadId, { projectId, ...draftSeed });
+          registerDraftThread(threadId, {
+            projectId,
+            ...draftSeed,
+            ...(skillCreatorScope ? { skillCreatorScope } : {}),
+          });
           activateThreadEntryPoint(threadId);
           // Seed the draft from the sticky (last-used) selection so a new chat
           // reopens with the model and options used most recently.
@@ -491,7 +496,7 @@ export function useHandleNewThread() {
         isDestinationActive: () =>
           navigation?.deferNavigation === true || router.state.location.pathname === `/${threadId}`,
         finalize: () => {
-          if (!navigation?.standalone) setProjectDraftThreadId(projectId, threadId, draftSeed);
+          if (!skillCreatorScope) setProjectDraftThreadId(projectId, threadId, draftSeed);
         },
         rollback: () => {
           clearDraftThread(threadId);

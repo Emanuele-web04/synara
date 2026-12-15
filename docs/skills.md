@@ -41,6 +41,9 @@ ask for release notes grouped by audience with a link for each change. Agents wi
 check the destination, edit the instructions and choose **Save**. Each proposal
 keeps its own draft. If the agent can only return text, use **Add skill**.
 
+To return to an unsent creator chat after restarting Synara, open **Skills** on
+the same computer, select the original scope and choose **Resume draft**.
+
 **Add skill** starts a blank file. Choose **Start from template** before typing
 to start with a code review, debugging, or handoff checklist. **Write** edits the
 skill and **Preview** renders its Markdown body without fetching images or

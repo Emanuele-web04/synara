@@ -229,6 +229,7 @@ export const createComposerDraftStoreState =
         const worktreePath = options.worktreePath ?? null;
         const nextDraftThread: DraftThreadState = {
           projectId: options.projectId,
+          ...(options.skillCreatorScope ? { skillCreatorScope: options.skillCreatorScope } : {}),
           createdAt: options.createdAt ?? new Date().toISOString(),
           runtimeMode: options.runtimeMode ?? DEFAULT_RUNTIME_MODE,
           interactionMode: options.interactionMode ?? DEFAULT_INTERACTION_MODE,

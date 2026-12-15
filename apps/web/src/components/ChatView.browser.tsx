@@ -17920,6 +17920,14 @@ describe("ChatView transcript geometry (full app)", () => {
           .element(page.getByTestId("composer-editor"))
           .toHaveTextContent("Prepare the weekly changelog");
         expect(mounted.router.state.location.pathname).toBe(`/${original}`);
+        await mounted.router.navigate({ to: "/settings", search: { section: "skills" } });
+        if (scope === "project") await page.getByRole("radio", { name: "This project" }).click();
+        await page.getByRole("button", { name: "Resume draft" }).click();
+        await page.getByRole("menuitem", { name: /Prepare the weekly changelog/ }).click();
+        await expect
+          .element(page.getByTestId("composer-editor"))
+          .toHaveTextContent("Prepare the weekly changelog");
+        expect(mounted.router.state.location.pathname).toBe(`/${original}`);
       } finally {
         await mounted.cleanup();
       }

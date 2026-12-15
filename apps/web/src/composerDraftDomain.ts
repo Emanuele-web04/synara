@@ -17,6 +17,7 @@ import {
   type ProviderSkillReference,
   type ProviderStartOptions,
   type RuntimeMode,
+  type SkillScope,
   type ThreadId,
 } from "@synara/contracts";
 import * as Equal from "effect/Equal";
@@ -241,6 +242,7 @@ export interface ComposerThreadDraftState {
 
 export interface DraftThreadState {
   projectId: ProjectId;
+  skillCreatorScope?: SkillScope;
   createdAt: string;
   runtimeMode: RuntimeMode;
   interactionMode: ProviderInteractionMode;
@@ -314,6 +316,7 @@ export interface ComposerDraftStoreState {
     threadId: ThreadId,
     options: {
       projectId: ProjectId;
+      skillCreatorScope?: SkillScope;
       createdAt?: string;
       branch?: string | null;
       worktreePath?: string | null;
@@ -567,6 +570,9 @@ export function buildDraftThreadState(input: {
     envMode:
       options?.envMode ?? (nextWorktreePath ? "worktree" : (existingThread?.envMode ?? "local")),
     ...(nextGoal ? { goal: nextGoal } : {}),
+    ...(existingThread?.skillCreatorScope
+      ? { skillCreatorScope: existingThread.skillCreatorScope }
+      : {}),
     ...(nextIsTemporary ? { isTemporary: true } : {}),
     ...(nextPromotedTo ? { promotedTo: nextPromotedTo } : {}),
   };

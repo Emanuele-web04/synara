@@ -17,6 +17,7 @@ import {
   ProviderSkillReference,
   ProviderStartOptions,
   RuntimeMode,
+  SkillScope,
   ThreadId,
 } from "@synara/contracts";
 import * as Schema from "effect/Schema";
@@ -367,6 +368,7 @@ type LegacyPersistedComposerDraftStoreState = PersistedComposerDraftStoreState &
 
 const PersistedDraftThreadState = Schema.Struct({
   projectId: ProjectId,
+  skillCreatorScope: Schema.optionalKey(SkillScope),
   createdAt: Schema.String,
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
@@ -906,6 +908,9 @@ function normalizePersistedDraftThreads(
       }
       draftThreadsByThreadId[threadId as ThreadId] = {
         projectId: projectId as ProjectId,
+        ...(Schema.is(SkillScope)(candidateDraftThread.skillCreatorScope)
+          ? { skillCreatorScope: candidateDraftThread.skillCreatorScope }
+          : {}),
         createdAt:
           typeof createdAt === "string" && createdAt.length > 0
             ? createdAt

@@ -180,6 +180,7 @@
   "skillsManager_conflict": "Someone edited this skill while you were working. Review the latest file below and copy any changes you want into your draft. Saving your draft will replace this version. Discard draft to use the file as it is.",
   "skillsManager_continueDraft": "Continue with my draft",
   "skillsManager_createWithAgent": "Create with agent",
+  "skillsManager_resumeDraft": "Resume draft",
   "skillsManager_reviewSkill": "Review skill",
   "skillsManager_savedSkill": "Saved {{name}}",
   "skillsManager_creatorGlobal": "Help me create a reusable skill for this computer.",
