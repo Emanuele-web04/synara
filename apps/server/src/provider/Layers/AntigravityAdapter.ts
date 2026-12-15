@@ -153,7 +153,7 @@ import {
   elicitationResponseFromAnswers,
   isFormElicitationRequest,
 } from "../acp/AcpElicitationSupport.ts";
-import { makeSessionTeardownGate } from "../acp/SessionTeardownGate.ts";
+import { forkDetachedTeardown, makeSessionTeardownGate } from "../acp/SessionTeardownGate.ts";
 import { cancelTurnAndWait, promptNeedsTeardown } from "../acp/TurnCancellation.ts";
 import {
   parseAntigravityCliModelLabel,
@@ -433,9 +433,7 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
                 },
               });
             }).pipe(Effect.ensuring(completeTeardown));
-            // Scope.close interrupts fibers owned by this scope; a daemon runs
-            // the close so those fibers can start teardown without self-waiting.
-            yield* teardown.pipe(Effect.forkDetach, Effect.asVoid);
+            yield* forkDetachedTeardown(teardown);
           }
           if (options?.awaitTermination !== false) {
             yield* restore(Deferred.await(ctx.teardownComplete));

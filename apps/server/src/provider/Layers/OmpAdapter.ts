@@ -119,7 +119,7 @@ import {
   type OmpAccountBoundary,
   type OmpAcpRuntimeSettings,
 } from "../acp/OmpAcpSupport.ts";
-import { makeSessionTeardownGate } from "../acp/SessionTeardownGate.ts";
+import { forkDetachedTeardown, makeSessionTeardownGate } from "../acp/SessionTeardownGate.ts";
 import { cancelTurnAndWait, promptNeedsTeardown } from "../acp/TurnCancellation.ts";
 import {
   elicitationQuestionsFromRequest,
@@ -468,10 +468,7 @@ export function makeOmpAdapter(
               });
             }).pipe(Effect.ensuring(completeTeardown));
 
-            // Scope.close interrupts prompt/watchdog fibers owned by this scope.
-            // A daemon performs the close so those fibers can initiate teardown
-            // without waiting on their own termination.
-            yield* teardown.pipe(Effect.forkDetach, Effect.asVoid);
+            yield* forkDetachedTeardown(teardown);
           }
 
           if (options?.awaitTermination !== false) {

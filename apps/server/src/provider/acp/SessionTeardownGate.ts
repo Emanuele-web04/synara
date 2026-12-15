@@ -11,6 +11,14 @@ export interface SessionTeardownGate {
   ) => Effect.Effect<void>;
 }
 
+/**
+ * Closing a session scope interrupts the fibers it owns. Detached, so one of those fibers can
+ * start the teardown without waiting on its own termination.
+ */
+export const forkDetachedTeardown = <E, R>(
+  teardown: Effect.Effect<void, E, R>,
+): Effect.Effect<void, never, R> => teardown.pipe(Effect.forkDetach, Effect.asVoid);
+
 export function makeSessionTeardownGate(): SessionTeardownGate {
   const pendingByThreadId = new Map<ThreadId, Set<Deferred.Deferred<void>>>();
 
