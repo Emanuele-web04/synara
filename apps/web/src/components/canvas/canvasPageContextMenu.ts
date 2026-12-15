@@ -58,7 +58,6 @@ export async function showCanvasPageMenu(input: {
               separatorBefore: index === 0 && item.page.icon !== undefined,
             })),
           ]),
-          // A canvas keeps at least one page: the last one has no Delete.
           ...(pages.canDelete
             ? [
                 {

@@ -90,7 +90,6 @@ function useGreeting(date: Date): string {
         ? "onboarding:phoneGreetingAfternoon"
         : "onboarding:phoneGreetingEvening",
     {
-      // Starts a sentence, so capitalized in languages that write weekdays in lowercase.
       weekday: weekday.charAt(0).toUpperCase() + weekday.slice(1),
       date: GREETING_DATE_FORMAT.format(date),
     },

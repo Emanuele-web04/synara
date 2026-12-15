@@ -8,11 +8,6 @@ const RPC_CAPACITY_EXCEEDED_CODES = new Set<string>(WS_REQUEST_CAPACITY_EXCEEDED
 export const RPC_CAPACITY_RETRY_LIMIT = 12;
 export const MAX_UNARY_RPC_CAPACITY_RETRY_ATTEMPTS = RPC_CAPACITY_RETRY_LIMIT;
 export const DEFAULT_RPC_CAPACITY_RETRY_MS = WS_REQUEST_CAPACITY_RETRY_AFTER_MS;
-/**
- * Longest wait for a client-side request slot: the time budget the in-place
- * retry loop had before requests were queued, so capacity errors still surface
- * when they used to.
- */
 export const UNARY_RPC_CAPACITY_QUEUE_WAIT_MS =
   MAX_UNARY_RPC_CAPACITY_RETRY_ATTEMPTS * DEFAULT_RPC_CAPACITY_RETRY_MS;
 const DEFAULT_GENERIC_RETRY_LIMIT = 3;
@@ -43,10 +38,6 @@ export function getRpcCapacityRetryAfterMs(error: unknown): number {
     : DEFAULT_RPC_CAPACITY_RETRY_MS;
 }
 
-/**
- * Delay for a bounded in-place unary retry. Returns null when the error is not
- * a retryable capacity rejection or the attempt budget is exhausted.
- */
 export function getUnaryRpcCapacityRetryDelayMs(
   error: unknown,
   previousAttempts: number,
@@ -57,8 +48,7 @@ export function getUnaryRpcCapacityRetryDelayMs(
 }
 
 export function shouldRetryExpensiveRead(failureCount: number, error: unknown): boolean {
-  // Capacity rejections are already retried in-place by wsTransport.request().
-  // A second query-level budget would multiply into 13×13 admission probes.
+  // Capacity rejections are already retried in place by wsTransport.request(); a second query-level budget would multiply into 13x13 probes.
   if (isRetryableRpcCapacityExceededError(error)) return false;
   return failureCount < DEFAULT_GENERIC_RETRY_LIMIT;
 }
@@ -82,12 +72,7 @@ export const EXPENSIVE_READ_RETRY_OPTIONS: ExpensiveReadRetryFns = {
 
 export const MAX_EXPENSIVE_READ_ERROR_REFETCH_INTERVAL_MS = 10_000;
 
-/**
- * Error-only refetch so a saturated read recovers without waiting for another
- * file-change, window focus, or reconnect. Successful queries stay event-driven.
- * Back off from retryAfterMs so each tick does not immediately re-arm a full
- * unary capacity-retry loop.
- */
+/** Error-only refetch lets a saturated read recover without another event; back off from retryAfterMs so ticks do not re-arm a retry loop. */
 export function expensiveReadErrorRefetchInterval(query: {
   readonly state: { readonly error: unknown; readonly errorUpdateCount?: number };
 }): number | false {

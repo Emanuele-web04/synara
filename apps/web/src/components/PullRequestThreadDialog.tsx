@@ -40,7 +40,6 @@ type PullRequestThreadDialogProps = {
       }) => Promise<void> | void;
     }
   | {
-      /** Only associate the PR with the current thread; nothing is checked out. */
       mode: "link";
       onLink: (pullRequest: ResolvedPullRequest) => Promise<void> | void;
     }
@@ -48,8 +47,7 @@ type PullRequestThreadDialogProps = {
 
 export function PullRequestThreadDialog(props: PullRequestThreadDialogProps) {
   const { open, onOpenChange } = props;
-  // Mirrors the content's prepare-in-flight state so the close guard can live
-  // up here while all form state resets by unmounting below DialogPopup.
+  // Mirrors the content's prepare-in-flight state so the close guard lives here while form state resets by unmounting below DialogPopup.
   const [busy, setBusy] = useState(false);
   return (
     <Dialog

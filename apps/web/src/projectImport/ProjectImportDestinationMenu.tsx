@@ -21,7 +21,6 @@ import { projectImportAccountName } from "./logic";
 
 export function ProjectImportDestinationMenu(props: {
   readonly provider: ProjectImportProvider;
-  /** The account the conversations were found in comes first and is the default. */
   readonly destinations: readonly ProjectImportDestination[];
   readonly value: ProviderInstanceId;
   readonly onValueChange: (providerInstanceId: ProviderInstanceId) => void;
@@ -52,8 +51,6 @@ export function ProjectImportDestinationMenu(props: {
       >
         <span className="min-w-0 truncate">
           {t("workspace:projectImport_continuesWith", {
-            // The row above already names the provider; the account name is what
-            // tells the choices apart when the line is cut short.
             value0: chosen.accountLabel || nameOf(chosen),
           })}
         </span>

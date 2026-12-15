@@ -200,7 +200,6 @@ export function ShadowSection({ model }: { model: InspectorModel }) {
         <div className="flex flex-col gap-1.5">
           {shared.map((entry, index) => (
             <ShadowRow
-              // Shadows are positional, like the CSS list they come from.
               // oxlint-disable-next-line no-array-index-key
               key={index}
               model={model}
@@ -304,7 +303,6 @@ function ShadowRow({
   model: InspectorModel;
   shadow: Shadow;
   title: string;
-  /** Box shadows spread; drop-shadow filters and text shadows cannot. */
   spread: boolean;
   onPreview: (change: Partial<Shadow>) => void;
   onCommit: (change: Partial<Shadow>) => void;

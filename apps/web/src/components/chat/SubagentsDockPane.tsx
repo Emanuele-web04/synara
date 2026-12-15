@@ -31,7 +31,6 @@ import { useSubagentRunControls } from "./useSubagentRunControls";
 import { type SubagentParentRow, useThreadSubagentRoster } from "./useSubagentStripSource";
 import { useTranslation, t } from "~/i18n";
 
-// Done rows shown before "Show more"; active rows always render.
 const DONE_VISIBLE_LIMIT = 10;
 const SUMMARY_TOOLTIP_MAX_CHARS = 280;
 
@@ -78,8 +77,7 @@ function ActiveSubagentRow({
   const showStop = item.isActive;
   const actionCount = Number(showBackground) + Number(showStop);
 
-  // The actions overlay the first line instead of nesting inside the row (a button cannot
-  // contain a button); on hover the time gives way to a spacer that reserves their slot.
+  // The actions overlay the first line because a button cannot contain a button; on hover a spacer reserves their slot.
   return (
     <div className="group/subagent relative">
       <EnvironmentRow
@@ -296,10 +294,6 @@ export function SubagentsDockPane({
     roster.active.length > 0 ? 1_000 : 60_000,
   );
 
-  // A subagent opens in a split to the right of this chat, taking the list's
-  // place so the chat keeps its width; the Environment panel reopens the list.
-  // Anything else (the row back to the parent) replaces this chat: open the list
-  // in the destination's dock too so it stays beside the transcript.
   const openSubagentThread = useOpenSubagentThread({
     hostThreadId,
     splitViewId,

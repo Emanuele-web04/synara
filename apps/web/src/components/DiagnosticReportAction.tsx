@@ -19,9 +19,7 @@ export function DiagnosticReportAction({ id }: { id: string }) {
       try {
         next =
           (await window.desktopBridge?.betaDiagnostics?.getReportStatus?.(id)) ?? "unavailable";
-      } catch {
-        /* Do not replace the original failure with a diagnostics error. */
-      }
+      } catch {}
       if (disposed) return;
       setReport({ id, status: next });
       if (next === "queued") timer = setTimeout(() => void check(), 5_000);

@@ -57,8 +57,6 @@ import { observeTerminalWriteParsed } from "./terminalPerformance";
 const ENABLE_TERMINAL_WEBGL = true;
 const VISUAL_RESIZE_MIN_INTERVAL_MS = 64;
 const BACKEND_RESIZE_DEBOUNCE_MS = 120;
-// Linux hosts get tighter resize pacing and a leading-edge write path for small
-// interactive output; other platforms keep the timings above.
 const LINUX_VISUAL_RESIZE_MIN_INTERVAL_MS = 32;
 const LINUX_BACKEND_RESIZE_DEBOUNCE_MS = 60;
 const LINUX_LEADING_WRITE_BYTE_LIMIT = 4_096;
@@ -84,7 +82,6 @@ const TERMINAL_INACTIVE_CURSOR_STYLE: NonNullable<SynaraTerminalOptions["cursorI
   "bar";
 const TERMINAL_CURSOR_WIDTH = 1;
 
-// Once WebGL fails, skip it for subsequent terminals in this renderer process.
 let suggestedRendererType: "webgl" | "dom" | undefined;
 
 function terminalByteLength(data: string): number {
@@ -102,9 +99,7 @@ function acknowledgeParsedOutput(entry: TerminalRuntimeEntry, bytes: number): vo
     threadId: entry.threadId,
     terminalId: entry.terminalId,
     bytes,
-  }).catch(() => {
-    // Flow control is best-effort; reconnect/replay will recover from a missed ACK.
-  });
+  }).catch(() => {});
 }
 
 function setRuntimeStatus(
@@ -147,9 +142,7 @@ function scheduleFontSettleRefit(entry: TerminalRuntimeEntry): void {
   const fontSize = Number(entry.terminal.options.fontSize ?? 12);
   void waitForTerminalFontReady({ fontFamily, fontSize }).then(() => {
     if (entry.disposed) return;
-    // Rebuild the WebGL glyph atlas: the immediate refit may have cached glyphs in
-    // the fallback font while the requested font was still loading, and a plain
-    // refresh would keep redrawing those stale glyphs.
+    // Rebuild the WebGL glyph atlas: a refit during font loading may have cached fallback-font glyphs that refresh would keep.
     runTerminalResize(entry, { clearTextureAtlas: true, refresh: true });
   });
 }
@@ -170,8 +163,7 @@ function clearHiddenOutputBuffer(entry: TerminalRuntimeEntry): void {
 }
 
 function bufferHiddenOutput(entry: TerminalRuntimeEntry, data: string, byteLength: number): void {
-  // Always ACK immediately while hidden so backend PTY flow control never stalls
-  // a running command in a background thread.
+  // Always ACK immediately while hidden so PTY flow control never stalls a background command.
   acknowledgeParsedOutput(entry, byteLength);
   if (entry.needsSnapshotReconcileOnShow) {
     return;
@@ -217,8 +209,6 @@ function wakeHiddenEntryForDisplay(entry: TerminalRuntimeEntry): void {
   if (entry.needsSnapshotReconcileOnShow) {
     clearHiddenOutputBuffer(entry);
     if (entry.opened && !entry.hasHandledExit) {
-      // Keep `needsSnapshotReconcileOnShow` armed until a snapshot is actually
-      // replayed so a failed RPC or mid-flight output invalidation can retry.
       reconcileTerminalSnapshot(entry, { recoverHiddenGap: true });
     } else {
       entry.needsSnapshotReconcileOnShow = false;
@@ -253,12 +243,7 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
-// Fit xterm to its container, then clamp the result into the PTY contract bounds.
-// An ultrawide viewport at a small font can legitimately propose more than the
-// old 400-column cap, and a fit before fonts settle can momentarily report a
-// glitched (tiny char width -> huge column count) size. Forcing xterm back into
-// range keeps the open/resize payloads valid — so the terminal always opens —
-// and keeps the rendered grid consistent with what the backend PTY believes.
+// An ultrawide viewport or a fit before fonts settle can report cols outside PTY bounds; clamp so open/resize payloads stay valid.
 function fitTerminal(entry: TerminalRuntimeEntry): void {
   entry.fitAddon.fit();
   const cols = clamp(entry.terminal.cols, TERMINAL_MIN_COLS, TERMINAL_MAX_COLS);
@@ -358,10 +343,6 @@ function isLinuxTerminalHost(): boolean {
 
 function scheduleWrite(entry: TerminalRuntimeEntry, data: string, byteLength: number): void {
   const now = performance.now();
-  // Linux only: when nothing is queued and the channel has been quiet for a
-  // frame, feed small interactive output (keystroke echoes, prompt redraws)
-  // straight into xterm instead of waiting for the next animation frame.
-  // Anything queued keeps its order because the bypass requires an empty queue.
   if (
     entry.pendingWrites.length === 0 &&
     entry.writeRafHandle === null &&
@@ -896,8 +877,6 @@ function reconcileTerminalSnapshot(
       if (entry.disposed || !entry.opened || entry.snapshotReconcileRequestId !== requestId) {
         return;
       }
-      // Leave `needsSnapshotReconcileOnShow` intact on failure so a subsequent
-      // show/reconnect cycle retries snapshot recovery.
       setRuntimeStatus(entry, "error");
       writeSystemMessage(
         entry.terminal,
@@ -952,7 +931,6 @@ export function createRuntimeEntry(config: TerminalRuntimeConfig): TerminalRunti
     cursorInactiveStyle: TERMINAL_INACTIVE_CURSOR_STYLE,
     cursorWidth: TERMINAL_CURSOR_WIDTH,
     screenReaderMode: false,
-    // Off unless the theme background is see-through: transparency costs the renderer.
     allowTransparency: isTerminalBackgroundTranslucent(theme),
     vtExtensions: { kittyKeyboard: true },
     scrollbar: { showScrollbar: false },
@@ -966,9 +944,7 @@ export function createRuntimeEntry(config: TerminalRuntimeConfig): TerminalRunti
   terminal.unicode.activeVersion = "11";
   try {
     terminal.loadAddon(new LigaturesAddon());
-  } catch {
-    // Keep terminal startup resilient when the active font doesn't support ligatures.
-  }
+  } catch {}
   terminal.open(wrapper);
 
   const entry: TerminalRuntimeEntry = {
@@ -1296,7 +1272,6 @@ export function createRuntimeEntry(config: TerminalRuntimeConfig): TerminalRunti
         }
         entry.hasHandledExit = true;
         window.setTimeout(() => {
-          // A runtime disposed during this tick no longer owns the session.
           if (entry.disposed || !entry.hasHandledExit) {
             return;
           }
@@ -1313,8 +1288,7 @@ function scheduleAutomaticTerminalFocus(
   entry: TerminalRuntimeEntry,
   focusOwner = document.activeElement,
 ): void {
-  // Automatic activation must not bring a background window forward. Recheck
-  // after the frame too: the user may blur the window or choose another control.
+  // Automatic activation must not bring a background window forward; recheck after the frame since focus may change.
   if (!document.hasFocus() || hasOpenDismissibleOverlay(entry.container)) return;
   window.requestAnimationFrame(() => {
     if (
@@ -1400,9 +1374,7 @@ function openTerminal(entry: TerminalRuntimeEntry): void {
               }
               replaySnapshot(entry, nextSnapshot, () => setRuntimeStatus(entry, "ready"));
             })
-            .catch(() => {
-              // Best-effort recovery only; the original open already succeeded.
-            });
+            .catch(() => {});
         }, OPEN_SNAPSHOT_RECONCILE_DELAY_MS);
       }
       if (entry.viewState.autoFocus && windowHadFocusAtOpen) {
@@ -1489,8 +1461,6 @@ export function detachRuntimeFromContainer(entry: TerminalRuntimeEntry): void {
 export function disposeRuntimeEntry(entry: TerminalRuntimeEntry): void {
   detachRuntimeFromContainer(entry);
   entry.disposed = true;
-  // Closing a terminal should not synchronously paint queued output into a buffer
-  // that is about to be destroyed; acknowledge and drop it to keep close latency low.
   clearPendingWrites(entry);
   clearHiddenOutputBuffer(entry);
   entry.needsSnapshotReconcileOnShow = false;

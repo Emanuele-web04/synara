@@ -33,7 +33,6 @@ export function PairStep(props: {
   readonly onPaired: (deviceName: string) => void;
 }) {
   const { t } = useTranslation();
-  // The approval card is shared with Settings › Connections, which is not localized yet.
   const computerNoun = props.onMac ? "Mac" : "computer";
   const { state, loadError, refresh } = useRemoteHostState();
   const pairing = useDevicePairing({ createCode: true, state, loadError, onChanged: refresh });

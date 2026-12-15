@@ -10,7 +10,6 @@ import { useCanvasActivityStore, useCanvasPaneRequestStore } from "./canvasStore
 import { handleCanvasChanged } from "./canvasWorkCache";
 import { useDesignCanvasAccess } from "./designCanvasAccess";
 
-/** Agents cannot lay out HTML on the server; this window renders (or measures) and answers. */
 async function answerRender(event: Extract<CanvasStreamEvent, { type: "render" }>) {
   const api = ensureNativeApi();
   try {
@@ -30,10 +29,6 @@ async function answerRender(event: Extract<CanvasStreamEvent, { type: "render" }
   }
 }
 
-/**
- * Whether this host serves canvases; subscribing is the event bridge's job alone. `locked`:
- * the host has the canvas but refuses it without Synara Pro (show the locked view).
- */
 export function useCanvasLibrary() {
   const access = useDesignCanvasAccess();
   const [capabilities, setCapabilities] = useState(readWsServerCapabilities);
@@ -50,17 +45,10 @@ export function useCanvasLibrary() {
   };
 }
 
-/**
- * The app's one canvas subscription, mounted at the root (each workspace frame has its own
- * transport and QueryClient): it patches cached works, records agent activity (and the canvas
- * pane it asks for beside the chat) and answers agent screenshot requests whenever Synara is
- * open.
- */
 export function CanvasEventBridge() {
   const client = useQueryClient();
   const { supported, locked } = useCanvasLibrary();
   useEffect(() => {
-    // Without Pro nothing subscribes, and a pane an agent asked for earlier never opens.
     if (locked) useCanvasPaneRequestStore.getState().take();
     if (!supported) return;
     return ensureNativeApi().canvas.onEvent((event) => {

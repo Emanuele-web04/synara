@@ -27,7 +27,6 @@ export function subscribeWsTurnSettlements(listener: () => void): () => void {
   };
 }
 
-/** Retains pending UI state across navigation until the original send has a verdict. */
 export function trackWsTurnSettlement(threadId: ThreadId): () => void {
   const token = Symbol();
   const notify = () => {
@@ -35,9 +34,7 @@ export function trackWsTurnSettlement(threadId: ThreadId): () => void {
     for (const listener of settlementListeners) {
       try {
         listener();
-      } catch {
-        // UI listeners must not turn an uncertain send into a reported failure.
-      }
+      } catch {}
     }
   };
   turnSettlements.set(token, threadId);
@@ -55,7 +52,6 @@ export interface WsCompatibilityIssueEventDetail {
   issue: WsCompatibilityError | null;
 }
 
-// Emits a browser-local event without leaking transport internals into UI code.
 export function emitWsTransportState(state: WsTransportState): void {
   latestTransportState = state;
   if (
@@ -73,7 +69,6 @@ export function emitWsTransportState(state: WsTransportState): void {
   );
 }
 
-// Subscribes to the shared transport state event. Returns an idempotent cleanup.
 export function addWsTransportStateListener(
   listener: (state: WsTransportState) => void,
   options?: { readonly replayCurrent?: boolean },

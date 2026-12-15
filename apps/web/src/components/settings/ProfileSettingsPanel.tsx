@@ -68,9 +68,6 @@ export function ProfileSettingsPanel() {
   const coreQuery = useQuery(serverProfileStatsQueryOptions());
   const tokenQuery = useQuery(serverProfileTokenStatsQueryOptions());
   const { me, profileSyncEnabled } = useAccount();
-  // Account-first for signed-in users: the synced cross-device view is the
-  // primary one; the device view is the drill-down. Signed out there is no
-  // account, so the state is moot (the render below pins "device").
   const [scope, setScope] = useState<StatsScope>("account");
 
   if (coreQuery.isPending) {
@@ -95,7 +92,6 @@ export function ProfileSettingsPanel() {
       tokenStats={tokenQuery.data ?? null}
       tokensPending={tokenQuery.isPending}
       userId={me?.id ?? null}
-      // Signed out: no toggle, the device view is the whole panel.
       scope={profileSyncEnabled && me ? scope : "device"}
       onScopeChange={profileSyncEnabled && me ? setScope : null}
     />
@@ -122,9 +118,7 @@ function ProfileContent({
   const [shareOpen, setShareOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
 
-  // Hoisted above AccountStatsBody so the share card can render the SAME
-  // scope the panel shows: with Account selected, the exported card must
-  // carry the account-wide numbers, not this device's.
+  // Hoisted so the share card renders the same scope the panel shows; Account scope must export account-wide numbers.
   const usageQuery = useQuery(
     accountUsageSummaryQueryOptions({ userId, enabled: scope === "account" }),
   );
@@ -132,8 +126,6 @@ function ProfileContent({
     scope === "account" && usageQuery.data
       ? selectAccountUsageView(usageQuery.data, localDayKey())
       : null;
-  // Null exactly while the Account scope's data hasn't loaded — the Share
-  // button waits rather than silently exporting This-device numbers.
   const cardStats =
     scope === "account"
       ? accountView
@@ -278,7 +270,6 @@ function DeviceStatsBody({
 }) {
   const { t, formatLocale } = useTranslation();
 
-  // Tokens/day when available, prompts/day otherwise — shared with ShareCard.
   const heatmap = selectProfileHeatmap(stats, tokenStats);
   const topProvider = selectProfileTopProvider(stats, tokenStats);
   const modelUsage = selectProfileModelUsage(stats, tokenStats);
@@ -393,7 +384,6 @@ function AccountStatsBody({
   usageQuery,
   view,
 }: {
-  // Owned by ProfileContent so the share card can reuse the same answer.
   usageQuery: UseQueryResult<UsageSummary>;
   view: AccountUsageView | null;
 }) {
@@ -431,8 +421,6 @@ function AccountStatsBody({
       <HeatmapSection pending={false} cells={view.heatmap.cells} unit={view.heatmap.unit} />
 
       <div className="grid gap-x-12 gap-y-7 md:grid-cols-2">
-        {/* Most-worked project and provider quota are device-only (content/plan
-            data never syncs), so those rows don't exist on the Account view. */}
         <InsightsSection
           rows={[
             {

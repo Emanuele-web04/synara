@@ -207,9 +207,7 @@ export function useSidebarProjectRunController(input: {
             try {
               const { servers } = await api.projects.listDevServers();
               useProjectRunStore.getState().replaceAll(servers);
-            } catch {
-              // The dev-server event stream remains the final reconciliation path.
-            }
+            } catch {}
             toastManager.add({
               type: "error",
               title: t("workspace:toast_failedToStopRun"),

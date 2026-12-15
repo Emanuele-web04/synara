@@ -35,7 +35,6 @@ const USD = new Intl.NumberFormat(undefined, {
 
 const RANGES: ReadonlyArray<UsageAnalyticsRange> = ["7d", "30d", "90d", "1y"];
 
-/** The server request for a window: it includes the period before, when fetched. */
 function analyticsRequest(window: UsageAnalyticsWindow, scope: StatsUsageAnalyticsScope) {
   return {
     from: (window.previousFrom ?? window.from).toISOString(),
@@ -116,15 +115,12 @@ export function UsageAnalyticsPanel({
   const [scope, setScope] = useState<StatsUsageAnalyticsScope>(initialScope);
   const deviceScope = usageAnalyticsDeviceScopeLabels();
   const todayKey = localDayKey(new Date());
-  // Recomputed once a day so the query keys stay stable within a day.
   const windows = useMemo(() => {
     const noon = new Date(`${todayKey}T12:00:00`);
     return new Map(RANGES.map((option) => [option, usageAnalyticsWindow(option, noon)]));
   }, [todayKey]);
   const window = windows.get(range) ?? usageAnalyticsWindow(range, new Date());
   const query = useQuery(serverUsageAnalyticsQueryOptions(analyticsRequest(window, scope)));
-  // While a new period loads, the previous result stays on screen with its own
-  // window, so its numbers are never laid over the new period's days.
   const data = query.data;
   const dataWindow = useMemo(() => {
     if (!data) return window;
@@ -237,7 +233,6 @@ function UsageAnalyticsBody(props: {
     metric === "cost" ? amount.costUsd : amount.tokens;
   const total = valueOf(view.totals);
   const providers = view.providers.filter((provider) => valueOf(provider) > 0);
-  // In Cost, a provider whose tokens have no API price stays listed, marked as such.
   const unpricedProviders =
     metric === "cost"
       ? view.providers.filter(
@@ -299,7 +294,6 @@ function UsageAnalyticsBody(props: {
       })
     : null;
   const originTotal = view.origins.user + view.origins.automation + view.origins.agent;
-  // Ranked by the metric on screen, so "Cost" shows the most expensive first.
   const byMetric = <T extends { tokens: number; costUsd: number }>(left: T, right: T) =>
     valueOf(right) - valueOf(left) || right.tokens - left.tokens;
   const models = view.models.toSorted(byMetric);
@@ -308,8 +302,6 @@ function UsageAnalyticsBody(props: {
   const projectTotal = projects.reduce((sum, project) => sum + valueOf(project), 0);
 
   return (
-    // Layout follows the settings column, not the window: the sidebar takes a
-    // varying share of the window.
     <div className="@container flex flex-col gap-12">
       <section className="flex flex-col gap-6">
         <div className="flex flex-col gap-8 @3xl:flex-row @3xl:gap-10">
@@ -322,8 +314,7 @@ function UsageAnalyticsBody(props: {
             </span>
             <ChangeLabel
               change={
-                // Claude Code deletes old session files, so an earlier period on
-                // this Mac can look emptier than it was.
+                // Claude Code deletes old session files, so an earlier period on this Mac can look emptier than it was.
                 view.scope === "mac"
                   ? null
                   : percentChange(total, view.previous ? valueOf(view.previous) : null)

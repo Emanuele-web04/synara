@@ -1,5 +1,3 @@
-// Composer sends outlive route changes, including worktree preparation. Keep
-// ownership by thread until the whole attempt settles, with no time-based expiry.
 import type { ThreadId } from "@synara/contracts";
 
 const sendsByThreadId = new Map<ThreadId, Promise<boolean>>();

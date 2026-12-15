@@ -14,19 +14,9 @@ export interface ProfileIdentityDraft {
   readonly avatarColor: string;
   readonly accentColor?: string | null;
   readonly avatarImage: string | null;
-  /** Public-page visibility; only meaningful when signed in with a profile. */
   readonly isPublic?: boolean;
-  /**
-   * Switches the account avatar to the provider picture or the initials
-   * placeholder. Only meaningful when signed in; "uploaded" is never sent
-   * here — uploads go through {@link useProfileIdentity}'s `uploadAvatarPhoto`,
-   * which is the only path that can claim it.
-   */
+  /** "uploaded" is never sent here; uploads go through uploadAvatarPhoto, the only path that can claim it. */
   readonly avatarSource?: UpdatableAvatarSource;
-  /**
-   * The published social usernames, replacing the whole set (empty clears it).
-   * Only meaningful when signed in; absent leaves the stored links alone.
-   */
   readonly socialLinks?: SocialLinks;
 }
 
@@ -37,15 +27,10 @@ export function useProfileIdentity(defaults: { name: string; handle: string }) {
   const { color: localColor, setColor } = useProfileAvatarColor();
   const { image: localImage, setImage } = useProfileAvatarImage();
 
-  // Presentation follows the signed-in identity, just like the sidebar. The
-  // capability controls editing, never a second machine-local identity.
   const me = account.me;
   const savedProfile = me?.profile ?? null;
   const accountProfile: AccountProfile | null = account.profileSyncEnabled ? savedProfile : null;
-  // Editing is available to a machine-local identity (the server said there is
-  // no account session) or to an account with profile sync. A read that has
-  // not answered is neither: treating it as "signed out" would let an edit
-  // land locally and be shadowed a moment later.
+  // An unanswered read is not "signed out": treating it so would let an edit land locally and be shadowed later.
   const canEdit = account.signedOut || (me !== null && account.profileSyncEnabled);
   const name = savedProfile?.displayName ?? me?.name ?? localName;
   // Placeholder-avatar initials from the RESOLVED name — the account display
@@ -56,11 +41,7 @@ export function useProfileIdentity(defaults: { name: string; handle: string }) {
   const initials = deriveInitials(name);
   const handle = savedProfile ? `@${savedProfile.handle}` : localHandle;
   const avatarColor = savedProfile?.avatarColor ?? localColor;
-  // Signed in, every avatar render uses the account's resolved URL (uploaded
-  // object, cached sso picture, or null for the placeholder); the localStorage
-  // photo is only ever the signed-out avatar. Read from the signed-in account
-  // itself, not the capability-gated `me`: the sidebar shows this same picture
-  // ungated, and the two must never disagree about who is signed in.
+  // Signed in, read the account itself, not capability-gated `me`, so this avatar and the sidebar's never disagree.
   const signedInMe = account.me;
   const avatarImage = signedInMe
     ? signedInMe.profile
@@ -69,13 +50,6 @@ export function useProfileIdentity(defaults: { name: string; handle: string }) {
     : localImage;
   const ssoImage = me?.image ?? null;
 
-  /**
-   * Commits an edit. Signed in: write through the account first (the handle is
-   * guarded by the previous handle), then mirror
-   * name/handle/color into localStorage as the offline cache — never the
-   * photo, which is account state. Signed out: localStorage only. Rejects
-   * when the account write fails, leaving the local cache untouched.
-   */
   const save = async (next: ProfileIdentityDraft): Promise<void> => {
     if (!canEdit) {
       throw new Error(
@@ -89,35 +63,23 @@ export function useProfileIdentity(defaults: { name: string; handle: string }) {
       await account.updateProfile.mutateAsync({
         handle: next.handle.replace(/^@/, ""),
         previousHandle: accountProfile.handle,
-        // The contract requires a non-empty display name; clearing the field
-        // means "keep what I had", matching the local hook's default fallback.
         displayName: next.name.trim().length > 0 ? next.name.trim() : name,
         avatarColor: next.avatarColor,
         ...(next.accentColor !== undefined ? { accentColor: next.accentColor } : {}),
         ...(next.isPublic !== undefined ? { public: next.isPublic } : {}),
         ...(next.avatarSource !== undefined ? { avatarSource: next.avatarSource } : {}),
         ...(next.socialLinks !== undefined ? { socialLinks: next.socialLinks } : {}),
-        // Every save refreshes the stored offset so the PUBLIC profile
-        // buckets days/hours in the owner's current timezone.
         utcOffsetMinutes: -new Date().getTimezoneOffset(),
       });
     }
     setName(next.name);
     setHandle(next.handle);
     setColor(next.avatarColor);
-    // The stored photo belongs to the signed-out identity; a signed-in save
-    // must not overwrite or clear it.
     if (!accountProfile) {
       setImage(next.avatarImage);
     }
   };
 
-  /**
-   * Uploads a compressed avatar (a `compressAvatarImage` data URL) to the
-   * account, which stores it and flips the avatar source to "uploaded". The
-   * refreshed `me` lands in the status cache, so every avatar render updates
-   * on resolution. Signed-in only — the signed-out photo stays local.
-   */
   const uploadAvatarPhoto = async (dataUrl: string): Promise<void> => {
     const { bytes, contentType } = avatarDataUrlToUpload(dataUrl);
     await account.uploadAvatar.mutateAsync({ bytes, contentType });
@@ -134,7 +96,6 @@ export function useProfileIdentity(defaults: { name: string; handle: string }) {
     avatarColor,
     avatarImage,
     ssoImage,
-    /** Non-null exactly when the identity is account-backed. */
     accountProfile,
     publicProfileAvailable: me?.publicProfileAvailable,
     canEdit,

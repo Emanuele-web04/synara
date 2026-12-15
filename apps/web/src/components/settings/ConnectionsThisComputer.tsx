@@ -51,8 +51,7 @@ function showAccountActionError(title: string, cause: unknown) {
   });
 }
 
-// Kept at module scope: a `throw` inside a component's try/catch makes React
-// Compiler skip the whole component.
+// A throw inside a component's try/catch makes React Compiler skip the whole component, so keep it at module scope.
 async function revokeAccountSessions(deviceId: AccountDevice["id"]) {
   const result = await readHostsApi()?.remoteAccess?.({
     operation: "revoke-account-sessions",
@@ -63,7 +62,6 @@ async function revokeAccountSessions(deviceId: AccountDevice["id"]) {
   return result;
 }
 
-/** Rendered only when signed in with remote connections available. */
 export function ConnectionsThisComputer({
   computerNoun,
   onRefreshBilling,

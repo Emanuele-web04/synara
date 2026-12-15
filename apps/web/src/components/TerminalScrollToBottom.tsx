@@ -12,8 +12,7 @@ interface TerminalScrollToBottomProps {
 export function TerminalScrollToBottom({ terminal }: TerminalScrollToBottomProps) {
   const { t } = useTranslation();
 
-  // Keyed by terminal: swapping terminals derives back to hidden in the same
-  // render (no state-resetting effect); the rAF check re-evaluates right after.
+  // Keyed by terminal so swapping terminals derives back to hidden in the same render, with no state-resetting effect.
   const [visibility, setVisibility] = useState<{
     terminal: Terminal;
     visible: boolean;

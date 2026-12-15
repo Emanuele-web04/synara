@@ -73,11 +73,7 @@ interface Input {
   queryClient: QueryClient;
 }
 
-/**
- * Reads the checkout's current branch straight from Git. Git status would also
- * look up the branch's pull request on GitHub, which costs a second or more per
- * send while nothing is on screen yet.
- */
+/** Read the branch straight from Git: git status also looks up the PR on GitHub, costing a second or more per send. */
 async function fetchCheckoutBranch(queryClient: QueryClient, cwd: string): Promise<string | null> {
   const { branches } = await queryClient.fetchQuery({
     ...gitBranchesQueryOptions(cwd),
@@ -146,11 +142,8 @@ export async function prepareChatSendWorkspace({
       titleSeed = GENERIC_CHAT_THREAD_TITLE;
     }
   }
-  // Keep the optimistic label short while the server asks Codex for a better summary.
   const title = buildPromptThreadTitleFallback(titleSeed);
   const currentStoreState = useStore.getState();
-  // Keep an optimistically selected Space across the command/snapshot race. The server
-  // validates this best-effort target and degrades genuinely stale/deleted ids to Void.
   const activeSpaceIdForSend = readActiveSpaceId();
   const firstSendDefaultModelSelection = buildModelSelection(
     selectedModelSelectionForSend.provider,
@@ -170,8 +163,6 @@ export async function prepareChatSendWorkspace({
     isHomeChatContainer,
     isGroupContainer,
     projects: currentStoreState.projects,
-    // Group reference folders change the thread cwd without moving the chat out of
-    // the managed group project. Home-chat folder selection keeps its project routing.
     selectedWorkspaceRoot: isHomeChatContainer ? (resolvedThreadWorktreePath ?? null) : null,
     title,
     titleSeed,
@@ -219,10 +210,7 @@ export async function prepareChatSendWorkspace({
     if (firstSendTarget.kind === "create-project") {
       const projectId = newProjectId();
       const createdAt = firstSendCreatedAt.toISOString();
-      // Managed chat rows stay global; a folder mention creates an ordinary project and
-      // should inherit the Space where the first send originated. Resolved before the
-      // `try`: a value block inside a try body makes React Compiler bail out on the whole
-      // component.
+      // Resolved before the `try`: a value block inside a try body makes React Compiler bail out on the whole component.
       const createProjectSpaceFields =
         firstSendTarget.creation.kind === "project" ? { spaceId: activeSpaceIdForSend } : {};
       try {
@@ -250,7 +238,6 @@ export async function prepareChatSendWorkspace({
           throw error;
         }
 
-        // If the server already knows this workspace root, reuse that project and continue.
         const { snapshot, project: recoveredProject } =
           await waitForRecoverableProjectForDuplicateCreate({
             message: description,
@@ -294,13 +281,9 @@ export async function prepareChatSendWorkspace({
   const shouldCreateWorktree =
     isFirstMessage && nextThreadEnvMode === "worktree" && !nextThreadWorktreePath;
   if (shouldCreateWorktree) {
-    // The picker can lag behind a checkout change, or show the selected ref before
-    // branches load. Only a fresh read can tell us whether to copy the source edits.
     try {
       worktreeSourceBranch = await fetchCheckoutBranch(queryClient, targetProjectCwdForSend);
     } catch {
-      // The selected ref may be the checkout's current branch. Keep the draft
-      // until we know whether its changes belong in the new worktree.
       setStoreThreadError(
         threadIdForSend,
         "Unable to determine the current branch. Try again before sending.",
@@ -310,9 +293,6 @@ export async function prepareChatSendWorkspace({
     nextThreadBranch ??= worktreeSourceBranch;
   }
 
-  // A settled local thread keeps its historical branch until the user resumes it, so the
-  // composer can explain the branch change. Re-read the branch before sending because the
-  // cached branch query may still be loading or may lag behind an out-of-band checkout.
   if (shouldResumeSettledLocalThread) {
     if (!gitBranchSourceCwd) {
       setStoreThreadError(threadIdForSend, "Unable to determine the current branch.");

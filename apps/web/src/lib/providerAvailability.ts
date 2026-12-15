@@ -110,12 +110,8 @@ export function providerStatusesByInstance(
   return new Map(statuses.map((status) => [providerStatusInstanceKey(status), status]));
 }
 
-// Advisory warnings the health layer marks available (Pi bundled SDK, Cursor
-// model-discovery warnings, unconfirmed custom binaries) stay sendable; only
-// unavailable or unauthenticated statuses block sends.
 export function isProviderUsable(status: ServerProviderStatus | null | undefined): boolean {
   if (!status) {
-    // Missing status means the health check has not confirmed an installed provider yet.
     return false;
   }
   return status.enabled !== false && status.available && status.authStatus !== "unauthenticated";
@@ -226,8 +222,7 @@ export function resolveAvailableProviderPreference(input: {
             status.enabled !== false && status.available && providerForStatus(status) !== null,
         );
 
-  // Verified-sign-in providers first: an unknown-auth CLI may still hard-fail at
-  // session start, so it is only a fallback when nothing authenticated exists.
+  // An unknown-auth CLI may still hard-fail at session start, so it is only a fallback when nothing authenticated exists.
   const preferredInstalled =
     installed.find((status) => status.authStatus === "authenticated") ??
     installed.find((status) => status.authStatus !== "unauthenticated") ??
@@ -237,12 +232,6 @@ export function resolveAvailableProviderPreference(input: {
   );
 }
 
-/**
- * Provider an unsent composer sends with: the thread's explicit pick wins (availability
- * is validated at send time); otherwise the thread/project default, else the app default,
- * swapped for the first usable provider when that one is unavailable. Shared by the
- * composer and every surface that labels a draft by provider (e.g. its open-thread tab).
- */
 export function resolveUnsentComposerProvider(input: {
   readonly explicitProvider: ProviderKind | null;
   readonly threadProvider: ProviderKind | null;
@@ -267,10 +256,7 @@ export interface VoiceTranscriptionTarget {
   readonly status: ServerProviderStatus;
 }
 
-// Voice always uses a Codex ChatGPT session. Prefer the actively selected Codex
-// account when it advertises voice, otherwise choose a usable configured account
-// by identity (default first, then stable instance id). Status-only identities are
-// deliberately ignored because they can outlive a removed or disabled account.
+// Status-only identities are ignored because they can outlive a removed or disabled account.
 export function resolveVoiceTranscriptionTarget(input: {
   readonly statuses: readonly ServerProviderStatus[];
   readonly providerInstances: ReadonlyArray<{
@@ -343,7 +329,6 @@ function shouldRefreshBeforeBlocking(status: ServerProviderStatus | null): boole
   return !status || !status.available || status.authStatus === "unauthenticated";
 }
 
-// Re-check a blocked provider once before surfacing stale install/auth state to the user.
 export async function resolveProviderSendAvailabilityWithRefresh(input: {
   readonly provider: ProviderKind;
   readonly instanceId?: ProviderInstanceId | null | undefined;

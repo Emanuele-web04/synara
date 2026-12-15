@@ -5,7 +5,6 @@ interface HorizontalSpan {
 
 const VISIBILITY_TOLERANCE_PX = 1;
 
-/** Indexes of the tabs that are not wholly inside the strip's visible span. */
 export function findHiddenSurfaceTabIndexes(
   strip: HorizontalSpan,
   tabs: readonly HorizontalSpan[],

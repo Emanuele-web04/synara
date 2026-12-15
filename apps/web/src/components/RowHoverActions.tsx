@@ -2,7 +2,6 @@ import type { ComponentProps } from "react";
 import { cn } from "~/lib/utils";
 import { hoverRevealShowClassName, type HoverActionsGroup } from "~/rowHoverReveal";
 
-/** The row needs `relative` and the matching `group/<row>` marker. */
 export function RowHoverActions({
   group,
   className,

@@ -1,15 +1,3 @@
-// SynMate's one approval card, wherever a request waits on the user: at the end of a
-// mate's chat (`chat`), inside a task card that waits for it (`task`), and over the
-// composer of a task's own thread in the right pane (`panel`). It asks in plain words
-// ("Frontend QA wants to run:"), shows the command as a person would type it (its
-// shell wrapper and working-directory noise gone; the raw line on hover), or Synara's
-// own approval detail for a file or a tool, then Approve, Decline (red words on a
-// neutral outline) and "Always allow ▾" (for the mate, as its rule, and for this
-// session) as capsules; "× Cancel turn" in its head, and "1/3" when more wait.
-// Answered (`answer`), it settles as HoloBot's ChoiceCard does: dimmed, the question
-// and command kept, the answer given with a check ("✕ Declined" or "✕ Turn
-// cancelled" for a refusal).
-
 import type { ApprovalRequestId, ProviderApprovalDecision, ThreadId } from "@synara/contracts";
 import { pendingRequestInstanceKey } from "@synara/shared/threadSummary";
 import { useRef } from "react";
@@ -58,11 +46,9 @@ export function ApprovalCard({
 }: {
   readonly approval: PendingApproval;
   readonly place: ApprovalPlace;
-  /** Who asks (the mate's name): "<asker> wants to run:". Without one, Synara's question. */
   readonly asker?: string | null | undefined;
   readonly pendingCount?: number | undefined;
   readonly responding?: boolean | undefined;
-  /** Answers a waiting request; absent once it is answered. */
   readonly onRespond?: ApprovalRespond | undefined;
   readonly threadId?: ThreadId | null | undefined;
   readonly answer?: ProviderApprovalDecision | null | undefined;
@@ -138,19 +124,12 @@ export function ApprovalCard({
   );
 }
 
-/** A declined request or a cancelled turn settles with a cross, not a check. */
 function isRefusal(answer: ProviderApprovalDecision): boolean {
   return answer === "decline" || answer === "cancel";
 }
 
 const NO_ANSWER: ApprovalRespond = () => Promise.reject(new Error("Already answered."));
 
-/**
- * How a waiting request is answered: once per request attempt (a key and a click can race),
- * a failed send making it answerable again; "For <mate>" keeps the command as the mate's rule
- * first, so a refused rule leaves the card open. An answered card (no `onRespond`) offers
- * nothing.
- */
 function useApprovalAnswers(
   approval: PendingApproval,
   responding: boolean,

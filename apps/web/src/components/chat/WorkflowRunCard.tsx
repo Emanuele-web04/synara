@@ -271,7 +271,6 @@ export function WorkflowRunCard({
 }: WorkflowRunCardProps) {
   const { t } = useTranslation();
 
-  // Keep elapsed-time ticks local to the card instead of rerendering ChatView.
   const nowMs = useNowMs(!workflowRun.settled);
   const { copyToClipboard, isCopied } = useCopyToClipboard();
   const [filterPhaseTitle, setFilterPhaseTitle] = useState<string | null>(null);
@@ -315,9 +314,6 @@ export function WorkflowRunCard({
     phase,
     agents: workflowRun.agents.filter((agent) => agent.phase === phase.title),
   }));
-  // A single phase carries no navigation value: skip the pills and captions
-  // and list every agent flat. With several phases everything stays visible,
-  // grouped under small captions, and the pills act as optional filters.
   const showPhasePills = (phaseGroups?.length ?? 0) > 1;
   const selectedPhaseTitle =
     filterPhaseTitle !== null && phaseGroups?.some(({ phase }) => phase.title === filterPhaseTitle)

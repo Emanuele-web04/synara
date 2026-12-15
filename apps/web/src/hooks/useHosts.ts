@@ -13,27 +13,11 @@ import {
   sessionsQueryOptions,
 } from "~/lib/hosts/queries";
 
-/**
- * The host directory and the owner's controls over it.
- *
- * `enabled` is the signed-in gate: every route behind this needs an account
- * token the server holds, so a signed-out app must not fire the queries at all
- * (they would fail with an auth error and render as a broken pane rather than
- * the honest "sign in to use hosts").
- */
 export function useHosts(input: { enabled: boolean }) {
   const queryClient = useQueryClient();
   const hostsQuery = useQuery(hostsQueryOptions({ enabled: input.enabled }));
   const enrollmentQuery = useQuery(remoteHostEnrollmentQueryOptions({ enabled: input.enabled }));
 
-  /**
-   * The single sharing switch (ADR 0002): off means only the owner sees the
-   * host, on means the whole workspace can see AND use it. Owner-only, and
-   * checked here as well as server-side — an org member's toggle would 403,
-   * and a control that visibly moves before failing is worse than one that
-   * was never offered. Writing either value also records the owner's consent
-   * answer, so declining the sharing prompt uses the same mutation.
-   */
   const setDiscoverable = useMutation({
     mutationFn: async (variables: { hostId: string; discoverable: boolean }) => {
       const hosts = ensureHostsApi();
@@ -42,11 +26,6 @@ export function useHosts(input: { enabled: boolean }) {
     onSettled: () => invalidateRemoteHosts(queryClient),
   });
 
-  /**
-   * Sign-out's counterpart for the bundled host (ADR 0015): the public key
-   * leaves the directory and other devices' sessions to it die. The app keeps
-   * working fully locally, which is what makes this safe to offer.
-   */
   const unlinkLocalHost = useMutation({
     mutationFn: async () => {
       const hosts = ensureHostsApi();
@@ -70,12 +49,6 @@ export function useDevices(input: { enabled: boolean }) {
   const queryClient = useQueryClient();
   const devicesQuery = useQuery(devicesQueryOptions({ enabled: input.enabled }));
 
-  /**
-   * Revocation is account-wide by construction: the API refuses the device key
-   * from here on and push-revokes its live sessions on every host (ADR 0013).
-   * The confirmation copy has to say that plainly — "remove device" reads
-   * local, and it is not.
-   */
   const revokeDevice = useMutation({
     mutationFn: async (variables: { deviceId: string }) => {
       const hosts = ensureHostsApi();
@@ -108,11 +81,7 @@ export function useHostSessions(input: { enabled: boolean }) {
   } as const;
 }
 
-/**
- * Outbound sessions this shell holds to other hosts, and the two things you
- * do with them. `connect` is idempotent on the server: a second call for an
- * open host returns the existing session rather than dialing again.
- */
+/** connect is idempotent on the server: a second call for an open host returns the existing session. */
 export function useHostConnections(input: { enabled: boolean }) {
   const queryClient = useQueryClient();
   const connectionsQuery = useQuery(connectionsQueryOptions({ enabled: input.enabled }));

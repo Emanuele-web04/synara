@@ -210,7 +210,6 @@ export function useRecentViewSwitcher(input: UseRecentViewSwitcherInput) {
     prewarmThreadDetails(recentThreadIds);
   }, [prewarmThreadDetails, recentThreadIds]);
 
-  // Reads the latest availability without re-running the one-shot prune effect.
   const pruneUnavailableRecentViews = useEffectEvent(() => {
     pruneRecentViewsStore(buildRecentViewAvailability());
   });

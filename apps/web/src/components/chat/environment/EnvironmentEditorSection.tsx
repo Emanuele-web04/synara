@@ -24,7 +24,6 @@ export function EnvironmentEditorSection({
   keybindings: ResolvedKeybindingsConfig;
   availableEditors: ReadonlyArray<EditorId>;
   openInTarget: string | null;
-  /** Open the in-app editor workspace view; omitted on surfaces that can't host it. */
   onOpenEditorView?: () => void;
 }) {
   const { t } = useTranslation();
@@ -36,8 +35,6 @@ export function EnvironmentEditorSection({
       openInTarget,
     });
 
-  // Render the section whenever there is at least one entry to show — the in-app
-  // editor view, an external editor, or both.
   if (options.length === 0 && !onOpenEditorView) {
     return null;
   }

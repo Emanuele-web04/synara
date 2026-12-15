@@ -1,10 +1,5 @@
 import type { MouseEvent } from "react";
 
-/**
- * Browser-style successor for a closed tab: the tab that slides into the closed slot (its
- * right neighbor), or the new last tab when the closed one was last. `remaining` is the
- * list after removal and `removedIndex` the closed tab's index before it.
- */
 export function resolveTabAfterClose<T>(remaining: readonly T[], removedIndex: number): T | null {
   if (remaining.length === 0) {
     return null;
@@ -26,7 +21,6 @@ export function scrollTabIntoView(strip: HTMLElement, tab: HTMLElement): void {
   }
 }
 
-/** Closes a tab on middle click. Spread onto the tab element; empty when it cannot close. */
 export function middleClickCloseHandlers(onClose: (() => void) | undefined) {
   if (!onClose) return {};
   return {

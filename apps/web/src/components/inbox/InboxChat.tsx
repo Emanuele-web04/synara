@@ -40,7 +40,6 @@ import {
   type InboxWaitingView,
 } from "./InboxChatView";
 
-/** While the page is in front of the user, every computer's messages count as read. */
 function useReadWhileOpen(
   localUnread: number,
   remote: readonly { readonly session: WorkspaceSession; readonly unreadCount: number }[],
@@ -88,7 +87,6 @@ export default function InboxChat() {
   const nowMs = useNowMs(true, 15_000);
   useChatRecapsLiveSync();
   const status = useChatRecapsStore((store) => store.status);
-  // A Stable host that asks for Synara Alto has no Inbox chat: the Inbox page instead.
   useEffect(() => {
     if (status === "subscription_required" || status === "sign_in_required")
       void navigate({ to: "/inbox", replace: true });
@@ -192,7 +190,6 @@ export default function InboxChat() {
       recap: row.recap.recap,
       at: row.recap.createdAt,
       unread: row.recap.readAt === null,
-      // A recap from a computer on an older build has neither.
       filesChanged: row.recap.filesChanged ?? null,
       durationMs: row.recap.durationMs ?? null,
     };

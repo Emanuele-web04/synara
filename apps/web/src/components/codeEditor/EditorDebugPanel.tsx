@@ -337,7 +337,6 @@ export function EditorDebugPanel({
   const handleListKeyDown = useExplorerListNavigation();
   const paused = state.phase === "paused";
   const ended = state.phase === "ended";
-  // A session that ends shows its console, switched during render so the stale view never paints.
   const [seenEnded, setSeenEnded] = useState(false);
   if (ended !== seenEnded) {
     setSeenEnded(ended);

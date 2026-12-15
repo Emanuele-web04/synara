@@ -28,9 +28,7 @@ import {
 import { CanvasPageMenu } from "./CanvasPageMenu";
 
 export const INSPECTOR_MIN_PANE_WIDTH = 560;
-/** Below this width the header drops the zoom so the title and page keep their room. */
 const HEADER_ZOOM_MIN_PANE_WIDTH = 420;
-/** This viewer's choice to show the inspector in the side pane (closed until opened). */
 export const CANVAS_DOCK_INSPECTOR_KEY = "synara:canvas-dock-inspector";
 
 export function readDockInspectorOpen(): boolean {
@@ -44,16 +42,10 @@ export function readDockInspectorOpen(): boolean {
 function saveDockInspectorOpen(open: boolean) {
   try {
     executionStorage.setItem(CANVAS_DOCK_INSPECTOR_KEY, open ? "open" : "closed");
-  } catch {
-    /* A remembered panel state is a convenience only. */
-  }
+  } catch {}
 }
 
-/**
- * Opening or closing the side pane's inspector takes width from (or gives it back to) the
- * canvas's right edge: the camera moves half of it, so what was in the middle of the canvas
- * stays in the middle instead of going under the inspector. Pane resizes leave the camera alone.
- */
+/** Opening or closing the inspector moves the camera half its width so the canvas centre stays put; pane resizes leave the camera alone. */
 function CanvasCentreKeeper({
   inspectorShown,
   viewportElement,
@@ -99,7 +91,6 @@ export default function CanvasDockPane({
   const [element, setElement] = useState<HTMLDivElement | null>(null);
   const size = useContainerSize(element);
   const width = size?.width ?? 0;
-  // The inspector stays closed in the narrow pane until this viewer opens it.
   const [inspectorOpen, setInspectorOpen] = useState(readDockInspectorOpen);
   const inspectorFits = width >= INSPECTOR_MIN_PANE_WIDTH;
   const inspectorLabel = t(
@@ -111,7 +102,6 @@ export default function CanvasDockPane({
   const readOnly = work?.readOnly === true || (work !== undefined && work.archivedAt !== null);
   const reload = () => query.refetch();
   const setArchived = useCanvasWorkArchiving(workId, reload);
-  // Open full size and close stay in the header while the work loads or fails to.
   const openFullSize = (
     <IconButton
       variant="chrome"
@@ -156,8 +146,6 @@ export default function CanvasDockPane({
           onSelectPage={(next) => openCanvasPane(hostThreadId, work.id, next)}
           onOpenLibrary={() => void navigate({ to: "/canvas" })}
         >
-          {/* The dock family's pane header (as Source control and the simulator): 44 px under
-              the dock's tabs, the title on the left, the pane's actions and close on the right. */}
           <DockPaneHeader
             title={
               <span className="flex min-w-0 items-center gap-0.5">
@@ -219,7 +207,6 @@ export default function CanvasDockPane({
                       saveDockInspectorOpen(next);
                     }}
                   >
-                    {/* The chat header's right-panel glyphs: filled while open. */}
                     {inspectorOpen ? (
                       <LayoutRightIcon className="size-3.5" />
                     ) : (
@@ -232,8 +219,7 @@ export default function CanvasDockPane({
             }
             onClose={() => closeCanvasPane(hostThreadId)}
           />
-          {/* Mounted once the pane is measured, so the canvas starts at the width it keeps
-              (with or without the inspector) and its first fit uses it. */}
+          {/* Mounted once the pane is measured so the canvas starts at the width it keeps and its first fit uses it. */}
           {size ? (
             <>
               <CanvasEditorSurface

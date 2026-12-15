@@ -7,11 +7,8 @@ export const THREAD_VISITED_STORAGE_KEY = "synara:thread-visited:v1";
 export const MAX_PERSISTED_VISITED_THREADS = 500;
 
 interface PersistedThreadVisitedState {
-  // The newest server time (thread update or turn completion) the app had seen when it
-  // last saved. Server time, not this device's clock, so clock skew cannot misplace it.
+  // Server time, not this device's clock, so clock skew cannot misplace the watermark.
   readonly watermarkAt: string | null;
-  // The visits of threads that were unread at the last save. Every other thread counts
-  // as read up to its last update, as long as that update is not after the watermark.
   readonly byThreadId: Readonly<Record<string, string>>;
 }
 
@@ -37,21 +34,11 @@ function readPersisted(): PersistedThreadVisitedState {
         ),
       };
     }
-  } catch {
-    // Corrupt JSON: keep the empty first-run state.
-  }
+  } catch {}
   return persisted;
 }
 
-/**
- * lastVisitedAt for a thread the store sees for the first time: its saved visit,
- * otherwise, while the app restores its session (a full snapshot, or anything that
- * lands before the first one, like the last open thread's detail), updates up to the
- * last save count as seen, so turns that finished while the app was closed show as
- * unread. A thread that first appears through a live event after that (a new thread,
- * a fork) is new as it happens, and without any saved state every thread keeps the
- * old behavior of counting as read.
- */
+/** While restoring a session, updates up to the last save count as seen so turns finished while closed show unread; live new threads are new. */
 export function resolveInitialLastVisitedAt(
   thread: ThreadServerTimes & { readonly id: string },
   options: { readonly restoringSession?: boolean } = {},
@@ -76,9 +63,7 @@ interface ThreadServerTimes {
   readonly latestTurn?: { readonly completedAt?: string | null | undefined } | null | undefined;
 }
 
-// A thread's newest server time: its last update or its latest turn's completion,
-// whichever is later. The unread rule compares visits with the completion, so a thread
-// seen "up to its update" alone could read as unread again.
+// Use the later of update and turn completion, or a thread seen up to its update alone could read as unread again.
 function latestServerTime(thread: ThreadServerTimes): string | undefined {
   const completedAt = thread.latestTurn?.completedAt ?? undefined;
   return (Date.parse(completedAt ?? "") || 0) > (Date.parse(thread.updatedAt ?? "") || 0)
@@ -98,11 +83,6 @@ function sameVisits(left: Readonly<Record<string, string>>, right: Record<string
   );
 }
 
-/**
- * Saves the unread threads' visits and the watermark. Skips the work while the thread
- * summaries are unchanged (they are not touched on the streaming hot path) and the write
- * when nothing saved would change; `force` always writes (page unload).
- */
 export function persistThreadVisitedState(
   state: AppState,
   options: { readonly force?: boolean } = {},
@@ -133,8 +113,7 @@ export function persistThreadVisitedState(
     byThreadId[thread.id] = thread.lastVisitedAt as string;
   }
   const previous = readPersisted();
-  // The app has seen everything up to the saved watermark even when the thread that set
-  // it is gone now, so the watermark never moves back.
+  // The watermark never moves back, even when the thread that set it is gone.
   watermarkMs = Math.max(watermarkMs, Date.parse(previous.watermarkAt ?? "") || 0);
   const watermarkAt = watermarkMs > 0 ? new Date(watermarkMs).toISOString() : null;
   if (

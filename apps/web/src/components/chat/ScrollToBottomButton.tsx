@@ -12,8 +12,6 @@ export function ScrollToBottomButton({
 }: {
   readonly visible: boolean;
   readonly onClick: () => void;
-  /** The frame's insets (the composer's height under it, a side panel's width beside it), so
-   * the button centers in the visible chat column just above the composer. */
   readonly frameStyle?: CSSProperties | undefined;
 }) {
   const { t } = useTranslation();
@@ -21,10 +19,6 @@ export function ScrollToBottomButton({
     <div
       className={cn(
         "pointer-events-none absolute inset-x-0 bottom-6 z-30 flex justify-center py-1",
-        // Reuse the shared disclosure motion so the arrow fades + drifts in/out with
-        // the same 220ms ease-out curve (and motion-reduce fallback) as every other
-        // show/hide in the app. The wrapper stays pointer-events-none; only the
-        // button re-enables pointer events while visible.
         DISCLOSURE_CONTENT_MOTION_CLASS,
         visible ? "translate-y-0 opacity-100" : "-translate-y-1 opacity-0",
       )}
@@ -39,9 +33,7 @@ export function ScrollToBottomButton({
         tabIndex={visible ? 0 : -1}
         className={cn(
           "flex size-8 items-center justify-center rounded-full border border-[color:var(--color-border)] bg-[var(--color-background-elevated-primary-opaque)] text-[var(--color-text-foreground)] backdrop-blur-md hover:cursor-pointer",
-          // The hover tint is layered over the opaque fill instead of replacing it: the
-          // shared elevated hover is a thin ink wash, which alone would let the
-          // transcript read through the button.
+          // The hover tint is layered over the opaque fill: the shared hover is a thin ink wash that would let the transcript show through.
           "hover:bg-[image:linear-gradient(var(--color-background-elevated-secondary),var(--color-background-elevated-secondary))]",
           visible ? "pointer-events-auto" : "pointer-events-none",
         )}

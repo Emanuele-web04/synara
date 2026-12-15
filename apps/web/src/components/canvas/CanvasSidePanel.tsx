@@ -46,22 +46,13 @@ function readWidth(tab: CanvasSideTab): number {
 function saveWidth(tab: CanvasSideTab, width: number) {
   try {
     executionStorage.setItem(widthKey(tab), String(width));
-  } catch {
-    /* A remembered width is a convenience only. */
-  }
+  } catch {}
 }
 
-/**
- * The chat's state on the Chat tab, with the sidebar's glyphs: running, waiting for an answer
- * (approval or input) or in the background as its sidebar row shows them, and a reply that
- * arrived while another tab was open (the chat panel itself reads it, so the row's unread state
- * cannot say).
- */
 function ChatTabStatus({ threadId, active }: { threadId: ThreadId; active: boolean }) {
   const summary = useStore((state) => state.sidebarThreadSummaryById[threadId]);
   const completedAt = summary?.latestTurn?.completedAt ?? null;
   const [seenCompletion, setSeenCompletion] = useState(completedAt);
-  // While the Chat tab is open, every completion counts as seen (adjusted during render).
   if (active && seenCompletion !== completedAt) setSeenCompletion(completedAt);
   const status = summary
     ? resolveThreadStatusPill({
@@ -90,7 +81,6 @@ export function CanvasSidePanel({
   chatThreadId?: ThreadId | null;
   commentCount: number;
   hidden: boolean;
-  /** Each tab's panel; only the chat stays mounted while its tab is closed. */
   panels: Readonly<Record<CanvasSideTab, ReactNode>>;
 }) {
   const { t } = useTranslation();
@@ -105,10 +95,6 @@ export function CanvasSidePanel({
   const width = widths[tab];
   const shown = useRef(width);
 
-  /**
-   * Gives the panel `next` px. The canvas starts where the panel ends, so the camera moves by
-   * the same amount the other way and the frames stay where they were on screen.
-   */
   const applyWidth = (next: number, commit: boolean) => {
     const delta = next - shown.current;
     shown.current = next;
@@ -120,7 +106,6 @@ export function CanvasSidePanel({
     if (commit) camera.commit();
   };
 
-  // A tab switch changes the width at once; the frames still stay put.
   useLayoutEffect(() => {
     if (hidden) return;
     applyWidth(width, true);
@@ -147,7 +132,6 @@ export function CanvasSidePanel({
       settle(shown.current);
     };
     document.body.style.userSelect = "none";
-    // While dragging only the DOM and the live camera move: nothing re-renders.
     detach = attachPanelPointerOverlaySession(overlay, {
       onMove: (move) => applyWidth(clampWidth(startWidth + move.clientX - startX), false),
       onRelease: finish,
@@ -183,7 +167,6 @@ export function CanvasSidePanel({
             active={tab === value}
             selectionAria="tab"
             tabId={`${tabsId}-${value}`}
-            // Only the chat panel stays mounted while its tab is closed.
             tabPanelId={value === "chat" || tab === value ? `${tabsId}-${value}-panel` : undefined}
             trailing={
               value === "comments" && commentCount > 0 ? (

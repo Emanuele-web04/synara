@@ -64,15 +64,12 @@ export function ImportChatPanel(props: {
   const { t } = useTranslation();
   const [query, setQuery] = useState("");
   const [debouncedQuery] = useDebouncedValue(query.trim(), { wait: FIND_DEBOUNCE_MS });
-  // Choices are tied to the search and conversation they were made for, so a new
-  // search derives straight back to the defaults without a clearing effect.
   const [selection, setSelection] = useState<{ query: string; key: string } | null>(null);
   const [choice, setChoice] = useState<{
     key: string;
     projectId: ProjectId | null;
     relinkedRoot: string | null;
     locating: boolean;
-    /** The account the copy continues with; null for the account it was found in. */
     destination: ProviderInstanceId | null;
   } | null>(null);
   const [importing, setImporting] = useState(false);
@@ -90,8 +87,6 @@ export function ImportChatPanel(props: {
   const result = search.data;
   const hits = result?.hits ?? [];
   const settled = !search.isPlaceholderData && debouncedQuery === query.trim();
-  // Only results for the current input can back a card: a stale selection must
-  // not import the previous conversation while a new search is pending.
   const card =
     (settled && selection?.query === debouncedQuery
       ? hits.find((hit) => hitKey(hit) === selection.key)
@@ -116,7 +111,6 @@ export function ImportChatPanel(props: {
   const existingProjects = storeProjects.filter((project) => project.kind === "project");
   const nameOf = (projectId: string) =>
     existingProjects.find((project) => project.id === projectId)?.name ?? null;
-  // Other projects whose folder already contains this conversation.
   const alternatives = card
     ? existingProjects.filter(
         (project) =>
@@ -137,8 +131,6 @@ export function ImportChatPanel(props: {
     setImporting(true);
     setImportError(null);
     const relinkedRoot = options?.historyOnly ? null : current?.relinkedRoot?.trim();
-    // A refreshed search can drop the chosen account; the menu then shows the
-    // conversation's own account, so that is what is sent.
     const chosenDestination = current?.destination;
     const destination = hit.destinations.some(
       (entry) => entry.providerInstanceId === chosenDestination,
@@ -163,9 +155,7 @@ export function ImportChatPanel(props: {
       });
       try {
         syncSnapshot(await api.orchestration.getShellSnapshot());
-      } catch {
-        // Import events also reach the store; a reconnect hydrates the rest.
-      }
+      } catch {}
       if (imported.threadId) props.onOpenThread(imported.threadId);
       props.onClose();
     } catch (error) {
@@ -195,7 +185,6 @@ export function ImportChatPanel(props: {
     }
   };
 
-  // A moved folder imports only once relinked, or through "History only".
   const canImportCard =
     !!card &&
     (card.project.directoryExists ||
@@ -414,7 +403,6 @@ function ImportChatCard(props: {
   readonly foundIn: number;
   readonly projectName: string;
   readonly projectChange: ReactNode;
-  /** "Continues with <account>", when the copy may continue with another account. */
   readonly destinationChange: ReactNode;
   readonly relinkedRoot: string | null;
   readonly locating: boolean;

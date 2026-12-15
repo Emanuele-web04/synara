@@ -19,11 +19,6 @@ export const DIALOG_HERO_TILE_CLASS_NAME = cn(
 const HERO_LINK_WIDTH = 76;
 const HERO_PACKET_SIZE = 6;
 
-/**
- * A dashed link between two band objects with a packet travelling across it, and an
- * optional badge (a key, a check) riding in the middle. The packet rests hidden under
- * reduced motion; the link and badge stay.
- */
 export function DialogHeroLink(props: { badge?: ReactNode; delayMs?: number }) {
   return (
     <span

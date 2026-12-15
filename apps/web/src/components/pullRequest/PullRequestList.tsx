@@ -1,10 +1,3 @@
-// The GitHub inbox list body — Pinned, then All (or the involvement sections), built
-// from the sidebar's own list sections: each shows its first page of rows with "Show
-// more" / "Show less". Pinned and All stay open; involvement sections fold behind their
-// label. All shows its label only under Pinned, so an unpinned list reads like GitHub's. Rows use repository + number identity because the
-// list has one row per remote item; selection still retains project context for the
-// detail.
-
 import type { GitHubInboxItem, GitHubInboxSort, ProjectId } from "@synara/contracts";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
@@ -23,10 +16,7 @@ import { PullRequestRow } from "./PullRequestRow";
 
 const SECTION_PAGE_SIZE = 10;
 
-// The list bleeds past the column padding by the rows' own inner padding, so a row's hover
-// surface keeps a halo while its title sits on the filter bar's vertical, and nothing (the
-// disclosure region clips its content) cuts the halo or a focus ring off. Section labels and the
-// paging row pad by the same amount to stay on that vertical.
+// The list bleeds past the column padding so hover halos and focus rings are not clipped by the disclosure region.
 const LIST_BLEED_CLASS_NAME = "-mx-3";
 const LIST_INSET_CLASS_NAME = "px-3";
 
@@ -44,7 +34,6 @@ export const PullRequestList = function PullRequestList({
   groups: ReadonlyArray<PullRequestListGroup>;
   sort: GitHubInboxSort;
   isSelected: (entry: GitHubInboxItem) => boolean;
-  /** Whether a collapsible section is expanded. Pinned and All are always open. */
   isSectionOpen: (key: PullRequestListGroupKey) => boolean;
   onToggleSection: (key: PullRequestListGroupKey) => void;
   showProjectTitle?: boolean;
@@ -53,12 +42,9 @@ export const PullRequestList = function PullRequestList({
   onTogglePinned: (entry: GitHubInboxItem) => void;
 }) {
   const showProjectTitle = showProjectTitleProp ?? false;
-  // Extra pages each section has revealed. Not persisted: a fresh visit starts at the first page.
   const [extraPages, setExtraPages] = useState<Partial<Record<PullRequestListGroupKey, number>>>(
     {},
   );
-  // A pin moves the row into (or out of) another section, which remounts it and drops focus.
-  // Hand focus to the same row's pin control once the move has rendered.
   const pinFocusKey = useRef<string | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   useEffect(() => {

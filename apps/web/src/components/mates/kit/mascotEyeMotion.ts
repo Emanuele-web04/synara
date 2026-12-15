@@ -1,8 +1,4 @@
-// The eyes' shape motion for engines that cannot animate CSS `d` (WebKit, so Safari and
-// the web app there): holobot.css's idle glance (`hb-mate-turn`) and working's reading
-// (`hb-mate-work`) as SMIL timelines with the same stops, length and easing, so
-// Mascot.tsx plays the same turn over the round head on the eye's `d` attribute.
-// Chromium and Electron animate CSS `d` and never use these.
+// Engines that cannot animate CSS `d` (WebKit) get SMIL timelines with the same stops and easing; Chromium and Electron never use these.
 
 export const CSS_PATH_MOTION = typeof CSS === "undefined" || CSS.supports("d", 'path("M 0 0")');
 

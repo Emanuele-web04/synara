@@ -44,7 +44,6 @@ function QueuedComposerPausedNotice({
     <ComposerStackedPanelRow
       role="status"
       data-testid="queued-follow-up-paused-notice"
-      // A user stop is expected and stays neutral; failures and limits get the warning tint.
       className={pause.reason === "stopped" ? undefined : "bg-warning/8"}
     >
       <ComposerStackedPanelRowMain>
@@ -89,9 +88,6 @@ function firstNonEmptyLine(value: string): string {
   );
 }
 
-// Queue previews use the shared markdown renderer for inline chips/emphasis, but
-// must stay a single composer row even when the queued prompt is a heading, list,
-// or fenced code block.
 export function compactQueuedComposerPreviewMarkdown(value: string): string {
   const firstLine = firstNonEmptyLine(value);
   if (firstLine.length === 0) {
@@ -115,10 +111,8 @@ interface ComposerQueuedHeaderProps {
   onSteer: (queuedTurn: QueuedComposerTurn) => void;
   onRemove: (queuedTurnId: string) => void;
   onEdit: (queuedTurn: QueuedComposerTurn) => void;
-  /** Set while a stop, failure, or usage limit holds the queue. */
   pause?: QueuedComposerPause | null;
   onResume?: () => void;
-  /** The computer owns this wait; queue Resume must not bypass its reset deadline. */
   resumeDisabled?: boolean | undefined;
   onEditPaused?: () => void;
   cwd?: string | undefined;

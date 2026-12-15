@@ -37,8 +37,7 @@ export function KanbanTaskProjectPicker({
           variant="chrome-outline"
           disabled={projectOptions.length === 0}
           aria-label={t("workspace:chooseTheProjectForThisTask")}
-          // Override the xs size variant's sm:10px so the project name matches
-          // the 12px "New task" title instead of reading smaller.
+          // Override the xs size variant's sm:10px so the project name matches the 12px "New task" title.
           className="max-w-56 gap-1.5 font-medium text-ui text-[var(--color-text-foreground)] sm:text-ui"
         />
       }

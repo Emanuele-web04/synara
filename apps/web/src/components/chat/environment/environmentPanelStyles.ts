@@ -7,20 +7,11 @@ export const ENVIRONMENT_PANEL_LABEL_CLASS_NAME = cn("font-normal", MUTED_LABEL_
 
 export const ENVIRONMENT_PANEL_TITLE_CLASS_NAME = cn(ENVIRONMENT_PANEL_LABEL_CLASS_NAME, "text-ui");
 
-/**
- * Section-heading typography without row padding — used inline inside the collapsible
- * section header (which owns the padding alongside its chevron).
- */
 export const ENVIRONMENT_PANEL_SECTION_LABEL_INLINE_CLASS_NAME = cn(
   ENVIRONMENT_PANEL_LABEL_CLASS_NAME,
   "text-ui-sm",
 );
 
-/**
- * Section headings inside the card (standalone label row). Shares the collapsible-section
- * header's `px-2 py-1` box so static labels (e.g. "Repository", "Editor") line up on the same
- * vertical rhythm as the expand/collapse section headers.
- */
 export const ENVIRONMENT_PANEL_SECTION_LABEL_CLASS_NAME = cn(
   ENVIRONMENT_PANEL_SECTION_LABEL_INLINE_CLASS_NAME,
   "px-2 py-1",

@@ -38,7 +38,6 @@ const INFO_CARD_CLASS_NAME =
 const INFO_ROW_BUTTON_CLASS_NAME =
   "flex min-h-7 w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-md text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
 
-/** The 28px round "+" at a card row's end; it opens the item on GitHub, where the edit lives. */
 function InfoRowAddButton({ label, url }: { label: string; url: string }) {
   return (
     <IconButton
@@ -111,7 +110,6 @@ function ThreadsSection({
   );
 }
 
-/** Only while the branch conflicts with its base: the Merge button cannot say why it waits. */
 function ConflictSection({ detail }: { detail: PullRequestDetail }) {
   const { t } = useTranslation();
 
@@ -136,8 +134,6 @@ function ReviewsSection({ detail }: { detail: PullRequestDetail }) {
       : detail.reviewDecision === "CHANGES_REQUESTED"
         ? "Changes requested"
         : null;
-  // GitHub has no request-review action here; its pull request page is where reviewers are picked.
-  // Nothing to show yet on an open pull request: the row is the request itself.
   if (!hasReviews && requestable) {
     return (
       <InfoSection label={t("git:reviews")} icon={<PlusIcon className="text-foreground" />}>

@@ -53,19 +53,13 @@ const EXPLORER_HIDDEN_DIRECTORY_NAMES = new Set([
   "target",
 ]);
 
-// Mirrors the composer mention search: debounce keystrokes so they don't fan
-// out into fuzzy-search RPCs, and cap results to keep the sidebar light.
 const EXPLORER_SEARCH_QUERY_DEBOUNCE_MS = 120;
 const EXPLORER_SEARCH_RESULTS_LIMIT = 80;
 const EMPTY_WORKSPACE_SEARCH_FILE_MATCHES: ReadonlyArray<ProjectEntry> = [];
 
-// Default sidebar shell: a full-height column in the editor's wide row layout
-// that collapses to a stacked block on narrow viewports. Surfaces with a fixed
-// horizontal layout (e.g. the right dock) override this via `containerClassName`.
 const EXPLORER_SIDEBAR_CONTAINER_CLASS =
   "flex min-h-[11rem] w-full shrink-0 flex-col border-b border-border app-content-surface lg:h-full lg:w-56 lg:border-b-0 lg:border-r";
 
-// Marks the drag payload so the chat composer can accept it as a reference.
 export function setFileReferenceDragData(dataTransfer: DataTransfer, path: string): void {
   dataTransfer.effectAllowed = "copy";
   dataTransfer.setData(CHAT_FILE_REFERENCE_DRAG_TYPE, formatChatFileReference({ path }));
@@ -82,10 +76,6 @@ function shouldShowExplorerEntry(entry: ProjectFileSystemEntry): boolean {
   return !EXPLORER_HIDDEN_DIRECTORY_NAMES.has(entry.name);
 }
 
-/**
- * Warms caches for an explorer entry before it is clicked: directory listings
- * for folders, file contents plus the matching syntax highlighter for files.
- */
 export function useExplorerEntryPrefetch(cwd: string | null) {
   const queryClient = useQueryClient();
   return (entry: Pick<ProjectFileSystemEntry, "path" | "kind">) => {
@@ -107,8 +97,6 @@ export function useExplorerEntryPrefetch(cwd: string | null) {
   };
 }
 
-// Forwards its ref and spreads incoming props so directory rows can act as the
-// Collapsible trigger (Base UI injects onClick/aria/data + ref onto this element).
 const ExplorerRow = forwardRef<
   HTMLButtonElement,
   {
@@ -136,8 +124,6 @@ const ExplorerRow = forwardRef<
   ref,
 ) {
   const isDirectory = entry.kind === "directory";
-  // Directory rows are the Collapsible trigger: chain Base UI's injected onClick
-  // (which toggles open/close) and skip file selection. File rows open the preview.
   const handleClick = (event: ReactMouseEvent<HTMLButtonElement>) => {
     onClick?.(event);
     if (isDirectory) {
@@ -280,8 +266,6 @@ function WorkspaceDirectory(props: {
                 />
               }
             />
-            {/* Keep children mounted only while open (plus the closing transition Base UI
-                manages) so the height animation plays and lazy listings stay cached. */}
             <CollapsiblePanel>
               <WorkspaceDirectory
                 cwd={props.cwd}
@@ -302,9 +286,6 @@ function WorkspaceDirectory(props: {
   );
 }
 
-// Opening the file-reference context menu from a tree row (full entry) or a
-// search-result row (path only). Both wrap the same menu, so they live here
-// instead of being re-declared in every sidebar that renders these rows.
 function useTreeEntryContextMenu(
   onReferenceInChat: ((reference: ChatFileReference) => void) | undefined,
 ) {
@@ -430,7 +411,6 @@ function WorkspaceSearchResultRow(props: {
 }
 
 interface WorkspaceFileSearchState {
-  // Trimmed live input — drives the "is the box empty?" decision (tree vs results).
   inputQuery: string;
   fileMatches: ReadonlyArray<ProjectEntry>;
   searchResultsPending: boolean;
@@ -440,9 +420,6 @@ interface WorkspaceFileSearchState {
   truncated: boolean;
 }
 
-// Fuzzy file-name search shared by the standalone search sidebar and the
-// combined explorer sidebar: debounce keystrokes, then expose the matches plus
-// the freshness flags both surfaces need to gate selection on stale results.
 function useWorkspaceFileSearch(
   workspaceRoot: string | null,
   query: string,
@@ -460,8 +437,6 @@ function useWorkspaceFileSearch(
       limit: EXPLORER_SEARCH_RESULTS_LIMIT,
     }),
   );
-  // Results are tied to the debounced query. While the user is ahead of that
-  // query, keep old results non-selectable so Enter cannot open a stale match.
   const searchResultsPending = inputQuery !== trimmedQuery || entriesQuery.isPlaceholderData;
   const searchResultsCurrent = !searchResultsPending;
   const fileMatches = searchResultsCurrent
@@ -523,8 +498,6 @@ function WorkspaceSearchInputHeader(props: {
   );
 }
 
-// Scrollable search-results body (matches list + truncation hint). Callers only
-// mount it once the query is non-empty, so the empty-query state lives outside.
 function WorkspaceSearchResultsBody(props: {
   workspaceRoot: string | null;
   search: WorkspaceFileSearchState;
@@ -634,9 +607,6 @@ export function WorkspaceSearchSidebar(props: {
   );
 }
 
-// Combined explorer: one panel with a fixed search box on top that shows the
-// full file tree while empty and switches to fuzzy file-name results as soon as
-// the user types — no separate Files/Search activity rail needed.
 export function WorkspaceExplorerSidebar(props: {
   workspaceRoot: string | null;
   selectedFilePath: string | null;

@@ -43,7 +43,6 @@ export function EnvironmentDelegatedThreadsSection({
     .toSorted((a, b) => statusRank(a.status) - statusRank(b.status));
   const nowMs = useNowMs(threads.some((thread) => isDelegatedThreadActive(thread.status)));
 
-  // No created threads: hide the whole section instead of an empty header row.
   if (threads.length === 0) {
     return null;
   }

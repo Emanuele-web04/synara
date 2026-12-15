@@ -60,10 +60,6 @@ export function KeepAwakeSettingsSection({
   );
 }
 
-/**
- * The desktop app's own keep-awake: stay up while plugged in so devices that control this
- * computer can reach it. Lives next to the agent keep-awake under General › Power.
- */
 export function RemoteAccessKeepAwakeRow({ keepAwake }: { keepAwake: DesktopKeepAwake }) {
   const { t } = useTranslation();
   const state = keepAwake.state;

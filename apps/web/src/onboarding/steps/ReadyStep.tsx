@@ -104,8 +104,6 @@ export function ReadyStep(props: {
             }
           : undefined
       }
-      // The browser build's primary action is the path form below, so its secondary
-      // actions sit in that row instead of above it.
       secondary={
         isElectron
           ? {

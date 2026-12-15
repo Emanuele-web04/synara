@@ -10,7 +10,6 @@ import { isMateUnread, latestMateReplyAt } from "./mateUnread.logic";
 import { delegationBrief } from "./matesState.logic";
 import { useMatesLiveSync, useMatesStore } from "./matesStore";
 
-/** The mates to publish, or undefined while SynMate is off or not loaded. */
 export function useFrameMateSummaries(): readonly WorkspaceMateSummary[] | undefined {
   useMatesLiveSync();
   const status = useMatesStore((store) => store.status);

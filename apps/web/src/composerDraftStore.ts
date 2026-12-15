@@ -93,8 +93,6 @@ const composerPersistStorage = createDeferredPersistStorage<
   debounceMs: COMPOSER_PERSIST_DEBOUNCE_MS,
 });
 
-// Flush pending composer draft writes before the page goes away so at most one
-// debounce window of changes can be lost.
 export function flushComposerDraftStorage(): void {
   composerPersistStorage.flush();
 }
@@ -106,8 +104,6 @@ export const useComposerDraftStore = create<ComposerDraftStoreState>()(
     {
       name: COMPOSER_DRAFT_STORAGE_KEY,
       version: COMPOSER_DRAFT_STORAGE_VERSION,
-      // Partialization is owned by deferred storage so serialization does not run
-      // on each keystroke and instead happens once per 300ms flush window.
       storage: composerPersistStorage,
       migrate: migratePersistedComposerDraftStoreState,
       merge: (persistedState, currentState) => {
@@ -148,17 +144,12 @@ export function useThreadHasPendingDraft(threadId: ThreadId): boolean {
   });
 }
 
-/** Short excerpt of the chat's unsent prompt, or null when it has no draft text. */
 export function useThreadDraftPreviewText(threadId: ThreadId): string | null {
   return useComposerDraftStore((state) =>
     composerThreadDraftPreviewText(state.draftsByThreadId[threadId]),
   );
 }
 
-/**
- * Threads whose composer holds an unsent message. The set only changes identity when
- * a thread gains or loses its draft, not on every keystroke.
- */
 export function useThreadIdsWithPendingDraft(): ReadonlySet<ThreadId> {
   const threadIds = useComposerDraftStore(useShallow(selectThreadIdsWithPendingDraft));
   return useMemo(() => new Set(threadIds), [threadIds]);
@@ -189,7 +180,6 @@ export function useEffectiveComposerModelState(input: {
   });
 }
 
-// Mark drafts as promoted first; route/composer cleanup happens after the server thread starts.
 export function markPromotedDraftThreads(serverThreadIds: ReadonlySet<ThreadId>): void {
   const store = useComposerDraftStore.getState();
   const draftThreadIds = Object.keys(store.draftThreadsByThreadId) as ThreadId[];

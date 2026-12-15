@@ -9,13 +9,10 @@ export { COMPOSER_STACKED_PANEL_DIVIDER_CLASS_NAME } from "./composerStackedPane
 interface ComposerStackedPanelProps extends HTMLAttributes<HTMLDivElement> {
   children: ReactNode;
   ref?: Ref<HTMLDivElement>;
-  /** Drops the hairline outline, keeping only the translucent surface (empty-landing tray). */
   borderless?: boolean;
-  /** Keeps a complete outline and bottom corners when separated from the input. */
   detached?: boolean;
 }
 
-/** Single owner for composer-stacked panel frame, border, radius, and surface chrome. */
 export function ComposerStackedPanel({
   children,
   className,

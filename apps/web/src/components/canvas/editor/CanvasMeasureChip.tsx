@@ -1,9 +1,3 @@
-// The compact on-canvas label: a layer's type, its W × H, a position or a distance in
-// one tabular line (hover, selection, marquee count, drag and measure overlays).
-// Gesture overlays that draw without React fill the same markup with fillMeasureChip.
-// Notes: Colours come from the `--canvas-chip*` / `--canvas-measure` tokens in index.css. They do
-// not follow the app theme because the chip sits on the user's frame content.
-
 import type { CSSProperties } from "react";
 import { cn } from "~/lib/utils";
 import { CANVAS_SIZE_BADGE_ATTRIBUTE } from "./canvasPinPlacement";
@@ -23,7 +17,6 @@ const chipClassName = (variant: ChipVariant, className?: string) =>
 const MUTED_CLASS_NAME = "text-(--canvas-chip-muted)";
 const LABEL_CLASS_NAME = "max-w-60 truncate";
 
-/** Marks a chip's value spans, which a gesture may rewrite while it previews. */
 export const CHIP_META_ATTRIBUTE = "data-canvas-chip-meta";
 
 export type MeasureChipContent = {

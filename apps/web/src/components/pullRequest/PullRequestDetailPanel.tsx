@@ -95,7 +95,6 @@ const ACTION_SUCCESS_LABELS: Record<PullRequestAction, string> = {
 
 const PAGE_SPLIT_CHEVRON_CLASS_NAME = "h-8 border-s px-2 sm:h-8";
 
-// Lazy: the diff renderer + worker pool are heavyweight and only needed on the Code tab.
 const PullRequestCodeTab = lazy(() => import("./PullRequestCodeTab"));
 
 export function PullRequestDetailPanel({
@@ -113,16 +112,12 @@ export function PullRequestDetailPanel({
 }: {
   input: PullRequestDetailInput;
   initialTab?: DetailTab;
-  /** "dock" (default): the chat dock, with a close control and Send / Ask in its "…" menu.
-   *  "page": the code review page, with pin, Send to agent, and the side chat composer. */
   layout?: "dock" | "page";
   onClose?: () => void;
   onBack?: () => void;
   onSelectPullRequest?: (number: number) => void;
   pollingEnabled?: boolean;
-  /** Projects Send to agent may open the thread in. Defaults to the pull request's project. */
   sendTargets?: ReadonlyArray<GitHubItemSendTarget>;
-  /** The host's side chat for this pull request. Absent hides Ask. */
   onAsk?: ((target: GitHubItemAgentTarget) => void) | undefined;
   askPending?: boolean;
   pageHost?: GitHubItemPageHost;
@@ -133,8 +128,6 @@ export function PullRequestDetailPanel({
   const layout = layoutProp ?? "dock";
   const pollingEnabled = pollingEnabledProp ?? true;
   const queryClient = useQueryClient();
-  // Panel state keyed to the PR it belongs to: switching PRs (or landing tab)
-  // derives straight back to the defaults with no state-resetting effect.
   const panelKey = `${input.projectId}\u0000${input.repository}\u0000${input.number}\u0000${initialTab}`;
   const [panelState, setPanelState] = useState<{
     key: string;
@@ -172,8 +165,6 @@ export function PullRequestDetailPanel({
   const editTitleMutation = useMutation(pullRequestEditTitleMutationOptions(queryClient));
   const detail = detailQuery.data;
   const detailErrorState = pullRequestQueryErrorState(detailQuery);
-  // Fix findings, Resolve conflicts, and Send to agent all hand the pull request to a fresh
-  // thread the same way: prepare its branch, open the thread, attach the card to review.
   const { start: startItemThread, pendingAction: preparingThread } = useStartGitHubItemThread({
     workspaceRoot: detail?.workspaceRoot ?? null,
   });
@@ -313,9 +304,6 @@ export function PullRequestDetailPanel({
     ? mergeMethod
     : (allowedMethods[0] ?? "merge");
   const actionPending = actionMutation.isPending;
-  // Which action is in flight — drives the in-flight labels. Optimistic transitions
-  // (draft/ready/close/reopen) flip the UI instantly via the mutation's cache patch, so
-  // only the pessimistic merge needs a visible progress state.
   const pendingAction = actionMutation.isPending
     ? (actionMutation.variables?.action ?? null)
     : null;
@@ -414,9 +402,6 @@ export function PullRequestDetailPanel({
     />
   );
 
-  // The chat dock and the code review page share one shell: the same tabs, header, info card,
-  // and description. The dock has no pin, side chat composer, or Send to agent pill (Send and
-  // Ask live in its "…" menu), and ends with a close control.
   const host = pageHost ?? DETACHED_GITHUB_ITEM_PAGE_HOST;
   const composer = detail ? (
     <GitHubItemAskComposer
@@ -447,8 +432,6 @@ export function PullRequestDetailPanel({
     },
     { value: "timeline", label: t("git:timeline") },
   ];
-  // Approve leads while the pull request still waits for a review; once GitHub reports it
-  // approved, Merge is the next step and takes the filled pill back.
   const canApprove = detail?.state === "open" && !detail.isDraft;
   const approveLeads = canApprove && detail?.reviewDecision !== "APPROVED";
   const mergeVariant = primaryBlocked || approveLeads ? "subtle" : "default";
@@ -501,8 +484,6 @@ export function PullRequestDetailPanel({
         </ComposerPickerMenuPopup>
       </Menu>
     ) : null;
-  // Merge and its options are one split control: the label acts, the chevron opens the menu.
-  // With no primary action the menu hangs off a quiet round "…" instead.
   const menuTrigger = (children: ReactNode, className: string) => (
     <MenuTrigger
       render={
@@ -549,8 +530,6 @@ export function PullRequestDetailPanel({
               cn(
                 CHAT_HEADER_SPLIT_TRAILING_CLASS_NAME,
                 PAGE_SPLIT_CHEVRON_CLASS_NAME,
-                // The halves share one hairline instead of a border: tinted on the filled pair,
-                // the plain border tone on the neutral pair a blocked or secondary Merge uses.
                 mergeVariant === "subtle" ? "border-s-border" : "border-s-primary-foreground/20",
               ),
             )}
@@ -648,7 +627,6 @@ export function PullRequestDetailPanel({
             />
           }
           title={detail.title}
-          // The diff fills the pane edge to edge; the composer would cover it.
           composer={tab === "timeline" ? composer : null}
         >
           {tab === "timeline" ? (

@@ -21,11 +21,6 @@ import { selectThreadActivities } from "../threadDerivation";
 import { selectThreadTerminalState, useTerminalStateStore } from "../terminalStateStore";
 import { useThreadDetailPrewarm } from "../threadDetailPrewarm";
 
-/**
- * Open threads as display tabs, in tab order. `projectId` scopes them to one project
- * (the editor view). Stale ids (deleted threads, discarded drafts) are dropped from the
- * persisted list once the thread snapshot has hydrated.
- */
 export function useOpenThreadTabs(input: {
   activeThreadId: ThreadId | null;
   projectId?: ProjectId | null | undefined;
@@ -39,14 +34,10 @@ export function useOpenThreadTabs(input: {
     getActiveComposerSendThreadIds,
     getActiveComposerSendThreadIds,
   );
-  // Per-id slices compared element-wise, so unrelated thread or composer churn (streaming,
-  // typing) does not re-render the strip.
   const summaries = useStore(
     useShallow((state) => threadIds.map((threadId) => state.sidebarThreadSummaryById[threadId])),
   );
-  // Subagent tabs name their agent from the parent's activity log, like the sidebar row.
-  // Activity arrays are cached per thread, so this only changes when a parent logs one
-  // (not on every streamed token, as the parent's whole Thread would).
+  // Activity arrays are cached per thread, so this changes only when a parent logs one, not on every streamed token.
   const parentActivities = useStore(
     useShallow((state) =>
       threadIds.map((threadId) => {
@@ -64,9 +55,7 @@ export function useOpenThreadTabs(input: {
       ),
     ),
   );
-  // Once per mount after hydration: pruning on every thread change would also drop tabs
-  // for threads that only disappear transiently (a draft promoting to a server thread).
-  // Between prunes, tab derivation already hides ids that cannot keep a tab.
+  // Prune once per mount after hydration: pruning on every thread change would drop tabs of threads that vanish transiently (a draft promoting).
   const didPruneRef = useRef(false);
   useEffect(() => {
     if (!threadsHydrated || didPruneRef.current) return;
@@ -105,11 +94,6 @@ export function useOpenThreadTabs(input: {
   return buildOpenThreadTabs({ sources, activeThreadId, projectId: input.projectId });
 }
 
-/**
- * Registers the thread a chat surface is showing, including drafts so they appear on
- * promotion. Unsent drafts remain hidden. A layout effect so a newly opened
- * thread's tab paints in the same frame as the thread itself.
- */
 export function useRecordOpenThreadTab(threadId: ThreadId | null): void {
   const openThreadTab = useOpenThreadTabsStore((state) => state.openThreadTab);
   useLayoutEffect(() => {
@@ -119,11 +103,6 @@ export function useRecordOpenThreadTab(threadId: ThreadId | null): void {
   }, [openThreadTab, threadId]);
 }
 
-/**
- * Switches to an open thread as a single chat, keeping its chat-vs-terminal page like
- * the sidebar and Ctrl+Tab switcher. A tab never lands in a split: splits have one
- * header per pane, so there is no strip to keep showing.
- */
 export function useActivateThreadTab(): (threadId: ThreadId) => Promise<void> {
   const navigate = useNavigate();
   const { prewarmThreadDetailForActivation } = useThreadDetailPrewarm();
@@ -149,10 +128,7 @@ export function useActivateThreadTab(): (threadId: ThreadId) => Promise<void> {
   };
 }
 
-/**
- * Reads the thread the route shows right now, for code that runs after a navigation
- * settles (render-time props still hold the thread from before it).
- */
+/** Reads the thread the route shows now, for code after a navigation settles; render-time props still hold the old thread. */
 export function useReadRouteThreadId(): () => ThreadId | null {
   const router = useRouter();
   return () => {

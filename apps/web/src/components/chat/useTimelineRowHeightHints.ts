@@ -8,10 +8,7 @@ import {
 } from "./timelineRowHeight.logic";
 import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
 
-// The root owns these typography variables, so their signature is available before rows mount.
-// Once `useAppTypography` and `useTheme` have written their inline variables, read those
-// (the UI size and the theme's UI font, which `--font-ui-family` and `--font-display-family`
-// derive from) instead of forcing a synchronous full-document style recalculation.
+// Read the root's inline typography variables instead of forcing a synchronous full-document style recalculation.
 function readTimelineFontKey(): string {
   if (typeof document === "undefined") return "";
   const root = document.documentElement;
@@ -41,15 +38,12 @@ export function useTimelineRowHeightHints(
 ) {
   const rowWidthPxRef = useRef(DEFAULT_TIMELINE_ROW_WIDTH_PX);
   const rowWidthMeasuredRef = useRef(false);
-  // Only the mount's key seeds the ref; later keys are re-read where rows are measured.
   const [initialFontKey] = useState(readTimelineFontKey);
   const fontKeyRef = useRef(initialFontKey);
   useLayoutEffect(() => {
     fontKeyRef.current = initialFontKey;
   }, [initialFontKey]);
 
-  // Reads one rendered row. Callers run right after layout (resize callbacks and the
-  // list's own measurement pass), so this does not force an extra layout.
   const measureRowWidth = useCallback(() => {
     const node: unknown = listRef.current?.getScrollableNode?.();
     if (!(node instanceof HTMLElement)) return;
@@ -94,8 +88,7 @@ export function useTimelineRowHeightHints(
       itemData: MessagesTimelineRow | undefined;
       size: number;
     }) => {
-      // LegendList can measure a mounted row after it left `data`: its index map is
-      // rebuilt after render, so the report carries no row or the row now at that index.
+      // LegendList can measure a mounted row after it left `data`, since its index map is rebuilt after render.
       if (itemData?.id !== itemKey) return;
       if (!rowWidthMeasuredRef.current) measureRowWidth();
       fontKeyRef.current = readTimelineFontKey();

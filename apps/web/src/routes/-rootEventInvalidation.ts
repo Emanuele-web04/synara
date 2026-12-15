@@ -20,9 +20,7 @@ const FILE_CHANGE_EVENT_TYPES = new Set<OrchestrationEvent["type"]>([
   "thread.conversation-rolled-back",
 ]);
 
-// Reverts and rollbacks rewrite checkpoints the thread's diffs were read from, so
-// they still drop every provider and project cache. A finalized turn diff only adds
-// one checkpoint: see getTurnDiffInvalidationThreadIdForEvent.
+// Reverts and rollbacks rewrite the checkpoints diffs were read from; a finalized turn diff only adds one.
 export function shouldInvalidateProviderQueriesForEvent(event: OrchestrationEvent): boolean {
   return event.type === "thread.reverted" || event.type === "thread.conversation-rolled-back";
 }
@@ -66,10 +64,7 @@ function activityItemType(event: OrchestrationEvent): unknown {
   return payload?.itemType ?? data?.itemType ?? item?.type ?? item?.kind;
 }
 
-// Native read/search tools by name, normalized like the transcript's tool-row
-// classification (toolCallGroup.logic.ts): Claude's Read/Grep/Glob/LS/WebFetch and
-// the equivalents other agents report. Shell commands are never listed here: a
-// "read-looking" command can still write, so commands keep refreshing.
+// Shell commands are never listed: a read-looking command can still write, so commands keep refreshing.
 const READ_ONLY_TOOL_NAMES: ReadonlySet<string> = new Set([
   "read",
   "readfile",
@@ -84,7 +79,6 @@ const READ_ONLY_TOOL_NAMES: ReadonlySet<string> = new Set([
   "todoread",
   "notebookread",
 ]);
-// ACP tool kinds (Grok, Droid, OMP, Pi) that only read or fetch.
 const READ_ONLY_ACP_TOOL_KINDS: ReadonlySet<string> = new Set(["read", "search", "fetch", "think"]);
 
 function isKnownReadOnlyToolCompletion(event: OrchestrationEvent): boolean {
@@ -100,8 +94,7 @@ function isKnownReadOnlyToolCompletion(event: OrchestrationEvent): boolean {
   if (typeof data?.kind === "string" && READ_ONLY_ACP_TOOL_KINDS.has(data.kind)) {
     return true;
   }
-  // Exact names only: an MCP tool (`mcp__server__read`) or anything unrecognized
-  // may write, and stays a refresh trigger.
+  // Exact names only: an MCP tool or anything unrecognized may write and stays a refresh trigger.
   const toolName = data?.toolName ?? payload?.toolName;
   return (
     typeof toolName === "string" &&
@@ -116,25 +109,14 @@ function isPotentiallyFileMutatingToolCompletion(event: OrchestrationEvent): boo
   ) {
     return false;
   }
-  // Known read-only tools should not trigger expensive file/diff reads. Every
-  // other completed tool can write through a shell, MCP, subagent, script, or
-  // provider-specific payload, including older payloads with no itemType.
   return !isKnownReadOnlyToolCompletion(event);
 }
 
-/**
- * Tool completions only move the local working copy, so they refresh local Git state
- * (status, branches, commits, diffs) but not the GitHub repository or pull requests;
- * those follow finalized turn diffs, workspace metadata changes, focus and polling.
- */
+/** Tool completions only move the local working copy, so they skip the GitHub repository and pull request refresh. */
 export function isLocalGitActivityInvalidationEvent(event: OrchestrationEvent): boolean {
   return isPotentiallyFileMutatingToolCompletion(event);
 }
 
-// Activities stream while a turn is still running; file-change tool calls are the
-// earliest signal that workspace files were touched. Invalidating the project
-// file queries on them lets the editor file tree and open file preview refresh
-// mid-turn instead of waiting for the turn diff to complete.
 export function getProjectFileInvalidationThreadIdForEvent(
   event: OrchestrationEvent,
 ): ThreadId | null {
@@ -158,12 +140,10 @@ export function getProjectFileInvalidationThreadIdForEvent(
   return null;
 }
 
-/** Invalidates one Studio output list after attribution or filesystem state changes. */
 export function getStudioOutputInvalidationThreadIdForEvent(
   event: OrchestrationEvent,
 ): ThreadId | null {
   if (event.type === "thread.activity-appended") {
-    // Server-side per-turn output capture is the authoritative attribution signal.
     if (event.payload.activity.kind === STUDIO_OUTPUTS_ACTIVITY_KIND) {
       return event.payload.threadId;
     }
@@ -201,12 +181,6 @@ export function resolveGitInvalidationCwdForThreadId(
   });
 }
 
-/**
- * A finalized turn diff adds one checkpoint to its own thread: refresh that thread's
- * checkpoint diffs and its workspace's settled-turn project caches. File queries are
- * left to the scoped file-change pass the same event feeds. Returns false when a
- * thread's workspace could not be resolved and every project cache was dropped instead.
- */
 export function invalidateFinalizedTurnDiffQueries(
   queryClient: QueryClient,
   state: AppState,

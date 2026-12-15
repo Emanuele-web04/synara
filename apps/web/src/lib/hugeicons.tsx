@@ -1,7 +1,4 @@
-// The Hugeicons the app uses (stroke · rounded), inlined as SVG so the icon
-// package is not a dependency. Paths copied verbatim from
-// @hugeicons/core-free-icons 4.3.5 (MIT, https://hugeicons.com). To add one, print
-// its entry with `node apps/web/scripts/hugeicon-snippet.mjs <icon-name>`.
+// Paths copied verbatim from @hugeicons/core-free-icons 4.3.5 (MIT, https://hugeicons.com); see apps/web/scripts/hugeicon-snippet.mjs.
 
 import type { SVGProps } from "react";
 
@@ -11,15 +8,11 @@ interface HugeiconPath {
   d: string;
   // Hugeicons leaves the cap off lines that meet the frame, so they stop flush with it.
   round?: boolean;
-  // Some paths round only the cap or only the join (the folders); `round` sets both.
   roundCap?: boolean;
   roundJoin?: boolean;
 }
 
-// Hugeicons draws a 1.5 stroke on a 24 grid, under 1px once shrunk to the 12–14px of
-// meta rows and menus; callers rendering one that small pass a heavier `strokeWidth`.
-// `mirror` flips the drawing left to right, then `rotate` turns it clockwise by that many degrees;
-// both pivot on the center of the grid.
+// A 1.5 stroke on a 24 grid is under 1px at 12-14px, so small callers pass a heavier strokeWidth; mirror then rotate pivot on the grid center.
 function createHugeicon(
   displayName: string,
   paths: readonly HugeiconPath[],
@@ -127,10 +120,6 @@ export const CollapseIcon = createHugeicon("CollapseIcon", [
   },
 ]);
 
-/**
- * Merged pull request (`workflow-circle-06`): the PR-state glyph for "merged". Always a
- * small status glyph beside the heavier Central PR glyphs, so it defaults to their weight.
- */
 export const WorkflowCircle06Icon = createHugeicon(
   "WorkflowCircle06Icon",
   [
@@ -336,7 +325,6 @@ export const SourceCodeSquareIcon = createHugeicon("SourceCodeSquareIcon", [
   },
 ]);
 
-/** Computer use: the pointer an agent drives, mirrored so it leans left like a cursor (`navigation-03`). */
 export const Navigation03Icon = createHugeicon(
   "Navigation03Icon",
   [
@@ -603,9 +591,6 @@ export const EraserIcon = createHugeicon("EraserIcon", [
   },
   { d: "M10 22L21 22", round: true },
 ]);
-
-// The canvas editor, its library and page icons, and the canvas entry points. Shared concepts
-// (folder, plus, more, expand/collapse, the side-panel glyphs) reuse the entries above.
 
 export const PaintBoardIcon = createHugeicon("PaintBoardIcon", [
   {
@@ -1211,7 +1196,6 @@ export const TickDouble02Icon = createHugeicon("TickDouble02Icon", [
   { d: "M7.5 13.8333L11 17.5L21.5 6.5", round: true },
 ]);
 
-/** Canvas comments: the user's avatar when no initial is known (`user`). */
 export const UserIcon = createHugeicon("UserIcon", [
   {
     d: "M20 21.0001C19.713 17.269 16.7289 14.3151 12.995 14.0662L12 13.9999C11.6446 14.0096 11.3134 14.0225 11.0008 14.0378C7.3 14.2192 4.28417 17.3057 4 21.0001",
@@ -1414,7 +1398,6 @@ export const Archive02Icon = createHugeicon("Archive02Icon", [
   },
 ]);
 
-/** Canvas: a page with no icon of its own (`file-02`). */
 export const File02Icon = createHugeicon("File02Icon", [
   { d: "M8 17H16", round: true },
   { d: "M8 13H12", round: true },
@@ -1498,7 +1481,6 @@ export const ToolsIcon = createHugeicon("ToolsIcon", [
   },
 ]);
 
-/** Copy everywhere in the app (`copy-01`), mirrored so the front sheet sits top-left. */
 export const Copy01MirroredIcon = createHugeicon(
   "Copy01MirroredIcon",
   [

@@ -1,9 +1,3 @@
-// Client state for the group Library panel — per-directory listings,
-// mutations (mkdir/rename/delete/restore), binary upload, and the
-// remote-push status pill. Mirrors useProjectAgent's load/mutation
-// discipline (project-id + generation guards) so a project switch can
-// never surface another group's library.
-
 import {
   type LibraryCommit,
   type LibraryEntry,
@@ -19,8 +13,7 @@ import { readNativeApi } from "~/nativeApi";
 
 const ROOT_DIRECTORY = "";
 
-// Kept at module scope so no value blocks (ternaries, `?.`) live inside the
-// try/catch bodies below — those trip React Compiler bailouts.
+// Module scope: value blocks (ternaries, `?.`) inside try/catch bodies trip React Compiler bailouts.
 const libraryErrorMessage = (cause: unknown, fallback: string) =>
   cause instanceof Error ? cause.message : fallback;
 
@@ -45,15 +38,9 @@ export function useGroupLibrary(input: {
   const projectIdRef = useRef(input.projectId);
   const loadGeneration = useRef(0);
   const loadedDirs = useRef<ReadonlySet<string>>(new Set());
-  // One listing refresh in flight at a time: focus + turn-finished bursts
-  // coalesce into a single follow-up instead of stacking sequential reloads.
   const refreshInFlightRef = useRef<Promise<void> | null>(null);
   const refreshQueuedRef = useRef(false);
 
-  // Refresh in place: keep every cached listing until its directory's fresh one
-  // lands, so expanded subfolders never flash empty. The root plus every
-  // directory already fetched (including collapsed ones) is re-listed and
-  // replaced as each result arrives.
   const load = () => {
     const api = readNativeApi();
     const projectId = projectIdRef.current;
@@ -113,8 +100,6 @@ export function useGroupLibrary(input: {
     const projectId = input.projectId;
     projectIdRef.current = projectId;
     loadGeneration.current += 1;
-    // A mutation in flight for the previous project must not leave the busy
-    // flag stuck on the new one.
     setBusy(false);
     const api = readNativeApi();
     if (!input.enabled || !projectId || !api?.projectAgent) {
@@ -135,8 +120,6 @@ export function useGroupLibrary(input: {
           api.projectAgent.library.list({ projectId }),
           api.projectAgent.library.status({ projectId }),
         ]);
-        // Only fetch default-expanded directories so seeded-expanded folders (Artifacts)
-        // render their contents on first open instead of an empty expander.
         const rootDirs = listed.entries.filter(
           (entry) =>
             entry.kind === "directory" && DEFAULT_EXPANDED_DIRECTORIES.has(entry.relativePath),
@@ -196,8 +179,7 @@ export function useGroupLibrary(input: {
 
   const reloadLoadedDirectories = async (projectId: ProjectId) => {
     let refreshed = true;
-    // The server serializes listings under the project's root lock. Start each
-    // RPC only after the previous reply so its timeout excludes queued reads.
+    // The server serializes listings under the project root lock; start each RPC after the previous reply so its timeout excludes queued reads.
     for (const dir of loadedDirs.current) {
       if (projectIdRef.current !== projectId) return false;
       const loaded = await loadDirectory(dir === ROOT_DIRECTORY ? undefined : dir);
@@ -220,8 +202,7 @@ export function useGroupLibrary(input: {
     const projectId = projectIdRef.current;
     if (!api?.projectAgent || !projectId) return false;
     setBusy(true);
-    // No finally: a finalizer is a React Compiler bailout, and the busy flag is
-    // also reset by the project-switch effect for stale-project exits.
+    // No finally, a finalizer is a React Compiler bailout; the project-switch effect also resets the busy flag.
     let succeeded = false;
     try {
       await work(api.projectAgent.library, projectId);
@@ -344,9 +325,6 @@ export function useGroupLibrary(input: {
   };
 }
 
-// Results belong to one project and query. A directory refresh re-runs the search in the
-// background and swaps the result in when it lands, covering as many rows as were loaded,
-// so the visible results and the pages already fetched survive it.
 export function useLibrarySearch(
   projectId: ProjectId | null,
   query: string,
@@ -406,7 +384,6 @@ export function useLibrarySearch(
           busy: false,
         });
       })().catch(() => {
-        // A failed background refresh leaves the results already on screen alone.
         if (generation.current !== request || shown()) return;
         setPage({
           ...owner,
@@ -428,7 +405,6 @@ export function useLibrarySearch(
     if (!projectId || !api || !current || current.busy || current.cursor === null) return;
     const busy = { ...current, busy: true };
     setPage(busy);
-    // Applied only while this exact page is still shown: a refresh that landed meanwhile wins.
     const settle = (next: SearchPage) => setPage((shown) => (shown === busy ? next : shown));
     await api.list({ projectId, query, cursor: current.cursor }).then(
       (result) => {

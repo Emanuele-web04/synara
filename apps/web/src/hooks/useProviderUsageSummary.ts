@@ -121,8 +121,7 @@ export function useProviderUsageSummary(input: {
   );
   const authoritativeLiveSnapshot =
     input.providerSnapshot !== undefined ? input.providerSnapshot : (liveProviderSnapshot ?? null);
-  // Thread, local and OpenUsage fallbacks identify only the driver. They cannot be
-  // attributed to a selected account, even when that account is the default one.
+  // Thread, local and OpenUsage fallbacks identify only the driver, so they cannot be attributed to a selected account.
   const accountScoped =
     instanceId !== undefined || authoritativeLiveSnapshot?.instanceId !== undefined;
   const shouldFetchLocalProviderUsage = shouldFetchLiveProviderUsage && !accountScoped;

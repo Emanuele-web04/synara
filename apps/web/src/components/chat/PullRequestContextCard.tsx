@@ -25,7 +25,6 @@ const SCOPE_ICONS: Record<PullRequestContextScope, ComponentType<{ className?: s
 
 interface PullRequestContextCardShellProps {
   scope: PullRequestContextScope;
-  /** Absent means a pull request. An issue card always shows the issue glyph. */
   itemKind?: PullRequestContextItemKind | undefined;
   title: string;
   subtitle: string;
@@ -62,8 +61,6 @@ interface ComposerPullRequestContextCardProps {
   onRemove: () => void;
 }
 
-// Composer attachment: the card is the whole affordance — there is no inline text to edit,
-// the prompt rides along hidden and is dropped by removing the card.
 export function ComposerPullRequestContextCard(props: ComposerPullRequestContextCardProps) {
   return <PullRequestContextCardShell {...props} />;
 }
@@ -76,8 +73,6 @@ interface UserMessagePullRequestContextCardProps {
   text: string;
 }
 
-// Transcript echo: clicking the card reveals the exact prompt the agent received so the
-// user can audit what "Repair" asked for.
 export function UserMessagePullRequestContextCard({
   scope,
   itemKind,

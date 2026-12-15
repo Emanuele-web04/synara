@@ -48,8 +48,6 @@
   width: 20px;
   height: 20px;
 }
-/* Hit areas: each swatch's target reaches halfway into the gap on every side, so neighbors
-   never share one; on touch the swatches grow to 32 px, 12 px apart, a 44 px target each. */
 .hb .mate-sheet__swatch,
 .hb .mate-sheet__color {
   position: relative;
@@ -77,7 +75,6 @@
     inset: calc(-1 * var(--hb-gap) / 2);
   }
 }
-/* The New mate step's picker: the look is the choice there, so faces and colors are bigger. */
 .hb .mate-sheet__pickers--large {
   gap: var(--hb-gap);
 }
@@ -116,8 +113,7 @@
   align-self: flex-start;
   max-width: 100%;
 }
-/* A mate's defaults (MateFields.tsx): a row per setting, its name, its value and a chevron; a
-   hairline above each row (a shadow, so the rows' own `border: 0` cannot drop it). */
+/* The hairline above each row is a shadow, so the rows' own `border: 0` cannot drop it. */
 .hb .mate-rows {
   display: flex;
   flex-direction: column;

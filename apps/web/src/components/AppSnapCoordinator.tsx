@@ -64,8 +64,6 @@ function rememberCaptureId(captureIds: Map<string, true>, captureId: string): bo
   return true;
 }
 
-// One shared settled promise seeds every coordinator's capture queue, so the ref
-// initializer does not allocate a throwaway promise on each render.
 const SETTLED_CAPTURE_QUEUE: Promise<void> = Promise.resolve();
 
 // Module scope: React Compiler cannot lower a `throw` inside the caller's try/catch.
@@ -74,8 +72,6 @@ function requireReadyAppSnapAttach<Attach>(attach: Attach | null): Attach {
   return attach;
 }
 
-// `isDisposed` is the coordinator's mutable cell, passed in so the routine can
-// bail after unmount. Blob dedupe uses the hydration module's shared set.
 async function hydratePersistedAppSnaps(
   captureId: string | undefined,
   isDisposed: () => boolean,
@@ -117,8 +113,7 @@ function LocalAppSnapCoordinator() {
       ) => Promise<"persisted" | "unverified">)
     | null
   >(null);
-  // Read through a ref so toggling the sound preference doesn't resubscribe the
-  // capture listener (which would re-deliver pending captures).
+  // Read through a ref so toggling sound does not resubscribe the capture listener, which would re-deliver pending captures.
   const playCaptureSoundRef = useRef(settings.appSnapPlaySound);
   const enableAppSnapRef = useRef(settings.enableAppSnap);
   useEffect(() => {
@@ -178,8 +173,7 @@ function LocalAppSnapCoordinator() {
     };
   }, []);
 
-  // Settings objects are re-decoded from localStorage on every write, so key
-  // this effect on the chord's primitive fields rather than object identity.
+  // Settings are re-decoded from localStorage on every write, so key this effect on the chord's primitive fields.
   const shortcutModifier =
     settings.appSnapShortcut.kind === "key-chord" ? settings.appSnapShortcut.modifier : null;
   const shortcutKey =
@@ -192,10 +186,7 @@ function LocalAppSnapCoordinator() {
       shortcutModifier && shortcutKey
         ? { kind: "key-chord", modifier: shortcutModifier, key: shortcutKey }
         : { kind: "both-option-keys" };
-    // The opt-in preference lives in the renderer settings store. This root
-    // coordinator is mounted for the full UI lifetime and owns the native listener.
-    // AppSnap is macOS-only, so unsupported desktop platforms must not attempt
-    // shortcut registration or log the expected platform availability result.
+    // AppSnap is macOS-only; unsupported desktop platforms must not attempt shortcut registration or log the expected unavailability.
     void bridge
       .getState()
       .then((state) => {
@@ -215,8 +206,6 @@ function LocalAppSnapCoordinator() {
   const activateExistingTarget = useCallback(
     async (target: AppSnapThreadTarget) => {
       openChatThreadPage(target.threadId);
-      // Same thread is only "already active" when the split pane matches too;
-      // a capture aimed at another pane still needs activation below.
       const focused = focusedTargetRef.current;
       if (
         focused?.threadId === target.threadId &&
@@ -276,9 +265,6 @@ function LocalAppSnapCoordinator() {
           target = { threadId: result.threadId };
           openChatThreadPage(target.threadId);
         } else {
-          // A null threadId means a concurrent navigation superseded the
-          // fresh-thread creation: the user actively went somewhere else, so
-          // follow them there instead of failing the capture.
           const focused = focusedTargetRef.current;
           if (!focused) throw new Error("Synara could not create a task for this AppSnap.");
           target = focused;
@@ -312,15 +298,12 @@ function LocalAppSnapCoordinator() {
     },
     [activateExistingTarget, handleNewChat, openChatThreadPage, t],
   );
-  // Keep the native subscription stable while navigation callbacks change.
-  // Pending captures can then never cross a cleanup/re-subscribe dedupe gap.
-  // (Mirrored in an effect: capture events only arrive post-commit.)
+  // Keep the native subscription stable while navigation callbacks change, so pending captures never cross a re-subscribe dedupe gap.
   useEffect(() => {
     attachCaptureRef.current = attachCapture;
   }, [attachCapture]);
 
-  // The native subscription below stays mounted across language changes; toasts it
-  // raises later must still use the current translations.
+  // The native subscription stays mounted across language changes; later toasts must still use the current translations.
   const readTranslation = useEffectEvent(() => t);
 
   useEffect(() => {
@@ -334,17 +317,12 @@ function LocalAppSnapCoordinator() {
         .then(async () => {
           const drafts = Object.values(useComposerDraftStore.getState().draftsByThreadId);
           if (hasPersistedAppSnapCapture(drafts, capture.id)) {
-            // Draft metadata alone is not proof the screenshot survived: only
-            // acknowledge (which deletes the desktop pending file) once the
-            // persisted blob bytes are actually readable. Otherwise fall
-            // through and attach the capture again from the pending bytes.
+            // Draft metadata does not prove the screenshot survived; acknowledge (deleting the desktop pending file) only once blob bytes are readable.
             const blobKeys = persistedAppSnapCaptureBlobKeys(drafts, capture.id);
             const blobs = await Promise.all(
               blobKeys.map((blobKey) => readComposerImageBlob(blobKey).catch(() => null)),
             );
             if (blobs.some((file) => file !== null)) {
-              // Durable metadata is not enough: wait until its blob has become
-              // a visible image chip before deleting the desktop recovery copy.
               await hydratePersistedAppSnapsRef.current(capture.id);
               const hydratedDrafts = Object.values(
                 useComposerDraftStore.getState().draftsByThreadId,
@@ -358,9 +336,6 @@ function LocalAppSnapCoordinator() {
             }
           }
           try {
-            // Missing blob bytes make the old metadata unusable. Purge every
-            // row for this capture (including prompt-history snapshots) before
-            // rebuilding it from the desktop pending copy.
             useComposerDraftStore.getState().removeAppSnapCapture(capture.id);
             const attach = requireReadyAppSnapAttach(attachCaptureRef.current);
             await attach(capture, bridge);
@@ -387,9 +362,6 @@ function LocalAppSnapCoordinator() {
     };
 
     const unsubscribeCaptured = bridge.onCaptured((capture) => {
-      // Shutter cue for live captures only; captures restored from the pending
-      // store on mount, or replayed after a did-finish-load reload, were
-      // already handled and should land silently.
       if (playCaptureSoundRef.current && !captureIdsRef.current.has(capture.id)) {
         void playAppSnapCaptureSound();
       }

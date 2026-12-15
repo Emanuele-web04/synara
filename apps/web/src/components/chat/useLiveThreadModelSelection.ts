@@ -12,7 +12,6 @@ import {
   type ThreadModelSelectionSync,
 } from "./threadModelSelectionSync";
 
-// One sync for every pane, so two panes on one chat share a single pending write.
 const threadModelSelectionSync = createThreadModelSelectionSync({
   persist: async (threadId, modelSelection) => {
     const api = readNativeApi();
@@ -38,11 +37,8 @@ const threadModelSelectionSync = createThreadModelSelectionSync({
 
 export function useLiveThreadModelSelection(input: {
   threadId: ThreadId;
-  /** The selection stored on the server thread; absent for a chat not created yet. */
   serverModelSelection: ModelSelection | null | undefined;
-  /** What a send would store: the composer's normalized selection. */
   composerModelSelection: ModelSelection;
-  /** Where picks are stored instead of the thread (a mate chat: the mate's engine). */
   sync?: ThreadModelSelectionSync;
 }) {
   const { threadId, serverModelSelection, composerModelSelection } = input;
@@ -70,7 +66,6 @@ export function useLiveThreadModelSelection(input: {
     });
     return () => {
       stopListening();
-      // Leaving the chat stores a pick still waiting out its pause instead of dropping it.
       sync.flush(threadId);
     };
   }, [sync, threadId]);

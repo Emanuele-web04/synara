@@ -21,7 +21,6 @@ export function InboxTasks({
   onOpenTasks,
 }: {
   tasks: InboxTaskRows;
-  /** The working day's date: a task added here is due today, so it stays on this page. */
   today: TodoDueDate;
   now: Date;
   selection: TaskSelection;

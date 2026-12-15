@@ -1,8 +1,3 @@
-// Mark a turn the provider refused for quota as a pause boundary in the transcript.
-// Why: A usage limit is expected and recoverable, so it reads like the fork and handoff
-// boundaries instead of a red failure card. The composer's usage-limit capsule owns
-// the reset time and auto-resume; this row only records where the task stopped.
-
 import { PROVIDER_DISPLAY_NAMES } from "@synara/contracts";
 import { memo } from "react";
 

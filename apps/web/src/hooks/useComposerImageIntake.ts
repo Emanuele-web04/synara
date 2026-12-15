@@ -99,8 +99,6 @@ export class ComposerImageIntakeQueue {
       if (tail === this.#tail && this.#pendingCount === 0) break;
     }
     if (!this.#isStale(generation) && this.#pendingCount === 0) this.#batchFailureCount = null;
-    // A failed or retired intake cannot silently turn a waiting send into text-only.
-    // Snapshotting each wait keeps later explicit sends independent of older failures.
     return !this.#isStale(generation) && this.#failureCount === failureCount;
   }
 
@@ -136,8 +134,7 @@ export function useComposerImageIntake(input: {
 }) {
   const queue = useMemo(() => new ComposerImageIntakeQueue(), [input.threadId]);
   useEffect(() => {
-    // StrictMode replays effect cleanup/setup with the same memoized queue.
-    // Reactivate intake while keeping preparations from the previous lifetime stale.
+    // StrictMode replays effect cleanup/setup with the same memoized queue; reactivate while keeping earlier-lifetime preparations stale.
     queue.activate();
     return () => queue.dispose();
   }, [queue]);

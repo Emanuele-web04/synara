@@ -53,8 +53,6 @@ export function deriveEnvironmentSubagentRoster(input: {
   backgroundedProviderThreadIds?: ReadonlySet<string>;
   viewedThreadId?: ThreadId | null;
 }): EnvironmentSubagentRoster {
-  // Row keys are the subagent's provider thread id (see collectSubagentStripItems);
-  // the first entry that names one is the best spawn time when no task.started exists.
   const firstSeenAtByKey = new Map<string, string>();
   for (const entry of input.workEntries) {
     for (const subagent of entry.subagents ?? []) {
@@ -80,11 +78,9 @@ export function deriveEnvironmentSubagentRoster(input: {
     input.viewedThreadId ?? null,
   ).map((item): EnvironmentSubagentRosterItem => {
     const task = taskByToolUseId.get(item.providerThreadId);
-    // Items are freshly built per call, so extend them in place.
     return Object.assign(item, {
       startedAt: task?.startedAt ?? firstSeenAtByKey.get(item.key) ?? null,
-      // The strip status (child thread session) is authoritative; a reopened task can
-      // still carry an earlier settle time, so only settled rows report one.
+      // The strip status is authoritative; a reopened task can carry an earlier settle time, so only settled rows report one.
       settledAt: isLiveRosterItem(item) ? null : (task?.settledAt ?? null),
       totalTokens: task?.totalTokens ?? null,
       toolUses: task?.toolUses ?? null,
@@ -136,8 +132,6 @@ export function environmentSubagentElapsedMs(
     : Math.max(0, settledAtMs - startedAtMs);
 }
 
-// Secondary line after the status word. A failure shows its reason; a live row shows
-// what it is doing now (last tool, tokens so far); a settled row shows its totals.
 export function formatEnvironmentSubagentMeta(
   item: Pick<
     EnvironmentSubagentRosterItem,

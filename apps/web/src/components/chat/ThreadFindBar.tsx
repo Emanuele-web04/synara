@@ -58,7 +58,6 @@ export function ThreadFindBar({
   const onJumpRef = useRef(onJump);
   const onHighlightChangeRef = useRef(onHighlightChange);
   const onActiveMatchChangeRef = useRef(onActiveMatchChange);
-  // Latest callbacks, published before any effect or handler reads them.
   useLayoutEffect(() => {
     onJumpRef.current = onJump;
     onHighlightChangeRef.current = onHighlightChange;
@@ -101,8 +100,6 @@ export function ThreadFindBar({
     });
   }, [deferredQuery, matches, open]);
 
-  // Query changes jump after their deferred match pass. Streaming transcript
-  // rewrites only refresh matches and never yank the viewport mid-read.
   useEffect(() => {
     if (!open) {
       return;
@@ -174,9 +171,6 @@ export function ThreadFindBar({
     }
   };
 
-  // The results row only exists while a query is typed, so the empty field is a
-  // clean pill; visibility keys off the synchronous query so the row expands on
-  // the first keystroke rather than after the deferred match pass.
   const resultsRowVisible = query.trim().length > 0;
 
   return (
@@ -268,8 +262,6 @@ export function ChatThreadFindHost({
   className?: string;
 }) {
   return (
-    // Mounted at the chat pane root so the panel overlays the header and the
-    // docked Environment overlay (z-20) alike, pinned to the top-right corner.
     <div
       data-thread-find-host="true"
       className={cn("pointer-events-none absolute right-0 top-0 z-40", className)}

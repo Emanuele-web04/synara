@@ -13,18 +13,14 @@
   overflow: hidden;
   background: var(--background);
   color: var(--foreground);
-  /* Published by ThreadPane (the bars' heights); these hold until the first measure. */
   --thread-top: var(--hb-bar);
   --thread-bottom: 0px;
   --thread-inline: var(--hb-gutter);
   --thread-column: min(100cqw, calc(var(--app-chat-max-width, 46rem) + 2 * var(--hb-gutter)));
   --hb-bubble-max: calc((var(--thread-column) - 2 * var(--hb-gutter)) * 0.74);
-  /* Cards are as wide as the widest bubble, so their right edges line up. */
   --hb-choice: var(--hb-bubble-max);
   --hb-bubble-line: calc(var(--app-font-size-chat) * 1.38);
 }
-/* Calm cards, in a mate's thread and over a task thread's composer: a hairline that is nearly
-   not there. */
 .hb .thread-pane,
 .hb .task-pane {
   --hb-card-border: color-mix(in srgb, var(--foreground) 9%, transparent);
@@ -40,8 +36,6 @@
 .hb .thread-pane__top > * {
   pointer-events: auto;
 }
-/* The iPhone's progressive blur: while rows are under the strip they blur on the way out, most
-   at the top; two layers so the blur grows rather than steps. */
 .hb .thread-pane__top::before,
 .hb .thread-pane__top::after {
   content: "";
@@ -73,9 +67,6 @@
 .hb .thread-strip {
   grid-template-columns: minmax(0, max-content) 0 minmax(0, 1fr);
 }
-/* The chat's model and access controls (ChatView draws them here), together in one capsule on
-   the strip, as wide as its controls and clipped when the pane is narrow (the controls then
-   compact themselves). */
 .hb .thread-controls {
   display: flex;
   align-items: center;
@@ -90,7 +81,6 @@
 .hb .thread-controls [data-chat-composer-status-row] {
   gap: 0;
 }
-/* Its two controls at the capsule's height: small text, small icons, no chevrons. */
 .hb .thread-controls button {
   height: 22px;
   min-height: 0;
@@ -123,7 +113,6 @@
   display: none;
 }
 
-/* The mate's name: its face and name, flat on the strip (no pill); it opens the mate's sheet. */
 .hb .thread-pill {
   display: flex;
   align-items: center;
@@ -153,8 +142,6 @@
   white-space: nowrap;
 }
 
-/* The thread's error under the strip: Synara's own banner (the rows draw it here), centered
-   in the chat's column; the strip's measured height grows with it, so no row hides under it. */
 .hb .thread-pane__banner {
   display: flex;
   justify-content: center;
@@ -169,8 +156,6 @@
   width: 100%;
   max-width: calc(var(--thread-column) - 2 * var(--hb-gutter));
 }
-/* A SynMate notice (the thread's error, a proof that could not load): Synara's error alert as a
-   borderless pink box, its text at full ink. */
 .hb .thread-banner [data-slot="alert"],
 .hb .proof-card--error [data-slot="alert"] {
   border-color: transparent;
@@ -211,16 +196,12 @@
   min-height: 0;
   flex-direction: column;
 }
-/* The rows: the whole pane's height, kept clear of the bars by padding; faded under a bar only
-   while rows are behind it. */
 .hb .thread {
   --fade-top: 0px;
   --fade-bottom: 0px;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  /* The composer floats over the rows taller than ChatView's inset, so the last message keeps
-     a full gutter of air above it. */
   padding: var(--thread-top) 0
     calc(var(--thread-bottom) + 2 * var(--hb-gap) + var(--hb-gutter) + 4px);
   scroll-padding: var(--thread-top) 0 calc(var(--thread-bottom) + var(--hb-gutter) + 4px);
@@ -276,7 +257,6 @@
   font-size: var(--app-font-size-ui-xs);
   color: var(--muted-foreground);
 }
-/* When a run was written: the time alone, centered, no hairlines. */
 .hb .separator--time {
   justify-content: center;
 }
@@ -284,9 +264,6 @@
   flex-shrink: 0;
   white-space: nowrap;
 }
-/* "New" before the first row added since the chat was last read (MessageList's NewDivider):
-   the theme accent, as the unread dot (orange in the default theme); its hairlines take the
-   same accent, fainter. */
 .hb .separator--new {
   color: var(--color-text-accent);
 }
@@ -309,10 +286,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* A hand-off between two mates (HandoffLine), HoloBot's from-line: "→ Asked [face] QA" or
-   "Message from [face] SynMate", centered and muted; a click opens the message sent as a card.
-   The brief follows a "Message from" line as a bubble; Start / Not now sit under it while the
-   hand-off waits for them. */
 .hb .handoff {
   display: flex;
   flex-direction: column;
@@ -347,7 +320,6 @@
 .hb .from-line:hover .from-line__name {
   color: var(--foreground);
 }
-/* How a hand-off ended badly, after the name: "· Failed" in the bad tone, "· Stopped" muted. */
 .hb .from-line__ended {
   display: inline-flex;
   flex-shrink: 0;
@@ -361,15 +333,11 @@
   gap: var(--hb-gap-sm);
 }
 
-/* A bubble under an "earlier messages" capsule or a hand-off's brief (MessageList's `close`) sits
-   as close as bubbles of one run. Every row is wrapped (arrive), so this is a class, not a
-   sibling rule. */
+/* Every row is wrapped by arrive, so this has to be a class and not a sibling rule. */
 .hb .row--group.row--close {
   padding-top: 4px;
 }
 
-/* SynMate rows in Synara's own transcript (MatesNoticeRow): the transcript sets the column, so
-   rows take no inset of their own and bubbles keep a readable measure. */
 .hb.mates-notice {
   --thread-inline: 0px;
   --hb-bubble-max: min(36rem, 100%);
@@ -378,10 +346,7 @@
   align-self: stretch;
   padding-inline: 0;
 }
-/* The message a hand-off sent, as a card in a popover (HandoffLine's HandoffCard): the card
-   frame's padding and gap, the brief in full at the chat's size, its buttons at the end. It
-   opens over the thread's bubbles, so its fill is the opaque popover color (as the canvas
-   comment cards set it) rather than the thin frosted overlay that let their text show through. */
+/* Opaque popover fill, not the thin frosted overlay, which let the bubbles' text show through the card. */
 .hb.handoff-popup {
   --app-overlay-surface: var(--popover);
   width: min(var(--hb-choice), calc(100vw - 2 * var(--hb-gutter)));
@@ -421,8 +386,6 @@
 .hb .row--group {
   padding-top: 16px;
 }
-/* Bubbles of one run from one side sit 4px apart and join as in Messages: the corners on the
-   sender's side that face another bubble of the run turn tight. */
 .hb .row {
   --hb-bubble-joint: 4px;
 }
@@ -460,8 +423,6 @@
   background: var(--hb-user-bubble);
   color: var(--hb-on-user-bubble);
 }
-/* The mate's accent with white text, as in a messaging app; a bright accent is darkened until
-   white reads on it (MessageList sets --bubble-tint and --bubble-ink, bubbleInk.ts). */
 .hb .bubble--tinted {
   background: var(--bubble-tint);
   color: var(--bubble-ink, var(--color-white));
@@ -476,7 +437,6 @@
 .hb .mate--card {
   width: min(var(--hb-choice), 100%);
 }
-/* A reply and its Copy, which shows while the pointer is over the row (or it has focus). */
 .hb .mate--reply {
   flex-direction: row;
   align-items: flex-end;
@@ -511,7 +471,6 @@
   color: inherit;
   font-size: inherit;
 }
-/* A failed turn: Synara's own banner, centered in the column. */
 .hb .failure-row {
   justify-content: center;
 }
@@ -578,9 +537,6 @@
   height: 100%;
   object-fit: cover;
 }
-/* A mate's reply with pictures: its bubble, then the pictures under it on the mate's side, each
-   with its label (ReplyImageRow). A local picture is the chat's own image preview
-   (GeneratedMarkdownImage), sized here like the user's images. */
 .hb .mate-stack {
   display: flex;
   flex-direction: column;
@@ -607,7 +563,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* A picture that could not load gives back the reply's link, which already says its label. */
 .hb .reply-image__fallback + .reply-image__label {
   display: none;
 }
@@ -648,7 +603,6 @@
   max-height: none;
   object-fit: cover;
 }
-/* A small tile keeps Expand and Download as icons: their words do not fit it. */
 .hb .reply-images[data-count="many"] .chat-generated-image__overlay {
   padding: 6px;
 }
@@ -706,8 +660,6 @@
 .hb .bubble .chat-markdown > :last-child {
   margin-bottom: 0;
 }
-/* A heading in a bubble is a bold line at the bubble's own size ("## main" from git): a chat
-   message has no title sizes. */
 .hb .bubble .chat-markdown :is(h1, h2, h3, h4, h5, h6) {
   margin: 0.6em 0 0.2em;
   color: inherit;
@@ -716,8 +668,6 @@
   line-height: inherit;
   letter-spacing: normal;
 }
-/* Numbers in a fixed column, right-aligned on tabular digits: the dots stay in line and the
-   text starts at one x, up to 999 items, without touching the bubble's edge. */
 .hb .bubble .chat-markdown ol {
   padding-inline-start: 3.6ch;
 }
@@ -736,9 +686,7 @@
   color: inherit;
 }
 
-/* Inline code in a mate chat (HoloBot's and the iPhone's look): plain monospace in a greyer ink,
-   no chip, in the bubbles and on the cards alike; grey enough to tell apart, dark enough to
-   keep 4.5:1 (on a mate's color, nearly the text's own white). */
+/* Grey enough to tell apart from the text, dark enough to keep 4.5:1 contrast. */
 .hb .bubble .chat-markdown :not(pre) > code {
   padding: 0;
   border-radius: 0;
@@ -764,15 +712,9 @@
   padding: var(--hb-gap) calc(var(--hb-gap) + 2px);
   box-sizing: border-box;
   border: var(--hb-hairline) solid var(--hb-card-border);
-  /* As round as a bubble that wraps, so the cards read as messages too; each card also takes
-     the bubble's `squircle` class, so the curve matches and not just the radius. */
   border-radius: var(--radius-user-message-multiline);
   background: var(--hb-card);
 }
-/* A card among the rows wears the mate's bubble, its grey and no hairline, so it reads as one
-   more thing the mate says; the approval floating over a composer stays opaque, and one inside
-   a task card has no frame. A hover (a row, a count, a loading bone) is a wash over the grey,
-   as far from it as the opaque hover was from the opaque card. */
 .hb .choice:not(.approval--panel, .approval--task),
 .hb .task-card {
   border-color: transparent;
@@ -819,8 +761,6 @@
   font-size: var(--app-font-size-ui-sm);
   color: var(--muted-foreground);
 }
-/* An approval: the tool's name after the question, "1/3" when more wait, then what it asks
-   for (Synara's own approval detail: the file, the command, the tool's parameters). */
 .hb .choice__tool {
   margin-left: var(--hb-gap-sm);
   vertical-align: 1px;
@@ -881,7 +821,6 @@
   place-items: center;
   width: var(--hb-mark);
   height: var(--hb-mark);
-  /* The capital sits on the box's middle, not on its line box's baseline. */
   line-height: 1;
   text-box: trim-both cap alphabetic;
   box-sizing: border-box;
@@ -902,7 +841,6 @@
   gap: 1px;
   min-width: 0;
 }
-/* The answer's first line is as tall as its letter, so the two share a middle. */
 .hb .choice__label {
   min-width: 0;
   line-height: var(--hb-mark);
@@ -1017,8 +955,6 @@
   flex-wrap: wrap;
   gap: var(--hb-gap-sm);
 }
-/* A card's buttons sit on the card's own fill, so the quiet ones get a tint of their own to
-   read as buttons: a grey one, and a red one for a refusal. */
 .hb .choice .hb-btn[data-kind="normal"] {
   background: var(--hb-btn-wash);
 }
@@ -1040,9 +976,6 @@
   color: var(--muted-foreground);
 }
 
-/* SynMate's one approval card (ApprovalCard): the question in plain words, the command as a
-   clean code block, the answers as capsules; "× Cancel turn" a labelled ghost capsule in its
-   head. Answered, it dims (choice--done) and keeps its question, command and answer. */
 .hb .approval--chat {
   gap: var(--hb-gap-sm);
   padding-block: 10px;
@@ -1076,7 +1009,6 @@
 .hb .approval.choice--done .approval__command {
   color: var(--muted-foreground);
 }
-/* Decline: red words on a neutral outline (not red on red). */
 .hb .approval__answers .hb-btn[data-kind="danger"] {
   background: transparent;
   box-shadow: inset 0 0 0 var(--hb-hairline) var(--hb-border-strong);
@@ -1085,12 +1017,10 @@
 .hb .approval__answers .hb-btn[data-kind="danger"]:is(:hover, [data-pressed]):not(:disabled) {
   background: var(--hb-btn-wash);
 }
-/* Over a task thread's composer: as wide as the composer, opaque, lifted off the thread. */
 .hb .approval--panel {
   width: 100%;
   box-shadow: var(--hb-shadow-float);
 }
-/* Inside a task card: no frame of its own, a quieter question over the command. */
 .hb .approval--task {
   width: 100%;
   padding: 0;
@@ -1104,8 +1034,6 @@
   color: var(--hb-soft-text);
 }
 
-/* The mate's task threads waiting on an approval (ApprovalTray), over the composer: one opaque
-   surface as wide as the chat's column, a row per thread with Review. */
 .hb .approval-tray {
   display: flex;
   flex-direction: column;
@@ -1168,7 +1096,6 @@
 .hb .proof-card__meta a {
   color: inherit;
 }
-/* While the proof loads: the card's frame at its usual height, a title and three lines. */
 .hb .proof-card--loading {
   min-height: 168px;
   gap: var(--hb-gap);
@@ -1220,7 +1147,6 @@
   text-align: left;
   cursor: pointer;
 }
-/* A task with no foot opens from its head: a quiet arrow says so. */
 .hb .task-card__go {
   flex: none;
   color: var(--muted-foreground);
@@ -1249,7 +1175,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* HoloBot's live line: how long and how many steps so far, after a dot. */
 .hb .task-card__progress {
   flex-shrink: 0;
   color: var(--muted-foreground);
@@ -1287,8 +1212,6 @@
   gap: var(--hb-gap-sm);
 }
 
-/* The mate answering (Typing): three dots rising in turn, and under it, small, the mate's face
-   at work and one step in plain words, shimmering as the main chat's working line. */
 .hb .typing {
   align-items: flex-start;
 }
@@ -1503,9 +1426,6 @@
   }
 }
 
-/* A narrow pane (a phone, a split column): the name pill gives up width first so the chat's
-   controls keep their engine chip, and card titles wrap to two lines instead of losing the
-   receiving mate's name. */
 @container (max-width: 480px) {
   .hb .thread-pill {
     max-width: 120px;
@@ -1519,8 +1439,6 @@
   }
 }
 
-/* A row that arrives while the chat is open (never its history): it rises from its own side,
-   as in a messaging app. Transform and opacity only. */
 .hb .arrive {
   animation: hb-arrive var(--hb-arrive) var(--hb-ease-out) both;
 }
@@ -1540,7 +1458,6 @@
     transform: none;
   }
 }
-/* The typing bubble fades in the same way, so the answer seems to grow out of it. */
 .hb .typing {
   animation: hb-arrive var(--hb-arrive-quick) var(--hb-ease-out) both;
   transform-origin: 0 100%;
@@ -1552,9 +1469,7 @@
   }
 }
 
-/* The mate's side of a turn: its bubble with its actions, the user's emoji under it. The bubble
-   alone takes the bubble width (its actions sit beyond it), so a wide bubble and a card end at
-   the same right edge. */
+/* The bubble alone takes the bubble width (its actions sit beyond it), so a wide bubble and a card end at one edge. */
 .hb .mate-turn {
   display: flex;
   flex-direction: column;
@@ -1565,7 +1480,6 @@
 .hb .mate-turn > .mate--reply {
   max-width: 100%;
 }
-/* A reply a stop cut off: a quiet "Stopped" under it, after a small square (the stop's mark). */
 .hb .mate-turn__stopped {
   display: flex;
   align-items: center;
@@ -1652,11 +1566,7 @@
   overflow-wrap: anywhere;
 }
 
-/* Emoji on a message: round badges pinned over the bubble's lower corner, filled like the
-   bubble they hang from (its tint over the page, so the badge is opaque where it overlaps),
-   with a hairline a shade lighter than that fill (darker on a light theme) and an outer ring
-   of the page's colour that cuts the badge out of the bubble. A fixed circle sized in em, so
-   it follows the UI font size: the emoji stays centred and never turns a capsule. */
+/* A fixed circle sized in em follows the UI font size; an outer ring of the page colour cuts the badge out. */
 .hb .reactions {
   --reaction-fill: var(--hb-mate-bubble);
   display: flex;

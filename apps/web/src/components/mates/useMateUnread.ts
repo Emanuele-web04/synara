@@ -16,12 +16,10 @@ function windowAttended(): boolean {
   return document.visibilityState === "visible" && document.hasFocus();
 }
 
-/** Keeps `mate`'s read mark current while its chat is open (the caller is keyed by mate). */
 export function useMarkMateReadWhileOpen(mate: Mate): void {
   const messageState = useMatesStore((store) => store.data.messageState);
   const lastReplyAt = useStore((state) => latestMateReplyAt(state, mate));
 
-  // A mate never read here gets its first mark too, so later replies can count as unread.
   const check = useEffectEvent((opening: boolean) => {
     if (!messageState) return;
     const due = opening
@@ -31,18 +29,14 @@ export function useMarkMateReadWhileOpen(mate: Mate): void {
     if (due) markMateReadSoon(mate.id);
   });
 
-  // Opening the chat (and the host's snapshot arriving after it opened).
   useEffect(() => {
     check(true);
   }, [mate.id, messageState]);
 
-  // A new reply while the chat is open. "Mark as unread" alone does not trigger this, so the
-  // mark holds until the chat is opened again.
   useEffect(() => {
     check(false);
   }, [lastReplyAt]);
 
-  // The window comes back with a reply the user has not seen.
   useEffect(() => {
     const onAttention = () => check(false);
     window.addEventListener("focus", onAttention);

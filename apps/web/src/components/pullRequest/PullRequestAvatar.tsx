@@ -1,7 +1,3 @@
-// Small circular author avatar shared by the pull request list rows, detail header,
-// reviewers row, and comment cards — an image when GitHub gives us one, otherwise an
-// initials fallback so every actor still reads as a person rather than a blank slot.
-
 import { useState } from "react";
 
 import type { PullRequestActor } from "@synara/contracts";
@@ -31,9 +27,7 @@ export function PullRequestAvatar({
   const size = sizeProp ?? "sm";
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const sizeClassName = SIZE_CLASS_NAME[size];
-  // Only render an image URL that GitHub explicitly attached to this actor. `login` can also
-  // carry a team slug, and deriving avatars.githubusercontent.com/<slug> on the client can
-  // display an unrelated user who happens to own that login.
+  // Only render an avatar URL GitHub attached; login can be a team slug and would show an unrelated user's avatar.
   const src = actor?.avatarUrl;
   if (src && src !== failedSrc) {
     return (

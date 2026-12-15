@@ -68,8 +68,7 @@ export function buildProviderUsageMenuModel(
   };
 }
 
-// Module-level: the selector memoizes on store slices, so recreating it per render would
-// defeat the memo and rebuild every thread on each streaming flush.
+// Module-level: the selector memoizes on store slices; recreating it per render would rebuild every thread on each streaming flush.
 const selectAccountRateLimitThreads = createAccountRateLimitThreadsSelector();
 
 function providerUsageEmptyMessage(

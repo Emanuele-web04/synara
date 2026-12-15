@@ -112,10 +112,6 @@ interface EditorWorkspaceViewProps {
   onEditFile: (filePath: string, beforeOpen?: () => void) => void;
   onCloseEdit: () => void;
   onExitEditorView: () => void;
-  /**
-   * Lets the owner route its own editor-replacing actions (chat file links,
-   * diff toggles) through the same dirty/saving guard as in-view exits.
-   */
   leaveGuardRef?: RefObject<EditorLeaveGuard | null> | undefined;
   onReferenceInChat?: (reference: ChatFileReference) => void;
   onAskWhyInChat?: (reference: ChatFileReference) => void;
@@ -156,9 +152,7 @@ function storeEditorChatPaneWidth(width: number): void {
       EDITOR_CHAT_PANE_STORAGE_KEY,
       String(clampEditorChatPaneWidth(width)),
     );
-  } catch {
-    // Best-effort preference persistence only.
-  }
+  } catch {}
 }
 
 function readStoredEditorVisibility(key: string): boolean {
@@ -178,9 +172,7 @@ function storeEditorVisibility(key: string, visible: boolean): void {
   }
   try {
     window.localStorage.setItem(key, String(visible));
-  } catch {
-    // Best-effort preference persistence only.
-  }
+  } catch {}
 }
 
 interface EditorChatPaneResizeState {
@@ -316,9 +308,6 @@ function DiffFilesSidebar(props: {
           />
         </div>
       ) : null}
-      {/* Keyboard nav lives on the scrolling list, not the whole aside, so the
-          header's actions menu stays out of arrow-key scope (the search sidebars
-          attach at the aside because their only header control is a text input). */}
       <div
         className={cn(
           "min-h-0 flex-1 overflow-auto px-1 py-1",
@@ -411,31 +400,19 @@ export interface EditorLeaveGuard {
 export function EditorWorkspaceView(props: EditorWorkspaceViewProps) {
   const { t } = useTranslation();
 
-  // The editor header sits flush against the window's left edge whenever the
-  // global sidebar is collapsed, so it has to clear the macOS traffic lights the
-  // same way every other chat-surface header does.
+  // The editor header sits flush against the window's left edge when the global sidebar is collapsed, so it must clear the macOS traffic lights.
   const trafficLightGutterClassName = useDesktopTopBarTrafficLightGutterClassName();
   const { resolvedTheme: editorResolvedTheme } = useTheme();
   const [chatPaneWidth, setChatPaneWidth] = useState(readStoredEditorChatPaneWidth);
   const chatPaneResizeStateRef = useRef<EditorChatPaneResizeState | null>(null);
-  // Both side surfaces can be hidden so the main content takes the full width:
-  // re-clicking the active activity-bar item collapses the sidebar (VS Code
-  // style), and the header chat toggle hides the chat pane (kept mounted so
-  // the chat runtime survives).
   const [sidebarVisible, setSidebarVisible] = useState(() =>
     readStoredEditorVisibility(EDITOR_SIDEBAR_VISIBLE_STORAGE_KEY),
   );
   const [chatPaneVisible, setChatPaneVisible] = useState(() =>
     readStoredEditorVisibility(EDITOR_CHAT_PANE_VISIBLE_STORAGE_KEY),
   );
-  // The search pane replaces the explorer/diff sidebar without touching the
-  // center mode, so picking a result simply opens it in the file preview. The
-  // query lives here so it survives toggling between sidebar panes.
   const [searchPaneActive, setSearchPaneActive] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
-  // The file preview unmounts in Diff/Edit mode. Keep explicit Markdown/HTML
-  // view choices in the editor shell, scoped to the workspace and file for this
-  // session. Markdown defaults to Preview; HTML always defaults to Source.
   const [markdownPreviewModes, setMarkdownPreviewModes] = useState<ReadonlyMap<string, boolean>>(
     () => new Map(),
   );
@@ -489,10 +466,6 @@ export function EditorWorkspaceView(props: EditorWorkspaceViewProps) {
     setSearchPaneActive(false);
     onCenterModeChange(item);
   };
-  // Files / Diff / Search live in the fixed rail while this view is mounted
-  // (editorRailStore), so the editor has one icon column. Re-clicking the
-  // active item collapses the sidebar; a center-pane switch goes through the
-  // dirty-editor guard first.
   const selectRailItem = useEffectEvent((item: EditorActivityBarItem) => {
     if (editorActivityBarSelectionLeavesEditor(activityBarSelection(item)))
       guardLeavingEdit(() => handleActivityBarSelectItem(item));
@@ -559,8 +532,7 @@ export function EditorWorkspaceView(props: EditorWorkspaceViewProps) {
     chatPaneResizeStateRef.current = null;
   };
 
-  // Unmount-only: a dependency on the per-render `stopChatPaneResize` would end an
-  // in-progress drag on every re-render whenever the component is not compiled.
+  // Unmount-only: depending on the per-render stopChatPaneResize would end a drag on every re-render when the component is not compiled.
   const stopChatPaneResizeOnUnmount = useEffectEvent(stopChatPaneResize);
   useEffect(() => () => stopChatPaneResizeOnUnmount(), []);
 
@@ -732,8 +704,6 @@ export function EditorWorkspaceView(props: EditorWorkspaceViewProps) {
           <span className="truncate font-normal">{t("workspace:editor_chatLabel")}</span>
         </ChatHeaderButton>
       </div>
-      {/* The body sits on the content block below the top bar; clip the opaque
-          panes to the block's rounded corners so none paints a square over them. */}
       <div
         className={cn(
           "flex min-h-0 min-w-0 flex-1 overflow-hidden",
@@ -787,17 +757,13 @@ export function EditorWorkspaceView(props: EditorWorkspaceViewProps) {
               openFile: (path, beforeOpen) => {
                 const target = resolveWorkspaceFileOpenTarget(path, props.workspaceRoot);
                 if (!target) return false;
-                // The parent owns the final save guard and prepares the reveal
-                // only when it accepts this editing request.
                 props.onEditFile(target, beforeOpen);
                 return true;
               },
             }}
           >
             <main className="flex min-h-[16rem] min-w-0 flex-1 border-b border-border lg:h-full lg:border-b-0">
-              {/* Keep the diff panel mounted while browsing files: unmounting it
-                drops the parsed patch, diff worker pool, and query subscriptions,
-                which made every Files -> Diff switch a cold multi-second reload. */}
+              {/* Keep the diff panel mounted: unmounting drops the parsed patch, worker pool and subscriptions, making each switch a cold reload. */}
               <div
                 className={cn("min-h-0 min-w-0 flex-1", props.centerMode !== "diff" && "hidden")}
               >
@@ -869,8 +835,6 @@ export function EditorWorkspaceView(props: EditorWorkspaceViewProps) {
               aria-hidden="true"
             />
           </div>
-          {/* Hidden (not unmounted) so the chat runtime and composer focus
-              state survive toggling the pane. */}
           <aside
             className={cn(
               "min-h-[18rem] w-full shrink-0 app-content-surface lg:h-full lg:w-[var(--editor-chat-pane-width)]",

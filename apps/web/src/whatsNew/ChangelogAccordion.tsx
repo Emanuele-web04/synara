@@ -11,12 +11,6 @@ import { useTranslation } from "~/i18n";
 
 export interface ChangelogAccordionProps {
   readonly entries: readonly WhatsNewEntry[];
-  /**
-   * The version to expand by default. When set, the matching row is open on
-   * mount; all other rows start collapsed. Useful in the dialog, where we
-   * want the installed build's notes front-and-center even in the changelog
-   * view.
-   */
   readonly defaultExpandedVersion?: string | null;
   readonly className?: string;
 }

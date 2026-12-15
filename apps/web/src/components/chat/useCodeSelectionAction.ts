@@ -12,10 +12,6 @@ export interface PendingCodeSelectionAction<T> {
   placement: "top" | "bottom";
 }
 
-// Caller attaches `onContainerMouseUp` to the selectable surface and renders
-// `TranscriptSelectionAction` while `pendingAction` is set. `readSelection`
-// inspects the live window selection scoped to the container and returns the
-// commit payload (or null when the selection is not actionable).
 export function useCodeSelectionAction<T>(options: {
   enabled: boolean;
   readSelection: (container: HTMLElement) => T | null;
@@ -29,8 +25,6 @@ export function useCodeSelectionAction<T>(options: {
   const [pendingActionState, setPendingAction] = useState<PendingCodeSelectionAction<T> | null>(
     null,
   );
-  // Derived: disabling clears the visible action in the same render, with no
-  // state-resetting effect (the stale state simply stops being surfaced).
   const pendingAction = enabled ? pendingActionState : null;
 
   const onContainerMouseUp: MouseEventHandler<HTMLElement> = (event) => {

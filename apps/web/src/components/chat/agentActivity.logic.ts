@@ -18,8 +18,6 @@ export interface AgentActivityTimelineState {
 const REASONING_GROUP_PREFIX = "agent-reasoning";
 const SUBAGENT_PROGRESS_GROUP_PREFIX = "subagent-progress";
 
-// A subagent's own progress reported to its launcher: its current step,
-// attributed to that subagent, never the launcher's reasoning.
 export function isSubagentProgressWorkEntry(
   entry: Pick<WorkLogEntry, "subagentProgress">,
 ): boolean {
@@ -53,9 +51,6 @@ export function isCodexActivityStatusWorkEntry(entry: WorkLogEntry): boolean {
   );
 }
 
-// Generic runtime notices (unhandled SDK messages, retries) render as quiet italic
-// text without a leading glyph; the tone checkmark made them read as completed work.
-// Notices with their own semantic icon keep it.
 export function isPlainRuntimeNoticeWorkEntry(
   entry: Pick<WorkLogEntry, "activityKind" | "nativeEventType" | "providerContextLifecycle">,
 ): boolean {
@@ -95,8 +90,6 @@ export function formatAgentActivityEntryTitle(entry: WorkLogEntry): string {
     return capitalizePhrase(heading);
   }
   if (isUnmappedProviderEventWorkEntry(entry) && entry.nativeEventType) {
-    // The raw native type/label is the only title the event carries; use it
-    // verbatim instead of degrading to the generic "Activity" label.
     return capitalizePhrase(entry.nativeEventType);
   }
   return entry.itemType === "collab_agent_tool_call" ? "Agent task" : "Activity";
@@ -107,8 +100,6 @@ export function formatAgentActivityEntryPreview(entry: WorkLogEntry): string | n
     return cleanReasoningProgressText(entry.preview ?? entry.detail ?? entry.label);
   }
   if (isSubagentProgressWorkEntry(entry)) {
-    // Progress lines are present tense ("Running …"); the step reads the same
-    // once the subagent settles, so drop the tense prefix.
     return cleanReasoningProgressText(entry.preview ?? entry.detail);
   }
 
@@ -176,8 +167,6 @@ export function deriveAgentActivityTimelineState(
           ? `${updateCount} updates - ${latestPreview}`
           : `${updateCount} updates`
         : latestPreview;
-    // The group row sits where the trace started, so it carries the first
-    // entry's ordering keys (time and sequence) and the latest entry's content.
     const { sequence: _latestSequence, ...latestContent } = latest;
     const displayEntry: WorkLogEntry = {
       ...latestContent,
@@ -194,9 +183,6 @@ export function deriveAgentActivityTimelineState(
     detailById.set(groupId, buildAgentActivityDetail(groupId, displayEntry, groupEntries));
   };
 
-  // One row per subagent invocation per turn, anchored at its first update:
-  // parallel subagents interleave their updates, and a turn boundary or a
-  // different subagent always starts a new group.
   const subagentProgressGroups = new Map<string, { index: number; entries: WorkLogEntry[] }>();
   const upsertSubagentProgressGroup = (entry: WorkLogEntry) => {
     const key = `${entry.turnId ?? "no-turn"}\u001f${entry.subagentProgress!.toolUseId}\u001f${entry.subagentProgress!.invocationId ?? "legacy"}`;
@@ -205,7 +191,6 @@ export function deriveAgentActivityTimelineState(
     const first = groupEntries[0]!;
     const groupId = `${SUBAGENT_PROGRESS_GROUP_PREFIX}:${first.id}`;
     const latestStep = findLatestPreview(groupEntries);
-    // A subagent that was stopped or failed says so; its last step is not done.
     const outcome = entry.subagentProgress?.outcome;
     const outcomeLabel =
       outcome === "stopped" ? "Stopped" : outcome === "failed" ? "Failed" : undefined;
@@ -229,7 +214,6 @@ export function deriveAgentActivityTimelineState(
       ...(first.sequence !== undefined ? { sequence: first.sequence } : {}),
       label: title,
       toolTitle: title,
-      // Not a tool call: keep it out of "Ran N tool calls" summaries.
       tone: outcome === "failed" ? "error" : "info",
       ...(displayPreview ? { preview: displayPreview, detail: displayPreview } : {}),
     };
@@ -249,10 +233,6 @@ export function deriveAgentActivityTimelineState(
       upsertSubagentProgressGroup(entry);
       continue;
     }
-    // Legacy providers emit free-standing reasoning updates with no item id;
-    // keep compacting those. Canonical Codex reasoning carries toolCallId, so
-    // each completed provider item remains its own visible row. A group never
-    // spans two turns.
     if (isReasoningUpdateWorkEntry(entry) && !entry.toolCallId) {
       const previous = pendingReasoningEntries.at(-1);
       if (previous && (previous.turnId ?? null) !== (entry.turnId ?? null)) {
@@ -333,9 +313,7 @@ function cleanReasoningProgressText(value: string | undefined): string | null {
     return null;
   }
 
-  // Codex summaries are Markdown blocks such as
-  // `**Planning the implementation**\n\n<!-- -->`. Its compact UI label is the
-  // last readable line, with comments and lightweight Markdown removed.
+  // Codex summaries are Markdown blocks ending in an HTML comment; the compact label is the last readable line.
   const readableLines = value
     .replace(/<!--[\s\S]*?-->/gu, "")
     .split(/\r?\n/u)

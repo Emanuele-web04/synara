@@ -6,8 +6,6 @@ type RingBucket = "success" | "failure" | "pending" | "neutral";
 
 const BUCKET_ORDER: readonly RingBucket[] = ["success", "failure", "pending", "neutral"];
 
-// Shared with the per-check glyphs: `--status-*` is the role color in light and a lighter tint
-// of it in dark, so the ring and the rows below it stay the same green and red.
 const BUCKET_COLOR_CLASS: Record<RingBucket, string> = {
   success: "text-status-success",
   failure: "text-status-failure",

@@ -7,7 +7,6 @@ export function resolveVisibleToastThreadIds(input: {
   splitView: SplitView | null;
   rightDockRendered: boolean;
   rightDockState?: RightDockThreadState | null;
-  /** Threads a page shows without a `$threadId` route (the Mates page's chat and task). */
   pageThreadIds?: readonly ThreadId[];
 }): ReadonlySet<ThreadId> {
   const visibleThreadIds = input.splitView

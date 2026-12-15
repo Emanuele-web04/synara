@@ -1,8 +1,3 @@
-// Keeps comment pins off the selection's size badge. The badge keeps its place under
-// the selection; a pin that would cover it steps aside, the shortest way out. The rule
-// is pure (pinShiftClearOfBadge); scheduleCommentPinClearance applies it to the DOM once
-// per frame, without a render, when the badge, the pins or the zoom change.
-
 export type ScreenBox = { left: number; top: number; right: number; bottom: number };
 
 export const PIN_BADGE_GAP = 4;
@@ -10,11 +5,6 @@ export const PIN_BADGE_GAP = 4;
 export const CANVAS_SIZE_BADGE_ATTRIBUTE = "data-canvas-size-badge";
 export const CANVAS_PIN_ANCHOR_ATTRIBUTE = "data-canvas-pin-anchor";
 
-/**
- * How far a pin moves so it no longer covers the badge, in screen pixels. A pin within `gap` of
- * the badge moves left, right or down past it, whichever is shortest; a tie goes to the first of
- * those three. It never moves up, where the selection it measures is. A clear pin stays put.
- */
 export function pinShiftClearOfBadge(
   pin: ScreenBox,
   badge: ScreenBox,
@@ -50,13 +40,11 @@ const appliedShift = new WeakMap<HTMLElement, { x: number; y: number }>();
 function clearCommentPins(viewport: HTMLElement) {
   const badges = [...viewport.querySelectorAll<HTMLElement>(`[${CANVAS_SIZE_BADGE_ATTRIBUTE}]`)]
     .map((element) => element.getBoundingClientRect())
-    // A badge hidden during a gesture has no box.
     .filter((rect) => rect.width > 0 && rect.height > 0)
     .map((rect) => boxOf(rect));
   for (const anchor of viewport.querySelectorAll<HTMLElement>(`[${CANVAS_PIN_ANCHOR_ATTRIBUTE}]`)) {
     const pin = anchor.querySelector<HTMLElement>("[data-canvas-comment-pin]") ?? anchor;
     const current = appliedShift.get(anchor) ?? { x: 0, y: 0 };
-    // Measured where it would be without the shift it has now.
     const natural = boxOf(pin.getBoundingClientRect(), current);
     let shift = { x: 0, y: 0 };
     for (const badge of badges) {

@@ -4,24 +4,15 @@ import { modelSelectionStorageKey } from "../../composerDraftModels";
 import { modelSelectionsEqual } from "../ChatView.logic";
 
 const PERSIST_DEBOUNCE_MS = 300;
-// How long a turn that left the queue may still repaint the thread when it starts.
 const QUEUED_TURN_START_WINDOW_MS = 30_000;
 
 export interface ThreadModelSelectionView {
   readonly threadId: ThreadId;
-  /** The selection stored on the server thread; absent for a chat not created yet. */
   readonly serverModelSelection: ModelSelection | null | undefined;
-  /** What a send would store: the composer's normalized selection. */
   readonly composerModelSelection: ModelSelection;
   readonly queuedModelSelections: ReadonlyArray<ModelSelection>;
 }
 
-/**
- * The composer's selection to store on the thread, or null when there is nothing
- * to store. A pick of another provider is a handoff that only a send performs,
- * so it stays pending in the composer exactly as before; `acrossProviders` stores
- * it too (the server moves the chat onto it at its next turn).
- */
 export function threadModelSelectionToPersist(input: {
   serverModelSelection: ModelSelection | null | undefined;
   composerModelSelection: ModelSelection;
@@ -50,8 +41,6 @@ interface ThreadSyncState {
   timer: ReturnType<typeof setTimeout> | null;
   stopWaitingForSend: (() => void) | null;
   inFlight: number;
-  // The stored selection when the pending write began. A change the server made
-  // while it was pending was held back, and is shown once the write settles.
   serverAtPendingStart: ModelSelection | null | undefined;
   queued: QueuedSelection[];
 }
@@ -64,12 +53,10 @@ export interface ThreadModelSelectionSync {
   updateView: (view: ThreadModelSelectionView) => void;
   committed: (threadId: ThreadId) => void;
   serverChanged: (threadId: ThreadId) => void;
-  /** Stores a pick still waiting out its pause now, as the composer leaves the chat. */
   flush: (threadId: ThreadId) => void;
 }
 
 export function createThreadModelSelectionSync(deps: {
-  /** A change of provider is stored too, not left for a send's handoff (a mate's engine). */
   acrossProviders?: boolean;
   persist: (threadId: ThreadId, modelSelection: ModelSelection) => Promise<unknown>;
   showSelection: (threadId: ThreadId, modelSelection: ModelSelection) => void;
@@ -137,8 +124,6 @@ export function createThreadModelSelectionSync(deps: {
       return;
     }
     state.inFlight += 1;
-    // While a turn runs, the server keeps the new selection on the thread and
-    // applies it when the next turn starts; a running turn is never restarted.
     deps.persist(threadId, modelSelection).then(
       () => {
         state.inFlight -= 1;
@@ -158,8 +143,6 @@ export function createThreadModelSelectionSync(deps: {
     const view = state.view;
     if (!view?.serverModelSelection || isPending(state)) return;
     const stored = view.serverModelSelection;
-    // Starting a queued turn stores the selection it was queued with. A pick made
-    // after queueing it still stands for the turns that follow, so it is stored again.
     const currentTime = now();
     const queuedTurnStart = state.queued.findIndex(
       (entry) =>

@@ -18,15 +18,11 @@ export interface StartGitHubItemThreadRequest {
   action: GitHubItemThreadAction;
   projectId: ProjectId;
   pullRequestUrl?: string;
-  /** Built once the environment is known: a prepared pull request branch is checked out. */
   card: (environment: { checkedOut: boolean }) => PullRequestContextDraft;
   errorTitle: string;
 }
 
-export function useStartGitHubItemThread(input: {
-  /** The item's own project checkout, used when the target project has no known root. */
-  workspaceRoot: string | null;
-}) {
+export function useStartGitHubItemThread(input: { workspaceRoot: string | null }) {
   const { t } = useTranslation();
 
   const queryClient = useQueryClient();
@@ -34,8 +30,6 @@ export function useStartGitHubItemThread(input: {
   const { handleNewThread } = useHandleNewThread();
   const [pendingAction, setPendingAction] = useState<GitHubItemThreadAction | null>(null);
   const inFlight = useRef(false);
-  // Shared git prepare mutation (instead of a raw native call) so Git status/snapshot caches
-  // invalidate exactly like every other prepare-thread flow in the app.
   const prepareThreadMutation = useMutation(
     gitPreparePullRequestThreadMutationOptions({ cwd: input.workspaceRoot, queryClient }),
   );
@@ -62,8 +56,7 @@ export function useStartGitHubItemThread(input: {
       undefined;
     const createThread =
       pullRequestUrl === undefined
-        ? // An issue has no branch: the thread starts in the project like any new thread.
-          Promise.resolve(handleNewThread(request.projectId, { envMode: mode, fresh: true })).then(
+        ? Promise.resolve(handleNewThread(request.projectId, { envMode: mode, fresh: true })).then(
             (threadId) => ({ threadId, checkedOut: false }),
           )
         : prepareThreadMutation
@@ -74,9 +67,7 @@ export function useStartGitHubItemThread(input: {
                 branch: prepared.branch,
                 worktreePath: prepared.worktreePath,
                 envMode: prepared.worktreePath ? "worktree" : "local",
-                // An explicit handoff from the GitHub surface. Reusing the project's existing
-                // draft can leave the user on this route and insert the card into a hidden
-                // composer, making the button appear inert.
+                // Reusing the project's existing draft can leave the user on this route with the card in a hidden composer, making the button look inert.
                 fresh: true,
               });
             })

@@ -1,7 +1,3 @@
-// The Inbox's task column: Needs you, In progress, Ready for review, and Failed
-// groups of threads (plus pull requests and automation runs waiting on the user).
-// Empty groups never render; the column is left out entirely when all are empty.
-
 import type { ThreadId } from "@synara/contracts";
 import { pluralize } from "~/i18n/pluralize";
 import { useId, type DragEvent, type ReactNode } from "react";

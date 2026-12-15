@@ -67,7 +67,6 @@ export function EnvironmentActionsSection({
   return (
     <>
       <EnvironmentSectionDivider />
-      {/* Keep action management out of the panel until explicitly expanded. */}
       <EnvironmentCollapsibleSection label={t("workspace:actions")} defaultOpen={false}>
         <div className="flex justify-end pr-2">
           <IconButton

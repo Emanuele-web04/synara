@@ -24,8 +24,7 @@ import { SearchInput } from "./ui/search-input";
 import { Skeleton } from "./ui/skeleton";
 import { useTranslation } from "~/i18n";
 
-// Forwards its ref and spreads incoming props so directory rows can act as the
-// Collapsible trigger (Base UI injects onClick/aria/data + ref onto this element).
+// Forward the ref and spread props: Base UI injects onClick/aria/data and ref onto this element as the Collapsible trigger.
 const ReviewTreeRow = forwardRef<
   HTMLButtonElement,
   {
@@ -160,14 +159,8 @@ export const ReviewFileTreePanel = function ReviewFileTreePanel(props: {
   const { t } = useTranslation();
 
   const [query, setQuery] = useState("");
-  // Default fully expanded (the diff file set is known upfront and usually
-  // small), so we track which directories the user has *collapsed* rather than
-  // an expanded allow-list. While searching, collapse state is ignored so every
-  // match stays visible.
   const [collapsedPaths, setCollapsedPaths] = useState<ReadonlySet<string>>(() => new Set());
 
-  // Rebuild only when the file set or query changes; collapse toggles and
-  // unrelated re-renders reuse the tree instead of re-sorting every directory.
   const filteredFiles = useMemo(
     () => filterRenderableFilesForSearch(props.files, query),
     [props.files, query],

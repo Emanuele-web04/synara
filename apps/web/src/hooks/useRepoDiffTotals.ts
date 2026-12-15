@@ -7,7 +7,6 @@ export interface RepoDiffTotals {
   additions: number;
   deletions: number;
   fileCount: number;
-  /** True when the working tree has any insertions or deletions in the selected scope. */
   hasChanges: boolean;
 }
 
@@ -21,7 +20,6 @@ export function useRepoDiffTotals({
   refetchInterval?: number | false;
 }): RepoDiffTotals {
   const refetchInterval = refetchIntervalProp ?? false;
-  // Match the Diff panel source selector so every surface shows the selected scope.
   const { scope: repoDiffScope, compareRef: repoDiffCompareRef } = useRepoDiffScope(gitCwd);
   // Counts only. These poll every few seconds during a live turn, and the patch they used to
   // be derived from grows with the working tree, so fetching it here made a large diff cost

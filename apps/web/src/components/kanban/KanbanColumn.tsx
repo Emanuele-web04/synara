@@ -15,8 +15,6 @@ import { useTranslation } from "~/i18n";
 
 const COLUMN_DROP_ID_PREFIX = "kanban-column";
 const DONE_RENDER_CAP = 30;
-// Done columns grow unbounded; cap the initial render so opening the board
-// stays cheap for long-lived projects.
 
 export function kanbanColumnDropId(projectId: ProjectId, column: KanbanColumnKey): string {
   return `${COLUMN_DROP_ID_PREFIX}|${column}|${projectId}`;
@@ -104,11 +102,9 @@ function KanbanColumnComponent({
   sortable?: boolean;
   droppable?: boolean;
   activeCard?: KanbanCard | null;
-  /** Renders a + button in the column header (Draft column's new-task entry point). */
   onNewCard?: (() => void) | undefined;
   prByThreadId: KanbanCardPrLookup;
   nowMs?: number;
-  /** The review board owns its fold; other boards keep the local Done cap. */
   capDone?: boolean;
 }) {
   const { t } = useTranslation();

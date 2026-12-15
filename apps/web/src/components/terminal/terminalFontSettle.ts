@@ -1,6 +1,5 @@
 const DEFAULT_FONT_LOAD_TIMEOUT_MS = 2_000;
 
-// Waits for the configured terminal font, but never blocks resize recovery forever.
 export async function waitForTerminalFontReady(input: {
   fontFamily: string;
   fontSize: number;

@@ -94,8 +94,7 @@ export function useChatRuntimeModes({
             nextMode === "auto" &&
             autoWaitsForProviderHandoff({ thread: serverThread, selectedModelSelection })
           ) {
-            // The server checks Auto against the thread's current provider, which
-            // cannot run it. The switch itself happens on Send.
+            // The server checks Auto against the thread's current provider, which cannot run it; the switch happens on Send.
             toastManager.add({
               type: "error",
               title: "Could not update access mode",
@@ -181,14 +180,11 @@ export function useChatRuntimeModes({
     if (
       activeThread &&
       runtimeMode === "auto" &&
-      // Missing discovery data during startup/reconnect is not evidence that
-      // the saved mode is unsupported. Only persist a fallback on known lack
-      // of support; the server still validates Auto before starting a turn.
+      // Missing discovery data at startup/reconnect is not evidence the mode is unsupported; only persist a fallback on known lack of support.
       (!providerSupportsAutoRuntimeMode(selectedProvider) ||
         activeProviderStatus?.supportsAutoRuntimeMode === false ||
         (selectedProvider === "claudeAgent" && selectedRuntimeModel?.supportsAutoMode === false))
     ) {
-      // A fallback, not the user's pick: the shared new-chat default keeps Auto.
       void persistRuntimeModeChange("approval-required");
     }
   }, [

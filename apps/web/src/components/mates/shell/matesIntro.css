@@ -20,7 +20,6 @@
   transform-origin: 50% 100%;
   animation: mates-intro-hop 900ms cubic-bezier(0.33, 0, 0.25, 1) var(--mates-intro-delay) both;
 }
-/* SynMate: the round eyes hold until the top of the jump, then give way to the ^ ^ arcs. */
 .mates-intro .hb-mate[data-mood="happy"] .hb-mate__eye {
   animation: mates-intro-eyes-out 900ms linear var(--mates-intro-delay) both;
 }

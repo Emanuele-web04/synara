@@ -13,12 +13,7 @@ interface GroupMembershipInput {
   >;
 }
 
-/**
- * A hub worker can belong to the hub while running in a linked repository. A mate's Hub is
- * not listed in Hubs, so its task threads in a linked repository are listed in that project
- * instead. Omit mateProjectIds to check membership in any Hub. An explicit null means
- * the sidebar is waiting for the first snapshot and cannot yet route linked workers.
- */
+/** A hub worker can belong to the hub while running in a linked repo; null mateProjectIds means the first snapshot has not arrived. */
 export function isGroupThreadRoute(
   input: GroupMembershipInput & { readonly mateProjectIds?: ReadonlySet<ProjectId> | null },
 ): boolean {
@@ -37,11 +32,6 @@ export function isGroupThreadRoute(
   return false;
 }
 
-/**
- * Whether a thread is a mate's task running in an ordinary project: it belongs to a mate's Hub,
- * and is listed in its project rather than under the Hub. It stays a Hub member for every rule
- * that asks (snooze, Hub actions), and its mate speaks for it in notifications.
- */
 export function isMateTaskThread(
   input: GroupMembershipInput & { readonly mateProjectIds: ReadonlySet<ProjectId> | null },
 ): boolean {
@@ -81,13 +71,6 @@ export function resolveGroupsListEmptyState(input: {
   return input.groupCount === 0 ? "no-groups" : null;
 }
 
-/**
- * Picks which group a bare "new group chat" (or the /groups fresh-chat path)
- * should land in: the active group when the current project already is a group
- * container, otherwise the first listed group. Returns null when no group
- * exists — callers then show the Groups empty state instead of creating a
- * container implicitly.
- */
 export function resolveGroupChatTargetProjectId(input: {
   readonly activeProject: Pick<Project, "id"> | null;
   readonly groupProjects: readonly Pick<Project, "id">[];
@@ -99,13 +82,7 @@ export function resolveGroupChatTargetProjectId(input: {
   return input.groupProjects[0]?.id ?? null;
 }
 
-/**
- * A just-configured coordinator thread is not in the sidebar summary map yet when
- * onboarding saves, so a bare activation intent is dropped (`threadExists=false`).
- * The snapshot echo can take several seconds, so wait on store notifications (when
- * the caller passes a subscribe) plus a poll fallback until the row appears or the
- * window expires. Returns a cancel function.
- */
+/** A just-configured coordinator thread is not in the summary map yet and the snapshot echo can take seconds, so wait on the store plus a poll. */
 export function activateThreadWhenHydrated(input: {
   readonly hasThread: () => boolean;
   readonly activate: () => void;

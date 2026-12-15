@@ -3,7 +3,6 @@ import { create } from "zustand";
 
 export interface ExplorerRevealRequest {
   path: string;
-  /** Monotonic per thread so re-revealing the same path still fires the effect. */
   nonce: number;
 }
 
@@ -28,10 +27,6 @@ export function requestExplorerReveal(threadId: ThreadId, path: string): void {
   useExplorerRevealRequestStore.getState().requestReveal(threadId, path);
 }
 
-/**
- * Every directory that must be expanded for `path` to be visible, shallowest
- * first and including `path` itself: "a/b/c" -> ["a", "a/b", "a/b/c"].
- */
 export function directoryChain(path: string): string[] {
   const segments = path.split("/").filter((segment) => segment.length > 0);
   const chain: string[] = [];

@@ -13,12 +13,6 @@ import {
   resolveActivePane,
 } from "../../rightDockStore.logic";
 
-// The dock host owns the shortcut: the single-chat surface for its thread's sidechats, the
-// GitHub inbox for the selected item's. Embedded ChatViews must not each create or toggle a
-// sidechat in response to the same key event.
-//
-// Returns `focusSidechat`, which focuses a sidechat's composer once the dock shows it, for
-// hosts that open one outside the shortcut (the inbox's Ask button).
 export function useSidechatShortcut({
   threadId,
   enabled,
@@ -34,7 +28,6 @@ export function useSidechatShortcut({
   sidechats: readonly { id: ThreadId; sidechatExpiredAt?: string | null }[];
   createSidechat: () => Promise<void>;
   revealSidechat: () => void;
-  /** Returns focus to the host after the shortcut or Escape hides the sidechat. */
   onHidden: () => void;
 }) {
   const dockState = useRightDockStore(useMemo(() => selectRightDockState(threadId), [threadId]));
@@ -55,8 +48,7 @@ export function useSidechatShortcut({
     if (!focusRequest || focusRequest.sourceId !== threadId || !enabled) return;
     const activePane = resolveActivePane(dockState);
     if (!dockState.open || activePane?.threadId !== focusRequest.targetId) return;
-    // A reopened dock may remount its composer and restore the saved Lexical
-    // draft. Request focus after that commit rather than on the hidden editor.
+    // A reopened dock may remount its composer and restore the saved Lexical draft; request focus after that commit.
     return scheduleDeferredChatMount(window, () => {
       requestComposerFocus(focusRequest.targetId);
       setFocusRequest(null);
@@ -111,8 +103,7 @@ export function useSidechatShortcut({
         }
       });
     };
-    // Editors can consume Escape before it bubbles. Check overlays first, then
-    // handle it alongside the configured chord in capture phase.
+    // Editors can consume Escape before it bubbles, so handle it in capture phase after checking overlays.
     const capture = (event: KeyboardEvent) => {
       if (
         event.defaultPrevented ||

@@ -5,8 +5,6 @@ import { MessageCircleIcon } from "~/lib/icons";
 import { AttachmentSummaryChip } from "./AttachmentSummaryChip";
 import { t } from "~/i18n";
 
-// Minimal shape shared by composer drafts (FileCommentDraft) and parsed bubble
-// entries (ParsedFileCommentEntry) so one chip renders both without an id.
 interface FileCommentChipEntry {
   path: string;
   startLine: number;

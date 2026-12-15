@@ -34,14 +34,12 @@ export function ProjectImportProjectRow(props: {
   readonly project: ProjectImportProject;
   readonly threads: readonly ProjectImportCatalogThread[];
   readonly page: ProjectImportThreadPage | undefined;
-  /** Catalog conversations in the current archived filter still to load. */
   readonly remainingThreads: number;
   readonly pick: ProjectImportPick | undefined;
   readonly pending: number;
   readonly selected: number;
   readonly scope: ProjectImportScope;
   readonly completed: ReadonlySet<string>;
-  /** Name of the Synara project this one adds to, when it exists. */
   readonly existingProjectName: string | null;
   readonly relinkedRoot: string | undefined;
   readonly disabled: boolean;

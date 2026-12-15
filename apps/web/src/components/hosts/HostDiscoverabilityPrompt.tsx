@@ -15,20 +15,6 @@ import { useHosts } from "~/hooks/useHosts";
 import { accountErrorMessage } from "~/lib/accountLogic";
 import { shouldPromptForDiscoverability } from "~/lib/hosts/enrollment";
 
-/**
- * Asks once, on first sign-in into a shared workspace, whether this machine
- * should be shared with it.
- *
- * The prompt exists because Desktop registers its bundled host automatically
- * (ADR 0015) and discoverability defaults on (ADR 0002) — frictionless for a
- * solo user, but in a team that default would silently hand every member the
- * ability to run code on someone's laptop. So: personal orgs never see this,
- * and a team sees it exactly once.
- *
- * Both buttons are answers. Declining is a real choice that writes
- * `discoverable: false`, not a dismissal — there is no "ask me later", because
- * a modal that returns every launch is one people learn to click through.
- */
 export function HostDiscoverabilityPrompt() {
   const account = useAccount();
   const remote = useHosts({ enabled: account.me !== null });
@@ -68,9 +54,6 @@ export function HostDiscoverabilityPrompt() {
   const pending = remote.setDiscoverable.isPending;
 
   return (
-    // No close button: both answers are choices that must be recorded, and an
-    // X would leave the host in whatever state it registered with while the
-    // owner believes they declined.
     <Dialog open={open}>
       <DialogPopup showCloseButton={false} className="sm:max-w-[420px]">
         <DialogHeader>

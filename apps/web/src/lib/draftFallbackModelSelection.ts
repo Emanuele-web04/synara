@@ -4,15 +4,6 @@ import { getDefaultModel } from "@synara/shared/model";
 import { newChatDefaultInstanceIdFor, type NewChatDefault } from "../appSettings";
 import { buildModelSelection } from "../providerModelOptions";
 
-/**
- * Fallback model selection for a draft thread before the first server turn exists,
- * and the seed selection of a new project (`projectDefault: null`). An explicit
- * project default wins; otherwise the new-chat default agent is used (pi and omp
- * have no default model, so they are skipped), then codex. The model comes from
- * the project default only when it matches the chosen provider, otherwise the
- * provider's own default. The new-chat default account is attached only when its
- * agent is the one chosen and no project default applies.
- */
 export function resolveDraftFallbackModelSelection(input: {
   projectDefault: ModelSelection | null | undefined;
   newChatDefault: NewChatDefault;

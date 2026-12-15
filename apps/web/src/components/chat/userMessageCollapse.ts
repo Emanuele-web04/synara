@@ -1,5 +1,3 @@
-// The character threshold is a first-paint overflow hint; rendered message
-// height is governed by the line limit.
 export const COLLAPSED_USER_MESSAGE_MAX_CHARS = 600;
 export const USER_MESSAGE_COLLAPSED_MAX_LINES = 12;
 export const USER_MESSAGE_COLLAPSED_FADE_LINES = 2;
@@ -19,8 +17,6 @@ export function userMessageLikelyOverflows(text: string): boolean {
   return false;
 }
 
-// First-paint hint for the bubble shape before the rendered height is measured: short
-// messages without a newline usually fit on one line. The measurement corrects it.
 const SINGLE_LINE_USER_MESSAGE_MAX_CHARS = 60;
 
 export function userMessageLikelySingleLine(text: string): boolean {

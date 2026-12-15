@@ -2,7 +2,6 @@ import type { Mate, ProjectId } from "@synara/contracts";
 import { MATES_ON } from "../betaFeatures";
 import { type MatesStatus, useMatesLiveSync, useMatesStore } from "./matesStore";
 
-/** The mates' Hub project ids; null until SynMate's first snapshot says which Hubs are mates. */
 export type MateProjectIds = ReadonlySet<ProjectId> | null;
 
 const NO_MATES: ReadonlySet<ProjectId> = new Set();
@@ -15,7 +14,6 @@ export function mateProjectIdsOf(
   return mates.length === 0 ? NO_MATES : new Set(mates.map((mate) => mate.id));
 }
 
-/** The Hubs the Hubs UI lists: none until the mates are known, so a mate never flashes in. */
 export function withoutMateHubs<T extends { readonly id: ProjectId }>(
   projects: readonly T[],
   mateIds: MateProjectIds,
@@ -49,7 +47,6 @@ export function useMateProjectIds(): MateProjectIds {
   return MATES_ON ? sharedMateProjectIdsOf(status, mates) : NO_MATES;
 }
 
-/** Whether `projectId` is a mate's Hub (false while unknown). */
 export function useIsMateProject(projectId: ProjectId | null | undefined): boolean {
   return useMatesStore(
     (store) =>

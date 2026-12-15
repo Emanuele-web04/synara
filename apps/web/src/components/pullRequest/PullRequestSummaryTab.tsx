@@ -16,11 +16,6 @@ import { PR_BODY_TEXT_CLASS_NAME } from "./pullRequestText";
 import { cn } from "~/lib/utils";
 import { useTranslation } from "~/i18n";
 
-/**
- * The Summary body on the code review page, the same for pull requests and issues: the
- * description as plain markdown, then the comments. The facts (branch, reviewers, checks,
- * assignees) are the page's info column instead.
- */
 export function GitHubItemPageSummary({
   body,
   workspaceRoot,
@@ -51,7 +46,6 @@ export function GitHubItemPageSummary({
   );
 }
 
-/** A GitHub item's comments, oldest first (the last two open), then the comment composer. */
 export function GitHubItemComments({
   comments,
   itemUrl,
@@ -63,7 +57,6 @@ export function GitHubItemComments({
   comments: ReadonlyArray<PullRequestComment>;
   itemUrl: string;
   workspaceRoot: string;
-  /** Why some comments are missing, when they are. */
   warning: string | null;
   target: GitHubCommentTarget;
   mutation: GitHubCommentMutation;

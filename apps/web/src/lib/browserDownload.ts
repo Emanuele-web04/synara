@@ -20,8 +20,6 @@ export function downloadBlob(blob: Blob, filename: string): void {
 
 const MAX_ERROR_DETAIL_CHARS = 300;
 
-// Routes like /api/thread-export return a human-readable reason in the body
-// (e.g. 409 while a turn is running); surface it instead of the bare status.
 async function downloadResponseError(response: Response): Promise<Error> {
   const statusText = response.statusText ? ` ${response.statusText}` : "";
   let detail = "";
@@ -42,8 +40,7 @@ function filenameFromContentDisposition(headerValue: string | null): string | nu
   return filename.length > 0 ? filename : null;
 }
 
-// Fetches a local artifact before saving it so server 404/auth errors cannot
-// navigate the main Electron renderer away from the app.
+// Fetch before saving so server 404/auth errors cannot navigate the Electron renderer away from the app.
 export async function downloadUrlAsBlob(input: {
   readonly url: string;
   readonly filename: string;
@@ -56,8 +53,7 @@ export async function downloadUrlAsBlob(input: {
   downloadBlob(await response.blob(), filename ?? input.filename);
 }
 
-// Desktop-frame resource URLs must be fetched through their owning controller.
-// Bound the temporary Blob where native browser attachment downloads cannot be used.
+// Desktop-frame resource URLs must be fetched through their owning controller; bound the temporary Blob.
 export const VIDEO_DOWNLOAD_BLOB_LIMIT_MIB = 64;
 const VIDEO_DOWNLOAD_BLOB_LIMIT_BYTES = VIDEO_DOWNLOAD_BLOB_LIMIT_MIB * 1024 * 1024;
 
@@ -80,8 +76,6 @@ export async function downloadVideoUrl(input: {
       (url.protocol === "http:" || url.protocol === "https:") &&
       url.origin === window.location.origin
     ) {
-      // Validate the scoped download first, then let the browser stream the
-      // attachment to disk. The preflight response never becomes a Blob.
       await body?.cancel().catch(() => undefined);
       clickDownloadLink(url.href, filename);
       return;

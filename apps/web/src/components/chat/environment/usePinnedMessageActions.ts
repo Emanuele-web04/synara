@@ -63,7 +63,6 @@ function handleThreadNotesDispatchError(error: unknown) {
   });
 }
 
-// Keeps rapid pin clicks based on the latest optimistic ref until server events reconcile the store.
 export function usePinnedMessageActions({
   activeThreadId,
   pinnedMessages,

@@ -100,8 +100,7 @@ export function useChatProjectScripts({
       }
       const targetTerminalId = randomTerminalId();
 
-      // React Compiler cannot lower value blocks directly inside `try`; keep
-      // those expressions in the nested function while retaining error handling.
+      // React Compiler cannot lower value blocks directly inside `try`; keep them in the nested function.
       const runScriptInTargetTerminal = async () => {
         const { metadata } = await runProjectCommandInTerminal({
           api,
@@ -115,8 +114,6 @@ export function useChatProjectScripts({
           worktreePath: options?.worktreePath ?? activeThread.worktreePath ?? null,
           ...(options?.env ? { env: options.env } : {}),
           onOpened: () => {
-            // Attach only after the requested cwd/env are set, but before writing
-            // so the session stays accessible if command delivery fails.
             storeEnsureDockTerminal(terminalThreadId, targetPaneId, targetTerminalId);
             const dockStore = useRightDockStore.getState();
             if (
@@ -141,8 +138,7 @@ export function useChatProjectScripts({
 
       pendingScriptThreads.current.add(activeThreadId);
       try {
-        // Hydration omits client activity, so the server must verify an owned
-        // session is idle. An unmapped pane must never borrow a sibling's ID.
+        // Hydration omits client activity, so the server must verify an owned session is idle; an unmapped pane must never borrow a sibling's ID.
         if (baseTerminalId !== undefined) {
           await disposeAndCloseTerminalSession({
             api,
@@ -282,8 +278,7 @@ export function useChatProjectScripts({
       const nextScripts = activeProject.scripts.filter((script) => script.id !== scriptId);
 
       const deletedName = activeProject.scripts.find((s) => s.id === scriptId)?.name;
-      // Resolved before the `try`: a value block (`??`) inside a try body makes React
-      // Compiler bail out on the whole component.
+      // Resolved before the `try`: a value block (`??`) inside a try body makes React Compiler bail out on the whole component.
       const deletedScriptToastTitle = `Deleted action "${deletedName ?? "Unknown"}"`;
 
       try {

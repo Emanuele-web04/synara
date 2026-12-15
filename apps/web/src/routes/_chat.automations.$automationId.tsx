@@ -109,13 +109,9 @@ export const Route = createFileRoute("/_chat/automations/$automationId")({
   component: AutomationDetailView,
 });
 
-// Sidebar summaries carry every field these surfaces read (id, projectId, title,
-// sidechatSourceThreadId) and do not rebuild on streamed message/activity deltas
-// the way the fully derived thread list does.
 const selectAllThreads = createSidebarThreadSummariesSelector();
 
-// Commit the trimmed text: the validators trim before checking, so committing the raw
-// draft would persist stray whitespace the validation never saw.
+// Validators trim before checking; commit the trimmed text so stray whitespace is not persisted.
 const trimDraft = (value: string) => value.trim();
 
 function lastFinishedRun(runs: readonly AutomationRun[]): AutomationRun | null {
@@ -150,8 +146,6 @@ function formatRunTimestamp(value: string | null, formatLocale = getFormatLocale
   return new Intl.DateTimeFormat(formatLocale, RUN_DATE_TIME_OPTIONS).format(date);
 }
 
-// Presentation for the Status pill: maps the shared lifecycle state to a label and dot color.
-// The state decision lives in ~/lib/automationStatus so this pill and the list never drift.
 function automationStatusDisplay(definition: AutomationDefinition): {
   readonly label: string;
   readonly dotClassName: string;
@@ -168,8 +162,6 @@ function automationStatusDisplay(definition: AutomationDefinition): {
   }
 }
 
-// Explanation for an automation the server stopped on its own. "user" and "schedule"
-// return null — the status pill already reads "Paused" / "Done" for those.
 function automationStoppedExplanation(definition: AutomationDefinition): string | null {
   if (definition.enabled || definition.disabledReason == null) return null;
   switch (definition.disabledReason) {
@@ -265,9 +257,6 @@ function AutomationDetailView() {
   const project = projects.find((candidate) => candidate.id === definition.projectId);
   const continuationThreadId = automationContinuationThreadId(definition);
   const continuedThread = threads.find((candidate) => candidate.id === continuationThreadId);
-  // Heartbeat inherits its thread's environment, so it never picks one. A dedicated
-  // automation still picks freely until its first run claims a thread: after that every
-  // run reuses that thread, so its project and checkout are fixed.
   const ownsItsEnvironment = !automationRequiresTargetThread(definition.mode);
   const canChooseEnvironment = ownsItsEnvironment && continuationThreadId === null;
   const sourceThread = definition.sourceThreadId
@@ -280,16 +269,13 @@ function AutomationDetailView() {
   const stopWhen = stopWhenFromCompletionPolicy(definition.completionPolicy ?? { type: "none" });
   const pendingProposal = definition.proposalState === "pending";
   const stoppedAfterFailures = !definition.enabled && definition.disabledReason === "failures";
-  // A pending proposal must be accepted before the server allows any update, so every
-  // inline control is read-only until then instead of erroring on each interaction.
+  // A pending proposal must be accepted before the server allows updates, so inline controls are read-only until then.
   const editable = !pendingProposal;
   const editDisabledTitle = editable ? undefined : t("automation:acceptTheAutomationProposalFirst");
 
   const patch = (input: Omit<AutomationUpdateInput, "id">) =>
     updateMutation.mutate({ id: definition.id, ...input });
 
-  // One-time risk approval surfaced at the top of the panel when an already-created
-  // automation still needs it (e.g. created via the API). Persists on the automation.
   const approvalGaps = automationApprovalGaps({
     schedule: definition.schedule,
     enabled: definition.enabled,
@@ -301,8 +287,7 @@ function AutomationDetailView() {
     acknowledgedRisks: definition.acknowledgedRisks,
   });
   const approveAutomationRisks = () =>
-    // Records consent and any server-required fast-loop cap. Pause/resume stays separate so
-    // approving never silently re-enables an automation the user deliberately paused.
+    // Pause/resume stays separate so approving never re-enables an automation the user deliberately paused.
     updateMutation.mutateAsync({
       id: definition.id,
       acknowledgedRisks: approvalGaps.acknowledgedRisks,
@@ -314,7 +299,7 @@ function AutomationDetailView() {
     try {
       await approveAutomationRisks();
     } catch {
-      return; // update failed; the mutation already surfaced the error toast
+      return;
     }
     runNowMutation.mutate(definition);
   };
@@ -335,9 +320,7 @@ function AutomationDetailView() {
     });
   };
 
-  // Editing "Runs in" to a mode that can touch the project checkout needs one-time
-  // consent; the confirm patches worktreeMode and the acknowledgement atomically because
-  // the server validates risk acknowledgements against the merged definition.
+  // The server validates risk acknowledgements against the merged definition, so patch worktreeMode and the acknowledgement together.
   const requestWorktreeChange = (value: AutomationWorktreeMode) => {
     if (
       (value === "local" || value === "auto") &&
@@ -356,8 +339,6 @@ function AutomationDetailView() {
     });
     setPendingWorktreeChange(null);
   };
-  // The popover copy comes from the shared draft warnings so the wording can't drift
-  // from the creation dialog.
   const pendingWorktreeWarning = pendingWorktreeChange
     ? buildAutomationDraftWarnings({
         schedule: definition.schedule,
@@ -371,9 +352,7 @@ function AutomationDetailView() {
       }).find((warning) => warning.id === "local-checkout")
     : undefined;
 
-  // Mode changes: switching to heartbeat must patch {mode, targetThreadId} atomically
-  // (the server refuses a heartbeat without a target), and leaving a mode that holds a
-  // thread deserves a confirm — the automation stops writing to it, the thread stays.
+  // Switching to heartbeat must patch {mode, targetThreadId} atomically: the server refuses a heartbeat without a target.
   const projectThreads = automationTargetThreads(threads, definition.projectId);
   const requestModeChange = (nextMode: AutomationDefinition["mode"]) => {
     if (nextMode === definition.mode) return;
@@ -486,10 +465,6 @@ function AutomationDetailView() {
           </main>
         </div>
 
-        {/* Right column: action header + details panel. The header carries the shared bottom
-            hairline (horizontal), and the body below carries the vertical seam — so the vertical
-            line starts at the header's bottom edge instead of running up through it. Both use the
-            same --app-surface-divider token and meet cleanly at the corner. */}
         <div className="flex min-h-0 w-80 shrink-0 flex-col overflow-hidden">
           <header
             className={cn(
@@ -540,9 +515,7 @@ function AutomationDetailView() {
                     runNowMutation.isPending ||
                     pendingProposal ||
                     stoppedAfterFailures ||
-                    // Stay disabled while an approval update is in flight: the cache merges
-                    // acknowledgedRisks optimistically, so warnings clears before the server
-                    // persists and a run dispatched in that window hits the old definition.
+                    // Disabled while an approval update is in flight: acknowledgedRisks merges optimistically, so a run now would hit the old definition.
                     updateMutation.isPending ||
                     approvalGaps.runBlockingWarnings.length > 0
                   }
@@ -616,9 +589,6 @@ function AutomationDetailView() {
                       className="self-start"
                       disabled={!editable || updateMutation.isPending}
                       title={editDisabledTitle}
-                      // Server-side, re-enabling clears the disabled reason and resets the
-                      // failure counter (and the iteration count for run-limit stops), so one
-                      // click fully recovers the automation.
                       onClick={() => patch({ enabled: true })}
                     >
                       {t("automation:reEnable")}
@@ -627,10 +597,7 @@ function AutomationDetailView() {
                 ) : null}
               </DetailGroup>
 
-              {/* Every MUTATING control below carries disabled={!editable} explicitly while a
-                  proposal is pending. A wrapping <fieldset disabled> would be terser, but it
-                  also killed the read-only navigation buttons (Created from, Open thread) —
-                  exactly the context needed to judge the proposal. */}
+              {/* Mutating controls carry disabled explicitly; a wrapping fieldset also disabled read-only navigation (Created from, Open thread). */}
               <DetailGroup title={t("common:detail_details")}>
                 {!ownsItsEnvironment ? (
                   <DetailRow label={t("automation:detail_runsIn")}>
@@ -769,8 +736,7 @@ function AutomationDetailView() {
                       value={schedule.expression}
                       validate={automationCronExpressionError}
                       normalize={trimDraft}
-                      // The commit closes over the current schedule; if an external update
-                      // unmounts this row the closure is stale, so never flush through it.
+                      // The commit closes over the current schedule; if an external update unmounts this row the closure is stale, so never flush.
                       flushOnUnmount={false}
                       disabled={!editable}
                       title={editDisabledTitle}
@@ -841,8 +807,7 @@ function AutomationDetailView() {
                   <EditRow label={t("automation:schedule_timezone")}>
                     <InlineCommitTextInput
                       value={schedule.timezone}
-                      // Non-empty + real IANA zone: committing "" would unrender this row
-                      // (its only editor) for good, and unknown zones are doomed requests.
+                      // Committing an empty value would unrender this row (its only editor) for good; unknown zones are doomed requests.
                       validate={automationTimezoneError}
                       normalize={trimDraft}
                       flushOnUnmount={false}
@@ -947,8 +912,6 @@ function AutomationDetailView() {
                   />
                 </EditRow>
                 {definition.mode === "heartbeat" ? (
-                  // Heartbeat targets are the user's choice, so the thread stays editable.
-                  // Dedicated threads are server-owned and keep the read-only row below.
                   <EditRow label={t("workspace:detail_thread")}>
                     <div className="flex min-w-0 items-center">
                       {continuedThread ? (
@@ -1217,8 +1180,6 @@ function RunRow({
   };
   const resultTitle = runResultTitle(run);
   return (
-    // The whole row opens its thread (the run's chat history); inline actions stop
-    // propagation so they don't also navigate.
     <div
       role={openable ? "button" : undefined}
       tabIndex={openable ? 0 : undefined}

@@ -15,18 +15,10 @@ export interface ComposerPredictionTarget {
   readonly turnId: TurnId;
 }
 
-/**
- * `pending` while a request runs; `ready` once a suggestion arrived (typing only hides it);
- * `unavailable` after a request got no answer (the server could not produce one this time,
- * or the request itself failed), retried on {@link COMPOSER_PREDICTION_RETRY_DELAYS_MS};
- * `done` when the turn has nothing to show anymore (the model answered with no suggestion,
- * or it was accepted). A `done` key is never requested or shown again.
- */
 export type ComposerPredictionEntry =
   | {
       readonly status: "pending";
       readonly controller: AbortController;
-      /** 1 for the first request for the key, counting up with each retry. */
       readonly attempt: number;
     }
   | { readonly status: "ready"; readonly suggestion: string }
@@ -43,14 +35,8 @@ export interface VisibleComposerPrediction {
   readonly suggestion: string;
 }
 
-/** Shown in the key chip after the ghost text; a key name, not translated copy. */
 export const COMPOSER_PREDICTION_ACCEPT_KEY_LABEL = "Tab";
 
-/**
- * The provider instance (account) a chat's prediction runs on, resolved the way the server
- * routes it: the live session's instance, else the chat's model selection with its
- * provider standing in for a missing instance id (chats from before instance ids).
- */
 export function resolveComposerPredictionInstanceId(
   thread:
     | {
@@ -75,11 +61,6 @@ export function composerPredictionKey(input: {
   return JSON.stringify([input.hostId, input.providerInstanceId, input.threadId, input.turnId]);
 }
 
-/**
- * The turn a prediction may be requested for: the latest turn completed with its final
- * reply in place and nothing still streaming. Null when predictions are off or the turn
- * is not settled yet.
- */
 export function resolveComposerPredictionTarget(input: {
   readonly enabled: boolean;
   readonly hostId: string | null;
@@ -118,7 +99,6 @@ export function resolveComposerPredictionTarget(input: {
   };
 }
 
-/** The ghost text belongs to an empty, idle, writable composer and nowhere else. */
 export function canShowComposerPrediction(input: {
   readonly prompt: string;
   readonly hasAttachments: boolean;
@@ -141,12 +121,6 @@ export function canShowComposerPrediction(input: {
   );
 }
 
-/**
- * Tab or Right Arrow takes the suggestion only when, on the editor's current state, the
- * composer is focused and empty, the suggestion is still the ready one for the current key,
- * no modifier is held, and no IME composition is running. Anything else keeps the key's
- * normal behavior. The caller decides which keys may accept; Enter never does.
- */
 export function shouldAcceptComposerPrediction(input: {
   readonly event: Pick<
     KeyboardEvent,
@@ -168,10 +142,6 @@ export function shouldAcceptComposerPrediction(input: {
   return input.entry?.status === "ready" && input.entry.suggestion === prediction.suggestion;
 }
 
-/**
- * How long to wait before asking again after each request that got no answer. Once these
- * run out the key stays quiet until it is left and entered again.
- */
 export const COMPOSER_PREDICTION_RETRY_DELAYS_MS: ReadonlyArray<number> = [2_000, 5_000, 15_000];
 
 export const COMPOSER_PREDICTION_STORE_LIMIT = 64;
@@ -195,29 +165,17 @@ function readSettledKeys(): ReadonlySet<string> {
 function writeSettledKeys(keys: ReadonlySet<string>): void {
   try {
     globalThis.sessionStorage?.setItem(SETTLED_STORAGE_KEY, JSON.stringify([...keys]));
-  } catch {
-    // Storage can be unavailable or full; the in-memory set still holds for this page.
-  }
+  } catch {}
 }
 
 interface ComposerPredictionStoreState {
   readonly entries: ReadonlyMap<string, ComposerPredictionEntry>;
-  /**
-   * Keys whose turn is settled for good (`done`). Kept apart from `entries` so eviction and
-   * a window reload cannot bring back a suggestion the user already used, or ask again for
-   * a turn the model had nothing for. Only these opaque keys are stored; suggestion text
-   * never leaves memory.
-   */
+  /** Settled keys are kept apart from entries so eviction and reload cannot bring back a used suggestion; suggestion text never leaves memory. */
   readonly settledKeys: ReadonlySet<string>;
   readonly setEntry: (key: string, entry: ComposerPredictionEntry) => void;
   readonly deleteEntry: (key: string) => void;
 }
 
-/**
- * One entry per key for the whole window, so a ready or consumed prediction survives a chat
- * remount. Suggestions live in memory only: nothing here reaches localStorage or the composer
- * draft store, and session storage holds just the settled keys.
- */
 export const composerPredictionStore = createStore<ComposerPredictionStoreState>()((set) => ({
   entries: new Map(),
   settledKeys: readSettledKeys(),
@@ -250,11 +208,6 @@ export const composerPredictionStore = createStore<ComposerPredictionStoreState>
     }),
 }));
 
-/**
- * Whether a request may start for a key, and after how long: never for a settled one, at
- * once for a new one, and after the next retry delay for one that got no answer, until
- * the delays run out. Null when no request should start.
- */
 export function nextComposerPredictionRequest(input: {
   readonly entry: ComposerPredictionEntry | undefined;
   readonly settled: boolean;
@@ -267,11 +220,6 @@ export function nextComposerPredictionRequest(input: {
   return delayMs === undefined ? null : { attempt: entry.attempts + 1, delayMs };
 }
 
-/**
- * The entry a request's result leaves: a suggestion is ready to show; the model's own "none"
- * settles the turn. Only a confirmed pre-generation miss gets the full retry schedule.
- * For an older server's bare null or a lost response, the provider may already have run.
- */
 export function composerPredictionEntryForResult(
   result: ServerGenerateComposerPredictionResult,
   attempt: number,

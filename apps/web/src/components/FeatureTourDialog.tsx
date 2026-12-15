@@ -1,6 +1,3 @@
-// Runs the app tour when the user replays it from Settings. It never starts on
-// its own: first launch shows only onboarding. The tour itself is AppTour.
-
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
@@ -11,7 +8,6 @@ import { useOnboardingDialogStore } from "~/onboarding/onboardingDialogStore";
 import { useProjectImportDialogStore } from "~/projectImport/projectImportDialogStore";
 import { useAnnouncementSheetSlotStore } from "./announcementSheetSlot";
 
-/** Wait for other dialogs to leave the DOM, including their exit transitions. */
 function useOtherDialogOpen(enabled: boolean) {
   const [open, setOpen] = useState(true);
   useEffect(() => {
@@ -23,8 +19,7 @@ function useOtherDialogOpen(enabled: boolean) {
             '[role="dialog"]:not([data-feature-tour]), [role="alertdialog"]',
           ),
         ).some(
-          // Base UI toasts also have dialog/alertdialog roles. Waiting for those
-          // would delay the slot handoff until their timeout (or manual dismissal).
+          // Base UI toasts also have dialog/alertdialog roles; waiting for them would delay the slot handoff until their timeout.
           (dialog) =>
             !dialog.closest('[data-slot="toast-viewport"], [data-slot="toast-viewport-anchored"]'),
         ),

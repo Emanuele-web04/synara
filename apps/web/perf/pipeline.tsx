@@ -112,8 +112,6 @@ const EMPTY_ACTIVITIES: never[] = [];
 
 const THREAD_ID = ThreadId.makeUnsafe("thread-pipeline");
 const STREAM_TURN_ID = TurnId.makeUnsafe("pipeline-turn-streaming");
-// Per-run stream message id so repeated runs in one page session append to a fresh
-// message instead of merging into the previous run's text.
 let streamRunIndex = 0;
 let STREAM_MESSAGE_ID = MessageId.makeUnsafe("pipeline-message-streaming-0");
 
@@ -121,10 +119,6 @@ const params = new URLSearchParams(window.location.search);
 const seedMessageCount = Math.max(1, Number(params.get("messages") ?? 200));
 const working = params.get("working") !== "0";
 const instrumentLayout = params.get("instrument") === "1";
-// `composer=0` drops the floating composer overlay. By default the harness mounts the
-// same frosted composer surface the app floats over the transcript (and the matching
-// bottom inset + viewport mask), because that overlay is where the compositor cost of a
-// streaming turn lives and a transcript-only harness cannot see it.
 const composerOverlay = params.get("composer") !== "0";
 const COMPOSER_OVERLAY_HEIGHT_PX = 148;
 const composerInsetBottomPx = composerOverlay
@@ -132,8 +126,6 @@ const composerInsetBottomPx = composerOverlay
   : 0;
 
 installCostToggleStyles();
-
-// Metrics collection (module-level so the driver and the component share it)
 
 const metrics = {
   reactCommits: 0,
@@ -170,9 +162,7 @@ if (typeof PerformanceObserver !== "undefined") {
   });
   try {
     observer.observe({ type: "longtask", buffered: true });
-  } catch {
-    // Long task timing is unsupported in this browser; counters stay at zero.
-  }
+  } catch {}
 }
 
 function seedStore(messageCount: number): void {
@@ -221,10 +211,6 @@ useStore.subscribe(() => {
 
 let eventSequence = 1_000;
 
-/** Dispatch one `thread.message-sent` event. While `streaming` is true the reducer treats
- *  `text` as a DELTA appended to the existing message (see mergeStreamingMessage); the
- *  final non-streaming event carries the full cumulative text and replaces via the
- *  startsWith branch — matching the transport's real semantics. */
 function dispatchMessageDelta(text: string, streaming: boolean, batchIndex: number): number {
   eventSequence += 1;
   const occurredAt = isoAt(seedMessageCount * 2 + batchIndex);
@@ -309,9 +295,6 @@ function debugStreamText() {
 
 const frameCollector = createFrameCollector();
 
-/** Visible-streaming scenario: one message-sent delta per batch (default 100ms cadence,
- *  matching the transport throttler), with an activity batch every `activityEvery`
- *  batches. Mirrors an active turn producing text plus occasional tool events. */
 async function runStream(options: StreamRunOptions = {}): Promise<RunReport> {
   const resolved = {
     durationMs: options.durationMs ?? 60_000,
@@ -369,9 +352,6 @@ async function runStream(options: StreamRunOptions = {}): Promise<RunReport> {
   };
 }
 
-/** Quiet-running scenario: the turn is active but produces only tool activity, no
- *  visible text growth. Isolates the per-flush store/derivation cost that remains
- *  when nothing in the transcript text changes. */
 async function runQuiet(options: QuietRunOptions = {}): Promise<RunReport> {
   const resolved = {
     durationMs: options.durationMs ?? 60_000,
@@ -508,8 +488,6 @@ function PipelineHarness() {
         worktreeSetup={null}
       />
       {composerOverlay ? (
-        // Same shell/surface classes as the real composer so index.css applies the
-        // identical glass (`.chat-composer-surface::before` backdrop-filter).
         <div
           aria-hidden
           className="pointer-events-none absolute inset-x-0 bottom-0 flex justify-center px-4"

@@ -50,10 +50,6 @@ export function OpenThreadTabStrip(props: {
   keybindings: ResolvedKeybindingsConfig;
   closeActiveTabRef?: RefObject<(() => boolean) | null>;
   onRenameActiveThread: () => void;
-  /**
-   * Creates a thread in the active workspace, rendered as the strip's trailing `+` right
-   * after the last tab. Null hides it: a thread with no project has no workspace to inherit.
-   */
   onNewThread: (() => void) | null;
 }) {
   const { t } = useTranslation();
@@ -79,10 +75,6 @@ export function OpenThreadTabStrip(props: {
     activate: activateThreadTab,
   });
 
-  // Previous/next tab, wrapping at either end like a browser. Steps from the tab painted
-  // as active, so a quick run of presses walks the strip before each thread renders.
-  // threadTab.jump.N selects the Nth tab in strip order; a number past the last tab
-  // leaves the key alone.
   const onKeyDown = useStableCallback((event: KeyboardEvent) => {
     if (event.defaultPrevented || event.repeat) return;
     const command = resolveShortcutCommand(event, keybindings, {
@@ -117,7 +109,6 @@ export function OpenThreadTabStrip(props: {
     void enqueueClose(() => {
       const openThreadIds = new Set(useOpenThreadTabsStore.getState().threadIds);
       return closeOpenThreadTab({
-        // The tabs as clicked, minus any an earlier queued close has since dropped.
         tabs: tabs.filter((tab) => openThreadIds.has(tab.threadId)),
         closedThreadId: threadId,
         activeThreadId: readRouteThreadId(),
@@ -125,8 +116,6 @@ export function OpenThreadTabStrip(props: {
         openTab: activateThreadTab,
         replaceLastTab: replaceLastTabWithFreshChat(() => {
           const project = projects.find((candidate) => candidate.id === projectId);
-          // An unsent draft hidden from the strip is still open: go back to it with its
-          // text instead of minting a fresh chat that would discard it.
           const openDraft = useComposerDraftStore
             .getState()
             .getDraftThreadByProjectId(projectId, "chat");
@@ -153,9 +142,6 @@ export function OpenThreadTabStrip(props: {
     });
   };
 
-  // Cmd/Ctrl+W lands here through useChatKeyboardShortcuts: close the tab the user is
-  // looking at (the optimistically-painted one), exactly like its close button. A false
-  // return tells the caller to leave the chord untouched (e.g. no matching tab).
   const closeActiveTab = useStableCallback(() => {
     const tab = tabs.find((candidate) => candidate.threadId === shownThreadId);
     if (!tab) return false;
@@ -177,7 +163,6 @@ export function OpenThreadTabStrip(props: {
       const openThreadIds = new Set(useOpenThreadTabsStore.getState().threadIds);
       return closeOpenThreadTabs({
         closedThreadIds: resolveOpenThreadTabsInCloseScope(
-          // The tabs as right-clicked, minus any an earlier queued close has since dropped.
           tabs.filter((tab) => openThreadIds.has(tab.threadId)),
           anchorThreadId,
           scope,
@@ -192,9 +177,6 @@ export function OpenThreadTabStrip(props: {
   };
 
   const openTabContextMenu = (tab: OpenThreadTab, position: { x: number; y: number }) => {
-    // Plain rows in a group of their own, like a browser's tab menu. Only the scopes that
-    // have tabs in them are listed: none on a lone tab, and no left (or right) row on the
-    // first (or last) tab.
     const closeItems = CLOSE_TABS_MENU_ROWS.filter(
       (row) => resolveOpenThreadTabsInCloseScope(tabs, tab.threadId, row.scope).length > 0,
     ).map((row, index) => ({
@@ -216,7 +198,6 @@ export function OpenThreadTabStrip(props: {
     ) {
       return;
     }
-    // A phone's closed sidebar sheet cannot show thread actions; keep the tab's close rows available.
     const api = readNativeApi();
     if (!api || closeItems.length === 0) return;
     void api.contextMenu.show(closeItems, position).then((itemId) => {
@@ -249,8 +230,6 @@ export function OpenThreadTabStrip(props: {
           },
           onSelect: () => {
             if (!active) {
-              // Start warming immediately rather than waiting for the post-paint
-              // optimistic-selection frame before navigation kicks off subscribeThread.
               prewarmThreadDetailForActivation(tab.threadId);
               selectTab(tab.threadId);
             }

@@ -16,15 +16,11 @@
   background: var(--background);
   color: var(--foreground);
 }
-/* In the rail layout the route card paints the page's surface under the shell band (its
-   ::before), so the page and its thread go clear: the strip sits on the band like every
-   route's top bar, and nothing paints over the band's divider. */
+/* In the rail layout the route card paints the page surface under the shell band, so the page goes clear to keep the band divider visible. */
 [data-sidebar-layout="rail"] .hb.mates-shell,
 [data-sidebar-layout="rail"] .hb.mates-shell .thread-pane {
   background: transparent;
 }
-/* There the rows end at the block's top edge, under the band, as in every chat: no blur
-   under the strip (it would blur the rows into the band). */
 [data-sidebar-layout="rail"] .hb.mates-shell .thread {
   clip-path: inset(var(--app-top-strip-height) 0 0 0);
 }
@@ -38,8 +34,6 @@
   > .thread-pane__top::after {
   display: none;
 }
-/* Too narrow for the thread and the task pane: the task pane lies over the thread, behind it a
-   scrim that closes the task; narrower than a phone, the pane takes the whole page. */
 .hb.mates-shell[data-narrow] > .task-pane {
   position: absolute;
   top: 0;
@@ -102,9 +96,6 @@
   margin-top: var(--hb-gap-xs);
 }
 
-/* The sidebar panel: HoloBot's sidebar on Synara's panel surface. Rows and tiles hover, select,
-   take focus and reveal their "…" with the main sidebar's own row styles (sidebarRowStyles.ts,
-   RowHoverActions); only the tiles' shape and the panel's layout live here. */
 .hb.mates-sidebar {
   display: flex;
   flex: 1;
@@ -210,8 +201,6 @@
   flex-shrink: 0;
 }
 
-/* "More unreads": floats over the sidebar's foot while an unread row is out of view below; it
-   enters with the app's popover motion (POPOVER_ENTER_MOTION_CLASS). */
 .hb .sidebar__more-unreads {
   position: sticky;
   bottom: var(--hb-gap);

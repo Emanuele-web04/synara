@@ -1,8 +1,3 @@
-// Shared chrome for sidebar right-click menus (projects, spaces).
-// Why: The project context menu and the Space tab context menu are the same object to a user —
-// a right-click menu on a sidebar item. They were styled independently and drifted (panel
-// width, item colour, icon slot). Both now read their chrome from here.
-
 import type { LucideIcon } from "~/lib/icons";
 
 export const SIDEBAR_CONTEXT_MENU_PANEL_CLASS_NAME = "w-48 min-w-48";

@@ -28,14 +28,11 @@ function fail(title: string, cause: unknown, fallback = "Try again in a moment."
   });
 }
 
-/** Rendered only when signed in with remote connections available. */
 export function ConnectionsOtherComputers() {
   const remote = useHosts({ enabled: true });
   const connections = useHostConnections({ enabled: true });
   const activeHost = readActiveHost();
   const [addOpen, setAddOpen] = useState(false);
-  // Reachability is attempt-based (ADR 0010): the map holds what the LAST
-  // probe said, per host, and a host nobody probed simply is not in it.
   const [reachability, setReachability] = useState<Readonly<Record<string, HostReachability>>>({});
   const check = readHostsApi()?.checkReachability;
 
@@ -125,8 +122,6 @@ export function ConnectionsOtherComputers() {
   const hostsError = remote.hostsQuery.error ?? connections.connectionsQuery.error;
   const localHostId = remote.enrollment?.host?.id;
   const localEnvironmentId = readExecutionContext()?.controller.environmentId;
-  // Account registration is not pairing. Only show identities trusted by this
-  // controller; never collapse independent installations by their display name.
   const pairedHosts = connections.pairedHosts;
   const hosts = remote.hosts.filter(
     (host) =>

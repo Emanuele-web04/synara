@@ -41,16 +41,12 @@ export function useOnboarding(): UseOnboardingResult {
     useState<LocalOnboardingCompletion>(INITIAL_STORAGE);
   const { updateSettingsAndWait } = useAppSettings();
   const settingsQuery = useQuery(serverSettingsQueryOptions());
-  // The worktrees directory lives under the server's state directory, so it identifies
-  // the installation this browser is currently talking to.
   const installationKeyQuery = useQuery({
     ...serverConfigQueryOptions(),
     select: (config) => config.worktreesDir,
   });
   const installationKey = installationKeyQuery.data ?? null;
-  // A Settings replay can finish before config arrives. Keep that dismissal in memory,
-  // then bind it to the first known identity so another installation can still open its tour.
-  // Bound during render (not in an effect); converges once the key is set.
+  // Bound during render: a Settings replay can finish before config arrives, so keep the dismissal in memory until identity is known.
   if (
     installationKey !== null &&
     sessionCompletion.completedAt !== null &&
@@ -67,8 +63,6 @@ export function useOnboarding(): UseOnboardingResult {
   const chatWorkspaceRoot = useWorkspacePathsStore((store) => store.chatWorkspaceRoot);
   const studioWorkspaceRoot = useWorkspacePathsStore((store) => store.studioWorkspaceRoot);
   const groupsWorkspaceRoot = useWorkspacePathsStore((store) => store.groupsWorkspaceRoot);
-  // The Home chat and Groups containers are created automatically, so "no projects yet"
-  // must count ordinary projects only or the tour would never show.
   const projectCount = useStore(
     (store) =>
       store.projects.filter((project) =>
@@ -101,10 +95,7 @@ export function useOnboarding(): UseOnboardingResult {
     localCompletedAt: localCompletedAt ?? sessionCompletedAt,
   });
 
-  // Open on the first "show"; revise a first-run open back to closed if authoritative data
-  // later proves the install is configured (desktop can hydrate from a transient empty
-  // startup snapshot, and an errored settings query can recover with a server marker), but
-  // only while the user is still reading the intro/tour and has made no setup choices.
+  // A transient empty startup snapshot can auto-open first-run; close it when authoritative data shows a configured install, unless engaged.
   useEffect(() => {
     if (gate === "pending") return;
     markStartupGateSettled();
@@ -117,9 +108,6 @@ export function useOnboarding(): UseOnboardingResult {
     }
   }, [closeStore, engaged, gate, isOpen, markStartupGateSettled, openReason, openStore]);
 
-  // Reconcile the server marker once per session: a completion whose write failed, or an
-  // installation that predates the tour. Failures leave the local marker in place so the
-  // next launch retries.
   const reconcileAttemptedRef = useRef(false);
   const completedAtToReconcile = resolveOnboardingCompletionToReconcile({
     threadsHydrated,
@@ -140,11 +128,7 @@ export function useOnboarding(): UseOnboardingResult {
   const complete = () => {
     const completedAt = new Date().toISOString();
     setSessionCompletion({ completedAt, installationKey });
-    // Keep the fallback scoped even when Settings manually opens the tour before config
-    // arrives. Only a known installation can safely retain a failed server write.
     if (installationKey !== null) {
-      // The app tour is left unseen on purpose: it follows the welcome flow and shows
-      // where Activity, Tasks, Inbox and Code review live in the workspace just opened.
       setStorage({ completedAt, installationKey });
     }
     closeStore();

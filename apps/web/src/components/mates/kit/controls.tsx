@@ -11,12 +11,10 @@ import { cn } from "~/lib/utils";
 import { Icon, type IconName } from "./Icon";
 import "./holobot.css";
 
-/** primary: an ink pill; normal: a quiet filled capsule; danger: red ink on the same fill; ghost: no fill until hovered. */
 export type ButtonKind = "primary" | "normal" | "danger" | "ghost";
 
 type ButtonVariant = ComponentProps<typeof Button>["variant"];
 
-/** Each kind on ui/button's closest variant; only the ink pill and the red ink are the kit's. */
 const KIND: Record<ButtonKind, { readonly variant: ButtonVariant; readonly className?: string }> = {
   primary: {
     variant: "default",
@@ -42,7 +40,6 @@ export function CapsuleButton({
   readonly chosen?: boolean | undefined;
   readonly compact?: boolean | undefined;
   readonly small?: boolean | undefined;
-  /** Its action is under way: a spinner before the label, and it cannot be pressed again. */
   readonly loading?: boolean | undefined;
   readonly ref?: Ref<HTMLButtonElement> | undefined;
   readonly children: ReactNode;
@@ -72,7 +69,6 @@ export function CapsuleButton({
   );
 }
 
-/** Try again after something failed to load: one quiet capsule, one size, one word. */
 export function RetryButton({ onClick }: { readonly onClick: () => void }) {
   const { t } = useTranslation();
   return (
@@ -82,8 +78,6 @@ export function RetryButton({ onClick }: { readonly onClick: () => void }) {
   );
 }
 
-/** A round icon button on the quiet fill (card), or with none (ghost). The label is its name
- * and tooltip. */
 export function IconButton({
   icon,
   label,
@@ -115,8 +109,6 @@ export function IconButton({
 
 export type Tone = "muted" | "active" | "attention" | "good" | "bad";
 
-/** Each tone in the colors of Synara's own Tasks pills (TaskGlyphs' STATUS_TONE), except
- * running work: the kit's blue, as the sidebar's working dot, not the theme accent. */
 const STATUS_PILL: Record<Tone, string> = {
   muted: "bg-muted text-muted-foreground",
   active: "bg-[var(--hb-tone-active-fill)] text-[var(--hb-tone-active-text)]",
@@ -125,8 +117,6 @@ const STATUS_PILL: Record<Tone, string> = {
   bad: "bg-status-failure/12 text-status-failure",
 };
 
-/** Where work stands, as Synara's shared status pill: a dot and the state, the dot pulsing
- * while the work runs; a touch roomier than the shared one. The kit's one chip. */
 export function StatusChip({ tone, label }: { readonly tone: Tone; readonly label: string }) {
   return (
     <SharedStatusChip

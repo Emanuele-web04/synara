@@ -60,7 +60,5 @@ export function storeEditorViewState(threadId: string, snapshot: EditorViewState
         });
     }
     executionStorage.setItem(EDITOR_VIEW_STATE_STORAGE_KEY, JSON.stringify(map));
-  } catch {
-    // Best-effort preference persistence only.
-  }
+  } catch {}
 }

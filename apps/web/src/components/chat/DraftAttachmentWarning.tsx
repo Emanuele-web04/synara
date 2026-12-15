@@ -7,15 +7,12 @@ export const DRAFT_ATTACHMENT_WARNING_LABEL = "Draft attachment may not persist"
 export const DRAFT_ATTACHMENT_WARNING_DESCRIPTION =
   "Draft attachment is kept in memory and may be lost on navigation.";
 
-// `inline` sits in a card's detail row; `badge` floats over an image thumbnail
-// (opaque surface + shadow so it stays legible on any preview).
 export type DraftAttachmentWarningVariant = "inline" | "badge";
 
 type DraftAttachmentWarningIconProps = ComponentPropsWithoutRef<"span"> & {
   variant?: DraftAttachmentWarningVariant;
 };
 
-// forwardRef + prop spread so the badge can act as a Base UI tooltip trigger.
 export const DraftAttachmentWarningIcon = forwardRef<
   HTMLSpanElement,
   DraftAttachmentWarningIconProps

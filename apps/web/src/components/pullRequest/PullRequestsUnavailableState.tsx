@@ -1,7 +1,3 @@
-// Actionable empty state for the pull requests surface when the GitHub CLI is missing,
-// unauthenticated, rate-limited, or a request otherwise failed — each case gets a short
-// explanation and a copyable terminal command or reset time instead of a dead end.
-
 import { useEffect, useRef, useState } from "react";
 
 import { useAppSettings } from "~/appSettings";
@@ -117,9 +113,7 @@ export function PullRequestsUnavailableState({
   subject: subjectProp,
 }: {
   error: unknown;
-  /** Optional refetch hook so "Retry" re-runs the failed query instead of reloading the app. */
   onRetry?: () => void;
-  /** What failed to load, as a plural noun for the title ("Pull requests are unavailable"). */
   subject?: string;
 }) {
   const { t, formatLocale } = useTranslation();

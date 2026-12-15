@@ -1,7 +1,4 @@
 #!/usr/bin/env node
-// Print the `createHugeicon(...)` entry for src/lib/hugeicons.tsx from a Hugeicons
-// name, so adding an icon never means installing the icon package or copying
-// paths by hand. Fetches only the named icons' own modules from unpkg.
 
 const PACKAGE = "@hugeicons/core-free-icons";
 const VERSION = "4.3.5";

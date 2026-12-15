@@ -11,10 +11,6 @@ export interface ComposerAttachmentCountDraft {
   readonly persistedAttachments?: ReadonlyArray<AttachmentIdCarrier> | undefined;
 }
 
-/**
- * Counts live references plus persisted images that have not hydrated yet.
- * Hydrating an image with the same id therefore consumes no additional slot.
- */
 export function effectiveComposerAttachmentCount(
   draft: ComposerAttachmentCountDraft | undefined,
 ): number {

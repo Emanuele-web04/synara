@@ -59,7 +59,6 @@ type Action =
   | "text-right"
   | "text-justify";
 
-/** ⌘V: the browser's paste, which the canvas's paste handler takes (not a guide entry). */
 const PASTE_PRESS = { key: "v", mod: true };
 
 const TEXT_ACTIONS = {
@@ -135,12 +134,6 @@ export async function showCanvasEmptyMenu(input: {
   else if (clicked === "toggle-ui") input.onToggleUi();
 }
 
-/**
- * The layer menu, shared by the canvas and the layers panel. Variants of one action share a
- * parent row (copy as, styles, select, arrange), as the repository's menu rule requires. It
- * reads the editor when it opens, so a right-click that just changed the selection acts on it.
- * A row whose action has a canvas key shows it (display only).
- */
 export async function showCanvasContextMenu(input: {
   commands: CanvasCommands;
   t: typeof translate;
@@ -218,7 +211,6 @@ export async function showCanvasContextMenu(input: {
           },
         ]
       : []),
-    // One node gets a "Copy as" submenu; several only copy as PNG.
     ...(selection.length === 1
       ? contextMenuGroup<Action>(
           { id: "copy-png", label: t("workspace:canvasMenuCopyAs"), separatorBefore: true },
@@ -265,7 +257,6 @@ export async function showCanvasContextMenu(input: {
           ]
         : []),
     ]),
-    // Select children has no key of its own: Enter also edits a text layer.
     ...contextMenuGroup<Action>({ id: "select-parent", label: t("workspace:canvasMenuSelect") }, [
       ...(layers.length
         ? [

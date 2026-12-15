@@ -4,18 +4,9 @@ export type OnboardingOpenReason = "first-run" | "replay";
 
 interface OnboardingDialogStore {
   isOpen: boolean;
-  /**
-   * True once the first-run gate has produced a non-pending answer at least once. Other
-   * startup dialogs (AppSnap's announcement) wait for this so two modals never stack.
-   */
   startupGateSettled: boolean;
   openReason: OnboardingOpenReason | null;
-  /**
-   * True once the user reached a setup step. A first-run dialog opened from a
-   * provisional (possibly transient) empty snapshot may be auto-closed when later
-   * authoritative data proves the install is not new, but never once the user has
-   * started making choices in it.
-   */
+  /** A first-run dialog opened from a transient empty snapshot may auto-close later, but never once the user made choices. */
   engaged: boolean;
   open: (reason: OnboardingOpenReason) => void;
   openDialog: () => void;

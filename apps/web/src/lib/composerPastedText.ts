@@ -2,7 +2,6 @@ export interface PastedTextDraft {
   id: string;
   createdAt: string;
   text: string;
-  // Cached metrics so cards render a label without recomputing on every render.
   lineCount: number;
   charCount: number;
 }
@@ -20,8 +19,6 @@ export interface ExtractedPastedTexts {
   previewTitle: string | null;
 }
 
-// A paste only collapses once it is large enough that inlining it would flood the
-// composer. Either dimension trips the threshold.
 export const PASTED_TEXT_MIN_LINES = 25;
 export const PASTED_TEXT_MIN_CHARS = 4000;
 
@@ -33,8 +30,7 @@ interface SerializedPastedTextEntry {
 }
 
 export function normalizePastedTextContent(text: string): string {
-  // Normalize line endings only; leading/trailing whitespace can be meaningful in
-  // pasted content, so we never trim it.
+  // Normalize line endings only; leading and trailing whitespace can be meaningful in pasted content.
   return text.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
 }
 
@@ -152,8 +148,7 @@ function parseJsonPastedTextEntries(block: string): ParsedPastedTextEntry[] | nu
   }
 }
 
-// Legacy delimiter parsing keeps already-sent messages renderable after the
-// serializer moved to JSON to avoid collisions with arbitrary pasted content.
+// Legacy delimiter parsing keeps already-sent messages renderable after the serializer moved to JSON to avoid collisions with pasted content.
 function parseLegacyPastedTextEntries(block: string): ParsedPastedTextEntry[] {
   const entries: ParsedPastedTextEntry[] = [];
   for (const match of block.matchAll(PASTED_TEXT_ENTRY_PATTERN)) {

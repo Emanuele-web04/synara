@@ -5,24 +5,18 @@ import { useStore } from "~/store";
 
 const SETTINGS_PRELOAD_AFTER_HYDRATION_DELAY_MS = 2_500;
 
-/** Warms the programmatic routes that do not get Link intent preloading.
- *  New chat needs its chunk immediately. Settings (~547 KB) waits until after
- *  the initial workspace snapshot has hydrated and settled. */
+/** Settings (~547 KB) waits until the initial workspace snapshot has hydrated and settled. */
 export function usePreloadRouteChunks() {
   const router = useRouter();
 
   useEffect(() => {
     const warmThreadChunk = async () => {
       try {
-        // Preload the code without a speculative route match. Navigation can
-        // evict a component-only match while its chunk is still loading.
+        // Preload the code without a speculative route match, which navigation can evict while its chunk is still loading.
         await router.loadRouteChunk(router.routesById["/_chat/$threadId"]);
-      } catch {
-        // Warming is best-effort; navigation loads the route on demand.
-      }
+      } catch {}
     };
 
-    // Start before idle callbacks so the first New chat can reuse this load.
     void warmThreadChunk();
   }, [router]);
 

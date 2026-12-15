@@ -16,15 +16,7 @@ import { useTranslation } from "~/i18n";
 export interface ReleaseHistoryDialogProps {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
-  /**
-   * Entries to display. Defaults to the full curated list; callers can
-   * override in tests or storybook scenarios without poking at module state.
-   */
   readonly entries?: readonly WhatsNewEntry[];
-  /**
-   * Version to expand by default (usually the installed build). `null`
-   * leaves every row collapsed so the user scans dates-first.
-   */
   readonly defaultExpandedVersion?: string | null;
 }
 
@@ -38,8 +30,6 @@ export default function ReleaseHistoryDialog({
 
   const entries = entriesProp ?? WHATS_NEW_ENTRIES;
   const defaultExpandedVersion = defaultExpandedVersionProp ?? null;
-  // Sort at render time so the source of truth (`entries.ts`) stays free of
-  // ordering rules — authors can prepend, append, or reorder entries freely.
   const sorted = sortEntriesByVersionDesc(entries);
 
   return (

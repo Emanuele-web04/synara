@@ -1,12 +1,6 @@
 import { COMPACT_CHAT_MARKDOWN_TIGHT_CLASS_NAME } from "~/components/chatMarkdownSpacing";
 import { COMPOSER_STACKED_SURFACE_BORDER_CLASS_NAME } from "./composerPickerStyles";
 
-/** Frame, border, radius, and surface chrome for a stacked composer panel.
- *  Uses `chat-composer-stacked-top` (not `chat-composer-surface`) so the rail
- *  reads as a translucent continuation of the input shell (same color at half
- *  opacity), with full-width hairline dividers between fused sections. No raised
- *  z-index: the input shell paints later and keeps its top border visible across
- *  the seam. */
 export const COMPOSER_STACKED_PANEL_CHROME_CLASS_NAME = [
   "chat-composer-stacked-top squircle relative overflow-hidden border border-b-0",
   COMPOSER_STACKED_SURFACE_BORDER_CLASS_NAME,
@@ -32,11 +26,6 @@ export const COMPOSER_STACKED_PANEL_ICON_CLASS_NAME = "size-3.5 shrink-0 text-mu
 
 export const COMPOSER_STACKED_PANEL_LABEL_CLASS_NAME = "truncate font-medium text-foreground";
 
-/**
- * Queued follow-up preview rendered through the shared `ChatMarkdown` pipeline so it parses
- * exactly like assistant messages and the recap (mentions, inline code, emphasis, links).
- * Keeps the queue label tone/weight and clamps to one row so raw prompts cannot expand the panel.
- */
 export const COMPOSER_STACKED_PANEL_PREVIEW_MARKDOWN_CLASS_NAME = [
   "line-clamp-1 max-h-[1.25rem] overflow-hidden text-ui font-medium !text-foreground",
   "[&_p]:truncate [&_p]:whitespace-nowrap",
@@ -48,13 +37,7 @@ export const COMPOSER_STACKED_PANEL_META_CLASS_NAME =
 
 export const COMPOSER_STACKED_PANEL_BODY_PADDING_CLASS_NAME = "px-2.5 pb-1.5";
 
-/**
- * Bounded scroll region for unbounded row lists inside stacked panels (subagent
- * strip, workflow agent list). Panels sit in normal flow above the composer, so
- * without a cap a large agent fleet grows the panel past the viewport and pushes
- * the composer input off-screen; capping here keeps the layout shift constant
- * regardless of row count.
- */
+/** Cap the row list so a large agent fleet cannot push the composer input off-screen. */
 export const COMPOSER_STACKED_PANEL_SCROLL_REGION_CLASS_NAME =
   "max-h-56 overflow-y-auto overscroll-contain";
 

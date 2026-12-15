@@ -30,7 +30,6 @@ const DRAG_TYPE = "text/x-synara-page";
 
 type Drop = { id: string; edge: "before" | "after" };
 
-/** The pages list's height: one row at least; 224px until the splitter sets one. */
 export const CANVAS_PAGES_DEFAULT_HEIGHT = 224;
 const PAGES_MIN_HEIGHT = 28;
 const PAGES_KEYBOARD_STEP = 16;
@@ -50,9 +49,7 @@ function readPagesHeight(): number {
 function savePagesHeight(height: number) {
   try {
     executionStorage.setItem(PAGES_HEIGHT_KEY, String(height));
-  } catch {
-    /* A remembered height is a convenience only. */
-  }
+  } catch {}
 }
 
 const focusRow = (id: string) =>
@@ -69,7 +66,6 @@ export function CanvasPagesSection({
   work: CanvasWork;
   pageId: string;
   onSelect: (pageId: string) => void;
-  /** After Enter or Escape ended a rename: where the keyboard goes (the canvas). */
   onRenameDone?: (() => void) | undefined;
 }) {
   const { t } = useTranslation();
@@ -81,7 +77,6 @@ export function CanvasPagesSection({
   const [drop, setDrop] = useState<Drop | null>(null);
   const navigate = useExplorerListNavigation();
   const list = useRef<HTMLDivElement>(null);
-  // The list never grows past its pages: the height is a maximum.
   const [height, setHeight] = useState(readPagesHeight);
   const items = pages.items;
 
@@ -111,7 +106,6 @@ export function CanvasPagesSection({
       settleHeight(shown);
     };
     document.body.style.userSelect = "none";
-    // While dragging only the list's DOM height changes: nothing re-renders.
     detach = attachPanelPointerOverlaySession(overlay, {
       onMove: (move) => {
         shown = clampHeight(startHeight + move.clientY - startY);
@@ -123,7 +117,6 @@ export function CanvasPagesSection({
   };
   const writable = !pages.readOnly;
 
-  /** Where a drop lands: right before this row, or before the row after it. */
   const beforeIdFor = ({ id, edge }: Drop) =>
     edge === "before" ? id : (items[items.findIndex((item) => item.id === id) + 1]?.id ?? null);
 
@@ -265,7 +258,6 @@ export function CanvasPagesSection({
                 selected={current}
                 className={cn(dragging === page.id && "opacity-40")}
                 drop={line}
-                // A page an agent is working on shows the activity indicator instead of its icon.
                 icon={
                   <CanvasAgentIconSlot
                     active={activePages.has(page.id)}

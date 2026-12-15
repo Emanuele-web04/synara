@@ -1,25 +1,11 @@
-// The words of SynMate's approval card, one source for every place it shows (a mate's
-// chat, a task card, the worker panel): the command as a person would type it (no
-// `/bin/zsh -lc '…'` wrapper, no `cd <dir> &&` preamble, no `git -C <dir>`, no
-// `/usr/bin/` before a tool), who asks and for what ("Frontend QA wants to run:"),
-// what an answer settles on once given ("Allow once", "Declined"), and the plain step
-// a waiting request stands for ("Checking git status").
-
 import type { ProviderApprovalDecision } from "@synara/contracts";
 
 import { deriveLiteralCommand, deriveReadableCommandDisplay } from "../lib/toolCallLabel";
 import type { PendingApproval } from "../pendingInteractionDerivation";
 
 const ABSOLUTE_PROGRAM = /^\/(?:[\w.+-]+\/)+([\w.+-]+)(?=\s|$)/u;
-/** One `-C <dir>` (quoted or bare) right after `git`. */
 const GIT_DIRECTORY = /^-C\s+(?:'[^']*'|"(?:[^"\\]|\\.)*"|\S+)\s*/u;
 
-/**
- * The command a request runs, as a person would type it: the shell wrapper and a leading
- * `cd <dir> &&` go (Synara's own row wording, deriveLiteralCommand), then a program's absolute
- * path becomes its name and `git -C <dir>` plain `git`. Pipes, chains and quoting stay as
- * they are; anything it cannot read stays whole.
- */
 export function readableCommand(raw: string): string {
   const literal = deriveLiteralCommand(raw);
   if (literal.length === 0) return raw.trim();
@@ -40,14 +26,8 @@ const ASK_KEY: Record<PendingApproval["requestKind"], string> = {
   tool: "mates:asksToUse",
 };
 
-/** A tool's name as a provider writes it before its request ("Bash", "mcp__x.y"). */
 const TOOL_NAME = /^[A-Za-z][\w.-]*$/u;
 
-/**
- * The command a command approval asks to run, as the provider sent it: the parsed JSON's
- * `command`, else the detail after a tool's name ("Bash: …"), else the whole detail (a
- * provider that sends the bare command line); null for any other request.
- */
 export function approvalCommand(
   approval: PendingApproval,
   parsed: {
@@ -78,11 +58,6 @@ export function approvalAnswerKey(decision: ProviderApprovalDecision): string {
   return ANSWER_KEY[decision];
 }
 
-/**
- * The step a waiting request stands for, in plain words: a command as Synara's rows say it
- * while it runs ("Checking git status"), a file by its name, a tool by its name; null when
- * the request says nothing readable.
- */
 export function approvalStepWords(
   approval: PendingApproval,
   command: string | null,

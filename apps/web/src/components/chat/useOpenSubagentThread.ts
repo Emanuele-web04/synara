@@ -11,7 +11,6 @@ export function useOpenSubagentThread(input: {
   hostThreadId: ThreadId | null;
   hubMemberIds?: ReadonlySet<ThreadId> | undefined;
   splitViewId: string | null;
-  /** Plain navigation for threads that are not subagents (defaults to the chat route). */
   onNavigate?: ((threadId: ThreadId) => void) | undefined;
 }): (threadId: ThreadId) => SubagentOpenPlan["kind"] {
   const navigate = useNavigate();
@@ -98,7 +97,6 @@ export function useOpenSubagentThread(input: {
             direction: "horizontal",
             side: "second",
           });
-          // Pushed, so Back returns to the full-width chat.
           showInSplit(splitViewId, false);
           return plan.kind;
         }

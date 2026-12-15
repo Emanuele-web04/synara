@@ -20,7 +20,6 @@ import {
   type StylePatch,
 } from "./inspectorValues";
 
-/** Computed properties the inspector shows; read once per DOM change. */
 const COMPUTED_PROPERTIES = [
   "display",
   "position",
@@ -100,10 +99,6 @@ const COMPUTED_PROPERTIES = [
 ] as const;
 export type ComputedProperty = (typeof COMPUTED_PROPERTIES)[number];
 
-/**
- * Longhands read from the stored inline style as the browser expands it, so a shorthand
- * (`background`, `inset`) counts and asset URLs keep their `synara-asset:` form.
- */
 const SPECIFIED_PROPERTIES = [
   "left",
   "right",
@@ -133,7 +128,6 @@ export type SpecifiedProperty = (typeof SPECIFIED_PROPERTIES)[number];
 
 let specifiedProbe: HTMLElement | null = null;
 
-/** The specified longhands of one inline style ("" when not declared). */
 export function specifiedValues(style: string | undefined): (property: string) => string {
   specifiedProbe ??= document.createElement("div");
   specifiedProbe.style.cssText = style ?? "";
@@ -155,7 +149,6 @@ export function specifiedValues(style: string | undefined): (property: string) =
   return expanded;
 }
 
-/** Tags that never hold layout children (no Flex section). */
 const LEAF_TAGS = new Set([
   "img",
   "input",
@@ -178,9 +171,7 @@ export type InspectorTarget = {
   computed: Readonly<Record<ComputedProperty, string>>;
   declarations: readonly Declaration[];
   declared: ReadonlyMap<string, string>;
-  /** A longhand as the stored style specifies it, shorthands expanded ("" when unset). */
   specified: (property: string) => string;
-  /** Layout size in CSS px (unaffected by canvas zoom). */
   size: { width: number; height: number };
   offset: { left: number; top: number };
   parent: {
@@ -190,11 +181,9 @@ export type InspectorTarget = {
     width: number;
     height: number;
   } | null;
-  /** The padding box an absolute layer is placed in (its offset parent); null for frames. */
   containing: { width: number; height: number } | null;
   hasText: boolean;
   container: boolean;
-  /** An inline SVG layer, and whether it paints with `currentColor` (its `color` recolors it). */
   svg: { currentColor: boolean } | null;
 };
 
@@ -274,7 +263,6 @@ export function readTarget(
 
 type PatchSource = StylePatch | ((target: InspectorTarget) => StylePatch | null);
 
-/** Groups targets by identical patch so each distinct patch is sent once. */
 function groupPatches(targets: readonly InspectorTarget[], source: PatchSource) {
   const groups = new Map<string, { patch: StylePatch; items: CanvasSelectionItem[] }>();
   for (const target of targets) {
@@ -292,14 +280,11 @@ export type InspectorModel = {
   editor: CanvasEditorApi;
   targets: readonly InspectorTarget[];
   readOnly: boolean;
-  /** The shared value across the selection, MIXED when it differs. */
   value: <T>(
     read: (target: InspectorTarget) => T,
     equals?: (a: T, b: T) => boolean,
   ) => MaybeMixed<T> | undefined;
-  /** Live DOM only: scrubbing, dragging, picking. */
   preview: (source: PatchSource, targets?: readonly InspectorTarget[]) => void;
-  /** Persists as one undo step, however many distinct patches the targets need. */
   commit: (source: PatchSource, targets?: readonly InspectorTarget[]) => Promise<void>;
 };
 
@@ -329,7 +314,6 @@ export function makeInspectorModel(
   };
 }
 
-/** Locked items can remain selected, but they are never inspector or shortcut edit targets. */
 function readEditableTargets(editor: CanvasEditorApi, selection: readonly CanvasSelectionItem[]) {
   return selection.flatMap((item) => {
     if (
@@ -351,11 +335,9 @@ export function useInspectorModel(): InspectorModel {
   const { selection, domVersion, page, readOnly } = editor;
   const targets = useMemo(
     () => readEditableTargets(editor, selection),
-    // `domVersion` and `page` are the change signals for the live DOM and the stored styles.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [selection, domVersion, page],
   );
-  // `readOnly` is read through `editor`, which changes with it.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   return useMemo(() => makeInspectorModel(editor, targets), [editor, readOnly, targets]);
 }
@@ -405,13 +387,6 @@ function rangeTarget(
   };
 }
 
-/**
- * The Text, Underline and Text stroke sections while their layer is being typed into
- * (inspector typography applies to the selected range while editing). With characters selected,
- * the targets are the styled ranges they sit in, so differing values show as mixed; with a
- * caret, the block. Changes go to the open edit, which saves them with the typing as one step.
- * It re-reads on every caret move without rendering the canvas (`canvasTextSession`).
- */
 export function useTextEditingModel(model: InspectorModel): InspectorModel {
   const { session, version } = useCanvasTextSession();
   return useMemo(() => {
@@ -440,7 +415,6 @@ export function useTextEditingModel(model: InspectorModel): InspectorModel {
         if (patch) session.apply(patch);
       },
     };
-    // `version` is the change signal for the range and the block's live styles.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [model, session, version]);
 }
@@ -467,7 +441,6 @@ export function selectionKind(
 
 let colorContext: CanvasRenderingContext2D | null | undefined;
 
-/** Any CSS color the browser understands (named, hsl, oklch…) as sRGB bytes; null if invalid. */
 export function resolveCssColor(text: string): Rgba | null {
   const parsed = parseCssColor(text);
   if (parsed) return parsed;
@@ -488,7 +461,6 @@ export function resolveCssColor(text: string): Rgba | null {
   return { r, g, b, a: a / 255 };
 }
 
-/** Distinct opaque-ish colors used inside a frame, most used first. */
 export function collectFrameColors(root: HTMLElement, limit = 14): string[] {
   const counts = new Map<string, number>();
   const add = (value: string) => {

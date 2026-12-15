@@ -25,7 +25,6 @@ export interface GitCommitDialogSubmission {
   action: GitCommitDialogAction["action"];
   featureBranch: boolean;
   message: string | null;
-  /** null commits every changed file; otherwise only the listed paths. */
   filePaths: string[] | null;
 }
 
@@ -56,7 +55,6 @@ export function GitCommitDialog({
   const [excludedFiles, setExcludedFiles] = useState<ReadonlySet<string>>(new Set());
   const [isEditingFiles, setIsEditingFiles] = useState(false);
 
-  // Each open starts from a blank form; reset while rendering so the old draft never paints.
   const [wasOpen, setWasOpen] = useState(open);
   if (open !== wasOpen) {
     setWasOpen(open);
@@ -75,7 +73,6 @@ export function GitCommitDialog({
   );
   const allSelected = excludedFiles.size === 0;
   const noneSelected = selectedFiles.length === 0;
-  // With nothing to select the file gate is vacuous — a pure push must stay runnable.
   const hasFileSelection = allFiles.length === 0 || !noneSelected;
 
   const actions = useMemo(
@@ -229,7 +226,6 @@ function ChangedFileRow({
   return (
     <div className="flex w-full items-center gap-2 rounded-md px-2 py-1 font-mono text-ui leading-snug transition-colors hover:bg-[var(--color-background-button-secondary-hover)]">
       {selectable ? <Checkbox checked={!excluded} onCheckedChange={onToggle} /> : null}
-      {/* Raw <button> intentionally — list-row click target, not a shadcn Button. */}
       <button
         type="button"
         className="group flex flex-1 items-center justify-between gap-3 truncate text-left"

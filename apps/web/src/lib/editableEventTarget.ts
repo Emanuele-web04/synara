@@ -9,7 +9,6 @@ export function isEditableEventTarget(event: globalThis.KeyboardEvent): boolean 
   return target instanceof HTMLElement && target.isContentEditable;
 }
 
-/** Whether a visible overlay owns keyboard interaction instead of the supplied surface. */
 export function hasOpenDismissibleOverlay(surface?: Element | null): boolean {
   return Array.from(
     document.querySelectorAll<HTMLElement>(

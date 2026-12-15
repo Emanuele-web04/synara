@@ -100,7 +100,6 @@ interface ThreadNotificationCopy {
   body: string;
 }
 
-/** Who a system notification comes from when it is not the app: a mate, shown by its mascot. */
 type NotificationSender = Pick<Mate, "mascot">;
 
 function mateWaitText(reason: MateWaitReason): string {
@@ -118,17 +117,10 @@ function mateWaitText(reason: MateWaitReason): string {
   }
 }
 
-/** Waits this long before naming why a mate waits, so the hand-off behind it has arrived. */
 const MATE_WAIT_SETTLE_MS = 1_200;
 
-/** How long a mate's done notification waits for its reply's text before it notifies without it. */
 const MATE_REPLY_WAIT_MS = 3_000;
 
-/**
- * A mate's reply in `turnId`. A turn can settle a moment before its reply's text reaches the
- * store, so this waits (up to MATE_REPLY_WAIT_MS) until the text arrives or a later turn starts,
- * and resolves "pending" when neither happens.
- */
 function awaitMateReply(
   threadId: Thread["id"],
   turnId: CompletedThreadCandidate["turnId"],
@@ -150,9 +142,7 @@ function awaitMateReply(
   });
 }
 
-// Notification opens are generic thread activations, so they clear splitViewId
-// instead of resurrecting a hidden split pairing. A mate's chat (or one of its tasks' threads)
-// opens on the Mates page.
+// Notification opens clear splitViewId instead of resurrecting a hidden split pairing.
 function focusThread(threadId: Thread["id"], navigate: ReturnType<typeof useNavigate>): void {
   const matesPage = MATES_ON ? matesPageForThread(useMatesStore.getState().data, threadId) : null;
   if (matesPage) {
@@ -267,7 +257,6 @@ export function TaskCompletionNotifications() {
   );
   const threadsHydrated = useStore((store) => store.threadsHydrated);
   const terminalStateByThreadId = useTerminalStateStore((store) => store.terminalStateByThreadId);
-  // Mates (Beta): the Mates page shows a mate's chat and a task without a `$threadId` route.
   const matesPageThreadIds = useMatesPageThreadIds();
   const visibleThreadIds = resolveVisibleToastThreadIds({
     activeThreadId,
@@ -313,17 +302,14 @@ export function TaskCompletionNotifications() {
 
   useEffect(() => {
     if (!threadsHydrated) return;
-    // Parent ToastProvider subscribes in its passive effect, after this child.
-    // Deliver after those effects so hydration cannot consume a lost toast.
+    // Parent ToastProvider subscribes in its passive effect after this child; deliver after those so hydration cannot lose a toast.
     let cancelled = false;
     queueMicrotask(() => {
       if (cancelled) return;
       let storage: Storage | undefined;
       try {
         storage = window.localStorage;
-      } catch {
-        // In-memory receipts keep this runtime usable with storage blocked.
-      }
+      } catch {}
       const systemEnabled = shouldAttemptSystemTaskNotification({
         enabled: settings.enableSystemTaskCompletionNotifications,
         isWindowForeground: isWindowForeground(),
@@ -356,16 +342,12 @@ export function TaskCompletionNotifications() {
     threadsHydrated,
   ]);
 
-  // Mates (Beta): a mate that starts waiting on the user (a Start, an approval, a question, a
-  // task) notifies once, as the mate. Its status is the signal: a mate chat's requests are only
-  // loaded while that chat is open.
   useEffect(() => {
     if (!MATES_ON) return;
     const previous = previousMateStatusRef.current;
     previousMateStatusRef.current = new Map(matesMates.map((mate) => [mate.id, mate.status]));
     const entered = previous ? matesNewlyWaiting(previous, matesMates) : [];
     if (entered.length === 0) return;
-    // Not cleared on the next change: a later mate event must not drop this one.
     window.setTimeout(() => {
       const data = useMatesStore.getState().data;
       const systemEnabled = shouldAttemptSystemTaskNotification({
@@ -400,10 +382,6 @@ export function TaskCompletionNotifications() {
     matesMates,
   ]);
 
-  // Mates (Beta): Synara's own recap, written when a mate's recap turns stayed silent, has no
-  // turn whose completion could notify; the mate's `lastSpokeAt` moving past its chat's last
-  // turn is the signal. Checked after a settle, so a turn's reply racing its turn's shell update
-  // never reads as turnless.
   useEffect(() => {
     if (!MATES_ON) return;
     const previous = previousMateSpokeRef.current;
@@ -505,9 +483,6 @@ export function TaskCompletionNotifications() {
 
     for (const completion of completions) {
       notifiedCompletionKeysRef.current.add(completedThreadNotificationKey(completion));
-      // Mates (Beta): a mate's task never notifies on its own (its mate speaks for it), and a
-      // mate's turn that handed work out or started a task stays quiet: the report or recap that
-      // follows once that work settles is the one that notifies. A mate's chat notifies as it.
       const notice = MATES_ON
         ? mateCompletionNotice(
             useMatesStore.getState().data,
@@ -536,7 +511,6 @@ export function TaskCompletionNotifications() {
       }
       void awaitMateReply(completion.threadId, completion.turnId).then((reply) => {
         if (reply.kind === "superseded") return;
-        // The mate may have handed work out or started a task since: that work's report notifies.
         const current = mateCompletionNotice(
           useMatesStore.getState().data,
           completion.threadId,

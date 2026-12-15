@@ -10,24 +10,10 @@ import {
 
 export type KanbanDraftTaskInput = Omit<DraftThreadInput, "workingDirectory">;
 
-/**
- * Registers a new mapping-less draft thread and seeds its composer content. The
- * project's regular composer draft is untouched, so any number of tasks can be
- * created back to back.
- */
 export function createKanbanDraftTask(input: KanbanDraftTaskInput): ThreadId {
   return createDraftThread(input);
 }
 
-/**
- * Creates the draft, then immediately promotes + dispatches it so the task skips
- * the Draft column and lands in In Progress — the "send now" path for the new-task
- * dialog. Reuses {@link dispatchKanbanDraftThread} so a sent task behaves exactly
- * like dragging a Draft card onto In Progress. Pass `sendAsGoal` to route through
- * {@link dispatchKanbanDraftThreadAsGoal} instead, so the task starts with its
- * prompt saved as the thread goal (the dialog's "send as goal" toggle, off by
- * default).
- */
 export async function createAndSendKanbanTask(
   input: KanbanDraftTaskInput & {
     newChatDefault: NewChatDefault;

@@ -16,12 +16,9 @@ export interface OpenThreadTab {
   isRunning: boolean;
 }
 
-/** Everything the tab derivation needs to know about one open thread id. */
 export interface OpenThreadTabSource {
   threadId: ThreadId;
   summary: SidebarThreadSummary | undefined;
-  // A subagent thread's parent, whose activity log names the agent when the subagent's
-  // own summary does not.
   parentThread?: Pick<Thread, "id" | "activities"> | undefined;
   terminalEntryPoint: boolean;
   isPreparingWorktree?: boolean | undefined;
@@ -30,7 +27,6 @@ export interface OpenThreadTabSource {
 // The transitions return the input array untouched when nothing changes, so the store
 // can skip no-op writes (and the persist round-trip) by identity.
 
-/** Opening a thread that already has a tab keeps its position; a new one goes last. */
 export function addOpenThreadTab(
   threadIds: readonly ThreadId[],
   threadId: ThreadId,
@@ -81,12 +77,6 @@ export function normalizeOpenThreadTabIds(input: unknown): ThreadId[] {
   return threadIds;
 }
 
-/**
- * Whether an open thread can keep a tab while it is not being viewed. Archived threads
- * and Side chats (which live in their host's dock) keep one only while they
- * are the thread on screen; anything that no longer exists loses it. Draft IDs stay
- * registered through promotion, but do not render until a server summary exists.
- */
 export function canKeepOpenThreadTab(
   summary: SidebarThreadSummary | undefined,
   hasDraft: boolean,
@@ -111,7 +101,6 @@ function resolveOpenThreadTab(source: OpenThreadTabSource): OpenThreadTab | null
         : summary.title,
       provider: summary.session?.provider ?? summary.modelSelection.provider,
       isTerminal: source.terminalEntryPoint,
-      // The sidebar row's own status, so a tab and its row never disagree.
       isRunning:
         resolveThreadStatusPill({
           thread: summary,
@@ -124,11 +113,6 @@ function resolveOpenThreadTab(source: OpenThreadTabSource): OpenThreadTab | null
   return null;
 }
 
-/**
- * Tabs in open order. `projectId` scopes the list (the editor view only shows its own
- * project's threads); unsent drafts never render. An active saved thread renders even when it is
- * a thread that could not keep a tab in the background (archived, Side chat).
- */
 export function buildOpenThreadTabs(input: {
   sources: readonly OpenThreadTabSource[];
   activeThreadId: ThreadId | null;
@@ -146,11 +130,6 @@ export function buildOpenThreadTabs(input: {
   });
 }
 
-/**
- * Where to go after closing a tab. Closing a background tab keeps the current thread
- * (`null`); closing the active one moves to the tab that slides into its slot, else the
- * one before it (`{ threadId: null }` when it was the last tab).
- */
 export function resolveOpenThreadTabCloseTarget(input: {
   tabs: readonly Pick<OpenThreadTab, "threadId">[];
   closedThreadId: ThreadId;
@@ -170,9 +149,6 @@ export interface CloseOpenThreadTabInput {
   activeThreadId: ThreadId | null;
   closeTab: (threadId: ThreadId) => void;
   openTab: (threadId: ThreadId) => Promise<unknown>;
-  // What takes the last tab's place, decided when the close runs; without one the last
-  // tab stays open. A replacement that keeps the thread's route (the editor rail's
-  // terminal tab) lets the tab close at once instead of waiting for the route to move.
   replaceLastTab?: (() => Promise<LastTabReplacement>) | undefined;
   readRouteThreadId: () => string | null;
 }
@@ -199,13 +175,7 @@ export function replaceLastTabWithFreshChat(
   };
 }
 
-/**
- * Closes a tab. A background tab closes at once. The active tab first leaves for its
- * successor (or its host's replacement when it was the last tab) and closes only once
- * the route has actually moved off it: a guarded navigation (unsaved editor buffers
- * that fail to save) keeps the thread on screen, and it must keep its tab. Resolves
- * with the replacement's error when one could not be opened.
- */
+/** The active tab closes only once the route moved off it: a guarded navigation (unsaved buffers) keeps the thread on screen. */
 export async function closeOpenThreadTab(
   input: CloseOpenThreadTabInput,
 ): Promise<CloseOpenThreadTabResult> {
@@ -237,11 +207,6 @@ export async function closeOpenThreadTab(
 
 export type OpenThreadTabCloseScope = "left" | "right" | "others";
 
-/**
- * The tabs a scoped close removes, in tab order. Empty when the scope has nothing in it
- * (no tabs on that side, or the anchor is the only tab), which is also when its menu row
- * is left out.
- */
 export function resolveOpenThreadTabsInCloseScope(
   tabs: readonly Pick<OpenThreadTab, "threadId">[],
   anchorThreadId: ThreadId,
@@ -262,11 +227,6 @@ export function resolveOpenThreadTabsInCloseScope(
     .map((tab) => tab.threadId);
 }
 
-/**
- * Closes several tabs around one that stays. When the thread on screen is among them the
- * kept tab takes over first, and (as with a single close) a thread the route could not
- * leave keeps its tab.
- */
 export async function closeOpenThreadTabs(input: {
   closedThreadIds: readonly ThreadId[];
   keptThreadId: ThreadId;
@@ -285,12 +245,7 @@ export async function closeOpenThreadTabs(input: {
   }
 }
 
-/**
- * Runs tab closes one at a time, each reading its input when it starts rather than when
- * its X was clicked. A second close clicked while the first is still navigating must see
- * where that navigation lands: with the old active thread it would take the successor
- * for a background tab and drop it, and the landing thread would then reopen it.
- */
+/** Each close reads its input when it starts; a second close during navigation must see where it lands. */
 export function createOpenThreadTabCloseQueue(): <Result>(
   run: () => Promise<Result>,
 ) => Promise<Result> {

@@ -121,8 +121,6 @@ import {
 import { useTranslation } from "~/i18n";
 
 const EXTERNAL_HTTP_HREF_PATTERN = /^https?:\/\//i;
-// Trailing `:line` / `:line:col` position suffix on a resolved file link. Kept on
-// the href (so opening jumps to the line) but stripped for icon/title resolution.
 const MARKDOWN_LINK_POSITION_SUFFIX_PATTERN = /:\d+(?::\d+)?$/;
 const MARKDOWN_EXTERNAL_LINK_CLASS_NAME =
   "inline font-medium text-[var(--info-foreground)] underline-offset-2 hover:underline";
@@ -158,74 +156,31 @@ interface ChatMarkdownProps {
   cwd: string | undefined;
   threadId?: string | null | undefined;
   previewVideoLinks?: boolean;
-  /** Attachments belong only to this message; source aliases never cross transcript rows. */
   imageAttachments?: ReadonlyArray<ChatAttachment> | undefined;
   wikiLinkRoot?: string | undefined;
-  /**
-   * Opts a transcript message into direction detection. The message takes a base
-   * direction from its dominant script, and every prose block overrides it from
-   * its own dominant script (see `markdownDirection`), so a Persian reply stays
-   * RTL even when a paragraph opens with a Latin name or a code chip, and an
-   * English paragraph in the same reply stays LTR. The default keeps the shared
-   * renderer's existing direction behavior for previews, plans, and other
-   * non-transcript consumers.
-   */
   directionMode?: "off" | "auto-blocks";
   isStreaming?: boolean;
-  /** Initial soft-wrap state for fenced code blocks (defaults to false). */
   defaultWrapCode?: boolean | undefined;
   className?: string | undefined;
   style?: CSSProperties | undefined;
   onImageExpand?:
     | ((preview: ExpandedImagePreview, sourceImage?: HTMLImageElement) => void)
     | undefined;
-  /** Case-insensitive substring to wrap while in-thread find is open. */
   findQuery?: string | undefined;
   findActiveRange?: ThreadFindRange | null | undefined;
-  /**
-   * "user" renders a sent prompt: GFM plus hard line breaks (single newlines
-   * survive the way they were typed), no math/KaTeX and no literal-dollar
-   * rewriting (`$50` and `$skill` stay verbatim), and composer inline tokens
-   * (skills, mentions, agents, bare links) render as the shared chips.
-   */
   variant?: "assistant" | "user";
   mentionReferences?: ReadonlyArray<ProviderMentionReference> | undefined;
-  /**
-   * Parses and sanitizes authored HTML embedded in the markdown. Keep this
-   * disabled for provider/user content, which must continue to render HTML as
-   * text.
-   */
   parseHtml?: boolean | undefined;
-  /**
-   * Shares the parsed tree of this settled text with every other mount of the same
-   * text (see `parsedMarkdownCache`). Only for transcript rows, whose settled text is
-   * immutable and remounts as the list scrolls.
-   */
   shareParse?: boolean | undefined;
   onOpenThread?: ((threadId: ThreadId) => void) | undefined;
-  /**
-   * Draws a thread link in place of the default underlined button (SynMate draws a mate's
-   * thread as its face and name). Returning null keeps the default.
-   */
   renderThreadLink?: ((threadId: ThreadId, label: ReactNode) => ReactNode) | undefined;
   terminalContexts?: ReadonlyArray<ParsedTerminalContextEntry> | undefined;
-  /**
-   * Makes GFM task-list checkboxes interactive. Receives the 1-based line of
-   * the task item in `text` so the caller can flip that `[ ]` marker at the
-   * source (line numbers stay valid because the internal dollar protection is
-   * length- and newline-preserving). Without it checkboxes render read-only.
-   */
+  /** Line numbers stay valid because the internal dollar protection is length- and newline-preserving. */
   onTaskToggle?: ((input: { sourceLine: number; checked: boolean }) => void) | undefined;
-  /**
-   * Absolute paths already observed on this turn's tool calls. A relative
-   * inline-code chip uses one of these when the match is unique.
-   */
   knownAbsoluteFilePaths?: ReadonlyArray<string> | undefined;
 }
 
-// Source line of the enclosing task-list item, provided by the `li` override.
-// The checkbox `input` element is synthesized by mdast-util-to-hast without
-// position info, so it cannot read its own source location.
+// The checkbox input is synthesized by mdast-util-to-hast without position info, so it cannot read its own source line.
 const TaskItemSourceLineContext = React.createContext<number | null>(null);
 
 function MarkdownTaskCheckbox(props: {
@@ -255,37 +210,15 @@ type MarkdownRehypePlugins = NonNullable<
 >;
 interface ParsedMarkdownProps {
   text: string;
-  /**
-   * Parses settled top-level blocks once and re-parses only the growing tail
-   * (see streamingMarkdownBlocks). The flattened output matches a single parse
-   * of `text` element for element, keys included, so turning this off when a
-   * stream ends updates the same DOM nodes in place.
-   */
   splitBlocks: boolean;
   remarkPlugins: MarkdownRemarkPlugins;
   rehypePlugins: MarkdownRehypePlugins;
   components: Components;
-  /**
-   * Everything besides the text that shapes the parse output, when the parse may be
-   * shared through `parsedMarkdownCache`; null for streaming or per-message plugins.
-   */
   parseCacheScope: string | null;
 }
 
-// Parsed element trees of settled transcript messages, keyed by parse scope and source
-// text. A virtualized transcript unmounts rows that scroll away and remounts them on the
-// way back, which re-ran the whole unified pipeline for every remount. Element trees are
-// immutable and every render-time input (theme, find highlights, file chips, links) is
-// read from context by the markdown components, so one tree serves every mount of the
-// same text.
-//
-// Sharing is opt-in (`shareParse`): only transcript rows remount the same settled text.
-// Other surfaces (file previews, PR bodies, dialogs) render text that changes while it
-// is shown or can be very large, and would only fill the cache with dead versions.
-// Measured retained size: ~13.5 bytes per source character (10.4 MB for the 770 KB of
-// a fully read 300-message prose thread); 14 is used. One entry may not exceed
-// `PARSED_MARKDOWN_CACHE_MAX_SOURCE_CHARS`: the LRU admits an entry larger than its
-// whole budget by evicting everything else, so a huge message would flush the cache.
+// The LRU admits an entry larger than its whole budget by evicting everything else, so oversized messages are skipped.
+// Measured ~13.5 bytes per source character; 14 is used.
 const PARSED_MARKDOWN_CACHE_MAX_ENTRIES = 400;
 const PARSED_MARKDOWN_CACHE_MAX_BYTES = 20 * 1024 * 1024;
 const PARSED_MARKDOWN_BYTES_PER_SOURCE_CHAR = 14;
@@ -299,8 +232,7 @@ export function getSharedParseCacheSizeForTests(): number {
   return parsedMarkdownCache.size;
 }
 
-// react-markdown's `Markdown` is synchronous and hook-free, so calling it as a
-// function yields exactly the element tree it renders as a component.
+// react-markdown's `Markdown` is synchronous and hook-free, so calling it as a function yields the element tree it renders.
 const renderMarkdownToElements = ReactMarkdown;
 
 function markdownRootChildren(root: ReactNode): readonly ReactNode[] {
@@ -327,7 +259,6 @@ function parseMarkdownBlock(
   block: StreamingMarkdownBlock,
   options: MarkdownParseOptions,
 ): readonly ReactNode[] {
-  // Only a whole-message parse (offset 0, not split for streaming) is shared.
   if (
     options.parseCacheScope === null ||
     block.offset !== 0 ||
@@ -390,11 +321,7 @@ const ParsedMarkdown = memo(function ParsedMarkdown({
 const CHAT_FIND_TEXT_TAG_NAME = "chat-find-text";
 const CHAT_FIND_TEXT_START_ATTRIBUTE = "data-chat-find-text-start";
 
-// Lazy-load KaTeX (~280 KB JS + 28 KB CSS + fonts) and authored-HTML plugins
-// (`rehype-raw` + `rehype-sanitize`) in production so the default chat chunk
-// avoids downloading and parsing them until a message actually uses math (`$`)
-// or authored HTML preview (`parseHtml`). In test mode, keep them loaded upfront
-// so synchronous unit/browser assertions stay deterministic.
+// Lazy-load KaTeX (~280 KB JS + 28 KB CSS) and authored-HTML plugins in production; tests load them upfront to stay deterministic.
 type MathPluginsBundle = {
   readonly remarkMath: MarkdownRemarkPlugins[number];
   readonly rehypeKatex: MarkdownRehypePlugins[number];
@@ -415,8 +342,7 @@ function buildAuthoredHtmlPlugins(
   rehypeSanitizePlugin: unknown,
   baseSchema: RehypeSanitizeSchema,
 ): AuthoredHtmlPluginsBundle {
-  // Keep the renderer's generated metadata through the authored-HTML sanitizer.
-  // KaTeX runs afterward so its generated MathML/styles do not widen this allowlist.
+  // KaTeX runs after the sanitizer so its generated MathML/styles do not widen the allowlist.
   const authoredHtmlSchema = {
     ...baseSchema,
     tagNames: [...(baseSchema.tagNames ?? []), CHAT_FIND_TEXT_TAG_NAME],
@@ -491,18 +417,10 @@ const BASE_MARKDOWN_REMARK_PLUGINS: MarkdownRemarkPlugins = [
   remarkHtmlBreaks,
   remarkImageRows,
 ];
-// User prompts are casual typing, not authored markdown: hard-break single
-// newlines and skip math entirely (the composer chip plugin is appended per
-// render because it closes over the message's mention references).
 const USER_MARKDOWN_REMARK_PLUGINS: MarkdownRemarkPlugins = [remarkGfm, remarkBreaks];
 const USER_MARKDOWN_REHYPE_PLUGINS: MarkdownRehypePlugins = [rehypeTableLayout];
 const LITERAL_DOLLAR_PLACEHOLDER = "\uE000";
-// `\$` is two source characters that render as a single `$`. Collapsing it to one placeholder used
-// to shorten the protected string, which shifted every downstream source offset (find positions
-// are resolved against the raw text but applied against the parsed mdast positions). A two-character
-// placeholder keeps `protectLiteralMarkdownDollars` length-preserving so those offsets stay aligned;
-// it is restored ahead of the single-char placeholder (the two share no characters, so order is
-// only for clarity).
+// `\$` is two source characters that render as one `$`; a two-character placeholder keeps find offsets aligned.
 const ESCAPED_DOLLAR_PLACEHOLDER = "\uE001\uE002";
 
 function restoreLiteralDollarPlaceholders(value: string): string {
@@ -513,8 +431,6 @@ function restoreLiteralDollarPlaceholders(value: string): string {
     .replaceAll(encodeURIComponent(LITERAL_DOLLAR_PLACEHOLDER), "$");
 }
 
-// synara://thread/<target> links carry an id or title that may be
-// %-encoded; a malformed sequence keeps the raw target instead of throwing.
 function decodeSynaraThreadLinkTarget(target: string): string {
   try {
     return decodeURIComponent(target).trim();
@@ -554,7 +470,6 @@ function rehypeRestoreLiteralDollars() {
 }
 
 const BASE_MARKDOWN_REHYPE_PLUGINS: MarkdownRehypePlugins = [
-  // Classify literal dollars while leaving the math nodes and source offsets for KaTeX.
   [rehypeTableLayout, restoreLiteralDollarPlaceholders],
   rehypeRestoreLiteralDollars,
 ];
@@ -587,7 +502,6 @@ function ownsItsDirection(node: BidiHastNode): boolean {
   );
 }
 
-/** GFM links named after their address carry no additional prose. */
 function isAutomaticBidiLink(node: BidiHastNode): boolean {
   const href = node.properties?.href;
   if (node.tagName !== "a" || typeof href !== "string" || node.children?.length !== 1) {
@@ -606,12 +520,6 @@ function isAutomaticBidiLink(node: BidiHastNode): boolean {
   );
 }
 
-/**
- * Collects a block's own prose, joined with spaces so identifiers that sit in
- * separate inline nodes stay separate words. Nested blocks (a list inside a list
- * item, a paragraph inside a quote) resolve their own direction, so they are
- * skipped, as are code, math, and other non-prose runs.
- */
 function collectBlockText(node: BidiHastNode): string {
   const parts: string[] = [];
 
@@ -656,8 +564,6 @@ function resolveBidiDirections(node: BidiHastNode): "rtl" | "ltr" | undefined {
     return majorityDirection(childDirections);
   }
   if (BIDI_OWNER_TAGS.has(node.tagName)) {
-    // Loose list items and table cells hold nested paragraphs; when they carry no
-    // inline text of their own, follow the blocks they contain.
     const direction =
       scriptDirection(collectBlockText(node)) ?? majorityDirection(childDirections) ?? undefined;
     if (direction) setBidiDirection(node, direction);
@@ -671,14 +577,7 @@ function resolveBidiDirections(node: BidiHastNode): "rtl" | "ltr" | undefined {
   return undefined;
 }
 
-/**
- * Gives every prose block its own direction from the dominant script of that
- * block. First-strong (`dir="auto"`) is not enough in technical Persian: a
- * paragraph that opens with `netkeep`, `**Stripe، Linear:**`, or `*.github.com`
- * would otherwise be laid out in logical LTR order. Containers follow the
- * majority of their items so list markers, gutters, and quote borders stay on
- * the same side as the text they decorate.
- */
+/** First-strong (dir="auto") fails in technical Persian: a paragraph opening with Latin tokens would lay out LTR. */
 function rehypeBidiBlockDirection() {
   return (tree: BidiHastNode) => {
     resolveBidiDirections(tree);
@@ -737,14 +636,7 @@ type SourcePositionedNode = {
   children?: SourcePositionedNode[];
 };
 
-/**
- * Moves the mdast positions of a block parsed on its own to where the block
- * sits in the whole message, so find offsets, code source offsets and task
- * line numbers match a single parse. Runs after the plugins that slice the
- * block's own source by offset (alerts, wiki links) and before
- * `remarkFindableText`. Plugins may share point objects between nodes, so
- * points are replaced, never mutated.
- */
+/** Runs after plugins that slice a block's source by offset; points are replaced, never mutated, since plugins may share them. */
 function remarkSourcePositionOffset(options: { offset: number; lineOffset: number }) {
   const shiftPoint = (point: SourcePoint): SourcePoint => ({
     ...point,
@@ -876,7 +768,6 @@ function looksLikeInlineMath(content: string): boolean {
   return /^(?:\d+(?:\.\d+)?)?[A-Za-z][A-Za-z0-9]{0,15}$/.test(trimmed);
 }
 
-// Reject obvious literal/currency dollars before searching for a closing math delimiter.
 function canOpenInlineMath(value: string, index: number): boolean {
   const next = value[index + 1];
   if (!next || /\s/.test(next)) {
@@ -887,15 +778,12 @@ function canOpenInlineMath(value: string, index: number): boolean {
     if (closingIndex === -1 || /\d/.test(value[closingIndex + 1] ?? "")) {
       return false;
     }
-    // A numeric prefix can be a coefficient. Require a complete expression
-    // on this line; do not pair prices across lines or consume `$5-$10`.
     const content = value.slice(index + 1, closingIndex);
     return !/[\r\n]/.test(content) && looksLikeInlineMath(content);
   }
   return true;
 }
 
-// Markdown math delimiters should hug content; loose "$ " endings are treated as prose.
 function canCloseInlineMath(value: string, index: number): boolean {
   const previous = value[index - 1];
   if (!previous || /\s/.test(previous)) {
@@ -913,8 +801,6 @@ function findInlineMathClosingDollar(value: string, index: number): number {
     }
     const linkEnd = findInlineMarkdownLinkEnd(value, cursor);
     if (linkEnd !== -1) {
-      // Dollars in Markdown links/images cannot close preceding literal text.
-      // Dollar-free [f](x) remains valid inside a TeX expression.
       if (value.slice(cursor, linkEnd).includes("$")) {
         return -1;
       }
@@ -940,9 +826,7 @@ function protectLiteralDollarsInMarkdownLinks(value: string): string {
       continue;
     }
 
-    // Scan links and math together: splitting at every `[` breaks TeX such as
-    // \left[...\right] before its closing dollars can be found. A math span is
-    // consumed whole below, so brackets inside it never enter link detection.
+    // Scan links and math together: splitting at every `[` breaks TeX such as \left[...\right] before its closing dollars are found.
     const linkEnd = findInlineMarkdownLinkEnd(value, cursor);
     if (linkEnd !== -1) {
       result += value.slice(cursor, linkEnd).replaceAll("$", LITERAL_DOLLAR_PLACEHOLDER);
@@ -1054,7 +938,6 @@ function findInlineMarkdownLinkEnd(value: string, index: number): number {
   return parenEnd === -1 ? -1 : parenEnd + 1;
 }
 
-// Tighten single-dollar math so currency and escaped dollars stay literal without touching code spans.
 function protectLiteralMarkdownDollars(value: string): {
   readonly text: string;
   readonly hasMath: boolean;
@@ -1109,9 +992,6 @@ function protectLiteralMarkdownDollars(value: string): {
   return { text: result, hasMath };
 }
 
-// Returns the raw fence info string (the token after ```), e.g. "ts" or the
-// Cursor reference form "173:186:packages/shared/src/model.ts". Parsing into a
-// highlighter language + file metadata is handled by `parseCodeFenceInfo`.
 function extractRawFenceInfo(className: string | undefined): string {
   const match = className?.match(CODE_FENCE_LANGUAGE_REGEX);
   return match?.[1] ?? "text";
@@ -1138,10 +1018,7 @@ function extractCodeBlock(
     return null;
   }
 
-  // The single child is the fenced code element. Its rendered `type` is the
-  // custom `code` component (not the string "code") once we override `code`
-  // below, so detect by shape (a valid element carrying the code text) rather
-  // than by tag identity. `pre` only ever wraps a code element in markdown.
+  // Once `code` is overridden the child's type is the custom component, not "code", so detect by shape.
   const onlyChild = childNodes[0];
   if (!isValidElement<{ className?: string; children?: ReactNode }>(onlyChild)) {
     return null;
@@ -1155,19 +1032,12 @@ function extractCodeBlock(
 
 const INLINE_CODE_FILE_PATH_MAX_LENGTH = 120;
 
-// Decides whether an inline code span names a file/path that should render as a
-// mention chip (icon + medium label), matching how a file reads in the composer.
-// Conservative on purpose: requires a recognized filename/extension and rejects
-// whitespace and URLs so ordinary prose tokens stay plain inline code.
 function inlineCodeFilePath(raw: string): string | null {
   const value = raw.trim().replace(/^['"`]+|['"`]+$/g, "");
   if (value.length === 0 || /\s/.test(value) || value.includes("://")) {
     return null;
   }
   const withoutPosition = value.replace(MARKDOWN_LINK_POSITION_SUFFIX_PATTERN, "");
-  // Absolute local files and directories (`/Users/…/annotate-pr`) are chips
-  // even without a known filename extension. Relative names still need a
-  // recognizable file so ordinary tokens stay code.
   if (resolveMarkdownFileLinkTarget(withoutPosition)) {
     return value;
   }
@@ -1208,12 +1078,6 @@ function VerifiedWorkspaceFileChip(props: {
   );
 }
 
-// Shared openable file chip: the same mention-chip UI (file icon + medium label)
-// used for both assistant markdown file links and inline code that names a file.
-// A plain click prefers the surface's in-app viewer (right-dock file pane);
-// meta/ctrl-click — or a surface without a viewer — opens the preferred
-// external editor. `targetPath` may carry a `:line` suffix (used to open); the
-// chip icon and title use the position-free path.
 function OpenableFileChip(props: {
   targetPath: string;
   theme: "light" | "dark";
@@ -1263,8 +1127,6 @@ function OpenableFileChip(props: {
     return chip;
   }
 
-  // An image used as a link label already owns its preview. Keep the player
-  // outside text links so its controls never activate the file opener.
   const label = nodeToPlainText(props.label);
   if (props.href && !label.trim()) return chip;
   return (
@@ -1283,8 +1145,6 @@ function OpenableFileChip(props: {
   );
 }
 
-// Renders the custom element emitted by the composer-chips remark plugin with the
-// shared chip components, so chips in a sent message match the composer exactly.
 function ComposerChipElement(props: {
   serializedSegment: string | undefined;
   theme: "light" | "dark";
@@ -1416,8 +1276,6 @@ function MarkdownCodeBlock({
   );
 }
 
-// Short columns keep their width and the table scrolls sideways only when they cannot all fit
-// (see lib/markdownTableLayout.ts). Copy puts the table's own Markdown on the clipboard.
 function MarkdownTable({
   source,
   children,
@@ -1471,9 +1329,7 @@ type SyntaxHighlightingModule = typeof import("../lib/syntaxHighlighting");
 let loadedSyntaxHighlightingModule: SyntaxHighlightingModule | null = null;
 let syntaxHighlightingModulePromise: Promise<SyntaxHighlightingModule> | null = null;
 
-// Defer the one-time Shiki bundle + grammar bootstrap to the first idle frame so
-// initial transcript paint, composer focus, and first keystrokes never block on
-// synchronous Oniguruma tokenization; subsequent highlights reuse the resolved module.
+// Defer the Shiki bootstrap to the first idle frame so first paint and keystrokes never block on synchronous Oniguruma tokenization.
 function waitForInitialHighlightIdle(): Promise<void> {
   if (typeof window === "undefined") {
     return Promise.resolve();
@@ -1503,15 +1359,7 @@ function getSyntaxHighlightingModulePromise(): Promise<SyntaxHighlightingModule>
   return syntaxHighlightingModulePromise;
 }
 
-// While a message streams, its open code block grows on every reveal commit (~25/s) and
-// each commit re-tokenizes the whole block — quadratic in block length and the single
-// largest renderer cost of a code-heavy turn. Highlight at most this often while
-// streaming; the prefix already on screen stays put and the trailing value always lands,
-// so the block converges to exactly the settled highlight.
-// Each highlight costs roughly linearly in block length, so the cadence also stretches
-// with size: small blocks stay at the base interval, a block at
-// `STREAMING_CODE_HIGHLIGHT_SLOW_CHARS` is highlighted at most once per
-// `STREAMING_CODE_HIGHLIGHT_MAX_INTERVAL_MS`, keeping per-second tokenization work bounded.
+// Each streaming commit re-tokenizes the open code block (quadratic), so throttle, stretching the interval with block size.
 const STREAMING_CODE_HIGHLIGHT_INTERVAL_MS = 160;
 const STREAMING_CODE_HIGHLIGHT_MAX_INTERVAL_MS = 1_000;
 const STREAMING_CODE_HIGHLIGHT_BASE_CHARS = 8_000;
@@ -1605,7 +1453,6 @@ function AsyncShikiCodeBlock({
   }, [cachedHighlightedHtml, code, isStreaming, language, themeName]);
 
   const targetKey = `${language}:${themeName}:${code.length}:${code}`;
-  // Show the current source while a different version is waiting on the worker.
   const highlightedHtml =
     cachedHighlightedHtml ?? (asyncResult?.key === targetKey ? asyncResult.html : null);
 
@@ -1637,11 +1484,8 @@ interface MarkdownRenderContextValue {
 }
 
 const MarkdownRenderContext = createContext<MarkdownRenderContextValue | null>(null);
-// The raw message text changes with every streamed token; only code blocks and
-// inline code read it, so it stays out of MarkdownRenderContext and the links,
-// images and chips of settled blocks do not re-render per token.
+// Raw text changes every token; keeping it out of MarkdownRenderContext avoids re-rendering settled links, images and chips.
 const MarkdownSourceTextContext = createContext("");
-// Reads the same text on demand (a table's Copy), without re-rendering per token.
 const MarkdownSourceTextReaderContext = createContext<() => string>(() => "");
 
 const GITHUB_ALERTS: Record<GithubAlertKind, { titleKey: string; icon: LucideIcon }> = {
@@ -1663,10 +1507,6 @@ function TechnicalBidiIsolate(props: { active: boolean; children: ReactNode }) {
   );
 }
 
-/**
- * A table keeps its columns in source order (`dir="ltr"` on the table), so cells
- * get their own direction from the rehype plugin instead of inheriting it.
- */
 const MARKDOWN_COMPONENTS: Components = {
   blockquote: function MarkdownBlockquote({ node: _node, children, ...props }) {
     const { t } = useTranslation();
@@ -1699,7 +1539,6 @@ const MARKDOWN_COMPONENTS: Components = {
       () => ({ ...context, onImageExpand: undefined, isInsideLink: true }),
       [context],
     );
-    // Linked images belong to the link, not to the fullscreen gallery.
     const linkedChildren = (
       <MarkdownRenderContext.Provider value={linkedContext}>
         {children}
@@ -1729,10 +1568,6 @@ const MARKDOWN_COMPONENTS: Components = {
     }
     const isExternalHttp = isExternalHttpHref(restoredHref);
     if (isUserVariant && isExternalHttp) {
-      // GFM autolinks a pasted URL before the chips plugin can see it; when the
-      // link text is just the URL itself, render the composer's link chip so a
-      // pasted link looks identical in the composer and in the sent bubble.
-      // Authored `[label](url)` links keep the regular anchor treatment below.
       const plainText = nodeToPlainText(children);
       if (
         plainText === restoredHref ||
@@ -1759,8 +1594,6 @@ const MARKDOWN_COMPONENTS: Components = {
           className={isExternalHttp ? MARKDOWN_EXTERNAL_LINK_CLASS_NAME : props.className}
           {...(isExternalHttp
             ? {
-                // A plain click on a pull request or issue follows the user's setting (in
-                // the app by default); cmd/ctrl-click keeps the default external open.
                 onClick: (event: React.MouseEvent) => {
                   if (event.metaKey || event.ctrlKey) return;
                   const openGitHubItem = resolveGitHubItemClickOpener(restoredHref, linkActions);
@@ -1810,9 +1643,6 @@ const MARKDOWN_COMPONENTS: Components = {
         ? null
         : { start: start.offset, end: end.offset, column: start.column };
     return (
-      // Column order follows the table's own direction, not the prose around
-      // it, so an RTL message keeps its columns in source order. Cells carry
-      // their own direction instead.
       <MarkdownTable
         source={source}
         {...props}
@@ -1896,11 +1726,6 @@ const MARKDOWN_COMPONENTS: Components = {
       isInsideLink,
     } = useContext(MarkdownRenderContext)!;
     const sourceText = useContext(MarkdownSourceTextContext);
-    // Fenced blocks carry a `language-*` class and are rendered by `pre`;
-    // only inline code (no class) that names a file becomes an openable
-    // mention chip. Absolute local paths chip immediately. Relative names
-    // chip only when that file actually exists in the chat workspace.
-    // An authored link already handles activation for its inline code label.
     if (!className && !isInsideLink) {
       const filePath = inlineCodeFilePath(nodeToPlainText(children));
       if (filePath) {
@@ -2020,10 +1845,7 @@ const MARKDOWN_COMPONENTS: Components = {
     }
     return <input {...props} />;
   },
-  // Custom elements emitted by the composer-chips remark plugin (user
-  // variant only; they never appear in assistant markdown). `Components`
-  // only models intrinsic tags, so these entries are typed on their own
-  // and cast into the map.
+  // `Components` only models intrinsic tags, so these custom elements are typed separately and cast into the map.
   ...({
     [COMPOSER_CHIP_TAG_NAME]: function MarkdownComposerChip(props: {
       className?: string | undefined;
@@ -2104,19 +1926,13 @@ function ChatMarkdown({
   parseHtml: parseHtmlProp,
   shareParse: shareParseProp,
 }: ChatMarkdownProps) {
-  // Defaults applied with ?? in the body, not in the destructuring: default
-  // values in parameter destructuring make React Compiler 1.0.0 bail on the
-  // whole component (BuildHIR AssignmentPattern), losing its auto-memoization.
+  // Defaults go in the body: destructuring defaults make React Compiler 1.0.0 bail on the component (BuildHIR AssignmentPattern).
   const isStreaming = isStreamingProp ?? false;
   const defaultWrapCode = defaultWrapCodeProp ?? false;
   const className = classNameProp ?? "text-chat leading-relaxed";
   const variant = variantProp ?? "assistant";
   const directionMode = directionModeProp ?? "off";
   const usesAutomaticBlockDirection = directionMode === "auto-blocks";
-  // The message's own direction is the inherited default (bare text, images, and
-  // blocks with no letters of their own); each prose block then overrides it from
-  // its own dominant script, so a bilingual reply keeps Persian paragraphs RTL
-  // and English paragraphs LTR in the same message.
   const textDirection = useMemo(
     () => (usesAutomaticBlockDirection ? resolveMarkdownTextDirection(text) : undefined),
     [text, usesAutomaticBlockDirection],
@@ -2127,7 +1943,6 @@ function ChatMarkdown({
   const { resolvedTheme } = useTheme();
   const diffThemeName = resolveDiffThemeName(resolvedTheme);
   const isUserVariant = variant === "user";
-  // Resolve only this assistant message's immutable images, without rescanning streamed text.
   const imageAttachmentIdsBySource = useMemo(() => {
     const aliases = new Map<string, string>();
     if (!isUserVariant) {
@@ -2139,8 +1954,7 @@ function ChatMarkdown({
     }
     return aliases;
   }, [imageAttachments, isUserVariant]);
-  // A fresh array per streamed token would rebuild the render context and
-  // re-render every link and code node; keep it while its paths are unchanged.
+  // A fresh array per streamed token would rebuild the render context and re-render every link and code node.
   const extractedAbsoluteFilePaths = useStableValue(
     useMemo(() => extractAbsoluteFilesystemPaths(text), [text]),
     stringArraysEqual,
@@ -2154,22 +1968,14 @@ function ChatMarkdown({
     }
     return [...new Set([...(knownAbsoluteFilePathsProp ?? []), ...extractedAbsoluteFilePaths])];
   }, [extractedAbsoluteFilePaths, knownAbsoluteFilePathsProp]);
-  // Reveal streamed text at a steady, adaptive cadence so tokens appear fluidly instead of
-  // in the ~100ms network clumps that land in the store. No-ops (returns `text`) when not
-  // streaming or under reduced motion. Governs cadence only; the deferred value below still
-  // bounds the markdown re-parse cost.
   const smoothedText = useSmoothStreamedText(text, isStreaming);
-  // The dollar rewrite exists to disambiguate math from currency; the user
-  // variant has no math, so its text must stay byte-for-byte what was typed.
-  // Table repair runs first so find offsets use the same normalized text.
+  // The user variant has no math, so its text stays byte-for-byte as typed; table repair runs first so find offsets match.
   const sourceText = useMemo(
     () => (isUserVariant || !text.includes("|") ? text : repairMarkdownTableDelimiters(text)),
     [isUserVariant, text],
   );
   const normalizedMarkdown = useMemo(() => {
     if (isUserVariant) return { text: smoothedText, hasMath: false };
-    // Once the reveal has caught up (and always outside streaming) the smoothed
-    // text is the raw text, whose repair is already done above.
     const repairedText =
       smoothedText === text
         ? sourceText
@@ -2182,16 +1988,11 @@ function ChatMarkdown({
       ? protectLiteralMarkdownDollars(repairedText)
       : { text: repairedText, hasMath: false };
   }, [isUserVariant, smoothedText, text, sourceText]);
-  // While streaming, let React deprioritize and coalesce the markdown re-parse so a
-  // fast token stream (one flush per ~100ms) doesn't re-render the full ReactMarkdown
-  // tree on every flush. The deferred value always converges to the latest text, and
-  // completed messages render the exact current text immediately (no visual change).
   const deferredMarkdown = useDeferredValue(normalizedMarkdown);
   const { text: renderedText, hasMath: needsMathPlugins } = isStreaming
     ? deferredMarkdown
     : normalizedMarkdown;
-  // Only streaming assistant markdown is split; authored HTML previews go
-  // through rehype-raw, which re-parses positions, and are never streamed.
+  // Authored HTML previews go through rehype-raw, which re-parses positions, and are never streamed.
   const splitBlocks = isStreaming && !isUserVariant && !parseHtml;
   const [mathPlugins, setMathPlugins] = useState<MathPluginsBundle | null>(() => cachedMathPlugins);
   const [authoredHtmlPlugins, setAuthoredHtmlPlugins] = useState<AuthoredHtmlPluginsBundle | null>(
@@ -2217,8 +2018,7 @@ function ChatMarkdown({
       cancelled = true;
     };
   }, [parseHtml, isUserVariant, authoredHtmlPlugins]);
-  // Find ranges are empty without a query; keep the provider's value stable
-  // then instead of recomputing it (and every text node) per streamed token.
+  // Without a find query keep the provider value stable instead of recomputing it per streamed token.
   const normalizedFindQuery = normalizeFindQuery(findQuery);
   const findSourceText = normalizedFindQuery.length > 0 ? sourceText : "";
   const readSourceText = useStableCallback(() => sourceText);
@@ -2257,9 +2057,7 @@ function ChatMarkdown({
   const activeAuthoredHtmlPlugins =
     !isUserVariant && parseHtml ? (authoredHtmlPlugins?.plugins ?? null) : null;
   const rehypePlugins = useMemo<MarkdownRehypePlugins>(() => {
-    // Raw HTML is only enabled for authored local-file previews. Sanitize
-    // immediately after parsing so scripts, event handlers, and unsafe URL
-    // schemes never reach React's renderer.
+    // Sanitize immediately after parsing so scripts, event handlers and unsafe URL schemes never reach React.
     const mathAndLiteralRehype: MarkdownRehypePlugins = activeMathPlugin
       ? [
           [rehypeTableLayout, restoreLiteralDollarPlaceholders],
@@ -2274,9 +2072,6 @@ function ChatMarkdown({
         : mathAndLiteralRehype;
     return usesAutomaticBlockDirection ? [...basePlugins, rehypeBidiBlockDirection] : basePlugins;
   }, [isUserVariant, activeAuthoredHtmlPlugins, activeMathPlugin, usesAutomaticBlockDirection]);
-  // The parse depends on the text plus exactly these inputs (see remarkPlugins and
-  // rehypePlugins above). User messages carry per-message chip plugins and are not shared.
-  // Only opted-in callers share (see `parsedMarkdownCache`).
   const parseCacheScope =
     !shareParseProp || isStreaming || composerChipsRemarkPlugin
       ? null

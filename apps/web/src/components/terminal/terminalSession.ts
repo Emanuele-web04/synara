@@ -1,16 +1,6 @@
-// Shared terminal teardown with failure-safe structured closes and
-// immediate local cleanup for exited or best-effort sessions.
-// Note: the id factory lives in `terminalIds.ts` so eager consumers can import
-// it without anchoring xterm into the initial bundle.
-
 import { type NativeApi } from "@synara/contracts";
 
-// The terminal runtime pulls in xterm and its addons (~223 KB gzip). Importing
-// the registry statically anchored the whole terminal stack into the eager
-// router graph via this module's callers, so every page load paid for it.
-// Closing a terminal is a rare user action and the chunk is already resident
-// whenever a terminal is actually on screen, so this resolves from the module
-// cache in practice.
+// Dynamic import keeps the xterm runtime (~223 KB gzip) out of the eager router graph; closes are rare and the chunk is usually resident.
 async function disposeTerminalRuntime(threadId: string, terminalId: string): Promise<void> {
   try {
     const { terminalRuntimeRegistry } = await import("./terminalRuntimeRegistry");
@@ -33,8 +23,7 @@ export async function disposeAndCloseTerminalSession(input: {
 }): Promise<void> {
   const { api, threadId, terminalId } = input;
   const preserveUntilClosed = input.requireStructuredClose || input.onlyIfIdle;
-  // Fire-and-forget callers can reopen this id while the server is closing it.
-  // Dispose their old runtime now, so a late reply cannot dispose its replacement.
+  // Dispose the old runtime now so a late reply from a fire-and-forget close cannot dispose a reopened id's replacement.
   if (!preserveUntilClosed) await disposeTerminalRuntime(threadId, terminalId);
   try {
     if (api && "close" in api.terminal && typeof api.terminal.close === "function") {

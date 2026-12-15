@@ -30,13 +30,11 @@ export function CardHead({
 
 const TIME_TICK_MS = 30_000;
 
-/** "5m ago" for `iso`, kept current while the card shows (null without a time). */
 export function useTimeAgo(iso: string | null | undefined): string | null {
   const now = useNowMs(Boolean(iso), TIME_TICK_MS);
   return iso ? formatRelativeTimeAgo(iso, now) : null;
 }
 
-/** A mark's shape: done, failed, under way (a ring with a dot), not yet (an empty ring). */
 export type MarkShape = "check" | "cross" | "dot" | "ring";
 export type MarkTone = "ink" | "good" | "bad" | "attention" | "muted";
 

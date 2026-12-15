@@ -12,10 +12,6 @@ interface ProviderStatusLike {
 
 const kindOf = (status: ProviderStatusLike) => status.driver ?? status.provider;
 
-/**
- * The providers a mate can run on: available on this Synara and not hidden, in the user's order.
- * `include` joins the list whatever its status (the engine a mate already runs on).
- */
 export function availableMateProviders(input: {
   readonly statuses: ReadonlyArray<ProviderStatusLike>;
   readonly hiddenProviders: ReadonlyArray<string>;
@@ -35,12 +31,6 @@ export function availableMateProviders(input: {
   );
 }
 
-/**
- * The provider a new mate starts on. The preferred one (the new-chat default) stays while this
- * Synara can run it, or while its status is not known yet. Otherwise it is the first provider in
- * the user's order that is available, not hidden, and has a default model, so Create never
- * defaults to an engine the server refuses. With none, the preferred one stays.
- */
 export function newMateEngineProvider(input: {
   readonly preferred: ProviderKind;
   readonly statuses: ReadonlyArray<ProviderStatusLike>;
@@ -61,17 +51,14 @@ export function newMateEngineProvider(input: {
 
 export type NewMateStep = "computer" | "mate";
 
-/** Computer, then the mate itself; only the mate when there is just this computer. */
 export function newMateSteps(chooseComputer: boolean): readonly NewMateStep[] {
   return chooseComputer ? ["computer", "mate"] : ["mate"];
 }
 
-/** The Computer step always goes on; the mate step needs everything a create needs. */
 export function newMateStepIssue(step: NewMateStep, form: MateEditorForm): MateEditorIssue | null {
   return step === "computer" ? null : mateEditorIssue(form);
 }
 
-/** What a preset fills: who the mate is. Projects, engine and new work are never a preset's. */
 export type MateIdentity = Pick<MateEditorForm, "name" | "role" | "mascot" | "instructions">;
 
 export function mateIdentity(source: MateIdentity): MateIdentity {
@@ -88,12 +75,6 @@ const sameIdentityValue = (left: MateIdentity, right: MateIdentity, key: keyof M
     ? left.mascot.shape === right.mascot.shape && left.mascot.color === right.mascot.color
     : left[key] === right[key];
 
-/**
- * Fills the form from a preset (or back to blank) without losing what the user changed.
- * `filled` is what the blank form or the last preset put in each field: a field still equal to
- * it takes `next`'s value, a field the user changed keeps theirs. Returns the form and what is
- * filled now, for the next pick.
- */
 export function fillMateIdentity<Form extends MateIdentity>(
   form: Form,
   filled: MateIdentity,
@@ -120,7 +101,6 @@ export function projectsSummary<Project extends { readonly id: string }>(
   return { all: false, chosen: projects.filter((project) => ids.has(project.id)) };
 }
 
-/** Picking a project while the mate starts in every project starts it in that one only. */
 export function toggleMateProject(
   form: Pick<MateEditorForm, "scopeMode" | "projectIds">,
   projectId: ProjectId,

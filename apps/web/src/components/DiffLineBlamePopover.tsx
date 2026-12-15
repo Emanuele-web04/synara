@@ -27,7 +27,6 @@ function resolveBlameBaseInput(base: DiffEditBaseRev): { rev: string } | { base:
   if ("rev" in base) {
     return { rev: base.rev };
   }
-  // Blame cannot read the index; index-backed scopes never enable it.
   return base.base === "branch" ? { base: "branch" } : {};
 }
 
@@ -80,7 +79,6 @@ function BlameActionButton(props: { label: string; icon: ReactNode; onClick: () 
 export function DiffLineBlamePopover(props: {
   target: DiffLineBlameTarget;
   cwd: string | null;
-  /** The diff's base revision, used to blame deleted lines where they still exist. */
   base: DiffEditBaseRev;
   timestampFormat: TimestampFormat;
   onReferenceInChat: ((target: DiffLineBlameTarget) => void) | undefined;
@@ -99,7 +97,6 @@ export function DiffLineBlamePopover(props: {
     }),
   );
 
-  // Subscribed once; the effect event always calls the latest `onClose`.
   const closePopover = useEffectEvent(() => onClose());
   useEffect(() => {
     const close = () => closePopover();

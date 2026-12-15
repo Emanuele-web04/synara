@@ -70,7 +70,6 @@ export function MatesIntro() {
   );
 }
 
-/** The ring hops clockwise, each mate 60 ms after the one before; SynMate jumps last. */
 function MatesIntroHero() {
   return (
     <div className="mates-intro" data-testid="mates-intro-hero">

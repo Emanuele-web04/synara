@@ -17,17 +17,14 @@ type ThreadErrorBannerProps = {
   onChangeModel?: () => void;
   recoveryDisabled?: boolean;
   onDismiss?: () => void;
-  /** Recovery action offered only when the error is a provider-delivery quarantine. */
   onUnblock?: () => void;
   unblocking?: boolean;
-  /** Offer "Copy error" (default true). */
   copyable?: boolean;
   className?: string;
 };
 
 export function ThreadErrorBanner(props: ThreadErrorBannerProps) {
   if (!props.error) return null;
-  // A different failure starts collapsed, with fresh copy feedback.
   return <ThreadErrorBannerContent key={props.error} {...props} error={props.error} />;
 }
 
@@ -49,7 +46,6 @@ function ThreadErrorBannerContent({
   const [clamped, setClamped] = useState(false);
   const textRef = useRef<HTMLParagraphElement>(null);
   const detailsId = useId();
-  // Offer "Show details" only when the collapsed text actually hides something.
   useLayoutEffect(() => {
     const node = textRef.current;
     if (!node || expanded) return;

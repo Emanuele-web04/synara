@@ -5,7 +5,6 @@ import { getFormatLocale } from "~/i18n";
 
 const decodeSpec = Schema.decodeUnknownOption(Schema.fromJsonString(InlineVisualSpec));
 
-/** The stored spec, or null when it no longer decodes (a newer server's block type). */
 export function decodeInlineVisualSpec(source: string): InlineVisualSpec | null {
   const decoded = decodeSpec(source);
   return decoded._tag === "Some" ? decoded.value : null;
@@ -31,10 +30,6 @@ function numberFormat(
   return format;
 }
 
-/**
- * Grouped, locale-aware figures. Without explicit decimals, whole numbers stay
- * whole and fractions keep up to two places (more for values under one).
- */
 export function formatVisualNumber(
   value: number,
   options: {
@@ -53,7 +48,6 @@ export function formatVisualNumber(
   return `${sign}${options.prefix ?? ""}${digits}${unit}`;
 }
 
-/** Rounded axis ticks (1, 2, 2.5, 5 x 10^n) covering min..max, always including zero for bars. */
 export function niceAxisTicks(min: number, max: number, targetCount = 4): number[] {
   if (!Number.isFinite(min) || !Number.isFinite(max)) return [0];
   if (min === max) {
@@ -84,11 +78,6 @@ export interface BarDomain {
 
 const ROW_SCALE_SPREAD = 10;
 
-/**
- * One domain per bar row. Bars share the chart's domain, except in a before/after
- * chart whose rows differ by an order of magnitude (often different units): each
- * row then spans its own values, so every change stays visible.
- */
 export function barDomains(
   items: ReadonlyArray<{ readonly value: number; readonly baseline?: number | undefined }>,
 ): ReadonlyArray<BarDomain> {
@@ -110,7 +99,6 @@ export function barDomains(
   return rows.map(() => shared);
 }
 
-/** Relative change from a baseline in percent; null when there is no baseline to compare. */
 export function percentChange(baseline: number, value: number): number | null {
   return baseline === 0 ? null : ((value - baseline) / Math.abs(baseline)) * 100;
 }
@@ -138,10 +126,6 @@ export function barSpan(
   };
 }
 
-/**
- * Which x-axis labels to draw: the first, the last, and evenly stepped ones between,
- * never closer than `minGap` pixels so neighbors cannot overlap.
- */
 export function axisLabelIndexes(count: number, plotWidth: number, minGap: number): Set<number> {
   if (count <= 1) return new Set([0]);
   const perIndex = plotWidth / (count - 1);
@@ -150,7 +134,6 @@ export function axisLabelIndexes(count: number, plotWidth: number, minGap: numbe
   for (let index = 0; index < count; index += step) indexes.push(index);
   const last = count - 1;
   if (indexes[indexes.length - 1] !== last) {
-    // The last label is kept; the stepped one before it yields when they would touch.
     if (indexes.length > 1 && last - indexes[indexes.length - 1]! < step) indexes.pop();
     indexes.push(last);
   }
@@ -180,7 +163,6 @@ export function sortTableRows(
   });
 }
 
-/** Column names the data export needs in the reader's language. */
 export interface InlineVisualExportLabels {
   readonly before: string;
   readonly after: string;
@@ -339,10 +321,6 @@ function blockMarkdown(block: InlineVisualBlock, labels: InlineVisualExportLabel
   }
 }
 
-/**
- * The visual's data as Markdown: its title, then each block as a table or list a
- * reader can paste into a document or spreadsheet. Follow-up choices are not data.
- */
 export function inlineVisualToMarkdown(
   spec: InlineVisualSpec,
   title: string,
@@ -358,8 +336,6 @@ export function inlineVisualToMarkdown(
     .join("\n\n");
 }
 
-// Inline and expanded panels share reader state by visual and block. Keep
-// recent values for transcript rows that unmount while scrolling.
 const READER_STATE_MAX = 2_000;
 const readerState = new Map<string, unknown>();
 const readerListeners = new Map<string, Set<() => void>>();

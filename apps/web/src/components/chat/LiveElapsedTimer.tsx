@@ -1,7 +1,3 @@
-// Counts up from a start time once a second ("12s", "1m 4s") by
-// writing the text node directly. Keeping the live clock in this tiny
-// leaf means active turns never re-render the transcript every second.
-
 import { useEffect, useRef } from "react";
 
 import { formatClockElapsed } from "../../session-logic";

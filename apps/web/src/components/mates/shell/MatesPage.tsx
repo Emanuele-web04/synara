@@ -33,7 +33,6 @@ import { MatesIntro } from "./MatesIntro";
 import "../kit/holobot.css";
 import "./shell.css";
 
-/** Under this width the task pane covers the whole page instead of most of it. */
 const FULL_TASK_PANE_WIDTH = 480;
 
 function useTaskPaneFit(root: React.RefObject<HTMLElement | null>): "over" | "full" | null {
@@ -56,7 +55,6 @@ function useTaskPaneFit(root: React.RefObject<HTMLElement | null>): "over" | "fu
   return fit;
 }
 
-/** Loading, a failed load and a host without the feature: the app's empty state in the page. */
 export function PageState({
   title,
   description,
@@ -102,12 +100,10 @@ export default function MatesPage() {
       startMatesLiveSync();
     }
   }, []);
-  // Only seed after this host accepted the read, including after a verification retry.
   useEffect(() => {
     if (status === "ready") void ensureMatesMain();
   }, [status]);
-  // When a previously locked user subscribes to Alto, re-open the stream immediately, once:
-  // a server that still refuses must not be retried in a loop.
+  // Re-open the stream once when an Alto grant arrives; a server that still refuses must not be retried in a loop.
   const retriedForGrant = useRef(false);
   useEffect(() => {
     const next = altoGrantRetry({
@@ -131,7 +127,6 @@ export default function MatesPage() {
     });
   }, [navigate, search.mate, search.new, status]);
 
-  // The sidebar highlights the same mate (selectedMate), stale links included.
   const mate = selectedMate(data, search.mate);
   const taskThreadId = search.task ? ThreadId.makeUnsafe(search.task) : null;
   const task = taskThreadId ? (taskEntryForThread(data, taskThreadId) ?? null) : null;

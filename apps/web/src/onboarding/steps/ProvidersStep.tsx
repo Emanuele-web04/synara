@@ -36,7 +36,6 @@ export function ProvidersStep(props: {
   const { detection } = props;
   const { rows, summary, setProviderDisabled } = props.setup;
 
-  // Probe once on entry so a CLI installed while the intro was open shows up.
   const refreshedOnEntryRef = useRef(false);
   useEffect(() => {
     if (refreshedOnEntryRef.current) return;
@@ -44,8 +43,6 @@ export function ProvidersStep(props: {
     void detection.detect({ silent: true });
   }, [detection]);
 
-  // The same isolated sign-in Settings uses: it runs the CLI's login command itself, so
-  // nobody has to know that command or open a terminal. Re-probe when it closes.
   const [signingInProvider, setSigningInProvider] = useState<ProviderKind | null>(null);
   const signingIn = signingInProvider
     ? rows.find((row) => row.descriptor.kind === signingInProvider)
@@ -65,7 +62,6 @@ export function ProvidersStep(props: {
                     needsSignIn: summary.needsSignIn,
                     notInstalled: summary.notInstalled,
                   }),
-                  // Rare enough to stay out of the line until there is one to report.
                   ...(summary.unavailable > 0
                     ? [t("onboarding:providerSummaryUnavailable", { count: summary.unavailable })]
                     : []),
@@ -90,8 +86,6 @@ export function ProvidersStep(props: {
           const presentation = STATE_PRESENTATION[state];
           const enabled = state !== "disabled";
           const installed = status?.available === true;
-          // A switch only means something for a CLI that is on this machine: missing
-          // agents read as off, and cannot be switched on until they are installed.
           const switchable =
             installed ||
             state === "disabled" ||
@@ -103,7 +97,6 @@ export function ProvidersStep(props: {
               key={descriptor.kind}
               className={cn(
                 "-mt-px -ml-px flex flex-col justify-between border border-border p-6 transition-colors motion-reduce:transition-none",
-                // Opaque, so the landscape behind the stage never shows through the copy.
                 installed && enabled
                   ? "bg-popover"
                   : "bg-background shadow-[inset_0_0_0_100vmax_rgb(0_0_0/0.03)] dark:shadow-[inset_0_0_0_100vmax_rgb(255_255_255/0.03)]",
@@ -151,7 +144,6 @@ export function ProvidersStep(props: {
                   )}
                 </span>
                 {state === "unavailable" ? (
-                  // Installed but unusable: say what the server found, not "set it up".
                   <span
                     className="line-clamp-2 min-h-7 text-ui-xs text-muted-foreground sm:min-h-6"
                     title={status?.message}

@@ -3,14 +3,12 @@ import type { CanvasExportEntry, CanvasExportFormat } from "@synara/contracts";
 export type CanvasExportUnit = "x" | "w" | "h" | "p";
 export type CanvasExportQuality = NonNullable<CanvasExportEntry["quality"]>;
 
-/** The Size menu, in its three groups. 1.5x has no preset but can be typed. */
 export const EXPORT_SCALE_PRESETS: readonly (readonly string[])[] = [
   ["0.5x", "1x", "2x", "3x", "4x"],
   ["720p", "1080p", "1440p", "2160p"],
   ["512w", "512h"],
 ];
 
-/** The output is capped at 16000 × 16000 px of area, then at 16000 px per side. */
 export const MAX_EXPORT_SIDE = 16_000;
 export const MAX_EXPORT_PIXELS = MAX_EXPORT_SIDE * MAX_EXPORT_SIDE;
 
@@ -26,7 +24,6 @@ export function parseExportScale(text: string): { scale: string } | { error: "ze
   return { scale: `${Number(value.toFixed(4))}${unit}` };
 }
 
-/** A stored size as a number and unit; anything unreadable or not positive exports at 1x. */
 export function readExportScale(scale: string): { value: number; unit: CanvasExportUnit } {
   const parsed = parseExportScale(scale);
   if ("error" in parsed) return { value: 1, unit: "x" };
@@ -77,10 +74,6 @@ export const defaultExportSuffix = (scale: string) => (scale === "1x" ? "" : `@$
 
 export const normalizeExportSuffix = (suffix: string) => suffix.trim().replace(/\s+/g, " ");
 
-/**
- * The suffix after a size change: 1x clears it, an empty suffix leaving 1x gets the new
- * size, and the old size inside a suffix is replaced. A custom suffix survives.
- */
 export function suffixAfterScaleChange(previous: string, next: string, suffix: string): string {
   if (next === "1x") return "";
   if (previous === "1x" && suffix === "") return `@${next}`;
@@ -92,7 +85,6 @@ export function withExportScale(entry: CanvasExportEntry, scale: string): Canvas
   return { ...entry, scale, suffix: suffixAfterScaleChange(entry.scale, scale, entry.suffix) };
 }
 
-/** PDF rows are always 1x; switching to PDF drops a suffix that only named the size. */
 export function withExportFormat(
   entry: CanvasExportEntry,
   format: CanvasExportFormat,
@@ -115,10 +107,6 @@ export function defaultExportEntry(format: CanvasExportFormat): CanvasExportEntr
     : { format, scale: "2x", suffix: "@2x" };
 }
 
-/**
- * Rows after `+`: the first unused of 1x, 2x and 3x (else 3x), in the first row's format,
- * inserted on top, except that 1x under a lone 2x row goes below it.
- */
 export function addExportEntry(
   entries: readonly CanvasExportEntry[],
   preferred: CanvasExportFormat,
@@ -147,7 +135,6 @@ export const sameExportEntries = (
   b: readonly CanvasExportEntry[],
 ) => a.length === b.length && a.every((entry, index) => sameEntry(entry, b[index]!));
 
-/** What the section shows for several nodes: nothing, their shared rows, or "mixed". */
 export function exportRowsState(
   lists: readonly (readonly CanvasExportEntry[] | undefined)[],
 ):
@@ -200,10 +187,6 @@ export function combinedPdfQuality(
 
 type Box = { x: number; y: number; width: number; height: number };
 
-/**
- * Combined-PDF page order: rows top to bottom, then left to right. A node joins a row when
- * it overlaps the row's first node vertically by at least 15% of the smaller height.
- */
 export function combinedPdfOrder<T extends { box: Box }>(nodes: readonly T[]): T[] {
   const sized = nodes
     .filter((node) => node.box.width > 0 && node.box.height > 0)
@@ -226,7 +209,6 @@ export function combinedPdfOrder<T extends { box: Box }>(nodes: readonly T[]): T
   return rows.flatMap((row) => row.toSorted((a, b) => a.box.x - b.box.x));
 }
 
-/** Scale and encoding for PDF pages; the row's own size is ignored. */
 export const PDF_QUALITY_SETTINGS: Record<
   CanvasExportQuality,
   { scale: number; jpegQuality: number | null }

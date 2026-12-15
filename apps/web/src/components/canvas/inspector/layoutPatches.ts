@@ -41,7 +41,6 @@ export const containerSize = (target: InspectorTarget, axis: PinAxis) =>
   (axis === "x" ? target.parent?.width : target.parent?.height) ??
   0;
 
-/** Moves a layer's start edge to `next` along `axis`, through the inset its pin keeps. */
 export function positionPatch(target: InspectorTarget, axis: PinAxis, next: number): StylePatch {
   const inset = insetOf(target, axis);
   return pinnedPositionPatch({

@@ -29,7 +29,6 @@ import {
   useDelegatedThreadCountsLabel,
 } from "./DelegatedThreads";
 
-/** Threads on another computer open in its connected workspace, never as local ids. */
 function useCreatedThreadOpener(
   creation: WorkLogSynaraThreadCreation,
   onOpenThread: ((threadId: string) => void) | undefined,
@@ -52,7 +51,6 @@ function openCreatedThreadInWorkspace(session: WorkspaceSession, threadId: strin
   );
 }
 
-/** Live summaries of the created threads; another computer's threads have none here. */
 function useCreatedThreadSummaries(creation: WorkLogSynaraThreadCreation) {
   const remote = creation.environmentId !== undefined;
   return useStore(

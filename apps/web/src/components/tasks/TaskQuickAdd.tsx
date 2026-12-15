@@ -20,7 +20,6 @@ export function TaskQuickAdd({
     setDraftTitle("");
     onCreate(title, {
       open,
-      // Give the typed title back if the server didn't take it and nothing new was typed.
       onError: () => setDraftTitle((current) => (current.length === 0 ? title : current)),
     });
     return true;

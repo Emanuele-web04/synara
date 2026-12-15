@@ -311,7 +311,6 @@ export function placeFloatingBrowserPanelRect(
   const below = Math.ceil(composer.bottom + margin);
   if (below + panel.height <= host.height - margin) return { ...panel, top: below };
 
-  // On a very short pane, shrink above the composer or hide until the pane has room.
   const availableHeight = Math.floor(composer.top);
   return availableHeight > 2 * margin
     ? clampFloatingBrowserPanelRect(panel, { width: host.width, height: availableHeight })
@@ -327,16 +326,12 @@ export function isFloatingBrowserDragGesture(
   return Math.hypot(delta.x, delta.y) >= thresholdPx;
 }
 
-// Keep this decision shared by single and split surfaces so a stale request can never
-// reappear over another thread or duplicate a browser that is already docked and visible.
 export function shouldRenderFloatingBrowserPanel(input: {
   hostThreadId: string | null;
   floatingThreadId: string | null;
   dockBrowserVisible: boolean;
   isFocused?: boolean;
 }): boolean {
-  // Hide while a docked live browser is on screen, but do not treat that as
-  // dismissing the request — collapsing the dock should restore the card.
   return (
     input.hostThreadId !== null &&
     input.hostThreadId === input.floatingThreadId &&

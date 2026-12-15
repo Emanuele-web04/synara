@@ -25,10 +25,7 @@ export function productAnalyticsBridge(): DesktopBridge["productAnalytics"] {
   }
 }
 
-/**
- * This installation's sharing choice; Settings and the startup notice share one cache entry.
- * A plain options object: the transport imports this module and must not pull in React Query.
- */
+/** A plain options object: the transport imports this module and must not pull in React Query. */
 export function productAnalyticsConsentQueryOptions(bridge: DesktopBridge["productAnalytics"]) {
   return {
     queryKey: ["desktop", "product-analytics-consent"] as const,
@@ -41,9 +38,7 @@ export function productAnalyticsConsentQueryOptions(bridge: DesktopBridge["produ
 export function trackProductAnalytics(input: ProductAnalyticsInput): void {
   try {
     productAnalyticsBridge()?.track(input);
-  } catch {
-    // Analytics never changes the operation it observes.
-  }
+  } catch {}
 }
 
 export function trackReliabilityIssue(code: ReliabilityCode): void {
@@ -92,9 +87,7 @@ export function productRpcActivity(
     const type = (params as { command?: { type?: unknown } } | undefined)?.command?.type;
     if (type === "thread.turn.start") return { event: "chat.request" };
     if (type === "project.create") return { event: "feature.used", feature: "project" };
-  } catch {
-    // Malformed inputs are still handled by the normal RPC boundary.
-  }
+  } catch {}
 }
 
 export function trackProductNavigation(pathname: string): void {
@@ -149,10 +142,6 @@ const TURN_FAILURE_BY_ERROR_CODE: Record<string, ProductAnalyticsTurnFailure> = 
   responseStreamDisconnected: "network",
 };
 
-/**
- * Why a turn failed or was interrupted by an error, as a fixed category. A cancelled
- * turn without an error code is a user stop and has no failure.
- */
 export function productTurnFailure(input: {
   readonly outcome: "failed" | "cancelled";
   readonly errorCode: unknown;
@@ -192,7 +181,6 @@ export class ProductTurnObserver {
       return;
     const bridge = productAnalyticsBridge();
     if (!bridge) return;
-    // Read persisted consent before maintaining analytics-specific deduplication state.
     void bridge
       .getState()
       .then(({ enabled }) => {

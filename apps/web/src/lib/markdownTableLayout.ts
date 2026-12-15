@@ -1,14 +1,3 @@
-// Give each column of a rendered markdown table a layout kind so short values
-// (numbers with units, IDs, short labels) keep their width while text columns wrap,
-// and keep a number glued to its unit so "3.1–4.9 s" never splits across lines.
-//
-// The browser's own table layout does the sizing; this only tells it which columns may wrap.
-// One pass over the cells per parse, no DOM measurement. Column kinds, read by index.css:
-// numeric  every filled cell is a number or range, optionally with a unit: no wrap, end-aligned
-// short    every filled cell is short (≤ 3 words, ≤ 24 characters): no wrap
-// label    a short column in a table without a text column: wraps between words only
-// text     anything longer: takes the remaining width and wraps
-
 export type TableCellKind = "empty" | "numeric" | "short" | "text";
 export type TableColumnKind = "numeric" | "short" | "label" | "text";
 
@@ -50,7 +39,6 @@ const UNIT_AFTER_NUMBER =
 const SPACED_RANGE = /(\d) ([–—]) (?=\d)/g;
 const WORD_BEFORE_REFERENCE = /(\p{L}) (?=#\d)/gu;
 
-/** Swaps the spaces inside "3.1 s", "2 – 5" and "PR #2156" for no-break spaces. Same length. */
 export function glueTableCellText(text: string): string {
   if (!text.includes(" ")) return text;
   return text
@@ -59,10 +47,7 @@ export function glueTableCellText(text: string): string {
     .replace(WORD_BEFORE_REFERENCE, "$1 ");
 }
 
-/**
- * The table's Markdown as written. A table inside a list or quote repeats the container's
- * indent or `>` on each row after the first. Quote spacing can vary between rows.
- */
+/** A table inside a list or quote repeats the container's indent or > on each row after the first; quote spacing can vary. */
 export function extractTableMarkdown(
   source: string,
   position: { readonly start: number; readonly end: number; readonly column: number },
@@ -92,7 +77,6 @@ type HastNode = {
   children?: HastNode[];
 };
 
-// Text inside these keeps its source spacing; a cell holding them is still classified by it.
 const VERBATIM_TAGS = new Set(["code", "pre", "math", "svg"]);
 
 function readCell(node: HastNode, glue: boolean): { text: string; multiline: boolean } {
@@ -160,7 +144,6 @@ function layoutTable(table: HastNode, normalizeText?: (value: string) => string)
       widestValue[index] = Math.max(widestValue[index] ?? 0, length);
     });
   }
-  // A header wider than its column's values may wrap between words rather than widen the column.
   const wrappingHeaders = new Set(
     headers
       .filter(

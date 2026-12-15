@@ -26,11 +26,8 @@ import { cn, isMacPlatform } from "~/lib/utils";
 import { useTranslation } from "~/i18n";
 
 export interface ShortcutRecorderTarget {
-  /** The row as it was when the dialog opened; the live one is looked up by its id. */
   row: ShortcutEditorRow;
-  /** The binding being changed, or null when the command gains a new one. */
   binding: ShortcutEditorBinding | null;
-  /** Differs on every open, so a dialog reopened while it is still closing starts fresh. */
   session: number;
 }
 
@@ -62,18 +59,13 @@ function hasModifier(modifiers: ShortcutModifiers): boolean {
   );
 }
 
-/**
- * The character the chord types on the user's keyboard, when it is one people need:
- * Option on macOS, and AltGr (Ctrl+Alt) elsewhere, type "@", "{" or "|" on many
- * layouts, and a shortcut on that chord takes the character away from every field.
- */
+/** Option on macOS and AltGr elsewhere type "@", "{" or "|" on many layouts; a shortcut on that chord removes the character everywhere. */
 function typedCharacter(
   event: KeyboardEvent,
   shortcut: KeybindingShortcut,
   platform: string,
 ): string | null {
-  // Shift alone changes "1" to "!" on every layout; that is not a character the
-  // chord takes away.
+  // Shift alone changes "1" to "!" on every layout; that is not a character the chord takes away.
   const charChord = isMacPlatform(platform)
     ? event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey
     : event.altKey && event.ctrlKey && !event.metaKey && !event.shiftKey;
@@ -102,16 +94,13 @@ export function ShortcutRecorderDialog({
   target: ShortcutRecorderTarget | null;
   source: ShortcutEditorSource;
   onOpenChange: (open: boolean) => void;
-  /** Sends the edits; resolves false when the server rejected them. */
   onApply: (edits: ServerKeybindingEdit[]) => Promise<boolean>;
 }) {
   const keyWellRef = useRef<HTMLDivElement>(null);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogPopup className="max-w-[380px]" showCloseButton={false} initialFocus={keyWellRef}>
-        {/* Recording state lives below DialogPopup, which unmounts its children once
-            closed. A reopen during the closing animation keeps them mounted, so the
-            session key starts every open from the binding being edited. */}
+        {/* Recording state lives below DialogPopup, which unmounts once closed; a reopen mid-animation keeps it, so the session key resets it. */}
         {target ? (
           <ShortcutRecorder
             key={target.session}
@@ -138,7 +127,6 @@ function ShortcutRecorder({
 }: {
   target: ShortcutRecorderTarget;
   source: ShortcutEditorSource;
-  /** False while the dialog closes: keys go back to the app at once. */
   active: boolean;
   keyWellRef: React.RefObject<HTMLDivElement | null>;
   onClose: () => void;
@@ -147,9 +135,7 @@ function ShortcutRecorder({
   const { t } = useTranslation();
 
   const statusId = useId();
-  // Judge against the live bindings, so a change made elsewhere while the dialog is open
-  // (another window, keybindings.json) is never overwritten from an old copy. Once a
-  // save starts, hold the view it started from: the save itself changes the bindings.
+  // Judge against live bindings so changes made elsewhere are not overwritten; once a save starts, hold the view it started from.
   const liveRow =
     buildShortcutEditorRows(liveSource).find((candidate) => candidate.id === target.row.id) ?? null;
   const liveBinding = target.binding
@@ -171,8 +157,6 @@ function ShortcutRecorder({
   const [confirmingReset, setConfirmingReset] = useState(false);
   const liveRef = useRef(true);
   const [heldModifiers, setHeldModifiers] = useState<ShortcutModifiers>(NO_MODIFIERS);
-  // Held modifiers preview the next shortcut until a key lands; after that the recorded
-  // keys stay up while the modifiers are still down.
   const [capturedSinceModifiers, setCapturedSinceModifiers] = useState(false);
   const [unsupportedKey, setUnsupportedKey] = useState(false);
   const [pressed, setPressed] = useState(false);
@@ -188,7 +172,6 @@ function ShortcutRecorder({
   const canSave = recording.status === "ready" && !unsupportedKey && !isSaving && !stale;
   const canReset = !row.isDefault && source.defaultKeybindings !== undefined && !stale;
   const resetTakeovers = canReset ? shortcutResetTakeovers(source, row) : [];
-  // Only while there is still something to warn about: the bindings can change under it.
   const confirmReset = confirmingReset && resetTakeovers.length > 0;
   const isPreviewing = hasModifier(heldModifiers) && !capturedSinceModifiers;
 
@@ -201,10 +184,7 @@ function ShortcutRecorder({
     if (isSaving) return;
     setIsSaving(true);
     setFrozenView(view);
-    // A rejected apply counts as not applied, so the dialog never stays stuck saving.
     const applied = await onApply(edits).catch(() => false);
-    // Closed (Escape) or replaced by a newer open while the save was in flight: that
-    // dialog is no longer this one to close or update.
     if (!liveRef.current) return;
     if (applied) {
       onClose();
@@ -217,7 +197,6 @@ function ShortcutRecorder({
   const save = () => {
     if (recording.status === "ready" && canSave) void apply(shortcutSaveEdits(recording, binding));
   };
-  // Resetting can take a shortcut from another command; say so once before doing it.
   const reset = () => {
     if (resetTakeovers.length > 0 && !confirmReset) {
       setConfirmingReset(true);
@@ -236,8 +215,6 @@ function ShortcutRecorder({
       return;
     }
     const bare = !event.metaKey && !event.ctrlKey && !event.altKey;
-    // Escape closes the dialog, Tab still walks its buttons, and Enter or Space on a
-    // focused button presses it. Everything else is a key being recorded.
     if (bare && !event.shiftKey && event.key === "Escape") return;
     if (bare && event.key === "Tab") return;
     const onButton = event.target instanceof Element && event.target.closest("button") !== null;
@@ -276,7 +253,6 @@ function ShortcutRecorder({
 
   useEffect(() => {
     if (!active) return;
-    // While recording, no shortcut fires, so every key reaches the recorder.
     const resume = suspendShortcutDispatch();
     const onKeyDown = (event: KeyboardEvent) => handleKeyDown(event);
     const onKeyUp = (event: KeyboardEvent) => handleKeyUp(event);

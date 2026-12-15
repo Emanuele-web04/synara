@@ -6,7 +6,6 @@ import { VISIBLE_PROVIDER_DESCRIPTORS } from "../betaFeatures";
 
 const SOURCES = ["claudeAgent", "codex"] as const;
 
-/** Sample folder names shown inside the illustration: data, not copy, so untranslated. */
 const SAMPLE_PROJECTS = ["synara-web", "api-gateway", "ios-app"] as const;
 
 const CARD_CLASS_NAME = cn(

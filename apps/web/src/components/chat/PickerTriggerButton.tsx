@@ -10,8 +10,6 @@ export function PickerTriggerButton(
     label: ReactNode;
     compact?: boolean;
     hideLabel?: boolean;
-    // Drop the trailing chevron so the trigger reads as a plain label (e.g. the
-    // folder picker) instead of an obvious dropdown.
     hideChevron?: boolean;
   } & Omit<ComponentProps<typeof Button>, "children" | "size">,
 ) {

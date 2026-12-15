@@ -1,8 +1,6 @@
 const FENCE_PATTERN = /```[\s\S]*?```|~~~[\s\S]*?~~~/g;
 const FENCED_CODE_SPLIT_PATTERN = /(```[\s\S]*?```|~~~[\s\S]*?~~~)/;
 const HTML_COMMENT_PATTERN = /<!--[\s\S]*?-->/g;
-// Inline formatting wrappers GitHub renders invisibly; the chat renderer would show them as
-// literal tags (bot badges love <sub> nesting).
 const FORMATTING_TAG_PATTERN = /<\/?(?:sub|sup|ins|kbd|samp)>/gi;
 const HTML_LINE_BREAK_PATTERN = /<br\s*\/?>/gi;
 const DETAILS_PATTERN =
@@ -13,7 +11,6 @@ export type PullRequestMarkdownSection =
   | { kind: "markdown"; text: string }
   | { kind: "details"; summary: string; body: string };
 
-/** Ranges of fenced code blocks, so HTML handling never rewrites code samples. */
 function fenceRanges(markdown: string): Array<[number, number]> {
   const ranges: Array<[number, number]> = [];
   for (const match of markdown.matchAll(FENCE_PATTERN)) {
@@ -26,9 +23,6 @@ function insideAnyRange(index: number, ranges: ReadonlyArray<[number, number]>):
   return ranges.some(([start, end]) => index >= start && index < end);
 }
 
-/** Strips HTML comments (PR template boilerplate like "READ BEFORE OPENING") from markdown
- *  before rendering — GitHub never shows them, so neither should the detail view. Fence-aware:
- *  comments inside fenced code blocks are content and survive. */
 export function stripHtmlComments(markdown: string): string {
   return markdown
     .split(FENCED_CODE_SPLIT_PATTERN)
@@ -39,8 +33,6 @@ export function stripHtmlComments(markdown: string): string {
     .trim();
 }
 
-/** Strips template comments, resolves bare `<br>` tags into newlines, and drops the inline
- *  formatting wrappers the renderer would otherwise print literally (all outside fences). */
 export function preparePullRequestMarkdown(markdown: string): string {
   const withoutComments = stripHtmlComments(markdown);
   const ranges = fenceRanges(withoutComments);
@@ -60,24 +52,18 @@ export function pullRequestMarkdownPreview(markdown: string): string {
     .filter((section) => section.kind === "markdown")
     .map((section) => section.text)
     .join("\n");
-  return (
-    text
-      // Fenced blocks collapse to a marker rather than flooding the preview with code.
-      .replace(FENCE_PATTERN, "[code]")
-      .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
-      .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-      .replace(HTML_TAG_PATTERN, "")
-      .replace(/^#{1,6}\s+/gm, "")
-      .replace(/^>\s?/gm, "")
-      .replace(/(\*\*|__|\*|_|~~|`)/g, "")
-      .replace(/\n{2,}/g, "\n")
-      .trim()
-  );
+  return text
+    .replace(FENCE_PATTERN, "[code]")
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(HTML_TAG_PATTERN, "")
+    .replace(/^#{1,6}\s+/gm, "")
+    .replace(/^>\s?/gm, "")
+    .replace(/(\*\*|__|\*|_|~~|`)/g, "")
+    .replace(/\n{2,}/g, "\n")
+    .trim();
 }
 
-/** Splits a body into plain-markdown segments and `<details>` sections. GitHub renders the
- * latter as closed disclosures; leaving them inline floods the view with boilerplate and
- * leaks literal tags. Blocks that start inside a code fence are treated as content. */
 export function splitPullRequestMarkdownSections(markdown: string): PullRequestMarkdownSection[] {
   const ranges = fenceRanges(markdown);
   const sections: PullRequestMarkdownSection[] = [];

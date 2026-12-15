@@ -10,9 +10,6 @@ export interface AppTourStep {
   readonly descriptionKey: string;
 }
 
-// A walk around the workspace, in the order the eye finds things: start a chat, watch it
-// in Activity, then the rail's Tasks, Inbox and Code review. Keep it about where things
-// live, not a feature inventory.
 export const APP_TOUR_STEPS: readonly AppTourStep[] = [
   {
     id: "newThread",

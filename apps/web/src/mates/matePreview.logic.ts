@@ -1,9 +1,3 @@
-// What a mate's sidebar row says under its name (HoloBot's mateRow): the last word of its
-// thread when the thread is loaded (no automation prompt, SILENT reply, even one still
-// streaming in, or report wake-up; a
-// hand-off it received reads as its brief, never the internal prompt) as plain text,
-// and when it was said; the time the row shows beside its name.
-
 import {
   MATE_DELEGATION_MESSAGE_PREFIX,
   MATE_REPORT_MESSAGE_PREFIX,
@@ -22,10 +16,6 @@ export interface MatePreview {
   readonly at: string;
 }
 
-/**
- * The newest message worth showing in `threadId`, or null when none is loaded. A hand-off's
- * brief comes from `briefOf` (the live delegation), else from inside its prompt.
- */
 export function latestMatePreview(
   state: AppState,
   threadId: ThreadId,
@@ -45,7 +35,6 @@ export function latestMatePreview(
         delegationBriefFromPrompt(message.text))
       : message.text;
     if (!words) continue;
-    // Plain words on one line (a reply's `code` and **bold** marks would show raw), capped.
     const text = summarizeAssistantText(words);
     if (!text) continue;
     return { text, at: message.createdAt };
@@ -53,10 +42,6 @@ export function latestMatePreview(
   return null;
 }
 
-/**
- * When the row's thread last moved: the preview's message when the thread is loaded (the line
- * the row shows), else when the mate last spoke (`latestMateReplyAt`); null when neither is known.
- */
 export function latestMateActivityAt(
   state: AppState,
   mate: Pick<Mate, "threadId" | "lastSpokeAt">,

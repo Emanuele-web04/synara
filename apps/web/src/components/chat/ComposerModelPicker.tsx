@@ -111,15 +111,10 @@ type ComposerModelPickerProps = {
   collapseAccountName?: boolean;
   hideContextWindowLabel?: boolean;
   contextWindowLabel?: string | null;
-  // Effort bars beside the trigger (on by default; off via the setting or a narrow footer).
   showEffortBars?: boolean;
-  /** Off drops the effort name while the bars show it; without bars the name stays. */
   showEffortLabel?: boolean;
-  // Set when the thread's provider reported that the requested fast mode is not serving.
   fastModeNotice?: FastModeNotice | null;
   disabled?: boolean;
-  // "menu" (default) lists effort as a footer row; "slider" renders the ladder as a
-  // stepped slider card in the footer instead.
   effortControl?: ComposerEffortControl;
   onProviderModelChange: (
     provider: ProviderKind,
@@ -178,7 +173,6 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
   const { onOpenChange, onRefreshModels, open, lockedProvider, threadId } = props;
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
   const isMenuOpen = open ?? uncontrolledOpen;
-  // Keep the rows through the exit transition, then stop rebuilding them while typing.
   const [menuMounted, setMenuMounted] = useState(isMenuOpen);
   const activeProvider = lockedProvider ?? props.provider;
   const effortControl = props.effortControl ?? "menu";
@@ -204,8 +198,6 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
   };
   const activeInstanceId = selectedInstanceIdFor(activeProvider);
 
-  // A locked thread can only ever run its own account's presets, and a preset of a
-  // removed or disabled account cannot run at all.
   const knownInstances = props.providerInstances;
   const usableStarredModels = starredModels.filter((entry) => {
     if (lockedProvider !== null && entry.provider !== lockedProvider) return false;
@@ -233,8 +225,7 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
   const normalizedQuery = useDeferredValue(query).trim().toLowerCase();
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
-  // A model picked while the panel stays open (slider mode) still owes the composer its
-  // focus hand-off; it is paid when the panel finally closes.
+  // A model picked while the panel stays open (slider mode) still owes the composer its focus hand-off, paid on close.
   const selectionCommittedWhileOpenRef = useRef(false);
   const setMenuOpen = (nextOpen: boolean) => {
     if (open === undefined) {
@@ -253,8 +244,6 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
     return () => cancelAnimationFrame(frame);
   }, [isMenuOpen, tab]);
 
-  // Options a provider's models would run with: the composer's own for the selected
-  // provider, otherwise that provider's draft / sticky selection.
   const draftSelectionByProvider = useComposerDraftStore(
     (store) => store.draftsByThreadId[threadId]?.modelSelectionByProvider,
   );
@@ -322,8 +311,6 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
     hiddenProviders: props.hiddenProviders,
     providerOrder: props.providerOrder,
   }).filter((option) => lockedProvider === null || option.value === lockedProvider);
-  // An enabled provider awaiting setup keeps its tab; a disabled provider is
-  // managed through the recovery list in Settings instead.
   const activeProviderStatus = findProviderStatusForInstance({
     providers: props.providers,
     provider: activeProvider,
@@ -346,8 +333,6 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
   const activeProviderTab = providerTabs.find(
     (providerTab) => providerTab.instanceId === activeInstanceId,
   );
-  // Reset to the fastest starting point on every open: presets when the user has any,
-  // unless the composer's own account is waiting to be set up.
   const [wasMenuOpen, setWasMenuOpen] = useState(isMenuOpen);
   if (wasMenuOpen !== isMenuOpen) {
     setWasMenuOpen(isMenuOpen);
@@ -361,11 +346,9 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
     }
   }
 
-  // A tab that is no longer offered falls back to the first visible account.
   const openProviderTab = providerTabs.find((providerTab) => providerTab.instanceId === tab);
   const tabAccount = tab === STARRED_TAB ? null : (openProviderTab ?? providerTabs[0] ?? null);
   const setupMessage = tab === STARRED_TAB ? null : (tabAccount?.setupMessage ?? null);
-  // Load only the accounts represented in Starred, after the picker opens.
   const starredAccounts =
     isMenuOpen && tab === STARRED_TAB
       ? providerTabs.filter(
@@ -394,7 +377,6 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
     props.modelOptionsByProviderInstance?.[instanceId as ProviderInstanceId] ??
     props.modelOptionsByProvider[provider];
 
-  // Starred presets mix accounts, so each names its own once a provider has several.
   const accountLabelFor = (instanceId: string) => {
     const account = (props.providerInstances ?? []).find(
       (instance) => instance.instanceId === instanceId,
@@ -439,8 +421,6 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
           });
   const starredModelSlots = new Set(starredModels.map(starredModelSlotKey));
 
-  // Commit a row: `patch` carries the traits to apply on top of the provider's options.
-  // `keepOpen` leaves the panel up so the footer slider can tune the model just picked.
   const commitRow = (
     row: PickerRow,
     model: ModelSlug,
@@ -478,9 +458,6 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
     if (model === null) return;
 
     const selection = traitSelectionFor(row.provider, model, row.instanceId ?? row.provider);
-    // Slider mode: switching to a model with an effort ladder keeps the panel open so the
-    // footer slider can adjust its effort, including after a preset is applied.
-    // Picking the current selection again is the "done" gesture.
     const keepOpen = usesEffortSlider && !row.selected && selection.effortLevels.length > 0;
     commitRow(
       row,
@@ -595,14 +572,12 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
         className="w-[min(18.5rem,92vw)] bg-popover/55 [--picker-option-min-h:1.75rem] before:backdrop-blur-3xl before:backdrop-saturate-200"
         {...{ [MODEL_PICKER_POPUP_ATTRIBUTE]: "" }}
         onKeyDownCapture={(event) => {
-          // Tab walks the provider tabs instead of leaving (and closing) the menu.
           if (event.key !== "Tab") return;
           event.preventDefault();
           event.stopPropagation();
           cycleTab(event.shiftKey ? -1 : 1);
         }}
       >
-        {/* -m-1 bleeds over the popup body padding so headers/dividers run edge to edge. */}
         <div className="-m-1 flex flex-col">
           <ComposerModelPickerTabs
             tab={tab === STARRED_TAB ? STARRED_TAB : (tabAccount?.instanceId ?? STARRED_TAB)}
@@ -625,7 +600,6 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
               onChange={(event) => setQuery(event.target.value)}
               onKeyDownCapture={(event) => {
                 if (event.key === "Enter") {
-                  // Focus is still in the field, so no row is highlighted: take the top hit.
                   event.preventDefault();
                   event.stopPropagation();
                   const firstRow = rows[0];

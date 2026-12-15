@@ -1,11 +1,4 @@
-// The one way a surface asks the server to stop a thread's current turn.
-//
-// Stopping a turn is also how the desktop is handed back: `ComputerManager`
-// releases the exclusive lease the moment the owning thread stops being able to
-// drive, which is turn end. So the chat's "Stop the agent" action is this and
-// not a computer-specific kill path — a second mechanism could stop the desktop
-// while the turn kept running, or the reverse, and the user would have no way to
-// tell which one they had pressed.
+// Stopping a turn also hands the desktop back: ComputerManager releases its lease at turn end.
 
 import type { ThreadId } from "@synara/contracts";
 
@@ -15,7 +8,6 @@ import { newCommandId } from "./utils";
 
 export async function interruptThreadTurn(threadId: ThreadId): Promise<void> {
   const api = ensureNativeApi();
-  // A user Stop pauses the thread's waiting composer queue instead of sending it.
   const releaseQueueHold = holdQueuedComposerTurnsForStop(threadId);
   await api.orchestration
     .dispatchCommand({

@@ -9,8 +9,7 @@ import { useDesktopCustomTitleBarState } from "./useDesktopCustomTitleBar";
 
 type CustomTitleBarBridge = NonNullable<NonNullable<typeof window.desktopBridge>["customTitleBar"]>;
 
-// Kept at module scope: a `throw` inside a hook's try/catch makes React Compiler
-// skip the whole hook.
+// Module scope: a throw inside a hook's try/catch makes React Compiler skip the whole hook.
 async function writeCustomTitleBarState(
   write: (bridge: CustomTitleBarBridge) => Promise<DesktopCustomTitleBarState>,
   saved: (next: DesktopCustomTitleBarState) => boolean,
@@ -38,7 +37,6 @@ export function useCustomTitleBarPreference({
     supported &&
     (settings.useCustomTitleBar !== defaults.useCustomTitleBar ||
       (state.supported && state.preference !== defaults.useCustomTitleBar));
-  // Corners only exist on the frameless window, so they need no restart with the system frame.
   const roundedCornersRestartRequired =
     state.supported &&
     state.active &&

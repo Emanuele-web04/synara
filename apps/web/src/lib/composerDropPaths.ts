@@ -6,10 +6,6 @@ export interface ComposerDroppedFileItem {
   readonly webkitGetAsEntry?: (() => { readonly isDirectory?: boolean } | null) | undefined;
 }
 
-/**
- * Best-effort absolute path for a File from a drag/drop or file picker.
- * On Electron, uses `webUtils.getPathForFile` via the desktop bridge.
- */
 export function resolveDroppedFileAbsolutePath(file: File): string | null {
   const bridge = typeof window !== "undefined" ? window.desktopBridge : undefined;
   const getPath = bridge?.getPathForFile;
@@ -100,8 +96,6 @@ export function splitDroppedComposerFiles(input: {
     }
   }
 
-  // Editor payloads include both folders and attached files. If a File has no
-  // native path, keep its attachment semantics rather than guessing its identity.
   if (canMatchReferencedPaths) {
     for (const path of input.referencedPaths ?? []) {
       if (!representedPaths.some((represented) => localPathsEqual(represented, path))) {
@@ -114,9 +108,7 @@ export function splitDroppedComposerFiles(input: {
   return { pathMentions, imageFiles, genericFiles };
 }
 
-// Editor file trees (VS Code, Cursor, …) attach real `Files` only when dragging
-// files; a dragged folder carries just its path, as `codefiles` (a JSON array of
-// absolute paths) and/or a `text/uri-list` of `file://` URLs.
+// Editor file trees (VS Code, Cursor) attach real Files only for files; a dragged folder carries just its path (codefiles, text/uri-list).
 export const CODE_FILES_DRAG_TYPE = "codefiles";
 const URI_LIST_DRAG_TYPE = "text/uri-list";
 

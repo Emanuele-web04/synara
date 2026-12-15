@@ -1,9 +1,5 @@
 import { cn } from "~/lib/utils";
 
-/**
- * One large keycap. `pressed` sits the cap down on its skirt, as while the key is held;
- * `pending` draws it faintly, for a slot still waiting for its key.
- */
 export function Keycap({
   label,
   pressed,

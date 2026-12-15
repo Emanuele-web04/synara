@@ -15,7 +15,6 @@ export function DockPaneHeader(props: {
   actions?: ReactNode;
   onClose?: (() => void) | undefined;
   closeLabel?: string;
-  /** Embedded in a shell that already owns the header height, padding, and divider. */
   variant?: "standalone" | "embedded";
 }) {
   const { t } = useTranslation();

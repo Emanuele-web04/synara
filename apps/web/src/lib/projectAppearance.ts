@@ -29,7 +29,6 @@ export const PROJECT_COLOR_LABEL_KEYS: Record<ProjectColor, string> = {
   pink: "workspace:projectColorPink",
 };
 
-/** CSS color for a palette entry; the tokens are theme-aware (see `--project-*` in index.css). */
 export function projectColorValue(color: ProjectColor): string {
   return `var(--project-${color})`;
 }
@@ -42,9 +41,6 @@ export interface ProjectIconOption {
   readonly keywordsKey: string;
 }
 
-/** The default folder, used as a fallback when a project has no detected favicon.
- *  It opens and closes with the project row.
- *  The value is only the persisted key: it renders the shared Hugeicons folder, not a Central asset. */
 export const DEFAULT_PROJECT_ICON = "folder-2";
 
 export const PROJECT_ICON_OPTIONS: ReadonlyArray<ProjectIconOption> = [
@@ -403,10 +399,6 @@ export function firstEmoji(value: string): string | null {
   return null;
 }
 
-/**
- * The stored form of an appearance: `null` for the default folder in the default tone, so a
- * project that was reset leaves nothing behind in storage.
- */
 export function normalizeProjectAppearance(
   appearance: ProjectAppearance | null,
 ): ProjectAppearance | null {

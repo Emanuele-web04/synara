@@ -41,8 +41,6 @@ interface MdastNode {
   };
 }
 
-// Text inside these nodes is already a reference to something else (a markdown
-// link label, an image alt, …); re-chipping it would double-decorate.
 const SKIPPED_PARENT_TYPES = new Set([
   "link",
   "linkReference",
@@ -115,8 +113,6 @@ export function createComposerChipsRemarkPlugin(
         replacements.push(chipSegmentToNode(segment));
         continue;
       }
-      // Only text segments can appear alongside chips here: the display split
-      // never emits terminal-context nodes.
       if (segment.type === "text" && segment.text.length > 0) {
         replacements.push({ type: "text", value: segment.text });
       }

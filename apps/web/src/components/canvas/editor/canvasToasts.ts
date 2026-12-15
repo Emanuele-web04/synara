@@ -5,7 +5,6 @@ import { toastManager } from "../../ui/toast";
 
 let last: string | null = null;
 
-/** A confirmation, or with `info` a hint about a click that did nothing. */
 export function showCanvasToast(title: string, type: "success" | "info" = "success") {
   if (last !== null) toastManager.close(last);
   last = toastManager.add({ type, title, timeout: 2000 });
@@ -18,16 +17,10 @@ export function showHiddenCanvasComments(t: typeof translate) {
   showCanvasToast(t("workspace:canvasToastCommentsShown"));
 }
 
-/** A job that ends sooner than this shows only its outcome, so quick ones never flash. */
 export const CANVAS_JOB_TOAST_DELAY_MS = 300;
 
 type JobToast = { type: "success" | "error"; title: string; description?: string | undefined };
 
-/**
- * A long canvas job (an export, an image import): the app's loading toast once it has run a
- * moment, turned into its success or error toast when it settles, or closed when it ends with
- * nothing to say. Resolves with the job's result, or null when it failed (already reported).
- */
 export async function runCanvasJob<A>(
   pendingTitle: string,
   job: () => Promise<A>,

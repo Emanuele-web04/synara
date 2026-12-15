@@ -1,4 +1,3 @@
-/** True while an IME owns the key, so Enter or Escape must not act on the field. */
 export function isImeComposingKeyEvent(
   event: Pick<KeyboardEvent, "isComposing" | "keyCode">,
 ): boolean {

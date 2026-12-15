@@ -32,7 +32,6 @@ interface ShareDialogProps {
   readonly handle: string;
   readonly avatarColor: string;
   readonly avatarImage: string | null;
-  /** Shares link to the account page only when publication and availability are confirmed. */
   readonly accountProfile: Pick<AccountProfile, "handle" | "public"> | null;
   readonly publicProfileAvailable: boolean | undefined;
   readonly open: boolean;

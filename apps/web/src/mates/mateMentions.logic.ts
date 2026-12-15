@@ -37,7 +37,6 @@ export interface MateMentionTarget {
   readonly threadId: string;
 }
 
-/** Spans the rewrite must not touch: fenced code, inline code, markdown links and URLs. */
 const PROTECTED =
   /```[\s\S]*?(?:```|$)|`[^`\n]*`|!?\[[^\]\n]*\]\([^)\n]*\)|<[^>\n]*>|https?:\/\/\S+/g;
 

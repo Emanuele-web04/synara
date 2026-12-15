@@ -1,10 +1,5 @@
 const GROUP_COORDINATOR_LEGACY_SUFFIX = " Coordinator";
 
-/**
- * Whether a stored coordinator name is the generated default rather than a name
- * the user chose. Both shapes of default count: the legacy "<title> Coordinator"
- * and the current one (the group's own name). Anything else is custom.
- */
 export function isDefaultGroupCoordinatorName(
   name: string | null | undefined,
   candidates: readonly (string | null | undefined)[],
@@ -22,12 +17,6 @@ export function isDefaultGroupCoordinatorName(
   });
 }
 
-/**
- * Resolves what every surface shows for the coordinator. `remoteName` is the
- * server-side group title; `groupName` is the label shown locally (it can
- * differ after a local rename). A user-renamed coordinator thread title wins
- * over a default config name so the sidebar row and the chat header agree.
- */
 export function resolveGroupCoordinatorDisplayName(input: {
   readonly coordinatorName: string | null | undefined;
   readonly groupName: string;

@@ -11,7 +11,6 @@ export interface SegmentedPickerOption<T extends string> {
   readonly trailing?: ReactNode;
   readonly disabled?: boolean;
   readonly title?: string;
-  /** With `iconOnly`: the tooltip's content (a label with its shortcut); defaults to the title or label. */
   readonly tooltip?: ReactNode;
 }
 
@@ -32,7 +31,6 @@ export function SegmentedPicker<T extends string>({
   shape: shapeProp,
   className,
 }: {
-  /** `null` selects nothing (a mixed value); the first option then takes the tab stop. */
   value: T | null;
   options: ReadonlyArray<SegmentedPickerOption<T>>;
   onValueChange: (value: T) => void;

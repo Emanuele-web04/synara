@@ -48,7 +48,6 @@ export const useWorkspacePathsStore = create<WorkspacePathsStoreState>()(
       groupsWorkspaceRoot: null,
       setHomeDir: (homeDir) =>
         set((state) => {
-          // `undefined` means server config has not arrived yet; keep the last known value.
           if (homeDir === undefined) {
             return state;
           }
@@ -57,7 +56,6 @@ export const useWorkspacePathsStore = create<WorkspacePathsStoreState>()(
         }),
       setChatWorkspaceRoot: (chatWorkspaceRoot) =>
         set((state) => {
-          // `undefined` means server config has not arrived yet; keep the last known value.
           if (chatWorkspaceRoot === undefined) {
             return state;
           }
@@ -68,7 +66,6 @@ export const useWorkspacePathsStore = create<WorkspacePathsStoreState>()(
         }),
       setStudioWorkspaceRoot: (studioWorkspaceRoot) =>
         set((state) => {
-          // `undefined` means server config has not arrived yet; keep the last known value.
           if (studioWorkspaceRoot === undefined) {
             return state;
           }
@@ -79,7 +76,6 @@ export const useWorkspacePathsStore = create<WorkspacePathsStoreState>()(
         }),
       setGroupsWorkspaceRoot: (groupsWorkspaceRoot) =>
         set((state) => {
-          // `undefined` means server config has not arrived yet; keep the last known value.
           if (groupsWorkspaceRoot === undefined) {
             return state;
           }

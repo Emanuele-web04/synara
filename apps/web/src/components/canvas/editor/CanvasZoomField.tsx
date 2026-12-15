@@ -7,11 +7,6 @@ import { INSPECTOR_INPUT_CLASS_NAME } from "../inspector/InspectorControls";
 
 const percentOf = (zoom: number) => String(Math.round(zoom * 100));
 
-/**
- * A zoom percentage the user can type. Enter applies it (clamped to the canvas limits); Escape
- * and blur drop the draft and leave the zoom alone. Inside a menu it keeps typed keys from the
- * menu's typeahead; arrows and Escape still reach the menu.
- */
 export function CanvasZoomField({
   zoom,
   onZoom,
@@ -20,7 +15,6 @@ export function CanvasZoomField({
 }: {
   zoom: number;
   onZoom: (zoom: number) => void;
-  /** Focuses and selects the value on mount, so typing replaces it. */
   autoFocus?: boolean;
   className?: string;
 }) {
@@ -66,8 +60,7 @@ export function CanvasZoomField({
             commit();
             return;
           }
-          // Arrows move into the menu items and Escape closes the menu; every other key is
-          // typing, which the menu's typeahead must not see.
+          // Arrows and Escape reach the menu; every other key is typing and must not reach its typeahead.
           if (event.key !== "Escape" && event.key !== "ArrowDown" && event.key !== "ArrowUp")
             event.stopPropagation();
         }}

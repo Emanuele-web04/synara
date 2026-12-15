@@ -74,9 +74,6 @@ export function useTranscriptAssistantSelectionAction(
     onMessagesTouchMoveBase,
     onMessagesTouchEndBase,
   } = options;
-  // Pending action keyed to its thread: a thread switch or disable derives
-  // straight back to null with no state-resetting effects. The setter reads
-  // the current thread from a ref so empty-deps callbacks never go stale.
   const [pendingActionState, setPendingActionState] = useState<{
     threadId: typeof threadId;
     action: PendingTranscriptSelectionAction;
@@ -242,8 +239,7 @@ export function useTranscriptAssistantSelectionAction(
       setPendingTranscriptSelectionAction(null);
     };
     const handleSelectionChange = () => {
-      // The browser can deliver the release's selectionchange after the toolbar mounts.
-      // Keep it open while that event still describes the quote we just captured.
+      // The browser can deliver the release selectionchange after the toolbar mounts; keep it open while it still matches the captured quote.
       const current = readTranscriptAssistantSelection({ container: document.body });
       if (
         current?.selection.assistantMessageId !==

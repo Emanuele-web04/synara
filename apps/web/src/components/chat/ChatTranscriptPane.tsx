@@ -49,7 +49,6 @@ interface ChatTranscriptPaneProps {
   activeThreadId: string;
   activeTurnId?: TurnId | null;
   activeTurnInProgress: boolean;
-  /** Subagent rows with a child still at work, shown at the end of their answer. */
   liveSubagentRunEntryIds?: ReadonlySet<string>;
   subagentRun?: Omit<SubagentRunContextValue, "visibility"> | null;
   runningSubagentRun?: { entryId: string; runningCount: number } | null;
@@ -251,8 +250,6 @@ export const ChatTranscriptPane = memo(function ChatTranscriptPane({
   onResolveWorktreeSetup,
   findHighlightStore: findHighlightStoreProp,
 }: ChatTranscriptPaneProps) {
-  // The composer floats over the transcript's bottom edge, so the scroll-to-bottom
-  // affordance rides above it on the same inset the transcript content uses.
   const scrollButtonFrameStyle: CSSProperties | undefined =
     contentInsetRightPx || contentInsetBottomPx
       ? {
@@ -263,11 +260,6 @@ export const ChatTranscriptPane = memo(function ChatTranscriptPane({
         }
       : undefined;
 
-  // Left-edge navigation trail: one tick per sent message. Current + visible
-  // highlights are pushed up from MessagesTimeline as the viewport scrolls. They
-  // flow through a stable store (not pane state) so scroll updates re-render only
-  // the trail, not the memoized timeline; reset on thread switch so stale
-  // highlights can't linger.
   const [activeTrailStore] = useState(() => createActiveTrailStore());
   const [fallbackFindHighlightStore] = useState(() => createThreadFindHighlightStore());
   const findHighlightStore = findHighlightStoreProp ?? fallbackFindHighlightStore;
@@ -323,8 +315,6 @@ export const ChatTranscriptPane = memo(function ChatTranscriptPane({
 
   const agentDetailOpen = Boolean(agentActivityDetail && onCloseAgentActivityDetail);
 
-  // Subagent cards report whether they are on screen; the "N running" chip
-  // shows only while the card of the subagents still at work is not.
   const [subagentRunVisibility] = useState(() => createSubagentRunVisibilityStore());
   const subagentRunContextValue = useMemo<SubagentRunContextValue | null>(
     () => (subagentRun ? { ...subagentRun, visibility: subagentRunVisibility } : null),
@@ -359,8 +349,6 @@ export const ChatTranscriptPane = memo(function ChatTranscriptPane({
         terminalWorkspaceTerminalTabActive ? "pointer-events-none invisible" : "",
       )}
     >
-      {/* The thread error renders in flow above the transcript rather than as
-          a floating overlay, so it can never cover message content. */}
       {!agentActivityDetail &&
       threadError &&
       !visibleTimelineEntries.some(
@@ -377,9 +365,7 @@ export const ChatTranscriptPane = memo(function ChatTranscriptPane({
       ) : null}
 
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-        {/* The timeline stays mounted under the agent detail: unmounting it would rebuild
-            every row and lose the scroll position on Back. The wrapper has no box of its own
-            (`contents`), so the timeline's layout and measurement are the same either way. */}
+        {/* The timeline stays mounted so Back keeps rows and scroll; `contents` gives the wrapper no box, so layout is unchanged. */}
         <div
           className={cn("contents", agentDetailOpen && "pointer-events-none invisible")}
           aria-hidden={agentDetailOpen || undefined}
@@ -504,8 +490,6 @@ export const ChatTranscriptPane = memo(function ChatTranscriptPane({
           <ScrollToBottomButton
             visible={scrollButtonVisible}
             onClick={onScrollToBottom}
-            // Follow the same right inset as transcript rows so the button centers in the
-            // visible chat column while the side panel overlays the viewport edge.
             frameStyle={scrollButtonFrameStyle}
           />
         ) : null}

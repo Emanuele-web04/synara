@@ -1,9 +1,7 @@
-/** Wheel travel, in CSS pixels, that counts as one effort step. One mouse-wheel notch
- *  (about 100px in Chromium, 3 lines in Firefox) steps once; trackpad pans accumulate. */
+/** One mouse-wheel notch (about 100px in Chromium, 3 lines in Firefox) steps once; trackpad pans accumulate. */
 export const EFFORT_WHEEL_STEP_PX = 40;
 const WHEEL_LINE_PX = 16;
 const WHEEL_PAGE_PX = 400;
-/** A pause this long starts a fresh gesture, so stale trackpad remainders never step. */
 const WHEEL_GESTURE_GAP_MS = 250;
 
 export type EffortWheelState = {
@@ -16,8 +14,6 @@ export const INITIAL_EFFORT_WHEEL_STATE: EffortWheelState = {
   lastTimeStamp: Number.NEGATIVE_INFINITY,
 };
 
-// Wheel up (negative deltaY) means more effort, wheel down means less. Reversing
-// direction drops the travel collected the other way, so a reversal answers at once.
 export function accumulateEffortWheel(
   state: EffortWheelState,
   event: Pick<WheelEvent, "deltaY" | "deltaMode" | "timeStamp">,
@@ -48,9 +44,6 @@ export function stepEffortLadderIndex(
   return Math.min(Math.max(index + direction, 0), levelCount - 1);
 }
 
-// Slider keys over the bars: ArrowUp/ArrowRight raise one level, ArrowDown/ArrowLeft lower
-// one, Home/End jump to the ends. Returns the target ladder index, clamped, or null for a
-// key the bars do not handle.
 export function resolveEffortSliderKeyIndex(
   key: string,
   index: number,

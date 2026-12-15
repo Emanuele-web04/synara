@@ -59,7 +59,6 @@ import { ComputerGettingStarted } from "./ComputerGettingStarted";
 import { ComputerAuditHistorySection } from "./ComputerAuditHistorySection";
 import { useTranslation, t } from "~/i18n";
 
-/** Stable identity, so the provision hook's toast copy is not rebuilt every render. */
 const EMPTY_PERMISSIONS: readonly ComputerPermission[] = [];
 
 const BACKEND_DISPLAY_NAMES: Record<string, string> = {
@@ -86,12 +85,7 @@ const CAPABILITY_LABELS: ReadonlyArray<{
   { key: "ghostCursor", label: "settings:ghostCursor" },
 ];
 
-/**
- * The abilities to read out. `captureAvailable` is live health, not a static
- * capability: a backend can advertise capture and still be unable to take a
- * frame because the OS has not granted it, and listing "screen capture" in that
- * state is the panel telling the user something the desktop cannot do.
- */
+/** captureAvailable is live health: a backend can advertise capture yet be unable to take a frame without the OS grant. */
 function capabilitySummary(
   capabilities: ComputerCapabilities,
   captureAvailable: boolean,
@@ -103,11 +97,6 @@ function capabilitySummary(
   return enabled.length > 0 ? enabled.join(", ") : translate("common:none");
 }
 
-/**
- * One agent-cursor color field: a validated hex input and the swatch it
- * resolves to. Only a complete `#rrggbb` (or an intentional clear) commits to
- * settings, so a half-typed value never reaches the stored preference.
- */
 function CursorColorField({
   label,
   value,
@@ -120,9 +109,6 @@ function CursorColorField({
   const { t } = useTranslation();
 
   const [draft, setDraft] = useState(value);
-  // Follow a committed value that landed from elsewhere (Reset, another
-  // window) instead of stranding the field on the old draft. Adjusted during
-  // render so the stale draft never paints.
   const [followedValue, setFollowedValue] = useState(value);
   if (followedValue !== value) {
     setFollowedValue(value);
@@ -191,18 +177,13 @@ function LocalComputerSettingsPanel({
   const statusQuery = useQuery({
     ...computerStatusQueryOptions(),
     enabled: active,
-    // Health can flip (reconnecting, recovered) while the panel is open.
     refetchInterval: active ? COMPUTER_STATUS_VISIBLE_REFETCH_INTERVAL_MS : false,
   });
 
   const status = statusQuery.data;
   const [appSnapState, setAppSnapState] = useState<DesktopAppSnapState | null>(null);
   const [guidePane, setGuidePane] = useState<DesktopAppSnapSettingsPane | null>(null);
-  // Advanced is details, not a default: the surface opens calm and stays that
-  // way until the user asks for permissions, grants, and abilities.
   const [advancedOpen, setAdvancedOpen] = useState(false);
-  // The native permission surface is the AppSnap helper: the same coach that
-  // AppSnap's own settings drive, asked about the computer-use grant set.
   const localPermissionBridge = readLocalComputerPermissionBridge();
   const hasNativePermissionSetup =
     localPermissionBridge !== null && computerPermissionSetupSupported(appSnapState);
@@ -210,9 +191,6 @@ function LocalComputerSettingsPanel({
     hasNativePermissionSetup && appSnapState?.permissionSetupErrorCode
       ? appSnapState.message
       : null;
-  // Returning from System Settings must re-pull both the server status and the
-  // native grant snapshot — the toggle the user just flipped lives in the
-  // second one.
   const refreshPermissionState = useCallback(() => {
     const bridge = readLocalComputerPermissionBridge();
     if (!bridge) return;
@@ -226,9 +204,7 @@ function LocalComputerSettingsPanel({
     refreshPermissionState();
   }, active);
 
-  // Panel-level on purpose: hooks above the `!active` return stay mounted while
-  // the surface is hidden, so a dismissed coach still clears the remembered
-  // pane instead of resurrecting the guide on return.
+  // Panel-level because hooks above the `!active` return stay mounted while hidden, so a dismissed coach still clears the pane.
   useAppSnapPermissionGuideBridge({
     permissionKinds: COMPUTER_PERMISSION_KINDS,
     onStateChange: setAppSnapState,
@@ -253,11 +229,6 @@ function LocalComputerSettingsPanel({
       unsubscribe();
     };
   }, [active]);
-  /**
-   * The grants the OS is withholding, named. The availability message already
-   * explains what to do; the attention row below names them, and the native
-   * checklist in Advanced is the per-grant walkthrough.
-   */
   const nativeMissingPermissions =
     hasNativePermissionSetup && appSnapState
       ? missingComputerAppSnapPermissions(appSnapState)
@@ -268,15 +239,11 @@ function LocalComputerSettingsPanel({
       : status?.availability.kind === "permission-required"
         ? status.availability.missing
         : EMPTY_PERMISSIONS;
-  // macOS itself says every grant is in place. This is what lets an idle
-  // backend, which has checked nothing since launch, still show as ready.
   const grantsConfirmed =
     hasNativePermissionSetup &&
     appSnapState !== null &&
     nativePermissionSetupError === null &&
     nativeMissingPermissions.length === 0;
-  // Idle status is intentionally side-effect-free. Fresh local grant evidence
-  // can reveal setup needs without starting Computer or its input listener.
   const availability =
     nativeMissingPermissions.length > 0 && status?.availability.kind === "available"
       ? {
@@ -286,10 +253,6 @@ function LocalComputerSettingsPanel({
           message: computerPermissionSetupMessage(nativeMissingPermissions, "unknown"),
         }
       : status?.availability;
-  // The same provision the chat's setup card runs, through the same hook: one
-  // call in flight at a time whichever surface started it, and one account of
-  // what happened. This surface keeps that account inline rather than as a
-  // toast, because it has room for it and is where the user is already looking.
   const setup = useProvisionComputer({ missing: missingPermissions });
 
   if (!active) return null;
@@ -307,12 +270,7 @@ function LocalComputerSettingsPanel({
   const backend =
     status?.availability.kind === "available" ? (status.availability.backend ?? null) : null;
   const health = status?.health;
-  // How this backend shares the machine, in the user's terms. macOS is the one
-  // backend with no seat of its own: it drives the desktop the human is looking
-  // at. Elsewhere, the emergency release is a shortcut the compositor plugin
-  // (KWin or Hyprland) registers with the compositor — no other backend binds
-  // it, and a nested offscreen session never hears the human's keys, so only a
-  // visible plugin-backed desktop may promise it.
+  // Only a visible plugin-backed desktop may promise the emergency release; no other backend binds it and nested sessions never hear the keys.
   const capabilitiesDescription =
     backend === "cua" && status?.capabilities.input === false
       ? t("settings:thisBackendCanObserveDesktopWindowsButNativeDesktop")
@@ -325,40 +283,19 @@ function LocalComputerSettingsPanel({
               value0: COMPUTER_RELEASE_CONTROL_HOTKEY,
             })
           : t("settings:theAgentDrivesItsOwnSeatSoYourCursor");
-  /**
-   * Screen capture is granted separately from input on every backend that has a
-   * permission model at all, so a desktop can be fully driveable and still
-   * blind.
-   *
-   * The two readings differ on purpose. `captureUnavailable` is "nothing has
-   * proved capture works", which is also true of a backend nobody has engaged
-   * yet — enough to offer Set up, not enough to accuse the OS of refusing.
-   * `captureBlocked` is the refusal itself: a helper that is running and still
-   * cannot see. Only that one earns the warning, and without it the surface is
-   * entirely green while every screenshot fails.
-   */
+  /** Screen capture is granted separately from input; unavailable means unproven (offer Set up), blocked means a running helper that cannot see. */
   const captureUnavailable = health?.captureAvailable === false;
   const captureBlocked = captureUnavailable && health?.status === "connected";
   const localPlatformUnsupported =
     localPermissionBridge !== null && appSnapState !== null && appSnapState.platform !== "macos";
-  // Shared with the chat's setup card, which asks the same question of the same
-  // status after pressing the same server-side Set up.
   const needsSetup =
     !localPlatformUnsupported &&
     (nativePermissionSetupError !== null ||
       nativeMissingPermissions.length > 0 ||
       computerStatusNeedsSetup(status, grantsConfirmed));
-  // The one counter worth carrying beside the status sentence; a last failure
-  // is already the reconnect sentence, so it is not repeated here.
   const healthNotes = [computerReconnectsNote(health)].filter(
     (note): note is string => note !== null,
   );
-  /**
-   * One status row says whether the desktop is ready, connected, or needs the
-   * user — a blocked backend, a missing grant, a screen-capture refusal, a
-   * reconnect in flight, or a status query that failed. Only the last kind
-   * carries an action, the one that fixes or rechecks it.
-   */
   const showAttentionRow =
     nativePermissionSetupError !== null ||
     availabilityView.kind === "ready" ||
@@ -406,8 +343,6 @@ function LocalComputerSettingsPanel({
         {statusQuery.isFetching ? t("settings:checking") : t("settings:checkAgain")}
       </Button>
     ) : null;
-  // Stock is the default and stores no override; only an explicit Custom
-  // choice can differ from the default state.
   const cursorColorMode = settings.agentCursorColorMode ?? DEFAULT_AGENT_CURSOR_COLOR_MODE;
   const cursorColorsDirty =
     cursorColorMode !== (defaults.agentCursorColorMode ?? DEFAULT_AGENT_CURSOR_COLOR_MODE) ||
@@ -419,9 +354,6 @@ function LocalComputerSettingsPanel({
 
   return (
     <div className="space-y-6">
-      {/* The whole surface: the toggle that turns desktop control on, the one
-          attention row when the desktop cannot deliver, and the two
-          preferences that shape a session. */}
       <SettingsSectionShell
         id="setting-computer-control"
         title="settings:computerControl"
@@ -462,9 +394,6 @@ function LocalComputerSettingsPanel({
               control={attentionAction}
             />
           ) : null}
-          {/* The agent's on-screen pointer. Stock takes its body and halo from
-              the theme accent; Custom can override the body and the rim. The
-              app-level AgentCursorDesktopSync mirrors both to the desktop host. */}
           <SettingsRow
             id="setting-cursor-colors"
             title="settings:cursorColors"
@@ -511,12 +440,7 @@ function LocalComputerSettingsPanel({
               </div>
             ) : null}
           </SettingsRow>
-          {/* On a backend that drives the visible desktop the pane defaults to
-              stills-only (interactive mode stays off — a second cursor on the
-              user's own screen is worse than none), but the preview itself is
-              wanted: watching the agent's captured view inside the app is how a
-              user follows background work in windows they are not looking at.
-              One row owns both choices: whether it opens, and how big it is. */}
+          {/* Visible-desktop backends default to stills-only since a second cursor on the user's screen is worse than none, but the preview is wanted. */}
           <SettingsRow
             id="setting-preview"
             title="workspace:settings_gitToastPreview"
@@ -561,8 +485,6 @@ function LocalComputerSettingsPanel({
       <ComputerGettingStarted appSnapAvailable={hasNativePermissionSetup} />
       <ComputerAuditHistorySection />
 
-      {/* Details stay out of the way until asked for: the per-grant checklist
-          the macOS helper drives and what this backend can actually do. */}
       <SettingsSectionShell
         title="settings:nav_advanced"
         action={
@@ -580,11 +502,6 @@ function LocalComputerSettingsPanel({
         <DisclosureRegion open={advancedOpen}>
           <div className="flex flex-col gap-4">
             {hasNativePermissionSetup && appSnapState ? (
-              // One permission section serves every surface; only the pane set
-              // differs. The coach and settings deep links live in the shared
-              // section, so Computer never grows a second guide stack. The
-              // Recheck footer is off here: the attention row's Set up is this
-              // panel's one check action.
               <AppSnapPermissionSection
                 panes={COMPUTER_PERMISSION_PANES}
                 permissionKinds={COMPUTER_PERMISSION_KINDS}

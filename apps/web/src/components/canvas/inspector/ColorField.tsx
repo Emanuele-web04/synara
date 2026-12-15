@@ -29,7 +29,6 @@ const FALLBACK_COLOR: Rgba = { r: 0, g: 0, b: 0, a: 1 };
 
 const SWATCH_RING_CLASS_NAME = "ring-2 ring-ring ring-offset-1 ring-offset-background";
 
-/** Keys typed into a field never reach the picker's own shortcuts. */
 const isTypingTarget = (target: EventTarget | null) =>
   target instanceof HTMLElement &&
   (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
@@ -53,8 +52,6 @@ export function ColorSwatch({
     <span
       aria-hidden
       className={cn(
-        // The hairline sits over the colour, so a white swatch on the light field (or a black one
-        // on the dark field) keeps its edge.
         "relative block size-4 shrink-0 overflow-hidden rounded-sm after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--foreground)_16%,transparent)] after:content-['']",
         className,
       )}
@@ -138,14 +135,12 @@ export function ColorField({
   onRemove,
   trailing,
 }: {
-  /** Any CSS color (computed values are fine), MIXED, or null when unset. */
   value: MaybeMixed<string> | null;
   ariaLabel: string;
   disabled?: boolean;
   frameRoot?: (() => HTMLElement | null) | undefined;
   onPreview: (color: string) => void;
   onCommit: (color: string) => void;
-  /** The row's remove button (Fill, Text color, Border); omitted inside popovers. */
   removeLabel?: string | undefined;
   onRemove?: (() => void) | undefined;
   trailing?: ReactNode;
@@ -200,7 +195,6 @@ export function ColorField({
   const commitNow = (next: Rgba) => {
     committed.current = null;
     change(next, true);
-    // Outside the popover there is no draft to keep; show the stored value again.
     if (!open) setDraft(null);
   };
 
@@ -239,10 +233,6 @@ export function ColorField({
     commitNow(keepAlpha ? { ...typed, a: shown.a } : typed);
   };
 
-  /**
-   * A colour typed in the picker's text field: kept as written when it is wider than sRGB
-   * (so OKLCH and Display P3 survive), otherwise saved like any pick.
-   */
   const commitText = (text: string) => {
     const wide = parseWideColor(text);
     if (wide && isOutOfSrgb(wide.linear)) {
@@ -266,9 +256,7 @@ export function ColorField({
       const result = await new Constructor().open();
       const picked = resolveCssColor(result.sRGBHex);
       if (picked) commitNow(picked);
-    } catch {
-      // Escape cancels the eyedropper; nothing changes.
-    }
+    } catch {}
   };
 
   const alphaPercent = shown ? Math.round(shown.a * 100) : null;

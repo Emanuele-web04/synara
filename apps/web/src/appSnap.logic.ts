@@ -193,7 +193,6 @@ export function resolveAppSnapTarget(input: {
       ? lastAppSnap
       : null;
 
-  // A newer explicit task interaction overrides the affinity created by an older AppSnap.
   if (recentInteraction && (!recentAppSnap || recentInteraction.atMs >= recentAppSnap.atMs)) {
     return {
       kind: "existing",
@@ -204,7 +203,6 @@ export function resolveAppSnapTarget(input: {
     };
   }
 
-  // Consecutive AppSnaps stay together even while the user remains in the external app.
   if (recentAppSnap) {
     return {
       kind: "existing",

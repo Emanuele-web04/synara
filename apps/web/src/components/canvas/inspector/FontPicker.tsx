@@ -56,7 +56,6 @@ export function useCanvasFontCatalog(enabled = true) {
   });
 }
 
-/** Families whose files are already stored in the work. */
 export function installedFontFamilies(work: CanvasWork): string[] {
   const families = new Set<string>();
   for (const asset of work.assets ?? [])
@@ -73,7 +72,6 @@ export function FontPicker({
   work: CanvasWork;
   value: MaybeMixed<string> | undefined;
   disabled?: boolean;
-  /** Writes the `font-family` value; called after a catalog font is installed. */
   onApply: (fontFamily: string) => void;
 }) {
   const { t } = useTranslation();
@@ -169,7 +167,6 @@ export function FontPicker({
           toggleFavorite(family);
         }}
       >
-        {/* Filled while the font is a favourite. */}
         <FavoriteIcon className="size-3" strokeWidth={2} fill={on ? "currentColor" : "none"} />
       </span>
     );

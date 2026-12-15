@@ -46,7 +46,6 @@ export function useScratchModelCatalog(input: {
   const catalog = useProviderModelCatalog({
     selectedProvider,
     selectedProviderInstanceId,
-    // Keep discovery warm while a picker can open, so effort and fast-mode controls fill in.
     discoveryEnabled: isModelPickerOpen || isTraitsPickerOpen,
     cwd: input.discoveryCwd,
     modelHintByProvider,
@@ -88,7 +87,6 @@ export function useScratchModelCatalog(input: {
     [runtimeModelsByProvider, setScratchProviderModel],
   );
 
-  // Adjusted during render (not in an effect) so an unsupported "auto" never commits.
   if (
     runtimeMode === "auto" &&
     !providerModelSupportsAutoRuntimeMode(
@@ -100,8 +98,6 @@ export function useScratchModelCatalog(input: {
     setRuntimeMode("approval-required");
   }
 
-  // Providers without a static default (e.g. Pi) resolve their model once discovery
-  // delivers the catalog. This is not a user choice, so it skips the sticky selection.
   useEffect(() => {
     if (selectedModel !== null) {
       return;

@@ -1,7 +1,3 @@
-// Accept a folder dropped anywhere in the window while a modal surface is open.
-// A small drop zone is easy to miss and a stray drop outside it would otherwise
-// vanish silently, so listeners bind on `window` in the capture phase.
-
 import { useEffect, useEffectEvent, useState } from "react";
 
 import { isFileDrag, resolveDroppedFolder } from "../lib/folderDrop";
@@ -12,7 +8,6 @@ export function useWindowFolderDrop(options: {
   readonly onError: (message: string) => void;
 }): boolean {
   const [isDropTarget, setIsDropTarget] = useState(false);
-  // Latest callbacks through effect events so the listeners bind once per `enabled` flip.
   const onFolder = useEffectEvent((path: string) => options.onFolder(path));
   const onError = useEffectEvent((message: string) => options.onError(message));
 

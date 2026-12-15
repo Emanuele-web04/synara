@@ -200,11 +200,6 @@ export function BlendingSection({ model }: { model: InspectorModel }) {
   );
 }
 
-/**
- * An inline SVG painted with `currentColor` takes its colour from its `color` (the icon's
- * colour). Shown only for such SVGs; an SVG with
- * fixed fills keeps them, and its box still has Fill, Border and the other box sections.
- */
 export function SvgSection({ model }: { model: InspectorModel }) {
   const { t } = useTranslation();
   const targets = model.targets.filter((target) => target.svg?.currentColor);
@@ -403,7 +398,6 @@ const OUTLINE_RESET: StylePatch = {
   "outline-offset": null,
 };
 
-/** Outline is shown for layers that are not text-only. */
 export const outlineTargets = (model: InspectorModel) =>
   model.targets.filter((target) => !target.isFrame && !(target.hasText && !target.container));
 

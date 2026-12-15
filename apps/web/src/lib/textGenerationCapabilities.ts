@@ -10,9 +10,6 @@ export function supportsTextGeneration(provider: ProviderKind): boolean {
   return TEXT_GENERATION_PROVIDERS.has(provider);
 }
 
-// Recaps and automation-intent extraction should follow the active account when its
-// driver supports one-shot generation. Unsupported chat drivers deliberately omit
-// the override so the server can use the configured text-generation fallback.
 export function resolveAuxiliaryTextGenerationSelection(input: {
   readonly provider: ProviderKind;
   readonly modelSelection: ModelSelection;

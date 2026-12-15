@@ -50,8 +50,7 @@ export const useDiffRenderModeStore = create<DiffRenderModeStore>()(
     }),
     {
       name: THREAD_DIFF_RENDER_MODE_STORAGE_KEY,
-      // Resolve storage through globalThis on each call so tests can replace
-      // localStorage after this module has already been evaluated.
+      // Resolve storage through globalThis on each call so tests can replace localStorage after module evaluation.
       storage: createJSONStorage(() => ({
         getItem: (name) => {
           try {
@@ -63,16 +62,12 @@ export const useDiffRenderModeStore = create<DiffRenderModeStore>()(
         setItem: (name, value) => {
           try {
             globalThis.localStorage?.setItem(name, value);
-          } catch {
-            // Keep the active layout usable when browser storage is unavailable.
-          }
+          } catch {}
         },
         removeItem: (name) => {
           try {
             globalThis.localStorage?.removeItem(name);
-          } catch {
-            // In-memory cleanup must still complete if storage has been disabled.
-          }
+          } catch {}
         },
       })),
       partialize: (state) => ({ modeByThreadId: state.modeByThreadId }),

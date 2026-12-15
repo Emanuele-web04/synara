@@ -7,14 +7,11 @@ import {
 } from "./ComposerEffortBars.logic";
 
 type EffortWheelStepOptions = {
-  /** Wheel over the control is still captured (so nothing scrolls under it) but never steps. */
   disabled?: boolean | undefined;
-  /** Runs for every captured, enabled wheel event, before any step it completes. */
   onWheel?: (() => void) | undefined;
   onStep: (direction: 1 | -1) => void;
 };
 
-// Attach the returned ref to the control's element; it must be mounted with the component.
 export function useEffortWheelStep<T extends HTMLElement>(
   options: EffortWheelStepOptions,
 ): RefObject<T | null> {
@@ -23,7 +20,6 @@ export function useEffortWheelStep<T extends HTMLElement>(
 
   const handleWheel = useEffectEvent((event: WheelEvent) => {
     if (event.ctrlKey || event.deltaY === 0) return;
-    // Only this element listens, so the page scrolls normally everywhere else.
     event.preventDefault();
     if (options.disabled) return;
     options.onWheel?.();

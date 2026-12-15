@@ -72,7 +72,6 @@ export function activateThreadFromSidebarIntent(
     return;
   }
 
-  // Active split wins first; otherwise every persisted split block can restore deterministically.
   const preferredSplitCandidate = resolvePreferredSplitForCommand({
     activeSplitView,
     splitViewsById,
@@ -140,8 +139,7 @@ function resolveSidechatDockActivation(
     targetThread: SidebarThreadActivationSummary | undefined;
   },
 ): { threadId: ThreadId; sourceThreadId: ThreadId } | null {
-  // Only a forked sidechat has a source thread whose dock hosts it. A standalone one (asked
-  // about a GitHub item) has no host thread and activates like any other thread.
+  // Only a forked sidechat has a source thread whose dock hosts it; a standalone one has no host thread.
   if (!options.targetThread?.sidechatSourceThreadId) {
     return null;
   }
@@ -188,7 +186,6 @@ function activateSidechatDock(
   });
 }
 
-// Opens the target as a single chat while preserving chat-vs-terminal entry point.
 function activateThreadSingle(input: ThreadActivationControllerInput, threadId: ThreadId): void {
   if (!input.sidebarThreadSummaryById[threadId]) return;
 

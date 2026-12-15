@@ -31,7 +31,6 @@ function listNewChatAccountOptions(
     const providerLabel = PROVIDER_DISPLAY_NAMES[kind];
     return providerAccounts.map((account) => ({
       account,
-      // A lone default account is just the agent; otherwise name the account too.
       label:
         account.isDefault && providerAccounts.length === 1
           ? providerLabel
@@ -47,8 +46,6 @@ export function DefaultNewChatAccountRow({
 }: AppSettingsBinding) {
   const { t } = useTranslation();
   const options = useMemo(() => listNewChatAccountOptions(settings), [settings]);
-  // resolveNewChatDefault drops a stored account that is gone, off, or on another agent.
-  // A stored account that no longer resolves leaves the selection empty.
   const resolved = resolveNewChatDefault(settings);
   const selectedInstanceId =
     resolved.defaultProviderInstanceId ??

@@ -31,7 +31,6 @@ export type BrandArtwork = {
   appIcon?: boolean;
 };
 
-// Simple Icons glyph from a raw 24×24 path, for marks react-icons does not ship.
 function simpleIconFromPath(path: string): IconType {
   return function SimpleIconPath({ className, style, title }) {
     return (
@@ -59,8 +58,7 @@ const SiConvex = simpleIconFromPath(
   "M15.09 18.916c3.488-.387 6.776-2.246 8.586-5.348-.857 7.673-9.247 12.522-16.095 9.545a3.47 3.47 0 0 1-1.547-1.314c-1.539-2.417-2.044-5.492-1.318-8.282 2.077 3.584 6.3 5.78 10.374 5.399m-10.501-7.65c-1.414 3.266-1.475 7.092.258 10.24-6.1-4.59-6.033-14.41-.074-18.953a3.44 3.44 0 0 1 1.893-.707c2.825-.15 5.695.942 7.708 2.977-4.09.04-8.073 2.66-9.785 6.442m11.757-5.437C14.283 2.951 11.053.992 7.515.933c6.84-3.105 15.253 1.929 16.17 9.37a3.6 3.6 0 0 1-.334 2.02c-1.278 2.594-3.647 4.607-6.416 5.352 2.029-3.763 1.778-8.36-.589-11.847",
 );
 
-// Slack's mark is four colors, which a single-color Simple Icons path cannot show.
-// Paths from Slack's 2019 icon (Wikimedia Commons, Slack_icon_2019.svg).
+// Slack's mark is four colors, which a single-color Simple Icons path cannot show; paths from Slack's 2019 icon (Wikimedia Commons).
 const SlackColorIcon: IconType = ({ className, style, title }) => (
   <svg
     role="img"
@@ -130,10 +128,7 @@ export function normalizeBrandKey(value: string | undefined): string {
     .replace(/[^a-z0-9]/g, "");
 }
 
-/**
- * The brand color, or undefined for near-black marks (Notion, Sentry, ...)
- * that would vanish on a dark tile; callers then inherit the text color.
- */
+/** Near-black marks (Notion, Sentry) would vanish on a dark tile, so they return undefined and inherit the text color. */
 export function readableBrandColor(hex: string): string | undefined {
   const luminance = relativeLuminance(hex);
   return luminance === null || luminance < 0.06 ? undefined : hex;

@@ -8,9 +8,7 @@ import { HtmlFilePreview } from "../HtmlFilePreview";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
 
-// The browser guest's Electron preload is unavailable in an opaque srcdoc.
-// Ask for a structural locator only, over a one-shot port. Never read field
-// values, page text or comments from the untrusted document.
+// The browser guest's Electron preload is unavailable in an opaque srcdoc; ask for a structural locator only, never field values or text.
 const PICKER = `<script>
 addEventListener("message", function(e) {
   if(e.source!==parent || e.data?.type!=="artifact-pick" || !e.ports[0]) return;

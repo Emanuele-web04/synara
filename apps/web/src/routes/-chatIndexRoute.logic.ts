@@ -13,13 +13,7 @@ import { isThreadReachableFromSpace } from "../lib/spaceNavigation";
 import type { Project } from "../types";
 import { isSidechatThread } from "@synara/shared/sidechatThread";
 
-/**
- * Set only when "/" was reached by *selecting* a Space. The landing then restores threads that
- * Space can reach and nothing else. Without it — cold start, a deep link, a plain refresh — the
- * remembered route decides the Space instead: `activeSpaceId` lives in sessionStorage and is
- * empty on a fresh launch, while the remembered route lives in localStorage and survives, so
- * scoping unconditionally would drop the user out of the Space they left the app in.
- */
+/** Set only when "/" was reached by selecting a Space; activeSpaceId is empty on a fresh launch while the remembered route survives. */
 export interface ChatIndexLandingSpace {
   readonly spaceId: SpaceId | null;
   readonly projectById: ReadonlyMap<ProjectId, Project>;
@@ -46,16 +40,7 @@ export function resolveChatIndexRestoreRoute(input: {
     ProjectId,
     Pick<ProjectAgentSummary, "memberThreadIds">
   >;
-  /**
-   * Still-unsent chat drafts. They have a route id but no sidebar summary yet, so the summary
-   * lookup below never matches them — mirrors the /groups landing's draft handling so a cold
-   * start on "/" can reopen an unsent draft instead of always minting a new one.
-   */
   readonly draftProjectIdByThreadId: ReadonlyMap<string, ProjectId>;
-  /**
-   * Populated panes from the split named by `lastThreadRoute`. `undefined` means the current
-   * client state could not resolve that split, so a Space-scoped restore must fail closed.
-   */
   readonly rememberedSplitViewThreadIds: readonly ThreadId[] | undefined;
   readonly landingSpace: ChatIndexLandingSpace | null;
 }): LastThreadRoute | null {
@@ -65,8 +50,6 @@ export function resolveChatIndexRestoreRoute(input: {
   const summariesByProjectId = input.summariesByProjectId ?? new Map();
 
   const availableThreadIds = new Set<string>();
-  // Only the remembered route and, for a Space landing, its split panes can
-  // affect the result. Avoid classifying every chat against every hub on launch.
   const candidates = new Set([input.lastThreadRoute.threadId]);
   if (landingSpace && input.lastThreadRoute.splitViewId) {
     for (const id of input.rememberedSplitViewThreadIds ?? []) candidates.add(id);
@@ -74,16 +57,11 @@ export function resolveChatIndexRestoreRoute(input: {
   for (const threadId of candidates) {
     const draftProjectId = draftProjectIdByThreadId.get(threadId);
     if (draftProjectId === undefined && !input.threadIds.includes(threadId as ThreadId)) continue;
-    // Fail closed: a thread we can't classify is not restorable from "/". Summaries are built
-    // from the same snapshot as threadIds, so this only ever excludes a thread if that invariant
-    // breaks — and then a fresh draft beats restoring into the wrong segment.
     const threadSummary = sidebarThreadSummaryById[threadId];
     if (threadSummary && isSidechatThread(threadSummary)) continue;
     const projectId = threadSummary?.projectId ?? draftProjectId;
     if (projectId === undefined) continue;
-    // Hub members belong to Hubs even when their project is a linked repository;
-    // restoring one from "/" would silently
-    // switch the user into that segment.
+    // Hub members belong to Hubs even when their project is a linked repository; restoring one from "/" would switch segment.
     if (
       isGroupThreadRoute({
         threadId: threadId as ThreadId,

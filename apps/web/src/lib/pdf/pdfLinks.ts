@@ -2,14 +2,11 @@ import type { PDFDocumentProxy, PDFPageProxy, PageViewport } from "./pdfEngine";
 
 export interface PdfLink {
   id: string;
-  /** [left, top, width, height] in CSS px at the viewport's scale. */
   left: number;
   top: number;
   width: number;
   height: number;
-  /** External URL to open in the browser, when present. */
   url?: string;
-  /** 1-based page to scroll to for internal links, when resolvable. */
   targetPageNumber?: number;
 }
 
@@ -20,12 +17,7 @@ interface RawLinkAnnotation {
   dest?: unknown;
 }
 
-// Named destinations (string dests) repeat across pages — e.g. every "back to
-// contents" link resolves to the same target. Memoize per document so a
-// link-dense table of contents resolves each unique name once instead of once
-// per occurrence. We cache the in-flight promise (not just the result) so
-// concurrent lookups of the same name within one page share a single round-trip.
-// `resolveDestinationToPage` never rejects, so caching unresolved names is safe.
+// Named dests repeat across pages; cache the in-flight promise so concurrent lookups share one round-trip (resolve never rejects).
 const namedDestPageCache = new WeakMap<
   PDFDocumentProxy,
   Map<string, Promise<number | undefined>>
@@ -99,15 +91,6 @@ function sanitizeAnnotationUrl(url: string | undefined): string | undefined {
   }
 }
 
-/**
- * Returns the link annotations for `page`, with rectangles already converted to
- * the supplied viewport so the link layer can place absolutely-positioned anchors
- * over the canvas without re-deriving the transform.
- *
- * Internal destinations are resolved in parallel (and memoized per document):
- * a single page-load round-trip to the worker rather than one serialized hop per
- * link, which keeps link-dense pages (tables of contents) from blocking.
- */
 export async function extractPageLinks(options: {
   doc: PDFDocumentProxy;
   page: PDFPageProxy;
@@ -143,8 +126,6 @@ export async function extractPageLinks(options: {
     ),
   );
 
-  // Assemble in original order, dropping inert links (no URL, no resolvable
-  // page). `index` numbers only the kept links, matching the prior id scheme.
   const links: PdfLink[] = [];
   let index = 0;
   for (const [position, candidate] of candidates.entries()) {

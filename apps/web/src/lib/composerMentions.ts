@@ -10,9 +10,7 @@ export function skillMentionPrefix(provider: string): string {
   return provider === "pi" ? "/skill:" : "/";
 }
 
-// The alternation must be unambiguous — a backslash may only match the escape
-// branch — or unclosed `@"` + a backslash run backtracks exponentially on the
-// per-keystroke composer parse (ReDoS).
+// The alternation must be unambiguous (a backslash only matches the escape branch) or an unclosed @" backtracks exponentially.
 const QUOTED_MENTION_PATH_SOURCE = String.raw`((?:\\.|[^"\\])*)`;
 
 export function createComposerMentionTokenRegex(options: {
@@ -53,11 +51,6 @@ function encodeComposerMentionQuotedPath(path: string): string {
   return path.replace(/["\\]/g, "\\$&");
 }
 
-/**
- * Paths that need quoting so spaces, parentheses, and shell-ish characters
- * stay a single mention token (#351). Prefer quoting over relying on the
- * unquoted `[^()\s@]+` trigger form.
- */
 export function composerMentionPathNeedsQuoting(path: string): boolean {
   return /[\s()@"'`$\\]/.test(path);
 }

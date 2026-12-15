@@ -5,7 +5,6 @@ import { useAppSettings } from "../appSettings";
 import { getAppTypographyScale } from "../lib/appTypography";
 import { useTheme } from "./useTheme";
 
-// App tokens a visual may style against, under the same names (index.css).
 const SHARED_THEME_VARIABLES = [
   "--background",
   "--foreground",
@@ -52,8 +51,7 @@ function readInlineVisualTheme(
     if (sans) variables["--font-sans"] = sans;
     if (mono) variables["--font-mono"] = mono;
   }
-  // From the setting itself: the root size variables are applied in an effect
-  // that may not have run yet when this reads.
+  // Read from the setting: the root size variables are applied in an effect that may not have run yet.
   variables["--font-size"] = `${getAppTypographyScale(chatFontSizePx).chatPx}px`;
   INLINE_VISUAL_SERIES_COLORS[appearance].forEach((color, index) => {
     variables[`--series-${index + 2}`] = color;
@@ -70,17 +68,12 @@ function sameTheme(left: InlineVisualTheme, right: InlineVisualTheme): boolean {
   );
 }
 
-/**
- * The theme a visual is built with and later follows. Stable until a value
- * changes, so posting it to mounted frames happens only on a real change.
- */
 export function useInlineVisualTheme(): InlineVisualTheme {
   const { resolvedTheme, activeTheme } = useTheme();
   const { settings } = useAppSettings();
   const chatFontSizePx = settings.chatFontSizePx;
   const [theme, setTheme] = useState(() => readInlineVisualTheme(resolvedTheme, chatFontSizePx));
-  // `activeTheme` is a dependency on purpose: editing a custom theme changes
-  // the root variables without changing the light/dark appearance.
+  // activeTheme is a dependency on purpose: editing a custom theme changes root variables without changing light/dark.
   useLayoutEffect(() => {
     const next = readInlineVisualTheme(resolvedTheme, chatFontSizePx);
     setTheme((previous) => (sameTheme(previous, next) ? previous : next));

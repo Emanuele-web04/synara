@@ -90,9 +90,6 @@ const THREAD_SIDEBAR_WIDTH_STORAGE_KEY = "chat_thread_sidebar_width";
 const THREAD_SIDEBAR_MIN_WIDTH = 13 * 16;
 const THREAD_MAIN_CONTENT_MIN_WIDTH = 40 * 16;
 
-// Single source of truth for the thread sidebar resize behavior. Shared by <Sidebar>
-// and the detached content-seam <SidebarRail> (via SidebarInstanceProvider) so the
-// drag handle keeps working even though the rail lives outside <Sidebar> (above the card).
 const THREAD_SIDEBAR_RESIZABLE: SidebarResizableOptions = {
   minWidth: THREAD_SIDEBAR_MIN_WIDTH,
   shouldAcceptWidth: ({ nextWidth, wrapper }) =>
@@ -288,9 +285,6 @@ function ChatRouteGlobalShortcuts() {
     presentationMode: activeThreadTerminalState?.presentationMode ?? "drawer",
     terminalOpen,
   });
-  // Shortcuts that target "a project" must stay inside the Space you are looking at, or
-  // mod+alt+arrow would switch Space and the next new-thread shortcut would drop you back
-  // out of it.
   const workspacePaths = useMemo(
     () => ({ homeDir, chatWorkspaceRoot, studioWorkspaceRoot, groupsWorkspaceRoot }),
     [chatWorkspaceRoot, groupsWorkspaceRoot, homeDir, studioWorkspaceRoot],
@@ -304,7 +298,6 @@ function ChatRouteGlobalShortcuts() {
       ),
     [activeSpaceId, projects, workspacePaths],
   );
-  // Mates are Hubs too, but a new Hub chat never lands in one.
   const mateProjectIds = useMateProjectIds();
   const groupProjects = useMemo(
     () =>
@@ -318,8 +311,6 @@ function ChatRouteGlobalShortcuts() {
     activeSpaceProjects,
     activeProject?.id ?? null,
   );
-  // The remembered project is global, so it is unusable the moment you switch Space. Fall
-  // back to this Space's most recently touched project rather than to nothing.
   const latestUsableProjectId = useMemo(
     () =>
       resolveLatestProjectTargetIdWithFallback(
@@ -329,11 +320,7 @@ function ChatRouteGlobalShortcuts() {
       ),
     [activeSpaceProjects, latestProjectId, projectLastActivityAt],
   );
-  // Deliberately unscoped: the persisted id is only cleared once the project is gone from
-  // the app entirely, not merely absent from the Space you happen to be in.
   const persistedLatestProjectStillExists = resolveLatestProjectTargetId(projects, latestProjectId);
-  // A bare "new chat" on the Groups surface lands in the active (or first) group; with
-  // no groups at all there is no implicit container — the /hubs empty state shows.
   const handleNewGroupChatForSurface = useCallback(
     (options?: { fresh?: boolean }) => {
       const targetProjectId = resolveGroupChatTargetProjectId({
@@ -441,8 +428,6 @@ function ChatRouteGlobalShortcuts() {
 
   useEffect(() => {
     const onWindowKeyDown = (event: KeyboardEvent) => {
-      // The shortcut recorder owns the keyboard while it is open, including the fixed
-      // chords below that no keybinding lookup would catch.
       if (event.defaultPrevented || isShortcutDispatchSuspended()) return;
       const shortcutContext = {
         terminalFocus: isTerminalFocused(),
@@ -633,9 +618,6 @@ function ChatRouteLayout() {
   });
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const isMobile = useIsMobile();
-  // Kanban, Pull requests, and Automations take the full width; the panel
-  // (Home/Spaces lists) only shows for the items that own one. Forced closed like the
-  // editor view, so the route header takes over the toggle and traffic-light gutter.
   const railActiveItem = useRailShellStore((store) => store.activeItem);
   const railPanelView = useRailShellStore((store) => store.panelView);
   const selectRailPanelItem = useRailShellStore((store) => store.selectPanelItem);
@@ -651,15 +633,12 @@ function ChatRouteLayout() {
     [railHidesPanel, railPanelView, selectRailPanelItem],
   );
   const [railSlot, setRailSlot] = useState<HTMLDivElement | null>(null);
-  // The route column slides with the panel; the leading controls dock needs it to stay put.
   const [routeColumn, setRouteColumn] = useState<HTMLDivElement | null>(null);
 
   const sidebarElement = (
     <Sidebar
       side="left"
       collapsible="offcanvas"
-      // Match the right dock's soft drawer slide (shared token) instead of the
-      // shell's default `ease-linear`. Applied to the container + gap in lockstep.
       className={cn("h-full text-foreground", SIDEBAR_OFFCANVAS_MOTION_CLASS)}
       gapClassName={SIDEBAR_OFFCANVAS_MOTION_CLASS}
       transparentSurface
@@ -671,12 +650,7 @@ function ChatRouteLayout() {
     </Sidebar>
   );
 
-  // Chat column shell. The content-seam rail is the resize hit-area for the seam —
-  // the visible straight divider + depth shadow live on the route surface (see
-  // `.chat-content-card` in index.css). It sits OUTSIDE <Sidebar> so it stacks above
-  // the card, so SidebarInstanceProvider re-supplies the same resize config/side it
-  // would have gotten inside <Sidebar> (otherwise dragging to resize stops working).
-  // `data-sidebar-side` on the provider selects the seam geometry.
+  // The rail sits outside Sidebar so it stacks above the card; SidebarInstanceProvider re-supplies the resize config or dragging breaks.
   const mainContentShell = (
     <div ref={setRouteColumn} className="relative flex h-svh min-h-0 min-w-0 flex-1">
       <div aria-hidden className="app-rail-header-divider" />
@@ -702,11 +676,6 @@ function ChatRouteLayout() {
     );
   }
 
-  // The shell (Codex-style): the left column holds the window-chrome strip over the fixed
-  // rail and the off-canvas panel; the route column keeps its own header on the shell band.
-  // The panel's wrapper is its fixed container's containing block (paint containment), so
-  // the existing <Sidebar> offcanvas slide and resize run unchanged below the strip and are
-  // clipped at the rail. The strip height reaches CSS as a variable (see index.css).
   return (
     <ChatShell defaultOpen open={resolvedSidebarOpen} onOpenChange={handleSidebarOpenChange}>
       <ThreadRetentionMaintenanceToast />
@@ -714,8 +683,6 @@ function ChatRouteLayout() {
       <AppRailSlotProvider value={railSlot}>
         <SidebarLeadingControlsDock routeColumn={routeColumn} railSlot={railSlot}>
           {isMobile ? (
-            // Phones show the sidebar as a sheet that carries its own rail (see ThreadSidebar),
-            // so the shell keeps no left column.
             sidebarElement
           ) : (
             <div className="flex min-h-0 shrink-0 flex-col">

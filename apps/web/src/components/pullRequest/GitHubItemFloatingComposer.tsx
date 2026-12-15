@@ -30,8 +30,6 @@ import { newThreadId } from "~/lib/utils";
 import { useStore } from "~/store";
 import { useTranslation } from "~/i18n";
 
-// The context chips above the question: the composer toolbar's own picker trigger (project,
-// environment), on the secondary ink because here they frame the question rather than lead it.
 const CHIP_CLASS_NAME = cn(
   COMPOSER_TOOLBAR_PICKER_TRIGGER_CLASS_NAME,
   "max-w-full cursor-default text-muted-foreground hover:bg-transparent",

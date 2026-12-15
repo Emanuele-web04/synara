@@ -34,10 +34,6 @@ import {
   useCommentUserInitial,
 } from "./CommentPin";
 
-/**
- * The count beside the panel's "Comments" tab: the open threads the panel lists, on every page
- * of the work (resolved ones are listed apart and not counted).
- */
 export function canvasCommentCount(work: Pick<CanvasWork, "pages">): number {
   return work.pages.reduce(
     (count, page) => count + page.comments.filter((thread) => thread.status === "open").length,
@@ -60,13 +56,6 @@ const readShowResolved = () => {
   }
 };
 
-/**
- * The Comments panel: every thread of the work,
- * with Search, Sort (Newest first, Oldest first, By page), author and page filters and a stored
- * Show resolved toggle; unread threads carry a dot. A row opens its thread on the canvas,
- * switching to its page, and pans to the pin (showing comments again if ⇧C hid them); resolved
- * rows reopen in place unless the work is read only.
- */
 export function CanvasCommentsPanel({ className }: { className?: string }) {
   const { t } = useTranslation();
   const editor = useCanvasEditor();
@@ -82,9 +71,7 @@ export function CanvasCommentsPanel({ className }: { className?: string }) {
     setShowResolved(value);
     try {
       executionStorage.setItem(SHOW_RESOLVED_KEY, String(value));
-    } catch {
-      /* A remembered toggle is a convenience only. */
-    }
+    } catch {}
   };
   const pageOrder = new Map(work.pages.map((item, at) => [item.id, at]));
   const all = work.pages.flatMap((item) => item.comments.map((thread) => ({ thread, page: item })));
@@ -251,7 +238,6 @@ function CommentRow({
 }: {
   thread: CanvasCommentThread;
   title: string;
-  /** The thread's page, when the list spans pages. */
   pageTitle: string | null;
   active: boolean;
   userInitial: string | null;

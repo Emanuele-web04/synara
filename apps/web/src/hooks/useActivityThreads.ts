@@ -22,8 +22,6 @@ interface ActivityThreads {
   readonly displaySidebarThreads: readonly SidebarThreadSummary[];
   readonly groupProjectIdSet: ReturnType<typeof collectGroupProjectIds>;
   readonly groupThreads: readonly SidebarThreadSummary[];
-  /** The unread bell, the Inbox and Home read this list, so a badge can never point at a row
-   *  the lists are hiding. Mates' task threads are left out: their mate notifies for them. */
   readonly visibleNonGroupThreads: readonly SidebarThreadSummary[];
   readonly activityNonGroupThreads: readonly SidebarThreadSummary[];
 }
@@ -41,9 +39,6 @@ type ActivityThreadInputs = readonly [
   mateProjectIds: MateProjectIds,
 ];
 
-// Shared by every caller, so the sidebar and the Inbox (mounted together) read one set of
-// lists: the selector returns the same array for both, and the derivation below runs once
-// per change instead of once per caller.
 const selectSidebarThreads = createSidebarThreadSummariesSelector();
 let lastDerived: {
   readonly inputs: ActivityThreadInputs;
@@ -100,7 +95,6 @@ function deriveActivityThreads(inputs: ActivityThreadInputs): ActivityThreads {
   return result;
 }
 
-/** Callers pass the automation-run visibility setting they already read. */
 export function useActivityThreads({
   hideAutomationRunThreads,
 }: {

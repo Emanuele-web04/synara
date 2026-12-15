@@ -16,15 +16,10 @@ const TREE_ROW_BASE_INDENT_PX = 4;
 const TREE_ROW_DEPTH_INDENT_PX = 14;
 const TREE_ROW_DISCLOSURE_LANE_PX = 16;
 
-/**
- * Inline-start padding for a row at `depth`, so children sit under their parent's icon. `step`
- * overrides the per-level indent (the canvas layers panel uses 16 px).
- */
 export function treeRowIndent(depth: number, step = TREE_ROW_DEPTH_INDENT_PX): number {
   return TREE_ROW_BASE_INDENT_PX + depth * step;
 }
 
-/** Row actions that only show while the row is hovered or focused (an eye, a lock). */
 export const TREE_ROW_REVEAL_CLASS_NAME =
   "opacity-0 group-hover/tree-row:opacity-100 group-focus-visible/tree-row:opacity-100 focus-visible:opacity-100";
 
@@ -34,16 +29,11 @@ export const TREE_SECTION_LABEL_CLASS_NAME = cn(
 );
 
 const TREE_ROW_TINT_CLASS_NAME = "bg-[var(--color-background-button-secondary-hover)]";
-// The sidebar's row hover, held while something else points at the row (the canvas pointer).
 const TREE_ROW_HOVERED_CLASS_NAME =
   "bg-[var(--sidebar-accent)] text-[var(--sidebar-accent-foreground)]";
 
 type TreeRowDisclosure = { open: boolean; onToggle: (deep?: boolean) => void };
 
-/**
- * Where a row sits in a run of filled rows (a selected row and the tinted rows under it): the
- * run reads as one rounded block, so the corners between its rows are square.
- */
 export type TreeRowRun = "start" | "middle" | "end";
 
 const RUN_CORNER_CLASS_NAMES: Record<TreeRowRun, string> = {
@@ -74,30 +64,21 @@ export function TreeRow({
   style,
   ...props
 }: Omit<ComponentProps<"div">, "children"> & {
-  /** Inline-start padding in px; derive it from depth with {@link treeRowIndent}. */
   indent: number;
   selected?: boolean | undefined;
   tinted?: boolean | undefined;
-  /** Shown hovered while the pointer is elsewhere on the same thing (its layer on the canvas). */
   hovered?: boolean | undefined;
   run?: TreeRowRun | undefined;
   muted?: boolean | undefined;
-  /** Omit for rows without a disclosure lane; `null` keeps the lane empty so icons align. */
   disclosure?: TreeRowDisclosure | null | undefined;
   icon?: ReactNode;
   iconClassName?: string | undefined;
   label: ReactNode;
   labelClassName?: string | undefined;
-  /** Replaces the label while the row is being renamed. */
   editor?: ReactNode;
-  /**
-   * Trailing 48px lane (two icon-xs buttons) at the row's end, the same lane at every depth. The
-   * label runs under it while its buttons are hidden and makes room on hover or focus.
-   */
   actions?: ReactNode;
   actionsPinned?: boolean | undefined;
   drop?: "before" | "after" | "inside" | null | undefined;
-  /** Where a before/after drop line starts, when the drop lands at another depth than the row. */
   dropIndent?: number | undefined;
   onIconDoubleClick?: (() => void) | undefined;
 }) {
@@ -190,8 +171,6 @@ export function TreeRow({
           data-tree-row-label=""
           className={cn(
             "ms-1.5 min-w-0 flex-1 truncate",
-            // The actions lane sits over the label's end: the label gives it room while the
-            // actions show (hover, focus), and keeps it while one is pinned on.
             actions
               ? actionsPinned
                 ? "me-[3.25rem]"
@@ -216,12 +195,6 @@ export function TreeRow({
   );
 }
 
-/**
- * Inline rename field for a {@link TreeRow}: the text stays where the label was, Enter or
- * leaving the field saves, Escape cancels. With `onTab`, Tab and Shift+Tab save and hand the
- * rename on to the next or previous row. `onDone` runs after Enter or Escape ended the rename,
- * to hand the keyboard on (a blur went somewhere on purpose and is left alone).
- */
 export function TreeRowRenameInput({
   defaultValue,
   label,
@@ -239,7 +212,6 @@ export function TreeRowRenameInput({
   onTab?: ((backward: boolean) => void) | undefined;
   onDone?: (() => void) | undefined;
 }) {
-  // Set once the field has saved or cancelled, so the blur that follows does nothing.
   const cancelled = useRef(false);
   return (
     <Input
@@ -278,12 +250,6 @@ export function TreeRowRenameInput({
   );
 }
 
-/**
- * Title row above a group of tree rows ("Pages", "Layers"), 32px, in the sidebar's muted label
- * style and lined up with the rows' first lane, with an optional trailing action. With
- * `disclosure` the title opens and closes the group, its chevron after the title like the
- * sidebar's folding sections.
- */
 export function TreeSectionHeader({
   title,
   className,
@@ -324,10 +290,6 @@ export function TreeSectionHeader({
   );
 }
 
-/**
- * Drag image for a {@link TreeRow}: a small card with the row's icon and label instead of the
- * browser's translucent snapshot of the whole row.
- */
 export function setTreeRowDragImage(event: DragEvent<HTMLElement>) {
   const row = event.currentTarget;
   const ghost = document.createElement("div");

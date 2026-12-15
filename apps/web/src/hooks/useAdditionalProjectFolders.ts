@@ -5,7 +5,6 @@ import { useTranslation } from "~/i18n";
 export function useAdditionalProjectFolders(input: {
   readonly primary: string;
   readonly initial?: ReadonlyArray<string>;
-  /** Why a folder cannot join the project, or null after a clean change. */
   readonly onProblem: (problem: string | null) => void;
 }) {
   const { t } = useTranslation();
@@ -13,7 +12,6 @@ export function useAdditionalProjectFolders(input: {
     input.initial ?? [],
   );
 
-  // Adds a folder after the others, refusing duplicates and nested folders up front.
   const addFolder = (folder: string): boolean => {
     const candidate = folder.trim();
     if (!candidate) return false;

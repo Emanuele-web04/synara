@@ -4,7 +4,6 @@ import { Badge } from "~/components/ui/badge";
 import { cn } from "~/lib/utils";
 import { safeGitHubLabelColor } from "./pullRequestList.logic";
 
-/** A label's color as a dot; `color` must already be validated (see safeGitHubLabelColor). */
 export function GitHubLabelDot({
   color,
   className,
@@ -27,7 +26,6 @@ export function GitHubLabelChips({
   className,
 }: {
   labels: ReadonlyArray<PullRequestLabel>;
-  /** Show at most this many chips; the rest collapse into one "+N" chip. */
   limit?: number;
   className?: string;
 }) {

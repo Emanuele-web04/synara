@@ -28,8 +28,7 @@ export function PullRequestCommentComposer({
   const { t } = useTranslation();
 
   const [body, setBody] = useState("");
-  // Synchronous re-entrancy lock: mutation.isPending updates on React's schedule, which is
-  // too late to stop a rapid double Enter from posting the comment twice.
+  // mutation.isPending updates on React's schedule, too late to stop a rapid double Enter from posting the comment twice.
   const submittingRef = useRef(false);
   const trimmed = body.trim();
   const canSubmit = trimmed.length > 0 && !mutation.isPending;
@@ -48,7 +47,6 @@ export function PullRequestCommentComposer({
         setBody("");
       })
       .catch((error: unknown) => {
-        // The draft stays in the field on failure — nothing to re-type.
         toastManager.add({
           type: "error",
           title: t("git:couldNotPostComment"),

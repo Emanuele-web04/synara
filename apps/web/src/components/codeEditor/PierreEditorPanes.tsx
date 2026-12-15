@@ -24,20 +24,17 @@ export function usePierreEditorSessionOptions(input: {
   const { onChange, onHistoryChange, historyControlsRef } = input;
   const onChangeRef = useRef(onChange);
   const onHistoryChangeRef = useRef(onHistoryChange);
-  // Latest callbacks for the editor's events, published after each commit.
   useLayoutEffect(() => {
     onChangeRef.current = onChange;
     onHistoryChangeRef.current = onHistoryChange;
   });
   const editorRef = useRef<PierreEditor | null>(null);
-  // The availability last published; an attach starts over so its first state is sent.
   const previousHistoryRef = useRef<CodeEditHistoryState | undefined>(undefined);
 
   return useMemo(() => {
     const publishHistory = (editor: PierreEditor) => {
       const history = readCodeEditHistoryState(editor);
       const previousHistory = previousHistoryRef.current;
-      // Most keystrokes change the buffer without changing toolbar availability.
       if (
         history.canUndo === previousHistory?.canUndo &&
         history.canRedo === previousHistory?.canRedo
@@ -68,8 +65,6 @@ export function usePierreEditorSessionOptions(input: {
 }
 
 export function PierreCodeEditorPane(props: CodeEditorPaneProps) {
-  // Pierre owns live edits: the file is re-read from the value only when the file or its
-  // version changes, captured during render instead of through a ref.
   const cacheKey = `edit:${props.fileName}:${props.valueVersion}`;
   const [file, setFile] = useState(() => ({
     name: props.fileName,
@@ -96,7 +91,6 @@ export function PierreCodeEditorPane(props: CodeEditorPaneProps) {
   );
 
   const saveKeyDownHandler = useCodeEditorSaveKeyDownHandler(props.onSave);
-  // Pierre owns live edits; only a reload or display change needs a React update.
   const content = useMemo(
     () => <File file={file} options={options} edit editorOptions={editorOptions} />,
     [file, options, editorOptions],
@@ -114,8 +108,6 @@ export function PierreCodeEditorPane(props: CodeEditorPaneProps) {
 }
 
 export function PierreCodeDiffEditorPane(props: CodeDiffEditorPaneProps) {
-  // The base revision carries no version of its own; count its changes here so
-  // the parsed diff re-reads it when it moves.
   const [originalTracker, setOriginalTracker] = useState({
     contents: props.original,
     version: 0,
@@ -124,17 +116,11 @@ export function PierreCodeDiffEditorPane(props: CodeDiffEditorPaneProps) {
     setOriginalTracker({ contents: props.original, version: originalTracker.version + 1 });
   }
   const originalVersion = originalTracker.version;
-  // A layout switch remounts FileDiff (below), and the remount must start from
-  // the buffer as it is now, not from the snapshot parsed at the last load or
-  // reload. Bump a parse generation whenever the layout changes so the memo
-  // re-reads the current contents for the new instance.
   const layout = props.renderSideBySide ? "split" : "unified";
   const [parseGeneration, setParseGeneration] = useState({ layout, version: 0 });
   if (parseGeneration.layout !== layout) {
     setParseGeneration({ layout, version: parseGeneration.version + 1 });
   }
-  // Pierre owns live edits: both buffers are re-read only when a version, the file or the
-  // parse generation moves, captured during render instead of through refs.
   const parseKey = `${props.fileName}\0${originalVersion}\0${props.modifiedVersion}\0${parseGeneration.version}`;
   const [parseSource, setParseSource] = useState(() => ({
     key: parseKey,
@@ -190,7 +176,6 @@ export function PierreCodeDiffEditorPane(props: CodeDiffEditorPaneProps) {
     [props.renderSideBySide, props.resolvedTheme],
   );
   const saveKeyDownHandler = useCodeEditorSaveKeyDownHandler(props.onSave);
-  // Keep live edits inside Pierre; refresh React's view on reload, layout or theme changes.
   const content = useMemo(
     () => (
       <FileDiff
@@ -211,8 +196,7 @@ export function PierreCodeDiffEditorPane(props: CodeDiffEditorPaneProps) {
       onKeyDownCapture={saveKeyDownHandler}
     >
       <CodeEditBoundary>
-        {/* diffStyle is effectively mount-time config on FileDiff, so a layout
-            switch must remount the instance (same treatment as the diff panel). */}
+        {/* diffStyle is effectively mount-time config on FileDiff, so a layout switch must remount the instance. */}
         {content}
       </CodeEditBoundary>
     </div>

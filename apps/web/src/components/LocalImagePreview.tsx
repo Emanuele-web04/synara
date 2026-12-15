@@ -1,9 +1,3 @@
-// Shared local-image loading state and error card, plus the panel
-// preview surface used by editor file and diff views.
-// Notes: Pure UI; image URL building lives in `~/lib/localImageUrls`. The chat
-// markdown variant (`GeneratedMarkdownImage`) composes the same hook and
-// error card with its own inline frame/overlay rendering.
-
 import { type ComponentProps, type MouseEvent, useLayoutEffect, useRef, useState } from "react";
 
 import { useExecutionImageSource } from "~/hooks/useExecutionImageSource";
@@ -48,7 +42,6 @@ export function useLocalImagePreview(input: {
   cwd: string | null | undefined;
   previewGrant?: string | null | undefined;
   canonicalPath?: string | undefined;
-  /** Already owner-scoped managed resource URL; never rewrite its opaque query or handle. */
   resourceUrl?: string | undefined;
   cacheKey?: string | number | undefined;
   onPreviewReady?: (() => void) | undefined;
@@ -93,9 +86,7 @@ export function useLocalImagePreview(input: {
       errorNotifiedFor.current = null;
     }
   }, [imageError, onPreviewError, previewUrl]);
-  // A generation distinguishes separate visits to the same URL. This keeps an
-  // A -> B -> A transition from reviving A's old error branch (which contains
-  // no <img> and therefore cannot retry), and rejects stale image events.
+  // A generation separates visits to one URL so A, B, A never revives A's old error branch (no <img>, cannot retry) or stale events.
   const [storedLoad, setStoredLoad] = useState<{
     url: string;
     generation: number;
@@ -146,8 +137,7 @@ export function useLocalImagePreview(input: {
   };
 }
 
-// Handles local-image downloads imperatively so failed API responses surface as
-// toasts instead of replacing the whole desktop window with a 404 page.
+// Download imperatively so failed API responses surface as toasts instead of replacing the whole desktop window with a 404 page.
 export function useLocalImageDownloadClick(input: {
   downloadUrl: string;
   downloadName: string;
@@ -176,8 +166,6 @@ export function useLocalImageDownloadClick(input: {
   };
 }
 
-// Span-only markup so the card stays valid inside markdown paragraphs. The copy
-// defaults to images; other media (e.g. LocalVideoPreview) pass their own.
 export function LocalImageErrorCard(props: {
   downloadUrl: string;
   downloadName: string;

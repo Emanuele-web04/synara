@@ -13,10 +13,6 @@ import { PdfViewerToolbar } from "./pdf/PdfViewerToolbar";
 import { useTranslation } from "~/i18n";
 
 export function PdfFilePreview(props: {
-  /**
-   * Workspace-relative path of the PDF (resolved server-side against cwd), or an
-   * allowlisted absolute path (e.g. inside a session's scratch workspace).
-   */
   filePath: string;
   cwd: string | null | undefined;
   previewGrant?: string | null | undefined;

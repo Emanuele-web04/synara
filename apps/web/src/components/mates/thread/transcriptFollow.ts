@@ -1,15 +1,6 @@
-// The follow-tail rules of a mate thread's transcript (HoloBot's thread/Transcript.tsx),
-// kept pure so they are tested without a browser. While the reader is at the end the
-// list stays there as rows come and grow (a reply, the typing row, a card, the composer
-// growing); an upward scroll leaves the tail and nothing but the reader (scrolling back
-// to the end) or an explicit jump (Send, the round "latest" button) follows again. Rows
-// growing, work, reconnects and pending approvals never re-arm a detached reader.
-
 import { getScrollContainerDistanceFromBottom as below } from "~/chat-scroll";
 
 export const TAIL_SLACK = 48;
-/** The jump to the latest shows once the list is this far above its end, and hides again
- * only near the end, so it never blinks while a reply comes in. */
 export const FAR = 240;
 
 export interface ScrollMetrics {
@@ -34,15 +25,11 @@ export function afterScroll(state: FollowState, metrics: ScrollMetrics): FollowS
   return { following: state.following, lastTop: metrics.scrollTop };
 }
 
-/** Content changed size: pin to the end only while following and the reader did not just
- * scroll up (a scroll event not handled yet). */
 export function shouldPin(state: FollowState, metrics: ScrollMetrics): boolean {
   if (!state.following) return false;
   return !(metrics.scrollTop < state.lastTop && below(metrics) > 1);
 }
 
-/** Whether the round "latest" button shows: past FAR while detached; once shown, until the
- * reader is back near the end. */
 export function showsLatest(
   state: FollowState,
   metrics: ScrollMetrics,

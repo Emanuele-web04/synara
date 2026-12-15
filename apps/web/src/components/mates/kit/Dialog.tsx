@@ -1,10 +1,3 @@
-// SynMate's dialogs in Synara's own dialog chrome (ui/dialog, ui/alert-dialog): the rest
-// of the window is inert and focus stays inside, and Synara's menus open over it. Esc,
-// a click on the scrim and the close button close it only when `closable`; on a
-// phone-width window it is ui/dialog's bottom sheet. The popup carries `.hb`, so the
-// kit's tokens reach its content through the portal.
-// AlertDialog: a question before something that cannot be taken back.
-
 import type { ReactNode } from "react";
 
 import {
@@ -30,12 +23,9 @@ import { CapsuleButton } from "./controls";
 
 interface DialogProps {
   readonly open: boolean;
-  /** Asked to close (Esc, the scrim, the close button): the owner sets `open` false. */
   readonly onClose: () => void;
   readonly title?: ReactNode;
-  /** Esc, the scrim and the close button close it (default true). */
   readonly closable?: boolean;
-  /** The close button in the corner (default: when closable). */
   readonly closeButton?: boolean;
   readonly wide?: boolean;
   readonly footer?: ReactNode;
@@ -73,8 +63,7 @@ export function Dialog({
   );
 }
 
-/** A title, one or two lines, Cancel and the answer (primary, or danger for a removal). Cancel
- * has the focus, so Enter right after it opens does not confirm. */
+/** Cancel has the focus, so pressing Enter right after the dialog opens does not confirm. */
 export function AlertDialog({
   open,
   title,

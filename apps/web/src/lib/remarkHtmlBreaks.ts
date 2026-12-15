@@ -14,8 +14,7 @@ function visit(node: Parent): void {
   }) as Parent["children"];
 }
 
-// Raw HTML renders as literal text, so models' `<br>` tags would show up as
-// `<br>` in the transcript; turn them into Markdown line breaks instead.
+// Raw HTML renders as literal text, so models' `<br>` tags would show up verbatim in the transcript.
 export function remarkHtmlBreaks() {
   return (tree: Root) => visit(tree);
 }

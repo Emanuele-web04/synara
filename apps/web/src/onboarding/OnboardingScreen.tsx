@@ -35,7 +35,6 @@ function usePrimaryOnEnter(action: OnboardingAction | undefined) {
 }
 
 export function OnboardingScreen(props: {
-  /** Two-digit step number shown above the title; omitted on the welcome and last screens. */
   readonly number?: string;
   readonly numberSuffix?: string;
   readonly lead: string;

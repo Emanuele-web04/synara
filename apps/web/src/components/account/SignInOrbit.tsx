@@ -15,11 +15,7 @@ const OUTER_RADIUS = 96;
 const CHIP_SIZE = 30;
 const CORE_SIZE = 84;
 
-// Outer-orbit slots in degrees, alternating sides from the top down. The top and bottom
-// of the circle stay empty so no agent is cut by the dialog edge or crowds the title.
 const SLOT_ANGLES = [145, 35, 180, 0, 215, 325] as const;
-// The lower slots sit in the fade toward the title, so they are drawn quieter —
-// keyed by position, so fewer visible agents still leave a balanced ring.
 const QUIET_SLOT_ANGLES: ReadonlySet<number> = new Set([215, 325]);
 
 const SIGNAL_END_X = CENTER_X + INNER_RADIUS * Math.cos(Math.PI / 6);

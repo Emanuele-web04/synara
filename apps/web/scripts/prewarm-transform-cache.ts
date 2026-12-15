@@ -51,10 +51,6 @@ export async function loadCompiler(): Promise<(id: string, code: string) => Prom
   };
 }
 
-/**
- * A lane only pre-warms a module its restored cache holds an older compile of
- * (found by the source map), so a lane that never loads it does not pay for it.
- */
 async function loadedByThisLane(directory: string, ids: readonly string[]): Promise<Set<string>> {
   const names = await fs.promises.readdir(directory, { recursive: true }).catch(() => []);
   const found = new Set<string>();
@@ -113,8 +109,7 @@ async function prewarm(directory: string): Promise<void> {
       [import.meta.filename, "--child"],
       {
         cwd: webRoot,
-        // JavaScriptCore sizes its heap from the machine's memory: ChatView.tsx
-        // peaked at 16 GB on a 48 GB Mac, and at 6.7 GB with this, no slower.
+        // JavaScriptCore sizes its heap from machine memory: ChatView.tsx peaked at 16 GB on a 48 GB Mac, 6.7 GB with this.
         env: { ...process.env, BUN_JSC_forceRAMSize: String(3 * 1024 ** 3) },
         stdio: ["pipe", "pipe", "inherit"],
       },
@@ -165,13 +160,11 @@ async function prewarm(directory: string): Promise<void> {
 }
 
 async function child(): Promise<void> {
-  // stdout carries only entries.
   console.log = console.error;
   const modules = JSON.parse(await text(process.stdin)) as { id: string; code: string }[];
   const compile = await loadCompiler();
   for (const { id, code } of modules) {
     const entry = `${await compile(id, code)}\n`;
-    // Flush before the next compile blocks the event loop, so it is published now.
     await new Promise((resolve) => process.stdout.write(entry, resolve));
   }
 }

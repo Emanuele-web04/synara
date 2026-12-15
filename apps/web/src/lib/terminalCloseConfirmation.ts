@@ -5,7 +5,6 @@ function formatTerminalCloseSubject(terminalTitle: string | null | undefined): s
   return trimmedTitle && trimmedTitle.length > 0 ? `terminal "${trimmedTitle}"` : "this terminal";
 }
 
-// Prefer title overrides, then persisted labels, so confirmation copy matches visible tab names.
 export function resolveTerminalCloseTitle(options: {
   terminalId: string;
   terminalLabelsById: Record<string, string>;

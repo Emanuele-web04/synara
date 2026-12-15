@@ -14,10 +14,8 @@ export type CanvasKey = {
 
 export type CanvasShortcutContext = {
   selection: number;
-  /** Exactly one layer (not a frame) is selected. */
   singleLayer: boolean;
   readOnly: boolean;
-  /** Space is already held for a temporary pan. */
   spaceHeld: boolean;
 };
 
@@ -135,11 +133,6 @@ const only = (k: CanvasKey, mods: Partial<Record<"mod" | "shift" | "alt", boolea
   k.shift === (mods.shift ?? false) &&
   k.alt === (mods.alt ?? false);
 
-/**
- * The canvas shortcuts, first match wins. Rules that need a selection fall through without
- * one, so ⌘⇧C with nothing selected is still ⌘C. Where one key has two meanings, the rule
- * that picks between them is noted on that line.
- */
 const RULES: readonly Rule[] = [
   (k) => (k.mod && k.shift && k.key === "e" ? { id: "export-files" } : null),
   (k, c) =>
@@ -149,8 +142,7 @@ const RULES: readonly Rule[] = [
     !c.readOnly
       ? { id: "resize-to", mode: k.code === "KeyR" ? "fit" : "fill" }
       : null,
-  // ⌃⌥H / ⌃⌥V distribute three or more items horizontally or vertically. The physical Ctrl key
-  // only where it is not the command key, so Ctrl+Alt+V stays Paste styles elsewhere.
+  // Physical Ctrl only where it is not the command key, so Ctrl+Alt+V stays Paste styles elsewhere.
   (k, c) =>
     k.ctrl &&
     !k.mod &&
@@ -186,7 +178,6 @@ const RULES: readonly Rule[] = [
     only(k, { mod: true }) && TEXT_FORMAT_CODES[k.code] && c.selection && !c.readOnly
       ? { id: "text-format", format: TEXT_FORMAT_CODES[k.code]! }
       : null,
-  // ⌘⇧X strikes the selected text layers through (before ⌘X cuts).
   (k, c) =>
     only(k, { mod: true, shift: true }) && k.code === "KeyX" && c.selection && !c.readOnly
       ? { id: "text-format", format: "strikethrough" }
@@ -216,7 +207,6 @@ const RULES: readonly Rule[] = [
     only(k, { mod: true }) && k.code === "KeyR" && c.selection === 1 ? { id: "rename" } : null,
   (k) => (k.mod && k.key === "c" ? { id: "copy" } : null),
   (k) => (k.mod && k.key === "x" ? { id: "cut" } : null),
-  // ⌘⇧A selects the others; ⌘A the selected layer's siblings, otherwise every frame.
   (k, c) => (k.mod && k.shift && k.key === "a" && c.selection ? { id: "select-others" } : null),
   (k) => (k.mod && k.key === "a" ? { id: "select-all" } : null),
   (k) => (only(k, { mod: true }) && k.key === "\\" ? { id: "toggle-ui" } : null),
@@ -224,8 +214,6 @@ const RULES: readonly Rule[] = [
   (k) => (k.mod && k.key === "-" ? { id: "zoom", factor: 0.8 } : null),
   (k) => (only(k, { mod: true }) && k.code === "Digit0" ? { id: "zoom-100" } : null),
   (k) => (only(k, { shift: true }) ? (ZOOM_DIGITS[k.code] ?? null) : null),
-  // Plain digits mean opacity or zoom: with a selection they set opacity, without one 0, 1 and
-  // 2 zoom.
   (k, c) => {
     const digit = digitOf(k.code);
     if (digit === null || !only(k, {})) return null;
@@ -332,11 +320,7 @@ export function canvasKeyOf(
   };
 }
 
-/**
- * Whether the canvas may treat a key event as a shortcut. Keys typed into fields, and keys
- * on the canvas's own controls (toolbar, zoom menu), dialogs and menus stay with them, even
- * when React bubbles them out of a portal to the viewport.
- */
+/** Keys in fields, the canvas's own controls, dialogs and menus stay with them, even when React bubbles them out of a portal. */
 export function isCanvasKeyTarget(target: EventTarget | null, root: HTMLElement): boolean {
   if (target === root) return true;
   if (!(target instanceof Element) || !root.contains(target)) return false;
@@ -365,7 +349,6 @@ export type CanvasShortcutPress = {
   mod?: boolean;
   shift?: boolean;
   alt?: boolean;
-  /** The physical Ctrl key where it is not the command key (macOS). */
   ctrl?: boolean;
 };
 
@@ -373,7 +356,6 @@ export type CanvasShortcutGuideEntry = {
   shortcut: CanvasShortcut;
   label: string;
   press: CanvasShortcutPress;
-  /** What the editor needs for the press to mean this (more than one item, nothing selected). */
   context?: Partial<CanvasShortcutContext>;
 };
 
@@ -393,11 +375,6 @@ const entry = (
   ...(context ? { context } : {}),
 });
 
-/**
- * Every canvas shortcut with the press that means it, for the shortcuts sheet and for tooltips.
- * A test replays each press through {@link matchCanvasShortcut} and checks that every shortcut
- * id is listed, so the guide cannot drift from the rules above.
- */
 export const CANVAS_SHORTCUT_GUIDE: readonly CanvasShortcutGuideEntry[] = [
   entry({ id: "tool", tool: "move" }, "workspace:canvasToolMove", press("v"), { selection: 0 }),
   entry({ id: "tool", tool: "hand" }, "workspace:canvasToolHand", press("h"), { selection: 0 }),
@@ -698,7 +675,6 @@ const CODE_OF_KEY: Readonly<Record<string, string>> = {
   " ": "Space",
 };
 
-/** The key event a guide press stands for (what the viewport would see on any platform). */
 export function canvasKeyOfPress(pressed: CanvasShortcutPress): CanvasKey {
   const { key } = pressed;
   const code =
@@ -721,10 +697,6 @@ export function canvasKeyOfPress(pressed: CanvasShortcutPress): CanvasKey {
 const sameShortcut = (a: CanvasShortcut, b: CanvasShortcut) =>
   JSON.stringify(a) === JSON.stringify(b);
 
-/**
- * A guide press as the app's keybinding shape, or null when `platform` has no such press: the
- * physical Ctrl key is a separate modifier only where ⌘ is the command key (macOS).
- */
 function pressShortcut(pressed: CanvasShortcutPress, platform: string): KeybindingShortcut | null {
   if (pressed.ctrl && !isMacPlatform(platform)) return null;
   return {
@@ -742,7 +714,6 @@ function pressLabel(pressed: CanvasShortcutPress, platform: string): string | nu
   return shortcut ? formatShortcutLabel(shortcut, platform) : null;
 }
 
-/** The documented press of `shortcut`, spelled for this platform; null when it has none. */
 export function canvasShortcutLabelFor(
   shortcut: CanvasShortcut,
   platform: string = navigator.platform,
@@ -751,11 +722,6 @@ export function canvasShortcutLabelFor(
   return found ? pressLabel(found.press, platform) : null;
 }
 
-/**
- * The key a context menu row shows (`ContextMenuItem.shortcut`): the documented press of a
- * canvas shortcut, or a press the guide does not list (⌘V, which the browser's paste runs);
- * an empty object when the platform has none, so it spreads into a row.
- */
 export function canvasMenuShortcut(
   shortcut: CanvasShortcut | CanvasShortcutPress,
   platform: string = navigator.platform,
@@ -768,10 +734,6 @@ export function canvasMenuShortcut(
   return found ? { shortcut: found } : {};
 }
 
-/**
- * The guide as rows of the app's shortcuts sheet: a translation key and the press spelled for
- * `platform`. Presses the platform does not have are left out.
- */
 export function canvasShortcutSheetRows(
   platform: string,
 ): { id: string; label: string; shortcutLabel: string }[] {

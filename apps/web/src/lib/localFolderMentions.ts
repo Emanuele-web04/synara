@@ -49,11 +49,6 @@ export function getLocalFolderBrowseRootPath(
   return normalizedHomeDir;
 }
 
-/**
- * Expand a leading `~` / `~/` / `~\` into the configured home directory.
- * Returns the input unchanged when the path does not start with `~` or when
- * homeDir is missing (so the caller can surface "unavailable" states).
- */
 export function expandLocalFolderPath(value: string, homeDir: string | null | undefined): string {
   if (!value) return value;
   const normalizedHomeDir = homeDir?.trim() ?? "";

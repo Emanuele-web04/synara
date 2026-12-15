@@ -60,9 +60,7 @@ export function bootstrapSynaraStorageOriginMigration(): void {
     if (snapshot && importSynaraStorageSnapshot(snapshot)) {
       void bridge.acknowledgeSnapshot().catch(() => undefined);
     }
-  } catch {
-    // Keep the snapshot for a later retry if preload or storage is unavailable.
-  }
+  } catch {}
 }
 
 bootstrapSynaraStorageOriginMigration();

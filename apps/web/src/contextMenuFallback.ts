@@ -16,12 +16,8 @@ function createMenuIconElement(icon: string): HTMLElement | null {
 const HIGHLIGHT_CLASS = "bg-[var(--sidebar-accent)]";
 const MENU_CLASS_NAME = `${FLOATING_OVERLAY_SURFACE_CLASS_NAME} fixed z-[10000] min-w-[180px] rounded-xl border border-white/[0.08] shadow-xl animate-in fade-in zoom-in-95`;
 const VIEWPORT_MARGIN = 4;
-/** Small overlap so the pointer never crosses a gap between a row and its submenu. */
 const SUBMENU_OVERLAP = 4;
-/**
- * Grace period before hovering a sibling row replaces an open submenu, so a diagonal
- * move from the parent row into its submenu can cross other rows without closing it.
- */
+/** Grace period so a diagonal move from the parent row into its submenu can cross other rows without closing it. */
 const SUBMENU_SWITCH_DELAY_MS = 150;
 
 interface MenuLevel<T extends string> {
@@ -32,13 +28,6 @@ interface MenuLevel<T extends string> {
   openChildIndex: number;
 }
 
-/**
- * Imperative DOM-based context menu that matches the app's Base UI menu styling.
- * Shows a positioned dropdown and returns a promise that resolves
- * with the clicked item id, or null if dismissed. Rows with `children` open a
- * flyout submenu on hover or ArrowRight, mirroring the native desktop menu; a row's
- * `shortcut` shows at its end in the app's key cap, display only.
- */
 export function showContextMenuFallback<T extends string>(
   items: readonly ContextMenuItem<T>[],
   position?: { x: number; y: number },
@@ -114,8 +103,7 @@ export function showContextMenuFallback<T extends string>(
 
     function onKeyDown(e: KeyboardEvent) {
       cancelPendingSwitch();
-      // A hovered flyout can be visible while keyboard focus is still on its
-      // parent or a sibling. Route keys to that focused menu, not the flyout.
+      // A hovered flyout can be visible while keyboard focus is on its parent or a sibling; route keys to the focused menu.
       const focusedDepth = levels.findIndex((level) =>
         level.buttons.some((button) => button === document.activeElement),
       );
@@ -232,7 +220,6 @@ export function showContextMenuFallback<T extends string>(
           }
         });
         btn.addEventListener("mouseleave", () => {
-          // The row that owns the open submenu stays lit while the pointer is inside it.
           if (level.openChildIndex !== i) btn.classList.remove(HIGHLIGHT_CLASS);
           if (level.focusedIndex === i) level.focusedIndex = -1;
         });
@@ -245,7 +232,6 @@ export function showContextMenuFallback<T extends string>(
       requestAnimationFrame(() => {
         const rect = menu.getBoundingClientRect();
         if (rect.right > window.innerWidth) {
-          // A submenu flips to the other side of its parent row instead of covering it.
           const flippedLeft = anchorRect
             ? anchorRect.left - rect.width + SUBMENU_OVERLAP
             : window.innerWidth - rect.width - VIEWPORT_MARGIN;

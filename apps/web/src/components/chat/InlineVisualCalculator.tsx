@@ -24,8 +24,6 @@ export function InlineVisualCalculator({
   const [values, setValues] = useInlineVisualState<Record<string, number>>(stateKey, () =>
     Object.fromEntries(block.inputs.map((input) => [input.id, input.value])),
   );
-  // The gateway refused specs whose formulas do not compile; an output that
-  // still fails (an older spec) shows a dash rather than breaking the block.
   const formulas = useMemo(() => {
     const ids = new Set(block.inputs.map((input) => input.id));
     return block.outputs.map((output) => {

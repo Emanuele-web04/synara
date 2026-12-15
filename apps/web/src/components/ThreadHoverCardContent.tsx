@@ -1,11 +1,3 @@
-// Rich hover-card body shown when hovering a sidebar thread/chat row —
-// the title with a relative time on the header line, then project,
-// source folder, the remote computer, git branch, worktree identity, child threads,
-// pull request,
-// and the chat's current model rows when available, plus an excerpt of any unsent draft.
-// Why: Shared by both the pinned and the nested thread-row tooltips so the two
-// surfaces cannot drift apart.
-
 import type { ModelSelection, OrchestrationThreadPullRequest, ThreadId } from "@synara/contracts";
 import { useQuery } from "@tanstack/react-query";
 import type { MouseEvent, ReactNode } from "react";
@@ -37,7 +29,6 @@ import { useTranslation } from "~/i18n";
 export type ThreadHoverCardContentProps = {
   threadId: ThreadId;
   title: string;
-  /** Pre-formatted relative time (e.g. "2h"); omitted when unavailable. */
   timeLabel: string | null;
   projectName: string | null;
   projectCwd: string | null;
@@ -50,10 +41,8 @@ export type ThreadHoverCardContentProps = {
   model: ModelSelection | null;
   /** Observe the composer's account/workspace catalog without starting discovery on hover. */
   modelCatalogQueryOptions: ReturnType<typeof providerModelsQueryOptions>;
-  /** Current live/actionable state, shown as text so compact row glyphs stay discoverable. */
   status: ThreadStatusPill | null;
   hostName?: string | null;
-  /** Agent-created child threads, shown when the nesting setting is on. */
   childThreadCount?: number;
 };
 
@@ -70,8 +59,6 @@ function MetaRow({ icon, children }: { icon: ReactNode; children: string }) {
   );
 }
 
-// Model row: provider glyph, model name, then the reasoning/effort label so the
-// line reads like the composer's model trigger.
 function ModelRow({
   threadId,
   modelSelection,
@@ -248,7 +235,6 @@ export function ThreadHoverCardContent({
   );
 }
 
-// Unsent composer text, clamped so a long draft cannot stretch the card.
 function DraftPreviewRow({ threadId }: { threadId: ThreadId }) {
   const { t } = useTranslation();
 

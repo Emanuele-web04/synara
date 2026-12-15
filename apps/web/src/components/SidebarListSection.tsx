@@ -7,7 +7,6 @@ import { DisclosureChevron } from "./ui/DisclosureChevron";
 import { DisclosureRegion } from "./ui/DisclosureRegion";
 import { useTranslation } from "~/i18n";
 
-/** A section's title where the section cannot fold (Pinned, date buckets, project blocks). */
 export function SidebarSectionLabel({
   label,
   as: Tag = "div",
@@ -45,11 +44,6 @@ export function SidebarSectionLabel({
   );
 }
 
-/**
- * A section that folds behind its label (Pinned, Earlier, Done in Activity; the involvement
- * sections of the code review list). The rows stay mounted while folded so a reopen animates and
- * focus is not lost.
- */
 export function SidebarCollapsibleSection({
   label,
   open,
@@ -64,7 +58,6 @@ export function SidebarCollapsibleSection({
   open: boolean;
   onToggle: () => void;
   children: ReactNode;
-  /** Rows kept visible under the header while the section is collapsed (the open thread). */
   revealedChildren?: ReactNode;
   className?: string;
   headerClassName?: string;

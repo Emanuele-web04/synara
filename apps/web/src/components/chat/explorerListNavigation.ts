@@ -1,19 +1,10 @@
 import { type KeyboardEvent as ReactKeyboardEvent } from "react";
 
-// Tree rows and search-result rows tag themselves with this so the navigator can
-// collect them in DOM (= visual) order without knowing the tree's shape or which
-// directories are currently expanded/loaded.
 export const EXPLORER_ROW_PROPS = { "data-explorer-row": "" } as const;
 const EXPLORER_ROW_SELECTOR = "[data-explorer-row]";
 
 type ExplorerNavigationKey = "ArrowDown" | "ArrowUp" | "Home" | "End";
 
-/**
- * Target row index for a navigation key, given the currently focused row index
- * (`-1` when focus is outside the list) and the number of rows. Down/Up clamp at
- * the ends; from outside, Down enters at the top and Up at the bottom. Pure so it
- * can be unit-tested without a DOM.
- */
 export function nextExplorerRowIndex(
   key: ExplorerNavigationKey,
   currentIndex: number,
@@ -37,18 +28,10 @@ function isTextEntryElement(element: Element | null): boolean {
 
 function focusExplorerRow(row: HTMLElement): void {
   row.focus();
-  // `nearest` keeps the active row on screen while scrolling as little as possible.
-  // Optional-chained so a non-browser env (node/jsdom tests) that omits the method
-  // can't throw — focus is the part that matters.
+  // scrollIntoView is optional-chained because node/jsdom test environments omit it.
   row.scrollIntoView?.({ block: "nearest" });
 }
 
-/**
- * Returns an `onKeyDown` handler for the explorer panel. It moves focus between
- * the rendered rows on ArrowUp/ArrowDown/Home/End, leaving Enter/Space to the
- * rows' native `<button>` activation (open file / toggle folder). From the
- * search box, ArrowDown dips into the list while caret keys stay with the input.
- */
 function handleExplorerListKeyDown(event: ReactKeyboardEvent<HTMLElement>) {
   if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) {
     return;

@@ -1,18 +1,8 @@
-// When a mate's chat counts as unread (HoloBot's read marks): the user marked it unread,
-// or the mate said something after the user last read it. A mate never read on this host
-// (no read mark yet, or a host that keeps none) is not unread.
-
 import type { Mate, ThreadId } from "@synara/contracts";
 
 import type { AppState } from "../storeState";
 import { isQuietReply } from "./mateThread.logic";
 
-/**
- * When `mate` last said something in its chat: its newest reply when the chat's messages are
- * loaded, else the host's `lastSpokeAt` (which skips silent check-in replies), else, from a host
- * that predates it, the end of its latest turn that wrote a reply (from the thread's turn state
- * or its sidebar summary; a silent check-in counts there).
- */
 export function latestMateReplyAt(
   state: AppState,
   mate: Pick<Mate, "threadId" | "lastSpokeAt">,
@@ -37,7 +27,6 @@ export function latestMateReplyAt(
   return turn.completedAt ?? turn.startedAt ?? null;
 }
 
-/** The mate replied after the user last read its chat. */
 export function hasMateReplySince(readAt: string | undefined, lastReplyAt: string | null): boolean {
   if (!readAt || !lastReplyAt) return false;
   const reply = Date.parse(lastReplyAt);

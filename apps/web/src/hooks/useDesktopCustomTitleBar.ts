@@ -15,23 +15,14 @@ const DEFAULT_STATE: DesktopCustomTitleBarState = {
   restartRequired: false,
 };
 
-/** Caption buttons when the desktop has no layout of its own (Windows, non-GNOME Linux). */
 export const DEFAULT_DESKTOP_WINDOW_BUTTON_LAYOUT: DesktopWindowButtonLayout = {
   left: [],
   right: ["minimize", "maximize", "close"],
 };
 
-/**
- * Last layout the bridge reported. The main process reads it once per run, so later
- * mounts (route headers, gutters) start from it instead of flashing the default.
- */
+/** The main process reads the layout once per run, so later mounts start from the last reported one instead of flashing the default. */
 let lastWindowButtonLayout: DesktopWindowButtonLayout | null = null;
 
-/**
- * Optimistic default before the bridge replies. Matches the shared platform
- * default (custom title bar on for Windows/Linux) so gutters and caption
- * buttons appear without a one-frame flash on the common path.
- */
 export function initialDesktopCustomTitleBarActive(): boolean {
   if (!isDesktopPresentation) return false;
   const platform = getNavigatorPlatform();

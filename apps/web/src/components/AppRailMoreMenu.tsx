@@ -30,10 +30,8 @@ export function AppRailMoreMenu({
   readonly projects: ReadonlyArray<AppRailMoreMenuEntry>;
   readonly pinnedKeys: ReadonlySet<string>;
   readonly onToggleShortcut: (key: string) => void;
-  /** Null when the Studio section is hidden in Settings. */
   readonly onOpenStudio: (() => void) | null;
   readonly onCustomize: () => void;
-  /** Studio has no rail button of its own, so "…" stands for it while it is open. */
   readonly active: boolean;
 }) {
   const { t } = useTranslation();

@@ -4,16 +4,12 @@ import {
   type OrchestrationThreadActivity,
 } from "@synara/contracts";
 
-/** Why a requested fast mode is not the speed the thread is getting. */
 export interface FastModeNotice {
   readonly kind: "blocked" | "cooldown";
-  /** Short value shown where the selection would read "Fast". */
   readonly label: string;
   readonly detail: string;
 }
 
-// These reasons mean "not requested yet" rather than "refused": the last report
-// predates the toggle, so the requested option is still the best signal.
 const NOT_REQUESTED_REASONS = new Set(["sdk_opt_in_required", "preference", "pending"]);
 
 const BLOCKED_DETAIL_KEYS: Readonly<Record<string, string>> = {
@@ -27,16 +23,13 @@ const BLOCKED_DETAIL_KEYS: Readonly<Record<string, string>> = {
 
 export const FAST_MODE_STATE_ACTIVITY_KIND = "fast-mode.state";
 
-// Read the fast-mode state the provider last reported for the thread. Returns
-// null when fast mode is serving requests or nothing contradicts the request.
 export function deriveFastModeNotice(
   activities: ReadonlyArray<OrchestrationThreadActivity>,
   translate: typeof t = t,
 ): FastModeNotice | null {
   for (let index = activities.length - 1; index >= 0; index -= 1) {
     const activity = activities[index]!;
-    // A successful handoff starts a different session/account. An older SDK
-    // may never report its state, so the previous account is no longer evidence.
+    // A successful handoff starts a different session or account, and an older SDK may never report state, so the old account is no evidence.
     if (activity.kind === PROVIDER_HANDOFF_ACTIVITY_KIND) return null;
     if (activity.kind === FAST_MODE_STATE_ACTIVITY_KIND)
       return fastModeNoticeFromActivity(activity, translate);

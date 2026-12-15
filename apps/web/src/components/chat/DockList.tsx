@@ -20,7 +20,6 @@ export function DockListHeading({ label, count }: { label: string; count: number
   );
 }
 
-// A heading, the first `limit` rows, and the rest behind a "Show more" toggle.
 export function DockListCappedSection<Item>({
   label,
   items,

@@ -75,13 +75,11 @@ export const screenToWorld = (view: DesignViewport, x: number, y: number) => ({
 });
 
 export type DesignRenderContext = {
-  /** A displayable URL for a work-owned image, or null when the asset is missing. */
   assetUrl: (id: string) => string | null;
   fonts: ReadonlyMap<string, string>;
 };
 
-// Frames render inside Synara's own document, so anything that would reach outside the frame
-// (network, host variables, viewport units, pointer capture) is rewritten or dropped.
+// Frames render in Synara's own document, so network, host vars, viewport units and pointer capture are rewritten or dropped.
 const BLOCKED_PROPERTIES = new Set([
   "pointer-events",
   "cursor",
@@ -122,15 +120,12 @@ function rewriteValue(value: string, context: DesignRenderContext): string | nul
     return "none";
   });
   if (blocked) return null;
-  return (
-    withUrls
-      .replace(/(-?\d*\.?\d+)(?:d|s|l)?vh\b/g, "$1cqh")
-      .replace(/(-?\d*\.?\d+)(?:d|s|l)?vw\b/g, "$1cqw")
-      .replace(/(-?\d*\.?\d+)vmin\b/g, "$1cqmin")
-      .replace(/(-?\d*\.?\d+)vmax\b/g, "$1cqmax")
-      // Design variables never see (or override) Synara's own custom properties.
-      .replace(/var\(\s*--/g, `var(${CUSTOM_PREFIX}`)
-  );
+  return withUrls
+    .replace(/(-?\d*\.?\d+)(?:d|s|l)?vh\b/g, "$1cqh")
+    .replace(/(-?\d*\.?\d+)(?:d|s|l)?vw\b/g, "$1cqw")
+    .replace(/(-?\d*\.?\d+)vmin\b/g, "$1cqmin")
+    .replace(/(-?\d*\.?\d+)vmax\b/g, "$1cqmax")
+    .replace(/var\(\s*--/g, `var(${CUSTOM_PREFIX}`);
 }
 
 export function rewriteDesignFontFamily(
@@ -182,36 +177,19 @@ function applyStyle(element: DesignLayerElement, style: string, context: DesignR
 
 type ElementLayer = Extract<DesignLayer, { type: "element" }>;
 
-/**
- * Form controls a frame keeps disabled. Options are not: a disabled select already takes no
- * input, and a select whose options were all disabled would show no value.
- */
+/** Options are not kept disabled: a disabled select already takes no input, and one with all options disabled would show no value. */
 const DESIGN_CONTROL_TAGS = new Set(["input", "textarea", "select", "button"]);
-/**
- * On a form control that is disabled only because frames are static (not by the design): the
- * frame stylesheet gives it the browser's enabled colours instead of the greyed disabled ones.
- */
 export const DESIGN_INERT_CONTROL_ATTRIBUTE = "data-synara-inert";
-/**
- * Native selects and inputs the browser paints itself (a check, a radio dot, a slider, a colour well): disabled,
- * they would keep the greyed look whatever the stylesheet says. They stay enabled and are made
- * inert by the frame instead (see `guardInertControls`).
- */
+/** Disabled native-painted controls keep the greyed look whatever the stylesheet says, so they stay enabled and are made inert by the frame. */
 const NATIVE_PAINTED_INPUT_TYPES = new Set(["checkbox", "radio", "range", "color"]);
 const isNativePaintedControl = (node: ElementLayer) =>
   node.tag === "select" ||
   (node.tag === "input" &&
     NATIVE_PAINTED_INPUT_TYPES.has((node.attributes.type ?? "").trim().toLowerCase()));
 
-/** Native controls keep their platform paint while this guard prevents their default actions. */
 const GUARDED_CONTROL_SELECTOR = `:is(input,select)[${DESIGN_INERT_CONTROL_ATTRIBUTE}]:not(:disabled)`;
 
-/**
- * Keeps a frame's native controls inert: a press never focuses or drags them, a click never
- * opens or changes them, and focus that reaches them anyway is dropped. Capture listeners on the
- * frame root run before the control's own default action; the canvas's gestures still see
- * the press (the event is not stopped).
- */
+/** Capture listeners on the frame root run before the control's default action; the event is not stopped so canvas gestures see it. */
 function guardInertControls(root: HTMLElement) {
   const guarded = (event: Event) =>
     event.target instanceof Element && event.target.closest(GUARDED_CONTROL_SELECTOR) !== null;
@@ -229,14 +207,7 @@ function guardInertControls(root: HTMLElement) {
   );
 }
 
-/**
- * Writes one element layer's allowlisted attributes and sanitized inline style, replacing
- * whatever the element had. Every rendered element goes through here, live or exported.
- * `svg` is the layer ID of the inline SVG the element belongs to (null for HTML): its IDs and
- * `url(#id)` references are rendered in that SVG's own scope, and only the SVG itself carries
- * a layer ID, so the editor hits, selects and outlines the SVG as one layer. A styled range of
- * a rich text block (`range`) carries none either: the block is the layer.
- */
+/** Only the SVG carries a layer ID so the editor hits and selects it as one layer; its IDs and url(#id) refs are scoped to that SVG. */
 function writeElementLayer(
   element: DesignLayerElement,
   node: ElementLayer,
@@ -262,8 +233,7 @@ function writeElementLayer(
   }
   if (layerIds && !range && (svg === null || svg === node.id))
     attributes.set(DESIGN_LAYER_ATTRIBUTE, node.id);
-  // Static frames: controls never take focus or input, links never navigate. A control the
-  // design did not disable itself is marked, so the frame stylesheet draws it enabled.
+  // Static frames: controls never take focus and links never navigate; design-enabled controls are marked so they draw enabled.
   if (DESIGN_CONTROL_TAGS.has(node.tag)) {
     const designDisabled = attributes.has("disabled");
     if (!designDisabled) attributes.set(DESIGN_INERT_CONTROL_ATTRIBUTE, "");
@@ -286,7 +256,6 @@ function writeElementLayer(
     if (element.getAttribute(name) !== value) element.setAttribute(name, value);
   element.removeAttribute("style");
   applyStyle(element, style, context);
-  // Hidden in the layers panel: not painted and takes no space, in the editor and in exports.
   if (node.attributes["data-hidden"] === "true")
     element.style.setProperty("display", "none", "important");
 }
@@ -296,7 +265,6 @@ const sameAttributes = (a: ElementLayer["attributes"], b: ElementLayer["attribut
   return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key]);
 };
 
-/** Puts exactly `desired` under `parent`, in order, moving existing nodes instead of rebuilding. */
 function reconcileChildren(parent: Node, desired: readonly Node[]): boolean {
   let changed = false;
   let cursor = parent.firstChild;
@@ -320,35 +288,15 @@ function reconcileChildren(parent: Node, desired: readonly Node[]): boolean {
 
 export type DesignFrameRenderer = {
   readonly root: HTMLElement;
-  /**
-   * Brings the DOM to `frame`, keyed by layer ID: unchanged layers keep their nodes (and any
-   * live preview on them), changed ones are patched in place, others are created, moved or
-   * removed. `skipLayerId` (the layer being typed into) keeps its attributes and content
-   * until it is released. Returns whether anything changed.
-   */
   update: (
     frame: { layers: DesignLayerTree; style?: string | undefined },
     context: DesignRenderContext,
     options?: { skipLayerId?: string | null },
   ) => boolean;
-  /**
-   * The rendered element of a layer (an `SVGElement` for an inline SVG and its shapes), or null
-   * for text layers and unrendered layers.
-   */
   element: (layerId: string) => DesignLayerElement | null;
-  /**
-   * Rewrites one layer's element (the frame root for null) from the last model, dropping any
-   * live preview on it, as when a gesture is cancelled or its save is refused. The layer being
-   * typed into is left alone.
-   */
   restore: (layerId: string | null) => void;
 };
 
-/**
- * Builds DOM for a frame from its persisted layers. Only allowed tags and attributes are
- * created; there is no HTML parsing, so nothing in a design can become script or markup.
- * Inline SVG is built with `createElementNS` from the SVG subset only, inside an `svg` layer.
- */
 export function createDesignFrameRenderer(
   owner: Document,
   {
@@ -357,10 +305,6 @@ export function createDesignFrameRenderer(
   }: { layerIds?: boolean; root?: HTMLElement } = {},
 ): DesignFrameRenderer {
   guardInertControls(root);
-  /**
-   * `svg`: the inline SVG the layer was rendered in, so a move into another one rescopes it.
-   * `range`: rendered as a styled range of a rich text block (no layer ID of its own).
-   */
   type Entry = {
     node: DesignLayer;
     dom: DesignLayerElement | Text;
@@ -388,12 +332,6 @@ export function createDesignFrameRenderer(
       next.set(id, entry);
       if (entry.node.type === "element") entry.node.children.forEach(keep);
     };
-    /**
-     * `svg` is the inline SVG the layer sits in (null in HTML) and `parentTag` its parent's tag:
-     * SVG elements render only inside an `svg` layer, HTML only outside one, and text inside an
-     * SVG only in its title or description. `range`: the parent is a rich text block, so an
-     * element here is one of its styled ranges.
-     */
     const render = (
       id: string,
       depth: number,
@@ -435,7 +373,6 @@ export function createDesignFrameRenderer(
           ? owner.createElement(node.tag)
           : (owner.createElementNS(DESIGN_SVG_NAMESPACE, node.tag) as SVGElement));
       if (id === skipLayerId && reused) {
-        // Typing in progress: leave this layer and its content alone until it is released.
         next.set(id, { node: previous!.node, dom: element, svg: scope, range });
         if (previous!.node.type === "element") previous!.node.children.forEach(keep);
         return element;
@@ -519,9 +456,7 @@ export const DESIGN_FRAME_BASE_CSS = [
   ":host{all:initial;display:block;position:relative;overflow:clip;contain:strict;container-type:size;}",
   ":host>div{position:relative;width:100%;height:100%;overflow:hidden;box-sizing:border-box;background:#fff;color:#000;font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;font-size:16px;line-height:normal;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;}",
   "*,*::before,*::after{box-sizing:border-box;}",
-  // Form controls take the frame's font, as in most page stylesheets, instead of the browser's
-  // small control font. Controls stay disabled (static frames), but those the design did not
-  // disable are drawn with the enabled colours. Zero specificity: inline styles always win.
+  // Controls take the frame's font, not the small browser one; zero specificity so inline styles always win.
   ":where(button,input,select,textarea,optgroup,option){font:inherit;font-feature-settings:inherit;font-variation-settings:inherit;letter-spacing:inherit;}",
   `:where([${DESIGN_INERT_CONTROL_ATTRIBUTE}]):disabled{opacity:1;cursor:default;}`,
   `:where(button,input:is([type=button],[type=submit],[type=reset]))[${DESIGN_INERT_CONTROL_ATTRIBUTE}]:disabled{color:buttontext;background-color:buttonface;border-color:buttonborder;}`,
@@ -529,11 +464,9 @@ export const DESIGN_FRAME_BASE_CSS = [
   ":host>div *{-webkit-user-select:none;user-select:none;}",
   "[data-synara-editing],[data-synara-editing] *{-webkit-user-select:text!important;user-select:text!important;cursor:text;}",
   "[data-synara-editing]{outline:none;caret-color:currentColor;}",
-  // The range a text edit styles stays shown while the inspector has focus.
   "::highlight(synara-canvas-text){background-color:Highlight;}",
 ].join("");
 
-/** A one-off build (exports, previews): the same renderer, without keeping it. */
 export function buildDesignFrameRoot(
   owner: Document,
   frame: { layers: DesignLayerTree; style?: string | undefined },
@@ -553,7 +486,6 @@ export function attachDesignFrameRenderer(shadow: ShadowRoot): DesignFrameRender
   return renderer;
 }
 
-/** Static previews: rebuilt whole, since nothing in them is edited. */
 export function renderDesignFrame(
   shadow: ShadowRoot,
   frame: { layers: DesignLayerTree; style?: string | undefined },
@@ -571,7 +503,6 @@ export function base64ToBytes(data: string): Uint8Array<ArrayBuffer> {
   return bytes;
 }
 
-/** A blob's bytes as base64, as canvas RPCs carry images (chunked to stay under arg limits). */
 export async function blobToBase64(blob: Blob): Promise<string> {
   const bytes = new Uint8Array(await blob.arrayBuffer());
   let binary = "";
@@ -580,20 +511,14 @@ export async function blobToBase64(blob: Blob): Promise<string> {
   return btoa(binary);
 }
 
-/** An asset with its bytes as base64, as `canvas.getAsset` returns them. */
 export type LoadedCanvasAsset = CanvasAsset & { data: string };
 
 const assetUrls = new Map<
   string,
   { url: string; uses: number; revoke?: ReturnType<typeof setTimeout> | undefined }
 >();
-/** A released URL stays valid briefly, so a re-render that acquires it again keeps it. */
 const ASSET_URL_GRACE_MS = 5_000;
 
-/**
- * Live rendering uses blob URLs, shared between frames by content hash and revoked a moment
- * after the last user releases them.
- */
 export function acquireAssetUrl(asset: LoadedCanvasAsset): string {
   const existing = assetUrls.get(asset.sha256);
   if (existing) {
@@ -654,11 +579,9 @@ export function designFontMap(assets: readonly CanvasAsset[]): Map<string, strin
   return fonts;
 }
 
-/** The authored name an inspector or a measurement should show for a registered face. */
 export const authoredDesignFontName = (registered: string) =>
   authoredFontNames.get(registered.toLowerCase());
 
-/** Whether a font file is already registered in this document. */
 export const isDesignFontRegistered = (asset: CanvasAsset, registeredFamily: string) =>
   registeredFaces.has(`${registeredFamily}:${faceKey(asset)}`);
 
@@ -675,12 +598,8 @@ export function registerDesignFont(asset: LoadedCanvasAsset, registeredFamily: s
     });
     document.fonts.add(face);
     registeredFaces.add(key);
-    void face.load().catch(() => {
-      /* An invalid file falls back to the next family in the stack. */
-    });
-  } catch {
-    /* Unsupported descriptors fall back to the next family in the stack. */
-  }
+    void face.load().catch(() => {});
+  } catch {}
 }
 
 /** Inline data URLs for isolated SVG rasterization, where blob URLs and FontFace do not reach. */
@@ -729,8 +648,7 @@ export function buildDesignFrameExport(
   });
   root.setAttribute("data-synara-export-root", "");
   if (isolateLayerId !== undefined) {
-    // visibility inherits, but a visible descendant still paints inside a hidden ancestor, so
-    // the layer keeps its exact layout, inherited text styles and its own subtree.
+    // visibility inherits but a visible descendant still paints in a hidden ancestor, so the layer keeps its layout and styles.
     const target = [...root.querySelectorAll<HTMLElement>(`[${DESIGN_LAYER_ATTRIBUTE}]`)].find(
       (element) => element.getAttribute(DESIGN_LAYER_ATTRIBUTE) === isolateLayerId,
     );

@@ -33,18 +33,15 @@ import { useCanvasEditor, type CanvasEditorApi } from "./CanvasEditorContext";
 import type { SpacingHandle } from "./canvasGestures";
 import { isLayerLocked, layerLabel, parentSelection } from "./canvasSelection";
 
-/** Set on the viewport while a gesture runs: `pan`, `press`, `drag`, `resize`, `marquee`, `draw`. */
 export const CANVAS_GESTURE_ATTRIBUTE = "data-canvas-gesture";
 
 const HANDLE_CLASS_NAME =
   "pointer-events-auto absolute size-[7px] -translate-1/2 border border-(--canvas-accent) bg-white after:absolute after:-inset-1 after:content-['']";
 const SPACING_HANDLE_CLASS_NAME =
   "pointer-events-auto absolute size-[9px] -translate-1/2 rounded-full border border-(--canvas-accent) bg-white";
-/** A flex container needs this much room on screen before its spacing handles show. */
 const SPACING_HANDLE_MIN = 40;
 const EDGE_HANDLE_MIN = 24;
 const HIDDEN_IN_GESTURE = "[[data-canvas-gesture]_&]:hidden";
-/** A layer being dragged is not also outlined as hovered. */
 const HIDDEN_IN_DRAG = "[[data-canvas-gesture=drag]_&]:hidden";
 
 const X = "var(--canvas-x)";
@@ -78,10 +75,6 @@ const LIVE_PROPERTIES = [
   "--sel-dh",
 ];
 
-/**
- * A measured item. `rect` is its own box in world pixels; for a rotated layer that is the
- * unrotated box around the same centre, turned by `angle`, and `bounds` the box on screen.
- */
 type Measured = {
   key: string;
   rect: WorldRect;
@@ -95,18 +88,12 @@ type Geometry = {
   hover: WorldRect | null;
   parent: WorldRect | null;
   flexParent: WorldRect | null;
-  /** The other children of a selected flex container while one of them is hovered. */
   flexSiblings: { key: string; rect: WorldRect }[];
   spacing: SpacingHandleBox[];
-  /** The corner radius of each agent-active frame, so its outline follows it. */
   radii: Readonly<Record<string, string>>;
 };
 
 export type CanvasOverlayHandle = {
-  /**
-   * Shows a gesture's move or resize before it is saved: the boxes of `keys` shift by a world
-   * delta, and the single selection's box (handles and chip with it) also grows by `dw`/`dh`.
-   */
   preview: (change: {
     keys: ReadonlySet<string>;
     dx: number;
@@ -114,7 +101,6 @@ export type CanvasOverlayHandle = {
     dw?: number;
     dh?: number;
   }) => void;
-  /** The gesture ended: measure again; the preview stays until that measurement shows. */
   settle: () => void;
 };
 
@@ -151,7 +137,6 @@ export const CanvasOverlay = memo(function CanvasOverlay({
     radii: {},
   });
 
-  // Boxes are measured in world pixels, so the camera moving never needs a new measurement.
   useLayoutEffect(() => {
     const id = requestAnimationFrame(() => {
       const element = root.current;
@@ -193,8 +178,6 @@ export const CanvasOverlay = memo(function CanvasOverlay({
         const box = measure(item);
         return box ? [box] : [];
       });
-      // Flex layouts show their structure: a selected layer's flex parent, and while a child of
-      // a selected flex container is hovered, that child's siblings.
       const isFlex = (item: CanvasSelectionItem | null): item is CanvasSelectionItem => {
         const node = item?.kind === "layer" ? editor.elementFor(item) : null;
         return node !== null && getComputedStyle(node).display.includes("flex");
@@ -241,8 +224,6 @@ export const CanvasOverlay = memo(function CanvasOverlay({
       });
     });
     return () => cancelAnimationFrame(id);
-    // `page` and `domVersion` signal new layers and re-rendered DOM; the editor's functions
-    // are stable.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     altHeld,
@@ -261,7 +242,6 @@ export const CanvasOverlay = memo(function CanvasOverlay({
   const single = geometry.selection.length === 1 ? geometry.selection[0]! : null;
   const singleIndex =
     single?.item.kind === "layer" ? editor.layers(single.item.frameId) : undefined;
-  // The badge: the selection's W × H, each led by its sizing mode when it is not fixed.
   const { t } = useTranslation();
   const singleModes = useMemo(() => {
     if (single?.item.kind !== "layer") return null;
@@ -269,7 +249,6 @@ export const CanvasOverlay = memo(function CanvasOverlay({
     return target
       ? { width: sizingModeOf(target, "width"), height: sizingModeOf(target, "height") }
       : null;
-    // `domVersion` is the signal for a changed layout.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [single?.key, domVersion]);
   const sizingNames = useMemo(
@@ -351,7 +330,6 @@ export const CanvasOverlay = memo(function CanvasOverlay({
 
   const hoverTarget = panelHover ?? hover;
   const hoverIndex = hoverTarget?.kind === "layer" ? editor.layers(hoverTarget.frameId) : undefined;
-  // Measured at the zoom it is drawn with, so lines shorter than half a screen pixel drop out.
   const zoom = viewport.zoom;
   const measureTarget =
     altHeld && single && !editingText && tool === "move"
@@ -476,7 +454,6 @@ export const CanvasOverlay = memo(function CanvasOverlay({
               <>
                 {(["n", "s", "e", "w"] as const).map((side) => {
                   const horizontal = side === "n" || side === "s";
-                  // Small layers keep their middle for dragging; only the corners resize them.
                   if (
                     (horizontal ? single.rect.height : single.rect.width) * zoom <
                     EDGE_HANDLE_MIN
@@ -486,7 +463,6 @@ export const CanvasOverlay = memo(function CanvasOverlay({
                     side === "w" ? SEL.l : side === "e" ? `(${SEL.l} + ${SEL.w})` : null;
                   const edgeY =
                     side === "n" ? SEL.t : side === "s" ? `(${SEL.t} + ${SEL.h})` : null;
-                  // The edges are invisible hit zones; only the corners are drawn.
                   return (
                     <div
                       key={side}

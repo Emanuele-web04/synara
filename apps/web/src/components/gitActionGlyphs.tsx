@@ -9,8 +9,7 @@ import {
 } from "~/lib/icons";
 import type { GitGlyphName } from "./GitActionsControl.logic";
 
-// Central icons render as masked spans (not <svg>), so size them explicitly here
-// rather than relying on parent `[&>svg]` selectors.
+// Central icons render as masked spans, not svg, so size them explicitly instead of relying on `[&>svg]`.
 export const GIT_ACTION_ICON_CLASS = "size-3.5";
 
 const GIT_ACTION_GLYPH: Record<GitGlyphName, LucideIcon> = {

@@ -31,18 +31,14 @@ const HTTP_URL = /^https?:\/\//i;
 const LOCAL_PATH = /^(?:file:\/\/|~?\/|\.{1,2}\/|[A-Za-z]:[\\/])/;
 const IMAGE_FILE = /\.(?:png|jpe?g|gif|webp|avif|svg)$/i;
 
-/** A local link target without its scheme, `#L12` anchor or `:12:3` position. */
 function cleanPath(target: string): string {
   let path = target.replace(/^file:\/\//i, "");
   try {
     path = decodeURI(path);
-  } catch {
-    // Keep the raw path when it is not valid percent-encoding.
-  }
+  } catch {}
   return path.replace(/#.*$/, "").replace(/(?::\d+){1,2}$/, "");
 }
 
-/** A URL's path, or "" when it does not parse. */
 function urlPath(url: string): string {
   try {
     return new URL(url).pathname;
@@ -109,7 +105,6 @@ function itemsOfMessage(message: LibraryMessage): LibraryItem[] {
   }
 
   const text = message.text ?? "";
-  // Markdown links first; their spans are blanked so the bare-URL pass does not count them twice.
   const rest = text.replace(MARKDOWN_LINK, (whole, bang: string, label: string, target: string) => {
     if (HTTP_URL.test(target)) {
       const url = normalizeComposerLinkUrl(target);
@@ -177,10 +172,6 @@ export interface TimeGroup<Item> {
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 
-/**
- * "This week" (the last seven days) and "Older", each sorted by `order`; with "oldest" the
- * older group comes first. Empty groups are left out.
- */
 export function groupByTime<Item extends { readonly at: string }>(
   items: readonly Item[],
   nowMs: number,
@@ -225,7 +216,6 @@ export type ActivityItem =
       readonly run: AutomationRun;
     };
 
-/** Runs that have not started, or were skipped, are not something the mate did. */
 const QUIET_RUN_STATES: ReadonlySet<AutomationRun["status"]> = new Set(["pending", "skipped"]);
 
 export function mateActivity(input: {

@@ -41,13 +41,11 @@ export function ImportStep(props: {
     onBusyChange: props.onBusyChange,
     onFinished: () => void props.scan.rescan(),
   });
-  // Frozen at the first import so a rescan does not reshuffle what was just imported.
   const [batch, setBatch] = useState<readonly ProjectImportProject[] | null>(null);
 
   const result = props.scan.result;
   const projects = result?.projects ?? [];
   const sources = (result?.sources ?? []).filter((source) => source.enabled);
-  // Tiles only for the stores that hold something (or could not be read).
   const sourceTiles = sources.filter((source) => source.sessionCount > 0 || source.error);
   const scope: ProjectImportScope = {
     sources: new Set(sources.map((source) => source.providerInstanceId)),

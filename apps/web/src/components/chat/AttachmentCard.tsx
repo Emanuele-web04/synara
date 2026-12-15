@@ -4,10 +4,6 @@ import { cn } from "~/lib/utils";
 import { AttachmentRemoveButton } from "./AttachmentRemoveButton";
 import { useTranslation } from "~/i18n";
 
-// One geometry for every non-image attachment above the composer and in the transcript
-// (files, pasted text, pull-request context, canvas selections): same height, width, icon
-// tile, glyph size, type and remove button, so cards placed side by side never read as
-// different kinds of thing. Callers pass only the glyph; the tile sizes it.
 const ATTACHMENT_CARD_SHELL_CLASS_NAME = "h-14 w-60 max-w-full gap-2.5 rounded-xl py-2 pl-2";
 const ATTACHMENT_CARD_SHELL_WITH_REMOVE_CLASS_NAME = "pr-8";
 const ATTACHMENT_CARD_SHELL_WITHOUT_REMOVE_CLASS_NAME = "pr-3";
@@ -16,15 +12,12 @@ const ATTACHMENT_CARD_TILE_CLASS_NAME = "size-10 rounded-lg [&>svg]:size-5";
 interface AttachmentCardOwnProps {
   icon: ReactNode;
   title: ReactNode;
-  /** Optional secondary line (type label, byte count, inline action). */
   subtitle?: ReactNode;
   onRemove?: (() => void) | undefined;
-  /** Accessible label for the remove button, e.g. `Remove invoice.pdf`. */
   removeLabel?: string;
 }
 
-// Spreads remaining span props/ref onto the root so the card works as a Base UI
-// tooltip trigger (which merges hover/aria props + ref onto the rendered element).
+// Spreads rest props and ref onto the root so the card works as a Base UI tooltip trigger.
 type AttachmentCardProps = AttachmentCardOwnProps &
   Omit<ComponentPropsWithoutRef<"span">, keyof AttachmentCardOwnProps | "title">;
 

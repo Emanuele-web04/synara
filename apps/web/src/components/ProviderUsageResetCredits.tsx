@@ -66,12 +66,9 @@ export function ProviderUsageResetCredits({
   const consumeMutation = useMutation({
     mutationFn: consumeCodexResetCredit,
     onSuccess: (result, attempt) => {
-      // Every recognized outcome completes the attempt, even if the subsequent usage read fails.
       try {
         finishCodexResetAttempt(attempt);
-      } catch {
-        /* Retaining the same key remains safe. */
-      }
+      } catch {}
       const messages: Record<CodexResetCreditOutcome, string> = {
         reset: "Codex limits reset.",
         nothingToReset: "Codex limits do not need a reset right now.",

@@ -2,8 +2,7 @@ import type { ThreadId } from "@synara/contracts";
 
 type ReminderStorage = Pick<Storage, "getItem" | "setItem">;
 
-/** Same-origin receipts survive reloads; each thread owns its own key so tabs
- * cannot overwrite receipts for other threads with a stale whole-map write. */
+/** Each thread owns its own key so tabs cannot overwrite other threads' receipts with a stale whole-map write. */
 export function claimSnoozeReminder(
   threadId: ThreadId,
   reminderAt: string,
@@ -19,8 +18,6 @@ export function claimSnoozeReminder(
     )
       return false;
     storage.setItem(key, reminderAt);
-  } catch {
-    // The runtime also deduplicates in memory when browser storage is blocked.
-  }
+  } catch {}
   return true;
 }

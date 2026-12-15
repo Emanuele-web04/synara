@@ -1,7 +1,6 @@
 import { quotedMessageIndex, splitReply } from "~/lib/replyQuote";
 import type { MateThreadRow } from "~/mates/mateThread.logic";
 
-/** One to three emoji and nothing else (spaces aside). */
 const LONE_EMOJI =
   /^(?:\p{Extended_Pictographic}(?:️|\p{Emoji_Modifier}|‍\p{Extended_Pictographic}️?)*\s*){1,3}$/u;
 
@@ -12,8 +11,6 @@ export function loneEmoji(text: string): readonly string[] | null {
   return segments.map((part) => part.segment).filter((part) => part.trim());
 }
 
-/** A user message that replies: the quote, who wrote the quoted message (null: not found) and
- * its id, and the user's own words. */
 export interface ReplyView {
   readonly quote: string;
   readonly body: string;
@@ -24,7 +21,6 @@ export interface ReplyView {
 export interface MessageExtras {
   readonly replies: ReadonlyMap<string, ReplyView>;
   readonly mateReactions: ReadonlyMap<string, readonly string[]>;
-  /** The mate's emoji-only replies, drawn as reactions instead of rows (their row keys). */
   readonly reactionRowKeys: ReadonlySet<string>;
 }
 

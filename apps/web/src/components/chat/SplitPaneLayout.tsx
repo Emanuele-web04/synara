@@ -126,10 +126,7 @@ function paneRectStyle(rect: PaneRect): CSSProperties {
   };
 }
 
-// Every leaf is a sibling keyed by its pane id and placed by absolute box, so adding, moving,
-// or closing a pane keeps the others mounted; nesting the tree would change their parent and
-// remount their chats (see layoutSplitPanes). Each split node gets a frame over its own box
-// that holds the divider, which reads that frame to turn a drag into a ratio.
+// Leaves are keyed siblings placed by absolute box, so moving or closing a pane never remounts the others' chats (see layoutSplitPanes).
 export function SplitPaneLayout(props: {
   pane: Pane;
   renderLeaf: (input: { leaf: LeafPane }) => ReactNode;
@@ -139,7 +136,6 @@ export function SplitPaneLayout(props: {
     null,
   );
   const committedLayout = useMemo(() => layoutSplitPanes(props.pane), [props.pane]);
-  // Keep chat content stable while only its containing boxes resize.
   const renderLeaf = props.renderLeaf;
   const contentByPaneId = useMemo(
     () => new Map(committedLayout.leaves.map(({ leaf }) => [leaf.id, renderLeaf({ leaf })])),
@@ -160,7 +156,6 @@ export function SplitPaneLayout(props: {
           className="absolute flex min-h-0 min-w-0 overflow-hidden"
           style={{
             ...paneRectStyle(rect),
-            // A leading edge inside the surface is a divider's line; leave it that pixel.
             paddingLeft: rect.left > 0 ? 1 : 0,
             paddingTop: rect.top > 0 ? 1 : 0,
           }}

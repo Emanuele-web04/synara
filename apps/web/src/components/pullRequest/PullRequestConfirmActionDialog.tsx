@@ -80,7 +80,6 @@ export function PullRequestConfirmActionDialog({
   onConfirm,
   onDismiss,
 }: {
-  /** The action awaiting confirmation; null keeps the dialog closed. */
   action: PullRequestConfirmAction | null;
   number: number;
   baseBranch?: string | null;
@@ -92,8 +91,6 @@ export function PullRequestConfirmActionDialog({
 }) {
   const { t } = useTranslation();
 
-  // Keep rendering the last action while the dialog animates out, so the copy does not
-  // flip to another action's text once the owner resets `action` to null.
   const [shownAction, setShownAction] = useState(action);
   if (
     action !== null &&

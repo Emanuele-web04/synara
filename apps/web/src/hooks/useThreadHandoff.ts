@@ -27,8 +27,6 @@ import { useStore } from "../store";
 import { getThreadFromState } from "../threadDerivation";
 import { type Thread } from "../types";
 
-// Provider startup (CLI spawn, auth, MCP) can take a while; past this the
-// caller keeps the user's message and reports the handoff as still starting.
 const PROVIDER_HANDOFF_OUTCOME_TIMEOUT_MS = 120_000;
 
 function waitForProviderHandoffOutcome(
@@ -123,17 +121,10 @@ export function useThreadHandoff() {
     return { api, modelSelection };
   };
 
-  // Keeps the thread (id, transcript, project, worktree) and switches who runs
-  // its next turn. The server starts the target session, records the handoff in
-  // the timeline, and restores the source selection if the target cannot start.
-  // Resolves once the target is up; throws when it failed or is still starting,
-  // so a caller holding a message keeps it.
   const continueThreadHandoff = async (
     thread: Thread,
     targetProvider: ProviderKind,
     targetProviderInstanceId?: ProviderInstanceId,
-    // The model picked in the composer; the header menu leaves it to the
-    // same default the new-thread handoff uses.
     explicitModelSelection?: ModelSelection,
     options?: { readonly stopBackgroundTasks?: boolean },
   ): Promise<void> => {

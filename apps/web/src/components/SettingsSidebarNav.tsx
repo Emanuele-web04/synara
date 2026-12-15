@@ -36,7 +36,6 @@ import {
 } from "../settingsSidebarNavStyles";
 import { useTranslation } from "~/i18n";
 
-// Cap the result list so a broad query stays a quick scan rather than a wall of rows.
 const SETTINGS_SEARCH_RESULTS_LIMIT = 12;
 
 const SETTINGS_SECTION_ICON_BY_ID = new Map<SettingsSectionId, string>(
@@ -83,7 +82,6 @@ export function SettingsSidebarNav(props: {
   activeSection: SettingsSectionId;
   onSelectSection: (section: SettingsSectionId, options?: { target?: string }) => void;
   searchContext?: SettingsSearchContext | undefined;
-  /** Accounts that are enabled but not signed in; badges the pinned Accounts row. */
   accountsNeedingSignIn?: number | undefined;
 }) {
   const { t } = useTranslation();

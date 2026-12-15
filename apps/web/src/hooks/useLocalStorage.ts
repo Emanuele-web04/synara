@@ -19,8 +19,6 @@ const isomorphicLocalStorage: Storage =
         };
       })();
 
-// Reuse the JSON schema (and Effect's compiled parser) across subscribers. This caches
-// schema machinery only; `getLocalStorageItem` fetches and validates on every call.
 const jsonSchemasByCodec = new WeakMap<Schema.Top, Schema.Codec<unknown, string>>();
 
 function getJsonSchema<T, E>(schema: Schema.Codec<T, E>): Schema.Codec<T, string> {
@@ -67,11 +65,7 @@ function dispatchLocalStorageChange(key: string) {
   );
 }
 
-// The hook's subscribers of one key share the decode of its current raw string. A write
-// notifies every subscriber, and each used to parse and schema-validate the same string
-// again (app settings: a large schema, dozens of subscribers, one write per subscriber at
-// startup). The raw string is still fetched on every read, so the entry can never be stale;
-// an unchanged string also returns the same object, which lets React skip the re-render.
+// Subscribers of one key share the decode of its raw string so a write does not make each re-parse and re-validate it.
 const decodedSubscriberValueByKey = new Map<
   string,
   { raw: string; schema: Schema.Top; value: unknown }
@@ -91,13 +85,7 @@ function getSubscriberLocalStorageItem<T, E>(key: string, schema: Schema.Codec<T
   return value;
 }
 
-/**
- * The one place that reads a key and survives a corrupt or undecodable entry.
- *
- * All three read sites below (initial state, key change, cross-tab sync) need exactly this, and it
- * lives at module scope on purpose: React Compiler cannot lower a `??` inside a `try` block, so an
- * inlined copy would make the whole hook — which most of the app calls — skip compilation.
- */
+/** Module scope: React Compiler cannot lower ?? inside a try, so an inlined copy would make the whole hook skip compilation. */
 function readLocalStorageItemOrFallback<T, E>(
   key: string,
   fallback: T,
@@ -125,16 +113,12 @@ function persistLocalStorageValue<T, E>(
     } else {
       const raw = encode(schema, valueToStore);
       if (isomorphicLocalStorage.getItem(key) === raw) {
-        // Storage already holds exactly this (a normalization that changed nothing), so
-        // there is nothing to persist. Settle on the shared decoded value, which is what
-        // the notification syncs this subscriber to anyway. Still notify: a subscriber left
-        // stale by a write that bypassed the hook catches up, and in-sync ones bail out.
+        // Nothing to persist, but still notify so a subscriber left stale by a write that bypassed the hook catches up.
         queueMicrotask(() => dispatchLocalStorageChange(key));
         return getSubscriberLocalStorageItem(key, schema) ?? valueToStore;
       }
       isomorphicLocalStorage.setItem(key, raw);
     }
-    // Dispatch event after state update completes to avoid nested state updates
     queueMicrotask(() => dispatchLocalStorageChange(key));
   } catch (error) {
     console.error("[LOCALSTORAGE] Error:", error);

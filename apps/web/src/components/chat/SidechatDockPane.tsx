@@ -32,7 +32,6 @@ export function SidechatDockPane({
 }: {
   pane: RightDockPane;
   runtimeMode: DockPaneRuntimeMode;
-  /** Whether the embedded thread has reached the shell projection yet. */
   threadExists: boolean;
   isFocusedPane?: boolean;
 }) {
@@ -68,11 +67,6 @@ export function SidechatDockPane({
   );
 }
 
-/**
- * Closes side chat panes whose thread no longer exists (deleted, or never synced). A pane
- * created moments ago stays while its creation is still syncing, and a restored pane gets one
- * bounded grace window before it is removed.
- */
 export function useSidechatDockPanePruning(input: {
   hostId: RightDockHostId;
   dockState: RightDockThreadState;

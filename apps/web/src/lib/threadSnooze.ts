@@ -54,17 +54,12 @@ export function toDateTimeLocalValue(date: Date): string {
   )}:${pad(date.getMinutes())}`;
 }
 
-/** Parses a datetime-local value; null unless it is a valid time in the future. */
 export function parseFutureDateTimeLocalValue(value: string, nowMs: number): Date | null {
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(value)) return null;
   const date = new Date(value);
   return Number.isNaN(date.getTime()) || date.getTime() <= nowMs ? null : date;
 }
 
-/**
- * Schedules (or with null, cancels) a snooze. Resolves false after showing an
- * error toast; the projection stays the source of truth for visibility.
- */
 export function dispatchThreadSnoozedUntil(
   threadId: ThreadId,
   snoozedUntil: string | null,

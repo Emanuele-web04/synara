@@ -22,23 +22,16 @@ import { Popover, PopoverPopup, PopoverTrigger } from "./ui/popover";
 import { useTranslation } from "~/i18n";
 
 export interface EditProjectValue {
-  /** Empty clears the local name, so the project shows its folder name again. */
   readonly name: string;
   readonly appearance: ProjectAppearance | null;
-  /** Extra source folders after the primary one; present only when the dialog edits them. */
   readonly additionalFolders?: ReadonlyArray<string>;
 }
 
 export interface EditProjectDialogProps {
   open: boolean;
   cwd: string;
-  /** Placeholder for the name field: what the project is called with no local name. */
   folderName: string;
   initialValue: EditProjectValue;
-  /**
-   * Shows the source folders (primary first, then `initialValue.additionalFolders`) so
-   * folders can be added or removed. Only ordinary projects span several folders.
-   */
   editFolders?: boolean;
   onOpenChange: (open: boolean) => void;
   onSave: (value: EditProjectValue) => void | Promise<void>;
@@ -61,8 +54,7 @@ export function EditProjectDialog({
         <DialogHeader>
           <DialogTitle>{t("workspace:editProject")}</DialogTitle>
         </DialogHeader>
-        {/* Field state lives below DialogPopup, which unmounts its children after the close
-            transition, so each open seeds a fresh draft from initialValue. */}
+        {/* Field state lives below DialogPopup, which unmounts children after the close transition, so each open seeds a fresh draft. */}
         <EditProjectForm
           cwd={cwd}
           folderName={folderName}
@@ -153,10 +145,7 @@ function EditProjectForm({
   return (
     <>
       <DialogPanel>
-        {/* The popup is a sibling of the form, not a child of the field: React bubbles
-            portal events through the component tree, so inside InputGroupAddon every click
-            on the picker's empty space reached the addon's handler and pulled focus into
-            the name input. */}
+        {/* Popup is a sibling of the form: portal events bubble through the React tree, so inside the addon its clicks pulled focus to the input. */}
         <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
           <form
             onSubmit={(event) => {
@@ -165,8 +154,6 @@ function EditProjectForm({
             }}
           >
             <InputGroup className={PROJECT_DIALOG_FIELD_CONTROL_CLASS_NAME}>
-              {/* Rounded and clipped like the field: the button's hover / open fill would otherwise
-                square off past the field's corners. */}
               <InputGroupAddon className="w-10 self-stretch overflow-hidden rounded-s-[inherit] border-e border-border ps-0 has-[>button]:ms-0">
                 <PopoverTrigger
                   render={
@@ -196,8 +183,7 @@ function EditProjectForm({
             side="bottom"
             sideOffset={8}
             initialFocus={searchInputRef}
-            // Opaque like the dialog it opens over: the frosted default lets the
-            // dialog's own buttons show through the grid.
+            // Opaque like the dialog it opens over: the frosted default lets the dialog's buttons show through.
             className="w-[22.5rem] bg-popover"
           >
             <ProjectAppearancePicker

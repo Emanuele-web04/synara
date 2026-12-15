@@ -1,13 +1,5 @@
 const SAFE_TOKEN_PATTERN = /^[A-Za-z0-9_@%+=:,./-]+$/;
 
-/**
- * Quote a value so it can be passed as a single argument to a POSIX shell.
- *
- * Strings that already consist of only "safe" characters are returned unchanged
- * to keep the visible terminal output readable; everything else is wrapped in
- * single quotes, with embedded single quotes escaped via the standard
- * `'\''` close-quote/escape/open-quote sequence.
- */
 export function quotePosixShellArgument(value: string): string {
   if (value.length === 0) {
     return "''";

@@ -159,8 +159,6 @@ export default function MonacoEditorSurface(props: SurfaceProps) {
   const [serviceNotice, setServiceNotice] = useState<string | null>(null);
   const [problems, setProblems] = useState({ errors: 0, warnings: 0 });
   const [picker, setPickerState] = useState<PickerState | null>(null);
-  // Mirrors `picker` synchronously so a running command can tell whether it
-  // replaced the picker before React has rendered the replacement.
   const pickerRef = useRef<PickerState | null>(null);
   const setPicker = (next: PickerState | null) => {
     pickerRef.current = next;
@@ -172,28 +170,23 @@ export default function MonacoEditorSurface(props: SurfaceProps) {
   const [rename, setRename] = useState<{ word: string; offset: number; version: number } | null>(
     null,
   );
-  // The viewport before the go-to-line picker started previewing lines; restored on cancel.
   const gotoLineOrigin = useRef<monaco.editor.ICodeEditorViewState | null>(null);
   const [debugLaunch, setDebugLaunch] = useState<"launch" | "attach" | null>(null);
 
   function report(error: unknown) {
     const message = error instanceof Error ? error.message : t("workspace:editorActionFailed");
     const entry = controllerRef.current?.entry;
-    // Before the engine mounts there is no entry to carry the status; show it directly.
     if (entry) setEditorServiceStatus(entry, message);
     else setServiceNotice(message);
   }
   function focusEditor() {
     queueMicrotask(() => controllerRef.current?.editor.focus());
   }
-  // Engine widgets (peek, quick-fix menu, marker navigation) anchor to the
-  // focused editor and close on blur, so the picker closes and hands focus back
-  // before the action runs.
+  // Engine widgets anchor to the focused editor and close on blur, so the picker closes and hands focus back before the action runs.
   async function engineAction(id: string) {
     if (pickerRef.current) {
       setPicker(null);
-      // The dialog hands focus back when its exit transition ends; a widget
-      // opened before that would lose focus and dismiss itself.
+      // The dialog hands focus back when its exit transition ends; a widget opened before that would lose focus and dismiss itself.
       const deadline = Date.now() + 1_000;
       while (document.querySelector('[data-slot="command-dialog-popup"]') && Date.now() < deadline)
         await new Promise((resolve) => setTimeout(resolve, 16));
@@ -211,7 +204,6 @@ export default function MonacoEditorSurface(props: SurfaceProps) {
     if (action) await action.run();
     else editor.trigger("synara", id, undefined);
   }
-  // Handlers call the render's own functions; effects reach the latest through effect events.
   const openFileNow = (relativePath: string, beforeOpen: () => void) =>
     opener?.openFile(relativePath, beforeOpen) ?? false;
   const openFile = useEffectEvent(openFileNow);
@@ -642,9 +634,7 @@ export default function MonacoEditorSurface(props: SurfaceProps) {
               editor.setPosition(position);
             showContextMenu({ x: event.event.posx, y: event.event.posy });
           }),
-          // Ctrl/Cmd-click definitions: same file reveals in place, other
-          // workspace files open through Synara's file opener. Claim every
-          // workspace URI so the engine never swaps this surface's model.
+          // Claim every workspace URI so the engine never swaps this surface's model on Ctrl/Cmd-click.
           monaco.editor.registerEditorOpener({
             openCodeEditor(source, resource, selection) {
               const sourceNode = source.getDomNode();
@@ -706,12 +696,9 @@ export default function MonacoEditorSurface(props: SurfaceProps) {
       if (controllerRef.current === active) controllerRef.current = null;
       setController(null);
     };
-    // The engine is rebuilt only for another document or surface kind.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [client, cwd, props.fileName, diff]);
 
-  // Controlled standalone callers (no session) still support reload; bound
-  // sessions synchronize their model themselves.
   useEffect(() => {
     if (!controller) return;
     const { entry, original, instance } = controller;
@@ -736,7 +723,6 @@ export default function MonacoEditorSurface(props: SurfaceProps) {
     props.fileName,
   ]);
 
-  // Theme and typography follow Synara's settings, not an engine theme switch.
   useEffect(() => {
     const container = containerRef.current;
     if (!controller || !container) return;
@@ -894,8 +880,6 @@ export default function MonacoEditorSurface(props: SurfaceProps) {
     };
   }, [controller]);
 
-  // The problems strip counts every marker on the document: the compiler's and
-  // the JSON/CSS/HTML workers' alike.
   useEffect(() => {
     if (!controller) return;
     const { entry } = controller;
@@ -919,7 +903,6 @@ export default function MonacoEditorSurface(props: SurfaceProps) {
     };
   }, [controller]);
 
-  // Go to line previews the typed line like the engine's own picker would; Escape restores.
   useEffect(() => {
     if (picker?.mode !== "gotoLine" || !controller) return;
     const { editor, entry } = controller;
@@ -969,10 +952,7 @@ export default function MonacoEditorSurface(props: SurfaceProps) {
     };
   }, [picker?.mode, query, controller]);
 
-  // A chosen row runs with the picker still open: closing it first and letting
-  // the command reopen it with results made the first close's transition end
-  // dismiss the results list. The picker closes only when the command did not
-  // replace it.
+  // A chosen row runs with the picker still open: closing first let the first close's transition end dismiss the reopened results list.
   const choose = (row: EditorActionRow) => {
     const chosen = pickerRef.current;
     setRunning(true);

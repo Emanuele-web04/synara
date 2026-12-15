@@ -10,10 +10,6 @@ import {
 import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
 import { cn } from "~/lib/utils";
 
-/**
- * Popup shell shared by the git dialogs: same width, no close button, and ⌘/Ctrl+↵
- * runs the dialog's primary action.
- */
 export function GitDialogShell({
   open,
   onOpenChange,
@@ -52,7 +48,6 @@ export function GitDialogHeading({
   eyebrow: ReactNode;
   eyebrowTrailing?: ReactNode;
   subject: string;
-  /** Marks a subject the dialog will derive rather than one that already exists. */
   subjectMuted?: boolean;
 }) {
   return (
@@ -96,7 +91,6 @@ export function GitDialogActionRow({
 }: {
   highlighted?: boolean;
   disabled?: boolean;
-  /** Shown as a hover tooltip while the row is disabled. */
   disabledReason?: string | null;
   onClick: () => void;
   icon: ReactNode;

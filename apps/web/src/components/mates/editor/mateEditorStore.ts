@@ -1,11 +1,6 @@
 import { ProjectId } from "@synara/contracts";
 import { create } from "zustand";
 
-/**
- * `create.template`: a template name ("Frontend"), "crew" for the three-mate crew, or null for
- * the template picker. `create.startAt`: "mate" when step one already picked this computer
- * (on another computer's page), so the New mate steps go on from the Mate step. `edit.mateId`: the mate (its Hub project id).
- */
 export type MateEditorTarget =
   | {
       readonly mode: "create";
@@ -19,7 +14,6 @@ interface MateEditorState {
   /** Kept after `close()` so the sheet keeps its content while it animates out. */
   readonly target: MateEditorTarget | null;
   readonly session: number;
-  /** A save or remove is in flight: Escape and the backdrop do not close the sheet. */
   readonly busy: boolean;
   readonly openCreate: (options?: {
     readonly template?: string;

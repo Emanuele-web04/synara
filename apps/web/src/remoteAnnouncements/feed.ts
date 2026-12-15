@@ -1,6 +1,5 @@
 import { compareVersions } from "~/whatsNew/logic";
 
-// A public, operator-controlled file. No account credentials or app data are sent.
 export const ANNOUNCEMENT_FEED_URL =
   "https://raw.githubusercontent.com/Emanuele-web04/synara/main/announcements/desktop.json";
 const MAX_FEED_BYTES = 16_384;

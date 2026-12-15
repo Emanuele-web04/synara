@@ -71,17 +71,6 @@ export function transformWorkerCount(
   return Math.max(0, Math.min(cores - 1, 8));
 }
 
-/**
- * Replaces `plugin.transform.handler` with one that runs the same plugin's
- * handler on a pool of worker threads.
- *
- * Each worker builds its own instance of the plugin from the same definition
- * and calls its unmodified handler, so a module compiles to the same output as
- * on the main thread; only which thread does the work changes. Nothing is
- * retried or skipped: a compile error is reported through the bundler exactly
- * once, and a worker that crashes or exits fails every transform it was given
- * and every later one. Workers start on the first transform.
- */
 export function withParallelTransform<T extends { readonly name: string; transform?: unknown }>(
   plugin: T,
   options: { readonly workers: number; readonly createWorker: () => TransformWorker },
@@ -201,12 +190,10 @@ export function withParallelTransform<T extends { readonly name: string; transfo
     throw new Error(`Transform worker crashed on ${id}: ${reply.message}`);
   };
 
-  // The plugin mutates `transform.filter` on this same object after the config
-  // resolves, so replace the handler in place instead of copying the hook.
+  // The plugin mutates `transform.filter` on this object after config resolves, so replace the handler in place.
   hook.handler = parallelHandler;
   return Object.assign(plugin, {
     async buildStart() {
-      // Vite closes each watch output before it starts the next build.
       if (poolFailure === bundleClosed) {
         await termination;
         poolFailure = undefined;

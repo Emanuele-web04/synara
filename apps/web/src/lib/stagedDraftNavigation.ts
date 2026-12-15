@@ -1,8 +1,3 @@
-/**
- * Repeated clicks and shortcuts within this window join the attempt already in flight. A
- * navigation that has not settled by then is treated as lost, so a later "New thread" starts
- * a fresh attempt instead of waiting on it until the page reloads.
- */
 export const DRAFT_NAVIGATION_COALESCE_WINDOW_MS = 5_000;
 
 const inFlightDraftNavigationBySlot = new Map<
@@ -27,7 +22,6 @@ export function runDraftNavigationOnce<T>(
     return existing.operation as Promise<T>;
   }
 
-  // A retry owns the slot even after it settles; an older preparation must not navigate later.
   existing?.controller.abort();
   const controller = new AbortController();
   const operation = Promise.resolve().then(() => run(controller.signal));
@@ -41,10 +35,6 @@ export function runDraftNavigationOnce<T>(
   return operation;
 }
 
-/**
- * Keeps the previous routed draft alive while the destination loads. A superseding navigation
- * rolls the staged draft back without treating the user's newer navigation as an error.
- */
 export async function stageDraftNavigation(input: {
   readonly signal?: AbortSignal | undefined;
   readonly stage: () => void;

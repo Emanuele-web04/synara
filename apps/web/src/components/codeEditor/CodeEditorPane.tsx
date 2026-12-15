@@ -53,11 +53,6 @@ class EditorSurfaceErrorBoundary extends Component<
   }
 }
 
-/**
- * Keeps a draft editable when the engine chunk fails to load (offline, a stale
- * build). Retry flushes all native editor buffers before reloading the page:
- * recreating React.lazy alone cannot clear a browser's failed module import.
- */
 export function EditorSurfaceBoundary(props: {
   children: (Surface: EditorSurfaceComponent) => ReactNode;
   fallback: (retry: () => void) => ReactNode;

@@ -1,15 +1,9 @@
 import type { ProjectDevServer, ProjectId } from "@synara/contracts";
 
-/**
- * A tracked dev server as projected from the server. This mirrors the
- * `ProjectDevServer` contract exactly — the client no longer owns thread or
- * terminal identifiers, because dev servers are first-class server processes.
- */
 export type ProjectRunState = ProjectDevServer;
 
 interface ProjectRunStoreState {
   runsByProjectId: Record<ProjectId, ProjectRunState>;
-  /** Replace the entire registry from an authoritative server snapshot. */
   replaceAll: (servers: ReadonlyArray<ProjectDevServer>) => void;
   upsertRun: (server: ProjectDevServer) => void;
   removeRun: (projectId: ProjectId) => void;

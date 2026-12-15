@@ -66,19 +66,12 @@ function addLocalDays(date: Date, days: number): Date {
 }
 
 export interface UsageAnalyticsWindow {
-  /** First local day shown, inclusive. */
   readonly from: Date;
-  /** The local midnight after today, exclusive. */
   readonly to: Date;
-  /** Start of the equal-length period before `from`, when it fits in one request. */
   readonly previousFrom: Date | null;
   readonly days: ReadonlyArray<Date>;
 }
 
-/**
- * Whole local days ending today. Up to 90 days the request also covers the
- * period before, so totals can show their change; a year is fetched alone.
- */
 export function usageAnalyticsWindow(range: UsageAnalyticsRange, now: Date): UsageAnalyticsWindow {
   const count = USAGE_ANALYTICS_RANGE_DAYS[range];
   const today = startOfLocalDay(now);
@@ -111,7 +104,6 @@ export interface UsageAnalyticsProviderTotal {
   cacheReadTokens: number;
   costUsd: number;
   turns: number;
-  /** Where its cost comes from; null when it has none. */
   costSource: StatsUsageAnalyticsCostSource | null;
 }
 
@@ -125,7 +117,6 @@ export interface UsageAnalyticsModelTotal {
 }
 
 export interface UsageAnalyticsProjectTotal {
-  /** Null for chats outside a real project. */
   readonly projectId: string | null;
   readonly title: string;
   tokens: number;
@@ -144,25 +135,20 @@ export interface UsageAnalyticsTotals {
 export interface UsageAnalyticsView {
   readonly days: ReadonlyArray<UsageAnalyticsDay>;
   readonly totals: UsageAnalyticsTotals;
-  /** Null when the previous period was not fetched. */
   readonly previous: UsageAnalyticsTotals | null;
   readonly activeDays: number;
   readonly providers: ReadonlyArray<UsageAnalyticsProviderTotal>;
   readonly models: ReadonlyArray<UsageAnalyticsModelTotal>;
   readonly projects: ReadonlyArray<UsageAnalyticsProjectTotal>;
   readonly origins: Readonly<Record<"user" | "automation" | "agent", number>>;
-  /** Tokens by local weekday (0 = Monday) and hour. */
   readonly rhythm: ReadonlyArray<ReadonlyArray<number>>;
   readonly unavailableProviders: ReadonlyArray<ProviderKind>;
   readonly pricing: StatsGetUsageAnalyticsResult["pricing"];
   readonly scope: StatsUsageAnalyticsScope;
-  /** Providers read from their own session files rather than Synara's records. */
   readonly sessionFileProviders: ReadonlyArray<ProviderKind>;
-  /** Tokens in this period that needed an estimate and got none. */
   readonly unpriced: {
     readonly tokens: number;
     readonly models: ReadonlyArray<string>;
-    /** No input/output split recorded (deleted or older chats). */
     readonly unsplitTokens: number;
     readonly providers: ReadonlySet<UsageAnalyticsProvider>;
   };

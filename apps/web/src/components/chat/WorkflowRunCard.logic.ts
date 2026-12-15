@@ -12,7 +12,6 @@ export interface WorkflowAgentRow {
   statusLabel: string;
   totalTokens: number | null;
   toolCalls: number | null;
-  // Last usage-reported duration; live rows fall back to wall clock since startedAt.
   durationMs: number | null;
   startedAt: string;
   threadId: ThreadId | null;
@@ -40,27 +39,21 @@ export interface WorkflowRunState {
   status: "running" | "paused" | "completed" | "failed" | "stopped";
   settled: boolean;
   pausedByUser: boolean;
-  // Persisted launch identifiers; both present means the run can be resumed.
   runId: string | null;
   scriptPath: string | null;
-  // Null when no phase information was parsed: render the flat agent list.
   phases: WorkflowPhaseSummary[] | null;
   runningCount: number;
   agents: WorkflowAgentRow[];
-  // Workflow task id plus member ids, so callers can dedupe the generic
-  // background-agent count against rows this panel already shows.
   taskIds: string[];
 }
 
-// Minimal identity a row needs to link into an existing subagent child thread.
 export interface WorkflowSubagentThreadRef {
   threadId: string;
   model?: string | undefined;
   effort?: string | undefined;
 }
 
-// One composer turn re-invokes the Workflow tool against the persisted script;
-// completed agent() calls replay from cache, so stop-then-resume behaves as pause.
+// Completed agent() calls replay from cache, so one composer turn re-invoking the Workflow tool makes stop-then-resume act as pause.
 export function buildWorkflowResumePrompt(scriptPath: string, runId: string): string {
   return `Resume the workflow by invoking the Workflow tool with {"scriptPath": ${JSON.stringify(scriptPath)}, "resumeFromRunId": ${JSON.stringify(runId)}}. Do not modify the script.`;
 }
@@ -119,9 +112,7 @@ export interface TaskSnapshot {
   toolUses: number | null;
   durationMs: number | null;
   lastToolName: string | null;
-  // task.completed summary, or the task.updated error for a failed task.
   summary: string | null;
-  // When the task reached a terminal status; null while it runs (or after a reopen).
   settledAt: string | null;
   phases: Array<{ title: string; detail: string | null }> | null;
   agentPhases: Record<string, string> | null;
@@ -273,8 +264,6 @@ function readLiveAgents(value: unknown): WorkflowLiveAgent[] | null {
   return agents.length > 0 ? agents : null;
 }
 
-// Workflow progress descriptions arrive as "<phase title>: <agent label>"; a
-// description without the separator is treated as a bare label.
 function parseProgressDescription(description: string): Omit<WorkflowProgressEntry, "at"> | null {
   const separator = description.indexOf(": ");
   const phase = separator > 0 ? description.slice(0, separator).trim() : null;
@@ -342,8 +331,6 @@ export function collectTaskSnapshots(
     if (activity.kind === "task.progress") {
       applyUsage(snapshot, payload);
       snapshot.lastToolName = asString(payload.lastToolName) ?? snapshot.lastToolName;
-      // Poller-emitted snapshot events: their description is synthetic, not a
-      // "<phase>: <label>" progress entry.
       const liveAgents = readLiveAgents(payload.workflowAgents);
       if (liveAgents) {
         snapshot.liveAgents = liveAgents;
@@ -432,8 +419,6 @@ function finalAgentStatus(
   }
 }
 
-// Duration for settled live snapshots; running rows return null so the card's
-// ticking wall clock takes over.
 function liveDurationMs(agent: WorkflowLiveAgent | null | undefined): number | null {
   if (!agent || agent.state !== "completed" || !agent.startedAt || !agent.lastActivityAt) {
     return null;
@@ -443,8 +428,6 @@ function liveDurationMs(agent: WorkflowLiveAgent | null | undefined): number | n
   return Number.isNaN(startedMs) || Number.isNaN(lastMs) ? null : Math.max(0, lastMs - startedMs);
 }
 
-// Wall-clock fallback used by the card's ticking labels when usage has not
-// reported a duration yet (or the row is still live).
 export function workflowElapsedMs(
   row: Pick<WorkflowAgentRow, "durationMs" | "statusKind" | "startedAt">,
   nowMs: number,
@@ -461,14 +444,11 @@ const OTHER_PHASE_TITLE = "Other";
 export function deriveWorkflowRunState(input: {
   activities: ReadonlyArray<OrchestrationThreadActivity>;
   subagentThreadsByToolUseId?: ReadonlyMap<string, WorkflowSubagentThreadRef>;
-  // Transient client flags keyed by workflow task id (not persisted server-side).
   pausedByUserTaskIds?: ReadonlySet<string>;
   dismissedTaskIds?: ReadonlySet<string>;
 }): WorkflowRunState | null {
   const snapshots = collectTaskSnapshots(input.activities);
 
-  // The panel tracks the latest workflow run. Settled runs stay visible while
-  // they can still be resumed (or were paused by the user) until dismissed.
   const workflow = [...snapshots.values()].findLast(
     (snapshot) => snapshot.taskType === "local_workflow",
   );
@@ -483,8 +463,6 @@ export function deriveWorkflowRunState(input: {
     return null;
   }
 
-  // Script-parsed label -> planned opts; a fallback for phase placement and the
-  // only source for planned model/effort before live data arrives.
   const planForLabel = (label: string): WorkflowAgentPlanEntry | null => {
     const plans = workflow.agentPlans;
     if (!plans) {
@@ -499,8 +477,6 @@ export function deriveWorkflowRunState(input: {
     return match ? match[1] : null;
   };
 
-  // Script-parsed label -> phase pairs; only a fallback for placing rows when
-  // live progress carries no phase.
   const phaseForLabel = (label: string): string | null => {
     const planned = planForLabel(label)?.phase;
     if (planned) {
@@ -520,8 +496,6 @@ export function deriveWorkflowRunState(input: {
     return match ? match[1] : null;
   };
 
-  // Progress phase titles are normalized onto the meta phase list so casing
-  // differences cannot split a phase into two rail entries.
   const canonicalPhase = (phase: string | null): string | null => {
     if (phase === null) {
       return null;
@@ -530,11 +504,7 @@ export function deriveWorkflowRunState(input: {
     return workflow.phases?.find((entry) => entry.title.toLowerCase() === lower)?.title ?? phase;
   };
 
-  // Member-task rows: plain background tasks tagged onto the run. Workflow
-  // agents themselves emit no task events, so these are usually empty.
-  // Ambient shell tasks (every Bash call surfaces as a local_bash task) are
-  // not agents, and Task-tool subagents already render in the subagent strip;
-  // drop both here too so already-persisted runs render clean.
+  // Workflow agents emit no task events; ambient shell tasks (every Bash call is a local_bash task) and Task-tool subagents are dropped.
   const memberSnapshots = [...snapshots.values()].filter(
     (snapshot) =>
       snapshot.workflowTaskId === workflow.taskId &&
@@ -590,9 +560,6 @@ export function deriveWorkflowRunState(input: {
   const finalAgentPhase = (agent: WorkflowFinalAgent): string | null =>
     canonicalPhase(agent.phaseTitle) ??
     (agent.phaseIndex !== null ? (workflow.phases?.[agent.phaseIndex - 1]?.title ?? null) : null);
-  // Live snapshots join by label when the server zipped one on; unlabeled
-  // snapshots fall back to first-seen order (progress labels arrive in agent
-  // start order, the same order journal starts are recorded in).
   const liveAgents = workflow.liveAgents ?? [];
   const liveByLabel = new Map(
     liveAgents.flatMap(
@@ -660,8 +627,6 @@ export function deriveWorkflowRunState(input: {
       };
     });
 
-  // Settled runs backfill agents the live stream never mentioned (e.g. a phase
-  // that finished between progress ticks) from the final progress file.
   const seenLabels = new Set(
     [...progressRows, ...memberRows].map((row) => row.description.toLowerCase()),
   );
@@ -696,9 +661,6 @@ export function deriveWorkflowRunState(input: {
         })
     : [];
 
-  // Live rows: transcript-poller snapshots for agents the progress stream never
-  // named (or before their first progress event lands). Hidden once settled --
-  // the final progress file is authoritative then.
   const liveOnlyRows = settled
     ? []
     : liveAgents
@@ -737,9 +699,6 @@ export function deriveWorkflowRunState(input: {
 
   const agents = [...memberRows, ...progressRows, ...backfilledRows, ...liveOnlyRows];
 
-  // Once any phase information exists, unplaced rows land in a trailing "Other"
-  // bucket; with none at all every phase stays null and the flat phase-less
-  // rendering is preserved.
   if (workflow.phases !== null || agents.some((row) => row.phase !== null)) {
     for (const row of agents) {
       row.phase ??= OTHER_PHASE_TITLE;

@@ -55,10 +55,8 @@ export function GitHubIssueDetailPanel({
   pageHost,
 }: {
   input: GitHubIssueDetailInput;
-  /** Narrow windows show the detail in place of the list; this returns to it. */
   onBack?: () => void;
   pollingEnabled?: boolean;
-  /** Projects Send to agent may open the thread in. Defaults to the issue's project. */
   sendTargets?: ReadonlyArray<GitHubItemSendTarget>;
   pageHost?: GitHubItemPageHost;
 }) {
@@ -175,7 +173,6 @@ export function GitHubIssueDetailPanel({
             commentCount={detail.commentCount}
           >
             {isGitLab ? (
-              // Read-only: GitLab comments are neither loaded nor posted from Synara.
               <PullRequestWarningNote>
                 {t("git:gitLabIssueCommentsInGitLab")}
               </PullRequestWarningNote>

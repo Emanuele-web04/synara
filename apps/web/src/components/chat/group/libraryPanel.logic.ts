@@ -56,8 +56,6 @@ export function libraryEntryTypeBucket(
   return "other";
 }
 
-// Name/directory-first compare, mirroring the server listing order so an
-// untouched column keeps directories above files.
 export function compareLibraryEntries(
   a: LibraryEntry,
   b: LibraryEntry,
@@ -135,16 +133,11 @@ function flattenInto(
   const filtering = input.typeFilter !== "all";
   for (const entry of sortLibraryEntries(entries, input.sort)) {
     if (entry.kind === "directory") {
-      // Descend into a directory when it is expanded, or when a search/type
-      // filter is active so matching (loaded) descendants still surface.
       const descend = searching || filtering || input.expandedDirectories.has(entry.relativePath);
       const childRows: LibraryRow[] = [];
       if (descend) {
         flattenInto(childRows, entry.relativePath, depth + 1, input);
       }
-      // Under a type filter a directory is only a container: show it iff it
-      // yields visible children. While searching, also keep directories whose
-      // own name matches the query.
       const visible = filtering
         ? childRows.length > 0
         : searching
@@ -162,9 +155,6 @@ function flattenInto(
   }
 }
 
-// Flatten the loaded tree into display order. A non-empty query searches every
-// directory already loaded (expansion state is ignored while searching — the
-// server lists per-directory, so unloaded folders are out of scope).
 export function flattenLibraryRows(input: {
   readonly entriesByDir: LibraryEntriesByDirectory;
   readonly expandedDirectories: ReadonlySet<string>;
@@ -177,5 +167,4 @@ export function flattenLibraryRows(input: {
   return rows;
 }
 
-// The seeded folder is expanded by default so first-open shows the structure.
 export const DEFAULT_EXPANDED_DIRECTORIES: ReadonlySet<string> = new Set(["Artifacts"]);

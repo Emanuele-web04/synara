@@ -98,7 +98,6 @@ export function useComposerSlashCommands(input: {
   sidechatTargetProviders: ReadonlyArray<ProviderKind>;
   canOfferExportCommand: boolean;
   canOfferDesignCommand: boolean;
-  /** Without Synara Pro, `/design` opens the locked Design view instead. */
   designCanvasLocked: boolean;
   openDesignLibrary: () => void;
   supportsTextNativeReviewCommand: boolean;
@@ -298,9 +297,6 @@ export function useComposerSlashCommands(input: {
       options?: { readonly startBehavior?: ThreadGoalStartBehavior },
     ): Promise<boolean> => {
       if (!isServerThread && activeThread) {
-        // Draft threads have no server row yet: stage the goal locally so the
-        // header shows it immediately, then the first send persists it right
-        // after `thread.create` promotes the draft.
         const draftStore = useComposerDraftStore.getState();
         if (draftStore.getDraftThread(activeThread.id)) {
           draftStore.setDraftThreadContext(activeThread.id, { goal });
@@ -545,7 +541,6 @@ export function useComposerSlashCommands(input: {
         !activeProject ||
         !activeThread ||
         !isServerThread ||
-        // No sidechat of a sidechat, forked or standalone.
         isSidechatThread(activeThread)
       ) {
         toastManager.add({
@@ -634,8 +629,7 @@ export function useComposerSlashCommands(input: {
     ],
   );
 
-  // Publish a stable host capability. Composer drafts, attachments, and modes only
-  // affect whether `/side` is offered; they must not make the dock action disappear.
+  // Composer drafts, attachments and modes only affect whether /side is offered; they must not make the dock action disappear.
   useEffect(() => {
     if (!activeProject || !activeThread || !isServerThread || isSidechatThread(activeThread)) {
       return;
@@ -683,8 +677,7 @@ export function useComposerSlashCommands(input: {
         associatedWorktreeRef: activeThread.associatedWorktreeRef ?? null,
       });
 
-      // Hoisted out of the `try` below: React Compiler cannot lower `??`/`?:` inside a try block and
-      // would skip this whole hook, so the composer would lose its memoization on every keystroke.
+      // Hoisted out of the try: React Compiler cannot lower ??/?: inside a try block and would skip this whole hook.
       const nextEnvMode =
         activeThread.envMode ?? (activeThread.worktreePath ? "worktree" : "local");
       const nextWorkingDirectory = activeThread.workingDirectory ?? null;
@@ -851,8 +844,6 @@ export function useComposerSlashCommands(input: {
   }, [editorActions, providerCommandDiscoveryCwd, threadId, t]);
 
   const runExportSlashCommand = useCallback(() => {
-    // Re-validate at call time (mirrors /compact): menu selections and stale
-    // highlights can outlive the availability computed at render time.
     if (!canOfferExportCommand) {
       toastManager.add({
         type: "warning",
@@ -876,7 +867,6 @@ export function useComposerSlashCommands(input: {
     });
   }, [canOfferExportCommand, threadId, t]);
 
-  // `/design` without a brief: the design this chat last worked on, beside it.
   const openChatDesign = useCallback(() => {
     void openChatCanvasPane(threadId)
       .then((opened) => {
@@ -922,7 +912,6 @@ export function useComposerSlashCommands(input: {
         openChatDesign();
         return true;
       }
-      // Every other command needs a bare prompt; with attachments the text is sent as typed.
       if (!options.promptOnly) {
         return false;
       }
@@ -978,8 +967,6 @@ export function useComposerSlashCommands(input: {
       }
       if (slashInvocation.command === "goal") {
         const goalAction = parseGoalSlashCommandArgs(slashInvocation.args);
-        // The server accepts the goal, visible message, and first turn together.
-        // Rejected commands leave the composer intact for retry.
         if (
           goalAction.action === "set" &&
           isServerThread &&
@@ -1096,8 +1083,6 @@ export function useComposerSlashCommands(input: {
         return true;
       }
       if (slashInvocation.command === "side") {
-        // Execute allows `/side <provider> [prompt]` even though the menu offer still
-        // requires an otherwise-empty composer (the args are meaningful prompt text).
         if (!canExecuteSideCommand) {
           toastManager.add({
             type: "warning",
@@ -1123,8 +1108,7 @@ export function useComposerSlashCommands(input: {
           });
           return true;
         }
-        // Hoisted out of the `try` below: React Compiler cannot lower `?:` inside
-        // a try block and would bail out of compiling this whole hook.
+        // Hoisted out of the try: React Compiler cannot lower ?: inside a try block and would bail out of this whole hook.
         const sidechatOptions = targetProvider
           ? { initialPrompt: prompt, targetProvider }
           : { initialPrompt: prompt };

@@ -13,7 +13,6 @@ export interface ThreadFindRange {
 export interface ThreadFindDocument {
   messageId: MessageId;
   text: string;
-  /** Set when the document is one interleaved assistant text segment. */
   segmentIndex?: number;
 }
 
@@ -499,10 +498,6 @@ export function shouldCaptureChatFindShortcut(input: {
   );
 }
 
-/**
- * Highlight snapshots flow from the find bar to the timeline without ChatView
- * state, so typing in find does not re-render the whole chat shell.
- */
 export interface ThreadFindHighlightStore {
   get: () => ThreadFindHighlight | null;
   set: (value: ThreadFindHighlight | null) => void;

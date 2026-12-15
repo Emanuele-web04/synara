@@ -67,7 +67,6 @@ import { useTranslation } from "~/i18n";
 
 const DIFF_PANEL_PICKER_ICON_CLASS_NAME = "size-3.5 shrink-0 text-[var(--color-text-foreground)]";
 
-/** Tighter than EnvironmentRow — dock header has no 16px icon gutter column. */
 const DIFF_PANEL_PICKER_TRIGGER_CLASS_NAME = cn(
   "flex h-8 min-w-0 max-w-[min(38%,11rem)] cursor-pointer items-center gap-1.5 py-1 pl-2.5 pr-2.5 text-left",
   "text-ui font-normal text-[var(--color-text-foreground)]",

@@ -23,7 +23,6 @@ export function AutomationRiskConfirmPopover({
   readonly confirmLabel: string;
   readonly confirmDisabled?: boolean;
   readonly onConfirm: () => void;
-  /** Optional extra content between the copy and the actions (e.g. a thread picker). */
   readonly children?: React.ReactNode;
 }) {
   const { t } = useTranslation();

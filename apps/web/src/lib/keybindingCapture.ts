@@ -3,11 +3,6 @@ import type { KeybindingShortcut } from "@synara/contracts";
 import { shortcutKeyFromEventCode } from "~/keybindings";
 import { getNavigatorPlatform, isMacPlatform } from "~/lib/utils";
 
-/**
- * Converts the browser's key representation into the stable tokens accepted by
- * the keybindings config. Modifiers are deliberately excluded here because the
- * final keydown event already exposes the complete modifier state.
- */
 export function normalizeShortcutKeyToken(key: string): string | null {
   const normalized = key.toLowerCase();
   if (
@@ -43,12 +38,7 @@ export function normalizeShortcutKeyToken(key: string): string | null {
   return null;
 }
 
-/**
- * The keybinding config value for a keydown, such as "mod+shift+k", or null while only
- * modifiers are down. Three tokens is the most the UI supports (two modifiers plus the
- * key). Reads the key the same way as the shortcut recorder, so Option+S on macOS is
- * "alt+s" rather than the "ß" it types.
- */
+/** Three tokens is the most the UI supports; reads the key like the recorder, so Option+S on macOS is "alt+s" rather than the "ß" it types. */
 export function keybindingFromKeyboardEvent(
   event: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "shiftKey" | "altKey"> &
     Partial<Pick<KeyboardEvent, "code">>,
@@ -66,15 +56,7 @@ export function keybindingFromKeyboardEvent(
   return modifiers <= 2 ? keybindingValueFromShortcut(shortcut) : null;
 }
 
-/**
- * The shortcut a keydown stands for, or null while only modifiers are down or the key
- * has no name in the keybindings config.
- *
- * The typed character wins when it is a plain letter or digit, so the binding shows the
- * key the user's layout prints. Anything else falls back to the physical key: holding
- * Option on macOS turns S into "ß" and Space into a non-breaking space, and Shift turns
- * 1 into "!", none of which is what the user means to bind.
- */
+/** A plain typed letter or digit wins; otherwise use the physical key, since Option turns S into "ß", Space into NBSP and Shift 1 into "!". */
 export function shortcutFromKeyboardEvent(
   event: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "shiftKey" | "altKey"> &
     Partial<Pick<KeyboardEvent, "code">>,

@@ -20,7 +20,6 @@ export interface OnboardingProjectResult {
 
 export function useProjectAdder(props: {
   readonly onResult: (result: OnboardingProjectResult) => void;
-  /** Project creation is not abortable; the dialog blocks navigation while it runs. */
   readonly onBusyChange: (busy: boolean) => void;
 }) {
   const { settings } = useAppSettings();

@@ -28,7 +28,6 @@ export function normalizeProviderAccentColor(value: string | null | undefined): 
   return trimmed && ACCENT_COLOR_PATTERN.test(trimmed) ? trimmed.toLowerCase() : undefined;
 }
 
-// "Codex · Work" unless the account name already carries the provider name.
 export function providerAccountQualifiedLabel(providerLabel: string, accountLabel: string): string {
   return accountLabel.toLowerCase().includes(providerLabel.toLowerCase())
     ? accountLabel
@@ -49,8 +48,6 @@ export function providerAccountIdentityLabel(
 
 const ACCOUNT_ID_SLUG_MAX_CHARS = 48;
 
-// Routing id proposed for a new account from its label: "Work laptop" on Claude ->
-// "claude_work_laptop". Empty when the label has nothing usable.
 export function deriveProviderAccountId(provider: ProviderKind, label: string): string {
   const slug = label
     .trim()
@@ -65,7 +62,6 @@ export function deriveProviderAccountId(provider: ProviderKind, label: string): 
 const ACCOUNT_ID_MAX_CHARS = 64;
 const ACCOUNT_ID_PATTERN = /^[A-Za-z][A-Za-z0-9_-]*$/u;
 
-/** Why an account id cannot be used, or null when it can. */
 export function validateProviderAccountId(
   accountId: string,
   existingIds: ReadonlySet<string>,

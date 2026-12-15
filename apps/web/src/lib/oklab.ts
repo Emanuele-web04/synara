@@ -1,7 +1,3 @@
-// SRGB transfer and OKLab conversion shared by the canvas colour picker and the
-// theme's gray derivation. Pure functions, no DOM.
-// Notes: OKLab follows Björn Ottosson's published definition (public math, MIT reference).
-
 export type LinearRgb = { r: number; g: number; b: number };
 export type Oklab = { l: number; a: number; b: number };
 

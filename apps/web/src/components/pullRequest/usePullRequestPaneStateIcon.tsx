@@ -1,8 +1,3 @@
-// Dock-tab glyph for a pull request pane that tracks the PR's live state. Mirrors the
-// detail query cache (never fetches — the detail panel owns fetching) so the chip
-// icon flips to draft/merged/closed the moment the panel's data does. Used by the chat
-// thread dock host.
-
 import type { PullRequestDetailInput } from "@synara/contracts";
 import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
@@ -20,8 +15,6 @@ export function usePullRequestPaneStateIcon(
   });
   const detail = input ? detailQuery.data : undefined;
   if (!detail) return undefined;
-  // Chip geometry without the chrome muting: this glyph's color *is* the state, so it renders
-  // at the same strength as the state glyphs in the list rather than at a tab icon's.
   return (
     <PullRequestStateGlyph
       state={detail.state}

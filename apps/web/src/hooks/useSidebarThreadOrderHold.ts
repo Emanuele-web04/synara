@@ -1,6 +1,3 @@
-// Hold the sidebar thread order while the user is aiming at it, so a
-// row never moves between pointing at a chat and clicking it.
-
 import { useEffect, useMemo, useState } from "react";
 
 import type { SidebarThreadSortOrder } from "../appSettings";
@@ -12,16 +9,6 @@ import {
 import { isEditableEventTarget } from "../lib/editableEventTarget";
 import { useStableValue } from "./useStableValue";
 
-/**
- * Whether a mouse or pen pointer is over `element`. Tracked from document-level
- * pointermove so the answer stays right when the node under the pointer
- * unmounts (a popup closing), where enter/leave events never fire. Typing into
- * a field outside the element, or leaving the window, counts as leaving until
- * the pointer moves again, so a pointer resting on the sidebar while the user
- * writes in the composer holds nothing. Modifier keys alone don't release, so
- * a Cmd/Shift-click still lands on the row the user aimed at. Touch is
- * ignored: a tap has no hover phase to protect.
- */
 export function useIsPointerWithin(element: HTMLElement | null): boolean {
   const [within, setWithin] = useState(false);
 
@@ -41,9 +28,6 @@ export function useIsPointerWithin(element: HTMLElement | null): boolean {
     };
     const handlePointerOut = (event: PointerEvent) => {
       if (event.pointerType === "touch" || event.relatedTarget !== null) return;
-      // Detaching a hovered child also produces a null destination. Hit-test
-      // the pointer so that replacement rows cannot release the order hold.
-      // Boundary changes may release a hold, but only pointer movement re-arms it.
       if (!isInside(document.elementFromPoint(event.clientX, event.clientY))) update(false);
     };
     const handleViewportLeave = (event: PointerEvent) => {
@@ -57,8 +41,7 @@ export function useIsPointerWithin(element: HTMLElement | null): boolean {
     document.addEventListener("pointermove", handlePointerMove, options);
     document.addEventListener("pointerout", handlePointerOut, options);
     document.addEventListener("keydown", handleKeyDown, options);
-    // Root pointerleave is an authoritative viewport exit, unlike null pointerout.
-    // Listen without capture: a child disappearing must not count as root exit.
+    // Root pointerleave is an authoritative viewport exit, unlike null pointerout; no capture so a disappearing child does not count.
     const root = document.documentElement;
     root.addEventListener("pointerleave", handleViewportLeave, { passive: true });
     window.addEventListener("blur", handleBlur);
@@ -75,14 +58,6 @@ export function useIsPointerWithin(element: HTMLElement | null): boolean {
   return element !== null && within;
 }
 
-/**
- * Sort keys for every sidebar thread, frozen while `hold` is true. Pass the
- * result to sortThreadsForSidebar as `heldKeys`: threads keep the position
- * they had when the hold began (opening an unread chat or a chat starting work
- * no longer reshuffles the rows under the pointer), new threads still slot in
- * by their live key, and the list settles once the hold ends. Changing the
- * sort settings always applies immediately.
- */
 export function useHeldSidebarThreadSortKeys(input: {
   threads: ReadonlyArray<{ id: string } & SidebarThreadSortInput>;
   sortOrder: SidebarThreadSortOrder;

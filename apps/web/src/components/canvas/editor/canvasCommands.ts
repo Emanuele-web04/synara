@@ -57,7 +57,6 @@ import {
 } from "./canvasSelection";
 
 const FRAME_GAP = 80;
-/** Images are placed at most this big on their longer side (world pixels). */
 const IMAGE_MAX_SIDE = 800;
 
 const clampSize = (value: number, max: number) =>
@@ -74,10 +73,6 @@ function layersByFrame(items: readonly CanvasSelectionItem[]) {
   return byFrame;
 }
 
-/**
- * Siblings after the arrange commands. Front and back move the selected layers to one end
- * and keep their order; forward and backward step each one past its unselected neighbour.
- */
 export function arrangedOrder(
   siblings: readonly string[],
   selected: ReadonlySet<string>,
@@ -101,7 +96,6 @@ export function arrangedOrder(
   return order;
 }
 
-/** The moves that turn `siblings` into `order`, applied one after another. */
 function movesToward(
   siblings: readonly string[],
   order: readonly string[],
@@ -109,7 +103,6 @@ function movesToward(
 ) {
   if (order.every((id, at) => siblings[at] === id)) return [];
   const moves: { nodeId: string; beforeId: string | undefined }[] = [];
-  // Last first: each layer's successor in `order` is already where it ends up.
   for (let at = order.length - 1; at >= 0; at--)
     if (selected.has(order[at]!)) moves.push({ nodeId: order[at]!, beforeId: order[at + 1] });
   return moves;
@@ -118,22 +111,14 @@ function movesToward(
 export type CanvasCommandOptions = {
   frameTitle: (number: number) => string;
   importImage: (input: CanvasImportImageInput) => Promise<unknown>;
-  /** Copies referenced work assets before a cross-work paste. */
   copyAssets: (input: CanvasCopyAssetsInput) => Promise<CanvasCopyAssetsResult>;
-  /** Reports a command that failed outside an editor write (an unreadable image). */
   fail: (cause: unknown) => void;
-  /** Saves the work's cover frame (its library thumbnail); null goes back to the first frame. */
   saveCover?: ((cover: CanvasWorkCover | null) => Promise<unknown>) | undefined;
-  /**
-   * Runs placing an image (read, stored, inserted) under the app's progress toast, reporting a
-   * failure; without it a failure goes to `fail`.
-   */
   imageJob?: ((job: () => Promise<void>) => Promise<unknown>) | undefined;
 };
 
 let copiedStyle: string | null = null;
 
-/** A layer tree with new IDs throughout (moved into a frame that already uses some of its). */
 function withFreshIds(tree: ReturnType<typeof subtreeOf>): ReturnType<typeof subtreeOf> {
   const ids = new Map(tree.nodes.map((node) => [node.id, canvasId("l")]));
   return {
@@ -166,7 +151,6 @@ export function makeCanvasCommands(
 
   const remove = (items = getEditor().selection) => {
     const editor = getEditor();
-    // Locked items stay, however they were selected (a lock set while selected, say).
     const selection = items.filter((item) => !isLocked(item));
     return editor.batch(async () => {
       if (editor.readOnly || selection.length === 0) return;
@@ -216,7 +200,6 @@ export function makeCanvasCommands(
           });
           created.push({ kind: "frame", frameId: id });
         } else {
-          // Not a copy: what was copied stays on the clipboard.
           const result = await editor.run({
             kind: "edit",
             frameId: frame.id,
@@ -242,7 +225,6 @@ export function makeCanvasCommands(
       .filter((item) => item.kind === "frame")
       .map((item) => editor.frame(item.frameId))
       .filter((frame): frame is DesignFrame => frame !== undefined);
-    // The clipboard's frame mode first preserves whole frames. Return only the serialized selection.
     if (frames.length) {
       if (!(await writeClipboard(copyFrames(frames, editor.work)))) return [];
       return frames.map((frame) => ({ kind: "frame", frameId: frame.id }));
@@ -258,7 +240,6 @@ export function makeCanvasCommands(
     );
   };
 
-  /** Moves layers within their parents; one step per move, so each inverts on its own. */
   const arrangeItems = (items: readonly LayerItem[], mode: CanvasArrangeMode) => {
     const editor = getEditor();
     return editor.batch(async () => {
@@ -301,14 +282,10 @@ export function makeCanvasCommands(
   const arrange = (mode: CanvasArrangeMode) =>
     arrangeItems(getEditor().selection.filter(isLayerItem), mode);
 
-  /**
-   * Where held arrow keys have moved each item to, until the saves behind them land: a key
-   * repeat arrives before the previous nudge is saved and rendered, so it continues from here.
-   */
+  /** Key repeats arrive before the previous nudge is saved and rendered, so they continue from here. */
   const nudgeTargets = new Map<string, Point>();
   let nudgesInFlight = 0;
 
-  /** Arrow keys: frames and freely placed layers move; flow layers reorder along their axis. */
   const nudge = (dx: number, dy: number) => {
     const editor = getEditor();
     const { selection } = editor;
@@ -462,7 +439,6 @@ export function makeCanvasCommands(
       })
     );
   };
-  /** ⌥C: clip content on, unless every selected item already clips. */
   const toggleClip = () => {
     const editor = getEditor();
     const editable = editor.selection.filter((item) => !isLocked(item));
@@ -511,11 +487,6 @@ export function makeCanvasCommands(
   const alignText = (align: CanvasTextAlign) =>
     getEditor().commitStyles(textTargets(), { "text-align": align });
 
-  /**
-   * ⌘B / ⌘I / ⌘U on the selected text layers (and every one in a selected frame), when
-   * none is being typed into: the whole block, its styled ranges included, gets the format,
-   * unless every character has it already, then all lose it. One undo step.
-   */
   const formatText = (format: CanvasTextFormat) => {
     const editor = getEditor();
     const blocks = textTargets().flatMap((item) => {
@@ -544,7 +515,6 @@ export function makeCanvasCommands(
     const byFrame = new Map<string, DesignLayerEdit[]>();
     for (const { item, element, nodes } of blocks) {
       const patch = textFormatPatch(format, on, false, element);
-      // The block takes it, so its ranges stop overriding it.
       const cleared = Object.fromEntries(Object.keys(patch).map((property) => [property, null]));
       const ranges = designTextEditOperations(
         nodes,
@@ -691,7 +661,6 @@ export function makeCanvasCommands(
         });
     });
   };
-  /** ⌘⇧H / ⌘⇧L: on for all unless every selected layer already has it. */
   const toggleFlag = (name: string) => {
     const layers = getEditor().selection.filter(isLayerItem);
     return setFlag(layers, name, !layers.every((item) => elementFlag(item, name)));
@@ -718,7 +687,6 @@ export function makeCanvasCommands(
       );
   };
 
-  /** ⌘A: the selected layer's siblings, otherwise every frame on the page within reach. */
   const selectSiblings = () => {
     const editor = getEditor();
     const first = editor.selection[0];
@@ -737,7 +705,6 @@ export function makeCanvasCommands(
       );
   };
 
-  /** ⌘⇧A: the selection's siblings that are not selected (frames within reach for frames). */
   const selectOthers = () => {
     const editor = getEditor();
     const { selection } = editor;
@@ -778,11 +745,6 @@ export function makeCanvasCommands(
     if (next) editor.select([{ kind: "layer", frameId: item.frameId, layerId: next }]);
   };
 
-  /**
-   * Moves layers to a parent (null: a frame's top level) before `beforeId` (none: on top),
-   * keeping their order; across frames too (the layers panel). One undo step. A layer
-   * moved into another frame keeps its ID unless that frame already uses it.
-   */
   const moveLayers = (
     sources: readonly LayerItem[],
     target: { frameId: string; parentId: string | null; beforeId?: string | undefined },
@@ -842,7 +804,6 @@ export function makeCanvasCommands(
   const orderFrames = (order: readonly string[]) =>
     getEditor().run({ kind: "layout", frames: [], order });
 
-  /** Inserts HTML into a frame (at its top level unless a parent is given). */
   const insertIntoFrame = async (
     frameId: string,
     html: string,
@@ -911,11 +872,6 @@ export function makeCanvasCommands(
     }
   };
 
-  /**
-   * An image file as a work asset, placed inside the frame under `at` (a world point) as an
-   * absolute layer, or as a new frame there; without a point, at `center`. Throws when the
-   * image cannot be read or stored.
-   */
   const insertImage = async (file: File, at: Point | null, center: Point) => {
     const image = await prepareCanvasImage(file, getEditor().work.id);
     await options.importImage(image.input);
@@ -941,7 +897,6 @@ export function makeCanvasCommands(
   return {
     moveLayers,
     orderFrames,
-    /** The editor as it is now (menus and the text editor read it when they act). */
     editor: getEditor,
     remove,
     duplicate,
@@ -972,7 +927,6 @@ export function makeCanvasCommands(
     copyStyles,
     pasteStyles,
     canPasteStyles: () => copiedStyle !== null,
-    /** Whether the text formats and alignments have text layers to act on. */
     hasTextTargets: () => textTargets().length > 0,
     setFlag,
     toggleHidden: () => toggleFlag(LAYER_HIDDEN_ATTRIBUTE),
@@ -1011,12 +965,10 @@ export function makeCanvasCommands(
         return null;
       }
     },
-    /** Whether this frame of the open page is the work's cover (its library thumbnail). */
     isCover: (frameId: string) => {
       const { work, page } = getEditor();
       return work.cover?.pageId === page.id && work.cover.frameId === frameId;
     },
-    /** Makes a frame of the open page the work's cover, or clears the cover with null. */
     setCover: async (frameId: string | null) => {
       const editor = getEditor();
       if (editor.readOnly || !options.saveCover) return;

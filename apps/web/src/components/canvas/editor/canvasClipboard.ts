@@ -26,7 +26,6 @@ import { holdsLayers, isLayerItem, type LayerItem } from "./canvasSelection";
 const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
 const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 export const PASTE_OFFSET = 40;
-/** A paste with nothing selected makes a frame this size around the camera's centre. */
 const PASTE_FRAME = { width: 720, height: 480 };
 
 export const canvasId = (prefix: string) => `${prefix}_${randomUUID().replaceAll("-", "")}`;
@@ -70,7 +69,6 @@ export type CanvasCopy = { text: string; html: string };
 
 const EMBED_PREFIX = "synara-canvas:v1:";
 const EMBED_PATTERN = /<!--synara-canvas:v1:([A-Za-z0-9+/=]+)-->/;
-/** Embedded copies larger than this are not read back (the plain HTML still pastes). */
 const MAX_EMBED_BYTES = 12 * 1024 * 1024;
 
 let lastCopy: (CanvasClipboardTree & { text: string }) | null = null;
@@ -94,11 +92,6 @@ const decodeFrame = Schema.decodeUnknownOption(DesignFrameSchema);
 const decodeTree = Schema.decodeUnknownOption(DesignLayerTreeSchema);
 const decodeAssetSource = Schema.decodeUnknownOption(CanvasClipboardAssetSourceSchema);
 
-/**
- * The tree embedded in pasted HTML, or null. Clipboard data is untrusted: anything that does
- * not decode as frames or layer trees is ignored, and what does decode is still only sent
- * through the sanitizing insert operations.
- */
 export function readEmbeddedTree(html: string): CanvasClipboardTree | null {
   const match = EMBED_PATTERN.exec(html);
   if (!match || match[1]!.length > MAX_EMBED_BYTES) return null;
@@ -280,12 +273,6 @@ export const isSvgDocument = (text: string) => {
   );
 };
 
-/**
- * What a paste turns into, in this order: image files, the
- * embedded canvas tree, an SVG document (after the tree so the canvas's own
- * copy of a frame holding one SVG still pastes as a frame), HTML source in the plain text, else
- * text. Rich HTML from a browser arrives as its plain text.
- */
 export function readPaste(
   data: Pick<DataTransfer, "files" | "getData"> | null,
 ): ClipboardContent | null {
@@ -295,7 +282,6 @@ export function readPaste(
   const text = data.getData("text/plain");
   const tree = readEmbeddedTree(data.getData("text/html"));
   if (tree) return { kind: "tree", tree };
-  // The browser dropped the HTML flavour: this window's own last copy still pastes exactly.
   if (lastCopy && text && lastCopy.text === text) {
     const { text: _text, ...tree } = lastCopy;
     return { kind: "tree", tree };
@@ -306,10 +292,7 @@ export function readPaste(
   return null;
 }
 
-/**
- * The system clipboard for the paste keys that have no paste event (⌘⇧V, ⌘⇧R, the menus): the
- * HTML flavour unsanitized where the browser allows it, so the embedded tree survives.
- */
+/** Reads the HTML flavour unsanitized where the browser allows it, so the embedded tree survives. */
 export async function readClipboard(): Promise<ClipboardContent | null> {
   const files: File[] = [];
   const strings = new Map<string, string>();
@@ -340,11 +323,6 @@ const escapeHtml = (value: string) =>
 export const textToHtml = (text: string) =>
   `<p style="margin:0;white-space:pre-wrap">${escapeHtml(text)}</p>`;
 
-/**
- * Copied frames as new frames. They keep their layout relative to each other and move one
- * offset further each time the same frames are pasted, so pastes never stack on one spot.
- * `at` puts the first one there instead (paste on top of, or in place of, a frame).
- */
 export function pastedFrames(
   copied: readonly DesignFrame[],
   existing: readonly Pick<DesignFrame, "x" | "y">[],
@@ -394,7 +372,6 @@ async function pasteFrames(
     if (operations.length) {
       const saved = await editor.run({ kind: "edit", frameId: frame.id, operations });
       if (replacing && !saved) {
-        // The originals have not been touched. Discard the staged replacement frames.
         const stagedIds = new Set(placed.map(({ id }) => id));
         const discarded = await editor.run({
           kind: "restore",
@@ -454,12 +431,6 @@ function freePosition(editor: CanvasEditorApi, item: LayerItem): Point | undefin
   return Number.isFinite(left) && Number.isFinite(top) ? { x: left, y: top } : undefined;
 }
 
-/**
- * Pastes clipboard content. Copied frames come back as new frames, further each time;
- * layers, HTML and text go inside the selected container (beside a selected text layer), on
- * top of the selection (⌘⇧V) or in its place (⌘⇧R); with nothing selected they become a new
- * frame around `center`, a world point. Each paste is one undo step.
- */
 export async function pasteIntoCanvas(
   editor: CanvasEditorApi,
   commands: CanvasCommands,
@@ -550,7 +521,6 @@ export async function pasteIntoCanvas(
       if (created) editor.select([{ kind: "layer", frameId: target.frameId, layerId: created }]);
       return;
     }
-    // Beside a layer that cannot hold others (text, an image, an inline SVG), else inside.
     const parentId =
       target.kind === "frame"
         ? null

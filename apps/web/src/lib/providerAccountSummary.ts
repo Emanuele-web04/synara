@@ -16,15 +16,10 @@ import { providerAccountNeedsSignIn } from "~/lib/providerSetupStatus";
 import type { SettingsSearchAccount } from "~/settingsSearchIndex";
 
 export interface ProviderAccountSummary {
-  /** Enabled accounts of enabled agents whose CLI reports no sign-in. */
   readonly needingSignIn: number;
   readonly searchAccounts: ReadonlyArray<SettingsSearchAccount>;
 }
 
-/**
- * Whether the Accounts page covers an agent at all: offered in this build (pre-release-only
- * agents are hidden on Stable) and not disabled.
- */
 export function isProviderOnAccountsPage(
   provider: ProviderKind,
   disabledProviders: ReadonlyArray<ProviderKind>,
@@ -32,11 +27,6 @@ export function isProviderOnAccountsPage(
   return isBetaFeatureOn(provider) && !disabledProviders.includes(provider);
 }
 
-/**
- * Whether the Accounts page gives an agent its own card. An agent whose CLI is missing has
- * nothing to sign in to, so it is only named in a note — unless it already has an account
- * of its own.
- */
 export function isProviderListedOnAccounts(
   provider: ProviderKind,
   statusByInstance: ReadonlyMap<string, ServerProviderStatus>,

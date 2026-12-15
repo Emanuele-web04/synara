@@ -130,10 +130,7 @@ export function LibraryPanel({
   const [renameTarget, setRenameTarget] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
-  // Set by the row context menu's "Upload here"; cleared after each pick so a
-  // plain + Add still lands at the root.
   const uploadDirectoryRef = useRef<string | undefined>(undefined);
-  // Latest history request wins — a slow response must not clobber a newer view.
   const historyGenerationRef = useRef(0);
 
   const searchQuery = open ? query.trim() : "";
@@ -226,8 +223,7 @@ export function LibraryPanel({
     }
   }, [historyPath, historyScope, library]);
 
-  // Cancelling the system picker fires no change event — when focus returns with no
-  // files selected, the "Upload here" target would leak into the next root-level Add.
+  // Cancelling the system picker fires no change event, so the "Upload here" target would leak into the next root-level Add.
   const pickUploadDirectory = useCallback((directory: string | undefined) => {
     uploadDirectoryRef.current = directory;
     fileInputRef.current?.click();
@@ -304,8 +300,7 @@ export function LibraryPanel({
   const handleUploadChange = useCallback(
     async (fileList: FileList | null) => {
       if (!fileList) return;
-      // Sequential like composerSend: several max-size uploads must not burst
-      // concurrent body buffers.
+      // Upload sequentially so several max-size uploads do not buffer request bodies concurrently.
       const uploadDirectory = uploadDirectoryRef.current;
       uploadDirectoryRef.current = undefined;
       for (const file of Array.from(fileList)) {
@@ -316,9 +311,6 @@ export function LibraryPanel({
     [library],
   );
 
-  // The coordinator and its threads write into the library on their own — refetch
-  // the loaded listing when the window regains focus and whenever a group thread's
-  // latest turn completes, matching how stale the list actually goes.
   useEffect(() => {
     if (!open || !projectId) return;
     const onFocus = () => void library.load();
@@ -408,8 +400,6 @@ export function LibraryPanel({
       </div>
 
       <div className="flex items-center gap-1.5 px-2 pb-1.5">
-        {/* Ghost select, like the panel's other pickers: the filter reads as a
-            label until it is used, instead of a boxed native control. */}
         <Select
           value={typeFilter}
           onValueChange={(next) => {
@@ -599,8 +589,6 @@ export function LibraryPanel({
       ) : (
         <>
           {viewMode === "list" ? (
-            // Quiet sentence-case sort headers with no rule under them: the rows
-            // below carry the structure.
             <div className="grid grid-cols-[1fr_auto] items-center gap-1 px-3 pb-0.5 text-ui-xs text-muted-foreground">
               {(
                 [
@@ -695,14 +683,9 @@ export function LibraryPanel({
       <SidePanelOverlay
         open={open}
         variant={variant}
-        // Expanded, the overlay spans the whole chat column so the card's
-        // max width is measured against the column, never the window.
         className={fullHeight ? "left-0 items-end" : undefined}
         cardClassName={cn(
           "transition-[width] duration-200 ease-out motion-reduce:transition-none",
-          // Collapsed is a narrow card capped below the overlay; expanded grows
-          // both ways — full height and a reading width for documents — but
-          // never wider than the chat column it sits in.
           fullHeight ? "h-full w-[48rem] max-w-full" : "w-72 max-h-[70%]",
         )}
       >

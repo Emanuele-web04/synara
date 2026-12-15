@@ -18,7 +18,6 @@ import { dispatchDraftThread, type DraftDispatchProviderInstance } from "./draft
 
 export type KanbanDraftDispatchResult =
   | { kind: "dispatched"; warning?: string | undefined; deferred?: true | undefined }
-  /** The board cannot dispatch this card faithfully — open the chat instead. */
   | { kind: "open-thread"; reason: KanbanDraftOpenThreadReason }
   | { kind: "unavailable" }
   | { kind: "error"; message: string };
@@ -96,7 +95,6 @@ async function dispatchKanbanDraftCardInternal(
 interface KanbanDraftDispatchInput {
   threadId: ThreadId;
   projectId: ProjectId;
-  /** Backing summary; null for local-only draft threads not yet promoted. */
   thread: SidebarThreadSummary | null;
   newChatDefault: NewChatDefault;
   assistantDeliveryMode: AssistantDeliveryMode;
@@ -104,12 +102,6 @@ interface KanbanDraftDispatchInput {
   providerInstances?: ReadonlyArray<DraftDispatchProviderInstance> | undefined;
 }
 
-/**
- * Promote (when needed) and dispatch a draft thread's composer prompt as a queued
- * turn. Shared by the board's drag-to-In-Progress drop and the new-task dialog's
- * "send now" path, so both routes stay byte-for-byte consistent. Concurrent calls
- * for the same thread coalesce onto the first dispatch.
- */
 export function dispatchKanbanDraftThread(
   input: KanbanDraftDispatchInput,
 ): Promise<KanbanDraftDispatchResult> {
@@ -133,9 +125,6 @@ function dispatchKanbanDraftThreadInternal(
     sendAsGoal,
     promptAsFile: true,
     hooks: {
-      // Optimistic move: show the card In Progress before any round-trip. Provider
-      // session init can take seconds; runtime events confirm the move (reconciliation
-      // clears the entry) or an abandoned dispatch reverts it.
       onDispatchStart: ({ title, provider, providerInstanceId, baselineTurnId, startedAtMs }) =>
         kanbanUi.markOptimisticDispatch(threadId, {
           projectId,

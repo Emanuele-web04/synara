@@ -1,10 +1,3 @@
-// Bakes the SynMate mascots once, at development time, into WebP images the app ships
-// (src/components/mates/kit/mascots/) and writes their eye placement
-// (kit/mascotFaces.generated.ts). The app never renders 3D: it shows these images and
-// moves them with CSS. Run `bun run mates-mascots:generate` after changing the look.
-// Inputs: scripts/mates-mascots/outlines.json (HoloBot's mascot outlines and eyes),
-// scripts/mates-mascots/renderer.js (the WebGL2 baker, run in headless Chromium)
-
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 

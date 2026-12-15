@@ -69,8 +69,7 @@ export function SkillsSettingsPanel() {
   );
 
   const setSkillEnabled = (skillName: string, enabled: boolean) => {
-    // Read through the query cache (not the render closure) so rapid toggles
-    // build on each other instead of clobbering the previous patch.
+    // Read through the query cache, not the render closure, so rapid toggles build on each other instead of clobbering the last patch.
     const latestSettings = queryClient.getQueryData<ServerSettings>(serverQueryKeys.settings());
     const currentDisabled = latestSettings?.skills.disabled ?? [...disabledSkillNames];
     const key = settingsSkillNameKey(skillName);
@@ -82,7 +81,6 @@ export function SkillsSettingsPanel() {
     }
     const disabled = [...next].toSorted();
     if (latestSettings) {
-      // Optimistic flip; a failed patch invalidates back to the server state.
       queryClient.setQueryData(serverQueryKeys.settings(), {
         ...latestSettings,
         skills: { disabled },

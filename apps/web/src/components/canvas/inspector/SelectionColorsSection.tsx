@@ -29,7 +29,6 @@ type ColorUse = {
   item: CanvasSelectionItem;
   property: string;
   shadow?: "box-shadow" | "text-shadow";
-  /** The shadow list as it was collected, so repeated previews start from the original. */
   shadows?: readonly Shadow[];
 };
 export type SelectionColor = { color: Rgba; uses: ColorUse[] };
@@ -163,8 +162,6 @@ export function recolorPatches(
 export function SelectionColorsSection({ model }: { model: InspectorModel }) {
   const { t } = useTranslation();
   const [showAll, setShowAll] = useState(false);
-  // Colours are read from the rendered DOM, which previews change: while one is being edited
-  // the list stays as it was, so rows keep their place and their open picker.
   const [frozen, setFrozen] = useState<SelectionColor[] | null>(null);
   const colors = frozen ?? collectSelectionColors(model);
   if (colors.length === 0) return null;
@@ -203,7 +200,6 @@ export function SelectionColorsSection({ model }: { model: InspectorModel }) {
     <InspectorSection title={t("workspace:canvasInspectorSelectionColors")}>
       <ul className="flex flex-col gap-1.5">
         {shown.map((group, index) => (
-          // Rows are positional while one is edited (the list is frozen then).
           // oxlint-disable-next-line no-array-index-key
           <li key={index} className="min-w-0 list-none">
             <ColorField

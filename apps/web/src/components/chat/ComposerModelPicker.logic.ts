@@ -22,18 +22,11 @@ type StarredTraits = Pick<StarredModel, "effort" | "fastMode" | "serviceTier" | 
 export const STARRED_TAB = ":starred";
 export type ComposerModelPickerTab = typeof STARRED_TAB | ProviderInstanceId;
 
-// First-party family prefix each provider's icon already stands for.
 const COMPOSER_MODEL_FAMILY_PREFIX_BY_PROVIDER: Partial<Record<ProviderKind, RegExp>> = {
   claudeAgent: /^claude\s+(?=\S)/iu,
   codex: /^gpt-(?=\S)/iu,
 };
 
-/**
- * Model name as the composer shows it beside its provider icon: the family prefix repeats
- * the icon, so "Claude Opus 5" reads "Opus 5" and "GPT-5.5" reads "5.5". Gateways (Cursor,
- * OpenCode, …) keep full names, since their icon names the gateway and not the family.
- * Display only: search and accessible labels keep the full name.
- */
 export function composerModelDisplayName(provider: ProviderKind, name: string): string {
   const prefix = COMPOSER_MODEL_FAMILY_PREFIX_BY_PROVIDER[provider];
   return prefix ? name.replace(prefix, "") : name;
@@ -49,11 +42,9 @@ export function isModelPickerShortcutScopeActive(): boolean {
   );
 }
 
-/** Rows beyond this index get no ⌘N hint. */
 export const MODEL_PICKER_SHORTCUT_ROW_LIMIT = 9;
 
-// Snapshot the traits a star should restore. Controls the model does not expose stay
-// `null` so applying the preset never invents an option the provider would reject.
+// Controls the model does not expose stay `null` so applying a preset never invents an option the provider would reject.
 export function resolveStarredTraits(
   selection: Pick<
     ComposerTraitSelection,
@@ -78,8 +69,6 @@ export function resolveStarredTraits(
   };
 }
 
-// Option patch that restores a preset's traits on its model. `selection` must be the
-// target model's trait selection so option ids and supported levels come from it.
 export function buildStarredModelOptionsPatch(input: {
   provider: ProviderKind;
   selection: ComposerTraitSelection;
@@ -90,7 +79,6 @@ export function buildStarredModelOptionsPatch(input: {
   if (starred.effort !== null) {
     const plan = planComposerEffortChange({
       provider,
-      // A preset is applied independently of the prompt's Ultrathink lock.
       selection: { ...selection, ultrathinkPromptControlled: false },
       prompt: "",
       value: starred.effort,
@@ -148,26 +136,21 @@ export function starredTraitsMatch(starred: StarredTraits, current: StarredTrait
   );
 }
 
-// One row of the picker list, already resolved to what selecting it commits.
 export type ComposerModelPickerRow = {
   key: string;
   provider: ProviderKind;
-  /** Non-default account the row runs in; undefined means the default account. */
   instanceId?: string;
   model: string;
   selectableModel: ModelSlug | null;
   name: string;
-  /** Muted text after the name: the trait summary of a starred preset. */
   detail: string | null;
   selected: boolean;
   groupLabel: string | null;
-  /** Present on starred rows: the preset to restore and to un-star. */
   preset: StarredModel | null;
 };
 
 export function buildProviderTabRows(input: {
   provider: ProviderKind;
-  /** The tab's selected account; the default account is left implicit. */
   instanceId?: string;
   options: ReadonlyArray<ProviderModelOption>;
   query: string;
@@ -177,7 +160,6 @@ export function buildProviderTabRows(input: {
   const filteredOptions =
     query.length > 0
       ? input.options.filter((option) =>
-          // Descriptions are not shown, so they must not produce invisible matches.
           [option.name, option.slug, option.upstreamProviderName, option.upstreamProviderId]
             .join(" ")
             .toLowerCase()
@@ -207,12 +189,10 @@ export function buildProviderTabRows(input: {
 
 export function buildStarredTabRows(input: {
   starredModels: ReadonlyArray<StarredModel>;
-  /** Model catalog of one account (instance id; the default shares the provider id). */
   modelOptionsFor: (
     provider: ProviderKind,
     instanceId: string,
   ) => ReadonlyArray<ProviderModelOption>;
-  /** Name of the account a preset runs in; undefined while its provider has only one. */
   accountLabelFor?: (instanceId: string) => string | undefined;
   query: string;
   current: { provider: ProviderKind; instanceId: string; model: string } & StarredTraits;

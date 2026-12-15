@@ -7,7 +7,6 @@ import { useTranslation } from "~/i18n";
 
 interface EnvironmentPinnedSectionProps {
   pins: readonly PinnedMessage[];
-  /** Live text of pinned messages still present in the transcript (absent → unavailable). */
   messageTextById: ReadonlyMap<MessageId, string>;
   onJump: (messageId: MessageId) => void;
   onToggleDone: (messageId: MessageId) => void;

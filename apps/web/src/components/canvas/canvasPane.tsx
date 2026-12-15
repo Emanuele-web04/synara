@@ -43,10 +43,6 @@ export function openCanvasPane(threadId: ThreadId, workId: string, pageId?: stri
     .openPane(threadId, { kind: "canvas", canvasWorkId: workId, canvasPageId: pageId ?? null });
 }
 
-/**
- * Opens the design a chat last worked on beside it, on the page that chat is linked to.
- * Resolves false when the chat has no design yet.
- */
 export async function openChatCanvasPane(threadId: ThreadId): Promise<boolean> {
   const api = ensureNativeApi().canvas;
   const work = (await api.list({ threadId, limit: 1 })).works[0];
@@ -60,11 +56,6 @@ export async function openChatCanvasPane(threadId: ThreadId): Promise<boolean> {
   return true;
 }
 
-/**
- * Shows the canvas an agent works on beside the chat that writes it, through the dock's one
- * routing rule for agent-triggered panes (dockPaneOpenRequest.ts): the pane is remembered on
- * that chat's dock, only the chat on screen is hydrated, and focus stays where it is.
- */
 export function openCanvasPaneForAgent(input: {
   currentThreadId: ThreadId;
   request: CanvasPaneOpenRequest;
@@ -79,12 +70,7 @@ export function openCanvasPaneForAgent(input: {
   });
 }
 
-/**
- * Delivers the canvas panes agent work asked for to a chat surface, like the device pane's
- * requests: they wait in the store until a surface can show them, and each is taken once.
- */
 export function useCanvasPaneOpenRequests(input: {
-  /** Null where the surface cannot host a canvas pane. */
   readonly onOpenPaneRequested: ((request: CanvasPaneOpenRequest) => void) | null;
 }): void {
   const pending = useCanvasPaneRequestStore((store) => store.pending);
@@ -99,17 +85,11 @@ export function useCanvasPaneOpenRequests(input: {
   }, [openEnabled, pending]);
 }
 
-/** The canvas tab's glyph, handing its place to the agent indicator while an agent works there. */
 function CanvasDockTabIcon({ workId, icon }: { workId: string; icon: ReactNode }) {
   const working = useActiveAgentPages(workId).size > 0;
   return <CanvasAgentIconSlot active={working} scope="work" icon={icon} />;
 }
 
-/**
- * Dock tab icons for a chat's panes (the dock's `paneIconOverrides`): the canvas tab shows the
- * agent indicator while an agent works on any page of the work in that pane, so it shows from
- * behind another tab too. Idle, the tab keeps its usual glyph.
- */
 export function canvasDockPaneIcons(
   panes: readonly RightDockPane[],
 ): Record<string, ReactNode> | undefined {
@@ -135,10 +115,6 @@ export function useCanvasWork(workId: string) {
   return { connection, query };
 }
 
-/**
- * After the archive of a work or folder: the app's compact Undo toast, as archiving a chat shows.
- * Undo restores it; a failed restore is reported and the toast stays.
- */
 export function showCanvasArchiveUndo(
   client: QueryClient,
   input: { id: string; message: string; failedTitle: string },
@@ -165,15 +141,8 @@ export function showCanvasArchiveUndo(
   });
 }
 
-/** Writes pending this long show "Saving…", so quick ones never flicker in the header. */
 export const CANVAS_SAVING_DELAY_MS = 400;
 
-/**
- * Whether this client's writes to the work are pending: "saving" once they have been for a
- * moment (until a moment after they settle), "unsaved" while the connection is down. The
- * transport holds a write made while disconnected and sends it once the connection is back
- * (within the request's 60 s deadline; after that it fails with the editor's error toast).
- */
 export function useCanvasSaveState(
   workId: string,
   disconnected: boolean,
@@ -188,12 +157,6 @@ export function useCanvasSaveState(
   return saving ? "saving" : null;
 }
 
-/**
- * After the title and page in both layouts' headers: whether the work's changes are saved
- * ("Saving…", or "Unsaved changes" while they wait for the connection, the file editor's
- * wording) and why the canvas will not change right now (updates unavailable while the
- * connection is down; an archived work is read only).
- */
 export function CanvasHeaderStatus({
   workId,
   readOnly,
@@ -256,10 +219,6 @@ export function CanvasHeaderStatus({
   );
 }
 
-/**
- * Where the work is not shown yet: loading, the host without canvas, or a failed load with Retry
- * (the library's and the canvas chat's error and Retry).
- */
 export function CanvasStatus({
   connection,
   error,
@@ -294,10 +253,6 @@ export function CanvasStatus({
   );
 }
 
-/**
- * Archives or restores a work (the work's menu, the header's Restore): saved, then the work
- * reloads. Archiving offers the app's Undo toast; a failure shows the error toast.
- */
 export function useCanvasWorkArchiving(workId: string, reload: () => Promise<unknown>) {
   const { t } = useTranslation();
   const client = useQueryClient();
@@ -321,11 +276,6 @@ export function useCanvasWorkArchiving(workId: string, reload: () => Promise<unk
   };
 }
 
-/**
- * The work's title in both layouts' headers, as the chat header shows a chat's: truncated, with
- * the whole title in the app's tooltip when it does not fit, and a double-click opening the
- * shared rename dialog while the work is editable.
- */
 export function CanvasWorkTitle({
   workId,
   title,

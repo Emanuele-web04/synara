@@ -292,7 +292,6 @@ export function makeFakeWindow(storage: Map<string, string>): {
   };
 }
 
-/** A host-owned retry episode with no real provider/account data. */
 export function makeUsageLimitRecovery(
   overrides: Partial<NonNullable<Thread["usageLimitRecovery"]>> = {},
 ): NonNullable<Thread["usageLimitRecovery"]> {

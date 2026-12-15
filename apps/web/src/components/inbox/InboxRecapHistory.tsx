@@ -19,9 +19,6 @@ export function InboxRecapHistory(props: HistoryProps) {
   const status = account.status;
   const openSignIn = useAccountDialogStore((store) => store.openSignIn);
   if (status?.state !== "signed-in") {
-    // Only an authoritative signed-out answer asks for a sign-in: a read that
-    // has not answered yet (launch, wake, network blip) must not present a
-    // live session as a lost one.
     if (!account.signedOut) {
       return (
         <div className="flex items-center justify-between gap-3 text-ui-sm text-muted-foreground">
@@ -43,7 +40,6 @@ export function InboxRecapHistory(props: HistoryProps) {
     );
   }
   const scope = JSON.stringify([status.accountAuthority, status.me.id, status.me.organization.id]);
-  // Remount on account/workspace changes so mutation messages cannot survive an identity switch.
   return (
     <PrivateRecapHistory
       key={scope}
@@ -63,8 +59,7 @@ function PrivateRecapHistory({
   expectedOrganizationId,
 }: HistoryProps & { scope: string; expectedUserId: string; expectedOrganizationId: string }) {
   const queryClient = useQueryClient();
-  // Remote frames run in the controller's timezone, not on the source host.
-  // Their recap window cannot be saved under the source host's identity.
+  // Remote frames run in the controller's timezone, so their recap window cannot be saved under the source host's identity.
   const executionContext = readExecutionContext();
   const isRemoteExecution = Boolean(executionContext?.remoteHostId || executionContext?.remote);
   const recapSaveDescription = isRemoteExecution

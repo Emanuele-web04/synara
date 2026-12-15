@@ -8,9 +8,6 @@ import {
 } from "~/lib/fastModeState";
 import { useStore } from "~/store";
 
-// Fast-mode notice for a thread that is not the open one (sidebar hover card,
-// project panel). Selects only the latest state activity, which is reference-stable,
-// so ordinary activity streaming does not re-render the caller.
 export function useThreadFastModeNotice(
   threadId: ThreadId | null | undefined,
 ): FastModeNotice | null {

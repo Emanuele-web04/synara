@@ -28,18 +28,13 @@ import { useTranslation } from "~/i18n";
 export interface GitHubItemPageHost {
   pin?: { pinned: boolean; onToggle: () => void } | undefined;
   threads: ReadonlyArray<GitHubItemInfoThread>;
-  /** Shows that side chat in the dock, opening the dock when it is closed. */
   onOpenThread?: ((id: ThreadId) => void) | undefined;
-  /** Opens the side chat dock without sending anything. */
   onAsk?: ((target: GitHubItemAgentTarget) => void) | undefined;
-  /** The floating composer's submit; absent hides the composer. */
   onAskQuestion?: ((target: GitHubItemAgentTarget, text: string) => void) | undefined;
   askPending: boolean;
-  /** False while the side chat dock is open: its own composer takes over. */
   composerVisible: boolean;
 }
 
-/** A page without the code review page around it: no pin, threads, or composer. */
 export const DETACHED_GITHUB_ITEM_PAGE_HOST: GitHubItemPageHost = {
   threads: [],
   askPending: false,
@@ -107,25 +102,13 @@ export function GitHubItemAskComposer({
 export interface GitHubItemTabOption<T extends string> {
   value: T;
   label: string;
-  /** Rides after the label (the Changes tab's diff counts). */
   trailing?: ReactNode;
 }
 
-/**
- * The faint track the page top bar's grouped controls sit on (the tabs, the icon actions, the
- * secondary pills): the secondary button fill, so the groups read as one material with the
- * buttons beside them in either theme.
- */
 export const TOP_BAR_TRACK_CLASS_NAME = "bg-[var(--color-background-button-secondary)]";
 
 const TOP_BAR_ICON_BUTTON_CLASS_NAME = "size-7 rounded-full sm:size-7";
 
-/**
- * A detail's tab row. `chips` (the dock) is the flat chip skin of the chat surfaces' own tabs,
- * so the dock switches tabs like the dock tab strip. `segmented` (the page top bar) puts the tabs
- * on one rounded track with the selected tab raised: a white thumb in light mode, as the app's
- * SegmentedPicker draws it, and a lighter fill on the dark track.
- */
 export function GitHubItemTabs<T extends string>({
   tabs,
   value,
@@ -189,9 +172,7 @@ export function GitHubItemPageIconActions({
   url: string;
   itemLabel: string;
   pin: { pinned: boolean; onToggle: () => void } | undefined;
-  /** The external link's name; defaults to "Open on GitHub". */
   openLabel?: string;
-  /** The external link's glyph; defaults to the GitHub mark (a GitLab item passes its own). */
   openIcon?: ReactNode;
 }) {
   const { t } = useTranslation();
@@ -239,10 +220,6 @@ export function GitHubItemPageIconActions({
   );
 }
 
-/**
- * The whole detail page: the top bar, then the query's loading, unavailable, and not found
- * states, or the loaded tab body under any banners.
- */
 export function GitHubItemDetailPage({
   onBack,
   tabs,
@@ -253,31 +230,24 @@ export function GitHubItemDetailPage({
   children,
   overlay,
 }: {
-  /** Narrow windows show the detail in place of the list; this returns to it. */
   onBack?: (() => void) | undefined;
   tabs: ReactNode;
   actions: ReactNode;
   query: {
     isPending: boolean;
-    /** The first load's failure; later refresh failures are banners. */
     initialError: unknown;
-    /** What could not be loaded, for the unavailable state ("Issues"). */
     subject?: string;
     onRetry: () => void;
     loaded: boolean;
   };
   notFound: { title: string; description: string };
-  /** Warnings over the body (a failed background refresh). */
   banners?: ReactNode;
   children: ReactNode;
-  /** Rendered after the body, outside the layout (confirm dialogs). */
   overlay?: ReactNode;
 }) {
   return (
     <div className="flex h-full min-h-0 w-full flex-col app-content-surface text-foreground">
-      {/* The top bar is its own container so its controls can tighten once it is narrow (the
-          side chat is open) and stay on one row; if even that is too narrow the actions wrap
-          under the tabs, still right-aligned. */}
+      {/* The top bar is its own container so controls tighten when narrow and stay on one row, else actions wrap under the tabs. */}
       <div className="@container/topbar chat-surface-divider shrink-0">
         <div className="flex min-h-12 flex-wrap items-center gap-x-2 gap-y-1 px-3 py-1.5 @max-[46rem]/topbar:px-2">
           <div className="flex shrink-0 items-center gap-0.5">
@@ -318,8 +288,6 @@ export function GitHubItemDetailPage({
 }
 
 function FloatingComposerSlot({ composer }: { composer: ReactNode }) {
-  // The composer floats over the tab body; on a glass window that body is cut out from under
-  // it, so it can take the same raised tint as the chat composer (see index.css).
   const glassOverlayRef = useInPageGlassOverlay<HTMLDivElement>(Boolean(composer));
   if (!composer) return null;
   return (

@@ -84,7 +84,6 @@ interface ProjectActionDialogProps {
   onOpenChange: (open: boolean) => void;
   scripts: readonly ProjectScript[];
   keybindings: ResolvedKeybindingsConfig;
-  /** `null` opens the dialog in add mode; a script opens it in edit mode. */
   editingScript: ProjectScript | null;
   onSave: (input: NewProjectScriptInput) => Promise<void> | void;
   onDelete: (scriptId: string) => Promise<void> | void;
@@ -103,8 +102,6 @@ export function ProjectActionDialog({
 
   const isEditing = editingScript !== null;
   const formId = React.useId();
-  // Both the header control and the Environment panel mount this dialog, so the field ids
-  // must be instance-unique to avoid duplicate DOM ids while both are mounted.
   const fieldIdPrefix = React.useId();
   const [name, setName] = useState("");
   const [command, setCommand] = useState("");
@@ -114,9 +111,6 @@ export function ProjectActionDialog({
   const [keybinding, setKeybinding] = useState("");
   const [validationError, setValidationError] = useState<string | null>(null);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
-  // Seed the form once per open/editing target, during render so the previous target's
-  // fields never paint. Re-seeding on every prop change would rewrite fields the user is
-  // typing into.
   const seedKey = open ? (editingScript?.id ?? "__new__") : null;
   const [seededFor, setSeededFor] = useState<string | null>(null);
   if (seededFor !== seedKey) {

@@ -9,31 +9,20 @@ export interface BootChunkStep {
 export interface BootBandOptions {
   readonly root: string;
   readonly entry: string;
-  /** Boot steps in load order. A module belongs to the first step whose root reaches it. */
   readonly steps: ReadonlyArray<BootChunkStep>;
-  /** Target source bytes per band. */
   readonly bandBytes: number;
 }
 
 export interface BootChunkGroupOptions extends BootBandOptions {
   readonly priority: number;
-  /** Bands per step; a step that needs more puts the rest in its last band. */
   readonly maxBandsPerStep: number;
 }
 
-// A huge module is mostly tree-shaken data (icon sets); counting its whole source would
-// give it a near-empty band, and a request, of its own.
+// A huge module is mostly tree-shaken data (icon sets); counting its whole source would give it a near-empty band.
 const MODULE_BYTES_CAP = 150_000;
 
 type ModuleGraph = Pick<Rolldown.ChunkingContext, "getModuleInfo">;
 
-/**
- * Maps every module of every boot step to a band name (`<step>-<n>`). A step is its
- * root's static import closure minus the entry's and earlier steps' modules. Bands
- * follow a topological order of the step's import graph, dependencies first, with each
- * strongly connected component kept whole, so a band only imports earlier bands and
- * no chunk-import cycle can form.
- */
 export function assignBootBands(graph: ModuleGraph, options: BootBandOptions): Map<string, string> {
   const resolve = (file: string) => {
     const absolute = path.resolve(options.root, file);
@@ -78,7 +67,6 @@ export function assignBootBands(graph: ModuleGraph, options: BootBandOptions): M
   return bands;
 }
 
-// Tarjan's algorithm without recursion. Components come out dependencies first.
 function componentsDependenciesFirst(graph: ModuleGraph, members: ReadonlySet<string>): string[][] {
   const order = new Map<string, number>();
   const low = new Map<string, number>();
@@ -123,12 +111,7 @@ function componentsDependenciesFirst(graph: ModuleGraph, members: ReadonlySet<st
   return components;
 }
 
-/**
- * One group per band, earlier bands first. A group takes its modules' static
- * dependencies with it (includeDependenciesRecursively), so a later band processed
- * before an earlier one would take modules that the earlier band would then import
- * from it. The band map is built on the first call, once per `vite build`.
- */
+/** Earlier bands first: a group pulls in static dependencies, so a later band first would take modules the earlier imports. */
 export function bootChunkGroups(options: BootChunkGroupOptions): Rolldown.CodeSplittingGroup[] {
   let bands: Map<string, string> | undefined;
   const groups: Rolldown.CodeSplittingGroup[] = [];
@@ -141,7 +124,6 @@ export function bootChunkGroups(options: BootChunkGroupOptions): Rolldown.CodeSp
           bands ??= assignBootBands(ctx, options);
           const assigned = bands.get(moduleId);
           if (assigned === name) return name;
-          // Overflow: every later band of this step joins the last one (still acyclic).
           if (last && assigned?.startsWith(`${step.name}-`)) {
             return Number(assigned.slice(step.name.length + 1)) > band ? name : null;
           }

@@ -1,31 +1,20 @@
 @import "tailwindcss";
-/* profile-ui renders with Tailwind classes but lives outside this app's
-   auto-detected content — without this, its responsive/variant classes
-   (lg:grid-cols-5, …) are never generated and layouts silently degrade. */
+/* profile-ui sits outside auto-detected content; without this its responsive/variant classes are never generated. */
 @source "../../../packages/profile-ui/src";
 
 @custom-variant dark (&:is(.dark, .dark *));
-/* Named-group `:has()` variants. Tailwind's `group-has-*` compiles to
-   `:is(:where(.group):has(…) *)`; Chrome answers any DOM insertion under that rule
-   with a whole-document style recalc, so every transcript row mounted while scrolling
-   restyled the full app. Anchoring the same condition as `:where(group):has(…) &`
-   matches the same elements with the same specificity and keeps invalidation local. */
+/* group-has-* compiles to :is(:where(.group):has(…) *), making Chrome restyle the whole document on DOM insertions; this keeps it local. */
 @custom-variant project-header-focus (:where(.group\/project-header):has(:focus-visible) &);
 @custom-variant menu-item-has-action (:where(.group\/menu-item):has([data-sidebar="menu-action"]) &);
 
 @theme inline {
   --animate-skeleton: skeleton 2s -1s infinite linear;
-  /* Status spinners and shimmer labels share 50ms steps (20 fps), aligned by
-     animationTimelineSync. Matching both cadence and phase lets their redraws
-     share frames instead of repeatedly recompositing the translucent sidebar
-     and composer. Keep 1300ms / 26 steps equal to shimmer's 2000ms / 40 steps. */
+  /* Spinners and shimmer share 50ms steps aligned by animationTimelineSync so redraws share frames; keep 1300ms/26 steps equal to 2000ms/40. */
   --animate-spin-stepped: spin-stepped 1.3s steps(26, end) infinite;
-  /* Same 50ms step, half the speed: background work that keeps going without you. */
   --animate-spin-stepped-slow: spin-stepped 2.6s steps(52, end) infinite;
   --font-sans: var(--font-ui-family);
   --text-ui: var(--app-font-size-ui);
   --text-ui-lg: var(--app-font-size-ui-lg);
-  /* A page's lede and headline figures: one step above ui-lg, still scaled by Settings. */
   --text-ui-xl: calc(var(--app-font-size-ui-lg) * 1.3);
   --text-ui-sm: var(--app-font-size-ui-sm);
   --text-ui-xs: var(--app-font-size-ui-xs);
@@ -109,38 +98,20 @@
   }
   body {
     @apply text-foreground relative;
-    /* `--app-window-background` is the single translucent coat when the whole window is
-       glass (see theme.logic); otherwise it matches the shell background. */
     background: var(--app-window-background, var(--app-shell-background, transparent));
   }
   :root {
-    /* One token for the INTERNAL chat-surface dividers: the horizontal chrome-bar
-       hairlines (chat/dock/diff headers) AND the right-side pane splits
-       (diff/browser/dock). All resolve through here so those divider directions read
-       as the same line. The straight sidebar↔route seam is intentionally NOT one of
-       these — it stays at full --color-border (see --seam-line) so the outer content
-       edge remains distinct.
-       (Chat headers previously used the lighter --color-border-light and looked off.)
-       Held at a fraction of --color-border so these internal dividers sit slightly MORE
-       transparent than card/input borders — color-mix toward transparent scales the
-       border's alpha (same proven form as the seam-hover tint below) and stays
-       theme-aware because --color-border already differs per theme. */
+    /* Internal chat-surface dividers sit more transparent than card borders; the sidebar seam stays at full --color-border (see --seam-line). */
     --app-surface-divider: color-mix(in srgb, var(--color-border) 60%, transparent);
   }
 }
 
 @layer components {
-  /* Tool calls a group summary discloses (WORK_ROW_DISCLOSED_CLASS_NAME): one unbroken trunk
-     drops from under the summary's 16px icon and a rounded branch curves off it to each row.
-     Every row draws the straight trunk (::after) from the 14px gap above it down to the next
-     row; the last row stops it where its branch starts. The branch (::before) is a quarter
-     curve plus a short run into the row's first 24px line, painted through an SVG mask: a
-     1px rounded border antialiases lighter than the straight trunk, so the curve's stroke is
-     a touch heavier to read as the same gray and weight. */
+  /* The branch is painted through an SVG mask because a 1px rounded border antialiases lighter than the straight trunk. */
   .work-row-branches {
     --work-branch-gap: 0.875rem;
     --work-branch-x: calc(0.5rem - 0.5px - 1.25rem);
-    /* Opaque, so the trunk and a branch curving off it never darken where they meet. */
+    /* Opaque, so the trunk and a branch never darken where they meet. */
     --work-branch-color: var(--color-border-opaque, var(--color-border));
     padding-left: 1.25rem;
   }
@@ -183,10 +154,6 @@
       0 0 14px var(--background);
   }
 
-  /* Inline visual blocks: the same data tokens agent HTML pages get (inlineVisual.ts), so a
-     native chart and a page chart read alike. Series 2-6 are set inline per appearance.
-     --visual-inset is the panel's side padding, which tables and strips reach through to
-     run edge to edge. */
   .inline-visual-blocks {
     --chart-accent: var(--info);
     --series-1: var(--chart-accent);
@@ -202,10 +169,6 @@
     }
   }
 
-  /* Stat cells: one strip split by the app's hairlines (the 1px gaps show the border color
-     behind the cells). Columns are chosen by cell count and the visual's width so no row is
-     left with a lone cell (an odd last cell widens instead). --stat-per-row sizes the
-     figures to the cell, between 1.2x and 1.45x the chat size from Settings. */
   .inline-visual-stats {
     --stat-per-row: 1;
     display: grid;
@@ -298,13 +261,6 @@
     background: var(--color-background-button-secondary-hover);
   }
 
-  /* Small circular icon badges that sit directly on the sidebar surface inside
-     thread rows — the meta-chip stack, the handoff provider avatar, the terminal
-     count badge. They take the SAME material as the sidebar (translucent or
-     opaque, whatever the shell currently is) so they read as part of it instead
-     of an opaque blob, plus a 1px ring so stacked/overlapping icons stay
-     visually separated. Ring + shadow are one box-shadow so they don't affect
-     layout. */
   .sidebar-icon-chip {
     background: var(--app-sidebar-chip-surface, var(--app-sidebar-surface, var(--card)));
     box-shadow:
@@ -312,27 +268,12 @@
       0 1px 2px 0 rgb(0 0 0 / 0.05);
   }
 
-  /* Route content surface (chat column, route wrappers, dock body). Opaque, unless the
-     whole window is translucent: then it goes clear and the body's single glass coat shows
-     through, so nested route surfaces never stack the fill. */
   .app-content-surface {
     background: var(--app-content-surface, var(--color-background-surface));
   }
 
-  /* Content seam (sidebar ↔ route divider)
-     Chat, settings, kanban, automations, and the other route surfaces share one
-     square content edge. The visible seam belongs to the content surface; the
-     SidebarRail remains only the resize hit-area so a second line is never drawn. */
-
-  /* Seam token, side-agnostic so the value lives in ONE place. The route separates from
-     the sidebar with a flat 1px divider only — no depth shadow is cast onto the sidebar.
-       • --seam-line : color of the straight vertical divider. The rail layout draws the
-                       seam with the block's hairline instead; its hover state sits next to
-                       that rule (`.chat-content-card::after`, below). */
   .chat-content-card {
-    /* The outer seam reads stronger than --color-border (and NOT the more-transparent
-       --app-surface-divider used by the internal hairlines/splits): the route's outer
-       edge against the sidebar should read as solid. Do not re-unify these. */
+    /* The outer seam must read stronger than --color-border and the internal --app-surface-divider; do not re-unify these. */
     --seam-line: --alpha(var(--color-black) / 5%);
   }
 
@@ -351,32 +292,20 @@
     z-index: 1;
     pointer-events: none;
     border-radius: 0;
-    /* Fade the seam divider with the slide (collapsed rule sets opacity:0) — `display`
-       can't transition, so opacity is what keeps this in step with the animation. */
+    /* display cannot transition, so opacity keeps the seam fade in step with the slide. */
     transition: opacity 300ms cubic-bezier(0.32, 0.72, 0, 1);
   }
 
-  /* A single inset stroke produces the straight content edge without adding
-     layout width or painting top/bottom borders. */
   [data-sidebar-side="left"] .chat-content-card::before {
     box-shadow: inset 0.5px 0 0 var(--seam-line);
   }
 
-  /* Sidebar collapsed (offcanvas): drop the divider because the content fills the
-     window edge-to-edge. Use the direct-child combinator so the nested right dock
-     cannot drive the main content seam. */
+  /* Direct-child combinator so the nested right dock cannot drive the main content seam. */
   [data-slot="sidebar-wrapper"]:has(> [data-slot="sidebar"][data-state="collapsed"])
     .chat-content-card::before {
     opacity: 0;
   }
 
-  /* Rail layout, modeled on Codex. The shell (top band + rail) is the lightest in dark and a
-     soft grey in light, and the route body is the surface itself. The thread panel belongs to
-     the frame, not to the content: in dark it takes the shell tone, in light a softer step
-     halfway to the surface so it reads as dimmed white rather than a grey slab. Panel, route
-     body, and right dock form one inset block under the top band: a hairline border, rounded corners, and a
-     small shell gap to the window's right and bottom edges. Route headers keep rendering
-     their titles and actions, now on the shell band above the block. */
   [data-sidebar-layout="rail"] {
     --app-rail-shell-tone: color-mix(in srgb, var(--color-background-surface) 97%, black);
     --app-rail-panel-background: color-mix(
@@ -389,8 +318,7 @@
       var(--app-rail-shell-tone) var(--app-rail-shell-opacity, 100%),
       transparent
     );
-    /* Real CSS borders at 0.5px (one device pixel on Retina): per-side inset shadows would
-       overlap on the rounded corners and draw them thicker than the straight edges. */
+    /* Real 0.5px borders: per-side inset shadows would overlap on rounded corners and draw them thicker than straight edges. */
     --app-rail-inset-border-width: 0.5px;
     --app-rail-inset-border: color-mix(in srgb, black 10%, transparent);
     --app-rail-inset-border-hover: color-mix(in srgb, black 20%, transparent);
@@ -413,17 +341,12 @@
     border-radius: var(--app-rail-inset-radius) 0 0 var(--app-rail-inset-radius);
   }
 
-  /* No sidebar material sits behind the rail layout's rows, so chips take the panel tone. */
   [data-sidebar-layout="rail"] .sidebar-icon-chip {
     background: var(--app-rail-panel-background);
   }
 
-  /* Whole-window glass: the rail layout's panel and chips share the body's coat instead of
-     painting their own tones over it. */
   :root[data-window-translucency="window"] [data-sidebar-layout="rail"] {
     --app-rail-panel-background: transparent;
-    /* The card the active tab normally matches is clear, so the tab takes the raised tint
-       the composer and the docked panels use, and reads lighter than the coat. */
     --app-rail-tab-active-surface: var(--app-glass-raised-surface);
   }
 
@@ -435,13 +358,7 @@
     background: var(--app-sidebar-chip-surface);
   }
 
-  /* Chat-surface header hairline (horizontal counterpart of the seam)
-     Bottom divider for every chat-surface chrome bar (chat/dock/diff headers),
-     same color as the vertical seam via --app-surface-divider. Painted as a 1px
-     background gradient, NOT a CSS border or a positioned pseudo-element: a border would
-     paint across the seam edge, and an absolutely-positioned line would force the header
-     to become a containing block (header toolbars rely on their own stacking/portals).
-     A gradient is layout-neutral and does not affect the header's layout. */
+  /* Painted as a 1px gradient: a border would cross the seam edge and a positioned pseudo-element would make the header a containing block. */
   .chat-surface-divider {
     background-image: linear-gradient(var(--app-surface-divider), var(--app-surface-divider));
     background-repeat: no-repeat;
@@ -449,15 +366,13 @@
     background-size: 100% 1px;
   }
 
-  /* Settings uses a route-level surface so the frosted window material is not
-     hidden by nested scroll containers. */
+  /* Settings uses a route-level surface so the frosted window material is not hidden by nested scroll containers. */
   .app-settings-surface {
     background: var(--app-settings-surface, var(--color-background-surface));
     -webkit-backdrop-filter: var(--app-settings-backdrop-filter, none);
     backdrop-filter: var(--app-settings-backdrop-filter, none);
   }
 
-  /* Animate terminal run state in CSS so many open terminals don't schedule JS timers. */
   .terminal-running-indicator__dot {
     animation: terminal-running-indicator-pulse 640ms ease-in-out infinite;
     opacity: 0.24;
@@ -479,8 +394,7 @@
   }
 }
 
-/* Fast opacity-only entry for chat pane swaps. Avoid vertical motion because the
-   empty landing can re-render in place when switching Home -> project. */
+/* Opacity only: avoid vertical motion because the empty landing can re-render in place when switching Home to a project. */
 @keyframes chat-pane-enter {
   from {
     opacity: 0;
@@ -493,9 +407,7 @@
 
 .chat-pane-enter {
   animation: chat-pane-enter 140ms ease-out;
-  /* Keeps the pane's stacking context without a standing `will-change: opacity`: that made
-     the pane a backdrop root, so the composer's blur sampled an empty layer instead of the
-     surface behind the pane and rendered as a dark slab on a glass window. */
+  /* No standing will-change: opacity, which made the pane a backdrop root so the composer blur sampled an empty layer (dark slab on glass). */
   isolation: isolate;
 }
 
@@ -505,8 +417,6 @@
   }
 }
 
-/* The composer model trigger swaps to a fixed placeholder while its menu is open; this
-   plays on the model label when it comes back. */
 @keyframes composer-trigger-label-enter {
   from {
     opacity: 0;
@@ -531,10 +441,6 @@
   }
 }
 
-/* One-shot entry for the sidebar's segment surface swap (Studio <-> Projects).
-   Keyed remounts play this on the incoming surface so the switch reads
-   as a movement instead of a hard cut. Enter-only by design: no exit or height
-   animation, so it cannot feed back into list animation or scroll behavior. */
 @keyframes sidebar-surface-enter {
   from {
     opacity: 0;
@@ -548,9 +454,7 @@
 }
 
 .sidebar-surface-enter {
-  /* Fill `backwards`, not `both`, and no `will-change`: a retained transform or standing
-     hint keeps the sidebar list on its own layer, which Chromium does not re-rasterize
-     after a display-scale change, so its text stays blurry until restart. */
+  /* Fill backwards, no will-change: a retained transform keeps the list on its own layer, which Chromium does not re-rasterize on scale change. */
   animation: sidebar-surface-enter 160ms ease-out backwards;
 }
 
@@ -560,11 +464,6 @@
   }
 }
 
-/* Decorative scene motion: dialog hero bands, the first-run agent ring, and the app
-   tour previews. Slow transform/opacity loops that read as alive, never as loading.
-   Every class rests on the element's own style under reduced motion, so one-shot
-   entrances fill `backwards` and loops that reveal something keep it visible at rest;
-   travelling packets and halos rest hidden. */
 @keyframes scene-float {
   0%,
   100% {
@@ -843,8 +742,6 @@
   }
 }
 
-/* Subtle send affordance for newly inserted user bubbles. Transform/opacity only,
-   so the transcript can stay lightweight while the row appears less abruptly. */
 @keyframes chat-message-send-enter {
   from {
     opacity: 0;
@@ -915,7 +812,6 @@
   transform: scale(1.08);
 }
 
-/* Theme settings color picker: keep react-colorful aligned with the compact popover. */
 .theme-color-picker .react-colorful {
   width: 100%;
   height: 180px;
@@ -944,9 +840,6 @@
   color-scheme: light;
   --radius: 0.625rem;
   --scroll-edge-fade-size: 1.5rem;
-  /* User bubbles (chatTypography.ts). One line: half the bubble height (chat line height +
-     py-2.5 + 1px border on each side), a capsule. Wrapped: a softer squircle corner. Both
-     scale with the chat font size. */
   --radius-user-message: calc(var(--app-font-size-chat, 13px) * 1.625 / 2 + 0.625rem + 1px);
   --radius-user-message-multiline: calc(var(--app-font-size-chat, 13px) * 1.45);
   --font-ui-family: var(
@@ -957,8 +850,7 @@
     system-ui,
     sans-serif
   );
-  /* Display/wordmark face: Cal Sans ships as a single semibold-looking cut, so
-     consumers should pair it with a normal font-weight. */
+  /* Cal Sans ships as a single semibold-looking cut, so pair it with a normal font-weight. */
   --font-display-family: "Cal Sans", var(--font-ui-family);
   --font-mono-family: var(
     --theme-font-code-family,
@@ -975,8 +867,6 @@
   --terminal-font-family: "JetBrainsMono NFM", "JetBrainsMono NF", "JetBrains Mono", monospace;
   --app-shell-background: transparent;
   --app-rail-width: calc(3.25rem - 1px);
-  /* Short vertical hairline marking a boundary inside a top bar: the rail header divider
-     and the dividers between surface tabs share it so they read as the same mark. */
   --app-chrome-divider-height: 1.25rem;
   --app-chrome-divider-color: var(--color-border);
   --app-sidebar-surface: color-mix(in srgb, var(--card) 38%, transparent);
@@ -994,12 +884,7 @@
   --muted-foreground: color-mix(in srgb, var(--color-neutral-500) 90%, var(--color-black));
   --accent: --alpha(var(--color-black) / 4%);
   --accent-foreground: var(--color-neutral-800);
-  /* `--destructive/success/warning-foreground` are ON-FILL contrast ink: they only ever go on
-     top of a solid `bg-<role>` fill. The runtime theme resolves all three to the surface color
-     (near-white in light), so painting copy with them over a tint or a plain surface renders it
-     invisible — the values below are just the unthemed fallback and must not be read as
-     "the readable role text color". For text on a tint, use the role token (`text-destructive`,
-     `text-warning`) and let the tint/border carry the signal, as `ui/alert.tsx` does. */
+  /* The *-foreground tokens are on-fill ink the runtime theme resolves to the surface color, invisible on a tint; use the role token for text. */
   --destructive: var(--color-red-500);
   --border: --alpha(var(--color-black) / 5%);
   --input: --alpha(var(--color-black) / 6%);
@@ -1014,12 +899,7 @@
   --info-foreground: var(--color-text-accent, #526fff);
   --success: var(--color-emerald-500);
   --success-foreground: var(--color-emerald-700);
-  /* Status tints — the one source of color for status indicators (PR state glyphs, check
-     glyphs, the checks ring). Each is the plain role color in light and a step toward white
-     in dark, where the near-black surface makes the role weight read as a heavy block. Mix
-     from the role tokens only, never from `--success-foreground`/`--destructive-foreground`:
-     those are the on-fill contrast ink (white under the runtime theme), not a lighter shade.
-     `--color-decoration-added` is injected by the runtime theme, hence the fallback. */
+  /* Mix from role tokens, never *-foreground (on-fill ink); --color-decoration-added is injected by the runtime theme, hence the fallback. */
   --status-success: var(--success);
   --status-failure: var(--destructive);
   --status-open: var(--color-decoration-added, var(--success));
@@ -1104,8 +984,6 @@
     --sidebar-accent-foreground: var(--color-text-foreground, var(--foreground));
     --sidebar-border: var(--border);
     --sidebar-ring: var(--ring);
-    /* Deepened toward black before thinning: a dense charcoal glass that still lets
-       the desktop bleed through rather than a thin dark tint. */
     --app-sidebar-surface: color-mix(
       in srgb,
       color-mix(in srgb, var(--card) 80%, var(--color-black)) 72%,
@@ -1120,16 +998,12 @@
 
 body {
   font-family: var(--font-ui-family);
-  /* Neutral tracking: let the system UI font (SF Pro on macOS via the
-     -apple-system fallback) use its own optical metrics instead of a squeezed
-     web-style negative tracking, so text reads native rather than "designed". */
   letter-spacing: normal;
   margin: 0;
   padding: 0;
   min-height: 100vh;
 }
 
-/* Reuse the OS UI stack on chat surfaces that should feel native and utilitarian. */
 .font-system-ui {
   font-family: var(--font-ui-family);
   letter-spacing: normal;
@@ -1176,10 +1050,7 @@ input {
   -webkit-app-region: no-drag;
 }
 
-/* Chromium does not clip native app regions to scrolling ancestors. Exclude the
-   visible content-tab viewport once, instead of letting offscreen chips and their
-   buttons subtract rectangles from neighboring window chrome. The strip fits its
-   content up to the available width, leaving unused header space draggable. */
+/* Chromium does not clip app regions to scrolling ancestors; exclude the visible tab viewport once so offscreen chips do not cut chrome. */
 .surface-content-tabs {
   -webkit-app-region: no-drag;
 }
@@ -1189,11 +1060,7 @@ input {
   -webkit-app-region: initial;
 }
 
-/* Scrollbar styling.
-   The 2px transparent border + `background-clip: padding-box` insets the thumb so
-   it floats with a small gap from the track edges instead of hugging them. Use
-   `background-color` (never the `background` shorthand) on the thumb so the clip
-   value is preserved across the hover/dark overrides. */
+/* Use background-color, never the background shorthand, on the thumb so background-clip survives hover/dark overrides. */
 ::-webkit-scrollbar {
   width: 10px;
   height: 10px;
@@ -1222,10 +1089,6 @@ input {
   background-color: rgba(255, 255, 255, 0.14);
 }
 
-/* Text selection: a light tint of the theme accent with the text keeping its own color, the
-   way native macOS selections look, instead of the system blue. Same accent and strength as
-   the code editor's selection (editorRuntime.ts), so both read as one. It turns neutral grey
-   while the window is in the background, as native selections do. */
 ::selection {
   background-color: color-mix(
     in srgb,
@@ -1238,8 +1101,6 @@ input {
   background-color: color-mix(in srgb, var(--foreground) 10%, transparent);
 }
 
-/* Chat transcript scrollbar: keep idle chats visually quiet and fade the
-   thumb in/out smoothly while scrolling or hovering the scrollbar edge/thumb. */
 @property --chat-scrollbar-alpha {
   syntax: "<number>";
   inherits: false;
@@ -1253,8 +1114,7 @@ input {
   @media (prefers-reduced-motion: no-preference) {
     transition-property: padding-right, --chat-scrollbar-alpha;
     transition-duration: 220ms;
-    /* Tailwind's ease-out, as the message rail's inset uses: the CSS keyword is a
-       different curve, so the content would lag behind the rail. */
+    /* Tailwind's ease-out, as the message rail's inset uses; the CSS keyword is a different curve and the content would lag. */
     transition-timing-function: var(--ease-out, cubic-bezier(0, 0, 0.2, 1));
   }
 }
@@ -1299,8 +1159,6 @@ input {
   display: none;
 }
 
-/* Terminal drawer scrollbar parity with chat: inset the slider so it floats with
-   a small gap from the edge instead of hugging it. */
 .thread-terminal-drawer .xterm .xterm-scrollable-element > .scrollbar.vertical {
   width: 10px !important;
 }
@@ -1385,8 +1243,6 @@ label:has(> select#reasoning-effort) select {
   margin-top: 0.25rem;
 }
 
-/* GFM task lists: drop the bullet and paint the checkbox into the list gutter
-   where the bullet would have been (GitHub-style). */
 .chat-markdown li.task-list-item {
   list-style: none;
 }
@@ -1403,9 +1259,7 @@ label:has(> select#reasoning-effort) select {
   cursor: pointer;
 }
 
-/* Transcript markdown takes one base direction for the whole message, so lists,
-   blockquotes, and tables inherit it. Keep list gutters on both inline edges so
-   a checkbox or marker cannot be pushed outside the message bubble. */
+/* Keep list gutters on both inline edges so a checkbox or marker is not pushed outside the bubble. */
 .chat-markdown[data-direction-mode="auto-blocks"] ul,
 .chat-markdown[data-direction-mode="auto-blocks"] ol {
   padding-inline: 1.25rem;
@@ -1432,8 +1286,6 @@ label:has(> select#reasoning-effort) select {
   border-top: 1px solid var(--border);
 }
 
-/* Headings: restore visual hierarchy that Tailwind preflight flattens.
-   Keep sizes compact so assistant replies remain scannable. */
 .chat-markdown h1,
 .chat-markdown h2,
 .chat-markdown h3,
@@ -1492,8 +1344,6 @@ label:has(> select#reasoning-effort) select {
   text-underline-offset: 0.18em;
 }
 
-/* Find hits: yellow for every match, orange for the active one — dark text on
-   both so highlights stay readable over prose and syntax-colored code. */
 .chat-markdown .chat-find-match {
   border-radius: 0.45em;
   padding: 0.06em 0.2em;
@@ -1520,9 +1370,7 @@ label:has(> select#reasoning-effort) select {
   border-bottom-right-radius: 0;
 }
 
-/* Find highlights can span several text fragments in either writing
-   direction. Reset the physical continuation edges above, then use logical
-   edges for transcript blocks so RTL matches keep their rounded ends. */
+/* Reset the physical continuation edges, then use logical edges so RTL matches keep their rounded ends. */
 .chat-markdown[data-direction-mode="auto-blocks"] .chat-find-match {
   padding-inline: 0.2em;
   border-radius: 0.45em;
@@ -1588,9 +1436,6 @@ label:has(> select#reasoning-effort) select {
   font-family: var(--font-chat-code-family);
 }
 
-/* User-bubble markdown (sent messages). The bubble is already a grey tint, so
-   code needs its own contrast step against the bubble, and block
-   margins tighten to read well inside the compact bubble padding. */
 .chat-markdown--user p,
 .chat-markdown--user ul,
 .chat-markdown--user ol,
@@ -1831,11 +1676,7 @@ label:has(> select#reasoning-effort) select {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ring) 45%, transparent);
 }
 
-/* Inline editor shell for the dock explorer: a plain textarea paired with a
-   line-number gutter column. The textarea keeps its own scroll container and
-   the gutter's inner column follows its scrollTop without a second clamped
-   scroll range (a horizontal scrollbar shortens only the textarea viewport).
-   Type metrics must stay identical to .editor-file-editor to keep rows aligned. */
+/* Type metrics must stay identical to .editor-file-editor to keep rows aligned. */
 .editor-file-editor-wrap {
   display: flex;
   min-height: 0;
@@ -1868,20 +1709,13 @@ label:has(> select#reasoning-effort) select {
   display: none;
 }
 
-/* Line-number gutter for the read-only file preview. Rendered via CSS counters
-   on the per-line spans (Shiki and the plain fallback both emit .line), so the
-   numbers stay out of text selection, clipboard copies, and the selection
-   line-range math used by "Reference lines in chat". */
+/* CSS counters on per-line spans keep numbers out of selection, clipboard copies and the "Reference lines in chat" line-range math. */
 .editor-file-viewer__plain code,
 .editor-file-viewer__highlight .shiki code {
   counter-reset: editor-file-line;
 }
 
-/* The line itself owns the gutter inset; the number is painted into that inset
-   out of the text flow (absolute) so it never becomes part of a text selection.
-   The previous in-flow `position: sticky` inline-block sat at the start of each
-   line's inline box, which made the browser snap a single-character drag to the
-   whole line. */
+/* The number is absolute so it never joins a selection; an in-flow sticky inline-block made single-character drags snap to the whole line. */
 .editor-file-viewer__plain .line,
 .editor-file-viewer__highlight .shiki .line {
   position: relative;
@@ -1902,10 +1736,6 @@ label:has(> select#reasoning-effort) select {
   user-select: none;
 }
 
-/* Inline file-comment affordances (hover "+" gutter button, selected-line
-   highlight band, anchored comment box) are positioned as absolute children of
-   the scroll container, so it must establish the positioning context. They live
-   in content space and therefore scroll with the lines. */
 .editor-file-viewer {
   position: relative;
   --editor-file-padding: 1rem;
@@ -1949,9 +1779,6 @@ label:has(> select#reasoning-effort) select {
   border-left: 5px solid var(--destructive);
 }
 
-/* Hover affordance painted over the line-number gutter: an opaque surface strip
-   (so it masks the number) holding a "+" chip, so the row reads as offering a
-   comment instead of showing its number. Width tracks the 4ch number column. */
 .editor-file-viewer__comment-add {
   position: absolute;
   left: 0;
@@ -1984,8 +1811,6 @@ label:has(> select#reasoning-effort) select {
   color: var(--color-white, #fff);
 }
 
-/* Blue band over the line a comment box is open against (covers gutter + text);
-   translucent + non-interactive so the code stays readable and selectable. */
 .editor-file-viewer__comment-line-highlight {
   position: absolute;
   left: 0;
@@ -2007,17 +1832,13 @@ label:has(> select#reasoning-effort) select {
   border: 1px solid color-mix(in srgb, var(--color-border) 65%, transparent);
   border-radius: 0.875rem;
   background: var(--color-background-elevated-primary-opaque);
-  /* The box lives inside the file viewer, which sets the monospace code font on
-     its content; reset to the normal UI font so the comment chrome reads as app
-     UI, not code. Cascades to the header, textarea, and buttons. */
+  /* Reset to the UI font: the file viewer sets monospace on its content. */
   font-family: var(--font-ui-family);
   box-shadow:
     0 12px 34px -16px color-mix(in srgb, var(--color-black, #000) 30%, transparent),
     0 1px 4px -2px color-mix(in srgb, var(--color-black, #000) 16%, transparent);
 }
 
-/* Rounded chip holding the Synara mark in the box header, echoing the source
-   file's row gutter badge so the comment reads as "from Synara". */
 .editor-file-viewer__comment-badge {
   display: inline-flex;
   align-items: center;
@@ -2029,16 +1850,13 @@ label:has(> select#reasoning-effort) select {
   background: var(--app-code-viewer-sticky-surface, var(--color-background-surface));
 }
 
-/* Borderless request field: it blends into the card so the box reads as one
-   surface (matching Codex's local-comment editor) rather than an input-in-a-box. */
 .editor-file-viewer__comment-input {
   width: 100%;
   min-height: 2.5rem;
   padding: 0;
   border: 0;
   background: transparent;
-  /* Override the global `textarea { font-family: mono }` reset — this field is
-     UI chrome, not code, so it must use the normal UI font. */
+  /* Override the global textarea { font-family: mono } reset: this field is UI chrome, not code. */
   font-family: var(--font-ui-family);
   font-size: var(--app-font-size-ui-lg, 13px);
   line-height: 1.5;
@@ -2073,10 +1891,6 @@ label:has(> select#reasoning-effort) select {
   margin-top: 0;
 }
 
-/* Document typography for full-file markdown previews (dock file pane and
-   editor center pane share this wrapper). Scoped here so the chat transcript
-   keeps its compact message styling; Tailwind's preflight otherwise leaves
-   headings indistinguishable from body text. */
 .editor-markdown-preview .chat-markdown h1,
 .editor-markdown-preview .chat-markdown h2,
 .editor-markdown-preview .chat-markdown h3,
@@ -2241,8 +2055,7 @@ label:has(> select#reasoning-effort) select {
 .local-image-error {
   display: inline-flex;
   align-items: center;
-  /* Beats layout utilities (e.g. min-h-full) forwarded from preview callers,
-     so the card stays compact instead of stretching to the panel height. */
+  /* Beats layout utilities (e.g. min-h-full) forwarded from preview callers so the card stays compact. */
   min-height: 0;
   gap: 0.6rem;
   padding: 0.6rem 0.75rem;
@@ -2306,8 +2119,7 @@ label:has(> select#reasoning-effort) select {
 .pdf-viewer-page {
   position: relative;
   flex: 0 0 auto;
-  /* Auto inline margins center the sheet but collapse to 0 once it is wider than
-     the viewport, so zoomed-in pages stay fully scroll-reachable on the left. */
+  /* Auto inline margins center the sheet but collapse to 0 when it is wider than the viewport, so zoomed pages stay scroll-reachable. */
   margin-inline: auto;
   background: #fff;
   border: 1px solid color-mix(in srgb, var(--border), var(--foreground) 10%);
@@ -2384,8 +2196,6 @@ label:has(> select#reasoning-effort) select {
   outline: none;
 }
 
-/* Per-page render failure marker: a single broken page should report itself
-   rather than blend into the white sheet. */
 .pdf-viewer-page__error {
   position: absolute;
   inset: 0;
@@ -2480,9 +2290,7 @@ label:has(> select#reasoning-effort) select {
   color: var(--muted-foreground);
 }
 
-/* Local video played inline from markdown ![alt](clip.mp4). Width and the 16:9
-   box are fixed before metadata loads so the transcript row never changes
-   height when the video arrives (end-follow); the video letterboxes inside. */
+/* Width and the 16:9 box are fixed before metadata loads so the transcript row never changes height (end-follow). */
 .chat-generated-image.chat-generated-video {
   width: min(420px, 100%);
   max-width: 100%;
@@ -2518,18 +2326,7 @@ label:has(> select#reasoning-effort) select {
   }
 }
 
-/* scroll-fade utility — vendored verbatim from shadcn 4.12.0
-   (dist/tailwind.css `@utility scroll-fade`). Same rationale as the shimmer
-   block below — importing the full `shadcn` stylesheet would clash with this
-   project's custom theme, so the self-contained scroll-fade block lives here.
-   The transcript's `scroll-edge-fade` (below) builds on these primitives.
-   Scroll-aware through `animation-timeline: scroll()`; the `@property`
-   initial-values keep it fade-free when the container is not scrollable, and a
-   static-fade `@supports` fallback covers browsers without scroll timelines.
-   Provides `scroll-fade`, `scroll-fade-y`, `scroll-fade-x`, the directional
-   `scroll-fade-{t,b,l,r,s,e}`, size modifiers `scroll-fade-*` /
-   `scroll-fade-{t,b,s,e}-*`, and `scroll-fade-none`.
-   Docs: https://ui.shadcn.com/docs/utils/scroll-fade */
+/* Vendored verbatim from shadcn 4.12.0 (dist/tailwind.css @utility scroll-fade); the full shadcn stylesheet would clash with the custom theme. */
 @property --scroll-fade-t {
   syntax: "<length-percentage>";
   inherits: false;
@@ -2956,20 +2753,6 @@ label:has(> select#reasoning-effort) select {
   --scroll-fade-mask: none;
 }
 
-/* Scroll edge fade for app chrome scroll areas (the chat transcript), built on the
-   vendored scroll-fade primitives above. Content dissolves to transparent over
-   `--scroll-edge-fade-size` at the top edge and at the bottom edge — or, when
-   `--scroll-edge-fade-inset-b` is set, at that distance above the bottom edge (the
-   floating composer's top) — so the frosted window material shows through instead
-   of a hard cut. Each edge only fades while content is scrolled past it.
-
-   Top: reuses the vendored `--scroll-fade-t` reveal. Bottom: a 0→1 progress slides
-   the whole fade band down past the viewport as the scroll reaches its end, instead
-   of shrinking it in place, so an inset edge never collapses into a hard step over
-   content still passing under the composer. `--scroll-edge-fade-layer` intersects an
-   extra mask (the composer's footer dissolve) with the edges. It is paint-only (no
-   layout or scroll feedback), so it cannot disturb auto-follow or list measurement.
-   ScrollArea's `scrollFade` reads the same `--scroll-edge-fade-size` token. */
 @property --scroll-edge-fade-b-progress {
   syntax: "<number>";
   inherits: false;
@@ -3024,14 +2807,6 @@ label:has(> select#reasoning-effort) select {
   }
 }
 
-/* Static end-of-line fade for single-line truncation. Unlike the scroll-fade-*
-   family — which reveal/hide the fade based on scroll position and therefore
-   need a scrollable container — this is a plain overflow:hidden clip whose
-   trailing edge softly dissolves to transparent instead of showing an ellipsis.
-   It only bites into text that actually overflows: the target must be a
-   stretched box (e.g. flex-1) so short, left-aligned text ends before the faded
-   edge. Fade width is tunable via `--truncate-fade-size` (or the
-   `truncate-fade-*` value utility); RTL flips the fade to the inline start. */
 @utility truncate-fade {
   overflow: hidden;
   white-space: nowrap;
@@ -3061,23 +2836,13 @@ label:has(> select#reasoning-effort) select {
   --truncate-fade-size: --value([length], [percentage]);
 }
 
-/* Match the transcript's animated right inset before revealing its message rail. */
 @property --message-trail-content-inset {
   syntax: "<length>";
   inherits: false;
   initial-value: 0px;
 }
 
-/* Text shimmer utility — vendored verbatim from shadcn 4.12.0
-   (dist/tailwind.css `@utility shimmer`). The full `shadcn` stylesheet is not
-   imported because it would clash with this project's custom theme, so the
-   self-contained shimmer block lives here instead. Applied on typing and
-   worktree-preparation indicators. Provides `shimmer`,
-   `shimmer-duration-*`, `shimmer-spread-*`, `shimmer-angle-*`,
-   `shimmer-color-*`, `shimmer-once`, `shimmer-reverse`, and `shimmer-none`.
-   One deliberate deviation: the animation is duty-cycled via `--shimmer-timing`
-   (see the note inside `@utility shimmer`).
-   Docs: https://ui.shadcn.com/docs/utils/shimmer */
+/* Vendored verbatim from shadcn 4.12.0 @utility shimmer (the full stylesheet would clash with the theme); duty-cycled via --shimmer-timing. */
 @property --shimmer-angle {
   syntax: "<angle>";
   inherits: true;
@@ -3127,10 +2892,7 @@ label:has(> select#reasoning-effort) select {
   background-clip: text;
   -webkit-background-clip: text;
   -webkit-text-fill-color: var(--shimmer-text-fill, transparent);
-  /* Animating a clipped text background repaints the label and its overlapping
-     composer blur. The default 2000ms / 40 steps shares the spinner's 50ms cadence;
-     status labels also use animationTimelineSync so those steps land together.
-     Custom durations/timings can opt out of that shared cadence. */
+  /* Animating a clipped text background repaints the label and the overlapping composer blur; the 50ms-step default shares the spinner cadence. */
   animation: tw-shimmer var(--shimmer-duration, 2s) var(--shimmer-timing, steps(40, end)) infinite;
 
   @variant dark {
@@ -3145,7 +2907,6 @@ label:has(> select#reasoning-effort) select {
   }
 }
 
-/* Mask the whole indicator so SVG strokes shimmer together with its text. */
 @utility shimmer-group {
   @apply shimmer;
   background-image: none;
@@ -3284,9 +3045,6 @@ label:has(> select#reasoning-effort) select {
   outline-offset: 2px;
 }
 
-/* Markdown tables: hairline rows, no grid. lib/markdownTableLayout.ts marks each column:
-   numbers and short values keep their natural width, text columns wrap in what is left, and
-   the table scrolls sideways only when the short columns alone are wider than the chat. */
 .chat-markdown .chat-markdown-table__actions {
   display: flex;
   justify-content: flex-end;
@@ -3374,8 +3132,6 @@ label:has(> select#reasoning-effort) select {
   color: var(--muted-foreground);
 }
 
-/* A visual placed in a reply sits inside that reply's markdown. Its components style
-   themselves, so the prose rules above step back for them (not for its own prose blocks). */
 .chat-markdown
   .inline-visual-blocks
   :is(h1, h2, h3, h4, h5, h6, p, ul, ol, li, table, th, td, dl, dt, dd, blockquote):not(
@@ -3384,14 +3140,12 @@ label:has(> select#reasoning-effort) select {
   all: revert-layer;
 }
 
-/* Keep diff chrome aligned with the user-configured code font, not the base mono fallback. */
 diffs-container {
   --diffs-font-family: var(--font-chat-code-family);
   --diffs-header-font-family: var(--font-chat-code-family);
 }
 
 .diff-panel-viewport {
-  /* Keep raw patch fallback and any unthemed diff chrome on the coding font stack. */
   font-family: var(--font-chat-code-family);
   background: var(
     --app-code-viewer-surface,
@@ -3422,7 +3176,7 @@ diffs-container {
    dropdown/control token derived from the active chrome theme. */
 :root {
   --composer-surface: color-mix(in oklab, var(--color-background-control) 90%, transparent);
-  /* Same hue as before, darkened until it reads 4.5:1 on the light composer surface. */
+  /* Darkened until it reads 4.5:1 on the light composer surface. */
   --runtime-full-access-accent: #c24904;
 }
 
@@ -3431,16 +3185,6 @@ diffs-container {
   --runtime-full-access-accent: #fe8549;
 }
 
-/* Raised-chrome outline — the single border shared by every surface that floats over
-   the transcript as a solid card: the composer input shell and its attached banners,
-   the stacked rail above it, the docked Environment panel, and kanban cards. These all
-   drew the same color before this token existed (the light recipe below; plain
-   `--border` in dark), so they live on one knob and cannot drift apart again.
-
-   `--surface-border-strength` thins that base color toward transparent. Lower it to
-   make the whole raised-chrome outline recede; 100% restores the full-weight border.
-   Floating menus, pickers, and popovers deliberately stay on plain `border-border` —
-   they are transient overlays, not part of this raised-card family. */
 :root {
   --surface-border-strength: 55%;
   --surface-border: color-mix(
@@ -3454,8 +3198,6 @@ diffs-container {
 
 .dark {
   --surface-border: color-mix(in srgb, var(--border) var(--surface-border-strength), transparent);
-  /* The stacked rail reads as a translucent continuation of the input shell, so it
-     runs at half the heavy token — matching the live-changes strip. */
   --composer-stacked-border: color-mix(
     in srgb,
     color-mix(in srgb, var(--color-border-heavy) 50%, transparent) var(--surface-border-strength),
@@ -3463,15 +3205,10 @@ diffs-container {
   );
 }
 
-/* Split view: the focused pane is marked by its composer outline alone, tinted toward
-   the accent. Scoped to the composer slot so the pane's other raised chrome keeps the
-   neutral border. */
 [data-split-pane-focused="true"] [data-chat-composer-slot] {
   --surface-border: color-mix(in srgb, var(--info) 50%, transparent);
 }
 
-/* Composer shell/surface corner geometry — single source of truth so radius
-   tweaks are not split across Tailwind utilities (and HMR cannot leave stale rules). */
 :root {
   --composer-radius: 1.2rem;
 }
@@ -3483,24 +3220,17 @@ diffs-container {
   border-radius: var(--composer-radius);
 }
 
-/* Single-row composer (started threads, one-line draft): a true pill. Squircle smoothing at a
-   full radius pulls the ends toward a box, so this layout keeps round corners. Inside the
-   composer tray only the input surface is the pill; the tray keeps its squircle corners. */
+/* Squircle smoothing at a full radius pulls the ends toward a box, so the single-row layout keeps round corners. */
 .chat-composer-shell[data-composer-layout="row"]:not([data-composer-tray]),
 .chat-composer-shell[data-composer-layout="row"] .chat-composer-surface {
   --composer-radius: 9999px;
   corner-shape: round;
 }
 
-/* Composer tray: a soft, opaque grey background behind the unchanged composer and the chips
-   around it: the project / branch strip above it on the new chat, the permission / branch /
-   model row below it in started threads. The composer inside keeps its own surface, border,
-   shadow and radius; the tray only follows its corners. */
 :root {
   --composer-tray-tone: color-mix(in oklab, var(--foreground) 2%, var(--background));
   --composer-tray-border: color-mix(in srgb, var(--foreground) 3.5%, transparent);
-  /* Resolved here, from the block composer's radius, so the tray keeps rounded corners when
-     a started thread's one-line composer turns into a pill inside it. */
+  /* Resolved from the block composer's radius so the tray keeps rounded corners when a one-line composer becomes a pill inside it. */
   --composer-tray-radius: calc(var(--composer-radius) + 0.25rem + 1px);
 }
 
@@ -3509,9 +3239,6 @@ diffs-container {
   --composer-tray-border: color-mix(in srgb, var(--foreground) 7%, transparent);
 }
 
-/* The queued follow-up rail above the tray reads as a tab of it: the tray's grey and hairline
-   instead of the composer glass, so the stack does not draw a third outline. Whole-window
-   glass keeps the rail's raised tint, which the tray takes there too (see below). */
 :root:not([data-window-translucency="window"])
   [data-composer-tray-host]
   .chat-composer-stacked-top {
@@ -3526,8 +3253,6 @@ diffs-container {
   backdrop-filter: none;
 }
 
-/* Corners come from the shell's `squircle` utility, the same continuous shape as the composer
-   inside; only the radius is the tray's own. */
 .chat-composer-shell[data-composer-tray] {
   border-radius: var(--composer-tray-radius);
   padding: 0.25rem;
@@ -3535,25 +3260,12 @@ diffs-container {
   background: var(--composer-tray-tone);
 }
 
-/* Electron: leading inset for sidebar toggle + route nav past the window controls at the
-   top-left: macOS traffic lights, or Linux caption buttons a GNOME button layout puts there.
-   The native macOS controls are out of the content layout in fullscreen. Otherwise the
-   gutter is inverse-scaled on View zoom for the traffic lights. */
 :root[data-runtime="electron"]:not([data-macos-fullscreen]) .desktop-top-bar-traffic-light-gutter {
   padding-left: var(--desktop-top-bar-traffic-light-gutter, 90px) !important;
 }
 
-/* Rail layout route body (unlayered: it overrides the card's background and height
-   utilities and the seam rules). The card element still spans the header band, so it turns
-   transparent and draws the body from pseudo-elements: ::before is the surface behind the
-   route's content, ::after the hairline above it. Margins leave the right and bottom shell
-   gaps, and the card's own bottom radius with its overflow clip rounds whatever the route
-   paints there (fixed overlays are unaffected). The block's top corners sit under the band,
-   inside the card, so the route wrappers that hold a top bar go transparent (below) and the
-   rounded ::before shows through. The block has no shadow: its edge is the 1px border. */
 [data-sidebar-layout="rail"] {
   --app-rail-block-radii: 0 var(--app-rail-inset-radius) var(--app-rail-inset-radius) 0;
-  /* The card's own corners: its top edge is the band, so only the bottom ones round. */
   --app-rail-card-radii: 0 0 var(--app-rail-inset-radius) 0;
 }
 
@@ -3562,9 +3274,7 @@ diffs-container {
   background: transparent;
 }
 
-/* Panel collapsed: the route body is the whole block, so its left corners round too. They
-   wait for the panel to slide most of the way out, so no notch opens beside it meanwhile;
-   opening squares them at once. */
+/* Panel collapsed: left corners round only after the panel slides mostly out so no notch opens beside it; opening squares them at once. */
 [data-sidebar-layout="rail"]:is(
   [data-shell-sidebar-state="collapsed"],
   :has([data-slot="sidebar"][data-side="left"][data-state="collapsed"])
@@ -3586,30 +3296,19 @@ diffs-container {
   height: calc(100dvh - var(--app-rail-inset-gap));
 }
 
-/* Full-route wrappers (the ones holding the route's top bar, including the dock's surface)
-   repaint the surface as a plain rectangle over the block's rounded top corners; the card
-   body already paints that surface, so they go transparent. */
 [data-sidebar-layout="rail"]
   .chat-content-card
   :is(.app-content-surface, .app-settings-surface):has(.app-top-bar) {
   background: transparent;
 }
 
-/* A maximized right dock covers the chat column, so it keeps an opaque body even when the
-   whole window is glass; otherwise the transcript would show through it. Unlayered and
-   placed after the rail rule above so it also wins over that transparent override. */
+/* A maximized dock covers the chat column, so it stays opaque on glass; placed after the rail rule to win over its transparent override. */
 :root[data-window-translucency="window"]
   [data-dock-maximized]
   [data-slot="sidebar-inner"].app-content-surface {
   background: var(--color-background-surface);
 }
 
-/* Code, diff, and file viewers paint their own fill (`--synara-code-surface` in
-   diffRendering.ts). On whole-window glass they go clear like the surface around them in the
-   dock and the editor workspace, so the pane reads as one sheet of glass instead of an opaque
-   slab; only what content scrolls under (sticky diff headers, the gutter once a row scrolls
-   sideways) keeps the composer's dense tint. A maximized dock and the mobile sheet are opaque,
-   so their viewers keep their own fill. */
 :root[data-window-translucency="window"]
   :is(
     [data-slot="sidebar-container"]:not([data-dock-maximized]) [data-right-dock-content],
@@ -3622,10 +3321,7 @@ diffs-container {
   --app-code-viewer-deletion-row: color-mix(in srgb, var(--destructive) 10%, transparent);
 }
 
-/* Terminals follow the window's glass: xterm resolves its background from this token
-   (terminalRuntimeAppearance.ts) and turns transparent, so the body's coat shows through. Set
-   on the root because the color is resolved once for every terminal, wherever it is mounted;
-   over an opaque parent (maximized dock) the clear terminal simply shows that surface. */
+/* xterm resolves its background from this token and goes transparent; set on root since the color is resolved once for every terminal. */
 :root[data-window-translucency="window"] {
   --app-terminal-surface: transparent;
 }
@@ -3656,15 +3352,11 @@ diffs-container {
   box-shadow: none;
 }
 
-/* The block's hairline border; with the panel open its left edge is the seam with the panel,
-   which draws no right border of its own. */
 [data-sidebar-layout="rail"] .chat-content-card::after {
   z-index: 30;
   border: var(--app-rail-inset-border-width) solid var(--app-rail-inset-border);
 }
 
-/* Hovering the content-seam resize rail strengthens the seam slightly. Only while the panel is
-   open: collapsed, that rail is a toggle, not a resize handle. */
 [data-sidebar-layout="rail"]:has([data-placement="content-seam"]:hover):not(
     :has([data-slot="sidebar"][data-side="left"][data-state="collapsed"])
   )
@@ -3672,8 +3364,7 @@ diffs-container {
   border-left-color: var(--app-rail-inset-border-hover);
 }
 
-/* Panel collapsed: its zero-width box must not leave a border line next to the rail. The
-   border stays until the slide ends, so the shrinking panel keeps its edges. */
+/* The collapsed panel's zero-width box must not leave a border line next to the rail; the border stays until the slide ends. */
 [data-sidebar-layout="rail"]:is(
     [data-shell-sidebar-state="collapsed"],
     :has([data-slot="sidebar"][data-side="left"][data-state="collapsed"])
@@ -3695,9 +3386,6 @@ diffs-container {
   transition: opacity 300ms cubic-bezier(0.32, 0.72, 0, 1);
 }
 
-/* The same hairline between adjacent tabs of a SurfaceTabStrip with `dividers`, centered in
-   the strip's 4px (gap-1) gutter. It steps aside next to the active or hovered tab, whose
-   own fill already sets it apart, like browser tab strips. */
 .surface-tab-dividers > [data-surface-tab] + [data-surface-tab]::before {
   content: "";
   position: absolute;
@@ -3726,25 +3414,18 @@ diffs-container {
   opacity: 0;
 }
 
-/* Settings floats its top bar over the scrolling page; on the opaque band the page must
-   start below it instead. */
 [data-sidebar-layout="rail"] [data-slot="sidebar-inset-surface"].app-settings-surface {
   padding-top: var(--app-top-strip-height);
 }
 
-/* Route top bars sit on the shell band; the block's top border replaces their hairline.
-   The shell root already paints the band, so they stay clear: a second coat of the
-   translucent shell tone would read nearly opaque next to the rail. */
+/* The shell root already paints the band; a second coat of the translucent tone would read nearly opaque next to the rail. */
 [data-sidebar-layout="rail"] .app-top-bar {
   background-color: transparent;
   background-image: none;
-  /* The traffic-light gutter (below) arrives with the panel's collapse; ease it on the
-     panel's own curve so the header's content glides instead of stepping. */
   transition: padding-left 300ms cubic-bezier(0.32, 0.72, 0, 1);
 }
 
-/* Reduced motion keeps the header, reserved controls, and block edges on the same
-   immediate toggle; a delayed gutter would leave the snapped dock off its anchor. */
+/* Reduced motion keeps header, controls and block edges on one immediate toggle; a delayed gutter would leave the snapped dock off its anchor. */
 @media (prefers-reduced-motion: reduce) {
   [data-sidebar-layout="rail"] .app-top-bar,
   [data-sidebar-layout="rail"] .chat-content-card,
@@ -3760,8 +3441,6 @@ diffs-container {
   }
 }
 
-/* Right dock: its fixed container keeps the block's gap, and its surface is the card body
-   drawn above, so the dock header sits on the shell band like the route header. */
 [data-sidebar-layout="rail"]
   [data-slot="sidebar"][data-side="right"]
   > [data-slot="sidebar-container"] {
@@ -3770,16 +3449,13 @@ diffs-container {
   height: auto;
 }
 
-/* Collapsed, the dock slides its own width off-screen; the gap above would leave its
-   left border and a sliver of content peeking at the window edge, so it slides the gap too. */
+/* Collapsed, the dock slides the gap too; otherwise its left border and a sliver of content peek at the window edge. */
 [data-sidebar-layout="rail"]
   [data-slot="sidebar"][data-side="right"][data-collapsible="offcanvas"]
   > [data-slot="sidebar-container"] {
   translate: calc(100% + var(--app-rail-inset-gap)) 0;
 }
 
-/* Headers right of a collapsed panel clear the traffic lights from the rail's edge, not
-   the window's (the strip over rail + panel keeps the full inset). */
 :root[data-runtime="electron"]:not([data-macos-fullscreen])
   [data-sidebar-layout="rail"]
   .desktop-top-bar-traffic-light-gutter:not(.app-shell-top-strip) {
@@ -3788,8 +3464,6 @@ diffs-container {
   ) !important;
 }
 
-/* In native fullscreen, center the sidebar toggle (size-7, sm:size-6) over the
-   rail regardless of whether the strip or the route header provides its anchor. */
 :root[data-runtime="electron"][data-macos-fullscreen]
   :is([data-sidebar-leading-rail], [data-sidebar-leading-space]) {
   --fullscreen-leading-controls-x: calc((var(--app-rail-width) - 1.75rem) / 2);
@@ -3802,20 +3476,13 @@ diffs-container {
   margin-left: calc(var(--fullscreen-leading-controls-x) - var(--app-rail-width));
 }
 
-/* In macOS fullscreen the collapsed header starts after the rail, but the leading
-   controls should still start at the window edge. Reclaim that part of the reserved
-   slot for the owning header only; split panes and mobile keep their normal layout. */
 :root[data-runtime="electron"][data-macos-fullscreen]
   [data-sidebar-layout="rail"]
   [data-sidebar-leading-slot][data-docked] {
   margin-left: calc(-1 * var(--app-rail-width));
 }
 
-/* Continuous ("squircle") corners, opt-in with the `squircle` class (composer, user
-   bubbles, palettes, open-thread tabs). The element's own border-radius stays the geometry
-   and the fallback: Electron smooths it natively, browsers that support corner-shape switch
-   to it, and everything else keeps plain rounded corners. Electron smoothing must not
-   stack with browser corner-shape. */
+/* Electron smooths the radius natively and supporting browsers use corner-shape; the two must not stack. */
 @utility squircle {
   :root[data-runtime="electron"] & {
     -electron-corner-smoothing: system-ui;
@@ -3865,9 +3532,6 @@ diffs-container {
 .pull-request-prose h4 {
   font-size: var(--app-font-size-ui-lg, 13px);
 }
-/* The code review page's description reads as a document, not a message: its headings step
-   up to section titles over the same body size, and inline code sits on a visible chip. The
-   sizes ride the UI font setting like the rest of the prose. */
 .pull-request-prose--page {
   line-height: 1.6;
 }
@@ -3903,39 +3567,15 @@ diffs-container {
   border-top-right-radius: calc(var(--composer-radius) - 1px);
 }
 
-/* Composer glass — the same material as the floating menus/pickers
-   (`APP_TRANSLUCENT_POPUP_SURFACE_BASE_CLASS_NAME`) and the sidebar.
-
-   The blur lives on a `::before` at `z-index: -1` rather than on the element itself,
-   exactly like the popup primitive: `backdrop-filter` on the element would make it a
-   containing block and clip the composer's anchored pickers (which rely on
-   `overflow-visible`). Painted behind the element's own translucent fill, the layer
-   frosts the transcript scrolling underneath (see composerOverlay.ts).
-
-   Fill comes from the SAME token the floating menus use (`--popover`, via
-   `--app-composer-picker-surface`), not from `--composer-surface`. In dark mode
-   `--composer-surface` resolves to `--color-background-control-opaque`, which sits
-   within a couple of RGB steps of the chat background — thinning a color to 72% of
-   the color already behind it is a no-op, so the composer read as a flat slab even
-   with the blur running. `--popover` is the elevated token the handoff menu and the
-   pickers are built from, so the composer now lifts off the transcript exactly the
-   way they do.
-
-   `--composer-glass-opacity` keeps every composer-family surface on one knob. A
-   whole-window glass shell replaces this material entirely; see `.app-glass-raised`. */
+/* Blur sits on ::before at z-index -1: backdrop-filter on the element would make it a containing block and clip anchored pickers. */
 :root {
   --composer-glass-opacity: 55%;
   --composer-glass-stacked-opacity: calc(var(--composer-glass-opacity) / 2);
   --composer-glass-filter: blur(40px) saturate(150%);
-  /* Same base as `.composer-picker-menu-surface`, kept opaque here so the shared
-     `--composer-glass-opacity` knob is the only thing thinning it. */
   --composer-glass-surface: var(--popover);
 }
 
-/* Sidebar-only glass still uses a translucent native macOS window behind the opaque
-   chat column. Avoid adding a second backdrop layer when its composer mounts: use
-   dense fills to keep the transcript from reading through without a CSS blur.
-   Whole-window glass keeps its shared raised tint and overlay cutouts below. */
+/* Sidebar-only glass has a translucent native window behind the opaque column; avoid a second backdrop layer and use dense fills. */
 :root[data-window-transparent="true"][data-window-material="translucent"][data-window-translucency="sidebar"] {
   --composer-glass-filter: none;
   --composer-glass-opacity: 92%;
@@ -3959,8 +3599,6 @@ diffs-container {
   backdrop-filter: var(--composer-glass-filter);
 }
 
-/* Stacked rail above the composer input: the elevated glass surface at its
-   dedicated opacity, so the rail reads as a lighter continuation of the input. */
 .chat-composer-stacked-top {
   background: color-mix(
     in srgb,
@@ -3977,22 +3615,11 @@ diffs-container {
   );
 }
 
-/* Raised panels docked over the transcript (Environment, Library, Project). Opaque, so the
-   transcript never bleeds through; a whole-window glass shell swaps the fill below. */
 .chat-raised-panel-surface {
   background: var(--popover);
 }
 
-/* Raised chrome on a whole-window glass shell
-   The window's fill is the body's translucent coat, and the desktop behind it is blurred
-   natively. Raised surfaces therefore take one denser tint (`--app-glass-raised-surface`,
-   theme.logic) and NO backdrop-filter: Chromium paints the filtered backdrop over the
-   backdrop it sampled, so a blur here lays a second copy of the coat under the surface
-   and the surface reads as a solid slab (measured: a 30% coat came out at 59%).
-
-   `.app-glass-raised` opts in any other surface that paints an opaque fill of its own:
-   cards and filled controls. Unlayered, so it wins over the
-   surface's Tailwind fill only while the attribute is set. */
+/* No backdrop-filter on glass: Chromium paints the filtered backdrop over the one it sampled, so the surface reads solid (30% became 59%). */
 :root[data-window-translucency="window"] :is(.chat-raised-panel-surface, .app-glass-raised),
 :root[data-window-translucency="window"]
   :is([data-chat-composer-slot], [data-glass-cutout])
@@ -4000,12 +3627,7 @@ diffs-container {
   background: var(--app-glass-raised-surface);
 }
 
-/* Composer surfaces are dense by default on a glass shell: one can float over anything, and
-   with no blur the raised tint would leave that content readable through it. A composer
-   takes the tint above only where nothing shows behind it: the chat composer's own slot
-   (`data-chat-composer-slot`, where the transcript dissolves at its top edge, see
-   `.scroll-edge-fade` below) and a slot whose content is cut out from under it
-   (`data-glass-cutout`, see glassOverlayCutout.ts). */
+/* Composers are dense by default on glass: one can float over anything, and with no blur the raised tint would show content through. */
 :root[data-window-translucency="window"] .chat-composer-surface {
   background: color-mix(in srgb, var(--popover) 96%, transparent);
 }
@@ -4026,10 +3648,6 @@ diffs-container {
   background: color-mix(in srgb, var(--app-glass-raised-surface) 50%, transparent);
 }
 
-/* The composer tray on whole-window glass: an opaque grey would sit on the window's coat as a
-   solid slab, so it takes the stacked rail's lighter continuation of the raised tint. Over the
-   empty-chat backdrop it takes a firm grey tint instead, so the dots stay out of the
-   composer's sheer glass. */
 :root[data-window-translucency="window"] .chat-composer-shell[data-composer-tray] {
   background: color-mix(in srgb, var(--app-glass-raised-surface) 50%, transparent);
 }
@@ -4046,19 +3664,7 @@ diffs-container {
     var(--app-glass-raised-surface);
 }
 
-/* Floating overlays
-   Menus, pickers, popovers, tooltips, and toasts share the composer's material
-   (`--app-overlay-surface`, theme.logic). What keeps the content behind them from
-   reading through depends on the window:
-     • Opaque window: the backdrop blur on the surface frosts it.
-     • Translucent window: a blur cannot do that. Over a see-through region Chromium
-       composites the blurred copy over the sharp original, so text stays readable.
-       glassOverlayCutout.ts cuts the page out from under each overlay instead, leaving
-       only the window's coat and the natively blurred desktop behind it, and the blur
-       is dropped (it would only lay a second copy of the coat under the fill). The
-       same cutout serves raised surfaces floating inside the page (a floating side
-       panel, the PR composer), which is why they share the docked surfaces' tint.
-   `--app-overlay-backing` is that coat where the body does not paint one. */
+/* Over a see-through region Chromium composites the blurred copy over the sharp original, so text stays readable; the page is cut out instead. */
 :is(.app-popup-surface, .composer-picker-menu-surface) {
   background:
     linear-gradient(var(--app-overlay-surface), var(--app-overlay-surface)),
@@ -4070,13 +3676,7 @@ diffs-container {
   backdrop-filter: none !important;
 }
 
-/* An overlay sitting on another portaled layer (a select or tooltip inside a dialog) has
-   nothing cut out from under it: that layer is not the page. The thin fill would leave the
-   layer's text readable through it, so it goes near-opaque there (`data-glass-backed`,
-   glassOverlayCutout.ts). The same holds for an overlay rendered inside the page instead of
-   portaled (the message trail's turn preview): the cutout cannot remove the page from under
-   something that is part of it. Hover cards also use this backing: opening one must not
-   re-clip and re-composite the entire app every time the pointer crosses a sidebar row. */
+/* An overlay on another portaled layer has nothing cut out under it, so it goes near-opaque; hover cards too, to avoid re-compositing the app. */
 :root[data-window-material="translucent"]
   :is(.app-popup-surface, .composer-picker-menu-surface):is(
     [data-glass-backed],
@@ -4094,8 +3694,6 @@ diffs-container {
   backdrop-filter: none;
 }
 
-/* A composer portaled next to the app root (the selection composer) is cut out like any
-   other overlay in both translucent modes. Sidebar-only glass also needs the coat backing. */
 :root[data-window-material="translucent"] body > :not(#root) .chat-composer-surface {
   background:
     linear-gradient(var(--app-overlay-surface), var(--app-overlay-surface)),
@@ -4107,12 +3705,7 @@ diffs-container {
   backdrop-filter: none;
 }
 
-/* The composer no longer frosts what scrolls beneath it, so the transcript dissolves over a
-   tuck-sized band (`--scroll-edge-fade-tuck`, composerOverlay.ts) that ends at the composer's
-   top edge instead of running under it: the sheer stacked panels (subagents, tasks, queue)
-   put their header text right at that edge. The resting tail stops above the band.
-   `--scroll-edge-fade-inset-b` is the composer's top edge; without it the gradient ends past
-   the viewport and masks nothing. */
+/* --scroll-edge-fade-inset-b is the composer's top edge; without it the gradient ends past the viewport and masks nothing. */
 :root[data-window-translucency="window"] .scroll-edge-fade {
   --scroll-edge-fade-glass: linear-gradient(
     to bottom,
@@ -4127,9 +3720,6 @@ diffs-container {
     var(--scroll-edge-fade-glass);
 }
 
-/* Frosted translucent shell shared by floating menus & pickers (dropdown menus,
-   selects, popovers, comboboxes) and composer pickers. Background + blur are
-   theme-aware via the tokens set in theme.logic (control-opaque @70% + blur). */
 .composer-picker-menu-surface {
   background: var(
     --app-composer-picker-surface,
@@ -4169,7 +3759,6 @@ diffs-container {
   --picker-sub-chevron-opacity: 0.8;
 }
 
-/* Fixed width — only the composer model/effort/provider pickers opt in. */
 .composer-picker-menu-fixed.composer-picker-menu--normal {
   width: 14.5rem;
   min-width: 14.5rem;
@@ -4264,7 +3853,6 @@ diffs-container {
   padding: var(--picker-menu-body-p);
 }
 
-/* Permission mode picker: wider, calmer rows matching the native approval menu. */
 .runtime-mode-menu {
   width: min(26rem, 92vw);
   min-width: min(26rem, 92vw);
@@ -4274,8 +3862,6 @@ diffs-container {
   --picker-option-py: 0.3125rem;
 }
 
-/* Sidebar Synara/Studio surface switcher: tight shell inset, airy option rows.
-   Composer picker tokens otherwise pin option py to ~1px and win over Tailwind. */
 .sidebar-surface-picker-menu {
   --picker-menu-body-p: 0.25rem;
   --picker-option-min-h: 0;
@@ -4326,8 +3912,6 @@ diffs-container {
 }
 
 .ultrathink-frame {
-  /* The composer shell no longer reserves a 1px border; the rainbow frame needs
-     padding so the surface sits inset and the gradient shows around the edge. */
   padding: 1px;
   --ultrathink-spectrum: linear-gradient(
     120deg,
@@ -4373,18 +3957,11 @@ diffs-container {
   animation: ultrathink-rainbow 10s linear infinite;
 }
 
-/* Expanded document panes retain a readable line length while using more space. */
 [data-dock-maximized="true"] .editor-markdown-preview__body {
   max-width: 1120px;
 }
 
-/* Design canvas: the backdrop behind the frames (the app's background with the muted tint, so
-   white frames keep their edges; a page's own colour replaces it), the selection blue for
-   selection and hover outlines, handles, the size badge and the marquee,
-   the agent's colour for frames an agent is writing, and dark neutral chips, measure lines
-   and the drop bar. Everything drawn on the user's frame content keeps the same colours in light
-   and dark themes, whatever accent the user picked: the selection blue reads 4.9:1 on white and
-   4.3:1 on black, and stands out from mid-grey frames by its hue. */
+/* The selection blue reads 4.9:1 on white and 4.3:1 on black, so canvas overlays keep the same colours in light and dark whatever accent. */
 :root {
   --canvas-backdrop: color-mix(in srgb, var(--background) 96%, var(--foreground));
   --canvas-accent: #1e66f5;
@@ -4395,17 +3972,12 @@ diffs-container {
   --canvas-chip-muted: #8a8a8a;
   --canvas-measure: #525252;
   --canvas-drop: #171717;
-  /* The Comment tool's cursor: a comment pin's shape (round, its anchor corner square), white
-     with a dark edge so it reads on any frame, the hotspot on the corner the pin anchors to. */
   --canvas-comment-cursor:
     url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath d='M2.5 21.5V12a9.5 9.5 0 1 1 9.5 9.5z' fill='white' stroke='%230e0e0e' stroke-width='1.5' stroke-linejoin='round'/%3E%3C/svg%3E")
       2 22,
     crosshair;
 }
 
-/* Comment pins keep their screen size down to 50% zoom, then shrink with the canvas (half size
-   at 25%), so a pin never covers the small frame it points at. Driven by the camera's live
-   variable, so a zoom renders nothing. */
 [data-canvas-viewport] {
   --canvas-pin-scale: clamp(0.5, calc(var(--canvas-zoom, 1) * 2), 1);
 }
@@ -4433,9 +4005,7 @@ diffs-container {
   }
 }
 
-/* Light themes with soft grey text (Solarized, Notion) lose the landing heading and banner
-   labels in the dithered backdrop (EmptyChatBackdrop.tsx); push them toward black while it
-   shows. Unlayered so it beats the text color utilities. Dark mode is unchanged. */
+/* Soft grey text themes (Solarized, Notion) lose labels in the dithered backdrop; unlayered so it beats text color utilities. */
 :root:not(.dark) [data-empty-chat-backdrop-host] [data-empty-chat-backdrop-quiet],
 :root:not(.dark) [data-empty-chat-backdrop-host] [data-empty-chat-backdrop-quiet] * {
   color: color-mix(in oklab, var(--foreground) 35%, black);

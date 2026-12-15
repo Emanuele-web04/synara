@@ -125,7 +125,6 @@ function buildDiffPanelRepoLiveRefreshKey(input: {
   ].join("|");
 }
 
-/** Boolean selector: only re-renders when live repo-diff polling should start or stop. */
 export function createDiffPanelRepoLiveRefreshSelector(
   threadId: ThreadId | null | undefined,
 ): (state: AppState) => boolean {

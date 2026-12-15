@@ -1,10 +1,8 @@
-// Square output edge in CSS px. 160 covers the largest avatar (size-20 / share card) at 2x
-// without storing anything close to the original photo.
+// 160 covers the largest avatar (size-20 / share card) at 2x without storing anything near the original photo.
 const AVATAR_MAX_EDGE = 160;
 const AVATAR_QUALITY = 0.82;
 
-// Hard cap on the encoded string so a pathological image can never blow the localStorage
-// budget. Comfortable for a 160px square (~5–12 KB typical).
+// Hard cap on the encoded string so a pathological image cannot blow the localStorage budget.
 export const AVATAR_MAX_DATA_URL_LENGTH = 200_000;
 
 export class AvatarImageError extends Error {}
@@ -33,12 +31,6 @@ function loadImage(src: string): Promise<HTMLImageElement> {
   });
 }
 
-/**
- * Splits a `compressAvatarImage` data URL into the raw base64 payload and its
- * content type, as the account upload RPC wants them. Only the compressor's
- * own outputs (jpeg, or webp from older builds, as base64 data URLs) are valid
- * input; anything else is a programming error surfaced as an AvatarImageError.
- */
 export function avatarDataUrlToUpload(dataUrl: string): {
   bytes: string;
   contentType: "image/webp" | "image/jpeg";
@@ -50,9 +42,7 @@ export function avatarDataUrlToUpload(dataUrl: string): {
   return { bytes: match[2]!, contentType: match[1] as "image/webp" | "image/jpeg" };
 }
 
-// Resize + center-crop to a square and re-encode as JPEG at low quality. JPEG rather than
-// WebP: the public profile's share and link-preview images are drawn by next/og, which
-// decodes PNG and JPEG only, so a WebP avatar would show up there as initials.
+// JPEG, not WebP: next/og draws public profile share images and decodes only PNG and JPEG, so WebP shows initials.
 export async function compressAvatarImage(file: File): Promise<string> {
   if (!file.type.startsWith("image/")) {
     throw new AvatarImageError("Please choose an image file.");

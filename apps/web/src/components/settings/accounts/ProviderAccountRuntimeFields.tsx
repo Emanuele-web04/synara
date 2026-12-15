@@ -30,7 +30,6 @@ function readConfigBoolean(config: unknown, key: string): boolean {
   return (config as Record<string, unknown>)[key] === true;
 }
 
-// Launch details most accounts never touch; kept behind the editor's Advanced disclosure.
 function isAdvancedField(field: ProviderInstallField): boolean {
   return (
     field.kind === "boolean" ||
@@ -43,7 +42,6 @@ export function ProviderAccountRuntimeFields(props: {
   config: ProviderInstallSettings;
   entry: ManageableProviderInstance;
   cliCommand: string;
-  /** Another account already answers to this terminal command. */
   cliCommandConflicts: boolean;
   updateInstance: ReturnType<typeof providerInstanceUpdater>;
 }) {

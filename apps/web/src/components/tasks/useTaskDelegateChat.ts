@@ -10,8 +10,6 @@ export function useTaskDelegateChat(todoId: Todo["id"]) {
   const projects = useStore((state) => state.projects);
   const threadSummaryById = useStore((state) => state.sidebarThreadSummaryById);
   const { todos } = useTodoList();
-  // A chat already working on another open to-do can't take this one too (the server
-  // refuses it as well): both would read that chat's turns as theirs.
   const chatIdsOwnedElsewhere = useMemo(
     () =>
       new Set(

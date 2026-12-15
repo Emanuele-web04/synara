@@ -16,21 +16,13 @@ export function appSnapUnavailableMessage(state: DesktopAppSnapState): string {
 }
 
 export type AppSnapWindowPicker = {
-  /** True when this build can capture windows for the given thread at all. */
   available: boolean;
-  /** Null while the list is still loading. */
   windows: DesktopAppSnapWindowEntry[] | null;
-  /** Set when listing failed or AppSnap is not ready — render instead of the list. */
   unavailableMessage: string | null;
   busy: boolean;
   captureWindow: (windowId: number) => void;
 };
 
-/**
- * Owns the AppSnap listing lifecycle for a picker that is open/closed by the caller.
- * Listing is bounded: a ready state lists once, and a failed list is retried at most
- * once on a later ready state so a broken bridge cannot spin.
- */
 export function useAppSnapWindows(input: {
   open: boolean;
   threadId?: ThreadId;

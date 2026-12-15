@@ -36,11 +36,6 @@ export type SidebarMateEntry =
       readonly host: string;
     };
 
-/** Every computer's mates in the sidebar's order: tiles (this computer's SynMate and pinned mates,
- * then the other computers'), then rows. Rows that wait on the user ("Needs you": an approval,
- * a question, a proposal) come first, then the rest; each part lists this computer's, then the
- * other computers'. The group is derived: a row returns to its place when the wait ends. Tiles
- * keep their place and their amber dot. Cmd-1..9 and Cmd-K follow `tiles` then `rows`. */
 export function sidebarMateOrder(
   mates: readonly Mate[],
   sessions: readonly WorkspaceSession[],

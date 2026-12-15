@@ -21,10 +21,6 @@ import {
 } from "../../threadDetailResumeCursors";
 import { resolveRuntimeModeAfterApprovalDecision } from "../ChatView.logic";
 
-/**
- * Sends the decision. Resolves when it was recorded — including when another surface
- * answered first — and rejects (after surfacing the error on the thread) otherwise.
- */
 export async function respondToThreadApproval(input: {
   threadId: ThreadId;
   requestId: ApprovalRequestId;
@@ -37,9 +33,7 @@ export async function respondToThreadApproval(input: {
   if (!api) return;
   const { threadId, requestId, decision, lifecycleGeneration } = input;
   const setThreadError = useStore.getState().setError;
-  // Persist supervised "always allow" client-side so the next turn (after an
-  // idle-stop or runtime restart) uses full access. Auto remains the durable
-  // thread policy; its server-side override applies only to the live session.
+  // Persist supervised "always allow" client-side so the next turn after a restart uses full access; the server override is live-session only.
   const durableRuntimeMode = resolveRuntimeModeAfterApprovalDecision(
     input.runtimeMode,
     decision,
@@ -64,8 +58,6 @@ export async function respondToThreadApproval(input: {
           message.includes(APPROVAL_ALREADY_ANSWERED_INVARIANT_MARKER),
         )
       ) {
-        // The authoritative response won the race. Force a full detail
-        // snapshot so a stale local card cannot immediately submit again.
         clearThreadDetailResumeCursor(threadId);
         await api.orchestration.subscribeThread(buildThreadSubscribeInput(threadId)).catch(() => {
           setThreadError(

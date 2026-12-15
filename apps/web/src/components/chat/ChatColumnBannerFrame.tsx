@@ -5,9 +5,6 @@ import {
   CHAT_COLUMN_GUTTER_CLASS_NAME,
 } from "./composerPickerStyles";
 
-/** Insets a status banner to the transcript column width with the shared top gutter,
- *  so error / provider-health / rate-limit banners line up with the transcript and
- *  composer column instead of each re-declaring the same two-div wrapper. */
 export function ChatColumnBannerFrame({
   children,
   className,

@@ -91,11 +91,6 @@ function symbolTree(symbols: Symbols): monaco.languages.DocumentSymbol[] {
   return roots;
 }
 
-/**
- * Locations the engine can peek: models for other workspace files are loaded
- * first, and a file that could not be loaded (read-only format, capacity, the
- * dependency bound) is left out rather than handed over without a model.
- */
 async function peekableLocations(
   entry: EditorModelEntry,
   locations: EditorIntelligenceResult["locations"],
@@ -137,8 +132,7 @@ export function registerEditorProviders() {
       async (_accessor, uri: string, edits: readonly EditorFileEdits[]) => {
         const entry = entryForUri(monaco.Uri.parse(uri));
         if (!entry) throw new Error("The source document is no longer open.");
-        // The standalone engine only logs command failures; a stale buffer or
-        // conflict must reach the surface's notice bar instead.
+        // The standalone engine only logs command failures; a stale buffer or conflict must reach the surface's notice bar.
         try {
           await applyEditorEdits(entry, edits);
         } catch (error) {

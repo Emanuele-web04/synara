@@ -53,8 +53,7 @@ export function ComputerActionCard({
           variant="outline"
           size="sm"
           className="shrink-0 self-center"
-          // Match the card's transcript-scaled copy instead of the UI scale, so
-          // the label does not read as a different typeface beside it.
+          // Match the card's transcript-scaled copy, not the UI scale, so the label does not read as a different typeface.
           style={metaStyle}
           disabled={action.disabled}
           onClick={action.onClick}

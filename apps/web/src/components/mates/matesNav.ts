@@ -6,7 +6,6 @@ import { matesPageSearch } from "~/mates/matesNotifications.logic";
 
 import { useOptionalSidebar } from "../ui/sidebar";
 
-/** Opens `mate`'s thread (SynMate's is the page without `?mate`). */
 export function useOpenMate() {
   const navigate = useNavigate();
   const setOpenMobile = useOptionalSidebar()?.setOpenMobile;

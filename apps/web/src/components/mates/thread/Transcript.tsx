@@ -30,7 +30,6 @@ function offsetIn(el: Element, row: Element): number {
   return row.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop;
 }
 
-/** The first row reaching below `top` (rows are in order, so a binary search). */
 function rowAt(el: HTMLElement, top: number): Element | null {
   const rows = el.children;
   let low = 0;
@@ -58,10 +57,7 @@ export function Transcript({
   children,
 }: {
   readonly opens: unknown;
-  /** What changes the rows (new rows, the typing row): the end stays in view while following. */
   readonly watch: readonly unknown[];
-  /** The user's newest message: when another one arrives (a send), the list goes to its end
-   * and follows again. Nothing else re-arms a reader who scrolled away. */
   readonly followKey?: string | null;
   readonly bottomInsetPx: number;
   readonly onEdges?: (edges: TranscriptEdges) => void;
@@ -79,8 +75,6 @@ export function Transcript({
   useEffect(() => {
     onEdgesRef.current = onEdges;
   });
-  // The row at the top of the view and where it was: rows coming in above it move the list by
-  // as much, so the reader stays on it.
   const anchor = useRef<{ row: Element; top: number } | null>(null);
 
   const measure = () => {
@@ -123,7 +117,6 @@ export function Transcript({
         el.scrollTop = el.scrollHeight;
         follow.current = { following: true, lastTop: el.scrollTop };
       } else if (follow.current.following) {
-        // The reader scrolled up before the scroll event arrived: they are leaving the tail.
         onScroll();
         return;
       }
@@ -163,9 +156,6 @@ export function Transcript({
     stopGlide();
     follow.current = initialFollow;
   }, [opens]);
-  // New rows, and anything that changes size afterwards (a row laid out again, the composer
-  // growing above the list's end): the end stays in view while following; a detached reader
-  // keeps the row they were reading.
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el) return;
@@ -182,10 +172,8 @@ export function Transcript({
     observer.observe(el);
     for (const child of el.children) observer.observe(child);
     return () => observer.disconnect();
-    // `watch` stands for the rows; the handlers read refs.
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, watch);
-  // The user sent: to the end, following again (not on the first rows of a thread).
   const sentKey = useRef(followKey ?? null);
   useLayoutEffect(() => {
     const next = followKey ?? null;
@@ -193,7 +181,6 @@ export function Transcript({
     const had = sentKey.current !== null;
     sentKey.current = next;
     if (had && next !== null) toEnd();
-    // `toEnd` reads refs only.
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [followKey]);
 

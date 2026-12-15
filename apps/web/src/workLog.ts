@@ -96,15 +96,11 @@ export interface ProviderHandoffInfo {
   sourceModel: string;
   targetProvider: ProviderKind;
   targetModel: string;
-  /** Full selections (effort, fast mode); rebuilt from provider + model when absent. */
   sourceModelSelection: ModelSelection;
   targetModelSelection: ModelSelection;
   contextText: string | null;
-  /** Why the target could not start; only set on failure. */
   failureDetail: string | null;
-  /** The failure was the source's live background tasks, which the user may stop. */
   blockedByBackgroundTasks?: boolean;
-  /** Set when that side requested fast mode but its session was not serving it. */
   sourceFastModeNotice?: FastModeNotice | null;
   targetFastModeNotice?: FastModeNotice | null;
 }
@@ -129,23 +125,10 @@ export interface ProviderContextLifecycleInfo {
 }
 
 export interface WorkLogComputerSetupRequired {
-  /**
-   * The grants the OS is withholding, so the card can name them. Empty when the
-   * backend refused without naming one — the card then says what it can.
-   */
   missing: readonly ComputerPermission[];
-  /**
-   * How the running build is signed, when the backend could say. Only an
-   * `adhoc` build gets the stale-grant explanation, because only there can
-   * System Settings show the switch on while the grant does not apply.
-   */
+  /** Only an adhoc build gets the stale-grant explanation: System Settings can show the switch on while the grant does not apply. */
   buildSignature?: ComputerBuildSignature;
-  /**
-   * The app macOS files this Synara's grants against, when a desktop shell told
-   * the server which flavor it is. The card's `tccutil` advice names it, and
-   * absent means that advice is withheld rather than guessed — a guessed
-   * identifier resets a different Synara's grants.
-   */
+  /** Absent means the tccutil advice is withheld: a guessed identifier resets a different Synara's grants. */
   bundleId?: string;
 }
 
@@ -155,7 +138,6 @@ export interface WorkLogSecretRequest {
   reason: string;
   url?: string;
   placeholder?: string;
-  /** Unset while the agent waits for an answer. */
   status?: SecretRequestStatus;
 }
 
@@ -168,11 +150,7 @@ export interface WorkLogNestedToolCall {
 export interface WorkLogEntry {
   id: string;
   createdAt: string;
-  /**
-   * Provider runtime sequence, used to break equal-time ties in the timeline.
-   * Absent for server-created rows: their orchestration event sequence is a
-   * different counter, so they order by `createdAt` instead.
-   */
+  /** Server-created rows have no provider sequence; their orchestration sequence is another counter, so they order by createdAt. */
   sequence?: number;
   turnId?: TurnId | null;
   label: string;
@@ -185,17 +163,11 @@ export interface WorkLogEntry {
   toolTitle?: string;
   displayToolTitle?: string;
   toolName?: string;
-  /** MCP server that served the call; picks the row's icon (connector, brand). */
   mcpServer?: string;
-  /**
-   * Tools a Code Mode `execute` script called. OpenCode reports only the outer
-   * `execute` call; the real MCP tools live in its provider metadata, so the
-   * transcript names them instead of repeating "execute".
-   */
+  /** OpenCode reports only the outer execute call; the real MCP tools live in its provider metadata. */
   nestedToolCalls?: ReadonlyArray<WorkLogNestedToolCall>;
   toolCallId?: string;
   toolStatus?: SynaraMcpToolStatus;
-  /** A cancelled call the user declined (it never ran), as opposed to one stopped mid-run. */
   toolDeclined?: true;
   liveActivity?: WorkLogLiveActivity;
   toolDetails?: WorkLogToolDetails;
@@ -207,13 +179,11 @@ export interface WorkLogEntry {
   subagentRun?: WorkLogSubagentRun;
   automation?: WorkLogAutomation;
   connectorProposalId?: string;
-  /** An agent's private secret request card; the value itself never reaches the client log. */
   secretRequest?: WorkLogSecretRequest;
   synaraThreadCreation?: WorkLogSynaraThreadCreation;
   canvasTurn?: WorkLogCanvasTurn;
   synaraWorkerNotice?: WorkLogSynaraWorkerNotice;
   matesNotice?: WorkLogMatesNotice;
-  // The command a SynMate approval rule approved without asking (its `mate-rule.allowed` line).
   ruleAllowedCommand?: string;
   taskList?: ReadonlyArray<TaskListTaskSnapshot>;
   monitorNotification?: {
@@ -221,48 +191,26 @@ export interface WorkLogEntry {
     name: string;
     output: string;
     outcome: "updated" | "completed" | "failed" | "stopped";
-    // Arrived while its turn was already working: an update inside that
-    // response, not a wake-up that starts a new one.
     midTurn?: true;
   };
   backgroundTaskCompletion?: WorkLogBackgroundTaskCompletion;
-  // One background task for its whole life: the row sits where the agent
-  // launched it and its status updates in place (running, finished, failed,
-  // stopped) instead of adding a row per lifecycle event.
   backgroundTask?: WorkLogBackgroundTask;
-  // A subagent's own progress, reported to the thread that launched it. It is
-  // that subagent's current step, never the launcher's reasoning.
   subagentProgress?: WorkLogSubagentProgress;
-  // Computer-control denial rows render as an actionable card (enable control
-  // and retry) instead of a plain error line; carry just what that card needs.
   computerControlDenied?: WorkLogComputerControlDenied;
   computerSetupRequired?: WorkLogComputerSetupRequired;
   providerContextLifecycle?: ProviderContextLifecycleInfo;
   providerHandoff?: ProviderHandoffInfo;
-  /** Durable terminal feedback; session readiness never clears a failed turn. */
   turnFailure?: {
     cause: string;
     message: string;
     errorCode?: string;
     provider?: string;
-    // The provider refused the turn for quota: a pause until the limit resets, not a fault.
     usageLimit?: boolean;
   };
-  // An answered agent question, paired with the answers the user submitted. It
-  // renders as a question/answer exchange that stays visible outside the
-  // collapsed turn instead of as two bare "User input" log lines.
   userInputExchange?: ReadonlyArray<WorkLogUserInputExchangeItem>;
-  // A visual the agent published with `synara_show_visual`. Like an answered
-  // question, it renders as its own row that stays visible outside the
-  // collapsed turn; the document is fetched by id when the row mounts.
   inlineVisual?: InlineVisualActivityPayload;
-  // Source activity kind, kept so the timeline can pick a kind-specific icon
-  // (e.g. user-input.requested -> question glyph) instead of the generic
-  // tone fallback. Same rationale as `toolName` below.
   activityKind?: OrchestrationThreadActivity["kind"];
   codexReasoning?: true;
-  // Provider-native event type carried through the activity payload (e.g.
-  // "background_tasks_changed") so the timeline can pick a specific icon.
   nativeEventType?: string;
 }
 
@@ -286,7 +234,6 @@ export type WorkLogLiveActivityState =
 
 export interface WorkLogLiveActivity {
   state: WorkLogLiveActivityState;
-  /** Structured ACP operation when the provider only supplies a generic display title. */
   inspection?: { kind: "read" } | { kind: "search"; pattern: string | null };
   label: string;
   startedAt?: string;
@@ -296,8 +243,6 @@ export interface WorkLogLiveActivity {
   elapsedSeconds?: number;
 }
 
-// Created-automation rows render as a dedicated card (icon + name + cadence + Open)
-// instead of a plain tool-call line, so carry just the fields that card needs.
 export interface WorkLogAutomation {
   id: string;
   name: string;
@@ -330,7 +275,6 @@ export interface WorkLogSynaraThreadCreation {
   requestedCount: number;
   createdCount: number;
   threads: ReadonlyArray<WorkLogSynaraCreatedThread>;
-  /** Paired computer that owns the threads; absent when they live on this one. */
   environmentId?: string;
   hostName?: string;
 }
@@ -341,7 +285,6 @@ export interface WorkLogSynaraWorkerNoticeThread {
   outcome: string | null;
   result: string | null;
   pr: string | null;
-  /** Owning group project — the needs-you actions resolve against it. */
   projectId: string | null;
 }
 
@@ -349,7 +292,6 @@ export interface WorkLogBackgroundTaskCompletion {
   taskId: string;
   taskType: string | null;
   description: string | null;
-  // How the task ended; absent on completions derived before outcomes existed.
   outcome?: WorkLogBackgroundTaskOutcome;
 }
 
@@ -363,8 +305,6 @@ export interface WorkLogBackgroundTask {
   status: "running" | WorkLogBackgroundTaskOutcome;
   startedAt: string;
   completedAt: string | null;
-  // Exact task.completed activity that can wake a later response. A preceding
-  // task.updated can settle the row earlier without changing this identity.
   completionActivityId?: string;
   exitCode: number | null;
 }
@@ -390,10 +330,6 @@ export interface MatesCardAnswer {
 
 const decodeCardOutcome = Schema.decodeUnknownOption(MateCardOutcome);
 
-/**
- * Folds each `mates.card.resolved` activity into the card it answers, so a card renders
- * answered (also after a reload) and the resolution itself takes no row.
- */
 function foldMatesCardResolutions<T extends { matesNotice?: WorkLogMatesNotice }>(
   entries: T[],
 ): T[] {
@@ -454,13 +390,10 @@ export interface WorkLogSubagent {
 
 export interface WorkLogSubagentRunMember {
   key: string;
-  /** When the launching call first named this subagent. */
   launchedAt: string;
   latestStep: string | null;
   outcome: "completed" | "failed" | "stopped" | null;
-  /** The launching call's own error, when the launch itself failed. */
   failure: string | null;
-  /** When a later collab call first reported it finished (Codex "settled"). */
   settledAt: string | null;
   nextLaunchedAt?: string;
 }
@@ -499,7 +432,6 @@ export function isFileChangeWorkLogEntry(
   return workEntry.requestKind === "file-change" || workEntry.itemType === "file_change";
 }
 
-// Composer live chrome should count actual edit work, not bare file-change approvals.
 export function isProviderFileEditWorkLogEntry(
   workEntry: Pick<WorkLogEntry, "changedFiles" | "itemType" | "requestKind">,
 ): boolean {
@@ -517,9 +449,6 @@ export type TimelineEntry =
       message: ChatMessage;
     }
   | {
-      // One slice of a streamed assistant message that had tool calls inside
-      // its text span; positioned at the slice's own start time so reasoning
-      // interleaves with the tool rows instead of one block above them.
       id: string;
       kind: "message-segment";
       createdAt: string;
@@ -555,8 +484,7 @@ function isActivityOrderStable(activities: ReadonlyArray<OrchestrationThreadActi
   return true;
 }
 
-// Thread activity arrays are immutable store values and most call sites need the
-// same order; cache it so chat startup does not sort the same array repeatedly.
+// Activity arrays are immutable store values; cache the order so chat startup does not sort the same array repeatedly.
 export function orderedActivities(
   activities: ReadonlyArray<OrchestrationThreadActivity>,
 ): ReadonlyArray<OrchestrationThreadActivity> {
@@ -572,12 +500,7 @@ export function orderedActivities(
   return ordered;
 }
 
-// Routed subagent work (Claude's agent fan-out) belongs to the transcript's
-// subagent card and to the child threads themselves, never to plain tool rows.
-// The check runs on derived entries rather than raw activities
-// because providers stream the tool call first and attach receiver metadata on a
-// later lifecycle update that merges into the same entry. Generic OpenCode task
-// calls carry no receiver metadata and keep their ordinary chat row.
+// Check derived entries, not raw activities: providers attach receiver metadata on a later update that merges into the entry.
 export function isRoutedSubagentWorkEntry(
   entry: Pick<WorkLogEntry, "itemType" | "subagents" | "subagentAction">,
 ) {
@@ -587,14 +510,10 @@ export function isRoutedSubagentWorkEntry(
   if ((entry.subagents?.length ?? 0) > 0) {
     return true;
   }
-  // Waiting on, closing, or hearing back from subagents only changes their
-  // state, which the card and the child threads already show. Codex sends
-  // these without receiver ids, so without this they read as bare "Wait" rows.
+  // Codex sends wait and close calls without receiver ids, so without this they read as bare Wait rows.
   return isSubagentStateOnlyWorkEntry(entry);
 }
 
-// A collab call that only reports on subagents already launched (wait, close,
-// settled). It may update their state but never launches one.
 export function isSubagentStateOnlyWorkEntry(entry: Pick<WorkLogEntry, "subagentAction">): boolean {
   const tool = normalizeCollabIdentifier(entry.subagentAction?.tool ?? null);
   return tool !== null && SUBAGENT_STATE_ONLY_COLLAB_TOOLS.has(tool);
@@ -608,8 +527,6 @@ const SUBAGENT_STATE_ONLY_COLLAB_TOOLS: ReadonlySet<string> = new Set([
   "subagentsettled",
 ]);
 
-// Returns the same array when nothing is routed so memoized consumers keep their
-// reference identity on the common (no subagents) path.
 export function omitRoutedSubagentWorkEntries<Entry extends WorkLogEntry>(
   entries: ReadonlyArray<Entry>,
 ): ReadonlyArray<Entry> {
@@ -617,7 +534,6 @@ export function omitRoutedSubagentWorkEntries<Entry extends WorkLogEntry>(
   return kept.length === entries.length ? entries : kept;
 }
 
-/** A skipped Hub baseline can leave the Git checkpoint intact or inapplicable. */
 export function isMissingCheckpointBaselineActivity(
   activity: OrchestrationThreadActivity,
 ): boolean {
@@ -644,8 +560,6 @@ interface CachedWorkLogDerivation {
   readonly result: WorkLogEntry[];
 }
 
-// Keyed weakly by the store's activity array: a thread keeps its derivation
-// while its detail stays in the store, and evicting the detail frees both.
 const workLogDerivationCache = new WeakMap<
   ReadonlyArray<OrchestrationThreadActivity>,
   CachedWorkLogDerivation
@@ -699,7 +613,6 @@ export function deriveWorkLogEntries(
   const ordered = orderedActivities(activities);
   const mappedEntries = ordered
     .filter((activity) => !isLogOnlyPiWarning(activity))
-    // App-server startup and stderr belong to diagnostics, including saved turns.
     .filter((activity) => {
       if (activity.kind !== "runtime.warning") return true;
       const payload = asRecord(activity.payload);
@@ -753,25 +666,15 @@ export function deriveWorkLogEntries(
     .filter((activity) => activity.kind !== FAST_MODE_STATE_ACTIVITY_KIND)
     .filter((activity) => activity.kind !== SECRET_RESOLVED_ACTIVITY_KIND)
     .filter((activity) => activity.summary !== "Checkpoint captured")
-    // Server-side Studio output attribution is environment-panel data, not transcript work.
     .filter((activity) => activity.kind !== STUDIO_OUTPUTS_ACTIVITY_KIND)
     .filter((activity) => !isPlanBoundaryToolActivity(activity))
     .map(toDerivedWorkLogEntry);
-  const entries = foldMatesCardResolutions(mappedEntries)
-    // A visual activity is only its row: drop it when the row cannot render
-    // (feature off on Stable, or a payload that does not decode).
-    .filter(
-      (entry) =>
-        entry.activityKind !== INLINE_VISUAL_ACTIVITY_KIND || entry.inlineVisual !== undefined,
-    );
+  const entries = foldMatesCardResolutions(mappedEntries).filter(
+    (entry) =>
+      entry.activityKind !== INLINE_VISUAL_ACTIVITY_KIND || entry.inlineVisual !== undefined,
+  );
   const userInputExchangeEntries = withUserInputExchanges(entries, ordered);
-  // Strip the derivation-only helpers that exist solely on DerivedWorkLogEntry.
-  // `toolName` and `activityKind` are intentionally kept: they are public
-  // WorkLogEntry fields that the timeline relies on to pick the right icon (e.g.
-  // file-read tools like Claude's `Read` -> search icon, GitHub MCP rows ->
-  // GitHub icon, user-input rows -> question / submit glyphs). Stripping
-  // `toolName` here previously made those icon checks dead code, leaving the
-  // generic wrench.
+  // toolName and activityKind stay because the timeline picks icons from them; stripping toolName made those checks dead code.
   const grantedApprovals = grantedCommandApprovalActivityIds(ordered, options.activeTurnId);
   const declinedToolCalls = declinedApprovalToolCallKeys(ordered);
   const derived = reconcileSettledLiveActivities(
@@ -795,7 +698,6 @@ export function deriveWorkLogEntries(
     for (const [index, entry] of derived.entries()) {
       const notices = handoffFastModeNotices.get(entry.id);
       if (!entry.providerHandoff || !notices) continue;
-      // Copy rather than mutate: the handoff info is shared with the per-activity cache.
       derived[index] = { ...entry, providerHandoff: { ...entry.providerHandoff, ...notices } };
     }
   }
@@ -804,7 +706,6 @@ export function deriveWorkLogEntries(
     for (const [index, entry] of derived.entries()) {
       const status = entry.secretRequest && secretStatuses.get(entry.secretRequest.requestId);
       if (!status) continue;
-      // Copy rather than mutate: the entry is shared with the per-activity cache.
       derived[index] = { ...entry, secretRequest: { ...entry.secretRequest!, status } };
     }
   }
@@ -812,7 +713,6 @@ export function deriveWorkLogEntries(
   if (midTurnNotificationIds.size > 0) {
     for (const [index, entry] of derived.entries()) {
       if (!entry.monitorNotification || !midTurnNotificationIds.has(entry.id)) continue;
-      // Copy rather than mutate: the entry is shared with the per-activity cache.
       derived[index] = {
         ...entry,
         monitorNotification: { ...entry.monitorNotification, midTurn: true },
@@ -895,11 +795,6 @@ function parseBackgroundTaskExitCode(detail: string | null): number | null {
   return match ? Number.parseInt(match[1]!, 10) : null;
 }
 
-// Folds a thread's task lifecycle into one state per background task: the
-// "Moved to background" notice (or a user's move to background) makes a task
-// a background task, task.started links it to the call that launched it, and
-// task.updated/task.completed settle it. Subagents (`local_agent`) keep their
-// own rows, so they are left out.
 function deriveBackgroundTaskStates(ordered: ReadonlyArray<OrchestrationThreadActivity>): {
   tasks: Map<string, BackgroundTaskState>;
   noticesAnnouncingSubagents: Set<string>;
@@ -1046,9 +941,6 @@ function hasBackgroundTaskActivity(ordered: ReadonlyArray<OrchestrationThreadAct
   );
 }
 
-// Every background task of the thread, oldest first, with the command its
-// launching call ran. The Environment panel summary and the right-dock list
-// read this, so they need no transcript rows.
 export function deriveThreadBackgroundTasks(
   activities: ReadonlyArray<OrchestrationThreadActivity>,
 ): WorkLogBackgroundTask[] {
@@ -1072,17 +964,12 @@ export function deriveThreadBackgroundTasks(
       if (launchCommand) commandByToolUseId.set(toolCallId, launchCommand);
     }
   }
-  // The rest copy is the task's own new object, so it takes the command in place.
   return [...tasks.values()].map(({ toolUseId, noticeActivityId: _noticeActivityId, ...task }) => {
     task.command = (toolUseId ? commandByToolUseId.get(toolUseId) : undefined) ?? null;
     return task;
   });
 }
 
-// One row per background task, in place of the call that launched it (or of
-// its "Moved to background" notice when that call is not visible). The row's
-// status follows the task, so the transcript never stacks a launch notice,
-// a launching command and a completion line for the same work.
 function withBackgroundTaskRows<Entry extends WorkLogEntry>(
   entries: ReadonlyArray<Entry>,
   ordered: ReadonlyArray<OrchestrationThreadActivity>,
@@ -1136,7 +1023,6 @@ function withBackgroundTaskRows<Entry extends WorkLogEntry>(
       for (const task of tasksByNoticeId.get(entry.id) ?? []) {
         rows.push(rowFor(task, entry, `${entry.id}:${task.taskId}`));
       }
-      // The notice only stays for work this model does not cover (subagents).
       if (noticesAnnouncingSubagents.has(entry.id)) {
         rows.push(entry);
       }
@@ -1166,9 +1052,7 @@ function subagentOutcomeFromStatus(
   }
 }
 
-// Claude warnings older hosts stored that the adapter now only logs: unmodelled
-// SDK kinds, the cache-ingestion diagnostic, and the first API retries, which
-// Claude Code also lets pass unseen. History follows the live policy.
+// Older hosts stored Claude warnings the adapter now only logs; history follows the live policy.
 function isLogOnlyClaudeWarning(activity: OrchestrationThreadActivity): boolean {
   if (activity.kind !== "runtime.warning" || activity.tone === "error") return false;
   const payload = asRecord(activity.payload);
@@ -1191,17 +1075,10 @@ function isLogOnlyClaudeWarning(activity: OrchestrationThreadActivity): boolean 
 export interface SubagentTaskEnd {
   outcome: "completed" | "failed" | "stopped";
   endedAt: string;
-  /** The same provider task's previous, already settled invocation. */
   previous?: SubagentTaskEnd;
 }
 
-/**
- * When and how each subagent task ended, keyed by its launching tool call id,
- * from the parent's task completions. A background subagent's own thread ends
- * its first turn at launch, so this is the only reliable end it has. An end
- * that names only its task (an older session stop) resolves through the task's
- * start while that task is still open.
- */
+/** A background subagent's thread ends its first turn at launch, so the parent's task completions are its only reliable end. */
 export function deriveSubagentTaskEnds(
   activities: ReadonlyArray<OrchestrationThreadActivity>,
 ): ReadonlyMap<string, SubagentTaskEnd> {
@@ -1227,8 +1104,7 @@ export function deriveSubagentTaskEnds(
     ) {
       const stopped = ends.get(ownToolUseId);
       if (stopped?.outcome === "stopped") {
-        // Explicit native replay retracts only the provisional stop, retaining
-        // earlier invocations and the correlation for its eventual completion.
+        // Explicit native replay retracts only the provisional stop, keeping earlier invocations and the eventual completion's correlation.
         if (stopped.previous) ends.set(ownToolUseId, stopped.previous);
         else ends.delete(ownToolUseId);
         resumed.add(ownToolUseId);
@@ -1252,9 +1128,7 @@ export function deriveSubagentTaskEnds(
   return ends;
 }
 
-// Keep terminal outcomes within one invocation. A resumed task reuses its tool
-// id, but a task.started after settlement opens a new scope. Background progress
-// can span parent turns without starting a new invocation.
+// A resumed task reuses its tool id but a task.started after settlement opens a new scope; background progress can span turns.
 function withSubagentProgressOutcomes<Entry extends WorkLogEntry>(
   entries: ReadonlyArray<Entry>,
   ordered: ReadonlyArray<OrchestrationThreadActivity>,
@@ -1278,8 +1152,6 @@ function withSubagentProgressOutcomes<Entry extends WorkLogEntry>(
     if (activity.kind === "task.started") {
       const toolUseId = asTrimmedString(payload?.toolUseId);
       if (toolUseId && invocationByToolUseId.get(toolUseId)?.outcome !== undefined) {
-        // Older progress retains its settled invocation object. A repeated
-        // start while still live leaves the existing invocation intact.
         invocationByToolUseId.set(toolUseId, {});
       }
       continue;
@@ -1348,7 +1220,6 @@ function deriveHandoffFastModeNotices(
       continue;
     }
     if (activity.kind === PROVIDER_HANDOFF_FAILED_ACTIVITY_KIND) {
-      // The target never started, so the source session keeps running.
       if (sessionNotice) notices.set(activity.id, { sourceFastModeNotice: sessionNotice });
       continue;
     }
@@ -1446,12 +1317,7 @@ function deriveTurnFailureEntries(
   return [...failures.values()];
 }
 
-// A background task completion or Monitor event wakes an idle agent into a new
-// response. One that arrives while its turn is already working (the agent
-// stopped its own server, or a build finished between tool calls) is only a
-// status update inside that response. A turn is working once it has run a tool
-// or launched a task, until it completes; a response woken by the notification
-// itself has done neither yet.
+// A completion arriving while its turn is already working is a status update, not a wake-up that starts a new response.
 function deriveMidTurnNotificationIds(
   ordered: ReadonlyArray<OrchestrationThreadActivity>,
 ): Set<string> {
@@ -1480,11 +1346,7 @@ function deriveMidTurnNotificationIds(
   return ids;
 }
 
-// Completions of tasks a visible "Moved to background" notice announced. They
-// bypass the turn filter once the notice that launched them is visible, and
-// belong to the turn that launched the task: a completion can arrive after the
-// user already started another turn (a stopped turn's subagents report late).
-// A mid-turn completion adds nothing: the task's own row already shows it.
+// Completions of announced tasks belong to the launching turn, since they can arrive after the user started another turn.
 function deriveBackgroundTaskCompletionEntries(
   ordered: ReadonlyArray<OrchestrationThreadActivity>,
   latestTurnId: TurnId | undefined,
@@ -1570,8 +1432,6 @@ function shouldKeepActivityForWorkLog(
   latestTurnId: TurnId | undefined,
   visibleTurnIds: ReadonlySet<TurnId | string> | undefined,
 ): boolean {
-  // Context lifecycle evidence must survive message visibility filters. It is
-  // the durable explanation for why a turn may behave differently after reload.
   if (
     activity.kind === PROVIDER_CONTEXT_LIFECYCLE_ACTIVITY_KIND ||
     activity.kind === PROVIDER_HANDOFF_ACTIVITY_KIND ||
@@ -1586,12 +1446,10 @@ function shouldKeepActivityForWorkLog(
   )
     return true;
 
-  // Authentication can start or finish outside a turn. Keep its latest state
-  // visible even when the transcript has turn-scoped assistant messages.
+  // Authentication can start or finish outside a turn, so keep its latest state visible.
   if (activity.kind === "auth.status") return true;
 
-  // A rejected child steer has no new provider turn. Its accepted user message
-  // still needs delivery feedback after the child's previous turn completes.
+  // A rejected child steer starts no provider turn, but its user message still needs delivery feedback.
   if (
     activity.kind === "provider.turn.start.failed" &&
     asTrimmedString(asRecord(activity.payload)?.messageId)
@@ -1607,19 +1465,15 @@ function shouldKeepActivityForWorkLog(
   )
     return true;
 
-  // Thread-level compaction progress has no provider turn id but should stay visible.
   if (activity.kind === "context-compaction" && activity.turnId === null) {
     return true;
   }
 
-  // Created-automation milestones are thread-scoped and carry no provider turn id;
-  // keep them so the transcript card survives once the thread has turn-stamped messages.
+  // Automation milestones are thread-scoped with no turn id; keep them so the card survives turn-stamped messages.
   if (activity.kind === "automation.created" || activity.kind === "mcp.connector.proposed") {
     return true;
   }
 
-  // The native subagent cap notice can be budgeted outside any visible turn;
-  // it is the only sign that more subagents ran than the thread shows.
   if (activity.kind === "subagent.materialization.capped") {
     return true;
   }
@@ -1631,8 +1485,7 @@ function shouldKeepActivityForWorkLog(
     return true;
   }
 
-  // A computer-control denial is the only actionable feedback for a desktop
-  // tool call rejected mid-turn; never let turn-visibility filtering hide it.
+  // A computer-control denial is the only actionable feedback for a rejected desktop call; turn filtering must not hide it.
   if (activity.kind === COMPUTER_SETUP_REQUIRED_ACTIVITY_KIND) {
     return true;
   }
@@ -1640,20 +1493,14 @@ function shouldKeepActivityForWorkLog(
     return true;
   }
 
-  // A Mates report only wakes the asking mate: its own recap answers the user,
-  // and the asked mate's reply stays in that mate's chat, never in the asker's.
   if (activity.kind === MATE_REPORT_ACTIVITY_KIND) return false;
 
-  // SynMate cards (delegations, choices, control labels) are posted server-side
-  // with no turn id, like the coordinator monitor rows below. A rule's approval
-  // line stays with them: it is the only trace of that answer.
+  // SynMate cards are posted server-side with no turn id; a rule's approval line is the only trace of that answer.
   if (activity.kind.startsWith("mates.") || activity.kind === MATE_RULE_ALLOWED_ACTIVITY_KIND) {
     return true;
   }
 
-  // Coordinator monitor rows are posted server-side with no turn id; a
-  // coordinator conversation is all turns, so the turn filter would hide every
-  // settle/stuck/roll-up pill.
+  // Monitor rows are posted with no turn id and a coordinator conversation is all turns, so the filter would hide them.
   if (
     activity.kind === "synara.worker.settled" ||
     activity.kind === "synara.worker.stuck" ||
@@ -1663,9 +1510,7 @@ function shouldKeepActivityForWorkLog(
     return true;
   }
 
-  // An empty set means the transcript has no turn-stamped assistant messages
-  // (e.g. providers that never supply turn ids); fall back to the legacy
-  // latest-turn filter instead of hiding the whole work log.
+  // With no turn-stamped assistant messages (providers without turn ids), fall back to the latest-turn filter.
   if (visibleTurnIds && visibleTurnIds.size > 0) {
     return activity.turnId !== null && visibleTurnIds.has(activity.turnId);
   }
@@ -1683,7 +1528,6 @@ function isQuietTurnLifecycleActivity(activity: OrchestrationThreadActivity): bo
   return activity.tone !== "error";
 }
 
-// A granted command's approval rows stay visible, but no longer block the live tool line.
 function grantedCommandApprovalActivityIds(
   activities: ReadonlyArray<OrchestrationThreadActivity>,
   activeTurnId: TurnId | null | undefined,
@@ -1727,9 +1571,6 @@ function declinedToolCallKey(turnId: string | null | undefined, toolCallId: stri
   return `${turnId ?? ""}\u001f${toolCallId}`;
 }
 
-// Tool calls whose approval the user declined, keyed by turn and `toolCallId`.
-// The approval names its call only when the provider says which one it gates
-// (ACP and Claude); older events carry no id and link nothing.
 function declinedApprovalToolCallKeys(
   activities: ReadonlyArray<OrchestrationThreadActivity>,
 ): ReadonlySet<string> | undefined {
@@ -1760,8 +1601,7 @@ function declinedApprovalToolCallKeys(
   return declined;
 }
 
-// ACP agents report a declined call as failed. It never ran, so its row reads
-// "Declined" like Codex's own declined status, not "Ran … · Failed".
+// ACP agents report a declined call as failed though it never ran, so show Declined rather than Ran, Failed.
 function withDeclinedApprovalOutcome(
   entry: WorkLogEntry,
   declinedToolCalls: ReadonlySet<string>,
@@ -1787,9 +1627,7 @@ function isQuietApprovalResolutionActivity(activity: OrchestrationThreadActivity
   if (activity.kind !== "approval.resolved" || activity.tone === "error") {
     return false;
   }
-  // Keep refusals, cancellations and broader grants visible. Only accepted
-  // routine requests are noise; Computer/Device consent remains part of the log,
-  // including clipboard consent, which has no task scope.
+  // Computer and Device consent stays in the log, including clipboard consent, which has no task scope.
   const payload = asRecord(activity.payload);
   return (
     payload?.decision === "accept" &&
@@ -1968,11 +1806,6 @@ export interface TaskListTaskSnapshot {
   status: "pending" | "inProgress" | "completed";
 }
 
-// Shared parser for `turn.tasks.updated` payloads. Returns null when the
-// payload carries no readable task list (missing/non-array `tasks`, or a
-// non-empty list where every entry is malformed); an explicit empty snapshot
-// parses to an empty array. Consumed here for transcript rows and by
-// session-logic's composer task-list card state.
 export function parseTaskListTasks(payload: unknown): TaskListTaskSnapshot[] | null {
   const record =
     payload && typeof payload === "object" ? (payload as Record<string, unknown>) : null;
@@ -2107,9 +1940,6 @@ function extractProviderContextLifecycleInfo(
   };
 }
 
-// Store activities are immutable. Reuse their pure normalization when a live
-// update replaces the containing array; turn filtering and settlement still run
-// for each derivation with the current thread context.
 export function parseUserInputQuestions(
   payload: Record<string, unknown> | null,
 ): ReadonlyArray<UserInputQuestion> | null {
@@ -2191,8 +2021,7 @@ const userInputExchangeEntryCache = new WeakMap<
   { request: OrchestrationThreadActivity; entry: DerivedWorkLogEntry }
 >();
 
-// Replay requests in order so a reused ID cannot pair an old answer with a newer
-// question. Only the exact requested row represented by an exchange is removed.
+// Replay requests in order so a reused id cannot pair an old answer with a newer question.
 function withUserInputExchanges(
   entries: DerivedWorkLogEntry[],
   ordered: ReadonlyArray<OrchestrationThreadActivity>,
@@ -2224,7 +2053,6 @@ function withUserInputExchanges(
     const key = pendingRequestInstanceKey(requestId, generation);
     if (activity.kind === "user-input.requested") {
       const questions = parseUserInputQuestions(payload);
-      // An invalid replacement must not leave an earlier question available to pair.
       openRequests.delete(key);
       if (questions) openRequests.set(key, { request: activity, questions });
     } else {
@@ -2310,8 +2138,6 @@ function toPublicWorkLogEntry(derived: DerivedWorkLogEntry, translate: typeof t)
 const decodeInlineVisualPayload = Schema.decodeUnknownOption(InlineVisualActivityPayload);
 const derivedWorkLogEntryCache = new WeakMap<OrchestrationThreadActivity, DerivedWorkLogEntry>();
 
-// Only provider runtime sequences order transcript rows causally; a fallback
-// orchestration event sequence belongs to an unrelated counter.
 function withProviderSequence(activity: OrchestrationThreadActivity): { sequence?: number } {
   return activity.sequence !== undefined && activity.sequenceSource !== "orchestration"
     ? { sequence: activity.sequence }
@@ -2396,8 +2222,6 @@ function toDerivedWorkLogEntry(activity: OrchestrationThreadActivity): DerivedWo
       entry.labelTranslation = { message: "chat:providerRetrying" };
     }
   }
-  // A Claude Monitor event wakes the agent like a finished background task, so
-  // it gets the same standalone row that marks where the new response starts.
   if (activity.kind === "runtime.warning" && nativeEventType === "monitor_event") {
     const taskId = asTrimmedString(asRecord(payload?.data)?.task_id);
     const data = asRecord(payload?.data);
@@ -2451,10 +2275,7 @@ function toDerivedWorkLogEntry(activity: OrchestrationThreadActivity): DerivedWo
         delete entry.detail;
       }
     }
-    // Providers snapshot the whole checklist on every change, so one row per
-    // turn (keep-latest) is the entire task history. Without a turn id there is
-    // no safe boundary between separate turns, so keep those snapshots
-    // independent instead of collapsing the whole thread into one row.
+    // Without a turn id there is no safe boundary between turns, so keep those task snapshots independent.
     if (activity.turnId !== null) {
       entry.collapseKey = `taskList:${activity.turnId}`;
     }
@@ -2529,7 +2350,6 @@ function toDerivedWorkLogEntry(activity: OrchestrationThreadActivity): DerivedWo
       entry.inlineVisual = inlineVisual;
     }
   }
-  // Canvas ships in Stable and Beta; without Synara Pro the card renders locked (CanvasTurnCard).
   if (activity.kind === CANVAS_TURN_ACTIVITY_KIND) {
     const workId = asTrimmedString(payload?.workId);
     const pageId = asTrimmedString(payload?.pageId);
@@ -2623,8 +2443,7 @@ function toDerivedWorkLogEntry(activity: OrchestrationThreadActivity): DerivedWo
     isCodeModeGenericTitle(commandActionDisplay?.title ?? title)
       ? describeNestedToolCalls(nestedToolCalls)
       : null;
-  // Resolve from the original source context rather than treating an inferred
-  // English title as a provider-supplied override when the language changes.
+  // Resolve from the source context so a language change does not treat an inferred English title as a provider override.
   const resolveToolTitle = (translate: typeof t) =>
     nestedToolTitle ??
     collabTitle ??
@@ -2632,9 +2451,7 @@ function toDerivedWorkLogEntry(activity: OrchestrationThreadActivity): DerivedWo
     deriveSynaraMcpToolTitle(synaraToolTitleInput, translate) ??
     deriveReadableToolTitle(readableToolTitleInput, translate);
   const readableTitle = resolveToolTitle(sourceTranslate);
-  // Task-list rows derive their own progress heading above. The generic
-  // activity summary ("Tasks updated") would otherwise become toolTitle and
-  // take precedence over that progress label in TimelineWorkEntryRow.
+  // The generic summary "Tasks updated" would otherwise become toolTitle and override the progress label.
   if (readableTitle && activity.kind !== "turn.tasks.updated") {
     entry.toolTitle = readableTitle;
     entry.toolTitlePresentation = (translate) => resolveToolTitle(translate) ?? readableTitle;
@@ -2700,11 +2517,7 @@ function deriveProviderRuntimeReconciliationCollapseKey(
   ) {
     return undefined;
   }
-  // Session and turn projections converge independently. A single stale turn
-  // can therefore be observed first as interrupted, then as terminal or
-  // failed. Those settlement actions refine one recovery; a runtime
-  // realignment remains distinct because its live turn id identifies separate
-  // evidence.
+  // Session and turn projections converge independently; settlement actions refine one recovery, runtime realignment stays distinct.
   const operation = action === "align-running-turn" ? action : "settle-running-turn";
   return `provider-runtime-reconcile:${JSON.stringify([
     provider,
@@ -2832,7 +2645,6 @@ function isCancelledToolLifecyclePayload(payload: Record<string, unknown> | null
   );
 }
 
-/** The call ended because the user declined it (an approval answered "decline"). */
 function isDeclinedToolLifecyclePayload(payload: Record<string, unknown> | null): boolean {
   const data = asRecord(payload?.data);
   const state = asRecord(data?.state);
@@ -2937,24 +2749,9 @@ function collapseDerivedWorkLogEntries(
   entries: ReadonlyArray<DerivedWorkLogEntry>,
 ): DerivedWorkLogEntry[] {
   const collapsed: DerivedWorkLogEntry[] = [];
-  // Tools that carry a unique tool-call id (collapseKey "tool:<id>") merge by that
-  // id regardless of position. This is what fixes providers that emit every tool's
-  // started event before any of their completed events — Claude's parallel tool
-  // calls — which the adjacency-only path below renders as a started row plus a
-  // separate completed row. The id is unique per call, so distinct calls of the
-  // same tool never merge into each other.
   const stableToolIndexByKey = new Map<string, number>();
-  // Older servers included the current observation sequence in recovery ids,
-  // so the same repair could be persisted more than once while projections
-  // converged. Preserve the first row for each semantic repair and hide only
-  // exact repeats; different turns and runtime realignments remain independently
-  // visible.
+  // Older servers put the observation sequence in recovery ids and persisted one repair repeatedly; hide only exact repeats.
   const seenRuntimeReconciliationKeys = new Set<string>();
-  // Task-list snapshots (collapseKey "taskList:<turnId>") fold into one row per
-  // turn: each update replaces the row's content while the row itself stays
-  // anchored at the first update's position, so the transcript shows a single
-  // progressing checklist row instead of one "Tasks updated" row per snapshot.
-  // Authentication uses the same replacement rule for its latest provider state.
   const snapshotIndexByKey = new Map<string, number>();
   for (const entry of entries) {
     const runtimeReconciliationKey = entry.collapseKey?.startsWith("provider-runtime-reconcile:")
@@ -3065,13 +2862,7 @@ function mergeRuntimeWarningEntries(
   };
 }
 
-// Authentication and task-list snapshots supersede earlier content wholesale. Task providers
-// resend the full checklist, so keep the newest content while preserving the
-// first row's id and createdAt: the id keeps React rows stable across updates
-// and the createdAt keeps the row anchored where the checklist first appeared.
-// A snapshot without readable tasks (explicit clear, or an unreadable payload)
-// carries no progress copy, so it must not overwrite a progressed row with the
-// generic "Tasks updated" label — keep the previous row's content instead.
+// Keep the first row's id and createdAt for stable React rows; a snapshot without readable tasks must not overwrite progress.
 function mergeSnapshotEntries(
   previous: DerivedWorkLogEntry,
   next: DerivedWorkLogEntry,
@@ -3087,12 +2878,7 @@ function mergeSnapshotEntries(
   };
 }
 
-// Ingestion emits compaction progress ("Compacting context") and its
-// terminal row ("Context compacted" / "... failed" / "... manually") as separate
-// activities; fold the terminal row into the in-progress one so the work log
-// shows a single resolving compaction entry instead of a stale spinner row.
 function isContextCompactionProgressLabel(label: string): boolean {
-  // Keep resolving progress rows persisted by older servers, too.
   return label === "Compacting context" || label === "Compacting conversation...";
 }
 
@@ -3109,8 +2895,6 @@ function shouldCollapseContextCompactionEntries(
   if (previous.turnId !== next.turnId) {
     return false;
   }
-  // Only merge into a row that is still in progress; a terminal row belongs to
-  // an earlier compaction and must not swallow the next one's progress row.
   return isContextCompactionProgressLabel(previous.label);
 }
 
@@ -3159,9 +2943,7 @@ function mergeDerivedWorkLogEntries(
   const command = next.command ?? previous.command;
   const rawCommand = next.rawCommand ?? previous.rawCommand;
   const preview = next.preview ?? previous.preview;
-  // A progress update (projected as a generic MCP tool call that only names the
-  // tool) refreshes a command, subagent or other tool row's live state; it must
-  // not replace what that row says it is doing ("Running …", the task title).
+  // A progress update projected as a generic MCP call must not replace what the row says it is doing.
   const preservePreviousToolSemantics =
     next.activityKind === "tool.updated" &&
     next.itemType === "mcp_tool_call" &&
@@ -3195,8 +2977,7 @@ function mergeDerivedWorkLogEntries(
     : (next.toolStatus ?? previous.toolStatus);
   const liveActivity = mergeWorkLogLiveActivity(previous.liveActivity, next.liveActivity);
   const toolDetails = mergeWorkLogToolDetails(previous.toolDetails, next.toolDetails);
-  // Keep the visual anchor below, but let the latest known turn own lifecycle
-  // settlement and live composer state when a background tool spans turns.
+  // Let the latest known turn own lifecycle settlement when a background tool spans turns.
   const turnId = next.turnId ?? previous.turnId;
   return {
     ...previous,
@@ -3335,8 +3116,6 @@ function reconcileSettledLiveActivities(
         : options.latestTurnState === "interrupted"
           ? "cancelled"
           : null;
-  // A latest turn the session is still running is not settled, whatever a
-  // mid-turn message did to its client-side state.
   if (
     latestTurnId &&
     latestTerminalState &&
@@ -3471,18 +3250,12 @@ function mergeChangedFiles(
   return [...new Set(merged)];
 }
 
-// ACP providers restart their tool-call ids every turn. The server then scopes
-// the runtime item id per turn and records the raw id as `providerToolCallId`,
-// while the activity data keeps carrying that raw id as `toolCallId`.
+// ACP providers restart tool-call ids every turn; the server records the raw id as providerToolCallId.
 function hasTurnScopedProviderToolCallId(payload: Record<string, unknown> | null): boolean {
   return typeof asRecord(payload?.data)?.providerToolCallId === "string";
 }
 
-// Keep a stable lifecycle key so providers like Claude can stream many
-// in-progress tool deltas without turning each partial update into its own row.
-// Globally unique ids merge across turns on purpose (a background command can
-// outlive the turn that started it); per-turn ids only identify a call within
-// their turn.
+// Globally unique ids merge across turns on purpose (a background command outlives its turn); per-turn ids identify a call within it.
 function deriveToolLifecycleCollapseKey(
   entry: DerivedWorkLogEntry,
   turnScopedToolCallId = false,
@@ -3626,7 +3399,6 @@ function summarizeSubagentAction(tool: string, count: number, translate?: typeof
         ? translate("chat:agentActivity")
         : translate("chat:agentActivity2", { value0: effectiveCount });
   }
-  // Source wording is used by lifecycle classification, before UI localization.
   const noun = pluralize(effectiveCount, "agent");
   switch (normalizedTool) {
     case "spawnagent":
@@ -3894,8 +3666,7 @@ function extractToolCommand(
   const dataArguments = asCommandArgumentRecord(data?.arguments ?? data?.args ?? data?.params);
   const rawInput = asCommandArgumentRecord(data?.rawInput);
   if (hasTurnScopedProviderToolCallId(payload)) {
-    // Older ACP events copied backticked read/search targets into data.command.
-    // Sparse starts may omit the kind before a typed completion arrives.
+    // Older ACP events copied backticked read/search targets into data.command; sparse starts may omit the kind before a completion.
     const kind = data?.kind;
     const legacyTarget =
       /^(?:read(?:ing)?|find(?:ing)?|found|search(?:ing|ed)?)\s+`([^`]+)`/iu.exec(
@@ -3989,8 +3760,7 @@ function extractPrimaryCommandAction(
   return null;
 }
 
-// Codex has emitted commandActions both on the item and on the surrounding raw
-// payload; scan the nearby envelopes before falling back to generic command text.
+// Codex has emitted commandActions on the item and the surrounding raw payload; scan nearby envelopes before generic command text.
 function collectCommandActions(
   payload: Record<string, unknown> | null,
   data: Record<string, unknown> | null,
@@ -4094,8 +3864,7 @@ function extractToolName(payload: Record<string, unknown> | null): string | null
   const itemInput = asRecord(item?.input);
   const dataInvocation = asRecord(data?.invocation);
   const itemInvocation = asRecord(item?.invocation);
-  // ACP adapters keep the provider-native name in rawInput (e.g. Grok's
-  // `read_file` / `bash`); they only promote Computer names to data.toolName.
+  // ACP adapters keep the provider-native name in rawInput (e.g. Grok's `read_file`/`bash`); only Computer names reach data.toolName.
   const rawInput = asRecord(data?.rawInput);
   const candidates = [
     payload?.toolName,
@@ -4122,9 +3891,6 @@ function extractToolName(payload: Record<string, unknown> | null): string | null
   return null;
 }
 
-// OpenCode's Code Mode `execute` tool reports the outer script call only. Its
-// provider metadata carries each real MCP call the script made, so the
-// transcript can name them instead of repeating "execute".
 function extractNestedToolCalls(
   payload: Record<string, unknown> | null,
 ): ReadonlyArray<WorkLogNestedToolCall> {
@@ -4353,9 +4119,7 @@ function parseHistoricalToolParamsDisplay(value: unknown): Record<string, unknow
   return Object.keys(result).length > 0 ? result : null;
 }
 
-// Older servers stored each Claude tool heartbeat under its synthetic
-// `<tool id>-heartbeat-<n>` id, so every 30 s of a long command became its own
-// row that never settled. Fold those back onto the tool they report on.
+// Older servers stored Claude tool heartbeats under synthetic ids, so each 30 s became an unsettled row; fold them back.
 const LEGACY_TOOL_HEARTBEAT_ID = /^(.+)-heartbeat-\d+$/u;
 
 function extractToolCallId(payload: Record<string, unknown> | null): string | null {
@@ -4536,9 +4300,7 @@ function compareActivitiesByOrder(
     return lifecycleRankComparison;
   }
 
-  // Compaction progress and terminal rows can share a millisecond; keep the
-  // progress row first so the work-log collapse can fold the pair (event ids
-  // are random and would otherwise order them arbitrarily).
+  // Compaction progress and terminal rows can share a millisecond and event ids are random, so rank the progress row first.
   if (left.kind === "context-compaction" && right.kind === "context-compaction") {
     const compactionRankComparison =
       contextCompactionOrderRank(left.summary) - contextCompactionOrderRank(right.summary);
@@ -4567,10 +4329,7 @@ function compareActivityLifecycleRank(kind: string): number {
   return 1;
 }
 
-// Time first: messages carry no sequence, and mergeTimelineEntries is only
-// correct when both sides sort by the same key. Sequence-first let one late
-// row with an unrelated low sequence lead the work list, and every message of
-// the block was emitted above all of that block's work.
+// Time first: messages carry no sequence, and sequence-first let one late low-sequence row lead the work list.
 function compareTimelineEntries(left: TimelineEntry, right: TimelineEntry): number {
   const createdAtComparison = compareCodeUnits(left.createdAt, right.createdAt);
   if (createdAtComparison !== 0) {
@@ -4650,8 +4409,6 @@ const coalescedMessageCache = new WeakMap<
   { readonly signature: string; readonly displayMessage: ChatMessage }
 >();
 
-/** Old snapshots can contain one segment per token. Only a visible intervening
- * row warrants another Markdown document; keep the persisted text untouched. */
 function coalesceAdjacentMessageSegments(entries: TimelineEntry[]): TimelineEntry[] {
   if (
     !entries.some((entry, index) => {
@@ -4732,9 +4489,6 @@ function coalesceAdjacentMessageSegments(entries: TimelineEntry[]): TimelineEntr
 export function startsNewUserTurn(message: ChatMessage): boolean {
   return (
     message.role === "user" &&
-    // Effective dispatch semantics are recorded before an emulated steer waits
-    // for interruption/promotion. Fall back to turn binding for events written
-    // before startsNewTurn existed; native steers remain continuations.
     (message.startsNewTurn ??
       (message.dispatchMode !== "steer" ||
         (message.turnId !== null && message.turnId !== undefined)))
@@ -4745,9 +4499,7 @@ function isSequenced(row: TimelineEntry): boolean {
   return row.kind === "work" && row.sequence !== undefined;
 }
 
-// The SDK and transcript can report one Monitor termination twice. Coalesce
-// adjacent matching native task/outcome notices only; any reply or different
-// outcome remains a distinct boundary. Keep the exact output and earlier anchor.
+// The SDK and transcript can report one Monitor termination twice; coalesce only adjacent matching notices.
 function coalesceMonitorTerminalNotices(entries: TimelineEntry[]): TimelineEntry[] {
   let result: TimelineEntry[] | undefined;
   for (let index = 1; index < entries.length; index += 1) {
@@ -4805,15 +4557,9 @@ export function deriveTimelineEntries(
   ) {
     return cached.result;
   }
-  // Coordinator check-ins (automation-dispatched heartbeat/wake turns) never
-  // render: the automation prompt row, its work/plan rows bound to the check-in
-  // turn (all but a failure), and the reply when it is a silent "nothing to
-  // report". The prompt of any other automation turn stays hidden too. A non-silent
-  // reply stays as an ordinary coordinator message.
   const checkinSuppression = suppressCoordinatorCheckins
     ? suppressCoordinatorCheckinMessages(messages)
     : null;
-  // A Mates report is the requester mate's wake-up message: only the mate's recap of it shows.
   const visibleMessages = (checkinSuppression ? checkinSuppression.messages : messages).filter(
     (message) => !isMatesReportMessageId(message.id),
   );
@@ -4821,7 +4567,6 @@ export function deriveTimelineEntries(
   const visibleProposedPlans = checkinTurnIds
     ? proposedPlans.filter((plan) => plan.turnId == null || !checkinTurnIds.has(plan.turnId))
     : proposedPlans;
-  // A check-in that failed still says so: its failure row (and its recovery) stays.
   const visibleWorkEntries = checkinTurnIds
     ? workEntries.filter(
         (entry) =>
@@ -4848,11 +4593,6 @@ export function deriveTimelineEntries(
     ) {
       return [];
     }
-    // Completed assistant messages whose streamed text was interleaved with
-    // tool rows render as one row per text segment, each positioned at its own
-    // start time, so the merged timeline shows reasoning next to the tool that
-    // interrupted it instead of one block above every tool. While the message
-    // is still streaming, keep the single live row (the streaming surface).
     const textSegments = displayMessage.textSegments;
     if (
       displayMessage.role === "assistant" &&
@@ -4892,8 +4632,7 @@ export function deriveTimelineEntries(
     entry,
   }));
 
-  // Late tool completion/replay timestamps must not move an earlier turn's
-  // work below a new user request and inflate that request's tool disclosure.
+  // Late tool replay timestamps must not move an earlier turn's work below a new user request.
   const userStarts: string[] = [];
   const messageOrder = new Map<string, number>();
   const turnOrder = new Map<string, number>();
@@ -4905,9 +4644,7 @@ export function deriveTimelineEntries(
   const orderedMessages = messagesOrdered
     ? visibleMessages
     : visibleMessages.toSorted((a, b) => compareCodeUnits(a.createdAt, b.createdAt));
-  // A user message bound to its turn owns that turn's block even when it was
-  // sent (and queued) while an earlier turn was still running: the earlier
-  // turn's answer stays under its own request instead of moving below it.
+  // A user message sent while an earlier turn runs owns its own block, so the earlier answer stays under its request.
   let userTurnCount = 0;
   for (const message of orderedMessages) {
     if (!startsNewUserTurn(message)) continue;
@@ -4927,7 +4664,6 @@ export function deriveTimelineEntries(
     messageOrder.set(message.id, order);
     if (message.turnId && !turnOrder.has(message.turnId)) turnOrder.set(message.turnId, order);
   }
-  // Unattributed legacy activity keeps its chronological position.
   const chronologicalOrder = (createdAt: string): number => {
     let low = 0;
     let high = userStarts.length;
@@ -4947,9 +4683,7 @@ export function deriveTimelineEntries(
       );
       continue;
     }
-    // A merged work/plan row can carry a newer turnId than its anchor (a
-    // background tool's update owns the new turn) while a late replay can carry
-    // an old turnId with a fresh timestamp. Anchor it at whichever is earlier.
+    // A late replay can carry an old turnId with a fresh timestamp and a merged row a newer turnId than its anchor; anchor at the earlier.
     const turnId =
       (entry.kind === "work" ? entry.entry.turnId : entry.proposedPlan.turnId) ?? undefined;
     const turnBlock = turnId === undefined ? undefined : turnOrder.get(turnId);
@@ -4962,9 +4696,7 @@ export function deriveTimelineEntries(
   const compare: TimelineComparator = (left, right) =>
     orderByEntry.get(left)! - orderByEntry.get(right)! || compareTimelineEntries(left, right);
 
-  // Keep provider-sequenced work separate from server-created rows so unrelated
-  // counters never break ties against each other. All lists use the same
-  // chronological comparator; provider sequences only order equal-time ties.
+  // Keep provider-sequenced work separate from server rows so unrelated counters never break ties against each other.
   const sequencedWorkRows = workRows.filter(isSequenced);
   const timedWorkRows =
     sequencedWorkRows.length === workRows.length ? [] : workRows.filter((row) => !isSequenced(row));

@@ -21,7 +21,6 @@ export function FileLineCommentBox(props: FileLineCommentBoxProps) {
   const [value, setValue] = useState("");
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
-  // Focus the field as soon as the box opens so the user can type immediately.
   useEffect(() => {
     textareaRef.current?.focus();
   }, []);
@@ -44,8 +43,6 @@ export function FileLineCommentBox(props: FileLineCommentBoxProps) {
       onCancel();
       return;
     }
-    // Cmd/Ctrl+Enter commits; a bare Enter inserts a newline so multi-line
-    // requests stay possible.
     if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
       event.preventDefault();
       submit();

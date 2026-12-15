@@ -32,7 +32,6 @@ export function SidebarMetaChipStack({
   );
 }
 
-/** Keeps trailing meta column width stable when a row has no badges. */
 function SidebarMetaChipPlaceholder() {
   return <span className={CHIP_SLOT} />;
 }

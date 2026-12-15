@@ -23,12 +23,10 @@ export function EnvironmentSubagentsSection({
 
   const { active, previous } = roster;
   const total = active.length + previous.length;
-  // No subagents yet: hide the whole section instead of showing an empty header row.
   if (total === 0) {
     return null;
   }
 
-  // Live agents lead the stack; with none running, the most recent finished ones stand in.
   const avatars = (active.length > 0 ? active : previous).slice(0, SUMMARY_AVATAR_LIMIT);
   const runningCount = active.filter((item) => item.statusKind === "running").length;
   const queuedCount = active.length - runningCount;

@@ -1,6 +1,3 @@
-// The controller owns destination choices, the confirmation, and opening the receipt.
-// Both chat context menus call this same flow without switching execution frames.
-
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   PROVIDER_DISPLAY_NAMES,
@@ -131,7 +128,6 @@ function sourceEligible(thread: SourceChat): boolean {
   );
 }
 
-// Read the authoritative menu inputs only when a chat's menu opens.
 export function RemoteThreadHandoffProvider({ children }: { readonly children: ReactNode }) {
   const { t } = useTranslation();
   const client = useQueryClient();
@@ -350,8 +346,7 @@ function RemoteThreadHandoffDialog({
     try {
       await assertHandoffComputers({ ...selection, requireSourceOnline: !record });
       assertProject();
-      // Reserve the operation before releasing the browser-wide lock. Other
-      // windows can recover it while this window is still awaiting the reply.
+      // Reserve the operation before releasing the browser-wide lock, so other windows can recover it while this one awaits the reply.
       const reserve = (): HandoffRecord => {
         const saved = readRecord(selection);
         if (saved.error) throw new Error(t(saved.error));
@@ -442,9 +437,7 @@ function RemoteThreadHandoffDialog({
         try {
           if (navigator.locks) await navigator.locks.request(selection.key, markRejected);
           else markRejected();
-        } catch {
-          // Keep the original operation recoverable if this browser can no longer write.
-        }
+        } catch {}
       }
       setError(failure instanceof Error ? failure.message : t("chat:remoteHandoff_unconfirmed"));
     } finally {
@@ -675,7 +668,6 @@ function RemoteThreadHandoffDialog({
   );
 }
 
-/** One line of the handoff summary: a caption, then a title that wraps instead of truncating. */
 function HandoffSummaryRow({
   caption,
   icon,

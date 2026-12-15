@@ -12,12 +12,6 @@ import {
   ENVIRONMENT_PANEL_TITLE_CLASS_NAME,
 } from "./environmentPanelStyles";
 
-/**
- * Interactive full-width row skin shared by every Environment panel entry and by the
- * relocated env/branch/git pickers when they render their trigger as a panel row.
- * Passed straight to Base UI trigger `className` (Combobox/Popover/Menu) so a picker
- * trigger and a plain button row are visually identical.
- */
 export const ENVIRONMENT_ROW_CLASS_NAME = cn(
   "flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1 text-left",
   "text-ui font-normal text-[var(--color-text-foreground)]",
@@ -38,11 +32,6 @@ export function EnvironmentPanelTitle({ children }: { children: ReactNode }) {
   return <p className={ENVIRONMENT_PANEL_TITLE_CLASS_NAME}>{children}</p>;
 }
 
-/**
- * Hairline separator between Environment panel sections. Each optional section renders this as
- * its own leading divider only when it actually renders, so toggling sections on/off never
- * leaves a doubled or dangling rule.
- */
 export function EnvironmentSectionDivider() {
   return <div className="my-1 border-t border-[color:var(--color-border-light)]" />;
 }
@@ -69,13 +58,6 @@ export function EnvironmentLabeledSection({
   );
 }
 
-/**
- * Collapsible section: a folder-style header (rotating chevron + section label) that shows or
- * hides its children, mirroring the sidebar's project/thread-list disclosure. Built on the shared
- * Base UI Collapsible so open/close animates its height with the app's disclosure timing curve
- * (`DISCLOSURE_COLLAPSIBLE_PANEL_CLASS`); the chevron rotation rides the same duration. Open state
- * is local UI preference, so it lives in component state and defaults to expanded.
- */
 export function EnvironmentCollapsibleSection({
   label,
   defaultOpen: defaultOpenProp,
@@ -112,11 +94,6 @@ export function EnvironmentCollapsibleSection({
   );
 }
 
-/**
- * Inner row layout: `[icon] [label …grows] [trailing]`. Rendered directly inside Base UI
- * triggers that own their element + className, and by {@link EnvironmentRow} for the
- * standalone button case. The 16px icon gutter matches the menu-item icon column.
- */
 export function EnvironmentRowBody({
   icon,
   label,
@@ -151,11 +128,6 @@ type EnvironmentRowProps = Omit<ComponentPropsWithoutRef<"button">, "children"> 
   compact?: boolean;
 };
 
-/**
- * Standalone Environment panel row rendered as a `<button>`. Pickers that need their own
- * trigger element compose {@link ENVIRONMENT_ROW_CLASS_NAME} + {@link EnvironmentRowBody}
- * instead of nesting a button inside their trigger.
- */
 export function EnvironmentRow({
   icon,
   label,

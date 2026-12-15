@@ -88,7 +88,6 @@ const QUEUED_DRAFT_CONTENT_FIELDS = [
   "restoredSourceProposedPlan",
 ] as const;
 
-// One toast per chat: pressing Send again refreshes it instead of stacking copies.
 function notifyBlockedComposerSend(threadId: ThreadId, reason: BlockedComposerSendReason): void {
   const copy = buildBlockedComposerSendToastCopy(reason);
   toastManager.add({
@@ -252,7 +251,6 @@ export function useChatTurnSubmission(input: ChatTurnSubmissionInput) {
             composerImages.length > 0 ||
             composerFiles.length > 0,
         });
-        // Queue drains retry on their own; only a person pressing Send needs to hear why.
         if (blockedReason !== null && !queuedTurn) {
           notifyBlockedComposerSend(activeThread.id, blockedReason);
         }
@@ -358,12 +356,9 @@ export function useChatTurnSubmission(input: ChatTurnSubmissionInput) {
       const liveDraftForSend = useComposerDraftStore.getState().draftsByThreadId[activeThread.id];
       let promptForSend =
         queuedChatTurn?.prompt ?? liveComposerSnapshot?.value ?? promptRef.current;
-      // A reply quotes its message before the words (queued with them when a turn runs).
       const replyQuote = queuedChatTurn === null ? (composerReplyQuoteRef?.current ?? null) : null;
       if (replyQuote && promptForSend.trim()) promptForSend = withQuote(promptForSend, replyQuote);
       if (queuedChatTurn === null) {
-        // Read the live editor snapshot, not an earlier React render. A queued
-        // command already froze its mode and generation and must not be inferred again.
         const mode = resolveComputerInvocationMode({
           messageText: promptForSend,
           enableComputerControl: resolveComputerControlDefault(settings.computerControlEnabled),
@@ -376,8 +371,6 @@ export function useChatTurnSubmission(input: ChatTurnSubmissionInput) {
       }
       let composerImagesForSend =
         queuedChatTurn?.images ?? liveDraftForSend?.images ?? composerImages;
-      // An existing chat can send before its saved images have hydrated on reload.
-      // Keep the entire draft if any of the intended attachments is still unavailable.
       if (queuedChatTurn === null) {
         const pendingBlobAttachments = findPendingBlobComposerAttachments({
           persistedAttachments: liveDraftForSend?.persistedAttachments ?? [],
@@ -460,8 +453,6 @@ export function useChatTurnSubmission(input: ChatTurnSubmissionInput) {
         composerFileCommentsForSend.length > 0 ||
         sendableComposerTerminalContexts.length > 0 ||
         sendableComposerPastedTexts.length > 0;
-      // Queued chat turns already captured their intended mode. Live plan follow-ups
-      // with attachments must use the normal send path so references are preserved.
       if (isLivePlanFollowUpSubmission) {
         const followUp = resolvePlanFollowUpSubmission({
           draftText: trimmed,
@@ -517,8 +508,6 @@ export function useChatTurnSubmission(input: ChatTurnSubmissionInput) {
         promptForSend = handledSlashCommand.prompt;
         trimmedPromptForSend = handledSlashCommand.prompt.trim();
       } else if (handledSlashCommand) {
-        // A slash command (e.g. /clear) consumes the composer, so abandon any in-progress
-        // automation setup rather than leaving a stale banner/request behind.
         pendingAutomationConversationRef.current = null;
         setPendingAutomationConversation(null);
         return true;
@@ -630,8 +619,6 @@ export function useChatTurnSubmission(input: ChatTurnSubmissionInput) {
         });
         return false;
       }
-      // The server refuses these chats too; stopping here explains why and avoids
-      // creating a worktree the turn would never use.
       const projectFolderIssue =
         (activeProject.additionalFolders?.length ?? 0) > 0
           ? projectFoldersSessionIssue({ provider: selectedModelSelectionForSend.provider })
@@ -711,7 +698,6 @@ export function useChatTurnSubmission(input: ChatTurnSubmissionInput) {
           envMode: envModeForSend,
         });
         setThreadError(activeThread.id, null);
-        // Keep edits made while IndexedDB was staging the original draft.
         if (draftIsUnchanged) {
           if (activeThreadIdRef.current === activeThread.id) {
             clearComposerInput(activeThread.id);
@@ -722,7 +708,6 @@ export function useChatTurnSubmission(input: ChatTurnSubmissionInput) {
         }
         return true;
       }
-      // The branch read can still be pending before the worktree setup claims the send.
       sendPreflightInFlightRef.current = true;
       const workspace = await prepareChatSendWorkspace({
         activeThread,
@@ -861,12 +846,10 @@ export function useChatTurnSubmission(input: ChatTurnSubmissionInput) {
         files: content.files,
         assistantSelections: content.assistantSelections,
       });
-      // Preparation may outlast a failed upload; the original promise still drives rollback.
       void turnAttachmentsPromise.catch(() => undefined);
       const optimisticAttachments = [
         ...content.assistantSelections,
         ...content.images.map((image) => {
-          // The queue and the optimistic transcript have independent preview lifetimes.
           const preview = queuedChatTurn === null ? image : cloneComposerImageAttachment(image);
           const sharesQueuedBlob =
             queuedChatTurn !== null &&
@@ -889,9 +872,6 @@ export function useChatTurnSubmission(input: ChatTurnSubmissionInput) {
           sizeBytes: file.sizeBytes,
         })),
       ];
-      // Sending the first message flips the centered empty landing into a normal
-      // transcript. Clear session-only landing overrides when default-open is enabled;
-      // otherwise keep the transition closed.
       if (isCenteredEmptyLanding) {
         setEnvironmentPanelPreferenceOpen(
           resolveEnvironmentPanelPreferenceAfterFirstSend({
@@ -919,10 +899,7 @@ export function useChatTurnSubmission(input: ChatTurnSubmissionInput) {
           source: "native",
         },
       ]);
-      // Always follow the sent message. When anchoring is enabled, its hook owns
-      // the slide to the top; otherwise normal auto-follow keeps the tail visible.
-      // Read the current preference after async preflight so toggling it during
-      // preparation cannot leave an invisible anchor owning the scroll.
+      // Read the preference after async preflight so toggling it during preparation cannot leave an invisible anchor owning the scroll.
       armTranscriptAutoFollow(threadIdForSend, true);
       const anchorSentMessage = anchorSentMessagesToTopRef.current;
       tailAnchorScrollInFlightRef.current = anchorSentMessage;
@@ -942,8 +919,6 @@ export function useChatTurnSubmission(input: ChatTurnSubmissionInput) {
           description: toastCopy.description,
         });
       }
-      // Queued turns are dispatched from their captured snapshot, so this send path
-      // must not clear a separate live draft the user may already be editing.
       if (queuedChatTurn === null) {
         promptHistoryNavigationRef.current = null;
         applyingPromptHistoryNavigationRef.current = false;
@@ -956,8 +931,7 @@ export function useChatTurnSubmission(input: ChatTurnSubmissionInput) {
         setComposerHighlightedItemId(null);
         setComposerCursor(0);
         setComposerTrigger(null);
-        // A clicked submit button steals focus; return it after the controlled
-        // draft reset so rapid follow-up typing lands in the composer.
+        // A clicked submit button steals focus; return it after the controlled draft reset.
         scheduleComposerFocus();
       }
 

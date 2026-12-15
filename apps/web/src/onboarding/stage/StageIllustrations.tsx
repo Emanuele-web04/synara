@@ -32,7 +32,6 @@ function Positioned(props: {
   readonly y: number;
   readonly width: number;
   readonly height?: number;
-  /** Rises into place this long after the screen opens (index.css `scene-rise`). */
   readonly riseDelayMs?: number;
   readonly className?: string;
   readonly children: ReactNode;
@@ -65,7 +64,6 @@ const TASKS: ReadonlyArray<{
   agent: string;
   branch: string;
   status: "ready" | "running" | "ask";
-  /** Running time, for tasks still running. */
   minutes?: number;
 }> = [
   {

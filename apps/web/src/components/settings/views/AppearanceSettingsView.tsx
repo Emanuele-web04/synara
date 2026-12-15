@@ -240,10 +240,6 @@ export function AppearanceSettingsView(binding: AppSettingsBinding) {
           ) : null
         }
       >
-        {/* The mode picker is the one settings control that sits directly on the page
-            instead of inside a card — the mockups are the whole UI, so boxing them in
-            a card reads as chrome around chrome. The anchor keeps search deep-links
-            (`?target=setting-theme`) working without the SettingsRow. */}
         <div id={settingRowAnchorId("Theme")} className="scroll-mt-24 pb-1.5">
           <ThemeModePicker
             value={theme}

@@ -20,8 +20,6 @@ import { deactivateHost } from "./lib/hosts/activeHost";
 import { bootstrapSignedOutScreen } from "./authSignedOut";
 import { bootstrapPairingSession } from "./pairingBootstrap";
 
-// Starts downloading and V8-compiling the post-connect boot chunks + CSS while
-// `bootstrapExecutionContext()` waits for the backend WebSocket handshake.
 function preloadBootAssets(): void {
   const meta = document.querySelector<HTMLMetaElement>('meta[name="synara-boot-preload"]');
   if (!meta?.content) return;
@@ -58,8 +56,7 @@ function preloadBootAssets(): void {
   head.append(fragment);
 }
 
-// Start the direct chat subscription with the shell, even if the previously
-// visited chat differs. Never speculate across execution scopes or on a Space landing.
+// Never speculate across execution scopes or on a Space landing.
 function readStartupThreadId(): string | null {
   const scope = window.history.state?.synaraExecution;
   if (scope && scope !== executionNamespace()) return null;
@@ -68,8 +65,7 @@ function readStartupThreadId(): string | null {
     ? (hash.startsWith("#/") ? hash.slice(1) : "/").split("?", 2)
     : [pathname, search];
   if (!path || new URLSearchParams(query).has("space")) return null;
-  // New chat ids are UUIDs. Restrict speculative reads to this shape so static
-  // routes like /settings never open a thread stream.
+  // Chat ids are UUIDs; restricting to that shape keeps static routes like /settings from opening a thread stream.
   if (/^\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu.test(path)) return path.slice(1);
   if (path !== "/" && path.indexOf("/", 1) !== -1) return null;
   const remembered = readSidebarUiState().lastThreadRoute?.threadId?.trim();
@@ -84,8 +80,6 @@ if (!bootstrapSignedOutScreen()) {
         executionContextReady = true;
       });
       preloadBootAssets();
-      // Let styles load alongside the stateless UI modules. Yield between modules so
-      // the backend handshake and the main import can take priority.
       void import("./bootWarmupCss").catch(() => undefined);
       void (async () => {
         if (executionContextReady) return;

@@ -57,7 +57,6 @@ export function useTaskAgentThread(threadId: ThreadId, statusKind: TaskStatusKin
     [canAnswer, latestTurnId, thread],
   );
   const recentActivity = useMemo(() => {
-    // Starting on a reused chat: the latest turn there is still earlier, unrelated work.
     if (!thread || !latestTurnId || statusKind === "starting") return [];
     return deriveWorkLogEntries(thread.activities, latestTurnId, {
       visibleTurnIds: new Set([latestTurnId]),
@@ -78,7 +77,6 @@ export function useTaskAgentThread(threadId: ThreadId, statusKind: TaskStatusKin
   }, [latestTurnId, statusKind, thread, t]);
   const latestReply = useMemo(() => {
     if (!thread || statusKind !== "review") return null;
-    // Only the delegated (latest) turn's answer; an older one in a reused chat isn't it.
     const reply = thread.messages.findLast(
       (message) =>
         message.role === "assistant" &&
@@ -91,7 +89,6 @@ export function useTaskAgentThread(threadId: ThreadId, statusKind: TaskStatusKin
   return { thread, pendingApprovals, hasPendingUserInput, recentActivity, latestReply };
 }
 
-/** `threadRuntimeMode` is the chat's own mode, used when the composer draft has none. */
 export function useTaskAgentActions(
   threadId: ThreadId,
   threadRuntimeMode: RuntimeMode | undefined,

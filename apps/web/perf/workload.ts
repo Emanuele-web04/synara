@@ -32,10 +32,6 @@ export function assistantText(index: number): string {
   return `Measured assistant response ${index}. The completed row should remain stable during unrelated updates.`;
 }
 
-/** Deterministic streamed-assistant corpus: prose with inline Markdown plus a growing
- *  TypeScript fence roughly every 1.2k characters, mirroring real agent output. The
- *  driver slices this fixed string into per-batch chunks, so every paired run streams
- *  the exact same bytes. */
 export function buildStreamCorpus(totalChars: number): string {
   const parts: string[] = [];
   let block = 0;

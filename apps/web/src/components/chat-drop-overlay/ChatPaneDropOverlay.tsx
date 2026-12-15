@@ -39,15 +39,11 @@ function chooseAllowedZone(
 }
 
 interface ChatPaneDropOverlayProps {
-  // Centralized tree-aware predicate. Split panes use this to enforce the 2x2 depth cap.
   canDropInDirection?: (direction: SplitDirection) => boolean;
-  // ThreadIds whose drops should be ignored (e.g. threads already mounted in this split view).
   excludedThreadIds?: ReadonlySet<ThreadId>;
   onDrop(payload: ThreadDragPayload & { direction: SplitDirection; side: SplitDropSide }): void;
-  // Outer wrapper className. Defaults to a layout-neutral filler that participates in flex containers.
   className?: string;
   children: ReactNode;
-  // Identifier used to reset internal state when the wrapped surface changes (e.g. pane id).
   paneScopeId?: string;
 }
 
@@ -197,8 +193,6 @@ export function ChatPaneDropOverlay(props: ChatPaneDropOverlayProps) {
     return zone;
   };
 
-  // The composer turns a thread drop into an @mention; it owns the event there,
-  // so only drop the split preview left over from the surrounding pane.
   const deferToMentionDropzone = (event: ReactDragEvent<HTMLDivElement>): boolean => {
     if (!isWithinThreadMentionDropzone(event.target)) return false;
     setPreviewZone(null);

@@ -1,14 +1,3 @@
-// The merge proof, HoloBot's signature card (thread/ProofCard.tsx + ProofBadge.tsx):
-// "Merge PR #12 into main?" with the pull request and what changed (PR #12 · +12 −3 · 4 files), the
-// proof as a checklist (checks green on the current head, the branch up to date with
-// its base, no conflicts, the diff's red flags, never trusted away), then its answers:
-// Merge (primary, only when the server says the proof is ready; the merge is the
-// user's, asked once more in a dialog), Update branch when behind, Refresh. Shown in a
-// task's pane when Settings → Mates → Merge proof is on and the task has a pull
-// request (mates.mergeProof / merge / updateBranch). A card of the same height holds
-// its place while it loads; it reads the proof again when the task moves on or its pull
-// request changes, and every 20 s while checks run (for five minutes at most).
-
 import type { MateMergeProof, HubWorkState, ThreadId } from "@synara/contracts";
 import { useEffect, useRef, useState } from "react";
 
@@ -31,13 +20,11 @@ import { ChoiceHead } from "./ChoiceParts";
 type LoadState =
   | { readonly kind: "loading" }
   | { readonly kind: "ready"; readonly proof: MateMergeProof }
-  /** The server has no pull request for the task (yet): no card. */
   | { readonly kind: "none" }
   | { readonly kind: "error"; readonly message: string };
 
 type Check = { readonly tone: "good" | "bad" | "attention" | "muted"; readonly text: string };
 
-/** While checks run, the proof is read again this often, this many times at most. */
 const PENDING_POLL_MS = 20_000;
 const PENDING_POLLS = 15;
 
@@ -100,7 +87,6 @@ function Checklist({ proof }: { readonly proof: MateMergeProof }) {
   );
 }
 
-/** The card's place while the proof loads: its frame, a title and three lines, no jump. */
 function ProofSkeleton() {
   const { t } = useTranslation();
   return (
@@ -120,7 +106,6 @@ export function ProofCard({
   taskState,
 }: {
   readonly threadId: ThreadId;
-  /** The task's known pull request: a new one reads the proof again. */
   readonly prUrl: string;
   readonly taskState: HubWorkState | null;
 }) {
@@ -128,7 +113,6 @@ export function ProofCard({
   const [state, setState] = useState<LoadState>({ kind: "loading" });
   const [busy, setBusy] = useState<"merge" | "update" | "refresh" | null>(null);
   const [confirming, setConfirming] = useState(false);
-  // Only the newest read lands (a slow one never overwrites a later one).
   const latestRead = useRef(0);
 
   const load = (quiet: boolean) => {
@@ -163,7 +147,6 @@ export function ProofCard({
     loadRef.current(true);
   }, [threadId, prUrl, taskState]);
 
-  // Checks still running: look again every 20 s, for five minutes at most.
   const pendingHead =
     state.kind === "ready" && state.proof.state === "open" && state.proof.checks === "pending"
       ? state.proof.headSha

@@ -37,9 +37,6 @@ import { useTranslation } from "~/i18n";
 
 type GitPanelSection = "staged" | "unstaged";
 
-// Selection is keyed by section + working-tree path (not the content-hashed
-// render key) so it survives a file moving between the staged and unstaged
-// lists after a stage/unstage action.
 interface SelectedFile {
   section: GitPanelSection;
   path: string;
@@ -192,8 +189,7 @@ export function GitPanel(props: {
   const queryClient = useQueryClient();
   const { resolvedTheme } = useTheme();
   const theme = resolvedTheme as "light" | "dark";
-  // Shell-only, like DockTerminalPane: only `worktreePath` is read here, and the
-  // full thread selector would re-render the pane on every streamed token.
+  // Only `worktreePath` is read; the full thread selector would re-render the pane on every streamed token.
   const threadWorkspace = useStore(
     useMemo(() => createThreadWorkspaceMetadataSelector(props.hostThreadId), [props.hostThreadId]),
   );
@@ -204,9 +200,6 @@ export function GitPanel(props: {
 
   const [selected, setSelected] = useState<SelectedFile | null>(null);
 
-  // No fixed polling: turn-driven file changes already push-invalidate the
-  // working-tree-diff cache (see __root.tsx), and focus + the Refresh button +
-  // post-mutation invalidation cover the rest. This keeps the pane cheap.
   const stagedQuery = useQuery(gitWorkingTreeDiffQueryOptions({ cwd, scope: "staged" }));
   const unstagedQuery = useQuery(gitWorkingTreeDiffQueryOptions({ cwd, scope: "unstaged" }));
 
@@ -251,9 +244,6 @@ export function GitPanel(props: {
     });
   };
 
-  // Resolve the selected file by path, preferring its stored section but falling
-  // back to the other list so the diff (and row highlight) follow a file across a
-  // stage/unstage move instead of silently clearing.
   let selectedResolved: { section: GitPanelSection; file: FileDiffMetadata } | null = null;
   if (selected) {
     const findInSection = (section: GitPanelSection) =>

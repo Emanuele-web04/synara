@@ -30,21 +30,13 @@ export const UserMessageCollapsibleText = memo(function UserMessageCollapsibleTe
   lineHeightPx: number;
   onToggle: () => void;
   children: ReactNode;
-  /**
-   * The chat's bubble around the text. Its corners follow the measured text: a capsule
-   * while the message fits on one line, softer squircle corners once it wraps.
-   */
   bubble?: {
     className: string;
-    /** The chat's find anchor; unset for bubbles find does not search. */
     findDocumentId?: string | undefined;
     style?: CSSProperties | undefined;
     header?: ReactNode;
   };
-  /** False for text that is never clamped (a mate's reply): no Show more, only the
-   * bubble's shape. */
   collapsible?: boolean;
-  /** The toggle's look; the chat's muted link when unset. */
   toggleClassName?: string;
   toggleStyle?: CSSProperties;
 }) {
@@ -62,10 +54,7 @@ export const UserMessageCollapsibleText = memo(function UserMessageCollapsibleTe
   const fadeStartPx = clampHeightPx - USER_MESSAGE_COLLAPSED_FADE_LINES * lineHeightPx;
   const clamped = collapsed && overflowing;
 
-  // Observe the natural content inside the clamp. ResizeObserver reports its
-  // height after layout, including wrapping/font changes, so mounting recycled
-  // transcript rows never forces layout with scrollHeight/clientHeight reads.
-  // A bubble keeps observing while expanded so its shape follows wrapping changes.
+  // ResizeObserver reports height after layout, so mounting recycled rows never forces layout with scrollHeight/clientHeight reads.
   useEffect(() => {
     const element = contentRef.current;
     if (!element || (!collapsed && !tracksShape)) return;

@@ -71,14 +71,12 @@ function applyShifts(model: InspectorModel, shifts: readonly Shift[]) {
   });
 }
 
-/** Lines the freely placed items up on one edge or centre. Nothing happens otherwise. */
 export function alignSelection(model: InspectorModel, mode: AlignMode): Promise<void> {
   if (model.readOnly || !isFreeformSelection(model)) return Promise.resolve();
   const boxes = model.targets.map((target) => worldBox(model, target));
   return applyShifts(model, alignBoxes(boxes, mode));
 }
 
-/** Equal gaps between the first and last item along `axis` (three items or more). */
 export function distributeSelection(model: InspectorModel, axis: PinAxis): Promise<void> {
   if (model.readOnly || !isFreeformSelection(model) || model.targets.length < 3)
     return Promise.resolve();
@@ -86,7 +84,6 @@ export function distributeSelection(model: InspectorModel, axis: PinAxis): Promi
   return applyShifts(model, distributeBoxes(boxes, axis));
 }
 
-/** Resize to fit (the content) or fill (the parent), on both axes or one. Layers only. */
 export function resizeSelectionTo(
   model: InspectorModel,
   mode: "fit" | "fill",

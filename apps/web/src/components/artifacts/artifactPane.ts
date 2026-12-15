@@ -19,8 +19,6 @@ function artifactFromActivity(activity: OrchestrationThreadActivity | undefined)
     : null;
 }
 
-// Cards and the open dock subscribe to the same immutable thread history.
-// Only scan once per activity change, even while the response is streaming.
 export function artifactVisibleToOwner(
   site: InlineVisualActivityPayload,
   ownerScope: string | undefined,
@@ -67,8 +65,7 @@ export function openArtifactPane(threadId: ThreadId, artifactId: string) {
   useRightDockStore.getState().openPane(threadId, { kind: "artifact", artifactId });
 }
 
-// Only a live write asks to open the pane. Snapshots and replay still update
-// the open document, and closing a pane lasts for the rest of that turn.
+// Only a live write asks to open the pane; snapshots and replay still update the open document, and closing lasts the rest of that turn.
 export function createArtifactPaneOpener() {
   const surfaced = new Map<ThreadId, string>();
   return (

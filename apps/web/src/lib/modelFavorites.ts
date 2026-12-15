@@ -33,7 +33,6 @@ function decodeFavoriteModelSlugs(raw: string): string[] | null {
   }
 }
 
-/** Preserve Kilo picker preferences after its provider data is migrated to OpenCode. */
 export function migrateLegacyKiloFavoriteModelSlugs(
   storage: Storage | null = getLocalStorage(),
 ): void {
@@ -49,9 +48,7 @@ export function migrateLegacyKiloFavoriteModelSlugs(
     const mergedFavorites = Array.from(new Set([...currentFavorites, ...legacyFavorites]));
     storage.setItem(FAVORITE_MODEL_STORAGE_KEYS.opencode, JSON.stringify(mergedFavorites));
     storage.removeItem(LEGACY_KILO_FAVORITE_MODEL_STORAGE_KEY);
-  } catch {
-    // Best-effort preference migration; leave the legacy value for a later retry.
-  }
+  } catch {}
 }
 
 export function supportsModelFavorites(provider: ProviderKind): provider is FavoriteModelProvider {

@@ -22,8 +22,6 @@ export function normalizeMarkdownImagePath(src: string): string {
   }
 }
 
-// Shared locality rule for markdown media: the extension must match the kind's
-// allowlist and the source must be a filesystem path, not a URL with a scheme.
 function isLocalMarkdownMediaSrc(src: string | undefined, extensionRegex: RegExp): src is string {
   if (!src) {
     return false;
@@ -32,8 +30,7 @@ function isLocalMarkdownMediaSrc(src: string | undefined, extensionRegex: RegExp
   if (!extensionRegex.test(normalized)) {
     return false;
   }
-  // Treat Windows-style absolute paths (e.g. `C:\foo\bar.png`) as local even though
-  // their drive prefix would otherwise look like a URI scheme.
+  // A Windows drive prefix such as C:\ would otherwise look like a URI scheme, so treat these as local paths.
   if (isWindowsAbsolutePath(normalized)) {
     return true;
   }
@@ -59,11 +56,8 @@ export function buildLocalImageUrl(input: {
   /** Raw canonical host path has already been decoded; never interpret percent escapes twice. */
   readonly canonicalPath?: string | undefined;
   readonly download?: boolean;
-  // Accept an explicit `undefined` (not just absent) so callers can forward an
-  // optional `previewGrant: string | null | undefined` straight through under
-  // exactOptionalPropertyTypes. Internally falsy grants are simply omitted below.
+  // Accept an explicit undefined so callers can forward string, null or undefined under exactOptionalPropertyTypes.
   readonly grant?: string | null | undefined;
-  /** Changes the preview URL so an explicit reload bypasses browser caching. */
   readonly cacheKey?: string | number | undefined;
 }): string {
   return resolveExecutionResource({

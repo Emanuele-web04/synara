@@ -27,10 +27,8 @@ export function SidebarPrimaryAction({
   tourAnchor,
 }: {
   icon: ComponentType<{ className?: string }>;
-  /** Optional optical correction for glyphs whose artwork fills more of its view box. */
   iconClassName?: string;
   label: string;
-  /** Lets the app tour point at this row (`data-app-tour`). */
   tourAnchor?: string;
   onClick?: () => void;
   onMouseEnter?: () => void;

@@ -13,7 +13,6 @@ import { addMateRule } from "~/mates/matesActions";
 import { offersMateRule, ruleMateForThread } from "~/mates/matesState.logic";
 import { useMatesStore } from "~/mates/matesStore";
 
-/** The mate whose rule this approval may become, or null when it offers none. */
 function useMateRuleOffer(
   threadId: ThreadId | null | undefined,
   approval: PendingApproval | null | undefined,
@@ -28,12 +27,6 @@ function useMateRuleOffer(
   return offersMateRule(approval, provider) ? mate : null;
 }
 
-/**
- * The "Always allow for <mate>" answer for `approval` (Synara's approval panel and SynMate's
- * approval card), or null: keeps the command as the mate's rule, then approves the request once
- * through `onRespond`. Rejects when the rule was refused (reported in a toast), so the card can
- * be answered again.
- */
 export function useMateRuleAction(
   threadId: ThreadId | null | undefined,
   approval: PendingApproval | null | undefined,
@@ -46,7 +39,6 @@ export function useMateRuleAction(
 ): {
   label: string;
   description: string;
-  /** The mate the rule would be for (SynMate's card says "For <mate>" under "Always allow"). */
   mateName: string;
   onSelect: () => Promise<void>;
 } | null {

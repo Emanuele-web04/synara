@@ -7,8 +7,6 @@ import {
   resolveWorkspaceDirectoryOpenTarget,
 } from "~/lib/workspaceFileOpener";
 
-// Pasted editor references may carry a trailing `:line` or `:line:column`.
-// The shared dock resolver owns stripping that suffix before opening.
 const FILE_POSITION_SUFFIX_PATTERN = /:\d+(?::\d+)?$/;
 
 function stripFilePositionSuffix(path: string): string {
@@ -26,13 +24,6 @@ export function isWorkspaceSearchFilesystemPathQuery(query: string): boolean {
   return isLocalAbsolutePath(stripFilePositionSuffix(trimmed));
 }
 
-/**
- * Resolves an exact filesystem-path query to the same target used by the
- * right dock. Known in-workspace directories open in Explorer; files use its
- * existing preview policy. In-workspace paths become workspace-relative; local
- * paths outside the workspace remain absolute so preview-capable files can be
- * opened. The server-reported home directory is required for `~/…` paths.
- */
 export function resolveWorkspaceSearchFilesystemTarget(
   query: string,
   cwd: string | null,

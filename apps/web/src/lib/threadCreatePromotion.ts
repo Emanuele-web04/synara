@@ -8,7 +8,6 @@ type ThreadCreateCommand = Extract<ClientOrchestrationCommand, { type: "thread.c
 
 type PromoteThreadCreateResult = "created" | "exists" | "unavailable";
 interface PromoteThreadCreateOptions {
-  // Draft-aware callers use this when React knows the route is still local.
   readonly force?: boolean;
 }
 
@@ -36,7 +35,6 @@ async function recoverPromotedThreadFromShellSnapshot(
   const snapshot = await api.orchestration.getShellSnapshot();
   useStore.getState().syncServerShellSnapshot(snapshot);
   markPromotedDraftThreads(new Set(snapshot.threads.map((thread) => thread.id)));
-  // getThreadFromState returns undefined for an unknown thread, never null.
   return getThreadFromState(useStore.getState(), threadId) !== undefined;
 }
 
@@ -62,9 +60,7 @@ async function dispatchPromoteThreadCreate(
       if (await recoverPromotedThreadFromShellSnapshot(api, command.threadId)) {
         return "exists";
       }
-    } catch {
-      // Keep the original duplicate-create failure visible if recovery cannot confirm success.
-    }
+    } catch {}
     throw error;
   }
 }

@@ -64,12 +64,7 @@ interface ProjectPickerProps {
   onResetToHome?: (() => void | Promise<void>) | undefined;
   triggerClassName?: string;
   triggerVariant?: ComponentProps<typeof PickerTriggerButton>["variant"];
-  /**
-   * Replaces the default PickerTriggerButton with a custom trigger element (e.g. the inline
-   * project name in the new-chat heading). The element receives the combobox trigger props.
-   */
   renderTrigger?: ReactElement<Record<string, unknown>>;
-  /** Copy overrides for folder-tagging contexts (e.g. Groups) where picking never creates a project. */
   emptyTriggerLabel?: string;
   addActionLabel?: string;
   resetActionLabel?: string;
@@ -78,7 +73,6 @@ interface ProjectPickerProps {
 
 interface ActiveFolderOption {
   projectId: ProjectId | null;
-  /** The project's look; null for worktree and raw-path rows, which keep the plain folder. */
   appearance: ProjectAppearance | null;
   spaceId: SpaceId | null;
   spaceName: string;
@@ -87,12 +81,7 @@ interface ActiveFolderOption {
   secondaryLabel: string | null;
 }
 
-/**
- * Existing projects switch the draft into that project; raw paths stay workspace roots.
- *
- * Module scope on purpose: the caller runs this inside a `try`, and React Compiler cannot lower a
- * conditional expression there — inlining it makes the whole picker skip compilation.
- */
+/** Module scope: the caller runs this inside a `try`, and React Compiler cannot lower a conditional expression there. */
 function startActiveFolderSelection(
   folder: ActiveFolderOption,
   handlers: {
@@ -371,8 +360,7 @@ export const ProjectPicker = memo(function ProjectPicker({
     ) {
       return;
     }
-    // Timeout-0 keeps every state write asynchronous (no wasted pre-paint
-    // render), which also keeps this component eligible for React Compiler.
+    // Timeout-0 keeps every state write asynchronous, which also keeps this component eligible for React Compiler.
     let cancelled = false;
     const timeoutId = window.setTimeout(() => {
       if (cancelled) return;
@@ -449,8 +437,6 @@ export const ProjectPicker = memo(function ProjectPicker({
 
   const handleAddNewProject = useCallback(async () => {
     if (isPicking) return;
-    // Without the desktop folder dialog the pick resolves to nothing. Hand off to the
-    // sidebar's Create project dialog (typed path, or clone) instead of doing nothing.
     const handOffWithoutFolderDialog = () => {
       if (onCreateProjectFromPath) {
         setOpen(false);
@@ -487,8 +473,7 @@ export const ProjectPicker = memo(function ProjectPicker({
       if (onCreateProjectFromPath) {
         await onCreateProjectFromPath(pickedPath);
       } else if (onSelectWorkspaceRoot) {
-        // Spelled out instead of `onSelectWorkspaceRoot?.(…)`: an optional call is a value block,
-        // which React Compiler cannot lower inside a `try`.
+        // Spelled out instead of `?.()`: an optional call is a value block, which React Compiler cannot lower inside a `try`.
         onSelectWorkspaceRoot(pickedPath);
       }
       setIsPicking(false);
@@ -510,8 +495,7 @@ export const ProjectPicker = memo(function ProjectPicker({
     resetInFlightRef.current = true;
     setErrorMessage(null);
     try {
-      // Statement form, not `onResetToHome?.()` or a ternary, for the same reason as
-      // `handleAddNewProject`: any value block inside a `try` is one the compiler rejects.
+      // Statement form, not `?.()` or a ternary: any value block inside a `try` is rejected by React Compiler.
       let reset: void | Promise<void> | undefined;
       if (onResetToHome) {
         reset = onResetToHome();
@@ -676,8 +660,6 @@ export const ProjectPicker = memo(function ProjectPicker({
           ) : null}
         </div>
       )}
-      {/* Width lives on the popup so the shell always fills it: the surface grows to a wide
-          trigger (`--anchor-width`) and never leaves an empty strip beside the rows. */}
       <ComboboxPopup align={align} side={side} className="min-w-60 p-0">
         <PickerPanelShell
           variant="plain"

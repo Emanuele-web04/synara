@@ -12,7 +12,6 @@ import { useComposerTraitCommit } from "./useComposerTraitCommit";
 
 const EFFORT_PREVIEW_DURATION_MS = 1_500;
 
-// Owns the brief keyboard preview independently of a manually opened model picker.
 export function useComposerEffortCycle(input: {
   threadId: ThreadId;
   provider: ProviderKind;

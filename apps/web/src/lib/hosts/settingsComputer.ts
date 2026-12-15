@@ -23,10 +23,6 @@ function settingsPath(search: Record<string, unknown>): string {
   return query ? `/settings?${query}` : "/settings";
 }
 
-/**
- * Keep the settings body unmounted until its owning execution is selected.
- * An explicit remote destination that disconnects uses the existing remote error route.
- */
 export function useSettingsComputerRoute(
   section: SettingsSectionId,
   search: Record<string, unknown>,
@@ -58,7 +54,6 @@ export function useSettingsComputerRoute(
   return frame ? !hostOwned : remotePath !== null;
 }
 
-/** Only the active outer route can redirect an execution frame to controller settings. */
 export function useRemoteSettingsComputerRoute(
   path: string,
   host: WorkspaceSession["host"] | undefined,
@@ -78,7 +73,6 @@ export function useRemoteSettingsComputerRoute(
 
   useLayoutEffect(() => {
     if (!settings) return;
-    // Back and Forward can select a frame without going through the picker.
     selectedHost = host ?? null;
     if (localPath) history.replace(localPath);
   }, [history, host, localPath, settings]);

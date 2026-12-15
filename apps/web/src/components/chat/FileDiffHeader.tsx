@@ -18,7 +18,6 @@ function stripPatchPathPrefix(path: string): string {
 export const FileDiffHeader = function FileDiffHeader(props: {
   fileDiff: FileDiffMetadata;
   theme: "light" | "dark";
-  /** Optional trailing chrome (file-actions menu, collapse chevron, etc.). */
   trailing?: ReactNode;
 }) {
   const { t } = useTranslation();

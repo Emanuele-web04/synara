@@ -21,8 +21,6 @@ import {
 } from "./groupSettingsDialog.logic";
 import { useTranslation } from "~/i18n";
 
-// One option tile for the icon and colour grids: quiet until hovered, with a
-// hairline ring and a soft fill when selected.
 function appearanceOptionClassName(selected: boolean): string {
   return cn(
     "grid size-8 place-items-center rounded-lg border transition-colors motion-reduce:transition-none",
@@ -33,8 +31,6 @@ function appearanceOptionClassName(selected: boolean): string {
   );
 }
 
-// The group's icon is the coordinator glyph and colour that the sidebar row and
-// the chat header show, so it is picked once, here, next to the name.
 export function GroupGeneralSection(props: {
   readonly draft: GroupSettingsDraft;
   readonly defaultModelSelection: ModelSelection | null;

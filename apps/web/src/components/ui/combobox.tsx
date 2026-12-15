@@ -74,7 +74,6 @@ function ComboboxInput({
   showClear?: boolean;
   startAddon?: React.ReactNode;
   size?: "sm" | "default" | "lg" | number;
-  /** Drops the field chrome (border, fill, ring) — for search rows that are only a divider. */
   unstyled?: boolean;
   ref?: React.Ref<HTMLInputElement>;
 }) {

@@ -166,7 +166,6 @@ export function useChatQueuedTurns({
   const queueStoppedTurnId = useComposerDraftStore(
     (store) => store.draftsByThreadId[threadId]?.queueStoppedTurnId ?? null,
   );
-  // A stop, failure, or usage limit pauses the queue until Resume or a new turn ends normally.
   const queuePause = useMemo(
     () =>
       deriveQueuedComposerPause({
@@ -192,16 +191,10 @@ export function useChatQueuedTurns({
 
   const autoDispatchingQueuedTurnRef = useRef(false);
 
-  // Holds queued-composer auto-dispatch through a non-natively-steerable
-  // provider steer's interrupt→re-dispatch gap; see
-  // resolveQueuedSteerGateTransition. Seed from the shared map so a remount
-  // during the interrupt gap still sees the gate the watcher has been holding.
-
   const [queuedSteerGate, setQueuedSteerGate] = useState<QueuedSteerGate | null>(() =>
     getQueuedComposerSteerGate(threadId),
   );
-  // Bumped to re-evaluate auto-dispatch when only non-reactive guards (refs)
-  // blocked it; nothing else re-triggers the effect once they reset.
+  // Bumped to re-evaluate auto-dispatch: nothing re-triggers the effect once the non-reactive ref guards reset.
   const [queuedAutoDispatchTick, setQueuedAutoDispatchTick] = useState(0);
   const [transportState, setTransportState] = useState(readLatestWsTransportState);
 
@@ -241,7 +234,6 @@ export function useChatQueuedTurns({
       promptRef.current = nextPrompt;
       clearComposerDraftContent(activeThread.id);
       setComposerDraftPrompt(activeThread.id, nextPrompt);
-      // Editing a queued turn should recreate the same draft state the user queued.
       setDraftThreadContext(activeThread.id, {
         runtimeMode: queuedTurn.runtimeMode,
         interactionMode: queuedTurn.interactionMode,
@@ -415,7 +407,6 @@ export function useChatQueuedTurns({
         .draftsByThreadId[threadId]?.queuedTurns.find((entry) => entry.id === queuedTurn.id);
       if (!current || !activeThread) return;
       if (current.kind === "chat" && current.pendingBlobImages?.length) {
-        // An explicit edit can recover the prompt and surviving images after loss is confirmed.
         if (
           current.pendingBlobImages.some(
             (image) => !image.blobKey || !current.missingBlobImageKeys?.includes(image.blobKey),
@@ -439,8 +430,6 @@ export function useChatQueuedTurns({
     useComposerDraftStore.getState().resumeQueuedTurns(threadId, queuePause.turnId);
   }, [activeThread?.usageLimitRecovery, queuePause, threadId]);
 
-  // Edit on the paused notice takes the next queued message back into the composer;
-  // the rest stays paused until that message is sent and its turn ends normally.
   const onEditPausedQueuedComposerTurn = useCallback(() => {
     const nextQueuedTurn = queuedComposerTurnsRef.current[0];
     if (nextQueuedTurn) {
@@ -448,8 +437,6 @@ export function useChatQueuedTurns({
     }
   }, [onEditQueuedComposerTurn]);
 
-  // Advance/expire the steer gate as the session moves through the
-  // interrupt→steered-turn handoff (or fails out of it).
   const sessionErroredForSteerGate = activeThread?.session?.status === "error";
   const activeTurnIdForSteerGate = activeThread?.session?.activeTurnId ?? null;
 
@@ -495,9 +482,7 @@ export function useChatQueuedTurns({
     threadId,
   ]);
 
-  // A server thread that has never run (a side chat created with its first question queued) has
-  // no session yet, which reads as "disconnected"; its first send is the normal start, not a
-  // reconnect to wait for, so it drains like a draft does.
+  // A never-run server thread (side chat with its first question queued) has no session yet; its first send is a normal start, not a reconnect.
   const isUnstartedThread =
     !isLocalDraftThread &&
     activeThread != null &&
@@ -522,7 +507,6 @@ export function useChatQueuedTurns({
       isQueuedComposerAwaitingTurnStart(threadId) ||
       resolveQueuedComposerAutoDispatchHold({
         localDispatch,
-        // A mini-composer submission queues the first turn before the draft has a session.
         phase: isLocalDraftThread || isUnstartedThread || canResumeClosedSession ? "ready" : phase,
         latestTurn: activeLatestTurn,
         session: activeThread?.session ?? null,
@@ -544,9 +528,7 @@ export function useChatQueuedTurns({
       sendInFlightRef.current ||
       sendPreflightInFlightRef.current
     ) {
-      // These guards are refs, so nothing re-triggers this effect once they
-      // reset; poll until the in-flight send settles instead of leaving the
-      // queue stuck at the end of a turn.
+      // These guards are refs, so nothing re-triggers this effect once they reset; poll until the in-flight send settles.
       const timer = window.setTimeout(() => setQueuedAutoDispatchTick((tick) => tick + 1), 250);
       return () => window.clearTimeout(timer);
     }
@@ -566,8 +548,6 @@ export function useChatQueuedTurns({
       return () => window.clearTimeout(timer);
     }
     if (!tryBeginQueuedComposerAutoDispatch(threadId)) {
-      // The watcher already owns this thread's queue head (background drain
-      // started before this ChatView claimed). Poll until that send settles.
       const timer = window.setTimeout(() => setQueuedAutoDispatchTick((tick) => tick + 1), 250);
       return () => window.clearTimeout(timer);
     }
@@ -628,9 +608,6 @@ export function useChatQueuedTurns({
     onSteerQueuedComposerTurn,
     onEditQueuedComposerTurn,
     queuePause,
-    // A steer on a provider without native mid-turn steering interrupts the live
-    // turn before re-dispatching. The composer must keep its working presentation
-    // through that gap instead of flashing back to an idle Send button.
     steerInFlight: queuedSteerGate !== null,
     onResumeQueuedComposerTurns,
     onEditPausedQueuedComposerTurn,

@@ -28,7 +28,6 @@ type DelegatedThreadEntry = {
   readonly status: DelegatedThreadStatus | null;
 };
 
-/** The popover's rows. Mounted only while it is open, so its clock ticks only then. */
 function DelegatedThreadsPopoverRows({
   threads,
   onOpenThread,
@@ -83,7 +82,6 @@ export function ComposerDelegatedThreadsCapsule({
   const activeThreads = threads.filter((thread) => isDelegatedThreadActive(thread.status));
   const countsLabel = useDelegatedThreadCountsLabel(activeThreads.map((thread) => thread.status));
 
-  // Shown only while a created thread runs or waits on the reader.
   if (activeThreads.length === 0) {
     return null;
   }

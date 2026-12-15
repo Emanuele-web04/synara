@@ -25,7 +25,6 @@ function threadNotesContainInstructionBlock(threadNotes: string, instructions: s
 
 interface ProjectInstructionsStore {
   instructionsByProjectId: Record<string, string>;
-  /** Set or replace a project's instructions; empty strings clear persisted clutter. */
   setInstructions: (projectId: ProjectId, instructions: string) => void;
   clearInstructions: (projectId: ProjectId) => void;
 }
@@ -59,7 +58,6 @@ export const useProjectInstructionsStore = create<ProjectInstructionsStore>()(
   ),
 );
 
-// Appends project instructions without clobbering thread notes a user already wrote.
 export function mergeProjectInstructionsIntoThreadNotes(input: {
   readonly threadNotes: string;
   readonly projectInstructions: string;

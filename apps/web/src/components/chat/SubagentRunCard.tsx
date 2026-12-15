@@ -32,7 +32,6 @@ import { useTranslation } from "~/i18n";
 const EMPTY_THREADS: SubagentRunContextValue["threads"] = [];
 const EMPTY_IDS: ReadonlySet<string> = new Set();
 const EMPTY_TASK_ENDS: SubagentRunContextValue["taskEndByToolUseId"] = new Map();
-// Avatars in the header before the rest collapse into "+N".
 const HEADER_AVATAR_LIMIT = 3;
 
 export function SubagentIdentityLine({ item }: { item: ComposerSubagentStripItem }) {
@@ -50,8 +49,6 @@ export function SubagentIdentityLine({ item }: { item: ComposerSubagentStripItem
   );
 }
 
-// A one-line result reads as plain text, like the rest of the row: backticks
-// from the subagent's Markdown are dropped rather than rendered as code.
 function plainPreview(text: string): string {
   return text.replaceAll("`", "");
 }
@@ -60,8 +57,6 @@ function actionText(action: SubagentRunAction): string {
   return action.command ?? action.label ?? "";
 }
 
-// What the row used to spell out beside its state: the current command, the
-// one-line result, or the failure cause. It reads on hover, not in the row.
 function rowDetailTooltip(
   detail: SubagentRunRowDetail | null,
   wasRunning: string,
@@ -124,7 +119,6 @@ function SubagentRunRowView({
   const openThread = threadId && context ? () => context.onOpenThread(threadId) : undefined;
   const onStop = context?.onStop;
   const onBackground = context?.onBackground;
-  // One color in the row: the live spinner. Outcomes stay muted except failures.
   const wordToneClassName =
     description.statusKind === "failed"
       ? subagentStatusTextToneClassName("failed")
@@ -256,7 +250,6 @@ export function SubagentRunCard({
   fontSizePx,
 }: {
   workEntry: WorkLogEntry;
-  /** The transcript's tool-row size, so the row matches the tool rows around it. */
   fontSizePx?: number;
 }) {
   const { t } = useTranslation();
@@ -293,15 +286,12 @@ export function SubagentRunCard({
       workEntry.subagents,
     ],
   );
-  // Elapsed clocks tick locally so the transcript does not re-render each second.
   const nowMs = useNowMs(card.isLive);
   const [expanded, setExpandedChoice] = useState(false);
   const header = describeSubagentRunHeader(card, nowMs, t);
   const liveItems = collectLiveSubagentRunItems(card.rows);
   const onStop = context?.onStop;
 
-  // Finished rows read their result from the child thread, which may not be
-  // loaded yet; hold its detail while the card is open.
   const threadIdsKey = expanded ? collectThreadIds(card.rows).toSorted().join("\n") : "";
   useEffect(() => {
     if (!threadIdsKey) return;
@@ -313,8 +303,6 @@ export function SubagentRunCard({
     };
   }, [threadIdsKey]);
 
-  // Report whether the card is on screen so the floating "N running" chip only
-  // shows while it is not.
   const rootRef = useRef<HTMLDivElement | null>(null);
   const visibility = context?.visibility ?? null;
   const entryId = workEntry.id;
@@ -360,8 +348,6 @@ export function SubagentRunCard({
       style={fontSizePx === undefined ? undefined : { fontSize: `${fontSizePx}px` }}
     >
       <div className="flex min-w-0 items-center gap-1">
-        {/* The same muted line as a tool row: the launch reads as one action,
-            not a status card. Liveness rides on the shimmering count. */}
         <button
           type="button"
           className={cn(

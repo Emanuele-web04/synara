@@ -7,8 +7,6 @@ export interface DockExplorerBrowseState {
   searchQuery: string;
 }
 
-// Shared immutable snapshot returned for threads with no recorded state, so a
-// selector never hands React a fresh object per render.
 export const EMPTY_DOCK_EXPLORER_BROWSE_STATE: DockExplorerBrowseState = {
   selectedFilePath: null,
   expandedDirectories: new Set<string>(),
@@ -72,8 +70,6 @@ export const useDockExplorerBrowseStore = create<DockExplorerBrowseStore>()((set
   };
 });
 
-// Selector for a single thread's browse state; falls back to the frozen shared
-// snapshot so untouched threads do not subscribe to store writes at all.
 export function selectDockExplorerBrowseState(
   threadId: ThreadId,
 ): (store: DockExplorerBrowseStore) => DockExplorerBrowseState {

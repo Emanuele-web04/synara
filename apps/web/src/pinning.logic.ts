@@ -142,8 +142,6 @@ export function isLatestPinMutation<TId>(input: {
   return input.latestMutationVersionById.get(input.id) === input.requestVersion;
 }
 
-// Drop optimistic entries once the server agrees or the item disappears. Entries whose
-// server value still disagrees remain pending so the optimistic UI does not flicker backward.
 export function reconcileOptimisticPinState<TId>(input: {
   readonly optimisticPinnedStateById: ReadonlyMap<TId, boolean>;
   readonly serverPinnedStateById: ReadonlyMap<TId, boolean>;

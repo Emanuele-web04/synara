@@ -1,7 +1,3 @@
-// Icons for imperative context menus, matching the glyphs the same actions use in React UI.
-// Why: Native menus cannot render React components, so Central glyphs are passed by basename and
-// other icon sets are rendered to SVG markup from the same components the app shows.
-
 import { renderStaticMarkup } from "./renderStaticMarkup";
 import type { ReactElement } from "react";
 
@@ -30,8 +26,7 @@ function lazyIconMarkup(render: () => ReactElement): () => string {
   };
 }
 
-// Memoized getters keep SVG serialization off the cold-boot import path until a
-// context menu actually opens.
+// Memoized getters keep SVG serialization off the cold-boot import path until a context menu actually opens.
 const getHandoffIcon = lazyIconMarkup(() => <HandoffIcon />);
 const getForkIcon = lazyIconMarkup(() => <GitBranchIcon />);
 const getForkLocalIcon = lazyIconMarkup(() => <DeviceLaptopIcon />);

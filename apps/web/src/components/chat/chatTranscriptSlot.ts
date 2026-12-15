@@ -12,17 +12,14 @@ import type { ThreadDetailHydration } from "../ChatView.logic";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 
 export interface ChatTranscriptSlotInput {
-  /** ChatView's send and turn state, including the gap before the provider starts. */
   readonly hasPendingTurn?: boolean;
   readonly contentInsetBottomPx: number;
-  /** "ready" once the thread's history has loaded: an empty thread before that is not new. */
   readonly threadDetailHydration: ThreadDetailHydration;
   readonly onRetryThreadDetailSync: () => void;
   readonly threadError: string | null;
   readonly onDismissThreadError: () => void;
   readonly onUnblockThread: () => void;
   readonly unblockingThread: boolean;
-  /** A failed turn that Continue can resume (only the latest), and when it cannot right now. */
   readonly recoverableTurnId: TurnId | null;
   readonly turnRecoveryDisabled: boolean;
   readonly onContinueFailedTurn: (turnId: TurnId) => Promise<boolean>;
@@ -48,9 +45,6 @@ export interface ChatTranscriptSlotInput {
   };
 }
 
-/** What ChatView hands a surface that draws its pending approval itself over the composer
- * (`renderPendingApproval`: a mate's task thread): the approval waiting first, how many wait,
- * whether an answer is on its way, and ChatView's own responder. */
 export interface ChatPendingApprovalSlotInput {
   readonly approval: PendingApproval;
   readonly pendingCount: number;

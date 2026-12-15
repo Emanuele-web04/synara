@@ -14,9 +14,7 @@ export function rememberMatesRoute(pathname: string, mate: string | undefined): 
     } else {
       executionStorage.removeItem(STORAGE_KEY);
     }
-  } catch {
-    // Storage blocked: a relaunch lands on Home as it always did.
-  }
+  } catch {}
 }
 
 export function readMatesPageMemory(): MatesPageMemory | null {

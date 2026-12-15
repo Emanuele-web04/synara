@@ -10,10 +10,6 @@ import { cn } from "~/lib/utils";
 
 export interface SidePanelOverlayProps {
   open: boolean;
-  /**
-   * Docked insets the transcript beside the card; floating lays the card over it. A floating
-   * card has that content cut out from under it on a glass window (see glassOverlayCutout.ts).
-   */
   variant: "docked" | "floating";
   className?: string | undefined;
   cardClassName?: string | undefined;

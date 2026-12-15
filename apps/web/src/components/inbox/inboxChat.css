@@ -21,7 +21,6 @@
   width: 32px;
   height: 32px;
 }
-/* The name pill is not a button here: nothing opens from it. */
 .hb .inbox-chat__pill,
 .hb .inbox-chat__pill:hover {
   background: transparent;

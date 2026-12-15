@@ -74,15 +74,8 @@ export function useOpenSynaraPlan() {
     });
 }
 
-/**
- * The signed-in account's Synara plan for Settings › Profile. Null until the plan is
- * known — and in builds without billing, where it is never asked for — so the profile
- * never flashes a guess.
- */
 export function useSynaraPlan(): { readonly granted: boolean; readonly open: () => void } | null {
   const { status, me } = useAccount();
-  // `me` is the availability projection: an unanswered read is not a signed-in
-  // account, and it is not a sign-out either — this hook simply stays null.
   const signedIn = me !== null;
   const query = useQuery({
     ...accountBillingQueryOptions(status),
@@ -201,8 +194,6 @@ function BillingAccountPanel({
       }
     >
       {!signedIn ? (
-        // A status read that has not answered is not a sign-out: offer the
-        // sign-in only when the server said there is no session.
         signedOut ? (
           <SettingsCard>
             <SettingsListRow
@@ -278,7 +269,6 @@ function BillingAccountPanel({
               onOpenSection={(section) => void navigate({ to: "/settings", search: { section } })}
             />
           ) : (
-            // Anyone with no plan on offer right now: never an empty section.
             <SettingsCard>
               <SettingsListRow
                 title="Free"
@@ -331,7 +321,6 @@ function BillingAccountPanel({
   );
 }
 
-/** Monthly before yearly, whatever order the catalog returns. */
 function sortPlans(plans: ReadonlyArray<BillingPlan>): BillingPlan[] {
   return plans.toSorted((a, b) =>
     a.interval === b.interval ? 0 : a.interval === "month" ? -1 : 1,
@@ -394,7 +383,6 @@ function PlanCard(props: {
   );
 }
 
-/** What Alto unlocks, with the features that are not out yet marked as such. */
 function AltoFeatureList() {
   return (
     <SettingsCard>

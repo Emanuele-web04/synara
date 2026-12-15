@@ -44,7 +44,6 @@ export function ConnectionsAddDeviceDialog({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** False when opened only to review pending requests. */
   createCode: boolean;
   state: RemoteHostState | null;
   loadError: string | null;

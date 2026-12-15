@@ -1,6 +1,4 @@
-// Tailwind only emits an arbitrary-variant utility when the full token (e.g. `[&_p]:my-1.5`)
-// appears as a literal in source, so each density spells out its values instead of building
-// them from interpolated parts — a value-parameterized helper would silently drop the CSS.
+// Tailwind only emits arbitrary-variant utilities written as full literals, so each density spells out its values.
 
 export const COMPACT_CHAT_MARKDOWN_COZY_CLASS_NAME = [
   "[&_p]:my-1.5 [&_p:first-child]:mt-0 [&_p:last-child]:mb-0",

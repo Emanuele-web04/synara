@@ -3,7 +3,6 @@ import { type ThreadId } from "@synara/contracts";
 // Custom MIME so external file drops on the composer (which listen for `Files`) cannot trigger us.
 export const THREAD_DRAG_MIME = "application/x-synara-thread";
 
-// Marks the composer region where a thread drop becomes an @mention instead of a split.
 export const THREAD_MENTION_DROPZONE_ATTRIBUTE = "data-thread-mention-dropzone";
 
 export interface ThreadDragPayload {
@@ -22,10 +21,6 @@ export function endThreadDrag(): void {
   activeThreadDragId = null;
 }
 
-/**
- * `dragImage` defaults to the dragged element. A row whose press target is an empty overlay
- * passes its visible row instead.
- */
 export function beginThreadDrag(
   event: {
     readonly dataTransfer: DataTransfer;

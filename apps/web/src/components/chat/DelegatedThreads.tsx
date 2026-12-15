@@ -15,12 +15,6 @@ type LogoSize = "row" | "stack" | "mini";
 
 const STATUS_MARK_CLASS_NAME = { md: "size-2.5", sm: "size-2" } as const;
 
-/**
- * A thread's live status as a small round mark: spinner while it runs, an amber dot while
- * it waits on the reader, then green, red or grey once it settled; at md those carry a
- * check, a cross or a stop square. Labelled for assistive technology, since no text names
- * the status beside it.
- */
 export function DelegatedThreadStatusMark({
   status,
   size = "md",
@@ -82,10 +76,6 @@ const LOGO_ICON_CLASS_NAME: Record<LogoSize, string> = {
   mini: "size-3",
 };
 
-/**
- * Provider logo on a tile, with the thread's live status as a badge in its corner. The
- * badge rings in the card's own surface, so it reads as cut out of the logo.
- */
 export function DelegatedThreadLogo({
   provider,
   status,
@@ -124,10 +114,6 @@ export interface DelegatedThreadLogoItem {
   readonly status: DelegatedThreadStatus | null;
 }
 
-/**
- * A wave's logos side by side, overlapping; the earlier ones sit on top so every badge
- * shows. Hidden from assistive technology: the line beside it speaks the counts.
- */
 export function DelegatedThreadLogoStack({
   threads,
   max = 4,
@@ -166,7 +152,6 @@ export function DelegatedThreadLogoStack({
   );
 }
 
-/** "2 running, 1 done": the wave's non-zero counts, what needs the reader first. */
 export function useDelegatedThreadCountsLabel(
   statuses: ReadonlyArray<DelegatedThreadStatus | null>,
 ): string {
@@ -176,11 +161,6 @@ export function useDelegatedThreadCountsLabel(
     .join(", ");
 }
 
-/**
- * One created thread: logo and status, title, what it is doing, model and elapsed time.
- * The row opens the thread; a thread waiting on the reader gets a Review button instead
- * of the chevron. Without an opener (a computer that is not connected) it only informs.
- */
 export function DelegatedThreadRow({
   title,
   detail,

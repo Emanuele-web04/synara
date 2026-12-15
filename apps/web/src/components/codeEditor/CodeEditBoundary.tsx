@@ -57,7 +57,6 @@ export function CodeEditBoundary(props: { children: ReactNode }) {
       </PanelStateMessage>
     );
   }
-  // Limit the DOM rebuilt by line insertions to rows near the viewport.
   return (
     <Virtualizer className="min-h-0 flex-1 overflow-auto">
       <EditProvider createEditor={createEditor}>{props.children}</EditProvider>

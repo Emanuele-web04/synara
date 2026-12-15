@@ -33,12 +33,9 @@ export interface SubagentStripSource {
   hasStripWorkLogSubagents: boolean;
   backgroundedSubagentToolUseIds: ReadonlySet<string>;
   subagentParentRow: SubagentParentRow | null;
-  // The open thread when it is one of the listed subagents (marks its row as viewed).
   viewedSubagentThreadId: ThreadId | null;
 }
 
-// Task tool_use_ids the provider confirmed as backgrounded via task_updated patches
-// (last patch wins, so re-foregrounded tasks drop back out).
 function collectBackgroundedSubagentToolUseIds(
   activities: ReadonlyArray<OrchestrationThreadActivity>,
 ): Set<string> {
@@ -67,22 +64,15 @@ function collectBackgroundedSubagentToolUseIds(
 export function useSubagentStripSource(input: {
   activeThread: Thread | undefined;
   latestTurnSettled: boolean;
-  // ChatView already derives the active thread's raw work log for the transcript; a
-  // top-level thread reuses it so every live activity does not scan the history twice.
   activeRawWorkLogEntries?: WorkLogEntry[] | undefined;
 }): SubagentStripSource {
   const { t } = useTranslation();
 
   const { activeThread, latestTurnSettled, activeRawWorkLogEntries } = input;
-  // Native-CLI parity: while a subagent thread is open, the strip derives from the
-  // PARENT thread's activities so all sibling subagents (plus a way back to the
-  // main thread) stay visible, with the open subagent marked as viewed.
   const stripParentThreadId = activeThread?.parentThreadId ?? null;
   const stripParentThread = useStore(
     useMemo(() => createThreadSelector(stripParentThreadId), [stripParentThreadId]),
   );
-  // Deep links can land on a subagent thread before the parent has a detail
-  // subscription; retain one so the parent's activities hydrate for the strip.
   useEffect(() => {
     if (!stripParentThreadId) {
       return;
@@ -117,8 +107,6 @@ export function useSubagentStripSource(input: {
     : latestTurnSettled
       ? null
       : stripSourceLatestTurnId;
-  // The strip needs the routed subagent entries the transcript drops. Subagent views
-  // (and callers without a transcript) derive from the source thread themselves.
   const reusesActiveEntries =
     stripParentThread === undefined && activeRawWorkLogEntries !== undefined;
   const stripRawWorkLogEntries = useMemo(
@@ -182,9 +170,6 @@ export function useSubagentStripSource(input: {
       stripSourceActivities,
     ],
   );
-  // The strip's liveness (running/settled) reads the child thread's own session and
-  // tail activities, so retain a detail subscription while a subagent runs; settled
-  // subagents stay on whatever the store already holds.
   const liveSubagentThreadIdsKey = useMemo(() => {
     if (!hasStripWorkLogSubagents) {
       return "";
@@ -216,8 +201,6 @@ export function useSubagentStripSource(input: {
     () => collectBackgroundedSubagentToolUseIds(stripSourceActivities),
     [stripSourceActivities],
   );
-  // Row back to the parent while a subagent thread is open. Keyed on id/title so parent
-  // streaming does not churn the row's identity.
   const loadedStripParentThreadId = stripParentThread?.id ?? null;
   const stripParentThreadTitle = stripParentThread?.title ?? null;
   const subagentParentRow = useMemo(
@@ -242,8 +225,6 @@ export function useSubagentStripSource(input: {
   };
 }
 
-// The full roster (live and settled) over the strip's source, without the strip's
-// live-turn scoping, so settled subagents stay listed after the strip retires.
 export function useSubagentRoster(source: SubagentStripSource): EnvironmentSubagentRoster {
   const {
     backgroundedSubagentToolUseIds,

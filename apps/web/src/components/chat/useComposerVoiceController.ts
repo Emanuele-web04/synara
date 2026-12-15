@@ -53,16 +53,13 @@ export interface UseComposerVoiceControllerOptions {
 
 export interface UseComposerVoiceControllerResult {
   isVoiceRecording: boolean;
-  // The microphone is opening; nothing is recording yet.
   isVoiceStarting: boolean;
-  // Recording, but the device has not delivered real audio yet.
   isVoiceWaitingForAudio: boolean;
   isVoiceTranscribing: boolean;
   voiceWaveformLevels: readonly number[];
   voiceRecordingDurationLabel: string;
   showVoiceNotesControl: boolean;
   startComposerVoiceRecording: () => Promise<void>;
-  // Resolves true only when a current transcript reached onTranscriptReady.
   submitComposerVoiceRecording: () => Promise<boolean>;
   cancelComposerVoiceRecording: () => void;
 }
@@ -76,7 +73,6 @@ const DEFAULT_FAILURE_COPY: ComposerVoiceFailureCopy = {
   refreshActionLabel: "Refresh status",
 };
 
-// Keeps the async transcription lifecycle out of ChatView so the component can stay UI-focused.
 export function useComposerVoiceController(
   options: UseComposerVoiceControllerOptions,
 ): UseComposerVoiceControllerResult {
@@ -117,8 +113,6 @@ export function useComposerVoiceController(
     ...DEFAULT_FAILURE_COPY,
     ...failureCopyOverrides,
   };
-  // A transcription can resolve immediately after navigation commits, so stamp
-  // its identity before passive effects and browser events can observe it.
   useLayoutEffect(() => {
     voiceThreadIdRef.current = threadId;
     voiceProviderRef.current = selectedProvider;
@@ -140,8 +134,7 @@ export function useComposerVoiceController(
     const invalidatedRequestId = voiceTranscriptionRequestIdRef.current + 1;
     voiceTranscriptionRequestIdRef.current = invalidatedRequestId;
     voiceRecordingStartedAtRef.current = null;
-    // The spinner reset rides the cancel promise so no state is written
-    // synchronously inside the effect (keeps the hook compiler-eligible).
+    // The spinner reset rides the cancel promise so no state is written synchronously in the effect (keeps the hook compiler-eligible).
     void cancelVoiceRecording().finally(() => {
       if (voiceTranscriptionRequestIdRef.current === invalidatedRequestId) {
         setIsVoiceTranscribing(false);

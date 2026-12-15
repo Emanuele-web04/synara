@@ -1,6 +1,3 @@
-// Progress line and failure list of an import run. The failure list has its own
-// bounded scroll, so a long batch of errors never pushes the actions out of view.
-
 import { useTranslation } from "~/i18n";
 import { CheckIcon, LoaderCircleIcon } from "~/lib/icons";
 import { cn } from "~/lib/utils";

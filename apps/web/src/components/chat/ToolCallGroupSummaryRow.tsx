@@ -33,9 +33,6 @@ import {
 } from "./TimelineWorkEntryRow";
 import { SkillSubagentProgress } from "./SkillSubagentProgress";
 
-// One glyph per kind, matching the expanded rows; a mixed group wears the layers. Tool
-// calls and uncategorized calls keep their first entry's own mark (MCP server, Synara,
-// browser).
 function summaryIcon(summary: ToolCallGroupSummary): LucideIcon {
   switch (summary.iconCategory) {
     case "read":
@@ -87,10 +84,6 @@ function ToolCallLineIcon(props: {
   );
 }
 
-// One tool call on one line for the working indicator: its own icon (favicon,
-// MCP server mark or tool glyph) and its sentence, truncated. A failed call
-// adds the failure the expanded row states ("Failed · exit 1"); the indicator
-// sets the failure tone around it.
 export function LiveToolCallLine(props: {
   entry: WorkLogEntry;
   failed: boolean;

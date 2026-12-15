@@ -20,7 +20,6 @@ import {
 } from "../ui/empty";
 import { useDesignCanvasAccess } from "./designCanvasAccess";
 
-/** The explanation and the way to the plan in Settings › Usage & limits. */
 export function CanvasProLockedState() {
   const { t } = useTranslation();
   const openPlan = useOpenSynaraPlan();
@@ -42,11 +41,6 @@ export function CanvasProLockedState() {
   );
 }
 
-/**
- * The `/canvas` routes: the library or a work only while the host serves the canvas; the
- * locked view (with the computer picker, to reach a host that has Pro) otherwise. Nothing
- * canvas-related mounts, and no canvas RPC runs, until access is granted.
- */
 export function CanvasRouteGate({ children }: { children: ReactNode }) {
   const { t } = useTranslation();
   const access = useDesignCanvasAccess();
@@ -73,7 +67,6 @@ export function CanvasRouteGate({ children }: { children: ReactNode }) {
   );
 }
 
-/** A chat's canvas pane while the host refuses the canvas: the same locked view, closable. */
 export function CanvasDockPaneLocked({
   hostThreadId,
   paneId,
@@ -81,7 +74,6 @@ export function CanvasDockPaneLocked({
 }: {
   hostThreadId: ThreadId;
   paneId: string;
-  /** The host's access is not known yet. */
   pending: boolean;
 }) {
   const { t } = useTranslation();

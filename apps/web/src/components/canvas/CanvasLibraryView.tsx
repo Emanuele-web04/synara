@@ -119,10 +119,6 @@ function CanvasPreview({ work, height }: { work: CanvasWorkSummary; height: numb
   );
 }
 
-/**
- * After a work's title, while an agent works on any of its pages: the activity stream reaches
- * the library with no editor open (`CanvasEventBridge` records it at the app's root).
- */
 function WorkAgentIndicator({ workId }: { workId: string }) {
   return <CanvasAgentIndicator active={useActiveAgentPages(workId).size > 0} scope="work" />;
 }
@@ -168,7 +164,6 @@ const refreshList = (client: QueryClient) =>
     predicate: (query) => query.queryKey[1] !== "work",
   });
 
-/** Folders inside `folderId`, at any depth (a folder cannot move into one of them). */
 function descendantsOf(folderId: string, folders: readonly CanvasFolder[]) {
   const found = new Set([folderId]);
   for (let grew = true; grew; ) {
@@ -182,10 +177,6 @@ function descendantsOf(folderId: string, folders: readonly CanvasFolder[]) {
   return found;
 }
 
-/**
- * A failed action on a work or folder says which, in the app's error toast as the editor's
- * failures do; the list's own line is only for a list that did not load.
- */
 const reportFailure = (failedTitle: string, cause: unknown) =>
   toastManager.add({
     type: "error",
@@ -227,9 +218,7 @@ export default function CanvasLibraryView() {
   useEffect(() => {
     try {
       executionStorage.setItem(VIEW_KEY, view);
-    } catch {
-      /* A remembered layout is a convenience only. */
-    }
+    } catch {}
   }, [view]);
   const archived = section === "archive";
   const searching = debouncedSearch !== "";
@@ -245,16 +234,13 @@ export default function CanvasLibraryView() {
     queryKey: [...canvasQueryKey, "list", input],
     queryFn: () => ensureNativeApi().canvas.list(input),
     enabled: connection.supported,
-    // A search, page or section change keeps the shown works until the next list arrives.
     placeholderData: keepPreviousData,
   });
-  /** Nothing listed yet: the first load shows placeholder cards. */
   const firstLoad = connection.supported && query.data === undefined && !query.isError;
   const folders = query.data?.folders ?? [];
   const works = query.data?.works ?? [];
   const folderById = new Map(folders.map((folder) => [folder.id, folder]));
   const trail: CanvasFolder[] = [];
-  // Guards a folder cycle without rescanning the trail on every step.
   const inTrail = new Set<CanvasFolder>();
   for (let at = folderId ? folderById.get(folderId) : undefined; at; ) {
     if (inTrail.has(at)) break;
@@ -290,7 +276,7 @@ export default function CanvasLibraryView() {
     } catch (cause) {
       reportFailure(failedTitle, cause);
     }
-    // Reached on success and failure alike (no `finally`: React Compiler cannot lower one).
+    // No `finally` here: React Compiler cannot lower it.
     setBusy(false);
   };
   const update = (
@@ -446,10 +432,6 @@ export default function CanvasLibraryView() {
     event.preventDefault();
     setContextMenu({ resource, position: { x: event.clientX, y: event.clientY } });
   };
-  /**
-   * A work's last change, as the sidebar and the comments say it; the full date in a tooltip. On a
-   * card it sits above the card's open overlay so it can be hovered, and a click still opens it.
-   */
   const updatedAt = (work: CanvasWorkSummary) => (
     <Tooltip>
       <TooltipTrigger
@@ -553,7 +535,6 @@ export default function CanvasLibraryView() {
                     aria-label={t("workspace:canvasSearch")}
                   />
                 </div>
-                {/* The app's neutral segmented control, not an accent fill. */}
                 <SegmentedPicker<View>
                   size="sm"
                   iconOnly
@@ -815,7 +796,6 @@ export default function CanvasLibraryView() {
             try {
               await ensureNativeApi().canvas.update({ id: resource.id, title });
             } catch (cause) {
-              // The dialog stays open with the name, so Save can try again.
               reportFailure(t("workspace:canvasRenameFailed", { title: resource.title }), cause);
               throw cause;
             }

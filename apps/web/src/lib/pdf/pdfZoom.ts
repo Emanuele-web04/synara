@@ -11,7 +11,6 @@ export type PdfZoomMode =
   | { readonly type: "custom"; readonly scale: number };
 
 export interface PdfPageIntrinsicSize {
-  /** Page width in CSS px at scale 1 (i.e. PDF points). */
   readonly width: number;
   readonly height: number;
 }

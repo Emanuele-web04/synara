@@ -1,7 +1,3 @@
-// Ask which external editor should open a folder that lives outside
-// the workspace. Left-clicking such a reference must not launch an
-// editor by itself; this menu is the confirmation step.
-
 import type { ContextMenuItem, EditorId } from "@synara/contracts";
 
 import { toastManager } from "~/components/ui/toast";

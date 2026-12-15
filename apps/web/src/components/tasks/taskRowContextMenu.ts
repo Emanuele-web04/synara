@@ -13,10 +13,8 @@ export type TaskRowMenuAction =
 
 export function buildTaskRowContextMenu(
   input: {
-    /** Linked to a chat that still exists. */
     isDelegated: boolean;
     isDone: boolean;
-    /** False while a delegation is still starting, before its link has settled. */
     canUnlink: boolean;
     hasLink: boolean;
   },
@@ -42,7 +40,6 @@ export function buildTaskRowContextMenu(
                   separatorBefore: true,
                 },
               ]),
-          // A link to a chat that was deleted can still be cleared.
           ...(hasLink && canUnlink
             ? [
                 {

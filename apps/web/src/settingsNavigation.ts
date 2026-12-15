@@ -39,11 +39,6 @@ export type SettingsNavGroupId =
   | "workspace"
   | "system";
 
-/**
- * Deep-link scroll targets inside settings panels. Each id is shared by its DOM owner and callers
- * that navigate with `?target=…`; the settings route resolves every target after the active panel
- * mounts.
- */
 export const SETTINGS_TARGETS = {
   providerUpdates: "provider-updates",
   providerInstalls: "provider-installs",
@@ -61,17 +56,9 @@ export type SettingsNavItem = {
   description: string;
   icon: string;
   eyebrow: string;
-  /**
-   * Maturity label shown beside the section name, in the sidebar and on the
-   * panel's own heading. Absent for a settled feature; one source so the two
-   * places can never disagree about what is still in beta.
-   */
   badge?: string;
 };
 
-// Keep English source keys here: callers translate at render time, while section/row ids stay stable.
-// The pinned group (Profile, Accounts) sits above every titled group and has no visible
-// heading, the way an account row tops a system settings sidebar.
 export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
   id: SettingsNavGroupId;
   label: string;
@@ -90,7 +77,6 @@ const SETTINGS_SECTION_BETA_FEATURES: Partial<Record<SettingsSectionId, string>>
   mates: MATES_BETA_FEATURE,
 };
 
-/** False for a Beta-only section on Stable: no nav entry, search result, or deep link. */
 export function isSettingsSectionAvailable(
   section: SettingsSectionId,
   isOn: (feature: string) => boolean = isBetaFeatureOn,
@@ -191,7 +177,6 @@ const ALL_SETTINGS_NAV_ITEMS: readonly SettingsNavItem[] = [
   {
     id: "usage",
     group: "agents",
-    // The Synara plan is the Billing tab here, so builds that ship it say so.
     label: ACCOUNT_BILLING_ENABLED ? "settings:usageAndBilling" : "settings:nav_usage",
     description: "settings:seeRemainingQuotaAndCreditsForEverySignedIn",
     icon: "gauge",
@@ -312,11 +297,6 @@ export function providerAccountAnchorId(instanceId: string): string {
   return `setting-account-${instanceId.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
 }
 
-/**
- * Route search for opening a settings page (optionally scrolled to a row). Page-scoped keys
- * — an open account, a provider filter — belong to the page they were opened on, so moving
- * to any page clears them.
- */
 export function settingsPageSearch(section: SettingsSectionId | undefined, target?: string) {
   return {
     section: section === "general" ? undefined : section,
@@ -341,7 +321,6 @@ export function normalizeSettingsSection(value: unknown): SettingsSectionId {
   );
 }
 
-/** Sections whose state lives on the computer that runs the agents, so Settings can open them on a connected computer. */
 const HOST_SETTINGS_SECTIONS: ReadonlySet<SettingsSectionId> = new Set([
   "accounts",
   "worktrees",

@@ -120,11 +120,6 @@ export function TaskPane({
   );
 }
 
-/**
- * The local counterpart of the merge proof: a finished task whose project has no pull
- * request merges its branch straight into the project checkout. The server refuses a dirty
- * tree, a running turn and conflicts; every outcome surfaces as a toast here.
- */
 function ApplyLocalRow({ threadId }: { readonly threadId: ThreadId }) {
   const { t } = useTranslation();
   const [busy, setBusy] = useState(false);

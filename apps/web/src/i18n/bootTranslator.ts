@@ -19,7 +19,6 @@ export function registerBootTranslator(translator: BootTranslator): void {
   registeredTranslator = translator;
 }
 
-/** Translates a pre-React bootstrap message using live i18n if loaded, else the English fallback. */
 export function t(message: string): string {
   if (registeredTranslator !== null) {
     return registeredTranslator(message);

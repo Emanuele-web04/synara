@@ -29,8 +29,6 @@ export function EnvironmentStudioOutputsSection({
   const outputsQuery = useQuery(studioThreadOutputsQueryOptions({ threadId, enabled }));
   const fileOpener = useWorkspaceFileOpener();
 
-  // Plain click opens the output in the in-app side panel; meta/ctrl-click — or a
-  // file the panel can't view — reveals it in the Finder instead.
   const openEntry = (entry: StudioOutputEntry, forceFinderReveal: boolean) => {
     if (forceFinderReveal || !fileOpener?.openFile(entry.fullPath)) {
       revealEntryInFinder(entry);
@@ -47,10 +45,6 @@ export function EnvironmentStudioOutputsSection({
       {entries.map((entry) => (
         <EnvironmentRow
           key={entry.fullPath}
-          // Attachment-style resolution (mimeType null): typed glyphs like the red PDF
-          // icon, and a neutral document fallback instead of the source-code bracket.
-          // Image glyphs skip the extension color (bright green) and use the panel's
-          // standard foreground so they sit flush with the other environment rows.
           icon={
             <FileEntryIcon
               pathValue={entry.name}
@@ -65,8 +59,6 @@ export function EnvironmentStudioOutputsSection({
             />
           }
           label={<span title={entry.relativePath}>{humanizeStudioOutputName(entry.name)}</span>}
-          // The containing folder is plumbing, not user-facing info: the tooltip on the
-          // label keeps the full relative path for whoever needs it.
           trailing={
             <span className="text-ui-xs tabular-nums text-[var(--color-text-foreground-tertiary)]">
               {formatRelativeTime(entry.modifiedAt, undefined, formatLocale)}

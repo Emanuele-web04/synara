@@ -14,7 +14,6 @@ interface StoredComposerImageBlob {
   name: string;
   mimeType: string;
   lastModified: number;
-  // Write time. Records created before this field existed omit it and count as old.
   updatedAt?: number;
 }
 
@@ -32,10 +31,6 @@ function waitForTransaction(transaction: IDBTransaction): Promise<void> {
   return waitForIdbTransaction(transaction, "Composer image storage");
 }
 
-// Blob keys a hydration pass has claimed and not yet settled. Hydrators use it
-// to read each blob once, the orphan sweep never deletes bytes still being
-// restored, and attachment sync keeps a draft entry whose image has not been
-// restored yet instead of dropping it as removed.
 export const composerImageBlobHydrationInFlight = new Set<string>();
 
 export function composerImageBlobKey(threadId: string, imageId: string): string {
@@ -130,8 +125,7 @@ export async function deleteOrphanedComposerImageBlobs(input: {
     );
     if (candidateKeys.length === 0) return 0;
 
-    // Age is checked inside the get handlers so the delete lands in the same
-    // transaction, before another session can refresh the record.
+    // Age is checked inside the get handlers so the delete lands in the same transaction, before another session can refresh the record.
     const transaction = database.transaction(IMAGE_STORE_NAME, "readwrite");
     const store = transaction.objectStore(IMAGE_STORE_NAME);
     let deleted = 0;
@@ -164,8 +158,6 @@ export async function deleteComposerImageBlob(key: string): Promise<void> {
   }
 }
 
-/** Copies one legacy blob at a time, retaining the original database. A crash
- * retries missing records only; an already edited scoped draft wins. */
 export async function migrateLocalComposerImageBlobs(): Promise<void> {
   if (readExecutionContext()?.remote !== null || typeof indexedDB === "undefined") return;
   if (!claimLegacyExecutionStorage(localStorage)) return;

@@ -39,7 +39,6 @@ export function RemoteDeviceIcon({ label }: { label: string }) {
   return <DeviceComputerIcon className={ICON_CLASS_NAME} aria-hidden />;
 }
 
-/** Grouped identity for comparison; copies the original fingerprint without display spacing. */
 export function RootFingerprint({ value, className }: { value: string; className?: string }) {
   return (
     <div className={cn("flex items-center gap-2", className)}>
@@ -202,7 +201,6 @@ export function HostRow({
                   Disconnect
                 </MenuItem>
               ) : null}
-              {/* SSH hosts live on this desktop only (ADR 0017); there is nothing to share. */}
               {owned && host.kind !== "ssh-managed" ? (
                 <MenuCheckboxItem
                   variant="switch"

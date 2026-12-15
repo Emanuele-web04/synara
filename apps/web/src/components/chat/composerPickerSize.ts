@@ -8,8 +8,6 @@ export function resolveComposerPickerSize(
   return size ?? COMPOSER_PICKER_SIZE;
 }
 
-// Density-only shell. Panels shrink to their content (or honor an explicit
-// caller width) so non-model menus like git/header keep their own sizing.
 export function composerPickerMenuShellClassName(
   size: ComposerPickerSize | undefined = COMPOSER_PICKER_SIZE,
 ): string {

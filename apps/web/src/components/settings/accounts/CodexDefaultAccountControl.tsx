@@ -6,8 +6,6 @@ import { useTranslation } from "~/i18n";
 import { SelectItem } from "../../ui/select";
 import { SettingsSelectControl } from "../SettingControls";
 
-// Settings written before accounts became provider instances also store which Codex
-// account new threads start on. Only those settings still need the choice surfaced.
 export function CodexDefaultAccountControl(props: {
   settings: AppSettings;
   updateSettings: (patch: Partial<AppSettings>) => void;

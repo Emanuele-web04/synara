@@ -20,10 +20,8 @@ export const PROJECT_FOLDER_ROW_ICON_CLASS_NAME =
 export function ProjectFolderList(props: {
   readonly folders: ReadonlyArray<string>;
   readonly disabled: boolean;
-  /** Omitted when the primary folder cannot change here (editing an existing project). */
   readonly onMakePrimary?: ((index: number) => void) | undefined;
   readonly onRemove: (index: number) => void;
-  /** Keeps the primary row without a remove action. */
   readonly primaryLocked?: boolean | undefined;
   readonly addRow: ReactNode;
   readonly className?: string | undefined;
@@ -91,10 +89,6 @@ export function ProjectFolderList(props: {
   );
 }
 
-/**
- * The "Add folder" row of a folder list: a native folder picker in the desktop app, or a
- * typed path where no native picker exists (browser builds, remote computers).
- */
 export function ProjectFolderAddRow(props: {
   readonly picker: boolean;
   readonly disabled: boolean;
@@ -103,7 +97,6 @@ export function ProjectFolderAddRow(props: {
   readonly inputId?: string | undefined;
   readonly browse: BrowseFolders | undefined;
   readonly onBrowse: () => void;
-  /** Adds a typed folder; returns false to keep the text for correction. */
   readonly onAdd: (path: string) => boolean;
   readonly onInputChange?: (() => void) | undefined;
 }) {

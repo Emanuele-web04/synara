@@ -15,7 +15,6 @@ export type SidebarUiState = {
   dismissedThreadStatusKeyByThreadId: Record<string, string>;
   lastThreadRoute: LastThreadRoute | null;
   activityViewEnabled: boolean;
-  /** Project (or merged chats) the Activity feed is scoped to; null shows every project. */
   activityScope: ActivityScopeSelection;
   activityGroupMode: ActivityGroupMode;
 };
@@ -31,8 +30,7 @@ const DEFAULT_SIDEBAR_UI_STATE: SidebarUiState = {
   activityGroupMode: "time",
 };
 
-// Persisted paging is a request, not a promise: render-time clamping trims it to the real
-// thread count, so the cap here only guards against absurd/corrupted stored values.
+// Persisted paging is a request, clamped at render time; this cap only guards against corrupted stored values.
 const MAX_PERSISTED_THREAD_LIST_EXTRA_PAGES = 1000;
 
 export function normalizeSidebarProjectThreadListCwd(cwd: string): string {
@@ -83,7 +81,6 @@ export function readSidebarUiState(): SidebarUiState {
       chatSectionExpanded?: boolean;
       chatThreadListExtraPages?: number;
       projectThreadListExtraPagesByCwd?: Record<string, unknown>;
-      /** Legacy (pre-paging) all-or-nothing "Show more" flags, migrated to one extra page. */
       chatThreadListExpanded?: boolean;
       expandedProjectThreadListCwds?: string[];
       dismissedThreadStatusKeyByThreadId?: Record<string, string>;
@@ -112,7 +109,6 @@ export function readSidebarUiState(): SidebarUiState {
     const projectThreadListExtraPagesByCwd = sanitizeProjectThreadListExtraPagesByCwd(
       parsed.projectThreadListExtraPagesByCwd,
     );
-    // Legacy state expanded whole lists at once; the closest paged equivalent is one extra page.
     for (const legacyCwd of parsed.expandedProjectThreadListCwds ?? []) {
       if (typeof legacyCwd !== "string") {
         continue;
@@ -150,12 +146,7 @@ export function readSidebarUiState(): SidebarUiState {
   }
 }
 
-/**
- * Notifies when another tab rewrites the persisted sidebar UI state. Every tab
- * persists this key wholesale from its in-memory state, so without adopting
- * external writes a two-tab session silently fights over fields like the
- * Activity view toggle (last writer wins and the toggle feels "stuck").
- */
+/** Every tab persists this key wholesale, so without adopting external writes two tabs fight over fields like the Activity toggle. */
 export function subscribeSidebarUiState(listener: (state: SidebarUiState) => void): () => void {
   if (typeof window === "undefined") {
     return () => {};
@@ -171,10 +162,7 @@ export function subscribeSidebarUiState(listener: (state: SidebarUiState) => voi
 let snapshotRaw: string | null | undefined;
 let snapshot: SidebarUiState = DEFAULT_SIDEBAR_UI_STATE;
 
-/**
- * The persisted state, parsed again only when the stored text changed, so it keeps one
- * reference between writes (as useSyncExternalStore requires).
- */
+/** Parsed again only when the stored text changed, so it keeps one reference between writes as useSyncExternalStore requires. */
 export function readSidebarUiStateSnapshot(): SidebarUiState {
   if (typeof window === "undefined") {
     return DEFAULT_SIDEBAR_UI_STATE;
@@ -240,7 +228,6 @@ export function persistSidebarUiState(input: SidebarUiState): void {
       }),
     );
   } catch {
-    // Ignore storage errors so sidebar rendering keeps working when persistence is unavailable.
     return;
   }
   for (const listener of sameTabWriteListeners) listener();

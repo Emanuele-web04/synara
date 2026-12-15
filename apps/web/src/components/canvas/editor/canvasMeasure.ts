@@ -23,10 +23,6 @@ export const rectFromPoints = (x1: number, y1: number, x2: number, y2: number): 
 
 export type CanvasSizingName = "fixed" | "fit" | "fill" | "relative";
 
-/**
- * The selection badge's text: W × H, each size led by its sizing mode when that is not fixed
- * ("Fit 320 × Fill 48").
- */
 export function sizeBadgeText(
   rect: { width: number; height: number },
   modes?: { width: CanvasSizingName; height: CanvasSizingName } | null,
@@ -39,10 +35,6 @@ export function sizeBadgeText(
   return `${side(rect.width, modes?.width)} × ${side(rect.height, modes?.height)}`;
 }
 
-/**
- * The frames whose label would cover another frame: the band of `labelHeight` screen pixels
- * above a frame (its label row) overlaps a neighbour sitting close above or beside it.
- */
 export function framesWithBlockedLabels(
   frames: readonly (MeasureRect & { id: string })[],
   zoom: number,
@@ -91,11 +83,7 @@ export const worldToScreenRect = (rect: WorldRect, camera: DesignViewport): Scre
   height: rect.height * camera.zoom,
 });
 
-/**
- * An element's border box relative to `origin` (a container's client rect), or null when it
- * has no layout box: a hidden layer (`display: none`) would otherwise measure 0×0 at the
- * page's corner.
- */
+/** A hidden layer (`display: none`) would otherwise measure 0×0 at the page's corner. */
 export function elementBox(element: Element, origin: Pick<DOMRect, "left" | "top">) {
   if (element.getClientRects().length === 0) return null;
   const box = element.getBoundingClientRect();
@@ -112,11 +100,7 @@ export const isFreePositioned = (element: Element) => {
   return position === "absolute" || position === "fixed";
 };
 
-/**
- * A layer's layout size in CSS pixels, untouched by transforms and the canvas zoom: its
- * `offsetWidth`/`offsetHeight`, or for an inline SVG (an `SVGElement` has no offset box) the
- * used width and height its computed style resolves to.
- */
+/** An inline SVG has no offset box, so its size comes from the computed width and height. */
 export function layoutSize(element: Element): { width: number; height: number } {
   if (element instanceof HTMLElement)
     return { width: element.offsetWidth, height: element.offsetHeight };
@@ -128,12 +112,7 @@ export function layoutSize(element: Element): { width: number; height: number } 
   };
 }
 
-/**
- * A layer's offset parent and its position in that parent's padding box (`offsetLeft`,
- * `offsetTop`). An inline SVG has no offset box, so it is measured from its painted box: the
- * centre of the bounding box is the centre of the untransformed box for rotations about the
- * centre (Synara's only transform origin), scaled back by the parent's on-screen size.
- */
+/** An inline SVG has no offset box: measure its painted box, whose centre is the centre of the untransformed box. */
 export function layoutOffset(element: Element): {
   left: number;
   top: number;
@@ -166,10 +145,7 @@ export function layoutOffset(element: Element): {
   };
 }
 
-/**
- * Where a freely placed layer's `left`/`top` put it. `offsetLeft` would add its margin, so a
- * nudge or a drag would jump by the margin; the computed `left` is the used value.
- */
+/** `offsetLeft` would add the margin, so a nudge or drag would jump by it; the computed `left` is the used value. */
 export function positionedOffset(element: Element): Point {
   const style = getComputedStyle(element);
   const left = Number.parseFloat(style.left);
@@ -205,11 +181,6 @@ const holds = (outer: ReturnType<typeof edges>, inner: ReturnType<typeof edges>)
   outer.top <= inner.top &&
   outer.bottom >= inner.bottom;
 
-/**
- * The ⌥ measurement between the selection and another box: the four insets when one box
- * holds the other, otherwise the horizontal and vertical gaps between them. Lengths are converted
- * to design pixels with the zoom; zero-length lines are dropped.
- */
 export function measureDistances(
   selection: MeasureRect,
   target: MeasureRect,

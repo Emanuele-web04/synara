@@ -23,7 +23,6 @@ export interface AppSnapPermissionPaneDescriptor {
   readonly description: string;
 }
 
-/** The AppSnap panel's rows: the legacy pair the feature itself needs. */
 export const APP_SNAP_PERMISSION_PANES: readonly AppSnapPermissionPaneDescriptor[] = [
   {
     pane: "input-monitoring",
@@ -37,11 +36,7 @@ export const APP_SNAP_PERMISSION_PANES: readonly AppSnapPermissionPaneDescriptor
   },
 ];
 
-/**
- * Computer also needs Input Monitoring for Escape and human takeover. This
- * grant does not enable AppSnap's shortcut. The matching kind list lives in
- * `@synara/shared/computerGrants`.
- */
+/** Computer also needs Input Monitoring for Escape and human takeover; this grant does not enable AppSnap's shortcut. */
 export const COMPUTER_PERMISSION_PANES: readonly AppSnapPermissionPaneDescriptor[] = [
   {
     pane: "accessibility",
@@ -102,14 +97,7 @@ export function appSnapPanePermission(
   return state.screenRecordingPermission;
 }
 
-/**
- * Keeps the parent-owned guide state honest while the settings surface lives:
- * a native "granted" refreshes the permission snapshot; a dismissed coach
- * ("closed") clears the remembered pane so it cannot resurrect on the next
- * mount. Panels call this at panel level — hooks above an `if (!active)
- * return null` stay mounted while the surface is hidden, which is exactly
- * when the coach can still report a dismissal.
- */
+/** Call at panel level: hooks above `if (!active) return null` stay mounted while hidden, when the coach can report a dismissal. */
 export function useAppSnapPermissionGuideBridge({
   permissionKinds,
   onStateChange,
@@ -122,7 +110,6 @@ export function useAppSnapPermissionGuideBridge({
   const onStateChangeRef = useRef(onStateChange);
   const onGuidePaneChangeRef = useRef(onGuidePaneChange);
   const permissionKindsRef = useRef(permissionKinds);
-  // Latest props for the bridge subscription, published after each commit.
   useLayoutEffect(() => {
     onStateChangeRef.current = onStateChange;
     onGuidePaneChangeRef.current = onGuidePaneChange;
@@ -136,8 +123,6 @@ export function useAppSnapPermissionGuideBridge({
     const unsubscribe = bridge.onPermissionGuideState((guideState) => {
       if (disposed) return;
       if (guideState === "granted") {
-        // Refresh the real permission state so the success effect can close the
-        // guide and show the "Permission granted" toast.
         void bridge
           .getState(permissionKindsRef.current)
           .then((next) => {
@@ -145,9 +130,7 @@ export function useAppSnapPermissionGuideBridge({
           })
           .catch(() => undefined);
       } else if (guideState === "closed") {
-        // The coach was dismissed (e.g., Escape). Close the matching inline
-        // guide. The manager only forwards events from the active guide, so a
-        // stale 'closed' from a replaced guide cannot close a newer pane.
+        // The manager only forwards events from the active guide, so a stale "closed" cannot close a newer pane.
         onGuidePaneChangeRef.current(null);
       }
     });
@@ -158,14 +141,6 @@ export function useAppSnapPermissionGuideBridge({
   }, []);
 }
 
-/**
- * Renders one row per pane plus a Recheck footer. The parent owns the AppSnap
- * state (it may drive other UI off it); this section owns the open guide, the
- * floating coach sync, and the recheck button. `permissionKinds` scopes every
- * helper call — undefined means the helper's legacy pair. The parent must also
- * mount `useAppSnapPermissionGuideBridge` at panel level: this section unmounts
- * with the surface, but the native coach can still report while it is hidden.
- */
 export function AppSnapPermissionSection({
   panes,
   permissionKinds,
@@ -183,11 +158,6 @@ export function AppSnapPermissionSection({
   readonly onStateChange: (state: DesktopAppSnapState) => void;
   readonly guidePane: DesktopAppSnapSettingsPane | null;
   readonly onGuidePaneChange: (pane: DesktopAppSnapSettingsPane | null) => void;
-  /**
-   * Whether to render the Recheck footer row. A surface that already owns a
-   * status action (the Computer panel's Set up) passes false so the same check
-   * does not appear twice.
-   */
   readonly showRecheck?: boolean;
 }) {
   const { t } = useTranslation();
@@ -199,8 +169,7 @@ export function AppSnapPermissionSection({
     onStateChangeRef.current = onStateChange;
   });
 
-  // macOS fires no event when a TCC permission changes, so an open guide polls
-  // the helper's preflight until the grant shows up (or the user restarts).
+  // macOS fires no event when a TCC permission changes, so an open guide polls the helper's preflight until the grant shows up.
   useEffect(() => {
     if (!guidePane) return;
     const bridge = window.desktopBridge?.appSnap;
@@ -222,11 +191,7 @@ export function AppSnapPermissionSection({
     };
   }, [guidePane, permissionKinds]);
 
-  // The floating drag-in coach lives for exactly as long as the inline guide.
-  // Only hide what this surface showed: mounting with no guide must not close a
-  // coach a startPermissionSetup session is still driving. Unmounting with a
-  // shown guide hides it, so navigating away cannot strand the coach on screen;
-  // pressing Grant again re-shows it.
+  // Only hide what this surface showed, so mounting without a guide cannot close a coach a setup session is driving.
   const shownGuidePaneRef = useRef<DesktopAppSnapSettingsPane | null>(null);
   useEffect(() => {
     const bridge = window.desktopBridge?.appSnap;
@@ -266,8 +231,7 @@ export function AppSnapPermissionSection({
     await settleAfter(
       async () => {
         try {
-          // getState runs the helper's preflight only: a recheck must re-read TCC,
-          // not raise the macOS permission prompts again.
+          // getState runs only the helper's preflight, so a recheck re-reads TCC without raising macOS permission prompts again.
           const next = await bridge.getState(permissionKinds);
           if (!requestGuard.isCurrent(requestId)) return;
           onStateChangeRef.current(next);

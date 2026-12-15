@@ -45,10 +45,6 @@ function normalizePromptForMatching(prompt: string): string {
   return prompt.toLowerCase().replace(/\s+/g, " ").trim();
 }
 
-/**
- * Requires both a scope mention and an action verb so "add a simulator target
- * to the build" does not silently attach a screenshot to an unrelated request.
- */
 export function promptLooksLikeDeviceTask(prompt: string): boolean {
   const normalized = normalizePromptForMatching(prompt);
   if (!DEVICE_SCOPE_PATTERNS.some((pattern) => normalized.includes(pattern))) {
@@ -62,8 +58,6 @@ export function deviceScreenshotAttachmentName(input: DeviceScreenshotResult): s
 }
 
 function fileFromDeviceScreenshot(screenshot: DeviceScreenshotResult): File {
-  // Screenshots cross the JSON socket base64-encoded, unlike the browser's
-  // Electron-only Uint8Array path.
   const binary = atob(screenshot.bytesBase64);
   if (binary.length === 0) {
     throw new Error("Simulator screenshot is empty.");
@@ -108,8 +102,6 @@ export async function maybeResolveDevicePromptAttachment(input: {
   try {
     deviceState = await input.api.device.getThreadState({ threadId: input.threadId });
   } catch {
-    // Off-macOS or no engine: treat it as "nothing attached" rather than an
-    // error, since the user's prompt may simply not be about a simulator.
     return { requested: true, image: null, reason: "no-attached-device" };
   }
 

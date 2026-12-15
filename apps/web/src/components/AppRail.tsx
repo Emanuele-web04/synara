@@ -34,10 +34,8 @@ import { SidebarIconButton } from "./SidebarIconButton";
 import { useTranslation } from "~/i18n";
 
 type RailGlyph = ComponentType<{ className?: string }>;
-/** A rail button's glyph pair: outline at rest, filled while active (like Codex). */
 export type AppRailGlyphs = { readonly idle: RailGlyph; readonly active: RailGlyph };
 
-// Glyph components are cached so a shortcut keeps one component identity across renders.
 const glyphCache = new Map<string, AppRailGlyphs>();
 
 export function railCentralGlyphs(name: string): AppRailGlyphs {
@@ -74,7 +72,6 @@ export function railProjectGlyphs(
   return glyphs;
 }
 
-/** A rail item whose glyph has no solid twin: the same icon at rest and while active. */
 const sameGlyphs = (glyph: RailGlyph): AppRailGlyphs => ({ idle: glyph, active: glyph });
 
 type SingleGlyphRailItemId =
@@ -129,7 +126,6 @@ export type AppRailItem = {
 type AppRailProps = {
   items: ReadonlyArray<AppRailItem>;
   shortcuts: ReadonlyArray<AppRailItem>;
-  /** The "…" menu trigger, after the shortcuts. */
   moreSlot?: ReactNode;
   bottomItems: ReadonlyArray<AppRailItem>;
   bottomSlot?: ReactNode;
@@ -224,8 +220,6 @@ export function AppRail({
 }: AppRailProps) {
   const { t } = useTranslation();
 
-  // While an editor view is open its panes take the rail's active slot: the
-  // fixed items stay reachable but none reads as the current section.
   const editorItems = useEditorRailStore((store) => store.items);
   const fixedItems = editorItems ? items.map((item) => ({ ...item, active: false })) : items;
   return (
@@ -280,12 +274,10 @@ const AppRailSlotContext = createContext<HTMLElement | null>(null);
 
 export const AppRailSlotProvider = AppRailSlotContext.Provider;
 
-/** The element the rail renders into (null until the shell mounts); anchors rail popovers. */
 export function useAppRailSlot(): HTMLElement | null {
   return useContext(AppRailSlotContext);
 }
 
-/** Renders the rail into the shell's slot; nothing until the slot is mounted. */
 export function AppRailPortal(props: AppRailProps) {
   const slot = useContext(AppRailSlotContext);
   return slot ? createPortal(<AppRail {...props} />, slot) : null;

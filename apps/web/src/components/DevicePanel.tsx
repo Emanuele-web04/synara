@@ -68,19 +68,11 @@ import {
   DialogPopup,
   DialogTitle,
 } from "./ui/dialog";
-// The plain manager, not the anchored one: anchored toasts are dropped unless
-// they carry `positionerProps.anchor`, so every notification this pane raised —
-// save confirmations and input errors alike — was silently discarded.
+// Use the plain manager: anchored toasts are dropped unless they carry positionerProps.anchor, so notifications were silently discarded.
 import { toastManager } from "./ui/toast";
 import { useTranslation } from "~/i18n";
 import { settleAttempt } from "~/lib/settle";
 
-/**
- * How often the pane re-reads setup state while the checklist is up.
- *
- * Installing Xcode takes many minutes, so this only has to be faster than a
- * person's patience, not fast. It stops the moment setup completes.
- */
 const DEVICE_SETUP_POLL_INTERVAL_MS = 5_000;
 
 function errorMessage(error: unknown, fallback: string): string {
@@ -108,16 +100,11 @@ export default function DevicePanel(props: {
     readonly limit: number;
     readonly candidates: readonly DeviceDescriptor[];
     readonly pendingUdid: DeviceUdid;
-    /** Named in the dialog, so the trade being offered is concrete. */
     readonly pendingName: string;
   } | null>(null);
 
-  // The device the user just picked, shown until the server's thread state
-  // names it. Without this the picker read "Choose a simulator" and the screen
-  // stayed blank for the whole of a cold boot, so the click looked ignored.
   const [pendingDevice, setPendingDevice] = useState<PendingDeviceSelection | null>(null);
-  // Memoized so React Compiler treats the descriptor as immutable: the callbacks below
-  // memoize on it, and a plain call result could be mutated by a later consumer.
+  // Memoized so React Compiler treats the descriptor as immutable; the callbacks below memoize on it.
   const attachedDevice = useMemo(
     () => resolveDisplayedDevice({ threadState, pending: pendingDevice }),
     [threadState, pendingDevice],
@@ -126,10 +113,7 @@ export default function DevicePanel(props: {
     threadState?.availability ?? { kind: "available" },
   );
 
-  // The server has answered — with this device or another — so the optimistic
-  // one has done its job and the thread state takes over from here.
-  // Adjusted during render when the reported attachment changes (the previous value lives in
-  // state), so the stale optimistic pick never reaches a commit.
+  // Adjusted during render when the reported attachment changes, so a stale optimistic pick never reaches a commit.
   const reportedUdid = threadState?.attachedDeviceUdid ?? null;
   const [pendingCheckedUdid, setPendingCheckedUdid] = useState(reportedUdid);
   if (pendingCheckedUdid !== reportedUdid) {
@@ -137,18 +121,11 @@ export default function DevicePanel(props: {
     if (pendingDevice && reportedUdid !== pendingDevice.supersedes) setPendingDevice(null);
   }
 
-  // A stable primitive rather than the view object: the effect below depends on
-  // it, and a fresh object each render would tear down and restart the poll.
+  // A stable primitive, not the view object: a fresh object each render would restart the poll effect.
   const pollSetupState =
     availabilityView.kind === "blocked" && availabilityView.retryable ? "blocked" : null;
 
-  // The pane is the only reader of this thread's device state, so it seeds the
-  // store on mount; every later change arrives on the device.event push.
-  //
-  // Re-seeded whenever the socket comes back, because that push carries no
-  // snapshot: a boot, attach or shutdown that completed while the browser was
-  // disconnected is simply missed, and the pane would sit on the pre-outage
-  // phase and device list until some unrelated device event arrived.
+  // Re-seed when the socket reconnects: the device.event push carries no snapshot, so changes made during an outage are missed.
   useEffect(() => {
     let cancelled = false;
     const seed = () => {
@@ -157,21 +134,13 @@ export default function DevicePanel(props: {
         .then((state) => {
           if (!cancelled) upsertThreadState(state);
         })
-        .catch(() => {
-          // A refusal here is the off-macOS / no-engine case; the pane keeps
-          // rendering its blocked state from whatever availability it has.
-        });
+        .catch(() => {});
     };
     seed();
     const unsubscribe = addWsTransportStateListener((state) => {
       if (state === "open") seed();
     });
-    // Setup progress is the one state nothing pushes. Installing Xcode,
-    // accepting its licence or downloading a runtime all happen outside Synara
-    // and raise no device event, so a pane opened on the checklist would sit on
-    // a stale list and a spinner forever on a perfectly healthy connection.
-    // Polling only while the checklist is up and retryable, and only every few
-    // seconds, costs nothing once the environment is ready.
+    // Nothing pushes setup progress (Xcode install, licence, runtime happen outside Synara), so poll only while the checklist is up and retryable.
     let poll: ReturnType<typeof setInterval> | undefined;
     if (pollSetupState !== null) poll = setInterval(seed, DEVICE_SETUP_POLL_INTERVAL_MS);
     return () => {
@@ -181,9 +150,6 @@ export default function DevicePanel(props: {
     };
   }, [threadId, upsertThreadState, pollSetupState]);
 
-  // Non-null while the attachment is still coming up, and names which stage: a
-  // cold boot spends most of a minute here, and "Starting up…" versus "Waiting
-  // for the screen…" is the difference between progress and a hang.
   const attachStatusLabel = attachedDevice
     ? deviceAttachStatusLabel({
         phase: threadState?.attachPhase,
@@ -198,9 +164,7 @@ export default function DevicePanel(props: {
     attachedDevice,
   });
 
-  // Resync is owned by the frame socket, not this component: `device.attach` on
-  // an already-attached device early-returns server-side, so it could never
-  // have recovered a frozen canvas.
+  // Resync is owned by the frame socket: device.attach on an already-attached device early-returns server-side.
   const {
     status: videoStatus,
     dimensions,
@@ -255,16 +219,12 @@ export default function DevicePanel(props: {
     (entry: (typeof pickerEntries)[number]) => {
       const udid = entry.device.udid;
       if (entry.action.kind === "wait") return;
-      // Set before the first await: the whole point is that the picker and the
-      // screen change on the click, not when a minute-long boot resolves.
       setPendingDevice({ device: entry.device, supersedes: reportedUdid });
       void runDeviceAction(async () => {
         try {
           if (entry.action.kind === "boot-then-attach") {
             const result = await ensureNativeApi().device.boot({ udid });
             if (result.kind === "boot-limit-reached") {
-              // A refusal, not a failure: hand the user the devices they can
-              // free instead of a dead end.
               setPendingDevice(null);
               setBootLimit({
                 limit: result.limit,
@@ -277,8 +237,6 @@ export default function DevicePanel(props: {
           }
           await attachDevice(udid);
         } catch (error) {
-          // The optimistic device would otherwise outlive the failure and leave
-          // the pane naming a simulator it never opened.
           setPendingDevice(null);
           throw error;
         }
@@ -293,8 +251,6 @@ export default function DevicePanel(props: {
       setBootLimit(null);
       if (!pending) return;
       const requested = threadState?.devices.find((device) => device.udid === pending.pendingUdid);
-      // Freeing a slot is the second half of a selection, so the pane commits
-      // to the device here too rather than going blank until the boot lands.
       if (requested) setPendingDevice({ device: requested, supersedes: reportedUdid });
       void runDeviceAction(async () => {
         try {
@@ -342,11 +298,6 @@ export default function DevicePanel(props: {
 
   const [recording, setRecording] = useState(createDeviceRecordingState);
 
-  // A recording belongs to the device it was started on. When that device goes
-  // away the server has already stopped and finalised the file, so the pane
-  // drops its state rather than leaving a red button no click can clear.
-  // Adjusted during render on each change of the attached device's state; a fresh pane starts
-  // idle, so the initial value needs no step.
   const attachedDeviceState = attachedDevice?.state;
   const [recordingDeviceState, setRecordingDeviceState] = useState(attachedDeviceState);
   if (recordingDeviceState !== attachedDeviceState) {
@@ -412,18 +363,11 @@ export default function DevicePanel(props: {
   const saveScreenshot = useCallback(() => {
     if (!attachedDevice) return;
     void runDeviceAction(async () => {
-      // Saved by the server, beside the screen recordings. This used to hand
-      // the base64 to a browser download, which put the PNG wherever the
-      // browser chose — or nowhere at all where downloads are unavailable —
-      // while the record button wrote to the Desktop. Two capture buttons on
-      // one rail have to leave their output in the same place.
       const shot = await ensureNativeApi().device.screenshot({
         udid: attachedDevice.udid,
         save: true,
       });
-      // `copyText` both expands the toast past its compact form — which shows
-      // only the title — and puts the path on the clipboard, which is the one
-      // thing you want after saving a file somewhere.
+      // copyText expands the toast past its compact (title-only) form and puts the path on the clipboard.
       toastManager.add({
         type: "success",
         title: t("computer:screenshotSaved"),
@@ -433,10 +377,6 @@ export default function DevicePanel(props: {
     }, "Could not save the screenshot");
   }, [attachedDevice, runDeviceAction, t]);
 
-  // Active pointer contact. When the uncompressed frame socket is open, touches
-  // stream live (`down` / rAF-coalesced `move` / `up`) so dragging and scrolling
-  // track 1:1 without waiting for mouse release. If the frame socket is not open
-  // yet, release falls back to a synthesized `tap`/`swipe` RPC.
   const activeTouchRef = useRef<{
     readonly pointerId: number;
     readonly live: boolean;
@@ -457,22 +397,15 @@ export default function DevicePanel(props: {
     };
   }, [attachedUdid, streamEnabled]);
 
-  // The accessibility tree's root frame is the device's screen in points, which
-  // is the unit the backend injects input in. Frames arrive in pixels (3x on a
-  // Retina phone), so without this the pane sends coordinates triple their true
-  // value and every tap lands off-screen, where the helper clamps it silently.
+  // Frames arrive in pixels (3x on Retina) but the backend injects points; without this, taps land off-screen where the helper clamps silently.
   const [measuredPointSize, setMeasuredPointSize] = useState<{
     readonly width: number;
     readonly height: number;
   } | null>(null);
   const geometry = streamedGeometry ?? attachedDevice?.geometry;
 
-  // Only a fallback: when the descriptor carries geometry, resolveDevicePointSize
-  // prefers it and this round trip would be spent on a value we discard.
   const needsMeasuredPointSize = attachedDevice?.geometry === undefined;
 
-  // A new device, state or geometry source drops the old measurement while rendering, so
-  // the previous device's size never reaches a commit.
   const measuredPointSizeKey = `${attachedUdid ?? ""}\u0000${attachedDevice?.state ?? ""}\u0000${needsMeasuredPointSize}`;
   const [measuredPointSizeFor, setMeasuredPointSizeFor] = useState(measuredPointSizeKey);
   if (measuredPointSizeFor !== measuredPointSizeKey) {
@@ -490,10 +423,7 @@ export default function DevicePanel(props: {
         const { width, height } = result.root.frame;
         if (width > 0 && height > 0) setMeasuredPointSize({ width, height });
       })
-      .catch(() => {
-        // Accessibility can be degraded while streaming and input still work;
-        // the inferred scale below keeps taps landing in that case.
-      });
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
@@ -528,10 +458,7 @@ export default function DevicePanel(props: {
         geometry,
         measured: measuredPointSize,
       });
-      // offsetX/offsetY rather than clientX minus the bounding rect: the canvas
-      // may be rotated for landscape, and offsets are reported in the target's
-      // own pre-transform box, so this needs no inverse rotation while the
-      // bounding rect would.
+      // offsetX/offsetY, not clientX minus the bounding rect: the canvas may be rotated, and offsets are in the target's pre-transform box.
       return canvasPointToDevicePoint(
         {
           frameWidth: dimensions.width,
@@ -555,8 +482,6 @@ export default function DevicePanel(props: {
       const point = pointFromEvent(event.nativeEvent);
       if (!point) return;
       event.currentTarget.setPointerCapture(event.pointerId);
-      // Focus on press so keyboard passthrough follows the click without a
-      // separate tab stop.
       event.currentTarget.focus();
 
       const previous = activeTouchRef.current;
@@ -678,8 +603,7 @@ export default function DevicePanel(props: {
         if (direction === "down") pressButton(hardwareButton);
         return;
       }
-      // Every other Cmd chord belongs to Synara (Cmd+W, Cmd+R, the dock
-      // shortcuts), so it is deliberately not injected.
+      // Every other Cmd chord belongs to Synara (Cmd+W, Cmd+R, dock shortcuts), so it is not injected.
       if (event.metaKey || event.ctrlKey) return;
 
       const keyCode = deviceHidUsageForKey(event.key);
@@ -692,10 +616,7 @@ export default function DevicePanel(props: {
           modifiers: deviceKeyModifiers(event),
           direction,
         })
-        .catch(() => {
-          // Dropping a keystroke is preferable to a toast per key; a broken
-          // input path already surfaces through the pointer handler.
-        });
+        .catch(() => {});
     },
     [attachedDevice, pressButton],
   );
@@ -727,9 +648,6 @@ export default function DevicePanel(props: {
     [detachDevice, pressButton, saveScreenshot, toggleRecording],
   );
 
-  // Nothing is selectable until the backend can list devices, so a blocked pane
-  // shows the pane's name where the picker would be rather than a menu whose
-  // every entry would be empty.
   const header = (
     <DockPaneHeader
       variant="embedded"
@@ -772,8 +690,6 @@ export default function DevicePanel(props: {
                   </MenuItem>
                 ))
               )}
-              {/* Detach and shut down live on the toolbar below the bezel, with
-                the rest of the device actions, rather than being duplicated here. */}
             </ComposerPickerMenuPopup>
           </Menu>
         )
@@ -781,8 +697,6 @@ export default function DevicePanel(props: {
     />
   );
 
-  // Every state renders on the phone's screen, so the pane reads as one object
-  // rather than a video rectangle with chrome stacked around it.
   const screen = (() => {
     if (availabilityView.kind === "blocked") {
       const action = resolveDeviceSetupAction(availabilityView.steps);
@@ -831,8 +745,6 @@ export default function DevicePanel(props: {
           ref={canvasRef}
           tabIndex={0}
           aria-label={t("computer:screen", { value0: attachedDevice.name })}
-          // object-cover so the frame is filled edge to edge: the canvas already
-          // carries the device's own aspect ratio, so nothing is actually cropped.
           className={cn(
             "h-full w-full object-cover outline-none ring-inset will-change-transform focus-visible:ring-2 focus-visible:ring-ring/70",
             videoStatus.kind !== "streaming" && "invisible",
@@ -860,10 +772,6 @@ export default function DevicePanel(props: {
             />
           </div>
         ) : null}
-        {/*
-          A degraded capability is a notice, not a wall. As a chip on the screen
-          it costs no layout and cannot push the phone around.
-        */}
         {availabilityView.kind === "degraded" ? (
           <p
             role="status"
@@ -878,12 +786,6 @@ export default function DevicePanel(props: {
 
   return (
     <DiffPanelShell mode={props.mode} header={header}>
-      {/*
-        Phone and rail travel together as one group centered in the space
-        between header and error row. The rail is balanced by an equal spacer
-        above, so the *phone* reads as centered rather than the group — without
-        it the device sits visibly high by half the rail's height.
-      */}
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-3 py-3">
         <div aria-hidden className={DEVICE_RAIL_HEIGHT_CLASS} />
         <DeviceScreen
@@ -897,10 +799,7 @@ export default function DevicePanel(props: {
         >
           {screen}
         </DeviceScreen>
-        {/*
-          Above the device's shadow rather than beside it: the shadow bleeds
-          past the frame, and a rail in normal flow cut a hard line across it.
-        */}
+        {/* Above the device's shadow, not beside it: a rail in normal flow cut a hard line across the shadow. */}
         <div className="relative z-10">
           <DeviceControlRail
             disabled={deviceControlsDisabled}
@@ -911,15 +810,6 @@ export default function DevicePanel(props: {
         </div>
       </div>
 
-      {/*
-        Only errors the person watching can act on reach this row; the server
-        keeps the agent's own recoverable tool failures out of thread state.
-
-        Space is reserved rather than conditionally inserted: a message that
-        appears and clears would otherwise resize the bezel's container on
-        every transition. The row keeps its height always and only paints its
-        rule and text when there is something to say.
-      */}
       <p
         role="status"
         className={cn(
@@ -940,11 +830,6 @@ export default function DevicePanel(props: {
         onShutdown={shutdownForBootLimit}
       />
 
-      {/*
-        Shutting down loses whatever is running on the device — an app mid-flow,
-        a build the agent just installed — and booting it back takes a minute,
-        so it asks first, the way every other destructive action here does.
-      */}
       <AlertDialog open={shutdownConfirm} onOpenChange={setShutdownConfirm}>
         <AlertDialogPopup>
           <AlertDialogHeader>
@@ -1027,7 +912,6 @@ function DeviceBootLimitDialog(props: {
     readonly limit: number;
     readonly candidates: readonly DeviceDescriptor[];
   } | null;
-  /** The simulator the user asked for, named so the trade is concrete. */
   deviceName: string;
   onDismiss: () => void;
   onShutdown: (candidate: DeviceDescriptor) => void;
@@ -1043,12 +927,6 @@ function DeviceBootLimitDialog(props: {
           <DialogTitle>
             {t("computer:shutDownASimulatorToStart")} {props.deviceName}
           </DialogTitle>
-          {/*
-            The cap is about memory, and saying so is what makes it read as a
-            guardrail rather than an arbitrary refusal. The consequence of the
-            click is spelled out too: these are the user's running simulators,
-            and one of them is about to lose whatever is on it.
-          */}
           <DialogDescription>
             {t("computer:synaraKeepsAtMost")} {state?.limit ?? 0}{" "}
             {t("computer:simulatorsRunningAtOnceBecauseEachOneHoldsA")} {props.deviceName}{" "}

@@ -29,7 +29,6 @@ export function hasProjectImportDestinationChoice(source: ProjectImportSourceSum
   return source.enabled && source.sessionCount > 0 && source.destinations.length > 1;
 }
 
-/** Keeps the choices the latest scan still allows; anything else falls back to the default. */
 export function effectiveProjectImportDestinations(
   sources: readonly ProjectImportSourceSummary[],
   choices: ProjectImportDestinations,
@@ -52,10 +51,6 @@ export function projectImportItemKey(projectKey: string, threadKey: string | nul
   return JSON.stringify([projectKey, threadKey]);
 }
 
-/**
- * One project's selection. `all` holds every conversation left to import except
- * `keys`, including the ones not loaded yet; otherwise only the conversations in `keys`.
- */
 export interface ProjectImportPick {
   readonly all: boolean;
   readonly keys: ReadonlySet<string>;
@@ -71,7 +66,6 @@ export type ProjectImportView = "recent" | "all" | "archived";
 
 const PICK_ALL: ProjectImportPick = { all: true, keys: new Set() };
 
-/** A folder without conversations that is not in Synara yet: selecting it links the folder. */
 export function isProjectImportLinkOnly(project: ProjectImportProject): boolean {
   return project.threadCount === 0 && project.existingProjectId === null;
 }
@@ -93,7 +87,6 @@ export function isPendingProjectImportThread(
   );
 }
 
-/** Conversations (or the one folder link) still to import within the scope, loaded or not. */
 export function pendingProjectImportCount(
   project: ProjectImportProject,
   scope: ProjectImportScope,
@@ -119,7 +112,6 @@ export function isProjectImportThreadPicked(
   return pick.all ? !pick.keys.has(threadKey) : pick.keys.has(threadKey);
 }
 
-/** Selected items of one project; `threads` are the conversations loaded so far. */
 export function selectedProjectImportCount(
   project: ProjectImportProject,
   threads: readonly ProjectImportCatalogThread[],
@@ -135,8 +127,6 @@ export function selectedProjectImportCount(
   const pending = threads.filter((thread) => isPendingProjectImportThread(thread, scope));
   const picked = pending.filter((thread) => isProjectImportThreadPicked(pick, thread.key)).length;
   if (!pick.all || scan === null) return picked;
-  // Exact hits may be outside the scan. Until paging finishes, subtract only
-  // exclusions we can match to a scanned row, and count known checked rows.
   const scanned = scan?.threads ?? threads;
   const excluded = scanned.filter(
     (thread) => isPendingProjectImportThread(thread, scope) && pick.keys.has(thread.key),
@@ -171,7 +161,6 @@ export function setProjectImportThreadPicked(
 ): ProjectImportPicks {
   const current = picks.get(projectKey) ?? { all: false, keys: new Set<string>() };
   const keys = new Set(current.keys);
-  // In an "all" pick the keys are exclusions, so checking removes one.
   if (checked === current.all) keys.delete(threadKey);
   else keys.add(threadKey);
   const next = new Map(picks);
@@ -180,7 +169,6 @@ export function setProjectImportThreadPicked(
   return next;
 }
 
-/** Drops picks for projects that are no longer listed, keeping the rest unchanged. */
 export function retainProjectImportPicks(
   picks: ProjectImportPicks,
   projects: readonly ProjectImportProject[],
@@ -202,7 +190,6 @@ export function visibleProjectImports(
     readonly view: ProjectImportView;
     readonly sources: ReadonlySet<string>;
     readonly query: string;
-    /** Projects a conversation-ID lookup resolved to; null when the query is not an ID. */
     readonly matchedProjectKeys: ReadonlySet<string> | null;
     readonly now: number;
   },
@@ -225,13 +212,11 @@ export interface ProjectImportQueueItem {
   readonly key: string;
   readonly projectKey: string;
   readonly projectTitle: string;
-  /** Empty for a folder link or an untitled conversation; the caller names it. */
   readonly threadTitle: string | null;
   readonly workspaceRoot: string;
   readonly input: ImportProjectInput;
 }
 
-/** One request: one conversation, or the folder link of a project without conversations. */
 export function projectImportQueueItem(
   project: ProjectImportProject,
   thread: ProjectImportCatalogThread | null,
@@ -265,7 +250,6 @@ export function projectImportQueueItem(
   };
 }
 
-/** Whether importing a pick needs the project's conversations beyond the loaded ones. */
 export function projectImportPickNeedsAllThreads(
   project: ProjectImportProject,
   threads: readonly ProjectImportCatalogThread[],
@@ -281,7 +265,6 @@ export function projectImportPickNeedsAllThreads(
   return pick.all && loaded < total;
 }
 
-/** The queue for one project; `threads` must be complete when the pick is `all`. */
 export function projectImportPickItems(
   project: ProjectImportProject,
   threads: readonly ProjectImportCatalogThread[],
@@ -304,7 +287,6 @@ export function projectImportPickItems(
   });
 }
 
-/** Newest-first union of the inline conversations and later pages, without duplicates. */
 export function mergeProjectImportThreads(
   ...lists: ReadonlyArray<readonly ProjectImportCatalogThread[]>
 ): ProjectImportCatalogThread[] {
@@ -316,7 +298,6 @@ export function mergeProjectImportThreads(
   });
 }
 
-/** Exact lookup may reach conversations outside both the inline preview and the capped scan. */
 export function withExactProjectImportHits(
   projects: readonly ProjectImportProject[],
   hits: Iterable<ProjectImportSessionHit>,
@@ -341,7 +322,6 @@ export function withExactProjectImportHits(
       count[thread.archived ? "archived" : "active"] += 1;
       knownPending.set(thread.providerInstanceId, count);
     }
-    // Keep scan totals for unloaded rows, with exact matches as a known lower bound.
     for (const account of catalogProject?.pendingByAccount ?? []) {
       const known = knownPending.get(account.providerInstanceId);
       knownPending.set(account.providerInstanceId, {

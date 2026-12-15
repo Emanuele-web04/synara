@@ -32,9 +32,6 @@ export default function ShortcutsDialog(props: {
   return (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
       <DialogPopup className="max-w-xl">
-        {/* Query state lives below DialogPopup, which unmounts its children on
-            close — every open starts with an empty search and fresh focus,
-            with no reset effect. */}
         <ShortcutsDialogContent
           keybindings={props.keybindings}
           projectScripts={props.projectScripts}
@@ -57,7 +54,6 @@ function ShortcutsDialogContent(props: {
   const [query, setQuery] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
 
-  // Autofocus the search input so the user can type immediately after Mod+/.
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => {
       inputRef.current?.focus();

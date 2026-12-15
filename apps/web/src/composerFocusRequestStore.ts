@@ -2,7 +2,6 @@ import type { ThreadId } from "@synara/contracts";
 import { create } from "zustand";
 
 interface ComposerFocusRequestState {
-  // Monotonic nonce per thread; ChatView focuses its composer when it changes.
   requestsByThreadId: Record<string, number>;
   requestFocus: (threadId: ThreadId) => void;
 }

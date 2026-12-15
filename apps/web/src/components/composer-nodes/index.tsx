@@ -1,14 +1,3 @@
-/**
- * Composer Lexical Nodes
- *
- * Custom nodes for the composer editor:
- * - ComposerMentionNode: File/path mentions (@path)
- * - ComposerSkillNode: Skill mentions ($skill or /skill)
- * - ComposerSlashCommandNode: app-level slash commands (/automation, /goal, /computer-use)
- * - ComposerAgentMentionNode: Agent mentions (@alias(task))
- * - ComposerTerminalContextNode: Terminal context blocks
- */
-
 import {
   $applyNodeReplacement,
   DecoratorNode,
@@ -109,8 +98,6 @@ export type SerializedComposerTerminalContextNode = Spread<
   SerializedLexicalNode
 >;
 
-// Shared boilerplate for the imperative Lexical chip hosts: clear prior content
-// and make the token unselectable so the caret skips over it as one unit.
 function resetInlineChipContainer(container: HTMLElement): void {
   container.textContent = "";
   container.style.setProperty("user-select", "none");
@@ -174,8 +161,6 @@ function renderSkillChipDom(container: HTMLElement, name: string): void {
   }
 }
 
-// Slash-command glyphs are static per command, so each one is rendered to markup
-// once and reused for every chip instance / DOM update.
 const slashCommandIconMarkupCache = new Map<ComposerSlashCommand, string>();
 
 function slashCommandIconMarkup(command: ComposerSlashCommand): string {

@@ -12,16 +12,9 @@ export interface SettingsSearchRow {
   readonly description: string;
 }
 
-/**
- * Where settings rows live and which page each owner renders on. The owner is the nearest
- * enclosing function or `const` that appears in the map — a settings view or a panel
- * component. A row inside a listed file whose owner is not mapped fails generation,
- * so a new panel cannot quietly go unsearchable.
- */
 export const SETTINGS_ROW_SOURCES: ReadonlyArray<{
   readonly file: string;
   readonly owners: Readonly<Record<string, SettingsSectionId>>;
-  /** Anchored rows that are transient states (an error, a setup step), not settings. */
   readonly ignore?: ReadonlyArray<string>;
 }> = [
   {
@@ -195,7 +188,6 @@ export function extractSettingsSearchRows(
       const tag = node.tagName.getText();
       if (ROW_COMPONENTS.has(tag)) {
         const id = jsxAttribute(node.attributes, "id");
-        // A computed id (a variable) is data, not a fixed setting; only literal ids count.
         if (id !== "missing") {
           const idText = copyKey(id);
           if (idText) {

@@ -18,11 +18,6 @@ export function useChatRecapsUnreadCount(): number {
   );
 }
 
-/**
- * The chat open in the main pane on this computer: its recaps are read as soon as one is written,
- * or when the window next takes focus (the user is looking at the chat), so the Inbox never
- * asks about what was just seen.
- */
 export function useReadOpenChatRecap(threadId: ThreadId | null): void {
   const unread = useChatRecapsStore((store) =>
     threadId ? threadHasUnreadRecap(store.data, threadId) : false,
@@ -34,7 +29,6 @@ export function useReadOpenChatRecap(threadId: ThreadId | null): void {
       read();
       return;
     }
-    // Written while the window was in the background: read once the user comes back to it.
     window.addEventListener("focus", read, { once: true });
     return () => window.removeEventListener("focus", read);
   }, [threadId, unread]);

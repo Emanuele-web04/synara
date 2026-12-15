@@ -20,22 +20,15 @@ import { useSplitViewStore } from "../splitViewStore";
 import { EMPTY_THREAD_IDS, useStore } from "../store";
 
 export type RestoreRouteResolverInput = {
-  // Split views currently known to the client. Callers that support split-view restore should
-  // filter their resolved route's `splitViewId` against this set.
   readonly availableSplitViewIds: ReadonlySet<string>;
 };
 
-// Resolves which thread route (if any) this surface should restore to. Returning `null` defers
-// to `createFreshChat` (e.g. because there is a draft to reopen instead of an existing thread).
 export type RestoreRouteResolver = (input: RestoreRouteResolverInput) => LastThreadRoute | null;
 
 export function RestoreOrCreateChatRoute({
   resolveRestoreRoute,
   createFreshChat,
 }: {
-  // Surface-specific policy for picking the thread route to restore (e.g. the last-visited route
-  // for home chats, the latest group thread or draft for Groups). The remembered-route recovery
-  // below still keys off the total thread count, which is shared across surfaces.
   readonly resolveRestoreRoute: RestoreRouteResolver;
   readonly createFreshChat: () => Promise<StartContainerChatResult>;
 }) {
@@ -53,8 +46,7 @@ export function RestoreOrCreateChatRoute({
     useState<EmptyRouteRestoreRecoveryState>("idle");
   const mountedRef = useRef(true);
   const emptyRestoreRecoveryRunRef = useRef(0);
-  // One fresh-chat creation at a time per mount: a dep change mid-create re-runs the effect,
-  // and without this guard the superseded run and the new run could both mint a draft.
+  // One fresh-chat creation at a time: a dep change mid-create re-runs the effect, and both runs could mint a draft.
   const createFreshChatInFlightRef = useRef(false);
 
   useEffect(() => {
@@ -94,8 +86,6 @@ export function RestoreOrCreateChatRoute({
       const restorableRoute = resolveRestoreRoute({
         availableSplitViewIds: new Set(splitViewIds),
       });
-      // With no server threads the only matching route the resolver can
-      // return is a stored local draft. Do not block it on projection repair.
       if (
         restorableRoute &&
         (!holdsFallback ||
@@ -119,8 +109,7 @@ export function RestoreOrCreateChatRoute({
     let cancelled = false;
 
     void (async () => {
-      // Yield one microtask so every state write below happens asynchronously
-      // (no wasted pre-paint render; keeps the component compiler-eligible).
+      // Yield one microtask so the state writes below are asynchronous (no wasted pre-paint render; keeps the component compiler-eligible).
       await Promise.resolve();
       if (cancelled) {
         return;

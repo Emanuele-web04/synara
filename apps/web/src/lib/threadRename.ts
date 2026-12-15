@@ -1,9 +1,3 @@
-// Share the thread-title rename flow between header and sidebar surfaces,
-// including draft-thread promotion when a title is edited before the first send.
-// The promotion path mirrors the first-send flow, but routes through the shared
-// idempotent helper so concurrent draft promotion callers do not surface duplicate
-// `thread.create` invariant failures as user-visible toasts.
-
 import {
   type ModelSelection,
   type OrchestrationThreadPullRequest,
@@ -124,8 +118,6 @@ export async function dispatchThreadRename(input: {
         ...(input.createIfMissing.lastKnownPr !== undefined
           ? { lastKnownPr: input.createIfMissing.lastKnownPr }
           : {}),
-        // Renaming a draft is also a promotion. Stamp the durable thread when the
-        // create command is dispatched rather than when the draft composer opened.
         createdAt: new Date().toISOString(),
       },
       api,

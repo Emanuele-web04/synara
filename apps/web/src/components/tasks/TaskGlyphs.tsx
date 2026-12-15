@@ -4,8 +4,6 @@ import { STATUS_GLYPH_CUTOUT_STROKE, StatusChip } from "~/components/ui/status-c
 import { cn } from "~/lib/utils";
 import type { TaskStatusKind } from "./tasks.logic";
 
-// One row per status: the glyph's ink, and the pill classes for statuses that name an
-// agent's activity (nothing for plain or done to-dos, which have no chip).
 const STATUS_TONE: Record<TaskStatusKind, { glyph: string; chip?: string }> = {
   todo: { glyph: "text-[var(--color-text-foreground-tertiary)]" },
   starting: {
@@ -19,7 +17,6 @@ const STATUS_TONE: Record<TaskStatusKind, { glyph: string; chip?: string }> = {
   done: { glyph: "text-[var(--color-text-foreground-tertiary)]" },
 };
 
-/** The pill naming what a delegated agent is doing; nothing for plain or done to-dos. */
 export function TaskStatusChip({ kind, label }: { kind: TaskStatusKind; label: string }) {
   const chipClass = STATUS_TONE[kind].chip;
   if (!chipClass) return null;
@@ -43,7 +40,6 @@ export function TaskStatusGlyph({
 }: {
   kind: TaskStatusKind;
   className?: string | undefined;
-  /** False keeps the running spinner still, e.g. on a section header. */
   animated?: boolean;
 }) {
   const classes = cn("size-4 shrink-0", STATUS_TONE[kind].glyph, className);

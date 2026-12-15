@@ -1,4 +1,3 @@
-/** Known ids from a persisted list, in their saved order, without duplicates. */
 export function normalizeKnownIds<Id extends string>(
   ids: ReadonlyArray<string>,
   isKnown: (value: string) => value is Id,
@@ -14,10 +13,6 @@ export function normalizeKnownIds<Id extends string>(
   return result;
 }
 
-/**
- * `order` with `id` right after `afterId` when the saved order predates `id`, instead of
- * at the end where normalizeIdOrder appends it. Once the user saves a placement, it wins.
- */
 export function placeNewIdAfter<Id extends string>(
   order: ReadonlyArray<Id>,
   savedOrder: ReadonlyArray<string>,
@@ -30,10 +25,6 @@ export function placeNewIdAfter<Id extends string>(
   return withoutId;
 }
 
-/**
- * A complete order: the saved known ids first, then any default id the saved order lacks
- * (items shipped after the user persisted an order), appended in default order.
- */
 export function normalizeIdOrder<Id extends string>(
   order: ReadonlyArray<string>,
   defaults: ReadonlyArray<Id>,

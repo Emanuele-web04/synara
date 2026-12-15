@@ -46,7 +46,6 @@ function MenuRow({
   );
 }
 
-/** Where it works: every project, or the ones checked (the menu stays open while checking). */
 export function ProjectsField({
   form,
   projects,
@@ -121,8 +120,6 @@ export function ProjectsField({
   );
 }
 
-/** An engine and its model. With `sameAs` (the task engine), "Tasks use the chat engine" comes
- * first and is checked while the tasks follow the chat. */
 export function EngineField({
   label,
   selection,

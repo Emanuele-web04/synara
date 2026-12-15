@@ -60,8 +60,6 @@ export function AppIconPicker({
             aria-pressed={selected}
             disabled={busy}
             className={cn(
-              // Same selection language as ThemeModePicker: the artwork is the whole
-              // control, so no filled tile — just a stroke that appears when selected.
               "relative grid place-items-center rounded-[14px] border-2 p-[3px] transition-colors motion-reduce:transition-none",
               "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
               "disabled:pointer-events-none",
@@ -76,10 +74,7 @@ export function AppIconPicker({
                 async () => {
                   try {
                     await onValueChange(icon);
-                  } catch {
-                    // Native preference synchronization owns rollback. The picker
-                    // only owns its transient loading state.
-                  }
+                  } catch {}
                 },
                 () => setPendingIcon((current) => (current === icon ? null : current)),
               );

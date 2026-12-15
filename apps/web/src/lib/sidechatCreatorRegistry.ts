@@ -26,9 +26,6 @@ export function getSidechatCreator(threadId: ThreadId): SidechatCreator | undefi
   return creatorsByThreadId.get(threadId);
 }
 
-// The dock can render one commit before its nested composer publishes the
-// creator. Wait briefly for that normal mount ordering instead of presenting a
-// flaky "unavailable" action to the user.
 export function waitForSidechatCreator(
   threadId: ThreadId,
   timeoutMs = 500,

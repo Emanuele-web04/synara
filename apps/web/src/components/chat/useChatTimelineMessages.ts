@@ -36,14 +36,11 @@ export function useChatTimelineMessages({
 }: ChatTimelineMessagesInput) {
   const [optimisticUserMessages, setOptimisticUserMessages] = useState<OptimisticUserMessage[]>([]);
   const optimisticUserMessagesRef = useRef(optimisticUserMessages);
-  // Mirror during the commit, before events or async continuations can observe
-  // the new UI with the previous render's preview URLs.
+  // Mirror during commit so events and async continuations never see the new UI with the previous render's preview URLs.
   useLayoutEffect(() => {
     optimisticUserMessagesRef.current = optimisticUserMessages;
   }, [optimisticUserMessages]);
 
-  // The pane stays mounted across thread switches. Clear outgoing optimistic
-  // messages before paint so they never appear in the newly selected thread.
   useLayoutEffect(() => {
     setOptimisticUserMessages((existing) => {
       if (existing.length === 0) return existing;
@@ -94,8 +91,6 @@ export function useChatTimelineMessages({
       (previewUrl) => !nextPreviewUrls.has(previewUrl),
     );
     revokeBlobPreviewUrlsAfterPaint(replacedPreviewUrls);
-    // The ref mirrors every queued handoff update, so the next map is built from it and
-    // the updater stays pure.
     const nextHandoffs = {
       ...attachmentPreviewHandoffByMessageIdRef.current,
       [messageId]: previewUrls,
@@ -117,8 +112,7 @@ export function useChatTimelineMessages({
         setAttachmentPreviewHandoffByMessageId(remainingHandoffs);
       }
       delete attachmentPreviewHandoffTimeoutByMessageIdRef.current[messageId];
-      // Let React swap the transcript back to persisted /attachments URLs before
-      // invalidating blob previews that may still be mounted in the old row.
+      // Let React swap back to persisted /attachments URLs before revoking blob previews still mounted in the old row.
       if (currentPreviewUrls) {
         revokeBlobPreviewUrlsAfterPaint(currentPreviewUrls);
       }
@@ -133,10 +127,7 @@ export function useChatTimelineMessages({
     const serverMessagesWithPreviewHandoff =
       Object.keys(attachmentPreviewHandoffByMessageId).length === 0
         ? messages
-        : // Spread only fires for the few messages that actually changed;
-          // unchanged ones early-return their original reference.
-          // In-place mutation would break React's immutable state contract.
-          // oxlint-disable-next-line no-map-spread
+        : // oxlint-disable-next-line no-map-spread
           messages.map((message) => {
             if (
               message.role !== "user" ||
@@ -173,16 +164,11 @@ export function useChatTimelineMessages({
             return changed ? { ...message, attachments } : message;
           });
 
-    // Ephemeral automation-setup bubbles render after everything else, at the tail.
-    // Gated on the originating thread so a same-pane switch never leaks the previous
-    // thread's setup into the newly rendered conversation (the reset effect runs after
-    // the first render, so the guard must be here too).
+    // Gated on the originating thread: the reset effect runs after the first render, so a same-pane switch would leak the previous setup.
     const setupBubbles =
       pendingAutomationConversation && pendingAutomationConversation.threadId === threadId
         ? pendingAutomationConversation.bubbles
         : [];
-    // Optimistic messages exist only briefly after a send; skip the full-transcript
-    // id Set on the common (streaming-flush) path where there is nothing to reconcile.
     let pendingMessages = optimisticUserMessages;
     if (optimisticUserMessages.length > 0) {
       const serverIds = new Set(serverMessagesWithPreviewHandoff.map((message) => message.id));
@@ -207,8 +193,6 @@ export function useChatTimelineMessages({
     if (activeThread.messages.length === 0) {
       return;
     }
-    // No optimistic messages → nothing to reconcile; skip the full-transcript id Set
-    // this effect would otherwise rebuild on every streaming flush.
     if (optimisticUserMessages.length === 0) {
       return;
     }

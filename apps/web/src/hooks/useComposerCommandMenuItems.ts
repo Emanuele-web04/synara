@@ -73,11 +73,9 @@ function threadSuggestionContainerName(
   project: Project | undefined,
   translate?: (message: string) => string,
 ): string {
-  // Serialized mention names retain their original source names across language changes.
-  // Only the suggestion description supplies a translator for localized display.
+  // Serialized mention names keep their original source names across language changes; only the suggestion description translates.
   if (!project) return translate?.("workspace:list_unknownProject") ?? "Unknown project";
   if (project.kind === "chat") return translate?.("workspace:general_chats") ?? "Chats";
-  // Group containers (legacy "studio" included) use their own title in mentions.
   if (isGroupContainerKind(project.kind)) {
     return project.name.trim() || (translate?.("common:hubs") ?? "Hubs");
   }
@@ -126,10 +124,7 @@ function makeUniqueMentionName(input: {
   }
 }
 
-// Mention tokens/chips resolve back to their reference by name, so two chats
-// sharing a title would be indistinguishable once inserted (wrong provider
-// icon, ambiguous context). Build friendly project-qualified names first, then
-// guarantee uniqueness across the final serialized names with a stable id suffix.
+// Mention chips resolve by name, so chats sharing a title would be ambiguous; add a stable id suffix for uniqueness.
 function withDisambiguatedMentionNames(
   candidates: ReadonlyArray<Omit<ThreadMentionCandidate, "mentionName">>,
 ): ThreadMentionCandidate[] {
@@ -209,8 +204,6 @@ function buildThreadMentionCandidates(input: ThreadMentionSources): ThreadMentio
   );
 }
 
-// Resolves the mention a dropped chat row should insert: the exact name/path the
-// `@` menu would produce, or null when that chat is not mentionable here.
 export function resolveThreadMentionForThreadId(input: {
   readonly threads: readonly ComposerThreadMentionSource[];
   readonly projects: readonly Project[];
@@ -376,8 +369,6 @@ export function buildConversationMentionItems(
     translate,
   );
   if (!mates?.length) return chatItems;
-  // A draft retains prior selections while the menu query changes. Reserve even
-  // chats hidden by the query/limit or mentionable by dragging a sidebar row.
   const otherMentionNames = new Set(input.otherMentionNames);
   for (const candidate of threads) otherMentionNames.add(mentionNameKey(candidate.mentionName));
   return [
@@ -440,7 +431,6 @@ export function useComposerCommandMenuItems(input: {
 
   if (!composerTrigger) return [];
 
-  // Keep trigger-specific discovery outside ChatView so the view mostly orchestrates state.
   if (composerTrigger.kind === "mention") {
     const query = normalizeProviderDiscoveryText(composerTrigger.query);
 
@@ -546,8 +536,6 @@ export function useComposerCommandMenuItems(input: {
 
   if (composerTrigger.kind === "slash-command" || composerTrigger.kind === "skill") {
     const query = normalizeProviderDiscoveryText(composerTrigger.query);
-    // `/` is the universal picker surface; provider dispatch can adapt the
-    // visible slash token to backend-specific skill syntax when needed.
     const skillItems: ComposerCommandItem[] = rankProviderDiscoveryItems(
       providerSkills,
       query,

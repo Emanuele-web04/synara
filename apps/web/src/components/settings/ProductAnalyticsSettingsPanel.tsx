@@ -10,7 +10,6 @@ import { IS_REMOTE_DESKTOP } from "~/branding";
 import { setFeedbackLogConsent } from "~/lib/feedbackLog";
 import { useTranslation } from "~/i18n";
 
-// Keep the persisted choice visible while reads or writes fail.
 export function ProductAnalyticsSettingsPanel() {
   const { t } = useTranslation();
   const bridge = productAnalyticsBridge();

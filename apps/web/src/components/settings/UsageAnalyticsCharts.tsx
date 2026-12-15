@@ -10,8 +10,6 @@ import {
   type UsageAnalyticsProvider,
 } from "./usageAnalytics.logic";
 
-// Charts draw at their measured pixel width so labels keep their real size; this is
-// the width used before the first measurement.
 const DEFAULT_VIEW_WIDTH = 800;
 const MIN_VIEW_WIDTH = 240;
 const PLOT_LEFT = 44;
@@ -45,7 +43,6 @@ function longDayLabel(date: Date): string {
   return date.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
 }
 
-/** Indexes of the days that get an x-axis label: first, last, and a few between. */
 function labelIndexes(count: number): number[] {
   if (count <= 1) return [0];
   const marks = Math.min(5, count);
@@ -63,10 +60,6 @@ export interface ChartTooltipRow {
   readonly color?: string;
 }
 
-/**
- * The hover card every chart uses. `left` is a CSS length inside the chart's
- * positioned wrapper; past the middle it opens to the left so it never clips.
- */
 export function ChartTooltip(props: {
   left: string;
   top?: number;
@@ -108,10 +101,6 @@ export function ChartTooltip(props: {
   );
 }
 
-/**
- * Provider legend; each entry hides or shows that provider's series in the charts.
- * Providers without a series (`unpriced`: tokens with no API price) are listed after them.
- */
 export function ChartLegend(props: {
   providers: ReadonlyArray<UsageAnalyticsProvider>;
   unpriced?: ReadonlyArray<UsageAnalyticsProvider>;
@@ -274,7 +263,6 @@ interface DayChartProps {
   providers: ReadonlyArray<UsageAnalyticsProvider>;
   metric: UsageAnalyticsMetric;
   format: Format;
-  /** Width before the first measurement, in pixels. */
   width?: number;
   height?: number;
 }
@@ -349,7 +337,6 @@ export function DailyBarChart(props: DayChartProps) {
   );
 }
 
-/** Fritsch–Carlson monotone cubic through the points, as an SVG path (no overshoot below 0). */
 function monotonePath(points: ReadonlyArray<{ x: number; y: number }>): string {
   if (points.length === 0) return "";
   const first = points[0]!;
@@ -421,7 +408,6 @@ export function ProviderLineChart(props: DayChartProps) {
         format={props.format}
         xLabels={xAxisLabels(props.days, xAt)}
       >
-        {/* Largest first, so smaller series are drawn on top of its area. */}
         {props.providers.map((provider) => {
           const line = monotonePath(
             props.days.map((day, index) => ({
@@ -552,7 +538,6 @@ export function RhythmChart(props: {
       </div>
       {hovered ? (
         <ChartTooltip
-          // The grid starts after the 2rem day label and its 0.5rem gap.
           left={`calc(2.5rem + ${(hovered.hour + 0.5) / 24} * (100% - 2.5rem))`}
           top={(hovered.weekday + 1) * RHYTHM_ROW_PX + 4}
           flip={hovered.hour >= 12}

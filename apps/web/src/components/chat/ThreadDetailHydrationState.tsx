@@ -15,8 +15,6 @@ export const ThreadDetailHydrationState = function ThreadDetailHydrationState({
 
   if (state === "loading") {
     return (
-      // Delayed like the chat mount loader: a snapshot that lands within a few frames
-      // (a warm reconnect, a short thread) swaps in without flashing the spinner first.
       <DelayedLoaderFade>
         <div className="flex flex-col items-center gap-3 select-none">
           <Spinner

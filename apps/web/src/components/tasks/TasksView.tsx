@@ -16,14 +16,12 @@ import { buildTaskSections, summarizeTaskList, type TaskRowModel } from "./tasks
 import { useTaskRows, useTodoList, useTodoMutations } from "./useTodos";
 import { useTranslation } from "~/i18n";
 
-/** Finished to-dos shown before "Show all". */
 const DONE_PREVIEW_COUNT = 2;
 
 export default function TasksView() {
   const { t } = useTranslation();
 
   const navigate = useNavigate();
-  // The connected server may not offer Tasks (an older server): back to Kanban.
   const tasksSurfaceEnabled = useTasksSurfaceEnabled();
   useEffect(() => {
     if (!tasksSurfaceEnabled) void navigate({ to: "/kanban", replace: true });
@@ -33,7 +31,6 @@ export default function TasksView() {
   const nowMs = useNowMs(true, 15_000);
   const now = useMemo(() => new Date(nowMs), [nowMs]);
   const rows = useTaskRows(todos, now);
-  // One list, no headings: the sections' order (needs you, working, to do) is kept.
   const { openRows, completed } = useMemo(() => {
     const { sections, completed } = buildTaskSections(rows, t);
     return { openRows: sections.flatMap((section) => section.rows), completed };

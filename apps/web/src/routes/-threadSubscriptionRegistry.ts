@@ -1,39 +1,13 @@
-// Owns EventRouter's per-thread subscription bookkeeping in one map:
-// lease membership, snapshot/replay cursors, in-flight request flags,
-// projection-reconcile scheduling, terminal fences and catch-up backoff.
-//
-// Every lifecycle reset (begin, forget, reconnect, dispose) is one row of
-// THREAD_SUBSCRIPTION_RESETS with an explicit decision per field, checked
-// exhaustively at compile time: a new field cannot be added without deciding
-// what each reset does with it. The begin, forget and dispose rows reproduce
-// the call sites they replaced, including where those sites differ; the
-// reconnect row additionally clears the two fields its call site used to leak.
-//
-// Semantics carried over from the separate collections this replaces:
-// - A field's empty value (`undefined` / `false`) means "absent". Readers that
-// distinguish absence from a value (Map.has) compare against `undefined`.
-// - State can exist for threads that are not subscribed (events buffered for
-// a thread before its lease, a terminal fence armed from a buffered event).
-// - subscribedThreadIds() lists leases in the order they were taken, exactly
-// like the insertion-ordered Set it replaces: taking a lease moves the entry
-// to the end of the map, and a subscribed entry is never dropped as empty.
-// - An entry whose fields are all empty is dropped so the map does not grow.
-
 import type { OrchestrationEvent, ThreadId } from "@synara/contracts";
 
 import type { PreSnapshotThreadEventBuffer } from "./-threadDetailSnapshotOrdering";
 
-// Catch-up poll backoff, keyed by (threadId, turnId): a new turn resets the
-// cadence so fresh activity repairs fast, while consecutive no-op polls
-// during a healthy stream stretch toward their bounded caps. EventRouter
-// mutates the stored object in place.
 export interface ThreadCatchupBackoff {
   turnId: string | null;
   replayNoopStreak: number;
   nextReplayAt: number;
   reconcileNoopStreak: number;
   appliedEventSerial: number;
-  /** `appliedEventSerial` when the latest replay resolved empty; null until one does. */
   emptyReplayAtEventSerial: number | null;
   lastProjectionReconciledAt: number | null;
   /** First time a periodic projection reconcile was deferred while live events streamed. */
@@ -41,33 +15,18 @@ export interface ThreadCatchupBackoff {
 }
 
 export interface ThreadTerminalFence {
-  /**
-   * Sequence of the session-set / shell upsert that armed the fence. Cleared
-   * only once a detail snapshot proves post-settle assistant finals have been
-   * projected (see doesSnapshotSatisfyTerminalFence).
-   */
   readonly sequence: number;
   readonly armedAt: number;
 }
 
 export interface ThreadSubscriptionState {
   subscribed: boolean;
-  /** Applied detail cursor; absent until a snapshot or resume cursor seeds it. */
   snapshotSequence: number | undefined;
-  /** Live events buffered until a snapshot lands. */
   pendingEvents: PreSnapshotThreadEventBuffer<OrchestrationEvent> | undefined;
-  /**
-   * Cached resume cursor the subscription started from, until a current
-   * snapshot confirms the subscription. Before that, a lower snapshot can be a
-   * server reset.
-   */
+  /** Before a current snapshot confirms the subscription, a lower snapshot can be a server reset. */
   resumeSeedSequence: number | undefined;
   snapshotRequestInFlight: boolean;
   snapshotRefreshPending: boolean;
-  /**
-   * Retention evicted the thread's detail while its lease stayed. The stream
-   * restarts only if the thread is opened or retained again while still leased.
-   */
   evictedLease: boolean;
   snapshotNotFoundRetryAttempted: boolean;
   replayRequestInFlight: boolean;
@@ -77,7 +36,6 @@ export interface ThreadSubscriptionState {
   subscriptionGeneration: number | undefined;
   nextProjectionReconcileAt: number | undefined;
   catchupBackoff: ThreadCatchupBackoff | undefined;
-  /** When the thread's own live stream last applied an event. */
   lastLiveEventAt: number | undefined;
 }
 
@@ -111,16 +69,6 @@ const FIELDS = Object.keys(EMPTY_STATE) as readonly ThreadSubscriptionField[];
 export type ThreadSubscriptionResetDecision = "clear" | "keep";
 export type ThreadSubscriptionBeginDecision = ThreadSubscriptionResetDecision | "init";
 
-/**
- * - begin: a lease starts or restarts (new addition, or a sync retry on a
- *   leased thread). Seeds the cursor, buffer, generation and reconcile clock.
- * - forget: a lease is dropped by the subscription reconcile.
- * - reconnect: the shell resubscribes after a transport reconnect; every
- *   thread, leased or not, is reset and every lease drops. Nothing survives:
- *   a re-leased thread starts over through `begin`, and a queued reconcile's
- *   generation can no longer match once the generation is cleared.
- * - dispose: the EventRouter effect is torn down.
- */
 export const THREAD_SUBSCRIPTION_RESETS = {
   begin: {
     subscribed: "keep",
@@ -210,7 +158,6 @@ type BeginInitField = {
 }[ThreadSubscriptionField];
 
 export interface ThreadSubscriptionBeginInput {
-  /** Cached resume cursor; absent requests a snapshot. */
   readonly resumeCursor: number | undefined;
   readonly pendingEvents: PreSnapshotThreadEventBuffer<OrchestrationEvent>;
   readonly subscriptionGeneration: number;
@@ -300,7 +247,6 @@ export class ThreadSubscriptionRegistry {
     return new Set(this.subscribedThreadIds());
   }
 
-  /** Takes a lease. A thread that already holds one keeps its position. */
   markSubscribed(threadId: ThreadId): void {
     const existing = this.states.get(threadId);
     if (existing?.subscribed) return;
@@ -318,11 +264,7 @@ export class ThreadSubscriptionRegistry {
     return count;
   }
 
-  /**
-   * Arms the terminal fence, keeping the earliest arming sequence and clock: a
-   * later ready upsert must not raise the bar past finals that already landed
-   * after the first settle.
-   */
+  /** Keep the earliest arming sequence: a later ready upsert must not raise the bar past finals that landed after the first settle. */
   armTerminalFence(threadId: ThreadId, sequence: number, now: number): void {
     const previous = this.get(threadId, "terminalFence");
     if (previous === undefined) {

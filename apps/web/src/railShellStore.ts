@@ -62,19 +62,15 @@ function persist(state: PersistedRailShellState): void {
         spacesProjectId: state.spacesProjectId,
       }),
     );
-  } catch {
-    // A blocked storage API must not make the rail unusable.
-  }
+  } catch {}
 }
 
 interface RailShellState extends PersistedRailShellState {
-  /** Route of the last reconcile; the active item re-syncs only when it changes. */
   reconciledRouteKey: string | null;
   selectPanelItem: (id: RailPanelItemId) => void;
   selectRouteItem: (id: RailRouteItemId) => void;
   openSpacesProject: (projectId: ProjectId) => void;
   closeSpacesProject: () => void;
-  /** `projectIds: null` means the project list is not hydrated yet, so the drill-in is kept. */
   reconcile: (input: {
     pathname: string;
     onStudioSurface: boolean;
@@ -103,8 +99,6 @@ export const useRailShellStore = create<RailShellState>((set, get) => ({
   },
   reconcile: ({ pathname, onStudioSurface, projectIds }) => {
     const current = get();
-    // A clicked panel item stays active on a route item's route (Spaces while on Pull
-    // requests); only a navigation re-syncs it.
     const routeKey = onStudioSurface ? `studio:${pathname}` : pathname;
     const activeItem =
       routeKey === current.reconciledRouteKey

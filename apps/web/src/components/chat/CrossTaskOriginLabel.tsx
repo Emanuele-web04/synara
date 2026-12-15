@@ -11,11 +11,6 @@ export interface CrossTaskOrigin {
   readonly coordinatorGroupName?: string | null | undefined;
 }
 
-// A single, app-level attribution: the message reached this thread from another
-// Synara thread, so it reads as "Sent by Synara" with the Synara mark (the origin
-// provider is not surfaced here to keep one consistent label). A group
-// coordinator's brief names the group instead, so a worker thread says who
-// handed it the task and where the result goes back to.
 function crossTaskOriginText(origin: CrossTaskOrigin): string {
   const groupName = origin.coordinatorGroupName?.trim();
   return groupName

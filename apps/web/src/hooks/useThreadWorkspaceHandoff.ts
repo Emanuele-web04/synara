@@ -68,8 +68,7 @@ export function useThreadWorkspaceHandoff(input: {
         return false;
       }
 
-      // The whole payload is resolved before the `try`: React Compiler cannot lower `??` inside a
-      // try block, and this hook backs the local/worktree switch on every thread.
+      // Resolved before the try: React Compiler cannot lower ?? inside a try block.
       const handoffPayload = {
         commandId: newCommandId(),
         threadId: input.activeThread.id,
@@ -91,15 +90,10 @@ export function useThreadWorkspaceHandoff(input: {
       try {
         await input.stopActiveThreadSession();
         const result = await handoffThreadMutation.mutateAsync(handoffPayload);
-        // The RPC returns only after the Git result and metadata command are
-        // durable. Apply that result locally as well so cwd-bound surfaces
-        // (file preview, explorer, terminal) do not wait for the asynchronous
-        // domain-event round trip and briefly keep targeting the old checkout.
+        // The RPC returns once the result is durable; apply it locally so cwd-bound surfaces do not target the old checkout meanwhile.
         setThreadWorkspace(input.activeThread.id, resolveWorktreeHandoffWorkspaceMetadata(result));
 
-        // Nested `if`s rather than `&&`, and the toast assembled outside: every value block —
-        // `&&`, `??`, a ternary, a conditional spread — is one React Compiler refuses to lower
-        // inside a `try`, and one is enough to drop the whole hook's memoization.
+        // Nested ifs, toast built outside: any value block (&&, ??, ternary, spread) inside a try makes React Compiler drop the hook.
         if (targetMode === "worktree") {
           const worktreePath = result.worktreePath;
           if (worktreePath) {

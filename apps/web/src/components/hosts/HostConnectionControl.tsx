@@ -32,7 +32,6 @@ const returnToThisComputer = () => {
   }
 };
 
-/** Execution destination is visible independently of account and cloud state. */
 export function HostConnectionControl({ compact = false }: { compact?: boolean }) {
   const [catalogOpen, setCatalogOpen] = useState(false);
   const context = readExecutionContext();

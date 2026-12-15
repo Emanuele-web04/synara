@@ -18,10 +18,6 @@ import {
   type ChatRecapsData,
 } from "./chatRecaps.logic";
 
-/**
- * `unavailable`: the connected host has no chat recaps (built before them).
- * `subscription_required`: a Stable host that requires Synara Alto, as Mates do.
- */
 export type ChatRecapsStatus =
   | "idle"
   | "loading"
@@ -96,7 +92,6 @@ export function startChatRecapsLiveSync(): () => void {
   return stopLiveSync;
 }
 
-/** Whether the Inbox opens on its chat: recaps are on and the host has not asked for Alto. */
 export function inboxChatOpens(): boolean {
   const { status } = useChatRecapsStore.getState();
   return CHAT_RECAPS_ON && status !== "subscription_required" && status !== "sign_in_required";
@@ -104,11 +99,6 @@ export function inboxChatOpens(): boolean {
 
 let retriedForGrant = false;
 
-/**
- * Starts the live sync when the component mounts; recaps are followed across the app. When the
- * account's plan shows Alto while the host still asks for it, re-opens the sync once, as the
- * Mates page does.
- */
 export function useChatRecapsLiveSync(): void {
   const plan = useSynaraPlan();
   const status = useChatRecapsStore((store) => store.status);
@@ -147,10 +137,6 @@ export async function markAllChatRecapsRead(): Promise<void> {
   useChatRecapsStore.getState().applyEvent({ type: "recaps-read", ...result });
 }
 
-/**
- * Sends `text` into a chat on this computer as the user's next message, in the chat's own
- * access and mode, as its composer would. A chat still working queues it after its turn.
- */
 export async function replyToChat(threadId: ThreadId, text: string): Promise<void> {
   const api = readNativeApi();
   if (!api) throw new Error("Synara is not connected.");
@@ -177,7 +163,6 @@ export async function loadOlderChatRecaps(): Promise<void> {
     if (sync !== stopLiveSync || useChatRecapsStore.getState().status !== "ready") return;
     useChatRecapsStore.setState((state) => ({ data: mergeChatRecapsPage(state.data, page) }));
   } catch (error) {
-    // A newer snapshot or a new connection supersedes the older page's refusal.
     if (
       sync === stopLiveSync &&
       useChatRecapsStore.getState().data === data &&

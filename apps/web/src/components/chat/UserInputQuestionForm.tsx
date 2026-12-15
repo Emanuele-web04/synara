@@ -59,9 +59,6 @@ export function UserInputQuestionForm({
     onAdvanceRef.current = onAdvance;
   }, [onAdvance]);
 
-  // Cancel a pending auto-advance on unmount, and whenever the active question
-  // changes or a response is attempted. The version also catches immediate
-  // failures whose true/false loading state React batches into a single render.
   useEffect(() => {
     return () => {
       if (autoAdvanceTimerRef.current !== null) {
@@ -92,9 +89,6 @@ export function UserInputQuestionForm({
     onCancel?.();
   };
   const handleHide = () => {
-    // Hiding must not let a choice that was just picked advance the question while the
-    // card is collapsed. The next render unmounts this form anyway; clearing here keeps
-    // the callback from firing in the gap.
     if (autoAdvanceTimerRef.current !== null) {
       window.clearTimeout(autoAdvanceTimerRef.current);
       autoAdvanceTimerRef.current = null;
@@ -107,8 +101,6 @@ export function UserInputQuestionForm({
       "key" | "metaKey" | "ctrlKey" | "altKey" | "target" | "preventDefault" | "stopPropagation"
     >,
   ) => {
-    // Consume digit shortcuts even when this form has no matching option or is
-    // submitting; another prompt's global listener must not handle them.
     if (keyboardShortcuts === "local" && /^[1-9]$/.test(event.key)) event.stopPropagation();
     if (!activeQuestion || isResponding || event.metaKey || event.ctrlKey || event.altKey) return;
     const target = event.target;
@@ -125,8 +117,6 @@ export function UserInputQuestionForm({
   };
   const handleEffectShortcut = useEffectEvent(handleShortcut);
 
-  // Blocking composer prompts keep global shortcuts. Inline forms only respond
-  // to keys inside themselves, so multiple open questions cannot answer each other.
   useEffect(() => {
     if (keyboardShortcuts !== "global" || !activeQuestion || isResponding) return;
     const handler = (event: KeyboardEvent) => handleEffectShortcut(event);
@@ -150,15 +140,11 @@ export function UserInputQuestionForm({
       className={cn(COMPOSER_INPUT_SURFACE_CLASS_NAME, "overflow-hidden px-1.5 pt-3 pb-1.5")}
       onKeyDown={keyboardShortcuts === "local" ? handleShortcut : undefined}
     >
-      {/* Questions are provider-authored content, so the browser's first-strong
-          rule owns the direction of each row instead of the app's LTR surface. */}
       <div className="flex items-start justify-between gap-3 px-2.5" dir="auto">
         <p className="min-w-0 text-ui-lg font-medium leading-snug text-foreground">
           {activeQuestion.question}
         </p>
         {showNavigation || onHide ? (
-          // Navigation chrome keeps its own left-to-right order so the chevrons keep their
-          // meaning even when an RTL question mirrors the header row.
           <div
             dir="ltr"
             className="flex shrink-0 items-center gap-0.5 pt-px text-[var(--color-text-foreground-tertiary)]"

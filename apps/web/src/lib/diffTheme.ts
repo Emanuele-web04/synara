@@ -1,5 +1,4 @@
 export const DIFF_THEME_NAMES = {
-  // Keep diff syntax highlighting on the bundled GitHub themes for better parity with git tooling.
   light: "github-light",
   dark: "github-dark",
 } as const;
@@ -28,10 +27,7 @@ export function fnv1a32(
   return hash >>> 0;
 }
 
-// Split a repo-relative path into a trailing-slash directory prefix and a leaf
-// name so diff/file rows can dim the directory while emphasizing the file name.
-// Intentionally not reusing the directory-browser helpers (projectPaths.ts):
-// those carry trailing-separator / Windows-drive semantics meant for browsing.
+// Not reusing projectPaths.ts helpers: they carry trailing-separator and Windows-drive semantics meant for browsing.
 export function splitRepoRelativePath(path: string): { dir: string; name: string } {
   const index = path.lastIndexOf("/");
   if (index === -1) {
@@ -40,8 +36,6 @@ export function splitRepoRelativePath(path: string): { dir: string; name: string
   return { dir: path.slice(0, index + 1), name: path.slice(index + 1) };
 }
 
-// Natural-order comparator for parsed file diffs by working-tree path, so file
-// lists stay stable and human-friendly (numeric-aware, case-insensitive).
 let diffPathCollator: Intl.Collator | undefined;
 
 export function compareDiffPaths(left: string, right: string): number {
@@ -81,8 +75,7 @@ export function resolveDiffEntryByPath<T>(
   return matches.length === 1 ? matches.at(0) : undefined;
 }
 
-// Resolve a parsed patch stat for a visible changed-file row. Parsed patch paths are
-// usually repo-relative, while work-log changedFiles can be absolute or basename-only.
+// Parsed patch paths are usually repo-relative, while work-log changedFiles can be absolute or basename-only.
 export function resolveFileDiffStatByChangedPath(
   statsByPath: ReadonlyMap<string, FileDiffStat>,
   changedFilePath: string,
@@ -125,12 +118,7 @@ const MINUS = 45;
 const SPACE = 32;
 const BACKSLASH = 92;
 
-// Pure unified-diff line counter so transcript work rows can compute +N/-M stats
-// without eagerly importing `@pierre/diffs` into the initial chat bundle.
-//
-// Hunk bodies are consumed by the line counts in their `@@` header, not by
-// prefix: a removed line whose text starts with "-- " reads "--- ..." in the
-// patch and an added "++ ..." reads "+++ ...", exactly like file headers.
+// Hunk bodies are counted from the @@ header, not by prefix: a removed "-- x" line reads "--- x" in the patch, like a file header.
 export function fileDiffStatsByPath(patch: string | undefined): Map<string, FileDiffStat> {
   const stats = new Map<string, FileDiffStat>();
   if (!patch) {
@@ -147,7 +135,6 @@ export function fileDiffStatsByPath(patch: string | undefined): Map<string, File
   let deletions = 0;
   let sawHunk = false;
   let hasFileEntry = false;
-  // Lines the current hunk still owes on each side, from its header.
   let oldRemaining = 0;
   let newRemaining = 0;
 
@@ -193,7 +180,6 @@ export function fileDiffStatsByPath(patch: string | undefined): Map<string, File
       if (newRemaining > 0) newRemaining -= 1;
       return true;
     }
-    // The header's counts do not match the body; read the rest by prefix.
     oldRemaining = 0;
     newRemaining = 0;
     return false;
@@ -227,13 +213,9 @@ export function fileDiffStatsByPath(patch: string | undefined): Map<string, File
     } else if (line.startsWith("@@ ")) {
       sawHunk = true;
       const counts = HUNK_HEADER_PATTERN.exec(line);
-      // A missing count means one line; an unreadable header leaves both at
-      // zero, so that hunk is read by prefix below.
       oldRemaining = counts ? Number(counts[1] ?? 1) : 0;
       newRemaining = counts ? Number(counts[2] ?? 1) : 0;
     } else if (sawHunk) {
-      // Outside a counted body: an unreadable header, or more lines than the
-      // header announced. Headers were ruled out above, so prefix is all we have.
       if (line.startsWith("+")) {
         additions += 1;
       } else if (line.startsWith("-")) {

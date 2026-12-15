@@ -51,10 +51,6 @@ const pinStyle = (point: { x: number; y: number }): CSSProperties => ({
   top: `calc(var(--canvas-y, 0px) + ${point.y}px * var(--canvas-zoom, 1))`,
 });
 
-/**
- * Comment pins: anchored to a layer, so a pin follows the layer it points at.
- * Boxes are in world pixels, so pins follow a pan or zoom without a render.
- */
 export function CanvasCommentLayer({
   frameRect,
   layerRect,
@@ -127,7 +123,6 @@ export function CanvasCommentLayer({
           </div>
         );
       })}
-      {/* A read-only work takes no new comments (the server refuses them). */}
       {pending && pendingPoint && !editor.readOnly && (
         <div className="absolute z-10" style={pinStyle(pendingPoint)}>
           <CommentPin author={{ kind: "user" }} userInitial={userInitial} />
@@ -148,7 +143,6 @@ export function useCanvasCommentActions() {
       title: t("workspace:canvasOperationFailed"),
       description: cause instanceof Error ? cause.message : undefined,
     });
-  /** Saves one change and publishes the new work; throws on failure. */
   const change = async (operation: CommentOperation) => {
     await runCanvasWrite(client, editor.work.id, () =>
       ensureNativeApi().canvas.changeComments({
@@ -158,7 +152,6 @@ export function useCanvasCommentActions() {
       }),
     );
   };
-  /** Saves one change, reporting a failure in a toast; resolves whether it was saved. */
   const run = async (operation: CommentOperation) => {
     try {
       await change(operation);
@@ -176,7 +169,6 @@ export function useCanvasCommentActions() {
     fail,
     editMessage: (thread: CanvasCommentThread, messageId: string, text: string) =>
       run({ type: "edit_message", threadId: thread.id, messageId, text }),
-    /** Deletes one reply after a confirmation. */
     deleteMessage: async (thread: CanvasCommentThread, messageId: string) => {
       if (
         !(await ensureNativeApi().dialogs.confirm(t("workspace:canvasCommentDeleteMessageConfirm")))
@@ -186,7 +178,6 @@ export function useCanvasCommentActions() {
     },
     markRead: (thread: CanvasCommentThread) => run({ type: "mark_read", threadId: thread.id }),
     reopen: (thread: CanvasCommentThread) => setStatus(thread, "open"),
-    /** Resolves a thread and offers an Undo for 8 seconds. */
     resolve: async (thread: CanvasCommentThread) => {
       if (!(await setStatus(thread, "resolved"))) return false;
       toastManager.add({
@@ -199,7 +190,6 @@ export function useCanvasCommentActions() {
       });
       return true;
     },
-    /** Deletes a thread after the same native confirmation "Delete page" asks for. */
     remove: async (thread: CanvasCommentThread) => {
       if (!(await ensureNativeApi().dialogs.confirm(t("workspace:canvasCommentDeleteConfirm"))))
         return false;
@@ -216,19 +206,16 @@ export function canvasCommentTarget(editor: CanvasEditorApi, thread: CanvasComme
     : frameTitle;
 }
 
-/** Unread state is per thread: a reply by someone else since the user last read it. */
 export const isCommentUnread = (thread: CanvasCommentThread) =>
   thread.messages.some(
     (message) => message.author.kind === "agent" && message.createdAt > (thread.readAt ?? ""),
   );
 
-/** Asks before unsent comment text is thrown away; resolves whether to go ahead. */
 async function confirmDiscard(text: string, question: string) {
   if (!text.trim()) return true;
   return ensureNativeApi().dialogs.confirm(question);
 }
 
-/** Seeds the canvas chat composer with a comment, its target and the IDs the agent needs. */
 function askAgent(
   editor: CanvasEditorApi,
   threadId: string,
@@ -320,12 +307,7 @@ function useCommentDismiss(
   }, [ref]);
 }
 
-/**
- * The floating surface of a comment card, positioned beside its pin. Pointer, key and wheel
- * input stays with the card instead of reaching the canvas underneath. When the card goes while
- * it holds the focus (Escape, Close, Resolve, a sent comment), the canvas takes the keyboard
- * back, so single-key shortcuts keep working; focus the user moved elsewhere stays there.
- */
+/** On removal while focused, the canvas takes the keyboard back so single-key shortcuts keep working. */
 function CommentSurface({
   label,
   className,
@@ -372,8 +354,6 @@ function CommentSurface({
       aria-label={label}
       data-canvas-ui=""
       className={cn(
-        // The app's popover, filled solid: the card floats over the user's design, whose
-        // colors would otherwise show through.
         APP_TRANSLUCENT_POPUP_SURFACE_CLASS_NAME,
         POPOVER_ENTER_MOTION_CLASS,
         "pointer-events-auto absolute flex text-ui-sm [--app-overlay-surface:var(--popover)]",
@@ -382,7 +362,6 @@ function CommentSurface({
       style={style}
       onPointerDown={(event) => event.stopPropagation()}
       onKeyDown={(event) => {
-        // Canvas shortcuts must not fire from the card; Escape still reaches open menus.
         if (event.key !== "Escape") event.stopPropagation();
       }}
     >
@@ -391,7 +370,6 @@ function CommentSurface({
   );
 }
 
-/** A one-line field that grows with its text, without a box of its own. */
 const COMMENT_FIELD_CLASS_NAME =
   "min-w-0 flex-1 [&_textarea]:max-h-32 [&_textarea]:min-h-0 [&_textarea]:px-0 [&_textarea]:py-0.5 [&_textarea]:text-ui-sm [&_textarea]:placeholder:text-muted-foreground";
 
@@ -444,10 +422,7 @@ function AskAgentChip({ disabled, onClick }: { disabled: boolean; onClick: () =>
   );
 }
 
-/**
- * Holds `busy` while `task` runs and clears it however the task ends. Kept outside the
- * components: React Compiler cannot lower try/finally.
- */
+/** Outside the components because React Compiler cannot lower try/finally. */
 async function whileBusy(setBusy: (busy: boolean) => void, task: () => Promise<void>) {
   setBusy(true);
   try {
@@ -491,7 +466,6 @@ function NewCommentComposer({ pending, onDone }: { pending: Pending; onDone: () 
   return (
     <CommentSurface
       label={t("workspace:canvasComment")}
-      // As wide as the text, so a short comment stays one line.
       className="min-h-9 w-max max-w-104 min-w-72 origin-left items-center gap-1.5 rounded-bl-sm py-1.25 ps-3 pe-1.25"
       style={{ left: PIN + CARD_GAP, top: -PIN - 5 }}
       onEscape={() =>
@@ -499,7 +473,6 @@ function NewCommentComposer({ pending, onDone }: { pending: Pending; onDone: () 
           if (discard) onDone();
         })
       }
-      // A click away drops an empty comment; a written one stays until Escape or a new spot.
       onOutsidePress={() => {
         if (!text.trim()) onDone();
       }}
@@ -545,7 +518,6 @@ function CommentThreadCard({
   const unread = isCommentUnread(thread);
   useEffect(() => {
     if (unread && !editor.readOnly) void actions.markRead(thread);
-    // Once per opening, and again only when something new arrives.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [thread.id, unread]);
   const close = () =>
@@ -555,7 +527,6 @@ function CommentThreadCard({
     ).then((discard) => {
       if (discard) onClose();
     });
-  // An archived work is read only: the thread can be read, not changed (the server refuses).
   const writable = !editor.readOnly;
   const canAsk = editor.onAskAgent !== null && open && writable;
   const title = canvasCommentTarget(editor, thread);

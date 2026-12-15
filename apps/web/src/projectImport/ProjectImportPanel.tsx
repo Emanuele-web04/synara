@@ -1,9 +1,3 @@
-// The Import projects surface: sources rail on the left, projects on the right,
-// a fixed footer with the selection, progress and actions. Scans on open and
-// preselects the recommended projects. Layout contract: header and footer never
-// shrink, and each pane has exactly one scroll region, so the list and the
-// footer buttons stay reachable at any window height.
-
 import {
   PROJECT_IMPORT_THREAD_PAGE_MAX,
   PROJECT_IMPORT_THREAD_PREVIEW_LIMIT,
@@ -64,7 +58,6 @@ function errorText(error: unknown, fallback: string): string {
 export function ProjectImportPanel(props: {
   readonly onBusyChange: (busy: boolean) => void;
   readonly initialProviders?: readonly ProjectImportProvider[];
-  /** Renders the dialog title row; receives the scan summary once known. */
   readonly header?: (summary: string | null) => ReactNode;
   readonly onClose?: () => void;
   readonly onEnableSource?: (source: ProjectImportSourceSummary) => Promise<void>;
@@ -192,7 +185,6 @@ export function ProjectImportPanel(props: {
     const page = pages.get(pageKey(project.key));
     return page ? mergeProjectImportThreads(page.threads, inline) : inline;
   };
-  // An exact hit may add an out-of-catalog row. It cannot fill a catalog page.
   const incompleteScan = (project: ProjectImportProject) => {
     const scanned = scannedProjectsRef.current.get(project.key);
     if (!scanned) return null;
@@ -331,7 +323,6 @@ export function ProjectImportPanel(props: {
     if (project.threadCount > 0) selectedConversations += selected;
   }
 
-  // Choices the latest scan no longer allows fall back to the account a chat was found in.
   const destinations = effectiveProjectImportDestinations(
     catalog?.sources ?? [],
     destinationChoices,

@@ -8,8 +8,6 @@ import type { RightDockPane } from "~/rightDockStore.logic";
 
 import { pullRequestMarkdownPreview } from "./pullRequestMarkdown.logic";
 
-/** Canonical identity for one detail surface — used as the React key so switching the
- *  selected pull request remounts the panel (resetting its tab and diff state). */
 export function pullRequestDetailInputKey(input: PullRequestDetailInput): string {
   return `${input.projectId}:${input.repository}#${input.number}`;
 }
@@ -18,9 +16,6 @@ export function pullRequestPaneTabLabel(number: number): string {
   return `PR #${number}`;
 }
 
-/** The detail input a dock "pullRequest" pane points at, or null while the pane is empty.
- *  Single owner of the identity-fields guard so every pane consumer (content, tab icon)
- *  validates the same way. */
 export function pullRequestDetailInputFromPane(pane: RightDockPane): PullRequestDetailInput | null {
   if (
     pane.kind !== "pullRequest" ||
@@ -37,9 +32,6 @@ export function pullRequestDetailInputFromPane(pane: RightDockPane): PullRequest
   };
 }
 
-// Plain-language state descriptor shown next to the author line — the state color itself is
-// already conveyed by the PullRequestStateGlyph in the header, so this stays neutral text.
-// State only, matching git: conflicts are a merge signal and render as their own row.
 export function describePullRequestState(state: PullRequestState, isDraft: boolean): string {
   if (isDraft && state === "open") return "Draft";
   if (state === "open") return "Ready for review";
@@ -56,8 +48,6 @@ export interface PullRequestTimelineEvent {
   body: string | null;
 }
 
-/** How the app names a GitHub person: the display name, else the login. Null when neither is
- *  known (a deleted account); each surface picks its own word for that case. */
 export function githubActorName(
   actor: { login?: string | null; name?: string | null } | null | undefined,
 ): string | null {
@@ -70,9 +60,7 @@ export type GitHubItemTimelineSource = Pick<
 > &
   Partial<Pick<PullRequestDetail, "commits" | "mergedAt">>;
 
-/** Flattens creation, commits, comments/reviews, and the terminal merge/close event into one
- *  chronologically sorted list. Merged wins over closed: GitHub sets both timestamps on a
- *  merge, and showing "closed" for a merged pull request would misstate what happened. */
+/** Merged wins over closed: GitHub sets both timestamps on a merge, and "closed" would misstate it. */
 export function buildPullRequestTimelineEvents(
   detail: GitHubItemTimelineSource,
   noun?: "pull request" | "issue",
@@ -102,7 +90,6 @@ export function buildPullRequestTimelineEvents(
       id: comment.id,
       at: comment.createdAt,
       title: `${githubActorName(comment.author) ?? "Someone"} ${comment.kind === "review" ? "reviewed" : "commented"}`,
-      // Timeline previews are plain text, so raw markdown/HTML would print literally.
       body: pullRequestMarkdownPreview(comment.body) || null,
     })),
     ...(mergedAt ? [{ id: "merged", at: mergedAt, title: `${ItemNoun} merged`, body: null }] : []),

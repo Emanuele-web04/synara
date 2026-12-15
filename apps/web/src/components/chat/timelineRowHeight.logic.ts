@@ -2,13 +2,10 @@ import { getChatTranscriptUserMessageLineHeightPx } from "./chatTypography";
 import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
 import { USER_MESSAGE_COLLAPSED_MAX_LINES } from "./userMessageCollapse";
 
-/** The default 46rem chat column; used until a rendered row reports its real width. */
 export const DEFAULT_TIMELINE_ROW_WIDTH_PX = 736;
-// Estimate invisible rows from a bounded sample; never scan the full transcript text.
 const MAX_TEXT_SAMPLE_CHARS = 4096;
 
 export interface TimelineRowHeightLayout {
-  /** Width of a transcript row (the chat column), in CSS pixels. */
   readonly rowWidthPx: number;
   readonly chatFontSizePx: number;
   readonly fontKey?: string;
@@ -84,7 +81,6 @@ function estimateWorkEntriesHeight(entryCount: number): number {
     : 0;
 }
 
-/** Best-effort pixel height of a row before it renders. Never used once measured. */
 export function estimateTimelineRowHeight(
   row: MessagesTimelineRow,
   layout: TimelineRowHeightLayout,
@@ -152,14 +148,11 @@ export function estimateTimelineRowHeight(
       height = WORKTREE_SETUP_ROW_PX + WORKTREE_SETUP_STEP_PX * row.steps.length;
       break;
     default:
-      // Additive row kinds use the list's existing fallback until actually measured.
       height = 90;
   }
   return Math.max(MIN_ROW_HEIGHT_PX, Math.round(height));
 }
 
-// Only unchanged, settled plain messages can retain a measured height across mounts.
-// Live/work/rich rows have disclosure or external geometry that a message ID cannot validate.
 const MAX_REMEMBERED_ROW_HEIGHTS = 20_000;
 type MessageRow = Extract<MessagesTimelineRow, { kind: "message" }>;
 const rememberedRowHeights = new Map<
@@ -191,7 +184,6 @@ function isPlainSettledMessage(row: MessagesTimelineRow): row is MessageRow {
   let plain = plainMessageContent.get(row.message);
   if (plain === undefined) {
     const text = row.message.text;
-    // Rich Markdown and multiline user contexts can own independent disclosures.
     plain =
       text.length <= MAX_TEXT_SAMPLE_CHARS &&
       !text.includes("`") &&

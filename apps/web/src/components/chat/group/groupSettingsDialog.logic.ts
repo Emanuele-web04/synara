@@ -38,18 +38,10 @@ export function clampCharacterCount(value: string, max: number): number {
   return Math.min(Math.max(0, value.length), max);
 }
 
-// The counter tells the truth about how long the text is — an over-limit value
-// reads e.g. "8,412 / 8,000" in destructive color, never a clamped "8,000".
 export function formatCharacterCount(value: string, max: number): string {
   return `${Math.max(0, value.length).toLocaleString("en-US")} / ${max.toLocaleString("en-US")}`;
 }
 
-/**
- * The editable surface of a group, mirrored from `ProjectAgentConfig` plus the
- * project title. Model selections always hold a concrete selection — "Use
- * default" resolves to the client-side `defaultModelSelection` instead of a
- * server sentinel, which keeps `coordinatorModelSelection` valid (required).
- */
 export interface GroupSettingsDraft {
   readonly name: string;
   readonly icon: string;
@@ -74,7 +66,6 @@ export const FALLBACK_GROUP_MODEL_SELECTION: ModelSelection = {
 function modelSelectionFingerprint(selection: ModelSelection): string {
   return JSON.stringify({
     provider: selection.provider,
-    // No account means the provider's default one, whose id is the provider's.
     instanceId: selection.instanceId ?? selection.provider,
     model: selection.model,
     options: selection.options ?? null,
@@ -86,12 +77,6 @@ export function modelSelectionsEqual(a: ModelSelection, b: ModelSelection): bool
   return modelSelectionFingerprint(a) === modelSelectionFingerprint(b);
 }
 
-/**
- * Provider keys warmed for the group model catalog. While the picker is open
- * every visible provider's catalog warms — same as the composer picker — so
- * each provider lists its real models; when closed, only the row's own
- * provider needs runtime discovery (effort levels, selected-model hint).
- */
 export function resolveGroupModelCatalogPrefetchProviders(
   pickerOpen: boolean,
   selectedProvider: ProviderKind,
@@ -123,13 +108,6 @@ export function buildGroupSettingsDraft(input: {
   };
 }
 
-/**
- * The draft plus the config snapshot it was built from. `config.revision` is the
- * optimistic-lock token sent as `expectedRevision`, and the preserved fields the
- * dialog does not edit (extra `workerRouting` keys, `limits`, `captureEnabled`,
- * `coordinatorProviderOptions`) are sent from this snapshot — never from live
- * config, which may already reflect another writer's save.
- */
 export interface GroupSettingsBaseline {
   readonly draft: GroupSettingsDraft;
   readonly config: ProjectAgentConfig | null;
@@ -159,12 +137,6 @@ function settingsConfigFields(config: ProjectAgentConfig) {
   return settings;
 }
 
-/**
- * Pause, resume, and archive bump the config revision without changing any setting, and
- * configure carries their state forward. Adopt such a newer config so Save after those
- * actions is not refused as a conflict. Any other change keeps the baseline, so a
- * concurrent settings write still fails the save.
- */
 export function rebaseGroupSettingsBaseline(
   baseline: GroupSettingsBaseline,
   next: ProjectAgentConfig | null,
@@ -175,7 +147,6 @@ export function rebaseGroupSettingsBaseline(
     : baseline;
 }
 
-/** Sections whose draft fields differ from the baseline. The Plugins section has no settings. */
 export function groupSettingsDirtySections(
   draft: GroupSettingsDraft,
   baseline: GroupSettingsDraft,
@@ -220,30 +191,21 @@ export function buildGroupConfigureInput(input: {
 }): ProjectAgentConfigureInput {
   const { draft, baseline } = input;
   const baselineDraft = baseline.draft;
-  // Preserved fields come from the baseline snapshot so a concurrent write that
-  // already landed is not silently folded into this save.
   const config = baseline.config;
   const generalDirty = groupSettingsDirtySections(draft, baselineDraft).has("general");
 
-  // Preserve fields the dialog does not edit so a save never drops them server-side.
   const workerRouting: ProjectAgentConfigureInput["workerRouting"] = {
     ...config?.workerRouting,
     modelSelection: draft.workerModelSelection,
     environment: draft.workerEnvironment,
   };
 
-  // Cleared fields are sent as `null` (the server nulls the column); a field is
-  // omitted only when it was empty in the baseline too, where absent == keep.
   const icon = draft.icon.trim();
   const coordinatorIcon = draft.coordinatorIcon.trim();
   const coordinatorColor = draft.coordinatorColor.trim();
   const libraryPath = draft.libraryPath.trim();
   const libraryRemoteUrl = draft.libraryRemoteUrl.trim();
 
-  // The coordinator's configured name defaults to the group's own name; the
-  // " Coordinator" suffix is no longer appended. The field is sent only while
-  // the stored name is still a generated default so a user-chosen name survives
-  // a rename untouched, while default names keep following the group name.
   const sendCoordinatorName =
     (generalDirty || input.mode === "onboarding") &&
     isDefaultGroupCoordinatorName(config?.coordinatorName ?? null, [
@@ -304,12 +266,6 @@ export function buildGroupConfigureInput(input: {
   };
 }
 
-/**
- * Covers everything a save attempt sends. A failed attempt may be retried with
- * the same requestId only while this fingerprint is unchanged; editing the draft
- * (or a different imported-instructions payload) starts a fresh attempt id so a
- * server-side receipt never swallows a changed payload.
- */
 export function saveAttemptFingerprint(input: {
   readonly mode: "onboarding" | "edit";
   readonly draft: GroupSettingsDraft;
@@ -355,10 +311,7 @@ export async function saveGroupSettings(input: {
     return { ok: false, error: "Give the hub a name." };
   }
   try {
-    // Configure first: a revision conflict must abort before the project meta
-    // rename lands. On retry the rename is compared against the last saved name
-    // (the baseline), and a reused requestId makes the configure call replay its
-    // receipt instead of re-applying.
+    // Configure first: a revision conflict must abort before the project rename lands.
     const overview = await input.configure(
       buildGroupConfigureInput({
         projectId: input.projectId,
@@ -395,18 +348,11 @@ export function memoryNoteDocumentPath(note: string, now = new Date()): string {
   return `${MEMORY_NOTES_DOCUMENT_PREFIX}${timestamp}-${slug}.md`;
 }
 
-// Documents every group project starts with; "files yet" means anything
-// beyond this set (the coordinator playbook lives outside reserved paths).
 export const GROUP_SEED_DOCUMENT_PATHS: ReadonlySet<string> = new Set([
   ...PROJECT_AGENT_RESERVED_PATHS,
   "docs/project-bot.md",
 ]);
 
-/**
- * A group whose onboarding was cancelled is safe to discard only while it is
- * still untouched: no threads anywhere the sidebar can surface them, no
- * linked repositories, and no documents beyond the seeded scaffold.
- */
 export function isGroupOnboardingDiscardable(input: {
   readonly threadIndexCount: number;
   readonly sidebarThreadCount: number;

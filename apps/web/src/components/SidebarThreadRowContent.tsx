@@ -136,10 +136,6 @@ export function SidebarThreadRowContent({
   variant: "pinned" | "standard";
   pendingStatusColorClass?: string | null | undefined;
   suffix?: ReactNode;
-  /**
-   * Keeps the glyph's space but hides it, for a pinned parent whose child-count chip sits on
-   * top of it. Rows without a glyph still reserve one, so the chip never covers the title.
-   */
   hideLeadingGlyph?: boolean;
 }) {
   const showThreadProviderAvatar = !isGenericChatThreadTitle(thread.title);

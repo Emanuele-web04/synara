@@ -27,7 +27,6 @@ export function ComposerImageAttachmentChip({
 }: ComposerImageAttachmentChipProps) {
   const { t } = useTranslation();
 
-  // Normalize here so a legacy "appshot" provenance still renders as an AppSnap.
   const appSnapSource = normalizeComposerImageSource(image.source) ?? null;
   const previewImage = () => {
     const preview = buildExpandedImagePreview(images, image.id);
@@ -38,8 +37,6 @@ export function ComposerImageAttachmentChip({
   if (appSnapSource) {
     const appName = appSnapSource.appName?.trim() || "Captured app";
     const windowTitle = appSnapSource.windowTitle?.trim() || null;
-    // Lead with the captured window title, but avoid repeating an app whose title
-    // merely echoes its name (e.g. "ChatGPT / ChatGPT").
     const provenance =
       windowTitle && windowTitle.localeCompare(appName, undefined, { sensitivity: "accent" }) !== 0
         ? `${windowTitle} / ${appName}`

@@ -106,8 +106,6 @@ export function AppTourSettingsRow() {
           size="sm"
           variant="outline"
           onClick={() => {
-            // The tour points at the workspace's sidebar and rail, so leave Settings
-            // first; the chat sidebar is not mounted here.
             void navigate({ to: "/" }).then(() => useFeatureTourStore.getState().open());
           }}
         >
@@ -146,7 +144,6 @@ export function AboutSettingsSection(props: { onOpenReleaseHistory: () => void }
   );
 }
 
-/** Whether a desktop quit asks while chats run. Hidden in a browser, which has no quit to ask about. */
 function DesktopQuitSettingsSection() {
   const binding = useAppSettings();
 

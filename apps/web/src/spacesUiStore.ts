@@ -51,9 +51,7 @@ function persist(
         lastProjectIdBySpace: state.lastProjectIdBySpace,
       }),
     );
-  } catch {
-    // A blocked storage API must not make Space switching unusable.
-  }
+  } catch {}
 }
 
 function recordsEqual<T extends string>(

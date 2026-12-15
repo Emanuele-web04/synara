@@ -71,7 +71,6 @@ export function NewMateDialog({
   );
 
   const [chosenStep, setStep] = useState<NewMateStep>(() => target.startAt ?? "computer");
-  // A computer that goes away (or the only one) leaves the steps without the Computer step.
   const step = steps.includes(chosenStep) ? chosenStep : "mate";
   const index = steps.indexOf(step);
   const [computerId, setComputerId] = useState(currentId);
@@ -83,21 +82,17 @@ export function NewMateDialog({
     const template = findMateTemplate(target.template);
     return { blank: mateIdentity(blank), ...fillMateIdentity(blank, blank, template ?? blank) };
   });
-  /** The blank mate: what "Blank" goes back to for the fields the user has not changed. */
   const blank = initial.blank;
   const [form, setForm] = useState<MateEditorForm>(initial.form);
   const [filled, setFilled] = useState<MateIdentity>(initial.filled);
   const [preset, setPreset] = useState<string | null>(
     () => findMateTemplate(target.template)?.name ?? null,
   );
-  /** A new mate follows the default engine until one is picked. */
   const [enginePicked, setEnginePicked] = useState(false);
-  /** Create was pressed while something was missing: say what, next to it. */
   const [attempted, setAttempted] = useState(false);
   const nameRef = useRef<HTMLInputElement>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // The last failed create: a retry of the same payload reuses its request id.
   const failedAttemptRef = useRef<{ requestId: string; fingerprint: string } | null>(null);
   useEffect(() => {
     useMateEditor.getState().setBusy(saving);
@@ -303,7 +298,6 @@ export function ComputerStep({
             disabled={!computer.available}
             className="new-mate__computer"
             ref={item.ref}
-            // The pick is the tab stop; with none among these, the first that can take a mate.
             tabIndex={
               choosable.includes(value) ? item.tabIndex : computer.id === choosable[0] ? 0 : -1
             }
@@ -332,11 +326,6 @@ export function ComputerStep({
   );
 }
 
-/**
- * "Use a preset": the roles a mate can start from, as a menu beside the question, so a blank
- * mate stays the way in. A pick fills only what the user has not changed; "Blank" empties what
- * a preset filled. The coding team opens its own sheet.
- */
 function PresetMenu({
   mates,
   preset,
@@ -414,7 +403,6 @@ function MateStep({
   readonly form: MateEditorForm;
   readonly projects: ReturnType<typeof useMateProjects>;
   readonly nameRef: RefObject<HTMLInputElement | null>;
-  /** Create was pressed without a name. */
   readonly nameMissing: boolean;
   readonly projectsMissing: boolean;
   readonly onChange: (patch: Partial<MateEditorForm>) => void;

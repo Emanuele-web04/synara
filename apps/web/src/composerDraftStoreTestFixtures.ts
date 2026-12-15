@@ -29,11 +29,6 @@ function createTestBrowserStorage(): Storage {
   };
 }
 
-/**
- * Browser tests that mount a composer persist every attached image as an
- * IndexedDB blob. Deleting the database after each test keeps those bytes from
- * leaking into later files that share the origin.
- */
 export function deleteComposerImageBlobDatabaseForTests(): Promise<void> {
   if (typeof indexedDB === "undefined") return Promise.resolve();
   return new Promise((resolve) => {
@@ -200,7 +195,6 @@ export function makeQueuedChatTurn(
   };
 }
 
-/** Restores the store's initial state; partial resets let one test's drafts leak into the next. */
 export function resetComposerDraftStore() {
   useComposerDraftStore.setState(useComposerDraftStore.getInitialState(), true);
 }

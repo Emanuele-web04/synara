@@ -13,8 +13,6 @@
   width: var(--mate-info-width);
   max-width: 100vw;
   height: 100%;
-  /* Starts under the window's top strip, as the chat's rows do, so the buttons and the face
-     never sit on the title bar. */
   padding-top: var(--app-top-strip-height, 0px);
   border-left: var(--hb-hairline) solid var(--hb-border);
   color: var(--foreground);

@@ -55,8 +55,6 @@ export const PdfViewerToolbar = function PdfViewerToolbar(props: PdfViewerToolba
   return (
     <div
       className={cn(
-        // Match the breadcrumb file-preview header height (h-10) so swapping
-        // between a PDF and a text file in the same pane doesn't jump the chrome.
         "flex h-10 shrink-0 items-center gap-2 px-3",
         CHAT_SURFACE_HEADER_DIVIDER_CLASS_NAME,
       )}
@@ -182,8 +180,6 @@ function PdfPageIndicator({
 }) {
   const { t } = useTranslation();
 
-  // The caller keys this editor by currentPage, so every navigation gets a new
-  // draft even when the page sequence returns A -> B -> A.
   const [draft, setDraft] = useState(String(currentPage));
 
   const commit = () => {

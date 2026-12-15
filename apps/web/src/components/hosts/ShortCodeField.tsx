@@ -15,7 +15,6 @@ export function ShortCodeField({
   describedBy,
 }: {
   label: string;
-  /** The normalized code — uppercase, alphabet-only, capped at codeLength. */
   value: string;
   codeLength: number;
   groupSize: number;

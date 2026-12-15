@@ -7,11 +7,6 @@ export interface ContainerSize {
 
 const DEFAULT_DEBOUNCE_MS = 120;
 
-/**
- * Tracks the content-box size of `element`. The first measurement is applied
- * synchronously (so dependent layout can mount immediately); later resizes are
- * debounced to avoid a repaint storm while dragging.
- */
 export function useContainerSize(
   element: HTMLElement | null,
   options?: { debounceMs?: number },

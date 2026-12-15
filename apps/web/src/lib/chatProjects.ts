@@ -230,10 +230,7 @@ export async function ensureHomeChatProject(
     return null;
   }
 
-  // Never decide "the container doesn't exist" against an unhydrated store: a prewarm firing
-  // before the first shell snapshot (persisted paths make homeDir truthy immediately on reload)
-  // would otherwise dispatch a duplicate or misrooted project.create. Bound the wait so a stuck
-  // connection surfaces a user-visible error instead of hanging "new chat" forever.
+  // Never decide the container is missing against an unhydrated store: an early prewarm would dispatch a duplicate or misrooted project.create.
   const hydrated = await waitForProjectSnapshotHydration({
     timeoutMs: PROJECT_SNAPSHOT_HYDRATION_TIMEOUT_MS,
   });
@@ -311,9 +308,6 @@ export function isHomeChatContainerProject(
   if (!project) {
     return false;
   }
-  // Before any server path resolves (first launch, cleared storage), trust the kind alone so
-  // chat-surface projects aren't mis-partitioned during boot — mirrors isGroupContainerProject.
-  // Once paths are known, the root checks below decide, so drifted rows stay excluded.
   if (!paths.homeDir && !paths.chatWorkspaceRoot?.trim()) {
     return project.kind === "chat";
   }

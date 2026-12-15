@@ -59,7 +59,6 @@ export function useBarHeights(
   }, [pane, top]);
 }
 
-/** Inbox and Mates share the main header. The task pane beside them owns no navigation. */
 export function ThreadStrip({
   mobileNavigation,
   leading,
@@ -142,12 +141,7 @@ function TopBar({
   );
 }
 
-/**
- * The mate's read mark as the chat opened, taken before opening marks it read (the pane is keyed
- * by mate): where the thread's "New" divider goes. A host that keeps no read marks has none; one
- * whose snapshot arrives after the chat opened fills it in (should that come after opening's
- * own mark, nothing reads as new, which is right for a mate never read before).
- */
+/** Read mark is taken before opening marks it read, so the "New" divider can still tell what was unread. */
 function useReadAtOnOpen(mate: Mate): string | null {
   const messageState = useMatesStore((store) => store.data.messageState);
   const readAt = messageState ? (mate.readAt ?? null) : null;
@@ -178,8 +172,7 @@ export function ThreadPane({
   const openThreadLink = useOpenThreadLink();
   const reply = useMateReplies((state) => state.byThread[mate.threadId] ?? null);
   const accent = mateAccent(mate);
-  // A mate's thread reaches the app's threads a moment after the mate itself (SynMate's own on
-  // first launch): until then the chat waits, rather than ChatView's "no thread" state.
+  // The mate's thread reaches the app a moment after the mate; the chat waits instead of showing "no thread".
   const threadKnown = useStore((state) => state.threadShellById?.[mate.threadId] != null);
   const composerReply = useMemo(
     () =>

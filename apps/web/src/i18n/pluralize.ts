@@ -2,8 +2,6 @@ import { pluralize as sourcePluralize } from "@synara/shared/text";
 
 import { t } from ".";
 
-// Only authored UI noun tokens are translated. Unknown data stays source text.
-// Prefer complete count messages for new UI sentences so every locale owns word order.
 const UI_COUNT_UNIT_KEYS: Readonly<Record<string, string>> = {
   task: "common:countUnitTask",
   agent: "common:countUnitAgent",

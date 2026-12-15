@@ -3,8 +3,6 @@ import type { ComponentProps, ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
 
-// On-fill ink for glyphs painted as solid discs: the surface colour, so the mark reads as a
-// cut-out in both themes.
 export const STATUS_GLYPH_CUTOUT_STROKE = "var(--color-background-surface, white)";
 
 export function StatusDot({
@@ -26,7 +24,6 @@ const statusChipVariants = cva("flex items-center gap-1.5", {
   variants: {
     variant: {
       pill: "h-5.5 shrink-0 rounded-full px-2 text-ui-xs font-medium",
-      /** Bare dot + text for dense meta rows; the label truncates instead of wrapping. */
       inline: "min-w-0 text-ui-sm",
     },
   },
@@ -40,7 +37,6 @@ export function StatusChip({
   className,
   children,
 }: VariantProps<typeof statusChipVariants> & {
-  /** Dot colour; follows the label's text colour unless the status colours them apart. */
   dotClassName?: string;
   pulse?: boolean;
   className?: string | undefined;

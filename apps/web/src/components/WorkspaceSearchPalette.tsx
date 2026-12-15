@@ -1,15 +1,3 @@
-// Minimal command-style palette for searching the current project's
-// files/directories by name and its contents (grep-style snippets).
-// Deliberately compact: a bare 44px input row, 28px result rows, scalable
-// UI type, and a single 14px column inset shared by input, label, icons.
-//
-// Structure: the exported component is a thin dialog shell; all query state
-// lives in the inner content component mounted INSIDE the popup, so Base UI
-// unmounting it after the 200ms exit transition resets state for free (no
-// reset-on-close effect, no row teardown while the popup is fading out).
-// Result rows are memoized and receive only stable props, so a keystroke
-// re-render bails out at the row boundary.
-
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useDebouncedValue } from "@tanstack/react-pacer";
@@ -45,19 +33,13 @@ import { useTranslation } from "~/i18n";
 export type WorkspaceSearchPaletteMode = "files" | "snippets";
 
 const SEARCH_DEBOUNCE_MS = 100;
-// ~17 rows are visible at the list's max height; 30 keeps keyboard depth
-// without paying mount/layout for rows nobody scrolls to.
+// About 17 rows are visible at max height; 30 keeps keyboard depth without mounting rows nobody scrolls to.
 const SEARCH_LIMIT = 30;
 const SEARCH_STALE_TIME_MS = 10_000;
 
-// Stock dialog surface minus its hairline border and the 1px inner top
-// highlight — the palette reads as one clean slab. Only the width deviates
-// from other dialogs.
 const POPUP_CLASS = "max-w-lg border-transparent before:shadow-none dark:before:shadow-none";
 
-// Bare Base UI input: no Input-component chrome, min-heights, or wrapper
-// paddings to fight — the h-11 row IS the header. `font-system-ui` counters
-// the global `input { font-family: mono }` rule.
+// font-system-ui counters the global input mono font-family rule.
 const INPUT_CLASS =
   "font-system-ui h-11 w-full min-w-0 bg-transparent px-3.5 text-ui-lg text-foreground outline-none placeholder:text-muted-foreground";
 
@@ -65,8 +47,7 @@ const LIST_CLASS = "max-h-[min(30rem,60vh)]";
 
 const GROUP_LABEL_CLASS = "px-2.5 pt-1.5 pb-1 font-normal text-ui-sm text-muted-foreground";
 
-// Row text sizes live on the inner spans (the item base carries a sm:text-sm
-// that would win over an item-level override).
+// The item base carries a sm:text-sm that would win over an item-level override, so sizes live on inner spans.
 const ITEM_CLASS =
   "cursor-pointer gap-2 rounded-lg px-2.5 py-1 text-foreground data-highlighted:bg-[var(--color-background-elevated-secondary)] data-highlighted:text-foreground";
 
@@ -74,8 +55,6 @@ const ICON_CLASS = "size-3.5 text-muted-foreground";
 
 const MUTED_TEXT_CLASS = "text-muted-foreground";
 
-// Stable empty results: keeps the entries identity (and everything memoized
-// from it) unchanged across renders while a mode has no data.
 const EMPTY_FILE_ENTRIES: readonly ProjectEntry[] = [];
 const EMPTY_SNIPPET_MATCHES: readonly ProjectContentMatch[] = [];
 
@@ -121,11 +100,6 @@ function splitPath(path: string): { base: string; dir: string } {
   return { base: path.slice(separatorIndex + 1), dir: path.slice(0, separatorIndex) };
 }
 
-// Minimal match emphasis: the matched characters read in the foreground color
-// while the rest of the text stays muted — including fuzzy subsequence hits,
-// where the matched runs are non-contiguous. When the query doesn't occur in
-// the text (e.g. it matched the directory instead), the whole text stays
-// readable instead of dimming.
 function FileNameText(props: { text: string; query: string }) {
   const segments = buildMatchSegments(props.text, props.query);
   if (!segments) {
@@ -164,11 +138,7 @@ function SnippetLineText(props: { text: string; query: string }) {
   );
 }
 
-// Parent directory, clipped at the head rather than the tail: the deepest
-// folder is what disambiguates two identically named files, so long paths read
-// as `…/public/central-icons-reversed` instead of `apps/web/public/central-…`.
-// The RTL container moves the ellipsis to the start while the `bdi` keeps the
-// path itself laid out left to right.
+// Clip the directory at the head since the deepest folder disambiguates; RTL moves the ellipsis, bdi keeps the path left to right.
 function DirectoryText(props: { dir: string; className?: string }) {
   return (
     <span
@@ -180,13 +150,6 @@ function DirectoryText(props: { dir: string; className?: string }) {
     </span>
   );
 }
-
-// Memoized rows: every prop is referentially stable across keystrokes (entries
-// come from react-query's cache, query is a string, handlers are useCallback'd
-// upstream), so intermediate renders bail out here. Base UI's ComboboxItem
-// already prevents mousedown default (focus stays on the input) — no custom
-// handler needed. Semantic keys are supplied by the caller; the explicit
-// `index` prop lets Base UI skip DOM-position sorting of the composite list.
 
 const FileResultRow = memo(function FileResultRow(props: {
   entry: ProjectEntry;
@@ -259,9 +222,6 @@ const SnippetResultRow = memo(function SnippetResultRow(props: {
   );
 });
 
-// Thin shell: dialog + popup only. All state lives in the content component
-// below, which Base UI keeps mounted through the exit transition and then
-// unmounts — resetting the palette without ever blanking it mid-animation.
 export function WorkspaceSearchPalette(props: WorkspaceSearchPaletteProps) {
   return (
     <CommandDialog open={props.open} onOpenChange={props.onOpenChange}>
@@ -301,14 +261,12 @@ function WorkspaceSearchPaletteContent(props: WorkspaceSearchPaletteProps) {
   const trimmedQuery = query.trim();
   const [debouncedQuery] = useDebouncedValue(trimmedQuery, { wait: SEARCH_DEBOUNCE_MS });
 
-  // The content component mounts once per open, so this fires before the
-  // first keystroke — the server index build overlaps with the user typing.
+  // The content mounts once per open, so this fires before the first keystroke and the index build overlaps typing.
   useEffect(() => {
     prewarmProjectSearchIndex(props.cwd);
   }, [props.cwd]);
 
-  // Absolute / ~/ queries are exact-open intent. Resolve them before enabling
-  // the index query so a pasted path never incurs a fuzzy search request.
+  // Resolve absolute and ~/ queries before enabling the index query so a pasted path never triggers a fuzzy search request.
   const openPathTarget = useMemo(() => {
     if (props.mode !== "files" || trimmedQuery.length === 0) {
       return null;
@@ -362,10 +320,7 @@ function WorkspaceSearchPaletteContent(props: WorkspaceSearchPaletteProps) {
       : EMPTY_SNIPPET_MATCHES;
   const openPathIndexOffset = openPathTarget ? 1 : 0;
 
-  // Exact item registry for Base UI, mirroring the rendered CommandItem
-  // values in content and order. With it, the composite list clamps its
-  // index-based highlight when the result count shrinks instead of leaving
-  // the highlight pointing at a row that no longer exists.
+  // Exact item registry so the list clamps its highlight when the result count shrinks instead of pointing at a missing row.
   const itemValues = useMemo(
     () =>
       props.mode === "files"
@@ -378,17 +333,11 @@ function WorkspaceSearchPaletteContent(props: WorkspaceSearchPaletteProps) {
   );
 
   const activeQuery = props.mode === "files" ? fileSearchQuery : snippetSearchQuery;
-  // While the debounce is pending or a fetch is in flight, the previous rows
-  // keep rendering (react-query placeholderData carries them across query-key
-  // changes). Only a settled response may claim "no results" — otherwise every
-  // keystroke would flash the no-results state before data lands.
+  // Previous rows keep rendering while pending; only a settled response may claim no results, or every keystroke would flash it.
   const isSettled = trimmedQuery === debouncedQuery && !activeQuery.isFetching;
   const hasRows = openPathTarget !== null || fileEntries.length > 0 || snippetMatches.length > 0;
 
-  // The server matches file entries against a normalized query (leading @ ./
-  // stripped); highlighting must normalize the same way or rows that matched
-  // server-side render with no emphasis. Content search does not strip
-  // prefixes, so snippet rows highlight the raw trimmed query.
+  // The server matches a normalized query (leading @ ./ stripped), so highlighting must normalize the same way; content search does not strip.
   const highlightQuery =
     props.mode === "files" ? normalizeWorkspaceEntrySearchQuery(debouncedQuery) : debouncedQuery;
 
@@ -418,8 +367,6 @@ function WorkspaceSearchPaletteContent(props: WorkspaceSearchPaletteProps) {
 
   return (
     <Command items={itemValues} mode="none">
-      {/* Hairline only while rows are showing, as a scroll boundary; the
-          empty state reads as one uninterrupted surface. */}
       <div
         className={cn(
           "border-b",
@@ -435,9 +382,7 @@ function WorkspaceSearchPaletteContent(props: WorkspaceSearchPaletteProps) {
         />
       </div>
 
-      {/* Always-mounted polite live region, sibling of the listbox: prompt /
-          no-results / error copy lives here so it is announced and never sits
-          inside role="listbox". */}
+      {/* Always-mounted polite live region, sibling of the listbox, so copy is announced and never sits inside role="listbox". */}
       <CommandStatus>
         {statusMessage ? (
           <div className="text-start">

@@ -1,17 +1,5 @@
-// Pin always-on CSS animations to the document timeline origin so every instance
-// steps in the same frame.
-// Why: Independently mounted stepped spinners otherwise advance at different moments.
-// Aligning their phases reduces separate repaint opportunities on the blurred sidebar.
-// The earlier Chromium probe measured GPU-process CPU, not hardware GPU utilization.
-
 import { useLayoutEffect, type RefObject } from "react";
 
-/**
- * Restart every animation on `element` from the document timeline origin. The animation's
- * period is unchanged, so two instances with the same keyframes and duration are in phase
- * from then on. Safe to call on elements without animations (reduced motion, not yet
- * styled) and in environments without the Web Animations API.
- */
 export function syncAnimationsToTimelineOrigin(element: Element | null): void {
   if (!element || typeof element.getAnimations !== "function") {
     return;

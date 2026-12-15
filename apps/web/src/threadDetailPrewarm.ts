@@ -21,12 +21,6 @@ interface RetainedThreadPrewarmEntry {
 
 export interface ThreadDetailPrewarmController {
   prewarmThreadDetail(threadId: ThreadId): void;
-  /**
-   * A press that is about to open `threadId` (primary pointerdown on its row). Unlike
-   * hover intent, navigation is all but certain, so a thread without cached detail is
-   * subscribed now instead of after the route renders. At most one such cold retain is
-   * held; it is released by the usual timeout if the press never navigates (a drag).
-   */
   prewarmThreadDetailForActivation(threadId: ThreadId): void;
   prewarmThreadDetails(threadIds: readonly ThreadId[]): void;
   dispose(): void;
@@ -58,8 +52,7 @@ function uniqueEligibleThreadIds(
       continue;
     }
     seenThreadIds.add(threadId);
-    // Eligibility filters before the limit: ineligible (cold) threads must not
-    // consume prewarm slots that a cached thread later in the list could use.
+    // Filter eligibility before the limit so cold threads do not consume slots a later cached thread could use.
     if (!isEligible(threadId)) {
       continue;
     }
@@ -77,9 +70,7 @@ export function createThreadDetailPrewarmController(
 ): ThreadDetailPrewarmController {
   const retainThreadDetail =
     options.retainThreadDetailSubscription ?? retainThreadDetailSubscription;
-  // A speculative prewarm subscription is only cheap when it resumes from a
-  // cursor: without cached detail it would open a full-history snapshot stream
-  // and compete with real navigation for the per-client thread-stream budget.
+  // A prewarm is only cheap when it resumes from a cursor; a cold one opens a full-history stream competing with navigation.
   const canPrewarmThreadDetail = options.canPrewarmThreadDetail ?? hasThreadDetailResumeCursor;
   const releaseMs = options.releaseMs ?? THREAD_DETAIL_PREWARM_RELEASE_MS;
   const maxRetainedThreads = options.maxRetainedThreads ?? THREAD_DETAIL_PREWARM_LIMIT;
@@ -112,8 +103,7 @@ export function createThreadDetailPrewarmController(
       retainThread(threadId, existing);
       return;
     }
-    // Cold: one speculative full-snapshot subscription at a time, so a burst of
-    // presses (or presses that turn into drags) cannot fan out snapshot streams.
+    // Hold one speculative cold snapshot subscription at a time so bursts of presses cannot fan out streams.
     if (coldActivationThreadId !== null) releaseThread(coldActivationThreadId);
     retainThread(threadId, undefined, { speculative: true });
     coldActivationThreadId = threadId;
@@ -149,8 +139,6 @@ export function createThreadDetailPrewarmController(
       const nextThreadIds = uniqueEligibleThreadIds(
         threadIds,
         maxRetainedThreads,
-        // Already-retained threads stay eligible: their prewarm retain is live
-        // even if the cursor moved underneath, matching prewarmThreadDetail.
         (threadId) => retainedThreadById.has(threadId) || canPrewarmThreadDetail(threadId),
       );
       const nextThreadIdSet = new Set(nextThreadIds);

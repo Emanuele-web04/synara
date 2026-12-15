@@ -15,14 +15,11 @@ export type { GroupThreadSectionId };
 export interface GroupThreadSectionSpec {
   readonly id: GroupThreadSectionId;
   readonly label: string;
-  /** Fallback glyph when a row has no more specific status dot (e.g. error/dead states). */
   readonly dotClass: string;
   readonly pulse: boolean;
-  /** "Resolved" starts collapsed — it is history, not attention. */
   readonly defaultOpen: boolean;
 }
 
-/** Display order mirrors Claude's Overview pane: attention first, history last. */
 export const GROUP_THREAD_SECTIONS: readonly GroupThreadSectionSpec[] = [
   {
     id: "waiting",
@@ -61,20 +58,10 @@ export const GROUP_THREAD_SECTIONS: readonly GroupThreadSectionSpec[] = [
   },
 ];
 
-// The bucket derivation lives in @synara/shared so the web panel and the
-// server's `synara_project_list_threads` tool report the same state; this
-// alias keeps the needs-attention call sites on the group-thread vocabulary.
 export const groupThreadNeedsAttention: (thread: GroupThreadStateThread) => boolean =
   sharedGroupThreadNeedsAttention;
 export { resolveGroupThreadState };
 
-/**
- * Group membership: threads started inside the group folder plus threads the group
- * started elsewhere — surfaced via the group's task `assignedThreadId`s and its
- * thread index — minus the coordinator conversation itself, which the panel already
- * shows as its own row. `sidebarThreadSummaryById` covers every orchestration thread
- * the client knows, so linked-repo threads join through `memberThreadIds`.
- */
 export function collectGroupThreadSummaries(input: {
   readonly threads: readonly SidebarThreadSummary[];
   readonly groupProjectId: ProjectId;
@@ -90,14 +77,10 @@ export function collectGroupThreadSummaries(input: {
 
 export interface GroupThreadRow {
   readonly thread: SidebarThreadSummary;
-  /** The group task this thread executes, when the task index points at it. */
   readonly task: ProjectTask | null;
   readonly state: GroupThreadSectionId;
-  /** The thread's PR when `useThreadPullRequests` resolved one — drives the row pill. */
   readonly pullRequest: ThreadPullRequest;
-  /** Repo/project label — only set when the thread lives outside the group folder. */
   readonly projectName: string | null;
-  /** First non-empty line of the task description, when the row has one. */
   readonly taskLine: string | null;
 }
 
@@ -148,10 +131,6 @@ export function buildGroupThreadRows(input: {
   return rows;
 }
 
-/**
- * Newest-first within each section (updatedAt desc) so the freshest thread surfaces
- * on top, matching the sidebar's recency ordering.
- */
 export function partitionGroupThreadRows(
   rows: readonly GroupThreadRow[],
 ): ReadonlyMap<GroupThreadSectionId, GroupThreadRow[]> {
@@ -176,7 +155,6 @@ export interface GroupPullRequestRow {
   readonly projectName: string | null;
 }
 
-/** Open PRs first, then newest activity, so actionable reviews lead the list. */
 export function collectGroupPullRequestRows(input: {
   readonly threads: readonly SidebarThreadSummary[];
   readonly pullRequests: ReadonlyMap<ThreadId, ThreadPullRequest>;
@@ -229,11 +207,6 @@ export function collectGroupAutomations(input: {
 export interface GroupNeedsAttentionGroup {
   readonly projectId: ProjectId;
   readonly coordinatorThreadId?: ThreadId | null;
-  /**
-   * Extra member threads (task `assignedThreadId`s + index ids) when known. The
-   * selector only consults ids present in `sidebarThreadSummaryById`, so callers
-   * that don't have the group's agent data loaded simply omit it.
-   */
   readonly memberThreadIds?: ReadonlySet<ThreadId>;
   readonly needsYouThreadIds?: ReadonlySet<ThreadId>;
 }
@@ -249,8 +222,6 @@ function memberNeedsAttention(summary: SidebarThreadSummary, group: GroupNeedsAt
   );
 }
 
-// Streaming transcript deltas update the store far more often than the shell.
-// Count each thread once and reuse the result until the summaries change.
 export function createGroupAttentionCountSelector(group: GroupNeedsAttentionGroup | undefined) {
   let previous: AppState["sidebarThreadSummaryById"] | undefined;
   let count = 0;
@@ -268,13 +239,6 @@ export function createGroupAttentionCountSelector(group: GroupNeedsAttentionGrou
 
 const EMPTY_ATTENTION_SET: ReadonlySet<ProjectId> = new Set();
 
-/**
- * One store subscription that answers "which of these groups have a thread Waiting
- * on you" for every group row at once — the sidebar surface and the chat-header
- * toggle share it so the dot is computed in exactly one place. Returns a stable Set
- * reference unless the membership actually changes (the sidebar summary record is
- * the only input; callers memoize `groups` separately).
- */
 export function createGroupNeedsAttentionSelector(input: {
   readonly groups: ReadonlyMap<ProjectId, GroupNeedsAttentionGroup>;
 }): (state: AppState) => ReadonlySet<ProjectId> {

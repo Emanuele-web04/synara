@@ -1,9 +1,3 @@
-// The pictures of a mate's reply as small previews under its bubble (replyImages.ts takes
-// them out of the words), each with its label under it, opening in the chat's image
-// viewer. A local file loads as the chat's own Markdown images do (GeneratedMarkdownImage:
-// the authorized preview route, its grant, Expand and Download); a remote image as the
-// chat's <img>. A picture that cannot load gives back the reply's link instead.
-
 import type { ThreadId } from "@synara/contracts";
 import { memo, useState } from "react";
 
@@ -15,10 +9,8 @@ import { GeneratedMarkdownImage } from "../../chat/GeneratedMarkdownImage";
 import { ChatText } from "./ChatText";
 import type { ReplyImage } from "./replyImages";
 
-/** The reply's own link to a picture, in Markdown, drawn by the chat when the picture fails. */
 function linkMarkdown(image: ReplyImage): string {
   const label = image.label.replace(/[\\[\]*_`]/g, "\\$&");
-  // The destination is already decoded. Encode delimiters before Markdown parses the fallback.
   if (/[\r\n]/.test(image.src)) return label;
   const destination = image.src
     .replaceAll("&", "&amp;")
@@ -120,7 +112,6 @@ export const ReplyImageRow = memo(function ReplyImageRow({
           ) : (
             <PlainImage image={image} threadId={threadId} onExpandImage={onExpandImage} />
           )}
-          {/* Hidden by thread.css after a fallback, whose link already says it. */}
           <span className="reply-image__label text-ui-xs text-muted-foreground" aria-hidden>
             {image.label}
           </span>

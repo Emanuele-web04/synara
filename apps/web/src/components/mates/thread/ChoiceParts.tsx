@@ -28,8 +28,6 @@ export interface ChoiceRow {
   readonly danger?: boolean;
   readonly primary?: boolean;
   readonly picked?: boolean;
-  /** Its letter where the rows show only the pick (its place among the answers offered); null
-   * for an answer that had none (a dismiss): a check instead. */
   readonly letter?: string | null;
 }
 
@@ -77,7 +75,6 @@ export function ChoiceRows({
   );
 }
 
-/** Answer buttons side by side: primary only when the answer is, a danger one red. */
 export function Pair({
   buttons,
   disabled,

@@ -78,16 +78,10 @@ function statusPill(status: ServerProviderUsageSnapshot["status"]): StatusPill |
   }
 }
 
-/**
- * The account a usage card names under the agent: another account by its name; the
- * default account only by a name the user gave it, else "Default account" once the
- * snapshot names its instance. Shared by the Usage page and an account's detail view.
- */
 export function providerUsageAccountLabel(
   snapshot: Pick<ServerProviderUsageSnapshot, "provider" | "instanceId">,
   account: {
     readonly label: string | undefined;
-    /** The name the user saved for it, if any. */
     readonly customName: string | undefined;
   },
   translate: typeof t = t,
@@ -219,16 +213,11 @@ export function ProviderUsageSettingsPanel() {
   const refreshMutation = useMutation({
     mutationFn: () => fetchAllProviderUsage({ forceRefresh: true }),
     onSuccess: (data) => {
-      // The batch owns account membership. Keeping omitted previous snapshots
-      // would restore accounts that were removed or disabled since the last fetch.
       setProviderUsageQueryData(queryClient, data);
     },
   });
 
-  // Use the live payload only. Inventing error placeholders for omitted providers
-  // would count as "connected" and hide unsigned cards.
-  // Loaded settings remove stale cached accounts immediately while a fresh
-  // batch is still in flight. Keep cached usage visible until settings arrive.
+  // Use the live payload only: invented error placeholders for omitted providers would count as connected and hide unsigned cards.
   const activeSnapshots = serverSettingsQuery.data
     ? (usageQuery.data ?? []).filter((snapshot) => {
         const instance = providerInstances.get(snapshot.instanceId ?? snapshot.provider);
@@ -349,7 +338,6 @@ export function ProviderUsageSettingsPanel() {
 
   return (
     <>
-      {/* Presentation preferences belong to the controlling app, not the selected host. */}
       {!readWorkspaceFrame() ? appUsageSettings : null}
       <SettingsSectionShell
         title="settings:providerUsage"

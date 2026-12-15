@@ -20,7 +20,6 @@ type PendingProjectSpaceMove = {
 };
 const pendingProjectSpaceMoves = new Map<ProjectId, PendingProjectSpaceMove>();
 
-// Receipts precede shell pushes; keep only unconfirmed membership, not a second project store.
 async function trackProjectSpaceMove(
   projectIds: readonly ProjectId[],
   spaceId: SpaceId | null,
@@ -43,7 +42,6 @@ async function trackProjectSpaceMove(
   }
 }
 
-/** Refresh only when a local Space move could make a close-action fallback read stale membership. */
 export async function reconcilePendingProjectSpaceMoves(): Promise<boolean> {
   const moves = [...pendingProjectSpaceMoves];
   if (moves.length === 0) return true;
@@ -65,7 +63,6 @@ export async function reconcilePendingProjectSpaceMoves(): Promise<boolean> {
       );
       if (!(await requestShellSnapshotRefresh(minSequence))) return false;
     } catch {
-      // The close succeeded; keep its route rather than select a chat using stale membership.
       return false;
     }
   }
@@ -77,13 +74,6 @@ export async function reconcilePendingProjectSpaceMoves(): Promise<boolean> {
   return pendingProjectSpaceMoves.size === 0;
 }
 
-/**
- * Spaces organize ordinary projects only: the Chats and Groups containers are reachable
- * from every Space and so belong to none. This is the membership rule the whole feature
- * turns on — the sidebar list, the tab activity dots, the pickers, and the shortcut
- * targets all have to agree on it, so it lives here rather than being spelled out again
- * at each call site.
- */
 export function isOrdinarySpaceProject(
   project: Project | null | undefined,
   paths: ServerWorkspacePaths,
@@ -112,10 +102,7 @@ export async function createSpace(input: {
   return { spaceId, sequence: receipt.sequence };
 }
 
-/**
- * Fields left undefined are not sent, so an icon-only edit cannot collide with a
- * concurrent rename from another window (and vice versa).
- */
+/** Undefined fields are not sent, so an icon-only edit cannot collide with a concurrent rename from another window. */
 export async function updateSpace(input: {
   api: NativeApi;
   spaceId: SpaceId;
@@ -169,14 +156,6 @@ export async function moveProjectToSpace(input: {
   );
 }
 
-/**
- * Files projects into a space as one atomic command per chunk (the command payload is
- * capped, so oversized selections split). A chunk either fully applies or fully fails;
- * on the first failure the remaining chunks are not attempted and everything not yet
- * processed is reported back for retry. The server may skip projects that are already
- * settled (assigned to the target or deleted), so a successful chunk must not be used
- * to infer an exact count of projects whose assignment changed.
- */
 export async function moveProjectsToSpace(input: {
   api: NativeApi;
   projectIds: ReadonlyArray<ProjectId>;
@@ -201,16 +180,13 @@ export async function moveProjectsToSpace(input: {
       );
     } catch {
       const remainingProjectIds = input.projectIds.slice(offset);
-      // A transport error can race a committed command. Re-read the authoritative shell
-      // before offering a retry so we do not report projects that already reached the target.
+      // A transport error can race a committed command; re-read the shell before offering a retry.
       try {
         const snapshot = await input.api.orchestration.getShellSnapshot();
         const projectById = new Map(snapshot.projects.map((project) => [project.id, project]));
         return {
           failedProjectIds: remainingProjectIds.filter((projectId) => {
             const project = projectById.get(projectId);
-            // Missing shell rows were deleted concurrently and are settled just like rows
-            // already assigned to the target; neither should be offered for a doomed retry.
             return project !== undefined && project.spaceId !== input.spaceId;
           }),
         };

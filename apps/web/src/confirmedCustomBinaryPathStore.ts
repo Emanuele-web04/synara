@@ -30,8 +30,7 @@ export function loadConfirmedCustomBinaryPaths(): Partial<Record<ProviderInstanc
   if (!isPlainObject(parsed)) {
     return {};
   }
-  // Validating keys against the provider-instance id schema also blocks prototype
-  // pollution (e.g. "__proto__") from untrusted persisted input.
+  // Validating keys against the instance id schema also blocks prototype pollution (e.g. __proto__) from untrusted persisted input.
   const result: Partial<Record<ProviderInstanceId, string>> = {};
   for (const [key, value] of Object.entries(parsed)) {
     if (!isProviderInstanceId(key) || typeof value !== "string") {
@@ -53,7 +52,5 @@ export function saveConfirmedCustomBinaryPaths(
   }
   try {
     executionStorage.setItem(STORAGE_KEY, JSON.stringify(paths));
-  } catch {
-    // Best-effort persistence; ignore quota/availability errors.
-  }
+  } catch {}
 }

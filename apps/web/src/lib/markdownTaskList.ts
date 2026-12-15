@@ -1,11 +1,5 @@
 const TASK_MARKER_PATTERN = /^((?:\s*>)*\s*(?:[-*+]|\d+[.)])\s+\[)[ xX](\])/;
 
-/**
- * Returns `contents` with the task marker on `sourceLine` (1-based) set to
- * `checked`, or null when that line does not start a task item (stale line
- * number, file edited meanwhile) so callers skip the write instead of
- * corrupting the file.
- */
 export function toggleMarkdownTaskMarker(
   contents: string,
   sourceLine: number,

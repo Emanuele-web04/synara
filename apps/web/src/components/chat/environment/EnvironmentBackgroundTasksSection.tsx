@@ -19,7 +19,6 @@ export function EnvironmentBackgroundTasksSection({
 }) {
   const { t } = useTranslation();
 
-  // No background tasks yet: hide the whole section instead of an empty row.
   if (tasks.length === 0) {
     return null;
   }

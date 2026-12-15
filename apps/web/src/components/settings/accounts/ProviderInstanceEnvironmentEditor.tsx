@@ -20,8 +20,6 @@ function isRedactedVariable(variable: ProviderInstanceEnvironmentVariable): bool
   return variable.sensitive === true && variable.valueRedacted === true;
 }
 
-// Rows are keyed by variable name, so a committed rename remounts the row. Commit
-// names only on blur/Enter (never on a typing debounce) to keep focus stable.
 function EnvVariableNameInput({
   id,
   name,
@@ -121,8 +119,7 @@ export function ProviderInstanceEnvironmentEditor({
               id={`provider-instance-${instanceId}-env-${index}-name`}
               disabled={redacted}
               name={entry.name}
-              // The server stores redacted secrets by name and cannot move them
-              // to a new key, so renaming a saved secret would silently drop it.
+              // The server stores redacted secrets by name and cannot move them to a new key, so renaming a saved secret would drop it.
               onCommit={(nextName) => {
                 const trimmed = nextName.trim();
                 if (
@@ -150,7 +147,6 @@ export function ProviderInstanceEnvironmentEditor({
               value={redacted ? "" : (entry.value ?? "")}
               onCommit={(nextValue) => {
                 if (redacted && nextValue.length === 0) {
-                  // Keep the stored secret when the redacted field is left untouched.
                   return;
                 }
                 const { valueRedacted: _valueRedacted, ...rest } = entry;

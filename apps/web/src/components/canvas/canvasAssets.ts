@@ -12,7 +12,6 @@ import {
 } from "~/lib/designCanvas";
 import { ensureNativeApi } from "~/nativeApi";
 
-/** Base64 bytes by SHA-256. Content-addressed, so an entry never goes stale. */
 const loaded = new Map<string, { data: Promise<string>; bytes: number }>();
 const MAX_CACHED_BYTES = 64 * 1024 * 1024;
 
@@ -29,7 +28,6 @@ function evict() {
 export function loadCanvasAsset(workId: string, asset: CanvasAsset): Promise<LoadedCanvasAsset> {
   let entry = loaded.get(asset.sha256);
   if (entry) {
-    // Most recently used last, so eviction drops the oldest.
     loaded.delete(asset.sha256);
   } else {
     const data = ensureNativeApi()
@@ -49,7 +47,6 @@ export function loadCanvasAsset(workId: string, asset: CanvasAsset): Promise<Loa
   return entry.data.then((data) => ({ ...asset, data }));
 }
 
-/** Every asset that could be loaded; a missing one renders as absent, as before. */
 export async function loadCanvasAssets(
   workId: string,
   assets: readonly CanvasAsset[] | undefined,
@@ -76,7 +73,6 @@ export function useCanvasAssetUrls(workId: string, assets: readonly CanvasAsset[
         next.set(asset.id, acquireAssetUrl(asset));
         acquired.push(asset);
       }
-      // An unchanged set keeps the resolver, so frames are not rewritten for nothing.
       setUrls((current) =>
         current.size === next.size && [...next].every(([id, url]) => current.get(id) === url)
           ? current
@@ -100,19 +96,13 @@ export function useCanvasFonts(workId: string, assets: readonly CanvasAsset[] | 
       if (!isDesignFontRegistered(asset, family))
         void loadCanvasAsset(workId, asset).then(
           (loaded) => registerDesignFont(loaded, family),
-          () => {
-            /* A font that cannot load falls back to the next family in the stack. */
-          },
+          () => {},
         );
     }
   }, [assets, fonts, workId]);
   return fonts;
 }
 
-/**
- * What a thumbnail outside the editor (a chat turn card) needs to draw a work's frames as the
- * canvas does: its fonts registered and named, its images as URLs.
- */
 export function useCanvasPreviewContext(
   workId: string,
   assets: readonly CanvasAsset[] | undefined,

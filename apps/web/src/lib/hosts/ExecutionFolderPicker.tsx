@@ -50,7 +50,6 @@ export function ExecutionFolderPicker({
   const pathRevision = useRef(0);
   const [requested, setRequested] = useState<FilesystemBrowseInput>({ partialPath: "~/" });
   const [listing, setListing] = useState<FilesystemBrowseResult | null>(null);
-  // A failed folder returns to the last readable one so Up and its folders stay usable.
   const lastListing = useRef<FilesystemBrowseResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -61,7 +60,6 @@ export function ExecutionFolderPicker({
         if (cancelled) return;
         lastListing.current = result;
         setListing(result);
-        // A slow listing must not overwrite a path the user has started typing.
         if (pathRevision.current === revision) setPath(result.parentPath);
       },
       (cause: unknown) => {
@@ -95,8 +93,6 @@ export function ExecutionFolderPicker({
         : absolutePath + preferredPathSeparator(absolutePath),
     });
   const cwd = listing?.parentPath ?? requested.cwd ?? "~/";
-  // A final slash requests the directory itself, not a list of prefix matches. The host
-  // interprets the typed path (including any backslashes) using its own path rules.
   const openTypedFolder = () =>
     requestFolder(folderBrowseInput(path.endsWith("/") ? path : path + "/", cwd));
   return (

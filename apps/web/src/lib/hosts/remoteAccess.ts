@@ -37,10 +37,7 @@ export function remoteDeviceKind(label: string): RemoteDeviceKind {
   return "computer";
 }
 
-/**
- * Secondary text for a trusted device. `lastConnectedAt` is optional on older
- * hosts: absent falls back to when it was added, null means it never connected.
- */
+/** lastConnectedAt is optional on older hosts: absent falls back to when it was added, null means it never connected. */
 export function trustedDeviceActivityLabel(device: RemoteTrustedDevice): string {
   if (device.lastConnectedAt === undefined) return `Added ${agoLabel(device.approvedAt)}`;
   if (device.lastConnectedAt === null) return "Never connected";

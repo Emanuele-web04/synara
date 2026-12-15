@@ -3,11 +3,6 @@ import type { CSSProperties, ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
 
-/**
- * A titled group inside the visual's panel: the panel draws the edges and the
- * hairlines between groups, so a group is only its heading row and content.
- * `card` draws a bordered card instead, for options shown side by side.
- */
 export function InlineVisualSurface({
   title,
   aside,

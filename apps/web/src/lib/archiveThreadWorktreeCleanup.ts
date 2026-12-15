@@ -8,12 +8,7 @@ import { formatWorktreePathForDisplay } from "../worktreeCleanup";
 
 export type ArchiveWorktreeCleanupOutcome = "removed" | "kept" | "skipped";
 
-/**
- * Call only after the archive command was accepted. Removes the archived thread's worktree
- * when the "Delete worktree on archive" setting is on and no other thread uses it. The
- * removal is never forced, so a worktree with uncommitted changes survives, and nothing
- * here throws: the archive already succeeded and must not be reported as failed.
- */
+/** Removal is never forced, so a worktree with uncommitted changes survives, and nothing throws: the archive already succeeded. */
 export async function releaseOrphanedWorktreeAfterArchive(input: {
   readonly threadId: ThreadId;
   readonly archiveSequence: number;

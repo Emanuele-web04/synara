@@ -30,19 +30,12 @@ type CanvasEditorState = {
   tool: CanvasTool;
   setSelection: (workId: string, pageId: string, items: readonly CanvasSelectionItem[]) => void;
   setTool: (tool: CanvasTool) => void;
-  /** Chats that should not show the chip for this exact selection (the user removed it). */
   dismissedChip: Readonly<Record<string, string>>;
   dismissChip: (threadId: ThreadId, signature: string) => void;
-  /** A layer the layers panel points at; the canvas outlines it like a hover. */
   panelHover: CanvasSelectionItem | null;
   setPanelHover: (item: CanvasSelectionItem | null) => void;
-  /**
-   * The layer or frame the pointer is over on the canvas; its layers panel row takes the row
-   * hover. Each row subscribes to whether it is the one, so a change renders two rows at most.
-   */
   canvasHover: CanvasSelectionItem | null;
   setCanvasHover: (item: CanvasSelectionItem | null) => void;
-  /** `.` / ⌘\\: the canvas alone, without its panels and tools. */
   uiHidden: boolean;
   toggleUi: () => void;
   commentsHidden: boolean;
@@ -121,11 +114,9 @@ export type CanvasAgentActivityKind = NonNullable<ActivityEvent["kind"]>;
 export type CanvasLayerActivity = {
   threadId: ThreadId;
   kind: CanvasAgentActivityKind;
-  /** When this client received it (ms), so a reveal can start from the arrival. */
   at: number;
   expiresAt: number;
 };
-/** The `layers` key for activity on a frame as a whole (layer IDs are never empty). */
 export const FRAME_ACTIVITY_KEY = "";
 type ActivityState = {
   frames: Readonly<Record<string, Readonly<Record<string, Activity>>>>;
@@ -149,11 +140,6 @@ const live = <A extends { expiresAt: number; threadId: ThreadId }>(
     ),
   );
 
-/**
- * Ephemeral agent activity, fed by the canvas event stream: which frames show the "agent
- * working" outline, and what an agent last read, wrote, edited or deleted per layer. An
- * `ended` event (the agent's turn is over) drops that thread's activity on the page.
- */
 export const useCanvasActivityStore = create<ActivityState>((set) => ({
   frames: {},
   layers: {},
@@ -162,7 +148,6 @@ export const useCanvasActivityStore = create<ActivityState>((set) => ({
       const key = frameKey(event.workId, event.pageId);
       const now = Date.now();
       const ended = event.ended ? event.threadId : null;
-      // Expired entries go whenever the page changes, so the store stays small.
       const previous = state.frames[key];
       const page: Record<string, Activity> = live(previous, now, ended);
       const pageLayers: Record<string, Record<string, CanvasLayerActivity>> = {};
@@ -173,7 +158,6 @@ export const useCanvasActivityStore = create<ActivityState>((set) => ({
       if (!ended) {
         const expiresAt = Date.parse(event.expiresAt);
         const kind = event.kind ?? "write";
-        // Reads never light the outline; it stays what it always showed: writes.
         if (kind !== "read")
           for (const frameId of event.frameIds)
             page[frameId] = { threadId: event.threadId, expiresAt };
@@ -185,7 +169,6 @@ export const useCanvasActivityStore = create<ActivityState>((set) => ({
           pageLayers[frameId] = frame;
         }
       }
-      // A read that changes no outline keeps the frames object, so the canvas does not re-render.
       const outlineUnchanged =
         previous !== undefined &&
         (ended !== null || event.kind === "read") &&
@@ -199,15 +182,8 @@ export const useCanvasActivityStore = create<ActivityState>((set) => ({
 
 export type CanvasPaneOpenRequest = { threadId: ThreadId; workId: string; pageId: string };
 
-/** Per thread, the works whose pane was already asked for during that thread's current turn. */
 export type CanvasPaneSurfaced = Readonly<Record<string, readonly string[]>>;
 
-/**
- * Whether an activity event asks for the canvas pane beside its chat. Like the device pane, it
- * is asked for once: the first write, edit or delete on a work in a turn surfaces it, and nothing
- * more that turn does, so a pane the user closes stays closed until the next turn. Reads never
- * ask. The `ended` event of a turn starts the count again for that chat.
- */
 export function canvasPaneRequestFor(
   event: ActivityEvent,
   surfaced: CanvasPaneSurfaced,
@@ -228,10 +204,8 @@ export function canvasPaneRequestFor(
 
 type CanvasPaneRequestState = {
   surfaced: CanvasPaneSurfaced;
-  /** Requests no chat surface has taken yet; one per chat and work, the latest page kept. */
   pending: readonly CanvasPaneOpenRequest[];
   noteActivity: (event: ActivityEvent) => void;
-  /** Hands the pending requests over, once: remounting or closing a pane never replays them. */
   take: () => CanvasPaneOpenRequest[];
 };
 
@@ -300,10 +274,6 @@ export function useActiveAgentFrames(workId: string, pageId: string | undefined)
   );
 }
 
-/**
- * Pages of a work with a live agent outline on any frame (the page lists, the page switcher, the
- * dock tab and the library show an indicator for them); re-evaluates as the outlines expire.
- */
 export function useActiveAgentPages(workId: string): ReadonlySet<string> {
   const frames = useCanvasActivityStore((state) => state.frames);
   const [now, setNow] = useState(() => Date.now());

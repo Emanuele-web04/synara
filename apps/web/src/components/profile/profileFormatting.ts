@@ -32,7 +32,6 @@ export function formatHourLabel(hour: number): string {
   return hourLabel(hour);
 }
 
-// Day words follow the UI language while callers may choose a regional number format.
 export function formatDays(value: number, locale = getFormatLocale()): string {
   return t(value === 1 ? "common:day" : "common:days", {
     amount: number(value, locale),

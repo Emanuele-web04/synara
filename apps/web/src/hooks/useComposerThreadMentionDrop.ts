@@ -9,7 +9,6 @@ import {
   THREAD_MENTION_DROPZONE_ATTRIBUTE,
 } from "~/lib/threadDrag";
 
-// A chat cannot mention itself, so its own row must not light the composer up.
 export function canDropThreadMention(input: {
   readonly disabled: boolean;
   readonly currentThreadId: ThreadId | null;
@@ -64,7 +63,6 @@ export function useComposerThreadMentionDrop(input: {
     onDropThread(payload.threadId);
   };
 
-  // Adjusted during render (not in an effect) so a disabled composer never paints the hover.
   if (disabled && isThreadDragOverComposer) setIsThreadDragOverComposer(false);
 
   return {

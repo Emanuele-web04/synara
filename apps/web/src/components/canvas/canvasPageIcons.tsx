@@ -20,10 +20,6 @@ import {
   type LucideIcon,
 } from "~/lib/icons";
 
-/**
- * The glyph for each stored page icon key. The keys are what pages keep, so they never change;
- * only the glyph each one draws does.
- */
 const GLYPHS: Record<CanvasPageIcon, LucideIcon> = {
   pen: PencilLineIcon,
   bezier: VectorIcon,
@@ -60,10 +56,6 @@ const LABEL_KEYS: Record<CanvasPageIcon, string> = {
   archive: "workspace:canvasPageIconArchive",
 };
 
-/**
- * The icons the Page icon menu offers, in order, with their label key and their glyph as SVG
- * markup (native menus cannot draw React components; see nativeMenuIcons).
- */
 export const CANVAS_PAGE_ICON_OPTIONS = CANVAS_PAGE_ICONS.map((icon) => {
   const Glyph = GLYPHS[icon];
   let cachedMenuIcon: string | undefined;

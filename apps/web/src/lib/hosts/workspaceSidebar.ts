@@ -87,7 +87,6 @@ export function remoteSidebarProjects(
     return (session.summary?.projects ?? []).flatMap((project) => {
       const threads = threadsByProject.get(project.id) ?? [];
       const key = checkoutKey({ environmentId, projectId: project.id });
-      // Keep explicitly assigned projects even after their last chat closes.
       if (
         project.section !== section ||
         project.kind === "chat" ||
@@ -200,7 +199,6 @@ export function mergeSidebarChats(input: {
       session,
     );
   }
-  // Sort qualified rows together without merging equal thread IDs from different computers.
   return sortThreadsForSidebar(
     entries.map((entry) => ({ ...entry.thread, entry })),
     input.sortOrder,
@@ -208,7 +206,6 @@ export function mergeSidebarChats(input: {
   ).map(({ entry }) => entry);
 }
 
-/** Activity presentation uses scoped keys; mutations still belong to the original runtime. */
 export function workspaceActivityRows(sessions: readonly WorkspaceSession[]) {
   const projectById = new Map<ProjectId, Project>();
   const remoteById = new Map<ThreadId, WorkspaceThreadEntry>();

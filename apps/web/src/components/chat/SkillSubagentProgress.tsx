@@ -16,7 +16,6 @@ const NO_CHILD = {
   activities: [] as ReturnType<typeof selectThreadActivities>,
 };
 
-// Only a running Skill row needs to listen to the streaming store.
 export function SkillSubagentProgress({
   workEntry,
   threadId,
@@ -58,7 +57,6 @@ function RunningSkillSubagentProgress({
       const child = state.threadShellById?.[childThreadId];
       if (!child || child.parentThreadId !== rootThreadId) return NO_CHILD;
 
-      // Ingestion can fall back to the root before it learns a nested launcher.
       if (
         child.sourceThreadId &&
         child.sourceThreadId !== rootThreadId &&
@@ -70,7 +68,6 @@ function RunningSkillSubagentProgress({
     }),
   );
 
-  // Inline Skills never materialize a child and do not need a detail lease.
   useEffect(() => {
     if (!childThreadId) return;
     return retainThreadDetailSubscription(childThreadId);

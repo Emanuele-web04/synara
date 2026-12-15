@@ -1,9 +1,3 @@
-// Colour spaces behind the canvas colour picker: sRGB transfer, OKLab/OKLCH, HSL,
-// HSV and OKHSV (the perceptual hue picker), wide-gamut parsing for the Clipped badge,
-// and the picker's text formats. Pure functions, no DOM.
-// Notes: OKLab and OKHSV follow Björn Ottosson's published definitions (public math, MIT
-// reference).
-
 import {
   linearToOklab,
   linearToSrgb as fromLinear,
@@ -114,10 +108,7 @@ function findCusp(a: number, b: number): { l: number; c: number } {
   return { l, c: l * saturation };
 }
 
-/**
- * OKHSV at one hue as a function of saturation and value. The gamut cusp depends on the hue
- * only, so drawing the picker's area computes it once instead of once per pixel.
- */
+/** The gamut cusp depends on the hue only, so it is computed once instead of once per pixel. */
 export function okhsvSampler(hue: number): (s: number, v: number) => LinearRgb {
   const a = Math.cos((hue * Math.PI) / 180);
   const b = Math.sin((hue * Math.PI) / 180);
@@ -149,7 +140,6 @@ export function okhsvToLinear({ h, s, v }: Hsv): LinearRgb {
   return okhsvSampler(h)(s, v);
 }
 
-/** sRGB to OKHSV. Greys keep `hue` (the picker's current hue), as they have none. */
 export function rgbaToOkhsv(color: Rgba, hue = 0): Hsv {
   const lab = linearToOklab(rgbaToLinear(color));
   const c = Math.hypot(lab.a, lab.b);
@@ -202,7 +192,6 @@ function multiply(matrix: readonly (readonly number[])[], [x, y, z]: readonly nu
   return matrix.map((row) => row[0]! * x! + row[1]! * y! + row[2]! * z!);
 }
 
-/** A CSS number or percentage, with `percent` as 100%; null for anything else. */
 function amount(token: string | undefined, percent: number): number | null {
   if (token === undefined) return null;
   if (token === "none") return 0;
@@ -214,10 +203,6 @@ function amount(token: string | undefined, percent: number): number | null {
   return Number.isFinite(value) ? value : null;
 }
 
-/**
- * A colour in a space wider than 8-bit sRGB (oklch, oklab, display-p3, srgb with values out of
- * range) as linear sRGB, which may fall outside [0, 1]; null for other syntax.
- */
 export function parseWideColor(text: string): { linear: LinearRgb; alpha: number } | null {
   const value = text.trim().toLowerCase();
   const fn = /^(oklch|oklab|color)\(\s*([^)]*)\)$/.exec(value);
@@ -249,10 +234,7 @@ export function parseWideColor(text: string): { linear: LinearRgb; alpha: number
   return null;
 }
 
-/**
- * Whether a colour lies outside sRGB beyond rounding: OKLCH written with three decimals can
- * miss the gamut edge by a few thousandths, which no 8-bit channel would show.
- */
+/** OKLCH written with three decimals can miss the gamut edge by a few thousandths, which no 8-bit channel would show. */
 export function isOutOfSrgb({ r, g, b }: LinearRgb): boolean {
   const epsilon = 0.002;
   return [r, g, b].some((value) => value < -epsilon || value > 1 + epsilon);
@@ -295,10 +277,6 @@ export function colorChannels(color: Rgba): Record<"oklch" | "hsl" | "rgb", stri
   };
 }
 
-/**
- * Nudges the number under the caret in a colour text (arrow keys in the picker's field). The
- * step is 1, or 0.01 for numbers below 1 with decimals (OKLCH lightness and chroma).
- */
 export function nudgeNumberAt(
   text: string,
   caret: number,

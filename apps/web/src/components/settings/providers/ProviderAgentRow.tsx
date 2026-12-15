@@ -47,14 +47,8 @@ import {
 import { ProviderUpdateAction } from "./ProviderUpdateAction";
 import { formatProviderVersion, providerUpdateStatusLabel } from "./providerUpdateLabels";
 
-/** Agents whose row offers sign-in, or the installer while the CLI is missing. */
 const ROW_SETUP_ACTION_PROVIDERS: ReadonlySet<ProviderKind> = new Set(["antigravity"]);
 
-/**
- * What the default account still needs before the agent can run: its CLI, or a sign-in.
- * A login the probe could not confirm (agy timed out or failed to list models) offers
- * Sign in too, since signing in again is the one fix Settings can start.
- */
 function rowSetupAction(
   status: ServerProviderStatus | undefined,
   reconciled: boolean,
@@ -71,11 +65,6 @@ function isProviderPickerProviderEnabled(
   return providerStatus?.available === true && !isHidden;
 }
 
-/**
- * One enabled agent in the Agents list: a drag-sortable row with its setup and CLI
- * version status, the enable switch, and a disclosure holding the picker switch, docs,
- * update details, provider-wide CLI fields, and the link to its accounts.
- */
 export function ProviderAgentRow(props: {
   option: ProviderVisibilityOption;
   config: ProviderInstallSettings | undefined;
@@ -87,7 +76,6 @@ export function ProviderAgentRow(props: {
     "providers" | "providerInstances" | "enableProviderUpdateChecks"
   > | null;
   setupStatus: ServerProviderStatus | undefined;
-  /** The default instance's status; drives the CLI version and updates. */
   providerStatus: ServerProviderStatus | undefined;
   statusReconciled: boolean;
   enablementDisabled: boolean;
@@ -149,8 +137,6 @@ export function ProviderAgentRow(props: {
     ? shouldPromptProviderUpdate(props.providerStatus) &&
       (showProviderUpdateStatus || updateAdvisory?.status === "unknown")
     : false;
-  // Self-updating CLIs never report a latest version, so the update stays available
-  // inside the panel rather than as a header badge that can never be satisfied.
   const showSelfManagedUpdate = props.providerStatus
     ? shouldOfferProviderUpdateAction(props.providerStatus) &&
       !isProviderLatestVersionKnowable(props.providerStatus)
@@ -274,8 +260,6 @@ export function ProviderAgentRow(props: {
 
         <CollapsiblePanel>
           <div className="mt-2.5 space-y-3 border-t border-border pt-3">
-            {/* A div, not a label: a wrapping label would give the switch its
-                text as the accessible name instead of the provider-specific one. */}
             <div className="flex items-center justify-between gap-3">
               <span className="min-w-0 text-ui leading-snug font-medium text-foreground">
                 {t("settings:providers_showInModelPicker")}

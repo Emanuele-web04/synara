@@ -36,7 +36,6 @@ import { ShortcutRecorderDialog, type ShortcutRecorderTarget } from "./ShortcutR
 import { useTranslation } from "~/i18n";
 import { settleAfter } from "~/lib/settle";
 
-// Stable empty reference while the server config query is still loading.
 const EMPTY_KEYBINDINGS: ResolvedKeybindingsConfig = [];
 
 function useShortcutEditor() {
@@ -54,15 +53,11 @@ function useShortcutEditor() {
     if (edits.length === 0) return true;
     try {
       const result = await ensureNativeApi().server.editKeybindings({ edits });
-      // Issues arrive with the config update that follows the write; the edit reply
-      // does not carry them.
       queryClient.setQueryData(serverQueryKeys.config(), (current: ServerConfig | undefined) =>
         current ? { ...current, keybindings: result.keybindings } : current,
       );
       return true;
     } catch (error) {
-      // The server refuses edits made from bindings that changed in the meantime; load
-      // the current ones so the list and an open dialog show what is really there.
       void queryClient.invalidateQueries({ queryKey: serverQueryKeys.config() });
       toastManager.add({
         type: "error",
@@ -246,8 +241,6 @@ function ShortcutRow({
     <div
       className={cn(
         SETTINGS_CARD_ROW_CLASS_NAME,
-        // Tighter than a regular settings row: this list runs to dozens of commands. The
-        // density setting still scales it.
         "group/shortcut flex flex-wrap items-center gap-x-3 gap-y-1.5 py-[calc(var(--app-density-settings-row-padding-y,0.625rem)*0.6)]",
       )}
     >

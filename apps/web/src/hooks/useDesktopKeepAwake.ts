@@ -2,7 +2,6 @@ import type { DesktopKeepAwakeState } from "@synara/contracts";
 import { useCallback, useEffect, useState } from "react";
 
 export interface DesktopKeepAwake {
-  /** Null until the bridge answers, and always null where there is no bridge. */
   readonly state: DesktopKeepAwakeState | null;
   readonly setEnabled: (enabled: boolean) => Promise<void>;
 }

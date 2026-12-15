@@ -5,7 +5,6 @@ import { THREAD_STATUS_LABEL_KEYS, type ThreadStatusPill } from "./Sidebar.logic
 import { ThreadBackgroundWorkSpinner, ThreadRunningSpinner } from "./ThreadRunningSpinner";
 import { useTranslation } from "~/i18n";
 
-/** The blue unread dot; `label` names it where the unread thing is not a completion. */
 export function SidebarUnreadCompletionGlyph({
   className,
   label,
@@ -24,7 +23,6 @@ export function SidebarUnreadCompletionGlyph({
   );
 }
 
-/** Quiet marker for a chat whose composer holds a message the user has not sent yet. */
 export function SidebarDraftGlyph({ className }: { className?: string }) {
   const { t } = useTranslation();
 

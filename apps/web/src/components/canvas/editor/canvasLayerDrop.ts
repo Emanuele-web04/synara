@@ -1,14 +1,8 @@
-/** The top and bottom share of a row that drop beside it rather than inside it. */
 export const LAYER_DROP_EDGE = 0.24;
-/** Sideways pointer travel per nesting level while dragging. */
 export const LAYER_DEPTH_STEP = 15;
 export const LAYER_ROW_HEIGHT = 28;
 export const LAYER_INDENT = 16;
-/** The tree scrolls while the pointer is this close to its top or bottom edge. */
 export const LAYER_AUTOSCROLL_EDGE = 20;
-/**
- * "Inside" needs the pointer to be moving slower than this (px per ms).
- */
 export const LAYER_INSIDE_MAX_SPEED = 0.3;
 
 export type DropRow = {
@@ -19,12 +13,6 @@ export type DropRow = {
   open: boolean;
 };
 
-/**
- * Where a drop lands: inside `parent` (a row key), visually just below the row `below`
- * (which, front-most first, means behind it in paint order) or on top of all of `parent`'s
- * children when `below` is null. `line` is the row the indicator is drawn under (`above`:
- * over it) at `depth`.
- */
 export type LayerDrop = {
   parent: string;
   below: string | null;
@@ -32,12 +20,6 @@ export type LayerDrop = {
   line: { key: string; edge: "before" | "after" | "inside" };
 };
 
-/**
- * Resolves a drop over `rows[at]`. `ratio` is the pointer's height within that row (0 top,
- * 1 bottom), `depth` the nesting level the pointer's sideways position asks for, `slow`
- * whether it moves slowly enough for "inside", `frameOnly` whether frames are dragged (they
- * only reorder among frames). `dragged` keys cannot become their own parents.
- */
 export function resolveLayerDrop(input: {
   rows: readonly DropRow[];
   at: number;

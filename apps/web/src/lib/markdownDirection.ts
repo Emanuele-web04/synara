@@ -8,7 +8,6 @@ export interface StrongLetterCounts {
 const RTL_LETTER = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/u;
 const LETTER = /\p{L}/u;
 
-/** Counts strong letters without touching markup. Code and math are not here; callers skip them. */
 export function countStrongLetters(text: string): StrongLetterCounts {
   let rtl = 0;
   let ltr = 0;
@@ -22,13 +21,7 @@ export function countStrongLetters(text: string): StrongLetterCounts {
   return { rtl, ltr };
 }
 
-/**
- * Counts words by script. Letters alone overweight Latin identifiers: a Persian
- * sentence that mentions `src/app/layout.tsx`, `provider`, `useEffect`, and a few
- * more tokens can hold more Latin letters than Persian ones, yet it is still a
- * Persian sentence. Each whitespace-separated token counts once, whichever
- * script holds its letters, so identifiers stay one vote apiece.
- */
+/** Each token counts once, so Latin identifiers in a Persian sentence (src/app/layout.tsx, useEffect) do not outvote its words. */
 export function countStrongWords(text: string): StrongLetterCounts {
   let rtl = 0;
   let ltr = 0;
@@ -44,16 +37,11 @@ export function countStrongWords(text: string): StrongLetterCounts {
   return { rtl, ltr };
 }
 
-/** `null` when the text holds no letters, so the caller can leave direction to inheritance. */
 export function directionFromCounts(counts: StrongLetterCounts): MarkdownDirection | null {
   if (counts.rtl + counts.ltr === 0) return null;
   return counts.rtl > counts.ltr ? "rtl" : "ltr";
 }
 
-/**
- * Words decide first; a tie falls back to letters, so a two-word block with one
- * word per script still lands on the script that actually carries the text.
- */
 export function scriptDirection(text: string): MarkdownDirection | null {
   const words = countStrongWords(text);
   if (words.rtl !== words.ltr) {
@@ -70,7 +58,6 @@ function stripNonProse(text: string): string {
   for (const line of lines) {
     const fence = /^\s{0,3}(`{3,}|~{3,})/.exec(line)?.[1];
     if (openFence) {
-      // The closing fence repeats the marker character at least as many times.
       if (fence && fence[0] === openFence[0] && fence.length >= openFence.length) {
         openFence = null;
       }
@@ -85,8 +72,7 @@ function stripNonProse(text: string): string {
     prose.push(line);
   }
 
-  // Stop at another opening delimiter as well as the closer. During streaming
-  // incomplete markup is common, and each opener must not rescan the same tail.
+  // Stop at another opener too; streaming leaves incomplete markup common, and each opener must not rescan the same tail.
   return prose
     .join("\n")
     .replace(/`+[^`]*`+/g, " ")

@@ -88,8 +88,6 @@ interface UserMessagePastedTextCardProps {
   metrics: PastedTextCardMetrics;
 }
 
-// Transcript echo: the same card, but the action expands the full pasted content
-// in place (read-only) instead of editing.
 export function UserMessagePastedTextCard({ text, metrics }: UserMessagePastedTextCardProps) {
   const { t, formatLocale } = useTranslation();
 

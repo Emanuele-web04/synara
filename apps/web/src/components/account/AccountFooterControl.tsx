@@ -43,10 +43,7 @@ function settingsShortcutLabel(): string {
 export function AccountFooterControl() {
   const account = useAccount();
   if (account.me) return <SignedInFooter />;
-  // A read that has not answered is not a sign-out. Until the server says
-  // otherwise, offer the neutral "checking" entry point: presenting the
-  // local-mode sign-in menu here is what made a slow network at launch look
-  // like a lost session.
+  // A read that has not answered is not a sign-out; the local sign-in menu made a slow launch network look like a lost session.
   if (!account.signedOut)
     return (
       <AccountStatusUnknownFooter
@@ -114,19 +111,14 @@ function SignedInFooter() {
   const me = account.me;
   if (!me) return null;
 
-  // Only a known non-Alto plan swaps Usage for the upgrade; an unknown plan (loading,
-  // failed, no billing in this build) keeps Usage so nothing flickers. Settings shows
-  // the plan only outside workspace frames, so the row matches that.
+  // Only a known non-Alto plan swaps Usage for the upgrade; an unknown plan keeps Usage so nothing flickers.
   const offerAlto = plan !== null && !plan.granted && readWorkspaceFrame() === undefined;
 
   const profile = me.profile ?? null;
   const publicUrl = profileShareUrl(profile, me.publicProfileAvailable);
   const displayName = profile?.displayName ?? me.name;
   const avatarColor = profile?.avatarColor ?? DEFAULT_MENU_AVATAR_COLOR;
-  // With a profile, its resolved avatarUrl is the one source of truth (it
-  // already reflects the chosen source: uploaded object, provider picture,
-  // or null for the initials placeholder). Pre-onboarding there is no
-  // profile yet, so the provider picture is the best available image.
+  // With a profile its avatarUrl is the single source of truth; pre-onboarding the provider picture is the best available image.
   const avatarImage = profile ? (profile.avatarUrl ?? null) : (me.image ?? null);
 
   return (
@@ -155,16 +147,11 @@ function SignedInFooter() {
               {profile ? `@${profile.handle} · ${me.email}` : me.email}
             </span>
           </div>
-          {/* The workspace row is deliberately absent: host ownership is
-              org-keyed server-side, but workspace switching is not a shipped
-              surface yet — a single always-checked row reads as a selector
-              that goes nowhere. Reintroduce it when multi-workspace ships. */}
+          {/* The workspace row is absent: switching is not shipped and one always-checked row reads as a selector that goes nowhere. */}
         </MenuGroup>
         <MenuSeparator />
         <MenuGroup>
           {offerAlto ? (
-            // Opens the Alto plans in Settings › Usage & limits; Usage itself stays
-            // one tab away there and in the Settings sidebar.
             <MenuItem className={SIDEBAR_CONTEXT_MENU_ITEM_CLASS_NAME} onClick={plan.open}>
               <SidebarContextMenuIcon icon={ArrowUpCircleIcon} />
               <span>{t("common:account_upgradeToAlto")}</span>
@@ -202,9 +189,6 @@ function SignedInFooter() {
               <span>Finish setting up</span>
             </MenuItem>
           )}
-          {/* Hosts are an account concept (ADR 0002 — they follow the owner),
-              so the account menu is where they belong; the signed-out menu
-              deliberately has no equivalent. */}
           <MenuItem
             className={SIDEBAR_CONTEXT_MENU_ITEM_CLASS_NAME}
             onClick={() => void navigate({ to: "/settings", search: { section: "connections" } })}
@@ -216,8 +200,7 @@ function SignedInFooter() {
         </MenuGroup>
         <MenuSeparator />
         <MenuGroup>
-          {/* Sign-out also unlinks this machine's host (ADR 0015): its key
-              leaves the directory and other devices' sessions to it end. */}
+          {/* Sign-out also unlinks this machine's host (ADR 0015): its key leaves the directory and other devices' sessions to it end. */}
           <MenuItem variant="destructive" onClick={() => void signOutWithToast(account)}>
             <span>Sign out</span>
           </MenuItem>

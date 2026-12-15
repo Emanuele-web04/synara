@@ -13,7 +13,6 @@ export function pageColorOf(css: string): string | null {
   return rgba ? toCssColor(rgba).toLowerCase() : null;
 }
 
-/** The theme's canvas colour where the page sets none: the canvas backdrop, as a hex colour. */
 export function themeCanvasColor(): string {
   if (typeof document === "undefined") return "#f2f2f2";
   const probe = document.createElement("div");

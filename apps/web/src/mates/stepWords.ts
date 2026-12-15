@@ -26,11 +26,9 @@ export type StepSource = Pick<
 >;
 
 export interface StepNames {
-  /** A mate's name by its id (null: not known). */
   readonly mate?: (mateId: string) => string | null;
 }
 
-/** Tools that are bookkeeping, not a step. */
 const SILENT = new Set([
   "TodoWrite",
   "TaskCreate",
@@ -166,8 +164,6 @@ function gerund(verb: string): string {
   return `${verb}ing`;
 }
 
-/** A description in the imperative (`List files in src`) as what is being done (`Listing
- * files in src`); one that does not start with a common verb is kept, capitalized. */
 function progressive(text: string): string {
   const line = firstLine(text).replace(/\.+$/u, "");
   const space = line.indexOf(" ");
@@ -244,7 +240,6 @@ function split(command: string): string[] {
       }
       if (op !== "&") words.push(op);
     } else if (char === ">" || char === "<") {
-      // A redirection and its target are not arguments (`2>&1`, `> out.txt`).
       if (/^\d*$/u.test(word)) {
         word = "";
         started = false;
@@ -264,7 +259,6 @@ function split(command: string): string[] {
   return words;
 }
 
-/** A program by its name, without its folder (`/usr/bin/git` is `git`). */
 function programName(word: string): string {
   return word.split("/").at(-1) ?? word;
 }
@@ -353,11 +347,9 @@ const after = (args: readonly string[], word: string) => {
   return at < 0 ? [] : args.slice(at + 1);
 };
 
-/** A file or folder, not a line range (`1,80p`) or a number. */
 const looksLikePath = (arg: string) => arg.length > 0 && !/^[\d,.;p$]+$/u.test(arg);
 
 function git(args: readonly string[]): string {
-  // The subcommand: not `-C <dir>` or `-c <key=value>` in front of it.
   const sub =
     args.find(
       (arg, at) => !arg.startsWith("-") && (at === 0 || !["-C", "-c"].includes(args[at - 1]!)),
@@ -454,8 +446,6 @@ export function commandStep(command: string): string {
   const args = main.slice(1);
   const ops = operands(args);
   const has = (word: string) => args.includes(word);
-  // A single call can cover both inspection and testing. Describe its scope without
-  // implying that a later conditional command has already started or succeeded.
   if (program === "cat" || program === "bat") {
     if (
       rest.some(([cmd, ...params]) => {
@@ -492,7 +482,6 @@ export function commandStep(command: string): string {
         const file = ops.at(-1);
         return file ? `Editing ${fileName(file)}` : "Editing a file";
       }
-      // The script comes first, the files after it.
       const file = ops.slice(1).at(-1);
       return file ? `Reading ${fileName(file)}` : "Reading a file";
     }
@@ -610,7 +599,6 @@ function field(fields: Fields, ...keys: string[]): string | null {
   return null;
 }
 
-/** A tool's own identifier (`synara_list_projects`, `mcp__synara__read`), not a sentence. */
 const TOOL_IDENTIFIER = /^[A-Za-z][\w-]*$/u;
 
 function identifier(text: string | undefined): string {
@@ -618,11 +606,7 @@ function identifier(text: string | undefined): string {
   return TOOL_IDENTIFIER.test(trimmed) && /[_]/u.test(trimmed) ? trimmed : "";
 }
 
-/**
- * The tool and the MCP server it came from (`mcp__synara__synara_read_thread`). An ACP agent
- * (Grok) may send no tool name, only a title that is the tool's identifier: the row keeps it as
- * its detail (its title is reworded, "Synara listed projects"), so either names the tool.
- */
+/** An ACP agent (Grok) may send no tool name, only a title that is the tool's identifier; the row keeps it as detail. */
 function toolParts(source: StepSource): { readonly server: string | null; readonly tool: string } {
   const name = source.toolName?.trim() || identifier(source.toolTitle) || identifier(source.detail);
   const parts = name.split("__");
@@ -691,10 +675,6 @@ const NAME_VERBS = new Set(
   "call cancel duplicate forget link post put remember report request unlink wait".split(" "),
 );
 
-/**
- * A tool named verb first, in plain words: `read_kanban_board` is "Reading the kanban board",
- * `set_thread_title` "Setting the thread title". Null when the name does not start with a verb.
- */
 function nameStep(tool: string): string | null {
   const [verb, ...rest] = tool.toLowerCase().match(/[a-z0-9]+/gu) ?? [];
   if (!verb || !(VERBS.has(verb) || NAME_VERBS.has(verb))) return null;
@@ -781,10 +761,6 @@ function toolStep(source: StepSource, names: StepNames): string | null {
   return (TOOL_IDENTIFIER.test(tool) ? nameStep(tool) : null) ?? "Working on it";
 }
 
-/**
- * What a tool step is doing, in plain words cut at STEP_MAX characters, or null when it is
- * bookkeeping (a checklist update, a tool search) and says nothing new.
- */
 export function stepWords(source: StepSource, names: StepNames = {}): string | null {
   const step = toolStep(source, names);
   return step ? cut(step, STEP_MAX) : null;

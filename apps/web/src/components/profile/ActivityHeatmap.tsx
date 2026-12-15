@@ -16,7 +16,6 @@ export function ActivityHeatmap(props: ComponentProps<typeof SharedActivityHeatm
   return <SharedActivityHeatmap {...props} formatLocale={formatLocale} />;
 }
 
-// Translate the web tooltip without importing web localization into the shared package.
 export function heatmapTooltipText(
   cell: HeatmapCell,
   unit: string,

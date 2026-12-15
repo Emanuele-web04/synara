@@ -17,7 +17,6 @@ export type PageListEntry =
   | { kind: "divider"; id: string };
 type PageListItem = Extract<PageListEntry, { kind: "page" }>;
 
-/** Row actions stay clickable without selecting the page or closing the list. */
 function rowAction(run: () => void) {
   return {
     tabIndex: -1,
@@ -53,7 +52,6 @@ export function PageListPopover({
   canDelete: boolean;
   maxTitleLength: number;
   onSelect: (id: string) => void;
-  /** Creates a page and resolves with its id (null on failure); the new page opens for renaming. */
   onAdd: () => Promise<string | null>;
   onRename: (id: string, title: string) => void;
   onDelete: (id: string) => void;
@@ -163,17 +161,13 @@ export function PageListPopover({
                 key={page.id}
                 aria-current={selected ? "page" : undefined}
                 aria-keyshortcuts={readOnly ? undefined : "F2 Delete"}
-                // The list stays open while switching, so a double-click can rename.
                 closeOnClick={false}
-                // The open page has a check after its name, as in the Pages list.
                 className="group/page-row pe-1"
                 onClick={() => onSelect(page.id)}
                 onDoubleClick={() => startRename(page.id)}
                 onKeyDown={(event) => onRowKeyDown(event, page)}
                 onContextMenu={readOnly ? undefined : contextMenu(page.id)}
               >
-                {/* A page an agent is working on shows the activity indicator instead of its
-                    icon, inset like the menu's icons so the title stays put. */}
                 <CanvasAgentIconSlot
                   active={activePageIds?.has(page.id) === true}
                   scope="page"

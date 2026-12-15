@@ -112,8 +112,6 @@ function connectorPreset(connector: McpConnector): McpConnectorPreset | undefine
   return MCP_CONNECTOR_PRESETS.find((entry) => entry.id === connector.presetId);
 }
 
-// Reuse saved credentials, but keep the current redirect visible: the desktop
-// callback port may have changed since the user's OAuth app was registered.
 function connectorTarget(
   connector: Exclude<McpConnector, { transport: "stdio" }>,
 ): McpConnectorTarget {
@@ -292,7 +290,6 @@ function AddCustomConnectorDialog(props: {
     event.preventDefault();
     const normalized = normalizeMcpConnectorUrl(url);
     if (!normalized.ok) {
-      // The shared validator permits loopback HTTP; the main HTTPS-only message does not.
       setError(
         normalized.reasonCode && normalized.reasonCode !== "https-required"
           ? t(URL_REASON_KEYS[normalized.reasonCode])

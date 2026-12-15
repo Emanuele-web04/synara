@@ -30,7 +30,6 @@ export type SidebarCustomizeItem = {
   readonly iconClassName?: string | undefined;
   readonly label: string;
   readonly visible: boolean;
-  /** Always shown: the checkbox stays checked and disabled (the item can still move). */
   readonly locked?: boolean | undefined;
 };
 

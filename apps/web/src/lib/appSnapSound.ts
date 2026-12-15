@@ -48,12 +48,6 @@ function scheduleClick(
   noise.stop(at + options.durationSeconds);
 }
 
-/**
- * Play the AppSnap shutter cue: two short clicks (curtain open, curtain close),
- * quiet enough to sit under system alert sounds. Resolves once playback is
- * scheduled; failures resolve silently so a muted or missing audio device can
- * never break capture delivery.
- */
 export async function playAppSnapCaptureSound(): Promise<void> {
   try {
     const context = getAudioContext();

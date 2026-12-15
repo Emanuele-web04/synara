@@ -1,10 +1,3 @@
-// A joined capsule of related icon actions: one soft pill surface, round segments, and
-// optional hairline dividers between clusters.
-// Notes: Composition only. Segments stay the app's own Button / IconButton / Menu triggers, so
-// tooltips, menus and pressed state keep working; the group just joins and rounds them.
-// Same joined-surface look as uiarc's button group, without its data-driven items API
-// (which has no toggle state) or its motion / Radix / lucide dependencies.
-
 import type { ComponentProps } from "react";
 
 import { cn } from "~/lib/utils";
@@ -12,8 +5,6 @@ import { cn } from "~/lib/utils";
 export const BUTTON_GROUP_ACTIVE_CLASS_NAME =
   "bg-[color-mix(in_srgb,var(--color-text-accent)_16%,transparent)] text-[var(--color-text-accent)] [:hover,[data-pressed]]:bg-[color-mix(in_srgb,var(--color-text-accent)_22%,transparent)] [:hover,[data-pressed]]:text-[var(--color-text-accent)]";
 
-/** The capsule's own surface: a soft fill and hairline border on a full pill. Shared by the group
- *  and by any lone pill (a picker trigger) that has to read as the same element beside it. */
 export const BUTTON_GROUP_SURFACE_CLASS_NAME =
   "rounded-full border border-[color:var(--color-border)] bg-[var(--color-background-button-secondary)]";
 

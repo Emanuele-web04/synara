@@ -62,32 +62,17 @@ import { isCanvasTextEditChord, useCanvasTextEditing } from "./useCanvasTextEdit
 
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 
-/** Set on the canvas while an image it takes is dragged over it (the drop highlight shows). */
 const FILE_DROP_ATTRIBUTE = "data-canvas-file-drop";
 
-/** Whether a drag carries files (a text or layer drag does not). */
 const isFileDrag = (transfer: DataTransfer) => [...transfer.types].includes("Files");
 
-/**
- * The canvas: frames on an infinite world under this client's camera, with selection chrome,
- * gestures, keyboard shortcuts, paste and drop and comments, and the floating toolbar over it
- * (see CanvasEditorSurface). It paints the page's canvas colour, or the canvas backdrop
- * (`--canvas-backdrop`, the app's background with the muted tint) when the page sets none.
- * Gestures and the camera write to the DOM while they run, so this tree renders when one starts
- * or settles, never per pointer move; the toolbar hides during a drag the same way.
- */
 export function CanvasViewport({
   className,
   zoomOutside = false,
   toolbar = false,
 }: {
   className?: string;
-  /**
-   * The surrounding surface shows `CanvasZoomMenu` (the app's top bar or the pane header), so
-   * the canvas does not.
-   */
   zoomOutside?: boolean;
-  /** The floating toolbar, bottom-centre (with the zoom menu when `zoomOutside` is off). */
   toolbar?: boolean;
 }) {
   const { t } = useTranslation();
@@ -96,7 +81,6 @@ export function CanvasViewport({
   const tool = useCanvasEditorStore((state) => state.tool);
   const setTool = useCanvasEditorStore((state) => state.setTool);
   const root = useRef<HTMLDivElement>(null);
-  // The editor gives the keyboard back to this element after a rename (focusCanvas).
   const { attachViewport } = editor;
   useLayoutEffect(() => {
     attachViewport(root.current);
@@ -133,7 +117,6 @@ export function CanvasViewport({
     [assetUrl, editor.fonts],
   );
 
-  // Hidden frames (the layers panel's eye) are not on the canvas at all.
   const frames = useMemo(
     () =>
       page.frames
@@ -143,7 +126,6 @@ export function CanvasViewport({
   );
   const uiHidden = useCanvasEditorStore((state) => state.uiHidden);
   const frameById = useMemo(() => new Map(frames.map((frame) => [frame.id, frame])), [frames]);
-  // Drafts give way once the saved document catches up with them (adjusted while rendering).
   const [draftsCheckedFor, setDraftsCheckedFor] = useState(page.frames);
   if (draftsCheckedFor !== page.frames) {
     setDraftsCheckedFor(page.frames);
@@ -189,8 +171,6 @@ export function CanvasViewport({
       showHiddenCanvasComments(t);
       setPendingComment(pending);
     },
-    // A comment attaches to a frame; a click beside every frame says where to click instead,
-    // unless it only dismissed the comment being written.
     onCommentMissed: () => {
       if (!pendingRef.current) showCanvasToast(t("workspace:canvasToastCommentNeedsFrame"), "info");
     },
@@ -211,7 +191,6 @@ export function CanvasViewport({
   const exports = useMemo(() => makeCanvasExportActions(editor, t), [editor, t]);
   useEffect(() => {
     if (tool === "comment") showHiddenCanvasComments(t);
-    // Only a change of tool counts; ⇧C while the tool is on still hides them.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tool]);
 
@@ -237,7 +216,6 @@ export function CanvasViewport({
       );
   };
 
-  /** The last opacity digit, while a second one can still make an exact value. */
   const digits = useRef<{ digit: number; time: number } | null>(null);
 
   const runShortcut = (shortcut: CanvasShortcut) => {
@@ -418,10 +396,7 @@ export function CanvasViewport({
     event.stopPropagation();
     runShortcut(shortcut);
   };
-  // The app's shortcuts listen on the window and see every key first. While the canvas has
-  // focus it claims the presses it handles itself (a live text edit's ⌘B / ⌘I / ⌘U and undo,
-  // otherwise its own shortcuts), so ⌘B bolds instead of toggling the sidebar. Elsewhere the
-  // app's shortcuts are untouched.
+  // App shortcuts see every key first; the canvas claims keys it handles so ⌘B bolds instead of toggling the sidebar.
   const claim = useRef({ editing: false, selection: 0, singleLayer: false, readOnly, spaceHeld });
   useLayoutEffect(() => {
     claim.current = {
@@ -445,8 +420,6 @@ export function CanvasViewport({
       }),
     [],
   );
-  // The canvas shows what an agent works on: a frame it starts writing off screen comes into view,
-  // unless the user is mid-gesture, typing into a layer or writing a comment.
   useCanvasAgentReveal({
     root,
     workId: work.id,
@@ -457,8 +430,6 @@ export function CanvasViewport({
     commands: zoom,
     busy: () => gestureRef.current.active() || claim.current.editing || pendingRef.current !== null,
   });
-  // An undo or redo shows what it changed: once its page shows, the camera brings it into view
-  // when less than a quarter of it is on the canvas (the agent reveal's rule), never zooming in.
   const revealRequest = useCanvasEditorStore((state) => state.revealRequest);
   const revealed = useRef(revealRequest?.nonce ?? 0);
   useEffect(() => {
@@ -526,10 +497,6 @@ export function CanvasViewport({
     return () => document.removeEventListener("paste", onPaste);
   }, [editingText]);
 
-  /**
-   * Files dragged over the canvas: an image on an editable work is taken (a copy, with the drop
-   * highlight); anything else is refused, and the browser never opens a file dropped here.
-   */
   const fileDrop = useRef(0);
   const setFileDropShown = (shown: boolean) => {
     if (!shown) fileDrop.current = 0;
@@ -573,7 +540,6 @@ export function CanvasViewport({
       )
     )
       return;
-    // Right-click selects what is under the pointer (unless already selected).
     const label = (event.target as HTMLElement).closest<HTMLElement>("[data-canvas-frame-label]");
     const pressed: CanvasSelectionItem | null = label
       ? { kind: "frame", frameId: label.dataset.canvasFrameLabel! }
@@ -614,7 +580,6 @@ export function CanvasViewport({
     );
   };
 
-  // A frame is renamed in its label. A stable callback keeps the memoised frames still.
   const editorRef = useRef(editor);
   useLayoutEffect(() => {
     editorRef.current = editor;
@@ -628,13 +593,11 @@ export function CanvasViewport({
   }, []);
   const focusViewport = useCallback(() => root.current?.focus({ preventScroll: true }), []);
 
-  // Labels that would cover a neighbouring frame stay hidden (unless the frame is selected).
   const labelBlockKey = frames
     .map((frame) => `${frame.id}:${frame.x},${frame.y},${frame.width},${frame.height}`)
     .join("|");
   const blockedLabels = useMemo(
     () => framesWithBlockedLabels(frames, editor.viewport.zoom, CANVAS_FRAME_LABEL_HEIGHT),
-    // The key stands for the frames' boxes, which are all the result depends on.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [labelBlockKey, editor.viewport.zoom],
   );
@@ -660,7 +623,6 @@ export function CanvasViewport({
     }),
   );
   const agentKey = agentFrameIds.join(",");
-  // A stable set, so the memoised overlay re-renders only when the active frames change.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const agentFrameSet = useMemo(() => new Set(agentFrameIds), [agentKey]);
   const worldRect = (frameId: string, layerId: string) => {
@@ -729,7 +691,6 @@ export function CanvasViewport({
           />
         ))}
       </div>
-      {/* A blank page says how to start; it takes no pointer, so drawing works through it. */}
       {page.frames.length === 0 && !readOnly && !uiHidden ? (
         <Empty data-canvas-empty-hint="" className="pointer-events-none absolute inset-0">
           <EmptyHeader>
@@ -767,7 +728,6 @@ export function CanvasViewport({
           <CanvasZoomMenu viewportElement={viewportElement} />
         </div>
       )}
-      {/* The app's file-drop tint (the chat's composer drop), while an image is dragged in. */}
       <div
         aria-hidden
         data-canvas-file-drop-highlight=""

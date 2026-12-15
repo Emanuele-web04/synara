@@ -21,12 +21,10 @@ export interface WorkspaceSession {
   readonly navigation?: WorkspaceNavigation | undefined;
   readonly resumeConnection?: WorkspaceConnectionRecovery["resume"] | undefined;
   readonly error?: string | undefined;
-  /** Bumped to remount a frame whose bootstrap failed; a failed frame cannot resume itself. */
   readonly frameGeneration?: number | undefined;
 }
 
 let sessions: readonly WorkspaceSession[] = [];
-/** Automatic remounts of failed frames back off per computer until one becomes ready. */
 const automaticFrameRetries = new Map<string, { count: number; nextAt: number }>();
 const MAX_AUTOMATIC_FRAME_RETRY_MS = 5 * 60_000;
 const listeners = new Set<() => void>();
@@ -81,15 +79,9 @@ export function restoreWorkspaceSessions(): void {
         return [{ host }];
       }),
     );
-  } catch {
-    // Corrupt or unavailable storage does not prevent using the local computer.
-  }
+  } catch {}
 }
 
-/**
- * Retry one computer's workspace. A failed frame is remounted so its bootstrap runs again;
- * a parked frame resumes its existing connection.
- */
 export function resumeWorkspaceSession(
   session: WorkspaceSession,
   options?: { readonly automatic?: boolean },
@@ -124,7 +116,6 @@ function retryFailedFrameAutomatically(session: WorkspaceSession): void {
   resumeWorkspaceSession(session);
 }
 
-/** Recover verified backend connections when a new window has no saved workspace frames. */
 export function restoreConnectedWorkspaces(
   response: ListHostConnectionsResponse,
   status: AccountStatus,
@@ -166,7 +157,6 @@ export function restoreConnectedWorkspaces(
         JSON.stringify(existing.host.executionScope) === JSON.stringify(scope) &&
         (connection.state === "connected" || connection.state === "idle")
       ) {
-        // The controller proved the host reachable, so a failed frame may start again.
         if (existing.error) retryFailedFrameAutomatically(existing);
         else existing.resumeConnection?.({ automatic: true });
       }
@@ -175,8 +165,7 @@ export function restoreConnectedWorkspaces(
     seen.add(scope.environmentId);
     recovered.push({ host });
   }
-  // Backend desired connections are already durable. Polling must not replace live frames,
-  // activate a remote route, or depend on sessionStorage being writable.
+  // Backend connections are already durable; polling must not replace live frames, activate a remote route, or need writable sessionStorage.
   if (recovered.length) publish([...sessions, ...recovered]);
 }
 
@@ -221,7 +210,6 @@ export function updateWorkspaceSession(
   );
 }
 
-/** Preserve editor drafts before closing backend access; completion must not retry recovery. */
 export function prepareWorkspaceSessionRemoval(hostId: string) {
   const removed = sessions.filter((session) => session.host.hostId === hostId);
   const resumptions: (() => void)[] = [];
@@ -249,9 +237,7 @@ export function prepareWorkspaceSessionRemoval(hostId: string) {
       // An old saved frame must not reconnect a host that the user just disconnected.
       try {
         sessionStorage.removeItem(storageKey());
-      } catch {
-        /* The visible session is still removed when browser storage is unavailable. */
-      }
+      } catch {}
       return false;
     }
   };
@@ -294,9 +280,7 @@ export function reconcileWorkspaceAccount(status: AccountStatus): void {
   }
   try {
     sessionStorage.setItem(storageKey(), JSON.stringify(sessions.map(({ host }) => host)));
-  } catch {
-    /* in-memory isolation still applies */
-  }
+  } catch {}
 }
 
 export function readWorkspaceSessions(): readonly WorkspaceSession[] {

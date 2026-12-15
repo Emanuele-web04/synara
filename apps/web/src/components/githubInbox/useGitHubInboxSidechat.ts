@@ -1,9 +1,3 @@
-// The inbox's Ask: a standalone side chat about the selected pull request or issue,
-// docked beside the detail so the user never leaves the page. Owns the dock's side chat
-// pane (it follows the selection), reuses an item's live side chat before creating one,
-// seeds a new one with the item's context card, and wires the side chat shortcut,
-// Escape, and the expired notice's "Start new" to the same flow.
-
 import type { ProjectId, ThreadId } from "@synara/contracts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -48,11 +42,7 @@ import type { GitHubInboxSelection } from "./githubInbox.logic";
 const EMPTY_SIDECHATS: readonly SidebarThreadSummary[] = [];
 const selectNoSidechats = () => EMPTY_SIDECHATS;
 
-/**
- * Ask answers questions; it does not act. New side chats start in Ask for approval so nothing
- * an item's text suggests can change files or git without the user's say-so. The user can
- * raise it in the side chat's composer, where Auto is still downgraded if the model lacks it.
- */
+/** New side chats start in approval-required so nothing in an item's text can change files or git without the user's say-so. */
 const STANDALONE_SIDECHAT_RUNTIME_MODE = "approval-required" as const;
 
 interface GitHubItemKey {
@@ -79,11 +69,6 @@ function showSidechat(threadId: ThreadId): void {
   store.setDockOpen(GITHUB_INBOX_DOCK_HOST_ID, true);
 }
 
-/**
- * Queues the typed question as the side chat's turn, with the item's context card attached. The
- * chat mounted in the dock drains the queue through its normal send path (as `startSelectionChat`
- * does for a new chat), so model, approvals, and recovery behave like any first send.
- */
 function enqueueItemQuestion(input: {
   threadId: ThreadId;
   question: string;
@@ -152,11 +137,6 @@ export function useGitHubInboxSidechat(selection: GitHubInboxSelection | null) {
   const [pendingKeys, setPendingKeys] = useState<ReadonlySet<string>>(() => new Set());
   const creatingKeys = useRef(new Set<string>());
 
-  // The side chat pane follows the selection: the item's latest side chat (live or expired,
-  // so an expired one still shows its notice). An item with none closes the dock, so the page
-  // shows its floating composer instead of an empty pane; asking reopens it. Only a selection
-  // change moves it: a side chat created for this item points the pane at itself before it
-  // reaches the thread list.
   useEffect(() => {
     if (!threadsHydrated) return;
     const latest = selectItemSidechats(useStore.getState())[0]?.id ?? null;
@@ -171,7 +151,6 @@ export function useGitHubInboxSidechat(selection: GitHubInboxSelection | null) {
     enabled: selection !== null,
     keybindings: shortcutConfig.data?.keybindings ?? [],
     sidechats: itemSidechats,
-    // Called on a key press, after this render has defined it.
     createSidechat: () => createForSelection(),
     revealSidechat: () => undefined,
     onHidden: () => {
@@ -221,7 +200,6 @@ export function useGitHubInboxSidechat(selection: GitHubInboxSelection | null) {
       dispatchCreate: (command) => promoteThreadCreate(command, api),
       openSidechat: (threadId) => {
         if (question) {
-          // The card travels with the queued turn; the user already wrote the question.
           enqueueItemQuestion({
             threadId,
             question,
@@ -233,14 +211,11 @@ export function useGitHubInboxSidechat(selection: GitHubInboxSelection | null) {
             ),
           });
         } else {
-          // Seed the card before the pane's composer mounts; the user writes the question.
           addChatPullRequestContext(
             threadId,
             createGitHubItemContextDraft(target.source, { checkedOut: false }),
           );
         }
-        // Creation may finish after the user selected another item or left this page.
-        // Keep the created thread and its question, without replacing the current item's dock.
         if (selectedKeyRef.current !== selectedKey) return;
         showSidechat(threadId);
         focusSidechat(threadId);
@@ -314,8 +289,6 @@ export function useGitHubInboxSidechat(selection: GitHubInboxSelection | null) {
     void createForTarget(target, text);
   };
 
-  // The shortcut, the dock launcher, and the expired notice act on the selected item without
-  // its panel, so they read its detail from the query cache the panel filled (or fetch it).
   const createForSelection = (): Promise<void> => {
     if (!selection) return Promise.resolve();
     const input = {
@@ -343,8 +316,6 @@ export function useGitHubInboxSidechat(selection: GitHubInboxSelection | null) {
     );
   };
 
-  // "Start new" on an expired side chat: the inbox is its host, so it registers the
-  // replacement under the side chat's own id (a forked one uses its source thread's).
   const shownSidechatId =
     dockState.panes.find((pane) => pane.kind === "sidechat")?.threadId ?? null;
   const createForSelectionRef = useRef(createForSelection);
@@ -365,7 +336,6 @@ export function useGitHubInboxSidechat(selection: GitHubInboxSelection | null) {
       showSidechat(threadId);
       focusSidechat(threadId);
     },
-    /** A new side chat about the selected item, even when one already exists. */
     newSidechat: () => void createForSelection(),
     askSelected: () => {
       const existing = liveSidechatId(itemSidechats);

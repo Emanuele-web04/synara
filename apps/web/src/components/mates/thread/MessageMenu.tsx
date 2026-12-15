@@ -1,8 +1,4 @@
-// The right-click menu on a mate chat message, as in a messaging app: the five quick
-// reactions in a row (one already yours is taken back), then Reply and Copy. Copy takes
-// the text selected in that message, or the whole message when nothing in it is
-// selected; the right-click leaves the user's selection as it was (macOS Chrome would
-// otherwise select the word under the pointer).
+// The right-click leaves the user's selection as it was: macOS Chrome would otherwise select the word under the pointer.
 
 import { useCallback, useMemo, useRef, useState, type MouseEvent } from "react";
 
@@ -43,17 +39,14 @@ export function selectedTextIn(root: Node, selection: SelectionLike | null): str
 export interface MessageMenuMessage {
   readonly messageId: string;
   readonly who: string;
-  /** Its words; empty for a message of images only (no Reply or Copy then). */
   readonly words: string;
 }
 
 interface MessageMenuTarget extends MessageMenuMessage {
   readonly position: { readonly x: number; readonly y: number };
-  /** The text selected in the message when it was right-clicked. */
   readonly selection: string | null;
 }
 
-/** What the press before a right-click saw: the selection, before the browser changes it. */
 interface Press {
   readonly row: Element;
   readonly ranges: readonly Range[];
@@ -120,7 +113,6 @@ export function MessageMenu({
 }: {
   readonly target: MessageMenuTarget;
   readonly yours: readonly string[];
-  /** Toggles one of the user's emoji; null where the host keeps no reactions. */
   readonly onReact: ((messageId: string, emoji: string, on: boolean) => void) | null;
   readonly onReply: (message: MessageMenuMessage) => void;
   readonly onClose: () => void;

@@ -48,13 +48,6 @@ const DEFAULT_GENERATE_INTENT_TIMEOUT_MS = 1_500;
 export type ComposerAutomationRequestDecision =
   | { readonly type: "normal-chat" }
   | {
-      // The message reads as an automation request but is missing required fields
-      // (a task and/or a schedule). ChatView turns this into a conversational
-      // follow-up instead of dropping the message: it asks for what's missing and
-      // folds the user's next reply back in before re-resolving. `automationMessage`
-      // is the cleaned invocation (politeness/creation scaffold stripped) so the
-      // accumulated request never re-parses "could you create an automation for me?"
-      // scaffolding as task content.
       readonly type: "needs-clarification";
       readonly automationMessage: string;
       readonly missingFields: readonly ServerAutomationIntentMissingField[];
@@ -78,10 +71,6 @@ export interface ComposerAutomationDraftDecision {
   readonly needsDraftReview: boolean;
 }
 
-// Possessive "for me" filler carries no task content, but once a follow-up answer
-// is folded onto the accumulated request it would survive into the parsed prompt
-// (e.g. "for me check the build"). Strip it while keeping "please", which can be
-// real task content ("say please").
 function stripTrailingAutomationFiller(message: string): string {
   return message
     .replace(/[.!?。！？]+\s*$/u, "")
@@ -91,15 +80,9 @@ function stripTrailingAutomationFiller(message: string): string {
     .trim();
 }
 
-// Builds the follow-up question shown when an automation request is missing required
-// fields. Falls back to asking for a schedule (the dominant missing field) when the
-// generator could not report what was missing.
 export function automationClarificationPrompt(
   missingFields: readonly ServerAutomationIntentMissingField[],
 ): string {
-  // When the generator could not say what was missing (timeout/failure on a bare
-  // request), ask for both task and schedule so setup can still recover instead of
-  // looping on a cadence-only question that a bare "create an automation" can't answer.
   const fields: readonly ServerAutomationIntentMissingField[] =
     missingFields.length > 0 ? missingFields : ["taskPrompt", "schedule"];
   const needsTask = fields.includes("taskPrompt");
@@ -108,8 +91,6 @@ export function automationClarificationPrompt(
     return t("automation:clarifyTaskSchedule");
   }
   if (needsTask) {
-    // Cadence is already known, so asking for it again risks the user repeating it and
-    // leaving a duplicate schedule phrase in the saved task.
     return t("automation:clarifyTask");
   }
   if (needsSchedule) {
@@ -150,7 +131,6 @@ function isAutoSubmittableBoundedFastLoop(intent: ChatAutomationIntent | null): 
   );
 }
 
-// Resolves whether a composer submission should stay chat or become an automation.
 export async function resolveComposerAutomationRequest(input: {
   readonly message: string;
   readonly cwd: string;
@@ -222,10 +202,6 @@ export async function resolveComposerAutomationRequest(input: {
     defaultMode: automationDefaultMode,
     executionScope: automationExecutionScope,
   });
-  // The generator defaults an unspecified schedule to "manual", which would otherwise
-  // open a manual-automation review dialog for "create an automation to check the build"
-  // instead of asking "how often?". When generation reports the schedule as still
-  // missing, keep the conversational follow-up rather than accepting that default.
   const generatedScheduleStillMissing =
     automationResolution !== null &&
     automationResolution.source === "generated" &&
@@ -234,8 +210,6 @@ export async function resolveComposerAutomationRequest(input: {
   if (!automationResolution || generatedScheduleStillMissing) {
     return {
       type: "needs-clarification",
-      // Strip trailing filler, then guarantee a parseable trigger survives so the next
-      // folded reply still resolves as an automation (markers/cadence-only would not).
       automationMessage: ensureAutomationConversationScaffold(
         stripTrailingAutomationFiller(automationMessage),
       ),
@@ -262,8 +236,6 @@ export function buildComposerAutomationDraft(input: {
   const { intent: automationIntent, mode: automationMode } = input.resolution;
   const automationStopWhen = stopWhenFromCompletionPolicy(automationIntent.completionPolicy);
   const baseForm = formFromDefinition(null, input.projectId, input.projectModelSelection);
-  // Chat-created automations should not inherit live Full access; escalating scheduled
-  // runs stays an explicit review step in the automation dialog.
   const nextForm = applyScheduleToForm(
     {
       ...baseForm,
@@ -280,8 +252,6 @@ export function buildComposerAutomationDraft(input: {
           : "",
       maxIterations:
         automationIntent.maxIterations === null ? "" : String(automationIntent.maxIterations),
-      // Stop clauses are mode-independent: a standalone or dedicated automation retires
-      // itself on the same condition a heartbeat would.
       stopWhen: automationStopWhen,
     },
     automationIntent.schedule,

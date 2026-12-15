@@ -33,11 +33,8 @@ export function TaskHandOff({
   startRef,
 }: {
   todo: Todo;
-  /** The to-do with any title or note edit already saved, even one its render hasn't seen. */
   readTodo: () => Todo;
-  /** Records the chat on the to-do; runs before anything is sent, and throwing aborts. */
   onLinkChat: (input: TodoUpdateInput) => Promise<unknown>;
-  /** Set to this hand-off's Start while it is mounted. */
   startRef: RefObject<(() => void) | null>;
 }) {
   const { t } = useTranslation();
@@ -65,11 +62,8 @@ export function TaskHandOff({
       serverCwd: serverConfigQuery.data?.cwd ?? null,
     }),
   });
-  // An existing chat picked there changes what Start does, so its row stays visible.
   const [showsMore, setShowsMore] = useState(false);
 
-  // The agent gets the to-do's latest title and note. Picking Ultrathink writes its keyword
-  // into the draft's prompt, so that choice is read from there.
   const readPrompt = () => {
     const prompt = buildDelegationPrompt(readTodo());
     const draftPrompt = useComposerDraftStore.getState().draftsByThreadId[scratchThreadId]?.prompt;

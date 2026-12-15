@@ -46,7 +46,6 @@ export default function ThreadTerminalDrawer(props: ThreadTerminalDrawerProps) {
       const key = `${threadId}::${terminalId}`;
       if (retiring.current.has(key)) continue;
       retiring.current.add(key);
-      // Busy or unverifiable legacy sessions stay pending until the next mount.
       void disposeAndCloseTerminalSession({
         api,
         threadId,

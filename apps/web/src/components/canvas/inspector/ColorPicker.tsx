@@ -29,7 +29,6 @@ import {
 import { clamp, sameColor, toCssColor, type Rgba } from "./inspectorValues";
 
 const AREA_SIZE = 144;
-/** The area is drawn at a lower resolution and smoothed: the gradients have no fine detail. */
 const AREA_SAMPLES = 64;
 const FORMAT_STORAGE_KEY = "synara.canvas.colorFormat";
 const SPACE_STORAGE_KEY = "synara.canvas.colorSpace";
@@ -61,11 +60,9 @@ export function ColorPicker({
   onDragStart,
 }: {
   color: Rgba;
-  /** The colour when the picker opened (the Previous swatch); clicking it reverts. */
   previous: Rgba | null;
   clipped: boolean;
   disabled: boolean;
-  /** Live change while dragging (preview; saved once the pointer is up). */
   onChange: (color: Rgba) => void;
   onCommit: (color: Rgba) => void;
   onCommitText: (text: string) => void;
@@ -77,10 +74,7 @@ export function ColorPicker({
     "okhsv",
     SpaceSchema,
   );
-  // The picker keeps its own hue, saturation and value so greys and black keep the hue.
   const [hsv, setHsv] = useState<Hsv>(() => rgbaToPicker(space, color, 0));
-  // The last colour the picker saw or sent: a new one from outside re-derives the picker's
-  // values, adjusted during render so the stale ones never paint.
   const [lastColor, setLastColor] = useState(color);
   if (!sameColor(color, lastColor)) {
     setLastColor(color);
@@ -215,7 +209,6 @@ function ColorArea({
       role="slider"
       tabIndex={disabled ? -1 : 0}
       aria-label={label}
-      // Two axes in one slider: the number is the saturation; the text reads both.
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={Math.round(hsv.s * 100)}
@@ -406,8 +399,6 @@ function ColorDetails({
         </Button>
       ) : null}
       {(["oklch", "hsl", "rgb"] as const).map((name) => (
-        // The values get the row's width (the copy button only takes its 24px), so the
-        // longest one, HSL with decimals, fits without being cut.
         <div key={name} className="flex h-6 min-w-0 items-center gap-1 text-ui-xs">
           <span className="w-9 shrink-0 text-muted-foreground">{FORMAT_LABELS[name]}</span>
           <span
@@ -430,7 +421,6 @@ function ColorDetails({
   );
 }
 
-/** Any CSS colour; arrow keys nudge the number under the caret. */
 function ColorTextField({
   color,
   format,

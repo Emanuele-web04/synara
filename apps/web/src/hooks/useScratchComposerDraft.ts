@@ -18,7 +18,6 @@ import {
 import { buildModelSelection, type ProviderOptions } from "../providerModelOptions";
 
 export function useScratchComposerDraft(input: {
-  /** Agent and account to start on when nothing was picked yet. */
   readonly newChatDefault: NewChatDefault;
   readonly settings: Pick<
     AppSettings,
@@ -120,10 +119,6 @@ export function useScratchComposerDraft(input: {
 
 export type ScratchComposerDraft = ReturnType<typeof useScratchComposerDraft>;
 
-/**
- * The slice of a scratch draft that the model catalog and pickers read, so a surface that
- * layers more state on the draft (Kanban's images and mentions) can pass its own draft.
- */
 export type ScratchModelDraft = Pick<
   ScratchComposerDraft,
   | "scratchThreadId"

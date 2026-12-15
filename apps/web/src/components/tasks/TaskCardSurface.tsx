@@ -19,7 +19,6 @@ export function useTaskSelection(
     setSelectedTodoId(id);
     setNotesFocusTodoId(options?.focusNotes ? id : null);
   };
-  // Only this to-do's card: another may have been opened since.
   const closeIfSelected = (id: TodoId) => {
     setSelectedTodoId((current) => (current === id ? null : current));
     setNotesFocusTodoId((current) => (current === id ? null : current));
@@ -42,8 +41,6 @@ export function useTaskSelection(
         {
           onError: () => {
             onError();
-            // The server refused it and its row is gone: close its card too, so nothing
-            // more is typed into it or handed off from it.
             closeIfSelected(id);
           },
         },
@@ -75,7 +72,6 @@ export function TaskCardSurface({
   const { projectNameById, projectCwdById, projectOptions } = useTaskProjects();
   const { selectedRow } = selection;
   return (
-    // Escape closes the card unless a field or menu inside is handling it.
     <div
       className={cn("relative min-h-0 flex-1", className)}
       onKeyDown={(event) => {

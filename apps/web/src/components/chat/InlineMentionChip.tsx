@@ -19,13 +19,10 @@ interface InlineMentionChipProps {
   theme: "light" | "dark";
   kind?: MentionChipKind;
   mentionReferences?: ReadonlyArray<ProviderMentionReference>;
-  /** Defaults to the path basename (composer-style label). */
   label?: ReactNode;
-  /** When set, the chip renders as an openable anchor instead of a static span. */
   href?: string;
   onActivate?: (event: MouseEvent<HTMLAnchorElement>) => void;
   onContextMenu?: (event: MouseEvent<HTMLAnchorElement>) => void;
-  /** Warm-up hook fired on hover/focus so activating the chip feels instant. */
   onHoverPrefetch?: (() => void) | undefined;
 }
 
@@ -85,9 +82,6 @@ function MentionChip(props: InlineMentionChipProps) {
     />
   );
 
-  // A plain file chip (no explicit href/handler) still opens in the in-app
-  // viewer when the hosting surface provides one, so every file reference in
-  // the chat stays clickable. Plugin chips and non-file paths stay static.
   const contextOpenable =
     props.href === undefined &&
     props.onActivate === undefined &&

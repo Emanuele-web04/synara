@@ -22,7 +22,6 @@ export function useThreadBackgroundTasks(
   );
 }
 
-// A rejected stop leaves the task running, so the failure is reported instead of swallowed.
 export function useStopBackgroundTask(threadId: ThreadId | null): (taskId: string) => void {
   const { t } = useTranslation();
   return useCallback(

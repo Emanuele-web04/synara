@@ -9,8 +9,7 @@ interface ComposerLiveChangesHeaderProps {
   fileCount: number | null;
   additions: number;
   deletions: number;
-  // Explicit `| undefined` (not just `?`) so callers can pass a conditionally-absent
-  // handler under exactOptionalPropertyTypes; the capsule is static when omitted.
+  // Explicit `| undefined` so callers can pass a conditionally absent handler under exactOptionalPropertyTypes.
   onReview?: (() => void) | undefined;
 }
 

@@ -18,7 +18,6 @@ function seedAndFocus(threadId: ThreadId, target: GitHubItemAgentTarget): void {
     threadId,
     createGitHubItemContextDraft(target.source, { checkedOut: false }),
   );
-  // The pane's composer mounts after the dock switches tabs; focus it then.
   scheduleDeferredChatMount(window, () => requestComposerFocus(threadId));
 }
 

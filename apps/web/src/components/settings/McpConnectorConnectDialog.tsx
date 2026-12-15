@@ -26,7 +26,6 @@ import { SettingsCard } from "./SettingsPanelPrimitives";
 import { Translation } from "~/i18n/Translation";
 import { useTranslation } from "~/i18n";
 
-/** Stop waiting for the browser sign-in after the server forgets the attempt. */
 const SIGN_IN_TIMEOUT_MS = 10 * 60_000;
 
 export interface McpConnectorTarget {
@@ -34,7 +33,6 @@ export interface McpConnectorTarget {
   readonly name: string;
   readonly url: string;
   readonly docsUrl: string | null;
-  /** The server registers no clients, so the user brings their own OAuth app. */
   readonly requiresOwnApp?: boolean;
   readonly reuseSavedClient?: boolean;
   readonly appSetupUrl?: string | null;
@@ -84,17 +82,12 @@ export function McpConnectorConnectDialog(props: {
   const { t } = useTranslation();
   const { target, onConnected } = props;
   const [error, setError] = useState<string | null>(null);
-  // Set once the browser sign-in starts; the list is polled until it lands.
   const [waitingSince, setWaitingSince] = useState<number | null>(null);
-  // The user's own OAuth app, asked for up front (Slack) or after the server
-  // turns out not to register clients itself.
   const [askForOwnApp, setAskForOwnApp] = useState(false);
   const [clientId, setClientId] = useState("");
   const [clientSecret, setClientSecret] = useState("");
   const needsOwnApp = askForOwnApp || target?.requiresOwnApp === true;
 
-  // A different connector starts from a clean form. Adjusted during render
-  // (not in an effect) so the old connector's state never paints for the new one.
   const targetUrl = target?.url;
   const [formTargetUrl, setFormTargetUrl] = useState(targetUrl);
   if (formTargetUrl !== targetUrl) {
@@ -171,7 +164,6 @@ export function McpConnectorConnectDialog(props: {
     } catch (cause) {
       setWaitingSince(null);
       if (isClientRequiredError(cause) && !needsOwnApp) {
-        // Ask for the app instead of showing a dead end.
         setAskForOwnApp(true);
         return;
       }

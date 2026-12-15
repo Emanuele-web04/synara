@@ -46,8 +46,6 @@ const GROUP_ORDER: readonly PullRequestListGroupKey[] = [
   "all",
 ];
 
-/** The fields that say how the viewer relates to a row. Structural so older pull request rows
- *  (no kind, no involvement flags) and issue rows (no review request) both qualify. */
 export interface InboxRelationSource {
   readonly kind?: GitHubInboxItemKind;
   readonly isPinned?: boolean | undefined;
@@ -68,11 +66,6 @@ function normalizeLogin(login: string | null | undefined): string | null {
   return login?.trim().toLowerCase() || null;
 }
 
-/**
- * We only claim relationships the list data represents. The server's involvement flags are the
- * source of truth; the login comparison covers rows from an older server and recovered pins.
- * Review requests only exist on pull requests, and include team-routed requests.
- */
 export function inboxItemViewerRelation(
   item: InboxRelationSource,
   viewerLogin: string | null | undefined,
@@ -92,11 +85,6 @@ export function inboxItemViewerRelation(
   };
 }
 
-/**
- * Rows limited to the selected projects. A repository-level row can belong to several projects;
- * it stays when any of them is selected and keeps only the selected projects' contexts, so its
- * pin reflects (and its pin toggle writes) those projects alone. No selection means every project.
- */
 export function scopeInboxItemsToProjects<T extends GitHubInboxItem>(
   items: ReadonlyArray<T>,
   projectIds: ReadonlyArray<ProjectId>,
@@ -147,8 +135,6 @@ export function pullRequestPinToggleInputs(
     }));
 }
 
-// The list is fetched once per state as a superset; every involvement view is a filter over it,
-// so switching views never waits on the network.
 export function filterInboxItemsByInvolvement<T extends InboxRelationSource>(
   items: readonly T[],
   viewerLogin: string | null | undefined,
@@ -158,7 +144,6 @@ export function filterInboxItemsByInvolvement<T extends InboxRelationSource>(
   return items.filter((item) => inboxItemViewerRelation(item, viewerLogin)[involvement]);
 }
 
-/** Free-text list filter: title, repository, head branch, "#123"/"123", author, and labels. */
 export function matchesPullRequestSearchQuery(
   entry: {
     title: string;
@@ -177,7 +162,6 @@ export function matchesPullRequestSearchQuery(
     .includes(normalizedQuery);
 }
 
-/** Stable partition used by ungrouped views after an optimistic pin toggle. */
 export function orderPullRequestEntriesPinnedFirst<T extends { isPinned?: boolean | undefined }>(
   entries: readonly T[],
 ): T[] {
@@ -187,10 +171,6 @@ export function orderPullRequestEntriesPinnedFirst<T extends { isPinned?: boolea
   ];
 }
 
-/**
- * The list as GitHub shows it: pins first, then every other row in one section, keeping the
- * caller's order (newest activity first). Empty sections are dropped.
- */
 export function groupPullRequestEntriesPinnedThenAll<T extends { isPinned?: boolean | undefined }>(
   entries: readonly T[],
 ): PullRequestListGroup<T>[] {
@@ -209,11 +189,6 @@ export function groupPullRequestEntriesPinnedThenAll<T extends { isPinned?: bool
   return groups.filter((group) => group.entries.length > 0);
 }
 
-/**
- * Buckets rows into the list's sections. Pins lead. Then the viewer's own items, then items
- * waiting on the viewer's review (teams included), then the rest that involve the viewer
- * (assigned or mentioned), then everything else. Empty sections are dropped.
- */
 export function groupPullRequestEntriesByInvolvement<T extends InboxRelationSource>(
   entries: readonly T[],
   viewerLogin: string | null | undefined,

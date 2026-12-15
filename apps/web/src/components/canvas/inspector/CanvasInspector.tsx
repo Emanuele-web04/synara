@@ -30,22 +30,13 @@ const KIND_ICONS = {
   svg: SvgLayerIcon,
 } as const;
 
-/**
- * Marks the inspector, and presses inside it (React delivers its portaled popups' presses here
- * too): a text edit stays open while the inspector styles its range.
- */
+/** Also gets presses from its portaled popups (React bubbling), so a text edit stays open while the inspector styles it. */
 const inspectorRoot = {
   [INSPECTOR_ROOT_ATTRIBUTE]: "",
   onPointerDownCapture: (event: React.PointerEvent) =>
     canvasTextSession.notePress(event.nativeEvent),
 };
 
-/**
- * The inspector column: the property sections, starting at the top of the column. With nothing
- * selected it shows the Page section (the page's canvas colour). `selectionRow` adds a 40px row
- * naming what is selected (the side pane, which has no layers panel to name it); a read-only
- * work gets the row in either case, to say why nothing can be edited.
- */
 export function CanvasInspector({
   className,
   selectionRow = false,
@@ -103,7 +94,6 @@ export function CanvasInspector({
         <PageSection />
       </div>
     );
-  // Remount per selection so expanded rows and drafts never leak to the next selection.
   const selection = model.targets.map((target) => selectionKey(target.item)).join(",");
   return (
     <div

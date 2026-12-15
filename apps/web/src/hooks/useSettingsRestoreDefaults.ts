@@ -259,7 +259,6 @@ export function useSettingsRestoreDefaults({
     if (customTitleBar.roundedCornersDirty) {
       const state = await customTitleBar.persistRoundedCorners(defaults.useRoundedWindowCorners);
       if (state === null) {
-        // The title bar default may already be on disk; keep the setting in step with it.
         if (customTitleBar.preferenceDirty) {
           updateSettings({ useCustomTitleBar: defaults.useCustomTitleBar });
         }

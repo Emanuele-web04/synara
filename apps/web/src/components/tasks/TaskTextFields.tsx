@@ -1,6 +1,3 @@
-// The task card's editable title and notes. Each field saves on blur, only when
-// the user changed it, so an untouched field never overwrites another window's edit.
-
 import type { TodoUpdateInput } from "@synara/contracts";
 import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 
@@ -27,9 +24,7 @@ export function TaskTextFields({
   }, [autoFocusNotes]);
   const [title, setTitle] = useState(todo.title);
   const [notes, setNotes] = useState(todo.notes);
-  // Adopt remote edits (another window, the row's inline rename) when not mid-edit.
   const [focusedField, setFocusedField] = useState<"title" | "notes" | null>(null);
-  // Adjusted during render rather than in effects, so a remote edit never paints stale.
   const [adoptedTitle, setAdoptedTitle] = useState({ focusedField, value: todo.title });
   if (adoptedTitle.focusedField !== focusedField || adoptedTitle.value !== todo.title) {
     setAdoptedTitle({ focusedField, value: todo.title });
@@ -41,10 +36,7 @@ export function TaskTextFields({
     if (focusedField !== "notes") setNotes(todo.notes);
   }
 
-  // Escape blurs the field too; the blur must not save what Escape discarded.
   const discardTitleOnBlurRef = useRef(false);
-  // The value each field held when focused: a blur saves only what the user changed since,
-  // so an untouched field never writes back over another window's edit.
   const focusedValueRef = useRef("");
   const focusField = (field: "title" | "notes") => {
     focusedValueRef.current = field === "title" ? title : notes;

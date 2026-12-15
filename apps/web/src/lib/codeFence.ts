@@ -3,15 +3,10 @@ import { resolveLanguageFromFileName } from "./fileLanguageMap";
 
 export interface CodeFenceInfo {
   readonly language: string;
-  /** True when the fence info encodes a file reference rather than a bare language. */
   readonly isFileReference: boolean;
-  /** Full file path when this fence references a file, else null. */
   readonly filePath: string | null;
-  /** Basename of the referenced file for display, else null. */
   readonly fileName: string | null;
-  /** Directory portion of the referenced path (no trailing slash), else null. */
   readonly directory: string | null;
-  /** Line range label like "173-186" (or a single line), else null. */
   readonly lineRange: string | null;
 }
 
@@ -24,8 +19,6 @@ function directoryFromPath(filePath: string, fileName: string): string | null {
 function fileReferenceInfo(filePath: string, lineRange: string | null): CodeFenceInfo {
   const fileName = basenameOfPath(filePath);
   return {
-    // Same filename→language map as the diff renderer, so chat code references
-    // and diff views resolve languages identically; unknown extensions yield "text".
     language: resolveLanguageFromFileName(fileName),
     isFileReference: true,
     filePath,
@@ -37,9 +30,6 @@ function fileReferenceInfo(filePath: string, lineRange: string | null): CodeFenc
 
 const LEADING_WHITESPACE_REGEX = /^[ \t]*/;
 
-// Removes the indentation common to every non-empty line so snippets pulled from
-// deeply nested code don't render pushed far to the right. Lines keep their
-// relative indentation, so it is a no-op for blocks that are already flush-left.
 export function dedentCode(code: string): string {
   const lines = code.split("\n");
   let minIndent = Number.POSITIVE_INFINITY;
@@ -56,10 +46,6 @@ export function dedentCode(code: string): string {
 
 const CODE_REFERENCE_REGEX = /^(\d+):(\d+):(.+)$/;
 
-// Parses a fence info string. Recognizes Cursor-style file references
-// (`startLine:endLine:path`) and bare file paths, deriving the highlighter
-// language from the file extension. Everything else is treated as a plain
-// language token (preserving the legacy `gitignore` → `ini` alias).
 export function parseCodeFenceInfo(rawInfo: string): CodeFenceInfo {
   const info = rawInfo.trim();
 

@@ -7,7 +7,6 @@ import { resolveSubagentThreadStatusKind } from "./subagentPresentation";
 
 export type DelegatedThreadStatus = "needsYou" | "running" | "failed" | "stopped" | "done";
 
-/** Order of the counts in a summary line: what needs the reader first. */
 export const DELEGATED_THREAD_STATUS_ORDER: ReadonlyArray<DelegatedThreadStatus> = [
   "needsYou",
   "running",
@@ -21,11 +20,6 @@ type DelegatedThreadStatusSource = Pick<
   "session" | "latestTurn" | "hasLiveTailWork" | "hasPendingApprovals" | "hasPendingUserInput"
 >;
 
-/**
- * A created thread's state, or null while it is unknown: not loaded here (another
- * computer's thread) or not started yet. A request its session can still answer wins,
- * so a blocked thread reads as waiting on the reader, not as running.
- */
 export function resolveDelegatedThreadStatus(
   thread: DelegatedThreadStatusSource | undefined,
 ): DelegatedThreadStatus | null {
@@ -76,7 +70,6 @@ function delegatedThreadSpan(
   return { startMs, endMs: Math.max(startMs, endMs) };
 }
 
-/** How long the latest turn has run, or ran: live while active, fixed once it settled. */
 export function delegatedThreadElapsedMs(
   thread: DelegatedThreadTiming,
   nowMs: number,
@@ -85,7 +78,6 @@ export function delegatedThreadElapsedMs(
   return span ? span.endMs - span.startMs : null;
 }
 
-/** From the first thread's start to the last one's end, or to now while any is active. */
 export function delegatedWaveElapsedMs(
   threads: ReadonlyArray<DelegatedThreadTiming>,
   nowMs: number,
@@ -117,11 +109,6 @@ export function countDelegatedThreadStatuses(
 
 const EMPTY_SUMMARIES: ReadonlyArray<SidebarThreadSummary> = Object.freeze([]);
 
-/**
- * Threads `creatorThreadId` created with synara_create_threads, oldest first, archived
- * ones left out. Reruns only when the summaries change identity, and returns the same
- * array while its threads keep theirs.
- */
 export function createDelegatedThreadsSelector(creatorThreadId: ThreadId | null) {
   let previousSummaries: AppState["sidebarThreadSummaryById"] | undefined;
   let previousResult = EMPTY_SUMMARIES;

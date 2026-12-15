@@ -80,7 +80,6 @@ export interface TerminalRuntimeEntry {
   pendingWrites: TerminalPendingWrite[];
   pendingWriteLength: number;
   pendingWriteBytes: number;
-  /** `performance.now()` of the last write handed to xterm; gates the Linux leading-edge write. */
   lastWriteFlushAt: number;
   linkMatchCache: Map<string, TerminalLinkMatch[]>;
   outputEventVersion: number;

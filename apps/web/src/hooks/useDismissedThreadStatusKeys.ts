@@ -1,6 +1,3 @@
-// The thread status pills the user dismissed in the sidebar, for surfaces outside
-// it (the Inbox) that must not list what the sidebar stopped showing.
-
 import { useSyncExternalStore } from "react";
 
 import {

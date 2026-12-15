@@ -1,7 +1,6 @@
 import { t } from "~/i18n";
 import type { ServerProviderStatus, ServerProviderUsageSnapshot } from "@synara/contracts";
 
-/** Installation/auth health is independent of permission to run background work. */
 export function providerSetupStatusLabel(
   input: {
     readonly status: ServerProviderStatus | undefined;
@@ -13,8 +12,7 @@ export function providerSetupStatusLabel(
   if (input.disabled) return translate("settings:accountDisabledSetup");
   if (!input.reconciled || !input.status) return translate("settings:checkingSetup");
   const status = input.status;
-  // Missing CLIs and failed probes both report available=false. The server's
-  // message supplies the specific diagnosis alongside this label in Settings.
+  // Missing CLIs and failed probes both report available=false; the server's message gives the specific diagnosis in Settings.
   if (!status.available) return translate("chat:providerModelPicker_unavailable");
   if (status.authStatus === "unauthenticated") return translate("common:needsSignIn");
   if (status.status !== "ready") return translate("common:triageOutcome_needsAttention");
@@ -31,14 +29,9 @@ export type ProviderAccountStatusTone = "ready" | "warning" | "error" | "idle";
 export interface ProviderAccountStatusSummary {
   readonly tone: ProviderAccountStatusTone;
   readonly headline: string;
-  /** The server's diagnosis, when it adds something the headline does not say. */
   readonly detail: string | null;
 }
 
-/**
- * An enabled account whose installed CLI reports no sign-in. The Accounts badge counts
- * these, and their rows offer Sign in.
- */
 export function providerAccountNeedsSignIn(input: {
   readonly status: Pick<ServerProviderStatus, "available" | "authStatus"> | undefined;
   readonly enabled: boolean;
@@ -50,8 +43,6 @@ export function providerAccountNeedsSignIn(input: {
   );
 }
 
-// One title per account row. The local switch wins over a stale status: an account that
-// was just turned off reads translate("chat:disabled") before the server reports it.
 export function providerAccountStatusSummary(
   input: {
     readonly status: ServerProviderStatus | undefined;

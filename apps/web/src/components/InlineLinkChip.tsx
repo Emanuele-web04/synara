@@ -32,8 +32,6 @@ export function InlineLinkChip({
   const onClick = (event: MouseEvent) => {
     event.preventDefault();
     event.stopPropagation();
-    // A plain click on a pull request or issue follows the user's setting (in the app by
-    // default); cmd/ctrl-click goes to GitHub.
     const openGitHubItem =
       event.metaKey || event.ctrlKey ? undefined : resolveGitHubItemClickOpener(url, linkActions);
     if (openGitHubItem) {

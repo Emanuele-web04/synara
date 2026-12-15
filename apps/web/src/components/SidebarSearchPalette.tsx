@@ -1,9 +1,3 @@
-/**
- * SidebarSearchPalette - Command-style palette for sidebar actions, threads, and projects.
- *
- * Keeps the sidebar search UX aligned with the shared command primitives so
- * keyboard navigation and shortcut labels behave like the rest of the app.
- */
 import {
   BugReportIcon,
   CheckIcon,
@@ -130,7 +124,6 @@ interface SidebarSearchPaletteProps {
   importTargets: readonly ThreadImportTarget[];
   onImportThread: (target: ThreadImportTarget, externalId: string) => Promise<void>;
   onImportProjects: (providers: readonly ProjectImportProvider[]) => void;
-  /** Opens a conversation that a single-chat import created or found already imported. */
   onOpenImportedThread: (threadId: ThreadId) => void;
 }
 
@@ -241,8 +234,6 @@ function createThemeCommandItem(
   };
 }
 
-// Treat any token of length >= 2 that is a prefix of `keyword` as a match,
-// so typing `th` / `the` already starts surfacing theme actions.
 function hasTokenPrefixOf(query: string, keyword: string): boolean {
   return queryTokens(query).some((token) => token.length >= 2 && keyword.startsWith(token));
 }
@@ -395,8 +386,6 @@ export function SidebarSearchPalette(props: SidebarSearchPaletteProps) {
   const { activeTheme, resolvedTheme, setCodeThemeId, setTheme, theme } = useTheme();
   const [query, setQuery] = useState("");
   const [highlightedItemValue, setHighlightedItemValue] = useState<string | null>(null);
-  // Codex and Claude Code chats are found by the project-import lookup; the account +
-  // ID form stays for the other agents, behind one row.
   const legacyImportTargets = useMemo(
     () =>
       props.importTargets.filter(
@@ -411,15 +400,12 @@ export function SidebarSearchPalette(props: SidebarSearchPaletteProps) {
   const [importId, setImportId] = useState("");
   const [importError, setImportError] = useState<string | null>(null);
   const [isImporting, setIsImporting] = useState(false);
-  // Derived fallback (no syncing effect): an unavailable provider renders as
-  // the first available one, and the user's pick resurfaces if it comes back.
+  // Derived fallback, no syncing effect: an unavailable provider renders as the first available one and the pick resurfaces if it returns.
   const importTarget =
     legacyImportTargets.find((target) => target.instanceId === importTargetId) ??
     legacyImportTargets[0] ??
     null;
   const importProvider = importTarget?.provider ?? "cursor";
-  // Error keyed to the query it was produced for: editing the query derives
-  // straight back to null with no state-clearing effect.
   const [addProjectErrorState, setAddProjectErrorState] = useState<{
     query: string;
     message: string;
@@ -436,8 +422,7 @@ export function SidebarSearchPalette(props: SidebarSearchPaletteProps) {
     if (props.open) {
       return;
     }
-    // Timeout-0 keeps the reset writes asynchronous (the palette is already
-    // hidden), which keeps this component eligible for React Compiler.
+    // Timeout-0 keeps the reset writes asynchronous, which keeps this component eligible for React Compiler.
     const timeoutId = window.setTimeout(() => {
       setQuery("");
       setHighlightedItemValue(null);
@@ -453,9 +438,7 @@ export function SidebarSearchPalette(props: SidebarSearchPaletteProps) {
   }, [legacyImportTargets, props.open]);
 
   const platform = getNavigatorPlatform();
-  // Read before the query helpers below: the compiler treats `platform` as
-  // possibly mutated by each call, which would otherwise widen `trimmedQuery`'s
-  // mutable range past the thread-search memos.
+  // Read before the query helpers: the compiler treats platform as mutated by each call, widening trimmedQuery's mutable range.
   const isMac = isMacPlatform(platform);
   const trimmedQuery = query.trim();
   const unsupportedWindowsPath = isUnsupportedWindowsProjectPath(trimmedQuery, platform);
@@ -497,8 +480,6 @@ export function SidebarSearchPalette(props: SidebarSearchPaletteProps) {
   const canBrowseUp = canBrowse && canNavigateUp(query);
 
   const matchedActions = isBrowsing ? [] : matchSidebarSearchActions(props.actions, query);
-  // Idle: "Quick actions" then "Settings", like the ⌘P menu. Searching: one flat
-  // "Actions" group so a query never has to guess which heading a hit sits under.
   const quickActions = query
     ? matchedActions
     : matchedActions.filter((action) => !SETTINGS_ACTION_IDS.has(action.id));
@@ -531,8 +512,7 @@ export function SidebarSearchPalette(props: SidebarSearchPaletteProps) {
     query.trim().length > 0 &&
     (themeCommandItems.length > 0 || matchedCurrentThemes.length > 0);
   const matchedProjects = isBrowsing ? [] : matchSidebarSearchProjects(props.projects, query);
-  // Message bodies are only loaded for recently opened threads, so message
-  // matches for the rest come from the server's persisted history.
+  // Message bodies are only loaded for recently opened threads, so message matches for the rest come from the server's persisted history.
   const [debouncedThreadQuery] = useDebouncedValue(trimmedQuery, {
     wait: THREAD_SEARCH_DEBOUNCE_MS,
   });
@@ -564,9 +544,7 @@ export function SidebarSearchPalette(props: SidebarSearchPaletteProps) {
   const matchedSettings = isBrowsing
     ? []
     : rankSettingsSearchEntries(query, 12, { keepAwakeAvailable });
-  // Scoring normalizes and scans every message of every thread; keep it keyed
-  // on the thread set and query so highlight/keyboard/state re-renders and
-  // unrelated store flushes do not rescore the whole workspace.
+  // Scoring scans every message of every thread; key it on the thread set and query so unrelated re-renders do not rescore the workspace.
   const matchedThreads = useMemo(
     () =>
       isBrowsing
@@ -984,7 +962,6 @@ export function SidebarSearchPalette(props: SidebarSearchPaletteProps) {
                 setHighlightedItemValue(typeof value === "string" ? value : null);
               }}
             >
-              {/* Bare input, no hairline: the header row IS the input, like ⌘P. */}
               <div className="relative">
                 <AutocompletePrimitive.Input
                   autoFocus
@@ -1233,8 +1210,6 @@ export function SidebarSearchPalette(props: SidebarSearchPaletteProps) {
                         <span className={PALETTE_TEXT_CLASS}>
                           {project.name || t("workspace:searchPalette_untitledProject")}
                         </span>
-                        {/* Opening a project from here can switch Space, so the destination
-                            is worth naming; the path is what identifies the project. */}
                         <span className={cn(PALETTE_META_CLASS, "flex min-w-0 gap-2")}>
                           {project.host ? (
                             <span className="min-w-0 truncate" title={project.host.name}>
@@ -1351,9 +1326,7 @@ export function SidebarSearchPalette(props: SidebarSearchPaletteProps) {
                   </>
                 ) : null}
               </CommandList>
-              {/* Status copy and banners live outside the listbox: assistive
-                  tech treats listbox children as options, so anything that is
-                  not selectable goes in this polite live region instead. */}
+              {/* Status copy goes in a polite live region because assistive tech treats listbox children as selectable options. */}
               <CommandStatus className="p-0">
                 {isBrowsing ? (
                   unsupportedWindowsPath ? (

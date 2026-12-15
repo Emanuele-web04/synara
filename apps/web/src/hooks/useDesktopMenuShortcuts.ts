@@ -36,9 +36,7 @@ export function resolveDesktopMenuShortcuts(
           shortcutConflictKey(rule.shortcut, platform) ===
             shortcutConflictKey(binding.shortcut, platform),
       );
-    // Electron accelerators run globally, without the renderer's focus or `when`
-    // context. Keep conditional bindings in the renderer, where they also yield
-    // to the recorder; native menu clicks still dispatch their command.
+    // Electron accelerators run globally without the renderer's focus or when context, so conditional bindings stay in the renderer.
     const shortcut =
       binding && !binding.whenAst && !sharedConditionalChord
         ? {
@@ -55,11 +53,6 @@ export function resolveDesktopMenuShortcuts(
   return Object.fromEntries(entries) as DesktopMenuShortcuts;
 }
 
-/**
- * Reports the menu shortcuts to the desktop shell whenever they change. A no-op on
- * the web build, on desktop builds without the bridge method, and until the server
- * keybindings have loaded (the menu keeps its defaults meanwhile).
- */
 export function useDesktopMenuShortcuts(keybindings: ResolvedKeybindingsConfig | undefined): void {
   const lastReportedRef = useRef<string | null>(null);
 
@@ -71,7 +64,6 @@ export function useDesktopMenuShortcuts(keybindings: ResolvedKeybindingsConfig |
     if (serialized === lastReportedRef.current) return;
     lastReportedRef.current = serialized;
     setMenuShortcuts(shortcuts).catch(() => {
-      // Let the next keybinding change retry instead of assuming the menu has it.
       if (lastReportedRef.current === serialized) lastReportedRef.current = null;
     });
   }, [keybindings]);

@@ -16,11 +16,6 @@ import {
 } from "./canvasSelection";
 import { isImeComposingKeyEvent } from "~/lib/keyboardEvents";
 
-/**
- * What saving `text` into a text layer sends: nothing when it did not change, a delete when it
- * was emptied (an empty text layer goes in the same undo step), and `white-space:
- * pre-wrap` alongside text with line breaks when the layer would collapse them.
- */
 export function textEditOperations(
   index: LayerIndex,
   layerId: string,
@@ -56,10 +51,6 @@ export function textEditOperations(
   ];
 }
 
-/**
- * Tab / ⇧Tab while editing: the next or previous editable text layer
- * in tree order across the page's frames, wrapping around.
- */
 export function nextTextLayer(
   frames: readonly Pick<DesignFrame, "id" | "layers">[],
   index: (frameId: string) => LayerIndex | undefined,
@@ -89,7 +80,6 @@ type Session = {
   edit: TextEdit | null;
   done: boolean;
   detach: (() => void) | null;
-  /** Where the Text tool clicked: the caret goes there instead of selecting everything. */
   caret: { x: number; y: number } | null;
   created: boolean;
   ownFrame: boolean;
@@ -98,12 +88,6 @@ type Session = {
 };
 
 export type CanvasTextEditing = {
-  /**
-   * Starts editing a text layer. Right after creating one, pass the saved `work`: the editor
-   * has not rendered the new layer yet, and editing begins as soon as it has. `created` marks
-   * a layer the Text tool just made: left empty, it is removed (with `ownFrame`, its frame
-   * too) and the creation leaves no undo step.
-   */
   start: (
     item: LayerItem,
     options?: {
@@ -114,9 +98,7 @@ export type CanvasTextEditing = {
     },
   ) => boolean;
   commit: (options?: { cancel?: boolean }) => Promise<void>;
-  /** Resolves once the current edit has ended and been saved (at once when none is open). */
   settled: () => Promise<void>;
-  /** Whether a pointer event's path runs through the layer being edited. */
   owns: (path: readonly EventTarget[]) => boolean;
 };
 
@@ -139,10 +121,6 @@ function formatChord(event: KeyboardEvent, mac = isMac): TextFormat | null {
   return FORMAT_KEYS[event.key.toLowerCase()] ?? FORMAT_CODES[event.code] ?? null;
 }
 
-/**
- * The chords a text edit handles itself: ⌘B / ⌘I / ⌘U / ⌘⇧X and its own undo and redo. The canvas
- * claims them from the app's shortcuts while an edit is open (see `claimShortcuts`).
- */
 export function isCanvasTextEditChord(event: KeyboardEvent, mac = isMac): boolean {
   if (formatChord(event, mac)) return true;
   const mod = mac ? event.metaKey : event.ctrlKey;
@@ -170,10 +148,7 @@ function caretRangeAt(element: HTMLElement, x: number, y: number): Range | null 
 
 type CanvasEditorHandle = ReturnType<ReturnType<typeof useCanvasEditor>["commands"]["editor"]>;
 
-/**
- * Saves (or, with `cancel`, drops) what an ended edit typed into `element`, then settles the
- * session however that ends. Kept outside the hook: React Compiler cannot lower try/finally.
- */
+/** Outside the hook because React Compiler cannot lower try/finally. */
 async function saveTextEdit(
   current: Session,
   editor: CanvasEditorHandle,
@@ -200,7 +175,6 @@ async function saveTextEdit(
     if (!operations) return editor.bumpDom();
     const { frameId, layerId } = current.item;
     if (current.created && operations[0]?.type === "delete") {
-      // Created and left empty: it goes again, and so does its undo step.
       if (current.ownFrame)
         await editor.run(
           { kind: "layout", frames: [{ id: frameId, remove: true }] },
@@ -235,7 +209,6 @@ export function useCanvasTextEditing(): CanvasTextEditing {
       if (current.edit) canvasTextSession.clear(current.edit.session);
       const editor = commands.editor();
       const found = current.element ?? editor.elementFor(current.item);
-      // Only HTML layers hold editable text (an inline SVG is never text-only).
       const element = found instanceof HTMLElement ? found : null;
       editor.setEditingText(null);
       return saveTextEdit(current, editor, element, cancel);
@@ -285,8 +258,6 @@ export function useCanvasTextEditing(): CanvasTextEditing {
     [commands, commit],
   );
 
-  // Editing begins once the layer is rendered: for a layer just created, after the editor has
-  // rendered the saved work.
   useEffect(() => {
     const current = session.current;
     if (!current || current.done || current.element) return;
@@ -350,7 +321,6 @@ export function useCanvasTextEditing(): CanvasTextEditing {
         void commit();
       }
     };
-    // A press elsewhere ends an edit the inspector holds open; the inspector's own do not.
     const onOutsidePress = (event: PointerEvent) => {
       if (canvasTextSession.isInspectorPress(event) || event.composedPath().includes(element))
         return;
@@ -368,7 +338,6 @@ export function useCanvasTextEditing(): CanvasTextEditing {
     const onBeforeInput = (event: InputEvent) => edit.beforeInput(event);
     const onInput = () => edit.input();
     const onPaste = (event: ClipboardEvent) => {
-      // Plain text only: foreign markup never reaches the layer.
       event.preventDefault();
       event.stopPropagation();
       edit.paste(event.clipboardData?.getData("text/plain") ?? "");
@@ -394,7 +363,6 @@ export function useCanvasTextEditing(): CanvasTextEditing {
     };
   }, [commands, commit, domVersion, editingText, start]);
 
-  // The editor ended editing on its own (a page switch): nothing is saved.
   useEffect(() => {
     const current = session.current;
     if (!current || current.done) return;

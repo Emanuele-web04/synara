@@ -20,8 +20,6 @@ export interface BrowserTabStripProps {
   tabs: readonly BrowserTabState[];
   activeTabId: string | null;
   status: BrowserChromeStatus | null;
-  // Extend the frameless window drag region across the strip's empty space so the panel
-  // is easy to grab; interactive children stay no-drag via global CSS (`.drag-region button`).
   dragRegion: boolean;
   onSelectTab: (tabId: string) => void;
   onCloseTab: (tabId: string) => void;
@@ -35,8 +33,6 @@ export function BrowserTabStrip(props: BrowserTabStripProps) {
   const stripRef = useRef<HTMLDivElement>(null);
   useHorizontalWheelScroll(stripRef);
 
-  // A tab created/selected past the visible edge ("New tab" appends at the end) must come
-  // into view or the action looks like it did nothing.
   useLayoutEffect(() => {
     const strip = stripRef.current;
     if (!strip || activeTabId === null) {

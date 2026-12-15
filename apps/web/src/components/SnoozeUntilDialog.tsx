@@ -2,9 +2,7 @@ import { parseFutureDateTimeLocalValue, toDateTimeLocalValue } from "../lib/thre
 import { RenameDialog } from "./RenameDialog";
 import { useTranslation } from "~/i18n";
 
-// Reads the clock outside render-pure code. `open` is part of the arguments so
-// a memoized result is recomputed on every open: the form below seeds its
-// field once per open, and "an hour from now" must be measured at that moment.
+// Reads the clock outside render-pure code; open is an argument so each open recomputes "an hour from now".
 function initialSnoozeValue(currentSnoozedUntil: string | null, _open: boolean): string {
   return toDateTimeLocalValue(
     currentSnoozedUntil !== null

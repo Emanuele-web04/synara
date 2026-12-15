@@ -37,8 +37,6 @@ function createAppHistory(): RouterHistory {
     replace(href, { ...state, synaraExecution: scope }, options);
   const previousScope = history.location.state.synaraExecution;
   const remembered = executionSessionStorage.getItem("last-route:v1");
-  // A fresh Canvas deep link names the work the user requested. Do not replace it
-  // with the previously visited work; existing cross-host history still resets.
   const explicitCanvasEntry = !previousScope && /^\/canvas(?:\/|$)/.test(history.location.pathname);
   if (
     !explicitCanvasEntry &&
@@ -78,8 +76,7 @@ function resolveKnownAppHistoryMaxIndex(history: RouterHistory, currentIndex: nu
   return currentIndex;
 }
 
-// Records the highest app-owned history index seen so browser-global history.length
-// cannot make Forward look available before this app creates a forward entry.
+// Browser-global history.length cannot tell if Forward is available, so track the highest app-owned history index.
 export function syncAppNavigationState(
   history: RouterHistory = appHistory,
   action?: HistorySubscriberAction,
@@ -110,10 +107,6 @@ export interface AppNavigationState {
   canGoForward: boolean;
 }
 
-// Flushes TanStack's queued URL writes before asking native history to move.
-// This keeps rapid back/forward clicks aligned with the latest in-memory route.
-// Callers gate this on `canGoBack` so Back stays disabled (like Forward) when
-// there is no previous entry, rather than silently no-oping.
 export function goBackInAppHistory(history: RouterHistory = appHistory): void {
   history.flush();
   history.back();
@@ -124,7 +117,6 @@ export function goForwardInAppHistory(history: RouterHistory = appHistory): void
   history.forward();
 }
 
-// Derives forward availability from app-owned history indexes, not browser-global history length.
 export function resolveAppNavigationState(history: RouterHistory = appHistory): AppNavigationState {
   const currentIndex = readCurrentHistoryIndex(history);
   if (currentIndex === null) {

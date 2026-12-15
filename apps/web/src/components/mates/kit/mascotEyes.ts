@@ -192,12 +192,6 @@ function quadraticData([start, control, end]: readonly [Point, Point, Point]): s
 
 const cache = new Map<string, string>();
 
-/**
- * The eye at `index` (0 the near, 1 the far) as SVG path data in `eye`'s frame: SynMate's eye at
- * its place, scaled to its length; with `gaze`, laid on the head (in the face's frame, where the
- * eyes are placed) and turned, so it narrows and leans as it nears the rim. Its curves are the
- * same in every pose, so CSS can move between them.
- */
 export function mascotEyePath(eye: MascotEye, index: 0 | 1, gaze?: MascotGaze): string {
   const key = `${eye.x}/${eye.y}/${eye.turn}/${eye.cx}/${eye.cy}/${eye.ry}/${index}/${gaze?.x ?? 0}/${gaze?.y ?? 0}`;
   const cached = cache.get(key);
@@ -222,9 +216,6 @@ export interface WorkingLook {
   readonly stroke: readonly [Point, Point, Point];
 }
 
-/** Working's three looks, in the order holobot.css `hb-mate-work` holds them: down and to the
- * left narrowed to a dot, nearly ahead and lower as a shorter bow, then left and a little up as a
- * straight line. The gazes reach as far as its earlier flat slide did (8, 5 and 6 units). */
 export const WORKING_LOOKS: readonly [WorkingLook, WorkingLook, WorkingLook] = [
   {
     gaze: { x: -3.8, y: 3.4 },
@@ -252,12 +243,6 @@ export const WORKING_LOOKS: readonly [WorkingLook, WorkingLook, WorkingLook] = [
   },
 ];
 
-/**
- * Working's eye at `eye` in `look` as SVG path data in the stroke's own frame (`eye`'s frame
- * scaled by its length over 10): the look's stroke laid on the head and turned with its gaze, so
- * it bends and narrows toward the rim instead of sliding flat. Every look has WORKING_EYE's
- * commands, so CSS can move between them.
- */
 export function mascotWorkingEyePath(eye: MascotEye, look: WorkingLook): string {
   const scale = eye.ry / 10;
   const key = `work/${eye.x}/${eye.y}/${eye.turn}/${eye.ry}/${look.gaze.x}/${look.gaze.y}/${look.stroke.join("/")}`;

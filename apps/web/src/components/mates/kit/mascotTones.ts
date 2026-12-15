@@ -24,8 +24,6 @@ export const MATES_TONES = {
   paper: { tone: "#f6f3ee", eyes: "#17151d" },
 } as const;
 
-/** SynMate's accent (its mentions, reply note): its body colour, so it turns with the theme like
- * the mascot (holobot.css defines it). Other mates keep their saved colour. */
 export const MATES_ACCENT = "var(--mates-accent)";
 
 export function mateAccent(mate: {
@@ -35,8 +33,6 @@ export function mateAccent(mate: {
   return mate.kind === "main" ? MATES_ACCENT : mate.mascot.color;
 }
 
-/** The fill of the user's bubbles in `mate`'s chat: the mate's colour, or none in SynMate's chat,
- * which keeps the app's grey user bubble like every other chat. */
 export function userBubbleTint(mate: {
   readonly kind: string;
   readonly mascot: { readonly color: string };
@@ -66,7 +62,6 @@ export function mascotToneKey(color: string): ToneKey {
   return best.key;
 }
 
-/** The drawn tone of a saved colour (colour swatches use it, so they match the mates). */
 export function mascotTone(color: string): string {
   const key = mascotToneKey(color);
   return MASCOT_TONES.find((entry) => entry.key === key)!.tone;

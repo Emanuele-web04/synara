@@ -135,7 +135,6 @@ export function FloatingBrowserPanel(props: FloatingBrowserPanelProps) {
         hasMeasuredHostRef.current = true;
         const initial = initialFloatingBrowserPanelRect(size);
         if (bounds) {
-          // Start above the composer as before. Dragging can use the space alongside it.
           initial.top = Math.min(
             initial.top,
             bounds.top - initial.height - FLOATING_BROWSER_PANEL_MARGIN_PX,
@@ -178,8 +177,7 @@ export function FloatingBrowserPanel(props: FloatingBrowserPanelProps) {
     resizeObserver.observe(host);
     refreshObservedComposer();
     if (!observedForm) measure();
-    // The composer remounts when the empty landing gives way to the transcript. Only remeasure
-    // when it is replaced, rather than doing layout reads on each streamed transcript mutation.
+    // The composer remounts when the empty landing gives way to the transcript; remeasure only on replacement, not on every streamed mutation.
     const mutationObserver = new MutationObserver(refreshObservedComposer);
     mutationObserver.observe(pane, { childList: true, subtree: true });
     return () => {

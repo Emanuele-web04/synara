@@ -7,10 +7,6 @@ import { TraitsPicker } from "~/components/chat/TraitsPicker";
 import type { ScratchModelDraft } from "~/hooks/useScratchComposerDraft";
 import type { ScratchModelCatalog } from "~/hooks/useScratchModelCatalog";
 
-/**
- * Model picker plus the separate effort/thinking/speed picker, like a fresh chat
- * composer. Renders two siblings so the caller's wrapper decides the row and gap.
- */
 export function ScratchModelPickers({
   draft,
   catalog,

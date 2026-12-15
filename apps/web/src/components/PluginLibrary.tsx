@@ -126,7 +126,6 @@ function PluginGlyph({ plugin }: { plugin: ProviderPluginDescriptor }) {
         boxShadow: `0 0 0 0.5px hsl(${hue} 40% 30% / 0.35)`,
       };
 
-  // Prefer metadata-provided artwork so marketplace plugins keep their own branding.
   if (logo && !logoFailed) {
     return (
       <span
@@ -409,10 +408,6 @@ export function PluginLibrary(props?: {
     },
   };
 
-  // Auto-fallback: when the current tab/provider combo is unsupported, render
-  // the first capable provider. Derived (not synced into state) so switching
-  // tabs never renders an unsupported frame, and the user's own selection
-  // resurfaces if its provider becomes capable again.
   const supportsSelectedTab =
     !settings.disabledProviders.includes(selectedProvider) &&
     (selectedTab === "plugins"

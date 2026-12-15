@@ -1,9 +1,3 @@
-// Where a Synara chat embedded in the Mates page (a mate's thread, a task's thread)
-// sends what it cannot show itself: a turn's diff and a browser URL open in that
-// thread's own view with its diff or browser panel, as ChatView does on its own route;
-// a thread link opens the mate's thread when it is a mate's, else the task pane (the user
-// stays on the Mates page).
-
 import type { ThreadId, TurnId } from "@synara/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { useCallback } from "react";
@@ -20,7 +14,6 @@ export function useEmbeddedChatPanels(threadId: ThreadId) {
       void navigate({
         to: "/$threadId",
         params: { threadId },
-        // A fresh search: the Mates page's own (`mate`, `task`) means nothing there.
         search: {
           panel: "diff",
           diff: "1",
@@ -30,7 +23,6 @@ export function useEmbeddedChatPanels(threadId: ThreadId) {
       }),
     [navigate, threadId],
   );
-  // ChatView has already handed the URL to the in-app browser; this shows its panel.
   const openBrowserUrl = useCallback(
     () =>
       void navigate({

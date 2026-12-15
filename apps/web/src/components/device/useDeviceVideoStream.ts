@@ -72,15 +72,10 @@ function isWebCodecsAvailable(): boolean {
   );
 }
 
-/**
- * Above this pending decode backlog, delta frames only add display latency;
- * ask the server for a fresh IDR keyframe so playback snaps back to real time.
- */
 const MAX_DECODE_QUEUE_SIZE = 6;
 
 export function useDeviceVideoStream(input: {
   readonly canvasRef: React.RefObject<HTMLCanvasElement | null>;
-  /** Null unsubscribes and tears the decoder down. */
   readonly udid: DeviceUdid | null;
   readonly enabled: boolean;
   readonly onTouchError: () => void;
@@ -88,7 +83,6 @@ export function useDeviceVideoStream(input: {
   readonly status: DeviceVideoStatus;
   readonly dimensions: DeviceVideoDimensions | null;
   readonly geometry: DeviceGeometry | null;
-  /** Send a live touch event over the open frame socket; returns false if unavailable. */
   readonly sendTouch: (phase: DeviceFrameTouchPhase, x: number, y: number) => boolean;
 } {
   const { canvasRef, udid, enabled } = input;
@@ -99,8 +93,6 @@ export function useDeviceVideoStream(input: {
   );
   const reportTouchError = useEffectEvent(input.onTouchError);
 
-  // Generation guards every async callback: a decoder output or socket message
-  // from a torn-down stream must not paint over the current one.
   const generationRef = useRef(0);
   const sourceRef = useRef<DeviceFrameSource | null>(null);
 
@@ -155,17 +147,9 @@ export function useDeviceVideoStream(input: {
       sourceRef.current = next;
       return next;
     };
-    // The codec-config frame carries SPS/PPS only, with no slice data, so it
-    // cannot itself be decoded as a key chunk — WebCodecs rejects it with "a key
-    // frame is required after configure()". Hold the parameter sets and prepend
-    // them to the next keyframe, which is how in-band Annex-B parameter sets are
-    // meant to reach the decoder.
+    // The codec-config frame is SPS/PPS only and WebCodecs rejects it as a key chunk; prepend it to the next keyframe.
     let pendingParameterSets: Uint8Array | null = null;
-    // The parameter sets the live decoder was configured with. The helper sends
-    // them before every keyframe; an unchanged set needs no new decoder.
     let configuredParameterSets: Uint8Array | null = null;
-    // True while the document is hidden: the socket is closed so the server
-    // stops capturing and encoding for a window nobody can see.
     let paused = false;
 
     setStatus({ kind: "connecting" });
@@ -175,8 +159,7 @@ export function useDeviceVideoStream(input: {
       const videoFrame = pendingFrame;
       pendingFrame = null;
       if (!videoFrame) return;
-      // VideoFrame holds a GPU buffer; failing to close it stalls the decoder
-      // within a few frames, so it is closed however painting ends.
+      // VideoFrame holds a GPU buffer; failing to close it stalls the decoder within a few frames.
       runThenSettle(
         () => {
           const canvas = canvasRef.current;
@@ -208,8 +191,6 @@ export function useDeviceVideoStream(input: {
       paintRequest = null;
       pendingFrame?.close();
       pendingFrame = null;
-      // Parameter sets belong to the decoder being torn down; carrying them into
-      // the next one would prepend a stale SPS/PPS to its first keyframe.
       pendingParameterSets = null;
       configuredParameterSets = null;
       if (!decoder) return;
@@ -247,27 +228,19 @@ export function useDeviceVideoStream(input: {
             videoFrame.close();
             return;
           }
-          // Decoding can catch up in a burst. Only the newest output can be
-          // displayed at the next browser paint; release superseded GPU buffers.
           pendingFrame?.close();
           pendingFrame = videoFrame;
           if (paintRequest === null) paintRequest = requestAnimationFrame(paint);
         },
         error: (error) => {
           if (decoder !== next || !isCurrent() || disposed) return;
-          // A decoder error is recoverable: asking the server to rebuild the
-          // capture session yields fresh parameter sets and an IDR, which
-          // reconfigures this decoder rather than waiting out the encoder's
-          // next natural keyframe (up to two seconds away).
           failStream(error instanceof Error ? error.message : "The video decoder failed.");
           source?.requestResync();
         },
       });
       decoder = next;
       try {
-        // No `description`: omitting it selects Annex-B, matching what the
-        // helper writes out of VideoToolbox. Supplying one would switch the
-        // decoder to length-prefixed AVCC samples and every frame would fail.
+        // No `description`: omitting it selects Annex-B, which the helper writes; supplying one switches to AVCC and every frame fails.
         next.configure({
           codec,
           optimizeForLatency: true,
@@ -279,8 +252,6 @@ export function useDeviceVideoStream(input: {
         );
         return;
       }
-      // Carried, not decoded: the next keyframe is sent with these bytes in
-      // front of it so the decoder sees SPS/PPS and an IDR in one chunk.
       pendingParameterSets = frame.payload.slice();
       configuredParameterSets = frame.payload.slice();
     };
@@ -315,8 +286,6 @@ export function useDeviceVideoStream(input: {
     };
 
     const handleFrame = (frame: DeviceFrame) => {
-      // Any delivered frame proves the socket is healthy, so the next drop
-      // starts its backoff from the beginning rather than from a long delay.
       reconnectAttempts = 0;
       if (!isCurrent() || disposed || paused) return;
       const step = stepDeviceFrameGate(gate, frame.header, udid);
@@ -342,10 +311,6 @@ export function useDeviceVideoStream(input: {
       streaming = false;
       if (reason === "closed") {
         setStatus({ kind: "connecting" });
-        // A frame source is single-use, so a socket that closes under a still
-        // mounted pane (a server restart, a network blip) leaves nothing to
-        // reconnect it and the pane spins forever. Open a fresh one, backing
-        // off so a server that is down does not become a reconnect loop.
         reconnectAttempts += 1;
         const delay = frameReconnectDelayMs(reconnectAttempts);
         reconnectTimer = setTimeout(() => {
@@ -364,10 +329,6 @@ export function useDeviceVideoStream(input: {
       });
     };
 
-    // Hidden (minimized, another Space, app in the background): drop the frame
-    // socket. The server stops the helper's capture and encode once its last
-    // viewer leaves, and the canvas keeps the last frame. On return a fresh
-    // socket brings parameter sets and a keyframe within a frame or two.
     const pause = () => {
       if (paused) return;
       paused = true;

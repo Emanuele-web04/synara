@@ -1,9 +1,3 @@
-// The camera belongs to each client, kept per page: it is
-// remembered in local storage per work and page, never written to the shared work.
-// The page's saved viewport is only where a client opens it the first time. While a
-// pan or zoom is in progress the camera lives outside React (createLiveCamera) and is
-// committed once the gesture settles.
-
 import { CANVAS_DEFAULT_VIEWPORT, type CanvasPage, type DesignViewport } from "@synara/contracts";
 import { clampZoom } from "~/lib/designCanvas";
 import { executionStorage } from "~/lib/hosts/executionStorage";
@@ -15,10 +9,6 @@ const WRITE_DELAY_MS = 300;
 
 export const canvasCameraKey = (workId: string, pageId: string) => `${workId}/${pageId}`;
 
-/**
- * `placed` is false while the camera is only the untouched default of a never-placed page:
- * the viewport then fits the page's frames (or centres the origin) once it has a size.
- */
 export type CanvasCamera = { key: string; viewport: DesignViewport; placed: boolean };
 
 const coordinate = (value: unknown) =>
@@ -57,9 +47,7 @@ export function flushCanvasCameras() {
   const kept = Object.entries(cameras).slice(-MAX_CAMERAS);
   try {
     executionStorage.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(kept)));
-  } catch {
-    /* Storage can be full or refused; the camera is a convenience only. */
-  }
+  } catch {}
 }
 
 export function readCanvasCamera(key: string): DesignViewport | null {
@@ -100,20 +88,12 @@ export const boundCamera = (viewport: DesignViewport): DesignViewport => ({
   y: Math.max(-CAMERA_LIMIT, Math.min(CAMERA_LIMIT, viewport.y)),
 });
 
-/**
- * The camera as the canvas shows it. A pan or wheel zoom previews here, outside React: the
- * viewport writes it to the DOM as it changes, and nothing re-renders until it is committed.
- */
 export type CanvasLiveCamera = {
   get: () => DesignViewport;
   preview: (viewport: DesignViewport) => void;
   commit: () => void;
   revert: () => void;
   subscribe: (listener: (viewport: DesignViewport) => void) => () => void;
-  /**
-   * The saved camera of `key` is now `viewport` (a commit, a fit, a page switch). A preview
-   * still pending on another page is saved for that page first, never for this one.
-   */
   sync: (key: string, viewport: DesignViewport) => void;
 };
 

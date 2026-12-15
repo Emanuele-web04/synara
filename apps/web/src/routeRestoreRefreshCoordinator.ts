@@ -4,7 +4,6 @@ export type EmptyRouteRestoreRefreshResult = "restored" | "verified-empty" | "un
 
 type EmptyRouteRestoreRefreshHandler = () => Promise<EmptyRouteRestoreRefreshResult>;
 
-/** Wait for projection catch-up before a full rebuild on large state DBs. */
 export const EMPTY_ROUTE_PROJECTION_POLL_ATTEMPTS = 12;
 export const EMPTY_ROUTE_PROJECTION_POLL_INTERVAL_MS = 500;
 
@@ -61,13 +60,7 @@ function delay(ms: number): Promise<void> {
   });
 }
 
-/**
- * Recover an empty route shell without bypassing EventRouter's sequence fence.
- *
- * Full projection rebuilds thrash multi-GB state DBs and hold the server
- * maintenance lock for minutes. Poll the lightweight shell first so catch-up
- * can win, then use one full snapshot probe before calling repair.
- */
+/** Full projection rebuilds thrash multi-GB state DBs and hold the maintenance lock for minutes, so poll the shell first. */
 export async function runEmptyRouteRestoreRefresh(input: {
   readonly getShellSnapshot: () => Promise<OrchestrationShellSnapshot>;
   readonly getSnapshot: () => Promise<OrchestrationReadModel>;
@@ -93,19 +86,13 @@ export async function runEmptyRouteRestoreRefresh(input: {
     }
   }
 
-  // The full projection is only a recovery probe. Applying it here would bypass
-  // EventRouter's shell sequence fence, which is the race this coordinator exists
-  // to remove. If it already contains threads, re-read the shell projection and
-  // let EventRouter apply that snapshot through its normal fenced path.
+  // Applying the full projection would bypass EventRouter's shell sequence fence; re-read the shell instead.
   const readModel = await input.getSnapshot();
   if (readModel.threads.length > 0) {
     return await applyFreshShellSnapshot();
   }
 
-  // Repair may rebuild projections, but its returned full read model has no
-  // EventRouter shell fence. Ignore the payload and consume a fresh shell
-  // snapshot after repair instead. Server-side repairState also coalesces and
-  // cools down concurrent rebuilds on large DBs.
+  // Repair's returned read model has no EventRouter shell fence; ignore it and consume a fresh shell snapshot.
   await input.repairState();
   return await applyFreshShellSnapshot();
 }

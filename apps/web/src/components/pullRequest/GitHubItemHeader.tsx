@@ -51,11 +51,6 @@ export type GitHubItemHeaderItem =
 
 const MIDDLE_TRUNCATION_TAIL_LENGTH = 6;
 
-/**
- * A name that gives up characters from its middle rather than its end, so a long branch keeps
- * the suffix that tells it apart. CSS only: the head truncates with an ellipsis and the tail
- * never shrinks, so the name reads whole whenever it fits. The title carries the full name.
- */
 export function MiddleTruncatedText({ text, className }: { text: string; className?: string }) {
   if (text.length <= MIDDLE_TRUNCATION_TAIL_LENGTH * 2) {
     return (
@@ -78,10 +73,6 @@ const TITLE_TEXT_CLASS_NAME =
 const trimTitle = (value: string) => value.trim();
 const titleError = (value: string) => (value.length === 0 ? "empty" : null);
 
-/**
- * The title as a field in place, at the heading's size. Enter or leaving the field saves a
- * changed, non-empty title; Escape keeps the old one. Either way `onDone` closes the field.
- */
 function GitHubItemTitleField({
   title,
   onCommit,
@@ -160,9 +151,7 @@ export function GitHubItemHeader({
   className,
 }: {
   item: GitHubItemHeaderItem;
-  /** The entries of the state pill's menu (Draft / Ready for review). Absent: a plain pill. */
   stateMenu?: ReactNode;
-  /** Saves a new title. Absent: the title cannot be edited and shows no pencil. */
   onRenameTitle?: ((title: string) => void) | undefined;
   className?: string;
 }) {

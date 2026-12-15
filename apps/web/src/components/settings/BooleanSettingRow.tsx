@@ -13,7 +13,6 @@ type BooleanSettingProps = AppSettingsBinding & {
   readonly id: string;
   readonly title: string;
   readonly description: string;
-  /** What the reset button names ("Reset {resetLabel} to default"). */
   readonly resetLabel: string;
   readonly ariaLabel: string;
 };

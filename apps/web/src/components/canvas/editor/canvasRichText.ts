@@ -1,17 +1,6 @@
-// The DOM side of editing a text block in place: its runs (text and styled ranges)
-// read back from the element being typed into, runs written back to it through the
-// canvas sanitizer, character offsets for the selection, and the text a commit saves.
-// Only text and the editor's own spans are read back: markup the browser adds while
-// typing counts as its text and line breaks, never as styles, so it never reaches the
-// store.
-
 import { overlayDesignTextStyle, type DesignTextRun } from "@synara/shared/designCanvasText";
 import { sanitizeDesignStyle, type DesignRenderContext } from "~/lib/designCanvas";
 
-/**
- * A line break the browser made (a `br`, or a block it inserted on Enter) while the edit is open.
- * It differs from a newline character in the text, which renders by the block's `white-space`.
- */
 export const HARD_BREAK = "\u2028";
 
 export type TextRangeElements = WeakMap<Element, { style: string; source?: string }>;
@@ -138,11 +127,7 @@ export function textSelectionOf(element: HTMLElement, read: ReadText): TextSelec
   return { start: Math.min(a, b), end: Math.max(a, b) };
 }
 
-/**
- * The DOM position of a character offset. A start prefers the text node that begins there, an
- * end (and a caret) the one that ends there, so a range keeps to the runs it covers and a caret
- * after a styled word keeps typing in its style.
- */
+/** A start prefers the text node beginning there, an end or caret the one ending there, so a caret after a styled word keeps its style. */
 function positionOf(
   element: HTMLElement,
   read: ReadText,
@@ -178,7 +163,6 @@ export function selectTextRange(element: HTMLElement, read: ReadText, selection:
   api?.addRange(range);
 }
 
-/** A DOM range over characters `[start, end)`, for highlighting a selection kept while blurred. */
 export function textDomRange(
   element: HTMLElement,
   read: ReadText,
@@ -192,11 +176,6 @@ export function textDomRange(
   return range;
 }
 
-/**
- * Pasted text goes in as plain text where the selection is, never as markup: inside a styled
- * range it takes that range's style. Line breaks become `br` where the block collapses newlines.
- * Returns the caret offset after the inserted text.
- */
 export function insertPlainText(
   element: HTMLElement,
   ranges: TextRangeElements,
@@ -218,12 +197,6 @@ export function insertPlainText(
   return selection.start + text.length;
 }
 
-/**
- * The runs a commit saves. Without hard breaks the text is exactly what the element holds, so
- * nothing the user did not touch changes. With them, a block that collapses whitespace keeps
- * its text as shown (spaces collapsed, none at line ends) and needs `white-space: pre-wrap`,
- * as a plain text edit does; hard breaks become newlines.
- */
 export function savedTextRuns(
   runs: readonly DesignTextRun[],
   collapsesNewlines: boolean,
@@ -231,7 +204,6 @@ export function savedTextRuns(
   const breaks = runs.some((run) => run.text.includes(HARD_BREAK));
   if (!breaks) return { runs: [...runs], breaks };
   const text = runs.map((run) => run.text).join("");
-  // What each UTF-16 unit becomes: itself, a newline for a hard break, a space, or nothing.
   const out: (string | null)[] = [];
   let last: "edge" | "space" | "char" = "edge";
   let pendingSpace = -1;

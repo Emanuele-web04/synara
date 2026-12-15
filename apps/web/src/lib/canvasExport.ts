@@ -67,7 +67,6 @@ function addForeignObject(svg: SVGSVGElement, bounds: PageBounds, content: HTMLE
   svg.append(foreignObject);
 }
 
-/** SVG image contexts keep design markup isolated, including CSS resource references. */
 async function decodeSvg(svg: SVGSVGElement): Promise<HTMLImageElement> {
   const source = new XMLSerializer().serializeToString(svg);
   const image = new Image();
@@ -85,7 +84,6 @@ async function renderFrameImage(
   frame: CanvasPage["frames"][number],
   assets: readonly LoadedCanvasAsset[],
 ): Promise<HTMLImageElement> {
-  // Each frame gets its own SVG viewport, so viewport units and fonts stay scoped to it.
   const svg = createSvg(frame.width, frame.height);
   addForeignObject(
     svg,
@@ -104,10 +102,6 @@ async function encodePng(canvas: HTMLCanvasElement): Promise<Blob> {
   });
 }
 
-/**
- * One frame at up to `maxSide` pixels on its longer side and at most `maxScale` pixels per
- * design pixel, e.g. for an agent screenshot.
- */
 export async function exportCanvasFramePng(
   frame: CanvasPage["frames"][number],
   assets: readonly LoadedCanvasAsset[],
@@ -230,7 +224,6 @@ function createCanvas(width: number, height: number, colorSpace: PredefinedColor
   return { canvas, context };
 }
 
-/** The SVG view box crops to the target, so the browser rasterizes it at the output size. */
 async function drawTarget(
   context: CanvasRenderingContext2D,
   target: CanvasExportTarget,
@@ -254,10 +247,7 @@ async function drawTarget(
   }
 }
 
-/**
- * Exports render on a Display P3 canvas, so the files carry a P3 profile. Nothing is
- * painted behind the node; only JPG, which has no alpha, gets a white background.
- */
+/** Exports render on a Display P3 canvas so files carry a P3 profile; only JPG, with no alpha, gets a white background. */
 async function renderTarget(
   target: CanvasExportTarget,
   assets: readonly LoadedCanvasAsset[],
@@ -343,11 +333,7 @@ export async function exportCanvasComposite(
   return encode(canvas, "image/png");
 }
 
-/**
- * One PDF page per target, each the size of its node (96 px per inch). Pages are raster
- * images: High is lossless at 2x, Medium and Low are JPEG at 1.5x and 1x, so the
- * quality levels recompress images.
- */
+/** Pages are raster images: High is lossless at 2x, Medium and Low are JPEG at 1.5x and 1x, so quality levels recompress images. */
 export async function exportCanvasTargetsPdf(
   targets: readonly CanvasExportTarget[],
   assets: readonly LoadedCanvasAsset[],
@@ -453,7 +439,6 @@ const round = (value: number) => Math.round(value * 100) / 100;
 
 const SVG_MEASURED_STYLES = ["fill", "stroke", "stroke-width"] as const;
 
-/** Computed values as a design would write them: its own font names, no image bytes. */
 function readComputedStyles(element: Element): Record<string, string> {
   const computed = getComputedStyle(element);
   const styles: Record<string, string> = {};
@@ -471,11 +456,6 @@ function readComputedStyles(element: Element): Record<string, string> {
   return styles;
 }
 
-/**
- * Lays a frame out off screen through the canvas renderer, with the work's fonts and
- * images, and measures its element layers in frame pixels: every element layer, or the
- * listed ones. Hidden layers (no box) are left out.
- */
 export async function measureCanvasFrameLayers(
   frame: CanvasExportTarget["frame"],
   assets: readonly LoadedCanvasAsset[],
@@ -523,11 +503,6 @@ export async function measureCanvasFrameLayers(
 
 type RenderRequest = Extract<CanvasStreamEvent, { type: "render" }>;
 
-/**
- * What a window answers to an agent's render request: layer boxes for `measure`, the frame
- * cropped to one layer's box for `layerId`, else the frame or the whole page. `scale` sets
- * pixels per design pixel (frames default to up to 2); `maxSide` always caps the image.
- */
 export async function answerCanvasRenderRequest(
   event: RenderRequest,
   page: CanvasPage,

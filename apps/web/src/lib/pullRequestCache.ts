@@ -20,9 +20,6 @@ import type { QueryClient, QueryKey } from "@tanstack/react-query";
 
 import { GITHUB_INBOX_STATES } from "./githubInboxQueryOptions";
 
-// List caches are the GitHub inbox lists (`["github-inbox", "list", state, sort]`), which hold pull
-// requests and issues. Pins apply to both kinds; action fields only ever match pull requests
-// because GitHub numbers both kinds from one sequence per repository.
 export type PullRequestListCacheEntry = {
   kind?: GitHubInboxItemKind;
   projectId: ProjectId;
@@ -166,7 +163,6 @@ export function invalidatePullRequestListScopes(
   });
 }
 
-/** Stop in-flight list snapshots for only the scopes an optimistic mutation will own. */
 export function cancelPullRequestListScopes(
   queryClient: QueryClient,
   scopes: ReadonlyArray<PullRequestListQueryScope>,
@@ -369,8 +365,6 @@ export function preserveProtectedPinValues(
         );
         if (!currentEntry) {
           if (protectedContexts.length === 0) return [entry];
-          // A missing current row is an acknowledged unpin of recovered-only data. Retain an
-          // aggregate row only when it still represents an unprotected project context.
           if (protectedContexts.length === contexts.length) return [];
           return [
             protectedContexts.reduce(
@@ -425,7 +419,6 @@ export function preserveProtectedActionValues(
       const identityKey = pullRequestRemoteIdentityKey(entry);
       const protectedFields = protectedFieldsByIdentity.get(identityKey);
       const currentEntry = currentByIdentity.get(identityKey);
-      // Action fields belong to pull requests; an issue row never carries them.
       if (!protectedFields || !currentEntry || entry.kind === "issue") return entry;
       return {
         ...entry,

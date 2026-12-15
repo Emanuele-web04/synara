@@ -16,7 +16,6 @@ export function PullRequestDisclosureSection({
   count?: number;
   children: ReactNode;
   defaultOpen?: boolean;
-  /** No side padding: the host already pads the column (the page layout). */
   flush?: boolean;
 }) {
   const flush = flushProp ?? false;
@@ -24,8 +23,6 @@ export function PullRequestDisclosureSection({
   const [open, setOpen] = useState(defaultOpen);
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
-      {/* Reference layout: title first, chevron riding to its right, count after — the
-          section reads as a heading with an affordance, not a tree node. */}
       <CollapsibleTrigger
         className={cn(
           PR_SECTION_TITLE_TEXT_CLASS_NAME,

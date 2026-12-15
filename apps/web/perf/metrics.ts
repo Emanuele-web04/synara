@@ -90,8 +90,6 @@ export function createFrameCollector(
   };
 }
 
-/** Drive the mounted transcript scroll container through full top<->bottom sweeps and
- *  report per-frame durations. Shared by both harnesses so scroll numbers stay comparable. */
 export async function scrollCycleOnTranscript(cycles = 2): Promise<FrameReport> {
   const scrollContainer = document.querySelector<HTMLElement>(
     "[data-chat-scroll-container='true']",
@@ -120,8 +118,6 @@ export function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/** Style-level cost toggles driven by URL params (animations=off, shimmer=off, scrollFade=off,
- *  glass=off|<filter>, mask=off) so paired runs can isolate a single cost without code changes. */
 export function installCostToggleStyles(): void {
   const params = new URLSearchParams(window.location.search);
   const style = document.createElement("style");
@@ -140,8 +136,6 @@ export function installCostToggleStyles(): void {
       }
     `;
   }
-  // Composer glass: `glass=off` drops the backdrop blur; any other value is used verbatim
-  // as the filter (e.g. `glass=blur(20px)`), so paired runs can cost alternative radii.
   const glass = params.get("glass");
   if (glass !== null) {
     style.textContent += `

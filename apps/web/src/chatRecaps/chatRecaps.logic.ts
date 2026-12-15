@@ -8,7 +8,6 @@ import type {
 
 export interface ChatRecapsData {
   readonly byId: Readonly<Record<string, ChatRecap>>;
-  /** Where the next older page starts; null when every recap is loaded. */
   readonly nextCursor: ChatRecapsCursor | null;
   readonly unreadCount: number;
 }
@@ -34,7 +33,6 @@ export function applyChatRecapEvent(
 ): ChatRecapsData {
   switch (event.type) {
     case "snapshot":
-      // The first page again (a reconnect): older pages load anew from its cursor.
       return {
         byId: withRecaps({}, event.recaps),
         nextCursor: event.nextCursor,
@@ -66,7 +64,6 @@ export function applyChatRecapEvent(
   }
 }
 
-/** An older page from `inbox.recaps.list`: rows already held (live ones) win over the page's. */
 export function mergeChatRecapsPage(
   data: ChatRecapsData,
   page: ChatRecapsListResult,
@@ -83,7 +80,6 @@ export function orderedChatRecaps(data: ChatRecapsData): ChatRecap[] {
   return Object.values(data.byId).toSorted(oldestFirst);
 }
 
-/** Whether a message about this chat is still unread. */
 export function threadHasUnreadRecap(data: ChatRecapsData, threadId: ThreadId): boolean {
   return Object.values(data.byId).some(
     (recap) => recap.threadId === threadId && recap.readAt === null,
@@ -109,7 +105,6 @@ const dayOf = (at: string): string => {
   return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
 };
 
-/** Every computer's recaps as one conversation, oldest first, a day line before each new day. */
 export function buildInboxChatRows(sources: readonly InboxChatSource[]): InboxChatRow[] {
   const messages = sources
     .flatMap((source) => source.recaps.map((recap) => ({ hostKey: source.hostKey, recap })))

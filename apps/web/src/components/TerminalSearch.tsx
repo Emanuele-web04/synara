@@ -103,8 +103,7 @@ export function TerminalSearch({ searchAddon, isOpen, onClose }: TerminalSearchP
     prevCaseSensitiveRef.current = caseSensitive;
     prevSearchAddonRef.current = searchAddon;
     if (searchAddon && query) {
-      // Inline debounce (rather than scheduleSearch) so every state write in
-      // this effect happens inside the timer, keeping it compiler-eligible.
+      // Inline debounce so every state write happens inside the timer, keeping this effect compiler-eligible.
       clearSearchTimer(searchTimerRef);
       const options = buildSearchOptions(caseSensitive);
       searchTimerRef.current = window.setTimeout(() => {

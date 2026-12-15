@@ -41,9 +41,6 @@ export function KanbanStatusIcon({
     );
   }
   if (column === "awaitingYou") {
-    // Raised-hand glyph — the human's ball is in play, distinct from the draft
-    // dashed circle and the in-progress pie. Attention-colored (amber) like the
-    // awaiting-you pills so the column reads coherently at a glance.
     return (
       <svg
         viewBox="0 0 14 14"

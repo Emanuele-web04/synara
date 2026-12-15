@@ -5,7 +5,6 @@ export const PULL_REQUEST_AUTO_FIX_HINT_ACTION_LABEL = "Turn on";
 
 export interface PullRequestAutoFixHintInput {
   readonly featureOn: boolean;
-  /** Only a chat the server knows can be watched; an unsent draft cannot. */
   readonly isServerThread: boolean;
   readonly pullRequestState: "open" | "closed" | "merged" | null;
   readonly dismissed: boolean;
@@ -13,7 +12,6 @@ export interface PullRequestAutoFixHintInput {
   readonly autoFixState: PullRequestAutoFixState | null | undefined;
 }
 
-/** Shows once per user, only beside an open PR, while the chat is idle and auto-fix is off. */
 export function shouldShowPullRequestAutoFixHint(input: PullRequestAutoFixHintInput): boolean {
   return (
     input.featureOn &&

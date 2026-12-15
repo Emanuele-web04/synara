@@ -145,8 +145,6 @@ export function createOrJoinSidechat(input: {
   return flight.completion;
 }
 
-// Null means the successful fork is still synchronizing and must not be pruned.
-// Missing restored panes receive one bounded recheck window before removal.
 export function sidechatPaneRetentionRemainingMs(
   threadId: ThreadId,
   nowMs = Date.now(),
@@ -293,8 +291,6 @@ export async function createSidechatThread(input: {
   });
 }
 
-// Shared by both kinds once the server accepted the create: expose the pane, sync the shell
-// snapshot, and send an optional first prompt, each failure reported without undoing the rest.
 async function finishSidechatCreation(input: {
   api: NativeApi;
   threadId: ThreadId;
@@ -302,13 +298,9 @@ async function finishSidechatCreation(input: {
   syncServerShellSnapshot: (snapshot: OrchestrationShellSnapshot) => void;
   sendInitialPrompt?: () => Promise<void>;
 }): Promise<SidechatCreationResult> {
-  // The sidechat now exists. Expose it immediately so a slow snapshot refresh cannot
-  // leave a successful creation invisible and tempt the user into creating duplicates.
   markSidechatSyncing(input.threadId);
   input.openSidechat(input.threadId);
 
-  // Start snapshot synchronization before an optional prompt. A slow/queued turn
-  // must never prevent the successful create from reaching the shell projection.
   const snapshotPromise = (async (): Promise<unknown | null> => {
     try {
       const snapshot = await input.api.orchestration.getShellSnapshot();
@@ -338,12 +330,6 @@ async function finishSidechatCreation(input: {
   return { threadId: input.threadId, promptError, snapshotError };
 }
 
-/**
- * Ask about a GitHub item: a sidechat with no source thread, in the project's own checkout
- * (local, no branch change), so there is no transcript to import and no permissions to
- * inherit. The caller seeds the item's context card in `openSidechat`, before the pane's
- * composer mounts, and the user writes the question.
- */
 export async function createStandaloneSidechat(input: {
   api: NativeApi;
   projectId: ProjectId;
@@ -353,7 +339,6 @@ export async function createStandaloneSidechat(input: {
   runtimeMode: RuntimeMode;
   openSidechat: (threadId: ThreadId) => void;
   syncServerShellSnapshot: (snapshot: OrchestrationShellSnapshot) => void;
-  /** `promoteThreadCreate` in the app; injected so this module stays store-free. */
   dispatchCreate: (
     command: Extract<ClientOrchestrationCommand, { type: "thread.create" }>,
   ) => Promise<unknown>;

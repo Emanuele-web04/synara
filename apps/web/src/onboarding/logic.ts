@@ -14,19 +14,11 @@ export type OnboardingStep = (typeof ONBOARDING_STEPS)[number];
 
 export interface OnboardingStepInputs {
   readonly remoteAvailable: boolean;
-  /** The user was signed out when the tour opened, so the account step is worth showing. */
   readonly offerAccount: boolean;
-  /** Signed in right now: pairing needs an account. */
   readonly signedIn: boolean;
-  /** Codex or Claude Code projects can be brought in (see `resolveOnboardingImportOffer`). */
   readonly offerImport: boolean;
 }
 
-/**
- * The remote steps only appear when this build can pair a phone. The account step is
- * latched from the moment the tour opened (signing in on it must not remove it from under
- * the user), while pairing follows the live sign-in state.
- */
 export function resolveOnboardingSteps(input: OnboardingStepInputs): readonly OnboardingStep[] {
   return ONBOARDING_STEPS.filter((step) => {
     switch (step) {
@@ -46,11 +38,6 @@ export function resolveOnboardingSteps(input: OnboardingStepInputs): readonly On
 
 export type OnboardingImportScan = "idle" | "scanning" | "found" | "empty" | "failed";
 
-/**
- * The import step needs a connected Codex or Claude Code account. It stays in the tour
- * while the background scan runs, and drops out silently when the scan finds nothing to
- * bring in or fails.
- */
 export function resolveOnboardingImportOffer(input: {
   readonly importProviderConnected: boolean;
   readonly scan: OnboardingImportScan;
@@ -58,7 +45,6 @@ export function resolveOnboardingImportOffer(input: {
   return input.importProviderConnected && input.scan !== "empty" && input.scan !== "failed";
 }
 
-/** Position of `step` in the full order, so a step missing from `steps` still resolves. */
 function stepRank(step: OnboardingStep): number {
   return ONBOARDING_STEPS.indexOf(step);
 }
@@ -77,25 +63,16 @@ export function previousOnboardingStep(
   return steps.findLast((candidate) => stepRank(candidate) < stepRank(step)) ?? "welcome";
 }
 
-/** Steps where the user has started making setup choices; the tour must not auto-close past here. */
 export function isOnboardingSetupStep(step: OnboardingStep): boolean {
   return step !== "welcome";
 }
 
 export interface LocalOnboardingCompletion {
   readonly completedAt: string | null;
-  /**
-   * Identity of the server installation the completion was recorded against (its
-   * worktrees directory). A browser origin can be pointed at a different server state or
-   * home directory later; a marker from another installation must not hide its tour.
-   */
+  /** A browser origin can later point at a different server home; a marker from another installation must not hide its tour. */
   readonly installationKey: string | null;
 }
 
-/**
- * The local marker is a pending write for one installation, not unconditional completion.
- * It only counts when both identities are known and match the current server.
- */
 export function resolveLocalOnboardingCompletion(
   local: LocalOnboardingCompletion,
   currentInstallationKey: string | null,
@@ -110,26 +87,14 @@ export function resolveLocalOnboardingCompletion(
 export type OnboardingGate = "pending" | "show" | "hidden";
 
 export interface OnboardingGateInputs {
-  /** Wait for an installation identity; config failures defer the tour without blocking the app. */
   readonly installationKeyStatus: "pending" | "success" | "error";
   readonly threadsHydrated: boolean;
   readonly settingsSettled: boolean;
   readonly projectCount: number;
   readonly serverCompletedAt: string | null;
-  /** Already scoped to this installation via `resolveLocalOnboardingCompletion`. */
   readonly localCompletedAt: string | null;
 }
 
-/**
- * The tour shows on a fresh install (no ordinary projects) that has not recorded
- * completion anywhere. Either marker counts: the server one is durable across browser
- * profiles, the local one covers a completion whose server write failed and is
- * reconciled back to the server on the next launch (see
- * `resolveOnboardingCompletionToReconcile`).
- *
- * The result is *not* authoritative until the inputs are: callers re-evaluate as
- * snapshots and settings arrive instead of latching the first non-pending answer.
- */
 export function resolveOnboardingGate(input: OnboardingGateInputs): OnboardingGate {
   if (
     input.installationKeyStatus === "pending" ||
@@ -145,22 +110,13 @@ export function resolveOnboardingGate(input: OnboardingGateInputs): OnboardingGa
 
 export interface OnboardingReconcileInputs {
   readonly threadsHydrated: boolean;
-  /** Server settings are readable, so a null marker is a real absence, not a fetch error. */
   readonly settingsAvailable: boolean;
   readonly projectCount: number;
   readonly serverCompletedAt: string | null;
   readonly localCompletedAt: string | null;
-  /** ISO timestamp used when an existing install is exempted without a local marker. */
   readonly now: string;
 }
 
-/**
- * Returns the completion timestamp to write to the server, or null when nothing is owed.
- * Two cases need the marker persisted after the fact:
- * - a completion whose server write failed (only the local marker exists), and
- * - an installation that predates the tour (projects exist, no marker anywhere), which
- *   must never see the "first run" tour just because its last project is later removed.
- */
 export function resolveOnboardingCompletionToReconcile(
   input: OnboardingReconcileInputs,
 ): string | null {
@@ -177,7 +133,6 @@ export type ProviderSetupState =
   | "connected"
   | "needs-sign-in"
   | "not-installed"
-  /** The CLI is on this machine but Synara could not use it; the status says why. */
   | "unavailable"
   | "detecting"
   | "check-failed"
@@ -197,12 +152,9 @@ export function classifyProviderSetup(input: {
   if (!input.status && input.detectionFailed) return "check-failed";
   if (!input.status) return "not-installed";
   if (!input.status.available) {
-    // Only a CLI the server could not find is "not installed". Anything else that is
-    // unavailable is installed and broken, and pointing at a setup guide would mislead.
+    // Only a CLI the server could not find is "not installed"; any other unavailable one is installed but broken.
     return input.status.installed === false ? "not-installed" : "unavailable";
   }
-  // Providers whose auth is not probed report "unknown"; treat a detected binary as
-  // usable rather than nagging for a sign-in Synara cannot verify.
   return input.status.authStatus === "unauthenticated" ? "needs-sign-in" : "connected";
 }
 

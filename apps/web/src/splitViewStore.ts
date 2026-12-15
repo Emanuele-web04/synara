@@ -43,7 +43,6 @@ export interface SplitNode {
   kind: "split";
   id: PaneId;
   direction: SplitDirection;
-  // first = left (horizontal) | top (vertical); second = right | bottom.
   first: Pane;
   second: Pane;
   ratio: number;
@@ -108,10 +107,7 @@ interface SplitViewStore {
   setHasHydrated: (hasHydrated: boolean) => void;
 }
 
-// Keep the v1 suffix stable while using the Synara namespace; legacy
-// `synara:*` and `synara:*` keys are copied over by
-// `storageKeyMigration` before this store hydrates, so older payloads still
-// flow through the v1 -> v2 schema migration below.
+// Legacy keys are copied over by storageKeyMigration before this store hydrates, so older payloads still go through the v1 to v2 migration.
 const SPLIT_VIEW_STORAGE_KEY = "synara:split-view-state:v1";
 const SPLIT_VIEW_STORAGE_VERSION = 2;
 const DEFAULT_RATIO = 0.5;
@@ -290,7 +286,6 @@ function updateSplitView(
   };
 }
 
-// Re-anchor only to threads that are not already the source of another split view.
 function resolveNextSourceThreadId(input: {
   root: Pane;
   splitViewId: SplitViewId;
@@ -306,8 +301,6 @@ function resolveNextSourceThreadId(input: {
   return null;
 }
 
-// Returns the threadId of the focused leaf, falling back to the first non-empty leaf when the
-// focused pane is empty (so the UI never shows an "empty" thread when something is open elsewhere).
 export function resolveSplitViewFocusedThreadId(splitView: SplitView): ThreadId | null {
   const focused = findLeafPaneById(splitView.root, splitView.focusedPaneId);
   if (focused?.threadId) {
@@ -319,7 +312,6 @@ export function resolveSplitViewFocusedThreadId(splitView: SplitView): ThreadId 
   return null;
 }
 
-// Strict variant: returns the focused leaf's threadId without any fallback (used for routing handoff).
 export function resolveSplitViewFocusedPaneThreadId(splitView: SplitView): ThreadId | null {
   return findLeafPaneById(splitView.root, splitView.focusedPaneId)?.threadId ?? null;
 }
@@ -718,8 +710,6 @@ export const useSplitViewStore = create<SplitViewStore>()(
           state?.setHasHydrated(true);
         };
       },
-      // Pre-v2 storage used a flat left/right pane shape. We migrate any persisted state to the
-      // tree shape; if migration cannot recover anything, we silently drop it instead of crashing.
       migrate: (persistedState, version) => {
         if (version >= SPLIT_VIEW_STORAGE_VERSION) {
           return persistedState as SplitViewStoreState;

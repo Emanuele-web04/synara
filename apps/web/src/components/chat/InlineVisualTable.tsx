@@ -60,12 +60,8 @@ export function InlineVisualTable({
           : null,
     );
 
-  // Three or more columns of real text stop fitting a narrow visual: each row then becomes
-  // a small card, its first cell as the heading and every other cell under its column's
-  // label. Short columns (ids, a word, a status) still fit side by side and stay a table.
   const stacks = block.columns.length >= 3 && widestRowLength(block) > NARROW_ROW_CHARACTERS;
   const stacked = (className: string) => (stacks ? className : undefined);
-  // Wide tables of prose keep readable columns and scroll rather than crush them.
   const textMinWidth = block.columns.length >= 4 ? "min-w-28" : undefined;
 
   return (

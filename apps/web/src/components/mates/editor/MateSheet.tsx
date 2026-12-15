@@ -64,9 +64,6 @@ type SaveError =
   | { readonly kind: "conflict" }
   | { readonly kind: "message"; readonly text: string };
 
-/** Mount once (the Mates page, Settings → Mates); open it with `useMateEditor`. Inside a
- * workspace frame, where the app root's MatesDesktopBridge is not mounted, it also shows
- * SynMate's confirmation. */
 export function MateSheetHost() {
   return (
     <>
@@ -88,7 +85,6 @@ function MateSheetSwitch() {
   const mateMissing = open && target?.mode === "edit" && status === "ready" && mate === null;
 
   useMatesLiveSync();
-  // The mate was removed elsewhere while its sheet was open.
   useEffect(() => {
     if (mateMissing && !useMateEditor.getState().busy) close();
   }, [mateMissing, close]);
@@ -137,11 +133,9 @@ function MateSheet({
   const [openedWith, setOpenedWith] = useState(opened);
   const [baseMate, setBaseMate] = useState(mate);
   const [paths, setPaths] = useState(opened.paths.join(", "));
-  /** A new mate follows the default engine until one is picked. */
   const [enginePicked, setEnginePicked] = useState(!creating);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<SaveError | null>(null);
-  // The last failed create: a retry of the same payload reuses its request id.
   const failedAttemptRef = useRef<{ requestId: string; fingerprint: string } | null>(null);
   const removing = useMatesConfirm((store) => store.busy);
   const busy = saving || removing;
@@ -213,7 +207,6 @@ function MateSheet({
     }
   };
 
-  // "Reload and retry": the user's edits onto the mate as it is now.
   const reload = () => {
     if (!mate) return;
     const latest = mateEditorFormFromMate(mate);

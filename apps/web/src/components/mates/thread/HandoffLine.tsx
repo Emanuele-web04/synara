@@ -1,15 +1,3 @@
-// A hand-off between two mates, in HoloBot's quiet style (thread/MessageFrom.tsx): a
-// centered muted line, "→ Asked [face] QA" in the asking mate's thread and "Message from
-// [face] SynMate" in the receiving mate's (the asking mate's face shows while it runs); its
-// only state word is how it ended badly ("· Failed", "· Stopped"), so a hand-off that
-// did not finish never reads like one that did. In the receiving mate's thread the brief
-// follows the line as that
-// mate's bubble. While the receiving mate waits for the user's Start, Not now and Start sit
-// under it (A / B answer them while it has focus). A click on the line opens the message
-// that was sent as a card in a popover: who, when, where it stands, the brief in full,
-// Open (the other mate's chat) and Stop while it runs. HandoffMessage is the same line,
-// bubble and card without a delegation (a mate's brief at the top of its task thread).
-
 import {
   MATE_DELEGATION_TERMINAL_STATES,
   type Mate,
@@ -46,7 +34,6 @@ export interface HandoffStart {
   readonly resolution: WorkLogMatesNotice["resolution"];
 }
 
-/** How often a line without its delegation checks whether its grace has run out. */
 const GRACE_TICK_MS = 15_000;
 
 export function HandoffLine({
@@ -62,9 +49,7 @@ export function HandoffLine({
   readonly delegationId: string;
   readonly fromMateId?: ProjectId | null;
   readonly toMateId?: ProjectId | null;
-  /** What was asked; null when no brief is known (the internal prompt never shows). */
   readonly brief: string | null;
-  /** When the hand-off was sent, for a delegation the snapshot no longer has. */
   readonly createdAt?: string | null;
   readonly side: "from" | "to";
   readonly start?: HandoffStart | null;
@@ -81,8 +66,6 @@ export function HandoffLine({
     startOpen ? start.card : null,
     start?.threadId ?? null,
   );
-  // Only a hand-off sent moments ago and not yet in the snapshot needs the clock (its grace
-  // after sending); an old one settles at once and never ticks.
   const [mountedAt] = useState(Date.now);
   const now = useNowMs(
     delegation === null && withinHandoffGrace(createdAt ?? null, mountedAt),
@@ -98,7 +81,6 @@ export function HandoffLine({
   });
   const settled = state === "settled";
   const tone: Tone = settled ? "muted" : delegationTone(state);
-  // Answered, the choice stands until the card's resolution reaches the thread.
   const word =
     startOpen && answered
       ? answered.label
@@ -106,12 +88,10 @@ export function HandoffLine({
         ? (start?.resolution?.label ?? null)
         : t(delegationStateKey(state));
   const other = side === "from" ? to : from;
-  // A hand-off that failed or was stopped says so on the line too; one that finished does not.
   const ended =
     state === "failed" || state === "cancelled"
       ? { tone: delegationTone(state), label: t(delegationStateKey(state)) }
       : null;
-  // Not now first, Start (primary) last on the right; A / B too.
   const options = startOpen
     ? start.card.options.toSorted(
         (left, right) => Number(left.tone === "primary") - Number(right.tone === "primary"),
@@ -131,7 +111,6 @@ export function HandoffLine({
       threadId={threadId}
       status={word ? { tone, label: word } : null}
       ended={ended}
-      // Not now answers a hand-off still waiting for its Start in the receiving mate's thread.
       onStop={
         !settled && !MATE_DELEGATION_TERMINAL_STATES.has(state) && !startOpen
           ? () => readNativeApi()?.mates.cancelDelegation({ delegationId })
@@ -158,12 +137,6 @@ export function HandoffLine({
   );
 }
 
-/**
- * A message one mate sent another, as it reads in a thread: the quiet centered line ("→ Asked
- * [face] QA" on the asking side, "Message from [face] SynMate" on the receiving one) that opens
- * the message as a card, then (receiving side) the brief as the sender's bubble, then
- * `children` (a hand-off's Start / Not now). Also a mate's brief at the top of its task thread.
- */
 export function HandoffMessage({
   side,
   other,
@@ -184,9 +157,7 @@ export function HandoffMessage({
   readonly sentAt: string | null;
   readonly threadId: ThreadId | null;
   readonly status?: { readonly tone: Tone; readonly label: string } | null;
-  /** How it ended badly (Failed, Stopped), shown on the line after the mate's name. */
   readonly ended?: { readonly tone: Tone; readonly label: string } | null;
-  /** Stop on the card while the work runs: returns the stop request. */
   readonly onStop?: (() => Promise<unknown> | undefined) | null;
   readonly onKeyDown?: ((event: KeyboardEvent<HTMLDivElement>) => void) | undefined;
   readonly children?: ReactNode;
@@ -243,8 +214,6 @@ export function HandoffMessage({
   );
 }
 
-/** The message that was sent, as a card: the other mate and when, where it stands, the brief in
- * full, Stop while it runs and Open (that mate's chat). */
 function HandoffCard({
   title,
   other,

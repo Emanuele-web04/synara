@@ -6,10 +6,6 @@ import { CanvasIcon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
 import { CanvasFramePreview } from "./editor/CanvasFramePreview";
 
-/**
- * The canvas backdrop (the app's background with the muted tint), so frames shown outside the
- * editor sit on the same ground and an empty work still reads as a well on its card.
- */
 export const CANVAS_SURFACE_CLASS_NAME = "bg-(--canvas-backdrop)";
 
 const THUMB_HEIGHT = 112;
@@ -19,10 +15,6 @@ const MAX_FRAMES = 4;
 const MORE_TILE_WIDTH = 36;
 const MAX_FITTED_ASPECT = 2.2;
 
-/**
- * One scale for every frame, so their relative sizes read as they do on the canvas; `reserved`
- * px of the strip's width are taken by something else (the "+N" tile and its gap).
- */
 export function canvasFrameStripScale(
   frames: readonly Pick<DesignFrame, "width" | "height">[],
   reserved = 0,
@@ -46,10 +38,8 @@ export function CanvasFrameStrip({
   className,
 }: {
   frames: readonly DesignFrame[];
-  /** The work's fonts and images, so the miniatures match the frames on the canvas. */
   context?: DesignRenderContext;
   onOpenFrame?: (frame: DesignFrame) => void;
-  /** Accessible name of a frame button; defaults to the frame title. */
   frameLabel?: (frame: DesignFrame) => string;
   className?: string;
 }) {
@@ -107,7 +97,6 @@ function MoreFramesTile({
   const label = t("workspace:canvasMoreFrames", { count });
   const content = (
     <>
-      {/* An empty title line, so the tile lines up with the frames' thumbnails. */}
       <span className="invisible text-ui-2xs leading-tight" aria-hidden>
         {"\u00a0"}
       </span>
@@ -154,7 +143,6 @@ function StripFrame({
   const width = frame.width * scale;
   const content = (
     <>
-      {/* The hidden semibold copy reserves the hover weight's width, so labels never shift. */}
       <span className="grid max-w-32 text-ui-2xs leading-tight">
         <span className="invisible col-start-1 row-start-1 truncate font-semibold" aria-hidden>
           {frame.title}

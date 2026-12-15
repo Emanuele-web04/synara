@@ -8,15 +8,10 @@ import { serverConfigQueryOptions } from "~/lib/serverReactQuery";
 
 const EMPTY_KEYBINDINGS: ResolvedKeybindingsConfig = [];
 
-// Capture-phase save handling: the engine hosts its own key handling, so saves
-// are dispatched from the container. The chord is matched against the
-// configured `editor.file.save` binding (not hard-coded Mod+S) so rebinds are
-// honored, while the browser save dialog stays suppressed for the default chord.
 export function useCodeEditorSaveKeyDownHandler(onSave: () => void) {
   const serverConfigQuery = useQuery(serverConfigQueryOptions());
   const keybindings = serverConfigQuery.data?.keybindings ?? EMPTY_KEYBINDINGS;
   const onSaveRef = useRef(onSave);
-  // Latest save callback, published after each commit.
   useLayoutEffect(() => {
     onSaveRef.current = onSave;
   });

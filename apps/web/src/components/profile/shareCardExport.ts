@@ -10,14 +10,10 @@ const SHARE_URL = "https://trysynara.com";
 
 export type ShareTarget = "x" | "linkedin" | "reddit";
 
-/** What a share links to: the user's public profile page when they have one, the bare site otherwise. */
 export function shareLinkUrl(publicProfileUrl: string | null): string {
   return publicProfileUrl ?? SHARE_URL;
 }
 
-// Renders the given node to a PNG blob entirely on-device (canvas serialization).
-// Passing explicit width/height keeps the export deterministic and free of trailing
-// whitespace regardless of layout measurement quirks.
 export async function renderNodeToPngBlob(
   node: HTMLElement,
   size?: { width: number; height: number },
@@ -62,8 +58,6 @@ export function openExternalUrl(url: string): void {
 export function shareIntentUrl(target: ShareTarget, linkUrl: string = SHARE_URL): string {
   switch (target) {
     case "x":
-      // The tweet carries no URL by default; a public profile page is worth
-      // the characters, the bare site is not.
       return `https://x.com/intent/tweet?text=${encodeURIComponent(
         linkUrl === SHARE_URL ? SHARE_TWEET_TEXT : `${SHARE_TWEET_TEXT} ${linkUrl}`,
       )}`;

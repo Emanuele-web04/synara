@@ -1,9 +1,3 @@
-// SynMate's mascots: a soft 3D body baked ahead of time into an image
-// (scripts/generate-mates-mascots.ts) with a live SVG face animated by CSS. The eyes
-// are the logo's (mascotEyes.ts), laid on a round head that a glance turns. Where CSS
-// cannot animate a path's shape (WebKit), the eyes play the same motion through SMIL
-// (mascotEyeMotion.ts). No WebGL or per-frame script runs in the app.
-
 import type { MateMascotShape } from "@synara/contracts";
 import type { CSSProperties } from "react";
 
@@ -32,7 +26,6 @@ import "./holobot.css";
 export type MascotSize = "tile" | "row" | "pill" | "card" | number;
 export type { MascotMood } from "./mood";
 
-/** Css pixels per named slot (holobot.css sizes the slot; this only picks the image). */
 const SLOT_PX: Record<Exclude<MascotSize, number>, number> = {
   tile: 62,
   row: 44,
@@ -40,7 +33,6 @@ const SLOT_PX: Record<Exclude<MascotSize, number>, number> = {
   card: 18,
 };
 
-/** Below this a mate holds still: motion would not read and lists can hold many of them. */
 const MIN_MOVING_PX = 32;
 
 function frame(size: MascotSize): { className: string; style?: CSSProperties; px: number } {
@@ -62,9 +54,6 @@ interface MotionTrack {
   readonly poses: ReadonlyArray<string | number>;
 }
 
-/** holobot.css's eye motion played through SMIL, for engines without CSS `d` (mascotEyeMotion.ts):
- * the same stops and easing, started as far into its loop as the mate's phase. Left out under
- * reduced motion, as the CSS is. */
 function SmilMotion({
   motion,
   tracks,
@@ -87,8 +76,6 @@ function SmilMotion({
   ));
 }
 
-/** An eye in the logo's shape, looking ahead. Idle also carries the pose of its glance aside,
- * for holobot.css to turn the head to (or SMIL, given the mate's `smilPhase`). */
 function LogoEye({
   eye,
   index,
@@ -120,12 +107,8 @@ function LogoEye({
   );
 }
 
-/** Working's stroke width at each look (holobot.css `hb-mate-work`), after looking ahead. */
 const WORKING_LOOK_STROKES = [10, 9, 11] as const;
 
-/** A working eye is a round-ended curve looking ahead. It also carries its looks while it reads,
- * laid on the round head (mascotEyes.ts), for holobot.css to move between (or SMIL, given the
- * mate's `smilPhase`): shortening it to a point makes a circle. */
 function WorkingEye({
   eye,
   smilPhase,
@@ -164,8 +147,6 @@ function WorkingEye({
   );
 }
 
-/** A happy mate also carries the ^ ^ arcs used in the intro. `smilPhase` is the moving mate's
- * phase where its eyes' shape moves through SMIL, otherwise null. */
 function Face({
   shape,
   mood,
@@ -289,7 +270,6 @@ const PEBBLE_EYES: readonly [MascotEye, MascotEye] = [
   { x: 62, y: 43, turn: 0, cx: 0, cy: 0, rx: 5.5, ry: 10 },
 ];
 
-/** A removed mate uses a neutral placeholder, without any motion. */
 export function PebbleMascot({ size }: { readonly size: MascotSize }) {
   const box = frame(size);
   return (

@@ -23,7 +23,6 @@ export interface RunningChatsQuitCopy {
   readonly quitLabel: string;
 }
 
-/** Bounded wait for the server to record the resume intent; quit must stay snappy. */
 export const QUIT_RESUME_PREPARE_TIMEOUT_MS = 1500;
 
 function runningChatDisplayTitle(title: string | null | undefined): string {
@@ -39,7 +38,6 @@ export function isRunningChatForQuit(thread: {
   if (thread.hasLiveTailWork === true) {
     return true;
   }
-  // A settled turn can still own background work, and quitting stops it.
   if ((thread.pendingBackgroundWorkCount ?? 0) > 0) {
     return true;
   }
@@ -101,11 +99,6 @@ export function quitResumeContinuationPrompt(appName = "Synara"): string {
 export interface StopRunningChatsForQuitInput {
   readonly chats: ReadonlyArray<Pick<RunningChatQuitSummary, "id">>;
   readonly dispatchInterrupt: (threadId: string) => Promise<unknown> | unknown;
-  /**
-   * When set, ask the server to durably record the quit choice (it also
-   * interrupts them) and wait for that acknowledgement. If resume was selected,
-   * a missing acknowledgement must not turn it into an explicit user Stop.
-   */
   readonly record?: {
     readonly resume?: boolean;
     readonly prepare: (threadIds: ReadonlyArray<string>) => Promise<unknown>;
@@ -114,7 +107,6 @@ export interface StopRunningChatsForQuitInput {
 }
 
 export interface StopRunningChatsForQuitResult {
-  /** True when the server acknowledged the quit record (and owns the interrupts). */
   readonly quitRecorded: boolean;
 }
 
@@ -133,22 +125,17 @@ export async function stopRunningChatsForQuit(
       record.timeoutMs ?? QUIT_RESUME_PREPARE_TIMEOUT_MS,
     );
     if (recorded || record.resume) {
-      // Either the write already happened or restart recovery must decide. A
-      // user Stop here would defeat either path, including a late success.
       return { quitRecorded: recorded };
     }
   }
 
-  // Fire-and-forget: the window must close as soon as the outcome is known, and an
-  // interrupt RPC against an unresponsive server could otherwise hold quit for its
-  // full transport timeout.
+  // An interrupt RPC against an unresponsive server could hold quit for its full transport timeout.
   for (const threadId of threadIds) {
     void new Promise((resolve) => resolve(input.dispatchInterrupt(threadId))).catch(() => {});
   }
   return { quitRecorded: false };
 }
 
-/** Resolves true only when `run` settles successfully within `timeoutMs`. */
 async function withBoundedWait(run: () => Promise<unknown>, timeoutMs: number): Promise<boolean> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<false>((resolve) => {

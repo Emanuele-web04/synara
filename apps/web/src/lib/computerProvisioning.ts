@@ -38,7 +38,6 @@ export function computerPermissionSetupSupported(state: DesktopAppSnapState | nu
   return state?.supported === true && state.platform === "macos";
 }
 
-/** One fresh, explicit activation check; ordinary sends do not call this. */
 export async function prepareComputerPermissionGuide(input: {
   readonly getPermissionState?: (
     permissions: readonly DesktopAppSnapPermissionKind[],
@@ -55,7 +54,7 @@ export async function prepareComputerPermissionGuide(input: {
   if (!computerPermissionSetupSupported(state)) return true;
   if (missingComputerAppSnapPermissions(state).length === 0) return true;
   await input.startPermissionSetup(COMPUTER_PERMISSION_KINDS);
-  return false; // Preserve the draft; granting access never auto-sends the task.
+  return false;
 }
 
 export type ComputerProvisionOutcome = "ready" | "incomplete";
@@ -76,16 +75,7 @@ export interface ComputerProvisionToast {
   readonly description: string;
 }
 
-/**
- * Raised as the call starts, because the call's visible effect is a macOS
- * dialog appearing over Synara and the user needs to know Synara asked for it.
- *
- * The grants are named through `listComputerPermissions` rather than written
- * out, so this cannot drift out of the one fixed ordering every other surface
- * uses — a hand-written "Screen Recording and Accessibility" here against
- * "Accessibility and Screen Recording" in the card is exactly the divergence
- * that module exists to prevent.
- */
+/** Raised as the call starts, since its visible effect is a macOS dialog; grants use listComputerPermissions so order cannot drift. */
 export function computerProvisionStartToast(
   missing: readonly ComputerPermission[] = [],
 ): ComputerProvisionToast {

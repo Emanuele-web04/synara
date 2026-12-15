@@ -49,9 +49,6 @@ export function ProviderUsagePanelContent(props: {
     deriveRateLimitLearnMoreHref(props.rateLimits) ??
     deriveProviderUsageLearnMoreHref(props.provider);
 
-  // Limit rows are what the popover is for; everything else waits behind "Details",
-  // limited to the sections chosen in Settings → Usage. Without limit rows the details
-  // are all there is, so they show directly and the section choices do not apply.
   const collapseDetails = visibleRows.length > 0;
   const resetCredits =
     props.resetCredits && (!collapseDetails || settings.usagePopoverShowResetCredits) ? (

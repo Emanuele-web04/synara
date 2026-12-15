@@ -78,13 +78,10 @@ async function archiveCardThread(
   if (!api) return;
   const thread = getThreadFromState(useStore.getState(), threadId);
   if (!thread) return;
-  // Archived threads leave the board's thread feed, so a live optimistic
-  // dispatch entry could never reconcile — drop it with the card.
   useKanbanUiStore.getState().clearOptimisticDispatch(threadId);
   const archiveSequence = await archiveThreadFromClient(api.orchestration, threadId);
   if (!worktreeRelease.enabled) return;
-  // Kanban has no Undo toast. Give the asynchronous archive cleanup time to
-  // stop the provider before asking the server to validate and remove anything.
+  // Kanban has no Undo toast; give async archive cleanup time to stop the provider before the server validates and removes anything.
   globalThis.setTimeout(() => {
     void releaseOrphanedWorktreeAfterArchive({
       threadId,
@@ -126,10 +123,7 @@ export function useKanbanCardContextMenu(): KanbanCardContextMenuController {
   const copyThreadIdToClipboard = useCopyThreadIdToClipboard();
 
   const deleteCardThread = async (card: KanbanCard) => {
-    // A deleted thread can never reconcile its optimistic dispatch — drop the
-    // entry first so no phantom In Progress card survives the deletion.
     useKanbanUiStore.getState().clearOptimisticDispatch(card.threadId);
-    // Local-only draft (never promoted): just drop it from the draft store.
     if (card.thread === null) {
       clearDraftThread(card.threadId);
       return;
@@ -165,9 +159,6 @@ export function useKanbanCardContextMenu(): KanbanCardContextMenuController {
     const deletesOnlyDraft = !isThreadBacked || isDraftOnlyCard;
     const isThreadActionCard = isThreadBacked && !isDraftOnlyCard;
     const isDispatchableDraft = resolveDraftDropAction(card) === "dispatch";
-    // Live/done cards already have a thread: the goal can be written onto it
-    // directly (no new turn). Draft-column cards keep the dispatch-path
-    // "Send as goal" item instead, which starts the turn with the goal.
     const isSettableGoalCard = card.thread !== null && card.column !== "draft";
     const workspacePath = resolveCardWorkspacePath(card);
 
@@ -346,8 +337,6 @@ export function useKanbanCardContextMenu(): KanbanCardContextMenuController {
       }
       if (clicked === "set-as-goal") {
         if (!isSettableGoalCard) return;
-        // Prefer the live composer prompt (what Send-as-goal would send) over
-        // the card title, which can be a fallback like "New thread".
         const livePrompt =
           useComposerDraftStore.getState().draftsByThreadId[card.threadId]?.prompt.trim() ?? "";
         const goal = (livePrompt.length > 0 ? livePrompt : card.title).trim();
@@ -359,8 +348,6 @@ export function useKanbanCardContextMenu(): KanbanCardContextMenuController {
           });
           return;
         }
-        // Same bound the other goal paths enforce — beyond the wire cap the
-        // goal is rejected, never silently sliced.
         if (goal.length > THREAD_GOAL_MAX_CHARS) {
           toastManager.add({
             type: "error",
@@ -373,9 +360,6 @@ export function useKanbanCardContextMenu(): KanbanCardContextMenuController {
           return;
         }
         try {
-          // Mirrors the AsGoal dispatch's metadata write (goal + defer), but
-          // starts no turn — the existing thread picks the goal up next run.
-          // Oversized goals materialize server-side into a file reference.
           await dispatchThreadGoal(card.threadId, goal, {
             startBehavior: "defer",
           });

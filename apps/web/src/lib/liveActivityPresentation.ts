@@ -58,8 +58,6 @@ export function useLiveActivityNow(activity: WorkLogLiveActivity | undefined): n
     getLiveActivityClockSnapshot,
     getLiveActivityClockSnapshot,
   );
-  // Elapsed time for a settled activity comes from its own timestamps, so the
-  // shared clock snapshot is enough here and render stays pure.
   return nowMs;
 }
 
@@ -128,16 +126,9 @@ export function formatLiveActivityElapsed(
 }
 
 export interface LiveActivityMetaOptions {
-  // Subagent rows (Cursor/Claude `Task`, Codex collab) keep a working/elapsed
-  // tail: the row title names the task, not that it is still running.
   readonly subagent?: boolean;
 }
 
-// Live meta only explains what a row can't state on its own: that a subagent is
-// still working, or that a call ended badly. A running tool call reads like any
-// other ("Running `bun install`") and a successful one already reads as a
-// finished sentence ("Searched for foo in src"); their timing lives in the
-// details disclosure.
 export function formatLiveActivityMeta(
   activity: WorkLogLiveActivity,
   nowMs: number,

@@ -1,13 +1,8 @@
-// Lays an onboarding illustration out on a fixed design canvas and scales it down
-// (never up) to fit the stage, so the composition keeps its proportions on any
-// window size instead of reflowing.
-
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
 
 export function FitStage(props: {
-  /** Design canvas size in CSS pixels. */
   readonly width: number;
   readonly height: number;
   readonly className?: string;

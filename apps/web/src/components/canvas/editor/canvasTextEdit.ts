@@ -1,9 +1,3 @@
-// The styling side of one in-place text edit: ⌘B, ⌘I, ⌘U and the inspector's text
-// styles on the selected range (or on the whole block when nothing is selected), a local
-// undo history once the editor has rewritten the element, plain-text paste, and the one
-// layer edit the commit saves for the typing and the styling together. Styled ranges
-// are plain spans (`@synara/shared/designCanvasText`); the browser never formats text.
-
 import type { DesignLayerEdit } from "@synara/contracts";
 import { declaredStyles, designStyleKey } from "@synara/shared/designCanvasLayers";
 import {
@@ -45,22 +39,14 @@ export type TextFormat = "bold" | "italic" | "underline" | "strikethrough";
 
 export type TextEdit = {
   session: CanvasTextSession;
-  /** ⌘B / ⌘I / ⌘U / ⌘⇧X: on when any selected character lacks it, else off. */
   toggle: (format: TextFormat) => void;
-  /** Undo or redo inside the edit; false leaves it to the browser (nothing was rewritten). */
   history: (direction: "undo" | "redo") => boolean;
   beforeInput: (event: InputEvent) => void;
   input: () => void;
   paste: (text: string) => void;
-  /** Remembers the selection while it is inside the element. */
   selectionChanged: () => void;
-  /** The element lost focus to the inspector: show the kept range; `release` clears it. */
   hold: () => void;
   release: () => void;
-  /**
-   * What saving the edit sends (null for nothing), ending it: open previews are dropped. A block
-   * that holds no styled range saves as plain text did before, through `plain`.
-   */
   operations: (
     plain: (typed: string, collapsesNewlines: boolean) => DesignLayerEdit[] | null,
   ) => DesignLayerEdit[] | null;
@@ -72,7 +58,6 @@ type Snapshot = {
   selection: TextSelection | null;
 };
 
-/** Spans carry these; when equal to the block's own value, a range does not repeat it. */
 const INHERITED_RANGE_PROPERTIES = new Set([
   "color",
   "font-family",
@@ -89,7 +74,6 @@ const INHERITED_RANGE_PROPERTIES = new Set([
   "-webkit-text-stroke-color",
   "paint-order",
 ]);
-/** Tags the browser draws bold, italic or underlined without a style. */
 const BOLD_TAGS = new Set(["h1", "h2", "h3", "h4", "h5", "h6", "b", "strong", "th"]);
 const ITALIC_TAGS = new Set(["em", "i", "cite", "var", "dfn", "address"]);
 const UNDERLINE_TAGS = new Set(["a", "u", "ins"]);
@@ -110,7 +94,6 @@ const decorationLines = (element: Element) =>
   getComputedStyle(element).textDecorationLine.split(/\s+/);
 
 let probe: HTMLElement | null = null;
-/** Whether `value` for `property` is what the element computes already. */
 function sameAsComputed(property: string, value: string, computed: CSSStyleDeclaration): boolean {
   const current = computed.getPropertyValue(property);
   if (property === "font-weight") return weightOf(value) === weightOf(current);
@@ -142,12 +125,6 @@ export function isTextFormatOn(format: TextFormat, owner: HTMLElement, block: HT
   );
 }
 
-/**
- * The style ⌘B / ⌘I / ⌘U / ⌘⇧X write: on is bold 700, italic, an underline or a line through
- * (the two lines combine); off on a range
- * goes back to normal (a value equal to the block's is then left off the span), and off on the
- * whole block removes the style, unless its tag or its parent would still show it.
- */
 export function textFormatPatch(
   format: TextFormat,
   on: boolean,
@@ -207,10 +184,8 @@ export function createTextEdit(context: {
   /** The edit rewrote the element, so the browser's own undo no longer matches it. */
   let managed = false;
   let block: Record<string, string | null> = {};
-  /** Properties painted on the block so far, so a preview can be taken back. */
   const painted = new Set<string>();
   let saved: TextSelection | null = null;
-  /** The state before a preview that was not applied yet. */
   let base: Snapshot | null = null;
   let typing: { at: number; kind: string } | null = null;
   let held = false;
@@ -251,7 +226,6 @@ export function createTextEdit(context: {
     api.registry.set(HIGHLIGHT_NAME, api.make(textDomRange(element, read(), saved)));
   };
 
-  /** Puts `patch` (and the model's value for what it no longer sets) on the block's element. */
   const paintBlock = (patch: Readonly<Record<string, string | null>>) => {
     const declared = declaredStyles(modelStyle());
     for (const property of Object.keys(patch)) painted.add(property);
@@ -316,7 +290,6 @@ export function createTextEdit(context: {
     return [...owners.values()];
   };
 
-  /** A range declaration equal to what the block gives already is left off the span. */
   const againstBlock = (patch: DesignTextStylePatch): DesignTextStylePatch => {
     const computed = getComputedStyle(element);
     return Object.fromEntries(
@@ -436,7 +409,6 @@ export function createTextEdit(context: {
     history,
     beforeInput: (event) => {
       const type = event.inputType;
-      // The browser never formats text: formatting is the edit's own spans.
       if (type.startsWith("format")) {
         event.preventDefault();
         const format = FORMAT_INPUTS[type];
@@ -490,7 +462,6 @@ export function createTextEdit(context: {
       const collapsesNewlines = collapses();
       const current = read();
       if (!startedRich && current.runs.every((run) => !run.style)) {
-        // No styled range before or after: plain text, saved exactly as before.
         const text = plain(element.innerText.replace(/\n$/, ""), collapsesNewlines);
         if (text?.[0]?.type === "delete" || Object.keys(style).length === 0) return text;
         return [{ type: "set_styles", nodeId: item.layerId, styles: style }, ...(text ?? [])];

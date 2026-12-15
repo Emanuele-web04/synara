@@ -1,10 +1,3 @@
-// Per-thread session state behind the in-chat computer preview popover.
-//
-// The session machine is the popover's memory: a surface request or a drive
-// turn arms the owning thread whether or not its chat is on screen, so
-// background agent work never steals the user's current chat: it only waits
-// for that thread to be viewed.
-
 import type { ThreadComputerState, ThreadId } from "@synara/contracts";
 import { create } from "zustand";
 
@@ -21,35 +14,18 @@ import {
 interface ComputerPreviewStore {
   sessionsByThreadId: Record<string, ComputerPreviewSession | undefined>;
   agentActiveByThreadId: Record<string, boolean | undefined>;
-  /**
-   * Live layout footprint per thread, published by the mounted card: whether
-   * a real frame or a first-frame error is visible, plus the fitted card width
-   * (so the content inset matches the card).
-   */
   previewLayoutByThreadId: Record<string, ComputerPreviewLayout | undefined>;
-  /**
-   * Detached card position per thread, in viewport CSS pixels. A thread with
-   * an entry renders the preview as a draggable floating card instead of in
-   * the rail; the rail then reserves no gutter for it.
-   */
   floatingByThreadId: Record<string, ComputerPreviewFloatingPosition | undefined>;
   requestPreviewSurface: (threadId: ThreadId) => void;
   noteThreadComputerState: (state: ThreadComputerState) => void;
   noteThreadActionLabel: (threadId: ThreadId, label: string) => void;
   markPreviewLive: (threadId: ThreadId) => void;
-  /** The user closed the preview; it stays hidden until the task ends. */
   hidePreviewForTask: (threadId: ThreadId) => void;
-  /** The mounted card's live footprint; identity-stable when unchanged. */
   notePreviewLayout: (threadId: ThreadId, layout: ComputerPreviewLayout) => void;
-  /**
-   * Detach the card at `position` (viewport px), or re-dock it in the rail
-   * when `position` is null. Clearing also happens on session removal.
-   */
   setPreviewFloating: (
     threadId: ThreadId,
     position: ComputerPreviewFloatingPosition | null,
   ) => void;
-  /** Drag update for a detached card; a no-op while the thread is docked. */
   movePreviewFloating: (threadId: ThreadId, position: ComputerPreviewFloatingPosition) => void;
   removePreviewSession: (threadId: ThreadId) => void;
   clear: () => void;
@@ -57,10 +33,8 @@ interface ComputerPreviewStore {
 
 export interface ComputerPreviewLayout {
   readonly hasFrame: boolean;
-  /** A first-frame error is visible content too, without claiming a decoded frame. */
   readonly hasVisibleStatus?: boolean | undefined;
   readonly width: number;
-  /** True while the card floats detached; the rail reserves no inset for it. */
   readonly floating?: boolean | undefined;
 }
 
@@ -130,9 +104,7 @@ export const useComputerPreviewStore = create<ComputerPreviewStore>()((set) => (
       }
       const nextSession: ComputerPreviewSession = session
         ? { ...session, lastActionLabel: label }
-        : // An attributed action is itself proof the thread is driving, so it
-          // arms like a surface request when nothing has arrived yet.
-          { threadId, phase: "armed", lastActionLabel: label };
+        : { threadId, phase: "armed", lastActionLabel: label };
       return {
         ...current,
         sessionsByThreadId: { ...current.sessionsByThreadId, [threadId]: nextSession },

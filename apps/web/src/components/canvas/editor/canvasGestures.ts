@@ -1,6 +1,3 @@
-// The geometry of canvas gestures, apart from React: resize handles, drag positions,
-// and where a dragged flow layer would drop inside its layout.
-
 import type { DesignFrame } from "@synara/contracts";
 import { DESIGN_LAYER_ATTRIBUTE, DESIGN_VOID_TAGS } from "@synara/shared/designCanvasLayers";
 import type { CanvasEditorApi } from "./CanvasEditorContext";
@@ -15,21 +12,10 @@ import {
   type LayerItem,
 } from "./canvasSelection";
 
-/** Screen pixels a press travels before it becomes a drag. */
 export const DRAG_THRESHOLD = 5;
 
-/**
- * Set on the viewport while a gesture really drags (a move, resize, spacing drag, draw, marquee
- * or pan past the drag threshold): the floating toolbar fades out of the way until it ends.
- */
 export const CANVAS_DRAGGING_ATTRIBUTE = "data-canvas-dragging";
 
-/**
- * Whether a gesture in progress hides the floating chrome. A press does once it has turned into
- * a drag; a comment press never does; every other gesture (resize, spacing, draw, marquee, pan)
- * once the pointer is `distance` screen pixels past the drag threshold, so a plain click on the
- * canvas never flickers the toolbar.
- */
 export function canvasGestureHidesChrome(
   gesture: { type: string; dragging?: boolean },
   distance: number,
@@ -42,14 +28,9 @@ export function canvasGestureHidesChrome(
 export type ResizeHandle = "n" | "s" | "e" | "w" | "nw" | "ne" | "sw" | "se";
 
 export type ResizeResult = WorldRect & {
-  /** Only the axes the gesture changed are written, keeping Fit/Fill on the other. */
   changed: { width: boolean; height: boolean };
 };
 
-/**
- * A box resized by dragging `handle` by (dx, dy) screen pixels. Alt resizes from the centre,
- * Shift keeps the aspect ratio; sizes never go under `minSize` design pixels.
- */
 export function resizeGeometry(
   origin: WorldRect,
   handle: ResizeHandle,
@@ -103,11 +84,9 @@ export const dragPosition = (origin: Point, delta: Point, zoom: number): Point =
   y: Math.round(origin.y + delta.y / zoom),
 });
 
-/** Shift while dragging: the move keeps to the axis it has travelled further along. */
 export const constrainToAxis = (delta: Point): Point =>
   Math.abs(delta.x) >= Math.abs(delta.y) ? { x: delta.x, y: 0 } : { x: 0, y: delta.y };
 
-/** A delta turned into the axes of a layer rotated by `degrees`, so its handles resize along them. */
 export function rotateDelta(delta: Point, degrees: number): Point {
   if (!degrees) return delta;
   const radians = (-degrees * Math.PI) / 180;
@@ -123,10 +102,6 @@ export type SpacingHandle =
   | "padding-left"
   | "gap";
 
-/**
- * The value a spacing handle drag sets, in whole design pixels: padding grows as its handle
- * moves inward, the gap as its handle moves along the main axis. Never negative.
- */
 export function spacingValue(
   origin: number,
   handle: SpacingHandle,
@@ -175,10 +150,6 @@ function flowMoveLabel(
   return `${arrow} ${Math.abs(steps)}`;
 }
 
-/**
- * Where a dragged flow layer would land: the container under the pointer, and the
- * child it would precede along that container's main axis. The dragged subtree is skipped.
- */
 export function resolveFlowDrop(
   editor: Pick<CanvasEditorApi, "elementFor" | "layers" | "frame">,
   viewport: HTMLElement,
@@ -215,7 +186,6 @@ export function resolveFlowDrop(
   if (parent !== frameRoot && !parentId) return null;
   const style = getComputedStyle(parent);
   const row = style.display.includes("flex") && style.flexDirection.startsWith("row");
-  // Element, not HTMLElement: an inline SVG sibling is a flow layer like any other.
   const children = [...parent.children].filter(
     (child) =>
       child !== dragged && child.hasAttribute(DESIGN_LAYER_ATTRIBUTE) && !isFreePositioned(child),
@@ -260,7 +230,6 @@ export function resolveFlowDrop(
   };
 }
 
-/** Whether a drop would leave the layer exactly where it is. */
 export function isSameFlowPlace(
   editor: Pick<CanvasEditorApi, "layers" | "frame">,
   item: LayerItem,
@@ -275,10 +244,8 @@ export function isSameFlowPlace(
   return siblings[at + 1] === drop.beforeId || drop.beforeId === item.layerId;
 }
 
-/** Where a freely placed layer dragged over another container would be reparented. */
 export type ParentDrop = {
   parentId: string | null;
-  /** The new parent's box (screen pixels, viewport-local) and the drag chip ("↳ Card"). */
   container: ScreenRect;
   label: string;
 };
@@ -321,11 +288,6 @@ export function resolveParentDrop(
   };
 }
 
-/**
- * The `left`/`top` that keep `element` where it is on screen once it is a child of `parent`:
- * measured from the padding box of the parent's containing block for absolute children (the
- * parent itself when it is positioned, else its nearest positioned ancestor, else the frame).
- */
 export function offsetInParent(
   element: Element,
   parent: Element,

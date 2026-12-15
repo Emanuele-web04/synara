@@ -1,7 +1,3 @@
-// The leading icon of an MCP tool-call row: the connector's own icon (vendor mark
-// or site favicon) for Synara connectors, the vendor mark for a server named after a known
-// brand (`stripe`, `notion`), and the generic MCP glyph otherwise.
-
 import { MCP_CONNECTOR_SERVER_NAME_SUFFIX } from "@synara/shared/mcpConnectors";
 import { useQuery } from "@tanstack/react-query";
 

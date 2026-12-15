@@ -29,8 +29,6 @@ export interface VisibleRateLimitRow {
   windowDurationMins?: number;
 }
 
-/** Activity kinds that carry account rate-limit payloads. Shared with the store selector
- *  that narrows usage subscribers to these activities, so the two stay in sync. */
 export const ACCOUNT_RATE_LIMIT_ACTIVITY_KINDS: ReadonlySet<string> = new Set([
   "account.rate-limits.updated",
   "account.rate-limited",
@@ -102,15 +100,10 @@ export function normalizeRateLimitLabel(
     .trim()
     .toLowerCase()
     .replace(/[_\s-]+/g, "_");
-  // Named pools can share the same duration as standard limits. Keep the pool prefix so
-  // `Core 5h` (Droid) or `Claude 5h` (Antigravity) and `5h` render as separate meters
-  // instead of collapsing into one row.
   if (normalized.startsWith("core_") || normalized.startsWith("claude_")) {
     return humanizeLabel(label);
   }
-  // Claude Code calls `seven_day_overage_included` the Fable limit. It is a model
-  // sublimit, distinct from both the account's weekly limit and paid usage credits.
-  // Resolve named buckets before duration so all weekly models keep their identity.
+  // Claude Code calls seven_day_overage_included the Fable limit: a model sublimit, not the weekly limit or credits.
   if (
     normalized === "seven_day_fable" ||
     normalized === "weekly_fable" ||
@@ -529,7 +522,6 @@ export function mergeProviderRateLimits(
   return Array.from(merged.values());
 }
 
-/** Presentation only: canonical quota labels above also identify and order windows. */
 export function rateLimitWindowDisplayLabel(label: string, translate: typeof t = t): string {
   const keys: Readonly<Record<string, string>> = {
     "5h": "settings:usageWindowFiveHours",

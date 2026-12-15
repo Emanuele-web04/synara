@@ -16,7 +16,6 @@ import {
 } from "./pickerPanelStyles";
 import { useTranslation } from "~/i18n";
 
-/** Keys a search field inside a menu must let through so list navigation keeps working. */
 export const MENU_NAVIGATION_KEYS = new Set([
   "ArrowDown",
   "ArrowUp",
@@ -40,12 +39,6 @@ export function PickerPanelShell(props: {
   widthClassName?: string;
   bleedParentPadding?: boolean;
   listMaxHeightClassName?: string;
-  /**
-   * `"plain"` is the dense picker panel: the search area drops all field chrome (no border,
-   * fill, ring, or shadow) down to a magnifier + placeholder over a single hairline divider,
-   * and the body loses its extra padding so the list chrome owns the 4px gutter on its own.
-   * `"default"` keeps the bordered search field used by the composer submenus.
-   */
   variant?: "default" | "plain";
 }) {
   const { t } = useTranslation();

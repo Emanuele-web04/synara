@@ -14,7 +14,6 @@ import { mascotTone } from "../kit/mascotTones";
 const PICKER_SHAPES = MATE_MASCOT_SHAPES.filter((shape) => shape !== "synara");
 const COLOR_KEYS = ["blue", "orange", "green", "purple", "red", "teal", "yellow", "gray"] as const;
 
-/** The roving tab stop: the chosen item, or the first one when the choice is not in the row. */
 function tabStop<T extends string>(values: readonly T[], value: T, item: T, tabIndex: number) {
   if (values.includes(value)) return tabIndex;
   return item === values[0] ? 0 : -1;

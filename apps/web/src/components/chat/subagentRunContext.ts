@@ -44,12 +44,10 @@ export function createSubagentRunVisibilityStore(): SubagentRunVisibilityStore {
 
 export interface SubagentRunContextValue {
   parentThreadId: ThreadId | null;
-  /** The parent's turn still in progress, if any. */
   liveTurnId: TurnId | null;
   threads: ReadonlyArray<SubagentRunThread>;
   backgroundedProviderThreadIds: ReadonlySet<string>;
   taskEndByToolUseId: ReadonlyMap<string, SubagentTaskEnd>;
-  /** The root thread's provider runtime has ended, so no row can still be at work. */
   runtimeRetired?: boolean;
   visibility: SubagentRunVisibilityStore | null;
   onOpenThread: (threadId: ThreadId) => void;

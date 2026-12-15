@@ -28,10 +28,8 @@ export interface TaskStatus {
   label: string;
   labelKey?: string;
   detailKey?: string;
-  /** What the agent is doing or waiting on, when it says more than the label. */
   detail: string | null;
   workStartedAt: string | null;
-  /** True when the to-do points at a chat that no longer exists (deleted or not synced). */
   chatMissing: boolean;
 }
 
@@ -47,10 +45,8 @@ const TODO_STATUS: TaskStatus = {
   chatMissing: false,
 };
 
-/** How long a new link's chat may take to reach every window before it counts as missing. */
 const LINK_SETTLE_MS = 60_000;
 
-/** A durable cross-window grace period while a newly linked chat reaches the client. */
 export function isTaskLinkSettling(todo: Pick<Todo, "linkedAt">, now: Date): boolean {
   return todo.linkedAt !== null && now.getTime() - Date.parse(todo.linkedAt) < LINK_SETTLE_MS;
 }
@@ -58,11 +54,8 @@ export function isTaskLinkSettling(todo: Pick<Todo, "linkedAt">, now: Date): boo
 export function deriveTaskStatus(input: {
   todo: Pick<Todo, "completedAt" | "threadId" | "delegationBaseTurnId" | "linkedAt">;
   thread: SidebarThreadSummary | null;
-  /** The linked chat is still a local draft that has not reached the server yet. */
   hasDraftThread: boolean;
-  /** False until the chat list has loaded; a link can't be called missing before that. */
   threadsHydrated?: boolean;
-  /** With it, a link younger than LINK_SETTLE_MS whose chat isn't known yet is Starting. */
   now?: Date | undefined;
 }): TaskStatus {
   const { todo, thread } = input;
@@ -90,7 +83,6 @@ export function deriveTaskStatus(input: {
         detailKey: "common:task_loadingChat",
       };
     }
-    // Another window (or this one after a reload) may still be creating the chat.
     if (input.now && isTaskLinkSettling(todo, input.now)) {
       return {
         ...TODO_STATUS,
@@ -101,8 +93,6 @@ export function deriveTaskStatus(input: {
     }
     return { ...TODO_STATUS, chatMissing: true };
   }
-  // Handed to an existing chat whose delegated turn hasn't appeared yet: the chat's
-  // current state belongs to earlier work.
   if (
     todo.delegationBaseTurnId !== null &&
     (thread.latestTurn?.turnId ?? null) === todo.delegationBaseTurnId
@@ -242,7 +232,6 @@ export interface TaskMeta {
   live: boolean;
 }
 
-/** The short word after a row's title: its due day, or what its agent is doing or needs. */
 export function describeTaskMeta(
   status: TaskStatus,
   due: { label: string; overdue: boolean; isToday?: boolean } | null,
@@ -285,7 +274,6 @@ export function describeTaskMeta(
   }
 }
 
-/** The line under the page title: what needs the user, then what's left to do. */
 export function summarizeTaskList(rows: readonly TaskRowModel[], translate: typeof t = t): string {
   const attention = rows.filter((row) => isTaskNeedingAttention(row.status)).length;
   const toDo = rows.filter((row) => row.status.kind === "todo").length;
@@ -359,7 +347,6 @@ const SECTION_BY_STATUS: Record<Exclude<TaskStatusKind, "done">, TaskSectionKey>
   todo: "todo",
 };
 
-/** Whether the to-do waits on the user: an approval, a finished run, or a failure. */
 export function isTaskNeedingAttention(status: TaskStatus): boolean {
   return status.kind !== "done" && SECTION_BY_STATUS[status.kind] === "needs";
 }
@@ -385,7 +372,6 @@ function compareOpenRows(left: TaskRowModel, right: TaskRowModel): number {
   return left.todo.createdAt.localeCompare(right.todo.createdAt);
 }
 
-/** Open to-dos grouped by what they need from the user; empty sections are dropped. */
 export function buildTaskSections(
   rows: readonly TaskRowModel[],
   translate: typeof t = t,
@@ -423,7 +409,6 @@ export function buildTaskSections(
   return { sections, completed };
 }
 
-/** The client picks a to-do's id, so its optimistic row and a retried create stay one. */
 export function newTodoId(): TodoId {
   return TodoId.makeUnsafe(`todo:${crypto.randomUUID()}`);
 }
@@ -497,23 +482,17 @@ export function formatDueLabel(
 export const todoQueryKey = ["todos"] as const;
 export const EMPTY_TODO_LIST: TodoListResult = { todos: [] };
 
-/**
- * Ids deleted during this session. A late upsert (an update that raced the delete)
- * must not resurrect the row; ids are client-generated and never reused.
- */
-/** Stamps an optimistic create until the server confirms it; any stored row is newer. */
+/** Ids deleted this session: a late upsert that raced the delete must not resurrect the row; ids are client-generated, never reused. */
 export const UNSAVED_TODO_UPDATED_AT = "1970-01-01T00:00:00.000Z";
 
 const deletedTodosById = new Map<TodoId, "pending" | "confirmed">();
 
 export function markTodoDeleted(todoId: TodoId, confirmed = false): void {
-  // Confirmation is terminal: later duplicate attempts cannot downgrade it.
   if (confirmed || deletedTodosById.get(todoId) !== "confirmed") {
     deletedTodosById.set(todoId, confirmed ? "confirmed" : "pending");
   }
 }
 
-/** Roll back an unconfirmed delete; a server-confirmed deletion can never be undone. */
 export function unmarkTodoDeleted(todoId: TodoId): void {
   if (deletedTodosById.get(todoId) !== "confirmed") deletedTodosById.delete(todoId);
 }
@@ -554,8 +533,6 @@ export function applyTodoEvent(
               previous && !isSameOrNewer(todo.updatedAt, previous.updatedAt) ? previous : todo,
             ];
           }),
-          // A create still on its way isn't in the server's list yet; keep it. Its reply
-          // (or its failure) settles it.
           ...base.todos.filter(
             (todo) => todo.updatedAt === UNSAVED_TODO_UPDATED_AT && !snapshotIds.has(todo.id),
           ),
@@ -570,11 +547,6 @@ export function applyTodoEvent(
   }
 }
 
-/**
- * Title and note edits the card saved for one to-do that its own copy may not show yet (the
- * optimistic write lands a moment later). Start reads the to-do through them, so an edit
- * saved by that same press still reaches the agent.
- */
 export interface SavedTaskText {
   readonly id: TodoId;
   readonly title?: string;
@@ -597,7 +569,6 @@ export function recordSavedTaskText(
   };
 }
 
-/** Keeps only the edits `todo` doesn't show yet; none once another to-do is selected. */
 export function pruneSavedTaskText(
   saved: SavedTaskText | null,
   todo: Pick<Todo, "id" | "title" | "notes">,
@@ -614,10 +585,6 @@ export function withSavedTaskText(todo: Todo, saved: SavedTaskText | null): Todo
   return { ...todo, ...savedTextFields(saved.title, saved.notes) };
 }
 
-/**
- * Clears a to-do's chat link, but only the link this window shows: another window may have
- * delegated it anew meanwhile, and that link must survive a stale Unlink.
- */
 export function unlinkChatInput(todo: Pick<Todo, "id" | "threadId">): TodoUpdateInput {
   return { id: todo.id, threadId: null, expectedThreadId: todo.threadId };
 }

@@ -46,16 +46,13 @@ export interface InboxChatMessageView {
   readonly key: string;
   readonly face: InboxChatFaceView;
   readonly title: string | null;
-  /** The other computer it ran on; null on this one. */
   readonly host: string | null;
   readonly outcome: ChatRecapOutcome;
   readonly needsYou: boolean;
   readonly recap: string;
   readonly at: string;
   readonly unread: boolean;
-  /** Files the turn changed, when known. */
   readonly filesChanged: number | null;
-  /** How long the turn ran, when known. */
   readonly durationMs: number | null;
 }
 
@@ -281,7 +278,6 @@ function Composer({
   const send = () => {
     if (!canSend) return;
     setSending(true);
-    // The container reports a failed send; the text stays for another try.
     void onSend(text.trim()).then((sent) => {
       setSending(false);
       if (sent) setText("");
@@ -370,7 +366,6 @@ export function InboxChatView({
   readonly running: readonly InboxRunningView[];
   readonly waiting: readonly InboxWaitingView[];
   readonly nowMs: number;
-  /** Drawn instead of the conversation (loading, a failed load, no recaps on this host). */
   readonly placeholder: ReactNode | null;
   readonly hasEarlier: boolean;
   readonly loadingEarlier: boolean;

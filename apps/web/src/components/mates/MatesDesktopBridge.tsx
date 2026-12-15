@@ -24,7 +24,6 @@ export function MatesDesktopBridge() {
     rememberMatesRoute(pathname, pageMate);
   }, [pageMate, pathname]);
 
-  // Mates that need the user join the Dock badge (the desktop adds them to unread notifications).
   useEffect(() => {
     window.desktopBridge?.setAttentionBadgeCount?.(needsYou);
   }, [needsYou]);
@@ -33,7 +32,6 @@ export function MatesDesktopBridge() {
     const onMenuAction = window.desktopBridge?.onMenuAction;
     if (typeof onMenuAction !== "function") return;
     const openPage = () => {
-      // Already there: keep the mate that is open.
       if (pathname === "/mates") return;
       void navigate({ to: "/mates", search: {} });
     };

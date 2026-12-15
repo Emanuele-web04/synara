@@ -1,13 +1,3 @@
-// The pictures in a mate's reply, taken out of its words so the thread draws them as small
-// previews under the bubble (the way the chat sends a user's images apart from the text):
-// Markdown images (`![Dark](/tmp/shot.png)`, local or remote), ordinary Markdown links to a
-// local image file (`[Prima](/tmp/before.png)`) and the reply's image attachments. The rest
-// of the words stay as written: other links, code (fenced or inline), tables and linked
-// images keep their Markdown, and the "·" or "," that only stood between pictures goes
-// with them, as does a line or list item left empty. Each picture shows once, in reading
-// order, under its first label; remote addresses written as plain links stay links, so a
-// reply never makes the app fetch a URL it did not already load.
-
 import type { Nodes } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmTableFromMarkdown } from "mdast-util-gfm-table";
@@ -25,16 +15,12 @@ export interface ReplyImage {
   readonly key: string;
   readonly src: string;
   readonly label: string;
-  /** local: a file on the host (or an attachment alias), loaded through the authorized preview
-   * route; remote: an address the reply embedded as an image; attachment: an image attachment the
-   * reply carries without naming it. */
   readonly kind: "local" | "remote" | "attachment";
   readonly attachmentId?: string;
   readonly thumbnailSrc?: string;
 }
 
 export interface ReplyImages {
-  /** The reply's words without the pictures. */
   readonly text: string;
   readonly images: readonly ReplyImage[];
 }
@@ -45,7 +31,6 @@ const TABLE_ROW = /^\s*\|/;
 const SEPARATOR_GAP = /^[\s·•|,/–—]*$/;
 const LEADING_SEPARATOR = /^[ \t]*[·•|,–—]?[ \t]*/;
 const TRAILING_SEPARATOR = /[ \t]*[·•|,–—]?[ \t]*$/;
-/** A line left with nothing but its list or quote marker. */
 const EMPTY_LINE = /^\s*(?:>\s*)*(?:(?:[-*+]|\d{1,9}[.)])\s*)?$/;
 const CLOSING = /^[)\]}.,;:!?]/;
 const OPENING = /[([{]$/;
@@ -152,7 +137,6 @@ function findOnLine(line: string, attachmentIds: ReadonlyMap<string, string>): r
     if (!target) continue;
     const label = line.slice(index + 1, close);
     const start = isImage ? index - 1 : index;
-    // A linked image belongs to its link: it stays as written.
     if (!isImage && label.includes("![")) {
       index = target.end - 1;
       continue;
@@ -182,7 +166,6 @@ function findOnLine(line: string, attachmentIds: ReadonlyMap<string, string>): r
   return found;
 }
 
-/** The line without its pictures, with the separators and spaces that stood around them. */
 function removeFromLine(line: string, found: readonly Found[]): string {
   const runs: { start: number; end: number }[] = [];
   for (const item of found) {
@@ -203,7 +186,6 @@ function removeFromLine(line: string, found: readonly Found[]): string {
     before = indent + beforeText;
     const lead = LEADING_SEPARATOR.exec(after)![0];
     after = after.slice(lead.length);
-    // "Result: [shot](s.png)." keeps its colon, not a stray period after it.
     if (/[:.,;!?]$/.test(beforeText) && /^[.,;]/.test(after)) after = after.slice(1);
     const joinWithSpace =
       beforeText.length > 0 && after.length > 0 && !CLOSING.test(after) && !OPENING.test(before);
@@ -213,7 +195,6 @@ function removeFromLine(line: string, found: readonly Found[]): string {
   return result + line.slice(cursor);
 }
 
-// Match ChatText's code and GFM table boundaries before the line scanner extracts pictures.
 function markdownProtectedLines(text: string): ReadonlySet<number> | null {
   if (!/`{3,}|~{3,}| {4}|\t|\|/.test(text)) return null;
   const lines = new Set<number>();
@@ -232,11 +213,6 @@ function markdownProtectedLines(text: string): ReadonlySet<number> | null {
   return lines;
 }
 
-/**
- * Splits a mate's reply into its words and its pictures. `attachments` are the reply's own: an
- * image attachment whose source path the reply writes stands for that path, and one the reply
- * never names is added after the written ones.
- */
 export function splitReplyImages(
   text: string,
   attachments?: readonly ChatAttachment[] | undefined,
@@ -250,7 +226,6 @@ export function splitReplyImages(
   }
   const images: ReplyImage[] = [];
   const seen = new Set<string>();
-  // Cheap check first: most replies carry no picture and keep their text untouched.
   const mayHavePictures = text.includes("](");
   const lines = mayHavePictures ? text.split("\n") : [];
   const kept: string[] = [];
@@ -264,7 +239,6 @@ export function splitReplyImages(
     }
     const found = TABLE_ROW.test(line) ? [] : findOnLine(line, attachmentIds);
     if (found.length === 0) {
-      // A blank line right after a dropped one would leave two blank lines.
       if (dropped && line.trim() === "" && (kept.length === 0 || kept.at(-1)!.trim() === "")) {
         continue;
       }

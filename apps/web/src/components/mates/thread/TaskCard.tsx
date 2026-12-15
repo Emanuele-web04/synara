@@ -33,7 +33,6 @@ import {
   useThreadPendingApprovals,
 } from "../../chat/group/HubPendingApprovals";
 
-/** Checklist lines a card shows before the finished ones fold into "N earlier steps done". */
 const MAX_STEPS = 6;
 
 type StepStatus = HubWorkProgressStep["status"];
@@ -42,7 +41,6 @@ function stepClass(status: StepStatus): "done" | "current" | "todo" {
   return status === "completed" ? "done" : status === "inProgress" ? "current" : "todo";
 }
 
-/** A checklist mark: filled check when done, a ring with a dot while running, an empty ring. */
 function StepMark({ status }: { readonly status: StepStatus }) {
   const kind = stepClass(status);
   return kind === "done" ? (
@@ -54,11 +52,6 @@ function StepMark({ status }: { readonly status: StepStatus }) {
   );
 }
 
-/**
- * The worker thread at work, for the live line (read while the task runs; no subscription of
- * its own): its newest tool step and how many tool steps its running turn took, when its
- * activity is loaded, and since when the turn runs.
- */
 function useWorkerLive(threadId: ThreadId | null, enabled: boolean) {
   const on = enabled && threadId !== null;
   const ids = useStore((state) => (on ? (state.activityIdsByThreadId?.[threadId] ?? null) : null));
@@ -104,7 +97,6 @@ export function TaskCard({ task, mate }: { readonly task: HubWorkItem; readonly 
   const waiting = useThreadPendingApprovals(phase === "waiting" ? worker : null);
   const approval = waiting.approvals?.[0] ?? null;
   const responder = useThreadApprovalResponder(waiting.thread);
-  // Long plans keep their last few lines; the finished ones before them fold into one line.
   const firstOpen = steps.findIndex((step) => step.status !== "completed");
   const leadingDone = firstOpen === -1 ? steps.length : firstOpen;
   const hiddenDone =
@@ -113,7 +105,6 @@ export function TaskCard({ task, mate }: { readonly task: HubWorkItem; readonly 
   const reasonKey = phase === "queued" ? queueReasonKey(task.queueReason) : null;
   const meta = [
     stepWords ? t(stepWords.key, stepWords.values) : null,
-    // The chip already says Queued: only a known reason adds a line.
     reasonKey && reasonKey !== taskStateKey("queued") ? t(reasonKey) : null,
   ]
     .filter(Boolean)
@@ -121,8 +112,6 @@ export function TaskCard({ task, mate }: { readonly task: HubWorkItem; readonly 
   const summary = phase === "ended" ? (task.resultSummary ?? progressLine) : null;
   const when = useTimeAgo(task.createdAt);
   const canStop = OPEN_TASK_STATES.has(task.state);
-  // The approval card is the card's answer: no foot under it. A finished task with nothing to
-  // count is one compact card whose head opens it (an arrow says so).
   const hasFoot = !approval && (canStop || meta.length > 0);
   const stop = () =>
     runStop(() => {

@@ -1,7 +1,3 @@
-// The icon of a connector everywhere it appears (Settings, the connect dialog, the
-// composer menu, `@` chips, sent messages): the vendor mark in its brand color for catalog
-// connectors, the site favicon for custom servers, and the MCP mark otherwise.
-
 import { defaultMcpConnectorName, MCP_CONNECTOR_PRESETS } from "@synara/shared/mcpConnectors";
 import { renderStaticMarkup } from "~/lib/renderStaticMarkup";
 
@@ -21,26 +17,19 @@ function connectorBrand(name: string): BrandArtwork | undefined {
   return KNOWN_BRAND_ARTWORK[normalizeBrandKey(name)];
 }
 
-/** Whether `name` (a connector or MCP server name) maps to a known vendor mark. */
 export function hasConnectorBrand(name: string): boolean {
   return connectorBrand(name) !== undefined;
 }
 
-// The site to ask the favicon proxy about: the server URL's host without
-// `mcp.`/`api.`/`www.` when known, else the name of a custom connector, which
-// defaults to that same host (`superx.so`). Chips only carry the name.
+// Chips only carry the name; the favicon host is the server URL host minus mcp./api./www., else a custom connector's name.
 function connectorSiteHost(name: string, url?: string | null): string | null {
-  // Catalog connectors without a vendor mark (WorkOS) use their server's site,
-  // even where only the name is known (chips, tool rows).
   url ??= MCP_CONNECTOR_PRESETS.find(
     (preset) => normalizeBrandKey(preset.name) === normalizeBrandKey(name),
   )?.url;
   if (url) {
     try {
       return defaultMcpConnectorName(url);
-    } catch {
-      // Fall through to the name.
-    }
+    } catch {}
   }
   const trimmed = name.trim().toLowerCase();
   return /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/u.test(trimmed) ? trimmed : null;
@@ -55,7 +44,6 @@ function BrandGlyph(props: { artwork: BrandArtwork; className?: string | undefin
 
 export function ConnectorIcon(props: {
   name: string;
-  /** The server URL, when known; picks the favicon of a custom server. */
   url?: string | null | undefined;
   className?: string | undefined;
 }) {
@@ -70,7 +58,6 @@ export function ConnectorIcon(props: {
   );
 }
 
-/** Lexical composer chips build their DOM imperatively; same icon choice as above. */
 export function createConnectorIconElement(name: string, className: string): HTMLElement {
   const host = document.createElement("span");
   host.className = className;
@@ -88,8 +75,6 @@ export function createConnectorIconElement(name: string, className: string): HTM
     renderBrand(MCP_ARTWORK);
     return host;
   }
-  // Same shared probe and status cache as SiteFavicon: one load per host, and
-  // no broken image while it is unknown or after it failed.
   const src = resolveSiteFaviconUrl(site);
   const showFavicon = () => {
     const image = document.createElement("img");

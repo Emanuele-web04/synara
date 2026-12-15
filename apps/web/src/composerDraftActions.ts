@@ -491,8 +491,7 @@ export const createComposerDraftStoreState =
         if (!state.draftThreadsByThreadId[threadId]?.promotedTo) {
           return state;
         }
-        // The send owner clears captured content. A server acknowledgement only
-        // retires the local registration; the composer may already have newer edits.
+        // The send owner clears captured content; a server ack only retires the registration since the composer may have newer edits.
         const { [threadId]: _removedDraftThread, ...draftThreadsByThreadId } =
           state.draftThreadsByThreadId;
         return {
@@ -618,8 +617,6 @@ export const createComposerDraftStoreState =
           return state;
         }
 
-        // Only each project's new-chat draft follows: kanban and other standalone
-        // drafts were seeded on purpose and keep their own choices.
         const draftsByThreadId = { ...state.draftsByThreadId };
         const draftThreadsByThreadId = { ...state.draftThreadsByThreadId };
         let draftsChanged = false;
@@ -682,7 +679,6 @@ export const createComposerDraftStoreState =
       set((state) => {
         const draft = state.draftsByThreadId[threadId];
         const current = draft?.modelSelectionByProvider[key];
-        // Without a draft entry the composer already reads the thread's own selection.
         if (!draft || current === undefined || Equal.equals(current, modelSelection)) {
           return state;
         }
@@ -1232,8 +1228,6 @@ export const createComposerDraftStoreState =
         return;
       }
       set((state) => {
-        // Always record the choice, even an explicit false: the flag is tri-state
-        // and an untouched draft follows the new-chat default instead.
         const base = state.draftsByThreadId[threadId] ?? createEmptyThreadDraft();
         if (
           base.enableComputerControl === enabled &&
@@ -1249,7 +1243,6 @@ export const createComposerDraftStoreState =
         return withThreadDraft(state, threadId, nextDraft);
       });
     },
-    // Keep queued follow-ups with the thread draft so route changes do not hide them.
     enqueueQueuedTurn: (threadId, queuedTurn) => {
       if (threadId.length === 0) {
         return;
@@ -1309,7 +1302,6 @@ export const createComposerDraftStoreState =
         const nextDraft: ComposerThreadDraftState = {
           ...current,
           queuedTurns,
-          // A drained queue no longer needs its Resume acknowledgement.
           ...(queuedTurns.length === 0 &&
           (current.queueResumedTurnId != null || current.queueStoppedTurnId != null)
             ? { queueResumedTurnId: null, queueStoppedTurnId: null }
@@ -1377,9 +1369,6 @@ export const createComposerDraftStoreState =
         revokeObjectPreviewUrl(image.previewUrl);
       }
     },
-    // Only a waiting queue records the stop: a message queued after Stop was
-    // typed with the stop in mind and keeps sending as before.
-    // `null` withdraws the record when the stop request itself failed.
     pauseQueuedTurnsAfterStop: (threadId, stoppedTurnId) => {
       if (threadId.length === 0 || stoppedTurnId?.length === 0) {
         return;
@@ -1401,7 +1390,6 @@ export const createComposerDraftStoreState =
         };
       });
     },
-    // Clears a recorded stop; a turn id also acknowledges that turn's failure.
     resumeQueuedTurns: (threadId, pausedTurnId) => {
       if (threadId.length === 0) {
         return;
@@ -1846,8 +1834,6 @@ export const createComposerDraftStoreState =
       }
       set((state) => {
         const existing = state.draftsByThreadId[threadId] ?? createEmptyThreadDraft();
-        // Same PR + scope replaces the older card in place so a re-click refreshes the
-        // snapshot instead of stacking duplicate bubbles.
         const dedupKey = pullRequestContextDedupKey(normalized);
         const kept = existing.pullRequestContexts.filter(
           (entry) => pullRequestContextDedupKey(entry) !== dedupKey && entry.id !== normalized.id,

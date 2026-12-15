@@ -6,7 +6,6 @@ import {
 } from "./lib/composerMentions";
 import { INLINE_TERMINAL_CONTEXT_PLACEHOLDER } from "./lib/terminalContext";
 
-/** Keys the composer editor hands to its owner before its own handling. */
 export type ComposerCommandKey = "ArrowDown" | "ArrowUp" | "ArrowRight" | "Enter" | "Tab" | "Slash";
 
 export type ComposerTriggerKind = "mention" | "slash-command" | "slash-model" | "skill";
@@ -60,11 +59,6 @@ function tokenStartForCursor(text: string, cursor: number): number {
   return index + 1;
 }
 
-// Finds the `/` that opens the slash token the cursor sits in. The slash may be
-// at the line start OR immediately after whitespace, so `/command` is detected
-// mid-line (e.g. after an existing chip) — matching how `$skill` and `@mention`
-// already behave. Returns the latest such slash before the cursor on the
-// current line, or -1 when the cursor is not within a slash token region.
 function slashTokenStartForCursor(text: string, lineStart: number, cursor: number): number {
   let slashStart = -1;
   for (let index = lineStart; index < cursor; index += 1) {
@@ -282,7 +276,6 @@ export function isCollapsedCursorAdjacentToInlineToken(
   return direction === "left" ? left : right;
 }
 
-// Editor changes need the bounded cursor and both chip edges from the same parse.
 export function resolveComposerCursor(text: string, cursorInput: number) {
   const segments = splitPromptIntoComposerSegments(text);
   const cursor = clampCollapsedComposerCursorForSegments(segments, cursorInput);
@@ -311,15 +304,9 @@ export function detectComposerTrigger(text: string, cursorInput: number): Compos
     const commandMatch = /^\/(\S*)$/.exec(region);
     if (commandMatch) {
       const commandQuery = commandMatch[1] ?? "";
-      // Command names are `[a-z-]+` (see parseStandaloneComposerSlashCommand), so a
-      // query containing "/" can never be a command — e.g. a typed path or "/and/or"
-      // after a space. Treat it as plain text instead of opening an empty picker.
       if (commandQuery.includes("/")) {
         return null;
       }
-      // `/model` opens the model picker; every other `/query` (known or unknown)
-      // stays in the slash-command lane so provider-native commands and skills
-      // can be suggested without borrowing the `$skill` flow.
       if (commandQuery.toLowerCase() === "model") {
         return {
           kind: "slash-model",
@@ -358,9 +345,6 @@ export function detectComposerTrigger(text: string, cursorInput: number): Compos
     };
   }
 
-  // An unclosed `@"..."` mention spans whitespace, so a pure whitespace-bounded
-  // token won't catch it. Look back on the line for the last `@"` that hasn't
-  // been closed yet and treat everything after it as the active mention query.
   const quotedMentionStart = linePrefix.lastIndexOf('@"');
   if (quotedMentionStart !== -1) {
     const afterOpen = linePrefix.slice(quotedMentionStart + 2);
@@ -378,11 +362,7 @@ export function detectComposerTrigger(text: string, cursorInput: number): Compos
     return null;
   }
 
-  // Support adjacent mentions like `@foo@bar` by anchoring the active trigger
-  // to the last `@` within the whitespace-bounded word. Without this, a chain
-  // like `@foo@b` would expose the whole chain as the replacement range, so
-  // picking an item would clobber the earlier chip. Emails like `user@host`
-  // stay unaffected because the enclosing word doesn't start with `@`.
+  // Anchor to the last @ in the word so @foo@b does not replace the earlier chip; emails like user@host are unaffected.
   const lastAtInToken = token.lastIndexOf("@");
   const mentionStart = tokenStart + lastAtInToken;
   const mentionToken = token.slice(lastAtInToken);

@@ -144,8 +144,7 @@ export function useProviderStatusRefresh(options: ProviderStatusRefreshOptions):
       typeof intervalMs === "number" && intervalMs > 0
         ? window.setInterval(() => void refreshProviderStatuses(), intervalMs)
         : null;
-    // On desktop, restoring the window emits both visibility and focus.
-    // Let it settle before starting CLI probes that would outlive a quick hide.
+    // On desktop, restoring the window emits both visibility and focus; let it settle before CLI probes that would outlive a quick hide.
     let focusTimer: number | undefined;
     const cancelFocusRefresh = () => {
       window.clearTimeout(focusTimer);

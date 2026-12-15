@@ -1,6 +1,3 @@
-// Server-dispatched turns (automation runs, agent gateway tools) take
-// precedence over the steer marker so the origin stays visible even for
-// steered dispatches.
 export type UserTurnMarkerKind = "automation" | "agent" | "steer";
 
 export function resolveUserTurnMarker(message: {

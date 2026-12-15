@@ -90,7 +90,6 @@ export function ProviderAccountEditor(props: {
     counts.set(command, (counts.get(command) ?? 0) + 1);
     return counts;
   }, new Map<string, number>());
-  // Restore appearance and enablement while retaining the account's name and launch overrides.
   const resetDefaultAccount = () => {
     const explicit = props.settings.providerInstances[provider];
     if (!explicit) return;
@@ -144,7 +143,6 @@ export function ProviderAccountEditor(props: {
           SETTINGS_INSET_RADIUS_CLASS_NAME,
           "min-w-0 flex-1 overflow-hidden",
         )}
-        // Remount per account so a pending debounced edit can never land on another one.
         key={instanceId}
         role="group"
         aria-label={t("settings:account", { value0: account.label })}
@@ -289,8 +287,6 @@ export function ProviderAccountEditor(props: {
           ) : null}
         </ProviderAccountEditorSection>
 
-        {/* A migrated Codex account is routed by its saved identity; an environment of
-            its own would make the server drop that route, so none is offered. */}
         {legacyCodexAccountId === null ? (
           <ProviderAccountEditorSection title={t("chat:general_environmentPanel")}>
             <ProviderInstanceEnvironmentEditor

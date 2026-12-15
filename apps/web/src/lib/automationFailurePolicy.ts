@@ -1,7 +1,6 @@
 import { t } from "~/i18n";
 import { DEFAULT_AUTOMATION_STOP_AFTER_CONSECUTIVE_FAILURES } from "@synara/contracts";
 
-/** "never" or a positive integer rendered as a string ("1", "3", "5", …). */
 export type AutomationFailurePolicyValue = string;
 
 export const AUTOMATION_FAILURE_POLICY_NEVER: AutomationFailurePolicyValue = "never";
@@ -17,12 +16,9 @@ function failurePolicyLabel(value: AutomationFailurePolicyValue, translate: type
   return translate("automation:failureStopAfter", { count: Number(value) });
 }
 
-/** Form/UI value for a stored threshold (`null` = never auto-disable). */
 export function automationFailurePolicyValue(
   stopAfterConsecutiveFailures: number | null | undefined,
 ): AutomationFailurePolicyValue {
-  // The contract decodes an absent field to the default threshold; only an explicit
-  // null means "never stop".
   if (stopAfterConsecutiveFailures === undefined) {
     return DEFAULT_AUTOMATION_FAILURE_POLICY_VALUE;
   }
@@ -41,10 +37,6 @@ export function stopAfterConsecutiveFailuresFromPolicyValue(
     : DEFAULT_AUTOMATION_STOP_AFTER_CONSECUTIVE_FAILURES;
 }
 
-/**
- * Options for the failure-policy pickers. A non-preset stored threshold (e.g. set through
- * the agent gateway) is prepended so the current value always renders as itself.
- */
 export function automationFailurePolicyOptions(
   currentValue: AutomationFailurePolicyValue,
   translate: typeof t = t,

@@ -23,12 +23,6 @@ type View = "current" | "changelog";
 export interface WhatsNewDialogProps {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
-  /**
-   * The entry matching the installed build. `null` means "nothing to show" —
-   * the hook only flips `open=true` when we have an entry, so normally this is
-   * non-null while the dialog is visible. We still guard against the null
-   * case to keep the UI tolerant of mid-transition re-renders.
-   */
   readonly currentEntry: WhatsNewEntry | null;
   readonly allEntries: readonly WhatsNewEntry[];
   readonly currentVersion: string;
@@ -41,9 +35,7 @@ export default function WhatsNewDialog({
   allEntries,
   currentVersion,
 }: WhatsNewDialogProps) {
-  // Guard against a race where the hook has already reset but base-ui is
-  // still transitioning — rendering an empty card would briefly flash a
-  // confusing empty state.
+  // Guards a race where the hook has reset but base-ui is still transitioning, which would flash an empty card.
   if (!currentEntry) {
     return (
       <Dialog open={open} onOpenChange={onOpenChange}>
@@ -55,9 +47,7 @@ export default function WhatsNewDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogPopup className="max-w-lg gap-0 p-0" showCloseButton={false}>
-        {/* The view state lives below DialogPopup, which unmounts its children
-            on close — every open boots into the primary view without a reset
-            effect, even if the user left the changelog open last time. */}
+        {/* View state lives below DialogPopup, which unmounts children on close, so every open boots into the primary view without a reset effect. */}
         <WhatsNewDialogContent
           currentEntry={currentEntry}
           allEntries={allEntries}

@@ -93,8 +93,7 @@ const DockTerminalPane = lazy(() => import("./DockTerminalPane"));
 function isSplitDockOverlayPaneKind(kind: RightDockPaneKind): boolean {
   return kind === "terminal" || kind === "subagents" || kind === "backgroundTasks";
 }
-// Split panes cannot reuse the desktop Sidebar primitive because it positions the panel
-// against the viewport. This embedded shell keeps side-panel content anchored to the pane.
+// Split panes cannot reuse the desktop Sidebar primitive because it positions the panel against the viewport.
 function SplitPaneEmbeddedPanel(props: {
   splitViewId: SplitViewId;
   paneId: PaneId;
@@ -137,9 +136,6 @@ function SplitPaneEmbeddedPanel(props: {
       ? BROWSER_SPLIT_PANE_PANEL_DEFAULT_WIDTH_PX
       : SPLIT_PANE_PANEL_DEFAULT_WIDTH_PX;
   const minPanelWidth = panel === "browser" ? BROWSER_PANEL_MIN_WIDTH : SINGLE_PANEL_MIN_WIDTH;
-  // Keyed by storageKey so switching panel/pane re-reads the persisted width by
-  // deriving during render instead of resetting from an effect. Resizes stamp the
-  // current key; a stale key re-reads localStorage for the new panel's value.
   const [panelWidthState, setPanelWidthState] = useState<{ key: string; value: number }>(() => ({
     key: storageKey,
     value: getLocalStorageItem(storageKey, Schema.Finite) ?? defaultPanelWidth,
@@ -288,8 +284,6 @@ function SplitPaneEmbeddedPanel(props: {
   );
 }
 
-// The empty pane's chat chooser: a filter field over plain rows, the same row the Environment
-// panel uses, so picking a chat reads like every other list in the app.
 function SplitPaneEmptyState(props: {
   onFocus: () => void;
   threads: readonly {
@@ -427,12 +421,8 @@ function SplitPaneSurface(props: {
         "group relative flex min-h-0 min-w-0 flex-1 [contain:layout_style_paint]",
         CHAT_BACKGROUND_CLASS_NAME,
       )}
-      // The focused pane is marked only by its composer's accent border (see index.css);
-      // unfocused panes stay undimmed so they never read as disabled.
       data-split-pane-focused={props.isFocused ? "true" : undefined}
     >
-      {/* Kept alive across the swap with SingleChatSurface, and keyed by pane rather than by
-          thread so replacing a pane's thread still reuses its chat. */}
       <KeptChatPane slotKey={paneScopeId} threadId={props.threadId}>
         <ChatPaneBody
           fileOpener={null}
@@ -518,9 +508,6 @@ function SplitPaneSurface(props: {
   );
 }
 
-// Module-level and shell-only: this surface only reads shell fields (title, projectId,
-// modelSelection, timestamps, sidechatSourceThreadId), so subscribing to full threads would
-// rebuild every thread's message/activity lists on each streaming flush for no benefit.
 const selectThreadShells = createThreadShellsSelector();
 
 export function SplitChatSurface(props: { splitViewId: SplitViewId; routeThreadId: ThreadId }) {
@@ -745,8 +732,7 @@ export function SplitChatSurface(props: { splitViewId: SplitViewId; routeThreadI
       ? threads.find((thread) => thread.id === closingLeaf.threadId)
       : null;
 
-    // Returning to a source discards the entire split. Keep its tree intact until
-    // navigation commits, so publishing leftover leaves cannot race the exit.
+    // Keep the tree until navigation commits: returning to a source discards the split, and leftover leaves could race the exit.
     if (
       closingThread?.sidechatSourceThreadId ||
       (closingThread &&
@@ -777,9 +763,7 @@ export function SplitChatSurface(props: { splitViewId: SplitViewId; routeThreadI
       return;
     }
 
-    // Closing one of two panes collapses to the survivor and discards the split. Keep the
-    // tree until navigation commits, because the store drops a split at once when its
-    // survivor already anchors another split, which would leave no chat to land on.
+    // Keep the tree until navigation commits: the store drops a split at once when the survivor anchors another, leaving no chat to land on.
     const remainingLeaves = collectLeaves(activeSplitView.root).filter(
       (leaf) => leaf.id !== paneId,
     );

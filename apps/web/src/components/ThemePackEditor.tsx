@@ -451,8 +451,7 @@ export function ColorPill({
   const pendingCommitRef = useRef<string | null>(null);
   const colorRef = useRef(color);
   const [draftHexRaw, setDraftHex] = useState<string | null>(null);
-  // Derived: once the committed color catches up to the draft (commit round-
-  // trip), the draft dissolves in the same render — no state-clearing effect.
+  // Derived: once the committed color catches up to the draft, the draft dissolves in the same render with no clearing effect.
   const draftHex = draftHexRaw === color ? null : draftHexRaw;
   const [isOpen, setIsOpen] = useState(false);
   const normalizedDraftHex = draftHex?.trim().toLowerCase() ?? null;
@@ -493,8 +492,6 @@ export function ColorPill({
     [],
   );
 
-  // Dragging updates only this local preview; the real theme store is committed
-  // after a short idle delay so CSS-var projection stays smooth.
   const handleValidDraft = (next: string) => {
     const normalized = next.trim().toLowerCase();
     setDraftHex(normalized);
@@ -543,8 +540,7 @@ export function ColorPill({
                 SETTINGS_CONTROL_RADIUS_CLASS_NAME,
                 "group relative flex h-8 min-w-44 items-center gap-2 overflow-hidden border px-2 pr-3 text-left transition-[transform,box-shadow] hover:scale-[1.005] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
               )}
-              // borderColor rides the readable color so a near-white fill still shows
-              // a crisp edge against the (also near-white) settings card.
+              // borderColor rides the readable color so a near-white fill still shows a crisp edge against the near-white settings card.
               style={{ backgroundColor: previewColor, color: textColor, borderColor: ringColor }}
               aria-label={ariaLabel}
             />
@@ -668,7 +664,6 @@ function ThemeSlider({
   min?: number;
   max: number;
   suffix?: string;
-  /** Shown instead of the number, e.g. while the value is still the automatic default. */
   valueLabel?: string;
   onChange: (next: number) => void;
   ariaLabel: string;

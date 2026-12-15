@@ -7,20 +7,17 @@ export const PULL_REQUEST_CONTEXT_SCOPES = [
 ] as const;
 export type PullRequestContextScope = (typeof PULL_REQUEST_CONTEXT_SCOPES)[number];
 
-/** What the card is about. Cards stored before issues existed have no kind: a pull request. */
 export type PullRequestContextItemKind = "pullRequest" | "issue";
 
 export interface PullRequestContextDraft {
   id: string;
   createdAt: string;
   scope: PullRequestContextScope;
-  /** Absent means a pull request, so drafts and transcripts written earlier still parse. */
   itemKind?: PullRequestContextItemKind;
   prNumber: number;
   prUrl: string;
   title: string;
   subtitle: string;
-  /** Full prompt handed to the provider; never shown inline. */
   text: string;
 }
 
@@ -68,8 +65,6 @@ export function isPullRequestContextScope(value: unknown): value is PullRequestC
   );
 }
 
-// Null when the card has nothing to send: an empty prompt would attach a bubble that
-// contributes nothing to the message.
 export function normalizePullRequestContext(
   draft: PullRequestContextDraft,
 ): PullRequestContextDraft | null {
@@ -114,10 +109,6 @@ export function normalizePullRequestContexts(
   return normalized;
 }
 
-/**
- * Cards for the same PR + scope replace each other: clicking "Failing checks" twice must
- * not stack two identical bubbles, but a fresher snapshot should win over a stale one.
- */
 export function pullRequestContextDedupKey(
   context: Pick<PullRequestContextDraft, "scope" | "prNumber" | "prUrl">,
 ): string {

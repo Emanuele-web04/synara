@@ -221,7 +221,6 @@ export function WorkspaceFileEditorDiscardDialog(props: WorkspaceFileEditorDisca
 interface WorkspaceFileEditorNoticeBarProps {
   message: string;
   actions?: ReactNode;
-  /** `alert` for save failures the user must resolve; `status` for advisory notices. */
   role?: "alert" | "status";
 }
 

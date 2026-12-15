@@ -1,7 +1,3 @@
-// The query cache side of the canvas update pipeline: one subscriber per app applies
-// layer deltas to the cached work, refetches one work when it cannot, defers events
-// while this client's own writes are in flight, and never lets a work go backwards.
-
 import type { CanvasChangedEvent, CanvasWork } from "@synara/contracts";
 import { applyDesignLayerEdits } from "@synara/shared/designCanvasLayers";
 import { replaceEqualDeep, type QueryClient } from "@tanstack/react-query";
@@ -14,11 +10,6 @@ export const canvasTurnActivityQueryKey = (threadId: string) =>
 
 const isOlder = (a: CanvasWork, b: CanvasWork) => Date.parse(a.updatedAt) < Date.parse(b.updatedAt);
 
-/**
- * Every fetch and write of a work goes through this: an older copy (a refetch that raced a
- * newer write) never replaces a newer one, and unchanged pages, frames and layers keep their
- * identity so memoized frames and the keyed renderer skip them.
- */
 function keepNewestWork(previous: unknown, next: unknown): unknown {
   const before = previous as CanvasWork | undefined;
   const after = next as CanvasWork;
@@ -34,7 +25,6 @@ export function canvasWorkQueryOptions(workId: string) {
   };
 }
 
-/** Writes a saved work to the cache unless the cache already holds a newer one. */
 export function storeCanvasWork(client: QueryClient, work: CanvasWork) {
   client.setQueryData<CanvasWork>(
     canvasWorkQueryKey(work.id),
@@ -50,7 +40,6 @@ type WorkSync = {
 const syncs = new WeakMap<QueryClient, Map<string, WorkSync>>();
 const writeListeners = new Set<() => void>();
 
-/** This client's writes to a work that have not settled yet (the header's saving state). */
 export const canvasWritesInFlight = (client: QueryClient, workId: string) =>
   syncs.get(client)?.get(workId)?.writes ?? 0;
 
@@ -64,7 +53,6 @@ const writesChanged = () => {
   for (const listener of writeListeners) listener();
 };
 const listTimers = new WeakMap<QueryClient, ReturnType<typeof setTimeout>>();
-/** Events beyond this while busy are dropped in favour of one refetch. */
 const MAX_QUEUED_EVENTS = 64;
 
 function syncFor(client: QueryClient, workId: string): WorkSync {
@@ -75,10 +63,6 @@ function syncFor(client: QueryClient, workId: string): WorkSync {
   return sync;
 }
 
-/**
- * The cached work with `event`'s delta applied, or null when the cache does not hold exactly
- * the state before it (then the caller refetches). Unchanged parts keep their identity.
- */
 export function applyCanvasFrameDelta(
   work: CanvasWork,
   event: CanvasChangedEvent,
@@ -131,7 +115,6 @@ function refetchWork(client: QueryClient, workId: string, sync: WorkSync) {
 function applyWorkEvent(client: QueryClient, event: CanvasChangedEvent): boolean {
   const key = canvasWorkQueryKey(event.workId!);
   const cached = client.getQueryData<CanvasWork>(key);
-  // Nothing loaded: whoever mounts it next fetches the current work anyway.
   if (!cached) return true;
   if (event.updatedAt && Date.parse(event.updatedAt) <= Date.parse(cached.updatedAt)) return true;
   const next = applyCanvasFrameDelta(cached, event);
@@ -143,7 +126,6 @@ function applyWorkEvent(client: QueryClient, event: CanvasChangedEvent): boolean
 function drain(client: QueryClient, workId: string, sync: WorkSync) {
   if (sync.writes > 0 || sync.refetching) return;
   const queued = sync.queue.splice(0);
-  // One refetch covers every event after the first that could not be applied.
   if (queued.some((event) => !applyWorkEvent(client, event))) refetchWork(client, workId, sync);
 }
 
@@ -164,7 +146,6 @@ function invalidateSummaries(client: QueryClient, everything = false) {
 export function handleCanvasChanged(client: QueryClient, event: CanvasChangedEvent) {
   if (event.scope === "library") return invalidateSummaries(client);
   if (event.scope !== "work" || !event.workId) {
-    // No scope: anything may have changed (reconnect, dropped events, folder archive).
     clearTimeout(listTimers.get(client));
     listTimers.delete(client);
     return invalidateSummaries(client, true);
@@ -172,7 +153,6 @@ export function handleCanvasChanged(client: QueryClient, event: CanvasChangedEve
   invalidateSummaries(client);
   const sync = syncFor(client, event.workId);
   if (sync.writes > 0 || sync.refetching) {
-    // This client's own write (or a refetch) settles first; the queue replays after it.
     if (sync.queue.length >= MAX_QUEUED_EVENTS) sync.queue.splice(1);
     sync.queue.push(event);
     return;
@@ -180,11 +160,6 @@ export function handleCanvasChanged(client: QueryClient, event: CanvasChangedEve
   if (!applyWorkEvent(client, event)) refetchWork(client, event.workId, sync);
 }
 
-/**
- * Runs one of this client's writes to a work and stores the saved work it returns. Events
- * for that work wait until it settles, so the echo of this write is recognised as already
- * applied instead of triggering a refetch.
- */
 export async function runCanvasWrite<A>(
   client: QueryClient,
   workId: string,

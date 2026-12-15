@@ -337,11 +337,6 @@ export function formatCadenceLong(
     : formatCadence(schedule, locale);
 }
 
-/**
- * Countdown phrase for an upcoming run: "now", "in 5 minutes", "in 9 hours", "in 3 days".
- * A past-due `nextRunAt` (scheduler catching up) also reads "now". Null when unscheduled
- * or unparseable so callers can drop the segment entirely.
- */
 export function formatNextRun(
   nextRunAt: string | null,
   now: number = Date.now(),
@@ -389,10 +384,6 @@ export function weekdayLabel(value: number): string {
   return WEEKDAY_LABEL_FORMAT.format(new Date(Date.UTC(2026, 9, 4 + day)));
 }
 
-// Automations that continue a thread are the only kind bound to one; both the
-// Environment panel and the sidebar surface them keyed by that thread, whether the
-// user chose it (heartbeat) or the automation created it for itself (dedicated).
-
 const byAutomationName = (left: AutomationDefinition, right: AutomationDefinition): number =>
   left.name.localeCompare(right.name);
 
@@ -427,9 +418,6 @@ export function groupAutomationsByContinuedThread(
   return byThreadId;
 }
 
-// Single preset list for every interval picker (creation dialog and detail page)
-// so cadence options and labels never diverge between surfaces.
-
 export const AUTOMATION_INTERVAL_PRESET_SECONDS: readonly number[] = [
   900, 1800, 3600, 7200, 21600, 43200, 86400,
 ];
@@ -443,11 +431,6 @@ export function formatIntervalPresetLabel(seconds: number, translate: typeof t =
   return translate("automation:intervalEverySeconds", { count: seconds });
 }
 
-/**
- * Options for an interval cadence picker. A stored non-preset interval is prepended so the
- * current value always renders as itself. The dialog omits the hourly preset because
- * "Hourly" is its own ScheduleKind there; the detail page includes it.
- */
 export function automationIntervalPresetOptions({
   currentSeconds,
   includeHourly,
@@ -648,7 +631,6 @@ function modelIdentityMatches(left: ModelSelection, right: ModelSelection): bool
   );
 }
 
-// Automation edits keep saved provider start options unless the provider/model identity changes.
 export function providerOptionsForAutomationModelSelection(
   definition: Pick<AutomationDefinition, "modelSelection" | "providerOptions">,
   nextModelSelection: ModelSelection,
@@ -694,8 +676,6 @@ export function createInputFromForm(
     ...(providerOptions ? { providerOptions } : {}),
     mode: form.mode,
     notificationPolicy: form.notificationPolicy,
-    // Only heartbeat carries a thread the user picked; a dedicated automation is given
-    // its own thread by the server after its first run.
     targetThreadId: automationRequiresTargetThread(form.mode)
       ? (form.targetThreadId as ThreadId)
       : null,
@@ -739,9 +719,7 @@ export function automationNameError(name: string): string | null {
   return null;
 }
 
-// One token per cron field: digits, `*`, lists, ranges, steps. Deliberately structural —
-// range semantics (minute 0-59, month 1-12, …) stay with the server's parser, so this can't
-// drift from it; it only stops obviously incomplete input from becoming a doomed request.
+// Deliberately structural: range semantics stay with the server's parser so this cannot drift; it only stops obviously incomplete input.
 const CRON_FIELD_PATTERN = /^[\d*,/-]+$/;
 
 export function automationCronExpressionError(expression: string): string | null {
@@ -774,11 +752,6 @@ export function automationPromptError(prompt: string): string | null {
   return null;
 }
 
-/**
- * Why the form can't be submitted right now, as user-facing copy — or null when
- * submittable. Rendered beside the dialog's Save button so a disabled Save is never
- * a silent dead end.
- */
 export function automationFormSubmitBlockReason(
   form: AutomationFormState,
   warnings: readonly AutomationDraftWarning[],

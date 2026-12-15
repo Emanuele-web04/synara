@@ -27,7 +27,6 @@ export function taskMood(state: HubWorkState): MascotMood {
   }
 }
 
-/** Animate hand-offs while they are pending or running; settlement alone has no verdict. */
 export function delegationMood(state: MateDelegationState): MascotMood {
   switch (state) {
     case "awaiting-start":

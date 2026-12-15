@@ -36,7 +36,6 @@ export function McpConnectorCardHeader(props: {
   );
 }
 
-/** Exact configuration stays reviewable without putting paths on the main card. */
 export function McpConnectorDetails({ connector }: { connector: McpConnector }) {
   return (
     <div className="space-y-4 text-ui-sm">

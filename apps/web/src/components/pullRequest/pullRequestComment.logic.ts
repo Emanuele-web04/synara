@@ -26,13 +26,6 @@ function nextNonBlankIndex(lines: readonly string[], from: number): number {
   return index;
 }
 
-/**
- * Detects a leading H1-H3 title immediately followed (allowing blank lines) by a
- * standalone `High|Medium|Low Severity` line, and returns the title, severity, and remaining body
- * with both lines stripped. Returns null for any comment that doesn't match this exact shape —
- * ordinary comments (including ones that merely start with a heading, or a bot summary line) are
- * left for plain markdown rendering.
- */
 export function parseFindingComment(body: string): ParsedFindingComment | null {
   const lines = body.split(/\r?\n/);
 

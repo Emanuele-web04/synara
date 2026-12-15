@@ -124,10 +124,6 @@ function CommandList({ className, ...props }: React.ComponentProps<typeof Autoco
   );
 }
 
-// Caller-gated status/empty message for `mode="none"` palettes, where
-// Autocomplete.Empty cannot self-gate (it needs Root's `items`). Renders a
-// polite live region as a SIBLING of CommandList so non-option content never
-// sits inside the listbox; keep it mounted and swap its children.
 function CommandStatus({ className, ...props }: React.ComponentProps<typeof AutocompleteStatus>) {
   return (
     <AutocompleteStatus

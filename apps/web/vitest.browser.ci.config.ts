@@ -6,18 +6,12 @@ import stableConfig from "./vitest.browser.stable.config";
 const chatViewFile = "src/components/ChatView.browser.tsx";
 const { testNamePattern, ...stableTestConfig } = stableConfig.test!;
 const stablePattern = testNamePattern as RegExp;
-// Complementary groups keep every stable ChatView case in exactly one project.
-// The final fallback also owns unknown future stable cases instead of silently skipping them.
-// Keep pane/follow cases and workspace tab navigation with their related projects.
 const followPattern =
   "(?:restores streaming follow|anchor|scroll|tool|detached (?:reading|transcript)|\\bpanes?\\b|split widths|split collapses)";
 const tabNavigationPattern =
   "(?:pending editor chat tab switch|horizontal tabs|Cmd/Ctrl\\+W yields to the editor surface)";
 const projectPattern = `(?:project|worktree|Space|approval|preserves three answers|queued|queue|sidebar|handoff|${tabNavigationPattern})`;
 
-// Each full test name maps to one remainder, and each remainder has one
-// owner. Group smaller buckets by measured time without pinning test names.
-// The project slice counts match the workflow matrix (see .github/CI.md).
 export const CHAT_SLICE_COUNTS = {
   "chat-follow": 2,
   "chat-projects": 3,

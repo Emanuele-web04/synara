@@ -14,7 +14,6 @@ interface ExpandedImageOverlayProps {
   readonly onNavigate: (direction: -1 | 1) => void;
 }
 
-/** Retry remounts only this image, preserving the overlay and its navigation. */
 function ExpandedImageContent({
   source,
   name,

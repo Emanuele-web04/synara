@@ -36,7 +36,6 @@ function getTerminalPerfStore() {
   return window.__synaraTerminalPerf;
 }
 
-// Records a write only after xterm reports that its parser consumed the data.
 export function observeTerminalWriteParsed(input: {
   runtimeKey: string;
   bytes: number;

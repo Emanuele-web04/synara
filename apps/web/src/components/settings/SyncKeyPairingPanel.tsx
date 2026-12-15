@@ -70,8 +70,6 @@ function VerificationCode({ children }: { children: string }) {
 
 export function SyncKeyPairingPanel() {
   const [state, dispatch] = useReducer(syncKeyPairingReducer, SYNC_KEY_PAIRING_INITIAL_STATE);
-  // Cancelling/restarting invalidates any in-flight RPC so a late response
-  // cannot reopen a flow the user already left.
   const operationRef = useRef(0);
   const statusId = useId();
   const { copyToClipboard, isCopied } = useCopyToClipboard({

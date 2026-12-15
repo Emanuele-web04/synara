@@ -1,21 +1,11 @@
-// Uploads a small thumbnail for each sent image while the send is in progress.
-//
-// Transcripts on every device request the thumbnail variant of a sent image, so
-// a phone or remote client never downloads the original to draw a 60px tile.
-// Thumbnails are best effort: a failure only means the host serves the original.
-
 import { createComposerImageThumbnail } from "./composerImagePreparation";
 import type { WorkspaceResourceRequester } from "./hosts/workspaceResources";
 
-// Dispatch waits at most this long for thumbnails still uploading, so devices
-// watching live find them; the rest finish in the background.
 export const ATTACHMENT_THUMBNAIL_DISPATCH_WAIT_MS = 400;
 
 export interface AttachmentThumbnailUploader {
   readonly enqueue: (file: File, attachmentId: string) => void;
-  /** Resolves when the queue drains or after `maxWaitMs`, whichever is first. */
   readonly settle: (maxWaitMs: number) => Promise<void>;
-  /** Stops work that has not started yet; used when the send is abandoned. */
   readonly cancel: () => void;
 }
 

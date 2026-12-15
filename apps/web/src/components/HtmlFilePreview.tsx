@@ -29,9 +29,7 @@ export function HtmlFilePreview(props: HtmlFilePreviewProps) {
   const { t } = useTranslation();
   const desktopPresentation = props.desktopPresentation ?? isDesktopPresentation;
 
-  // Browsers cannot intercept a document navigating its own iframe before the
-  // network request. Desktop workspace frames share the controller's native
-  // subframe navigation guard (attachAppSubframeNavigationGuard).
+  // Browsers cannot intercept a document navigating its own iframe; desktop frames use the native subframe navigation guard.
   if (!desktopPresentation) {
     return (
       <PanelStateMessage density="compact" fill="flex">
@@ -149,9 +147,7 @@ function SandboxedHtmlFileDocument(props: {
       ref={frameRef}
       srcDoc={srcDoc}
       title={props.title}
-      // Never allow-same-origin: the opaque origin keeps the file isolated from
-      // the app's storage, cookies, and DOM. No popups, modals, downloads, or
-      // top navigation; forms only so submit handlers run (CSP blocks action).
+      // Never allow-same-origin: the opaque origin isolates the file from app storage, cookies and DOM; forms only so submit handlers run.
       sandbox="allow-scripts allow-forms"
       referrerPolicy="no-referrer"
       onLoad={handleLoad}

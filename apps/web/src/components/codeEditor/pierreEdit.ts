@@ -11,8 +11,7 @@ export function loadPierreEdit(): Promise<typeof import("@pierre/diffs/edit")> {
   return editModule;
 }
 
-// A rejected import is cached forever by the dynamic-import registry, so the
-// retry path clears the memoized promise to force a fresh load attempt.
+// A rejected import is cached forever by the dynamic-import registry, so retry clears the memoized promise.
 export function resetPierreEditLoad(): void {
   editModule = null;
 }

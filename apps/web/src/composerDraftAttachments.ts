@@ -23,18 +23,14 @@ import {
 } from "./lib/composerImageSource";
 
 const composerAttachmentPersistenceQueueByThreadId = new Map<string, Promise<void>>();
-// Tracks the newest in-flight sync per (slot, thread) so a superseded verification knows not to
-// commit. Entries are retired by `syncPersistedAttachmentsForSlot` once the newest sync settles.
 const composerAttachmentSyncGenerationByKey = new Map<string, symbol>();
 
-/** Test-only leak probe: number of (slot, thread) sync generations still tracked. */
 export function pendingComposerAttachmentSyncGenerationCount(): number {
   return composerAttachmentSyncGenerationByKey.size;
 }
 
 function composerImageDedupKey(image: ComposerImageAttachment): string {
-  // Keep this independent from File.lastModified so dedupe is stable for hydrated
-  // images reconstructed from localStorage (which get a fresh lastModified value).
+  // Independent of File.lastModified so dedupe stays stable for images rehydrated from localStorage with a fresh lastModified.
   return `${image.mimeType}\u0000${image.sizeBytes}\u0000${image.name}`;
 }
 
@@ -145,7 +141,6 @@ export function isComposerImageBlobReferenced(
   return false;
 }
 
-/** IndexedDB keys holding a queued turn's image bytes, hydrated or still pending. */
 export function queuedTurnComposerImageBlobKeys(queuedTurn: QueuedComposerTurn): string[] {
   if (queuedTurn.kind !== "chat") return [];
   return [...queuedTurn.images, ...(queuedTurn.pendingBlobImages ?? [])].flatMap((image) =>
@@ -153,14 +148,12 @@ export function queuedTurnComposerImageBlobKeys(queuedTurn: QueuedComposerTurn):
   );
 }
 
-/** Releases a removed queued turn's image bytes once no draft or queued turn references them. */
 export function deleteQueuedTurnComposerImageBlobs(
   queuedTurn: QueuedComposerTurn,
   getDraftsByThreadId: () => ComposerDraftStoreState["draftsByThreadId"],
 ): void {
   const blobKeys = new Set(queuedTurnComposerImageBlobKeys(queuedTurn));
   if (blobKeys.size === 0) return;
-  // Checked after the removal commits, like `deletePersistedComposerImageBlobs`.
   Promise.resolve().then(() => {
     const draftsByThreadId = getDraftsByThreadId();
     for (const blobKey of blobKeys) {
@@ -194,9 +187,7 @@ export function deletePersistedComposerImageBlobs(
   );
   if (candidateBlobKeys.size === 0) return;
 
-  // Several product flows copy composer state before the destination is ever
-  // mounted. Those drafts temporarily share the source blob key, so ownership
-  // must be checked after the current store mutation has committed.
+  // Product flows copy composer state before the destination mounts, sharing the source blob key, so check ownership after the mutation commits.
   Promise.resolve().then(() => {
     const draftsByThreadId = getDraftsByThreadId();
     for (const blobKey of candidateBlobKeys) {
@@ -300,7 +291,6 @@ export function persistQueuedComposerImages(
         },
       ];
     }
-    // Legacy queued turns inlined their bytes as data URLs.
     if (!image.previewUrl.startsWith("data:")) {
       return [];
     }
@@ -315,13 +305,6 @@ export function persistQueuedComposerImages(
   });
 }
 
-/**
- * Copies a queued turn's images into IndexedDB so the queued turn persists by
- * reference instead of inlining every image into localStorage. Each copy gets
- * its own preview URL because clearing the composer revokes the draft's URLs.
- * A failed write rolls back this batch so a queued turn never relies on
- * keeping an image only in memory.
- */
 export async function stageQueuedComposerImageBlobs(input: {
   threadId: ThreadId;
   queuedTurnId: string;
@@ -373,10 +356,7 @@ function decodePersistedAttachmentIds(value: unknown): string[] | null {
   for (const candidate of value) {
     try {
       attachmentIds.push(Schema.decodeUnknownSync(PersistedComposerImageAttachment)(candidate).id);
-    } catch {
-      // Ignore unrelated malformed entries. The attempted attachment still has
-      // to decode successfully and appear below before its native capture is acknowledged.
-    }
+    } catch {}
   }
   return attachmentIds;
 }
@@ -523,8 +503,6 @@ function verifyPersistedAttachmentsForSlot(
       return withThreadDraft(state, threadId, nextDraft);
     });
   } else {
-    // Superseded by a newer sync for this slot: report on this call's own
-    // attachments without rolling back the newer staged draft state.
     const current = get().draftsByThreadId[threadId];
     if (current) verifyDraft(current);
   }
@@ -554,13 +532,9 @@ export async function syncPersistedAttachmentsForSlot(
   const generation = Symbol();
   composerAttachmentSyncGenerationByKey.set(generationKey, generation);
   try {
-    // Stage synchronously: a reload right after this call must already see the
-    // attempted attachments in the persisted snapshot, even while an earlier
-    // sync for this thread is still verifying.
+    // Stage synchronously so a reload right after this call sees the attempted attachments in the persisted snapshot.
     const currentDraft = get().draftsByThreadId[threadId];
     const currentView = currentDraft ? slot.read(currentDraft) : null;
-    // Filter stale sync results before staging. An explicitly removed image
-    // must not be reintroduced when an earlier IndexedDB write finishes.
     const stagedAttachments = currentView
       ? ownedComposerAttachmentReferences(currentView, attachments)
       : [];
@@ -583,8 +557,6 @@ export async function syncPersistedAttachmentsForSlot(
     });
     deletePersistedComposerImageBlobs(supersededBlobAttachments, () => get().draftsByThreadId);
 
-    // Verify immediately when idle. Overlapping syncs in either slot must
-    // wait for the preceding verification, including when it failed.
     const verify = () =>
       verifyPersistedAttachmentsForSlot(
         threadId,

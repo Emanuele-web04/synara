@@ -7,8 +7,6 @@ const send = (message) => port.postMessage(message);
 
 const TRANSFORM_FAILURE = Symbol("transform failure");
 const plugin = await createReactCompilerPlugin();
-// Same lifecycle the bundler drives on the main thread. The preset declares no
-// configResolved hook, so the resolved config itself is not consulted.
 plugin.configResolved({});
 const appliedEnvironments = new Map();
 
@@ -26,8 +24,6 @@ function appliesTo(environment) {
 
 port.on("message", async ({ taskId, code, id, moduleType, environment }) => {
   try {
-    // The main thread only receives calls for environments the plugin applies
-    // to. A worker that disagrees would silently skip compilation, so fail.
     if (!appliesTo(environment))
       throw new Error(`Worker plugin does not apply to environment "${environment.name}".`);
     const value = await plugin.transform.handler.call(

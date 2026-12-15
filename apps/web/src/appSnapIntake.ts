@@ -97,9 +97,7 @@ export async function insertAppSnapCaptureIntoDraft(
       );
       throw new Error("The AppSnap was captured, but its draft metadata was rejected.");
     }
-    // Clear recalled prompt-history state only after the new attachment has
-    // survived persistence verification. A rejected mutation must leave the
-    // user's prior draft snapshot intact.
+    // Clear recalled prompt-history state only after the attachment survived persistence, so a rejected mutation keeps the prior draft.
     draftStore.setPromptHistorySavedDraft(threadId, null);
     persistenceResult = result;
   } catch (error) {

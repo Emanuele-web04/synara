@@ -75,11 +75,9 @@ export function useProviderAccountSignIn(
   updateSettingsAndWait: (patch: Partial<AppSettings>) => Promise<void>,
   options?: {
     readonly closeWhenAuthenticated?: boolean;
-    /** Runs after the dialog closes, whatever the outcome. */
     readonly onClosed?: () => void;
   },
 ): {
-  /** Resolves true once the sign-in dialog is open, false when it could not start. */
   startSignIn: (account: ProviderSignInAccount) => Promise<boolean>;
   startingSignIn: boolean;
   signInDialog: ReactNode;
@@ -107,8 +105,6 @@ export function useProviderAccountSignIn(
     return settleAfter(
       async () => {
         try {
-          // This is queued behind edits already being saved; the server must see
-          // the account's latest settings before it resolves the login environment.
           await updateSettingsAndWait({});
           if (mountedRef.current) setSignInAccount(account);
           return mountedRef.current;

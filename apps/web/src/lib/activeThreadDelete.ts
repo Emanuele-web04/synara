@@ -16,12 +16,7 @@ import {
 import { reconcileDeletedThreadFromClient } from "./deletedThreadClientReconciliation";
 import { newCommandId } from "./utils";
 
-// The terminal runtime pulls in xterm and its addons (~223 KB gzip). Importing it
-// statically here anchored the whole terminal stack into the eager sidebar/router
-// graph, so every page load paid for it. Deleting a thread is a rare, already
-// async user action, so the chunk is fetched on demand instead. The import is
-// awaited (never fire-and-forget) so disposal cannot race the rest of the delete
-// sequence, and the resolved module is cached by the module system afterwards.
+// Dynamic import keeps xterm (~223 KB gzip) out of the eager graph; awaited so disposal cannot race the rest of the delete sequence.
 async function disposeThreadTerminalRuntimes(threadId: ThreadId): Promise<void> {
   try {
     const { terminalRuntimeRegistry } =
@@ -30,20 +25,17 @@ async function disposeThreadTerminalRuntimes(threadId: ThreadId): Promise<void> 
       terminalRuntimeRegistry.disposeThread(scopeId);
     }
   } catch (error) {
-    // A failed chunk fetch must not abort the delete sequence: the durable delete
-    // already landed server-side and the server owns provider/terminal teardown.
+    // A failed chunk fetch must not abort the delete: it already landed server-side and the server owns provider/terminal teardown.
     console.error("Failed to dispose terminal runtimes for deleted thread", { threadId, error });
   }
 }
 
 export async function deleteActiveThreadFromClient<TPrepared = undefined>(input: {
   readonly threadId: ThreadId;
-  /** Delete native descendants before their parent, invoking callbacks for each accepted delete. */
   readonly includeSubagentDescendants?: boolean;
   readonly deletedThreadIds?: ReadonlySet<ThreadId>;
   readonly reconcileDeletedThread?: boolean;
   readonly worktreeCleanupMode?: "prompt" | "skip";
-  /** Family deletes run approved removals only once all planned deletes were accepted. */
   readonly deferredWorktreeRemovals?: Map<string, (() => Promise<void>) | null>;
   readonly prepareForDelete?: (thread: Thread) => TPrepared;
   readonly onDeleted: (input: {
@@ -94,8 +86,6 @@ export async function deleteActiveThreadFromClient<TPrepared = undefined>(input:
       ].join("\n"),
     ));
 
-  // Children go first: if a delete fails, their surviving parent remains reachable.
-  // Worktree removal happens only after the entire requested subtree was accepted.
   for (const deletedThread of threadsToDelete) {
     const prepared = input.prepareForDelete?.(deletedThread);
     await api.orchestration.dispatchCommand({
@@ -104,9 +94,7 @@ export async function deleteActiveThreadFromClient<TPrepared = undefined>(input:
       threadId: deletedThread.id,
       ...(input.deferredWorktreeRemovals ? { requireActive: true } : {}),
     });
-    // Provider and terminal cleanup are owned by the server-side lifecycle
-    // reactor. Dispose only the local renderer after the durable delete intent
-    // was accepted, so a rejected delete never tears down a live client session.
+    // Provider and terminal cleanup belong to the server reactor; dispose only the local renderer after the delete is accepted.
     await disposeThreadTerminalRuntimes(deletedThread.id);
     if (input.reconcileDeletedThread ?? true) {
       void reconcileDeletedThreadFromClient({

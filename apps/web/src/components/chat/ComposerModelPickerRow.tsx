@@ -28,19 +28,14 @@ import { getProviderIconClassName } from "./ProviderModelPicker";
 import { resolveRuntimeModelDescriptor } from "./runtimeModelCapabilities";
 import { useTranslation } from "~/i18n";
 
-// Each row resolves its own traits, so a long catalog only recomputes the rows whose
-// inputs changed instead of the whole list on every keystroke.
 export function ComposerModelPickerRow(props: {
   row: PickerRow;
-  /** "⌘1"-style hint, or null beyond the addressable rows. */
   shortcutHint: string | null;
-  /** Provider options the row's model would run with (drives its effort + star state). */
   providerOptions: ProviderOptions | undefined;
   runtimeModels: ReadonlyArray<ProviderModelDescriptor> | null | undefined;
   prompt: string;
   starredModelSlots: ReadonlySet<string>;
   onSelect: (row: PickerRow) => void;
-  /** Null hides the hover effort side block (the picker's footer slider owns effort). */
   onSelectEffort: ((row: PickerRow, effort: string) => void) | null;
   onToggleStar: (entry: StarredModel) => void;
   onUnstarModel: (entry: Pick<StarredModel, "provider" | "instanceId" | "model">) => void;
@@ -66,10 +61,7 @@ export function ComposerModelPickerRow(props: {
     model: row.model,
     ...resolveStarredTraits(selection),
   };
-  // Provider rows ignore the pinned traits: the provider's current traits are shared by
-  // all of its models, so matching them would hide the star of every other preset.
   const starred = row.preset !== null || props.starredModelSlots.has(starredModelSlotKey(row));
-  // Starred rows already pin their effort; Ultrathink locks the ladder to the prompt.
   const onSelectEffort = props.onSelectEffort;
   const effortLevels =
     onSelectEffort !== null && row.preset === null && !selection.ultrathinkPromptControlled
@@ -105,7 +97,6 @@ export function ComposerModelPickerRow(props: {
         {displayName === row.name ? (
           row.name
         ) : (
-          // Assistive tech has no provider icon to lean on, so it keeps the full name.
           <>
             <span aria-hidden="true">{displayName}</span>
             <span className="sr-only">{row.name}</span>

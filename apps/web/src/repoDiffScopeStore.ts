@@ -50,10 +50,6 @@ export function isRepoDiffScope(value: string): value is RepoDiffScope {
 
 interface RepoDiffScopeStore {
   scope: RepoDiffScope;
-  /**
-   * Compare refs are repository-specific: a branch or SHA picked for one
-   * project is usually meaningless in another, so they are keyed by cwd.
-   */
   compareRefs: Readonly<Record<string, string>>;
   setScope: (scope: RepoDiffScope) => void;
   setCompareRef: (cwd: string, compareRef: string | null) => void;
@@ -79,10 +75,6 @@ export function sanitizeRepoDiffCompareRefs(value: unknown): Record<string, stri
   return compareRefs;
 }
 
-/**
- * The ref scope only makes sense with a ref for the repository being shown;
- * a repository without one falls back to the default scope.
- */
 export function resolveRepoDiffScopeSelection(
   scope: RepoDiffScope,
   compareRef: string | null,
@@ -113,8 +105,6 @@ export const useRepoDiffScopeStore = create<RepoDiffScopeStore>()(
       name: REPO_DIFF_SCOPE_STORAGE_KEY,
       storage: createJSONStorage(() => executionStorage),
       partialize: (state) => ({ scope: state.scope, compareRefs: state.compareRefs }),
-      // Validate the persisted state on rehydrate: an unknown/legacy value would
-      // otherwise flow into the diff request and the label lookup unchecked.
       merge: (persisted, current) => {
         const persistedState = persisted as { scope?: unknown; compareRefs?: unknown } | undefined;
         const persistedScope = persistedState?.scope;
@@ -131,11 +121,6 @@ export const useRepoDiffScopeStore = create<RepoDiffScopeStore>()(
   ),
 );
 
-/**
- * Reads the scope for one repository. Every mounted consumer resolves its own
- * cwd here, so split panes showing different repositories never contend over
- * a single "active" repository.
- */
 export function useRepoDiffScope(cwd: string | null): RepoDiffScopeSelection {
   const scope = useRepoDiffScopeStore((store) => store.scope);
   const compareRef = useRepoDiffScopeStore((store) =>

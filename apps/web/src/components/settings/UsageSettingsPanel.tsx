@@ -7,10 +7,6 @@ import { UsageAnalyticsPanel } from "./UsageAnalyticsPanel";
 
 type UsageTab = "overview" | "analytics" | "billing";
 
-/**
- * Deep links to the plan (`target=settings-synara-plan`) open on Billing. The route
- * keys this panel by its target, so a new link resets the tab.
- */
 export function UsageSettingsPanel({
   billingEnabled,
   target,
@@ -18,7 +14,6 @@ export function UsageSettingsPanel({
 }: {
   billingEnabled: boolean;
   target: string | null;
-  /** Settings that react to limits (warnings, auto-resume), shown under Overview. */
   overviewExtra?: ReactNode;
 }) {
   const [tab, setTab] = useState<UsageTab>(() =>

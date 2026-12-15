@@ -38,13 +38,9 @@ import { settleAfter } from "~/lib/settle";
 
 const ignoreMetadata = () => {};
 
-/** A browser login that has not come back after this long is treated as stuck. */
 const STALLED_AFTER_SECONDS = 120;
-/** Safety net beside the login's own exit: some logins stay open after approval. */
 const STATUS_POLL_MS = 6_000;
-/** How long the connected state stays up before a guided flow closes itself. */
 const CONNECTED_CLOSE_MS = 2_500;
-/** Login output is a few lines; the cap only bounds a login that repaints forever. */
 const OUTPUT_BUFFER_CHARACTERS = 64 * 1024;
 
 const NO_OUTPUT: ProviderSignInOutput = { url: null, asksForCode: false };
@@ -77,7 +73,6 @@ export default function ProviderSignInDialog(props: ProviderSignInDialogProps) {
       }}
     >
       <DialogPopup
-        // A login that asks its questions in the terminal needs room to show them.
         className={cn("gap-0 overflow-hidden p-0", interactive ? "max-w-2xl" : "max-w-[440px]")}
         showCloseButton={false}
       >
@@ -116,12 +111,10 @@ function ProviderSignInAttempt(
   const method = PROVIDER_AUTHENTICATION[provider];
   const interactive = method.flow === "interactive";
   const interactiveCommand = "interactiveCommand" in method ? method.interactiveCommand : null;
-  // The login always ends with a code pasted here, so the browser alone never finishes it.
   const pastesCode = "pastesCode" in method && method.pastesCode === true;
 
   const [runtimeStatus, setRuntimeStatus] = useState<TerminalRuntimeStatus>("connecting");
   const [output, setOutput] = useState<ProviderSignInOutput>(NO_OUTPUT);
-  // Set by the server when the CLI only prints its link, so this window opens it.
   const [opensLink, setOpensLink] = useState(false);
   const linkOpened = useRef(false);
   const [authCheck, setAuthCheck] = useState<AuthCheck>("unchecked");
@@ -140,7 +133,6 @@ function ProviderSignInAttempt(
   const checkInFlight = useRef<Promise<void> | null>(null);
   const { copyToClipboard, isCopied } = useCopyToClipboard();
 
-  // Read the login's output as it streams, independently of the terminal that draws it.
   useEffect(() => {
     const api = readNativeApi();
     if (!api) return;
@@ -148,7 +140,6 @@ function ProviderSignInAttempt(
     const read = (chunk: string) => {
       buffer = (buffer + chunk).slice(-OUTPUT_BUFFER_CHARACTERS);
       const next = parseProviderSignInOutput(buffer, provider);
-      // Keep the first link through repaints, but extend it when another PTY chunk completes it.
       setOutput((previous) => {
         const url =
           previous.url === null || next.url?.startsWith(previous.url) ? next.url : previous.url;
@@ -187,7 +178,6 @@ function ProviderSignInAttempt(
         const status = statuses?.find(
           (entry) => (entry.instanceId ?? entry.provider) === instanceId,
         );
-        // An account can be signed in and still have no usable models.
         if (status?.authStatus === "authenticated" && !status.available) {
           setAuthCheck("unavailable");
           setStatusProblem(status.unavailableReason ?? status.message ?? null);
@@ -209,7 +199,6 @@ function ProviderSignInAttempt(
   }, [instanceId, queryClient]);
 
   const finishSignIn = async () => {
-    // A request started before the CLI exited may have read the old credentials.
     await checkInFlight.current;
     if (!alive.current || closingRef.current) return;
     await checkStatus();
@@ -220,8 +209,7 @@ function ProviderSignInAttempt(
     alive.current = true;
     return () => {
       alive.current = false;
-      // Strict Mode replays setup/cleanup without closing the window. Allow
-      // that synchronous setup to reclaim ownership before disposing the PTY.
+      // Strict Mode replays setup/cleanup without closing the window; let that setup reclaim ownership before disposing the PTY.
       queueMicrotask(() => {
         if (alive.current) return;
         void disposeAndCloseTerminalSession({
@@ -254,7 +242,6 @@ function ProviderSignInAttempt(
           ? "stalled"
           : "waiting";
 
-  // The clock and the safety-net check only run while the login is live.
   useEffect(() => {
     if (!running) return;
     const clock = window.setInterval(() => setElapsed((seconds) => seconds + 1), 1_000);
@@ -265,9 +252,6 @@ function ProviderSignInAttempt(
     };
   }, [checkStatus, running]);
 
-  // Anything that did not end in a connected account owes the user the raw output.
-  // Adjusted during render rather than in an effect, so the output shows in the
-  // same paint as the phase that calls for it.
   const [detailsPhase, setDetailsPhase] = useState<SignInPhase | null>(null);
   if (detailsPhase !== phase) {
     setDetailsPhase(phase);
@@ -567,7 +551,6 @@ function ProviderSignInAttempt(
         </p>
       ) : null}
 
-      {/* The terminal is the login itself, so it stays mounted while collapsed. */}
       <div
         className={cn(
           "flex items-center justify-between gap-3 border-t border-border px-8 py-3",
@@ -649,7 +632,6 @@ const STEP_LINK_CLASS_NAME =
 
 function SignInStep(props: {
   readonly state: "done" | "current" | "warning" | "upcoming";
-  /** Shown in the mark while the step is still ahead. */
   readonly index?: number;
   readonly children: ReactNode;
 }) {

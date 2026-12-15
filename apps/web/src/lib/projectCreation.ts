@@ -29,19 +29,13 @@ function buildProjectTitleFromWorkspaceRoot(workspaceRoot: string): string {
   return workspaceRoot.split(/[/\\]/).findLast((segment) => segment.length > 0) ?? workspaceRoot;
 }
 
-// Creates a project row for a folder, recovering the existing server project when
-// the create command races an already-linked workspace root.
 export async function createOrRecoverProjectFromPath(input: {
   api: NativeApi;
   workspaceRoot: string;
   name?: string;
   additionalFolders?: ReadonlyArray<string>;
   createIfMissing?: boolean;
-  /** Overrides the active-space default; `null` files the project in Void. */
   spaceId?: SpaceId | null;
-  /** New-chat default (see resolveNewChatDefault) that seeds the new project's
-   * default model selection. pi and omp fall back to codex because they have no
-   * default model slug; the default account is kept only with its own agent. */
   newChatDefault: NewChatDefault;
   loadSnapshot: () => Promise<OrchestrationShellSnapshot | null>;
   maxAttempts?: number;
@@ -80,9 +74,7 @@ export async function createOrRecoverProjectFromPath(input: {
         projectDefault: null,
         newChatDefault: input.newChatDefault,
       }),
-      // A project created while a space is active belongs to that space — filing it
-      // afterwards would bounce the sidebar back to Void to follow the new project.
-      // Callers with an explicit destination (the Create Project dialog) override it.
+      // Filing a project afterwards would bounce the sidebar back to Void to follow it, so a project joins the active space on creation.
       spaceId: input.spaceId !== undefined ? input.spaceId : readActiveSpaceId(),
       createdAt,
     });

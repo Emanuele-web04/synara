@@ -34,9 +34,6 @@ export const APP_ICON_TILE_SIZE_CLASSES: Record<
   },
 };
 
-// Tile chrome: a 1px border that is brightest on the edge facing the connector dots and
-// fades out across the tile. The gradient is masked down to the ring so the tile stays
-// transparent and only the outline reads.
 export function AppIconTile(props: {
   children: ReactNode;
   size: AppIconTileSize;

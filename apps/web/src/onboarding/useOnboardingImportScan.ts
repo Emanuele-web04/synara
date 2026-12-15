@@ -14,7 +14,6 @@ export interface OnboardingImportScanState {
   readonly rescan: () => Promise<void>;
 }
 
-/** Found means at least one project still holds something to bring in. */
 function hasImportableProjects(result: ListProjectImportsResult): boolean {
   return result.projects.some(
     (project) =>

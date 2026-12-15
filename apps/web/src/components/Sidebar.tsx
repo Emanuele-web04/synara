@@ -360,8 +360,6 @@ import { inboxChatOpens } from "../chatRecaps/chatRecapsStore";
 import { sortEntriesByVersionDesc, type WhatsNewEntry } from "../whatsNew/logic";
 
 const LazyReleaseHistoryDialog = lazy(() => import("./ReleaseHistoryDialog"));
-// Panels and dialogs that stay closed at startup load on demand; `warmSidebarChunks`
-// fetches them once the workspace has hydrated so a first open does not wait on them.
 const loadRailAutomationsPanel = () => import("./RailAutomationsPanel");
 const loadGroupSettingsDialog = () => import("./chat/group/GroupSettingsDialog");
 const loadEditProjectDialog = () => import("./EditProjectDialog");
@@ -393,8 +391,7 @@ function warmSidebarChunks(): void {
     void load().catch(() => undefined);
   }
 }
-// The palette stays in the sidebar chunk: it opens from a shortcut and takes typing at
-// once, so it must never wait on a network fetch.
+// The palette stays in the sidebar chunk: it opens from a shortcut and takes typing at once, so it cannot wait on a fetch.
 import { SidebarSearchPalette, type SidebarSearchPaletteMode } from "./SidebarSearchPalette";
 import { useWarmAfterHydration } from "../hooks/usePreloadRouteChunks";
 import { useHandleNewChat } from "../hooks/useHandleNewChat";
@@ -669,7 +666,6 @@ const SIDEBAR_LIST_ANIMATION_OPTIONS = {
 const EMPTY_THREAD_JUMP_LABELS = new Map<string, string>();
 const ADD_PROJECT_SNAPSHOT_CATCH_UP_MAX_ATTEMPTS = 6;
 const ADD_PROJECT_SNAPSHOT_CATCH_UP_DELAY_MS = 50;
-/** Snap the optimistic segment selection back if the navigation never lands. */
 const EMPTY_PROJECT_SIDEBAR_DATA: ReadonlyMap<ProjectId, SidebarDerivedProjectData> = new Map();
 const DebugFeatureFlagsMenu = import.meta.env.DEV
   ? lazy(() =>
@@ -700,8 +696,6 @@ type ProjectContextMenuState = {
   position: { x: number; y: number };
 };
 
-// Sidebar right-click menus (project rows, Space tabs) share one chrome; see
-// sidebarContextMenuStyles.
 const PROJECT_CONTEXT_MENU_PANEL_CLASS_NAME = SIDEBAR_CONTEXT_MENU_PANEL_CLASS_NAME;
 const PROJECT_CONTEXT_MENU_ITEM_CLASS_NAME = SIDEBAR_CONTEXT_MENU_ITEM_CLASS_NAME;
 const PROJECT_CONTEXT_MENU_ICON_CLASS_NAME = SIDEBAR_CONTEXT_MENU_ICON_CLASS_NAME;
@@ -784,7 +778,6 @@ function WorktreeBadgeGlyph({ className }: { className?: string }) {
   return <WorktreeIcon aria-hidden="true" className={sidebarGlyphClass("meta", className)} />;
 }
 
-/** Pulsing green dot shown before a project name while a dev run is live. */
 function ProjectRunIndicatorDot({ className }: { className?: string }) {
   const { t } = useTranslation();
 
@@ -797,19 +790,15 @@ function ProjectRunIndicatorDot({ className }: { className?: string }) {
   );
 }
 
-/** Meta chips fade on row hover so pin/archive actions can occupy the same slot. */
 const THREAD_ROW_META_CHIP_HOVER_FADE_CLASS_NAME = cn(
   "flex shrink-0 items-center",
   sidebarHoverRevealHideClassName("thread-row"),
 );
 
-/** Status glyph slot; matches the 15px meta-chip column so trailing icons stay compact. */
 function threadRowStatusSlotClassName(toneClassName?: string): string {
   return cn(
     "flex w-[15px] shrink-0 items-center justify-center leading-none tabular-nums",
     sidebarHoverRevealHideClassName("thread-row"),
-    // Nudge the timestamp a hair above the meta scale while still tracking the user's
-    // typography setting (the CSS var is always set; the 11px is just an SSR fallback).
     "text-[length:calc(var(--app-font-size-ui-meta,11px)+0.5px)]",
     toneClassName ?? "text-[var(--color-text-foreground-tertiary)]",
   );
@@ -837,10 +826,6 @@ type ThreadMetaChip = {
 function resolveThreadRowMetaChips(input: {
   thread: Pick<Thread, "forkSourceThreadId" | "envMode" | "worktreePath" | "handoff">;
   includeHandoffBadge: boolean;
-  /**
-   * When the leading provider avatar already renders the source → target handoff
-   * pair, the trailing handoff chip is a redundant double icon and is dropped.
-   */
   handoffShownInAvatar?: boolean;
   threadAutomations?: readonly AutomationDefinition[] | undefined;
 }): ThreadMetaChip[] {
@@ -1034,8 +1019,6 @@ function loadHelpMenuReleaseEntries(): Promise<readonly WhatsNewEntry[]> {
   });
 }
 
-// Footer help menu; swapped out for the desktop-update pill while an update is
-// available (see SidebarFooter).
 function SidebarHelpMenu({
   onOpenShortcuts,
   onOpenFeedback,
@@ -1044,7 +1027,6 @@ function SidebarHelpMenu({
 }: {
   onOpenShortcuts: () => void;
   onOpenFeedback: () => void;
-  /** Null hides the entry (e.g. on surfaces without the primary nav block). */
   onCustomizeSidebar: (() => void) | null;
   inRail?: boolean;
 }) {
@@ -1054,9 +1036,7 @@ function SidebarHelpMenu({
   const [releaseEntries, setReleaseEntries] = useState<readonly WhatsNewEntry[]>(
     () => cachedHelpMenuReleaseEntries ?? [],
   );
-  // `openCount` keys the dialog so each open remounts the accordion — its rows
-  // capture `defaultOpen` in mount state, so a stale mount would ignore a
-  // newly selected version.
+  // openCount keys the dialog so each open remounts the accordion, whose rows capture defaultOpen at mount.
   const [releaseHistory, setReleaseHistory] = useState<{
     readonly open: boolean;
     readonly version: string | null;
@@ -1194,7 +1174,6 @@ function ThreadSortMenuItems({
           </MenuRadioItem>
         ))}
       </MenuRadioGroup>
-      {/* "Created at" is a plain creation-time list, so the toggle only applies to activity order. */}
       <MenuCheckboxItem
         variant="switch"
         checked={threadAttentionFirst}
@@ -1234,8 +1213,6 @@ export function ChatSortMenu(props: ThreadSortMenuProps) {
   );
 }
 
-/** Everything a primary nav row needs, keyed by `SidebarNavItemId` so persisted
- *  order/visibility settings can drive both the live rows and the customize card. */
 type SidebarNavItemDescriptor = {
   readonly icon: ComponentType<{ className?: string }>;
   readonly iconClassName?: string;
@@ -1285,10 +1262,6 @@ function SortableProjectItem({
   );
 }
 
-/**
- * Header Activity toggle: a bell that lights up in the accent tone while the
- * Activity view is on, with an unread dot when completions are waiting.
- */
 export function SidebarActivityBellButton({
   active,
   showUnreadDot,
@@ -1345,11 +1318,6 @@ const SIDEBAR_SURFACE_PICKER_COPY: Record<SidebarView, { title: string; descript
   groups: { title: "common:hubs", description: "workspace:coordinatedAcrossRepos" },
 };
 
-/**
- * App-switcher style surface picker: a compact pill with the active surface
- * name that opens a menu of surfaces, each with a one-line description and a
- * check on the active entry.
- */
 export function SidebarSurfacePicker({
   views,
   activeView,
@@ -1425,7 +1393,6 @@ export function SidebarSurfacePicker({
   );
 }
 
-/** Pinned rows sit flush (`px-2`), with no gutter before the glyph. */
 const PINNED_ROW_PADDING_PX = 8;
 
 function renderListSectionHeader(
@@ -1604,14 +1571,12 @@ export default function Sidebar() {
   const matesMates = useMatesStore((store) => store.data.mates);
   const openMate = useOpenMate();
   const openMateCreate = useMateEditor((store) => store.openCreate);
-  // The rail badge follows mates across the app, not only on the Mates page.
   useMatesLiveSync();
   const automationListQuery = useAutomationList();
   const automationCountBadge = useMemo(
     () => resolveAutomationCountBadge(automationListQuery.data?.definitions.length, t),
     [automationListQuery.data, t],
   );
-  // Subscribe to Tasks unless the connected server has refused it.
   const tasksSurfaceEnabled = useTasksSurfaceEnabled();
   useTodoEventSubscription(tasksSurfaceEnabled);
   const tasksNeedingAttentionCount = useTasksNeedingAttentionCount(tasksSurfaceEnabled);
@@ -1637,15 +1602,12 @@ export default function Sidebar() {
     void queryClient.invalidateQueries({ queryKey: pullRequestQueryKeys.all });
   }, [pullRequestRepositoryConfig, queryClient]);
   const { settings: appSettings, serverSettings, updateSettings } = useAppSettings();
-  // The badge observes the open inbox list and shares its server snapshot, so an open inbox makes
-  // it free; with the inbox closed it refreshes every 15 minutes.
+  // The badge shares the open inbox list's server snapshot, so an open inbox makes it free; closed, it refreshes every 15 minutes.
   const pullRequestsReviewingQuery = useQuery({
     ...githubInboxReviewBadgeQueryOptions(appSettings.githubInboxSort),
     enabled: projects.some((project) => project.kind === "project"),
   });
   const pullRequestsReviewBadge = resolvePullRequestReviewBadge(pullRequestsReviewingQuery.data, t);
-  // Heartbeat automations grouped by their target thread, so each thread row can show a
-  // clock chip indicating an automation is attached (mirrors the Environment panel section).
   const automationsByThreadId = useMemo(
     () => groupAutomationsByContinuedThread(automationListQuery.data?.definitions ?? []),
     [automationListQuery.data],
@@ -1655,8 +1617,6 @@ export default function Sidebar() {
     [appSettings],
   );
   const newChatDefault = useNewChatDefault(appSettings);
-  // Projects is always available; Groups and the standalone Chats footer can be hidden
-  // independently from Settings.
   const chatsSectionVisible = appSettings.showChatsSection;
   const groupsSectionVisible = GROUPS_ON && appSettings.showGroupsSection;
   const mateProjectIds = useMateProjectIds();
@@ -1714,8 +1674,6 @@ export default function Sidebar() {
     }
 
     let cancelled = false;
-    // The sidebar is the visible empty-state owner. If startup hydrated empty
-    // before the desktop projection caught up, ask the lightweight shell endpoint once.
     void api.orchestration
       .getShellSnapshot()
       .then((snapshot) => {
@@ -1793,14 +1751,10 @@ export default function Sidebar() {
   });
   const serverCwd = serverCwdQuery.data ?? null;
   const providerStatuses = useProviderStatusesForLocalConfig();
-  // Settings navigation badges accounts that still need a sign-in and searches them by name.
   const settingsAccountSummary = isOnSettings
     ? summarizeProviderAccounts(appSettings, providerStatuses)
     : null;
-  // Declared next to `keybindings` (rather than further down) because the project-row render
-  // helpers above read these labels. A const declared after the closure that captures it
-  // widens its inferred mutable range and makes React Compiler drop the memoization of every
-  // hook that depends on it. See Sidebar.compiler.test.ts.
+  // Declared before the closures that capture it: a later const widens its mutable range and React Compiler drops hook memoization.
   const newThreadShortcutLabel =
     shortcutLabelForCommand(keybindings, "chat.new") ??
     shortcutLabelForCommand(keybindings, "chat.newLatestProject");
@@ -1823,8 +1777,7 @@ export default function Sidebar() {
   const latestProjectId = useLatestProjectStore((state) => state.latestProjectId);
   const createProjectDialogOpen = useCreateProjectDialogStore((state) => state.isOpen);
   const setCreateProjectDialogOpen = useCreateProjectDialogStore((state) => state.setOpen);
-  // The open flag lives in a module store now, so it outlives this sidebar: close the
-  // dialog with it, or a remounted sidebar would reopen a stale modal over everything.
+  // The open flag lives in a module store, so close the dialog on unmount or a remounted sidebar reopens a stale modal.
   useEffect(() => () => setCreateProjectDialogOpen(false), [setCreateProjectDialogOpen]);
   useEffect(() => {
     const open = () => setCreateProjectDialogOpen(true);
@@ -1852,10 +1805,7 @@ export default function Sidebar() {
     firstMessage?: string;
     discardable?: boolean;
   } | null>(null);
-  // A coordinator activation scheduled from onboarding outlives the dialog: its
-  // poll/timeout must not yank the user to that thread after they have moved on,
-  // so keep its cancel handle and drop it on unmount and on the first navigation
-  // after it was scheduled.
+  // Onboarding's coordinator activation outlives the dialog; cancel on unmount and first navigation so it never yanks the user away.
   const pendingCoordinatorActivationRef = useRef<{
     readonly cancel: () => void;
     readonly pathname: string;
@@ -1900,8 +1850,7 @@ export default function Sidebar() {
   const [activityViewEnabled, setActivityViewEnabled] = useState(
     () => readSidebarUiState().activityViewEnabled,
   );
-  // Lives here, not in SidebarActivityView, so it survives the view unmounting
-  // (opening Settings swaps the sidebar surface) and reloads.
+  // Lives here, not in SidebarActivityView, so it survives that view unmounting when Settings swaps the surface, and reloads.
   const [activityScope, setActivityScope] = useState<ActivityScopeSelection>(
     () => readSidebarUiState().activityScope,
   );
@@ -1923,9 +1872,7 @@ export default function Sidebar() {
       return [...threadIds];
     });
   }, []);
-  // Sidebar UI state is stored as one blob. Adopt the complete external write
-  // so this tab cannot persist stale paging, dismissal, or route fields over a
-  // newer tab merely because the Activity toggle changed there.
+  // Sidebar UI state is one blob; adopt the whole external write so this tab never persists stale fields over a newer tab.
   useEffect(
     () =>
       subscribeSidebarUiState((state) => {
@@ -1942,8 +1889,6 @@ export default function Sidebar() {
       }),
     [],
   );
-  // The swap unmounts one full surface and mounts the other; a transition keeps
-  // the click responsive instead of blocking the main thread on large sidebars.
   const setActivityViewEnabledSmoothly = useCallback((enabled: boolean) => {
     startTransition(() => {
       setActivityViewEnabled(enabled);
@@ -1963,8 +1908,6 @@ export default function Sidebar() {
   const [optimisticPinnedStateByProjectId, setOptimisticPinnedStateByProjectId] = useState<
     ReadonlyMap<ProjectId, boolean>
   >(() => new Map());
-  // Dedupes the manual-download fallback toast so a single failure surfaced by
-  // both the click handler and the install-watchdog push only notifies once.
   const lastDesktopUpdateErrorToastSignatureRef = useRef<string | null>(null);
   const selectedThreadIds = useThreadSelectionStore((s) => s.selectedThreadIds);
   const toggleThreadSelection = useThreadSelectionStore((s) => s.toggleThread);
@@ -1973,15 +1916,11 @@ export default function Sidebar() {
   const removeFromSelection = useThreadSelectionStore((s) => s.removeFromSelection);
   const setSelectionAnchor = useThreadSelectionStore((s) => s.setAnchor);
 
-  // Row layout (a collapsed folder's open row, the preview cap's forced reveal)
-  // follows the route, not the pointer-down optimistic id. Rebuilding the list
-  // between press and release moves the row out from under the pointer, so the
-  // click never fires and the thread never opens.
+  // Layout follows the route, not the pointer-down id: rebuilding the list between press and release moves the row and the click never fires.
   const routeActiveSidebarThreadId = resolveSidebarRootThreadId(
     routeThreadId,
     sidebarThreadSummaryById,
   );
-  // Hidden child routes reveal their root row without treating that root as the open chat.
   const activeSidebarThreadId = optimisticActiveThreadId ?? routeThreadId;
   const visualActiveSidebarThreadId =
     pathname === "/remote" ? null : (optimisticActiveThreadId ?? routeActiveSidebarThreadId);
@@ -2006,8 +1945,6 @@ export default function Sidebar() {
   const projectLastActivityAt = useStore(selectProjectLastActivityAt);
   const { summaryFor, summariesByProjectId, coordinatorThreadIds, membersLoaded } =
     useProjectAgentSummaries();
-  // The bell and Inbox read current threads. Activity also receives snoozed rows
-  // for its separate section, so badges never point at work the user set aside.
   const {
     sidebarThreads,
     displaySidebarThreads,
@@ -2020,8 +1957,6 @@ export default function Sidebar() {
     () => (nestChildThreads ? groupAgentCreatedChildren(sidebarThreads) : null),
     [nestChildThreads, sidebarThreads],
   );
-  // Opening a child unfolds its creators once, so it shows among its siblings; folding again
-  // afterwards sticks until another thread is opened.
   const unfoldedForThreadIdRef = useRef<ThreadId | null>(null);
   useEffect(() => {
     const activeId = routeActiveSidebarThreadId;
@@ -2182,9 +2117,6 @@ export default function Sidebar() {
       return;
     }
     if (routeThreadId === optimisticActiveThreadId) {
-      // The route caught up; drop the optimistic override on the next tick. Async
-      // setState keeps this out of render, and activeSidebarThreadId already resolves
-      // to the same thread via `optimistic ?? route`, so the deferral is invisible.
       const settle = window.setTimeout(() => {
         setOptimisticActiveThreadId((current) =>
           current === optimisticActiveThreadId ? null : current,
@@ -2249,7 +2181,6 @@ export default function Sidebar() {
       const selection = useSpacesUiStore.getState();
       return filterSidebarThreadsBySpace({
         threads,
-        // A move can be confirmed between renders; navigation must use its live membership.
         projectById: new Map(state.projects.map((project) => [project.id, project])),
         spaceId: resolveActiveSpaceId(
           selection.activeSpaceId,
@@ -2325,8 +2256,6 @@ export default function Sidebar() {
     ],
   );
   const draftThreadIdSet = useThreadIdsWithPendingDraft();
-  // Keep background project-script scans and local-server polls off the
-  // initial hydration frame so thread detail rendering finishes uncontested.
   const [projectRunDiscoveryReady, setProjectRunDiscoveryReady] = useState(false);
   useEffect(() => {
     if (!threadsHydrated || projectRunDiscoveryReady) return;
@@ -2356,9 +2285,7 @@ export default function Sidebar() {
     chatWorkspaceRoot,
     deferDiscovery: !projectRunDiscoveryReady,
   });
-  // Resolve the active thread's project for real threads AND not-yet-persisted draft threads.
-  // Without the draft fallback, opening a fresh group chat (a draft at /$threadId) would drop
-  // out of the Groups surface and snap the segmented picker back to Projects.
+  // Fresh draft threads have no summary yet; without the fallback a new group chat drops out of Groups and snaps the picker to Projects.
   const activeRouteProjectId = routeThreadId
     ? (sidebarThreadSummaryById[routeThreadId]?.projectId ??
       draftThreadsByThreadId[routeThreadId]?.projectId ??
@@ -2383,9 +2310,7 @@ export default function Sidebar() {
       ) ?? false
     );
   }, [pathname, activeWorkspaceSearch, workspaceSessions]);
-  // Use the list's validated containers and member index: a hub worker's projectId
-  // points at its execution repo, which must not move its chat out of Hubs. A mate's task
-  // is listed in its project (Hubs does not list mates), so it opens on the Chats surface.
+  // A hub worker's projectId points at its execution repo, so use the validated containers and member index; mate tasks open on Chats.
   const isOnGroups =
     remoteGroupActive ||
     isOnGroupsRoute ||
@@ -2416,9 +2341,6 @@ export default function Sidebar() {
     [chatWorkspaceRoot, groupsWorkspaceRoot, homeDir, projects, studioWorkspaceRoot],
   );
 
-  // Only one segment's pinned threads are ever rendered at a time, so derive a single
-  // memo from the already-partitioned active list instead of computing both segments'
-  // pinned lists on every render (hooks can't be conditional, but the inputs can be).
   const activeSpaceNonGroupSidebarTreeThreads = useMemo(
     () =>
       filterSidebarThreadsBySpace({
@@ -2639,11 +2561,7 @@ export default function Sidebar() {
     const serverPinnedStateByProjectId = new Map(
       projects.map((project) => [project.id, project.isPinned === true] as const),
     );
-    // Reconciliation drops optimistic entries the server has confirmed while syncing
-    // the mirror ref. Deferring the setState off render (async is allowed) leaves the
-    // derived pinned lists unchanged, since a confirmed entry is redundant either way.
     const settle = window.setTimeout(() => {
-      // The ref mirrors the state map, so settle it here rather than inside the pure updater.
       const settledMirrorIds = reconcileOptimisticPinState({
         optimisticPinnedStateById: optimisticPinnedStateByProjectIdRef.current,
         serverPinnedStateById: serverPinnedStateByProjectId,
@@ -2663,8 +2581,6 @@ export default function Sidebar() {
   }, [optimisticPinnedStateByProjectId, projects]);
   const focusMostRecentThreadForProject = useCallback(
     (projectId: ProjectId) => {
-      // Only navigate to threads the sidebar actually shows — focusing a hidden
-      // automation-run thread would select a row the user can't see.
       const latestThread = sortThreadsForSidebar(
         displaySidebarThreads.filter(
           (thread) =>
@@ -2692,8 +2608,7 @@ export default function Sidebar() {
 
   const openOrCreateProjectThreadFromSnapshot = useCallback(
     async (projectId: ProjectId, snapshot: OrchestrationShellSnapshot): Promise<boolean> => {
-      // The store may already contain events newer than this response. Rank
-      // each candidate from its coherent normalized summary, including visits.
+      // The store may hold events newer than this response, so rank candidates from the normalized summary, including visits.
       const summaries = useStore.getState().sidebarThreadSummaryById;
       const latestThread = sortThreadsForSidebar(
         snapshot.threads
@@ -2738,8 +2653,7 @@ export default function Sidebar() {
         return false;
       }
 
-      // The store may already contain events newer than this response. Rank
-      // each candidate from its coherent normalized summary, including visits.
+      // The store may hold events newer than this response, so rank candidates from the normalized summary, including visits.
       const summaries = useStore.getState().sidebarThreadSummaryById;
       const latestThread = sortThreadsForSidebar(
         snapshot.threads
@@ -2777,7 +2691,6 @@ export default function Sidebar() {
     ],
   );
 
-  // Poll the server read model briefly after project.create so we only recover from fresh state.
   const waitForProjectInSnapshot = useCallback(
     async (
       api: NonNullable<ReturnType<typeof readNativeApi>>,
@@ -2857,9 +2770,6 @@ export default function Sidebar() {
   const handleOpenProjectFromSearch = useCallback(
     (projectId: string) => {
       const typedProjectId = ProjectId.makeUnsafe(projectId);
-      // Match focusMostRecentThreadForProject's visibility filter: if a project's only
-      // threads are hidden automation runs, fall through to creating a fresh thread
-      // instead of focusing nothing.
       const hasProjectThread = sidebarThreads.some(
         (thread) =>
           thread.projectId === typedProjectId &&
@@ -2924,9 +2834,6 @@ export default function Sidebar() {
     ],
   );
 
-  // Fresh unsent chats have a route id but no persisted sidebar summary yet. Keep those draft
-  // routes valid return targets — scoped to whichever segment the draft's project belongs to —
-  // for both the settings back button and the segment switcher.
   const groupDraftThreadIds = useMemo(() => {
     const draftThreadIds = new Set<string>();
     for (const [threadId, draft] of Object.entries(draftThreadsByThreadId)) {
@@ -2946,12 +2853,6 @@ export default function Sidebar() {
     return draftThreadIds;
   }, [draftThreadsByThreadId, groupProjectIdSet]);
 
-  // Where the Groups segment lands, resolved directly (remembered Groups route, else the latest
-  // group chat) instead of bouncing through the "/hubs" splash route — that extra hop +
-  // async redirect is what made the segment switch feel sluggish. Mirrors
-  // resolveBackToThreadsTarget so both segments restore the thread you were last on.
-  // Archived chats are excluded, matching the /hubs landing: the sidebar hides them, so
-  // neither the segment switch nor settings back may resurrect one.
   const activeGroupSidebarThreads = useMemo(
     () => groupSidebarThreads.filter((thread) => (thread.archivedAt ?? null) === null),
     [groupSidebarThreads],
@@ -2966,17 +2867,11 @@ export default function Sidebar() {
     [nonGroupDraftThreadIds, resolveBackTargetForThreads, visibleNonGroupSidebarThreads],
   );
 
-  // Navigates to a resolved settings-back / segment-switch target. Returns whether it navigated
-  // to a thread so callers can fall back to creating a fresh chat/home route otherwise.
   const navigateToBackTarget = useCallback(
     (target: SettingsBackTarget) => {
       if (target.kind !== "thread") {
         return false;
       }
-      // The route swap re-renders the whole sidebar surface plus the destination
-      // ChatView in one go; run it as a transition so urgent click feedback (the
-      // segmented picker's optimistic thumb) paints first instead of freezing
-      // until the heavy render commits.
       startTransition(() => {
         void navigate({
           to: "/$threadId",
@@ -2991,13 +2886,7 @@ export default function Sidebar() {
     [navigate],
   );
 
-  // Settings is reachable from either segment (Threads or Groups) and from routes outside the
-  // sidebar entirely (see EnvironmentPanel, __root, etc.), so we can't infer "which segment was
-  // active" from the route once we're already on /settings. Instead we remember the last active
-  // segment continuously (mirrors the lastThreadRoute tracking below) and use that on the way
-  // back. This keeps the back button from bouncing across segments when the remembered thread
-  // route is stale (e.g. its thread was deleted): the segment-scoped resolver falls back to that
-  // *same* segment's latest thread instead of the globally most-recent thread.
+  // Settings can be reached from any segment or route, so remember the last active segment to keep back from bouncing across segments.
   const lastActiveSidebarSegmentRef = useRef<"groups" | "threads">("threads");
   useEffect(() => {
     if (isOnSettings) {
@@ -3006,8 +2895,6 @@ export default function Sidebar() {
     lastActiveSidebarSegmentRef.current = isOnGroups ? "groups" : "threads";
   }, [isOnSettings, isOnGroups]);
 
-  // Shared Groups fallback: the /hubs index route restores the last group thread or shows
-  // the Groups empty state, so landing there is the no-implicit-creation fallback.
   const openGroupChatFallback = useCallback(() => {
     void navigate({ to: "/hubs" });
   }, [navigate]);
@@ -3015,9 +2902,6 @@ export default function Sidebar() {
   const handleSidebarViewChange = useCallback(
     (view: SidebarView) => {
       if (view === "groups") {
-        // Remembered route first — it already treats stored group drafts as valid targets
-        // (resolveBackToGroupsTarget includes groupDraftThreadIds), so switching back to Groups
-        // returns to the thread you were on, not an old empty draft.
         if (navigateToBackTarget(resolveBackToGroupsTarget())) {
           return;
         }
@@ -3029,9 +2913,6 @@ export default function Sidebar() {
         return;
       }
 
-      // Reuse the stored home-chat draft when one exists (same as the "New chat"
-      // button) so switching back to the Chats view never destroys an in-progress
-      // draft; only mint a fresh draft when there is nothing to resume.
       void handleNewChat();
     },
     [
@@ -3043,24 +2924,14 @@ export default function Sidebar() {
     ],
   );
 
-  // The `/hubs` route owns the hidden-section redirect (a hidden Groups tab
-  // also hides the section surface only) — the sidebar must not bounce group
-  // threads opened from search, split view, or a link while the tab is hidden.
+  // The /hubs route owns the hidden-section redirect; the sidebar must not bounce group threads opened from search, split view or a link.
   useEffect(() => {
-    // Persisted paths make homeDir truthy
-    // immediately on reload, well before the first shell snapshot arrives.
     if (!threadsHydrated || !homeDir) {
       return;
     }
     prewarmHomeChatProject({ homeDir, chatWorkspaceRoot });
   }, [chatWorkspaceRoot, homeDir, threadsHydrated]);
-  // Opens a fresh home-chat draft directly on the draft thread route so the first send
-  // does not need a second route swap from "/" to "/$threadId".
   const handleCreateHomeChat = useCallback(async () => {
-    // Reuse the stored home-chat draft thread when one exists (matching the
-    // project "New thread" button), so a draft typed in a new chat survives
-    // switching to another thread and back. Only mint a fresh draft when there
-    // is no stored draft to resume.
     await handleNewChat();
   }, [handleNewChat]);
 
@@ -3083,12 +2954,7 @@ export default function Sidebar() {
         throw new Error("The app server is unavailable.");
       }
 
-      // The flow lives in a nested function that the exclusive lock helper merely awaits: React
-      // Compiler's BuildHIR cannot lower a `throw` or a value block (`?.`, `??`, ternary,
-      // conditional spread) that sits directly inside a try block, and a single one of them
-      // makes the entire Sidebar bail out of compilation — silently, since `panicThreshold`
-      // is unset. Nested function bodies are lowered separately and are unaffected, and the
-      // catch below still sees every rejection. See Sidebar.compiler.test.ts.
+      // Nested function because React Compiler cannot lower a throw or value block inside try, and one makes the whole Sidebar bail out.
       const additionalFolders = options.additionalFolders ?? [];
       const runAddProject = async () => {
         const existing = findWorkspaceRootMatch(projects, cwd, (project) => project.cwd);
@@ -3105,8 +2971,7 @@ export default function Sidebar() {
           return;
         }
         if (existing) {
-          // Local project state can briefly outlive a server-side project.deleted event.
-          // Continue to project.create so re-adding the folder revives it instead of opening a dead shell.
+          // Local project state can briefly outlive project.deleted; continue to project.create so re-adding the folder revives it.
         }
 
         const creationResult = await createOrRecoverProjectFromPath({
@@ -3140,8 +3005,6 @@ export default function Sidebar() {
             return;
           }
           if (creationResult.created) {
-            // The opener's draft navigation was superseded; retrying here
-            // would override the user's newer route.
             throw new Error("Project creation was superseded before its chat opened.");
           }
         }
@@ -3154,9 +3017,7 @@ export default function Sidebar() {
           throw new Error(PROJECT_CREATE_EXISTING_SYNC_ERROR);
         }
 
-        // The command already committed successfully at this point. If the projection
-        // snapshot is just slow to catch up, continue with the local new-thread flow
-        // instead of surfacing a false-negative sidebar sync error.
+        // The command already committed; if the projection snapshot is slow, continue locally instead of showing a false sync error.
         setProjectExpanded(creationResult.projectId, true);
         const threadId = await handleNewThread(creationResult.projectId).catch(() => null);
         if (!threadId) {
@@ -3209,8 +3070,6 @@ export default function Sidebar() {
     [currentProjectShortcutTargetId, latestUsableProjectId],
   );
 
-  // Warm model discovery before ChatView mounts so new-thread composers skip
-  // the "Loading models" skeleton when React Query already has a fresh cache hit.
   const prefetchModelsForProjectNewThread = useCallback(
     (projectId: ProjectId, options?: { includeDroid?: boolean; passive?: boolean }) => {
       const project = projects.find((candidate) => candidate.id === projectId);
@@ -3234,8 +3093,6 @@ export default function Sidebar() {
         projectCwd: project.cwd,
         draftWorktreePath: draftThread?.worktreePath ?? null,
         serverCwd,
-        // Match new-thread bootstrap: preserve existing drafts and apply project
-        // preferences only when creating a fresh one.
         envMode:
           draftThread?.envMode ??
           useProjectEnvironmentStore.getState().envModeByProjectId[projectId] ??
@@ -3262,8 +3119,7 @@ export default function Sidebar() {
     if (!primaryNewThreadTarget) {
       return;
     }
-    // Idle hover/focus must not spin Droid's expensive per-model ACP discovery;
-    // only explicit new-thread intent (the click path below) warms Droid.
+    // Idle hover or focus must not trigger Droid's expensive per-model ACP discovery; only the click path warms Droid.
     prefetchModelsForProjectNewThread(primaryNewThreadTarget.projectId, {
       passive: true,
     });
@@ -3306,8 +3162,7 @@ export default function Sidebar() {
       return;
     }
     const liveState = useStore.getState();
-    // Hydration can change between rendering this button and handling its click.
-    // Wait before warming models or treating an empty snapshot as no projects.
+    // Hydration can change between rendering this button and its click; wait before warming models or treating an empty snapshot as no projects.
     if (!liveState.threadsHydrated) {
       return;
     }
@@ -3341,8 +3196,6 @@ export default function Sidebar() {
       }
 
       const { provider, instanceId } = target;
-      // Codex and Claude Code chats are imported through the palette's project-import
-      // lookup (ImportChatPanel); this legacy route serves the other agents only.
       if (provider === "codex" || provider === "claudeAgent") {
         throw new Error("Codex and Claude Code chats are imported through project import.");
       }
@@ -3371,9 +3224,7 @@ export default function Sidebar() {
               }
             : null;
       if (!modelSelection && provider === "omp") {
-        // OMP has no static default model; the imported session's own last-used
-        // model wins server-side during import. The thread record still needs a
-        // catalog-valid placeholder selection.
+        // OMP has no static default model and the session's last-used one wins server-side, but the thread record needs a catalog-valid placeholder.
         const catalog = await queryClient
           .fetchQuery(
             providerModelsQueryOptions({
@@ -3546,9 +3397,7 @@ export default function Sidebar() {
         prewarmThreadDetailForIntent(threadId);
         return;
       }
-      // Short dwell guard: rapid mouse sweeps across the sidebar fire zero
-      // requests, while pausing briefly before clicking warms the cold thread
-      // before pointerDown even happens.
+      // Dwell guard so rapid mouse sweeps fire no requests while a brief pause before clicking warms the cold thread.
       hoverPrewarmTimerRef.current = setTimeout(() => {
         hoverPrewarmTimerRef.current = null;
         prewarmThreadDetailForActivation(threadId);
@@ -3574,10 +3423,6 @@ export default function Sidebar() {
     [cancelHoverPrewarm, prewarmThreadDetailForActivation, setOptimisticActiveThreadId],
   );
 
-  // Segment-switch counterpart of primeThreadActivation: hovering/clicking a
-  // segment resolves the thread the switch will land on and opens its detail
-  // subscription early, so the destination transcript is warm instead of popping
-  // in after a subscribe round-trip once the route has already swapped.
   const prewarmSidebarViewTarget = useCallback(
     (view: SidebarView) => {
       if (view !== "groups" && view !== "threads") {
@@ -3634,10 +3479,8 @@ export default function Sidebar() {
       const api = readNativeApi();
       if (!api) return;
       const projectCwd = projectCwdById.get(thread.projectId) ?? null;
-      // Only a thread without its own branch needs the root checkout's branch.
       const needsRootBranch = !thread.branch && projectCwd !== null;
-      // Promise chains rather than try/catch: React Compiler bails out on value
-      // blocks inside a try statement, and this file has a zero-bailout budget.
+      // Promise chains, not try/catch: React Compiler bails out on value blocks inside a try statement.
       await (
         needsRootBranch
           ? queryClient
@@ -3679,9 +3522,6 @@ export default function Sidebar() {
     [navigate, projectCwdById, queryClient, syncServerShellSnapshot, t],
   );
 
-  // Posts the "pick this thread up" user message to a group's coordinator once
-  // its coordinator thread exists (right after onboarding save, or immediately
-  // when moving a thread into a configured group).
   const postGroupPickupMessage = useCallback(
     async (coordinatorThreadId: ThreadId, text: string): Promise<boolean> => {
       return postGroupPickup(
@@ -3939,8 +3779,6 @@ export default function Sidebar() {
         envMode: thread.envMode,
         worktreePath: thread.worktreePath,
       });
-      // Group actions only make sense for threads in ordinary (non-group)
-      // projects; group threads, workers included, already belong to a group.
       const canUseHubActions =
         GROUPS_ON &&
         !mayBelongToGroup({
@@ -3954,8 +3792,6 @@ export default function Sidebar() {
           membersLoaded,
         }) &&
         !thread.parentThreadId;
-      // Paused and archived groups can't run a coordinator turn, so they
-      // aren't move targets — the server refuses the turn either way.
       const eligibleGroups = canUseHubActions
         ? withoutMateHubs(projects, mateProjectIds).filter((project) => {
             const summary = summaryFor(project.id);
@@ -4089,9 +3925,7 @@ export default function Sidebar() {
             : []),
           ...extraItems,
           ...hubItems,
-          // Subagent threads are archived and restored through their parent
-          // (thread.archive cascades); archiving one alone would strand it with
-          // no sidebar or Archived-panel row to restore it from.
+          // Subagent threads archive and restore through their parent (thread.archive cascades); archiving one alone strands it with no restore row.
           ...(thread.parentThreadId
             ? []
             : [
@@ -4238,19 +4072,14 @@ export default function Sidebar() {
         const cdCommand = `cd ${quotePosixShellArgument(threadWorkspacePath)}\r`;
         try {
           if (shouldCreateNewTerminal) {
-            // A brand new PTY needs an explicit cwd so that the shell's first
-            // prompt already shows the workspace path. The follow-up `cd` write
-            // makes the navigation visible in the scrollback (it's effectively
-            // a no-op since the shell is already there, but it matches the
-            // user-typed-it experience).
+            // A new PTY needs an explicit cwd so the first prompt shows the path; the follow-up cd write makes the navigation visible in scrollback.
             await api.terminal.open({
               threadId,
               terminalId: targetTerminalId,
               cwd: threadWorkspacePath,
             });
           }
-          // Existing PTYs keep their launch cwd/env on reattach; writing `cd`
-          // navigates in place without replacing shell state.
+          // Existing PTYs keep their launch cwd and env on reattach, so writing cd navigates in place without replacing shell state.
           await api.terminal.write({
             threadId,
             terminalId: targetTerminalId,
@@ -4258,8 +4087,6 @@ export default function Sidebar() {
             onlyIfIdle: true,
           });
         } catch (error) {
-          // Open may already have created a PTY, even if navigation or its
-          // acknowledgement failed. Keep its identity available for reattach.
           terminalStore.setTerminalPresentationMode(threadId, previousPresentationMode);
           terminalStore.setTerminalOpen(threadId, previousTerminalOpen);
           if (previousActiveTerminalId) {
@@ -4383,9 +4210,7 @@ export default function Sidebar() {
       }
 
       if (clicked === "archive") {
-        // Subagent threads follow their parent's archive cascade. Archiving one
-        // directly would strand it, and archiving it after its parent in this
-        // loop would fail the not-archived invariant.
+        // Subagent threads follow their parent's archive cascade; archiving one directly would strand it or fail the not-archived invariant.
         const archiveIds = ids.filter(
           (id) => (getThreadFromState(useStore.getState(), id)?.parentThreadId ?? null) === null,
         );
@@ -4503,7 +4328,6 @@ export default function Sidebar() {
     splitViewsById,
     terminalStateByThreadId,
   });
-  // Capture at activation, after selection modifiers and before the route changes layout.
   const activateThreadRow = useCallback(
     (threadId: ThreadId, row: HTMLElement) => {
       const viewport = row.closest<HTMLElement>('[data-slot="scroll-area-viewport"]');
@@ -4521,8 +4345,6 @@ export default function Sidebar() {
     },
     [activateThreadFromSidebarIntent, routeThreadId],
   );
-  // PR chip on a thread row behaves like a link: a plain click opens the PR in the thread's
-  // right dock, while cmd/ctrl/middle-click (or a non-GitHub URL) opens it on GitHub.
   const openThreadPullRequest = useCallback(
     (
       event: MouseEvent<HTMLElement>,
@@ -4598,8 +4420,6 @@ export default function Sidebar() {
         value.source === "local"
           ? findWorkspaceRootMatch(projects, value.workspaceRoot, (project) => project.cwd)
           : null;
-      // Reopening an existing project must follow the Space where that project
-      // actually lives. New projects use the destination selected in the dialog.
       const destinationSpaceId = existingProject
         ? (existingProject.spaceId ?? null)
         : value.spaceId;
@@ -4636,9 +4456,7 @@ export default function Sidebar() {
               signal: options.signal,
               provision: () =>
                 api.projects.provisionFromGitHub(request, { signal: options.signal }),
-              // Cancellation can race the server's project.create commit. If that
-              // commit won, recover the durable project and report success instead
-              // of telling the user a registered project was cancelled.
+              // Cancellation can race the server's project.create commit; if that commit won, recover the project and report success.
               recoverCommittedProject: async () => {
                 const { project, snapshot } = await recoverGitHubProjectRegistration(
                   request.projectId,
@@ -4672,14 +4490,10 @@ export default function Sidebar() {
         }
       };
 
-      // Keep the compiler-sensitive try block free of value/throw statements.
-      // Land on the destination space before creating so the sidebar follows the
-      // new project's thread instead of bouncing back to the previous space.
+      // Keep the compiler-sensitive try block free of value and throw statements.
       try {
         await runCreateProject();
       } catch (error) {
-        // Project creation is one UI transaction: a failed command must not
-        // strand the sidebar in a Space unrelated to the current route.
         handleSelectSpaceForIncomingProject(previousSpaceId);
         throw error;
       }
@@ -4793,7 +4607,7 @@ export default function Sidebar() {
       );
       if (!confirmed) return;
 
-      // Nested: React Compiler cannot lower a value block (`?.`, `??`, ternary) inside a `try`.
+      // Nested because React Compiler cannot lower a value block (optional chaining, nullish, ternary) inside a try.
       const runRemoveProject = async () => {
         // `project.delete` refuses non-empty folders, so `Remove` clears threads first.
         const deletionResult = await deleteProjectThreads(projectId, {
@@ -4923,8 +4737,6 @@ export default function Sidebar() {
 
   const [isCustomizingNav, setIsCustomizingNav] = useState(false);
   const railSlot = useAppRailSlot();
-  // Phones have no shell slot: the rail rides inside the sidebar sheet, so its own wrapper
-  // anchors the editor there.
   const [mobileRailElement, setMobileRailElement] = useState<HTMLDivElement | null>(null);
   const railCustomizeAnchor = railSlot ?? mobileRailElement;
   const [navCustomizeMenuPosition, setNavCustomizeMenuPosition] = useState<{
@@ -4989,7 +4801,6 @@ export default function Sidebar() {
         active: isOnPullRequests,
         badge: pullRequestsReviewBadge,
         onClick: () => {
-          // No search: the inbox reopens with the filters the user last chose.
           void navigate({ to: "/pull-requests" });
         },
       },
@@ -5042,8 +4853,7 @@ export default function Sidebar() {
     () => groupSidebarThreadsByProjectId(displaySidebarTreeThreads),
     [displaySidebarTreeThreads],
   );
-  // Rows hold still while the pointer is over the list, so opening an unread
-  // chat or a chat starting work never moves the row the user is about to click.
+  // Rows hold still while the pointer is over the list so an unread chat or one starting work never moves the row about to be clicked.
   const [sidebarContentElement, setSidebarContentElement] = useState<HTMLDivElement | null>(null);
   const isPointerOverSidebarContent = useIsPointerWithin(sidebarContentElement);
   const sidebarThreadAttentionFirst = appSettings.sidebarThreadAttentionFirst;
@@ -5097,8 +4907,6 @@ export default function Sidebar() {
         readonly additionalFolders: ReadonlyArray<string>;
       },
     ) => {
-      // Folders are server state: save them first so a refused edit keeps the dialog open
-      // with nothing applied.
       const nextFolders = next.additionalFolders;
       if (nextFolders !== undefined && !deepEqualJson(nextFolders, previous.additionalFolders)) {
         const api = readNativeApi();
@@ -5291,7 +5099,6 @@ export default function Sidebar() {
       );
       if (rootId) selected.set(environmentId, rootId);
     } else if (routeActiveSidebarThreadId) {
-      // Row layout follows the route, not the pointer-down optimistic id (see above).
       selected.set(localEnvironmentId, routeActiveSidebarThreadId);
     }
     return selected;
@@ -5362,7 +5169,6 @@ export default function Sidebar() {
       }),
     [visibleChatPreviewEntries, activeChatPreviewEntryId, chatPaging.previewLimit],
   );
-  // Active-family reveal can exceed the page cap; only offer more for genuinely hidden rows.
   const canShowMoreChatThreads =
     chatPaging.canShowMore && renderedChatEntries.length < visibleChatPreviewEntries.length;
   const canShowLessChatThreads = chatPaging.canShowLess;
@@ -5470,7 +5276,6 @@ export default function Sidebar() {
       ),
     [chatWorkspaceRoot, groupsWorkspaceRoot, homeDir, sortedProjects, studioWorkspaceRoot],
   );
-  // Hidden subagents still contribute approval/running status to their project and Space.
   const statusThreadsByProjectId = useMemo(() => {
     const snoozedIds = collectSnoozedThreadIds(displaySidebarThreads);
     return groupSidebarThreadsByProjectId(
@@ -5539,8 +5344,6 @@ export default function Sidebar() {
     () => orderPinnedProjectsForSidebar(standardProjectsBase, pinnedProjectIds),
     [pinnedProjectIds, standardProjectsBase],
   );
-  // Local rows get their threads from standardProjectSidebarDataById. Only recency sorting
-  // needs history during the merge, so manual order stays stable through thread updates.
   const projectSortThreads =
     appSettings.sidebarProjectSortOrder === "manual" ? null : sidebarThreads;
   const workspaceProjects = useMemo(
@@ -5716,9 +5519,6 @@ export default function Sidebar() {
   const groupProjectSidebarDataById = useMemo<
     ReadonlyMap<ProjectId, SidebarDerivedProjectData>
   >(() => {
-    // Off-Groups this map is unused (surfaceProjectSidebarDataById picks the
-    // standard one), so skip the derivation instead of recomputing it on every
-    // Projects-side store change.
     if (!isOnGroups) {
       return EMPTY_PROJECT_SIDEBAR_DATA;
     }
@@ -5761,9 +5561,6 @@ export default function Sidebar() {
       ),
     [workspaceProjects, collapsedWorkspaceProjectKeys, projectById],
   );
-  // Rail layout Spaces panel: every ordinary project grouped by Space (level 1), and the
-  // drill-in project's rows (level 2). The drill-in always lists the project's threads,
-  // whatever its folder state in the Home tree, so it derives as expanded.
   const railSpacesSections = useMemo(
     () =>
       buildRailSpacesSections(
@@ -5832,8 +5629,6 @@ export default function Sidebar() {
   ]);
   const railSpacesPagedProjectId = railSpacesProject?.id ?? null;
 
-  // Reset per-project preview paging when a folder closes so reopening starts at five rows again.
-  // The Spaces drill-in shows its project as open whatever the tree says, so its paging stays.
   useEffect(() => {
     const settle = window.setTimeout(() => {
       setThreadListExtraPagesByProjectCwd((current) =>
@@ -5969,7 +5764,6 @@ export default function Sidebar() {
                       entry.session.host.executionScope.environmentId,
                     ),
                     extraPages: workspaceProjectExtraPages.get(entry.key) ?? 0,
-                    // The Spaces panel has no separate Pinned section.
                     includePinned: showRailSpacesPanel,
                   }),
                 ] as const,
@@ -5993,7 +5787,6 @@ export default function Sidebar() {
       { threadId: ThreadId; session: WorkspaceThreadEntry["session"] }
     >();
     const add = (threadId: ThreadId, session: WorkspaceThreadEntry["session"]) => {
-      // Cached disconnected rows stay visible, but shortcuts must never activate them.
       if (session && (session.error || session.summary?.state !== "open" || !session.navigation))
         return;
       rows.set(
@@ -6119,7 +5912,6 @@ export default function Sidebar() {
     },
     [visibleWorkspaceThreads, activateThreadFromSidebarIntent],
   );
-  // Only local IDs enter local detail subscriptions and git/PR queries.
   const visibleSidebarThreadIds = useMemo(
     () =>
       [...visibleWorkspaceThreads.values()]
@@ -6127,13 +5919,10 @@ export default function Sidebar() {
         .map((entry) => entry.threadId),
     [visibleWorkspaceThreads],
   );
-  // The workspace list already includes the current chat page and any revealed active row.
-  // Range selection keeps the full history, but hidden chats must not start git polling.
   const visibleSidebarThreads = useMemo(
     () => visibleSidebarThreadIds.flatMap((id) => sidebarThreadSummaryById[id] ?? []),
     [sidebarThreadSummaryById, visibleSidebarThreadIds],
   );
-  // PR badges only render on visible rows, so keep git/PR query setup off hidden project history.
   const prByThreadId = useThreadPullRequests({
     threads: visibleSidebarThreads,
     projectCwdById,
@@ -6177,8 +5966,6 @@ export default function Sidebar() {
   const visibleThreadJumpLabelByKey = showThreadJumpHints
     ? threadJumpLabelByThreadId
     : EMPTY_THREAD_JUMP_LABELS;
-  // Only the numbered shortcuts have labels. Resolve those keys instead of walking
-  // the full activity history, including on every update with hints hidden.
   const visibleThreadJumpLabelByThreadId = useMemo(() => {
     const labels = new Map<ThreadId, string>();
     for (const [key, label] of visibleThreadJumpLabelByKey) {
@@ -6209,9 +5996,7 @@ export default function Sidebar() {
       visibleThreadIds: visibleSidebarThreadIds,
       activeThreadId: activeSidebarThreadId,
     });
-    // Retaining a thread without cached detail would open a full-history
-    // snapshot stream speculatively; only cursor-resumable threads are cheap
-    // enough to keep warm from scroll position alone.
+    // Retaining a thread without cached detail opens a full-history snapshot stream; only cursor-resumable threads are cheap to keep warm.
     const releaseCallbacks = threadIdsToPrewarm
       .filter((threadId) => hasThreadDetailResumeCursor(threadId))
       .map((threadId) => retainThreadDetailSubscription(threadId));
@@ -6274,8 +6059,6 @@ export default function Sidebar() {
     timestampToneClassName?: string;
     hoverActions: ReactNode;
   }) {
-    // The jump shortcut owns the slot while it is visible; otherwise the shared
-    // rule decides which status glyph shows here.
     const trailingStatus = resolveThreadStatusTrailingIndicator({
       status: input.threadStatus,
       slotOccupied: Boolean(input.threadJumpLabel),
@@ -6295,9 +6078,6 @@ export default function Sidebar() {
           />
         ) : null}
         {trailingStatus ? (
-          // The relative time now lives in the row hover card, so the trailing
-          // slot only carries the live status/loader glyph; when idle it
-          // collapses and the hover action icons sit flush at the end.
           <span
             title={trailingStatus.label}
             className={threadRowStatusSlotClassName(input.timestampToneClassName)}
@@ -6315,9 +6095,6 @@ export default function Sidebar() {
     );
   }
 
-  // Section header (label + hover-revealed toolbar) shared by the Threads and Groups surfaces,
-  // so spacing/typography stay in lockstep; only the label and toolbar contents vary.
-  // Identical "Pinned" header + rows block shared by the Threads and Groups surfaces.
   function renderPinnedThreadsSection() {
     if (visiblePinnedEntries.length === 0 && remotePinnedThreads.length === 0) {
       return null;
@@ -6384,15 +6161,12 @@ export default function Sidebar() {
     );
   }
 
-  // Shared rich hover card for thread/chat rows. Worktree metadata is resolved
-  // once here so pinned and nested rows stay visually and semantically identical.
   function renderThreadHoverCardPopup(
     thread: SidebarThreadSummary,
     hoverAnchorId: string,
     isActive: boolean,
   ) {
-    // Activity lists chats from connected computers too; they carry the host's
-    // project, status and name instead of this computer's.
+    // Activity lists chats from connected computers too; they carry the host's project, status and name.
     const remote = externalActivityRows.get(thread.id);
     const hoverProject = activityProjectById.get(thread.projectId) ?? null;
     const hoverMetadata = resolveThreadHoverCardMetadata({
@@ -6406,9 +6180,7 @@ export default function Sidebar() {
     return (
       <TooltipPopup
         {...SIDEBAR_HOVER_CARD_POPUP_PROPS}
-        // Zero the viewport's px-2 py-1 inset so the card's own padding matches
-        // the project PreviewCard (which has no viewport). The var also drives
-        // the viewport width calc, so setting it to 0 keeps the content full-width.
+        // Zero the viewport inset to match the project PreviewCard; the var also drives the viewport width calc.
         viewportClassName="[--viewport-inline-padding:0px] py-0"
         anchor={createThreadHoverCardAnchor(hoverAnchorId)}
         className={cn(SIDEBAR_HOVER_CARD_SURFACE_CLASS_NAME, "whitespace-normal leading-tight")}
@@ -6422,7 +6194,6 @@ export default function Sidebar() {
             formatLocale,
           )}
           projectName={hoverMetadata.projectName}
-          // A remote path means nothing here: keep the plain folder glyph.
           projectCwd={remote ? null : hoverMetadata.projectCwd}
           projectAppearance={hoverProject?.appearance ?? null}
           sourceProjectName={hoverMetadata.sourceProjectName}
@@ -6450,9 +6221,6 @@ export default function Sidebar() {
     );
   }
 
-  // Interactive hover card for project/folder rows: name + pin toggle, chat
-  // count, path, and an "Edit project" action. Rendered inside a PreviewCard so
-  // its controls stay reachable when the pointer moves into the card.
   function renderProjectHoverCardPopup(
     project: (typeof sortedProjects)[number],
     chatCount: number,
@@ -6587,14 +6355,12 @@ export default function Sidebar() {
               terminalCount={terminalCount}
               isActive={isActive}
               variant="pinned"
-              // Pinned rows have no slot before the glyph; the child-count chip takes its place.
               hideLeadingGlyph={childCount > 0}
               pendingStatusColorClass={
                 threadStatus?.label === "Pending Approval" ? threadStatus.colorClass : null
               }
               suffix={
                 projectLabel ? (
-                  // While shortcut hints show, the project name yields width before the title.
                   <span
                     className={cn(
                       "min-w-0 max-w-[40%] truncate text-right text-ui-meta text-[var(--color-text-foreground-tertiary)]",
@@ -6627,18 +6393,11 @@ export default function Sidebar() {
     );
   }
 
-  // One parent's stem, drawn in pieces on the rows it passes: it starts under the parent's
-  // glyph, runs past every descendant, and hooks into the last child's glyph. Ancestors'
-  // stems continue past this row while their path still has later siblings.
-
-  // Fold/unfold chip for a parent's agent-created children, in the empty slot before the
-  // glyph. Folded, it takes the tint of the most urgent descendant it hides.
   function renderChildThreadsChip(input: {
     threadId: ThreadId;
     count: number;
     collapsed: boolean;
     glyphLeftPx: number;
-    /** Pinned rows have no slot before the glyph, so the chip is centred over it instead. */
     overlaysGlyph: boolean;
   }) {
     const tone = input.collapsed
@@ -6667,9 +6426,6 @@ export default function Sidebar() {
   function renderThreadRow(
     thread: SidebarThreadSummary,
     orderedProjectThreadIds: readonly ThreadId[],
-    // Chat rows sit directly under the "Chats" header (no project nesting), so
-    // their top-level rows align flush like pinned rows instead of the indented
-    // column used for project-nested threads.
     topLevel = false,
     projectContextLabel?: string,
     nesting?: Pick<
@@ -6863,8 +6619,6 @@ export default function Sidebar() {
           onClick={(event) => {
             event.preventDefault();
             event.stopPropagation();
-            // Opens the in-app inbox scoped to this project for this visit (the URL
-            // override leaves the saved project filter alone) instead of leaving for GitHub.
             void navigate({ to: "/pull-requests", search: { projectId: project.id } });
           }}
         />
@@ -6968,9 +6722,6 @@ export default function Sidebar() {
     );
   }
 
-  // A project reads as "running" when Synara tracks a run for it or when a local server
-  // (possibly started outside Synara) is attributed by cwd. Shared by the tree's project
-  // header and the rail layout's Spaces rows.
   function isSidebarProjectRunning(projectId: ProjectId): boolean {
     return (
       (projectRunsByProjectId[projectId] ?? null) !== null ||
@@ -6993,15 +6744,9 @@ export default function Sidebar() {
       : sidebarHoverRevealHideClassName("project-header");
     const isProjectRunning = isSidebarProjectRunning(project.id);
     const collapsedProjectStatus = project.expanded ? null : projectStatus;
-    // The "open dev server" affordance now lives in the project context menu, so
-    // the hover toolbar always reserves space for the three thread actions. The
-    // reserve lives on the *name* container (not the button) so only the truncating
-    // name yields to the overlay toolbar; the trailing run dot stays put and fades
-    // in place instead of sliding left. Focus is read from the group because the
-    // name container itself is not focusable — the row's button is.
+    // The reserve sits on the name container, not the button, so only the truncating name yields; focus is read from the group.
     const projectToolbarReserveClassName =
       "group-hover/project-header:pr-[4.75rem] project-header-focus:pr-[4.75rem]";
-    // Configured display name only — folder identity lives in the hover card (#1000).
     const projectRowLabel = resolveSidebarProjectRowLabel(project);
 
     return (
@@ -7028,9 +6773,7 @@ export default function Sidebar() {
               {...(isManualProjectSorting && dragHandleProps ? dragHandleProps.listeners : {})}
               {...(!isManualProjectSorting && spaces.length > 0
                 ? {
-                    // Native drag-to-file: drop the row on a space tab to move the
-                    // project. Manual sort mode is excluded because dnd-kit owns the
-                    // drag gesture there for reordering.
+                    // Manual sort mode is excluded because dnd-kit owns the drag gesture there for reordering.
                     draggable: true,
                     onDragStart: (event: ReactDragEvent<HTMLButtonElement>) => {
                       event.dataTransfer.effectAllowed = "move";
@@ -7246,8 +6989,6 @@ export default function Sidebar() {
     );
   }
 
-  // Rail layout Spaces panel: level 1 lists every Space with its projects; level 2 is one
-  // project's threads, opened from level 1 without leaving the current route.
   function renderRailSpacesPanel() {
     if (railSpacesProject && railSpacesProjectSidebarData) {
       return (
@@ -7379,9 +7120,7 @@ export default function Sidebar() {
     };
   }, [clearSelection, selectedThreadIds.size]);
 
-  // Reads the latest threads at key time without re-subscribing the shortcut listener on
-  // every thread update. Same threads and tiers as the bell's dot, so the chord goes where
-  // the dot points.
+  // Reads the latest threads at key time so the shortcut listener is not re-subscribed on every thread update.
   const openNextThreadNeedingAttention = useEffectEvent(() => {
     const nextThreadId = findNextThreadNeedingAttention(
       visibleNonGroupSidebarThreads,
@@ -7651,9 +7390,6 @@ export default function Sidebar() {
     };
   }, []);
 
-  // Single entry point for update error toasts. Attaches the manual-download
-  // fallback (copy link + "Download manually") whenever a release URL is known,
-  // and dedupes by error signature so the same failure is not toasted twice.
   const surfaceDesktopUpdateError = useCallback(
     (input: { title: string; description: string; state: DesktopUpdateState | null }) => {
       const signature = getDesktopUpdateErrorSignature(input.state) ?? `adhoc:${input.description}`;
@@ -7689,14 +7425,9 @@ export default function Sidebar() {
     [t],
   );
 
-  // The install watchdog (and any background-pushed failure) flips the update
-  // state to a download/install error without going through a click handler, so
-  // the fallback must also be surfaced reactively here. Dedup keeps it from
-  // doubling up with the click-handler toast for user-initiated failures.
+  // The install watchdog and background failures flip update state without a click handler, so surface the fallback here; dedup avoids doubles.
   useEffect(() => {
     if (!getDesktopUpdateErrorSignature(desktopUpdateState)) {
-      // Returning to any non-error state (new download, success, up-to-date)
-      // clears the dedup key so the next distinct failure notifies again.
       lastDesktopUpdateErrorToastSignatureRef.current = null;
       return;
     }
@@ -7714,8 +7445,7 @@ export default function Sidebar() {
     });
   }, [desktopUpdateState, surfaceDesktopUpdateError, t]);
 
-  // Install failures deliberately preserve "downloaded" so the same artifact
-  // can be retried. Watch the error as well as the status to release the latch.
+  // Install failures deliberately keep "downloaded" so the artifact can be retried; watch the error too to release the latch.
   useEffect(() => {
     if (
       desktopUpdateState?.status !== "downloaded" ||
@@ -7748,7 +7478,6 @@ export default function Sidebar() {
         localName: project.localName,
         appearance: project.appearance ?? null,
         cwd: project.cwd,
-        // Containers (Chats, Groups) are reachable from every Space, so they search as "Global".
         spaceName: isOrdinarySpaceProject(project, {
           homeDir,
           chatWorkspaceRoot,
@@ -7835,16 +7564,13 @@ export default function Sidebar() {
         keywords: ["usage", "limits", "credits", "quota", "providers"],
         shortcutLabel: usageSettingsShortcutLabel,
       },
-      // Space jumps ride the palette so keyboard users can reach any space by name
-      // without learning the previous/next-space chords.
       ...(spaces.length > 0
         ? [
             {
               id: "switch-space-void",
               label: t("workspace:switchTo", { value0: voidSpace.name }),
               description: t("workspace:jumpToUnassignedProjects"),
-              // "void" stays a keyword after a rename: it is what the palette answered to
-              // before, and it is still the only word for this group in the docs.
+              // "void" stays a keyword after a rename: the palette answered to it before and the docs still use it.
               keywords: ["space", "switch", "void", "unassigned", voidSpace.name],
               requiresQuery: true,
               run: () => handleSelectSpace(null),
@@ -8061,8 +7787,7 @@ export default function Sidebar() {
     t,
   ]);
 
-  // Both handlers step from the *effective* (clamped) page count reported by the derived
-  // project data, so stale/oversized stored paging self-heals on the very next click.
+  // Both handlers step from the effective clamped page count, so stale oversized stored paging self-heals on the next click.
   const setThreadListExtraPagesForProject = useCallback(
     (projectCwd: string, nextExtraPages: number) => {
       const cwdKey = normalizeSidebarProjectThreadListCwd(projectCwd);
@@ -8128,14 +7853,12 @@ export default function Sidebar() {
     onOpenFeedback: () => openFeedbackDialog(),
     onCustomizeSidebar: null,
   };
-  // A pinned Space or project stands for what the panel shows, so Home/Spaces step back.
   const activeRailShortcutKey = resolveActiveRailShortcutKey({
     activeItem: railActiveItem,
     activeSpaceId,
     spacesProjectId: railSpacesProjectId,
     shortcuts: railShortcuts,
   });
-  // Groups sits in the "…" menu and, when the user adds it from Customize, in the rail too.
   // The rail item keeps its stored id "studio" so saved rail orders stay valid.
   const openRailStudio = groupsSectionVisible
     ? () => {
@@ -8143,11 +7866,8 @@ export default function Sidebar() {
         handleSidebarViewChange("groups");
       }
     : null;
-  // Where Tasks takes Kanban's slot it also stands for the board it switches to, so the
-  // Kanban route selects (and keeps visible, even if hidden) the Tasks item.
   const railSlotActiveItem =
     tasksSurfaceEnabled && railActiveItem === "kanban" ? "tasks" : railActiveItem;
-  // The rail's top items, in the user's Customize order (hidden ones drop out unless active).
   const railItemOrder = resolveTasksSurfaceSlot(
     normalizeRailItemOrder(appSettings.railItemOrder),
     tasksSurfaceEnabled,
@@ -8167,12 +7887,8 @@ export default function Sidebar() {
         badge: null,
         active: railActiveItem === id && activeRailShortcutKey === null,
         onSelect: () => {
-          // Home is the threads panel, so it keeps the Activity view the user chose;
-          // only the Spaces drill-in replaces it.
           if (id === "spaces") setActivityViewEnabledSmoothly(false);
           selectRailPanelItem(id);
-          // Projects live next to the threads only: from another section, Home and
-          // Spaces go back to the thread view instead of opening over that section.
           if (!isOnThreadsSection) handleSidebarViewChange("threads");
         },
       };
@@ -8298,8 +8014,6 @@ export default function Sidebar() {
           onSelect: () => {
             setActivityViewEnabledSmoothly(false);
             selectRailPanelItem("home");
-            // Switching Space already lands on its last thread; the same Space only needs
-            // the thread view back when another section is open.
             if (shortcut.spaceId !== activeSpaceId) handleSelectSpace(shortcut.spaceId);
             else if (!isOnThreadsSection) handleSidebarViewChange("threads");
           },
@@ -8342,12 +8056,9 @@ export default function Sidebar() {
       }
       onOpenStudio={openRailStudio}
       onCustomize={() => setIsCustomizingNav(true)}
-      // "…" stands for Groups while it is open, unless Groups has its own rail button.
       active={railActiveItem === "studio" && !railVisibleItemIds.includes("studio")}
     />
   );
-  // Customize rows: the rail popover lists the rail's own items (Groups only while its
-  // section is enabled, Inbox only where it ships), then its Space/project shortcuts.
   const railCustomizeItems: SidebarCustomizeItem[] = railItemOrder
     .filter((id) => isRailItemAvailable(id, railAvailability))
     .map((id) => ({
@@ -8358,8 +8069,6 @@ export default function Sidebar() {
       locked: !railItemCanHide(id),
     }));
   const handleRailItemReorder = (activeId: string, overId: string) => {
-    // Same rule as the nav: an unshipped item (Inbox on Stable) stays out of the saved order.
-    // Groups keeps its slot, since it is only switched off, not missing from the build.
     const order = railItemOrder.filter((id) => id !== "inbox" || inboxAvailable);
     const fromIndex = order.indexOf(activeId as RailOrderableItemId);
     const toIndex = order.indexOf(overId as RailOrderableItemId);
@@ -8388,8 +8097,6 @@ export default function Sidebar() {
     if (visible) return;
     updateSettings({ railShortcuts: toggleRailShortcutKey(appSettings.railShortcuts, key) });
   };
-  // The rail owns the route destinations, so the panel keeps only "New thread": always
-  // there, since the rail's Customize has no New thread row to bring it back.
   const panelSidebarNavIds: readonly SidebarNavItemId[] = ["newThread"];
   const sidebarSurfaceKey = showRailSpacesPanel
     ? `spaces:${railSpacesProject?.id ?? ""}`
@@ -8412,9 +8119,7 @@ export default function Sidebar() {
         hasThread: () =>
           useStore.getState().sidebarThreadSummaryById[coordinatorThreadId] !== undefined,
         subscribe: (listener) => useStore.subscribe(listener),
-        // The sidebar intent path resolves against the summary map captured at
-        // render time; a thread created by this dialog hydrates later, so wait
-        // for its row and then open it directly.
+        // The intent path resolves against the summary map captured at render; a thread this dialog creates hydrates later, so wait for its row.
         activate: () => {
           prewarmThreadDetailForIntent(coordinatorThreadId);
           setOptimisticActiveThreadId(coordinatorThreadId);
@@ -8543,9 +8248,6 @@ export default function Sidebar() {
           </PopoverPopup>
         </Popover>
       ) : null}
-      {/* Phones show the sidebar as a sheet over the shell, so the rail rides inside it,
-          beside the panel. On desktop both wrappers vanish (`contents`) and the rail is
-          portaled into the shell instead. */}
       <div className={isMobile ? "flex min-h-0 flex-1" : "contents"}>
         {isMobile ? (
           <div ref={setMobileRailElement} className="flex shrink-0">
@@ -8555,8 +8257,6 @@ export default function Sidebar() {
         <div className={isMobile ? "flex min-h-0 min-w-0 flex-1 flex-col" : "contents"}>
           <SidebarContent
             ref={setSidebarContentElement}
-            // SynMate's panel scrolls its own mate list and keeps its Connectors row at its foot,
-            // so it needs the panel's full height rather than growing inside the outer scroll.
             className={cn("gap-0 font-system-ui", showRailMatesPanel && "h-full")}
           >
             {showArm64IntelBuildWarning && arm64IntelBuildWarningDescription ? (
@@ -8586,7 +8286,6 @@ export default function Sidebar() {
             ) : null}
             {isOnSettings ? (
               <SidebarGroup className="p-0">
-                {/* The rail is the way back, so the panel opens on its title like every section. */}
                 <SidebarPanelTitle title={t("workspace:toast_settings")} />
                 <SettingsSidebarNav
                   activeSection={activeSettingsSection}
@@ -8616,12 +8315,7 @@ export default function Sidebar() {
               <MatesSidebar />
             ) : (
               <>
-                <div
-                  // The panel has no header above it, so the title row gets breathing room from
-                  // the panel's top edge. pt-1.5 puts the title's cap height as far from the top
-                  // edge as its first letter is from the side.
-                  className="flex items-center gap-1 pt-1.5 pb-1 pr-2.5 pl-1.5"
-                >
+                <div className="flex items-center gap-1 pt-1.5 pb-1 pr-2.5 pl-1.5">
                   <SidebarSurfacePicker
                     views={["threads", ...(groupsSectionVisible ? (["groups"] as const) : [])]}
                     activeView={isOnGroups ? "groups" : "threads"}
@@ -8654,8 +8348,6 @@ export default function Sidebar() {
                     ) : null}
                   </div>
                 </div>
-                {/* The keyed content remounts with a short enter animation while the picker
-                stays mounted so its thumb can glide between Projects and Groups. */}
                 <div key={sidebarSurfaceKey} className="sidebar-surface-enter">
                   {!isOnGroups ? (
                     <SidebarGroup
@@ -8900,8 +8592,6 @@ export default function Sidebar() {
               </SidebarGroup>
             ) : null}
             {showProjectTree && chatsSectionVisible ? (
-              // sidebar-surface-enter: mounts on the Groups -> Projects switch, so it
-              // animates in step with the keyed surface wrapper above.
               <SidebarGroup className="sidebar-surface-enter px-1.5 pt-1 pb-2">
                 <div className="group/collapsible">
                   <div className="group/project-header relative">
@@ -9409,7 +9099,6 @@ export default function Sidebar() {
         </DialogPopup>
       </Dialog>
 
-      {/* Mounted from the first open on, so closing keeps the dialog's exit transition. */}
       {snoozeDialogThreadId !== null || snoozeDialogMounted ? (
         <Suspense fallback={null}>
           <LazySnoozeUntilDialog
@@ -9595,8 +9284,7 @@ export default function Sidebar() {
   );
 }
 
-// Message text projections keyed by the thread's message array, which the
-// store keeps reference-stable while that thread's messages are unchanged.
+// Keyed by the thread's message array, which the store keeps reference-stable while that thread's messages are unchanged.
 const searchPaletteMessagesByThreadMessages = new WeakMap<
   Thread["messages"],
   SidebarSearchThread["messages"]
@@ -9655,8 +9343,6 @@ function SidebarSearchPaletteController(props: {
     [props.projects, remoteSearch.projects],
   );
   const selectAllThreads = useMemo(() => createAllThreadsSelector(), []);
-  // Search keeps automation-run threads as an intent-driven escape hatch, while
-  // structurally nested side chats stay out of standalone thread results.
   const selectSidebarDisplayThreads = useMemo(
     () => createSidebarDisplayThreadsSelector({ includeSnoozed: true }),
     [],
@@ -9676,10 +9362,7 @@ function SidebarSearchPaletteController(props: {
     importCandidates,
     importProviderCapabilityQueries.map((query) => query.data),
   ).filter((target) => isBetaFeatureOn(target.provider));
-  // `threads` is rebuilt on every streamed store flush, so this projection is
-  // cheap by construction (message text is cached per thread-messages array
-  // below) and its result keeps the previous identity while nothing the
-  // palette shows has changed, sparing the palette a full rescore per token.
+  // Threads rebuild on every streamed flush; the result keeps its identity while nothing shown changes, sparing a palette rescore per token.
   const rebuiltSearchPaletteThreads = useMemo<SidebarSearchThread[]>(() => {
     const threadById = new Map(threads.map((thread) => [thread.id, thread] as const));
     const searchProjectById = new Map(

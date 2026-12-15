@@ -1,7 +1,6 @@
 export interface MatchSegment {
   text: string;
   matched: boolean;
-  /** Offset of this run inside the original text; doubles as a stable render key. */
   start: number;
 }
 
@@ -19,7 +18,6 @@ function findSubsequenceIndices(haystack: string, needle: string): number[] | nu
   return needleIndex === needle.length ? indices : null;
 }
 
-/** Collapse matched indices into runs so adjacent hits render as one emphasised span. */
 function segmentsFromIndices(text: string, indices: number[]): MatchSegment[] {
   const segments: MatchSegment[] = [];
   let cursor = 0;
@@ -48,17 +46,12 @@ function segmentsFromIndices(text: string, indices: number[]): MatchSegment[] {
   return segments;
 }
 
-/**
- * Returns the matched/unmatched runs of `text` for `query`, or null when the query
- * does not occur in the text at all (the caller then renders the label unemphasised).
- */
 export function buildMatchSegments(text: string, query: string): MatchSegment[] | null {
   const normalizedQuery = query.trim().toLowerCase();
   if (normalizedQuery.length === 0 || text.length === 0) return null;
 
   const normalizedText = text.toLowerCase();
-  // A few code points change length when lowercased (e.g. "İ"), which would desync
-  // the indices from the original string. Rare enough to simply skip emphasis.
+  // Some code points change length when lowercased (such as "İ"), desyncing indices from the original string; skip emphasis.
   if (normalizedText.length !== text.length) return null;
 
   const contiguousStart = normalizedText.indexOf(normalizedQuery);

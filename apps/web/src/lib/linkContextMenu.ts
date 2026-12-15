@@ -35,10 +35,8 @@ export function parseGitHubItemUrl(url: string | null | undefined): GitHubItemUr
   };
 }
 
-/** Provided by the chat view; absent on surfaces without an in-app browser or PR pane. */
 export const ChatLinkActionsContext = createContext<ChatLinkActions | null>(null);
 
-/** The built-in review opener for `url`, or undefined when it is not a pull request or issue. */
 export function resolveGitHubItemLinkOpener(
   url: string,
   actions: ChatLinkActions | null,
@@ -46,8 +44,6 @@ export function resolveGitHubItemLinkOpener(
   return actions?.openGitHubItem && parseGitHubItemUrl(url) ? actions.openGitHubItem : undefined;
 }
 
-/** Where a plain click on `url` goes under the user's setting, or undefined when it should
- *  stay external (not a pull request or issue, or the setting says external). */
 export function resolveGitHubItemClickOpener(
   url: string,
   actions: ChatLinkActions | null,
@@ -59,7 +55,6 @@ export function resolveGitHubItemClickOpener(
   return actions.openGitHubItem;
 }
 
-// Falls back to a DOM menu outside the desktop app.
 export async function showLinkContextMenu(input: {
   url: string;
   position: { x: number; y: number };

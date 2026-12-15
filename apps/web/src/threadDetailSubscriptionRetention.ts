@@ -5,30 +5,13 @@ import { useStore } from "./store";
 import type { AppState } from "./storeState";
 
 export const THREAD_DETAIL_RETENTION_EVICTION_MS = 5 * 60 * 1000;
-// This is a client-side memory cache, not a stream budget: concurrent server
-// subscriptions stay capped at `WS_STREAM_LIMITS.threadPerClient` by
-// `resolveThreadDetailSubscriptionLeaseIds`, so a larger cache never widens
-// admission. Keep it large enough for split-view + recent thread switches +
-// active subagents while `MAX_CACHED_THREAD_DETAIL_BYTES` bounds memory.
+// Memory cache, not a stream budget: concurrent subscriptions stay capped by resolveThreadDetailSubscriptionLeaseIds.
 export const MAX_CACHED_THREAD_DETAIL_SUBSCRIPTIONS = 10;
 
-// Count alone cannot bound memory: the audit measured a mounted 5,000-message thread at
-// ~1.09 KB per message (store + rows + DOM), so twelve of them hold ~65 MB while twelve
-// short threads hold a few MB. This ceiling bounds the retained *transcript* instead of
-// resident memory: 48 MB is ~37,800 estimated messages, about ten 3,600-message threads,
-// which leaves the count cap binding for a typical thread and starts evicting only once
-// the cache holds genuinely long conversations. Eviction stays MRU-ordered when only the
-// count is exceeded, and drops the largest idle threads first when bytes are what tripped.
+// Count cannot bound memory: a mounted 5,000-message thread measured ~1.09 KB per message; 48 MB is ~37,800 estimated messages.
 export const MAX_CACHED_THREAD_DETAIL_BYTES = 48 * 1024 * 1024;
 
-// A message object, its keys and metadata, plus its text at the cost of a UTF-16 string.
-// This is an estimate with a stated tolerance, not a guarantee. Against GC'd heap it
-// measured 1.73x conservative on short ASCII chat (V8 stores ASCII in one byte per
-// character while this charges two), 1.19x on realistic mixed payloads, and ~10% LOW on
-// UTF-16-only text (CJK, emoji) — so a cache of such threads can hold ~53 MB at this
-// ceiling. Tool payloads, attachments and rendered rows are not counted at all. Activities
-// and turn diffs are far smaller per row but are counted so a tool-heavy thread does not
-// read as weightless.
+// Estimate measured 1.73x conservative on short ASCII and ~10% low on UTF-16-only text; tool payloads, attachments and rows are uncounted.
 const RETAINED_MESSAGE_OVERHEAD_BYTES = 640;
 const RETAINED_ACTIVITY_OVERHEAD_BYTES = 480;
 const RETAINED_PROPOSED_PLAN_OVERHEAD_BYTES = 480;
@@ -108,9 +91,6 @@ export function subscribeVisibleThreadDetailIds(listener: () => void): () => voi
 }
 
 function emitChange(): void {
-  // Emit in most-recently-accessed order (MRU) so the bounded live stream lease
-  // budget always favors the threads the user switched between most recently
-  // rather than the oldest entries still sitting in the 15-minute cache.
   cachedSnapshot = [...retainedThreadEntries.entries()]
     .toSorted((left, right) => right[1].lastAccessedSeq - left[1].lastAccessedSeq)
     .map(([threadId]) => threadId);
@@ -129,11 +109,6 @@ function emitEviction(threadId: ThreadId): void {
   }
 }
 
-/**
- * Whether wiping this thread's detail would discard live or actionable state.
- * Visibility and active retain handles are checked separately; terminal hidden
- * children must remain evictable so completed subagents cannot leak forever.
- */
 function isThreadDetailEvictionUnsafe(threadId: ThreadId): boolean {
   const state = useStore.getState();
   const sidebarThread = state.sidebarThreadSummaryById[threadId];
@@ -161,10 +136,7 @@ function isThreadDetailEvictionUnsafe(threadId: ThreadId): boolean {
 
   const threadShell = state.threadShellById?.[threadId];
   if (!threadShell) {
-    // Claude subagent children can have detail without a shell/sidebar row.
-    // Their normalized lifecycle slices still tell us whether eviction would
-    // discard live work. Once terminal, the retain timeout and capacity limit
-    // must be allowed to reclaim them or every completed child leaks forever.
+    // Claude subagent children can have detail without a shell row; once terminal they must be evictable or they leak forever.
     const hiddenSession = state.threadSessionById?.[threadId];
     const hiddenTurnState = state.threadTurnStateById?.[threadId];
     return (
@@ -185,13 +157,7 @@ function isThreadDetailEvictionUnsafe(threadId: ThreadId): boolean {
   );
 }
 
-/**
- * Narrower than the eviction predicate: work that is still producing thread
- * events. An idle "ready" session emits nothing, but a running turn or the
- * background tasks behind an "In Background" row will. A thread here that loses
- * its lease keeps deriving that status from frozen detail and never sees the
- * tasks end, so it leases ahead of threads that are merely alive.
- */
+/** Work still producing events: a thread losing its lease keeps a frozen "In Background" status and never sees tasks end. */
 function isThreadWorkInFlight(threadId: ThreadId): boolean {
   const state = useStore.getState();
   const sidebarThread = state.sidebarThreadSummaryById[threadId];
@@ -227,11 +193,7 @@ function shouldEvictEntry(threadId: ThreadId, entry: RetainedThreadEntry): boole
   );
 }
 
-/**
- * Threads the app is currently rendering. The store keeps a thread's shell row
- * when its detail is evicted, so evicting a visible thread renders it as an empty
- * conversation until a fresh snapshot lands — never evict one.
- */
+/** The store keeps the shell row on eviction, so evicting a visible thread renders it empty until a snapshot lands. */
 export function setVisibleThreadDetailIds(threadIds: readonly ThreadId[]): void {
   if (
     visibleThreadIds.size === threadIds.length &&
@@ -267,8 +229,6 @@ function evictEntry(
   if (!retainedThreadEntries.delete(threadId)) {
     return;
   }
-  // The store's detail-wipe transition also drops the thread's resume cursor,
-  // so a resubscribe after this eviction fetches a fresh snapshot.
   useStore.getState().evictThreadDetail(threadId);
   emitEviction(threadId);
   if (options?.notify !== false) {
@@ -297,8 +257,7 @@ function scheduleEviction(threadId: ThreadId, entry: RetainedThreadEntry): void 
 function evictIdleEntriesToCapacity(): void {
   let changed = false;
   while (true) {
-    // Store writes and eviction notices can reconcile synchronously. Re-read
-    // the live estimates after each removal so a nested eviction is counted.
+    // Store writes and eviction notices can reconcile synchronously; re-read live estimates so a nested eviction is counted.
     let bytes = 0;
     for (const entry of retainedThreadEntries.values()) {
       bytes += entry.estimatedBytes;
@@ -308,8 +267,6 @@ function evictIdleEntriesToCapacity(): void {
       break;
     }
 
-    // Reclaim the largest idle detail for the byte budget; preserve MRU
-    // ordering when only the count is exceeded.
     const next = [...retainedThreadEntries.entries()]
       .filter(([threadId, entry]) => shouldEvictEntry(threadId, entry))
       .toSorted(
@@ -338,8 +295,6 @@ function reconcileRetentionEntries(): void {
         continue;
       }
       if (entry.evictionTimeout === null) {
-        // Detail can grow after its last handle was released while the thread
-        // was visible or running. Sample again when it first becomes evictable.
         refreshRetainedThreadBytes(threadId, entry);
         scheduleEviction(threadId, entry);
       }
@@ -353,12 +308,7 @@ function reconcileRetentionEntries(): void {
   evictIdleEntriesToCapacity();
 }
 
-// This reconcile is re-entrant by design: it can evict, and eviction writes to the
-// store, which synchronously runs this subscriber again. It stays correct because
-// `evictEntry` deletes its entry before touching the store, and every step re-reads
-// the live map, so a nested pass can only evict entries the outer pass has not
-// claimed. The eviction notice is the one part that must not run inline — lease
-// owners answer it by queueing a stream refresh rather than writing state here.
+// Re-entrant by design: evictEntry deletes its entry before touching the store, and eviction notices must not run inline.
 useStore.subscribe((current, previous) => {
   if (!shouldReconcileThreadDetailRetention(current, previous)) {
     return;
@@ -385,8 +335,6 @@ export function retainThreadDetailSubscription(
     existing.lastAccessedAt = Date.now();
     existing.lastAccessedSeq = nextAccessSeq += 1;
     if (wasUnheld) refreshRetainedThreadBytes(threadId, existing);
-    // Promote re-accessed threads to the front of the MRU snapshot so they
-    // reclaim a live stream lease ahead of stale idle entries.
     if (cachedSnapshot[0] !== threadId) {
       emitChange();
     }
@@ -420,12 +368,8 @@ export function releaseThreadDetailSubscription(threadId: ThreadId): void {
 
   if (entry.refCount > 0) return;
 
-  // Existing rows can grow without changing their count. Read their size as
-  // they enter the cache, after the last caller lets go.
   refreshRetainedThreadBytes(threadId, entry);
 
-  // Replacing a cold prewarm releases the stream budget immediately unless
-  // the user actually opened the thread or it now owns live work.
   if (entry.speculativeOnly && shouldEvictEntry(threadId, entry)) {
     evictEntry(threadId, entry);
     return;
@@ -441,11 +385,6 @@ export function subscribeRetainedThreadDetailIds(listener: () => void): () => vo
   };
 }
 
-/**
- * Fires after a thread's detail slices were evicted from the store. Subscription
- * owners use this to refresh threads whose stream lease is still active, since an
- * eviction wipes messages without triggering a new snapshot on its own.
- */
 export function subscribeThreadDetailEvictions(listener: (threadId: ThreadId) => void): () => void {
   evictionListeners.add(listener);
   return () => {
@@ -457,22 +396,12 @@ export function getRetainedThreadDetailIdsSnapshot(): readonly ThreadId[] {
   return cachedSnapshot;
 }
 
-/**
- * Whether retention still owns this thread's warm detail. Subscription owners
- * check this when a stream lease drops: detail that no retention entry owns and
- * no lease references would otherwise stay in the store for the session's
- * lifetime, because eviction only ever runs from a retention entry.
- */
+/** Eviction only runs from a retention entry, so detail owned by no entry or lease would stay in the store for the session. */
 export function isThreadDetailRetained(threadId: ThreadId): boolean {
   return retainedThreadEntries.has(threadId);
 }
 
-/**
- * Stream leases are capped below the retention cache, so retained threads
- * compete for the slots left after visible ones. Threads with live or
- * actionable work go first: a running thread that loses its lease freezes its
- * cached detail mid-turn, and reopening it later has to replay the whole gap.
- */
+/** A running thread that loses its lease freezes cached detail mid-turn and reopening replays the whole gap, so it leases first. */
 export function resolveThreadDetailSubscriptionLeaseIds(input: {
   readonly visibleThreadIds: readonly ThreadId[];
   readonly retainedThreadIds: readonly ThreadId[];
@@ -490,8 +419,6 @@ export function resolveThreadDetailSubscriptionLeaseIds(input: {
     (threadId) =>
       !input.retentionExcludedThreadIds?.has(threadId) && input.serverThreadIds.has(threadId),
   );
-  // Work still producing events first, then the predicate that shields detail
-  // from eviction (live or actionable work), then the rest.
   for (const threadId of [
     ...leasableRetainedThreadIds.filter((threadId) => isThreadWorkInFlight(threadId)),
     ...leasableRetainedThreadIds.filter((threadId) => isThreadDetailEvictionUnsafe(threadId)),
@@ -522,7 +449,6 @@ export function resetRetainedThreadDetailSubscriptionsForTests(): void {
   emitChange();
 }
 
-/** Test hook: shrink the byte ceiling so a small fixture can exercise the budget. */
 export function setRetainedThreadDetailByteBudgetForTests(bytes: number | null): void {
   retentionByteBudget = bytes ?? MAX_CACHED_THREAD_DETAIL_BYTES;
 }

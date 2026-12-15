@@ -1,7 +1,6 @@
 import { controlAccountScope } from "./controlQueryScope";
 import { readExecutionContext } from "./executionContext";
 
-/** Local export only. Account B cannot enumerate A's remote editor recoveries. */
 export function readRecoverableEditorDrafts(): unknown[] {
   const context = readExecutionContext();
   if (!context) return [];
@@ -25,9 +24,7 @@ export function readRecoverableEditorDrafts(): unknown[] {
       if (!local && !remote) continue;
       const raw = localStorage.getItem(key);
       if (raw) records.push({ key, environmentId: namespace.at(-1), drafts: JSON.parse(raw) });
-    } catch {
-      /* Preserve malformed records; do not erase them during export. */
-    }
+    } catch {}
   }
   return records;
 }

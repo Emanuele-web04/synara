@@ -1,9 +1,3 @@
-// Build a nested, path-compressed folder/file tree from a flat list of
-// parsed file diffs so review surfaces can render a compact explorer
-// without each one re-implementing flat-to-tree conversion. The editor
-// explorer lazy-fetches one directory level at a time from the backend,
-// so it never needed this; in-memory diff lists do.
-
 import type { FileDiffMetadata } from "@pierre/diffs/react";
 
 import { compareDiffPaths, resolveFileDiffPath } from "./diffRendering";
@@ -18,7 +12,6 @@ export interface FileDiffTreeFileNode {
 export interface FileDiffTreeDirectoryNode {
   kind: "directory";
   name: string;
-  /** Full repo-relative directory path (no trailing slash), used as the key. */
   path: string;
   children: FileDiffTreeNode[];
 }
@@ -36,10 +29,6 @@ function createDirectory(name: string, path: string): MutableDirectory {
   return { name, path, directories: new Map(), files: [] };
 }
 
-// Collapse single-child directory chains (e.g. `server` → `src` becomes
-// `server/src`) so deep, unbranched paths stay compact — the same affordance
-// VS Code and GitHub use. Children are already finalized, so a single merge per
-// level is sufficient; the loop is defensive.
 function compressDirectory(node: FileDiffTreeDirectoryNode): FileDiffTreeDirectoryNode {
   let current = node;
   while (current.children.length === 1) {
@@ -69,7 +58,6 @@ function finalizeDirectory(directory: MutableDirectory): FileDiffTreeNode[] {
       }),
     );
   }
-  // Directories first, then files, matching the editor explorer ordering.
   const sortedDirectories = directories.toSorted((left, right) =>
     compareDiffPaths(left.name, right.name),
   );

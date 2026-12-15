@@ -31,11 +31,6 @@ export function getConnectionClients(): { controller: WsTransport; execution: Ws
   }
   return clients;
 }
-/**
- * Starts the local workspace shell stream, and the remembered thread's stream, while the app
- * bundle evaluates and first renders, once the local execution context is verified. Remote
- * execution keeps its own startup path.
- */
 export function prefetchLocalStartupStreams(threadId: string | null): void {
   const current = clients;
   if (!current || current.execution !== current.controller || readActiveHost()) return;
@@ -66,7 +61,6 @@ export async function bootstrapExecutionContext(): Promise<void> {
     let resumeBootstrap: (() => void) | undefined;
     unregisterConnectionRecovery = readWorkspaceFrame()?.registerConnectionRecovery?.({
       resume: (options) => {
-        // Polls can wake a parked bootstrap but must not supersede an in-flight connect.
         if (lifetime.signal.aborted || (options?.automatic && !resumeBootstrap && !execution))
           return;
         recoveryVersion++;
@@ -166,8 +160,7 @@ export async function bootstrapExecutionContext(): Promise<void> {
       onGenerationChanged: () => generationChanged?.(),
     });
     clients = { controller: current.controller, execution };
-    // The descriptor comes through the authenticated real-host stream, not the directory.
-    // Wait outside each RPC's normal deadline only for an explicit terminal-state recovery.
+    // The descriptor comes via the authenticated real-host stream; wait past the RPC deadline only for explicit terminal-state recovery.
     let remote: ExecutionEnvironmentDescriptor;
     for (;;) {
       try {
@@ -191,7 +184,6 @@ export async function bootstrapExecutionContext(): Promise<void> {
       remoteHostId: selected.hostId,
     });
   } catch (error) {
-    // A retired bootstrap may reject after a newer owner has already started.
     if (bootstrapLifetime === lifetime) await disposeConnectionClients();
     throw error;
   }
@@ -210,7 +202,6 @@ export async function disposeConnectionClients(): Promise<void> {
   );
 }
 
-/** Controller reconnects refetch account state without touching execution stores. */
 export function onControllerStateChange(
   listener: Parameters<WsTransport["onStateChange"]>[0],
 ): () => void {

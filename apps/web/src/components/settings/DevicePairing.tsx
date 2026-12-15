@@ -16,7 +16,6 @@ import { settleAfter } from "~/lib/settle";
 
 export type PendingDeviceApproval = ReturnType<typeof pendingApprovals>[number];
 
-/** Requests first (a new code would withdraw them), then a fresh join, then the code. */
 export type DevicePairingView = "approval" | "joined" | "code" | "empty";
 
 export const DEVICE_PAIRING_CARD_CLASS_NAME = "rounded-[20px] border border-border bg-foreground/2";
@@ -27,7 +26,6 @@ export function useDevicePairing({
   loadError,
   onChanged,
 }: {
-  /** False when opened only to review pending requests. */
   createCode: boolean;
   state: RemoteHostState | null;
   loadError: string | null;
@@ -66,7 +64,6 @@ export function useDevicePairing({
   const joined = activeTrustedDevices(state).filter(
     (device) => Date.parse(device.approvedAt) >= openedAt,
   );
-  // A code someone already redeemed, or one withdrawn elsewhere, is spent.
   const shownStatus = invitation
     ? state?.invitations.find((entry) => entry.inviteId === invitation.inviteId)
     : undefined;
@@ -75,9 +72,7 @@ export function useDevicePairing({
   );
   const remaining = invitation && !used ? countdownLabel(invitation.expiresAt, now) : null;
 
-  // A live code being replaced is withdrawn first so only the one on screen
-  // stays redeemable; it leaves the screen before the new one is requested, so
-  // a failure cannot keep showing a dead code.
+  // A live code being replaced is withdrawn first so only the one on screen stays redeemable, and is cleared before the new request.
   const newCode = () => {
     if (state === null) return onChanged();
     return run(async () => {
@@ -113,8 +108,6 @@ export function useDevicePairing({
     };
   }, []);
 
-  // Creating a code withdraws pending requests. Wait for the first host state
-  // and let the owner review any waiting requests before creating a code.
   const hostStateLoaded = state !== null;
   const noPending = pending.length === 0;
   useEffect(() => {
@@ -123,7 +116,6 @@ export function useDevicePairing({
     initialCodeRequested.current = true;
     setCodeRequested(true);
     void newCode();
-    // `newCode` is recreated every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [createCode, hostStateLoaded, noPending, busy]);
 

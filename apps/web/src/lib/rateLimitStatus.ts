@@ -31,8 +31,7 @@ export function deriveLatestRateLimitStatus(
     )
       continue;
     const status = payload.status;
-    // Recovery frames supersede a previous warning. Other usage updates (e.g. Codex
-    // window snapshots) carry no Claude admission status and must not clear it.
+    // Other usage updates (e.g. Codex window snapshots) carry no Claude admission status and must not clear a warning.
     if (status !== "allowed" && status !== "rejected" && status !== "allowed_warning") continue;
     const window = typeof payload.rateLimitType === "string" ? payload.rateLimitType : "account";
     if (seenWindows.has(window)) continue;

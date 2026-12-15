@@ -3,12 +3,6 @@ export type ChatWidthMode = (typeof CHAT_WIDTH_MODES)[number];
 
 export const DEFAULT_CHAT_WIDTH: ChatWidthMode = "standard";
 
-/**
- * Max width applied to the centered chat column (transcript + composer).
- * - standard: the historical 46rem reading column.
- * - wide: a roomier 72rem column for dense content like tables.
- * - full: let the column grow to the full available window width.
- */
 const CHAT_MAX_WIDTH_BY_MODE: Record<ChatWidthMode, string> = {
   standard: "46rem",
   wide: "72rem",

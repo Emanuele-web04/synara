@@ -33,7 +33,6 @@ export interface InboxSlotSummary {
   readonly turns: number;
   readonly tokens: number;
   readonly agentWorkMs: number;
-  /** Tokens per hour inside the slot, in order; hours that have not started are `future`. */
   readonly hours: readonly {
     readonly fromMs: number;
     readonly tokens: number;
@@ -41,10 +40,6 @@ export interface InboxSlotSummary {
   }[];
 }
 
-/**
- * The slots worth showing: the one in progress, plus earlier ones that had any activity.
- * Slots that have not started yet never show; an idle past slot says nothing.
- */
 export function summarizeInboxSlots(
   recap: StatsGetRecapResult,
   day: InboxDayRange,
@@ -98,10 +93,6 @@ export function previousDayCutoffMs(asOfMs: number): number {
   return previous.getTime();
 }
 
-/**
- * A day's additive totals up to `cutoffMs` (the hour holding the cutoff counts
- * pro rata), so the morning is compared with yesterday's morning, not all of yesterday.
- */
 export function sumRecapBefore(
   recap: StatsGetRecapResult,
   day: InboxDayRange,
@@ -121,7 +112,6 @@ export function sumRecapBefore(
   return totals;
 }
 
-/** "+17%" style change against yesterday; nothing when yesterday had none to compare. */
 export function compareWithYesterday(
   today: number,
   yesterday: number | null | undefined,
@@ -132,11 +122,6 @@ export function compareWithYesterday(
   return { label: `${change > 0 ? "+" : ""}${change}%`, trend: change > 0 ? "up" : "down" };
 }
 
-/**
- * Which brand icon a model gets: the model's maker when its name says so (a Claude model
- * served through Cursor still shows Claude), otherwise the provider that ran it. A vendor
- * prefix ("openai/gpt-5") does not hide the maker.
- */
 export function modelIconProvider(
   provider: ProviderKind | "unknown",
   model: string,
@@ -156,7 +141,6 @@ export interface NeedsYouItem {
   readonly thread: SidebarThreadSummary;
 }
 
-/** The kinds that wait on an action from the user; the badge and "Needs you" count these. */
 const NEEDS_YOU_ACTION_KINDS: ReadonlySet<NeedsYouKind> = new Set(["approval", "input", "plan"]);
 
 const NEEDS_YOU_ORDER: Record<NeedsYouKind, number> = {
@@ -167,14 +151,12 @@ const NEEDS_YOU_ORDER: Record<NeedsYouKind, number> = {
   unread: 4,
 };
 
-/** A finished turn that failed and the user has not opened since. */
 export function isUnseenFailedThread(
   thread: Pick<SidebarThreadSummary, "latestTurn" | "lastVisitedAt">,
 ): boolean {
   return thread.latestTurn?.state === "error" && hasUnseenCompletion(thread);
 }
 
-/** Status pills the user dismissed in the sidebar, by thread; a dismissed pill never counts. */
 export type DismissedThreadStatusKeys = Readonly<Record<string, string>>;
 
 const NO_DISMISSALS: DismissedThreadStatusKeys = {};
@@ -192,16 +174,10 @@ function needsYouKind(
   if (status?.label === "Awaiting Input") return "input";
   if (status?.label === "Plan Ready") return "plan";
   if (status?.label === "Reminder") return "unread";
-  // The sidebar shows a failed turn as a plain completion, so dismissing it hides both.
   if (status?.label === "Completed") return isUnseenFailedThread(thread) ? "failed" : "unread";
   return null;
 }
 
-/**
- * Threads that are waiting on the user, most urgent first: the same status rules the
- * sidebar rows use, plus failed turns (which the sidebar shows as a plain completion).
- * Within a kind, the most recently updated thread comes first.
- */
 export function collectNeedsYouItems(
   threads: readonly SidebarThreadSummary[],
   dismissed: DismissedThreadStatusKeys = NO_DISMISSALS,
@@ -221,10 +197,6 @@ export function collectNeedsYouItems(
   );
 }
 
-/**
- * What the rail badge counts: the threads in the Inbox's "Needs you" group, minus the
- * one the user has open. Counts without sorting, since it runs on every sidebar change.
- */
 export function countNeedsYouActions(
   threads: readonly SidebarThreadSummary[],
   activeThreadId: ThreadId | null,
@@ -243,7 +215,6 @@ export function countNeedsYouActions(
 export interface InboxThreadGroups {
   readonly needsYou: readonly NeedsYouItem[];
   readonly working: readonly SidebarThreadSummary[];
-  /** Completions the user has not opened yet. */
   readonly finished: readonly SidebarThreadSummary[];
   readonly failed: readonly SidebarThreadSummary[];
 }
@@ -276,18 +247,10 @@ export function groupInboxThreads(
 
 export interface InboxTasks {
   readonly open: readonly TaskRowModel[];
-  /** To-dos finished during this working day, newest first. */
   readonly doneToday: readonly TaskRowModel[];
-  /** How many of the open ones were due before today. */
   readonly overdue: number;
 }
 
-/**
- * The to-dos that belong to today: open ones due today or earlier, ones an agent is working
- * on or waiting with, and ones finished since the working day started. The backlog (no due
- * day, or a later one) stays on the Tasks page. "Due today" follows the calendar date, as
- * the rows' own due labels do.
- */
 export function selectInboxTasks(
   rows: readonly TaskRowModel[],
   day: InboxTimeRange,

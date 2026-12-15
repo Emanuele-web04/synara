@@ -8,11 +8,6 @@ export const canvasFolderRowIndent = (
   paddingInlineStart: `calc(${base} + ${depth * 16}px)`,
 });
 
-/**
- * `folders` depth first: roots (and folders whose parent is not listed) at depth 0, each
- * followed by its subfolders one level deeper, siblings by title. A parent loop cannot
- * repeat a folder, nor hide one.
- */
 export function canvasFolderTree<F extends Pick<CanvasFolder, "id" | "title" | "folderId">>(
   folders: readonly F[],
 ): { folder: F; depth: number }[] {
@@ -35,7 +30,6 @@ export function canvasFolderTree<F extends Pick<CanvasFolder, "id" | "title" | "
     }
   };
   visit(null, 0);
-  // Folders only reachable through a loop of parents still get a row each.
   for (const folder of folders)
     if (!seen.has(folder.id)) {
       seen.add(folder.id);

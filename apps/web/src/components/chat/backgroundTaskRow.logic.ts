@@ -7,7 +7,6 @@ import type { WorkLogBackgroundTask } from "../../workLog";
 export interface BackgroundTaskStatusDisplay {
   status: WorkLogBackgroundTask["status"];
   label: string;
-  // Time the task has run (live) or ran; null when unknown.
   elapsed: string | null;
 }
 
@@ -54,8 +53,6 @@ export function countBackgroundTasks(
   return { running, settled: tasks.length - running, failed };
 }
 
-// The short name a list row leads with: what ran, without env assignments or
-// shell wrappers ("bun run dev:server"), falling back to the provider's description.
 export function backgroundTaskTitle(
   task: Pick<WorkLogBackgroundTask, "command" | "description">,
   translate: typeof t = t,

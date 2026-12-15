@@ -4,7 +4,6 @@ import { XIcon } from "~/lib/icons";
 export interface ComposerReply {
   readonly who: string;
   readonly quote: string;
-  /** The bar's color (the mate's accent); the muted ink when absent. */
   readonly tint?: string | null;
   readonly onClear: () => void;
 }

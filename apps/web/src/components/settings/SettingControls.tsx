@@ -87,9 +87,6 @@ export type SettingsSegmentedOption<T extends string> = {
   label: string;
 };
 
-/** Inline row of toggle buttons used in place of a select when there are only a
- *  handful of mutually exclusive options (e.g. UI density, follow-up behavior).
- *  The active option reads as a filled pill; the rest stay quiet until hovered. */
 export function SettingsSegmentedControl<T extends string>({
   value,
   onValueChange,
@@ -101,7 +98,6 @@ export function SettingsSegmentedControl<T extends string>({
   onValueChange: (value: T) => void;
   options: readonly SettingsSegmentedOption<T>[];
   ariaLabel: string;
-  /** While the value is being saved elsewhere (a server-owned setting). */
   disabled?: boolean;
 }) {
   const { t } = useTranslation();

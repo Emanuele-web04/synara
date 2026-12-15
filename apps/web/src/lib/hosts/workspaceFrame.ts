@@ -24,7 +24,6 @@ import type { SidebarContextProps } from "../../components/ui/sidebar";
 import type { WsTransportState } from "../../wsTransportEvents";
 import type { HandoffDestinationDiscovery } from "./remoteThreadHandoff";
 
-/** Metadata and bounded owner actions cross this boundary; RPC clients and stores stay with their host. */
 export interface WorkspaceSummary {
   readonly projects: readonly (Pick<
     Project,
@@ -46,9 +45,7 @@ export interface WorkspaceSummary {
     readonly detail: string;
     readonly unread: boolean;
   }[];
-  /** SynMate's mates on this computer (Beta); absent where SynMate is off or not loaded yet. */
   readonly mates?: readonly WorkspaceMateSummary[];
-  /** Inbox chat recaps on this computer (Beta); absent where they are off or not loaded yet. */
   readonly chatRecaps?: WorkspaceChatRecapsSummary;
   readonly path: string;
   readonly activeProjectId?: string;
@@ -61,7 +58,6 @@ export interface WorkspaceMateSummary extends Pick<
   "id" | "kind" | "name" | "role" | "mascot" | "pinned" | "threadId" | "status"
 > {
   readonly unread: boolean;
-  /** Its last words, one line; null when this computer has not loaded its chat. */
   readonly preview: string | null;
 }
 
@@ -79,9 +75,7 @@ export interface WorkspaceChatRecapActions {
 export interface WorkspaceNavigation {
   readonly sidebar?: WorkspaceSidebarActions;
   readonly handoffDestination?: HandoffDestinationDiscovery;
-  /** Inbox chat-recap actions on this computer (Beta); absent where they are off. */
   readonly chatRecaps?: WorkspaceChatRecapActions;
-  /** SynMate's mate actions on this computer (Beta); absent where SynMate is off. */
   readonly mates?: WorkspaceMateActions;
   prepareAutomation?(draft?: WorkspaceAutomationDraft): string;
   navigate(path: string): void;
@@ -96,7 +90,6 @@ export interface WorkspaceNavigation {
     additionalFolders?: ReadonlyArray<string>;
     createIfMissing: boolean;
   }): Promise<{ projectId: ProjectId; path: string }>;
-  /** Present only when this host advertises GitHub provisioning. Credentials stay on that host. */
   cloneGitHubProject?(
     input: Pick<
       GitHubProjectProvisionInput,
@@ -142,8 +135,6 @@ export interface WorkspaceMateNotice {
 }
 
 export interface WorkspaceMateActions {
-  /** Each resolves with what to tell the user (shown by the asking window, not this hidden
-   * frame); a computer that is gone or a mate that is no longer there rejects. */
   setPinned(mateId: string, pinned: boolean): Promise<readonly WorkspaceMateNotice[]>;
   setUnread(mateId: string, unread: boolean): Promise<readonly WorkspaceMateNotice[]>;
   stop(mateId: string): Promise<readonly WorkspaceMateNotice[]>;
@@ -165,10 +156,8 @@ export interface WorkspaceFrameBinding {
   registerConnectionRecovery?(recovery: WorkspaceConnectionRecovery): () => void;
   readonly controller: {
     readonly desktop?: boolean;
-    /** Typed transfers execute in the captured controller; no native API reaches the child. */
     readonly requestResource?: WorkspaceResourceRequester;
     readonly presentation?: {
-      /** Display-only window backing; never grants controller-native operations. */
       readWindowTranslucency?(): DesktopWindowTranslucency | null;
       readZoomFactor(): number;
       subscribeZoomFactor(listener: (zoomFactor: number) => void): () => void;
@@ -186,7 +175,6 @@ export interface WorkspaceFrameBinding {
     sessions(): readonly WorkspaceSession[];
     subscribe(listener: () => void): () => void;
     newChat(): Promise<string>;
-    /** Redial one connected computer through the controller and retry its workspace. */
     reconnect?(environmentId: string): Promise<void>;
     createProject(): void;
     prepareAutomation?(draft?: WorkspaceAutomationDraft): string;
@@ -210,7 +198,6 @@ export interface WorkspaceFrameElement extends HTMLIFrameElement {
   synaraWorkspace?: WorkspaceFrameBinding;
 }
 
-/** A frame is an execution instance, not a selectable global execution pointer. */
 export function readWorkspaceFrame(): WorkspaceFrameBinding | undefined {
   if (typeof window === "undefined") return undefined;
   try {

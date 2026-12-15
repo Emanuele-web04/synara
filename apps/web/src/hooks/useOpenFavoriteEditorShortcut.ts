@@ -15,7 +15,6 @@ export function useOpenFavoriteEditorShortcut({
   keybindings: ResolvedKeybindingsConfig;
   availableEditors: ReadonlyArray<EditorId>;
   openInTarget: string | null;
-  /** When false the listener is not registered (e.g. temporary threads with no project). */
   enabled?: boolean;
 }): void {
   const enabled = (enabledProp ?? true) && !readExecutionContext()?.remote;

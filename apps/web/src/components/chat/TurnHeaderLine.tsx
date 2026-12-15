@@ -1,5 +1,3 @@
-// Compact text-only work labels. Disclosure motion belongs to the existing
-// Collapsible trigger/panel; the live clock stays isolated in its leaf component.
 import type { CSSProperties, ReactNode } from "react";
 
 import { cn } from "~/lib/utils";

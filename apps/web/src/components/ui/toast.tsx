@@ -79,7 +79,6 @@ const toastManager = Toast.createToastManager<ThreadToastData>();
 const anchoredToastManager = Toast.createToastManager<ThreadToastData>();
 type ToastId = ReturnType<typeof toastManager.add>;
 
-/** Enrich the existing error toast asynchronously; diagnostics never delays its display. */
 export function reportToastIssue(
   id: ToastId,
   issue: DesktopDiagnosticIssue,
@@ -103,15 +102,12 @@ function isArchiveUndoToast(toast: ToastObject<ThreadToastData>): boolean {
   return Boolean(toast.data?.archiveUndo);
 }
 
-// Archive undo uses the tooltip chrome from the original design, but keeps the
-// toast root no-drag so Electron titlebar hit testing cannot swallow clicks.
+// Keep the toast root no-drag so Electron titlebar hit testing cannot swallow clicks.
 const ARCHIVE_UNDO_TOAST_SURFACE_CLASS_NAME = cn(
   APP_TOOLTIP_SURFACE_CLASS_NAME,
   "absolute w-max max-w-[min(calc(100vw-2rem),28rem)] rounded-2xl [--notification-fg:var(--popover-foreground)] [-webkit-app-region:no-drag]",
 );
 
-// Toast actions are ghost buttons on the notification foreground. They keep the
-// toast body's UI font size and family instead of the smaller `xs` button text.
 const TOAST_ACTION_BUTTON_SIZE = "xs";
 const TOAST_ACTION_BUTTON_VARIANT = "ghost";
 const TOAST_ACTION_BUTTON_CLASS_NAME =
@@ -164,10 +160,6 @@ function shouldRenderForActiveThread(
 
 const NO_PAGE_THREAD_IDS: readonly ThreadId[] = [];
 
-/**
- * Threads a page shows without a `$threadId` route (the Mates page's chat and open task): their
- * toasts count as on screen. The app root provides them, so this module stays free of any page.
- */
 const ToastPageThreadIdsContext = createContext<readonly ThreadId[]>(NO_PAGE_THREAD_IDS);
 const ToastPageThreadIdsProvider = ToastPageThreadIdsContext.Provider;
 
@@ -207,8 +199,6 @@ function ThreadToastVisibleAutoDismiss({
 }: {
   toast: ToastObject<ThreadToastData>;
   dismissAfterVisibleMs: number | undefined;
-  // While paused (e.g. an Undo is in flight) the visible timer holds so the
-  // toast can't auto-dismiss out from under an action the user just triggered.
   paused?: boolean;
 }) {
   const paused = pausedProp ?? false;
@@ -270,8 +260,7 @@ function ThreadToastVisibleAutoDismiss({
     };
 
     const syncTimer = () => {
-      // Focus events settle in a microtask, possibly after this effect was
-      // cleaned up by navigation or an in-flight Undo changing `paused`.
+      // Focus events settle in a microtask, possibly after the effect was cleaned up by navigation or a paused change.
       if (disposed) return;
       const shouldRun = shouldRunVisibleToastAutoDismiss({
         paused,
@@ -311,8 +300,6 @@ function ThreadToastVisibleAutoDismiss({
   return null;
 }
 
-// Each copyItems entry owns a hook instance, so its Copied state doesn't
-// clear when a sibling path is copied.
 function ToastCopyItemButton({ item }: { item: ToastCopyItem }) {
   return (
     <CopyTextButton
@@ -407,8 +394,7 @@ function ToastCloseButton({
     <Toast.Close
       aria-label={t("common:toast_dismissToast")}
       className={cn(
-        // pointer-events-auto keeps the X clickable even when a stacked/collapsed
-        // toast still gates its content with pointer-events-none.
+        // pointer-events-auto keeps the X clickable when a collapsed toast gates its content with pointer-events-none.
         "pointer-events-auto z-10 inline-flex shrink-0 items-center justify-center rounded-full text-[var(--notification-fg)]/65 transition-colors hover:bg-[var(--notification-fg)]/10 hover:text-[var(--notification-fg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--notification-fg)]/35 disabled:pointer-events-none disabled:opacity-55",
         compact ? "size-5" : "absolute top-2 right-2 size-6",
       )}
@@ -453,7 +439,6 @@ function ArchiveUndoToastSurface({
   const { t } = useTranslation();
 
   const [undoPending, setUndoPending] = useState(false);
-  // A pending Undo owns the next navigation; keep the Settings path idle until it settles.
   const actionsDisabled = undoPending;
 
   const handleUndoClick = () => {
@@ -710,17 +695,11 @@ function Toasts({ position: positionProp }: { position: ToastPosition }) {
                 "after:absolute after:left-0 after:h-[calc(var(--toast-gap)+1px)] after:w-full",
                 "data-[position*=top]:after:top-full",
                 "data-[position*=bottom]:after:bottom-full",
-                // Define some variables
-                // Base UI exposes a shared front-most height for the collapsed stack.
-                // If that shared measurement is briefly stale, long content can render
-                // outside the card until hover expands the toast and swaps to its own height.
+                // Base UI's shared front-most height can be briefly stale, drawing long content outside the card until hover swaps to its own height.
                 "[--toast-calc-height:max(var(--toast-frontmost-height,var(--toast-height)),var(--toast-height))] [--toast-gap:--spacing(3)] [--toast-peek:--spacing(3)] [--toast-scale:calc(max(0,1-(var(--toast-index)*.1)))] [--toast-shrink:calc(1-var(--toast-scale))]",
-                // Top-center uses a flat banner stack without peek/shrink offsets.
                 "data-[position=top-center]:[--toast-peek:0px] data-[position=top-center]:[--toast-scale:1] data-[position=top-center]:[--toast-shrink:0]",
                 "data-[position=top-center]:transform-[translateX(var(--toast-swipe-movement-x))_translateY(var(--toast-swipe-movement-y))]",
                 "data-[position=top-center]:data-expanded:transform-[translateX(var(--toast-swipe-movement-x))_translateY(calc(var(--toast-offset-y)+var(--toast-swipe-movement-y)))]",
-                // With no peek, toasts behind the front one would sit exactly under it and
-                // show their edges when wider; hide them until hover expands the stack.
                 hideCollapsedContent &&
                   "data-[position=top-center]:not-data-expanded:pointer-events-none data-[position=top-center]:not-data-expanded:opacity-0",
                 "data-[position*=top]:[--toast-calc-offset-y:calc(var(--toast-offset-y)+var(--toast-index)*var(--toast-gap)+var(--toast-swipe-movement-y))]",
@@ -745,8 +724,7 @@ function Toasts({ position: positionProp }: { position: ToastPosition }) {
                 "data-expanded:data-ending-style:data-[swipe-direction=right]:transform-[translateX(calc(var(--toast-swipe-movement-x)+100%+var(--toast-inset)))_translateY(var(--toast-calc-offset-y))]",
                 "data-expanded:data-ending-style:data-[swipe-direction=up]:transform-[translateY(calc(var(--toast-swipe-movement-y)-100%-var(--toast-inset)))]",
                 "data-expanded:data-ending-style:data-[swipe-direction=down]:transform-[translateY(calc(var(--toast-swipe-movement-y)+100%+var(--toast-inset)))]",
-                // Closed/limited toasts stay mounted briefly for animation; they must
-                // never sit as invisible hit targets above a fresh interactive toast.
+                // Closed toasts stay mounted for animation; they must not be invisible hit targets above a fresh toast.
                 "data-ending-style:pointer-events-none data-limited:pointer-events-none",
               )}
               data-position={position}

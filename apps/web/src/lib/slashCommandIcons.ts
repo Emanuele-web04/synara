@@ -17,9 +17,6 @@ import {
   TemporaryThreadIcon,
 } from "./icons";
 
-// Reuse the app's existing icon components for each concept so slash commands
-// stay coherent with how plan/fork/review/model/etc. appear everywhere else.
-// Don't introduce bespoke glyphs here — map to the shared `~/lib/icons` exports.
 export const SLASH_COMMAND_ICONS: Record<string, LucideIcon> = {
   clear: EraserIcon,
   compact: Minimize2,

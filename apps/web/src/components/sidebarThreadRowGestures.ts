@@ -10,11 +10,6 @@ export type SidebarThreadRowGestureProps = {
   onContextMenu: (event: ReactMouseEvent<HTMLElement>) => void;
 };
 
-/**
- * Builds the gesture props for one thread row. Both gestures stop propagation so a
- * row nested inside a project/group block never opens two menus (or renames while
- * its container also reacts).
- */
 export function createSidebarThreadRowGestures({
   threadId,
   onRename,
@@ -23,7 +18,6 @@ export function createSidebarThreadRowGestures({
 }: {
   threadId: ThreadId;
   onRename: (threadId: ThreadId) => void;
-  /** Touch/pen double-tap fallback: pointer events, not dblclick, on touch devices. */
   onRenamePointerUp: (event: ReactPointerEvent<HTMLElement>, threadId: ThreadId) => void;
   onContextMenu: (threadId: ThreadId, position: SidebarRowContextMenuPosition) => void;
 }): SidebarThreadRowGestureProps {

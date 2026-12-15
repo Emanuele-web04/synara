@@ -34,7 +34,6 @@ export function RouteSurfaceHeader({
   children,
 }: {
   divider?: boolean;
-  /** Off for a left column whose right neighbor already clears the window controls. */
   windowControlsGutter?: boolean;
   className?: string | undefined;
   rowClassName?: string | undefined;

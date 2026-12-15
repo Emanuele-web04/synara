@@ -26,7 +26,6 @@ export function AsyncUserInputCard({
 }) {
   const { t } = useTranslation();
 
-  // Native questions have no IDs. Their positions are stable within this message.
   const questions = useMemo<ReadonlyArray<UserInputQuestion>>(
     () =>
       input.questions.map((question, index) => ({

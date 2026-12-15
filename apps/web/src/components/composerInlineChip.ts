@@ -4,12 +4,10 @@ import {
   COMPOSER_EDITOR_TEXT_CLASS_NAME,
 } from "./chat/composerPickerStyles";
 
-// One gap token for block sides (vs plain text) and icon→label inside the block.
 export const COMPOSER_INLINE_CHIP_SIDE_GAP_CLASS_NAME = "mx-0.5";
 export const COMPOSER_INLINE_CHIP_ICON_LABEL_GAP_CLASS_NAME = "mr-1";
 
-// Plain inline flow (not inline-flex) so parsed tokens share the same line box /
-// caret strut as typed text. Icons are inline-block at 1em beside an inline label.
+// Plain inline flow, not inline-flex, so parsed tokens share the line box and caret strut of typed text.
 export const COMPOSER_INLINE_CHIP_BASE_CLASS_NAME = cn(
   "inline max-w-full select-none align-baseline font-medium",
   COMPOSER_INLINE_CHIP_SIDE_GAP_CLASS_NAME,
@@ -17,11 +15,8 @@ export const COMPOSER_INLINE_CHIP_BASE_CLASS_NAME = cn(
   COMPOSER_EDITOR_LINE_HEIGHT_CLASS_NAME,
 );
 
-/** Lexical inline-decorator host — no extra layout; the nested chip owns typography. */
 export const COMPOSER_INLINE_DECORATOR_HOST_CLASS_NAME = "inline";
 
-// `plain`  → in-composer look: no background, sits inline with typed text.
-// `soft`   → tinted pill used when a token is echoed inside a sent message.
 export type ComposerInlineChipFill = "plain" | "soft";
 export type ComposerInlineChipTone = "accent" | "neutral";
 
@@ -56,26 +51,20 @@ export function composerInlineChipClassName(options?: {
   );
 }
 
-/** Plain accent token shared by skill + file/folder/plugin mentions in the editor. */
 export const COMPOSER_EDITOR_INLINE_CHIP_CLASS_NAME = composerInlineChipClassName({
   fill: "plain",
   tone: "accent",
 });
 
-/** Tappable link token (bare URL / shortened GitHub reference). Shares the
- *  plain accent look of the other inline tokens, adding pointer affordance and a
- *  hover underline so it reads as openable in both the composer and timeline. */
 export const COMPOSER_INLINE_LINK_CHIP_CLASS_NAME = composerInlineChipClassName({
   fill: "plain",
   tone: "accent",
-  // `text-left` resets the UA `<button>` default of `text-align: center`, which
-  // otherwise centers a wrapped URL label in the timeline's interactive chip.
+  // `text-left` resets the UA button's `text-align: center`, which would center a wrapped URL label.
   className: "cursor-pointer text-left hover:underline",
 });
 
 export const COMPOSER_INLINE_CHIP_TOKEN_ICON_CLASS_NAME =
   "inline-block size-[1em] shrink-0 align-middle -translate-y-px";
-/** Composer / timeline inline chips — same glyph metrics, gap before the label. */
 export const COMPOSER_INLINE_CHIP_INLINE_ICON_CLASS_NAME = cn(
   COMPOSER_INLINE_CHIP_TOKEN_ICON_CLASS_NAME,
   COMPOSER_INLINE_CHIP_ICON_LABEL_GAP_CLASS_NAME,
@@ -90,9 +79,6 @@ export const COMPOSER_INLINE_AGENT_CHIP_CLASS_NAME = cn(
 );
 export const COMPOSER_INLINE_AGENT_CHIP_ICON_CLASS_NAME = "size-3 shrink-0";
 
-// Single source of truth for agent-token colors (shared by the Lexical composer
-// chip and the timeline echo). Values are inline rgb tokens applied as
-// background/text at render time, keyed by the agent's assigned color name.
 export interface AgentChipColor {
   readonly bg: string;
   readonly text: string;
@@ -113,16 +99,11 @@ export function resolveAgentChipColor(color: string | undefined): AgentChipColor
   return (color ? AGENT_CHIP_COLOR_BY_NAME[color] : undefined) ?? DEFAULT_AGENT_CHIP_COLOR;
 }
 
-// Mirror the in-composer chip exactly (plain, accent color, no fill) so a sent
-// skill/file/folder token reads identically to how it looked while typing.
 export const COMPOSER_INLINE_SKILL_CHIP_CLASS_NAME = COMPOSER_EDITOR_INLINE_CHIP_CLASS_NAME;
 export const COMPOSER_INLINE_MENTION_CHIP_CLASS_NAME = COMPOSER_EDITOR_INLINE_CHIP_CLASS_NAME;
 export const COMPOSER_INLINE_MENTION_CHIP_ICON_CLASS_NAME =
   COMPOSER_INLINE_CHIP_INLINE_ICON_CLASS_NAME;
 
-/** Openable file-mention chip (assistant markdown links). Same plain accent look
- *  as a static mention chip, plus pointer affordance + hover underline so it
- *  reads as clickable while keeping the file icon + medium label treatment. */
 export const COMPOSER_INLINE_MENTION_CHIP_INTERACTIVE_CLASS_NAME = composerInlineChipClassName({
   fill: "plain",
   tone: "accent",
@@ -137,7 +118,6 @@ export const COMPOSER_INLINE_CHIP_ICON_CLASS_NAME = "size-3.5 shrink-0 opacity-8
 export const COMPOSER_ATTACHMENT_CHIP_CLASS_NAME =
   "inline-flex min-w-0 max-w-full items-center gap-0.5 rounded-full border border-[color:var(--color-border)] bg-[var(--composer-surface)] p-px text-ui-sm font-medium text-[var(--color-text-foreground)]";
 
-/** Central icon basename shared by every skill token (editor + timeline). */
 export const COMPOSER_INLINE_SKILL_CHIP_ICON_NAME = "building-blocks";
 
 function formatComposerInlineTokenLabel(name: string): string {

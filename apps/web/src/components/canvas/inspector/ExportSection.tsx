@@ -157,7 +157,6 @@ export function ExportSection({ model }: { model: InspectorModel }) {
           />
         ) : (
           shared.map((entry, index) => (
-            // Rows are positional; two rows may hold the same values.
             // oxlint-disable-next-line no-array-index-key
             <div key={index} className="flex h-6 min-w-0 items-center gap-1">
               <ExportSizeField
@@ -325,7 +324,6 @@ function ExportSizeField({
 
 const QUALITIES: readonly CanvasExportQuality[] = ["high", "medium", "low"];
 
-/** A row's settings: file suffix, colour space (display only) and PDF quality. */
 function ExportRowSettings({
   entry,
   disabled,

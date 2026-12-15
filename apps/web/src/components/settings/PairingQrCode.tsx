@@ -5,14 +5,9 @@ import { encode, QrCodeDataType } from "uqr";
 // Dark modules on a light tile whatever the theme: phone scanners are not
 // guaranteed to read an inverted code.
 const INK = "#111111";
-// Each dark module is a zero-length stroke with round caps: a dot this wide.
 const DOT_DIAMETER = 0.84;
 const FINDER_SIZE = 7;
 
-/**
- * Medium error correction keeps the link at a readable module size and still
- * recovers the few modules the centre mark covers.
- */
 function pairingQrGeometry(value: string) {
   const qr = encode(value, { ecc: "M", border: 0 });
   const size = qr.size;

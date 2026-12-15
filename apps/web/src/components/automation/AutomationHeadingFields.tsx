@@ -8,8 +8,7 @@ import { useTranslation } from "~/i18n";
 const HEADING_FIELD_CLASS =
   "-mx-2 w-full rounded-md bg-transparent px-2 outline-none transition-colors hover:bg-foreground/[0.03] focus-visible:bg-foreground/[0.04] disabled:hover:bg-transparent";
 
-// Commits are trimmed before comparing to the saved value, so a whitespace-only edit
-// reverts instead of round-tripping a no-op update through the server.
+// Commits are trimmed before comparing so a whitespace-only edit reverts instead of round-tripping a no-op update.
 const trimDraft = (value: string) => value.trim();
 
 export function AutomationNameField({
@@ -105,11 +104,7 @@ export function AutomationPromptField({
   );
 }
 
-/**
- * Shared save feedback for the heading fields: "Saving…" while an update is in flight and a
- * short-lived "Saved" only on a success transition — a failed save rolls the fields back and
- * toasts instead, so it must not flash "Saved".
- */
+/** A failed save rolls the fields back and toasts, so Saved shows only on a success transition. */
 export function AutomationSaveStatus({
   saving,
   failed,

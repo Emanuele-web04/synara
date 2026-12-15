@@ -3,7 +3,6 @@ import { formatSnoozeRemainingTime } from "../lib/relativeTime";
 import { formatSnoozeDeadline } from "../lib/threadSnooze";
 import { useTranslation } from "~/i18n";
 
-/** Ticks on its own so the surrounding row or notice does not re-render every interval. */
 export function SnoozeCountdown({ snoozedUntil }: { snoozedUntil: string }) {
   const { t, formatLocale } = useTranslation();
 

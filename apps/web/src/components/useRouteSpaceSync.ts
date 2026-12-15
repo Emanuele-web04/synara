@@ -14,9 +14,7 @@ export function useRouteSpaceSync(input: {
   const rememberSpaceThread = useSpacesUiStore((store) => store.rememberThread);
   const rememberSpaceProject = useSpacesUiStore((store) => store.rememberProject);
 
-  // Deliberately exclude activeSpaceId: a tab click updates selection before navigation lands,
-  // and the still-current route must not immediately overwrite that user intent. Primitive route
-  // inputs rerun this effect once navigation really changes identity.
+  // Exclude activeSpaceId: a tab click updates selection before navigation lands, and the current route must not overwrite it.
   useEffect(() => {
     if (routeProjectId === null || routeSpaceId === undefined) return;
     if (useSpacesUiStore.getState().activeSpaceId !== routeSpaceId) {

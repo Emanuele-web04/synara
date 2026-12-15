@@ -88,16 +88,13 @@ export function resolveRuntimeModelDescriptor(input: {
     return exactMatch;
   }
 
-  // The Claude picker hides context qualifiers and may replace an alias with
-  // a newer resolved id. Use the same projection to recover its metadata,
-  // while preserving exact matches and explicitly qualified selections above.
+  // The Claude picker hides context qualifiers and may swap an alias for a newer resolved id, so match with the same projection.
   return runtimeModels.find(
     (candidate) => normalizeClaudeModelOptionSlug(candidate) === normalizedModel,
   );
 }
 
-// Older hosts publish Claude effort descriptors without a default. Composer normalization
-// drops the default level, so without it an unset effort reads as the first level.
+// Older hosts publish Claude effort descriptors without a default, so an unset effort would read as the first level.
 function withClaudeEffortDefault(
   descriptors: ReadonlyArray<ProviderOptionDescriptor>,
   defaultEffort: string | null,
@@ -124,7 +121,6 @@ export function getRuntimeAwareModelCapabilities(input: {
   runtimeModel?: ProviderModelDescriptor | undefined;
 }): ModelCapabilities {
   const staticCapabilities = getModelCapabilities(input.provider, input.model);
-  // Runtime discovery is authoritative when available; the static table is only a startup fallback.
   const supportsFastMode =
     input.provider === "claudeAgent"
       ? (input.runtimeModel?.supportsFastMode ?? staticCapabilities.supportsFastMode)

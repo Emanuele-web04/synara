@@ -24,15 +24,8 @@ import {
 } from "../../session-logic";
 import type { Project, SidebarThreadSummary } from "../../types";
 
-/**
- * Web column vocabulary. The classic path speaks draft/inProgress/done; the v2
- * path (S1-P5) additionally renders `awaitingYou`. Classic derivation and label
- * maps stay untouched — this is vocabulary for the v2 boards only. `awaitingYou`
- * resolves from the shared v2 label map when a consumer spans both vocabularies.
- */
 export type KanbanColumnKey = KanbanClassicColumnKey | "awaitingYou";
 
-/** Classic 3-column vocabulary — kept for legacy board builds. */
 export type KanbanClassicColumnKey = "draft" | "inProgress" | "done";
 
 export const KANBAN_FALLBACK_DRAFT_TITLE = "New thread";
@@ -59,7 +52,6 @@ type KanbanComposerDraftSource = Pick<
 > &
   Partial<Pick<ComposerThreadDraftState, "browserAnnotations">>;
 
-/** Shared projection so the board build and the drop-time dispatch re-check agree. */
 export function buildKanbanComposerDraftSnapshot(
   draft: KanbanComposerDraftSource | null | undefined,
 ): KanbanComposerDraftSnapshot | null {
@@ -78,28 +70,15 @@ export function buildKanbanComposerDraftSnapshot(
   };
 }
 
-/**
- * A draft dropped on In Progress whose first runtime signal has not arrived yet.
- * Provider session init can take seconds (e.g. Cursor), so the board shows the
- * card In Progress optimistically until runtime state settles or the entry expires.
- */
 export interface KanbanOptimisticDispatchSnapshot {
   projectId: ProjectId;
-  /** Display title for the window where neither thread nor composer prompt exists. */
   title: string;
   provider: ProviderKind | null;
   providerInstanceId: ProviderInstanceId | null;
   baselineTurnId: string | null;
-  /** Epoch ms of the drop — recency sort key and expiry baseline. */
   droppedAtMs: number;
 }
 
-/**
- * Value equality for the projected composer-draft map. The composer store churns
- * on fields the board never reads (selections, modes, focus); keeping the
- * projection's identity stable when its content is unchanged spares the board
- * a rebuild per irrelevant store write.
- */
 export function areKanbanComposerDraftSnapshotsEqual(
   left: Readonly<Record<string, KanbanComposerDraftSnapshot>>,
   right: Readonly<Record<string, KanbanComposerDraftSnapshot>>,
@@ -135,10 +114,6 @@ export interface KanbanDraftThreadSnapshot {
 }
 
 export interface KanbanCard {
-  /**
-   * Unique drag/render identity. Distinct from threadId because a settled thread
-   * with an unsent composer prompt yields an extra draft card alongside its done card.
-   */
   cardId: string;
   threadId: ThreadId;
   projectId: ProjectId;
@@ -146,30 +121,18 @@ export interface KanbanCard {
   title: string;
   provider: ProviderKind | null;
   providerInstanceId: ProviderInstanceId | null;
-  /** Terminal-first thread — renders the terminal glyph instead of a provider icon. */
   isTerminal: boolean;
   branch: string | null;
   envMode: ThreadEnvironmentMode | null;
   worktreePath: string | null;
-  /** Backing summary; null for local-only draft threads that have not been promoted yet. */
   thread: SidebarThreadSummary | null;
-  /** Trimmed composer prompt a draft card dispatches when dropped on In Progress. */
   draftPrompt: string;
-  /** Prompt carries attachments the board cannot dispatch — open the chat instead. */
   draftHasAttachments: boolean;
-  /** Milliseconds used for recency ordering within a column. */
   sortTimestamp: number;
-  /** ISO timestamp rendered on the card; null when the card has no activity yet. */
   timestamp: string | null;
   activeWorkStartedAt: string | null;
   isOptimisticDispatch: boolean;
-  /**
-   * v2-path attention flags (failed / stuck / awaiting-approval / awaiting-input /
-   * needs-review). Present only for v2 boards; classic cards never set it. Display
-   * copy maps through `KANBAN_ATTENTION_LABELS` at render time.
-   */
   attention?: KanbanAttentionFlag[] | undefined;
-  /** needs-review (open PR per the live PR view) — set on v2-path thread cards. */
   needsReview?: boolean | undefined;
 }
 
@@ -179,14 +142,9 @@ export interface KanbanProjectBoard {
   projectKind: Project["kind"];
   draft: KanbanCard[];
   inProgress: KanbanCard[];
-  /** v2-path attention column — always present, empty in classic mode. */
   awaitingYou: KanbanCard[];
   done: KanbanCard[];
   totalCount: number;
-  /**
-   * Cards folded behind a per-column render cap (needs-review filter, S1-P8).
-   * Classic/unfiltered boards never exceed their column arrays, so this is 0.
-   */
   hiddenCount: number;
 }
 
@@ -195,32 +153,11 @@ export interface KanbanBoard {
   totalCount: number;
 }
 
-/**
- * v2-path board build options. The derivation and the injected now-tick make the
- * board attention-aware (awaiting-you column + attention pills); `needsReview`
- * scopes the per-card open-PR flag (S1-P8) and `isNeedsReviewActive` gates the
- * filtered view.
- */
 export interface KanbanV2BuildOptions {
-  /** Injected wall-clock tick (epoch ms) from the board hook for stuck staleness. */
   now: number;
-  /** Per-thread open-PR view (S1-P8) — hidden when omitted. */
   needsReviewByThreadId?: Readonly<Record<string, boolean | undefined>>;
-  /** Whether the needs-review filter is currently on (S1-P8). */
   isNeedsReviewActive?: boolean;
-  /**
-   * Drop the per-column needs-review render cap so the current v2 build renders
-   * every card behind the fold. The reveal affordance drives this — the header
-   * count stays the pre-cap total either way (H1).
-   */
   uncapped?: boolean;
-  /**
-   * Durable last-activity stamp per thread (epoch ms), keyed by thread id. The
-   * heartbeat takes the max of session/thread stamps and this so a busy-but-quiet
-   * streaming turn never reads as stale even though `SidebarThreadSummary.updatedAt`
-   * is frozen on the streaming hot path (F1). Sourced from the durable thread
-   * shell's `updatedAt`, which advances per appended message.
-   */
   lastActivityTimestampMsByThreadId?: Readonly<Record<string, number | null>>;
 }
 
@@ -230,15 +167,8 @@ export interface BuildKanbanBoardInput {
   draftThreads: readonly KanbanDraftThreadSnapshot[];
   composerDraftByThreadId: Readonly<Record<string, KanbanComposerDraftSnapshot | undefined>>;
   draftOrderByProjectId: Readonly<Record<string, readonly string[] | undefined>>;
-  /**
-   * Maps a thread's stored projectId to the board it should appear on. Used to fold
-   * duplicate home chat-container projects into the one canonical "Chats" board;
-   * cards keep their true projectId so dispatch still targets the real project.
-   */
   projectIdAliases?: Readonly<Record<string, ProjectId | undefined>>;
-  /** Threads whose terminal entryPoint is "terminal" (terminal-first, not provider chats). */
   terminalEntryThreadIds?: ReadonlySet<string>;
-  /** Dispatched drops still waiting for their first runtime signal (kanban UI store). */
   optimisticDispatchByThreadId?: Readonly<
     Record<string, KanbanOptimisticDispatchSnapshot | undefined>
   >;
@@ -252,7 +182,6 @@ export function kanbanDraftCardId(threadId: ThreadId): string {
   return `draft:${threadId}`;
 }
 
-/** Draft-only cards clear composer/draft state; thread cards still use thread actions. */
 export function isKanbanDraftOnlyCard(
   card: Pick<KanbanCard, "cardId" | "threadId" | "column">,
 ): boolean {
@@ -272,15 +201,12 @@ function toSortableTimestamp(iso: string | null | undefined): number | null {
  * threads land in Done.
  */
 export function deriveKanbanColumn(thread: SidebarThreadSummary): KanbanClassicColumnKey {
-  // Pending requests whose session died (crash, close) are unanswerable — they
-  // must not pin the thread to In Progress forever.
   const hasActionablePendingRequests =
     (thread.hasPendingApprovals || thread.hasPendingUserInput) &&
     canSessionAnswerPendingRequests(thread.session);
   if (hasActionablePendingRequests || thread.hasLiveTailWork) {
     return "inProgress";
   }
-  // A requested turn that has not produced startedAt yet is still live work.
   if (thread.latestTurn?.state === "running") {
     return "inProgress";
   }
@@ -318,13 +244,8 @@ function toKanbanThreadDerivationInput(
           lastError: thread.session.lastError ?? null,
         }
       : null,
-    // The thread stamp advances per appended message; the shared heartbeat takes
-    // the later of it and `session.updatedAt` so a busy-but-quiet turn never
-    // reads as stale (mirrors providerRuntimeReconciliation.projectedLifecycleAgeMs).
     threadUpdatedAt: thread.updatedAt ?? null,
-    // `SidebarThreadSummary.updatedAt` freezes while the summary build is skipped
-    // on the streaming hot path, so feed the durable last-activity stamp as well —
-    // the heartbeat then stays live on every delta (F1).
+    // SidebarThreadSummary.updatedAt freezes on the streaming hot path, so also feed the durable last-activity stamp.
     lastActivityTimestampMs: lastActivityTimestampMs ?? null,
     hasPendingApprovals: thread.hasPendingApprovals,
     hasPendingUserInput: thread.hasPendingUserInput,
@@ -332,15 +253,6 @@ function toKanbanThreadDerivationInput(
   };
 }
 
-/**
- * v2 clock-gate (C2): whether this thread could age into a stuck state, so the
- * board only ticks the wall clock while a live-work candidate exists. This is
- * the shared `hasKanbanLiveWork` over the same structural input the derivation
- * uses — one liveness definition for the gate and the column/attention math.
- * A wedged `starting` session, a running session with no settled turn, and a
- * live-tail-only thread all count as live, so they tick and can earn a stuck
- * pill; a fresh-but-idle thread does not.
- */
 export function hasKanbanAttentionCandidate(
   thread: SidebarThreadSummary,
   lastActivityTimestampMs?: number | null,
@@ -348,23 +260,6 @@ export function hasKanbanAttentionCandidate(
   return hasKanbanLiveWorkShared(toKanbanThreadDerivationInput(thread, lastActivityTimestampMs));
 }
 
-/**
- * Needs-review pill refinement (H2): the pill and the on-card PR chip must never
- * contradict. The board seeds `needs-review` from `lastKnownPr` on first paint,
- * while the chip renders the live resolved PR row. When a live row exists (open /
- * merged / closed) it is the source of truth — a merged PR drops the pill; the
- * persisted `lastKnownPr` stays the seed only for rows the live lookup has not
- * resolved yet. Pure so the pill logic is unit-testable and identical on every
- * surface that renders attention pills.
- *
- * Operates on RAW flag identifiers (`KanbanAttentionFlag`), which is the domain
- * `card.attention` carries; display copy is mapped after refinement so the
- * comparison never drifts from the flag set.
- *
- * State contract: `undefined` means "not yet resolved" (keep the initial pill);
- * `null` means "live resolution settled with no open PR" (drop it); `"open" |
- * "closed" | "merged"` is the live row state.
- */
 export function refineAttentionFlagsForLivePr(
   attentionFlags: readonly KanbanAttentionFlag[] | undefined,
   livePrState: "open" | "closed" | "merged" | null | undefined,
@@ -379,13 +274,6 @@ export function refineAttentionFlagsForLivePr(
   return attentionFlags.filter((flag) => flag !== "needs-review" || liveNeedsReview);
 }
 
-/**
- * v2-path column adapter. The web ↔ shared mapping lives only here: it projects
- * the web thread summary into the shared structural input and delegates to
- * `@synara/shared/kanban` with the injected board clock (`now`) that drives the
- * stuck-staleness rules. Typed as the shared `KanbanColumnV2Key` so `awaitingYou`
- * cannot leak into the classic path.
- */
 export function deriveKanbanColumnV2(
   thread: SidebarThreadSummary,
   now: number,
@@ -468,9 +356,6 @@ function buildThreadCard(
         lastActivityTimestampMs,
       })
     : null;
-  // In Progress cards and Awaiting-you cards whose reason is staleness (stuck)
-  // are both live work: the elapsed label tracks their active stretch. Other
-  // Awaiting-you reasons (pending/failed) center on the human, not the work.
   const isAwaitingStuck = column === "awaitingYou" && attention?.includes("stuck") === true;
   const activeWorkStartedAt =
     column === "inProgress" || isAwaitingStuck
@@ -508,11 +393,6 @@ function buildThreadCard(
   };
 }
 
-/**
- * A settled thread with an unsent composer prompt also surfaces that prompt as a
- * draft card ("drafted prompt per chat"); dropping it on In Progress dispatches a
- * new turn on the existing thread.
- */
 function buildUnsentPromptCard(
   thread: SidebarThreadSummary,
   composerDraftByThreadId: BuildKanbanBoardInput["composerDraftByThreadId"],
@@ -586,11 +466,6 @@ function buildLocalDraftCard(
   };
 }
 
-/**
- * Re-homes a draft/done card into In Progress for the optimistic dispatch window.
- * The drafted prompt is already consumed by the dispatch, so draft affordances drop;
- * the drop time becomes the recency key so fresh dispatches sort on top.
- */
 function forceOptimisticInProgressCard(
   card: KanbanCard,
   entry: KanbanOptimisticDispatchSnapshot,
@@ -613,11 +488,6 @@ function forceOptimisticInProgressCard(
   };
 }
 
-/**
- * Promotion-gap card: the local draft is already promoted (and its composer prompt
- * cleared) but the durable thread has not reached the client store yet. Built purely
- * from the dispatch snapshot so the task never vanishes mid-flight.
- */
 function buildSyntheticOptimisticCard(
   threadId: ThreadId,
   entry: KanbanOptimisticDispatchSnapshot,
@@ -646,27 +516,10 @@ function buildSyntheticOptimisticCard(
 
 export type KanbanOptimisticDispatchOutcome = "pending" | "settled" | "failed";
 
-/**
- * Resolve whether an expired optimistic dispatch should surface a revert toast.
- * A thread that left the display set (gone from the board/sidebar projection)
- * while its dispatch was still on the wire cannot be confirmed as reverting
- * here — stay silent rather than claim a revert we can't verify (H5). A thread
- * that still derives In Progress (slow provider init) also stays silent: the
- * card is already correct from derived state, so a revert toast would be a lie.
- */
 export function shouldToastForExpiredDispatch(thread: SidebarThreadSummary | undefined): boolean {
   return thread !== undefined && deriveKanbanColumn(thread) !== "inProgress";
 }
 
-/**
- * How runtime state relates to an optimistic dispatch:
- * - "settled": the dispatch produced visible runtime state — the thread derives
- *   In Progress, or a turn other than the dispatch-time baseline exists (covers
- *   turns that settle faster than the board observes the running state).
- * - "failed": the provider reported a session error after the drop without ever
- *   producing a turn — revert the card now instead of waiting for expiry.
- * - "pending": no signal yet; keep the overlay.
- */
 export function resolveOptimisticDispatchOutcome(
   entry: Pick<KanbanOptimisticDispatchSnapshot, "baselineTurnId" | "droppedAtMs">,
   thread: SidebarThreadSummary,
@@ -674,20 +527,11 @@ export function resolveOptimisticDispatchOutcome(
   if ((thread.latestTurn?.turnId ?? null) !== entry.baselineTurnId) {
     return "settled";
   }
-  // A "connecting" session is the pre-init signal the server now emits before
-  // the provider spawns. It must NOT settle the entry: provider init can still
-  // fail, and settling here would skip the "failed" toast when the error event
-  // follows. The board already renders the card In Progress from derived state
-  // during this window, so the entry has no visual effect — it only keeps
-  // watching for the failure.
+  // A "connecting" session is pre-init and must not settle the entry: provider init can still fail and the failed toast would be skipped.
   if (deriveKanbanColumn(thread) === "inProgress" && thread.session?.status !== "connecting") {
     return "settled";
   }
-  // A session that errored or closed after the drop without producing a turn
-  // means the dispatch never started (provider failure, manual stop mid-init) —
-  // revert now instead of waiting out the expiry window. The timestamp guard
-  // keeps stale terminal states from an earlier run from reverting a fresh
-  // dispatch: only transitions at/after the drop count.
+  // The timestamp guard counts only terminal states at or after the drop, so stale ones from an earlier run cannot revert a fresh dispatch.
   const sessionStatus = thread.session?.status;
   if (sessionStatus === "error" || sessionStatus === "closed") {
     const endedAtMs = Date.parse(thread.session?.updatedAt ?? "");
@@ -705,11 +549,6 @@ function compareByRecencyDesc(left: KanbanCard, right: KanbanCard): number {
   return right.cardId.localeCompare(left.cardId);
 }
 
-/**
- * Applies the persisted manual order to recency-sorted draft cards. Cards present
- * in the manual order keep that relative order and lead the column; unknown cards
- * (created after the last manual drag) keep their recency order behind them.
- */
 export function orderDraftCards(
   cards: readonly KanbanCard[],
   manualOrder: readonly string[] | undefined,
@@ -736,7 +575,6 @@ export function orderDraftCards(
   });
 }
 
-/** Reorders the visible draft column after a drag; returns null when nothing moved. */
 export function reorderDraftCardIds(
   visibleCardIds: readonly string[],
   activeCardId: string,
@@ -756,12 +594,6 @@ export function reorderDraftCardIds(
   return next;
 }
 
-/**
- * Reorders within the full persisted draft order while the user only sees a
- * capped/filtered slice: hidden cards keep their slots, the visible move is
- * replayed onto them. Falls back to the visible-only order when no stored
- * order exists. Returns null when nothing moved.
- */
 export function reorderDraftCardIdsInFullOrder(
   storedOrder: readonly string[] | undefined,
   visibleCardIds: readonly string[],
@@ -777,7 +609,6 @@ export function reorderDraftCardIdsInFullOrder(
   }
   const visibleSet = new Set(visibleCardIds);
   const slots = storedOrder.filter((cardId) => visibleSet.has(cardId));
-  // Stored order drifted from the render (stale ids): fall back to visible.
   if (slots.length !== visibleCardIds.length) {
     return nextVisible;
   }
@@ -799,7 +630,6 @@ const EMPTY_BUCKETS: KanbanProjectBuckets = {
   done: [],
 };
 
-/** Rows per column kept in the v2 needs-review filtered view (S1-P8). */
 export const KANBAN_NEEDS_REVIEW_CAP = 30;
 
 export function buildKanbanBoard(
@@ -841,11 +671,6 @@ export function buildKanbanBoard(
     if (optimisticEntry) {
       handledOptimisticThreadIds.add(thread.id);
       if (card.column !== "inProgress") {
-        // A drop already dispatched this thread's prompt; show it In Progress while
-        // the first runtime signal is in flight and suppress its draft/done duplicates
-        // so the board matches the state the dispatch is about to produce. Under the
-        // needs-review filter the forced overlay is meaningless — the view shows only
-        // flagged cards — so fall through and let the live-confirmed flag decide.
         if (!needsReviewActive) {
           bucket.inProgress.push(forceOptimisticInProgressCard(card, optimisticEntry));
           continue;
@@ -869,21 +694,14 @@ export function buildKanbanBoard(
   }
 
   for (const draftThread of input.draftThreads) {
-    // Local drafts cannot carry a live-confirmed review flag, so the filtered
-    // view never shows them.
     if (needsReviewActive) {
       continue;
     }
     const boardProjectId = resolveBoardProjectId(draftThread.projectId);
-    // Skip drafts that were already promoted into real threads or live in unknown projects.
     if (threadIds.has(draftThread.threadId) || !knownProjectIds.has(boardProjectId)) {
       continue;
     }
     const optimisticEntry = optimisticDispatchByThreadId[draftThread.threadId];
-    // Only drafts with actual content earn a card; projects accumulate empty
-    // sticky drafts from routine navigation and those are pure noise here. A
-    // dispatched draft is exempt — the dispatch clears the composer prompt before
-    // the durable thread arrives, and the card must survive that gap.
     const composerDraft = resolveComposerDraft(input.composerDraftByThreadId, draftThread.threadId);
     if (!optimisticEntry && composerDraft.prompt.length === 0 && !composerDraft.hasAttachments) {
       continue;
@@ -899,11 +717,7 @@ export function buildKanbanBoard(
     bucketFor(boardProjectId).draft.push(card);
   }
 
-  // Promotion gap: the draft snapshot is gone (promoted, composer cleared) but the
-  // durable thread has not reached the store yet — synthesize the In Progress card.
   for (const [threadId, optimisticEntry] of Object.entries(optimisticDispatchByThreadId)) {
-    // A promotion-gap card is a just-dispatched draft — it cannot carry a
-    // live-confirmed review flag, so it too stays out of the filtered view.
     if (needsReviewActive || !optimisticEntry || handledOptimisticThreadIds.has(threadId)) {
       continue;
     }
@@ -919,11 +733,6 @@ export function buildKanbanBoard(
   let totalCount = 0;
   const projects = input.projects.map((project): KanbanProjectBoard => {
     const bucket = cardsByProjectId.get(project.id) ?? EMPTY_BUCKETS;
-    // In the needs-review filtered view (S1-P8) each column is capped at
-    // KANBAN_NEEDS_REVIEW_CAP rows so live PR lookup stays bounded even on huge
-    // boards. The unfiltered view is uncapped — attention surfaces every card.
-    // When the user reveals the folded tail, the cap drops for this build so
-    // every review card renders (H1).
     const cap = needsReviewActive && !v2?.uncapped ? KANBAN_NEEDS_REVIEW_CAP : Infinity;
     const draft = orderDraftCards(bucket.draft, input.draftOrderByProjectId[project.id]).slice(
       0,
@@ -932,8 +741,6 @@ export function buildKanbanBoard(
     const inProgress = bucket.inProgress.toSorted(compareByRecencyDesc).slice(0, cap);
     const awaitingYou = bucket.awaitingYou.toSorted(compareByRecencyDesc).slice(0, cap);
     const done = bucket.done.toSorted(compareByRecencyDesc).slice(0, cap);
-    // The header count is the true pre-cap total of cards matching the current
-    // filter — the capped columns only narrow what renders (H1).
     const projectTotalCount =
       bucket.draft.length +
       bucket.inProgress.length +
@@ -949,7 +756,6 @@ export function buildKanbanBoard(
       awaitingYou,
       done,
       totalCount: projectTotalCount,
-      // v2 needs-review views expose the folded remainder behind their cap.
       hiddenCount: Math.max(
         0,
         bucket.draft.length -
@@ -964,35 +770,16 @@ export function buildKanbanBoard(
   return { projects, totalCount };
 }
 
-/**
- * Whether the board-level needs-review reveal affordance renders (H1). It stays
- * reachable once the user has revealed the fold — a revealed board with no
- * hidden cards must still offer "Show fewer" so the fold can be re-closed even
- * after the filter count drops.
- */
 export function shouldShowReviewFoldToggle(hasRevealed: boolean, hiddenCount: number): boolean {
   return hasRevealed || hiddenCount > 0;
 }
 
-/**
- * Button copy for the needs-review reveal: "Show N more" while there is a fold,
- * "Show fewer" once the tail is revealed.
- */
 export function resolveReviewFoldToggleLabel(hasRevealed: boolean, hiddenCount: number): string {
   return hasRevealed ? "Show fewer" : `Show ${hiddenCount} more`;
 }
 
 const OVERVIEW_RENDER_CAP = 20;
 
-/**
- * The capped card list an overview project column actually renders, plus the count folded
- * behind its "Show more" affordance. Shared with the board root so per-card data (PR
- * badges) is fetched for exactly the rendered set. The cap applies PER COLUMN before
- * flattening, so attention cards (In Progress / Awaiting you) are never pushed off the
- * visible window by a Done-heavy tail — the exact cards the attention-first overview
- * exists to surface (H3). Classic flattens In Progress → Draft → Done; v2 routes
- * Awaiting you after In Progress.
- */
 export function overviewVisibleKanbanCards(
   board: KanbanProjectBoard,
   v2?: boolean,
@@ -1013,8 +800,6 @@ export function overviewVisibleKanbanCards(
     (board.inProgress.length - cappedInProgress.length) +
     (board.awaitingYou.length - cappedAwaitingYou.length) +
     (board.done.length - cappedDone.length) +
-    // Cards the needs-review filter already folded behind its 30-row column cap
-    // are also invisible on the overview and must count toward its affordance.
     board.hiddenCount;
   return { visibleCards, hiddenCount };
 }
@@ -1022,7 +807,6 @@ export function overviewVisibleKanbanCards(
 export type KanbanDraftOpenThreadReason = "not-draft" | "empty" | "worktree-pending";
 export type KanbanDraftDropAction = "dispatch" | "open-thread";
 
-/** Explains why a draft card must fall back to the canonical chat composer flow. */
 export function resolveKanbanDraftOpenThreadReason(
   card: KanbanCard,
 ): KanbanDraftOpenThreadReason | null {
@@ -1038,11 +822,6 @@ export function resolveKanbanDraftOpenThreadReason(
   return null;
 }
 
-/**
- * Resolves what dropping a draft card on In Progress should do: dispatch the
- * drafted prompt, or open the chat when the board cannot dispatch it faithfully
- * (no prompt, or worktree preflight that only the composer owns).
- */
 export function resolveDraftDropAction(card: KanbanCard): KanbanDraftDropAction {
   return resolveKanbanDraftOpenThreadReason(card) ? "open-thread" : "dispatch";
 }

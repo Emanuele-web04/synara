@@ -7,17 +7,6 @@ export interface FeatureSectionProps {
   readonly className?: string;
 }
 
-/**
- * A single feature card inside a release. Rendered inside the dialog's
- * primary view and the changelog accordion's expanded panels.
- *
- * Layout rules:
- *   - Title + description at the top, always visible.
- *   - Image below when provided; we frame it in a rounded border and let the
- *     natural aspect ratio dictate height (no cropping).
- *   - Details text sits tight under the image as a compact
- *     muted blurb — think "release note footnote", not body copy.
- */
 export function FeatureSection({ feature, className }: FeatureSectionProps) {
   const hasMedia = feature.image !== undefined || feature.details !== undefined;
 

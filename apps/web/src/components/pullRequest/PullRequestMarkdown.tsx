@@ -65,7 +65,6 @@ export function PullRequestMarkdown({
   appearance: appearanceProp,
 }: {
   text: string;
-  /** Rendered (as markdown) when the prepared body is empty. */
   fallback: string;
   cwd: string;
   appearance?: "default" | "page";
@@ -78,8 +77,6 @@ export function PullRequestMarkdown({
   const containerRef = useRef<HTMLDivElement>(null);
   const { expandedImage, setExpandedImage, closeExpandedImage, navigateExpandedImage } =
     useExpandedImagePreview();
-  // Widen the clicked image to every image currently rendered in this body, so the
-  // preview can step through a PR's before/after screenshots.
   const expandImage: ImageExpandHandler = (preview, sourceImage) => {
     const elements = Array.from(
       containerRef.current?.querySelectorAll<HTMLImageElement>("img[data-expandable-image]") ?? [],
@@ -102,7 +99,6 @@ export function PullRequestMarkdown({
       {sections.map((section, index) =>
         section.kind === "markdown" ? (
           <ChatMarkdown
-            // Section order is stable for a given body; the body itself is the real key.
             // oxlint-disable-next-line no-array-index-key
             key={index}
             text={section.text}
@@ -123,7 +119,6 @@ export function PullRequestMarkdown({
           />
         ),
       )}
-      {/* Portaled so the dock pane's clipping and transforms cannot trap the fixed overlay. */}
       {expandedImage
         ? createPortal(
             <ExpandedImageOverlay

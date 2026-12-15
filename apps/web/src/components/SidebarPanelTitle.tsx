@@ -9,7 +9,6 @@ export function SidebarPanelTitle({
   children,
 }: {
   title: string;
-  /** "h1" where the panel title is the page's own title (a route with no other heading). */
   as?: "h1" | "h2";
   children?: ReactNode;
 }) {

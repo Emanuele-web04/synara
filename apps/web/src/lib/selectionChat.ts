@@ -26,7 +26,6 @@ export async function addSelectionToSide(
   > & { selection: TranscriptAssistantSelection },
 ): Promise<void> {
   const attachment = requireSelection(input.selection);
-  // No sidechat of a sidechat, forked or standalone.
   if (isSidechatThread(input.sourceThread) || input.sourceThread.sidechatExpiredAt) {
     throw new Error("Open a main chat before starting Side.");
   }
@@ -37,7 +36,6 @@ export async function addSelectionToSide(
     selectedModelSelection: input.selectedModelSelection,
     ...(input.runtimeMode !== undefined ? { runtimeMode: input.runtimeMode } : {}),
     openSidechat: (threadId) => {
-      // Seed the reference before mounting the Side composer, including during a slow sync.
       useComposerDraftStore.getState().addAssistantSelection(threadId, attachment);
       useRightDockStore.getState().openPane(input.sourceThread.id, { kind: "sidechat", threadId });
       requestComposerFocus(threadId);

@@ -55,7 +55,6 @@ export function GitCreatePrDialog({
   const [body, setBody] = useState("");
   const [includeLocalChanges, setIncludeLocalChanges] = useState(true);
 
-  // Each open starts from a blank form; reset while rendering so the old draft never paints.
   const [wasOpen, setWasOpen] = useState(open);
   if (open !== wasOpen) {
     setWasOpen(open);

@@ -357,7 +357,6 @@ export function WorkspaceThreadActions({
     )
       .then((confirmed) => {
         if (!confirmed || !nextSettled || !readAvailableWorkspaceNavigation(owner)?.sidebar) return;
-        // This controller owns the visible toast even if Done removes the row or closes its frame route.
         showUndoToast(
           `done-undo:${owner.host.executionScope.environmentId}:${threadId}:${randomUUID()}`,
           {
@@ -454,7 +453,6 @@ export function WorkspaceThreadRow({
   entry: WorkspaceThreadEntry;
   topLevel?: boolean;
   threadJumpLabel?: string | null;
-  /** The rich hover card local chat rows show, when this chat has one. */
   renderHoverCard?: ((anchorId: string) => ReactNode) | undefined;
 }) {
   const topLevel = topLevelProp ?? false;

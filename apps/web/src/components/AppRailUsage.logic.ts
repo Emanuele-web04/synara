@@ -7,7 +7,6 @@ import type { RailUsageWindow } from "~/appSettings";
 import { providerAccountQualifiedLabel } from "~/lib/providerInstancePresentation";
 import type { ProviderUsageDisplayRow } from "~/lib/providerUsageDisplay";
 
-/** The rail is one icon wide, so the stacked rings stay capped to keep room for navigation. */
 export const MAX_RAIL_USAGE_ACCOUNTS = 4;
 
 export interface RailUsageAccount {
@@ -48,7 +47,6 @@ export function getRailUsageAccounts(
   });
 }
 
-/** Stored selection → unique available accounts, capped after dropping stale ids. */
 export function resolveRailUsageAccounts(
   selected: ReadonlyArray<ProviderInstanceId>,
   available: ReadonlyArray<RailUsageAccount>,
@@ -62,7 +60,6 @@ export function resolveRailUsageAccounts(
     .slice(0, MAX_RAIL_USAGE_ACCOUNTS);
 }
 
-/** Next selection after a Settings toggle; an account past the cap is ignored. */
 export function toggleRailUsageAccount(
   selected: ReadonlyArray<ProviderInstanceId>,
   instanceId: ProviderInstanceId,
@@ -82,12 +79,6 @@ export function toggleRailUsageAccount(
   return [...current, instanceId];
 }
 
-/**
- * The rows a rail ring draws, outermost first. Named model/pool sublimits can share the
- * account windows' durations, so the account rows are picked by label. A provider that does
- * not report the chosen window shows its other account window, and one with neither keeps
- * its most constrained row, so a chosen provider never loses its ring.
- */
 export function selectRailUsageRows(
   rows: ReadonlyArray<ProviderUsageDisplayRow>,
   primaryRow: ProviderUsageDisplayRow | null,

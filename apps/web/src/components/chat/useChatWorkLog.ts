@@ -39,13 +39,7 @@ export function useChatWorkLog({
   const activeLatestTurnState = activeLatestTurn?.state ?? null;
   const activeLatestTurnCompletedAt = activeLatestTurn?.completedAt ?? null;
   const threadActivities = activeThread?.activities ?? EMPTY_ACTIVITIES;
-  // User messages intentionally have no turn id; assistant messages are the stable
-  // bridge for deciding which historical work can fold into visible replies.
-  // Memoized on purpose: an inline Set would change identity every render and cascade
-  // through the memoized work-log/timeline chain into the virtualized list, which resets
-  // in a loop on unstable data. `messages` is a new array on every streamed text flush,
-  // so the Set is also kept identity-stable while its turn ids are unchanged; otherwise
-  // each flush re-derives the whole work log from every activity.
+  // Memoized: an inline Set changes identity each render and cascades into the virtualized list, which resets in a loop on unstable data.
   const derivedWorkLogVisibleTurnIds = useMemo(() => {
     const turnIds = new Set<TurnId>();
     for (const message of activeThread?.messages ?? []) {
@@ -153,8 +147,6 @@ export function useChatWorkLog({
     ],
   );
   const subagentRoster = useSubagentRoster(subagentSource);
-  // Liveness follows the root thread's runtime: a subagent view's own session says
-  // nothing about its siblings, and its nested agents retire with the root.
   const subagentRootSessionStatus =
     (subagentSource.stripParentThread ?? activeThread)?.session?.orchestrationStatus ?? null;
   const subagentRuntimeRetired = isSessionRuntimeRetired(subagentRootSessionStatus);
@@ -162,8 +154,6 @@ export function useChatWorkLog({
     () => deriveSubagentTaskEnds(subagentSource.stripSourceActivities),
     [subagentSource.stripSourceActivities],
   );
-  // A subagent view's cards list its nested agents, whose own ends land on its
-  // thread (a session stop still reports them on the root).
   const isSubagentThreadView = Boolean(activeThread?.parentThreadId);
   const subagentTaskEnds = useMemo(() => {
     if (!isSubagentThreadView || threadActivities === subagentSource.stripSourceActivities) {
@@ -198,8 +188,6 @@ export function useChatWorkLog({
       subagentRuntimeRetired,
     ],
   );
-  // Links workflow agent rows to their subagent child threads (and models) when the
-  // Task tool_use_id produced one; agents spawned without a tool call stay unlinked.
   const workflowSubagentThreadsByToolUseId = useMemo(() => {
     const refs = new Map<string, WorkflowSubagentThreadRef>();
     for (const entry of enrichedWorkLogEntries) {
@@ -216,10 +204,6 @@ export function useChatWorkLog({
     }
     return refs;
   }, [enrichedWorkLogEntries]);
-  // Persisted (per-thread) workflow run flags: pausedByUser tells the settled
-  // card apart from a plain stop; dismissed retires a settled card the run's
-  // activities would otherwise keep visible. Survive reloads via
-  // workflowRunUiStore instead of living in component state.
   const workflowRunUiThreadState = useWorkflowRunUiThreadState(activeThreadId);
   const pausedWorkflowTaskIds = useMemo(
     () => new Set(workflowRunUiThreadState.pausedByUser),

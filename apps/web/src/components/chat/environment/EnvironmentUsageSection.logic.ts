@@ -30,7 +30,6 @@ export function resolveEnvironmentProviderUsageSummary(
   input: {
     readonly providerName: string;
     readonly rows: ReadonlyArray<ProviderUsageDisplayRow>;
-    /** Live batch snapshot when available; the row renders without one (local/thread fallbacks). */
     readonly snapshot: ServerProviderUsageSnapshot | undefined;
     readonly hasUsageLines: boolean;
   },

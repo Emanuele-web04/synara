@@ -21,8 +21,7 @@ export interface FocusedChatContext {
   routeThreadId: ThreadIdType | null;
   splitView: SplitView | null;
   focusedThreadId: ThreadIdType | null;
-  // Settings only, never the transcript: this context is read all over the shell (sidebar,
-  // tabs, global shortcuts), which must not re-render for every streamed token.
+  // Settings only, never the transcript: shell-wide readers must not re-render for every streamed token.
   activeThread: ThreadShellSettings | null;
   activeDraftThread: DraftThreadState | null;
   activeProject: Project | null;

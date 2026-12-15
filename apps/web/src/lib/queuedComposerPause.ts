@@ -1,14 +1,3 @@
-// Decide whether a thread's composer queue is paused because the turn
-// before it was stopped by the user, failed, or hit a usage limit.
-//
-// A stop is recorded explicitly (`queueStoppedTurnId`, set by the Stop action)
-// because providers can settle a stopped turn as "completed", and the server can
-// promote a turn it queued itself right after the stop. It holds until Resume, a
-// message sent by hand, or an empty queue clears it. Failures and usage limits are
-// read from the latest turn, so a newer turn that ends normally supersedes them;
-// Resume acknowledges them through `queueResumedTurnId`. Both markers live in the
-// persisted composer draft, so a pause survives reload.
-
 import type { OrchestrationThreadActivity } from "@synara/contracts";
 
 import type { Thread } from "../types";
@@ -17,7 +6,6 @@ export type QueuedComposerPauseReason = "stopped" | "error" | "usage-limit";
 
 export interface QueuedComposerPause {
   readonly reason: QueuedComposerPauseReason;
-  /** The thread's latest turn while paused; Resume acknowledges this id. */
   readonly turnId: string;
 }
 
@@ -40,11 +28,8 @@ function turnHitUsageLimit(
     const activity = activities[index];
     if (!activity) continue;
     if (activity.turnId !== latestTurn.turnId && activity.createdAt < latestTurn.requestedAt) {
-      // Activities are chronological; nothing older can belong to this turn.
       break;
     }
-    // Delayed delivery does not transfer an older turn's rejection to this turn.
-    // Providers without turn attribution still use the time boundary above.
     if (activity.turnId != null && activity.turnId !== latestTurn.turnId) continue;
     if (activity.kind !== "account.rate-limited") continue;
     if (asRecord(activity.payload)?.status === "rejected") {
@@ -64,11 +49,9 @@ export function deriveQueuedComposerPause(input: {
   usageLimitRecovery?: Thread["usageLimitRecovery"];
 }): QueuedComposerPause | null {
   const { latestTurn } = input;
-  // A local Resume acknowledgement cannot override a host-owned scheduled wait.
   if (input.queuedTurnCount > 0 && input.usageLimitRecovery && latestTurn?.state !== "running") {
     return { reason: "usage-limit", turnId: input.usageLimitRecovery.turnId };
   }
-  // A live turn already holds the queue; the notice appears once it settles.
   if (input.queuedTurnCount === 0 || !latestTurn || latestTurn.state === "running") {
     return null;
   }
@@ -76,7 +59,6 @@ export function deriveQueuedComposerPause(input: {
   if (!acknowledged && turnHitUsageLimit(latestTurn, input.activities, input.threadError)) {
     return { reason: "usage-limit", turnId: latestTurn.turnId };
   }
-  // The stop holds even if the server then promotes a turn it had queued itself.
   if (input.stoppedTurnId) {
     return { reason: "stopped", turnId: latestTurn.turnId };
   }

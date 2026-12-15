@@ -49,16 +49,9 @@ import { runCanvasJob } from "./editor/canvasToasts";
 
 const LEFT_TAB_KEY = "synara:canvas-left-tab";
 
-/** Lazy: the exporters are only needed when the user exports. Module-level because React
- * Compiler cannot lower a dynamic `import()` inside a component. */
+/** Module-level because React Compiler cannot lower a dynamic `import()` inside a component. */
 const loadCanvasExport = () => import("~/lib/canvasExport");
 
-/**
- * Full-size canvas: the app's top bar (back, title and page on the left; the zoom menu, Back to
- * chat and the work's menu on the right, like the chat header's actions) over the editor, inside
- * the route's rounded content card: the left panel (Chat, Layers, Comments), the canvas with its
- * floating toolbar, and the inspector.
- */
 export default function CanvasWorkView({
   workId,
   pageId,
@@ -85,9 +78,7 @@ export default function CanvasWorkView({
   useEffect(() => {
     try {
       executionStorage.setItem(LEFT_TAB_KEY, tab);
-    } catch {
-      /* A remembered tab is a convenience only. */
-    }
+    } catch {}
   }, [tab]);
   const foldersQuery = useQuery({
     queryKey: [...canvasQueryKey, "folders"],
@@ -108,9 +99,7 @@ export default function CanvasWorkView({
     if (!page) return;
     try {
       executionStorage.setItem(`synara:canvas-page:${workId}`, page.id);
-    } catch {
-      /* The server document remains authoritative when local storage is full. */
-    }
+    } catch {}
   }, [workId, page]);
   const readOnly = work?.readOnly === true || !!work?.archivedAt;
   const selectPage = useCallback(
@@ -125,8 +114,6 @@ export default function CanvasWorkView({
   const openLibrary = useCallback(() => void navigate({ to: "/canvas" }), [navigate]);
   const uiHidden = useCanvasEditorStore((state) => state.uiHidden);
   const panelRequest = useCanvasEditorStore((state) => state.panelRequest);
-  // Each new request is acted on once, during render (a fresh request is a new object). Starting
-  // from `null` lets a request already pending at mount switch the tab, as on any later render.
   const [seenPanelRequest, setSeenPanelRequest] = useState<typeof panelRequest>(null);
   if (panelRequest !== seenPanelRequest) {
     setSeenPanelRequest(panelRequest);
@@ -346,9 +333,6 @@ export default function CanvasWorkView({
                   {actions}
                 </>,
               )}
-              {/* The editor fills the route's content card like any route body; its panels sit on
-                  the card's own surface, and its corners follow the card's (the rail layout's
-                  block radii), so the canvas never paints a square corner over the rounded edge. */}
               <div
                 ref={body}
                 className="flex min-h-0 flex-1 overflow-hidden rounded-[var(--app-rail-block-radii,0)] text-foreground"

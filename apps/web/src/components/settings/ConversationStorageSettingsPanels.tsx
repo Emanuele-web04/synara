@@ -57,7 +57,6 @@ export function WorktreesSettingsPanel({ active }: { readonly active: boolean })
   const removeDeletedThreadFromClientState = useStore(
     (store) => store.removeDeletedThreadFromClientState,
   );
-  // Shell metadata is enough for association labels and avoids rerendering on transcript ticks.
   const threadShells = useStore(useMemo(() => createThreadShellsSelector(), []));
 
   const worktreesByWorkspaceRoot = useMemo(() => {
@@ -271,19 +270,14 @@ export function ArchivedSettingsPanel({ active }: { readonly active: boolean }) 
   );
   const threadShells = useStore(useMemo(() => createThreadShellsSelector(), []));
   const projects = useStore((store) => store.projects);
-  // Each row stands for the threads a restore brings back with it: its subagent
-  // subtree, and the agent-created children archived together with their creator.
-  // Deleting the row removes them too; children go first so a mid-flight failure
-  // cannot strand them without a parent row.
+  // Each row stands for its restore family; deleting it removes children first so a mid-flight failure cannot strand them.
   const collectRowFamily = useCallback(
     (threadId: ThreadId) =>
       collectThreadFamilyDescendants(threadShells, threadId, wasArchivedWithCreator),
     [threadShells],
   );
   const archivedGroups = useMemo(() => {
-    // Represent each archived subtree once. Normally that is a top-level thread;
-    // a child whose parent is still active/missing is also a root and must remain
-    // visible so legacy retention state can be recovered.
+    // A child whose parent is still active or missing is also a root, so legacy retention state stays recoverable.
     const archivedThreadById = new Map(
       threadShells
         .filter((thread) => thread.archivedAt != null)
@@ -542,7 +536,6 @@ export function ArchivedSettingsPanel({ active }: { readonly active: boolean }) 
             }
           }}
         />
-        {/* min-h matches the xs button, so the row keeps its height while Delete all is hidden. */}
         <div className="flex min-h-7 items-center justify-between gap-2 sm:min-h-6">
           <span className="text-ui-sm text-muted-foreground">
             {isSearching ? (
@@ -558,7 +551,6 @@ export function ArchivedSettingsPanel({ active }: { readonly active: boolean }) 
               </>
             )}
           </span>
-          {/* Delete all covers every archived thread, so hide it while the list is filtered. */}
           {isSearching ? null : (
             <Button
               size="xs"

@@ -39,16 +39,13 @@ import { settleAfter } from "~/lib/settle";
 
 export function useTaskDelegation(options: {
   readonly todo: Todo;
-  /** Records the chat on the to-do; runs before anything is sent, and throwing aborts. */
   readonly onLinkChat: (input: TodoUpdateInput) => Promise<unknown>;
   readonly onDelegated: (() => void) | undefined;
-  /** What the agent gets, read when Start is pressed so an edit saved by that press counts. */
   readonly readPrompt: () => string;
   readonly draft: ScratchModelDraft;
   readonly catalog: ScratchModelCatalog;
   readonly providerStatuses: readonly ServerProviderStatus[];
   readonly target: DelegateTarget | null;
-  /** The chosen existing chat; null starts a new chat in `target`. */
   readonly existingChat: SidebarThreadSummary | null;
 }) {
   const { t } = useTranslation();
@@ -87,8 +84,6 @@ export function useTaskDelegation(options: {
   ): boolean => {
     if (result.kind === "error" && result.outcomeUnknown) {
       uncertainThreadRef.current = threadId;
-      // The server may have started the agent: keep the link and the chat rather than
-      // orphan live work. If nothing arrives, the task's menu can unlink it.
       toastManager.add({
         type: "warning",
         title: t("common:task_startUnconfirmed"),
@@ -132,11 +127,7 @@ export function useTaskDelegation(options: {
     return false;
   };
 
-  // The link is written before anything is sent, so a send that fails must undo it:
-  // otherwise the to-do stays on "Starting" for a chat that never got its prompt.
-  // Returns false when linking failed; the mutation already told the user why. A link
-  // whose reply was lost with the connection may still have been stored, so re-read the
-  // to-do before deciding.
+  // The link is written before sending, so a failed send must undo it; re-read the to-do since a lost reply may still have stored it.
   const linkChat = (
     input: TodoUpdateInput,
     { requireClaimReply = false }: { requireClaimReply?: boolean } = {},
@@ -146,8 +137,7 @@ export function useTaskDelegation(options: {
       async (error: unknown) => {
         if (!isRequestOutcomeUnknown(error) || input.threadId === undefined) return false;
         if (requireClaimReply) {
-          // Another window can claim the same existing chat. A matching read cannot
-          // identify the winner, and must not dispatch twice or bypass its settle grace.
+          // Another window can claim the same chat; a matching read cannot identify the winner, so do not dispatch twice.
           toastManager.add({
             type: "warning",
             title: t("common:task_linkUnconfirmed"),
@@ -174,15 +164,11 @@ export function useTaskDelegation(options: {
           }
           return linked;
         } catch {
-          // The link may exist. Abort without sending, retain the draft, and allow the
-          // user to recover once this local request has settled.
           uncertainThreadRef.current = input.threadId ?? input.expectedThreadId ?? null;
           throw error;
         }
       },
     );
-  // Awaited so Start stays busy until the to-do is back to "To do"; if the server can't
-  // store that either, the mutation's toast says so and the row's menu can unlink later.
   const unlinkChat = async (linkedChatId: ThreadId, clearProject: boolean) => {
     return linkChat({
       id: todo.id,
@@ -198,7 +184,6 @@ export function useTaskDelegation(options: {
     const composerStore = useComposerDraftStore.getState();
     const canUseComposer = () => {
       const chatDraft = useComposerDraftStore.getState().draftsByThreadId[chatId];
-      // Never send or replace an unrelated message in the chosen chat.
       if (!chatDraft || !composerDraftHasUnsentContent(chatDraft)) return true;
       toastManager.add({
         type: "error",
@@ -208,9 +193,7 @@ export function useTaskDelegation(options: {
       return false;
     };
     if (!canUseComposer()) return false;
-    // expectedThreadId makes the link a claim: it fails if another window delegated first.
-    // The base turn keeps the chat's earlier work from reading as this to-do's until the
-    // delegated turn appears, in every window.
+    // expectedThreadId makes the link a claim that fails if another window delegated first.
     const linked = await linkChat(
       {
         id: todo.id,
@@ -293,12 +276,10 @@ export function useTaskDelegation(options: {
         : undefined,
       { instanceId: selectedProviderInstanceId },
     );
-    // A to-do without a project picks up the one it was delegated into.
     const adoptsProject = todo.projectId === null && target.kind === "project";
     let linked = true;
     let createdComposerState: ComposerThreadDraftState | undefined;
     let created: Awaited<ReturnType<typeof createAndDispatchDraftThread>>;
-    // The new chat copies the scratch draft (traits and all) rather than `prompt`.
     useComposerDraftStore.getState().setPrompt(scratchThreadId, prompt);
     try {
       created = await createAndDispatchDraftThread({
@@ -337,7 +318,6 @@ export function useTaskDelegation(options: {
     if (!started) {
       const unlinked = await unlinkChat(threadId, adoptsProject);
       const currentStore = useComposerDraftStore.getState();
-      // Keep uncertain links reachable, and never discard edits made during the request.
       if (
         unlinked &&
         composerDraftsMatchForCleanup(currentStore.draftsByThreadId[threadId], createdComposerState)

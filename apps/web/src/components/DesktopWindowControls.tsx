@@ -19,20 +19,13 @@ const DEFAULT_WINDOW_STATE: DesktopWindowState = {
   isFullscreen: false,
 };
 
-// Native Windows caption glyphs. These code points resolve in "Segoe Fluent Icons"
-// (Windows 11) and fall back to "Segoe MDL2 Assets" (Windows 10): minimize, maximize,
-// restore (overlapping squares), and close.
+// These code points resolve in "Segoe Fluent Icons" (Windows 11) and fall back to "Segoe MDL2 Assets" (Windows 10).
 const GLYPH_MINIMIZE = "\uE921";
 const GLYPH_MAXIMIZE = "\uE922";
 const GLYPH_RESTORE = "\uE923";
 const GLYPH_CLOSE = "\uE8BB";
 
-// Match the native Windows caption-button footprint: 46px wide, full top-bar
-// height (CHAT_SURFACE_HEADER_HEIGHT_CLASS), flat (no radius/border), glyph centered. These are deliberately plain
-// <button>s rather than the app's Button/Tooltip primitives — those inject a
-// rounded "chrome" variant, conflicting size overrides, and a base-ui trigger that
-// intercepts the click — so the chrome stays pixel-native and onClick routes
-// straight to the window-control IPC.
+// Plain <button>s, not Button/Tooltip: those inject a rounded chrome variant, size overrides and a base-ui trigger that intercepts the click.
 const CAPTION_BUTTON_CLASS =
   "flex h-full w-[46px] shrink-0 items-center justify-center text-foreground outline-none transition-colors duration-75 select-none hover:bg-foreground/[0.09] active:bg-foreground/[0.05] [-webkit-app-region:no-drag]";
 
@@ -66,12 +59,6 @@ function CaptionSvg({ children }: { children: ReactNode }) {
   );
 }
 
-/**
- * The frameless window's caption buttons, one cluster per side of the window's top edge.
- * Which buttons show and on which side follow the desktop's layout (GNOME
- * `button-layout` on Linux); without one, minimize, maximize, and close sit on the
- * right. `className` applies to each cluster, which this component pins to its side.
- */
 export function DesktopWindowControls({ className }: { className?: string }) {
   const { t } = useTranslation();
 

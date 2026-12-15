@@ -16,9 +16,6 @@ import { type WorkspaceFileOpener, WorkspaceFileOpenerContext } from "~/lib/work
 import { ChatPaneDropOverlay } from "../chat-drop-overlay/ChatPaneDropOverlay";
 import { SidebarInset } from "../ui/sidebar";
 
-// A released pane waits this long for another slot to adopt it before it is unmounted. The
-// single/split swap happens inside one commit; the grace only covers a swap that takes two.
-// A swap that suspends first holds released panes with KeptChatPanesHold instead.
 const ORPHAN_GRACE_MS = 50;
 
 interface KeptPane {
@@ -28,12 +25,9 @@ interface KeptPane {
   host: HTMLDivElement;
   content: ReactNode;
   listeners: Set<() => void>;
-  // Released by its slot and not yet adopted by another one.
   orphaned: boolean;
   orphanTimer: number | null;
-  // Scroll positions taken when the pane left its slot, put back once it sits in the next
-  // one. Chromium drops them when a node is moved twice before a layout (slot to parking to
-  // slot within one commit), and a plain append drops them always.
+  // Chromium drops scroll positions when a node is moved twice before a layout, and a plain append always drops them.
   scrollOffsets: ScrollOffsets | null;
   focus: {
     element: HTMLElement;
@@ -72,9 +66,7 @@ function captureScrollOffsets(root: HTMLElement): ScrollOffsets {
   return offsets;
 }
 
-// Moves `node` under `parent` without resetting it: `moveBefore` keeps focus, iframes and
-// running animations across the move. Scroll offsets are not safe either way (see
-// `scrollOffsets` on KeptPane), so the callers carry them.
+// `moveBefore` keeps focus, iframes and animations across the move; scroll offsets survive neither way, so callers carry them.
 function moveInto(parent: HTMLElement, node: HTMLElement) {
   if (node.parentNode === parent) {
     return;
@@ -85,9 +77,7 @@ function moveInto(parent: HTMLElement, node: HTMLElement) {
     try {
       moveBefore.call(parent, node, null);
       return;
-    } catch {
-      // Fall through to a plain append.
-    }
+    } catch {}
   }
   parent.append(node);
 }
@@ -102,12 +92,6 @@ function KeptPaneContent({ pane }: { pane: KeptPane }) {
   );
 }
 
-/**
- * Owns the chat panes rendered through {@link KeptChatPane} below it. Each pane is rendered
- * into its own host element through a portal from here, so its React identity belongs to
- * this provider rather than to the surface showing it. Mount it above the point where the
- * single chat surface and the split surface swap.
- */
 export function ChatPaneKeepAliveProvider({ children }: { children: ReactNode }) {
   const panesRef = useRef<KeptPane[]>([]);
   const nextIdRef = useRef(0);
@@ -136,8 +120,6 @@ export function ChatPaneKeepAliveProvider({ children }: { children: ReactNode })
       claim: (slotKey, threadId) => {
         const existing =
           panesRef.current.find((pane) => pane.slotKey === slotKey) ??
-          // A pane another slot just let go of, showing the same thread: the surface around
-          // this chat changed, the chat did not.
           (threadId === null
             ? undefined
             : panesRef.current.find((pane) => pane.orphaned && pane.threadId === threadId));
@@ -167,13 +149,11 @@ export function ChatPaneKeepAliveProvider({ children }: { children: ReactNode })
       },
       place: (pane, placeholder) => {
         moveInto(placeholder, pane.host);
-        // After the commit, so a slot that is released again right away costs no layout.
         queueMicrotask(() => {
           if (pane.host.parentNode !== placeholder) return;
           const focus = pane.focus;
           pane.focus = null;
-          // Parking is inert, and append also blurs on browsers without moveBefore.
-          // Restore only our former focus, without overriding a new focus elsewhere.
+          // Parking is inert and append blurs without moveBefore; restore only our former focus, never a new one elsewhere.
           if (
             focus &&
             pane.host.contains(focus.element) &&
@@ -208,14 +188,11 @@ export function ChatPaneKeepAliveProvider({ children }: { children: ReactNode })
         });
       },
       release: (pane) => {
-        // Runs before React removes the surface's DOM, so the host is still attached and
-        // can be moved out intact for the next slot to pick up.
         if (pane.scrollOffsets == null) pane.scrollOffsets = captureScrollOffsets(pane.host);
         const activeElement = document.activeElement;
         if (activeElement instanceof HTMLElement && pane.host.contains(activeElement)) {
           const currentSelection = document.getSelection();
-          // Range objects are live and append retargets them to the old parent.
-          // Carry the nodes and offsets instead, including backward selections.
+          // Range objects are live and append retargets them to the old parent, so carry nodes and offsets instead.
           const selection =
             currentSelection?.anchorNode &&
             currentSelection.focusNode &&
@@ -259,7 +236,6 @@ export function ChatPaneKeepAliveProvider({ children }: { children: ReactNode })
         return () => {
           holdsRef.current -= 1;
           if (holdsRef.current > 0) return;
-          // Runs before the slots of the commit that ends the hold claim their panes.
           for (const pane of panesRef.current) {
             if (pane.orphaned) scheduleDisposal(pane);
           }
@@ -282,7 +258,6 @@ export function ChatPaneKeepAliveProvider({ children }: { children: ReactNode })
   return (
     <ChatPaneKeepAliveContext.Provider value={keepAlive}>
       {children}
-      {/* Where a released pane waits, laid out at window size so nothing in it reflows. */}
       <div
         ref={parkingRef}
         aria-hidden
@@ -294,14 +269,6 @@ export function ChatPaneKeepAliveProvider({ children }: { children: ReactNode })
   );
 }
 
-/**
- * A slot showing a kept chat pane. `children` render inside the pane's host, so they keep
- * their state when a slot with another key takes the pane over; that happens when the new
- * slot mounts in the commit the old one unmounts and shows the same thread. Children get
- * React context and event bubbling from the provider, not from this slot, so everything a
- * pane needs from its surface has to be passed in through them (see {@link ChatPaneBody}).
- * Without a provider the children render in place.
- */
 export function KeptChatPane({
   slotKey,
   threadId,
@@ -348,22 +315,12 @@ export function KeptChatPane({
   return <div ref={placeholderRef} className="contents" />;
 }
 
-/**
- * Render as the Suspense fallback of a surface that shows kept panes. While it is shown,
- * released panes wait for that surface however long it takes to load and render, so a swap
- * that suspends keeps the chat it shows like a swap inside one commit does.
- */
 export function KeptChatPanesHold() {
   const keepAlive = useContext(ChatPaneKeepAliveContext);
   useLayoutEffect(() => keepAlive?.hold(), [keepAlive]);
   return null;
 }
 
-/**
- * The part of a chat pane that both surfaces render inside a {@link KeptChatPane}. One
- * component with one element structure, so the chat under it is the same React subtree
- * whichever surface supplies the props.
- */
 export function ChatPaneBody({
   fileOpener,
   dropOverlay,

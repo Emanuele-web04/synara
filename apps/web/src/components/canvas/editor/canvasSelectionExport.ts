@@ -49,10 +49,6 @@ export function exportNodeLabel(editor: CanvasEditorApi, item: CanvasSelectionIt
   return text.trim() ? textExportLabel(text) : layerLabel(index, item.layerId);
 }
 
-/**
- * What to render for each item. A layer's rectangle comes from the live layout, converted
- * to frame pixels, so the export matches what the canvas shows.
- */
 export function exportNodes(
   editor: CanvasEditorApi,
   items: readonly CanvasSelectionItem[],
@@ -110,10 +106,6 @@ export function exportShortcutItems(editor: CanvasEditorApi): CanvasSelectionIte
   });
 }
 
-/**
- * Every node × every row becomes its own file, one after another. Nodes without rows use
- * the default row. Returns the number of files saved.
- */
 export async function exportNodeFiles(
   editor: CanvasEditorApi,
   items: readonly CanvasSelectionItem[],
@@ -184,8 +176,7 @@ export async function copySelectionAsPng(
   );
   // The desktop app writes through its own clipboard, which needs neither focus nor a gesture.
   if (hasDesktopPngClipboard() && (await copyPngBlobToDesktopClipboard(await png))) return true;
-  // The page's clipboard needs the user gesture, so the write starts before anything is
-  // awaited; the promise form keeps the gesture while the module loads and the image renders.
+  // The page clipboard needs the user gesture, so the write starts before any await; the promise form keeps it while the image renders.
   await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
   return true;
 }

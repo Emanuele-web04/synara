@@ -12,7 +12,6 @@ export interface EditorRailItem {
 }
 
 interface EditorRailState {
-  /** Null while no editor view is mounted. */
   items: ReadonlyArray<EditorRailItem> | null;
   publish: (items: ReadonlyArray<EditorRailItem>) => void;
   clear: () => void;

@@ -95,7 +95,6 @@ export function useKanbanTaskComposerDiscovery(input: UseKanbanTaskComposerDisco
       activeProjectCwd: selectedProjectCwd,
       serverCwd,
     }),
-    // The scratch composer uses custom command discovery settings only for OpenCode.
     providerOptionsForDispatch:
       selectedProvider === "opencode" ? providerOptionsForDispatch : undefined,
     gitCwd: selectedProjectCwd,

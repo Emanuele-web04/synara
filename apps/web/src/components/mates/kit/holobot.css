@@ -10,13 +10,10 @@
 .hb {
   --hb-card: var(--card);
   --hb-card-hover: color-mix(in srgb, var(--foreground) 7%, var(--background));
-  /* A quiet fill on a card: a wash of ink, no ring. */
   --hb-btn-wash: color-mix(in srgb, var(--foreground) 6%, transparent);
   --hb-btn-wash-hover: color-mix(in srgb, var(--foreground) 10%, transparent);
   --hb-danger-wash: color-mix(in srgb, var(--destructive) 10%, transparent);
   --hb-danger-wash-hover: color-mix(in srgb, var(--destructive) 16%, transparent);
-  /* Bubbles: tints over whatever is behind (a glass window included), so they always read; the
-     user's (SynMate's chat, untinted) a lighter grey than the mate's. */
   --hb-user-bubble: color-mix(in srgb, var(--foreground) 16%, transparent);
   --hb-on-user-bubble: var(--foreground);
   --hb-mate-bubble: color-mix(in srgb, var(--foreground) 8%, transparent);
@@ -25,10 +22,7 @@
   --hb-border-strong: color-mix(in srgb, var(--foreground) 16%, transparent);
   --hb-soft-text: color-mix(in srgb, var(--foreground) 82%, var(--background));
 
-  /* Tones: dots, tinted words and the proof checklist. Synara's `*-foreground` colors
-     are the text ON a filled badge, so the tinted text mixes the tone with the foreground,
-     enough of it that amber text stays readable on a light surface (about 5:1).
-     Work in progress keeps HoloBot's blue (Synara's project blue), apart from amber waiting. */
+  /* Tinted text mixes the tone with the foreground so amber stays readable on a light surface (about 5:1). */
   --hb-tone-active-fill: color-mix(in srgb, var(--project-blue) 16%, transparent);
   --hb-tone-active-text: color-mix(in srgb, var(--project-blue) 80%, var(--foreground));
   --hb-tone-attention-text: color-mix(in srgb, var(--warning) 62%, var(--foreground));
@@ -41,8 +35,7 @@
   --hb-gap-sm: 6px;
   --hb-gap-xs: 2px;
   --hb-chip-pad: 10px;
-  /* Bubbles: the chat bubble's padding plus its 1px border (chatTypography.ts), for the kit's
-     bubble-shaped pieces that are not chat bubbles (a worker note, typing dots). */
+  /* The chat bubble's padding plus its 1px border (chatTypography.ts), for bubble-shaped pieces that are not chat bubbles. */
   --hb-bubble-pad: calc(0.625rem + 1px);
   --hb-bubble-pad-x: calc(0.875rem + 1px);
 
@@ -76,7 +69,6 @@
   --hb-fade: 28px;
   --hb-edge-blur: 6px;
 
-  /* As ui/button's disabled, so a disabled row and a disabled button read the same. */
   --hb-disabled-opacity: 0.64;
 
   --hb-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
@@ -130,8 +122,7 @@
   --hb-tone-text: var(--hb-tone-bad-text);
 }
 
-/* Mascots: sized by the slot they sit in. A face also renders outside `.hb` (Settings → Mates
-   lists them with MateFace), where the kit's tokens are unset, so each size keeps its fallback. */
+/* A face also renders outside `.hb` (Settings, Mates), where the kit's tokens are unset, so each size keeps its fallback. */
 .hb-mascot {
   flex-shrink: 0;
   display: block;
@@ -152,11 +143,6 @@
   width: var(--hb-avatar-card, 18px);
   height: var(--hb-avatar-card, 18px);
 }
-/* A mate: a baked soft 3D body (an image), and its live face on top. CSS moves the figure
-   and reshapes the eyes without any per-frame script: the eyes are the logo's (mascotEyes.ts),
-   and a glance turns the round head they sit on, so they narrow and lean toward its rim.
-   Every body carries pale eyes; SynMate is the page's inverse, ink with pale eyes on a light page
-   and paper with dark eyes on a dark one. */
 .hb-mate {
   position: relative;
   --hb-mate-eye: var(--hb-paper);
@@ -204,13 +190,6 @@
   display: block;
 }
 
-/* Moods. Eyes hold the mood even when still; motion is only for mates at row size and up.
-   - idle: blinks, turns its head aside now and then (the eyes move over it).
-   - working: the eyes read around over the round head, bending along it, and change size.
-   - waiting for you: leans in toward you, eyes widening.
-   - done: a slow happy bounce, eyes in a content squint.
-   - paused: tilted and drowsy, eyes nearly shut, colours dimmed.
-   - happy: saying hi, eyes curved into ^ ^, the same slow bounce as done. */
 .hb-mate[data-mood="done"] .hb-mate__eyes {
   scale: 1.03 0.55;
 }
@@ -348,8 +327,7 @@
     transform: scale(1, 0.99);
   }
 }
-/* WebKit has no CSS `d`: there Mascot.tsx plays the glance and the looks through SMIL instead
-   (mascotEyeMotion.ts), stroke width included, so CSS keeps only the blink. */
+/* WebKit has no CSS `d`: Mascot.tsx plays the glance and looks through SMIL there, so CSS keeps only the blink. */
 @supports not (d: path("M 0 0")) {
   .hb-mate--alive[data-mood="idle"] .hb-mate__eye {
     animation-name: hb-mate-blink;
@@ -360,7 +338,6 @@
     animation-name: none;
   }
 }
-/* As specific as the mood rules above (and after them), so it wins over every mood. */
 @media (prefers-reduced-motion: reduce) {
   .hb-mate--alive[data-mood] .hb-mate__body,
   .hb-mate--alive[data-mood] .hb-mate__bob,
@@ -449,8 +426,6 @@
   height: 100%;
 }
 
-/* Menu (ui/menu's bare popup): a rounded panel over everything, compact rows. It never runs
-   past the window: ui/menu flips it and `--available-height` caps it. */
 .hb-menu__panel {
   min-width: 220px;
   max-width: 320px;
@@ -520,9 +495,6 @@
   background: var(--hb-border-strong);
 }
 
-/* Focus: one ring, Synara's (`--ring`), for every SynMate control that draws its own; the
-   primitives (ui/button, ui/input, ui/menu) bring theirs. Rows take it inside their edge, tight
-   pills just off it, bare text a small corner. */
 .hb .mate-info__more:focus-visible,
 .hb .mate-info__row:focus-visible,
 .hb .mate-row:focus-visible,
@@ -563,9 +535,6 @@
   border-radius: var(--radius-md);
 }
 
-/* The hover and press layer: every control and row answers. Colors ease in and out; a button
-   steps up 1px under a fine pointer and sinks on press (scale .985); rows only change tone.
-   Under reduced motion nothing moves: a press shows as a deeper tone. */
 .hb-btn,
 .hb-icon-btn,
 .hb .tile,

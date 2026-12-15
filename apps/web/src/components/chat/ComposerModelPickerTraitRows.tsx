@@ -26,8 +26,6 @@ import { defaultAgentForProvider, getAgentOptions, getSelectedAgentValue } from 
 import { useComposerTraitCommit } from "./useComposerTraitCommit";
 import { useTranslation } from "~/i18n";
 
-// Footer row "<Trait> ……… <value> ›" opening a radio submenu. Picking a value closes
-// only the submenu, so the user can compose model + traits and then star the result.
 export type ComposerEffortControl = "menu" | "slider";
 
 function TraitRow(props: {
@@ -109,7 +107,6 @@ export function ComposerModelPickerTraitRows(props: {
   const contextWindowValue = selection.contextWindow ?? selection.defaultContextWindow ?? "";
 
   const usesEffortSlider = props.effortControl === "slider" && selection.effortLevels.length > 0;
-  // Only a requested fast mode can be refused; otherwise there is nothing to explain.
   const fastModeNotice = showsComposerFastModeBadge(selection) ? props.fastModeNotice : null;
 
   const rows: ReactNode[] = [];
@@ -160,7 +157,6 @@ export function ComposerModelPickerTraitRows(props: {
         }
         value={selection.effort ?? ""}
         valueLabel={resolveComposerTraitStatusLabel(selection, t) ?? ""}
-        // Ultrathink is pinned by the prompt; the ladder is read-only until it is removed.
         disabled={selection.ultrathinkPromptControlled}
         options={selection.effortLevels.map((option) => ({
           value: option.value,

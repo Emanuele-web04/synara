@@ -5,7 +5,6 @@ import { useOnboardingDialogStore } from "~/onboarding/onboardingDialogStore";
 
 interface AnnouncementSheetSlotStore {
   owner: string | null;
-  /** True once a sheet was confirmed; no further sheet opens during this launch. */
   handedOff: boolean;
   claim: (id: string, allowAfterHandOff?: boolean) => void;
   release: (id: string) => void;

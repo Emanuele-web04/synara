@@ -16,12 +16,9 @@ const readCapability = () => readNativeApiServerCapability(WS_USAGE_LIMIT_RECOVE
 const unavailable = () => false;
 
 export interface UsageLimitRecoverySettingState {
-  /** The connected server can own durable usage-limit waits. */
   readonly supported: boolean;
   readonly enabled: boolean;
-  /** Settings are loaded and no update is in flight. */
   readonly ready: boolean;
-  /** Resolves true once the server accepted the new policy. */
   readonly setEnabled: (enabled: boolean) => Promise<boolean>;
 }
 

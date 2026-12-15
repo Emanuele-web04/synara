@@ -1,5 +1,3 @@
-// Presentation-only ticking: do not use this for provider work or transport liveness.
-// Re-read wall time on resume rather than replaying ticks missed while hidden.
 export function startVisibleInterval(onTick: () => void, intervalMs: number): () => void {
   let intervalId: number | null = null;
   let refreshId: number | null = null;

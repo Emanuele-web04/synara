@@ -15,16 +15,10 @@ export function getRevealInFolderLabel(platform: string): string {
   return t("workspace:revealFolder");
 }
 
-// Right-click menu shared by explorer rows, changed-file rows, and the file
-// preview. Falls back to a DOM menu outside the desktop app.
 export async function showFileReferenceContextMenu(input: {
   path: string;
-  /** Absolute path to reveal in the platform file manager. Omit when the
-   * surface only knows a repository-relative path. */
   revealPath?: string;
   position: { x: number; y: number };
-  /** Line/column range from source views, or a quoted snippet from surfaces
-   * without stable source lines (rendered markdown preview). */
   selection?: Omit<ChatFileReference, "path"> | null;
   onReferenceInChat: ((reference: ChatFileReference) => void) | undefined;
   onAskWhyInChat?: ((reference: ChatFileReference) => void) | undefined;

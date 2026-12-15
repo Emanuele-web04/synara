@@ -6,10 +6,8 @@ import type { WorkspaceChatRecapsSummary } from "~/lib/hosts/workspaceFrame";
 import { orderedChatRecaps } from "./chatRecaps.logic";
 import { useChatRecapsLiveSync, useChatRecapsStore } from "./chatRecapsStore";
 
-/** Newest recaps a frame publishes; older ones stay on their computer. */
 export const FRAME_CHAT_RECAPS_LIMIT = 30;
 
-/** The recaps to publish, or undefined while chat recaps are off or not loaded. */
 export function useFrameChatRecaps(): WorkspaceChatRecapsSummary | undefined {
   useChatRecapsLiveSync();
   const status = useChatRecapsStore((store) => store.status);

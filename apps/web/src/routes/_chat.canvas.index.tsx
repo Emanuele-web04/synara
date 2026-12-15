@@ -6,7 +6,6 @@ export const Route = createFileRoute("/_chat/canvas/")({
   component: CanvasLibraryRoute,
 });
 
-/** Without Synara Pro the library is not mounted: the host refuses it, so it shows locked. */
 function CanvasLibraryRoute() {
   return (
     <CanvasRouteGate>

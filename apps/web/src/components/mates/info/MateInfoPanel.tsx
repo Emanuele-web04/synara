@@ -46,7 +46,6 @@ import "./mateInfo.css";
 type View = "activity" | "library";
 const VIEWS: readonly View[] = ["activity", "library"];
 
-/** Rows a card shows before Show more, and how many more each press adds. */
 const CARD_PAGE = 5;
 const MORE_PAGE = 10;
 const TIME_TICK_MS = 60_000;
@@ -76,7 +75,6 @@ export function MateInfoPanel({
   readonly onClose: () => void;
 }) {
   const { t } = useTranslation();
-  // The content stays through the closing slide, so it does not vanish first.
   const present = useDisclosurePresence(open);
   return (
     <aside

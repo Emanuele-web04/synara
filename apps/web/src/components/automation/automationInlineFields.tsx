@@ -68,9 +68,6 @@ export function DetailRow({
   );
 }
 
-// Read-only Status group values (Active/Next run/Last ran). The reference renders these as
-// plain right-aligned text — the status as foreground, timestamps muted — with no chip behind
-// them, so the value column stays quiet and flush to the right.
 export function StatusValue({
   tone: toneProp,
   children,
@@ -199,9 +196,6 @@ export function InlineTime({
   );
 }
 
-// Keeps free-text schedule fields editable while intermediate cron/timezone text is invalid.
-// Enter commits, Escape reverts, and an invalid draft silently reverts on blur instead of
-// sending a doomed request.
 export function InlineCommitTextInput({
   value,
   onCommit,

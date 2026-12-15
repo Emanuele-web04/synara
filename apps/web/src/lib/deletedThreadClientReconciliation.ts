@@ -23,8 +23,7 @@ export function reconcileDeletedThreadFromClient(
   });
 }
 
-// Delete reconciliation is intentionally local-only; shell snapshots/events still own
-// authoritative refresh and can arrive stale while a delete is propagating.
+// Reconciliation is local-only; shell snapshots and events own authoritative refresh and can arrive stale while a delete propagates.
 export async function reconcileDeletedThreadsFromClient(
   input: DeletedThreadClientReconciliationInput,
 ): Promise<void> {

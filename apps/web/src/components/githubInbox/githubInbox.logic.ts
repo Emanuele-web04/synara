@@ -62,8 +62,6 @@ const INVOLVEMENT_FILTERS: readonly GitHubInboxInvolvementFilter[] = [
 ];
 
 function parseInvolvement(value: unknown): GitHubInboxInvolvementFilter | undefined {
-  // The pull request page used "all" / "reviewing" / "authored". "all" was forced by the sidebar
-  // on every visit, so it is not an override; the other two map onto their inbox names.
   if (value === "reviewing") return "reviewRequested";
   return INVOLVEMENT_FILTERS.find((filter) => filter === value);
 }
@@ -108,7 +106,6 @@ export function parseGitHubInboxSearch(raw: Record<string, unknown>): GitHubInbo
   });
 }
 
-/** Drops unset fields so the URL carries only what is actually overridden or selected. */
 function compactGitHubInboxSearch(search: GitHubInboxSearchPatch): GitHubInboxSearch {
   const compact: GitHubInboxSearch = {};
   for (const [key, value] of Object.entries(search)) {
@@ -140,11 +137,7 @@ export interface GitHubInboxSelection extends Pick<
   kind: GitHubInboxItemKind;
 }
 
-/**
- * The item the URL opens. Links from the pull request page carry no kind, and only ever pointed
- * at pull requests. A crafted URL must not show Project A's list while opening Project B's item,
- * so a project override in the URL also scopes the selection.
- */
+/** A crafted URL must not show Project A's list while opening Project B's item, so a project override also scopes the selection. */
 export function githubInboxSelection(search: GitHubInboxSearch): GitHubInboxSelection | null {
   if (!search.selectedProjectId || !search.selectedRepo || !search.number) return null;
   if (search.projectId !== undefined && search.selectedProjectId !== search.projectId) return null;
@@ -179,11 +172,6 @@ export function isGitHubInboxItemSelected(
   );
 }
 
-/**
- * The projects Send to agent can open a thread in for the selected item: every project whose
- * repository lists it, narrowed to the project filter when that leaves any. Empty when the
- * item is not in the loaded list; the detail panel then offers the item's own project.
- */
 export function githubInboxSendTargets(
   items: ReadonlyArray<GitHubInboxItem>,
   selection: GitHubInboxSelection,
@@ -218,7 +206,6 @@ export interface GitHubInboxFilters {
   state: GitHubInboxStateFilter;
   involvement: GitHubInboxInvolvementFilter;
   projectIds: ProjectId[];
-  /** Empty means any label. A row matches when it has any selected label. */
   labels: string[];
 }
 
@@ -247,10 +234,6 @@ export const CLEARED_GITHUB_INBOX_FILTER_SEARCH = {
   q: undefined,
 } as const satisfies GitHubInboxSearchPatch;
 
-/**
- * URL overrides win over the persisted filters. Persisted projects that no longer exist are
- * dropped here, so removing a project can never leave the inbox filtered down to nothing.
- */
 export function resolveGitHubInboxFilters(
   search: GitHubInboxSearch,
   settings: GitHubInboxFilterSettings,
@@ -302,7 +285,6 @@ function itemMatchesLabels(item: GitHubInboxItem, labels: ReadonlySet<string>): 
   );
 }
 
-/** Rows before the involvement, label, and text filters: one per remote item, in scope. */
 function scopedInboxItems(
   items: ReadonlyArray<GitHubInboxItem>,
   filters: Pick<GitHubInboxFilters, "kind" | "state" | "projectIds">,
@@ -350,10 +332,6 @@ export interface GitHubInboxKindCounts {
   issue: number;
 }
 
-/**
- * GitHub's own totals for the repositories in scope, or null when a filter the server does not
- * apply (merged, involvement, labels, text) narrows the view or a repository did not report its totals.
- */
 function repositoryKindTotals(
   batches: ReadonlyArray<GitHubInboxRepositoryBatch>,
   filters: GitHubInboxFilters,
@@ -379,10 +357,6 @@ function repositoryKindTotals(
   return { all: pullRequest + issue, pullRequest, issue };
 }
 
-/**
- * The count beside each kind tab. Unfiltered, it is GitHub's real total for the state, which can
- * be more than the rows loaded; once a filter narrows the view it is the rows that match.
- */
 export function countInboxItemsByKind(
   items: ReadonlyArray<GitHubInboxItem>,
   filters: GitHubInboxFilters,
@@ -406,10 +380,6 @@ export function countInboxItemsByKind(
   return counts;
 }
 
-/**
- * The list's sections: Pinned, then everything else in one list by latest activity, as on
- * GitHub. Narrowing to the viewer's own or review-requested items is the involvement filter's job.
- */
 export function groupVisibleInboxItems(
   items: ReadonlyArray<GitHubInboxItem>,
 ): PullRequestListGroup[] {
@@ -418,17 +388,11 @@ export function groupVisibleInboxItems(
 
 export const INBOX_SECTION_PAGE_SIZE = 10;
 
-/** The sections that start expanded; the rest start collapsed until the user opens them. */
 export const DEFAULT_EXPANDED_INBOX_SECTIONS: ReadonlyArray<PullRequestListGroupKey> = [
   "authored",
   "reviewRequested",
 ];
 
-/**
- * What a pasted search text points at, when it is exactly one loaded item: a GitHub pull
- * request URL (its repository must be in the list) or `#123`. Null when nothing or several
- * rows match, so the paste falls through to a plain search.
- */
 export function resolveInboxItemReference(
   text: string,
   items: ReadonlyArray<GitHubInboxItem>,
@@ -459,15 +423,10 @@ export function resolveInboxItemReference(
 
 export interface GitHubInboxLabelOption {
   name: string;
-  /** GitHub's six-digit hex color, validated; null when missing or malformed. */
   color: string | null;
   count: number;
 }
 
-/**
- * Labels present on the rows in scope (state, projects, kind), most used first. Selected labels
- * stay listed even when no row carries them any more, so they can always be cleared.
- */
 export function collectInboxLabelOptions(
   items: ReadonlyArray<GitHubInboxItem>,
   filters: GitHubInboxFilters,

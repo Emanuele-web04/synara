@@ -17,12 +17,7 @@ async function unblockThreadWithNativeApi(threadId: ThreadId, notConnectedMessag
   return unblockThreadFromClient(api.orchestration, threadId);
 }
 
-/**
- * Reconciles the blocking deliveries of `threadId` and reports the outcome.
- * `onUnblocked` clears the thread-level error the quarantine left behind: the
- * server only republishes a session update when a skipped command is replayed,
- * so the banner would otherwise linger after a no-op recovery.
- */
+/** onUnblocked clears the thread error the quarantine left; the server only republishes when a skipped command is replayed. */
 export function useThreadUnblock(input: {
   readonly threadId: ThreadId | null;
   readonly onUnblocked: (threadId: ThreadId) => void;

@@ -48,7 +48,6 @@ interface Failure {
   readonly title: string;
   readonly detail?: string;
   readonly command?: string;
-  /** Failures before installation leave the host untouched. */
   readonly untouched: boolean;
 }
 
@@ -117,7 +116,6 @@ export function ConnectionsSshHosts() {
     },
     enabled: sshHosts.length > 0,
     retry: false,
-    // A background update copy finishes on its own; check back while one runs.
     refetchInterval: (query) =>
       query.state.data?.hosts.some((entry) => entry.updating) ? 15_000 : false,
   });
@@ -343,7 +341,6 @@ function SshHostDialog({ onClose }: { readonly onClose: () => void }) {
     return controller;
   };
 
-  /** Copy the runtime, polling its progress so a long upload visibly moves. */
   const copyRuntime = (target: string, signal: AbortSignal, probe: SshProbe) =>
     pollWhile(
       callRemoteAccess({ operation: "copy-ssh-runtime", alias: target }, { signal }),
@@ -363,7 +360,6 @@ function SshHostDialog({ onClose }: { readonly onClose: () => void }) {
       signal,
     );
 
-  /** Connect this window to a paired host. Retried alone when only this step failed. */
   const openHost = async (
     hostId: string,
     controller: AbortController,
@@ -640,7 +636,6 @@ function SshHostPicker({
             maxLength={128}
             className="flex-1 font-mono"
             tabIndex={choice === null ? 0 : -1}
-            // Not onFocus: the dialog's initial focus must not steal the selection.
             onClick={() => onChoose(null)}
             onChange={(event) => {
               onChoose(null);

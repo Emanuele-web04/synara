@@ -22,7 +22,6 @@ interface PendingLocalEcho {
   readonly staleServerValue: string;
 }
 
-// Serializes note writes and reconciles server echoes without clobbering active typing.
 export function useThreadNotesAutosave({
   threadId,
   notes,

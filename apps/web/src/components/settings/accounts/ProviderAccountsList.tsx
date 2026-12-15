@@ -139,8 +139,6 @@ export function ProviderAccountsList(props: {
         value1: input.displayName || input.instanceId,
       }),
     });
-    // A new account has no sign-in yet unless it points at a folder that already has
-    // one, so adding goes straight on to signing in.
     const pointsAtExistingFolder = Object.values(input.config).some(
       (value) => value.trim().length > 0,
     );
@@ -166,8 +164,6 @@ export function ProviderAccountsList(props: {
   const importInstance = async () => {
     const selectedDirectory = await ensureNativeApi().dialogs.pickFolder();
     if (!selectedDirectory) return;
-    // Derived accounts share this namespace with explicit entries. Reusing a
-    // derived id would mutate that account instead of creating a new one.
     const instanceId = nextImportedInstanceId();
     const directoryName = selectedDirectory.split(/[\\/]/).findLast(Boolean);
     updateInstances({
@@ -318,7 +314,6 @@ export function ProviderAccountsList(props: {
           label: option.title,
         }))}
         initialProvider={provider}
-        // Includes accounts of a missing driver, which the list does not show.
         existingIds={
           new Set([
             ...allAccounts.map((option) => String(option.instanceId)),
@@ -332,8 +327,6 @@ export function ProviderAccountsList(props: {
   );
 }
 
-// "5h 58% left · Weekly 39% left": the account's limits at a glance, from the same rows
-// the Usage page draws as meters.
 function ProviderAccountUsageSummary({ snapshot }: { snapshot: ServerProviderUsageSnapshot }) {
   const { t } = useTranslation();
   if ((snapshot.status ?? "ok") !== "ok") return null;

@@ -1,10 +1,3 @@
-// Detached-window behavior for the in-chat computer preview card.
-//
-// Owns everything the floating card needs that is not rendering: the stored
-// viewport position (clamped back on screen every render so a shrinking
-// window can never strand it), the pointer-drag that updates it, and the
-// pop-out handoff that seeds the float from the card's docked rect.
-
 import type { ThreadId } from "@synara/contracts";
 import { type PointerEvent, type RefObject, useMemo, useRef } from "react";
 
@@ -16,7 +9,6 @@ import {
 import { clampComputerPreviewFloat } from "../chat/ComputerPreviewPopover.logic";
 
 export interface ComputerPreviewFloat {
-  /** Stored position once clamped into the current viewport; undefined while docked. */
   readonly position: ComputerPreviewFloatingPosition | undefined;
   readonly popOut: () => void;
   readonly dock: () => void;
@@ -74,7 +66,6 @@ export function useComputerPreviewFloat(input: {
 
   const onFloatPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     if (floating === undefined || event.button !== 0) return;
-    // Buttons inside the card (dock, close) must not start a drag.
     if ((event.target as HTMLElement).closest("button")) return;
     const rect = cardRef.current?.getBoundingClientRect();
     if (!rect) return;

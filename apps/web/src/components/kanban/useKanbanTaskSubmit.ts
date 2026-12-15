@@ -37,7 +37,6 @@ interface UseKanbanTaskSubmitInput {
   readonly interactionMode: ProviderInteractionMode;
   readonly envMode: DraftThreadEnvMode;
   readonly sendAsDraft: boolean;
-  /** New-task dialog "send as goal" toggle (off by default; dialog-owned state). */
   readonly sendAsGoal?: boolean | undefined;
   readonly newChatDefault: NewChatDefault;
   readonly assistantDeliveryMode: AssistantDeliveryMode;
@@ -79,8 +78,7 @@ export function useKanbanTaskSubmit(input: UseKanbanTaskSubmitInput) {
   const navigate = useNavigate();
   const [isCreating, setIsCreating] = useState(false);
   const refreshProviderStatuses = useRefreshProviderStatusesNow();
-  // Synchronous re-entry guard: repeated Cmd+Enter can fire before React flushes
-  // the loading state, and two passes here would create two tasks.
+  // Synchronous re-entry guard: repeated Cmd+Enter can fire before React flushes the loading state and would create two tasks.
   const isCreatingRef = useRef(false);
 
   const canCreate =
@@ -107,8 +105,6 @@ export function useKanbanTaskSubmit(input: UseKanbanTaskSubmitInput) {
       return;
     }
     const truncatedPrompt = truncateKanbanTaskPreview(taskPreview);
-    // The scratch draft carries the full selection (model + reasoning effort +
-    // speed) set through the picker; fall back to a bare selection otherwise.
     const scratchState = useComposerDraftStore.getState().draftsByThreadId[scratchThreadId];
     const storedModelSelection =
       scratchState?.modelSelectionByProvider[
@@ -204,8 +200,6 @@ export function useKanbanTaskSubmit(input: UseKanbanTaskSubmitInput) {
           void navigate({ to: "/$threadId", params: { threadId } });
           return;
         }
-        // Promotion/dispatch could not complete faithfully; the draft still
-        // exists on the board, so surface the failure and keep the dialog open.
         toastManager.add({
           type: "error",
           title: "Couldn't start the task",

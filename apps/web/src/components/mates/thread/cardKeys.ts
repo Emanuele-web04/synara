@@ -1,8 +1,4 @@
-// Answering an ask card from the keyboard (HoloBot's thread/cardKeys.ts): a card's
-// answers take the letters A, B, C… in the order they show. The keys bubble from the
-// card's own focused controls only (its container's onKeyDown, as Synara's approval
-// panel takes its digits): a bare letter typed anywhere else never answers a card, so
-// a letter meant for a disabled composer cannot approve a command.
+// Keys come from the card's own focused controls only, so a letter meant for a disabled composer cannot approve a command.
 
 import type { KeyboardEvent } from "react";
 
@@ -10,7 +6,6 @@ import { isEditableEventTarget } from "~/lib/editableEventTarget";
 
 export const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
-/** The answer index `event` stands for: 0 for A, 1 for B… (-1: not a plain letter). */
 export function letterIndex(
   event: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey"> & {
     readonly isComposing?: boolean;
@@ -30,10 +25,6 @@ export function letterIndex(
   return code >= 0 && code < 26 ? code : -1;
 }
 
-/**
- * The card container's onKeyDown: while `count` answers are offered, A… picks the `i`th. Only
- * keys pressed on the card's own controls reach it.
- */
 export function letterKeyHandler(
   count: number,
   pick: (index: number) => void,
@@ -54,7 +45,6 @@ export function letterKeyHandler(
   };
 }
 
-/** The same handler for a list of answers: A… picks the `i`th of `items` while `enabled`. */
 export function letterKeysFor<Item>(
   items: readonly Item[],
   enabled: boolean,

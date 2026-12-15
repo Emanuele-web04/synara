@@ -25,7 +25,6 @@ export function ComposerPredictionGhost({
       )}
       data-testid="composer-prediction"
     >
-      {/* The text and chip alone, so the single-row layout can measure their natural width. */}
       <span className={COMPOSER_PLACEHOLDER_TEXT_CLASS_NAME} data-prediction-line="">
         {suggestion.slice(0, tailStart)}
         <span className="inline-flex max-w-full items-end align-top">

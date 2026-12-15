@@ -72,9 +72,7 @@ export function useTemporaryThreadLifecycle(activeThreadId: ThreadId | null): vo
   ]);
 }
 
-// Module-level so the try/finally stays outside the compiled hook body —
-// React Compiler does not yet support try/finally and would otherwise skip
-// optimizing the whole hook.
+// Module-level so try/finally stays outside the compiled hook body; React Compiler does not support try/finally.
 async function disposeTemporaryThread(input: {
   temporaryThreadId: ThreadId;
   disposingThreadIds: Set<ThreadId>;

@@ -4,7 +4,6 @@ import { cn } from "~/lib/utils";
 export type ComposerChoiceTone = "neutral" | "primary" | "destructive";
 
 interface ComposerChoiceRowProps {
-  /** 1-based shortcut number shown in the leading chip; `null` hides the chip. */
   shortcut: number | null;
   label: string;
   description?: string | null;
@@ -12,10 +11,7 @@ interface ComposerChoiceRowProps {
   tone?: ComposerChoiceTone;
   disabled?: boolean;
   trailing?: ReactNode;
-  /** Small tag after the label, e.g. "Recommended". Rendered by the `stacked` layout. */
   badge?: ReactNode;
-  /** `inline` puts the description after the label (approval cards). `stacked` drops it
-   *  under the label at a smaller size, so chip, label and description wrap on one lane. */
   layout?: "inline" | "stacked";
   dir?: "auto";
   onSelect: () => void;

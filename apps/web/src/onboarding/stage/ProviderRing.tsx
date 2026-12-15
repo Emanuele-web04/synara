@@ -13,7 +13,6 @@ const TILE_SIZE = 72;
 const CORE_SIZE = 168;
 const PACKET_START_RADIUS = CORE_SIZE / 2 + 4;
 const PACKET_END_RADIUS = RING_RADIUS - TILE_SIZE / 2 - 6;
-/** The core lands first; tiles follow one after another, then the links draw. */
 const TILE_DELAY_MS = 220;
 const TILE_STAGGER_MS = 70;
 
@@ -58,7 +57,6 @@ export function ProviderRing(props: { readonly live: ReadonlySet<ProviderKind> }
               strokeOpacity={0.12}
             />
           ))}
-          {/* The outer guide is dashed so its slow turn reads. */}
           <circle
             cx={CENTER}
             cy={CENTER}
@@ -111,7 +109,6 @@ export function ProviderRing(props: { readonly live: ReadonlySet<ProviderKind> }
             className="scene-packet"
             style={
               {
-                // Offset the packets so they leave the core one after another.
                 animationDelay: `${linksDelayMs + 600 + node.index * 380}ms`,
                 animationDuration: node.live ? "2.4s" : "3.2s",
                 "--scene-travel-x": `${(PACKET_END_RADIUS - PACKET_START_RADIUS) * node.cos}px`,
@@ -134,7 +131,6 @@ export function ProviderRing(props: { readonly live: ReadonlySet<ProviderKind> }
             animationDelay: `${node.delayMs}ms`,
           }}
         >
-          {/* Drift lives on an inner layer so it never fights the entrance transform. */}
           <div
             className="scene-float relative size-full"
             style={{

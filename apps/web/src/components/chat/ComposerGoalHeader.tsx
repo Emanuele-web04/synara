@@ -16,11 +16,6 @@ import {
 } from "./composerStackedPanelStyles";
 import { useTranslation } from "~/i18n";
 
-/**
- * Elapsed pursuit time for a goal, or null when the thread predates goal timing
- * (no `goalStartedAt`). While paused the clock freezes at `goalPausedAt`; the
- * server rebases `goalStartedAt` on resume so the paused span never counts.
- */
 export function goalElapsedMs(
   input: {
     readonly goalStartedAt?: string | null | undefined;
@@ -44,8 +39,6 @@ interface ComposerGoalHeaderProps {
   onEdit: () => void;
   onSetPaused: (paused: boolean) => void | Promise<void>;
   onClear: () => void | Promise<void>;
-  // False while the goal is only staged on a draft thread: pursuit has not
-  // started, so pausing has nothing to act on and the control is hidden.
   canPause?: boolean;
 }
 

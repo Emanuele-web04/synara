@@ -52,8 +52,6 @@ export const COORDINATOR_ICON_OPTIONS: ReadonlyArray<CoordinatorIconOption> = [
   { key: "flag", label: "Flag", Icon: FlagIcon },
 ];
 
-// Mid-tone palette colors read against both light and dark surfaces without
-// per-theme variants; "default" intentionally carries no color class.
 export const COORDINATOR_COLOR_OPTIONS: ReadonlyArray<CoordinatorColorOption> = [
   {
     key: "default",

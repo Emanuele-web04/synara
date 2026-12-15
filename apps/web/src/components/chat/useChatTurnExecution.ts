@@ -229,8 +229,6 @@ export function useChatTurnExecution(input: ChatTurnExecutionInput) {
           (staged) => staged.cleanup(),
           () => undefined,
         );
-        // Submission already armed local UI state and added an optimistic row.
-        // The shared draft dispatch owns the real message; release this attempt.
         sendInFlightRef.current = false;
         worktreeSetupResolutionRef.current = null;
         resetLocalDispatch();
@@ -250,10 +248,6 @@ export function useChatTurnExecution(input: ChatTurnExecutionInput) {
       let attemptedTurnStart = false;
       let settledLocalBranchUpdatedForSend = false;
       await (async () => {
-        // "Work locally" from the setup card: drop any prepared worktree and
-        // point the send (and the thread's metadata) back at the project
-        // checkout. Awaited before the turn dispatch so the session resolves the
-        // local cwd instead of the abandoned worktree.
         const applyWorkLocallySwitch = async () => {
           switchedToLocalCheckout = true;
           nextThreadEnvMode = "local";
@@ -298,9 +292,6 @@ export function useChatTurnExecution(input: ChatTurnExecutionInput) {
           clearLocalDispatchWorktreeSetup();
         };
 
-        // Honors a Cancel / Work locally choice at a step boundary. Cancel
-        // unwinds through the shared send-failure path below; the cancelled
-        // sentinel keeps that path from painting error state.
         const consumeWorktreeSetupResolution = async () => {
           const action = worktreeSetupResolution?.action ?? null;
           if (action === null || switchedToLocalCheckout) {
@@ -312,8 +303,6 @@ export function useChatTurnExecution(input: ChatTurnExecutionInput) {
           await applyWorkLocallySwitch();
         };
 
-        // Register the task before slow git work so the sidebar can show it
-        // and navigation can leave preparation running on its original thread.
         const threadCreateModelSelection: ModelSelection = buildModelSelection(
           selectedModelSelectionForSend.provider,
           selectedModelSelectionForSend.model ||
@@ -355,36 +344,23 @@ export function useChatTurnExecution(input: ChatTurnExecutionInput) {
               associatedWorktreeBranch: nextAssociatedWorktreeBranch,
               associatedWorktreeRef: nextAssociatedWorktreeRef,
               lastKnownPr: activeThread.lastKnownPr ?? null,
-              // The draft timestamp records when the composer opened. The durable
-              // thread is created by this first send, so order it at the message's
-              // send time just like the turn itself.
               createdAt: messageCreatedAt,
             },
             api,
           );
           createdServerThreadForLocalDraft = true;
-          // `thread.create` does not carry notes, so seed the freshly created
-          // server thread's notepad with the inherited project instructions via a
-          // dedicated meta update. Best-effort: a failure here must not abort the turn.
           if (inheritedThreadNotes !== threadNotes && inheritedThreadNotes.trim().length > 0) {
             try {
               await dispatchThreadNotes(threadIdForSend, inheritedThreadNotes);
-            } catch {
-              // Seeding is non-critical; project instructions can still be copied
-              // into the notepad manually from the Environment panel.
-            }
+            } catch {}
           }
-          // Same for a goal staged on the draft via /goal: persist it now so the
-          // decider stamps goalStartedAt when the thread actually starts working.
           const draftGoalForSend = activeThread.goal?.trim() ?? "";
           if (draftGoalForSend.length > 0) {
             try {
               await dispatchThreadGoal(threadIdForSend, draftGoalForSend, {
                 startBehavior: "defer",
               });
-            } catch {
-              // Non-critical: the goal can be set again with /goal on the live thread.
-            }
+            } catch {}
           }
           if (targetProjectKindForSend === "chat") {
             await api.orchestration.dispatchCommand({
@@ -396,11 +372,7 @@ export function useChatTurnExecution(input: ChatTurnExecutionInput) {
           }
         }
 
-        // On first message: lock in branch + create worktree if needed.
         if (baseBranchForWorktree && worktreeSetupResolution) {
-          // The server streams each real setup phase (branch → worktree → copy
-          // changes); advance the card's rows from those events instead of
-          // letting one row spin through the whole creation.
           const worktreeProgressId = randomUUID();
           const creationFlow = await runWorktreeCreationFlow({
             progressId: worktreeProgressId,
@@ -465,8 +437,6 @@ export function useChatTurnExecution(input: ChatTurnExecutionInput) {
                 associatedWorktreeBranch: nextAssociatedWorktree.associatedWorktreeBranch,
                 associatedWorktreeRef: nextAssociatedWorktree.associatedWorktreeRef,
               });
-              // Keep local thread state in sync immediately so terminal drawer opens
-              // with the worktree cwd/env instead of briefly using the project root.
               setStoreThreadWorkspace(threadIdForSend, {
                 branch: result.worktree.branch,
                 worktreePath: result.worktree.path,
@@ -509,9 +479,6 @@ export function useChatTurnExecution(input: ChatTurnExecutionInput) {
                 terminalId: setupTerminal.terminalId,
                 signal: setupActivityAbortController.signal,
               });
-              // Setup scripts can run for minutes; let Cancel / Work locally win
-              // the wait. The script itself keeps running — a cancelled worktree
-              // is force-removed, a local switch just stops waiting on it.
               await (
                 worktreeSetupResolution
                   ? Promise.race([setupActivityWait, worktreeSetupResolution.promise])
@@ -520,12 +487,8 @@ export function useChatTurnExecution(input: ChatTurnExecutionInput) {
             }
           }
         }
-        // Covers a resolution set while the thread was linked or the setup
-        // script ran (the creation-step race above only guards the first step).
         await consumeWorktreeSetupResolution();
 
-        // Queued turns already follow the thread's provider, so a differing one
-        // here comes from the composer (Continue task, a resumed workflow).
         const needsProviderHandoff =
           isServerThread &&
           turnNeedsProviderHandoff({
@@ -534,8 +497,7 @@ export function useChatTurnExecution(input: ChatTurnExecutionInput) {
           });
         if (isServerThread) {
           await persistThreadSettingsForNextTurn({
-            // The explicit handoff owns a provider switch. An ordinary metadata
-            // update first would erase its source and make the server reject it.
+            // The explicit handoff owns a provider switch; an ordinary metadata update first would erase its source and the server would reject it.
             ...(needsProviderHandoff
               ? {
                   runtimeMode: dispatchSettings.runtimeMode,
@@ -577,13 +539,7 @@ export function useChatTurnExecution(input: ChatTurnExecutionInput) {
             associatedWorktreeRef: nextAssociatedWorktreeRef,
           });
         }
-        // Keep setup resolvable while attachment uploads are still preparing the
-        // turn. Once they settle, consume the last possible choice before the
-        // card advances to the non-resolvable "Starting session" step.
         await consumeWorktreeSetupResolution();
-        // A provider picked over the thread's own one: hand off in place while
-        // the message already shows. A failure throws into the rollback below,
-        // which returns the message to the composer.
         if (needsProviderHandoff && prepareProviderHandoffForSend) {
           await prepareProviderHandoffForSend(activeThread, dispatchSettings.modelSelection);
           messageCreatedAt = createdAtAfterProviderHandoff({
@@ -600,8 +556,7 @@ export function useChatTurnExecution(input: ChatTurnExecutionInput) {
             );
           }
         }
-        // Carry the expected message id so a snapshot rebuilt after an interim
-        // reset (thread switch, ack effect) keeps the message-echo ack signal.
+        // Carry the expected message id so a snapshot rebuilt after an interim reset keeps the message-echo ack signal.
         beginLocalDispatch({
           expectedUserMessageId: messageIdForSend,
           ...(baseBranchForWorktree && !switchedToLocalCheckout
@@ -661,11 +616,7 @@ export function useChatTurnExecution(input: ChatTurnExecutionInput) {
           setSettledThreadBranchWarningDismissedThreadId(threadIdForSend);
         }
         armLocalDispatchAckFallback(threadIdForSend);
-        // Steers on providers without native mid-turn steering interrupt the live
-        // turn before re-dispatching; hold queued auto-dispatch through that gap
-        // so it can't race the steer. The live session provider decides the
-        // interrupt path server-side, so the gate keys off it rather than the
-        // requested model selection.
+        // Hold queued auto-dispatch through the steer's interrupt gap; the live session provider decides the interrupt path server-side.
         const liveProviderForSteerGate =
           activeThread?.session?.provider ?? selectedModelSelectionForSend.provider;
         if (
@@ -696,9 +647,7 @@ export function useChatTurnExecution(input: ChatTurnExecutionInput) {
           );
         }
       })().catch(async (err: unknown) => {
-        // The server already recorded this message, so the turn exists whatever failed
-        // around it. Rolling back would delete the promoted thread and hand the sent
-        // prompt back to the composer, where it survives reloads and gets sent again.
+        // The server already recorded this message; rolling back would delete the promoted thread and re-send the prompt from the composer.
         if (
           !turnStartSucceeded &&
           hasServerReceivedSentMessage(
@@ -708,24 +657,17 @@ export function useChatTurnExecution(input: ChatTurnExecutionInput) {
         ) {
           turnStartSucceeded = true;
         }
-        // A user-cancelled worktree setup unwinds through this same rollback,
-        // but silently: no error styling on the step row, no thread error.
         setupCancelled = err instanceof WorktreeSetupCancelledError;
         const turnUnsettled = attemptedTurnStart && composerTurnMayHaveBeenSent(err);
         const canRollback = !turnStartSucceeded && !turnUnsettled;
-        // Uploads start in parallel with workspace/session preparation. If any
-        // earlier step fails, settle that promise and release every staged blob.
         await turnAttachmentsPromise.then(
           (staged) => staged.cleanup(),
           () => undefined,
         );
-        // Surface the failure on whichever setup step was active (no-op for
-        // sends without a worktree setup in flight).
         if (!setupCancelled) {
           failLocalDispatchWorktreeSetup();
         }
         if (canRollback) {
-          // Release the watchdog marker only once this attempt is known unsent.
           clearPendingTurnDispatch(threadIdForSend);
         }
         if (settledLocalBranchUpdatedForSend && canRollback) {
@@ -851,8 +793,6 @@ export function useChatTurnExecution(input: ChatTurnExecutionInput) {
               sourceProposedPlan: sourceProposedPlanForSend,
             });
           }
-          // The user may have switched threads while the send was in flight.
-          // Only the focused editor owns cursor, history and reference state.
           if (isFocusedSend) {
             setComposerCursor(collapseExpandedComposerCursor(prompt, prompt.length));
             discardPromptHistoryNavigationForComposerMutation();
@@ -894,8 +834,6 @@ export function useChatTurnExecution(input: ChatTurnExecutionInput) {
         if (baseBranchForWorktree && (worktreeSetupResolution?.action ?? null) === null) {
           scheduleFailedWorktreeSetupDispatchReset();
         } else {
-          // A resolved setup (cancelled, or switched to local and then failed)
-          // has no error step to hold on screen — release the marker directly.
           resetLocalDispatch();
         }
         if (setupCancelled) {

@@ -22,13 +22,10 @@ export type MenuEntry =
   | {
       readonly id: string;
       readonly label: string;
-      /** A glyph before the label (a provider logo, a project's icon). */
       readonly glyph?: ReactNode;
       readonly detail?: string;
       readonly checked?: boolean;
       readonly disabled?: boolean;
-      /** A checklist item (one of several that can be picked together): picking it leaves the
-       * menu open, and it is announced as a checkbox, not a single choice. */
       readonly keepOpen?: boolean;
       readonly onSelect: () => void;
     };

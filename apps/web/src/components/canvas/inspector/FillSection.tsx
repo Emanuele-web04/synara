@@ -78,7 +78,6 @@ function normalizeFill(fill: Fill): Fill {
 
 export function fillsOf(target: InspectorTarget): Fill[] {
   const color = resolveCssColor(target.computed["background-color"]);
-  // A colour wider than sRGB stays as written, so the picker can show it as clipped.
   const specified = target.specified("background-color");
   const wide = specified && parseWideColor(specified) ? specified : null;
   return parseFills({
@@ -275,7 +274,6 @@ function FillRow({
   model: InspectorModel;
   fill: Fill;
   rendered: string | undefined;
-  /** The bottom fill blends with nothing below it, so it has no blend mode. */
   bottom: boolean;
   onPreview: (fill: Fill) => void;
   onCommit: (fill: Fill) => void;
@@ -570,7 +568,6 @@ function GradientEditor({
       </InspectorRow>
       <div className="flex flex-col gap-1.5 pt-1">
         {gradient.stops.map((stop, index) => (
-          // Stops are positional, like the CSS list they come from.
           // oxlint-disable-next-line no-array-index-key
           <div key={index} className="min-w-0">
             <ColorField

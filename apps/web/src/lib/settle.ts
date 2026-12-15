@@ -1,9 +1,3 @@
-// Run a task and always run a settle step afterwards, outside components and hooks.
-//
-// React Compiler cannot lower try/finally, so a component or hook that uses one loses
-// automatic memoization entirely. Components call these module-level helpers instead.
-
-/** Awaits `task`, then runs `settle` however it ended. A rejection still propagates. */
 export async function settleAfter<T>(task: () => Promise<T>, settle: () => void): Promise<T> {
   try {
     return await task();
@@ -26,7 +20,6 @@ export async function settleAttempt<T, F>(
   }
 }
 
-/** Synchronous `settleAfter`: runs `run`, then `settle` even if `run` throws. */
 export function runThenSettle(run: () => void, settle: () => void): void {
   try {
     run();

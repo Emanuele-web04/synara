@@ -47,16 +47,10 @@ function DialogViewport({ className, ...props }: DialogPrimitive.Viewport.Props)
   );
 }
 
-/**
- * Single dialog surface: a fully opaque popover fill, a generously rounded shell,
- * and a soft lift shadow — mirrors the command-palette / composer aesthetic.
- * Dialogs have no backdrop blur, so a translucent fill reads muddy over the dark
- * backdrop; keep this surface opaque. */
+/** Dialogs have no backdrop blur, so a translucent fill reads muddy over the dark backdrop; keep this surface opaque. */
 const dialogPopupClassName =
   "-translate-y-[calc(1.25rem*var(--nested-dialogs))] relative row-start-2 flex max-h-full min-h-0 w-full min-w-0 max-w-lg scale-[calc(1-0.1*var(--nested-dialogs))] flex-col rounded-3xl border border-[color:var(--color-border-light)] bg-popover text-[var(--color-text-foreground)] shadow-[0_16px_50px_-12px_rgba(0,0,0,0.34)] dark:shadow-[0_16px_50px_-12px_rgba(0,0,0,0.7)] opacity-[calc(1-0.1*var(--nested-dialogs))] transition-[scale,opacity,translate] duration-200 ease-in-out will-change-transform data-nested:data-ending-style:translate-y-8 data-nested:data-starting-style:translate-y-8 data-nested-dialog-open:origin-top data-ending-style:scale-98 data-starting-style:scale-98 data-ending-style:opacity-0 data-starting-style:opacity-0";
 
-// Capsule-shaped buttons (class contains `rounded-full`) keep their own pill
-// geometry in footers, so they are excluded from the sizing override.
 const dialogFooterButtonSlotSelector =
   "[&_[data-slot=button]:not([class*='size-9']):not([class*='size-8']):not([class*='size-7']):not([class*='rounded-full'])]";
 
@@ -66,8 +60,6 @@ const dialogFooterButtonClassName = dialogActionButtonClassName
   .map((className) => `${dialogFooterButtonSlotSelector}:${className.replace(/!/g, "\\!")}`)
   .join(" ");
 
-/** Capsule footer actions (CreateProjectDialog, remote handoff): a quiet dismiss beside a
- * `prominent` primary. Pass `shape="capsule"` with the secondary so the footer override skips it. */
 const dialogCapsuleSecondaryButtonClassName = "px-4 text-ui-lg sm:text-ui-lg";
 const dialogCapsulePrimaryButtonClassName =
   "px-4 text-ui-lg transition-opacity hover:scale-100 sm:text-ui-lg";
@@ -91,7 +83,6 @@ function DialogPopup({
 }: DialogPrimitive.Popup.Props & {
   showCloseButton?: boolean;
   bottomStickOnMobile?: boolean;
-  /** Fill the whole window instead of floating a centered card. */
   fullScreen?: boolean;
   backdropClassName?: string;
 }) {

@@ -238,7 +238,6 @@ const ALIGN_BUTTONS: ReadonlyArray<{ mode: AlignMode; icon: LucideIcon; label: s
 function AlignActions({ model }: { model: InspectorModel }) {
   const { t } = useTranslation();
   return (
-    // One tight cluster, so seven 24px buttons fit the header beside the title.
     <div className="-me-1 flex items-center">
       {ALIGN_BUTTONS.map((button) => (
         <IconButton
@@ -300,7 +299,6 @@ function clampGeometry(key: GeometryKey, value: number): number {
 function FrameGeometry({ model }: { model: InspectorModel }) {
   const { t } = useTranslation();
   const { editor, targets } = model;
-  // A canvas drag or resize shows here as it happens, before it is saved.
   const live = useCanvasLiveGeometry();
   const field = (key: GeometryKey, letter: string, ariaLabel: string) => {
     const merged = mixedNumber(
@@ -836,7 +834,6 @@ function FlexBody({
     pxOf(target.computed[isColumn(target) ? "row-gap" : "column-gap"]);
   const crossGapOf = (target: InspectorTarget) =>
     pxOf(target.computed[isColumn(target) ? "column-gap" : "row-gap"]);
-  /** One gap for a single line; with wrapping, the main and cross axes are separate longhands. */
   const gapPatch = (target: InspectorTarget, axis: "main" | "cross", value: string | null) => {
     if (!isWrapping(target)) return { gap: value, "row-gap": null, "column-gap": null };
     const mainProperty = isColumn(target) ? "row-gap" : "column-gap";
@@ -915,10 +912,6 @@ const HORIZONTAL_KEYS = {
   end: "workspace:canvasInspectorRight",
 } as const;
 
-/**
- * The 3×3 alignment pad. Active cells show a bar along the cross axis; with space-between
- * the bars span the main axis, and with baseline alignment they sit on a shared baseline.
- */
 function AlignmentGrid({
   state,
   column,

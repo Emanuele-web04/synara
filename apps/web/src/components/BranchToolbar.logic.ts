@@ -38,11 +38,6 @@ export function resolveDraftEnvModeAfterBranchChange(input: {
   return "local";
 }
 
-/**
- * Group threads use a concrete working directory as their entire workspace.
- * Branch-selector patches still speak in project/worktree terms, so normalize
- * them at this boundary instead of leaking worktree metadata into the thread.
- */
 export function resolveFixedLocalWorkspacePatch(input: {
   currentWorkingDirectory: string | null;
   patch: ThreadWorkspacePatch;
@@ -75,15 +70,13 @@ export function resolveBranchToolbarValue(input: {
   if (envMode === "worktree" && !activeWorktreePath) {
     return activeThreadBranch ?? currentGitBranch;
   }
-  // A resolved null branch must not fall back to stale thread metadata.
   if (input.gitStatusResolved) {
     return currentGitBranch;
   }
   return currentGitBranch ?? activeThreadBranch;
 }
 
-// Local threads should mirror the concrete checkout; stale thread metadata makes
-// the current Git branch appear selectable while clicks only perform a no-op.
+// Stale thread metadata makes the current Git branch look selectable while clicks do nothing.
 export function shouldSyncLocalThreadBranch(input: {
   envMode: EnvMode;
   activeWorktreePath: string | null;
@@ -104,7 +97,6 @@ export function shouldSyncLocalThreadBranch(input: {
   );
 }
 
-// Branch-only local updates should keep the paired worktree metadata intact.
 export function resolveAssociatedWorktreeMetadataAfterWorkspacePatch(input: {
   branch: string | null;
   worktreePath: string | null;

@@ -11,10 +11,6 @@ import { useTranslation } from "~/i18n";
 
 type ProposalState = "pending" | "accepted" | "dismissed";
 
-/**
- * The card's proposal state: a new state from the message wins until the durable list says
- * otherwise. Both are applied during render so the stale label never paints.
- */
 function useProposalState(proposalState: ProposalState | undefined, automationId: string) {
   const [currentProposalState, setCurrentProposalState] = useState(proposalState);
   const [seenProposalState, setSeenProposalState] = useState(proposalState);

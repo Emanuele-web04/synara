@@ -24,10 +24,7 @@ import {
 import { SearchInput } from "./ui/search-input";
 import { useTranslation } from "~/i18n";
 
-/**
- * Runs `reset` when the dialog opens or its key changes while open. Adjusted during
- * render (not in an effect) so no frame shows the previous session's state.
- */
+/** Adjusted during render, not in an effect, so no frame shows the previous session's state. */
 function useResetOnOpen(open: boolean, key: string | null, reset: () => void): void {
   const [seen, setSeen] = useState({ open, key });
   if (seen.open !== open || seen.key !== key) {
@@ -60,7 +57,6 @@ export function SpaceProjectPickerDialog(props: {
   const groupsWorkspaceRoot = useWorkspacePathsStore((state) => state.groupsWorkspaceRoot);
 
   const targetSpaceId = props.targetSpace?.id ?? null;
-  // Opening the picker, or retargeting it while open, starts from a clean slate.
   useResetOnOpen(props.open, targetSpaceId, () => {
     setQuery("");
     setSelectedIds(new Set());
@@ -68,11 +64,7 @@ export function SpaceProjectPickerDialog(props: {
     setError(null);
   });
 
-  /**
-   * Everything that could move — i.e. every ordinary project not already in the target.
-   * Membership goes through `isOrdinarySpaceProject` (the one rule for what a Space can
-   * hold) rather than a local kind check, so containers stay out regardless of caller.
-   */
+  /** Membership goes through isOrdinarySpaceProject, the one rule for what a Space can hold, so containers stay out. */
   const movableProjects = useMemo(
     () =>
       props.projects.filter(
@@ -145,7 +137,6 @@ export function SpaceProjectPickerDialog(props: {
     }
   };
 
-  // Three different nothings: no projects at all, none left to move, none matching the search.
   const emptyMessage =
     props.projects.length === 0
       ? t("workspace:noProjectsYet")
@@ -217,8 +208,7 @@ export function SpaceProjectPickerDialog(props: {
                           <span className="min-w-0 flex-1 truncate text-ui text-foreground">
                             {project.name}
                           </span>
-                          {/* Presentational: the row itself is the checkbox, so this must not
-                              be another focusable control. Mirrors ui/checkbox's chrome. */}
+                          {/* Presentational: the row itself is the checkbox, so this must not be another focusable control. */}
                           <span
                             aria-hidden="true"
                             className={cn(

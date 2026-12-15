@@ -79,9 +79,6 @@ function imagesOf(message: ChatMessage): readonly ImageAttachment[] {
   );
 }
 
-/** The user's words: a bubble of the mate's colour with white text, darkened as far as white
- * needs to read on it (bubbleInk.ts), or the app's grey user bubble without a tint (SynMate's
- * chat); images above it, each opening the chat's image viewer. */
 function UserBubble({
   message,
   tint,
@@ -211,7 +208,6 @@ function ReplyButton({
 
 const NO_EMOJI: readonly string[] = [];
 
-/** React: a row of quick emoji over the message; one already yours is taken back. */
 function ReactButton({
   onToggle,
   yours,
@@ -275,7 +271,6 @@ function MateCardRow({
   );
 }
 
-/** Puts the caret in the chat's composer (after Reply). */
 function focusComposer() {
   requestAnimationFrame(() => {
     document.querySelector<HTMLElement>("[data-chat-composer-surface] [contenteditable]")?.focus();
@@ -330,7 +325,6 @@ function Reactions({
   );
 }
 
-/** What a failed turn's row can do: Continue the latest one, change the model first. */
 interface Recovery {
   readonly recoverableTurnId: TurnId | null;
   readonly disabled: boolean;
@@ -363,7 +357,6 @@ const Row = memo(function Row({
   readonly reply: ReplyView | null;
   readonly mateReactions: readonly string[] | null;
   readonly yourReactions: readonly string[];
-  /** Toggles the user's emoji on a message; null where the host keeps no reactions. */
   readonly onReact: ((messageId: string, emoji: string, on: boolean) => void) | null;
   readonly onExpandImage: (preview: ExpandedImagePreview) => void;
   readonly stopped: boolean;
@@ -388,8 +381,6 @@ const Row = memo(function Row({
     case "system": {
       const notice = row.entry.synaraWorkerNotice;
       if (!notice) return null;
-      // As in Synara's own coordinator transcript: each worker linked (it opens in the task
-      // pane here), its outcome, and Retry / Stop / Open when it needs you.
       return (
         <div className="row row--group row--mate">
           <div className="bubble bubble--mate worker-note">
@@ -594,8 +585,6 @@ function sitsClose(above: MateThreadRow | null, row: MateThreadRow): boolean {
   return approvalSitsClose(above) || above.kind === "from";
 }
 
-/** The replies a settled turn said before its last one: one quiet capsule on the mate's side,
- * "N earlier messages", that opens them in place with the shared disclosure motion. */
 function EarlierReplies({
   count,
   open,
@@ -639,10 +628,6 @@ function FirstUse({ mate }: { readonly mate: Mate }) {
   );
 }
 
-/**
- * Each hand-off's Start card, answered under the hand-off's "Message from" line (so the hand-off
- * shows once) and hidden as its own card.
- */
 function threadShape(rows: readonly MateThreadRow[], threadId: MateThread["threadId"]) {
   const fromIds = new Set<string>();
   for (const row of rows) {
@@ -660,7 +645,6 @@ function threadShape(rows: readonly MateThreadRow[], threadId: MateThread["threa
   return { starts, mergedCardKeys };
 }
 
-/** The user's newest message (not a mate's delegation): a new one is a send. */
 function newestUserMessageId(rows: readonly MateThreadRow[]): string | null {
   for (let index = rows.length - 1; index >= 0; index -= 1) {
     const row = rows[index]!;
@@ -669,8 +653,6 @@ function newestUserMessageId(rows: readonly MateThreadRow[]): string | null {
   return null;
 }
 
-/** The rows already there once the thread has loaded: only rows that arrive later animate in, so
- * opening a chat never replays its history. */
 function useArrivedRows(threadId: string, rows: readonly MateThreadRow[], hydrated: boolean) {
   const [seen, setSeen] = useState<{
     readonly threadId: string;
@@ -682,8 +664,6 @@ function useArrivedRows(threadId: string, rows: readonly MateThreadRow[], hydrat
   return (key: string) => seen !== null && seen.threadId === threadId && !seen.keys.has(key);
 }
 
-/** "New" before the first row the mate added since the user last read the chat: the day
- * separator's hairlines in the unread dot's blue. */
 function NewDivider() {
   const { t } = useTranslation();
   return (
@@ -702,12 +682,6 @@ function NewDivider() {
 const NEW_RULE_CLASS_NAME =
   "bg-[color:color-mix(in_srgb,var(--color-text-accent)_45%,transparent)]";
 
-/**
- * The row the "New" divider goes before, placed once per opening from the read mark the chat
- * opened with (`readAtOnOpen`, ThreadPane's), as soon as the thread's rows have loaded: it
- * neither moves nor vanishes while the chat is marked read, and replies that arrive while it is
- * open get none. The next opening places it afresh.
- */
 function useNewDividerKey(input: {
   readonly threadId: string;
   readonly readAtOnOpen: string | null;
@@ -735,7 +709,6 @@ export function MessageList({
   onEdges,
 }: {
   readonly mate: Mate;
-  /** The mate's read mark when its chat opened (before opening marked it read). */
   readonly readAtOnOpen: string | null;
   readonly slot: ChatTranscriptSlotInput;
   readonly bannerTarget: HTMLElement | null;
@@ -805,7 +778,6 @@ export function MessageList({
     hydrated,
     hidden,
   });
-  // A failed turn already drawn in the rows carries the error: no second banner for it.
   const errorInRows =
     slot.threadError !== null &&
     rows.some((row) => row.kind === "failure" && row.entry.turnFailure?.cause === slot.threadError);

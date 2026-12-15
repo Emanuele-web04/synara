@@ -25,7 +25,6 @@ export function buildGitHubProjectProvisionRequest(
   };
 }
 
-/** An occupied destination is not evidence that this operation committed. */
 export async function recoverGitHubProjectRegistration(
   projectId: ProjectId,
   loadSnapshot: () => Promise<OrchestrationShellSnapshot | null>,

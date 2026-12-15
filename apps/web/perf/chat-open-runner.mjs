@@ -1,14 +1,3 @@
-// Usage: node perf/chat-open-runner.mjs <origin> <neutral-thread-id> <thread-id>... [--rounds=3] [--out=file]
-//
-// Drives a running, isolated Synara server (production web build, copied database) and
-// measures, per thread:
-//   - cold open: in-app navigation to a thread whose detail is not loaded yet
-//     (snapshot arrival, first transcript row, settled at the bottom, long tasks);
-//   - warm switch: back to a thread already held in the store;
-//   - reading older messages: real wheel input from the bottom to the first message
-//     (scroll-anchor corrections, initial vs. final scroll range, main-thread style work);
-//   - full reload: page load to the first transcript row and thread subscriptions sent.
-// Never point it at a server that owns real user data; see the verify skill for setup.
 import { writeFileSync } from "node:fs";
 import { chromium } from "playwright";
 
@@ -89,7 +78,6 @@ async function load(page, threadId) {
   await dismissFirstRunDialogs(page);
 }
 
-// In-app navigation, then sample every frame until the transcript stops moving.
 function measureOpen(page, threadId) {
   return page.evaluate(
     async ({ threadId, scroller }) => {
@@ -164,8 +152,6 @@ async function measureReadingOlderMessages(page) {
     list.addEventListener(
       "scroll",
       () => {
-        // While the reader only scrolls up, a downward jump is the list re-anchoring
-        // after a row above the viewport rendered taller than estimated.
         if (list.scrollTop > state.lastTop + 1) {
           state.corrections += 1;
           state.correctionPx += list.scrollTop - state.lastTop;

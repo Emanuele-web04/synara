@@ -31,7 +31,6 @@ export function formatBillingPrice(plan: AccountBillingStatus["plans"][number]):
   return formatter.format(plan.amountMinor / 10 ** digits);
 }
 
-/** Billing redirects must stay on the vendor origin for the current environment. */
 export function isPolarBillingUrl(
   value: string,
   environment: AccountBillingStatus["environment"],

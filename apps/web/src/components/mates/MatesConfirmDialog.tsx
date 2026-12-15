@@ -16,7 +16,6 @@ export function MatesConfirmDialog() {
   const router = useRouter();
   const request = useMatesConfirm((store) => store.request);
   const busy = useMatesConfirm((store) => store.busy);
-  // The last question keeps its words while the dialog closes.
   const [shown, setShown] = useState<MatesConfirmRequest | null>(request);
   if (request !== null && request !== shown) setShown(request);
 

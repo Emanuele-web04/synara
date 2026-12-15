@@ -206,12 +206,10 @@ export function GitHubInboxFilterBar({
   sort: GitHubInboxSort;
   onSortChange: (sort: GitHubInboxSort) => void;
   query: string;
-  /** Rows each kind would show under the other filters; null while the list loads. */
   kindCounts: GitHubInboxKindCounts | null;
   projectOptions: ReadonlyArray<ProjectMenuPickerOption>;
   labelOptions: ReadonlyArray<GitHubInboxLabelOption>;
   refreshing: boolean;
-  /** Why refresh is unavailable right now, or null when it can run. */
   refreshBlockedReason: string | null;
   onQueryChange: (query: string) => void;
   onKindChange: (kind: GitHubInboxKindFilter) => void;
@@ -221,7 +219,6 @@ export function GitHubInboxFilterBar({
   onLabelsChange: (labels: string[]) => void;
   onClearFilters: () => void;
   onRefresh: () => void;
-  /** Opens the item a pasted link or #number names; false leaves the paste as search text. */
   onPasteReference: (text: string) => boolean;
 }) {
   const { t } = useTranslation();
@@ -239,8 +236,6 @@ export function GitHubInboxFilterBar({
         ? filters.projectIds.filter((id) => id !== projectId)
         : [...filters.projectIds, projectId],
     );
-  // What the Filter menu holds. The kind tabs and the search text show their own state, so they
-  // do not light the Filter button or earn a chip.
   const menuFilterCount =
     (filters.state !== "open" ? 1 : 0) +
     (filters.involvement !== "everything" ? 1 : 0) +
@@ -442,7 +437,6 @@ export function GitHubInboxFilterBar({
           value={query}
           onChange={(event) => onQueryChange(event.target.value)}
           onPaste={(event) => {
-            // A pasted link or #number that names one loaded item opens it instead of searching.
             if (onPasteReference(event.clipboardData.getData("text"))) event.preventDefault();
           }}
         />

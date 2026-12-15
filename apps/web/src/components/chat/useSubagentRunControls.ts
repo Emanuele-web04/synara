@@ -17,8 +17,6 @@ export function useSubagentRunControls(stripSourceThreadId: ThreadId | null) {
   const backgroundSubagent = useCallback(
     async (item: SubagentRunTarget) => {
       const api = readNativeApi();
-      // The Task tool_use lives on the strip source thread (the parent while a
-      // subagent thread is open), so route the command there.
       if (!api || !stripSourceThreadId) return;
       try {
         await api.orchestration.dispatchCommand({

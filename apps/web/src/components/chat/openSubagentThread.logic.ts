@@ -1,10 +1,3 @@
-// Decides where a subagent opens. A subagent never replaces the chat that launched
-// it: it opens as the right pane of a split beside its launcher (the parent, or the
-// subagent above it when nested), and opening a sibling swaps that pane. With no room
-// for another column, a launcher's child opens under it, and otherwise the pane beside
-// the launcher takes it. Threads already on screen get focus; anything that is not a
-// subagent keeps plain navigation.
-
 import type { ProjectId, ThreadId } from "@synara/contracts";
 
 import { canSubdividePane, collectLeaves, findParentSplitNode } from "../../splitView.logic";
@@ -37,7 +30,6 @@ export interface SubagentOpenThreadInfo {
 export function resolveSubagentOpenPlan(input: {
   targetThreadId: ThreadId;
   hostThreadId: ThreadId | null;
-  /** The split view on screen, if any. */
   splitView: SplitView | null;
   hubMemberIds?: ReadonlySet<ThreadId> | undefined;
   readThread: (threadId: ThreadId) => SubagentOpenThreadInfo | null;
@@ -56,24 +48,18 @@ export function resolveSubagentOpenPlan(input: {
   }
 
   const target = readThread(targetThreadId);
-  // Hub members can live in another repository and need not be subagents.
-  // Never repurpose an unrelated split pane as a Hub detail.
   const hubMember = input.hubMemberIds?.has(targetThreadId) === true;
   if (input.hubMemberIds && !hubMember) return navigate;
   if (!target || (!hubMember && !target.parentThreadId)) return navigate;
   const isDetail = (threadId: ThreadId | null) =>
     threadId !== null &&
     (input.hubMemberIds?.has(threadId) ?? Boolean(readThread(threadId)?.parentThreadId));
-  // Opened from the chat that launched it: that chat must stay on screen beside it.
   const hostLaunchedTarget =
     hostThreadId !== null &&
     (hubMember || (target.sourceThreadId ?? target.parentThreadId) === hostThreadId);
 
   if (splitView) {
     const hostLeaf = leaves.find((leaf) => leaf.threadId === hostThreadId) ?? null;
-    // Another subagent pane is the subagent slot: swap it rather than stacking panes.
-    // A subagent pane opening a sibling (from its dock list) is itself the slot, but
-    // never when it launched the target.
     const subagentLeaf =
       (hostLeaf && !hostLaunchedTarget && isDetail(hostLeaf.threadId) ? hostLeaf : null) ??
       leaves.find((leaf) => leaf !== hostLeaf && isDetail(leaf.threadId)) ??
@@ -102,8 +88,6 @@ export function resolveSubagentOpenPlan(input: {
         ? parentNode.second
         : parentNode.first
       : null;
-    // Nested launches and an already divided neighboring column use the space
-    // below the launcher. A root chat with a single neighbor uses that pane.
     if (
       hostLaunchedTarget &&
       (isDetail(hostLeaf.threadId) || sibling?.kind === "split") &&
@@ -117,8 +101,6 @@ export function resolveSubagentOpenPlan(input: {
         threadId: targetThreadId,
       };
     }
-    // No room for another column: the pane beside the launcher takes the subagent,
-    // so the launcher itself always stays on screen.
     if (!hubMember && sibling?.kind === "leaf") {
       return {
         kind: "replace-pane",
@@ -130,8 +112,6 @@ export function resolveSubagentOpenPlan(input: {
     return navigate;
   }
 
-  // The launcher goes on the left. From a subagent opened full-width that did not
-  // launch the target (a sibling), that is its parent.
   const host = hostThreadId ? readThread(hostThreadId) : null;
   const sourceThreadId = hostLaunchedTarget ? hostThreadId : (host?.parentThreadId ?? hostThreadId);
   if (!sourceThreadId || sourceThreadId === targetThreadId) return navigate;

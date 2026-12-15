@@ -126,8 +126,7 @@ async function drainQueue() {
   }
   clearTimeout(idleTimer);
   active = job;
-  // Only dispatch the next block when the worker is free. If a streamed
-  // block changes while queued, its previous version never gets tokenized.
+  // If a streamed block changes while queued, its previous version is never tokenized.
   const finish = (html: string | null) => {
     const deliver = queue.delete(job);
     active = undefined;

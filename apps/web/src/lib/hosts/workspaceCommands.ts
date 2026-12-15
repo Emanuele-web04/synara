@@ -79,7 +79,6 @@ function selectedWorkspaceNavigation(href: string): WorkspaceNavigation | undefi
   return navigation;
 }
 
-/** A selected remote route never falls back to creation in the controller's stores. */
 export async function dispatchSelectedWorkspaceChatCreation(
   command: WorkspaceChatCreationCommand,
   href: string,

@@ -46,7 +46,6 @@ export function useCanvasPageActions(
       report(cause);
     }
   };
-  /** The item listed right after `id`, where something "below" it goes (null: last). */
   const after = (id: string) => items[items.findIndex((item) => item.id === id) + 1]?.id ?? null;
   return {
     readOnly,
@@ -54,7 +53,6 @@ export function useCanvasPageActions(
     canCreate: !readOnly && work.pages.length < CANVAS_PAGE_LIMIT,
     canDelete: !readOnly && work.pages.length > 1,
     canAddDivider: !readOnly && (work.dividers?.length ?? 0) < CANVAS_MAX_PAGE_DIVIDERS,
-    /** Adds a page named "Page N", opens it and returns its ID (null when saving failed). */
     create: async (): Promise<string | null> => {
       const id = randomUUID();
       try {
@@ -72,12 +70,10 @@ export function useCanvasPageActions(
     },
     rename: (id: string, title: string) => attempt({ type: "rename", id, title }),
     setIcon: (id: string, icon: CanvasPageIcon | null) => attempt({ type: "set_icon", id, icon }),
-    /** The page's canvas colour (`#rrggbb` or `#rrggbbaa`); null goes back to the theme's. */
     setColor: (id: string, color: string | null) => attempt({ type: "set_color", id, color }),
     addDividerBelow: (id: string) =>
       attempt({ type: "add_divider", id: randomUUID(), beforeId: after(id) }),
     removeDivider: (id: string) => attempt({ type: "delete_divider", id }),
-    /** Puts a page or divider right before `beforeId` (null: last). */
     move: (id: string, beforeId: string | null) => {
       if (id === beforeId || after(id) === beforeId) return Promise.resolve();
       return attempt({ type: "move", id, beforeId });

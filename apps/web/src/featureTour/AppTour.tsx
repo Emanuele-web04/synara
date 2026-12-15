@@ -27,12 +27,7 @@ const CARET_SIZE = 10;
 const CARD_BAND_HEIGHT = 144;
 const GLIDE_CLASS_NAME = "duration-[420ms] ease-[cubic-bezier(0.2,0.8,0.2,1)]";
 
-/**
- * The first control carrying the step's anchor that the reader can actually see (the rail
- * and panel can both carry one). Its center must be inside the window and hit the control:
- * a collapsed sidebar stays laid out, slid off canvas or under the rail. Run before the
- * tour's own overlay mounts, which would otherwise win every hit test.
- */
+/** A collapsed sidebar stays laid out, slid off canvas or under the rail, so the anchor's center must be in the window and hit the control. */
 function findVisibleAnchor(anchor: string): HTMLElement | null {
   for (const element of document.querySelectorAll<HTMLElement>(
     `[${APP_TOUR_ANCHOR_ATTRIBUTE}="${anchor}"]`,
@@ -60,7 +55,6 @@ function sameRect(a: TourRect | null, b: TourRect | null) {
   );
 }
 
-/** Tracks the anchor's box while the step shows: resizes, scrolls, and layout shifts. */
 function useAnchorRect(element: HTMLElement | null): TourRect | null {
   const [measured, setMeasured] = useState<{ element: HTMLElement; rect: TourRect } | null>(null);
   useLayoutEffect(() => {
@@ -106,18 +100,12 @@ function useViewport() {
 
 export function AppTour(props: { open: boolean; replay: boolean; onDismiss: () => void }) {
   const { t } = useTranslation();
-  // Startup surfaces share one slot so the tour never stacks on an announcement. Replays
-  // are deliberate and may run after a startup handoff.
   const { open } = useAnnouncementSheetSlot(props.open, props.replay);
   const [entries, setEntries] = useState<ReadonlyArray<{ step: AppTourStep; anchored: boolean }>>(
     [],
   );
   const [anchors, setAnchors] = useState<ReadonlyMap<string, HTMLElement>>(() => new Map());
   const [index, setIndex] = useState(0);
-  // Steps are resolved two frames after the tour opens, so a replay that just left Settings
-  // finds the workspace mounted: hidden rail items and a collapsed sidebar's controls are
-  // skipped, and with no controls on screen at all the cards are centered instead. Entries outlive a close so the card can
-  // play its exit; `resolved` keeps a reopen from flashing the previous step.
   const [resolved, setResolved] = useState(false);
   useEffect(() => {
     if (!open) return;
@@ -159,7 +147,6 @@ export function AppTour(props: { open: boolean; replay: boolean; onDismiss: () =
     observer.observe(card);
     return () => observer.disconnect();
   }, [showing, entry]);
-  // Position changes glide only after the first placement, so opening never slides in.
   const [glide, setGlide] = useState(false);
   useEffect(() => {
     if (!showing) return;

@@ -12,7 +12,6 @@ import { buildModelSelection } from "~/providerModelOptions";
 import { availableMateProviders } from "../editor/newMate.logic";
 import type { MenuEntry } from "../kit/Menu";
 
-// A provider a newer host knows but this build does not keeps its id as its name.
 const providerName = (provider: ProviderKind) => PROVIDER_DISPLAY_NAMES[provider] ?? provider;
 
 export function engineLabel(selection: ModelSelection): string {
@@ -31,7 +30,6 @@ export function useEngineMenu({
   const { t } = useTranslation();
   const { settings } = useAppSettings();
   const statuses = useProviderStatusesForLocalConfig();
-  // Discovery runs while the menu is open, as Synara's own model picker does.
   const [open, setOpen] = useState(false);
   const modelHintByProvider = useMemo(
     () => ({ [selection.provider]: selection.model }),
