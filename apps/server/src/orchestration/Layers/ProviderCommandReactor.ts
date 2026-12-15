@@ -6172,7 +6172,8 @@ const make = Effect.gen(function* () {
       if (
         startedTurn &&
         (event.payload.initialGoalStartedAt !== undefined ||
-          (event.payload.dispatchMode === "steer" && !isNativeSteer))
+          ((event.payload.dispatchMode === "steer" || message.dispatchMode === "steer") &&
+            !isNativeSteer))
       ) {
         yield* orchestrationEngine.dispatch({
           type: "thread.message.user.bind-turn",

@@ -971,7 +971,7 @@ describe("ProviderCommandReactor", () => {
     });
   });
 
-  it("falls back to interrupt plus priority queue for steering without native support", async () => {
+  it.each([false, true])("binds a queued steer (guarded: %s)", async (guarded) => {
     const harness = await createHarness({
       threadModelSelection: {
         provider: "cursor",
@@ -1009,6 +1009,7 @@ describe("ProviderCommandReactor", () => {
           attachments: [],
         },
         dispatchMode: "steer",
+        ...(guarded ? { expectedActiveTurnId: asTurnId("turn-running") } : {}),
         runtimeMode: "approval-required",
         interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
         createdAt: now,
@@ -1033,11 +1034,11 @@ describe("ProviderCommandReactor", () => {
         readonly dispatchMode: string | null;
         readonly startsNewTurn: number | null;
       }>`
-        SELECT turn_id AS "turnId", dispatch_mode AS "dispatchMode",
-          starts_new_turn AS "startsNewTurn"
-        FROM projection_thread_messages
-        WHERE thread_id = 'thread-1' AND message_id = 'msg-steer-cursor'
-      `,
+      SELECT turn_id AS "turnId", dispatch_mode AS "dispatchMode",
+        starts_new_turn AS "startsNewTurn"
+      FROM projection_thread_messages
+      WHERE thread_id = 'thread-1' AND message_id = 'msg-steer-cursor'
+    `,
     );
     expect(queuedProjectedMessages).toEqual([
       { turnId: null, dispatchMode: "steer", startsNewTurn: 1 },
@@ -1084,11 +1085,11 @@ describe("ProviderCommandReactor", () => {
         readonly dispatchMode: string | null;
         readonly startsNewTurn: number | null;
       }>`
-        SELECT turn_id AS "turnId", dispatch_mode AS "dispatchMode",
-          starts_new_turn AS "startsNewTurn"
-        FROM projection_thread_messages
-        WHERE thread_id = 'thread-1' AND message_id = 'msg-steer-cursor'
-      `,
+      SELECT turn_id AS "turnId", dispatch_mode AS "dispatchMode",
+        starts_new_turn AS "startsNewTurn"
+      FROM projection_thread_messages
+      WHERE thread_id = 'thread-1' AND message_id = 'msg-steer-cursor'
+    `,
     );
     expect(projectedMessages).toEqual([
       { turnId: "turn-1", dispatchMode: "steer", startsNewTurn: 1 },
