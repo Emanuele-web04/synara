@@ -84,7 +84,6 @@ describe("renderStaticMarkup", () => {
 
   it("renders components that call hooks, as React Compiler output does", () => {
     const StrokeContext = createContext("1.5");
-    // The shape React Compiler emits: a memo cache read through `useMemoCache`.
     function CompiledGlyph(props: { readonly label: string }): React.ReactElement {
       const $ = compilerCache(2);
       let path: React.ReactElement;
@@ -119,7 +118,6 @@ describe("renderStaticMarkup", () => {
         </StrokeContext>,
       ),
     ).toContain('stroke-width="2"');
-    // The provider value does not leak past its subtree.
     expect(renderStaticMarkup(<HookGlyph />)).toContain('stroke-width="1.5"');
   });
 });

@@ -20,7 +20,6 @@ const command = (id: string, cmd = "bun run build") =>
   workEntry({ id, itemType: "command_execution", command: cmd });
 const edit = (id: string, files: string[]) =>
   workEntry({ id, itemType: "file_change", changedFiles: files });
-// Claude reports Read as a generic dynamic tool call with JSON arguments.
 const claudeRead = (id: string, filePath: string) =>
   workEntry({
     id,
@@ -208,7 +207,6 @@ describe("summarizeToolCallGroup", () => {
   it("returns null below the minimum group size", () => {
     expect(summarizeToolCallGroup([])).toBeNull();
     expect(summarizeToolCallGroup([command("c1")])).toBeNull();
-    // A lone tool entry next to excluded entries still does not fold.
     expect(
       summarizeToolCallGroup([command("c1"), workEntry({ id: "e", tone: "error" })]),
     ).toBeNull();

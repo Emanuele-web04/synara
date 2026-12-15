@@ -31,7 +31,6 @@ const ACTIVITIES_PER_THREAD_PER_FLUSH = 3;
 const DELTA_TEXT = "lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod ";
 const ACTIVITY_PAYLOAD = { output: "y".repeat(1_700), status: "running", exitCode: null };
 
-/** The adjacent-only coalescer that shipped in routes/__root.tsx before this change. */
 function legacyCoalesce(events: ReadonlyArray<OrchestrationEvent>): OrchestrationEvent[] {
   if (events.length < 2) return [...events];
   const coalesced: OrchestrationEvent[] = [];
@@ -184,8 +183,6 @@ describe.skipIf(!ENABLED)("client hot path perf", () => {
     }
     report.snapshotReconcile = snapshotReport;
 
-    // 2. Per-flush reducer cost with N threads streaming concurrently (interleaved deltas),
-    //    legacy adjacent-only coalescing vs keyed coalescing.
     const base = snapshots.find((entry) => entry.label === "p90") ?? snapshots[0]!;
     const baseThread = decodeSnapshot(base.json).decoded.thread;
     const flushReport: Record<string, unknown>[] = [];

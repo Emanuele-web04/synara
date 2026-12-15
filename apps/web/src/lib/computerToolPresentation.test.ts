@@ -1,8 +1,3 @@
-// FILE: computerToolPresentation.test.ts
-// Purpose: Pin the approval card's account of a desktop action — the question being
-//          asked is "click what", and the answer must not be the raw wire call.
-// Layer: Web UI logic tests
-
 import type { ComputerWindow } from "@synara/contracts";
 import { describe, expect, it } from "vitest";
 import { t } from "~/i18n";
@@ -94,7 +89,6 @@ describe("describeComputerToolCall", () => {
   });
 
   it("drops a window id it cannot resolve rather than printing it", () => {
-    // An opaque id tells the user nothing they can check against their screen.
     const described = describeComputerToolCall({
       toolName: "computer_click",
       args: { x: 10, y: 20, window_id: "win-missing" },
@@ -148,7 +142,6 @@ describe("describeComputerToolCall", () => {
     expect(
       describeComputerToolCall({ toolName: "computer_scroll", args: { delta_y: 240 } })?.summary,
     ).toBe("Scroll down");
-    // Hotkeys folded into press_key: a chord arrives as the `key` string.
     expect(
       describeComputerToolCall({ toolName: "computer_press_key", args: { key: "cmd+s" } })?.summary,
     ).toBe("Press Command + S");
@@ -206,8 +199,6 @@ describe("describeComputerToolCall", () => {
     expect(menu?.summary).toBe("Invoke a menu item File → Export As… in Safari — Google");
     expect(menu?.params).toContainEqual({ name: "Menu", value: "File → Export As…" });
     expect(menu?.params).toContainEqual({ name: "Window", value: "Safari — Google" });
-    // A frame call names its destination: new position and size land as rows
-    // the approval card can check.
     const frame = describeComputerToolCall({
       toolName: "computer_set_window_frame",
       args: { window_id: "win-7", x: 40, y: 60, width: 900, height: 700 },

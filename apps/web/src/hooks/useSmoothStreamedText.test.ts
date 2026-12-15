@@ -1,7 +1,3 @@
-// FILE: useSmoothStreamedText.test.ts
-// Purpose: Pins the pure reveal stepper — velocity-driven drain plus quantized commits.
-//          The hook itself is thin wiring (refs + rAF scheduling) around this function.
-
 import { describe, expect, it } from "vitest";
 
 import {
@@ -11,7 +7,7 @@ import {
   type SmoothRevealState,
 } from "./useSmoothStreamedText";
 
-const FRAME_MS = 8; // ~120Hz display
+const FRAME_MS = 8;
 
 interface DrainRun {
   emits: { at: number; count: number }[];
@@ -19,7 +15,6 @@ interface DrainRun {
   state: SmoothRevealState;
 }
 
-/** Drive the stepper frame-by-frame until the backlog drains (or maxFrames). */
 function drain(
   state: SmoothRevealState,
   targetLength: number,
@@ -54,7 +49,6 @@ describe("stepSmoothReveal", () => {
         MIN_EMIT_INTERVAL_MS,
       );
     }
-    // Quantization is the point: far fewer commits than frames.
     expect(run.emits.length).toBeLessThan(run.frames / 3);
   });
 
@@ -75,14 +69,12 @@ describe("stepSmoothReveal", () => {
 
   it("clamps the frame delta after a background-tab resume", () => {
     const state = createSmoothRevealState(0);
-    // Prime one frame so velocity builds, then jump far ahead as if rAF was paused.
     stepSmoothReveal(state, 1_000, 500, 0);
     stepSmoothReveal(state, 1_008, 500, 0);
     const shownBefore = state.shown;
     const velocityBefore = state.velocity;
     stepSmoothReveal(state, 61_000, 500, Math.floor(shownBefore));
 
-    // At most MAX_FRAME_SECONDS (0.05s) of reveal, not 60s of backlog dump.
     expect(state.shown - shownBefore).toBeLessThanOrEqual(
       Math.max(state.velocity, velocityBefore) * 0.05 + 1,
     );
@@ -101,7 +93,6 @@ describe("stepSmoothReveal", () => {
   it("drains a large paste at the bounded ceiling instead of snapping", () => {
     const run = drain(createSmoothRevealState(0), 10_000, 0);
 
-    // 10k chars at the 2000 chars/sec ceiling needs ≥5s of frames.
     expect(run.frames * FRAME_MS).toBeGreaterThanOrEqual(5_000);
     expect(run.emits.at(-1)?.count).toBe(10_000);
   });

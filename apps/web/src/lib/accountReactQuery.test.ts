@@ -1,9 +1,3 @@
-// FILE: accountReactQuery.test.ts
-// Purpose: Verifies the identity fences around account-scoped query caching —
-// the per-user usage-summary key, and the status watcher that evicts
-// account-scoped data when a status refetch reveals a different identity
-// (an account switch performed by another client against the shared server).
-
 import type { AccountStatus } from "@synara/contracts";
 import { QueryClient } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -57,7 +51,6 @@ describe("accountStatusQueryOptions polling", () => {
     expect(refetchIntervalMs()).toBe(10 * 60_000);
   });
 
-  // An account change elsewhere must still close remote workspace frames promptly.
   it("keeps the 1-minute read while a remote workspace is open", () => {
     vi.mocked(readWorkspaceSessions).mockReturnValue([
       {} as ReturnType<typeof readWorkspaceSessions>[number],
@@ -175,8 +168,6 @@ describe("watchAccountIdentityChanges", () => {
       lifetimeTokens: 42,
     });
 
-    // Another client signed out A and signed in B; this client only sees the
-    // result of its own status refetch landing in the cache.
     queryClient.setQueryData<AccountStatus>(accountQueryKeys.status(), signedIn("user_b"));
 
     expect(
@@ -209,7 +200,6 @@ describe("watchAccountIdentityChanges", () => {
       lifetimeTokens: 42,
     });
 
-    // Routine refetches (token refresh, window focus) answer the same user.
     queryClient.setQueryData<AccountStatus>(accountQueryKeys.status(), signedIn("user_a"));
 
     expect(

@@ -1,8 +1,3 @@
-// FILE: SubagentRunCard.logic.test.ts
-// Purpose: Locks how a turn's subagents fold into one transcript card and how
-// the card derives rows, counts, states, durations, nested rows, and labels.
-// Layer: Web chat transcript tests
-
 import { ThreadId, TurnId, type MessageId } from "@synara/contracts";
 import { describe, expect, it } from "vitest";
 
@@ -297,7 +292,6 @@ describe("foldSubagentRunWorkEntries", () => {
     };
 
     expect(runCard([launch]).rows[0]!.phase).toBe("running");
-    // With no settle report, the end of the launching turn is the last word.
     expect(runCard([launch], false).rows[0]!.phase).toBe("done");
     const done = runCard([launch, settled]).rows[0]!;
     expect(done.phase).toBe("done");
@@ -354,9 +348,7 @@ describe("deriveSubagentRunCard", () => {
     const work = spawn("launch", launchedAtIso, [
       // A bare Claude alias names its release; effort is the parent session's.
       { threadId: "a", rawStatus: "running", model: "opus" },
-      // A worker tier's effort wins over the parent's.
       { threadId: "b", rawStatus: "running", model: "sonnet", effort: "low" },
-      // No requested model: the child thread's own selection.
       { threadId: "c", rawStatus: "running", resolvedThreadId: "subagent:parent:c" },
     ]);
     const [folded] = foldSubagentRunWorkEntries([work]);
@@ -560,7 +552,6 @@ describe("deriveSubagentRunCard", () => {
             }),
           ]).rows[0]?.phase,
         ).toBe("stopped");
-        // A later terminal task update revokes the earlier replay authority.
         expect(
           derive([
             ...completeHistory,
@@ -946,7 +937,6 @@ describe("scanSubagentRunCards", () => {
   });
 
   it("keeps background agents of a settled turn running until their task ends", () => {
-    // The report: the turn completed while two background agents kept working.
     const folded = foldSubagentRunWorkEntries([
       spawn(
         "launch",
@@ -1085,7 +1075,6 @@ describe("summarizeRunningAgents", () => {
         liveTurnId: null,
       });
     expect(summarize(true)).toEqual({ count: 1, targetEntryId: "subagent-run:launch" });
-    // Until its end arrives, a task the settled card already shows is not added.
     expect(summarize(false)).toBe(NO_RUNNING_AGENTS);
   });
 
@@ -1110,7 +1099,6 @@ describe("summarizeRunningAgents", () => {
     expect(summarize("inProgress", "turn-1")).toEqual({ count: 1, targetEntryId: "opencode-task" });
     expect(summarize("completed", "turn-1")).toBe(NO_RUNNING_AGENTS);
     expect(summarize("inProgress", null)).toBe(NO_RUNNING_AGENTS);
-    // Droid/Omp report the same call as a task keyed by it.
     expect(summarize("inProgress", "turn-1", ["call-task"])).toBe(NO_RUNNING_AGENTS);
   });
 

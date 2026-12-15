@@ -82,8 +82,6 @@ describe("SignInDialog", () => {
     vi.clearAllMocks();
   });
 
-  // L2: a wrong OTP code stays on the step with a failure announced as an
-  // alert associated with the code input.
   it("keeps a wrong sign-in code on the step with an announced error", async () => {
     renderDialog();
     await enterEmailAndReachCodeStep();
@@ -100,12 +98,9 @@ describe("SignInDialog", () => {
     const input = page.getByLabelText("Sign-in code").element();
     expect(input.getAttribute("aria-invalid")).toBe("true");
     expect(input.getAttribute("aria-describedby")).toBeTruthy();
-    // The user can retype at once: the field keeps focus through the failed check.
     expect(document.activeElement).toBe(input);
   });
 
-  // The code step's "Change email" goes back to the address field without
-  // closing the dialog.
   it("returns to the email field from the code step", async () => {
     renderDialog();
     await enterEmailAndReachCodeStep();
@@ -148,9 +143,6 @@ describe("SignInDialog", () => {
     await vi.waitFor(() => expect(accountApi.cancelSso).toHaveBeenCalledWith({ ssoId: "sso_1" }));
   });
 
-  // The branded buttons are honest again: each one sends ITS provider on the
-  // begin RPC, so the deep link the PKCE authorize URL carries matches the
-  // label the user clicked.
   it.each([
     ["Continue with Google", "google"],
     ["Continue with Apple", "apple"],
@@ -166,7 +158,6 @@ describe("SignInDialog", () => {
     renderDialog();
     await page.getByRole("button", { name: label }).click();
     await vi.waitFor(() => expect(accountApi.beginSso).toHaveBeenCalledWith({ provider }));
-    // The browser hand-off opens the URL the server built for that provider.
     await vi.waitFor(() =>
       expect(accountApi.openVerificationUrl).toHaveBeenCalledWith({
         url: `https://auth.example.com/authorize?provider=${provider}`,
@@ -189,7 +180,6 @@ describe("SignInDialog", () => {
 
     await expect.element(page.getByText("Sign-in was interrupted. Try again.")).toBeVisible();
     expect(page.getByText(/fibers interrupted/).elements()).toHaveLength(0);
-    // A provider failure is not an email problem.
     const email = page.getByRole("textbox", { name: "Email" }).element();
     expect(email.getAttribute("aria-invalid")).toBeNull();
   });

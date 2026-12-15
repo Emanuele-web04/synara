@@ -1,8 +1,3 @@
-// FILE: useAccount.test.tsx
-// Purpose: Verifies the account hook's cache behavior — status projection, and
-// that each mutation settles the status cache without a refetch round trip.
-// Layer: Web account feature tests.
-
 import type { AccountMe, AccountStatus, NativeApi } from "@synara/contracts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
@@ -54,7 +49,6 @@ function makeMe(profile: AccountMe["profile"] = null): AccountMe {
 }
 
 function renderUseAccount(queryClient: QueryClient) {
-  // Held in an object so TypeScript doesn't narrow the closure write away.
   const holder: { current: ReturnType<typeof useAccount> | null } = { current: null };
   function Probe() {
     holder.current = useAccount();
@@ -283,7 +277,6 @@ describe("useAccount", () => {
   it("removes cached account usage before a fresh OTP sign-in renders", async () => {
     const queryClient = new QueryClient();
     queryClient.setQueryData<AccountStatus>(accountQueryKeys.status(), { state: "signed-out" });
-    // Left behind by a previous identity (sign-out via another client, say).
     queryClient.setQueryData(accountQueryKeys.usageSummary("user_0", 120), { lifetimeTokens: 42 });
     const me = makeMe();
     accountApiMock.authenticateOtp.mockResolvedValue({ state: "signed-in", me });
@@ -344,7 +337,6 @@ describe("useAccount", () => {
       accountApiMock.status.mockReturnValue(slowStatus.promise);
       accountApiMock.authenticateOtp.mockResolvedValue({ state: "signed-in", me });
 
-      // A status fetch starts while signed out and hangs.
       const statusFetch = queryClient
         .fetchQuery(accountStatusQueryOptions())
         .catch(() => undefined);
@@ -352,7 +344,6 @@ describe("useAccount", () => {
       const account = renderUseAccount(queryClient);
       await account.authenticateOtp.mutateAsync({ email: "ada@example.com", code: "654321" });
 
-      // The pre-mutation fetch resolves late, with the pre-mutation answer.
       slowStatus.resolve({ state: "signed-out" });
       await statusFetch;
       await new Promise((res) => setTimeout(res, 0));
@@ -415,7 +406,6 @@ describe("useAccount", () => {
 
     expect(captured).toHaveLength(2);
     expect(captured[1]).toBe(captured[0]);
-    // Stability must not mean a no-op: the function still cancels.
     accountApiMock.cancelSso.mockResolvedValue(undefined);
     void captured[1]?.("sso_1");
     expect(accountApiMock.cancelSso).toHaveBeenCalledWith({ ssoId: "sso_1" });

@@ -116,7 +116,6 @@ describe("device pane request delivery", () => {
       .not.toBeInTheDocument();
     expect(hydrate).not.toHaveBeenCalled();
 
-    // There is no second server request: DeviceManager suppresses it for this device.
     await mounted.getByRole("button", { name: "Enable", exact: true }).click();
     await expect
       .element(mounted.getByRole("button", { name: "Close simulator pane" }))

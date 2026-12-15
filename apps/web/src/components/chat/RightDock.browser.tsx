@@ -41,7 +41,6 @@ const makeFilePane = (id: string) => ({
 
 function renderDock(content: ReactNode) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, enabled: false } } });
-  // RightDock reads the app's left sidebar (ChatShell's provider) for the traffic-light gutter.
   return render(
     <QueryClientProvider client={client}>
       <SidebarProvider>{content}</SidebarProvider>
@@ -268,7 +267,6 @@ it("keeps the resize rail reachable from the chat side in the rail layout", asyn
     await expect.poll(() => Math.round(container.getBoundingClientRect().width)).toBe(640);
     const { left, top, height } = container.getBoundingClientRect();
     const y = top + height / 2;
-    // This side of the seam is outside Electron's native browser viewport.
     expect(document.elementFromPoint(left - 4, y)).toBe(rail);
     const handle = page.getByRole("button", { name: "Resize Sidebar" });
     await handle.hover({
@@ -695,20 +693,17 @@ it("shows its panes as content tabs that close, keep their width, and reorder", 
   const widths = dockTabs().map((tab) => Math.round(tab.getBoundingClientRect().width));
   expect(new Set(widths).size).toBe(1);
 
-  // A middle click closes an inactive tab without selecting it.
   dockTabs()[3]!.dispatchEvent(
     new MouseEvent("auxclick", { button: 1, bubbles: true, cancelable: true }),
   );
   await expect.poll(dockTabLabels).toEqual(["a.md", "b.md", "c.md"]);
   await expect.element(screen.getByText("Document a.md", { exact: true })).toBeVisible();
 
-  // Closing from the X keeps the survivors' width while the pointer stays on the strip.
   const widthBeforeClose = dockTabs()[0]!.getBoundingClientRect().width;
   await screen.getByRole("button", { name: "Close a.md", exact: true }).click();
   await expect.poll(dockTabLabels).toEqual(["b.md", "c.md"]);
   expect(dockTabs()[0]!.getBoundingClientRect().width).toBeCloseTo(widthBeforeClose, 0);
 
-  // Dragging a tab onto its neighbour swaps them; the pane on screen stays the active one.
   const source = dockTabs()[0]!.querySelector("button:not([aria-label])")!;
   const from = source.getBoundingClientRect();
   const to = dockTabs()[1]!.getBoundingClientRect();

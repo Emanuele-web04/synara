@@ -44,7 +44,6 @@ import {
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
 const mod = { metaKey: isMac, ctrlKey: !isMac };
 
-// f1 at the viewport's origin at 100%: a card with two buttons in a row, and a free badge.
 const f1 = frameOf(
   "f1",
   [
@@ -66,7 +65,6 @@ const f1 = frameOf(
 );
 const work = () => workOf([f1]);
 
-/** The single selection's outline, on screen. */
 const selectionBox = (root: HTMLElement) =>
   root.querySelector<HTMLElement>("[data-canvas-selection-outline]")!.getBoundingClientRect();
 const world = (root: HTMLElement) => root.firstElementChild as HTMLElement;
@@ -114,7 +112,6 @@ describe("canvas gestures render nothing while the pointer moves", () => {
       ]);
       expect(mounted.commits).toBe(0);
       expect(world(root).style.transform).toBe("translate(80px, 40px) scale(1)");
-      // The overlay follows the camera through its variables, without a render.
       const after = selectionBox(root);
       expect(after.left - before.left).toBeCloseTo(80, 0);
       expect(after.top - before.top).toBeCloseTo(40, 0);
@@ -152,7 +149,6 @@ describe("canvas gestures render nothing while the pointer moves", () => {
       const after = selectionBox(root);
       expect(after.left - before.left).toBeCloseTo(40, 0);
       expect(after.top - before.top).toBeCloseTo(30, 0);
-      // The inspector's X and Y follow the drag through the live geometry, not a render.
       expect(canvasLiveGeometry.get().get("layer:f1:badge")).toEqual({ x: 290, y: 50 });
       pointer(layer("badge")!, "pointerup", start.x + 40, start.y + 30);
       await vi.waitFor(() => expect(native.canvas.editLayers).toHaveBeenCalledTimes(1));
@@ -173,7 +169,6 @@ describe("canvas gestures render nothing while the pointer moves", () => {
     const { screen, root, host } = await mountCanvas(work());
     try {
       const wrapper = host("f1").parentElement!;
-      // A frame with layers drags by its body once it is selected.
       select([{ kind: "frame", frameId: "f1" }]);
       await nextFrame();
       const start = viewportPoint(root, 350, 250);
@@ -209,7 +204,6 @@ describe("canvas gestures render nothing while the pointer moves", () => {
         "440 × 320",
       );
       pointer(handle, "pointerup", corner.x + 40, corner.y + 20);
-      // Released, the tool's cursor is back.
       expect(getComputedStyle(root).cursor).toBe("default");
       await vi.waitFor(() => expect(native.canvas.layout).toHaveBeenCalledTimes(2));
       expect(native.canvas.layout.mock.calls[1]![0]).toMatchObject({
@@ -265,7 +259,6 @@ describe("canvas gestures render nothing while the pointer moves", () => {
       await nextFrame();
       expect(mounted.commits).toBe(0);
       expect(world(root).style.transform).toMatch(/scale\(1\.49/);
-      // The zoom menu's percentage follows without a render too.
       expect(root.textContent).toContain("149%");
       await vi.waitFor(() => expect(mounted.editor!.viewport.zoom).toBeCloseTo(1.4918, 3));
       expect(mounted.commits).toBeGreaterThan(0);
@@ -406,7 +399,6 @@ describe("canvas keyboard", () => {
       await nextFrame();
       key(root, { key: ")", code: "Digit0", shiftKey: true });
       await vi.waitFor(() => expect(mounted.editor!.viewport.zoom).toBe(1));
-      // A key typed into a field inside the canvas stays with the field.
       const field = document.createElement("input");
       root.append(field);
       field.focus();
@@ -420,13 +412,11 @@ describe("canvas keyboard", () => {
 });
 
 const toolbarOf = (root: HTMLElement) => root.querySelector<HTMLElement>("[data-canvas-toolbar]")!;
-/** The viewport says a gesture drags: the toolbar is faded out and takes no presses. */
 const hidden = (root: HTMLElement) => root.hasAttribute("data-canvas-dragging");
 const takesPointer = (root: HTMLElement) => getComputedStyle(toolbarOf(root)).pointerEvents;
 
 describe("floating toolbar", () => {
   beforeEach(async () => {
-    // A camera animation the previous test started may still save when it ends.
     await new Promise((resolve) => setTimeout(resolve, 300));
     flushCanvasCameras();
     resetCanvasStores();
@@ -446,7 +436,6 @@ describe("floating toolbar", () => {
       // bar giving up the pointer as it fades does not move its tooltips.
       await userEvent.unhover(toolbarOf(root));
       expect(takesPointer(root)).toBe("auto");
-      // The zoom menu rides in the toolbar when no header shows it.
       expect(root.querySelector("[data-canvas-zoom-corner]")).toBeNull();
       expect(toolbarOf(root).textContent).toContain("100%");
       select([{ kind: "layer", frameId: "f1", layerId: "badge" }]);
@@ -458,7 +447,6 @@ describe("floating toolbar", () => {
       const start = { x: badge.left + 20, y: badge.top + 20 };
       pointer(layer("badge")!, "pointerdown", start.x, start.y);
       await nextFrame();
-      // A press alone keeps the toolbar.
       expect(hidden(root)).toBe(false);
       mounted.commits = 0;
       await moveIn(layer("badge")!, start, [
@@ -483,21 +471,18 @@ describe("floating toolbar", () => {
     const { screen, root } = await mountCanvas(work(), { toolbar: true });
     try {
       const empty = viewportPoint(root, 500, 200);
-      // A click on the empty canvas.
       pointer(root, "pointerdown", empty.x, empty.y);
       pointer(root, "pointermove", empty.x + 2, empty.y + 1);
       expect(hidden(root)).toBe(false);
       pointer(root, "pointerup", empty.x + 2, empty.y + 1);
       expect(hidden(root)).toBe(false);
 
-      // A marquee.
       pointer(root, "pointerdown", empty.x, empty.y);
       await moveIn(root, empty, [[30, 30]]);
       expect(hidden(root)).toBe(true);
       pointer(root, "pointerup", empty.x + 30, empty.y + 30);
       expect(hidden(root)).toBe(false);
 
-      // A pan with the hand tool.
       useCanvasEditorStore.getState().setTool("hand");
       await nextFrame();
       pointer(root, "pointerdown", empty.x, empty.y);
@@ -506,7 +491,6 @@ describe("floating toolbar", () => {
       pointer(root, "pointerup", empty.x + 40, empty.y + 10);
       expect(hidden(root)).toBe(false);
 
-      // A resize from a corner handle.
       useCanvasEditorStore.getState().setTool("move");
       select([{ kind: "layer", frameId: "f1", layerId: "badge" }]);
       await vi.waitFor(() => expect(root.querySelector('[data-canvas-handle="se"]')).toBeTruthy());
@@ -521,7 +505,6 @@ describe("floating toolbar", () => {
       expect(hidden(root)).toBe(false);
       pointer(handle, "pointerup", at.x + 12, at.y + 12);
 
-      // A rectangle drawn with the R tool, cancelled.
       useCanvasEditorStore.getState().setTool("rectangle");
       await nextFrame();
       pointer(root, "pointerdown", empty.x, empty.y);
@@ -543,11 +526,9 @@ describe("floating toolbar", () => {
       const midY = bar.top + bar.height / 2;
       const inside = document.elementFromPoint(bar.left + bar.width / 2, midY);
       expect(inside?.closest("[data-canvas-toolbar]")).toBeTruthy();
-      // Beside the bar, on the same line, the canvas gets the press.
       const beside = document.elementFromPoint(bar.left - 20, midY);
       expect(beside?.closest("[data-canvas-toolbar]")).toBeNull();
       expect(root.contains(beside)).toBe(true);
-      // Its tools are the canvas's tools.
       (
         toolbarOf(root).querySelector<HTMLElement>('[aria-label="Rectangle"]') ??
         toolbarOf(root).querySelectorAll<HTMLElement>("button")[3]!
@@ -562,7 +543,6 @@ describe("floating toolbar", () => {
 
   it("offers Undo and Redo only when there is something to undo or redo", async () => {
     serveCanvas(native, work());
-    // This work's history starts empty (another test may have left steps in it).
     const history = canvasHistoryFor("work1");
     while (history.canUndo) history.discardLastUndo();
     while (history.canRedo) history.discardLastRedo();
@@ -572,7 +552,6 @@ describe("floating toolbar", () => {
     try {
       expect(button("Undo").disabled).toBe(true);
       expect(button("Redo").disabled).toBe(true);
-      // A selection is a step: Undo comes on.
       mounted.editor!.select([{ kind: "frame", frameId: "f1" }]);
       await vi.waitFor(() => expect(button("Undo").disabled).toBe(false));
       expect(button("Redo").disabled).toBe(true);

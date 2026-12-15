@@ -121,7 +121,6 @@ describe("computer panel state helpers", () => {
     expect(
       resolveComputerAvailabilityView({ kind: "available", backend: "mac" }, idle, true),
     ).toMatchObject({ kind: "ready", title: "All permissions granted" });
-    // A helper that already failed is not idle, whatever the grants say.
     expect(
       resolveComputerAvailabilityView(
         { kind: "available", backend: "mac" },

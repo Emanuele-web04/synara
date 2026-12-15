@@ -172,8 +172,6 @@ it("reveals a remounted transcript of measured rows without waiting for a timer 
         isWorking={false}
         activeTurnInProgress={false}
         activeTurnStartedAt={null}
-        // The floating composer inset puts the end target past what the scroller can
-        // reach, so the remount's instant scroll leaves it pinned at its native end.
         contentInsetBottomPx={48}
         timelineEntries={Array.from({ length: rowCount }, (_, index) => ({
           id: `measured-${index}`,
@@ -206,7 +204,6 @@ it("reveals a remounted transcript of measured rows without waiting for a timer 
       .querySelector(`[data-message-id='measured-${rowCount - 1}']`)
       ?.checkVisibility({ opacityProperty: true }) ?? false;
 
-  // Read the whole history once so every row height is remembered for the remount.
   const first = await render(timeline);
   await expect.poll(lastRowVisible).toBe(true);
   const node = document.querySelector<HTMLElement>("[data-chat-scroll-container]")!;
@@ -217,7 +214,6 @@ it("reveals a remounted transcript of measured rows without waiting for a timer 
   }
   await first.unmount();
 
-  // Hold back every timer fallback: the remounted list must reveal from its own frame check.
   const originalSetTimeout = window.setTimeout;
   window.setTimeout = ((handler: TimerHandler, delay?: number, ...args: unknown[]) =>
     (delay ?? 0) >= 100

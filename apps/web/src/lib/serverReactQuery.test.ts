@@ -1,7 +1,3 @@
-// FILE: serverReactQuery.test.ts
-// Purpose: Locks down server React Query polling profiles and cache options.
-// Layer: Web data-fetching unit tests
-
 import type {
   ServerConfig,
   ServerListProviderUsageInput,
@@ -669,7 +665,6 @@ describe("scoped provider usage", () => {
     const waiting = new Promise<ServerProviderUsageSnapshot[]>((resolve) => {
       replyToAntigravity = resolve;
     });
-    // Simulate an older host ignoring the exclusion and returning its full batch.
     nativeApiMocks.listProviderUsage
       .mockReset()
       .mockImplementation((input: ServerListProviderUsageInput) =>

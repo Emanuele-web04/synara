@@ -385,7 +385,6 @@ test("production MCP controls one persistent Electron page across visibility cha
         mcp.call("browser_navigate", { tabId, url: "file:///etc/passwd" }),
       ).rejects.toThrow(/BrowserNavigationBlocked/);
       await mcp.call("browser_navigate", { tabId, url: site.appUrl });
-      // Locator clicks enforce actionability; human.click is a lower-level pointer operation.
       for (const name of ["Disabled action", "Covered action"]) {
         await expect(
           run(
@@ -675,7 +674,6 @@ test("production MCP controls one persistent Electron page across visibility cha
           });
           expect(proof.content.some((block) => block.type === "image")).toBe(true);
           expect(proof.structuredContent.image).toMatchObject({
-            // Full-page captures exclude a non-overlay system scrollbar.
             width: (fullPage ? viewport.contentWidth : viewport.width) * viewport.scale,
             height: (fullPage ? 2600 : 800) * viewport.scale,
           });
@@ -1196,7 +1194,6 @@ test("preserves composer keyboard ownership during browser navigation", async ()
                     : target,
             );
             await assertComposer(label, native);
-            // A second renderer round trip samples after the completed load.
             await host.executeJavaScript(
               "new Promise(resolve => requestAnimationFrame(() => resolve(true)))",
             );

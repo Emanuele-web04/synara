@@ -1,11 +1,3 @@
-// FILE: MessagesTimeline.tailAnchor.browser.tsx
-// Purpose: Browser regression for send-time anchoring — a just-sent user message
-//          aligns just below the viewport top (matching the container's own top
-//          padding), stays pinned while the response streams below it, keeps its
-//          reserve when the turn ends, hands off to follow-the-tail once the
-//          response overflows, and only collapses when the anchor is cleared.
-// Layer: Vitest browser tests
-
 import "../../index.css";
 
 import { MessageId } from "@synara/contracts";
@@ -82,7 +74,6 @@ function TailAnchorTimeline({ handleRef }: { handleRef: { current: HarnessHandle
   const [isWorking, setIsWorking] = useState(false);
   const [activeTurnStartedAt, setActiveTurnStartedAt] = useState<string | null>(null);
 
-  // Published after commit: a test drives the harness only once it has rendered.
   useLayoutEffect(() => {
     handleRef.current = {
       listRef,
@@ -175,7 +166,6 @@ function getSpacer(): HTMLElement {
   return spacer;
 }
 
-/** Live size of LegendList's native anchored end space (see MessagesTimeline). */
 function reservePx(): number {
   const root = document.querySelector<HTMLElement>('[data-messages-timeline-root="true"]');
   const value = root?.getAttribute("data-anchored-end-space");
@@ -227,8 +217,6 @@ describe("MessagesTimeline tail anchor", () => {
         .poll(() => distanceFromBottomPx(handle()), { timeout: 5_000 })
         .toBeLessThanOrEqual(AUTO_FOLLOW_TOLERANCE_PX);
 
-      // The anchored message keeps the same top gap a chat's first message gets:
-      // the scroll container's own top padding.
       const topGapPx =
         Number.parseFloat(getComputedStyle(getScrollContainer(handle())).paddingTop) || 0;
       const expectAnchoredAtTopGap = (messageId: string) =>
@@ -303,7 +291,6 @@ describe("MessagesTimeline tail anchor", () => {
       expect(Math.abs(container.scrollTop - scrollTopBeforeStream)).toBeLessThanOrEqual(1);
       await expectAnchoredAtTopGap(FIRST_SENT_MESSAGE_ID);
 
-      // 3) Turn end: the reserve persists — no jump back to the true bottom.
       const reserveBeforeTurnEnd = reservePx();
       const scrollTopBeforeTurnEnd = container.scrollTop;
       handle().finishTurn();
@@ -312,12 +299,9 @@ describe("MessagesTimeline tail anchor", () => {
       expect(Math.abs(container.scrollTop - scrollTopBeforeTurnEnd)).toBeLessThanOrEqual(1);
       await expectAnchoredAtTopGap(FIRST_SENT_MESSAGE_ID);
 
-      // 4) Clearing the anchor (fallback path) collapses the reserve.
       handle().clearAnchor();
       await expect.poll(() => reservePx(), { timeout: 5_000 }).toBe(0);
 
-      // 5) A new send re-anchors, and an overflowing response hands off to
-      // follow-the-tail with the reserve back at zero.
       handle().send(SECOND_SENT_MESSAGE_ID);
       void handle().listRef.current?.scrollToEnd?.({ animated: true });
       await expectAnchoredAtTopGap(SECOND_SENT_MESSAGE_ID);
@@ -333,7 +317,6 @@ describe("MessagesTimeline tail anchor", () => {
       await expect
         .poll(() => distanceFromBottomPx(handle()), { timeout: 5_000 })
         .toBeLessThanOrEqual(AUTO_FOLLOW_TOLERANCE_PX);
-      // The anchored message has scrolled up and out of the way of the live tail.
       const overflowOffset = anchorTopOffsetPx(handle(), SECOND_SENT_MESSAGE_ID);
       expect(overflowOffset === null || overflowOffset < 0).toBe(true);
     } finally {

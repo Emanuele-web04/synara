@@ -1,11 +1,3 @@
-// FILE: ComputerPreviewPopover.browser.tsx
-// Purpose: Interactive coverage the server-markup test cannot reach — the
-//          mounted-armed -> live transition, close hiding for the task,
-//          expand routing to the dock pane path while staying live, and Stop
-//          hitting the desktop-control interrupt.
-// Layer: Component browser tests (vitest-browser-react + playwright)
-// Depends on: ComputerPreviewPopover, the real computerPreviewStore.
-
 import { ThreadId } from "@synara/contracts";
 import { beforeEach, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";

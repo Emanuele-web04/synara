@@ -1,8 +1,3 @@
-// FILE: automationDraft.test.ts
-// Purpose: Locks down automation creation draft warnings.
-// Layer: Web lib test
-// Depends on: automationDraft warning helpers.
-
 import { describe, expect, it } from "vitest";
 
 import {
@@ -217,8 +212,6 @@ describe("automationApprovalGaps", () => {
   });
 
   it("does not block an auto worktree but covers its fallback on approve", () => {
-    // worktreeMode "auto" is not a definite blocker, so Run now is blocked only by
-    // full-access. The banner still shows the local-checkout fallback risk that approval saves.
     const gaps = automationApprovalGaps({
       ...base,
       runtimeMode: "full-access",

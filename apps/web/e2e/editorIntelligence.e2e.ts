@@ -17,7 +17,6 @@ declare global {
 // Recovery cases explicitly inject one chunk failure or one native write failure.
 let workspace: string;
 let threadId: string;
-// One project per workspace: the server rejects a second registration of the same root.
 let projectId: string | undefined;
 const source = `import { greet } from "./greeting";
 
@@ -69,8 +68,6 @@ test.afterAll(async () => {
   if (workspace) await rm(workspace, { recursive: true, force: true });
 });
 
-// The import announcement, feature tour and update toasts can appear on any
-// route change; clear whichever is up so no modal blocks the journey.
 async function dismissStartupSurfaces(page: Page) {
   for (let round = 0; round < 6; round++) {
     let dismissed = false;
@@ -103,9 +100,6 @@ async function seed(page: Page) {
       { timeout: 20_000 },
     )
     .toBe(true);
-  // Startup surfaces show once per server home and in sequence (welcome tour,
-  // import announcement, feature tour); dismiss whichever appears so no modal
-  // blocks the journey. Toasts also carry the dialog role and may arrive any time.
   const welcome = page.getByRole("dialog", { name: "Welcome to Synara", exact: true });
   const skipTour = welcome.getByRole("button", { name: "Skip setup", exact: true });
   await skipTour
@@ -144,7 +138,6 @@ async function seed(page: Page) {
         worktreePath: null,
         createdAt: now,
       });
-      // No turn is submitted: model metadata does not start a provider or send project data.
       return { projectId, threadId };
     },
     { cwd: workspace, existingProjectId: projectId },
@@ -189,7 +182,6 @@ async function openFilePreview(page: Page, relativePath: string) {
     appHistory.replace(target);
     appHistory.flush();
   }, target);
-  // History blockers settle asynchronously; reload only after the owned route commits.
   await page.waitForURL(target);
   await page.reload();
 }
@@ -203,7 +195,6 @@ async function beginEditing(page: Page, relativePath: string) {
     if (await editFile.isVisible().catch(() => false)) break;
     await page.waitForTimeout(500);
   }
-  // File navigation opens Synara's read-only preview; enter editing via its native control.
   const input = page.getByRole("textbox", { name: `Edit ${relativePath}`, exact: true });
   // A cold route can finish initializing its pane after the first click. Check
   // the editing result before another click so an already-open editor is kept.
@@ -297,8 +288,6 @@ test("native editor intelligence, guarded persistence, navigation, and debugging
   await expect(page.locator(".suggest-widget.visible")).toContainText("name");
   await capture(page, info, "after-real-intellisense");
   await page.keyboard.press("Escape");
-  // Inlay hints come from the compiler (the inferred variable type); bracket
-  // pairs take the Shiki theme's colours.
   await expect(page.locator(".monaco-editor .view-lines").first()).toContainText("message: string");
   await expect(
     page.locator('.monaco-editor .view-lines [class*="bracket-highlighting-"]').first(),
@@ -316,7 +305,6 @@ test("native editor intelligence, guarded persistence, navigation, and debugging
 
   await command(page, "Go to line");
   await page.getByRole("combobox", { name: "Go to line", exact: true }).fill("3");
-  // The row's accessible name carries its detail ("of 11 lines"); match the label.
   const gotoLineRow = page.getByRole("option", { name: /^Go to line 3\b/ });
   await expect(gotoLineRow).toBeVisible();
   await capture(page, info, "after-go-to-line");
@@ -354,7 +342,6 @@ test("native editor intelligence, guarded persistence, navigation, and debugging
   await capture(page, info, "after-real-diagnostics");
   await page.keyboard.press("Escape");
   await position(page, "toUppercase", 2);
-  // The lightbulb marks the fixable line; the quick-fix menu is the engine's own.
   await expect(page.locator(".monaco-editor .lightBulbWidget").first()).toBeVisible();
   await command(page, "Quick fix");
   await expect(page.locator(".action-widget").first()).toBeVisible();
@@ -428,13 +415,8 @@ test("edits a changed file as a diff with collapsed regions and symbol breadcrum
 }, info) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  // Earlier journeys edit main.ts; one change against the committed baseline
-  // leaves a long unchanged head for the diff to collapse.
   await writeFile(path.join(workspace, "main.ts"), source.replace('"Ada"', '"Grace"'));
   await seed(page);
-  // Land on the file preview (the settled route the other journeys use), then
-  // switch the rail to the Diff pane; each changed file's header carries the
-  // actions menu that opens the editable diff.
   await openFilePreview(page, "main.ts");
   const previewEdit = page.getByRole("button", { name: "Edit file", exact: true });
   for (let attempt = 0; attempt < 40; attempt++) {
@@ -451,15 +433,11 @@ test("edits a changed file as a diff with collapsed regions and symbol breadcrum
     .first();
   await dismissStartupSurfaces(page);
   await mainHeader.getByRole("button", { name: "File actions", exact: true }).click();
-  // Toasts can land over the menu; activate the item from the keyboard.
   const editFile = page.getByRole("menuitem", { name: "Edit file", exact: true });
   await expect(editFile).toBeVisible();
   await editFile.focus();
   await editFile.press("Enter");
   await editorVisible(page, "main.ts");
-  // The unchanged head of the file collapses behind a bar whose breadcrumb
-  // names the enclosing symbol from the compiler's document symbols.
-  // The bar's container has no box of its own; assert its visible label and crumb.
   const diff = page.locator(".monaco-diff-editor").first();
   await expect(diff.getByText(/\d+ hidden lines/).first()).toBeVisible();
   await expect(
@@ -485,13 +463,11 @@ test("retries a failed editor import with a fresh document after saving the fall
   const fallback = page.getByRole("textbox", { name: `Edit ${fileName}`, exact: true });
   await expect(fallback).toBeVisible();
   await fallback.fill(draft);
-  // Retry must flush the native session, even before its autosave timer fires.
   await Promise.all([
     page.waitForEvent("framenavigated", (frame) => frame === page.mainFrame()),
     page.getByRole("button", { name: "Retry", exact: true }).click(),
   ]);
   await expect.poll(() => readFile(path.join(workspace, fileName), "utf8")).toBe(draft);
-  // Reload can restore the editing mode or return to the saved file preview.
   const editFile = page.getByRole("button", { name: "Edit file", exact: true });
   await expect
     .poll(async () => {

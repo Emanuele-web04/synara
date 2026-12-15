@@ -1,9 +1,3 @@
-// FILE: ConnectionsSettingsPanel.browser.tsx
-// Purpose: Browser coverage for the Connections pane — tabs, the allow switch,
-//          revoking a device, the Add dialog (QR, code, manual approval), and
-//          keep-awake.
-// Layer: Browser UI test
-
 import "../../index.css";
 
 import type { AccountBillingStatus, AccountStatus, DesktopKeepAwakeState } from "@synara/contracts";
@@ -360,7 +354,6 @@ async function renderPanel({ strictMode = false, billingEnabled = false } = {}) 
   const panel = (
     <div
       className="mx-auto max-w-2xl bg-background px-6 py-8 text-foreground"
-      // The app theme sets the accent at runtime; pin one so screenshots show switch state.
       style={{ "--color-text-accent": "#0169cc" } as CSSProperties}
     >
       <h1 className="mb-8 text-xl font-medium tracking-tight">Connections</h1>
@@ -857,7 +850,6 @@ describe("Connections settings", () => {
     await expect
       .element(page.getByRole("heading", { name: /Connect a device to this/ }))
       .not.toBeInTheDocument();
-    // Closing keeps the code redeemable: it is often closed to type the code on the phone.
     expect(
       fixture.request.mock.calls.filter(([request]) => request.operation === "cancel-invitation"),
     ).toHaveLength(0);
@@ -947,7 +939,6 @@ describe("Connections settings", () => {
       .element(page.getByRole("img", { name: "Scan to connect to this computer" }))
       .toBeVisible();
     await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
-    // The failed attempt and the retry.
     expect(CREATE_CALLS()).toHaveLength(2);
   });
 });

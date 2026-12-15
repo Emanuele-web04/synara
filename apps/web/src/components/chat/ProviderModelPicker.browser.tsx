@@ -336,7 +336,6 @@ describe("ProviderModelPicker", () => {
     });
 
     try {
-      // The trigger names the account the selection runs in.
       const trigger = page.getByRole("button").element();
       expect(trigger.textContent).toContain("Work · GPT-5 Codex");
       expect(trigger.querySelector<HTMLElement>("[data-accent]")?.dataset.accent).toBe("#16a34a");

@@ -116,7 +116,6 @@ describe("matchCanvasShortcut", () => {
     const none = { ...context, selection: 0, singleLayer: false };
     const match = (key: string, init: Parameters<typeof press>[1] = {}, on = context) =>
       matchCanvasShortcut(press(key, init), on);
-    // Digits: opacity with a selection, zoom without one.
     expect(match("5", { code: "Digit5" })).toEqual({ id: "opacity-digit", digit: 5 });
     expect(match("1", { code: "Digit1" }, none)).toEqual({ id: "fit-all" });
     expect(match("0", { code: "Digit0" }, none)).toEqual({ id: "zoom-100" });
@@ -161,7 +160,6 @@ describe("matchCanvasShortcut", () => {
     expect(match("ç", { code: "KeyC", altKey: true })).toEqual({ id: "clip-content" });
     expect(match("C", { code: "KeyC", shiftKey: true }, none)).toEqual({ id: "toggle-comments" });
     expect(match("y", { code: "KeyY" })).toEqual({ id: "tool", tool: "comment" });
-    // Text keys: align, then size, weight, line height and letter spacing on . and ,.
     expect(match("¬", { code: "KeyL", metaKey: true, altKey: true })).toEqual({
       id: "text-align",
       align: "left",
@@ -190,7 +188,6 @@ describe("matchCanvasShortcut", () => {
       step: "letter-spacing",
       direction: 1,
     });
-    // ⌘B / ⌘I / ⌘U, by key position, with a selection and a writable canvas only.
     expect(match("b", { code: "KeyB", metaKey: true })).toEqual({
       id: "text-format",
       format: "bold",
@@ -263,7 +260,6 @@ describe("matchCanvasShortcut", () => {
       dx: -1,
       dy: 0,
     });
-    // ⌘⌥ arrows still step through the layer order; read-only canvases do not resize.
     expect(matchCanvasShortcut(press("ArrowUp", { metaKey: true, altKey: true }), context)).toEqual(
       { id: "arrange", mode: "forward" },
     );
@@ -303,7 +299,6 @@ describe("matchCanvasShortcut", () => {
         mode,
       });
     }
-    // One item has nothing to line up with; ⌥⇧A still removes flex.
     expect(matchCanvasShortcut(press("å", { code: "KeyA", altKey: true }), context)).toBeNull();
     expect(
       matchCanvasShortcut(press("Å", { code: "KeyA", altKey: true, shiftKey: true }), two),
@@ -317,7 +312,6 @@ describe("matchCanvasShortcut", () => {
     expect(
       matchCanvasShortcut(press("˙", { code: "KeyH", ctrlKey: true, altKey: true }), two),
     ).toBeNull();
-    // Where Ctrl is the command key, Ctrl+Alt+V stays Paste styles.
     expect(
       matchCanvasShortcut(press("v", { code: "KeyV", ctrlKey: true, altKey: true }, false), three),
     ).toEqual({ id: "paste-styles" });
@@ -431,7 +425,6 @@ describe("CANVAS_SHORTCUT_GUIDE", () => {
     expect(canvasMenuShortcut({ key: "v", mod: true }, "MacIntel")).toEqual({
       shortcut: { key: "v", ...plain, modKey: true },
     });
-    // No row key where the platform has no such press, or the shortcut has none.
     expect(canvasMenuShortcut({ id: "distribute", axis: "x" }, "Win32")).toEqual({});
     expect(canvasMenuShortcut({ id: "page", step: 1 }, "MacIntel")).toHaveProperty("shortcut");
     expect(canvasMenuShortcut({ id: "zoom", factor: 2 }, "MacIntel")).toEqual({});

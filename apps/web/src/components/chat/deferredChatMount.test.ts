@@ -98,7 +98,6 @@ describe("scheduleAfterNextPaint", () => {
     expect(frame).toBeDefined();
     state.frameCallbacks.delete(frame![0]);
     frame![1](0);
-    // Still pending inside the frame: it must paint before the work starts.
     expect(onReady).not.toHaveBeenCalled();
     expect(state.frameCallbacks.size).toBe(0);
 

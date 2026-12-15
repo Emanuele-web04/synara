@@ -1,16 +1,3 @@
-// FILE: ComputerSettingsPanel.test.tsx
-// Purpose: Guards what the Computer settings panel tells the user about the
-//          desktop backend — the one attention row, the calm ready state, and
-//          the chrome it must not grow back (a manual re-arm, spec-sheet rows,
-//          duplicate permission surfaces).
-// Layer: Component rendering tests
-// Depends on: ComputerSettingsPanel and React server rendering.
-//
-// Rendered to static markup with the status query primed, which is enough for
-// every question worth asking of this panel: it is a read-out, and what it
-// reads out is decided at render time. Interaction (pressing Set up) belongs to
-// `useProvisionComputer.test.tsx`, which owns that mutation.
-
 import type { ComputerStatusResult } from "@synara/contracts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -131,12 +118,10 @@ describe("ComputerSettingsPanel", () => {
   describe("agent cursor colors", () => {
     it("round-trips custom colors through the settings store", () => {
       const defaults = AppSettingsSchema.makeUnsafe({});
-      // The default is stock with no overrides stored.
       expect(defaults.agentCursorColorMode).toBe("stock");
       expect(defaults.agentCursorFillColor).toBe("");
       expect(defaults.agentCursorRimColor).toBe("");
       expect(resolveAgentCursorColors(defaults)).toBeNull();
-      // The theme accent colors the stock body and halo.
       expect(resolveAgentCursorColors(defaults, "#E86C00")).toEqual({
         fill: "#e86c00",
         shadow: "#e86c00",
@@ -152,14 +137,11 @@ describe("ComputerSettingsPanel", () => {
       // A value that is not a complete hex color never becomes a preference.
       expect(stored.agentCursorRimColor).toBe("");
       expect(resolveAgentCursorColors(stored)).toEqual({ fill: "#aabbcc" });
-      // A custom body wins over the accent; the halo keeps the accent.
       expect(resolveAgentCursorColors(stored, "#e86c00")).toEqual({
         fill: "#aabbcc",
         shadow: "#e86c00",
       });
 
-      // Stock ignores custom colors still remembered for a later switch back
-      // to custom.
       const backToStock = applyLocalAppSettingsPatch(stored, {
         agentCursorColorMode: "stock",
       });

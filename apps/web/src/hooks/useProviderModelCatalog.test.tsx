@@ -1,7 +1,3 @@
-// FILE: useProviderModelCatalog.test.tsx
-// Purpose: Locks the shared provider-model catalog's memoization and discovery policy.
-// Layer: Web hook tests
-
 import {
   DEFAULT_SERVER_SETTINGS,
   MODEL_OPTIONS_BY_PROVIDER,
@@ -217,7 +213,6 @@ describe("useProviderModelCatalog", () => {
     });
     const queryClient = mocks.useQueryClient() as QueryClient;
     const options = providerModelsQueryOptions({ provider: "codex", instanceId: "codex" });
-    // Ordinary discovery can cache a stale server snapshot moments before a tab opens.
     queryClient.setQueryData(options.queryKey, {
       models: [{ slug: "old-model", name: "Old model" }],
       source: "codex-app-server",

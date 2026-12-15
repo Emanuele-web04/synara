@@ -1,6 +1,3 @@
-// FILE: useLocalStorage.browser.tsx
-// Purpose: Verifies fresh schema-validated storage reads and cross-window hook synchronization.
-
 import * as Schema from "effect/Schema";
 import { flushSync } from "react-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -92,7 +89,6 @@ describe("useLocalStorage cross-window synchronization", () => {
     const first = await renderHook(() => useLocalStorage(STORAGE_KEY, "none", Schema.String));
     const second = await renderHook(() => useLocalStorage(STORAGE_KEY, "none", Schema.String));
     try {
-      // Written past the hook (no notification), then chosen again through it.
       setLocalStorageItem(STORAGE_KEY, "cursor", Schema.String);
       flushSync(() => first.result.current[1]("cursor"));
 

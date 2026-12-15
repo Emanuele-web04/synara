@@ -117,7 +117,6 @@ describe("layout-aware matching", () => {
   const options = { platform: "MacIntel", context: { terminalFocus: false, terminalOpen: false } };
 
   it("matches a typed letter only as that letter, not also as its physical key", () => {
-    // AZERTY: the key in QWERTY's Q position types "a".
     const press = event({ key: "a", code: "KeyQ", metaKey: true, shiftKey: true });
     const bindings = rules(["chat.new", "q"], ["terminal.toggle", "a"]);
 
@@ -141,7 +140,6 @@ describe("splitShortcutLabel", () => {
     assert.deepEqual(splitShortcutLabel("Ctrl+Shift++"), ["Ctrl", "Shift", "+"]);
     assert.deepEqual(splitShortcutLabel("⌘+"), ["⌘", "+"]);
     assert.deepEqual(splitShortcutLabel("+"), ["+"]);
-    // Ordinary labels still split on every separator.
     assert.deepEqual(splitShortcutLabel("Ctrl+Shift+K"), ["Ctrl", "Shift", "K"]);
     assert.deepEqual(splitShortcutLabel("⇧⌘Right"), ["⇧", "⌘", "Right"]);
   });
@@ -260,7 +258,6 @@ function compile(bindings: TestBinding[]): ResolvedKeybindingsConfig {
   }));
 }
 
-// Mirror the server defaults here so frontend shortcut resolution stays aligned.
 const DEFAULT_BINDINGS = compile([
   {
     shortcut: modShortcut("b"),
@@ -803,7 +800,6 @@ describe("thread tab shortcuts", () => {
       resolve({ key: "ArrowLeft", metaKey: true, ctrlKey: true }, "MacIntel"),
       "threadTab.previous",
     );
-    // Cmd+Shift+Arrow stays text selection in the composer.
     assert.isNull(resolve({ key: "ArrowRight", metaKey: true, shiftKey: true }, "MacIntel"));
   });
 
@@ -811,7 +807,6 @@ describe("thread tab shortcuts", () => {
     assert.strictEqual(resolve({ key: "PageDown", ctrlKey: true }, "Linux"), "threadTab.next");
     assert.strictEqual(resolve({ key: "PageUp", ctrlKey: true }, "Win32"), "threadTab.previous");
     assert.isNull(resolve({ key: "PageDown", ctrlKey: true }, "Linux", true));
-    // Ctrl+Alt+Arrow switches desktop workspaces on Linux.
     assert.isNull(resolve({ key: "ArrowRight", ctrlKey: true, altKey: true }, "Linux"));
   });
 });
@@ -834,7 +829,6 @@ describe("workspace terminal tab shortcuts", () => {
       }),
       "threadTab.close",
     );
-    // ...including on Linux/Windows, where the same chord is Ctrl+W.
     assert.strictEqual(
       resolveShortcutCommand(event({ key: "w", ctrlKey: true }), DEFAULT_BINDINGS, {
         platform: "Linux",
@@ -842,7 +836,6 @@ describe("workspace terminal tab shortcuts", () => {
       }),
       "threadTab.close",
     );
-    // A focused terminal still owns the chord for terminal.close.
     assert.strictEqual(
       resolveShortcutCommand(event({ key: "w", metaKey: true }), DEFAULT_BINDINGS, {
         platform: "MacIntel",
@@ -973,7 +966,6 @@ describe("chat/editor shortcuts", () => {
 
   it("keeps the save chord in the editor and hands it to the sidebar elsewhere", () => {
     const save = event({ key: "s", metaKey: true });
-    // The editor owns Mod+S while it has focus.
     assert.equal(
       resolveShortcutCommand(save, DEFAULT_BINDINGS, {
         platform: "MacIntel",
@@ -981,7 +973,6 @@ describe("chat/editor shortcuts", () => {
       }),
       "editor.file.save",
     );
-    // Everywhere else the same chord toggles the sidebar; Mod+B still does too.
     assert.equal(
       resolveShortcutCommand(save, DEFAULT_BINDINGS, {
         platform: "MacIntel",
@@ -1027,7 +1018,6 @@ describe("chat/editor shortcuts", () => {
       }),
       "sidebar.toggle",
     );
-    // Editing a file in a split pane outranks a background terminal.
     assert.equal(
       resolveShortcutCommand(event({ key: "s", ctrlKey: true }), DEFAULT_BINDINGS, {
         platform: "Linux",
@@ -1038,8 +1028,6 @@ describe("chat/editor shortcuts", () => {
   });
 
   it("still matches the save chord from the editor's own handler", () => {
-    // The editor's capture handler names its own surface through the shared context,
-    // so the gated save binding resolves there and nowhere else.
     assert.isTrue(
       isEditorFileSaveShortcut(event({ key: "s", metaKey: true }), DEFAULT_BINDINGS, {
         ...CODE_EDITOR_SHORTCUT_CONTEXT,
@@ -1097,7 +1085,6 @@ describe("resolveEditorShortcutCommand", () => {
 
   it("returns null for chords outside the editor and inside a focused terminal", () => {
     const options = { platform: "MacIntel", ...outsideTerminal };
-    // Bound, but to a command the editor does not run from this handler.
     assert.isNull(
       resolveEditorShortcutCommand(event({ key: "s", metaKey: true }), DEFAULT_BINDINGS, options),
     );
@@ -1417,7 +1404,6 @@ describe("plus key parsing", () => {
 });
 
 describe("unassigned commands", () => {
-  // What the server sends for a command whose shortcut the user removed.
   const unassignedNewThread = compile([
     { shortcut: modShortcut("unassigned", { modKey: false }), command: "chat.new" },
   ]);
@@ -1476,7 +1462,6 @@ describe("suspendShortcutDispatch", () => {
     );
 
     resumeFirst();
-    // Resuming twice must not release the other holder's suspension.
     resumeFirst();
     assert.isNull(resolveShortcutCommand(pressed, DEFAULT_BINDINGS, options));
 

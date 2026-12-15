@@ -201,7 +201,6 @@ describe("project import panel", () => {
       providerInstanceId: "codex",
       externalId: "first-native",
     });
-    // Each batch rescans so counts and "already imported" stay current.
     await vi.waitFor(() => expect(api.listProjectImports).toHaveBeenCalledTimes(2));
     await page.getByRole("button", { name: "Retry failed (1)" }).click();
     await expect
@@ -286,7 +285,6 @@ describe("project import panel", () => {
     await page.getByRole("button", { name: "Refresh" }).click();
     const control = page.getByRole("button", { name: "Continues with Claude Code", exact: true });
     await expect.element(control).toBeVisible();
-    // One control per store that has a choice: Codex has a single account here.
     await expect.element(page.getByRole("button", { name: /^Continues with/ })).toBeVisible();
     await control.click();
     await page.getByRole("menuitemradio", { name: "Claude Code · Work" }).click();

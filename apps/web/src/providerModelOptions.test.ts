@@ -1,8 +1,3 @@
-// FILE: providerModelOptions.test.ts
-// Purpose: Verifies provider-aware model-name formatting for picker and composer labels.
-// Layer: Web unit tests
-// Depends on: providerModelOptions shared formatting helpers.
-
 import { MODEL_OPTIONS_BY_PROVIDER } from "@synara/contracts";
 import { describe, expect, it } from "vitest";
 import { getAppModelOptions } from "./appSettings";
@@ -354,7 +349,6 @@ describe("mergeDynamicModelOptions", () => {
     ]);
   });
 
-  // Claude Code 2.1.280's supportedModels() payload, captured from the live CLI.
   const LIVE_CLAUDE_DISCOVERY = [
     { slug: "default", resolvedModel: "claude-opus-5-5[1m]", name: "Default (recommended)" },
     { slug: "opus[1m]", resolvedModel: "claude-opus-5-5[1m]", name: "Opus (1M context)" },
@@ -406,7 +400,6 @@ describe("mergeDynamicModelOptions", () => {
         { slug: "claude-fable-5-3", resolvedModel: "claude-fable-5-3", name: "Fable 5.3" },
         { slug: "fable", resolvedModel: "claude-fable-5-3", name: "Fable 5.3" },
         { slug: "opus[1m]", resolvedModel: "claude-opus-5-5[1m]", name: "Opus (1M context)" },
-        // An older CLI whose alias still names a previous catalog release.
         { slug: "sonnet", resolvedModel: "claude-sonnet-5", name: "Sonnet" },
       ],
     });

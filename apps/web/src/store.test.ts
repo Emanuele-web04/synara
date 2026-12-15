@@ -1,6 +1,3 @@
-// FILE: store.test.ts
-// Purpose: Exercises the public store facade, persistence, and simple UI actions.
-
 import {
   ProjectId,
   SpaceId,

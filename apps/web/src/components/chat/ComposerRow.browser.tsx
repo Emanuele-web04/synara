@@ -209,7 +209,6 @@ function LateMountRow({ mounted }: { mounted: boolean }) {
 }
 
 it("measures a composer that mounts after the hook without the draft changing", async () => {
-  // The pane content, and with it the composer form, can render after its host.
   const screen = await render(<LateMountRow mounted={false} />);
   await expect
     .element(page.getByRole("status", { name: "Composer layout" }))

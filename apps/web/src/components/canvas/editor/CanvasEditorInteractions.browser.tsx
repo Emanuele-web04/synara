@@ -44,8 +44,6 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const key = (root: HTMLElement, init: KeyboardEventInit) =>
   root.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }));
 
-// f1 at the viewport's origin at 100% (400×300): a flex card with two buttons, a free badge,
-// a 1px line, and a clipping box whose child overflows it.
 const f1 = frameOf(
   "f1",
   [
@@ -72,11 +70,9 @@ const f1 = frameOf(
   ],
   ["card", "badge", "line", "clip"],
 );
-// An empty frame to the right.
 const f2 = frameOf("f2", [], [], { x: 450, y: 0, width: 100, height: 100 });
 const work = () => workOf([f1, f2]);
 
-/** A press and release at one viewport-local point. */
 function click(
   root: HTMLElement,
   target: Element,
@@ -198,12 +194,10 @@ describe("hit test, click and drill", () => {
     try {
       select([{ kind: "layer", frameId: "f1", layerId: "badge" }]);
       await nextFrame();
-      // On the clip box's child: the first click selects the box, the second drills into it.
       click(root, host("f1"), 270, 160, { shiftKey: true });
       await vi.waitFor(() => expect(selection()).toEqual(["badge", "clip"]));
       click(root, host("f1"), 272, 161, { shiftKey: true });
       await vi.waitFor(() => expect(selection()).toEqual(["badge", "inner"]));
-      // Too far apart: two single clicks.
       select([]);
       await sleep(550);
       click(root, host("f1"), 270, 160);
@@ -295,7 +289,6 @@ describe("marquee", () => {
     serveCanvas(native, work());
     const { screen, root } = await mountCanvas(work());
     try {
-      // From empty canvas below f2, over all of f2 and part of f1.
       await drag(root, root, { x: 580, y: 120 }, [
         [-100, -60],
         [-200, -130],
@@ -303,7 +296,6 @@ describe("marquee", () => {
       await vi.waitFor(() => expect(selection()).toEqual(["frame:f1", "frame:f2"]));
       select([{ kind: "layer", frameId: "f1", layerId: "badge" }]);
       await nextFrame();
-      // Shift-marquee from below f1 over the badge and the clip box: the badge toggles off.
       await drag(
         root,
         root,
@@ -329,7 +321,6 @@ describe("marquee", () => {
       await drag(root, root, { x: 580, y: 380 }, [[-2, -2]]);
       await nextFrame();
       expect(selection()).toEqual([]);
-      // A marquee from the frame's lower right; Space then carries it up over the badge.
       const start = viewportPoint(root, 330, 260);
       pointer(root, "pointerdown", start.x, start.y);
       pointer(root, "pointermove", start.x - 20, start.y - 20);
@@ -343,7 +334,6 @@ describe("marquee", () => {
       pointer(root, "pointermove", start.x - 60, start.y - 230);
       await nextFrame();
       pointer(root, "pointerup", start.x - 60, start.y - 230);
-      // Moved, the box spans 270..330 × 30..120: the badge, not the clip box below it.
       await vi.waitFor(() => expect(selection()).toEqual(["badge"]));
     } finally {
       await screen.unmount();
@@ -369,7 +359,6 @@ describe("marquee", () => {
     serveCanvas(native, workOf([flagged, f2]));
     const { screen, root } = await mountCanvas(workOf([flagged, f2]));
     try {
-      // A Cmd marquee over only the clipped-away part of "inner" selects nothing.
       await drag(
         root,
         root,
@@ -383,7 +372,6 @@ describe("marquee", () => {
       await nextFrame();
       expect(selection()).toEqual([]);
       await sleep(550);
-      // Over everything: hidden and locked layers stay out, a contained box is picked whole.
       await drag(
         root,
         root,
@@ -434,7 +422,6 @@ describe("handles and outlines", () => {
         ).toBe("rotate(30deg)"),
       );
       const outline = root.querySelector("[data-canvas-selection-outline]")!;
-      // The unrotated 40×40 box, turned.
       expect((outline as HTMLElement).offsetWidth).toBe(40);
       select([
         { kind: "layer", frameId: "f1", layerId: "card" },
@@ -460,7 +447,6 @@ describe("handles and outlines", () => {
       );
       const gap = root.querySelector<HTMLElement>('[data-canvas-spacing="gap"]')!;
       const box = gap.getBoundingClientRect();
-      // Between the buttons: 20 + 10 + 60 + 5 = 95 on screen.
       expect(Math.round(box.left + box.width / 2 - root.getBoundingClientRect().left)).toBe(95);
       pointer(gap, "pointerdown", box.left + 4, box.top + 4);
       await nextFrame();
@@ -553,7 +539,6 @@ describe("drag", () => {
       const insert = native.canvas.editLayers.mock.calls[1]![0].edit.operations[0];
       expect(insert).toMatchObject({ type: "insert_html", parentId: null, beforeId: "line" });
       expect(insert.html).toContain("top:80px");
-      // The original stays put; the copy is selected.
       await vi.waitFor(() => expect(selection()).not.toEqual(["badge"]));
       expect(server.frame("f1").layers.nodes.find((node) => node.id === "badge")).toMatchObject({
         attributes: { style: expect.stringContaining("top:20px") },
@@ -567,7 +552,6 @@ describe("drag", () => {
     const server = serveCanvas(native, work());
     const { screen, root, layer } = await mountCanvas(work());
     try {
-      // The badge (250,20) over the card's lower right (card 20..220 × 20..120).
       await drag(root, layer("badge")!, { x: 255, y: 25 }, [
         [-20, 40],
         [-60, 70],
@@ -672,7 +656,6 @@ describe("text editing", () => {
         }),
       );
       await vi.waitFor(() => expect(mounted.editor!.editingText?.layerId).toBe("one"));
-      // Nothing was typed, so nothing was saved.
       expect(native.canvas.editLayers).not.toHaveBeenCalled();
     } finally {
       await screen.unmount();
@@ -736,7 +719,6 @@ describe("text editing", () => {
       await vi.waitFor(() =>
         expect(server.frame("f1").layers.nodes.some((node) => node.id === created)).toBe(false),
       );
-      // A second Text-tool click left empty: the layer goes and no undo step is left behind.
       useCanvasEditorStore.getState().setTool("text");
       await nextFrame();
       click(root, host("f1"), 330, 240);
@@ -751,7 +733,6 @@ describe("text editing", () => {
       await vi.waitFor(() =>
         expect(server.frame("f1").layers.nodes.some((node) => node.id === emptyId)).toBe(false),
       );
-      // No step was recorded for it: the first text's undo can still be redone.
       await mounted.editor!.redo();
       await vi.waitFor(() =>
         expect(server.frame("f1").layers.nodes.some((node) => node.id === created)).toBe(true),

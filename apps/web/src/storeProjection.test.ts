@@ -1,6 +1,3 @@
-// FILE: storeProjection.test.ts
-// Purpose: Exercises snapshot normalization and normalized projection ownership.
-
 import {
   EventId,
   MessageId,
@@ -97,7 +94,6 @@ const makeLiveSession = (
   updatedAt,
 });
 
-// Shell-stream thread as the server sends it for a thread with no session or turn.
 const makeShellThread = (id: ThreadId, projectId: ProjectId, title: string): ShellThread => ({
   id,
   projectId,
@@ -133,7 +129,6 @@ const makeUpsertedShellThread = (overrides: Partial<ShellThread> = {}): ShellThr
   ...overrides,
 });
 
-// A thread whose only live signal is a background task that outlived its turn.
 const makeBackgroundedState = () =>
   applyOrchestrationEvents(
     makeState(
@@ -264,8 +259,6 @@ describe("store projection", () => {
   });
 
   it("trusts the server's background task count over frozen local detail", () => {
-    // Local detail stopped at "Moved to background": its lease dropped before
-    // the task's end arrived.
     const frozen = makeBackgroundedState();
     expect(frozen.sidebarThreadSummaryById["thread-1"]?.pendingBackgroundWorkCount).toBe(1);
 
@@ -289,7 +282,6 @@ describe("store projection", () => {
     });
 
     expect(settled.sidebarThreadSummaryById["thread-1"]?.pendingBackgroundWorkCount).toBe(0);
-    // A later detail sync, which carries no count, keeps the server's value.
     const resynced = syncServerReadModel(
       settled,
       makeReadModel(makeReadModelThread({ session: shell.session })),
@@ -311,13 +303,11 @@ describe("store projection", () => {
       "All four PRs are merged into main.",
     );
 
-    // Thread detail never carries the preview, so a detail sync keeps the shell's.
     state = syncServerReadModel(state, makeReadModel(thread));
     expect(state.sidebarThreadSummaryById[thread.id]?.latestReplyPreview).toBe(
       "All four PRs are merged into main.",
     );
 
-    // A shell without one means the thread has none now.
     state = applyShellEvent(state, { kind: "thread-upserted", sequence: 3, thread: shell });
     expect(state.sidebarThreadSummaryById[thread.id]?.latestReplyPreview).toBeUndefined();
   });
@@ -1108,7 +1098,6 @@ describe("store projection", () => {
         sourcePath: "./literal%20.png",
         previewUrl: "http://127.0.0.1:53036/attachments/thread-1-image?token=desktop-secret",
       });
-      // Only managed uploads can carry a stored thumbnail.
       expect(legacy).not.toHaveProperty("thumbnailUrl");
       expect(managed).toMatchObject({
         previewUrl:
@@ -1356,7 +1345,6 @@ describe("store projection", () => {
       }),
     );
 
-    // A lagging snapshot still has the message mid-stream with two segments.
     const next = syncServerThreadDetailHotPath(
       liveState,
       makeReadModelThread({
@@ -2068,7 +2056,6 @@ describe("deletion tombstone retirement", () => {
   it("keeps a thread tombstone when the confirming snapshot predates the deletion", () => {
     const deletedState = makeDeletedThreadState(5);
 
-    // Sequence 3 was generated before the delete was recorded, so its silence proves nothing.
     const next = syncServerShellSnapshot(deletedState, makeEmptyShellSnapshot(3));
 
     expect(next.deletedThreadIdsById?.[deletedThreadId]).toBe(5);
@@ -2132,14 +2119,12 @@ describe("deletion tombstone retirement", () => {
 
   it("does not let a snapshot older than the newest integrated one retire anything", () => {
     const deletedState = makeDeletedThreadState(1);
-    // Integrate a newer snapshot that still lists the thread, so the tombstone survives...
     const afterNewSnapshot = syncServerShellSnapshot(
       deletedState,
       makeShellSnapshotListingDeletedThread(20, "Still listed"),
     );
     expect(afterNewSnapshot.deletedThreadIdsById?.[deletedThreadId]).toBe(1);
 
-    // ...and a late-arriving older snapshot must not be trusted to retire it either.
     const next = syncServerShellSnapshot(afterNewSnapshot, makeEmptyShellSnapshot(10));
 
     expect(next.deletedThreadIdsById?.[deletedThreadId]).toBe(1);
@@ -2148,7 +2133,6 @@ describe("deletion tombstone retirement", () => {
   it("does not let a stale shell snapshot resurrect a thread whose tombstone was already retired", () => {
     const deletedState = makeDeletedThreadState(5);
 
-    // Sequence 9 confirms the thread is gone, which legitimately retires the tombstone.
     const retired = syncServerShellSnapshot(deletedState, makeEmptyShellSnapshot(9));
     expect(retired.deletedThreadIdsById?.[deletedThreadId]).toBeUndefined();
     expect(retired.shellSnapshotSequence).toBe(9);
@@ -2271,7 +2255,6 @@ describe("deletion tombstone retirement", () => {
     expect(resynced.threadShellById).not.toBe(hydrated.threadShellById);
     expect(resynced.threadShellById?.[threadA]).toBe(hydrated.threadShellById?.[threadA]);
     expect(resynced.threadShellById?.[threadB]?.title).toBe("B renamed");
-    // Only the shells moved, so the sibling records stay put.
     expect(resynced.threadTurnStateById).toBe(hydrated.threadTurnStateById);
   });
 

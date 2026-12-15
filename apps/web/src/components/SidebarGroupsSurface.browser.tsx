@@ -1,8 +1,3 @@
-// FILE: SidebarGroupsSurface.browser.tsx
-// Purpose: Verifies the Groups sidebar surface — empty state, group expansion,
-//          coordinator row ordering, and legacy Studio container adoption.
-// Layer: Browser UI test
-
 import "../index.css";
 
 import { ProjectId, ThreadId, type ProjectAgentSummary } from "@synara/contracts";
@@ -374,13 +369,11 @@ describe("SidebarGroupsSurface", () => {
     );
     expect(toggle!.getAttribute("aria-expanded")).toBe("false");
 
-    // The group row itself is the (unconfigured) coordinator: no folder row.
     const headerLabel = await waitForText("Team Alpha");
     const headerRow = headerLabel.closest<HTMLElement>("button");
     expect(headerRow?.getAttribute("aria-label")).toBe("Set up coordinator for Team Alpha");
     expect(headerRow?.closest("[inert]")).toBeNull();
 
-    // Chats stay mounted but inert while collapsed.
     const collapsedChat = await waitForText("Chat one");
     expect(collapsedChat.closest("[inert]")).not.toBeNull();
 
@@ -441,7 +434,6 @@ describe("SidebarGroupsSurface", () => {
         expanded: false,
       });
       const data = projectData(makeThreadSummary(THREAD_A, GROUP_A_ID, "Chat one"));
-      // Collapsed hubs omit their rows when no thread inside them is active.
       data.visibleEntries = [];
       await mount({
         projects: [group],
@@ -480,13 +472,10 @@ describe("SidebarGroupsSurface", () => {
 
     const coordinatorRow = await waitForText("Empty Team");
     expect(coordinatorRow.closest("[inert]")).toBeNull();
-    // With no chats the expand chevron is hidden.
     const toggle = document.querySelector<HTMLButtonElement>(
       'button[aria-label="Hide threads in Empty Team"]',
     );
     expect(toggle?.classList.contains("invisible")).toBe(true);
-    // The coordinator starts a group's threads — no per-group new-chat affordance
-    // and no empty-list placeholder row below it.
     expect(
       Array.from(document.querySelectorAll<HTMLElement>("*")).find(
         (el) => el.children.length === 0 && el.textContent?.trim() === "New hub chat",
@@ -589,7 +578,6 @@ describe("SidebarGroupsSurface", () => {
         harness.automationListeners.forEach((listener) => listener({ type }));
       };
       emit("run-upserted");
-      // A burst of events coalesces into a single re-list.
       emit("definition-upserted");
       emit("run-upserted");
       await vi.advanceTimersByTimeAsync(600);

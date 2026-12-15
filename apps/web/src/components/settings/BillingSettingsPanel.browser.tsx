@@ -73,7 +73,6 @@ function signedIn(id = "user_a"): AccountStatus {
     },
   };
 }
-/** Each plan card opens its own checkout. */
 async function choosePlan(interval: "monthly" | "yearly") {
   await page.getByRole("button", { name: `Choose ${interval}`, exact: true }).click();
 }

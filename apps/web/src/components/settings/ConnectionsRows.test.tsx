@@ -1,9 +1,3 @@
-// FILE: ConnectionsRows.test.tsx
-// Purpose: The Connections rows render the states that matter — trusted device
-//          activity, host status and connect actions, account devices, sessions.
-// Layer: Component rendering tests
-// Depends on: the row components and React server rendering.
-
 import type {
   AccountDevice,
   AccountHost,

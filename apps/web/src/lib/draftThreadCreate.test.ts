@@ -207,7 +207,6 @@ describe("draft thread creation", () => {
             },
           });
         } else if (change === "same-prompt") store.setPrompt(id, "Original task");
-        // This action runs on composer mount even when no images exist.
         else store.clearPersistedAttachments(id);
       };
       if (stage === "dispatch") {

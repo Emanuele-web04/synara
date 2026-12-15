@@ -1,7 +1,3 @@
-// FILE: WorkspaceFilePreview.editing.browser.tsx
-// Purpose: Browser regressions for guarded Explorer editing and save-state UX.
-// Layer: Focused component integration tests
-
 import "../index.css";
 
 import type {
@@ -21,7 +17,6 @@ import { WorkspaceFilePreview } from "./WorkspaceFilePreview";
 import { monaco } from "./codeEditor/editorRuntime";
 import { editorEntry } from "./codeEditor/editorModels";
 
-/** Mirrors the Source control pane: a mounted observer of the unstaged patch. */
 function UnstagedChangesObserver(props: { cwd: string }) {
   useQuery(gitWorkingTreeDiffQueryOptions({ cwd: props.cwd, scope: "unstaged" }));
   return null;
@@ -220,7 +215,6 @@ it("refreshes mounted unstaged changes after a save and after watched file event
     await expect.poll(contentsOf(editor)).toContain("export const value = 1;");
     await vi.waitFor(() => expect(unstagedCalls()).toBe(1));
     await vi.waitFor(() => expect(onFileChange).toHaveBeenCalledTimes(1));
-    // Editable files never request the read-only change gutter.
     expect(readWorkingTreeDiff).not.toHaveBeenCalledWith(
       expect.objectContaining({ scope: "workingTree" }),
     );

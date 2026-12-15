@@ -1,8 +1,3 @@
-// FILE: useDraftProviderPrewarm.test.ts
-// Purpose: The draft prewarm policy asks once per typed draft, renews only on
-//          keystrokes, releases only an abandoned draft, and idles without a timer.
-// Layer: Web hook tests
-
 import { ProjectId, ThreadId, type ModelSelection } from "@synara/contracts";
 import { describe, expect, it } from "vitest";
 
@@ -151,11 +146,9 @@ describe("createDraftProviderPrewarmer", () => {
     const h = makeHarness();
     h.prewarmer.update(h.state({ prompt: "hi" }));
     h.advance(DRAFT_PREWARM_DELAY_MS);
-    // The send empties the composer, then the draft becomes a server thread.
     h.prewarmer.update(h.state({ prompt: "" }));
     h.prewarmer.update(h.state({ prompt: "", enabled: false }));
     h.prewarmer.update(h.state({ threadId: OTHER, enabled: true, prompt: "y" }));
-    // Left before its own delay elapsed: nothing was asked, so nothing to release.
     h.prewarmer.update(h.state({ threadId: DRAFT, enabled: false }));
     h.advance(1_000);
 

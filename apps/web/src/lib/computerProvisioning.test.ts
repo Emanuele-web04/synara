@@ -1,8 +1,3 @@
-// FILE: computerProvisioning.test.ts
-// Purpose: Pin the one "set up computer control" vocabulary the chat card and the
-//          settings panel now share.
-// Layer: Web UI logic tests
-
 import type {
   ComputerProvisionResult,
   ComputerStatusResult,
@@ -245,7 +240,6 @@ describe("computer provision toasts", () => {
       ),
     );
     expect(incomplete.type).toBe("warning");
-    // The server's own sentence, not a second account of it.
     expect(incomplete.description).toBe("Asked macOS.");
   });
 

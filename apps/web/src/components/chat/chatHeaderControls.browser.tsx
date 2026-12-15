@@ -1,10 +1,3 @@
-// FILE: chatHeaderControls.browser.tsx
-// Purpose: Browser regressions for interactive versus static shared surface-tab chips, the
-//          trailing close treatment used by open-thread tabs,
-//          the strip revealing its active tab, and the surface-panel toggle's accessible
-//          name — the needs-you dot is announced as "needs attention", not only shown.
-// Layer: Chat header controls test
-
 import "../../index.css";
 
 import { page, userEvent } from "vitest/browser";
@@ -110,7 +103,6 @@ describe("SurfaceTabStrip", () => {
     await userEvent.wheel(strip, { delta: { x: -60, y: 0 } });
     await vi.waitFor(() => expect(strip.scrollLeft).toBe(60));
 
-    // After the gesture is quiet, an ordinary vertical mouse wheel still scrolls tabs.
     await new Promise((resolve) => setTimeout(resolve, 350));
     await userEvent.wheel(strip, { delta: { x: 0, y: 40 } });
     await vi.waitFor(() => expect(strip.scrollLeft).toBe(100));

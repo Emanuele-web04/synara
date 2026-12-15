@@ -133,10 +133,6 @@ const board = {
   hiddenCount: 0,
 } satisfies KanbanProjectBoard;
 
-/**
- * The inner card `<button>` for a draft title. (A plain role query is ambiguous:
- * the sortable wrapper `li` also carries `role="button"`.)
- */
 function findCardButton(titleSnippet: string): HTMLButtonElement | null {
   const match = [...document.querySelectorAll("li button")].find((candidate) =>
     candidate.textContent?.includes(titleSnippet),
@@ -162,13 +158,6 @@ const pointerEvent = (type: "pointerdown" | "pointermove" | "pointerup", x: numb
     pointerType: "mouse",
   });
 
-/**
- * Drives a dnd-kit PointerSensor drag with synthetic pointer events: pointerdown
- * on the card (the sortable `li` picks it up through bubbling), then moves and
- * pointerup which bubble up to the owner document where the sensor listens.
- * Moves walk past the 6px activation constraint and land over the target
- * column's droppable list; collision is coordinate-based.
- */
 async function dragCardOntoColumn(titleSnippet: string, columnHeading: string) {
   const source = findCardButton(titleSnippet);
   if (!source) {
@@ -393,7 +382,6 @@ describe("KanbanProjectBoardView v2 (browser)", () => {
         await expect.poll(() => dispatchAsGoalMock.mock.calls.length).toBe(1);
         expect(dispatchAsGoalMock).toHaveBeenCalledWith(expect.objectContaining({ card }));
 
-        // A menu left open while another send starts must not queue a second turn.
         useKanbanUiStore.getState().markOptimisticDispatch(card.threadId, {
           projectId: card.projectId,
           title: card.title,
@@ -403,7 +391,6 @@ describe("KanbanProjectBoardView v2 (browser)", () => {
           droppedAtMs: NOW_MS,
         });
         moves?.[0]?.onMove();
-        // Let the ready provider's asynchronous availability check finish too.
         await new Promise((resolve) => window.setTimeout(resolve, 0));
         expect(dispatchAsGoalMock).toHaveBeenCalledOnce();
         findCardButton("Menu goal card")?.dispatchEvent(
@@ -463,7 +450,6 @@ describe("KanbanProjectBoardView v2 (browser)", () => {
         makeCard("key-2", "draft", { cardId: "draft:key-2", title: "Key card two" }),
       ],
     } satisfies KanbanProjectBoard;
-    // Start from a clean slate: earlier tests may have stored an order.
     const reorderProjectId = "project-1" as KanbanProjectBoard["projectId"];
     useKanbanUiStore.getState().setDraftOrder(reorderProjectId, ["draft:key-1", "draft:key-2"]);
     const { unmount } = await render(

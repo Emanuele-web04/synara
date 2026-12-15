@@ -1,7 +1,3 @@
-// FILE: connectionClients.test.ts
-// Purpose: Keeps a remote frame recoverable before its execution transport exists.
-// Layer: Controller/execution bootstrap tests
-
 import { WS_METHODS } from "@synara/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceConnectionRecovery } from "./workspaceFrame";

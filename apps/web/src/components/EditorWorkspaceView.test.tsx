@@ -1,8 +1,3 @@
-// FILE: EditorWorkspaceView.test.tsx
-// Purpose: Guards the editor-style shell layout around file/diff sidebars.
-// Layer: Component rendering tests
-// Depends on: EditorWorkspaceView and React server rendering.
-
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup as renderMarkup } from "react-dom/server";
 import type { ComponentProps, ReactNode } from "react";

@@ -106,7 +106,6 @@ describe("Hub work in the coordinator transcript", () => {
 
       await page.getByRole("button", { name: "Complete work" }).click();
       await expect.element(page.getByText("Login repaired", { exact: true })).toBeInTheDocument();
-      // The card starts collapsed: the result stays visible, the steps open on demand.
       await page.getByRole("button", { name: "Show progress for Fix login" }).click();
       await expect
         .element(page.getByRole("listitem", { name: "Verify login: completed" }))

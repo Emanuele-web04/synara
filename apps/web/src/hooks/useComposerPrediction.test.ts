@@ -43,7 +43,6 @@ interface HookInput {
   prompt: string;
 }
 
-/** Lets a resolved request land in the store. */
 async function flush() {
   for (let index = 0; index < 5; index += 1) await Promise.resolve();
 }
@@ -191,13 +190,11 @@ describe("useComposerPrediction", () => {
     expect(entryOf()?.status).toBe("done");
     expect(composerPredictionStore.getState().settledKeys.has("key-turn-1")).toBe(true);
 
-    // Any edit, including clearing the draft, ends it for this turn.
     expect(hook.render({ prompt: "Ship it now", canShow: false }).ghost).toBeNull();
     const cleared = hook.render({ prompt: "", canShow: true });
     expect(cleared.suggestion).toBeNull();
     expect(cleared.ghost).toBeNull();
 
-    // Leaving the chat and coming back does not bring it back either.
     hook.render({ target: null });
     const back = hook.render({ target: target("turn-1") });
     expect(back.suggestion).toBeNull();

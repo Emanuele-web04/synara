@@ -492,7 +492,6 @@ describe("buildActivityViewModel", () => {
       latestTurn: turn,
       latestHumanMessageAt: "2026-08-01T10:30:00.000Z",
     });
-    // Just sent: the session runs but latestTurn is still the previous, settled turn.
     const startingDraft = makeThread({
       id: "starting-draft",
       session: makeSession("running"),
@@ -552,7 +551,6 @@ describe("buildActivityViewModel", () => {
       "starting-draft",
       "open-draft",
     ]);
-    // Only the idle draft leads Pinned; the running one keeps its recency slot.
     expect(model.pinned.map((thread) => thread.id)).toEqual([
       "pinned-idle-draft",
       "pinned-plain",
@@ -562,7 +560,6 @@ describe("buildActivityViewModel", () => {
 });
 
 describe("date buckets", () => {
-  // Fixed "now": 2026-08-01T15:00 local time.
   const now = new Date(2026, 7, 1, 15, 0, 0);
   const nowMs = now.getTime();
 
@@ -701,7 +698,6 @@ describe("project filter", () => {
 
   it("orders projects by human sends without following reads or agent completions", () => {
     const OTHER_PROJECT_ID = ProjectId.makeUnsafe("project-2");
-    // 01:30 local on Aug 2: the working day still started at 04:00 on Aug 1.
 
     const touched = {
       ...makeThread({
@@ -712,7 +708,6 @@ describe("project filter", () => {
         lastVisitedAt: localIso(2026, 7, 1, 22),
       }),
     };
-    // Newer agent output, but the user has not opened it since before the turnover.
     const untouched = {
       ...makeThread({
         id: "untouched",
@@ -811,7 +806,6 @@ describe("resolveActivityPriority", () => {
       hasPendingUserInput: false,
     });
     expect(tierOf(approval, status?.dismissalKey)).toBeNull();
-    // A failed turn reads as a completion, so it ranks with unread work.
     const failed = makeThread({
       id: "failed",
       latestTurn: { ...completedTurn("2026-08-02T11:00:00.000Z")!, state: "error" },
@@ -850,7 +844,6 @@ describe("resolveActivityPriority", () => {
     const first = priorityOf([a, b, c]);
     expect(ids(first.threads)).toEqual(["a", "b", "c"]);
 
-    // a is answered and runs, b is opened and read, c finishes unseen: nothing moves.
     const next = priorityOf(
       [working("a", "2026-08-02T09:00:00.000Z"), read(b), unread("c", "2026-08-02T11:00:00.000Z")],
       first.state,
@@ -892,7 +885,6 @@ describe("resolveActivityPriority", () => {
     const b = working("b", "2026-08-02T10:00:00.000Z");
     const c = working("c", "2026-08-02T11:00:00.000Z");
     const first = priorityOf([a, b, c]);
-    // b is marked Done, then the Done is undone after it was read.
     const withoutB = priorityOf([a, c], first.state);
     expect(ids(withoutB.threads)).toEqual(["c", "a"]);
     expect(ids(priorityOf([a, read(b), c], withoutB.state).threads)).toEqual(["c", "b", "a"]);
@@ -953,7 +945,6 @@ describe("resolveActivityPriority", () => {
       ].map((thread) => thread.id);
       expect(shown.toSorted()).toEqual(ids(threads).toSorted());
     }
-    // Pinned and draft rows that need the user moved up into Priority.
     expect(ids(first.threads)).toEqual(
       expect.arrayContaining(ids(candidates.filter((thread) => tierOf(thread) !== null))),
     );
@@ -1092,7 +1083,6 @@ describe("collectUnreadActivityThreads", () => {
       snoozedUntil: null,
       snoozeReminderAt: "2026-08-01T11:00:00.000Z",
     };
-    // A turn left running when the chat was snoozed can finish after the reminder.
     const finishedLater = { ...returned, latestTurn: completedTurn("2026-08-01T11:30:00.000Z") };
 
     expect(resolveActivityThreadReadAt(returned)).toBe("2026-08-01T11:00:00.000Z");
@@ -1270,13 +1260,10 @@ describe("agent-created child families", () => {
       link(pullRequest(5, "open"), "2026-08-01T13:00:00.000Z"),
     ];
 
-    // The row's own PR (here with a live state newer than its stored link) leads and decides
-    // the glyph; the unlinked #4 stays out; the rest go open first, then newest first.
     const live = { ...pullRequest(5, "merged"), url: "https://github.com/ACME/synara/pull/5/" };
     const listed = resolveActivityRowPullRequests(live, links);
     expect(pullRequestNumbers(listed)).toEqual([5, 3, 2, 1]);
     expect(listed[0]).toBe(live);
-    // A PR found from the branch but not linked still leads.
     expect(
       pullRequestNumbers(resolveActivityRowPullRequests(pullRequest(9, "open"), links)),
     ).toEqual([9, 5, 3, 2, 1]);

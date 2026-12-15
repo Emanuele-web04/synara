@@ -101,7 +101,6 @@ describe("createDeviceFrameSource", () => {
   });
 
   it("ignores text messages instead of tearing the stream down", () => {
-    // A stray server log line must not kill a healthy video stream.
     const { socket, onFrame, onReset } = subscribe();
 
     socket.emit("message", { data: "not a frame" });

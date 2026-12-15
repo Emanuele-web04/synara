@@ -44,7 +44,6 @@ describe("shouldApplyThreadStreamSnapshot", () => {
   });
 
   it("accepts an older snapshot while the cursor is still the cached resume seed", () => {
-    // A server-side reset restarts sequences below the cached resume cursor.
     expect(
       shouldApplyThreadStreamSnapshot({
         snapshotSequence: 3,

@@ -31,7 +31,6 @@ import { useComposerSingleRow } from "./useComposerSingleRow";
 
 const nativeApi = vi.hoisted(() => ({ suggestion: "" }));
 vi.mock("~/nativeApi", async (importOriginal) => ({
-  // The composer also imports native helpers outside the prediction path.
   ...(await importOriginal<typeof import("~/nativeApi")>()),
   readNativeApi: () => ({
     server: {
@@ -95,7 +94,6 @@ function AcceptHarness({ direction, width = 640 }: { direction: "ltr" | "rtl"; w
     isInactiveSplitPane: false,
   });
 
-  // The chat's accept branch: accept on the editor's current state, write the full draft.
   const onCommandKeyDown = (key: string, event: KeyboardEvent) => {
     if (key !== "Tab" && key !== "ArrowRight") return false;
     const editor = editorRef.current;
@@ -155,7 +153,6 @@ function AcceptHarness({ direction, width = 640 }: { direction: "ltr" | "rtl"; w
                 onCommandKeyDown={onCommandKeyDown}
               />
             </div>
-            {/* The row keeps its controls beside the editor; the block adds a footer row. */}
             {singleRow ? (
               <button type="button" className="col-start-3 row-start-1">
                 Send
@@ -185,7 +182,6 @@ const ghostRows = () => {
   );
 };
 
-/** The composer layout of every frame painted until `stop`. */
 function recordPaintedLayouts() {
   const form = document.querySelector<HTMLElement>('[data-testid="accept-form"]')!;
   const layouts: string[] = [];

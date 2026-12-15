@@ -1,11 +1,3 @@
-// FILE: MessagesTimeline.rowOverlap.browser.tsx
-// Purpose: Browser regression for virtualized row overlap — while a turn
-//          streams (tool calls landing one by one, narration growing, groups
-//          collapsing behind summaries, disclosures animating), LegendList's
-//          absolutely-positioned row containers must never draw on top of each
-//          other for more than a transient frame.
-// Layer: Vitest browser tests
-
 import "../../index.css";
 
 import { MessageId } from "@synara/contracts";
@@ -111,7 +103,6 @@ function RowOverlapTimeline({ handleRef }: { handleRef: { current: HarnessHandle
   const [tailAnchorMessageId, setTailAnchorMessageId] = useState<MessageId | null>(null);
   const [followLiveOutput, setFollowLiveOutput] = useState(false);
 
-  // Published after commit: a test drives the harness only once it has rendered.
   useLayoutEffect(() => {
     handleRef.current = {
       listRef,
@@ -341,21 +332,16 @@ describe("MessagesTimeline row overlap under streaming", () => {
 
       const applyStreamStep = (frame: number) => {
         handle().update((current) => {
-          // Rebuild the live turn's entries from scratch each step, the way the
-          // store re-derives the timeline from projected events.
           const next = current.filter(
             (entry) =>
               !entry.id.startsWith("entry-narration-") && !entry.id.startsWith("entry-stream-"),
           );
-          // Narration text grows on a token cadence.
           if (frame % 3 === 0 && frame < 90) {
             narrationText += "Streaming narration text that keeps growing. ";
           }
           if (frame >= 90 && frame % 3 === 0 && frame < 150) {
             secondNarrationText += "Second narration block after the tools ran. ";
           }
-          // Tool calls land one at a time; the previous one completes as the
-          // next starts.
           if (frame % 8 === 4 && commandCount < STREAM_COMMANDS.length && frame < 90) {
             commandCount += 1;
           }
@@ -372,9 +358,6 @@ describe("MessagesTimeline row overlap under streaming", () => {
           }
           const boundaryIndex = rebuilt.length;
           rebuilt.push(...commands);
-          // Mid-turn a thinking boundary splits the run, collapsing the settled
-          // commands behind a "Ran N commands" summary (the structural remap
-          // that swings two row heights in one commit).
           if (frame >= 56 && commandCount > 2) {
             rebuilt.splice(
               boundaryIndex + commandCount - 1,
@@ -414,8 +397,6 @@ describe("MessagesTimeline row overlap under streaming", () => {
         if (frame === 120) {
           findSummaryTrigger()?.click();
         }
-        // Alternate the probe's size so the sampler observer fires during this
-        // frame's pre-paint ResizeObserver phase and records the painted state.
         sampleFrame = frame;
         probe.style.height = `${1 + (frame % 2)}px`;
         await nextFrame();
@@ -424,7 +405,6 @@ describe("MessagesTimeline row overlap under streaming", () => {
       samplerObserver.disconnect();
       probe.remove();
 
-      // Let everything settle: stream over, animations done.
       handle().setFollowLiveOutput(false);
       for (let frame = 0; frame < 30; frame += 1) {
         await nextFrame();

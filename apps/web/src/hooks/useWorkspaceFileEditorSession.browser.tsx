@@ -261,7 +261,6 @@ it("keeps the buffer editable when a re-read is rejected on capacity", async () 
     .toBe("error");
   await expect.element(page.getByTestId("loadError")).toHaveTextContent("");
   await expect.element(page.getByRole("textbox", { name: "Buffer" })).toHaveValue("initial\n");
-  // A hard failure still surfaces.
   api.projects.readFile.mockRejectedValue(new Error("File not found."));
   await client.refetchQueries({ queryKey: projectQueryKeys.readFile(CWD, FILE), exact: true });
   await expect.element(page.getByTestId("loadError")).toHaveTextContent("File not found.");

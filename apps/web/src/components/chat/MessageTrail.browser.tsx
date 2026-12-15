@@ -135,7 +135,6 @@ it("redraws a scrolled window under a stationary pointer without React pointer f
     const focused = rail().querySelector<HTMLButtonElement>(
       'button[aria-label="Message 501: Question 501"]',
     )!;
-    // Scrolling mounts fresh ticks without another pointer event to style them.
     await expect.poll(() => Number.parseFloat(focused.style.width)).toBe(30);
     expect(rail().querySelectorAll("button").length).toBeLessThan(100);
     await frame();

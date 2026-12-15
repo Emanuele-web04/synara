@@ -90,7 +90,6 @@ async function viewerParts() {
   };
 }
 
-// Fully transparent in either serialization: `rgba(0, 0, 0, 0)` or, mid-animation, `oklab(… / 0)`.
 const isClear = (element: Element | null) =>
   element !== null && /[,/] 0\)$/.test(getComputedStyle(element).backgroundColor);
 
@@ -100,7 +99,6 @@ it.each([
 ])(
   "clears the $name shell and viewer fill, backing the gutter only under scrolled code",
   async ({ editor }) => {
-    // The shell's fill is the theme's `--app-content-surface`, applied by useTheme at runtime.
     root.style.setProperty("--app-content-surface", "transparent");
     const view = await mountDockPane({ glass: true, editor });
     const { shell, host, code, line, lineNumber, gutter, editor: surface } = await viewerParts();

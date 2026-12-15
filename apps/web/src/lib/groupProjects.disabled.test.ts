@@ -1,4 +1,3 @@
-// A disabled Hubs feature leaves saved folders readable as ordinary projects.
 import { type ProjectId } from "@synara/contracts";
 import { describe, expect, it, vi } from "vitest";
 

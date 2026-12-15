@@ -230,8 +230,6 @@ describe("device frame gate on the recorded helper cadence", () => {
     expect(
       run.filter(({ step }) => step.action.kind === "drop").map(({ frame }) => frame.sequence),
     ).toEqual([]);
-    // Each periodic config is followed in order by its keyframe, so nothing in
-    // this stream needs the server to restart the helper.
     expect(
       run
         .filter(({ afterSync, step }) => afterSync && step.requestKeyframe)
@@ -265,7 +263,6 @@ describe("device frame gate on the recorded helper cadence", () => {
 
     expect(resent.frame).toEqual({ sequence: 246, keyframe: false, codecConfig: true });
     expect(resent.step.action).toEqual({ kind: "configure" });
-    // Nothing else arrives until the next natural keyframe, up to ~2 s away.
     expect(resent.step.requestKeyframe).toBe(true);
     expect(run.find(({ frame }) => frame.sequence === 368)!.step.action).toEqual({
       kind: "decode",
@@ -283,13 +280,11 @@ describe("coordinate mapping", () => {
   };
 
   it("accounts for letterboxing when the aspect ratios differ", () => {
-    // A tall 400x800 frame in a 800x800 box leaves 200px bars left and right.
     const letterboxed = { ...geometry, displayWidth: 800, displayHeight: 800 };
     const rect = deviceContainRect(letterboxed);
     expect(rect).toEqual({ offsetX: 200, offsetY: 0, width: 400, height: 800 });
 
     expect(canvasPointToDevicePoint(letterboxed, 400, 400)).toEqual({ x: 200, y: 400 });
-    // Inside the left bar: no device coordinate at all.
     expect(canvasPointToDevicePoint(letterboxed, 100, 400)).toBeNull();
     expect(canvasPointToDevicePoint(letterboxed, 700, 400)).toBeNull();
   });
@@ -374,15 +369,13 @@ describe("device point size", () => {
       816 * 0.365,
     );
     expect(point?.x).toBeCloseTo(340, 0);
-    // Short of 0.365 * 874: the 1206x2622 frame letterboxes 8px top and bottom
-    // in the 368x816 box, and the mapping accounts for the bars.
     expect(point?.y).toBeCloseTo(317, 0);
   });
 
   it("identifies each Apple scale factor from the frame width", () => {
-    expect(inferDeviceScaleFactor(1206)).toBe(3); // iPhone 17 Pro
-    expect(inferDeviceScaleFactor(1170)).toBe(3); // iPhone 13 Pro
-    expect(inferDeviceScaleFactor(1640)).toBe(2); // iPad Air
+    expect(inferDeviceScaleFactor(1206)).toBe(3);
+    expect(inferDeviceScaleFactor(1170)).toBe(3);
+    expect(inferDeviceScaleFactor(1640)).toBe(2);
   });
 
   it("ignores a degenerate or missing measurement", () => {
@@ -455,7 +448,6 @@ describe("hardware button shortcuts", () => {
     expect(resolveDeviceHardwareButtonShortcut({ ...base, key: "w" })).toBeNull();
     expect(resolveDeviceHardwareButtonShortcut({ ...base, metaKey: false, key: "l" })).toBeNull();
     expect(resolveDeviceHardwareButtonShortcut({ ...base, ctrlKey: true, key: "l" })).toBeNull();
-    // Cmd+Shift only maps Home; other Cmd+Shift chords stay with Synara.
     expect(
       resolveDeviceHardwareButtonShortcut({ ...base, shiftKey: true, key: "ArrowUp" }),
     ).toBeNull();
@@ -550,9 +542,6 @@ describe("device picker", () => {
 
 describe("availability", () => {
   it("shows the picker when only the helper build is left", () => {
-    // The deadlock this prevents: the helper is built on first attach, so
-    // blocking the picker on it means the user is shown a checklist whose one
-    // remaining step is the thing the checklist itself makes impossible.
     const view = resolveDeviceAvailabilityView({
       kind: "setup-required",
       steps: [
@@ -565,8 +554,6 @@ describe("availability", () => {
   });
 
   it("still blocks when a step the user must perform is outstanding", () => {
-    // Only the helper is self-healing; anything the user has to install keeps
-    // the checklist up.
     const view = resolveDeviceAvailabilityView({
       kind: "setup-required",
       steps: [
@@ -718,8 +705,6 @@ describe("optimistic device selection", () => {
       pending: { device: picked, supersedes: null },
     });
 
-    // The server's copy carries the live runtime state and the helper's
-    // measured geometry, both fresher than the listing the pick came from.
     expect(shown?.state).toBe("booted");
     expect(shown?.geometry).toEqual({ pointWidth: 402, pointHeight: 874, scale: 3 });
   });

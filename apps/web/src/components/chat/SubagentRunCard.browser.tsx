@@ -109,7 +109,6 @@ it("ends each row with its model and effort, keeps row controls reachable, and n
   const model = row.querySelector<HTMLElement>("[data-subagent-run-model]");
   expect(model?.textContent).toBe("Opus 5.5 · High");
   expect(model?.querySelector("svg")).not.toBeNull();
-  // The role rides in the name's tooltip, not in the row.
   expect(row.textContent).not.toContain("general-purpose");
   const stop = screen.getByRole("button", { name: "Stop Survey calc.py" });
   expect(getComputedStyle(stop.element()).opacity).toBe("0");
@@ -290,7 +289,6 @@ it("shows adjacent live launches as one compact row at the end of the folded tur
             <Timeline
               controllerRef={controller}
               onNavigate={onNavigate}
-              // ChatView's card scan: both background launches still have a child at work.
               liveSubagentRunEntryIds={new Set([entry.id, second.id])}
               timelineEntries={[
                 { id: "brief", kind: "message", createdAt: brief.createdAt, message: brief },
@@ -315,7 +313,6 @@ it("shows adjacent live launches as one compact row at the end of the folded tur
   const header = screen.getByTestId("subagent-run-card").element().querySelector("button")!;
   expect(header).toHaveAttribute("aria-expanded", "false");
   expect(header.textContent).toContain("Created 2 subagents");
-  // The turn folded into "Worked for"; the live row closes the answer, after its text.
   const liveCard = screen.getByTestId("subagent-run-card").element();
   expect(liveCard.closest('[aria-hidden="true"]')).toBe(null);
   const answerText = screen.getByText(answer.text, { exact: true }).element();
@@ -399,8 +396,6 @@ it("keeps a long model label from painting over the live status, and the command
       text: (element.textContent ?? "").trim(),
       rect: element.getBoundingClientRect(),
     }));
-  // The row reads name, state, and model; the role and the live command stay
-  // out of it, the command in the row's tooltip.
   const painted = paintRects.map((paint) => paint.text);
   expect(painted).toEqual(
     expect.arrayContaining(["Review PR 24", "Running", "spider/deepseek/deepseek-v4.1-flash"]),

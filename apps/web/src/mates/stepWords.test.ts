@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 
 import { STEP_MAX, commandStep, stepWords, type StepSource } from "./stepWords";
 
-/** A Claude tool call: its name and the input the adapter summarized as `Name: {json}`. */
 const claude = (toolName: string, input: unknown): StepSource => ({
   toolName,
   detail: `${toolName}: ${JSON.stringify(input)}`,
@@ -189,7 +188,6 @@ describe("stepWords", () => {
     expect(stepWords({ toolTitle: "mcp__synara__synara_project_list_tasks" })).toBe(
       "Checking the tasks",
     );
-    // A title that is a sentence is not a tool name.
     expect(stepWords({ toolTitle: "Read docs/providers.md" })).toBe("Working on it");
   });
 

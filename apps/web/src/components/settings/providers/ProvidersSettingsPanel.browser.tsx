@@ -131,7 +131,6 @@ it("shows installation and auth beside activity switches with visible setup guid
   expect(activityRow("OpenCode").textContent).toContain("Unavailable");
   expect(activityRow("Claude").textContent).toContain("Needs sign-in");
   expect(activityRow("Codex").textContent).toContain("Connected");
-  // The server's diagnosis and the setup guide live in each agent's expanded row.
   for (const descriptor of PROVIDER_DESCRIPTORS) {
     // Grok is disabled in these props and lives in the recovery list instead.
     if (descriptor.kind === "grok") continue;
@@ -145,7 +144,6 @@ it("shows installation and auth beside activity switches with visible setup guid
       .element()
       .closest('[data-slot="settings-row"]')?.textContent,
   ).toContain("Disabled · enable to check setup");
-  // Permission to run remains enabled even if the CLI is missing.
   await expect
     .element(page.getByRole("switch", { name: "Disable OpenCode", exact: true }))
     .toBeChecked();
@@ -201,7 +199,6 @@ it("reports Claude as connected and visible when only a secondary account is rea
   await expect
     .element(page.getByRole("switch", { name: "Show Claude in the provider picker" }))
     .toBeChecked();
-  // Accounts are managed on the Accounts page; Providers links there.
   expect(page.getByRole("switch", { name: "Enable Privat" }).elements()).toHaveLength(0);
   await page.getByRole("button", { name: "Manage accounts" }).first().click();
   expect(props.onManageAccounts).toHaveBeenCalledWith("claudeAgent");
@@ -258,7 +255,6 @@ it("restores provider options and saved configuration after re-enabling", async 
   await expect
     .element(page.getByRole("switch", { name: "Show Codex in the provider picker", exact: true }))
     .not.toBeChecked();
-  // Re-enabling keeps the row's disclosure as it was.
   await expect.element(agentOptions("Codex")).toHaveAttribute("aria-expanded", "true");
   // The binary path is a provider-wide CLI option, so it sits in the Codex row itself.
   const binaryPath = page.getByRole("textbox", { name: /^Codex binary path/u });
@@ -289,7 +285,6 @@ it("expands an agent row to its picker switch, provider-wide fields, and account
   const binaryPath = page.getByRole("textbox", { name: /^Codex binary path/u });
   await expect.element(binaryPath).toBeVisible();
   expect(row.contains(binaryPath.element())).toBe(true);
-  // The default account's sign-in folder stays on the Accounts page.
   expect(page.getByRole("textbox", { name: /CODEX_HOME/u }).elements()).toHaveLength(0);
   await picker.click();
   expect(updateSettings).toHaveBeenLastCalledWith({ hiddenProviders: ["codex"] });
@@ -400,7 +395,6 @@ it("resets the agents list without touching accounts or the default account's si
 
   await expect.poll(() => latest.hiddenProviders).toEqual(defaults.hiddenProviders);
   expect(latest.codexBinaryPath).toBe(defaults.codexBinaryPath);
-  // Accounts belong to the Accounts page and survive the Agents reset.
   expect(latest.providerInstances).toEqual({
     codex_team: { driver: "codex", displayName: "Team", enabled: true, config: {} },
   });
@@ -409,7 +403,6 @@ it("resets the agents list without touching accounts or the default account's si
   ]);
   expect(latest.selectedCodexAccountId).toBe("work");
   expect(latest.codexHomePath).toBe("~/.codex-personal");
-  // Nothing the Agents list resets is left, so its reset goes away.
   await expect
     .element(page.getByRole("button", { name: "Reset agents to default", exact: true }))
     .not.toBeInTheDocument();
@@ -453,7 +446,6 @@ it.each([
     instanceId: "antigravity",
     label: "Antigravity",
   });
-  // Other agents keep their sign-in in Accounts.
   expect(activityRow("Claude").textContent).toContain("Needs sign-in");
   expect(
     page.getByRole("button", { name: "Sign in to Claude", exact: true }).elements(),

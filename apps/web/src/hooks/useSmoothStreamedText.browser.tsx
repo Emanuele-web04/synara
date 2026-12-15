@@ -1,11 +1,3 @@
-// FILE: useSmoothStreamedText.browser.tsx
-// Purpose: Hook-level regressions for the smooth streamed-text reveal — completion
-//          snap, reduced-motion bypass, non-append reset, and mount-text passthrough.
-// Layer: Web browser tests
-// Depends on: useSmoothStreamedText and a real React/browser rAF loop. The pure
-//             stepper math is pinned separately in useSmoothStreamedText.test.ts;
-//             these tests cover the wiring the stepper tests cannot see.
-
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderHook } from "vitest-browser-react";
 
@@ -49,7 +41,6 @@ describe("useSmoothStreamedText", () => {
     expect(hook.result.current.length).toBeLessThan(full.length);
     expect(full.startsWith(hook.result.current)).toBe(true);
 
-    // The reveal passes through intermediate prefixes on its way to the target.
     let intermediate = "";
     await expect
       .poll(

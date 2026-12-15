@@ -72,7 +72,6 @@ beforeEach(() => {
 });
 
 async function openAccountMenu(): Promise<QueryClient> {
-  // The account button carries the one-time Remote Connections hint, which reads queries.
   const client = new QueryClient();
   await render(
     <QueryClientProvider client={client}>
@@ -128,7 +127,6 @@ describe("account public-profile entry", () => {
 describe("account menu plan row", () => {
   it.each([
     { name: "with Alto on offer", canCheckout: true },
-    // A lapsed subscription or an empty catalog still lands on the plan section.
     { name: "with no plan on offer", canCheckout: false },
   ])("offers Upgrade to Alto in place of Usage on the Free plan $name", async ({ canCheckout }) => {
     fixture.billing = Promise.resolve(billingStatus({ access: "none", canCheckout }));
@@ -155,7 +153,6 @@ describe("account menu plan row", () => {
     fixture.billing = billing();
     fixture.billing?.catch(() => {});
     const client = await openAccountMenu();
-    // Judge the row once the plan answer has landed, not before it.
     if (fixture.billing) await expect.poll(() => client.isFetching()).toBe(0);
 
     await expect

@@ -8,7 +8,6 @@ describe("bubbleColors", () => {
     const { fill, ink } = bubbleColors("#ff6b0d");
     expect(ink).toBe("#ffffff");
     expect(contrastWithWhite(fill)).toBeGreaterThanOrEqual(BUBBLE_TEXT_CONTRAST);
-    // Still an orange: red leads, then green, then blue.
     const [r, g, b] = [1, 3, 5].map((at) => Number.parseInt(fill.slice(at, at + 2), 16));
     expect(r).toBeGreaterThan(g!);
     expect(g).toBeGreaterThan(b!);

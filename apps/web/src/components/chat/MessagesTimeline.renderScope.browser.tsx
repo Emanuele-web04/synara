@@ -1,9 +1,3 @@
-// FILE: MessagesTimeline.renderScope.browser.tsx
-// Purpose: Guards the streaming render budget: a text-only flush re-renders the
-//          streaming row, not every row LegendList keeps mounted.
-// Layer: Web chat component browser tests
-// Depends on: the real LegendList, wrapped to count renderItem calls and expose extraData.
-
 import "../../index.css";
 
 import { MessageId, ThreadId, TurnId } from "@synara/contracts";
@@ -112,7 +106,6 @@ function timeline(
         onToggleWorkGroup={NOOP}
         onOpenTurnDiff={NOOP}
         revertTurnCountByUserMessageId={EMPTY_REVERT_COUNTS}
-        // ChatView rebuilds these from the streaming thread on every flush.
         onRevertUserMessage={() => {}}
         onEditUserMessage={() => true}
         onForkFromMessage={() => {}}
@@ -195,7 +188,6 @@ describe("MessagesTimeline streaming render scope", () => {
 
       expect(mountedRows).toBeGreaterThan(TURN_COUNT);
       expect(listProbe.extraData.at(-1)).toBe(extraDataBefore);
-      // The streaming row, plus at most one neighbour whose tail-row flags moved.
       expect(new Set(listProbe.renderedRowIds).size).toBeLessThanOrEqual(2);
       expect(listProbe.renderedRowIds.some((id) => id.includes("assistant-live"))).toBe(true);
     },

@@ -102,7 +102,6 @@ describe("buildInboxDigest", () => {
       "You finished your 1 task for today.",
     );
     expect(buildInboxDigest(input).some((item) => item.id === "tasks")).toBe(false);
-    // A quiet day still tells the to-dos.
     expect(
       buildInboxDigest({
         recap: recap(),

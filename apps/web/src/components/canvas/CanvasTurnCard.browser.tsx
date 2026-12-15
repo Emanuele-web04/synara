@@ -96,10 +96,8 @@ describe("canvas turn card", () => {
     try {
       await vi.waitFor(() => expect(indicator()).toBeTruthy());
       expect(indicator()!.getAttribute("aria-label")).toBe("An agent is working on this canvas");
-      // The turn ends: the indicator fades away.
       turn("completed");
       await vi.waitFor(() => expect(indicator()).toBeNull());
-      // A later turn running does not light an earlier turn's card.
       turn("running", "turn2");
       await new Promise((resolve) => setTimeout(resolve, 100));
       expect(indicator()).toBeNull();
@@ -138,7 +136,6 @@ describe("canvas turn card", () => {
     );
     try {
       await vi.waitFor(() => expect(restoreButton()).toBeTruthy());
-      // Hovering the icon names it, as the app's other icon buttons do.
       await page.getByRole("button", { name: "Restore previous version" }).hover();
       await vi.waitFor(() =>
         expect(document.querySelector('[data-slot="tooltip-popup"]')?.textContent).toBe(
@@ -158,7 +155,6 @@ describe("canvas turn card", () => {
         turnId: "turn1",
       });
       finish!(work);
-      // Done: the card says so and offers no second restore.
       await vi.waitFor(() =>
         expect(document.body.textContent).toContain("Restored to the previous version"),
       );

@@ -95,7 +95,6 @@ describe("cachedCompilerEvents", () => {
       "",
       "null",
       JSON.stringify({ ...stored, format: "another-format" }),
-      // A valid entry for other bytes copied under this key's name.
       fs.readFileSync(path.join(directory, otherEntry), "utf8"),
       JSON.stringify({ ...stored, events: "[]" }),
       JSON.stringify({ ...stored, events: [{ kind: 1 }] }),
@@ -152,7 +151,6 @@ describe("cachedCompilerEvents", () => {
     const replayed = run();
     expect(compiles).toBe(1);
     expect(replayed).toEqual(fresh);
-    // The compiler's detail is a class whose reason is a getter; it must survive.
     const bailout = replayed.find((event) => event.kind === "CompileError");
     expect(bailout?.detail?.reason).toContain("Hooks");
     expect(replayed).toContainEqual(

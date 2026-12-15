@@ -1,15 +1,3 @@
-// FILE: useComputerPreviewTap.test.ts
-// Purpose: Characterize the native preview tap hook: bridge subscription,
-//          seq gating, single in-flight decode, the ~1s activity window, and
-//          cleanup so the stills stream can share the same canvas.
-// Layer: Web hook test
-//
-// Uses the same minimal React harness as useBrowserPanelDesktopBridge.test.ts:
-// effects run through slot-tracked useEffect/useState/useRef doubles, so the
-// hook can be driven and inspected without a DOM. The desktop bridge is a
-// plain mocked object under a stubbed `window`, matching real Electron
-// delivery where frames arrive as {windowId, seq, jpeg} payloads.
-
 import type { DesktopComputerPreviewFrame, ThreadComputerState, ThreadId } from "@synara/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -76,9 +64,6 @@ vi.mock("react", () => ({
   useState: reactHarness.useState,
 }));
 
-// Ownership the tap hook reads from the shared computer state store. Empty by
-// default, which the hook treats as a single surface that keeps drawing, so
-// the pre-existing tests below exercise the un-gated path unchanged.
 const tapOwnership = vi.hoisted(() => ({ state: undefined as ThreadComputerState | undefined }));
 
 vi.mock("../../computerStateStore", async (importOriginal) => {
@@ -243,8 +228,8 @@ describe("useComputerPreviewTap", () => {
     await flushDecode();
     feed(bridge, 3);
     await flushDecode();
-    feed(bridge, 2); // stale: behind the last decoded seq
-    feed(bridge, 3); // repeat: never decode the same frame twice
+    feed(bridge, 2);
+    feed(bridge, 3);
     feed(bridge, 4);
     await flushDecode();
 
@@ -275,7 +260,6 @@ describe("useComputerPreviewTap", () => {
     feed(bridge, 4);
     await flushDecode();
 
-    // Only seq 1 and seq 4 ever decoded; 2 and 3 were dropped while busy.
     expect(createImageBitmapMock).toHaveBeenCalledTimes(2);
     expect(context.drawImage).toHaveBeenCalledTimes(2);
   });
@@ -402,7 +386,6 @@ describe("useComputerPreviewTap", () => {
   });
 
   it("stays inactive and draws nothing when another thread drives the desktop", async () => {
-    // A refused call: agent mid-turn, but another thread owns the lease.
     tapOwnership.state = ownedThreadState({
       controlOwnerThreadId: "other-thread" as ThreadId,
       agentActive: true,

@@ -429,7 +429,6 @@ describe("queued composer drain watcher", () => {
       useComposerDraftStore
         .getState()
         .enqueueQueuedTurn(THREAD_ID, makeQueuedChatTurn("queued-failed"));
-      // Model a restored draft and stopped session before the background watcher starts.
       startQueuedComposerDrainWatcher({ dispatch });
       await flushDrain();
       expect(dispatch).not.toHaveBeenCalled();
@@ -442,7 +441,6 @@ describe("queued composer drain watcher", () => {
           useComposerDraftStore.getState().draftsByThreadId[THREAD_ID]?.queuedTurns,
         ).toHaveLength(1);
         expect(getQueuedComposerAutoDispatchRetryDelay(THREAD_ID, "queued-failed")).toBeUndefined();
-        // Only the server releasing its episode lets this persisted Resume drain.
         seedThread({ ...closedThread, usageLimitRecovery: null });
         await flushDrain();
       }
@@ -1023,12 +1021,10 @@ describe("queued composer drain watcher", () => {
     expect(dispatch).not.toHaveBeenCalled();
     expect(isQueuedComposerAwaitingTurnStart(THREAD_ID)).toBe(true);
 
-    // The chat's turn starts: still nothing to send behind it.
     seedThread(makeThread({ id: THREAD_ID, session: makeSession("running", LIVE_TURN_ID) }));
     await flushDrain();
     expect(dispatch).not.toHaveBeenCalled();
 
-    // It settles: the queue drains as usual.
     seedThread(idleThread);
     await vi.waitFor(() => {
       expect(dispatch).toHaveBeenCalledTimes(1);

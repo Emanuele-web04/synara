@@ -1,7 +1,3 @@
-// FILE: useSidebarThreadOrderHold.browser.tsx
-// Purpose: Verifies the sidebar order holds while the pointer is over the list
-//          and settles once the pointer leaves or the user types elsewhere.
-
 import { ThreadId } from "@synara/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import { renderHook } from "vitest-browser-react";
@@ -95,7 +91,6 @@ describe("useIsPointerWithin", () => {
       movePointer(row);
       await expect.poll(() => hook.result.current).toBe(true);
 
-      // Modifier keys for Cmd/Shift-click keep the hold.
       document.body.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Meta" }));
       await Promise.resolve();
       expect(hook.result.current).toBe(true);
@@ -103,7 +98,6 @@ describe("useIsPointerWithin", () => {
       composer.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "a" }));
       await expect.poll(() => hook.result.current).toBe(false);
       const rect = list.getBoundingClientRect();
-      // A removed status node must not reactivate a hold released by typing.
       document.dispatchEvent(
         new PointerEvent("pointerout", {
           bubbles: true,
@@ -170,7 +164,6 @@ describe("useHeldSidebarThreadSortKeys", () => {
       await hook.rerender({ threads: [opened], hold: true, sortOrder: "updated_at" });
       expect(hook.result.current.get(threadId)?.attentionRank).toBe(1);
 
-      // A sort setting change applies immediately, even mid-hold.
       await hook.rerender({ threads: [opened], hold: true, sortOrder: "created_at" });
       expect(hook.result.current.get(threadId)?.attentionRank).toBe(0);
 

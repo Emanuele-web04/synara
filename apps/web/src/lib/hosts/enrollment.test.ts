@@ -1,9 +1,3 @@
-// FILE: enrollment.test.ts
-// Purpose: The consent decision (ADR 0002/0015) and the device-code field's
-//          normalization, which is the only thing standing between a mistyped
-//          O/0 and a burnt approval attempt.
-// Layer: Web remote-access feature tests.
-
 import type { AccountHost, EnvironmentId } from "@synara/contracts";
 import { describe, expect, it } from "vitest";
 

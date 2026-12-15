@@ -11,7 +11,6 @@ import {
 type Listener = (payload: never) => void;
 type Task = { taskId: number; code: string; id: string; moduleType?: string; environment: unknown };
 
-/** A scripted stand-in for a worker thread; replies only when the test says so. */
 class FakeWorker implements TransformWorker {
   readonly received: Task[] = [];
   readonly listeners: Record<string, Listener[]> = {};
@@ -179,7 +178,6 @@ describe("withParallelTransform", () => {
       created[0]!.emit(event, payload);
       await expect(inFlight).rejects.toThrow(message);
       await expect(queued).rejects.toThrow(message);
-      // No silent fallback to the main thread and no replacement worker.
       await expect(transform("/src/c.tsx")).rejects.toThrow(message);
       expect(created).toHaveLength(1);
       expect(created[0]!.terminated).toBe(true);
@@ -255,7 +253,6 @@ describe("the real transform worker", () => {
 
   async function compileBothWays(code: string, id: string) {
     const { createReactCompilerPlugin } = await import("./react-compiler-plugin.mjs");
-    // Main thread: the unwrapped plugin, driven the way the bundler drives it.
     const direct = (await createReactCompilerPlugin()) as unknown as {
       configResolved: (config: unknown) => void;
       applyToEnvironment: (environment: unknown) => unknown;

@@ -1,7 +1,3 @@
-// FILE: desktopWindowTranslucency.test.ts
-// Purpose: Guard the renderer's read of the desktop's window backing, including a bridge
-//          value the app does not recognize, which must not enable glass.
-
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { readDesktopWindowTranslucency } from "./desktopWindowTranslucency";

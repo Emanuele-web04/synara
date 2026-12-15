@@ -50,7 +50,6 @@ function Probe() {
   const nextAccount = useAccount();
   const nextTheme = useTheme();
   useProfileThemeAccentSync(nextAccount);
-  // Publish to the test after commit; assigning module variables during render is impure.
   useLayoutEffect(() => {
     account = nextAccount;
     theme = nextTheme;

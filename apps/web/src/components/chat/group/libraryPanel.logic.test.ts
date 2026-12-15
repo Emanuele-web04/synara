@@ -139,7 +139,6 @@ describe("flattenLibraryRows", () => {
       expandedDirectories: new Set<string>(),
       query: "plan",
     });
-    // The matching child surfaces with its parent directory for context.
     expect(found.map((row) => row.entry.relativePath)).toEqual(["Artifacts", "Artifacts/plan.pdf"]);
   });
 

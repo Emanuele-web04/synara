@@ -1,8 +1,3 @@
-// FILE: wsTransport.test.ts
-// Purpose: Verifies browser WebSocket construction around the Effect RPC transport.
-// Layer: Web transport tests
-// Depends on: the global WebSocket constructor shim and desktop bridge URL contract.
-
 import { Cause, Effect, Exit, Schema, Stream } from "effect";
 import { Rpc, RpcClientError } from "effect/unstable/rpc";
 import { Socket } from "effect/unstable/socket";
@@ -339,7 +334,6 @@ async function waitUntil(
   throw lastError;
 }
 
-// Drives the fake clock until `promise` settles, then returns it for assertions.
 async function settleWithClock<T>(promise: Promise<T>): Promise<T> {
   let done = false;
   const tracked = promise.then(
@@ -393,7 +387,6 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-// Placeholder until a test's promise hands over its real resolver.
 const noop = () => undefined;
 
 it("keeps a silent open socket and RPC alive until a late response", async () => {
@@ -1086,7 +1079,6 @@ describe("WsTransport", () => {
         failure = error;
       });
       await vi.advanceTimersByTimeAsync(20);
-      // Observe a terminal result without allowing an unresolved baseline promise to hang the test.
       expect(getWsSettlingThreadIds().size).toBe(0);
       await verdict;
       expect(failure).toMatchObject({ code: "WS_TURN_SETTLEMENT_UNAVAILABLE", retryable: false });
@@ -1332,7 +1324,6 @@ describe("WsTransport", () => {
     const transport = new WsTransport();
     transport.onStateChange((state) => {
       if (state === "open" && sockets.length === 2) {
-        // Fail after the probe, while the reconnect promise is still settling.
         sockets[1]!.close(1006, "connection lost again");
       }
     });
@@ -1578,7 +1569,6 @@ describe("WsTransport", () => {
 
     expect(getResnapshotRetryDelayMs(resnapshot, 0)).toBe(250);
     expect(getResnapshotRetryDelayMs(resnapshot, MAX_RESNAPSHOT_RETRY_ATTEMPTS)).toBeNull();
-    // The server's escalated stall verdict is final; no in-place retry.
     expect(
       getResnapshotRetryDelayMs(
         Cause.fail({ code: "ORCHESTRATION_SNAPSHOT_STALLED", retryable: false }),
@@ -2179,7 +2169,6 @@ describe("WsTransport", () => {
 
     expect(transport.getLatestServerConfigSnapshot()).toBe(config);
     vi.setSystemTime(new Date("2026-07-26T10:00:11.000Z"));
-    // Past boot the snapshot is the server's state at subscribe time, not now.
     expect(transport.getLatestServerConfigSnapshot()).toBeNull();
   });
 
@@ -2194,7 +2183,6 @@ describe("WsTransport", () => {
       serverConfigStreamSettled: false,
     });
 
-    // Boot: the opening snapshot is still on its way.
     const pending = transport.waitForInitialServerConfigSnapshot(1_500);
     expect(pending).not.toBeNull();
     await vi.advanceTimersByTimeAsync(1_500);
@@ -2436,7 +2424,6 @@ describe("WsTransport", () => {
 
       void transport.request(WS_METHODS.projectsReadFile, {}, { timeoutMs: null });
       void transport.request(WS_METHODS.projectsReadFile, {}, { timeoutMs: null });
-      // No deadline of its own: the queue still bounds the wait.
       const queued = transport.request(WS_METHODS.projectsReadFile, {}, { timeoutMs: null });
       const rejected = expect(queued).rejects.toMatchObject({
         code: "RPC_EXPENSIVE_READ_CAPACITY_EXCEEDED",
@@ -2471,7 +2458,6 @@ describe("WsTransport", () => {
       const reads = [0, 1, 2, 3].map(() =>
         transport.request(WS_METHODS.projectsReadFile, {}, { timeoutMs: null }),
       );
-      // A slow reconnect is not capacity: nothing may fail while it lasts.
       await vi.advanceTimersByTimeAsync(10_000);
       expect(runPromise).not.toHaveBeenCalled();
 
@@ -3168,8 +3154,6 @@ describe("WsTransport", () => {
     });
 
     const subscription = transport.request(ORCHESTRATION_WS_METHODS.subscribeShell, {});
-    // Recovery restored the desired stream and delivered its snapshot before
-    // the original request resumed.
     Object.assign(internals, { shellSnapshotDelivered: true });
     resolveClient(client);
     await subscription;
@@ -3253,7 +3237,6 @@ describe("WsTransport", () => {
     streamListeners.get("orchestration.shell")!(shellSnapshot);
     streamListeners.get(`orchestration.thread:${threadId}`)!(threadSnapshot);
 
-    // Nothing reaches listeners before the app's own subscribe calls.
     await new Promise((resolve) => setTimeout(resolve, 5));
     expect(delivered).toEqual([]);
 
@@ -3262,7 +3245,6 @@ describe("WsTransport", () => {
     expect(delivered).toEqual([]);
 
     await waitUntil(() => expect(delivered).toEqual(["shell", "thread"]));
-    // The held snapshot replaced the events before it; no stream was restarted.
     expect(shellItems).toEqual([shellSnapshot]);
     expect(threadItems).toEqual([threadSnapshot]);
     expect(startStream).toHaveBeenCalledTimes(2);
@@ -3270,7 +3252,6 @@ describe("WsTransport", () => {
       (internals as unknown as { shellSnapshotDelivered: boolean }).shellSnapshotDelivered,
     ).toBe(true);
 
-    // Later items flow live.
     const live = { kind: "event", sequence: 4 };
     streamListeners.get("orchestration.shell")!(live);
     expect(shellItems).toEqual([shellSnapshot, live]);
@@ -3286,13 +3267,11 @@ describe("WsTransport", () => {
       transport.prefetchStartupStreams(threadId);
       await vi.waitFor(() => expect(startStream).toHaveBeenCalledTimes(2));
 
-      // App subscribes before either snapshot arrives over the wire.
       await transport.request(ORCHESTRATION_WS_METHODS.subscribeShell, {});
       await transport.request(ORCHESTRATION_WS_METHODS.subscribeThread, { threadId });
       await vi.advanceTimersByTimeAsync(1);
       expect(delivered).toEqual([]);
 
-      // Shell arrives slightly before thread: hold briefly so both deliver in one tick.
       const shellSnapshot = { kind: "snapshot", snapshot: { snapshotSequence: 5 } };
       const threadSnapshot = { kind: "snapshot", snapshot: { snapshotSequence: 5 } };
       streamListeners.get("orchestration.shell")!(shellSnapshot);
@@ -3332,7 +3311,6 @@ describe("WsTransport", () => {
       expect(delivered).toEqual(["shell"]);
       expect(shellItems).toEqual([shellSnapshot]);
 
-      // Thread arrives later and delivers live.
       const threadSnapshot = { kind: "snapshot", snapshot: { snapshotSequence: 6 } };
       streamListeners.get(`orchestration.thread:${threadId}`)!(threadSnapshot);
       expect(delivered).toEqual(["shell", "thread"]);
@@ -3920,7 +3898,6 @@ describe("WsTransport", () => {
     await waitForSockets(1);
     expect(flag(0)).toBe(WS_FEATURE_UNCOMPRESSED_QUERY.value);
 
-    // Same loopback address, but an explicit URL: a host or execution transport.
     const explicit = new WsTransport(desktopUrl);
     await waitForSockets(2);
     expect(flag(1)).toBeNull();
@@ -4008,8 +3985,6 @@ describe("WsTransport", () => {
     internals.latestPushByChannel.set("server.welcome", { stale: true });
     internals.sequence = 7;
 
-    // A failed session clears the cache (probe or socket failure), so the next
-    // reconnect renegotiates and lands on the restarted server generation.
     internals.compatibility = null;
     const restarted = { ...NEGOTIATION_RESULT, serverInstanceId: "server-instance-2" };
     fetchMock.mockImplementation(() => Promise.resolve(jsonResponse(200, restarted)));
@@ -4106,12 +4081,9 @@ describe("WsTransport", () => {
       });
 
     expect(decide({})).toBe(true);
-    // Remote hosts and execution transports carry an explicit URL.
     expect(decide({ constructedWithUrl: true })).toBe(false);
     expect(decide({ socketUrl: "ws://127.0.0.1:53036/ws/remote/mini/ws" })).toBe(false);
-    // A workspace frame dials the embedding page's controller URL.
     expect(decide({ inWorkspaceFrame: true })).toBe(false);
-    // The desktop pointed elsewhere (dev env override) keeps compression.
     expect(
       decide({ socketUrl: "ws://192.168.1.4:3773/", desktopWsUrl: "ws://192.168.1.4:3773/" }),
     ).toBe(false);
@@ -4119,7 +4091,6 @@ describe("WsTransport", () => {
       decide({ socketUrl: "wss://localhost:3773/", desktopWsUrl: "wss://localhost:3773/" }),
     ).toBe(false);
     expect(decide({ socketUrl: "ws://127.0.0.1:9999/" })).toBe(false);
-    // A browser on loopback (SSH tunnel, proxy) only opts out when told to.
     expect(decide({ desktopWsUrl: null, socketUrl: "ws://localhost:3773" })).toBe(false);
     expect(decide({ desktopWsUrl: "", socketUrl: "ws://localhost:3773" })).toBe(false);
     expect(
@@ -4174,7 +4145,6 @@ it("starts a request deadline only once the desktop backend is ready", async () 
     const verdict = transport.request(WS_METHODS.serverGetEnvironment).catch((error) => error);
     void verdict.then(settled);
 
-    // A database backup before an upgrade can outlast the deadline many times over.
     await vi.advanceTimersByTimeAsync(10 * 60_000);
     expect(settled).not.toHaveBeenCalled();
 
@@ -4184,7 +4154,6 @@ it("starts a request deadline only once the desktop backend is ready", async () 
     await vi.advanceTimersByTimeAsync(1);
     expect(await verdict).toMatchObject({ code: "WS_REQUEST_TIMEOUT" });
 
-    // Once the backend is up, later requests keep the ordinary deadline.
     const later = transport.request(WS_METHODS.serverGetEnvironment).catch((error) => error);
     await vi.advanceTimersByTimeAsync(60_000);
     expect(await later).toMatchObject({ code: "WS_REQUEST_TIMEOUT" });

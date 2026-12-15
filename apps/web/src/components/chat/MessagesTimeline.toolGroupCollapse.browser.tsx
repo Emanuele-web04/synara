@@ -1,10 +1,3 @@
-// FILE: MessagesTimeline.toolGroupCollapse.browser.tsx
-// Purpose: Browser regressions for collapsing tool-call runs into summary rows
-//          ("Ran 4 commands") and for the working indicator claiming the live
-//          run: it wears the running call, a failed call or a Codex status in
-//          place of "Thinking", at one fixed height, until text settles the run.
-// Layer: Vitest browser tests
-
 import "../../index.css";
 
 import { EventId, MessageId, TurnId, type OrchestrationThreadActivity } from "@synara/contracts";
@@ -74,7 +67,6 @@ const SETTLED_COMMANDS = [
   "bun run build",
   "node scripts/check.mjs",
 ];
-// Commands whose display text passes through verbatim (no humanized rewrite).
 const LIVE_COMMANDS = ["git status", "node scripts/tail.mjs"];
 
 function ToolGroupCollapseTimeline(props: {
@@ -358,7 +350,6 @@ describe("MessagesTimeline tool group collapse", () => {
         .poll(() => isVisibleOutsideClosedDisclosure("node scripts/rebuild.mjs"))
         .toBe(false);
       await expect.poll(() => findSummaryTrigger("Worked for") !== null).toBe(true);
-      // Only "Worked for" closes with a hairline; the wake's "Resumed" line stands alone.
       const hairlineAfter = (label: string) =>
         findSummaryTrigger(label)
           ?.closest(".group\\/collapsed-work")
@@ -639,12 +630,10 @@ describe("MessagesTimeline tool group collapse", () => {
       await expect.poll(workingToolCallText).toContain("Inspecting integrations");
       expect(workingIndicator()?.className).toContain("shimmer-group");
 
-      // A finished call after the status: the agent is between calls.
       entries.push(commandEntry("last-command", lastCommand));
       await screen.rerender(<ToolGroupCollapseTimeline timelineEntries={[...entries]} isWorking />);
       await expect.poll(() => workingIndicator()?.textContent).toBe("Thinking");
 
-      // A running call beats a newer status.
       entries.push(commandEntry("running-command", "node scripts/running.mjs", "running"));
       entries.push(statusEntry("last-status", "Verifying the adapter"));
       await screen.rerender(<ToolGroupCollapseTimeline timelineEntries={[...entries]} isWorking />);
@@ -653,7 +642,6 @@ describe("MessagesTimeline tool group collapse", () => {
         expect(document.body.textContent).not.toContain(text);
       }
 
-      // Text settles the run: its summary reveals every entry on expansion.
       entries.push(assistantEntry("answer", "The adapter checks out.", true));
       await screen.rerender(<ToolGroupCollapseTimeline timelineEntries={[...entries]} isWorking />);
       await expect.poll(() => workingIndicator()?.textContent).toBe("Thinking");
@@ -724,7 +712,6 @@ describe("MessagesTimeline tool group collapse", () => {
     });
 
     try {
-      // No working row: the running run folds to a summary that counts it.
       const trigger = await expectTailRunSettled("Ran 2 commands, 2 running");
 
       trigger.click();
@@ -774,7 +761,6 @@ describe("MessagesTimeline tool group collapse", () => {
       trigger.click();
 
       await expect.poll(() => trigger.getAttribute("aria-expanded")).toBe("false");
-      // Rows remain mounted only long enough for the shared 220ms close motion.
       await expect
         .poll(() => (document.body.textContent ?? "").includes(SETTLED_COMMANDS[0]!))
         .toBe(false);
@@ -1024,7 +1010,6 @@ describe("MessagesTimeline tool group collapse", () => {
       );
       await expect.poll(() => workingIndicator()?.dataset.workingState).toBe("tool-call-failed");
       expect(heightAndState()).toEqual({ ...toolLine, state: "tool-call-failed", shimmers: false });
-      // The line stays muted; only the failure word is red.
       expect(workingIndicator()!.classList.contains("text-destructive")).toBe(false);
       expect(
         workingIndicator()!
@@ -1052,7 +1037,6 @@ describe("MessagesTimeline tool group collapse", () => {
         await expect.poll(() => workingIndicator()?.textContent).toBe(workingLabel);
         expect(heightAndState()).toEqual({ ...toolLine, state: "waiting", shimmers: false });
         expect(workingIndicator()!.querySelector("svg")).toBeNull();
-        // Waiting claims nothing: the call is back in history as a plain row.
         expect(isVisibleOutsideClosedDisclosure(command)).toBe(true);
       }
     } finally {

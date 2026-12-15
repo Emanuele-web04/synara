@@ -22,7 +22,6 @@ const PROTOTYPE_MEMBER_TOKENS = [
 
 describe("getFileIconName", () => {
   it("falls back to the bracket glyph for unknown or icon-less types", () => {
-    // Swift/Go/Ruby have no dedicated Central icon, so they use the bracket.
     assert.equal(getFileIconName("App.swift"), "code-brackets");
     assert.equal(getFileIconName("main.go"), "code-brackets");
     assert.equal(getFileIconName("server.rb"), "code-brackets");
@@ -69,7 +68,6 @@ describe("getAttachmentIconName", () => {
   });
 
   it("falls back to the MIME type when the filename has no extension", () => {
-    // A download named only by its Content-Type (e.g. a UUID with a calendar body).
     assert.equal(
       getAttachmentIconName({ name: "99247298-78c2-44ba-a1f6", mimeType: "text/calendar" }),
       "calendar-days",

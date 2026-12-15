@@ -1,8 +1,3 @@
-// FILE: composerAutomation.test.ts
-// Purpose: Locks down composer-to-automation orchestration outside ChatView.
-// Layer: Web lib test
-// Depends on: composerAutomation resolver and automation form helpers.
-
 import type { ModelSelection, ProjectId, ThreadId } from "@synara/contracts";
 import { describe, expect, it, vi } from "vitest";
 
@@ -373,7 +368,6 @@ describe("composerAutomation", () => {
       mode: "dedicated",
       // The automation opens its own thread, so the caller's thread is never borrowed.
       targetThreadId: "",
-      // Stop clauses are mode-independent; they used to be dropped outside heartbeat.
       stopWhen: "the release is out",
     });
   });

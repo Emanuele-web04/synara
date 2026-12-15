@@ -101,7 +101,6 @@ describe("git mutation options", () => {
 
   it("resolves worktree creation without waiting for the global Git refresh", async () => {
     const queryClient = new QueryClient();
-    // An unrelated checkout cached earlier in the session whose status read hangs.
     const otherCwd = "/repo/other-checkout";
     const statusKey = gitQueryKeys.status(otherCwd);
     let statusCalls = 0;
@@ -130,7 +129,6 @@ describe("git mutation options", () => {
       ref: "main",
       path: null,
     });
-    // The settled refresh still runs in the background and is still in flight.
     await vi.waitFor(() => expect(statusCalls).toBe(1));
     expect(queryClient.getQueryState(statusKey)?.isInvalidated).toBe(true);
     expect(queryClient.getQueryState(statusKey)?.fetchStatus).toBe("fetching");
@@ -292,7 +290,6 @@ describe("git query invalidation", () => {
     const unsubscribe = observer.subscribe(() => undefined);
     await vi.waitFor(() => expect(statusCalls).toBe(1));
 
-    // A mutation settles while the initial fetch is still reading pre-mutation state.
     branch = "feature";
     await refreshGitActionAvailability(queryClient, cwd);
 
@@ -518,7 +515,6 @@ describe("activity-driven git refresh", () => {
       expect(fetchCount("/repo/a")).toBe(2);
       expect(fetchCount("/repo/b")).toBe(2);
 
-      // Quiet afterwards: no further refresh runs on its own.
       await vi.advanceTimersByTimeAsync(10_000);
       expect(fetchedCwds).toHaveLength(4);
     } finally {

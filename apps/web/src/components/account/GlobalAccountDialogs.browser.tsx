@@ -110,7 +110,6 @@ describe("GlobalAccountDialogs — status-authoritative dismissal", () => {
     await vi.waitFor(() => {
       expect(useAccountDialogStore.getState().view).toBe("closed");
     });
-    // The popup unmounts after its close transition; wait it out.
     await vi.waitFor(() => {
       expect(page.getByText("Waiting for your browser…").elements()).toHaveLength(0);
     });
@@ -139,7 +138,6 @@ describe("GlobalAccountDialogs — status-authoritative dismissal", () => {
     });
 
     await invalidateAccountStatus(queryClient);
-    // Yield a few frames; the view must not resurrect.
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(useAccountDialogStore.getState().view).toBe("closed");
   });

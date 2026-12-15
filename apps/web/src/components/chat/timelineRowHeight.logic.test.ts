@@ -49,7 +49,6 @@ describe("estimateTimelineRowHeight", () => {
     );
     expect(short).toBeLessThan(prose);
     expect(prose).toBeLessThan(withCode);
-    // A long answer is several times the old fixed 90px guess.
     expect(prose).toBeGreaterThan(180);
   });
 
@@ -72,7 +71,6 @@ describe("createTimelineRowHeightEstimator", () => {
     rememberTimelineRowHeight(row.id, LAYOUT, estimated + 333, { ...CACHE, row });
 
     expect(createTimelineRowHeightEstimator(() => LAYOUT, CACHE)(row)).toBe(estimated + 333);
-    // A different column width cannot reuse that measurement.
     expect(
       createTimelineRowHeightEstimator(() => ({ ...LAYOUT, rowWidthPx: 420 }), CACHE)(row),
     ).not.toBe(estimated + 333);

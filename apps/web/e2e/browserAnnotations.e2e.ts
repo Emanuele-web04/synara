@@ -407,8 +407,6 @@ test("a real Electron guest commits and reprojects a continuous annotation sessi
     await runInGuest(
       "(() => { document.getElementById('collapsing-target').style.display = 'none'; return true; })()",
     );
-    // Submit immediately, before relying on the next overlay animation frame
-    // to notice the collapsed box.
     await pressNativeKey("Enter");
     expect(await committedAnnotations()).toHaveLength(3);
     await runInGuest(

@@ -377,7 +377,6 @@ describe("pullRequestsForceRefreshMutationOptions", () => {
     const pinContext = await Reflect.apply(pinOptions.onMutate, undefined, [pin, undefined]);
     await Reflect.apply(pinOptions.onSuccess, undefined, [pin, pin, pinContext, undefined]);
     await Reflect.apply(pinOptions.onSettled, undefined, [pin, null, pin, pinContext, undefined]);
-    // Simulate the pin mutation's targeted reconciliation recovering a row omitted by the cap.
     queryClient.setQueryData(refreshedKey, {
       items: [{ ...identity, title: "recovered", isPinned: true }],
     });

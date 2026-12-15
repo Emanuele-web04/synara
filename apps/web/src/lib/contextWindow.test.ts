@@ -306,7 +306,6 @@ describe("composer context budget label", () => {
   const model = "claude-fable-5-1";
   it.each([
     ["auto", "auto", 967000, model, "(1M)"],
-    // Claude Code 2.1.334+ tunes Auto near 400k on 1M models.
     ["auto", "auto", 367000, model, "(400k)"],
     ["400k", "400k", 367000, model, "(400k)"],
     ["400k", "1m", 367000, model, "(400k · 1M next)"],
@@ -360,8 +359,6 @@ const cache = (observedModel: string) => ({
 
 describe("observed Claude context budget", () => {
   const model = "claude-haiku-5-5";
-  // Recorded from a live Claude Haiku 5.5 turn: provisional catalog budgets, then the
-  // end-of-turn correction, then the next turn's provisional budget again.
   const turnActivities = [
     makeActivity("configured", "context-window.configured", { cleared: true }),
     makeActivity("u1", "context-window.updated", {
@@ -379,7 +376,6 @@ describe("observed Claude context budget", () => {
       maxTokens: 200_000,
       claudeCache: cache(model),
     }),
-    // Task usage arrives without a cache observation.
     makeActivity("task", "context-window.updated", { usedTokens: 4000, maxTokens: 200_000 }),
   ];
 

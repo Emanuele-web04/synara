@@ -62,7 +62,6 @@ vi.mock("~/hooks/useProviderStatusRefresh", () => ({
   useRefreshProviderStatusesNow: () => harness.refresh,
 }));
 
-// The account detail view shows the Usage page's card; its own data hooks are covered there.
 vi.mock("../ProviderUsageSettingsPanel", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../ProviderUsageSettingsPanel")>()),
   ProviderUsageCard: (props: { accountLabel: string | null }) => (
@@ -94,7 +93,6 @@ const props = {
   updateSettingsAndWait: vi.fn(async () => {}),
 };
 
-/** The Accounts page with its list ↔ account navigation held in local state. */
 function AccountsHarness(harnessProps: {
   settings: AppSettings;
   defaults: AppSettings;
@@ -153,9 +151,6 @@ beforeEach(() => {
       : {}),
   }));
 });
-
-// --- Accounts page: one card per agent listing every account, default included; an
-// account opens its own detail view with the editor. ---
 
 const WORK_STATUS: ServerProviderStatus = {
   provider: "codex",
@@ -245,7 +240,6 @@ it("shows a Claude usage authentication failure beside a locally signed-in accou
     providerInstances: { claude_work: { driver: "claudeAgent", displayName: "Work", config: {} } },
   });
   await render(<AccountsHarness {...panelProps} />);
-  // The list already says so beside the account.
   expect(
     page
       .getByRole("button", { name: "Select Claude", exact: true })
@@ -279,7 +273,6 @@ it("lists every account of a provider, default included, with a status title and
   expect(codexAccountRow("Codex").textContent).toContain("Authenticated");
   expect(codexAccountRow("Work").textContent).toContain("Not authenticated");
   expect(codexAccountRow("Old").textContent).toContain("Disabled");
-  // Names tell the accounts apart; an accent washes the icon of the one that has it.
   expect(codexAccountRow("Work").querySelector<HTMLElement>("[data-accent]")?.dataset.accent).toBe(
     "#16a34a",
   );
@@ -307,7 +300,6 @@ it("enables accounts from the list and edits one in its own view with one-click 
   const { props: panelProps, updateSettings } = accountProps();
   await render(<AccountsHarness {...panelProps} />);
 
-  // Unsigned accounts offer sign-in right in the list.
   await expect
     .element(page.getByRole("button", { name: "Sign in to Work", exact: true }))
     .toBeVisible();
@@ -330,7 +322,6 @@ it("enables accounts from the list and edits one in its own view with one-click 
   await editor.getByRole("button", { name: "Remove" }).click();
   const removal = updateSettings.mock.lastCall?.[0] as typeof defaults;
   expect(Object.keys(removal.providerInstances)).toEqual(["codex_old"]);
-  // Removing an account returns to the list.
   await expect
     .element(page.getByRole("list", { name: "Codex accounts", exact: true }))
     .toBeVisible();
@@ -360,7 +351,6 @@ it("leaves Artifacts to the default Claude account and keeps another account's b
   await expect
     .element(editor.getByRole("textbox", { name: "Claude binary path" }))
     .toHaveValue("/opt/claude-2.1/bin/claude");
-  // The server reads Artifacts from the Claude provider setting for every account.
   expect(editor.getByRole("switch", { name: /^Artifacts/u }).elements()).toHaveLength(0);
 });
 
@@ -372,7 +362,6 @@ it("adds an account from a dialog that derives its id from the label", async () 
   const dialog = page.getByRole("dialog", { name: "Add account" });
   await expect.element(dialog).toBeVisible();
 
-  // An id that is already taken is refused when submitting.
   await dialog.getByRole("textbox", { name: "Label" }).fill("Work");
   await expect
     .element(dialog.getByRole("textbox", { name: "Account ID" }))
@@ -399,7 +388,6 @@ it("adds an account from a dialog that derives its id from the label", async () 
     enabled: true,
     config: { homePath: "~/.codex-team" },
   });
-  // Existing accounts are left as they were.
   expect(added.providerInstances.codex_work).toEqual(
     panelProps.settings.providerInstances.codex_work,
   );
@@ -417,7 +405,6 @@ it("goes straight on to sign-in after adding an account without its own folder",
 
   const added = updateSettings.mock.lastCall?.[0] as typeof defaults;
   expect(added.providerInstances.codex_team_eu?.displayName).toBe("Team EU");
-  // The new account's settings are saved before its sign-in starts.
   await expect.poll(() => save.mock.calls.length).toBeGreaterThan(0);
   await expect
     .element(page.getByRole("dialog", { name: "Finish signing in to Team EU in your browser" }))
@@ -440,7 +427,6 @@ it("routes a migrated Codex account's rename to its saved account entry", async 
   expect(updateSettings).toHaveBeenLastCalledWith({
     codexAccounts: [{ id: "work", label: "Office", homePath: "", shadowHomePath: "" }],
   });
-  // Its route depends on that entry, so it gets no environment of its own.
   expect(editor.getByText("Environment variables").elements()).toHaveLength(0);
 });
 
@@ -467,7 +453,6 @@ it("survives StrictMode, waits for account edits, and verifies selected-account 
   await expect
     .element(page.getByRole("dialog", { name: "Finish signing in to Work in your browser" }))
     .toBeVisible();
-  // The window's title follows the sign-in's state, so the dialog is addressed by role.
   const dialog = page.getByRole("dialog");
   await expect.poll(() => harness.api.terminal.open.mock.calls.length).toBeGreaterThan(0);
   const input = harness.api.terminal.open.mock.calls[0]![0] as TerminalOpenInput;
@@ -496,7 +481,6 @@ it("survives StrictMode, waits for account edits, and verifies selected-account 
   await dialog.getByRole("button", { name: "Open again" }).click();
   expect(harness.api.shell.openExternal).toHaveBeenCalledWith(`${signInUrlPrefix}def`);
 
-  // A login that closes without an account says so and offers another go.
   harness.refresh.mockResolvedValue([WORK_STATUS]);
   emit(input.threadId, { type: "exited" });
   await expect.element(dialog.getByText("The sign-in stopped early")).toBeVisible();
@@ -559,7 +543,6 @@ it.each([
       },
     });
     const link = "https://auth.openai.com/oauth/authorize?state=abc";
-    // The link may still be streaming in: nothing opens before the code prompt follows it.
     harness.terminalListener?.({ ...base, type: "output", data: `Open this link:\r\n${link}` });
     const dialog = page.getByRole("dialog");
     await expect.element(dialog.getByText("Browser tab opened")).toBeVisible();
@@ -601,7 +584,6 @@ it("rechecks authentication after the CLI exits during an earlier status check",
   await dialog.getByRole("button", { name: "Continue", exact: true }).click();
   await expect.poll(() => finishFirstCheck).toBeDefined();
   harness.terminalListener?.({ ...terminal, type: "exited", exitCode: 0, exitSignal: null });
-  // TerminalViewport notifies its owner on the next task, after flushing output.
   await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
   finishFirstCheck([WORK_STATUS]);
   await expect.element(dialog.getByText("Work is connected")).toBeVisible();

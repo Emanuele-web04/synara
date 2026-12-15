@@ -29,7 +29,6 @@ const frame: DesignFrame = {
   },
 };
 
-/** A DataTransfer stand-in with the given flavours. */
 const transfer = (flavours: Record<string, string>, files: File[] = []) => ({
   files: files as unknown as FileList,
   getData: (type: string) => flavours[type] ?? "",
@@ -98,7 +97,6 @@ describe("canvas clipboard", () => {
     expect(readPaste(transfer({ "text/html": html }))?.kind).toBe("tree");
     expect(readPaste(transfer({ "text/plain": "<div><p>Hi</p></div>" }))?.kind).toBe("html");
     expect(readPaste(transfer({ "text/plain": "<b>not closed" }))?.kind).toBe("text");
-    // An SVG document is inserted through the sanitizer, prolog, comments and DOCTYPE included.
     const svg =
       '<?xml version="1.0"?>\n<!-- icon -->\n<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "x.dtd">\n<svg viewBox="0 0 1 1"><path d="M0 0"/></svg>\n';
     expect(readPaste(transfer({ "text/plain": svg }))).toEqual({ kind: "svg", svg: svg.trim() });
@@ -131,7 +129,6 @@ describe("canvas clipboard", () => {
     );
     const second = pastedFrames([frame], [frame, ...first]);
     expect([second[0]!.x, second[0]!.y]).toEqual([100 + 2 * PASTE_OFFSET, 200 + 2 * PASTE_OFFSET]);
-    // On top of or in place of a frame: at its position.
     expect(
       pastedFrames([frame, other], [], { x: 0, y: 0 }).map((item) => [item.x, item.y]),
     ).toEqual([

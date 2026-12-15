@@ -159,7 +159,6 @@ describe("composer strip work-log derivation", () => {
         providerInstances: [{ instanceId: "cursor" }],
       }),
     ).toBe(true);
-    // Configured accounts are picked in the model picker's own tabs.
     expect(
       shouldShowComposerProviderInstancePicker({
         selectedProviderInstanceId: "codex_work",
@@ -533,7 +532,6 @@ describe("prompt history navigation", () => {
     // history follows the new text rather than the one first seen at that id.
     const edited = { ...original, text: "Edited prompt" };
     expect(derivePromptHistoryFromMessages([edited])).toEqual(["Edited prompt"]);
-    // The replaced object keeps its own entry, so a transient revert resolves again.
     expect(derivePromptHistoryFromMessages([original])).toEqual(["First draft of the prompt"]);
   });
 
@@ -936,7 +934,6 @@ describe("voice helpers", () => {
   };
 
   it("leaves a pending provider switch out of an access-mode save", () => {
-    // Switching providers on a thread that already ran belongs to Hand off at Send.
     expect(
       accessModeModelSelectionToPersist({
         thread: codexThreadWithTurn,
@@ -992,7 +989,6 @@ describe("voice helpers", () => {
       queued,
     );
 
-    // Auto travels only to a model that can run it.
     const queuedAuto = { ...queued, runtimeMode: "auto" as const };
     const openCodeThread = {
       ...codexThreadWithTurn,
@@ -1074,7 +1070,6 @@ describe("voice helpers", () => {
         selectedModelSelection: codexSelection,
       }),
     ).toBe(true);
-    // The current provider can run Auto, so it is saved against it now.
     expect(
       autoWaitsForProviderHandoff({
         thread: codexThreadWithTurn,
@@ -1322,7 +1317,6 @@ describe("resolveCycledModelSlug", () => {
   });
 
   it("puts favorites first and cycles within that ordered list", () => {
-    // Ordered: d, b, a, c — from c next wraps to d; from d next is b
     expect(
       resolveCycledModelSlug({
         currentModel: "c",
@@ -1515,7 +1509,6 @@ describe("resolveActiveTurnLiveDiffState", () => {
         latestTurnId: activeTurnId,
         turnDiffSummaries: [],
         workLogEntries: [
-          // Other turn / non-edit work is ignored.
           { turnId: TurnId.makeUnsafe("turn-previous"), itemType: "file_change" },
           { turnId: activeTurnId, requestKind: "command" },
           {
@@ -2986,7 +2979,6 @@ describe("turn dispatch settings", () => {
       enableComputerControl: false,
       computerControlGeneration: 0,
       computerControlMode: "off",
-      // Not carried by a queued turn: it follows the live app setting.
       assistantDeliveryMode: "streaming",
       runtimeMode: "approval-required",
       interactionMode: "default",

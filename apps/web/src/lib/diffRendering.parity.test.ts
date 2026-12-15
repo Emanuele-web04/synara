@@ -1,4 +1,3 @@
-// Verify parsed totals against explicit counts for the patch shapes Git emits.
 import { describe, expect, it } from "vitest";
 
 import { summarizePatchTotals } from "./diffRendering";

@@ -1,8 +1,3 @@
-// FILE: WorkspaceFilePreview.markdownMode.browser.tsx
-// Purpose: Browser regression for per-file markdown view-mode memory — each
-//          file keeps its own Source/Preview choice when switching files.
-// Layer: Focused component integration tests
-
 import "../index.css";
 
 import type { NativeApi, ProjectReadFileResult } from "@synara/contracts";
@@ -81,7 +76,6 @@ it("remembers each file's markdown view mode when switching between files", asyn
       </QueryClientProvider>,
     );
 
-    // Explorer-style surfaces are source-first by default.
     await expect.element(sourceRadio()).toHaveAttribute("aria-checked", "true");
 
     await previewRadio().click();
@@ -109,7 +103,6 @@ it("remembers each file's markdown view mode when switching between files", asyn
     await expect.element(page.getByRole("heading", { name: "Alpha" })).toBeVisible();
     await expect.element(previewRadio()).toHaveAttribute("aria-checked", "true");
 
-    // File B's choice is independent of file A's.
     await screen.rerender(
       <QueryClientProvider client={queryClient}>
         <WorkspaceFilePreview workspaceRoot={WORKSPACE_ROOT} filePath={FILE_B} />

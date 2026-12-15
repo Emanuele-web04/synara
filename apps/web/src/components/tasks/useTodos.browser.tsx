@@ -126,14 +126,12 @@ it("preserves a newer remote delegation while a local title edit and its older r
   };
   try {
     await vi.waitFor(() => expect(test.current().title).toBe("Edited"));
-    // An unrelated link arrives before the rename is stored: keep our title over it.
     test.emit({ type: "todo-upserted", todo: { ...remote, title: "Original" } });
     expect(test.current()).toMatchObject({
       title: "Edited",
       threadId: remote.threadId,
       updatedAt: remote.updatedAt,
     });
-    // Then a remote completion follows the stored rename, but beats its RPC reply.
     const completed = {
       ...remote,
       completedAt: "2026-01-01T00:00:04.000Z",
@@ -235,7 +233,6 @@ it("holds an uncertain deletion against late events and update replies until a f
     await pendingUpdate;
     expect(test.client.getQueryData<TodoListResult>(todoQueryKey)?.todos).toEqual([]);
     await vi.waitFor(() => expect(test.client.isFetching({ queryKey: todoQueryKey })).toBe(0));
-    // Stream snapshots can predate the delete; only a fresh successful list settles it.
     test.emit({ type: "snapshot", todos: [test.todo] });
     expect(test.client.getQueryData<TodoListResult>(todoQueryKey)?.todos).toEqual([]);
     transport.list.mockResolvedValue({ todos: [test.todo] });
@@ -393,7 +390,6 @@ it.each(["success-first", "failure-first", "success-before-next-attempt"])(
       } else {
         deletes[1]!.reject(new Error("Delete refused"));
         await second;
-        // An old copy can arrive before the authoritative success callback.
         test.emit({ type: "todo-upserted", todo: test.todo });
         deletes[0]!.resolve();
         await first;

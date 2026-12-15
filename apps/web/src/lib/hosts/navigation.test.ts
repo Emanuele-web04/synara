@@ -1,8 +1,3 @@
-// FILE: navigation.test.ts
-// Purpose: The hosts pane stays reachable — registered as a section, present in
-//          the nav, and indexed for search.
-// Layer: Web remote-access feature tests.
-
 import { describe, expect, it } from "vitest";
 
 import {
@@ -19,7 +14,6 @@ describe("the hosts settings pane", () => {
     expect(normalizeSettingsSection("connections")).toBe("connections");
   });
 
-  // A nav item in a group the sidebar does not render is an invisible pane.
   it("sits in a rendered nav group", () => {
     const item = SETTINGS_NAV_ITEMS.find((entry) => entry.id === "connections")!;
 

@@ -18,8 +18,6 @@ import {
   subscribeVisibleThreadDetailIds,
 } from "./threadDetailSubscriptionRetention";
 
-// Seeds the normalized detail a retained thread carries: `messageCount` rows of
-// `textLength` characters, which is what the retention byte budget is measured on.
 const seedThreadDetail = (threadId: ThreadId, messageCount: number, textLength: number) => {
   registerIdleSidebarThread(threadId);
   const messageIds = Array.from({ length: messageCount }, (_, index) =>
@@ -301,8 +299,6 @@ describe("threadDetailSubscriptionRetention", () => {
   });
 
   it("evicts the largest idle thread instead of short ones once the byte budget trips", () => {
-    // ~40 KB/thread below vs ~1 MB for the long one; the budget sits above the short
-    // threads' total and below the long thread's own size plus theirs.
     setRetainedThreadDetailByteBudgetForTests(400_000);
     const longThread = ThreadId.makeUnsafe("thread-long");
     const shortThreads = [
@@ -422,8 +418,6 @@ describe("threadDetailSubscriptionRetention", () => {
   });
 
   it("respects the shipped byte ceiling for twelve full threads", () => {
-    // The audit measured ~1.09 KB per message, so twelve 5,000-message threads retain
-    // ~65 MB — above the shipped ceiling. Nothing else changes for shorter threads.
     expect(MAX_CACHED_THREAD_DETAIL_BYTES).toBeLessThan(12 * 5_000 * 1_090);
   });
 
@@ -479,7 +473,6 @@ describe("threadDetailSubscriptionRetention", () => {
     releaseEvicted();
     expect(isThreadDetailRetained(evicted)).toBe(true);
 
-    // A larger, more recently retained thread pushes the idle one out of the budget.
     const larger = ThreadId.makeUnsafe("thread-larger");
     seedThreadDetail(larger, 400, 800);
     retainThreadDetailSubscription(larger)();
@@ -701,7 +694,6 @@ describe("threadDetailSubscriptionRetention", () => {
         ),
       },
     });
-    // The mate chat is the one the user opened last.
     const retained = [mateChat, ...running];
     const serverThreadIds = new Set(retained);
 
@@ -848,7 +840,6 @@ describe("threadDetailSubscriptionRetention", () => {
 
     expect(getRetainedThreadDetailIdsSnapshot()).toEqual([]);
 
-    // The refreshed snapshot lands and repopulates the store.
     useStore.setState({
       messageIdsByThreadId: { [threadId]: [] },
       messageByThreadId: { [threadId]: {} },
@@ -875,7 +866,6 @@ describe("threadDetailSubscriptionRetention", () => {
     release();
     expect(getRetainedThreadDetailIdsSnapshot()).toEqual([threadId]);
 
-    // Archiving the thread triggers immediate eviction on store reconciliation.
     const existingSummary = useStore.getState().sidebarThreadSummaryById[threadId]!;
     useStore.setState({
       sidebarThreadSummaryById: {
@@ -920,7 +910,6 @@ describe("threadDetailSubscriptionRetention", () => {
 
     expect(getRetainedThreadDetailIdsSnapshot()).toEqual([third, second, first]);
 
-    // Re-retaining the oldest entry promotes it back to the front of the MRU snapshot.
     const releaseFirstAgain = retainThreadDetailSubscription(first);
     expect(getRetainedThreadDetailIdsSnapshot()).toEqual([first, third, second]);
 

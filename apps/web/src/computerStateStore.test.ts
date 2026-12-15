@@ -165,7 +165,6 @@ describe("computerStateStore", () => {
     const rearmed = useComputerStateStore.getState();
     expect(rearmed.inputStopped).toBe(false);
     expect(rearmed.threadStatesByThreadId["thread-1"]?.inputStopped).toBe(false);
-    // Repeating the same flag is a no-op that preserves store identity.
     const before = useComputerStateStore.getState();
     useComputerStateStore.getState().setInputStopped(false);
     expect(useComputerStateStore.getState()).toBe(before);

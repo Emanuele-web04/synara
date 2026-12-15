@@ -1,8 +1,3 @@
-// FILE: -automations.shared.test.tsx
-// Purpose: Verifies pure automation UI helpers for schedule and triage behavior.
-// Layer: Web route helper test
-// Depends on: -automations.shared exported helper functions.
-
 import {
   AutomationId,
   AutomationRunId,

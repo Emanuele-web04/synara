@@ -152,7 +152,6 @@ describe("dispatchQueuedComposerTurnHeadless", () => {
       expect(
         useComposerDraftStore.getState().draftsByThreadId[THREAD_ID]?.queuedTurns ?? [],
       ).toEqual([]);
-      // Another window can still hold its earlier queue snapshot after acceptance.
       useComposerDraftStore.getState().enqueueQueuedTurn(THREAD_ID, queuedTurn);
       await expect(dispatch()).resolves.toBe(true);
       expect(turnStarts()).toEqual([originalCommand]);

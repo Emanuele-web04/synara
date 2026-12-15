@@ -1,7 +1,3 @@
-// FILE: useSidebarThreadActions.test.ts
-// Purpose: Covers Sidebar pin races, archive/Done navigation, undo, and batch deletion.
-// Layer: Web hook tests
-
 import { ProjectId, ThreadId, TurnId } from "@synara/contracts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -1245,7 +1241,6 @@ describe("useSidebarThreadActions", () => {
     const CHILD_ID = ThreadId.makeUnsafe("thread-created-child");
     const GRANDCHILD_ID = ThreadId.makeUnsafe("thread-created-grandchild");
 
-    // A finished thread `creatorId` created through Synara tools.
     function createdBy(
       id: ThreadId,
       creatorId: ThreadId,
@@ -1262,7 +1257,6 @@ describe("useSidebarThreadActions", () => {
           completedAt: "2026-07-24T00:00:00.000Z",
           assistantMessageId: null,
         },
-        // More recent than the fallback, so only the cascade keeps focus off it.
         latestHumanMessageAt: "2026-07-24T00:00:00.000Z",
         latestUserMessageAt: "2026-07-24T00:00:00.000Z",
         ...overrides,

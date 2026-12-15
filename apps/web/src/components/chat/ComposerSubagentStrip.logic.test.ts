@@ -1,9 +1,3 @@
-// FILE: ComposerSubagentStrip.logic.test.ts
-// Purpose: Locks composer subagent strip row derivation to live-turn scoping,
-// snapshot merging, and retire-once-finished behavior.
-// Layer: Web chat composer tests
-// Depends on: deriveComposerSubagentStripItems
-
 import { EventId, ThreadId, TurnId, type OrchestrationThreadActivity } from "@synara/contracts";
 import { describe, expect, it } from "vitest";
 
@@ -262,7 +256,6 @@ describe("deriveComposerSubagentStripItems", () => {
     });
     expect(subagentRows(fromSubagentView)).toHaveLength(1);
 
-    // Untitled parent threads fall back to a generic label.
     const untitled = deriveComposerSubagentStripItems({
       workEntries,
       liveTurnId: TurnId.makeUnsafe("turn-1"),
@@ -270,7 +263,6 @@ describe("deriveComposerSubagentStripItems", () => {
     });
     expect(untitled[0]).toMatchObject({ kind: "parent", label: "Main thread" });
 
-    // Main thread view passes no parentRow, so no parent row appears.
     const fromMainView = deriveComposerSubagentStripItems({
       workEntries,
       liveTurnId: TurnId.makeUnsafe("turn-1"),
@@ -291,7 +283,6 @@ describe("deriveComposerSubagentStripItems", () => {
     ];
     const parentRow = { threadId: ThreadId.makeUnsafe("thread-main"), label: "Fix the bug" };
 
-    // Parent turn settled but the viewed subagent still works: rows stay visible.
     const stillRunning = deriveComposerSubagentStripItems({
       workEntries: entries("running"),
       liveTurnId: null,
@@ -300,8 +291,6 @@ describe("deriveComposerSubagentStripItems", () => {
     });
     expect(stillRunning.map((row) => row.kind)).toEqual(["parent", "subagent", "subagent"]);
 
-    // Everything finished and the parent turn settled: the strip retires whole,
-    // parent row included.
     expect(
       deriveComposerSubagentStripItems({
         workEntries: entries("completed"),
@@ -447,7 +436,6 @@ describe("deriveComposerSubagentStripItems", () => {
       },
     ];
 
-    // The transcript omits the routed activity; the strip source must not.
     const stripEntries = deriveWorkLogEntries(activities, undefined);
     expect(omitRoutedSubagentWorkEntries(stripEntries)).toEqual([]);
 
@@ -479,8 +467,6 @@ describe("deriveComposerSubagentStripItems", () => {
     };
     const enriched = enrichSubagentWorkEntries(stripEntries, [subagentThread], parentThreadId);
 
-    // Background case: parent turn already settled (liveTurnId null) while the
-    // subagent keeps running.
     const items = deriveComposerSubagentStripItems({
       workEntries: enriched,
       liveTurnId: null,

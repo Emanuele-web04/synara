@@ -1,8 +1,3 @@
-// FILE: MessagesTimeline.test.tsx
-// Purpose: Covers transcript row rendering and SSR-safe presentation contracts.
-// Layer: Web chat component tests
-// Depends on: renderToStaticMarkup and a mocked LegendList.
-
 import { MessageId, ThreadId, TurnId } from "@synara/contracts";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, describe, expect, it, vi } from "vitest";
@@ -12,7 +7,6 @@ import { deriveWorkLogEntries, type WorkLogEntry } from "../../workLog";
 import type { TimelineEntry } from "../../session-logic";
 
 const TOOLTIP_TRIGGER_MARKER = 'data-base-ui-tooltip-trigger=""';
-// Every settled turn opens with a header carrying its final state.
 const TURN_HEADER_MARKER = 'data-turn-header="completed"';
 const FORK_SOURCE = {
   sourceThreadId: ThreadId.makeUnsafe("source-thread"),
@@ -134,8 +128,6 @@ beforeAll(() => {
       classList,
       offsetHeight: 0,
     },
-    // flushStorageBeforePageHide registers visibilitychange at module load of
-    // the MessagesTimeline import chain (via composerDraftStore).
     addEventListener: () => {},
     removeEventListener: () => {},
     visibilityState: "visible",
@@ -387,8 +379,6 @@ describe("MessagesTimeline", () => {
     expect(markup).not.toContain("missing-command: command not found");
     expect(markup).toContain('aria-expanded="false"');
   });
-  // The first test pays the full dynamic-import cost of the MessagesTimeline
-  // module graph, which can exceed 10s under CI thread contention.
   it("renders a deep link to the immediate fork source", async () => {
     const { MessagesTimeline } = await import("./MessagesTimeline");
     const markup = renderToStaticMarkup(
@@ -935,12 +925,9 @@ describe("MessagesTimeline", () => {
         />,
       );
 
-      // The call of the moment leaves the transcript for the working indicator,
-      // which wears it in place of "Thinking", once.
       expect(markup).not.toContain('data-work-entry-display-text="true"');
       expect(markup).toContain('data-working-tool-call="true"');
       expect(markup.split(expectedText)).toHaveLength(2);
-      // A running tool call carries no timing tail; it reads like any tool call.
       expect(markup).not.toContain('data-live-activity-meta="true"');
       expect(markup).not.toContain(">Thinking<");
     },
@@ -964,7 +951,6 @@ describe("MessagesTimeline", () => {
         />,
       );
 
-      // The indicator claims nothing: the run folds to its settled summary.
       expect(markup).not.toContain('data-working-tool-call="true"');
       expect(markup).toContain("Ran 2 commands");
       expect(markup).toContain('data-tool-group-running="true">1 running<');
@@ -1042,7 +1028,6 @@ describe("MessagesTimeline", () => {
     );
 
     expect(markup).toContain('data-working-state="thinking"');
-    // The run is one click away in the transcript, not unmounted while it runs.
     expect(markup).toContain("Ran 2 commands");
     expect(markup).toContain('aria-expanded="false"');
     expect(markup).not.toContain("git status");
@@ -1265,7 +1250,6 @@ describe("MessagesTimeline", () => {
     const { MessagesTimeline } = await import("./MessagesTimeline");
     const baseProps = makeTimelineBaseProps();
 
-    // Provider-style server/tool identifier while the call is active.
     const claudeMarkup = renderToStaticMarkup(
       <MessagesTimeline
         {...baseProps}
@@ -1451,8 +1435,6 @@ describe("MessagesTimeline", () => {
     expect(dynamicToolMarkup).toContain("ToolSearch");
     expect(dynamicToolMarkup).not.toContain("&quot;query&quot;");
 
-    // Failed calls are exempt: the JSON-shaped detail may be the only place
-    // the error surfaces, so it stays visible inline.
     const failedArgsMarkup = renderSingleToolRow({
       id: "work-synara-failed-args",
       createdAt: "2026-03-17T19:12:28.000Z",
@@ -1541,7 +1523,6 @@ describe("MessagesTimeline", () => {
     expect(liveMarkup).toContain('data-working-state="thinking"');
     expect(liveMarkup).toContain('data-synara-thread-creation-card="true"');
 
-    // A turn stopped right after the call, with no answer, still shows them.
     const stoppedMarkup = renderToStaticMarkup(
       <MessagesTimeline {...baseProps} timelineEntries={[...workEntries]} />,
     );
@@ -1709,8 +1690,6 @@ describe("MessagesTimeline", () => {
       />,
     );
 
-    // The tool work collapses, but the changed-files summary stays anchored at
-    // the end of the turn with every file from the turn diff.
     expect(markup).toContain(TURN_HEADER_MARKER);
     expect(markup).toContain("Edited 2 files");
     expect(markup).toContain("apps/web/src/components/chat/MessagesTimeline.test.tsx");

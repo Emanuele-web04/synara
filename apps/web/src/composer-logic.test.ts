@@ -110,7 +110,6 @@ describe("detectComposerTrigger", () => {
   });
 
   it("detects @mention trigger with query typed mid-text", () => {
-    // User typed @sr between "inspect " and "in this sentence"
     const text = "Please inspect @srin this sentence";
     const cursorAfterQuery = "Please inspect @sr".length;
 
@@ -180,7 +179,6 @@ describe("detectComposerTrigger", () => {
   });
 
   it("anchors the trigger to the last @ so adjacent mentions do not clobber each other", () => {
-    // User typed @bar directly after the @foo chip without a separating space.
     const text = "@foo@bar";
     const trigger = detectComposerTrigger(text, text.length);
 

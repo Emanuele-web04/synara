@@ -61,7 +61,6 @@ describe("CI unit pre-bundle entries", () => {
   it("finds static, dynamic and mocked Effect imports", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "unit-test-deps-"));
     try {
-      // PKG stands in for the package name so this file's own scan ignores the sample.
       const sample = [
         'import { Effect } from "PKG";',
         'export { Schema } from "PKG/Schema";',
@@ -98,7 +97,6 @@ describe("CI unit pre-bundle entries", () => {
   });
 });
 
-// Specifiers are passed at runtime so the entry scan does not bundle them.
 const load = (specifier: string) => import(/* @vite-ignore */ specifier);
 
 // Runs only under vitest.unit.ci.config.ts, where the bundle and guard exist.
@@ -112,7 +110,6 @@ describe.runIf(guardActive)("Web Unit pre-bundle guard", () => {
 
   it("fails an Effect path that is not in the bundle", async () => {
     const include = new Set(bundledDepsOptimizer().include);
-    // Effect exports every `dist/<Module>.js` as `effect/<Module>`.
     const missing = fs
       .readdirSync(path.join(repoRoot, "apps/web/node_modules/effect/dist"))
       .filter((file) => /^[A-Z]\w*\.js$/.test(file))

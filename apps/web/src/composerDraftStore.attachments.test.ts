@@ -29,7 +29,6 @@ import {
 } from "./composerDraftStoreTestFixtures";
 import { executionStorage } from "./lib/hosts/executionStorage";
 
-// Exercise the same scoped persistence boundary the attachment verifier reads.
 const physicalItems = new Map<string, string>();
 vi.stubGlobal("localStorage", {
   getItem: (key: string) => physicalItems.get(key) ?? null,
@@ -685,7 +684,6 @@ describe("composerDraftStore pull request context cards", () => {
 
     store.removePullRequestContext(threadId, "pr-card-2");
     store.removePullRequestContext(threadId, "pr-card-3");
-    // Removing the last card leaves no empty draft behind.
     expect(useComposerDraftStore.getState().draftsByThreadId[threadId]).toBeUndefined();
   });
 
@@ -1016,7 +1014,6 @@ describe("composerDraftStore syncPersistedAttachments", () => {
     const firstSync = store.syncPersistedAttachments(threadId, [attachment]);
     const secondSync = store.syncPersistedAttachments(threadId, [attachment]);
 
-    // Overlapping syncs share one (slot, thread) key, so only one entry is tracked at a time.
     expect(pendingComposerAttachmentSyncGenerationCount()).toBe(before + 1);
 
     await Promise.all([firstSync, secondSync]);

@@ -4,7 +4,6 @@ import { page } from "vitest/browser";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 
-// A see-through desktop window: macOS vibrancy by default, Hyprland's compositor blur on demand.
 const windowTranslucency = vi.hoisted(() => ({ current: "native" as "native" | "compositor" }));
 vi.mock("~/env", () => ({ isElectron: true }));
 vi.mock("~/lib/desktopWindowTranslucency", () => ({

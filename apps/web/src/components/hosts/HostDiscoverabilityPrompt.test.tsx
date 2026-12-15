@@ -1,9 +1,3 @@
-// FILE: HostDiscoverabilityPrompt.test.tsx
-// Purpose: The consent prompt opens for a shared workspace and stays shut for
-//          a personal one (ADR 0002/0015), and both answers are recorded.
-// Layer: Component rendering tests
-// Depends on: the prompt, a mocked NativeApi, and React server rendering.
-
 import type {
   AccountHost,
   AccountMe,
@@ -176,7 +170,6 @@ describe("HostDiscoverabilityPrompt", () => {
     expect(html).toBe("");
   });
 
-  // An identity-provider hiccup must not manufacture a sharing prompt.
   it("stays shut when the member count is unavailable", () => {
     const { open } = renderPrompt({
       enrollment: {

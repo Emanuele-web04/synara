@@ -25,8 +25,6 @@ import {
   useEffectiveComposerModelState,
 } from "../../composerDraftStore";
 
-// ── Claude TraitsPicker tests ─────────────────────────────────────────
-
 const CLAUDE_THREAD_ID = ThreadId.makeUnsafe("thread-claude-traits");
 
 function ClaudeTraitsPickerHarness(props: {
@@ -333,8 +331,6 @@ describe("TraitsPicker (Claude)", () => {
   });
 });
 
-// ── Codex TraitsPicker tests ──────────────────────────────────────────
-
 async function mountCodexPicker(props: { model?: string; options?: CodexModelOptions }) {
   const threadId = ThreadId.makeUnsafe("thread-codex-traits");
   const model = props.model ?? DEFAULT_MODEL_BY_PROVIDER.codex;
@@ -462,8 +458,6 @@ describe("TraitsPicker (Codex)", () => {
   });
 });
 
-// ── Cursor TraitsPicker tests ─────────────────────────────────────────
-
 async function mountCursorPicker(props: {
   runtimeModel: ProviderModelDescriptor;
   options?: CursorModelOptions;
@@ -572,8 +566,6 @@ describe("TraitsPicker (Cursor)", () => {
     });
   });
 });
-
-// ── OpenCode TraitsPicker tests ───────────────────────────────────────
 
 const OPENCODE_THREAD_ID = ThreadId.makeUnsafe("thread-opencode-traits");
 const OPENCODE_RUNTIME_MODEL_WITH_REASONING: ProviderModelDescriptor = {

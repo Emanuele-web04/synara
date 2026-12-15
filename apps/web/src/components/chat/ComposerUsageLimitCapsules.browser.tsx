@@ -39,7 +39,6 @@ interface SceneProps {
   onChangeModel?: () => void;
 }
 
-/** Mirrors ChatView: the card opens per limit episode and collapses into the capsule row. */
 function Scene({
   rateLimitStatus = null,
   recovery = null,

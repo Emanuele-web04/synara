@@ -202,7 +202,6 @@ it("keeps the open file, expanded directories, and search query when the thread 
     .toHaveAttribute("aria-expanded", "false");
   await other.unmount();
 
-  // Switching back remounts the first thread's pane with its browse state.
   await renderExplorer(cwd, listDirectories);
   await expect.element(page.getByTestId("file-preview")).toHaveTextContent("src/readme.md");
   await expect.element(page.getByPlaceholder("Search files")).toHaveValue("read");

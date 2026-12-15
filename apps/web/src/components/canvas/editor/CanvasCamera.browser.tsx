@@ -65,7 +65,6 @@ const workWith = (pages: CanvasPage[], updatedAt = at(1)): CanvasWork => ({
   pages,
 });
 
-/** One window's editor on a page; several share the query cache like two dock panes. */
 function Window({ pageId, label, width = 500 }: { pageId: string; label: string; width?: number }) {
   const { data } = useQuery({ ...canvasWorkQueryOptions("work1"), enabled: false });
   if (!data) return null;
@@ -102,7 +101,6 @@ async function mount(
 
 const viewportOf = (label: string) =>
   document.querySelector<HTMLElement>(`[data-testid="${label}"] [data-canvas-viewport]`)!;
-/** The camera a window shows, read from its world transform. */
 function camera(label: string) {
   const world = viewportOf(label).firstElementChild as HTMLElement;
   const match = /translate\((-?[\d.e-]+)px, (-?[\d.e-]+)px\) scale\(([\d.e-]+)\)/.exec(
@@ -152,14 +150,12 @@ describe("per-client camera", () => {
       { pageId: "page1", label: "right" },
     ]);
     try {
-      // B4: the fit is what shows, not the page's untouched default camera.
       await vi.waitFor(() => expectCamera("left", fitFor("left", frames)));
       expectCamera("right", fitFor("right", frames));
       expect(camera("left").zoom).not.toBe(DEFAULT_VIEWPORT.zoom);
       await sleep(900);
       expect(serverWrites()).toBe(0);
 
-      // B5: one window's pan stays in that window and still writes nothing to the server.
       const right = camera("right");
       wheel("left", 30, 120);
       await vi.waitFor(() => expect(camera("left").y).toBeCloseTo(fitFor("left", frames).y - 120));
@@ -182,7 +178,6 @@ describe("per-client camera", () => {
       await vi.waitFor(() =>
         expectCamera("only", { x: element.clientWidth / 2, y: element.clientHeight / 2, zoom: 1 }),
       );
-      // The automatic centre is not remembered: the first frames still fit.
       expect(storedCameras()["work1/page1"]).toBeUndefined();
       const frames = [frame("first", 0, 800, 600)];
       client.setQueryData(canvasWorkQueryKey("work1"), workWith([page("page1", frames)], at(2)));
@@ -195,7 +190,6 @@ describe("per-client camera", () => {
 
   it("fits again while a pane opening around it is still taking its size", async () => {
     const frames = [frame("desktop", 0, 1440, 1024), frame("mobile", 1600, 390, 844)];
-    // A side pane that opens narrow and then widens: the first fit lands on the narrow canvas.
     const { screen, rerender } = await mount(workWith([page("page1", frames)]), [
       { pageId: "page1", label: "pane", width: 180 },
     ]);
@@ -203,13 +197,11 @@ describe("per-client camera", () => {
       await vi.waitFor(() => expectCamera("pane", fitFor("pane", frames)));
       const narrow = camera("pane").zoom;
       await rerender([{ pageId: "page1", label: "pane", width: 560 }]);
-      // The camera follows to the fit for the size the pane keeps (not the narrow zoom).
       await vi.waitFor(() => expectCamera("pane", fitFor("pane", frames)));
       expect(camera("pane").zoom).toBeGreaterThan(narrow * 2);
       flushCanvasCameras();
       expect(storedCameras()["work1/page1"]!.zoom).toBeCloseTo(fitFor("pane", frames).zoom, 5);
 
-      // Once the user moves the camera, a resize leaves it where they put it.
       wheel("pane", 0, 60);
       await vi.waitFor(() => expect(camera("pane").y).toBeCloseTo(fitFor("pane", frames).y - 60));
       const moved = camera("pane");
@@ -231,7 +223,6 @@ describe("per-client camera", () => {
       await vi.waitFor(() => expectCamera("pane", fitFor("pane", frames)));
       const settled = camera("pane");
       await sleep(CANVAS_FIRST_FIT_SETTLE_MS + 200);
-      // A later resize (the user dragging the pane wider) keeps the camera.
       await rerender([{ pageId: "page1", label: "pane", width: 520 }]);
       await sleep(300);
       expectCamera("pane", settled);
@@ -247,7 +238,6 @@ describe("per-client camera", () => {
     ]);
     const { screen, rerender } = await mount(work, [{ pageId: "page1", label: "pane" }]);
     try {
-      // A page saved with a camera opens there the first time (its first-open default).
       await vi.waitFor(() => expectCamera("pane", { x: 10, y: 20, zoom: 1 }));
       wheel("pane", 0, 50);
       await vi.waitFor(() => expectCamera("pane", { x: 10, y: -30, zoom: 1 }));
@@ -262,7 +252,6 @@ describe("per-client camera", () => {
       await vi.waitFor(() => expectCamera("pane", { x: 10, y: -30, zoom: 1 }));
       await screen.unmount();
 
-      // Reopening restores this client's camera, not the page's saved one.
       const reopened = await mount(work, [{ pageId: "page1", label: "pane" }]);
       await vi.waitFor(() => expectCamera("pane", { x: 10, y: -30, zoom: 1 }));
       await reopened.screen.unmount();

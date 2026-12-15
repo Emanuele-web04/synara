@@ -19,7 +19,6 @@ function modRule(command: ResolvedKeybindingRule["command"], key: string): Resol
 }
 
 const KEYBINDINGS = [modRule("terminal.toggle", "j"), modRule("sidebar.toggle", "b")];
-// A non-mac platform keeps the chords below on Ctrl, which every test browser delivers.
 const SOURCE: ShortcutEditorSource = {
   keybindings: KEYBINDINGS,
   defaultKeybindings: KEYBINDINGS,
@@ -174,7 +173,6 @@ it("starts fresh when reopened while it is still closing, and frees the keys at 
   await userEvent.keyboard("{Control>}k{/Control}");
   await expect.element(page.getByRole("status")).toHaveTextContent("Ctrl+K is available.");
 
-  // Closing hands the keyboard back before the closing animation ends.
   await screen.rerender(<ShortcutRecorderDialog open={false} target={first} {...props} />);
   expect(resolveShortcutCommand(pressed, KEYBINDINGS, options)).toBe("terminal.toggle");
 
@@ -240,7 +238,6 @@ it("does not close a newer dialog when an earlier save finishes late", async () 
   await userEvent.keyboard("{Enter}");
   await vi.waitFor(() => expect(onApply).toHaveBeenCalledTimes(1));
 
-  // Escape closed it mid-save, and the user opened another row.
   await screen.rerender(<ShortcutRecorderDialog open={false} target={first} {...props} />);
   await screen.rerender(
     <ShortcutRecorderDialog open target={targetFor("sidebar.toggle")} {...props} />,
@@ -253,7 +250,6 @@ it("does not close a newer dialog when an earlier save finishes late", async () 
 });
 
 it("says which shortcut a reset takes back before doing it", async () => {
-  // Toggle sidebar picked up Toggle terminal's shipped Ctrl+J, leaving it unassigned.
   const unassigned = modRule("terminal.toggle", "unassigned");
   const moved: ShortcutEditorSource = {
     ...SOURCE,
@@ -281,7 +277,6 @@ it("says which shortcut a reset takes back before doing it", async () => {
 it("warns when the chord types a character on the user's keyboard", async () => {
   await renderRecorder("terminal.toggle");
 
-  // AltGr+Q types "@" on a German keyboard; the shortcut is recorded on the Q key.
   window.dispatchEvent(
     new KeyboardEvent("keydown", { key: "@", code: "KeyQ", ctrlKey: true, altKey: true }),
   );

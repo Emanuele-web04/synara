@@ -1,7 +1,3 @@
-// FILE: localFolderMentions.test.ts
-// Purpose: Cover the composer helpers that open and root the local-folder mention browser.
-// Layer: Web composer tests
-
 import { describe, expect, it } from "vitest";
 
 import {
@@ -33,7 +29,6 @@ describe("localFolderMentions", () => {
     expect(isLocalFolderMentionQuery("~/")).toBe(true);
     expect(isLocalFolderMentionQuery("~/Documents")).toBe(true);
     expect(isLocalFolderMentionQuery("~\\Documents")).toBe(true);
-    // Bare `~` is ambiguous (could be an alias or plugin name) - keep browser closed.
     expect(isLocalFolderMentionQuery("~")).toBe(false);
   });
 

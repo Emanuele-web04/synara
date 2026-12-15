@@ -1,8 +1,3 @@
-// FILE: theme.logic.test.ts
-// Purpose: Locks down Codex-style theme parsing, normalization, and CSS token derivation.
-// Layer: Web appearance domain tests
-// Exports: Vitest coverage for theme.logic.
-
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_THEME_STATE,
@@ -364,7 +359,6 @@ describe("buildThemeCssVariables", () => {
       expect(vercel.variables["--codex-base-surface"]).toBe(
         codex.variables["--codex-base-surface"],
       );
-      // Editing a slot must not change the user's system-mode or other-slot choices.
       expect(state.mode).toBe("system");
       expect(state.chromeThemes.dark).toEqual(DEFAULT_THEME_STATE.chromeThemes.dark);
     },
@@ -488,11 +482,9 @@ describe("window translucency", () => {
     expect(dark.variables["--app-sidebar-chip-surface"]).toBe(
       dark.variables["--app-window-background"],
     );
-    // Raised chrome is a denser pane of the elevated tone, tracking the coat's opacity.
     expect(dark.variables["--app-glass-raised-surface"]).toBe(
       "color-mix(in srgb, var(--popover) 46%, transparent)",
     );
-    // Overlays share that tint, and the body already paints the coat behind them.
     expect(dark.variables["--app-overlay-surface"]).toBe(
       dark.variables["--app-glass-raised-surface"],
     );
@@ -555,7 +547,6 @@ describe("window translucency", () => {
     expect(dark.translucencyScope).toBe("sidebar");
     expect(dark.variables["--app-window-background"]).toBe("transparent");
     expect(dark.variables["--app-glass-raised-surface"]).toBe("");
-    // Off whole-window glass, overlays take the composer's fill and carry the coat themselves.
     expect(dark.variables["--app-overlay-surface"]).toBe(
       "color-mix(in srgb, var(--popover) 55%, transparent)",
     );
@@ -586,7 +577,6 @@ describe("window translucency", () => {
     expect(legacy.translucency).toEqual(DEFAULT_THEME_STATE.translucency);
     expect(legacy.translucency.dark.blur).toBe(64);
 
-    // Missing scope uses the default while preserving explicit opacity and blur.
     expect(
       normalizeThemeState({ translucency: { dark: { opacity: 50, blur: 10 } } }).translucency.dark,
     ).toEqual({ opacity: 50, blur: 10, sidebarOnly: false });
@@ -597,12 +587,10 @@ describe("window translucency", () => {
       sidebarOnly: false,
     });
     expect(edited.translucency.dark).toEqual({ opacity: 100, blur: 1, sidebarOnly: false });
-    // A stored see-through window (no fill, no blur) is repaired to the floors on load.
     expect(
       normalizeThemeState({ translucency: { dark: { opacity: 0, blur: 0, sidebarOnly: false } } })
         .translucency.dark,
     ).toEqual({ opacity: 15, blur: 1, sidebarOnly: false });
-    // Clearing the blur returns to the vibrancy material.
     expect(setWindowTranslucency(edited, "dark", { blur: null }).translucency.dark.blur).toBeNull();
     expect(edited.translucency.light).toEqual(DEFAULT_THEME_STATE.translucency.light);
     expect(resetThemeVariant(edited, "dark").translucency.dark).toEqual(
@@ -611,7 +599,6 @@ describe("window translucency", () => {
   });
 });
 
-// Profiles publish both appearances, including custom accents and inactive packs.
 describe("resolveProfileThemeAccent", () => {
   it("resolves selected packs and custom hex accents independently of appearance", () => {
     const selected = setThemeCodeThemeId(DEFAULT_THEME_STATE, "dark", "linear");

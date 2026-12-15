@@ -299,7 +299,6 @@ describe("useProjectAgentSummaries store", () => {
       expect(members()).toEqual([coordinatorThreadId, memberThreadId]);
       expect(listSummaries).not.toHaveBeenCalled();
 
-      // An excluded row is not proof the thread left: a task assignment can keep it.
       useProjectAgentSummariesStore.getState().applyEvent({
         type: "thread-index-upserted",
         projectId: groupId,
@@ -357,7 +356,6 @@ describe("useProjectAgentSummaries store", () => {
             ?.memberThreadIds,
         ).toEqual([coordinatorThreadId, memberThreadId]);
       } finally {
-        // Run the debounced re-list here so its timer does not outlive this test.
         await vi.advanceTimersByTimeAsync(500);
         vi.useRealTimers();
       }

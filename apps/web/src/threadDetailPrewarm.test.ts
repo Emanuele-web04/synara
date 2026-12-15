@@ -1,7 +1,3 @@
-// FILE: threadDetailPrewarm.test.ts
-// Purpose: Verifies short-lived prewarming for fast thread-detail navigation.
-// Layer: Web subscription utility test
-
 import { ThreadId } from "@synara/contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createThreadDetailPrewarmController } from "./threadDetailPrewarm";
@@ -182,7 +178,6 @@ describe("thread detail prewarm", () => {
       releaseMs: 1000,
     });
 
-    // Hover intent still skips cold threads.
     controller.prewarmThreadDetail(first);
     expect(retain.retainedThreadIds).toEqual([]);
 

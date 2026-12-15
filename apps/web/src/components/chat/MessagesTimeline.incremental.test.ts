@@ -103,7 +103,6 @@ const planEntry = (id: string, createdAt: string, turnId: string): TimelineEntry
     updatedAt: createdAt,
   },
 });
-/** One settled turn: request, tool work, narration, final answer. */
 function settledTurn(index: number, seconds: number): TimelineEntry[] {
   const turnId = `turn-${index}`;
   return [
@@ -120,7 +119,6 @@ function settledTurn(index: number, seconds: number): TimelineEntry[] {
 }
 const settledThread = (turns: number): TimelineEntry[] =>
   Array.from({ length: turns }, (_, index) => settledTurn(index, index * 10)).flat();
-/** A live turn appended after `settledThread`: request, work, streaming answer. */
 const liveTail = (seconds: number, text = "partial"): TimelineEntry[] => [
   userEntry("live-u", isoAt(seconds), "turn-live"),
   workEntry("live-w", isoAt(seconds + 1), "Reading", { turnId: "turn-live" }),
@@ -551,7 +549,6 @@ describe("deriveMessagesTimelineRowsIncremental", () => {
     expect(test.flush([]).cache).toBeNull();
   });
 });
-// Deterministic churn: every flush must match the full derivation row for row.
 describe("deriveMessagesTimelineRowsIncremental under churn", () => {
   function mulberry32(seed: number) {
     let state = seed;
@@ -657,7 +654,6 @@ describe("deriveMessagesTimelineRowsIncremental under churn", () => {
   }
 });
 describe("deriveMessagesTimelineRowsIncremental steered turns", () => {
-  // A native steer is a user message inside the turn it steers.
   const steerEntry = (id: string, createdAt: string, turnId: string): TimelineEntry => {
     const entry = userEntry(id, createdAt, turnId);
     return isMessageEntry(entry)
@@ -694,7 +690,6 @@ describe("deriveMessagesTimelineRowsIncremental steered turns", () => {
     expect(second.rows).toEqual(first.rows);
   });
 
-  // Real steers are unbound; one saved before `startsNewTurn` existed has only its dispatch mode.
   const unboundSteers: Array<[string, Record<string, unknown>]> = [
     ["an unbound steer", { startsNewTurn: false, dispatchMode: "steer" }],
     ["a steer saved before startsNewTurn existed", { dispatchMode: "steer" }],

@@ -1,7 +1,3 @@
-// FILE: SyncKeyPairingPanel.browser.tsx
-// Purpose: Browser coverage for the two-device Sync-Key pairing presentation and retry states.
-// Layer: Browser UI test
-
 import "../../index.css";
 
 import type { SyncKeyPairingRequest } from "@synara/contracts";

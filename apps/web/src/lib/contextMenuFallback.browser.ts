@@ -64,7 +64,6 @@ describe("showContextMenuFallback submenus", () => {
     await page.getByText("Copy", { exact: true }).hover();
     await page.getByText("Archive", { exact: true }).hover();
     await page.getByText("Thread ID", { exact: true }).hover();
-    // Longer than the switch delay: the brush over "Archive" must not close it late.
     await new Promise((resolve) => window.setTimeout(resolve, 250));
     await page.getByText("Thread ID", { exact: true }).click();
 
@@ -74,7 +73,6 @@ describe("showContextMenuFallback submenus", () => {
   it("drives a submenu from the keyboard", async () => {
     const result = showContextMenuFallback(ITEMS, { x: 24, y: 24 });
 
-    // Down to "Copy", into its submenu, down to "Thread ID", select.
     await userEvent.keyboard("{ArrowDown}{ArrowDown}{ArrowRight}{ArrowDown}{Enter}");
 
     await expect(result).resolves.toBe("copy-thread-id");
@@ -155,7 +153,6 @@ describe("showContextMenuFallback submenus", () => {
     expect(page.getByRole("button", { name: "Paste" }).element().querySelector("kbd")).toBeNull();
     expect(page.getByRole("button", { name: "Archive" }).element().querySelector("kbd")).toBeNull();
 
-    // Pressing it does nothing in the menu; only a row picks.
     document.dispatchEvent(
       new KeyboardEvent("keydown", { key: "d", metaKey: true, ctrlKey: true }),
     );

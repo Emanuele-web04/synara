@@ -22,8 +22,6 @@ function Chat({ label }: { label: string }) {
   );
 }
 
-// Two surfaces with unrelated element structures around the slot, like the single chat
-// surface and the split view.
 function Harness({
   surface = "single",
   splitThreadId = "thread-a",
@@ -31,7 +29,6 @@ function Harness({
 }: {
   surface?: "single" | "split" | "parked";
   splitThreadId?: string;
-  // Suspends the split surface until it settles, like the route's lazy split surface.
   splitReady?: Promise<void>;
 }) {
   return (
@@ -203,7 +200,6 @@ describe("chat pane keep-alive", () => {
       const before = chat().dataset.mount;
       await screen.rerender(<Harness surface="split" splitThreadId="thread-b" />);
       await expect.element(page.getByText("split")).toBeInTheDocument();
-      // The released pane waits out its grace period, then is unmounted.
       await expect.poll(() => page.getByLabelText("chat").all().length).toBe(1);
       expect(chat().dataset.mount).not.toBe(before);
     } finally {

@@ -1,9 +1,3 @@
-// FILE: useHosts.test.tsx
-// Purpose: The mutations reach the right endpoint with the right arguments,
-//          ownership gates the ones the API would refuse, and a device revoke
-//          is account-wide.
-// Layer: Web remote-access feature tests.
-
 import type { AccountHost, EnvironmentId, NativeApi } from "@synara/contracts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";

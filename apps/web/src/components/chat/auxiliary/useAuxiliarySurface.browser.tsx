@@ -1,10 +1,3 @@
-// FILE: useAuxiliarySurface.browser.tsx
-// Purpose: Verifies the auxiliary dock-surface default for group chats — the
-//          Groups panel opens on a group's first visit (new group → coordinator
-//          chat), and a deliberate close is remembered across remounts (the
-//          reload case) without touching the Environment panel preference.
-// Layer: Chat UI browser tests
-
 import "~/index.css";
 
 import { ProjectId } from "@synara/contracts";

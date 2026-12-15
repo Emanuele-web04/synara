@@ -271,7 +271,6 @@ describe("subagent progress", () => {
     const entry = progress("p-1", "toolu_outer", "Outer worker", "Running Sleep 8", "turn-1");
     expect(isReasoningUpdateWorkEntry(entry)).toBe(false);
     expect(formatAgentActivityEntryTitle(entry)).toBe("Outer worker");
-    // Settled steps must not keep the present-tense "Running" prefix.
     expect(formatAgentActivityEntryPreview(entry)).toBe("Sleep 8");
   });
 
@@ -412,7 +411,6 @@ describe("unmapped provider events", () => {
     // Raw native type/label is the title instead of the generic "Activity".
     expect(formatAgentActivityEntryTitle(entry)).toBe("Item/agentMessage/completed");
     expect(formatAgentActivityEntryPreview(entry)).toBe("Finished the refactor");
-    // The unmapped fallback never hijacks explicit, working mappings.
     expect(isCodexActivityStatusWorkEntry(entry)).toBe(false);
     expect(isAgentActivityWorkEntry(entry)).toBe(false);
   });
@@ -425,8 +423,6 @@ describe("unmapped provider events", () => {
       nativeEventType: "done",
       tone: "info",
     });
-    // normalizeCompactToolLabel strips the trailing "done", which previously
-    // fell through to the generic "Activity" label.
     expect(formatAgentActivityEntryTitle(entry)).toBe("Done");
   });
 });

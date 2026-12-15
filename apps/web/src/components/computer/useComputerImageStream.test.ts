@@ -222,8 +222,6 @@ describe("useComputerImageStream disable path", () => {
     // The frame stays on the canvas: the tap or a re-subscribed stream paints
     // over it, so clearing would only blank the preview in between.
     expect(context.clearRect).not.toHaveBeenCalled();
-    // The stream's own dims reset with the subscription — the card latches the
-    // last decoded size itself so the held frame's aspect survives.
     expect(renderStream({ enabled: false, canvasRef }).dimensions).toBeNull();
   });
 });

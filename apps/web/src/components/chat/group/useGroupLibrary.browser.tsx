@@ -129,7 +129,6 @@ it.each(["mutation", "upload"])(
         operation === "mutation"
           ? await hook.result.current.mkdir("new-folder")
           : await hook.result.current.upload(undefined, new File(["hello"], "note.md"));
-      // The write committed; expose failed refresh without inviting another write.
       expect(result).toBe(true);
       await vi.waitFor(() => {
         expect(hook.result.current.busy).toBe(false);
@@ -172,7 +171,6 @@ it.each(["delete", "rename"] as const)(
     );
     try {
       await vi.waitFor(() => expect(hook.result.current.root).toBe("/library"));
-      // Only default-expanded folders load up front; open the ones a refresh must revisit.
       await hook.result.current.loadDirectory("one");
       await hook.result.current.loadDirectory("one/nested");
       await hook.result.current.loadDirectory("one-more");

@@ -64,7 +64,6 @@ it("opens controller settings instead of editing or resetting a remote computer'
       .element(page.getByRole("button", { name: "Reset all to defaults" }))
       .not.toBeInTheDocument();
     await expect.element(page.getByPlaceholder("Search shortcuts")).not.toBeInTheDocument();
-    // Back can reveal this persistent frame again after opening controller settings.
     await page.getByRole("button", { name: "Edit keybindings on this computer" }).click();
     expect(navigate).toHaveBeenCalledTimes(2);
   } finally {

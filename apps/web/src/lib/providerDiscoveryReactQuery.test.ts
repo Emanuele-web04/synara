@@ -1,8 +1,3 @@
-// FILE: providerDiscoveryReactQuery.test.ts
-// Purpose: Locks provider model discovery query semantics — admission, retry policy,
-//          stale-catalog preservation, and initial-vs-background pending (#103).
-// Layer: Web data fetching tests
-
 import type {
   NativeApi,
   ProviderListAgentsResult,

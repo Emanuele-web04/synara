@@ -165,7 +165,6 @@ describe("simulator attach first frame", () => {
     const context = document.querySelector("canvas")!.getContext("2d")!;
     expect(Array.from(context.getImageData(0, 0, 1, 1).data)).toEqual([34, 197, 94, 255]);
 
-    // The native helper primes once; an idle screen sends no later damage frames.
     useDeviceStateStore.getState().upsertThreadState(state(SLIM_2, 2, null));
     await expect.element(mounted.getByLabelText("iOS 27 Slim 2 screen")).toBeVisible();
     expect(Array.from(context.getImageData(0, 0, 1, 1).data)).toEqual([34, 197, 94, 255]);

@@ -386,7 +386,6 @@ describe("history lifetime (B17)", () => {
     expect(canvasHistoryFor("work-lifetime")).toBe(history);
     again();
     vi.advanceTimersByTime(CANVAS_HISTORY_GRACE_MS - 1);
-    // Reopened within the grace period (side pane → full layout): the same history.
     const reopened = holdCanvasHistory("work-lifetime");
     vi.advanceTimersByTime(CANVAS_HISTORY_GRACE_MS * 2);
     expect(canvasHistoryFor("work-lifetime")).toBe(history);

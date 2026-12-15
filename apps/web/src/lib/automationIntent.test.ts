@@ -1,8 +1,3 @@
-// FILE: automationIntent.test.ts
-// Purpose: Locks down chat-composer automation intent parsing.
-// Layer: Web lib test
-// Depends on: parseChatAutomationIntent and cadence formatting.
-
 import { DEFAULT_AUTOMATION_STOP_CONFIDENCE_THRESHOLD } from "@synara/contracts";
 import { describe, expect, it } from "vitest";
 

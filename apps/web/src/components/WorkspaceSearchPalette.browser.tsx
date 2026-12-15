@@ -1,9 +1,3 @@
-// FILE: WorkspaceSearchPalette.browser.tsx
-// Purpose: Browser regressions for the Cmd+P workspace search palette:
-//          result rows, status semantics (prompt/no-results/error outside the
-//          listbox), selection routing, and the open-time index prewarm.
-// Layer: Focused component integration tests
-
 import "../index.css";
 
 import type { NativeApi } from "@synara/contracts";
@@ -114,7 +108,6 @@ it("renders file and directory rows and routes clicks to the right handler", asy
         limit: 30,
       }),
     );
-    // Both rows are options inside the listbox, none of the status copy is.
     const options = document.querySelectorAll('[role="listbox"] [role="option"]');
     expect(options.length).toBe(2);
 

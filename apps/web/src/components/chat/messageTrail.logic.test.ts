@@ -100,7 +100,6 @@ describe("deriveMessageTrailItems", () => {
     const reply = messageEntry("a1", "assistant", "reply");
     const before = deriveMessageTrailItems([user, reply]);
 
-    // A streamed token rebuilds the array; a work row does not show in the trail.
     expect(deriveMessageTrailItems([user, reply, workEntry("w1")])).toBe(before);
 
     const grown = deriveMessageTrailItems([user, messageEntry("a1", "assistant", "reply grew")]);
@@ -193,7 +192,7 @@ describe("createActiveTrailStore", () => {
     store.set({
       currentId: MessageId.makeUnsafe("u1"),
       visibleIds: [MessageId.makeUnsafe("u1"), MessageId.makeUnsafe("u2")],
-    }); // duplicate snapshot — no notification
+    });
     expect(store.get()).toEqual({
       currentId: MessageId.makeUnsafe("u1"),
       visibleIds: [MessageId.makeUnsafe("u1"), MessageId.makeUnsafe("u2")],

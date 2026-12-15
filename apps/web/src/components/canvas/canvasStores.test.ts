@@ -52,7 +52,6 @@ it("keeps the frame outline for writes only and holds every kind per layer", () 
   expect(layers().get("button")).toMatchObject({ kind: "edit", at: NOW + 1_000 });
   expect(layers().get("title")).toMatchObject({ kind: "read" });
   expect(layers().get(FRAME_ACTIVITY_KEY)).toMatchObject({ kind: "read" });
-  // Events from older servers carry no kind: they are writes on the whole frame.
   store().record(activity({ frameIds: ["detail"] }));
   expect(store().frames[canvasActivityKey("work", "page")]?.detail).toBeDefined();
   expect(
@@ -84,9 +83,7 @@ it("asks for the canvas pane beside the chat once per work and turn, never for a
     surfaced = next.surfaced;
     return next.request;
   };
-  // A read shows nothing.
   expect(step(activity({ kind: "read" }))).toBeNull();
-  // The first write of the turn asks for the pane on that work and page.
   expect(step(activity({ kind: "write" }))).toEqual({
     threadId: agent,
     workId: "work",
@@ -96,10 +93,8 @@ it("asks for the canvas pane beside the chat once per work and turn, never for a
   // closed stays closed.
   expect(step(activity({ kind: "edit", pageId: "page2" }))).toBeNull();
   expect(step(activity({ kind: "delete" }))).toBeNull();
-  // Another work of the same turn, and another chat, ask for theirs.
   expect(step(activity({ workId: "work2" }))).toMatchObject({ workId: "work2" });
   expect(step(activity({ threadId: other }))).toMatchObject({ threadId: other });
-  // The turn's end starts the count again for that chat only.
   expect(step(activity({ ended: true }))).toBeNull();
   expect(step(activity({ kind: "edit" }))).toMatchObject({ threadId: agent, workId: "work" });
   expect(step(activity({ threadId: other }))).toBeNull();

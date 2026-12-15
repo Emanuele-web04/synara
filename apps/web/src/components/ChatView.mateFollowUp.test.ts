@@ -47,7 +47,6 @@ describe("resolveComposerSendDispatchMode", () => {
     expect(
       send({ mateFollowUpMode: "queue", isQueuedTurn: true, requestedDispatchMode: "queue" }),
     ).toBe("queue");
-    // The queued row's own Steer action stays an explicit choice.
     expect(
       send({
         mateFollowUpMode: "queue",

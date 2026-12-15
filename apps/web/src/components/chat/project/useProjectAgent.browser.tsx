@@ -1,11 +1,3 @@
-// FILE: useProjectAgent.browser.tsx
-// Purpose: Covers the project-agent hook's stream handling — config-upserted
-//          derives `configured` and loads the lists on the first configure,
-//          refreshes only the thread index on later config/task events, and a
-//          second instance's unmount does not unsubscribe the first.
-// Layer: Chat UI hook browser tests
-// Depends on: useProjectAgent plus a stubbed nativeApi.
-
 import "~/index.css";
 
 import {
@@ -237,7 +229,6 @@ describe("useProjectAgent", () => {
       expect(harness.api.projectAgent.listActivity).toHaveBeenCalledOnce();
       expect(harness.api.projectAgent.listDocuments).toHaveBeenCalledOnce();
     });
-    // The transition load doubles as the second getOverview.
     expect(harness.api.projectAgent.getOverview).toHaveBeenCalledTimes(2);
   });
 

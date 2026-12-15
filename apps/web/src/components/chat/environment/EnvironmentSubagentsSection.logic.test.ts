@@ -1,10 +1,3 @@
-// FILE: EnvironmentSubagentsSection.logic.test.ts
-// Purpose: Locks the Environment panel subagent roster to full-history listing (settled
-// rows survive), live-first ordering, task usage joined by Task tool_use_id, and the
-// row meta/elapsed presentation.
-// Layer: Environment panel tests
-// Depends on: deriveEnvironmentSubagentRoster
-
 import { EventId, TurnId, type OrchestrationThreadActivity } from "@synara/contracts";
 import { describe, expect, it } from "vitest";
 
@@ -114,7 +107,6 @@ describe("deriveEnvironmentSubagentRoster", () => {
       ],
     });
 
-    // Live rows in spawn order; settled rows most recently settled first.
     for (const item of [...roster.active, ...roster.previous]) {
       expect(item.accentColor).toBeTypeOf("string");
       expect(item.accentColor).not.toBe("");

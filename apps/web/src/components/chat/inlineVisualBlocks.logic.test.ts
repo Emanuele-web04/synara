@@ -68,7 +68,6 @@ describe("barDomains", () => {
       { min: 0, max: 270 },
     ]);
 
-    // Plain bars stay comparable however far apart they are.
     const plain = barDomains([{ value: 1 }, { value: 1000 }]);
     expect(plain[0]).toEqual({ min: 0, max: 1000 });
   });

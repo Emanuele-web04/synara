@@ -116,7 +116,6 @@ it("records fixed action categories without reading private RPC fields", () => {
     expect(activity).toBe("chat.send");
     recordRendererActivity(activity!, "started");
     expect(rendererRpcActivity("arbitrary private method", params)).toBeUndefined();
-    // Project-import lookups carry pasted IDs and paths; only the category is recorded.
     for (const method of [
       ORCHESTRATION_WS_METHODS.listProjectImportThreads,
       ORCHESTRATION_WS_METHODS.findProjectImportSessions,

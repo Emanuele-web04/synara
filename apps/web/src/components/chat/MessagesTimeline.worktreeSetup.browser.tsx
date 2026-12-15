@@ -1,7 +1,3 @@
-// FILE: MessagesTimeline.worktreeSetup.browser.tsx
-// Purpose: Browser regression for the transient worktree-setup step card lifecycle.
-// Layer: Vitest browser tests
-
 import "../../index.css";
 
 import { MessageId } from "@synara/contracts";
@@ -182,7 +178,6 @@ describe("MessagesTimeline worktree setup card", () => {
       expect(setupRow()?.textContent).toContain("Creating branch");
       expect(setupRow()?.querySelector(".shimmer")?.classList).not.toContain("shimmer-once");
       expect(setupRow()?.querySelector(".shimmer")?.getAnimations()[0]?.startTime).toBe(0);
-      // The generic working shimmer stays suppressed while the card is open.
       expect(workingRow()).toBeNull();
 
       document.querySelector<HTMLButtonElement>('[data-testid="advance-step"]')?.click();

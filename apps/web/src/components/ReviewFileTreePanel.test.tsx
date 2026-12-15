@@ -1,9 +1,3 @@
-// FILE: ReviewFileTreePanel.test.tsx
-// Purpose: Guards the compact review file-tree panel: it renders the filter
-//          input, the nested/compressed changed files, and coherent empty and
-//          loading states.
-// Layer: Component rendering tests
-
 import type { FileDiffMetadata } from "@pierre/diffs/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";

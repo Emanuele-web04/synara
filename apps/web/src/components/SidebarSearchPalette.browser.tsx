@@ -244,7 +244,6 @@ it("shows only unique matching metadata so a space match is not buried behind pr
   await input.fill("Dashboard");
   const result = page.getByRole("option", { name: /Fix login flow/ });
   await expect.element(result).toHaveTextContent("Project match");
-  // One occurrence in the compact header, one highlighted match explanation.
   expect(result.element().textContent?.match(/Dashboard/g)).toHaveLength(2);
   await expect.element(result).not.toHaveTextContent(thread.spaceName);
   await input.fill("  cLiEnT   work  ");
@@ -492,7 +491,6 @@ describe("SidebarSearchPalette chat import", () => {
     await expect.element(page.getByText("/code/synara/apps/web")).toBeVisible();
     await expect.element(page.getByText("subfolder")).toBeVisible();
     await expect.element(page.getByText("synara (new project)")).toBeVisible();
-    // A single possible account offers no choice.
     expect(page.getByRole("button", { name: /^Continues with/ }).elements()).toHaveLength(0);
     await userEvent.keyboard("{Enter}");
 
@@ -559,7 +557,6 @@ describe("SidebarSearchPalette chat import", () => {
     await page.getByRole("button", { name: "Continues with Claude Code", exact: true }).click();
     await page.getByRole("menuitemradio", { name: "Claude Code · Work" }).click();
     await expect.element(page.getByRole("button", { name: "Continues with Work" })).toBeVisible();
-    // The account it was found in, and its store, stay shown.
     await expect.element(page.getByText("~/.claude", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: /Import chat/ }).click();
 

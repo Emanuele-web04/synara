@@ -2,7 +2,6 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-/** Each `<IconButton …>` opening tag in a source text (braces balanced, `=>` skipped). */
 function iconButtonTags(source: string): string[] {
   const tags: string[] = [];
   for (const match of source.matchAll(/<IconButton\b/g)) {

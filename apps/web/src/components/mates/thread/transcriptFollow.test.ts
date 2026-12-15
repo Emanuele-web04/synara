@@ -22,7 +22,6 @@ describe("transcript follow-tail", () => {
   it("follows from the start and pins while content grows at the end", () => {
     let state: FollowState = afterScroll(initialFollow, end());
     expect(state.following).toBe(true);
-    // A reply grows the list by 300 px; the view is still where it was.
     expect(shouldPin(state, at(1500, 2300))).toBe(true);
     state = afterScroll(state, end(2300));
     expect(state.following).toBe(true);
@@ -32,7 +31,6 @@ describe("transcript follow-tail", () => {
     let state = afterScroll(initialFollow, end());
     state = afterScroll(state, at(1200));
     expect(state.following).toBe(false);
-    // Work, a typing row, a card or a pending approval grows the list: still detached.
     expect(shouldPin(state, at(1200, 2600))).toBe(false);
     state = afterScroll(state, at(1200, 2600));
     expect(state.following).toBe(false);

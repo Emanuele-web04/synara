@@ -1,9 +1,3 @@
-// FILE: hotPathCompiler.ts
-// Purpose: Shared React Compiler bailout guard for the chat hot-path test files.
-// Layer: Web test helper
-// Depends on: reactCompiler.ts (same plugin the Vite build uses) and
-//             compilerEventCache.ts (CI replays events for unchanged bytes).
-
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -17,9 +11,6 @@ export interface HotPathModule {
   // Exact multiset of bailout reasons that are deliberate and reviewed. Anything
   // else — including a second copy of an allowed reason — fails the test.
   readonly allowedBailoutReasons: readonly string[];
-  // Pure logic modules contain no component or hook for the compiler to emit a
-  // CompileSuccess for; they stay listed so a future hook/component that bails
-  // is caught. Defaults to true.
   readonly requiresCompileSuccess?: boolean;
 }
 
@@ -31,7 +22,6 @@ export interface HotPathModule {
  */
 const COMPILE_TIMEOUT_MS = 240_000;
 
-/** Registers one bailout check per module, resolving paths from `directory`. */
 export function describeHotPathCompilation(
   directory: string,
   modules: readonly HotPathModule[],

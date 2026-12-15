@@ -15,7 +15,6 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-router")>()),
   useNavigate: () => navigate,
 }));
-// The host offers the canvas library; access alone decides.
 vi.mock("~/wsNativeApi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("~/wsNativeApi")>()),
   readWsServerCapabilities: () => ["canvas.library"],
@@ -46,7 +45,6 @@ import { CanvasEventBridge } from "./useCanvasLibrary";
 
 type Access = "granted" | "locked" | "pending";
 
-/** A host config as `server.getConfig` answers it; "pending" leaves the config unloaded. */
 function clientFor(access: Access) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, enabled: false } },
@@ -92,7 +90,6 @@ describe("design canvas without Synara Pro", () => {
         .element(page.getByText("Synara Design is part of Synara Alto (Pro)"))
         .toBeVisible();
       expect(document.querySelector("[data-canvas-pro-locked]")).toBeTruthy();
-      // Nothing of the canvas mounts or asks the host for data.
       expect(library).not.toHaveBeenCalled();
       expect(native.canvas.list).not.toHaveBeenCalled();
       await userEvent.click(page.getByRole("button", { name: "Upgrade to Alto (Pro)" }));
@@ -200,7 +197,6 @@ describe("design canvas without Synara Pro", () => {
   });
 });
 
-/** Stands in for the library or a work: records whether the gate mounted it. */
 function Library({ render: renderLibrary }: { render: () => ReactNode }) {
   return <>{renderLibrary()}</>;
 }

@@ -184,7 +184,6 @@ describe("parseGitHubInboxSearch", () => {
   });
 
   it("reads links from the pull request page", () => {
-    // The old sidebar forced involvement=all&state=open on every visit.
     expect(parseGitHubInboxSearch({ involvement: "all", state: "open" })).toEqual({
       state: "open",
     });

@@ -1,8 +1,3 @@
-// FILE: providerUpdates.test.ts
-// Purpose: Covers provider-update filtering shared by notifications and settings.
-// Layer: Web utility tests
-// Exports: Vitest suites for providerUpdates.ts
-
 import type { ProviderKind, ServerProviderStatus, ServerSettings } from "@synara/contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -421,7 +416,6 @@ describe("shouldPromptProviderUpdate", () => {
   it("does not prompt when the latest version is unknowable", () => {
     expect(isProviderLatestVersionKnowable(selfManaged)).toBe(false);
     expect(shouldPromptProviderUpdate(selfManaged)).toBe(false);
-    // The update itself stays reachable as a manual action.
     expect(shouldOfferProviderUpdateAction(selfManaged)).toBe(true);
   });
 

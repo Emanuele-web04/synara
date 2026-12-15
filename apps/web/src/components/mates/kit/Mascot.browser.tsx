@@ -27,7 +27,6 @@ function pauseAt(mate: HTMLElement, progress: number) {
   face.setCurrentTime(time < 0 ? time + loop * Math.ceil(-time / loop) : time);
 }
 
-/** The stops of holobot.css's keyframes called `name`, as offsets from 0 to 1. */
 function keyframeOffsets(name: string): number[] {
   for (const sheet of document.styleSheets) {
     for (const rule of sheet.cssRules) {
@@ -76,7 +75,6 @@ describe("MateMascot", () => {
     const [nearAhead, farAhead] = [middle(near!), middle(far!)];
     pauseAt(mate, 0.25);
     expect(near!.getTotalLength()).toBeCloseTo(0);
-    // Down and to the left over the round head: the eye nearer its middle travels further.
     const [nearDot, farDot] = [middle(near!), middle(far!)];
     expect(nearDot.x).toBeLessThan(nearAhead.x);
     expect(nearDot.y).toBeGreaterThan(nearAhead.y);

@@ -162,7 +162,6 @@ describe("useChatComposerCommands Tab on a composer prediction", () => {
   });
 
   it("leaves an open menu in charge of Tab", () => {
-    // Menu selection locks itself for one frame.
     vi.stubGlobal("window", { requestAnimationFrame: vi.fn() });
     const harness = setup({ menuOpen: true });
 

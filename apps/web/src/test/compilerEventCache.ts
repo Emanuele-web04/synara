@@ -1,10 +1,3 @@
-// FILE: compilerEventCache.ts
-// Purpose: Memoize the React Compiler events the hot-path guard asserts on, so
-//          CI compiles a guarded module only when its bytes or the compiler
-//          toolchain changed (.github/CI.md, "Hot-path compiler event cache").
-// Layer: Web test helper
-// Depends on: compiler-cache-key.ts (the transform cache's toolchain fingerprint).
-
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { createRequire } from "node:module";
@@ -14,13 +7,10 @@ import { fileURLToPath } from "node:url";
 import { compilerCacheFingerprint } from "../../scripts/compiler-cache-key";
 import type { CompilerEvent } from "./reactCompiler";
 
-// Bump when the entry layout or the recorded projection changes.
 const FORMAT = "synara-hot-path-compiler-events-v1";
 const webRoot = fileURLToPath(new URL("../../", import.meta.url));
 const repositoryRoot = path.resolve(webRoot, "../..");
 
-// The compile options live in reactCompiler.ts and the guard in
-// hotPathCompiler.ts; editing either invalidates every entry.
 const HARNESS_FILES = [
   "src/test/compilerEventCache.ts",
   "src/test/hotPathCompiler.ts",
@@ -28,7 +18,6 @@ const HARNESS_FILES = [
 ];
 const COMPILER_PACKAGES = ["babel-plugin-react-compiler", "@babel/core"];
 
-/** Directory for entries, or undefined when the cache is off (the default outside CI). */
 export function compilerEventCacheDirectory(
   env: NodeJS.ProcessEnv = process.env,
 ): string | undefined {
@@ -50,12 +39,6 @@ function packageManifest(entry: string, name: string): { version?: unknown } {
   }
 }
 
-/**
- * Every input of a compile other than the module itself: the transform cache's
- * fingerprint (Node version, normalized lockfile, patches, compiler plugin and
- * Vite config), this harness, and the installed compiler packages' versions
- * and entry bytes, which also cover a node_modules that drifted from the lockfile.
- */
 export function compilerToolchainFingerprint(
   resolvePackage: (name: string) => string = createRequire(path.join(webRoot, "package.json"))
     .resolve,
@@ -104,7 +87,6 @@ export function recordCompilerEvents(events: readonly CompilerEvent[]): Compiler
       event.detail === undefined
         ? undefined
         : { reason: event.detail?.reason, description: event.detail?.description },
-    // Kept only to explain a PipelineError when the guard fails.
     data:
       event.kind === "PipelineError" && event.data !== undefined ? String(event.data) : undefined,
   }));
@@ -139,7 +121,6 @@ function readEntry(entryPath: string, key: string): CompilerEvent[] | undefined 
 }
 
 function writeEntry(entryPath: string, key: string, events: CompilerEvent[]): void {
-  // Rename is atomic within a directory, so a reader sees no entry or a whole one.
   const temporaryPath = `${entryPath}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
   try {
     fs.mkdirSync(path.dirname(entryPath), { recursive: true });

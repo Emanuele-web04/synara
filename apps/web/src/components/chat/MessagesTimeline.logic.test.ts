@@ -882,7 +882,6 @@ describe("deriveTurnDiffSummaryIndex", () => {
 
     expect(otherThread).not.toBe(firstThread);
     expect(otherThread.byAssistantMessageId).not.toBe(firstThread.byAssistantMessageId);
-    // Each thread keeps its own entry, so returning to one reuses what it built.
     expect(firstThreadAgain).toBe(firstThread);
   });
 
@@ -1371,7 +1370,6 @@ describe("deriveMessagesTimelineRows", () => {
     ).not.toBe(true);
   });
 
-  // Launch turn, then two responses woken by background subagents finishing.
   const wokenResponseEntries = (options: { lastStreaming: boolean }): TimelineEntry[] => [
     userEntry("u1", "2026-01-01T00:00:00Z"),
     assistantEntry("plan", "2026-01-01T00:00:01Z", { turnId: "t1", text: "Launching" }),
@@ -1416,7 +1414,6 @@ describe("deriveMessagesTimelineRows", () => {
       "work:done-2",
       "work:check-2",
     ]);
-    // The completion line is gone: the woken turn's header says what woke it.
     expect(rows.some((row) => row.kind === "work")).toBe(false);
     expect(messageRow(rows, "launched")?.turnHeader?.resumedBy).toBeNull();
     expect(messageRow(rows, "report-1")?.turnHeader?.resumedBy).toEqual([
@@ -1425,18 +1422,13 @@ describe("deriveMessagesTimelineRows", () => {
     expect(formatTurnHeaderLabel(messageRow(rows, "report-2")!.turnHeader!)).toBe(
       "Resumed: “Second” finished · 3.0s",
     );
-    // A woken response's clock starts when the subagent finished, not when the
-    // previous reply did.
     expect(messageRow(rows, "report-1")?.durationStart).toBe("2026-01-01T00:01:00Z");
 
-    // A reply the background tasks carried on ends only once, on its last answer.
     expect(messageRow(rows, "launched")?.assistantResponseContinues).toBe(true);
     expect(messageRow(rows, "report-1")?.assistantResponseContinues).toBe(true);
     expect(messageRow(rows, "report-2")?.assistantResponseContinues).toBeUndefined();
-    // Each response still owns its terminal answer (turn header, changed files).
     expect(messageRow(rows, "launched")?.showAssistantCopyButton).toBe(true);
     expect(messageRow(rows, "report-2")?.showAssistantCopyButton).toBe(true);
-    // Copy takes the whole reply from its last answer.
     expect(messageRow(rows, "report-2")?.assistantReplyCopyText).toBe(
       "Launched 2 subagents.\n\nReport 1\n\nReport 2",
     );
@@ -1476,7 +1468,6 @@ describe("deriveMessagesTimelineRows", () => {
       expect(header?.kind === "working-header" && header.resumedBy).toEqual([
         { description: "Second", outcome: "finished" },
       ]);
-      // It sits right after the previous turn, where the completion line was.
       const previous = rows[headerIndex - 1];
       expect(previous?.kind === "message" && previous.message.id).toBe("report-1");
       expect(rows.some((row) => row.kind === "work" && row.id === "entry-done-2")).toBe(false);
@@ -1803,7 +1794,6 @@ describe("deriveMessagesTimelineRows", () => {
       "work:w2",
     ]);
     expect(terminal!.inlineWorkEntries).toBeUndefined();
-    // Timed from the user message, not from the last intermediate narration.
     expect(terminal!.turnHeader?.elapsed).toBe("6.0s");
     expect(rows.some((row) => row.kind === "work")).toBe(false);
   });
@@ -1879,7 +1869,6 @@ describe("deriveMessagesTimelineRows", () => {
       "narration:seg-msg",
       "work:w2",
     ]);
-    // The segmented message folds once and keeps its original reference.
     const narration = terminal!.collapsedTurnItems!.find(
       (item) => item.kind === "narration" && item.id === "seg-msg",
     );
@@ -1954,7 +1943,6 @@ describe("deriveMessagesTimelineRows", () => {
   });
 
   it("times a request-less subagent run from its turn, not from its single message", () => {
-    // A subagent child thread has no user message: the message clock spans 1ms.
     const rows = deriveMessagesTimelineRows({
       ...baseInput,
       timelineEntries: [
@@ -1981,7 +1969,6 @@ describe("deriveMessagesTimelineRows", () => {
   });
 
   it("times a stopped turn to its interruption and marks it stopped", () => {
-    // The preamble settles 5.8s in; the user stops the turn 16s in.
     const rows = deriveMessagesTimelineRows({
       ...baseInput,
       timelineEntries: [
@@ -2110,7 +2097,6 @@ describe("deriveMessagesTimelineRows", () => {
       }),
     });
 
-    // The stop line closes the turn after everything it showed.
     expect(rows.map((row) => row.kind)).toEqual(["message", "work", "inline-visual"]);
     expect(rows[1]).not.toHaveProperty("turnEndMarker");
     expect(rows[2]).toMatchObject({
@@ -2155,7 +2141,6 @@ describe("deriveMessagesTimelineRows", () => {
             startedAt: "2026-01-01T00:00:00.100Z",
             completedAt: "2026-01-01T00:00:04Z",
           }),
-          // The provider opens the woken turn only when it replies, in a burst.
           makeSummary({
             turnId: "t2",
             startedAt: "2026-01-01T00:01:02.900Z",
@@ -2698,8 +2683,6 @@ describe("deriveMessagesTimelineRows", () => {
   });
 
   it("folds a settled turn while background subagents are still running", () => {
-    // SYN-143: an idle parent with live background subagents used to stay
-    // half-folded, leaving a "Used N tools" summary above its answer.
     const rows = deriveMessagesTimelineRows({
       ...baseInput,
       activeTurnId: TurnId.makeUnsafe("t1"),
@@ -2988,7 +2971,6 @@ describe("deriveMessagesTimelineRows", () => {
 
     expect(rows.map((row) => row.kind)).toEqual(["message", "inline-visual", "message"]);
     expect(rows[1]).toMatchObject({ kind: "inline-visual", visual: visualPayload });
-    // Narration and work on both sides of the visual still fold into the header.
     expect(collapsedSignature(messageRow(rows, "a1")!)).toEqual([
       "work:w1",
       "narration:a0",
@@ -3030,7 +3012,6 @@ describe("deriveMessagesTimelineRows", () => {
     ];
     const rows = deriveMessagesTimelineRows({ ...baseInput, timelineEntries: settled });
 
-    // Chronology holds: each turn's visuals, then its answer, then the next request.
     expect(rows.map((row) => (row.kind === "message" ? String(row.message.id) : row.id))).toEqual([
       "u1",
       "entry-chart",
@@ -3054,13 +3035,10 @@ describe("deriveMessagesTimelineRows", () => {
     expect(messageRow(rows, "a1")).toMatchObject({ turnHeaderRowId: "entry-chart" });
     expect(visualRow("trend").turnHeaderSource?.message.id).toBe(MessageId.makeUnsafe("a2"));
     expect(messageRow(rows, "a2")).toMatchObject({ turnHeaderRowId: "entry-trend" });
-    // Tool details stay in the header's disclosure.
     expect(collapsedSignature(messageRow(rows, "a1")!)).toEqual(["work:w1", "narration:a0"]);
-    // A text-only turn keeps its header on its answer.
     expect(messageRow(rows, "a3")!.turnHeaderRowId).toBeUndefined();
     expect(messageRow(rows, "a3")!.turnHeader?.elapsed).toBeTruthy();
     expect(collapsedSignature(messageRow(rows, "a3")!)).toEqual(["work:w3"]);
-    // Find opens folded narration on the row that renders the disclosure.
     expect(resolveThreadFindJumpTarget(rows, { messageId: MessageId.makeUnsafe("a0") })).toEqual({
       rowIndex: rows.indexOf(visualRow("chart")),
       visibleMessageId: MessageId.makeUnsafe("a1"),
@@ -3123,7 +3101,6 @@ describe("deriveMessagesTimelineRows", () => {
     const rows = deriveMessagesTimelineRows({ ...baseInput, timelineEntries: entries });
 
     expect(rows.find((row) => row.kind === "inline-visual")).toBeUndefined();
-    // The answer keeps its own turn header, as a text-only turn does.
     expect(messageRow(rows, "a1")!.turnHeaderRowId).toBeUndefined();
     expect(messageRow(rows, "a1")!.turnHeader?.elapsed).toBeTruthy();
     expect(collectInlineVisuals(entries).get(visualId)?.title).toBe("placed");
@@ -3626,7 +3603,6 @@ describe("findLiveToolCallTarget", () => {
     expect(
       target([groupRow("g1", [tool("w1"), failed, tool("w3", running)]), workingRow]),
     ).toMatchObject({ chunkId: "w3", entry: "w3", tone: "running" });
-    // A failure older than the newest finished call no longer speaks.
     expect(target([groupRow("g1", [failed, tool("w3")]), workingRow])).toBeNull();
   });
 
@@ -3799,10 +3775,7 @@ describe("live tail claim", () => {
   it("is the working row's claim, only while the indicator reads Thinking", () => {
     const rows = [messageRowOf("u1", "user"), claimingWorkingRow];
     expect(resolveLiveTailClaim(rows, true)).toBe(claim);
-    // Loading, startup, delivery checks and waiting labels claim nothing: the
-    // run renders settled in history.
     expect(resolveLiveTailClaim(rows, false)).toBeNull();
-    // No working row (turn over, or worktree setup replacing it): nothing is live.
     expect(resolveLiveTailClaim([messageRowOf("u1", "user")], true)).toBeNull();
     expect(resolveLiveTailClaim([claimingWorkingRow, messageRowOf("u1", "user")], true)).toBeNull();
   });
@@ -3905,8 +3878,6 @@ describe("live tail claim", () => {
   });
 
   it("keeps a derivation for every thread whose detail is still held", () => {
-    // The caches follow the input arrays, so nothing is dropped by a fixed
-    // capacity and nothing outlives the thread detail that owns those arrays.
     const threads = Array.from({ length: 12 }, (_, index) => {
       const messages: ChatMessage[] = [
         {

@@ -344,7 +344,6 @@ describe("computerPreviewFloatWidthPx", () => {
   });
 
   it("shrinks so a tall frame still fits the viewport height", () => {
-    // Portrait content at 8:16: 384 of height budget buys only 192 of width.
     expect(
       computerPreviewFloatWidthPx({
         caps: compact,
@@ -369,12 +368,10 @@ describe("computerPreviewCardFitWidth", () => {
   };
 
   it("docked: fills the slot width budget at the footprint cap", () => {
-    // 432 - 32 margin = 400 basis; height budget 480 * 1.6 = 768 → cap wins.
     expect(computerPreviewCardFitWidth({ ...base, floating: false })).toBe(400);
   });
 
   it("docked: narrows for tall content instead of overflowing the slot", () => {
-    // Portrait phone aspect: height budget 480 * 0.5 = 240 < width basis.
     expect(computerPreviewCardFitWidth({ ...base, floating: false, frameAspect: 0.5 })).toBe(240);
   });
 

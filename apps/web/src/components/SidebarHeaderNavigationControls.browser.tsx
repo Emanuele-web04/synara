@@ -399,7 +399,6 @@ function centerX(element: Element): number {
   return left + width / 2;
 }
 
-// Drive the shell strip and route header with the same rail geometry as the app.
 function DesktopGutterShell({
   children = (
     <RouteSurfaceHeader windowControlsGutter>

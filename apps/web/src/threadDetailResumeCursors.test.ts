@@ -1,7 +1,3 @@
-// FILE: threadDetailResumeCursors.test.ts
-// Purpose: Verifies resume-cursor bookkeeping behind delta-capable thread resubscribes.
-// Layer: Web subscription utility test
-
 import { ThreadId } from "@synara/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import {

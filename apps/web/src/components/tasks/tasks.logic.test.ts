@@ -258,7 +258,6 @@ describe("summarizeTaskList", () => {
 });
 
 describe("due dates", () => {
-  // Sunday, September 27, 2026 (local time).
   const now = new Date(2026, 8, 27, 15, 30);
 
   it("resolves presets to local calendar days", () => {
@@ -333,14 +332,12 @@ describe("saved task text", () => {
       title: "New title",
       notes: "Use the staging key",
     });
-    // Same title and notes, but another to-do: nothing carries over.
     expect(withSavedTaskText(other, saved)).toBe(other);
     expect(pruneSavedTaskText(saved, other)).toBeNull();
   });
 
   it("keeps an edit until the to-do's copy shows it, whatever else changes", () => {
     const saved = recordSavedTaskText(null, { id: card.id, title: "New title" });
-    // Another field changed first: the unsaved title stays.
     expect(pruneSavedTaskText(saved, { ...card, notes: "From another window" })).toEqual(saved);
     expect(pruneSavedTaskText(saved, { ...card, title: "New title" })).toBeNull();
   });

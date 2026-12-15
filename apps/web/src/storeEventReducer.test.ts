@@ -1,6 +1,3 @@
-// FILE: storeEventReducer.test.ts
-// Purpose: Exercises orchestration domain-event reduction and batching.
-
 import {
   ApprovalRequestId,
   CheckpointRef,
@@ -722,7 +719,6 @@ describe("store event reducer", () => {
       }),
     );
 
-    // A session update for the turn that is already running does not bind it.
     const stillFirstTurn = applyOrchestrationEvents(initial, [
       turnStartRequested,
       runningSession(firstTurn, "2026-02-27T00:01:06.000Z"),
@@ -974,7 +970,6 @@ describe("store event reducer", () => {
     );
     expect(threadsOf(linked)[0]?.messages[0]?.turnId).toBe(turnId);
 
-    // Two unanswered requests are ambiguous; the snapshot links them later.
     const ambiguous = applyOrchestrationEvents(
       makeState(
         makeThread({
@@ -1157,7 +1152,6 @@ describe("store event reducer", () => {
         ]);
         expect(message?.textSegments?.map((segment) => segment.sequence)).toEqual([10, 20, 40]);
         expect(message?.textSegments?.at(-1)?.endedAt).toBe("2026-02-27T00:01:33.000Z");
-        // Whatever renders the segments must render the whole final text.
         expect(message?.textSegments?.map((segment) => segment.text).join("")).toBe(message?.text);
       }
     });
@@ -1940,7 +1934,6 @@ describe("store event reducer", () => {
     );
     expect(backgrounded.sidebarThreadSummaryById[threadId]?.pendingBackgroundWorkCount).toBe(1);
 
-    // The live stream path pins sidebar summaries unless the event can change them.
     const settled = applyOrchestrationEventsHotPath(backgrounded, [
       activityEvent(
         makeActivity({

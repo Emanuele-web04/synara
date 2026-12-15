@@ -845,7 +845,6 @@ describe("createDeferredPersistStorage", () => {
       partialize,
     });
 
-    // Rapid set()s must not serialize: neither partialize nor the base write runs.
     storage.setItem("key", { state: { value: 1 }, version: 2 });
     storage.setItem("key", { state: { value: 2 }, version: 2 });
     storage.setItem("key", { state: { value: 3 }, version: 2 });
@@ -854,7 +853,6 @@ describe("createDeferredPersistStorage", () => {
 
     storage.flush();
 
-    // Serialization happens exactly once, over the latest captured state.
     expect(partialize).toHaveBeenCalledTimes(1);
     expect(partialize).toHaveBeenCalledWith({ value: 3 });
     expect(base.setItem).toHaveBeenCalledTimes(1);
@@ -877,7 +875,6 @@ describe("createDeferredPersistStorage", () => {
     storage.setItem("key", { state: fullState, version: 5 });
     storage.flush();
 
-    // Identical to createJSONStorage(setItem)(name, JSON.stringify({ state: partialize(s), version })).
     expect(base.setItem).toHaveBeenCalledWith(
       "key",
       JSON.stringify({ state: { a: 7 }, version: 5 }),

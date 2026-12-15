@@ -113,7 +113,6 @@ describe("kanbanDispatch failure preserves the prompt", () => {
     useComposerDraftStore.getState().setPrompt(threadId, prompt);
     nativeApiMocks.dispatchCommand.mockImplementation(async (...args: unknown[]) => {
       const [command] = args;
-      // The goal command is accepted, then the provider fails the turn.
       if (commandType(command) === "thread.turn.start") {
         throw new Error("provider exploded");
       }
@@ -131,7 +130,6 @@ describe("kanbanDispatch failure preserves the prompt", () => {
     expect(result.kind).toBe("error");
     const draft = useComposerDraftStore.getState().draftsByThreadId[threadId];
     expect(draft?.prompt).toBe(prompt);
-    // Visible: the board derives the draft/unsent-prompt card from this snapshot.
     expect(buildKanbanComposerDraftSnapshot(draft ?? null)?.prompt).toBe(prompt);
   });
 });
@@ -150,8 +148,6 @@ describe("kanbanDispatch board-vs-chat turn guard", () => {
     useComposerDraftStore.getState().setPrompt(threadId, prompt);
     const thread = { id: threadId, projectId } as unknown as SidebarThreadSummary;
 
-    // Simulate the chat send holding the dispatch guard: it arms the watchdog
-    // marker and claims dispatch ownership for the turn-start RPC window.
     markPendingTurnDispatch(threadId);
     let releaseChat!: () => void;
     const chatSend = runComposerSendOnce(
@@ -176,7 +172,6 @@ describe("kanbanDispatch board-vs-chat turn guard", () => {
           ([command]) => commandType(command) === "thread.turn.start",
         ),
       ).toHaveLength(0);
-      // The prompt is untouched so the chat send still owns it.
       expect(useComposerDraftStore.getState().draftsByThreadId[threadId]?.prompt).toBe(prompt);
     } finally {
       clearPendingTurnDispatch(threadId);
@@ -260,7 +255,6 @@ describe("kanbanDispatch board-vs-chat turn guard", () => {
       waiterDone = true;
       return settled;
     });
-    // Still gated while the board dispatch is on the wire.
     await new Promise((resolve) => setTimeout(resolve, 60));
     expect(waiterDone).toBe(false);
 
@@ -321,7 +315,6 @@ describe("kanbanDispatch board-vs-chat turn guard", () => {
     // The turn may not have streamed yet; the watchdog stays armed until the
     // stream ack or the age cap, mirroring the composer-send path.
     expect(hasPendingTurnDispatch(threadId)).toBe(true);
-    // Exclusion ended when the turn RPC settled: a later drop is a follow-up.
     clearPendingTurnDispatch(threadId);
   });
 });

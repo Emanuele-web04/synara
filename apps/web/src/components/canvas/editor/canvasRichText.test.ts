@@ -24,7 +24,6 @@ describe("savedTextRuns", () => {
       ],
       breaks: true,
     });
-    // A block that keeps whitespace keeps all of it.
     expect(savedTextRuns(runs, false).runs.map((run) => run.text)).toEqual([
       "\n  Build  ",
       "fast\n",

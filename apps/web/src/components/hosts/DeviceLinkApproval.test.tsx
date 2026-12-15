@@ -1,9 +1,3 @@
-// FILE: DeviceLinkApproval.test.tsx
-// Purpose: The code field normalizes what the user types before it reaches
-//          state, and renders the code in the mono face.
-// Layer: Component rendering tests
-// Depends on: DeviceCodeField and React server rendering.
-
 import type { ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -30,7 +24,6 @@ afterEach(() => {
   capturedInputProps.length = 0;
 });
 
-/** Renders the field and returns the props it gave the input. */
 function renderField(value: string, disabled = false): ComponentProps<"input"> {
   renderToStaticMarkup(
     <DeviceCodeField

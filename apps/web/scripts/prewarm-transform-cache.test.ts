@@ -27,7 +27,6 @@ it("writes the entry a browser test's compile writes, at the same key", async ()
     "}",
   ].join("\n");
 
-  // The browser lane: the plugin wrapped as react-compiler-vite.ts wraps it.
   const plugin = (await createReactCompilerPlugin()) as unknown as {
     readonly name: string;
     configResolved(config: unknown): void;

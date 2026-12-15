@@ -384,7 +384,6 @@ $$
     expect(markup).toContain(
       '<p>Retry:\n<span class="chat-markdown-image-row"><img src="https://example.com/a.png" alt="a" loading="lazy"/>\n<img src="https://example.com/b.png" alt="b" loading="lazy"/></span>After.</p>',
     );
-    // Image-only paragraphs already stand alone and keep their inline flow.
     expect(markup).toContain(
       '<p><img src="https://example.com/solo.png" alt="solo" loading="lazy"/> <img src="https://example.com/pair.png" alt="pair" loading="lazy"/></p>',
     );
@@ -469,9 +468,6 @@ $$
   });
 
   it("renders a table whose delimiter row is missing cells", () => {
-    // Models regularly emit a delimiter row with fewer cells than the header;
-    // GFM rejects the whole block on the mismatch and the table degrades into
-    // one run-on paragraph of pipes. The repair pass pads the delimiter row.
     const markup = renderMarkdown(
       [
         "Studio vs. normal mode:",
@@ -606,8 +602,6 @@ describe("ChatMarkdown user variant", () => {
   });
 
   it("keeps Object.prototype member names as literal inline code", () => {
-    // `inlineCodeFilePath` strips wrapping quotes, so the quoted forms reach the icon
-    // tables as the bare keys `constructor` / `__proto__`.
     for (const token of ["constructor", "__proto__", '"constructor"', '"__proto__"']) {
       const markup = renderMarkdown(`what if a key is \`${token}\``, { variant: "user" });
 
@@ -667,10 +661,8 @@ it("shares a settled parse only between opted-in renders with the same parse inp
 
 it("keeps previews, huge messages and streaming text out of the shared parse cache", () => {
   const before = getSharedParseCacheSizeForTests();
-  // Not opted in: file previews, PR bodies and dialogs change or can be huge.
   renderWithQueryClient(<ChatMarkdown text={"# Preview\n\nbody v1"} cwd="/repo" parseHtml />);
   renderWithQueryClient(<ChatMarkdown text={"# Preview\n\nbody v2"} cwd="/repo" />);
-  // Opted in, but one entry may not outweigh the rest of the cache.
   renderWithQueryClient(
     <ChatMarkdown text={`huge ${"word ".repeat(40_000)}`} cwd="/repo" shareParse />,
   );
@@ -873,7 +865,6 @@ describe("ChatMarkdown streaming block split", () => {
     (_name, text) => {
       const { streaming, complete } = renderStreamingAndComplete(text);
       expect(streaming).toBe(complete);
-      // A find query exposes every text node's source offset in the markup.
       const found = renderStreamingAndComplete(text, { findQuery: "e" });
       expect(found.streaming).toBe(found.complete);
       expect(found.streaming).toContain("data-chat-find-start");

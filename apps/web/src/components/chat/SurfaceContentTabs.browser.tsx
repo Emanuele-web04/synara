@@ -18,7 +18,6 @@ const TITLES = [
 const initialViewport = { width: window.innerWidth, height: window.innerHeight };
 
 beforeEach(async () => {
-  // Keep desktop strip fixtures and their click targets inside the browser viewport.
   await page.viewport(1280, 800);
 });
 

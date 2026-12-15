@@ -321,7 +321,6 @@ describe("edit-and-resend after a turn fails before output", () => {
     const loaded = normalizeThreadFromReadModel(JSON.parse(JSON.stringify(incoming)), undefined);
     expect(loaded.latestTurn?.pendingMessageId).toBe(promptId);
     expect(editTarget(loaded)).toMatchObject({ editable: true, removedTurnIds: [turnId] });
-    // An equivalent snapshot keeps the turn's identity; a dropped link does not.
     const replay = normalizeThreadFromReadModel(JSON.parse(JSON.stringify(incoming)), loaded);
     expect(replay.latestTurn).toBe(loaded.latestTurn);
   });

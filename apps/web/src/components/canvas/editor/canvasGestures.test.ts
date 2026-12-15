@@ -64,7 +64,6 @@ describe("canvasGestureHidesChrome", () => {
 
   it("keeps it for a click: a press hides it only once it has become a drag", () => {
     expect(canvasGestureHidesChrome({ type: "press", dragging: false }, 0)).toBe(false);
-    // A press that moved but did not drag (a read-only canvas, say) still shows it.
     expect(canvasGestureHidesChrome({ type: "press", dragging: false }, 40)).toBe(false);
     expect(canvasGestureHidesChrome({ type: "press", dragging: true }, 6)).toBe(true);
   });

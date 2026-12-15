@@ -1,7 +1,3 @@
-// FILE: EditorWorkspaceView.browser.tsx
-// Purpose: Preserve explicit Markdown view choices across editor navigation.
-// Layer: Component browser regressions
-
 import "../index.css";
 import { page } from "vitest/browser";
 import { expect, it, vi } from "vitest";
@@ -64,7 +60,6 @@ it.each(["light", "dark"] as const)(
       await expect.element(source()).not.toBeInTheDocument();
       await screen.rerender(view());
       await expect.element(source()).toHaveAttribute("aria-checked", "true");
-      // Files / Diff / Search are published to the fixed rail while the view is mounted.
       await expect.poll(railLabels).toContain("Hide files sidebar");
       railItem("Search files").onSelect();
       await page.getByPlaceholder("Search files...").fill("settings");

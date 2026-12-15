@@ -52,7 +52,6 @@ function makeBuffer(): PreSnapshotThreadEventBuffer<OrchestrationEvent> {
   return createPreSnapshotThreadEventBuffer();
 }
 
-/** Every field set to a non-empty value. */
 function populate(registry: ThreadSubscriptionRegistry, threadId: ThreadId) {
   const values = {
     pendingEvents: makeBuffer(),
@@ -401,7 +400,6 @@ describe("ThreadSubscriptionRegistry", () => {
         subscriptionGeneration: 1,
         nextProjectionReconcileAt: 1,
       });
-      // begin always seeds the buffer, generation and clock, so the entry stays.
       expect(registry.size).toBe(1);
     });
   });

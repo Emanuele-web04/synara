@@ -230,7 +230,6 @@ describe("evaluateRecordedShortcut", () => {
       status: "problem",
       message: "⌘C is reserved for Copy. Try another.",
     });
-    // The same letters stay free with another modifier added.
     expect(
       record(source, "terminal.toggle", shortcut("c", { modKey: true, shiftKey: true })).recording
         .status,
@@ -369,8 +368,6 @@ describe("evaluateRecordedShortcut", () => {
     const source = sourceWith(SHIPPED.filter((entry) => entry.command !== "diff.toggle"));
     const row = rowFor(source, "diff.toggle");
 
-    // diff.toggle ships as "not while a terminal is focused"; terminal.split owns Mod+D
-    // only while one is.
     const recording = evaluateRecordedShortcut({
       source,
       row,

@@ -14,7 +14,6 @@ const waitForFrames = () =>
 
 describe("transcript follow after switching threads", () => {
   it("follows an idle destination after leaving a detached transcript", async () => {
-    // Detached nodes have no layout, so model an overflowing viewport directly.
     const node = document.createElement("div");
     Object.defineProperties(node, {
       scrollHeight: { value: 1_000 },
@@ -90,7 +89,6 @@ describe("transcript follow after switching threads", () => {
           await waitForFrames();
           expect(scrollToEnd).not.toHaveBeenCalled();
         }
-        // Detach again so the return trip starts from a detached reader too.
         controls!.onTranscriptNavigate();
         await screen.rerender(<Harness threadId={threadId} />);
       }
@@ -208,7 +206,6 @@ describe("transcript follow after switching threads", () => {
 });
 
 function createOverflowingList() {
-  // Detached nodes have no layout, so model an overflowing viewport directly.
   const node = document.createElement("div");
   Object.defineProperties(node, {
     scrollHeight: { value: 1_000 },
@@ -228,7 +225,6 @@ describe("transcript detach on reader gestures", () => {
   it("commits the detached follow state before an already queued frame runs", async () => {
     const listRef = createOverflowingList();
     let controls: ReturnType<typeof useChatTranscriptScroll> | undefined;
-    // Stands in for the list, which reads `followLiveOutput` from its last committed render.
     const committedFollow = { current: true };
     function List({ followLiveOutput }: { followLiveOutput: boolean }) {
       useLayoutEffect(() => {
@@ -304,8 +300,6 @@ describe("transcript detach on reader gestures", () => {
 });
 
 describe("transcript follow when the composer changes height", () => {
-  // A composer prediction's ghost rows grow and shrink the composer like a multi-line draft;
-  // the transcript's bottom inset follows that height.
   it("keeps a reader at the end as it grows and leaves a reader who scrolled up in place", async () => {
     const node = document.createElement("div");
     node.style.cssText = "height: 200px; overflow: auto";
@@ -332,7 +326,6 @@ describe("transcript follow when the composer changes height", () => {
       });
       return null;
     }
-    // The timeline pads its content by the inset in the same commit that changes it.
     const setInset = async (insetPx: number) => {
       content.style.paddingBottom = `${insetPx}px`;
       await screen.rerender(<Harness insetPx={insetPx} />);

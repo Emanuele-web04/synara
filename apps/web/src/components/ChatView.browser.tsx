@@ -159,13 +159,6 @@ import "./ChatView";
 const THREAD_ID = "thread-browser-test" as ThreadId;
 const OTHER_THREAD_ID = "thread-browser-test-other" as ThreadId;
 
-// Each call to the snapshot factory gets a fresh, monotonically increasing sequence.
-// The step (1_000_000) is far larger than any single test can bridge: in-test
-// increments come only from `recordProjectCreateCommand`, `addThreadToSnapshot`, and
-// the per-test snapshot-sync helpers, each +1 per call and bounded by waitFor-driven
-// helper invocations (hundreds at most). So a late in-flight shell snapshot from a
-// previous test is always strictly below the next test's base sequence and is ignored
-// by `isStaleSnapshot`.
 let snapshotSequenceFactory = 0;
 function nextSnapshotSequence(): number {
   snapshotSequenceFactory += 1_000_000;
@@ -391,7 +384,6 @@ function createSnapshotForTargetUser(options: {
   targetText: string;
   targetAttachmentCount?: number;
   sessionStatus?: OrchestrationSessionStatus;
-  // The selection stored on the thread, which a started chat's composer shows.
   modelSelection?: OrchestrationReadModel["threads"][number]["modelSelection"];
 }): OrchestrationReadModel {
   const messages: Array<OrchestrationReadModel["threads"][number]["messages"][number]> = [];
@@ -643,7 +635,6 @@ function findThreadDetailFromFixtureSnapshot(
   return fixture.snapshot.threads.find((entry) => entry.id === threadId) ?? null;
 }
 
-/** The rows of the open fallback context menu. */
 function contextMenuRows() {
   return Array.from(
     document.querySelectorAll<HTMLButtonElement>('[data-slot="context-menu-popup"] button'),
@@ -842,7 +833,6 @@ function withStudioProject(snapshot: OrchestrationReadModel): OrchestrationReadM
   };
 }
 
-// Shared configured-coordinator fixture for recovery and hub composer tests.
 function createCoordinatorOverview(
   projectId: ProjectId,
   coordinatorThreadId: ThreadId,
@@ -1362,7 +1352,6 @@ function resolveWsRpc(body: WsRequestEnvelope["body"]): unknown {
     return fixture.snapshot;
   }
   if (tag === WS_METHODS.filesystemBrowse) {
-    // The project dialog now browses typed paths. These fixtures have no matching folders.
     return { parentPath: "/repo", entries: [] } satisfies FilesystemBrowseResult;
   }
   if (tag === ORCHESTRATION_WS_METHODS.dispatchCommand) {
@@ -1430,7 +1419,6 @@ function resolveWsRpc(body: WsRequestEnvelope["body"]): unknown {
   if (tag === WS_METHODS.todoList) {
     return { todos: [] };
   }
-  // The Code review badge shares the inbox list; keep its background read contract-valid.
   if (tag === WS_METHODS.githubInboxList) {
     return {
       viewer: null,
@@ -1733,7 +1721,6 @@ const worker = setupWorker(
         }
         return;
       }
-      // A slow initial discovery request stays pending without emitting updates or retries.
       if (method === WS_METHODS.projectAgentListSummaries && fixture.projectAgentSummariesPending) {
         return;
       }
@@ -1852,7 +1839,6 @@ async function waitForLayout(): Promise<void> {
   await nextFrame();
 }
 
-// Fixture subagents are titled "Subagent …" or "<nickname> task"; neither may reach the sidebar.
 function sidebarSubagentRows(): HTMLElement[] {
   return [...document.querySelectorAll<HTMLElement>("[data-thread-item]")].filter((row) =>
     /Subagent|Atlas|Nova/.test(row.textContent ?? ""),
@@ -1902,7 +1888,6 @@ function isTranscriptContentVisible(scrollContainer: HTMLElement): boolean {
   return Number.parseFloat(wrapper.style.opacity || "1") > 0;
 }
 
-/** The list's fixed fallback for finishing its initial end scroll (see @legendapp/list patch). */
 const LIST_INITIAL_SCROLL_FALLBACK_MS = 100;
 
 /**
@@ -1913,7 +1898,6 @@ const LIST_INITIAL_SCROLL_FALLBACK_MS = 100;
 function holdTimersWithDelay(delayMs: number): { heldCount: () => number; flush: () => void } {
   const nativeSetTimeout = window.setTimeout;
   const pending: Array<() => void> = [];
-  // Synthetic ids stay far from live browser timer ids, so a clearTimeout of one is a no-op.
   let nextId = 1_000_000_000;
   window.setTimeout = ((handler: TimerHandler, timeout?: number, ...args: unknown[]) => {
     if (timeout !== delayMs) {
@@ -2440,7 +2424,6 @@ async function mountChatView(options: {
   onRender?: ProfilerOnRenderCallback;
   strictMode?: boolean;
   probe?: React.ReactNode;
-  /** Draws the thread route as this instead (a chat embedded elsewhere, like a mate's). */
   routeComponent?: () => React.ReactNode;
 }): Promise<MountedChatView> {
   fixture = buildFixture(options.snapshot);
@@ -2538,7 +2521,6 @@ async function mountChatView(options: {
   };
 }
 
-// Applies a thread update as a new server snapshot, like the server projecting an event.
 function createActiveThreadSync(initial: OrchestrationReadModel) {
   let current = initial;
   return {
@@ -2562,7 +2544,6 @@ function createActiveThreadSync(initial: OrchestrationReadModel) {
   };
 }
 
-// Types a slash-automation prompt into the composer and sends it, clearing earlier requests.
 async function submitAutomationPrompt(prompt: string) {
   useComposerDraftStore.getState().setPrompt(THREAD_ID, prompt);
   const composerEditor = await waitForComposerEditor();
@@ -2944,8 +2925,6 @@ describe("ChatView transcript geometry (full app)", () => {
           },
         ],
       };
-      // This case exercises the editor's quota UI, so mount that surface and
-      // let the existing chat fixture wait for its lazy route and composer.
       if (editor) await import("./EditorWorkspaceView");
       const mounted = await mountChatView({
         viewport: { ...DEFAULT_VIEWPORT, width: 1_400 },
@@ -3122,7 +3101,6 @@ describe("ChatView transcript geometry (full app)", () => {
         await first.cleanup();
       }
 
-      // Reopening starts a fresh connection while the server still owns the failed turn.
       resetRetainedThreadDetailSubscriptionsForTests();
       await resetWsNativeApiForTest();
       wsRequests.length = 0;
@@ -3154,7 +3132,6 @@ describe("ChatView transcript geometry (full app)", () => {
           .element()
           .dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
         await page.getByRole("button", { name: "Continue task", exact: true }).click();
-        // Exercise a second click before the first dispatch settles.
         (
           page
             .getByRole("button", { name: "Continue task", exact: true })
@@ -3170,7 +3147,6 @@ describe("ChatView transcript geometry (full app)", () => {
           expect(resumes).toHaveLength(1);
           expect(resumes[0]?.command).toMatchObject({ threadId: THREAD_ID });
         });
-        // The continuation goes to the provider only: no chat message is sent.
         expect(
           wsRequests.some(
             (request) =>
@@ -3230,7 +3206,6 @@ describe("ChatView transcript geometry (full app)", () => {
       await vi.waitFor(() => {
         expect(dispatchedTypes().filter((type) => type === "thread.turn.resume")).toHaveLength(1);
       });
-      // The click carries the consent a resent message needs for its computer access.
       expect(
         wsRequests.find(
           (request) =>
@@ -3239,7 +3214,6 @@ describe("ChatView transcript geometry (full app)", () => {
             (request.command as { type?: string }).type === "thread.turn.resume",
         ),
       ).toMatchObject({ command: { computerControlGeneration: expect.any(Number) } });
-      // Resume adds no chat message: nothing is sent as a user turn.
       expect(dispatchedTypes()).not.toContain("thread.turn.start");
     } finally {
       releaseSend();
@@ -3408,7 +3382,6 @@ describe("ChatView transcript geometry (full app)", () => {
         const viewportBounds = viewport.getBoundingClientRect();
         expect(beforeTop).toBeGreaterThan(viewportBounds.top);
         expect(beforeTop).toBeLessThan(viewportBounds.bottom);
-        // Exercise both sidebar activation paths without repeating the scroll cases.
         if (scrollTakeover) {
           row.click();
         } else {
@@ -3778,7 +3751,6 @@ describe("ChatView transcript geometry (full app)", () => {
             expect(openedExternally).toEqual([url]);
           }
         });
-        // Nothing lands in the side chat's own dock, which no surface renders.
         expect(pullRequestNumbers(sidechatId)).toEqual([]);
       } finally {
         if (previousNativeApi) {
@@ -3801,7 +3773,6 @@ describe("ChatView transcript geometry (full app)", () => {
       await new Promise((resolve) => setTimeout(resolve, 500));
       expect(document.querySelector("[data-feature-tour]")).toBeNull();
       await page.getByTestId("composer-editor").click();
-      // The app tour lives under Settings › General › Getting started.
       await mounted.router.navigate({ to: "/settings", search: { section: "general" } });
       await page.getByRole("button", { name: "Replay tour" }).click();
       await expect
@@ -4392,7 +4363,6 @@ describe("ChatView transcript geometry (full app)", () => {
       expect(escape.defaultPrevented).toBe(true);
       await expectMainFocus();
       expect(useRightDockStore.getState().dockStateByThreadId[THREAD_ID]!.open).toBe(false);
-      // Removing the tab must not force another fork of the source conversation.
       useRightDockStore.getState().closePane(THREAD_ID, livePane.id);
       dispatchConfiguredShortcut(mainEditor, { key: "s", altKey: true });
       await vi.waitFor(() => {
@@ -4510,12 +4480,10 @@ describe("ChatView transcript geometry (full app)", () => {
       await page.getByRole("button", { name: "Toggle thread sidebar", exact: true }).click();
       const rail = page.getByRole("navigation", { name: "Primary" });
       await expect.element(rail.getByRole("button", { name: "Home", exact: true })).toBeVisible();
-      // Customize has no shell slot to anchor to on phones; it opens beside the sheet's rail.
       await rail.getByRole("button", { name: "More", exact: true }).click();
       await page.getByRole("menuitem", { name: "Customize…", exact: true }).click();
       await expect.element(page.getByRole("button", { name: "Done", exact: true })).toBeVisible();
       await page.getByRole("button", { name: "Done", exact: true }).click();
-      // Settings remains available from the account menu while using the local-only mode.
       await rail.getByRole("button", { name: "Sign in", exact: true }).click();
       await page.getByRole("menuitem", { name: /^Settings\b/ }).click();
       await expect.poll(() => mounted.router.state.location.pathname).toBe("/settings");
@@ -4872,7 +4840,6 @@ describe("ChatView transcript geometry (full app)", () => {
         "Remote destination Space header missing",
       );
       header.querySelector<HTMLButtonElement>('button[aria-label="Add project"]')!.click();
-      // The dialog focuses the name field on the next frame, which closes an open picker.
       await expect.element(page.getByRole("textbox", { name: "Project name" })).toHaveFocus();
       await page.getByRole("button", { name: "Project computer: This computer" }).click();
       await page.getByRole("menuitem", { name: /Remote test computer/ }).click();
@@ -4887,7 +4854,6 @@ describe("ChatView transcript geometry (full app)", () => {
         ),
       );
 
-      // Closing the fresh remote draft must not hide an explicitly assigned empty project.
       updateWorkspaceSession(hostId, {
         summary: { state: "open", path: "/", projects, threads: [] },
       });
@@ -5141,7 +5107,6 @@ describe("ChatView transcript geometry (full app)", () => {
         const autoAdvance = navigation === "auto-advance";
         for (const id of autoAdvance ? [1, 2] : [1, 2, 3]) {
           await page.getByRole("button", { name: new RegExp(`Choice ${id}`) }).click();
-          // Single-choice answers advance themselves; another Next click races the timer.
           if (id < 3 && !autoAdvance)
             await page.getByRole("button", { name: "Next question", exact: true }).first().click();
         }
@@ -5272,8 +5237,6 @@ describe("ChatView transcript geometry (full app)", () => {
       }
     };
 
-    // Run the full measured path once per case first: a mount alone leaves the
-    // live-activity path cold, and the first near-cap sample was the slowest.
     for (const benchmarkCase of cases) await measure(benchmarkCase);
 
     // Pair each short run with a near-cap run. One noisy profiler sample on a
@@ -5351,8 +5314,6 @@ describe("ChatView transcript geometry (full app)", () => {
         if (command.type !== "thread.user-input.respond") {
           throw new Error("Unexpected command in the cancellation fixture.");
         }
-        // Both a provider-confirmed cancellation and an invalidated callback
-        // settle durably. Acceptance alone is not settlement.
         fixture.snapshot = {
           ...fixture.snapshot,
           snapshotSequence: fixture.snapshot.snapshotSequence + 1,
@@ -5523,8 +5484,6 @@ describe("ChatView transcript geometry (full app)", () => {
       );
 
       await page.getByRole("button", { name: "Hide question" }).click();
-      // The card leaves the composer overlay, but the request stays pending and the
-      // picked answer stays in the composer draft.
       await expect
         .element(page.getByRole("button", { name: "Hide question" }))
         .not.toBeInTheDocument();
@@ -5600,7 +5559,6 @@ describe("ChatView transcript geometry (full app)", () => {
         targetMessageId: MessageId.makeUnsafe("msg-handoff-destination"),
         targetText: "Fix the flaky reconnect test",
       }),
-      // Models the server's reaction to a dispatched command.
       respond?: (
         command: Parameters<
           NonNullable<typeof window.nativeApi>["orchestration"]["dispatchCommand"]
@@ -5735,7 +5693,6 @@ describe("ChatView transcript geometry (full app)", () => {
           useComposerDraftStore.getState().setModelSelection(THREAD_ID, { provider, model });
           await expect.element(note).toBeVisible();
           if (sessionStatus === "ready") {
-            // Use the actionable control after resizing and changing the model again.
             await send.click();
           } else {
             document
@@ -5798,7 +5755,6 @@ describe("ChatView transcript geometry (full app)", () => {
         await vi.waitFor(() =>
           expect(fixture.snapshot.threads[0]?.modelSelection.provider).toBe("claudeAgent"),
         );
-        // Same thread: no new thread, and the route stays put.
         expect(mounted.commands.some((command) => command.type === "thread.handoff.create")).toBe(
           false,
         );
@@ -5942,7 +5898,6 @@ describe("ChatView transcript geometry (full app)", () => {
     }
 
     it("hands the thread off before sending when the composer picks another provider", async () => {
-      // The target takes a while to start; the message must show meanwhile.
       const mounted = await mountWithCapturedCommands(
         undefined,
         respondToHandoff("completed"),
@@ -6007,7 +5962,6 @@ describe("ChatView transcript geometry (full app)", () => {
             divider.compareDocumentPosition(userMessage) & Node.DOCUMENT_POSITION_FOLLOWING,
           ).toBeTruthy();
         });
-        // The message only goes out once the target is up, and to the target.
         expect(turnStartIndex).toBeGreaterThan(handoffIndex);
         expect(mounted.commands[turnStartIndex]).toMatchObject({
           threadId: THREAD_ID,
@@ -6022,8 +5976,6 @@ describe("ChatView transcript geometry (full app)", () => {
     });
 
     async function checkContinueHandoff(handoffDisabled: boolean) {
-      // A Codex turn that hit a provider error, continued on Claude from its
-      // banner ("Change model", then "Continue task").
       const base = createSnapshotForTargetUser({
         targetMessageId: MessageId.makeUnsafe("handoff-continue-user"),
         targetText: "Review the requested pull requests",
@@ -6128,7 +6080,6 @@ describe("ChatView transcript geometry (full app)", () => {
             command.modelSelection?.provider === "claudeAgent",
         );
         expect(mounted.commands[handoffIndex]).toMatchObject({ providerHandoff: true });
-        // The resume runs on the provider the handoff switched to, adding no message.
         const resumeIndex = mounted.commands.findIndex(
           (command) => command.type === "thread.turn.resume",
         );
@@ -6253,7 +6204,6 @@ describe("ChatView transcript geometry (full app)", () => {
           provider: "codex",
           model: "gpt-5.5",
         });
-        // The composer trigger shows the model without its family prefix ("5.5").
         await vi.waitFor(() =>
           expect(
             document.querySelector<HTMLButtonElement>(
@@ -6298,7 +6248,6 @@ describe("ChatView transcript geometry (full app)", () => {
         expect(mounted.commands.some((command) => command.type === "thread.turn.start")).toBe(
           false,
         );
-        // The send rolled back: the message left the transcript for the composer.
         await vi.waitFor(() =>
           expect(composerEditor.textContent ?? "").toContain("Review the reconnect fix"),
         );
@@ -6321,7 +6270,6 @@ describe("ChatView transcript geometry (full app)", () => {
         await expect
           .element(notice)
           .toHaveTextContent(/Codex still has background tasks running in this thread/);
-        // The notice replaces the raw refusal; the message waits in the composer.
         expect(document.body.textContent ?? "").not.toContain("could not start");
         expect(mounted.commands.some((command) => command.type === "thread.turn.start")).toBe(
           false,
@@ -6397,7 +6345,6 @@ describe("ChatView transcript geometry (full app)", () => {
         configureFixture: withClaudeReady,
       });
       try {
-        // A transcript boundary of its own, naming both models, not a work row.
         const divider = await vi.waitFor(() => {
           const element = document.querySelector<HTMLElement>(
             '[data-provider-handoff-divider="true"]',
@@ -6408,7 +6355,6 @@ describe("ChatView transcript geometry (full app)", () => {
         expect(divider.textContent).toContain("Context handoff");
         expect(divider.textContent).toContain("GPT-5.5");
         expect(divider.textContent).toContain("Claude Sonnet 4.6");
-        // Effort and fast mode read like the composer's model trigger.
         expect(divider.textContent).toContain("High");
         expect(divider.textContent).toContain("Medium");
         expect(divider.querySelector('[aria-label="Fast mode"]')).not.toBeNull();
@@ -6416,7 +6362,6 @@ describe("ChatView transcript geometry (full app)", () => {
         await expect.element(page.getByText("Transferred context", { exact: true })).toBeVisible();
         const context = document.querySelector('[data-provider-handoff-context="true"]');
         expect(context?.textContent).toContain("Fix the flaky reconnect test");
-        // The transcript before the handoff stays in place.
         await expect.element(page.getByText("assistant filler 21")).toBeInTheDocument();
       } finally {
         await mounted.cleanup();
@@ -6539,8 +6484,6 @@ describe("ChatView transcript geometry (full app)", () => {
     }
   });
 
-  // Other widths are covered by the resize test below, which checks that the
-  // collapsed row keeps the same height across the whole viewport matrix.
   it.each([TEXT_VIEWPORT_MATRIX[0]])(
     "[geometry:linux] clamps long user messages to twelve rendered lines at the $name viewport",
     async (viewport) => {
@@ -6607,7 +6550,6 @@ describe("ChatView transcript geometry (full app)", () => {
       const narrowest = byMeasuredWidth[0]!;
       const widest = byMeasuredWidth.at(-1)!;
       expect(narrowest.timelineWidthMeasuredPx).toBeLessThan(widest.timelineWidthMeasuredPx);
-      // Both widths exceed the 12-line limit, so the collapsed row stays the same height.
       expect(
         Math.abs(narrowest.measuredRowHeightPx - widest.measuredRowHeightPx),
       ).toBeLessThanOrEqual(8);
@@ -6902,7 +6844,6 @@ describe("ChatView transcript geometry (full app)", () => {
       await vi.waitFor(() =>
         expect(getScrollContainerDistanceFromBottom(scrollContainer)).toBeLessThanOrEqual(4),
       );
-      // Layout, not a reader gesture, moves the following transcript to the top.
       scrollContainer.scrollTop = 0;
       scrollContainer.dispatchEvent(new Event("scroll"));
       await waitForTranscriptLayoutToSettle(scrollContainer);
@@ -7026,11 +6967,8 @@ describe("ChatView transcript geometry (full app)", () => {
         },
         { timeout: 8_000, interval: 16 },
       );
-      // Let the send's anchor slide finish before leaving.
       await new Promise<void>((resolve) => window.setTimeout(resolve, 600));
 
-      // Leave and come back: the thread's detail stays cached, so the whole
-      // transcript is present in the very first render of the remounted list.
       await mounted.router.navigate({
         to: "/$threadId",
         params: { threadId: OTHER_THREAD_ID },
@@ -7181,9 +7119,6 @@ describe("ChatView transcript geometry (full app)", () => {
     }
   });
 
-  // How the transcript gets there — one motion, no bouncing — is covered by
-  // "moves a sent message to its anchor once…"; this guards the outcome: a send
-  // from far up the transcript ends pinned at the live edge with focus kept.
   it("re-sticks to the bottom after sending an optimistic user message", async () => {
     const restoreNativeApi = installDeterministicSendNativeApi();
     const mounted = await mountChatView({
@@ -7263,7 +7198,6 @@ describe("ChatView transcript geometry (full app)", () => {
           () => document.querySelector<HTMLElement>("[data-chat-scroll-container='true']"),
           "Unable to find message scroll container.",
         );
-        // Sending must return to the live edge even if the reader was looking at history.
         scrollContainer.scrollTop = 0;
         scrollContainer.dispatchEvent(new Event("scroll"));
         await waitForLayout();
@@ -7421,8 +7355,6 @@ describe("ChatView transcript geometry (full app)", () => {
         }
         return row.getBoundingClientRect().top - scrollContainer.getBoundingClientRect().top;
       };
-      // The anchored message keeps the same top gap a chat's first message gets:
-      // the scroll container's own top padding.
       const expectedTopGapPx = Number.parseFloat(getComputedStyle(scrollContainer).paddingTop) || 0;
 
       await vi.waitFor(
@@ -7443,8 +7375,6 @@ describe("ChatView transcript geometry (full app)", () => {
       expect(offsetAfterAckGapPx, "sent user message row missing after ack gap").not.toBeNull();
       expect(Math.abs(offsetAfterAckGapPx! - expectedTopGapPx)).toBeLessThanOrEqual(24);
 
-      // The server acknowledges the send and the turn starts running: the durable
-      // user message replaces the optimistic row and live turn chrome appears.
       const activeTurnId = TurnId.makeUnsafe("turn-tail-anchor");
       const sentMessageId = findSentRow()?.dataset.messageId;
       expect(sentMessageId, "sent user message id").toBeTruthy();
@@ -7486,8 +7416,6 @@ describe("ChatView transcript geometry (full app)", () => {
         { timeout: 4_000, interval: 16 },
       );
 
-      // The assistant response streams in below the anchored message. While it is
-      // shorter than the viewport the anchored message must not move.
       const streamingId = MessageId.makeUnsafe("msg-assistant-tail-anchor-stream");
       for (const chunkCount of [1, 3, 6]) {
         syncActiveThread((thread) => ({
@@ -7585,7 +7513,6 @@ describe("ChatView transcript geometry (full app)", () => {
     });
     const finishSettlement = trackWsTurnSettlement(THREAD_ID);
     try {
-      // The ordinary loading marker can expire or be absent after navigation.
       useThreadDispatchStore.setState({ threads: {} });
       useComposerDraftStore.getState().setPrompt(THREAD_ID, "Do not duplicate this send");
       await expect.element(page.getByText("Checking message delivery…")).toBeVisible();
@@ -7823,7 +7750,6 @@ describe("ChatView transcript geometry (full app)", () => {
       const activeTurnId = TurnId.makeUnsafe("turn-jitter");
       const streamingId = MessageId.makeUnsafe("msg-assistant-jitter-stream");
 
-      // Server ack: durable user row + running turn (Thinking appears).
       scheduleAt(140, () => {
         const sentMessageId = findSentRow()?.dataset.messageId;
         if (!sentMessageId) return;
@@ -7896,12 +7822,8 @@ describe("ChatView transcript geometry (full app)", () => {
           }));
         });
       }
-      // Assistant text streams in below the anchor, chunk by chunk. Depending
-      // on browser fonts and render scheduling, this may exhaust the reserve.
       for (let chunk = 1; chunk <= 40; chunk += 1) {
         scheduleAt(560 + chunk * 33, () => {
-          // Production streams text deltas into the active thread. Reprojecting
-          // the full workspace here adds unrelated work to every measured frame.
           useStore.getState().applyOrchestrationEventsHotPath([
             makeDomainEvent(
               "thread.message-sent",
@@ -8562,13 +8484,11 @@ describe("ChatView transcript geometry (full app)", () => {
         await waitForLayout();
       }
       await waitForTranscriptLayoutToSettle(container);
-      // The run of the moment rides in the working indicator, not the history.
       expect(
         document.querySelector("[data-working-tool-call='true']")?.textContent ?? "",
       ).toContain("transcript-layout-3");
       expect(getScrollContainerDistanceFromBottom(container)).toBeLessThanOrEqual(4);
 
-      // Reading earlier output releases follow even between text messages.
       await userEvent.wheel(container, { delta: { y: -350 } });
       await vi.waitFor(() =>
         expect(getScrollContainerDistanceFromBottom(container)).toBeGreaterThan(100),
@@ -8670,8 +8590,6 @@ describe("ChatView transcript geometry (full app)", () => {
           session: thread.session ? { ...thread.session, status: warmStatus } : null,
         }));
         await waitForLayout();
-        // Quiet window: also covers mount-time tail/image expansion retries
-        // (scheduled at up to 260ms, possibly late under load).
         for (let attempt = 0; attempt < 8; attempt += 1) {
           await new Promise<void>((resolve) => window.setTimeout(resolve, 300));
           await waitForLayout();
@@ -9168,7 +9086,6 @@ describe("ChatView transcript geometry (full app)", () => {
         .click();
       await page.getByLabelText("Branch name").fill("feature/keep-draft");
       const escapedSubmit = vi.fn();
-      // Observe the submit before any asynchronous composer dispatch can hide a leak.
       window.addEventListener("submit", escapedSubmit);
       try {
         await page.getByRole("button", { name: "Create and switch", exact: true }).click();
@@ -9593,7 +9510,6 @@ describe("ChatView transcript geometry (full app)", () => {
         { provider: "codex", model: "gpt-5.4", effort: "medium", fastMode: true, thinking: null },
       ]),
     );
-    // A started chat's composer shows the selection stored on the thread.
     const storedSelection = {
       provider: "codex",
       model: "gpt-5.4",
@@ -9694,7 +9610,6 @@ describe("ChatView transcript geometry (full app)", () => {
 
   it("keeps the model picker open for 1500ms after the latest Shift+Tab press", async () => {
     localStorage.setItem("synara:app-settings:v1", JSON.stringify({ composerEffortSlider: true }));
-    // A started chat's composer shows the selection stored on the thread.
     const storedSelection = {
       provider: "codex",
       model: "gpt-5.4",
@@ -9735,7 +9650,6 @@ describe("ChatView transcript geometry (full app)", () => {
       await vi.advanceTimersByTimeAsync(900);
       pressShortcut();
       await expect.element(slider).toHaveAttribute("aria-valuetext", "High");
-      // Cross the original deadline, then reach the renewed deadline.
       await vi.advanceTimersByTimeAsync(900);
       await expect.element(slider).toBeVisible();
       await vi.advanceTimersByTimeAsync(600);
@@ -9754,7 +9668,6 @@ describe("ChatView transcript geometry (full app)", () => {
 
   it("keeps a manually opened model picker open after the effort shortcut timer expires", async () => {
     localStorage.setItem("synara:app-settings:v1", JSON.stringify({ composerEffortSlider: true }));
-    // A started chat's composer shows the selection stored on the thread.
     const storedSelection = {
       provider: "codex",
       model: "gpt-5.4",
@@ -9803,7 +9716,6 @@ describe("ChatView transcript geometry (full app)", () => {
 
   it("keeps the existing slider menu open when choosing another model after Shift+Tab", async () => {
     localStorage.setItem("synara:app-settings:v1", JSON.stringify({ composerEffortSlider: true }));
-    // A started chat's composer shows the selection stored on the thread.
     const storedSelection = {
       provider: "codex",
       model: "gpt-5.4",
@@ -9867,7 +9779,6 @@ describe("ChatView transcript geometry (full app)", () => {
 
   it("opens the existing model picker effort menu when its slider setting is disabled", async () => {
     localStorage.setItem("synara:app-settings:v1", JSON.stringify({ composerEffortSlider: false }));
-    // A started chat's composer shows the selection stored on the thread.
     const storedSelection = {
       provider: "codex",
       model: "gpt-5.4",
@@ -10267,7 +10178,6 @@ describe("ChatView transcript geometry (full app)", () => {
       const queryClient = mounted.router.options.context.queryClient;
       const catalogKey = ["provider-discovery", "models", "claudeAgent"];
       await vi.waitFor(() => expect(queryClient.isFetching({ queryKey: catalogKey })).toBe(0));
-      // Simulate a cold non-selected catalog after any route-level prewarming.
       queryClient.removeQueries({ queryKey: catalogKey });
       wsRequests.length = 0;
       composerEditor.focus();
@@ -10609,7 +10519,6 @@ describe("ChatView transcript geometry (full app)", () => {
       }),
       onRender: () => {
         if (!sampleOnCommit) return;
-        // Runs after each commit, so this sees every state the user could have seen.
         samples.push({
           rows: document.querySelectorAll('[data-testid="queued-follow-up-row"]').length,
           bubbles: [...document.querySelectorAll('[data-message-role="user"]')].filter((row) =>
@@ -10654,7 +10563,6 @@ describe("ChatView transcript geometry (full app)", () => {
       ).toHaveLength(0);
       expect(document.querySelector('button[aria-label="Stop generation"]')).not.toBeNull();
 
-      // The turn ends: the queue drains the row into the transcript.
       sync.syncActiveThread((thread) => ({
         ...thread,
         session: thread.session
@@ -10682,7 +10590,6 @@ describe("ChatView transcript geometry (full app)", () => {
         },
         { timeout: 8_000, interval: 16 },
       );
-      // A page hide can flush storage before the server acknowledges the send.
       flushComposerDraftStorage();
       const persistedBeforeAck = executionStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY);
       expect(persistedBeforeAck).toContain(prompt);
@@ -10704,7 +10611,6 @@ describe("ChatView transcript geometry (full app)", () => {
         queuedRowAndBubble,
         `message rendered in the composer and the transcript at once: ${JSON.stringify(samples)}`,
       ).toHaveLength(0);
-      // The transcript row appears exactly once, and the queued row leaves exactly once.
       expect(
         samples.filter(
           (sample, index) => index > 0 && sample.bubbles > samples[index - 1]!.bubbles,
@@ -10717,7 +10623,6 @@ describe("ChatView transcript geometry (full app)", () => {
       expect(samples.every((sample) => sample.stopButtons <= 1)).toBe(true);
       expect(samples.some((sample) => sample.stopButtons === 1)).toBe(true);
 
-      // Nothing remounted: the composer form and editor are the original nodes.
       expect(composerForm.isConnected).toBe(true);
       expect(composerEditor.isConnected).toBe(true);
       expect(document.querySelectorAll('form[data-chat-composer-form="true"]')).toHaveLength(1);
@@ -10766,7 +10671,6 @@ describe("ChatView transcript geometry (full app)", () => {
       nextFixture.serverConfig = { ...nextFixture.serverConfig, providers };
       nextFixture.providerStatusesSnapshot = providers;
     };
-    // The Mates page's pane: Synara's ChatView with the mate's rows in its transcript's place.
     const MateChat = () => (
       <DeferredChatView
         threadId={THREAD_ID}
@@ -10882,12 +10786,10 @@ describe("ChatView transcript geometry (full app)", () => {
           },
           { timeout: 8_000, interval: 16 },
         );
-        // The running turn keeps going: nothing sent, nothing stopped, Stop still there.
         expect(turnStarts()).toHaveLength(0);
         expectNoSteerOrInterrupt();
         expect(document.querySelector('button[aria-label="Stop generation"]')).not.toBeNull();
 
-        // The turn ends: only the first message goes out, as a plain turn.
         endTurn(sync, "turn-cursor-running", 1_200);
         await vi.waitFor(
           () => {
@@ -10899,7 +10801,6 @@ describe("ChatView transcript geometry (full app)", () => {
         );
         expect(turnStarts()[0]?.dispatchMode).toBe("queue");
 
-        // Its turn runs and ends: then the second.
         startTurn(sync, "turn-cursor-first", 1_300);
         await new Promise<void>((resolve) => window.setTimeout(resolve, 200));
         expect(startedTexts()).toHaveLength(1);
@@ -11086,7 +10987,6 @@ describe("ChatView transcript geometry (full app)", () => {
       expect(document.querySelector('button[aria-label="Stop generation"]')).not.toBeNull();
       expect(document.querySelector('button[aria-label="Send message"]')).toBeNull();
 
-      // The steered turn goes live; Stop stays put.
       sync.syncActiveThread((thread) => ({
         ...thread,
         session: thread.session
@@ -11514,7 +11414,6 @@ describe("ChatView transcript geometry (full app)", () => {
     });
 
     try {
-      // The user is mid-draft in the composer while a turn-completion drain fires.
       useComposerDraftStore.getState().setPrompt(THREAD_ID, draftBeingTyped);
       useComposerDraftStore
         .getState()
@@ -11542,9 +11441,7 @@ describe("ChatView transcript geometry (full app)", () => {
               request.command.message.text.includes(queuedPrompt),
           );
           expect(turnStartRequest).toBeTruthy();
-          // Queue drained...
           expect(document.querySelectorAll('[data-testid="queued-follow-up-row"]')).toHaveLength(0);
-          // ...but the in-progress composer draft is left untouched.
           expect(useComposerDraftStore.getState().draftsByThreadId[THREAD_ID]?.prompt).toBe(
             draftBeingTyped,
           );
@@ -11582,7 +11479,6 @@ describe("ChatView transcript geometry (full app)", () => {
           thread.id === THREAD_ID
             ? {
                 ...thread,
-                // A stopped provider process leaves its turn failed and session closed.
                 latestTurn: {
                   turnId: stoppedTurnId,
                   state: sessionStatus === "stopped" ? "error" : "completed",
@@ -11609,7 +11505,6 @@ describe("ChatView transcript geometry (full app)", () => {
         useComposerDraftStore.getState().setInteractionMode(THREAD_ID, "plan");
       }
       if (sessionStatus !== "stopped") {
-        // Same tick as the enqueue: the Stop action recorded this turn before it settled.
         useComposerDraftStore.getState().pauseQueuedTurnsAfterStop(THREAD_ID, stoppedTurnId);
       }
 
@@ -11621,7 +11516,6 @@ describe("ChatView transcript geometry (full app)", () => {
         },
         { timeout: 8_000, interval: 16 },
       );
-      // Give the drain a few frames: a held queue must not send on its own.
       await new Promise((resolve) => setTimeout(resolve, 400));
       expect(sentQueuedPrompt()).toBe(false);
       return mounted;
@@ -11721,7 +11615,6 @@ describe("ChatView transcript geometry (full app)", () => {
             },
             { timeout: 8_000, interval: 16 },
           );
-          // The typed message goes first; the queued one waits for that turn to end.
           expect(sentQueuedPrompt()).toBe(false);
         } finally {
           await mounted.cleanup();
@@ -11760,7 +11653,6 @@ describe("ChatView transcript geometry (full app)", () => {
           expect(queuedRows()).toHaveLength(0);
           expect(transcriptRows()).toHaveLength(1);
         });
-        // Keep the backing queue and Stop hold until the in-flight steer is acknowledged.
         expect(readDraft()?.queuedTurns).toEqual(originalQueue);
         expect(readDraft()?.queueStoppedTurnId).toBe(stoppedTurnId);
         flushComposerDraftStorage();
@@ -11870,7 +11762,6 @@ describe("ChatView transcript geometry (full app)", () => {
           expect(document.body.textContent).toContain("Turn start failed for test."),
         );
 
-        // The rejected turn returns to its own place, not to the head of the queue.
         expect(
           useComposerDraftStore
             .getState()
@@ -11909,7 +11800,6 @@ describe("ChatView transcript geometry (full app)", () => {
           if (acquired) endQueuedComposerAutoDispatch(THREAD_ID);
           expect(acquired).toBe(true);
         });
-        // Let the accepted turn and its draft effects settle before inspecting newer controls.
         await waitForLayout();
         expect(
           useComposerDraftStore
@@ -11941,8 +11831,6 @@ describe("ChatView transcript geometry (full app)", () => {
 
     const mounted = await mountChatView({
       viewport: DEFAULT_VIEWPORT,
-      // Plan mode, settled turn, actionable proposed plan -> the live composer is
-      // showing the plan follow-up prompt at the moment the queue drains.
       snapshot: createSnapshotWithSettledPlanAwaitingFollowUp(),
     });
 
@@ -11994,7 +11882,6 @@ describe("ChatView transcript geometry (full app)", () => {
           expect(attachments).toHaveLength(1);
           expect(attachments[0]?.type).toBe("image");
           expect(attachments[0]?.name).toBe("queued-plan-image.png");
-          // Queue drained.
           expect(document.querySelectorAll('[data-testid="queued-follow-up-row"]')).toHaveLength(0);
         },
         { timeout: 8_000, interval: 16 },
@@ -12418,13 +12305,11 @@ describe("ChatView transcript geometry (full app)", () => {
     });
 
     try {
-      // Wait for the sidebar to render with the project.
       const newThreadButton = page.getByLabelText("Create new thread in Project");
       await expect.element(newThreadButton).toBeInTheDocument();
 
       await newThreadButton.click();
 
-      // The route should change to a new draft thread ID.
       const newThreadPath = await waitForURL(
         mounted.router,
         (path) => UUID_ROUTE_RE.test(path),
@@ -12432,7 +12317,6 @@ describe("ChatView transcript geometry (full app)", () => {
       );
       const newThreadId = newThreadPath.slice(1) as ThreadId;
 
-      // The composer editor should be present for the new draft thread.
       await waitForComposerEditor();
 
       await vi.waitFor(() => {
@@ -12453,10 +12337,8 @@ describe("ChatView transcript geometry (full app)", () => {
       const { syncServerReadModel } = useStore.getState();
       syncServerReadModel(addThreadToSnapshot(fixture.snapshot, newThreadId));
 
-      // Clear the draft now that the server thread exists (mirrors EventRouter behavior).
       useComposerDraftStore.getState().clearDraftThread(newThreadId);
 
-      // The route should still be on the new thread — not redirected away.
       await waitForURL(
         mounted.router,
         (path) => path === newThreadPath,
@@ -12472,7 +12354,6 @@ describe("ChatView transcript geometry (full app)", () => {
         ).not.toBeNull();
       });
 
-      // The empty thread view and composer should still be visible.
       await expect.element(page.getByTestId("composer-editor")).toBeInTheDocument();
     } finally {
       await mounted.cleanup();
@@ -12696,7 +12577,6 @@ describe("ChatView transcript geometry (full app)", () => {
       });
       useStore.setState({ projects: [], threadsHydrated: false });
       await waitForLayout();
-      // Wait until Sidebar has committed the loading empty-state from the cleared store.
       await expect.element(page.getByLabelText("Loading projects")).toBeInTheDocument();
       const initialPath = mounted.router.state.location.pathname;
       expect(initialPath).toBe(`/${THREAD_ID}`);
@@ -13148,8 +13028,6 @@ describe("ChatView transcript geometry (full app)", () => {
       );
       const newThreadId = newThreadPath.slice(1) as ThreadId;
 
-      // The group's coordinator workerRouting beats the app-level sticky/default
-      // selection: the fresh draft dispatches on the group's configured provider.
       await vi.waitFor(
         () => {
           const draft = useComposerDraftStore.getState().draftsByThreadId[newThreadId];
@@ -13212,8 +13090,6 @@ describe("ChatView transcript geometry (full app)", () => {
       },
     });
     try {
-      // The hidden-section guard belongs to the /hubs route alone: a hub
-      // thread opened from search, split view, or a link stays on its route.
       await new Promise<void>((resolve) => window.setTimeout(resolve, 400));
       await vi.waitFor(
         () => {
@@ -13617,7 +13493,6 @@ describe("ChatView transcript geometry (full app)", () => {
         { timeout: 8_000, interval: 16 },
       );
 
-      // The dialog closes only after the new project's draft route commits.
       await expect
         .element(page.getByRole("heading", { name: "Create project" }))
         .not.toBeInTheDocument();
@@ -13729,8 +13604,6 @@ describe("ChatView transcript geometry (full app)", () => {
       await page.getByLabelText("Name", { exact: true }).fill("Focus");
       await page.getByRole("button", { name: "Create space", exact: true }).click();
 
-      // The nested editor closes, the space.create command is dispatched, and
-      // the fresh space is preselected as the project's destination.
       await expect
         .element(page.getByRole("heading", { name: "New space" }))
         .not.toBeInTheDocument();
@@ -13900,7 +13773,6 @@ describe("ChatView transcript geometry (full app)", () => {
         });
       });
       await expect.element(await waitForWorktreeCheckbox()).toHaveAttribute("aria-checked", "true");
-      // The picker shows the same branch the draft will use.
       await vi.waitFor(() =>
         expect(trayPickerLabels().some((label) => label.includes("main"))).toBe(true),
       );
@@ -14193,7 +14065,6 @@ describe("ChatView transcript geometry (full app)", () => {
       useComposerDraftStore.getState().finalizePromotedDraftThread(THREAD_ID);
       await expectTranscript();
 
-      // A creation snapshot can finish after the first message echo.
       useStore.getState().syncServerThreadDetailHotPath(createdThread);
       await expectTranscript();
     } finally {
@@ -14317,7 +14188,6 @@ describe("ChatView transcript geometry (full app)", () => {
       wsRequests
         .map(readDispatchedCommand)
         .find((command) => command?.type === "thread.turn.start");
-    // The server records the first message, then the acknowledgement fails.
     const restoreNativeApi = installDeterministicSendNativeApi({
       rejectTurnStart: true,
       beforeTurnStart: async () => {
@@ -15649,7 +15519,6 @@ describe("ChatView transcript geometry (full app)", () => {
     });
 
     try {
-      // Start a brand-new home chat (draft thread)
       const newChatButton = page.getByLabelText("Open new chat home");
       await expect.element(newChatButton).toBeInTheDocument();
       await newChatButton.click();
@@ -15660,7 +15529,6 @@ describe("ChatView transcript geometry (full app)", () => {
       );
       const newThreadId = newThreadPath.slice(1) as ThreadId;
 
-      // Type a draft in the new chat
       const prompt = "draft typed in a brand-new home chat";
       useComposerDraftStore.getState().setPrompt(newThreadId, prompt);
       const composerEditor = await waitForComposerEditor();
@@ -15671,7 +15539,6 @@ describe("ChatView transcript geometry (full app)", () => {
         { timeout: 8_000, interval: 16 },
       );
 
-      // Switch to another thread to check on it
       await mounted.router.navigate({
         to: "/$threadId",
         params: { threadId: OTHER_THREAD_ID },
@@ -15709,7 +15576,6 @@ describe("ChatView transcript geometry (full app)", () => {
         { timeout: 8_000, interval: 16 },
       );
 
-      // The original draft thread must still be registered with its content
       expect(useComposerDraftStore.getState().draftsByThreadId[newThreadId]?.prompt).toBe(prompt);
     } finally {
       await mounted.cleanup();
@@ -16036,7 +15902,6 @@ describe("ChatView transcript geometry (full app)", () => {
         .element(page.getByRole("dialog", { name: "Hand off to worktree" }))
         .toBeVisible();
       await page.getByRole("textbox", { name: "Worktree name" }).fill("source-thread-worktree");
-      // Browser/history navigation remains possible while the dialog makes background clicks inert.
       await mounted.router.navigate({ to: "/$threadId", params: { threadId: OTHER_THREAD_ID } });
       await vi.waitFor(() => {
         expect(mounted.router.state.location.pathname).toBe(`/${OTHER_THREAD_ID}`);
@@ -16104,7 +15969,6 @@ describe("ChatView transcript geometry (full app)", () => {
         await waitForLayout();
         expect(mounted.router.state.location.pathname).toBe(`/${THREAD_ID}`);
         expect(labels[1]!.getAttribute("aria-current")).toBeNull();
-        // Navigation may still arrive while dragging; it must preserve the sortable strip.
         await mounted.router.navigate({
           to: "/$threadId",
           params: { threadId: OTHER_THREAD_ID },
@@ -16208,7 +16072,6 @@ describe("ChatView transcript geometry (full app)", () => {
           document.querySelectorAll('nav[aria-label="Open threads"] [data-surface-tab]'),
         ).toHaveLength(3),
       );
-      // The last tab, while the first one is on screen.
       document
         .querySelectorAll('nav[aria-label="Open threads"] [data-surface-tab]')[2]!
         .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 320, clientY: 24 }));
@@ -16227,7 +16090,6 @@ describe("ChatView transcript geometry (full app)", () => {
         .find((row) => row.textContent === "Close Tabs to the Left")!
         .click();
 
-      // The thread on screen was among the closed tabs, so the kept tab takes over.
       await vi.waitFor(() =>
         expect(useOpenThreadTabsStore.getState().threadIds).toEqual([thirdId]),
       );
@@ -16248,7 +16110,6 @@ describe("ChatView transcript geometry (full app)", () => {
       initialEntry: `/${THREAD_ID}?view=editor`,
     });
     try {
-      // A lone active saved chat still needs no redundant rail tab.
       expect(page.getByRole("button", { name: "Chat 1", exact: true }).elements()).toHaveLength(0);
       const draftId = ThreadId.makeUnsafe("019f88ab-cdea-7100-8b00-000000000022");
       useComposerDraftStore.getState().setProjectDraftThreadId(PROJECT_ID, draftId, {});
@@ -16314,7 +16175,6 @@ describe("ChatView transcript geometry (full app)", () => {
           .toBeVisible();
         await page.getByRole("button", { name: "Chat 1", exact: true }).click();
         await waitForLayout();
-        // Hold deferred activation until the later terminal, close or navigation action.
         const frames: FrameRequestCallback[] = [];
         const animationFrame = vi
           .spyOn(window, "requestAnimationFrame")
@@ -16557,7 +16417,6 @@ describe("ChatView transcript geometry (full app)", () => {
       let tabWrites = 0;
       const storageWrites = vi.spyOn(Storage.prototype, "setItem");
       onTestFinished(() => storageWrites.mockRestore());
-      // The first round trip warms both targets.
       for (let index = 0; index < 4; index += 1) {
         const toSecond = index % 2 === 0;
         const targetId = toSecond ? OTHER_THREAD_ID : THREAD_ID;
@@ -16858,7 +16717,6 @@ describe("ChatView transcript geometry (full app)", () => {
       const draftId = ThreadId.makeUnsafe("hidden-unsent-draft");
       useComposerDraftStore.getState().setProjectDraftThreadId(PROJECT_ID, draftId, {});
       useComposerDraftStore.getState().setPrompt(draftId, "Unsent text behind the only tab");
-      // The draft is open but has no tab, so the saved chat is the last one in the strip.
       useOpenThreadTabsStore.setState({ threadIds: [draftId, THREAD_ID] });
       const close = await waitForElement<HTMLButtonElement>(
         () => document.querySelector('nav[aria-label="Open threads"] button[aria-label^="Close "]'),
@@ -16947,7 +16805,6 @@ describe("ChatView transcript geometry (full app)", () => {
     });
     try {
       await waitForLayout();
-      // The first visit to a saved chat must keep the header mounted.
       useOpenThreadTabsStore.setState({ threadIds: [THREAD_ID, OTHER_THREAD_ID] });
       const strip = await waitForElement<HTMLElement>(
         () => document.querySelector('nav[aria-label="Open threads"]'),
@@ -17112,7 +16969,6 @@ describe("ChatView transcript geometry (full app)", () => {
       targetMessageId: MessageId.makeUnsafe("short-transcript-reveal"),
       targetText: "Short transcript reveal conversation",
     });
-    // One exchange fits the viewport, so the list's end target is the offset it mounts at.
     const source = { ...base.threads[0]!, messages: base.threads[0]!.messages.slice(0, 2) };
     const mounted = await mountChatView({
       viewport: DEFAULT_VIEWPORT,
@@ -17177,7 +17033,6 @@ describe("ChatView transcript geometry (full app)", () => {
         });
         observer.disconnect();
         await waitForLayout();
-        // Revealing early must not expose a row that is still about to move.
         expect(
           Math.abs(
             document.querySelector(rowSelector)!.getBoundingClientRect().top - rowTopAtReveal!,
@@ -17253,7 +17108,6 @@ describe("ChatView transcript geometry (full app)", () => {
       );
       const newThreadId = newThreadPath.slice(1) as ThreadId;
 
-      // Type a draft in the new home chat
       const prompt = "draft typed via chat.newChat";
       useComposerDraftStore.getState().setPrompt(newThreadId, prompt);
       await vi.waitFor(
@@ -17265,7 +17119,6 @@ describe("ChatView transcript geometry (full app)", () => {
         { timeout: 8_000, interval: 16 },
       );
 
-      // Switch to another thread and come back via the same shortcut
       await mounted.router.navigate({
         to: "/$threadId",
         params: { threadId: OTHER_THREAD_ID },
@@ -17291,7 +17144,6 @@ describe("ChatView transcript geometry (full app)", () => {
         { timeout: 8_000, interval: 16 },
       );
 
-      // The draft must survive the round trip on the same thread
       expect(useComposerDraftStore.getState().draftsByThreadId[newThreadId]?.prompt).toBe(prompt);
       const composerEditorAfter = await waitForComposerEditor();
       await vi.waitFor(
@@ -17590,7 +17442,6 @@ describe("ChatView transcript geometry (full app)", () => {
 
       try {
         if (entryPoint === "edit button") {
-          // The goal capsule opens its panel; Edit lives there.
           await page.getByTestId("composer-goal-header").click();
           await page.getByRole("button", { name: "Edit goal" }).click();
         } else {
@@ -17658,7 +17509,6 @@ describe("ChatView transcript geometry (full app)", () => {
         await vi.waitFor(() => expect(goalUpdateIndex()).toBeGreaterThanOrEqual(0));
         const goalUpdate = readDispatchedCommand(wsRequests[goalUpdateIndex()]!);
         expect(goalUpdate?.goal).toBe("ship the release");
-        // One server command owns persistence, the visible message, and the first turn.
         expect(goalUpdate?.goalStartBehavior).toBe(startBehavior);
         expect(wsRequests.map(turnStartText).filter((text) => text !== null)).toEqual([]);
       } finally {
@@ -17878,7 +17728,6 @@ describe("ChatView transcript geometry (full app)", () => {
       );
 
       expect(document.body.textContent).not.toContain("deep hidden detail only after expand");
-      // Proposed plans stay inline: the plan sidebar does not open before execution starts.
       expect(document.querySelector('[aria-label="Close plan sidebar"]')).toBeNull();
 
       const expandButton = await waitForElement(
@@ -17927,7 +17776,6 @@ describe("ChatView transcript geometry (full app)", () => {
         assistantMessageId: null,
       },
       messages: [],
-      // No visible card: only the durable task start remains for this provider.
       activities: [
         {
           id: EventId.makeUnsafe("nested-agent-start"),
@@ -17970,7 +17818,6 @@ describe("ChatView transcript geometry (full app)", () => {
         "Nested agents must remain visible while their root runtime is alive.",
       );
       expect(capsule.textContent).toContain("2 agents running");
-      // Once its own tasks finish, the child-shell fallback still sees only the nested worker.
       useStore.getState().syncServerReadModel({
         ...fixture.snapshot,
         threads: fixture.snapshot.threads.map((thread) =>
@@ -18354,8 +18201,6 @@ describe("ChatView transcript geometry (full app)", () => {
         window.setTimeout(() => resolve(), 320);
       });
 
-      // After the close motion finishes, details are only available by opening
-      // the Worked header's disclosure.
       await vi.waitFor(
         () => {
           expect(
@@ -18453,8 +18298,6 @@ describe("ChatView transcript geometry (full app)", () => {
 
       const startedAt = performance.now();
       let transitionFrames = 0;
-      // Height churn is what the eye reads as "jumping up and down": each frame
-      // whose transcript height differs from the previous one is one visible step.
       let heightChangeFrames = 0;
       let previousScrollHeight: number | null = null;
       while (performance.now() - startedAt < 800) {
@@ -18474,11 +18317,9 @@ describe("ChatView transcript geometry (full app)", () => {
         previousScrollHeight = container.scrollHeight;
       }
 
-      // The turn must land folded, in one step, with no animated close replay.
       expect(findInlineToolsTurnDisclosure()?.getAttribute("aria-expanded")).toBe("false");
       expect(findInlineToolsTurnDisclosure()?.textContent).toMatch(/^Worked for \d+(?:\.\d+)?s$/);
       expect(transitionFrames).toBe(0);
-      // One settle step is the floor: the fold itself changes the height once.
       expect(heightChangeFrames).toBeLessThanOrEqual(2);
     } finally {
       await mounted.cleanup();
@@ -18692,14 +18533,11 @@ describe("ChatView transcript geometry (full app)", () => {
 
     try {
       await expect.element(page.getByText(TIMEOUT_WARNING)).toBeVisible();
-      // The initial configuration can render the warning before the stream opens.
       await vi.waitFor(() => expect(providerStatusStream).not.toBeNull());
 
-      // The status stream withdraws the warning when the provider recovers.
       pushProviderStatuses([recovered]);
       await expect.element(page.getByText(TIMEOUT_WARNING)).not.toBeInTheDocument();
 
-      // A later probe times out again: it warns again, and the warning can be dismissed.
       pushProviderStatuses([
         { ...timeoutWarning, checkedAt: new Date(BASE_TIME_MS + 10_000).toISOString() },
       ]);

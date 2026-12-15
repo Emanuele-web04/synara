@@ -1482,7 +1482,6 @@ describe("mayBelongToGroup", () => {
   });
 
   it("reads worker provenance the way the server does", () => {
-    // Another chat's agent made this one, or the coordinator's provider made a subagent.
     expect(
       mayBelongToGroup({
         ...loaded,
@@ -1565,7 +1564,6 @@ describe("partitionSidebarThreadsByProjectIds", () => {
     expect(result.nonGroupThreads).toEqual([mateTask, ordinary]);
     expect(result.groupThreads).toEqual([hubWorker]);
     expect([...result.mateTaskThreadIds]).toEqual([mateTask.id]);
-    // Until the mates are known, the task stays with its Hub.
     const unknown = partitionSidebarThreadsByProjectIds(
       threads,
       new Set([mateId, hubId]),
@@ -1647,7 +1645,6 @@ describe("mergeGroupMemberThreadsIntoProjectBuckets", () => {
       "thread-member",
       "thread-own",
     ]);
-    // Membership adds the thread to the group; it still lives under its own repo.
     expect(merged.get(repoProjectId)?.map((thread) => thread.id)).toEqual([
       memberThread.id,
       otherRepoThread.id,
@@ -2424,7 +2421,6 @@ describe("nestAgentCreatedThreadEntries", () => {
       true,
       undefined,
     ]);
-    // g sits under c1, which has a later sibling (c2), so p's stem runs past g.
     expect(entries[2]?.guideContinues).toEqual([true]);
   });
 

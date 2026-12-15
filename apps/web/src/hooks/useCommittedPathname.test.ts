@@ -1,8 +1,3 @@
-// FILE: useCommittedPathname.test.ts
-// Purpose: Locks the committed pathname to `location.pathname` across the real route tree.
-// Layer: Web routing hook tests
-// Depends on: the generated route tree, driven through TanStack memory history
-
 import { QueryClient } from "@tanstack/react-query";
 import { createMemoryHistory, createRouter } from "@tanstack/react-router";
 import { describe, expect, it } from "vitest";
@@ -29,7 +24,6 @@ function createHarness(initialPath: string) {
     routeTree,
     history,
     context: { queryClient: new QueryClient() },
-    // Node has no document; keep the client store the app subscribes to.
     isServer: false,
     origin: "http://localhost",
   });
@@ -72,7 +66,6 @@ function createHarness(initialPath: string) {
   };
 }
 
-// Every route in apps/web/src/routes, in both trailing-slash forms.
 function listRoutePaths(router: ReturnType<typeof createHarness>["router"]): string[] {
   const paths = new Set<string>();
   for (const route of Object.values(router.routesById)) {
@@ -84,12 +77,10 @@ function listRoutePaths(router: ReturnType<typeof createHarness>["router"]): str
   return [...paths];
 }
 
-// With shuffled tests, any navigation case can be first to compile a lazy route.
 describe("resolveCommittedPathname", { timeout: 60_000 }, () => {
   it("stays string-identical to location.pathname on every route", async () => {
     const harness = createHarness("/");
     await harness.router.load();
-    // Visiting every lazy route compiled the whole app (~14s); the invariant is route-agnostic.
     const paths = [
       "/",
       "/sample-threadId",
@@ -126,7 +117,6 @@ describe("resolveCommittedPathname", { timeout: 60_000 }, () => {
     await harness.visit("/thread-b");
 
     const navigation = harness.snapshots.slice(start);
-    // The premise of the hook: the location is published before the matches are.
     expect(navigation[0]).toMatchObject({
       locationPathname: "/thread-b",
       committedPathname: "/thread-a",

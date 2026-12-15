@@ -1,7 +1,3 @@
-// FILE: ComputerSetupRequiredCard.test.tsx
-// Purpose: Keeps the setup card aligned with live permission state and explicit setup.
-// Layer: Chat transcript UI regression test
-
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { ComputerStatusResult } from "@synara/contracts";

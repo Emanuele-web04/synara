@@ -52,8 +52,6 @@ const svgNode = (
   children: string[] = [],
 ): DesignLayer => ({ id, type: "element", tag, attributes, children });
 
-// f1 at the viewport's origin at 100%: a 48×48 icon at 40,40 whose top-left quarter is painted
-// with currentColor (a gradient in its defs), and a label beside it.
 const f1 = frameOf(
   "f1",
   [
@@ -123,7 +121,6 @@ describe("inline SVG layers in the editor", () => {
     serveCanvas(native, work());
     const { screen, root, host } = await mountCanvas(work(), { layers: true });
     try {
-      // On a painted shape.
       click(root, host("f1"), 46, 46);
       await vi.waitFor(() => expect(selection()).toEqual(["icon"]));
       // On its unpainted part: still inside the SVG's box.
@@ -131,12 +128,10 @@ describe("inline SVG layers in the editor", () => {
       await nextFrame();
       click(root, host("f1"), 80, 80);
       await vi.waitFor(() => expect(selection()).toEqual(["icon"]));
-      // Cmd picks the deepest layer, which is the SVG itself.
       select([]);
       await nextFrame();
       click(root, host("f1"), 46, 46, mod);
       await vi.waitFor(() => expect(selection()).toEqual(["icon"]));
-      // A double-click does not drill into it.
       click(root, host("f1"), 46, 46);
       click(root, host("f1"), 46, 46);
       await nextFrame();

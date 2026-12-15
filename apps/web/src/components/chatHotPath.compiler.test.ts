@@ -1,30 +1,3 @@
-// FILE: chatHotPath.compiler.test.ts
-// Purpose: Regression guard — the chat hot-path modules must stay fully
-//          compilable by React Compiler. The compiler runs with the default
-//          `panicThreshold`, so a bailout is silent: the module keeps
-//          rendering but loses *all* auto-memoization. Everything listed below
-//          renders (or gates) a message row, a sidebar row, or a keystroke, so a
-//          silent bailout here costs whole-tree re-renders while typing.
-//
-//          Four triggers have actually shipped in this repo, all of them cheap to
-//          avoid once known:
-//            1. a default value inside a parameter destructuring pattern
-//               (BuildHIR AssignmentPattern) — apply defaults in the body;
-//            2. a ref-typed prop read off a `props` object (`ref={props.itemRef}`),
-//               which spreads the ref verdict to every later `props.x` read —
-//               destructure the props instead;
-//            3. any value block (`??`, `&&`, `?.`, a ternary, a conditional
-//               spread) or a `throw` inside a `try` — hoist it out, or move the
-//               whole block to module scope;
-//            4. a hand-written `useCallback`/`useMemo` dependency list the
-//               compiler cannot match to its own inferred scope — drop the manual
-//               memoization and let the compiler own it.
-//
-//          ChatView.tsx itself is guarded in ChatView.compiler.test.ts. It takes
-//          most of the compile time, so it runs as its own file.
-// Layer: Web build-integrity test
-// Depends on: babel-plugin-react-compiler (same plugin the Vite build uses).
-
 import { describeHotPathCompilation, type HotPathModule } from "../test/hotPathCompiler";
 
 const HOT_PATH_MODULES: readonly HotPathModule[] = [
@@ -168,8 +141,6 @@ const HOT_PATH_MODULES: readonly HotPathModule[] = [
     allowedBailoutReasons: [],
     requiresCompileSuccess: false,
   },
-  // The Overview body renders one row per group thread/PR/automation whenever the
-  // Group panel is open — same per-row hot-path budget as the sidebar surfaces.
   {
     relativePath: "chat/project/GroupOverview.tsx",
     requiredFunction: "GroupThreadsSection",
@@ -180,8 +151,6 @@ const HOT_PATH_MODULES: readonly HotPathModule[] = [
     allowedBailoutReasons: [],
     requiresCompileSuccess: false,
   },
-  // Onboarding/cancel/discard runs on every group open; a value expression
-  // inside the probe try/catch once bailed the whole dialog.
   {
     relativePath: "chat/group/GroupSettingsDialog.tsx",
     requiredFunction: "GroupSettingsDialog",
@@ -189,8 +158,6 @@ const HOT_PATH_MODULES: readonly HotPathModule[] = [
   },
   { relativePath: "Sidebar.tsx", allowedBailoutReasons: [] },
   { relativePath: "hosts/WorkspaceProjects.tsx", allowedBailoutReasons: [] },
-  // Renders every group/coordinator/chat row on the Groups surface — keep it at a
-  // zero-bailout budget like the sidebar itself.
   {
     relativePath: "SidebarGroupsSurface.tsx",
     requiredFunction: "SidebarGroupsSurface",
@@ -212,7 +179,6 @@ const HOT_PATH_MODULES: readonly HotPathModule[] = [
   { relativePath: "chat/ComposerMenuPanel.tsx", allowedBailoutReasons: [] },
   { relativePath: "chat/TraitsPicker.tsx", allowedBailoutReasons: [] },
   { relativePath: "chat/ProjectPicker.tsx", allowedBailoutReasons: [] },
-  // Not chat-specific, but rendered inside every message row and sidebar row.
   { relativePath: "ui/button.tsx", allowedBailoutReasons: [] },
   // One per running thread in the sidebar; its ref + layout-effect timeline sync must
   // not cost it memoization.

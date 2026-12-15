@@ -1,7 +1,3 @@
-// FILE: ChatMarkdown.direction.browser.tsx
-// Purpose: Browser regression for per-block bidi direction in the transcript.
-// Layer: Vitest browser tests
-
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
 import { render } from "vitest-browser-react";
@@ -135,12 +131,8 @@ describe("ChatMarkdown message direction", () => {
   it("reads a bilingual message block by block", async () => {
     const { screen, root } = await renderMessage(BILINGUAL);
 
-    // The message default only feeds blocks with no letters of their own; each
-    // paragraph decides for itself below.
     const persianBlocks = Array.from(root.querySelectorAll('p[dir="rtl"]'));
     const englishBlocks = Array.from(root.querySelectorAll('p[dir="ltr"]'));
-    // Both Persian-majority paragraphs, including the one that opens with an
-    // English sentence, read right to left.
     expect(persianBlocks).toHaveLength(2);
     expect(englishBlocks).toHaveLength(1);
     for (const block of persianBlocks) {

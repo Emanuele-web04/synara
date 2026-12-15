@@ -1,7 +1,3 @@
-// FILE: useProviderUsageSummary.test.tsx
-// Purpose: Verifies how the shared provider-usage summary hook arbitrates live,
-// local, OpenUsage, and thread-derived fallback usage signals.
-
 import type { ServerProviderUsageSnapshot } from "@synara/contracts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";

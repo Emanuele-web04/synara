@@ -146,7 +146,6 @@ it("builds DOM only from allowed layers, with inert controls and layer IDs", () 
   expect(button.textContent).toBe("<script>");
 });
 
-/** A bare element layer for the form-control test. */
 const control = (id: string, tag: string, attributes: Record<string, string> = {}) => ({
   id,
   type: "element" as const,
@@ -184,7 +183,6 @@ it("draws inert form controls enabled in the frame's font, and they still take n
     },
     context,
   );
-  // What the browser draws for the same controls when they are enabled, in the same stylesheet.
   const reference = (tag: string) => {
     const node = document.createElement(tag);
     renderer.root.append(node);
@@ -225,15 +223,12 @@ it("draws inert form controls enabled in the frame's font, and they still take n
       expect(getComputedStyle(element).fontFamily).toBe(getComputedStyle(renderer.root).fontFamily);
       expect(getComputedStyle(element).fontSize).toBe("18px");
     }
-    // The select shows its option: options are not disabled themselves.
     const select = renderer.element("select") as HTMLSelectElement;
     expect(select.value).toBe("Team plan");
     expect(renderer.element("option")!.hasAttribute("disabled")).toBe(false);
-    // A control the design disabled itself keeps the browser's disabled look.
     expect(renderer.element("authored")!.hasAttribute("data-synara-inert")).toBe(false);
     expect(drawn("authored").color).not.toBe(reference("button").color);
 
-    // Still inert: no focus, no activation, no typing, no submission.
     const clicks: string[] = [];
     shadow.addEventListener("click", (event) => clicks.push((event.target as Element).tagName));
     const button = renderer.element("button") as HTMLButtonElement;
@@ -306,13 +301,11 @@ it("keeps checkboxes, radios and sliders enabled-looking but inert: no focus, no
       events.push(`${type}:${(event.target as Element).id}`),
     );
   try {
-    // Enabled, so the browser paints them as it paints enabled controls; out of the tab order.
     for (const input of [check, radio, range]) {
       expect(input.matches(":enabled")).toBe(true);
       expect(input.tabIndex).toBe(-1);
       expect(input.hasAttribute("data-synara-inert")).toBe(true);
     }
-    // One the design disabled keeps the disabled look.
     expect((renderer.element("off") as HTMLInputElement).disabled).toBe(true);
 
     // Real clicks (on the box, through its label, on the slider's track) change nothing.
@@ -336,7 +329,6 @@ it("keeps checkboxes, radios and sliders enabled-looking but inert: no focus, no
   }
 });
 
-// Exports are Display P3 and rasterization rounds, so colours come back within a rounding step.
 const near = (actual: number[], expected: number[]) =>
   expect(
     actual.every((value, index) => Math.abs(value - expected[index]!) <= 3),
@@ -398,7 +390,6 @@ it("exports a frame, or one layer alone on transparency, at the requested size",
     ),
   );
   expect([layer.width, layer.height]).toEqual([120, 80]);
-  // The frame's red fill is not part of a layer export; the layer itself is.
   expect(layer.at(2, 2)[3]).toBe(0);
   near(layer.at(60, 40), [0, 0, 255, 255]);
 });
@@ -459,7 +450,6 @@ it("renders an inline SVG icon with createElementNS: its box, colour and exact a
     // Only the SVG carries a layer ID: the editor hits and selects it as one layer.
     expect(svg.getAttribute("data-synara-layer-id")).toBe("icon");
     expect(path.hasAttribute("data-synara-layer-id")).toBe(false);
-    // Its IDs live in the SVG's own scope.
     expect(gradient.id).toBe("sc.icon.g");
   } finally {
     host.remove();
@@ -467,7 +457,6 @@ it("renders an inline SVG icon with createElementNS: its box, colour and exact a
 });
 
 it("keeps refused SVG constructs out of the DOM even when the model holds them", () => {
-  // A forged tree that skipped the server: the renderer enforces the subset again.
   const root = buildDesignFrameRoot(
     document,
     {
@@ -547,7 +536,6 @@ it("patches an SVG in place: restyling a sibling keeps its DOM nodes, an edit re
   renderer.update({ layers: first }, context);
   const svg = renderer.element("icon")!;
   const path = renderer.element("shape")!;
-  // A delta restyling the sibling: the SVG's nodes are reused as they are.
   const restyled = {
     ...first,
     nodes: first.nodes.map((node) =>
@@ -557,7 +545,6 @@ it("patches an SVG in place: restyling a sibling keeps its DOM nodes, an edit re
   expect(renderer.update({ layers: restyled }, context)).toBe(true);
   expect(renderer.element("icon")).toBe(svg);
   expect(renderer.element("shape")).toBe(path);
-  // An edit to a shape rewrites that node only, in place.
   const recolored = {
     ...restyled,
     nodes: restyled.nodes.map((node) =>
@@ -613,7 +600,6 @@ it("scopes gradient IDs per SVG, so two icons with the same ID keep their own (p
   near(at(5, 5), [255, 0, 0, 255]);
   near(at(25, 5), [0, 0, 255, 255]);
   near(at(15, 5), [255, 255, 255, 255]);
-  // A layer export of one SVG paints it alone on transparency.
   const alone = await createImageBitmap(
     await exportCanvasTarget(
       { frame, layerId: "bsvg", rect: { x: 20, y: 0, width: 10, height: 10 } },

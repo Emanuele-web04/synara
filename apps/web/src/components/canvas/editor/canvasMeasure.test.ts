@@ -30,8 +30,6 @@ describe("measureDistances", () => {
   });
 
   it("measures the gap between separate boxes in design pixels", () => {
-    // Stacked boxes 18 design px apart at 50% zoom; they overlap horizontally, so the line sits
-    // in the middle of the shared span.
     const lines = measureDistances(
       { x: 10, y: 60, width: 100, height: 20 },
       { x: 30, y: 0, width: 100, height: 51 },
@@ -132,7 +130,6 @@ describe("framesWithBlockedLabels", () => {
   it("leaves labels alone beside a neighbour that starts lower, or across a wide gap", () => {
     expect([...framesWithBlockedLabels([frame("a", 0, 0), frame("b", 210, 0)], 1, 25)]).toEqual([]);
     expect([...framesWithBlockedLabels([frame("a", 0, 0), frame("b", 0, 200)], 1, 25)]).toEqual([]);
-    // A taller neighbour reaching up beside the frame covers its label band.
     expect(
       [
         ...framesWithBlockedLabels(

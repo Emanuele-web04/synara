@@ -540,7 +540,6 @@ describe("buildKanbanBoard optimistic dispatch", () => {
     expect(project.inProgress).toHaveLength(1);
     const card = project.inProgress[0]!;
     expect(card.isOptimisticDispatch).toBe(true);
-    // The composer prompt is gone, so the title falls back to the dispatch snapshot.
     expect(card.title).toBe("Fix the flaky reconnect test");
   });
 
@@ -992,8 +991,6 @@ describe("overviewVisibleKanbanCards", () => {
     const done = Array.from({ length: 25 }, (_, index) => card(`d-${index}`, "done"));
     const { visibleCards, hiddenCount } = overviewVisibleKanbanCards(board({ inProgress, done }));
 
-    // Per-column cap: 20 each, so no In Progress card is pushed off the window
-    // by the Done tail — the attention-first contract of the overview.
     expect(visibleCards).toHaveLength(40);
     expect(hiddenCount).toBe(10);
     expect(visibleCards.slice(0, 20).map((entry) => entry.cardId)[0]).toBe("w-0");
@@ -1151,8 +1148,6 @@ describe("buildKanbanBoard v2 mode", () => {
         }),
       ).projects[0]!;
       expect(project.done).toHaveLength(rendered);
-      // The header count stays the pre-cap total either way; the fold is
-      // reported for the reveal affordance.
       expect(project.totalCount).toBe(KANBAN_NEEDS_REVIEW_CAP + extra);
       expect(project.hiddenCount).toBe(hidden);
     },

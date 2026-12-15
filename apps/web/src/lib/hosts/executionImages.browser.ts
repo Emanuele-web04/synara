@@ -29,7 +29,6 @@ async function database(name: string) {
   });
 }
 beforeAll(async () => {
-  // The legacy database is shared by the whole origin; start from an empty one.
   await new Promise<void>((resolve) => {
     const request = indexedDB.deleteDatabase(legacy);
     request.addEventListener("success", () => resolve());

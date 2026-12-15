@@ -82,8 +82,6 @@ async function mount(
     await screen.unmount();
     client.clear();
   };
-  // What a transcript update hands an unchanged row: an equal payload decoded
-  // into a new object, and fresh callbacks.
   const rerenderAsTranscriptUpdate = () => screen.rerender(tree({ ...shown }, () => {}));
   return { screen, getInlineVisual, openExternal, rerenderAsTranscriptUpdate };
 }
@@ -108,7 +106,6 @@ it("renders a chart and fits the frame to the page's own height", async () => {
 
 it("runs page scripts but keeps them away from the app, the network, and new windows", async () => {
   const probe = visual("2");
-  // The page opens with a script: the policy must already apply to it.
   const html = `<script>
     const violations = [];
     document.addEventListener("securitypolicyviolation", (event) => violations.push(event.effectiveDirective));
@@ -304,7 +301,6 @@ it("forwards a wheel over the page so the transcript can release follow", async 
   await userEvent.wheel(frame()!, { delta: { y: -120 } });
   await expect.poll(() => onScrollIntent.mock.calls.at(-1)).toEqual([true]);
 
-  // Another window cannot fake the frame's messages.
   window.postMessage(
     { jsonrpc: "2.0", method: "synara/notifications/scroll-intent", params: { upward: false } },
     "*",

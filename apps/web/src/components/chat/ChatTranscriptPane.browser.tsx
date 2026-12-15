@@ -147,7 +147,6 @@ describe("ChatTranscriptPane", () => {
     const screen = await render(
       <TranscriptPerfHarness
         onTranscriptRender={(actualDuration) => {
-          // Profiler also reports zero-work parent commits when its subtree bails out.
           if (actualDuration > 0) transcriptCommitCount += 1;
         }}
       />,
@@ -157,7 +156,6 @@ describe("ChatTranscriptPane", () => {
         expect(transcriptCommitCount).toBeGreaterThan(0);
       });
 
-      // Initial virtualizer measurement commits belong to mounting, not composer typing.
       await settleLayout();
       const input = screen.container.querySelector<HTMLInputElement>("#composer-input")!;
       const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
@@ -187,8 +185,6 @@ describe("ChatTranscriptPane", () => {
         return scrollHeightGetter.call(this);
       });
     const hiddenTail = "TAIL_SHOULD_APPEAR_AFTER_EXPAND";
-    // Well past the visual line clamp so the collapsed message measures as
-    // overflowing regardless of viewport width.
     const longUserText = `${Array.from({ length: 40 }, (_, index) => `line ${index}`).join("\n")}\n${hiddenTail}`;
     const host = document.createElement("div");
     host.style.cssText = "display:flex;width:600px;height:520px;overflow:hidden;";
@@ -504,7 +500,6 @@ describe("ChatTranscriptPane", () => {
           ticks[0]!.focus();
           const tooltip = screen.container.querySelector('[role="tooltip"]')!;
           await vi.waitFor(() => expect(getComputedStyle(tooltip).visibility).toBe("visible"));
-          // Changing the width preference must also hide the already-mounted rail.
           host.style.setProperty("--app-chat-max-width", "100%");
           await vi.waitFor(() => expect(rail.getAttribute("aria-hidden")).toBe("true"));
           expect(ticks.every((tick) => tick.tabIndex === -1)).toBe(true);

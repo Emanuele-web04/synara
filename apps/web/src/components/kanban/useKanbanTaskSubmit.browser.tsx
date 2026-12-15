@@ -62,7 +62,6 @@ it.each([false, true])(
         providerOptionsForDispatch: undefined,
         providerInstances: [],
         providerStatuses: createBrowserTestServerConfig("2026-11-01T12:00:00.000Z").providers,
-        // The Send callback can have been captured before the pending state rendered.
         isPreparingImages: false,
         waitForPendingImages: () => queue.waitForPending(),
         onOpenChange,
