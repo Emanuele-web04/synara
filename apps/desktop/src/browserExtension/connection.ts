@@ -139,7 +139,15 @@ export class ExtensionConnection {
   constructor(socket: WebSocket, host: HandshakeHost) {
     this.socket = socket;
     this.host = host;
-    socket.on("message", (data: unknown) => this.handle(data));
+    socket.on("message", (data: unknown) => {
+      try {
+        this.handle(data);
+      } catch {
+        // A failed pairing write must not take down the desktop or grant access.
+        this.host.log("extension.connection.failed");
+        this.close(CLOSE_CODES.pairingFailed, "Could not process extension message");
+      }
+    });
     socket.on("close", (code: number, reason: Buffer) => {
       this.host.log("extension.socket.closed", { code, reason: reason.toString().slice(0, 80) });
       this.closed();

@@ -15,14 +15,14 @@ Agents start new web tasks with `synara_browse({ url })`. An external HTTPS addr
 
 Pass `browser: "paired"` or `browser: "in-app"` to choose explicitly. Each result names the tools to use with its tab ID. Existing tabs, redirects and retries stay in the same browser. If a site is blocked or a profile is disconnected, stop and resolve that issue. The in-app `browser_*` tools remain available independently.
 
-With multiple connected profiles, use `synara_browser_status` and pass the chosen `profileId` to `synara_browser_open`. A tab opened with an `id` such as `work-mail` can be reused by that thread without navigating again. A site popup needs separate permission. The toolbar button lends an existing tab to **all Synara threads** until you take it back.
+With multiple connected profiles, use `synara_browser_status` and pass the chosen `profileId` to `synara_browser_open`. A tab opened with an `id` such as `work-mail` can be reused by that thread without navigating again. A site popup needs separate permission. The toolbar button lends an existing tab to **all Synara threads** until you take it back. Closing a lent tab through the tool releases control and leaves your page open.
 
 ## Stay in control
 
-- For login, two-factor authentication or payment, the agent uses `synara_browser_handoff`. Complete the step yourself and press **Continue**. The debugger detaches during handoff. The agent can read the page again after you return control.
+- For login, two-factor authentication or payment, the agent uses `synara_browser_handoff`. Complete the step yourself and press **Continue**. The debugger detaches during handoff. If a login redirects, the card returns on permitted pages. A cancelled or expired request leaves the agent locked out until you complete a new handoff.
 - Set allowed and blocked hosts in Settings. A rule like `example.com` includes subdomains. Use `*.example.com` for subdomains only. Blocked hosts take priority. An empty allowed list permits all other hosts. The rules cover agent control of top-level pages, not every resource a page loads.
 - Uploads are limited to files in the caller’s workspace. Chrome may require **Allow access to file URLs** for a file input. Downloads follow the profile’s normal browser settings. Tab download events can report filename, bytes and state without exposing a local path.
-- The paired tools support navigation, pointer and keyboard actions, waits for a URL, text or selector, screenshots and request summaries. For long pages, advance `textOffset` and `elementOffset` by the lengths returned from `synara_browser_read` until neither result is truncated. Use the in-app browser for scripted development tests. Arbitrary JavaScript in the signed-in profile, Firefox and remote pairing are unsupported.
+- The paired tools support navigation, pointer and keyboard actions, waits for a URL, text or selector, screenshots and request summaries. For long pages, advance `textOffset` and `elementOffset` by the lengths returned from `synara_browser_read` until neither result is truncated. Screenshot requests that overlap protected inputs or embedded documents are refused, including full-page captures. Use the in-app browser for scripted development tests. Arbitrary JavaScript in the signed-in profile, Firefox and remote pairing are unsupported.
 
 ## Verify locally
 

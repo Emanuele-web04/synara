@@ -146,6 +146,35 @@ describe("Synara Browser entitlement", () => {
   });
 });
 
+describe("paired argument validation", () => {
+  it.each([
+    ["click", { tabId: 1, ref: "e1", selector: "button" }],
+    ["click", { tabId: 1, ref: 123, text: "Send" }],
+    ["type", { text: "x", selector: "input", submit: "true" }],
+    ["upload_file", { selector: "input", paths: ["file.txt"] }],
+    ["upload_file", { tabId: 1, ref: "e2", paths: ["file.txt", null] }],
+    ["open", { url: null }],
+    ["close", { tabId: 0 }],
+    ["handoff", { timeoutMs: 1800001 }],
+    ["read", { textOffset: -1 }],
+  ] as const)("refuses malformed %s calls before host dispatch", async (op, args) => {
+    const calls: BrowserExtensionHostCall[] = [];
+    const tool = makeBrowserExtensionTools(host(calls)).find(
+      (t) => t.definition.name === `synara_browser_${op}`,
+    )!;
+    expect((await Effect.runPromise(tool.handler(args, context))).isError).toBe(true);
+    expect(calls).toHaveLength(0);
+  });
+  it("allows the full advertised handoff with time for the reply", async () => {
+    const calls: BrowserExtensionHostCall[] = [];
+    const tool = makeBrowserExtensionTools(host(calls)).find(
+      (t) => t.definition.name === "synara_browser_handoff",
+    )!;
+    await Effect.runPromise(tool.handler({ tabId: 1, timeoutMs: 1_800_000 }, context));
+    expect(calls[0]?.timeoutMs).toBeGreaterThan(1_800_000);
+  });
+});
+
 describe("synara_browse", () => {
   function setup(failure?: BrowserHostRpcError) {
     const execute = vi.fn<BrowserAutomationHostShape["execute"]>((call) =>

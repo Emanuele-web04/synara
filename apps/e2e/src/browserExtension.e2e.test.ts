@@ -435,6 +435,10 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
         return [png.readUInt32BE(16), png.readUInt32BE(20)];
       };
       // The shot must contain only the requested rectangle, even at a nonzero scroll offset.
+      await accountPage.evaluate("document.body.style.minHeight='1800px'");
+      const [, fullHeight] = await capture({ fullPage: true });
+      expect(fullHeight).toBeGreaterThanOrEqual(1800);
+      await accountPage.evaluate("document.body.style.minHeight=''");
       const clip = { x: 4, y: 8, width: 64, height: 32 };
       await expect(capture({ clip })).resolves.toEqual([64, 32]);
       await accountPage.evaluate(`
@@ -465,7 +469,7 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
         /only one/,
       );
       await expect(capture({ selector: "" })).rejects.toThrow(/Invalid screenshot target/);
-      await expect(capture({ tabId: "invalid" })).rejects.toThrow(/Invalid screenshot target/);
+      await expect(capture({ tabId: "invalid" })).rejects.toThrow(/Invalid tabId/);
       await accountPage.evaluate(`
         const widget = document.body.appendChild(document.createElement("div"));
         const otp = widget.attachShadow({ mode: "open" }).appendChild(document.createElement("input"));
@@ -597,6 +601,15 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
         selector: "#color:has(option:checked[value=blue])",
       });
       expect(selected.elements).toContainEqual(expect.objectContaining({ ref: color }));
+      const controlsPage = context.pages().find((item) => item.url() === controlTab.url)!;
+      await controlsPage.evaluate(
+        `const switcher=document.createElement('input'); switcher.id="switcher"; switcher.onfocus=()=>{switcher.type="password"};document.body.prepend(switcher)`,
+      );
+      await expect(
+        act("synara_browser_type", { selector: "#switcher", text: "never insert" }),
+      ).rejects.toThrow(/handoff/);
+      expect(await controlsPage.locator("#switcher").inputValue()).toBe("");
+      await controlsPage.locator("#switcher").evaluate((field) => field.remove());
       const search = refFor("Search");
       await expect(act("synara_browser_press", { ref: search, key: "Control+L" })).rejects.toThrow(
         /key|shortcut/i,
@@ -614,7 +627,6 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
         act("synara_browser_drag", { ref: handle, toRef: refFor("Covered") }),
       ).rejects.toThrow(/covered/i);
       await act("synara_browser_drag", { ref: handle, toRef: refFor("Destination") });
-      const controlsPage = context.pages().find((item) => item.url() === controlTab.url)!;
       await act("synara_browser_hover", { ref: refFor("Hover here") });
       expect(await controlsPage.locator("#hover").textContent()).toBe("Revealed");
       await act("synara_browser_scroll", { deltaY: 400 });
@@ -693,6 +705,10 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
       await expect(capture({ tabId: loginTabId, selector: "#person-password" })).rejects.toThrow(
         /protected field/,
       );
+      await expect(capture({ tabId: loginTabId })).rejects.toThrow(/protected field/);
+      await expect(capture({ tabId: loginTabId, fullPage: true })).rejects.toThrow(
+        /protected field/,
+      );
       const passwordBox = await page!.locator("#person-password").boundingBox();
       expect(passwordBox).not.toBeNull();
       await expect(capture({ tabId: loginTabId, clip: passwordBox })).rejects.toThrow(
@@ -710,6 +726,15 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
       // A person must click into the page to sign in. During a handoff that click
       // must not return the tab before Continue.
       await page!.bringToFront();
+      host.updateSettings({ blockedHosts: [local.hostname] });
+      await page!.goto(local.href);
+      expect(await continueButton.count()).toBe(0);
+      await page!.goto(`${site.origin}/login?accessToken=test-sensitive#sensitive-session`);
+      await continueButton.waitFor();
+      await expect(
+        call({ name: "synara_browser_read", arguments: { tabId: loginTabId } }),
+      ).rejects.toMatchObject({ code: "HandoffRequired" });
+      host.updateSettings({ blockedHosts: [] });
       await page!.fill("#person-email", "person@example.com");
       await page!.fill("#person-password", "not-a-real-password");
       await page!.click("#person-go");
@@ -722,6 +747,10 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
       const after = await call({ name: "synara_browser_read", arguments: { tabId: loginTabId } });
       expect(String(after.text)).toContain("Welcome, person@example.com");
       expect(JSON.stringify(after.elements)).not.toContain("not-a-real-password");
+      expect(JSON.stringify(after)).not.toMatch(/test-sensitive|sensitive-session/);
+      expect(
+        JSON.stringify(await call({ name: "synara_browser_status", arguments: {} })),
+      ).not.toMatch(/test-sensitive|sensitive-session/);
       await expect(
         call({
           name: "synara_browser_type",

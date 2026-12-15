@@ -18,6 +18,9 @@ import {
   type TabSummary,
 } from "./controller.ts";
 import { BrowserExtensionRelay, relayPaths } from "./relay.ts";
+import { raceWithSignal } from "../browserAutomation/cdpRuntime.ts";
+import { isJsonObject } from "./wire.ts";
+import { redactBrowserExtensionUrl } from "@synara/shared/browserExtensionTools";
 
 export interface BrowserExtensionHostOptions {
   /** The app's data directory; pairings live under `browser-extension/`. */
@@ -50,6 +53,25 @@ function numberArgument(args: Record<string, unknown>, key: string): number | un
 function booleanArgument(args: Record<string, unknown>, key: string): boolean | undefined {
   const value = args[key];
   return typeof value === "boolean" ? value : undefined;
+}
+
+// Redact before crossing the pipe, including the first read folded into open.
+// The controller retains the real address for policy checks and URL waits.
+function browserResult(value: unknown): unknown {
+  if (!isJsonObject(value)) return value;
+  const display = (url: string) =>
+    url === "about:blank" || !url ? url : redactBrowserExtensionUrl(url);
+  if (typeof value.url === "string") value.url = display(value.url);
+  if (Array.isArray(value.agentTabs))
+    for (const tab of value.agentTabs) {
+      if (isJsonObject(tab) && typeof tab.url === "string") tab.url = display(tab.url);
+    }
+  if (Array.isArray(value.elements))
+    for (const item of value.elements) {
+      if (isJsonObject(item) && typeof item.href === "string" && display(item.href) !== item.href)
+        delete item.href;
+    }
+  return value;
 }
 
 export class BrowserExtensionHost {
@@ -176,6 +198,13 @@ export class BrowserExtensionHost {
 
   /** Runs one `synara_browser_*` tool call, bounded by the caller's deadline. */
   async execute(input: BrowserExtensionExecuteInput): Promise<unknown> {
+    if (!input.threadId?.trim())
+      throw new BrowserExtensionError("TabNotOwned", "A live thread is required.");
+    if (
+      Object.hasOwn(input.arguments, "tabId") &&
+      (!Number.isSafeInteger(input.arguments.tabId) || Number(input.arguments.tabId) < 1)
+    )
+      throw new BrowserExtensionError("TabNotFound", "Invalid tabId.");
     const deadline = Date.now() + input.timeoutMs;
     const signal = input.signal
       ? AbortSignal.any([input.signal, this.shutdown.signal])
@@ -450,30 +479,19 @@ export class BrowserExtensionHost {
           );
       }
     })();
-    return await this.bound(work, remainingMs, input.name);
-  }
-
-  /** A call that outlives its budget fails as a timeout; the browser keeps working. */
-  private async bound<T>(work: Promise<T>, timeoutMs: number, name: string): Promise<T> {
-    let timer: NodeJS.Timeout | undefined;
-    const timeout = new Promise<never>((_resolve, reject) => {
-      timer = setTimeout(
+    return browserResult(
+      await raceWithSignal(
+        work,
+        actionSignal,
         () =>
-          reject(
-            new BrowserExtensionError(
-              "BrowserActionFailed",
-              `${name} did not finish within ${Math.round(timeoutMs / 1000)}s.`,
-            ),
+          new BrowserExtensionError(
+            "BrowserActionFailed",
+            actionSignal.reason?.name === "TimeoutError"
+              ? `${input.name} timed out. Check the tab before retrying.`
+              : `${input.name} was cancelled.`,
           ),
-        timeoutMs,
-      );
-      timer.unref?.();
-    });
-    try {
-      return await Promise.race([work, timeout]);
-    } finally {
-      if (timer) clearTimeout(timer);
-    }
+      ),
+    );
   }
 
   list(threadId?: string): readonly TabSummary[] {

@@ -308,7 +308,11 @@ export class BrowserExtensionRelay {
   }
 
   private onHttp(request: HTTP.IncomingMessage, response: HTTP.ServerResponse): void {
-    const url = new URL(request.url ?? "/", "http://127.0.0.1");
+    const url = URL.parse(request.url ?? "/", "http://127.0.0.1");
+    if (!url) {
+      response.writeHead(400).end();
+      return;
+    }
     if (!isLoopback(request.socket.remoteAddress)) {
       response.writeHead(403).end();
       return;
@@ -344,7 +348,7 @@ export class BrowserExtensionRelay {
       this.log("extension.rejected", { reason: "non-loopback peer" });
       return refuse("403 Forbidden");
     }
-    const path = new URL(request.url ?? "/", "http://127.0.0.1").pathname;
+    const path = URL.parse(request.url ?? "/", "http://127.0.0.1")?.pathname;
     if (path !== EXTENSION_PATH) return refuse("404 Not Found");
     const origin = request.headers.origin;
     const allowed =
@@ -374,6 +378,7 @@ export class BrowserExtensionRelay {
         if (link.profile.capabilities.has("tab-inventory")) this.syncing.add(link);
         link.subscribe((source, event) => {
           this.record("extension.event", { method: event.method });
+          if (this.links.get(source.profileId) !== source) return;
           for (const listener of this.eventListeners) listener(source, event);
           if (event.method === "ready" && this.syncing.delete(source)) this.emit(source);
         });

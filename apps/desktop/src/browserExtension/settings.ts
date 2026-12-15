@@ -41,7 +41,7 @@ function hosts(value: unknown): string[] {
       !name ||
       name.length > 253 ||
       /[\\/?#@%\s*]/u.test(name) ||
-      (!name.startsWith("[") && name.includes(":"))
+      (name.startsWith("[") ? !name.endsWith("]") : name.includes(":"))
     ) {
       throw new Error("Enter a hostname without a scheme, path or port.");
     }
@@ -91,6 +91,8 @@ export function decideSite(settings: BrowserExtensionSettings, url: string): Sit
       return { allowed: false, reason: "Remove the credentials from the web address." };
     }
     host = parsed.hostname;
+    if (host.includes("..") || host.startsWith("."))
+      return { allowed: false, reason: "Invalid hostname." };
   } catch {
     return { allowed: false, reason: "That is not an address this browser can open." };
   }

@@ -524,6 +524,8 @@ export async function clickElement(
   link: CdpLink,
   tabId: number,
   target: ElementTarget,
+  release: CdpLink,
+  signal?: AbortSignal,
 ): Promise<{ url: string; title: string }> {
   const contextId = await elementContext(link, tabId);
   const box = await evaluate<{ x: number; y: number } | { error: string }>(
@@ -561,10 +563,12 @@ export async function clickElement(
     button: "left",
     clickCount: 1,
   });
-  await link.sendCdp(tabId, "Input.dispatchMouseEvent", {
+  // A cancellation after mouse-down must not leave the button pressed.
+  // Release off the page when cancelled, still checking ownership and policy.
+  await release.sendCdp(tabId, "Input.dispatchMouseEvent", {
     type: "mouseReleased",
-    x: box.x,
-    y: box.y,
+    x: signal?.aborted ? -1 : box.x,
+    y: signal?.aborted ? -1 : box.y,
     button: "left",
     clickCount: 1,
   });
@@ -577,7 +581,8 @@ export async function typeInto(
   tabId: number,
   target: { readonly ref?: string | undefined; readonly selector?: string | undefined },
   text: string,
-  options: { readonly clear?: boolean | undefined; readonly submit?: boolean | undefined } = {},
+  options: { readonly clear?: boolean | undefined; readonly submit?: boolean | undefined },
+  release: CdpLink,
 ): Promise<{ url: string; title: string; value: string }> {
   const contextId = await elementContext(link, tabId);
   const field = `
@@ -606,6 +611,19 @@ export async function typeInto(
     { contextId },
   );
   if (focus.error) throw new Error(`Cannot type: ${focus.error}`);
+  // Focus and selection handlers may replace the field, change its type or
+  // transfer focus. Check the current document again before inserting text.
+  const focused = await evaluate<{ error?: string }>(
+    link,
+    tabId,
+    `(()=>{
+    ${field}
+    if(document.activeElement!==element) return {error:"field lost focus"};
+    return {};
+  })()`,
+    { contextId },
+  );
+  if (focused.error) throw new Error(`Cannot type: ${focused.error}`);
   await link.sendCdp(tabId, "Input.insertText", { text });
   const result = await evaluate<{ value?: string; error?: string }>(
     link,
@@ -622,7 +640,7 @@ export async function typeInto(
       throw new Error(
         `Text sent, Enter skipped: ${result.error}. Call synara_browser_read before continuing.`,
       );
-    await dispatchKey(link, link, tabId, "Enter");
+    await dispatchKey(link, release, tabId, "Enter");
   }
   const page = await currentPage(link, tabId);
   return { ...page, value: result.value ?? "" };
@@ -726,10 +744,13 @@ interface ScreenshotClip {
   readonly scale: number;
 }
 
-function screenshotRegion(options: ScreenshotOptions): string | undefined {
+function screenshotRegion(options: ScreenshotOptions): string {
   const { ref, selector, clip, fullPage } = options;
   const targets = [ref, selector, clip].filter((value) => value !== undefined);
-  if (!targets.length) return undefined;
+  if (!targets.length)
+    return fullPage
+      ? "const rect = { x: -scrollX, y: -scrollY, width: Math.max(innerWidth, document.documentElement.scrollWidth), height: Math.max(innerHeight, document.documentElement.scrollHeight) };"
+      : "const rect = { x: 0, y: 0, width: innerWidth, height: innerHeight };";
   if (fullPage || targets.length !== 1) {
     throw new Error("Choose only one of fullPage, ref, selector or clip.");
   }
@@ -764,6 +785,7 @@ async function screenshotClip(
   region: string,
   zoom: number,
   scroll: boolean,
+  fullPage: boolean,
 ): Promise<ScreenshotClip> {
   const result = await evaluate<ScreenshotClip | { error: string }>(
     link,
@@ -772,8 +794,8 @@ async function screenshotClip(
       const scroll = ${scroll};
       ${region}
       const { x, y, width, height } = rect;
-      if (x < 0 || y < 0 || width <= 0 || height <= 0 ||
-          x + width > innerWidth || y + height > innerHeight || visualViewport.scale !== 1)
+      if (visualViewport.scale !== 1 || (!${fullPage} && (x < 0 || y < 0 || width <= 0 || height <= 0 ||
+          x + width > innerWidth || y + height > innerHeight)))
         return { error: "capture must fit inside the visible viewport" };
       const sensitive = /(?:^|\\s)(?:one-time-code|current-password|new-password|cc-\\S+)(?:\\s|$)/i;
       // A component can put a login field or a payment frame inside its own shadow root.
@@ -826,7 +848,6 @@ export async function captureScreenshot(
     return shot.data;
   };
   const region = screenshotRegion(options);
-  if (!region) return { data: await capture() };
 
   const contextId = await elementContext(link, tabId);
   const { cssVisualViewport } = await link.sendCdp<{ cssVisualViewport: { zoom?: number } }>(
@@ -834,12 +855,16 @@ export async function captureScreenshot(
     "Page.getLayoutMetrics",
   );
   const zoom = cssVisualViewport.zoom ?? 1;
-  const clip = await screenshotClip(link, tabId, contextId, region, zoom, true);
-  const data = await capture(clip);
-  const after = await screenshotClip(link, tabId, contextId, region, zoom, false);
+  const fullPage = options.fullPage === true;
+  const targeted =
+    options.ref !== undefined || options.selector !== undefined || options.clip !== undefined;
+  const clip = await screenshotClip(link, tabId, contextId, region, zoom, true, fullPage);
+  const data = await capture(targeted || fullPage ? clip : undefined);
+  const after = await screenshotClip(link, tabId, contextId, region, zoom, false, fullPage);
   if (JSON.stringify(clip) !== JSON.stringify(after)) {
     throw new Error("The capture region changed. Call synara_browser_read again.");
   }
+  if (!targeted && !fullPage) return { data };
   // Refuse a browser that ignored the clip, even if it returned a valid image.
   const header = Buffer.from(data.slice(0, 32), "base64");
   if (

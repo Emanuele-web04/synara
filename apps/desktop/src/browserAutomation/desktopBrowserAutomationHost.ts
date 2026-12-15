@@ -36,7 +36,13 @@ import type {
   BrowserAutomationVisibleRuntime,
   DesktopBrowserManager,
 } from "../browserManager";
-import { abortReason, observePage, sendCdpCommand, throwIfAborted } from "./cdpRuntime";
+import {
+  abortReason,
+  raceWithSignal,
+  observePage,
+  sendCdpCommand,
+  throwIfAborted,
+} from "./cdpRuntime";
 import { BrowserAutomationHostError, browserHostError } from "./hostErrors";
 import { BrowserDiagnosticsStore } from "./browserDiagnostics";
 import { navigateBrowserHistory, type BrowserHistoryDirection } from "./navigationHistory";
@@ -130,24 +136,6 @@ const sleep = (milliseconds: number, signal: AbortSignal): Promise<void> => {
       reject(abortReason(signal));
     };
     signal.addEventListener("abort", onAbort, { once: true });
-  });
-};
-
-const raceWithSignal = <T>(operation: Promise<T>, signal: AbortSignal): Promise<T> => {
-  if (signal.aborted) return Promise.reject(abortReason(signal));
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = () => reject(abortReason(signal));
-    signal.addEventListener("abort", onAbort, { once: true });
-    operation.then(
-      (value) => {
-        signal.removeEventListener("abort", onAbort);
-        resolve(value);
-      },
-      (error) => {
-        signal.removeEventListener("abort", onAbort);
-        reject(error);
-      },
-    );
   });
 };
 
@@ -266,23 +254,7 @@ const raceWithAbort = <T>(
   operation: Promise<T>,
   signal: AbortSignal,
   abortError: BrowserAutomationHostError,
-): Promise<T> => {
-  if (signal.aborted) return Promise.reject(abortHostError(signal, abortError));
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = () => reject(abortHostError(signal, abortError));
-    signal.addEventListener("abort", onAbort, { once: true });
-    operation.then(
-      (value) => {
-        signal.removeEventListener("abort", onAbort);
-        resolve(value);
-      },
-      (error) => {
-        signal.removeEventListener("abort", onAbort);
-        reject(error);
-      },
-    );
-  });
-};
+): Promise<T> => raceWithSignal(operation, signal, () => abortHostError(signal, abortError));
 
 export class DesktopBrowserAutomationHost {
   private readonly affinities = new Map<string, SessionAffinity>();

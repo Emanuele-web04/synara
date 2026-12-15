@@ -67,6 +67,34 @@ afterEach(async () => {
 });
 
 describe("tab ownership", () => {
+  it("releases a debugger announced after the previous desktop lost its thread grant", async () => {
+    const { controller, browser } = await start();
+    const tabId = 987;
+    browser.attached.add(tabId);
+    browser.tabUrls.set(tabId, "https://example.test/");
+    browser.emit("debugger.attached", { tabId, agent: true });
+    await waitFor(() => !browser.attached.has(tabId));
+    expect(browser.tabUrls.has(tabId)).toBe(true);
+    expect(controller.list({ threadId: "other" })).toEqual([]);
+  });
+  it("releases a mouse button off the page if cancelled during mouse-down", async () => {
+    const { controller, browser } = await start();
+    const abort = new AbortController();
+    const context = { threadId: "thread-1", signal: abort.signal };
+    const { tabId } = await controller.open({ url: "https://example.test/" }, context);
+    let mouseEvents = 0;
+    browser.beforeCdp = async (method) => {
+      if (method === "Input.dispatchMouseEvent" && ++mouseEvents === 2) abort.abort();
+    };
+    await expect(controller.click({ tabId, selector: "button" }, context)).rejects.toThrow(
+      /abort/i,
+    );
+    expect(
+      browser.commands.findLast((c) => c.params.method === "Input.dispatchMouseEvent")?.params
+        .params,
+    ).toMatchObject({ type: "mouseReleased", x: -1, y: -1 });
+  });
+
   it(
     "requires a profile choice when several accounts are connected and never redirects named tabs",
     async () => {
@@ -174,12 +202,51 @@ describe("tab ownership", () => {
         removals,
       );
       expect(controller.list({ threadId: "thread-1" })).toHaveLength(1);
+      await expect(controller.close({ tabId }, { threadId: "thread-1" })).resolves.toMatchObject({
+        closed: false,
+        released: true,
+      });
+      expect(browser.tabUrls.has(tabId)).toBe(true);
+      expect(browser.attached.has(tabId)).toBe(false);
+      expect(controller.list({ threadId: "thread-2" })).toHaveLength(0);
     },
     TEST_TIMEOUT_MS,
   );
 });
 
 describe("handoff", () => {
+  it("rejects a blank page before detaching and leaves the tab usable", async () => {
+    const { browser, controller } = await start();
+    const context = { threadId: "thread-1" };
+    const { tabId } = await controller.open({}, context);
+    await expect(controller.handoff({ tabId, wait: false }, context)).rejects.toThrow(/web page/);
+    expect(browser.attached.has(tabId)).toBe(true);
+    await expect(
+      controller.navigate({ tabId, url: "https://example.test/" }, context),
+    ).resolves.toMatchObject({ tabId });
+  });
+
+  it("cancels a waiting handoff without allowing late Continue to resume control", async () => {
+    const { controller, browser } = await start();
+    const { tabId } = await controller.open(
+      { url: "https://example.test/" },
+      { threadId: "thread-1" },
+    );
+    const abort = new AbortController();
+    const pending = controller.handoff({ tabId }, { threadId: "thread-1", signal: abort.signal });
+    await waitFor(() => browser.overlayShown.has(tabId));
+    abort.abort();
+    const stopped = await pending;
+    expect(stopped).toMatchObject({ resumed: false, stopped: "cancelled" });
+    expect(browser.overlayShown.has(tabId)).toBe(false);
+    browser.emit("pageStatus", { tabId, state: "attached", handoffId: stopped.handoffId });
+    await expect(controller.read({ tabId }, { threadId: "thread-1" })).rejects.toMatchObject({
+      code: "HandoffRequired",
+    });
+    await expect(
+      controller.handoff({ tabId, wait: false }, { threadId: "thread-1" }),
+    ).resolves.toMatchObject({ stopped: "pending" });
+  });
   it(
     "picks the tab back up on the agent's next action, with no resume verb",
     async () => {
@@ -582,6 +649,21 @@ describe("file input and downloads", () => {
 });
 
 describe("request visibility", () => {
+  it("does not reveal newly blocked sites from the request history or status", async () => {
+    const { controller, browser, relay } = await start();
+    const context = { threadId: "thread-1" };
+    const { tabId } = await controller.open({ url: "https://example.test/" }, context);
+    browser.requests.push({
+      method: "GET",
+      url: "https://blocked.test/private",
+      status: 401,
+      durationMs: 1,
+    });
+    relay.updateSettings({ blockedHosts: ["blocked.test"] });
+    expect((await controller.network({ tabId }, context)).requests).toEqual([]);
+    relay.updateSettings({ blockedHosts: ["example.test"] });
+    expect(controller.status(context).agentTabs).toHaveLength(0);
+  });
   it(
     "reports the tab's requests and nothing while the person has the tab",
     async () => {

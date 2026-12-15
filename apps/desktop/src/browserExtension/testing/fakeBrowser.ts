@@ -362,6 +362,7 @@ export class FakeBrowser {
           this.autoDownload = undefined;
           this.startDownload(tabId, file);
         }
+        if (cdp === "Page.getLayoutMetrics") return { cssVisualViewport: { zoom: 1 } };
         if (cdp === "Page.captureScreenshot") {
           return { data: Buffer.from("fake-png", "utf8").toString("base64") };
         }

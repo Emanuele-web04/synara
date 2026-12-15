@@ -4,15 +4,12 @@
 //          pushing every request over the relay would copy the person's traffic.
 // Layer: Synara Browser extension
 
+import { redactBrowserExtensionUrl } from "@synara/shared/browserExtensionTools";
+
 /** Newest last; the oldest is dropped when a busy page outgrows the bound. */
 export const NETWORK_LIMIT = 200;
 
-const REDACTED = "redacted";
 const MAX_URL_LENGTH = 300;
-// A value longer than this is far more likely to be a credential than content.
-const LONG_VALUE = 32;
-const TOKEN_KEY =
-  /(?:^|[_.-])(?:access|auth|bearer|code|id|jwt|key|nonce|otp|pass|password|secret|session|sig|signature|token)(?:$|[_.-])/i;
 
 export interface NetworkRequestSummary {
   readonly method: string;
@@ -43,21 +40,7 @@ function asRecord(value: unknown): Record<string, unknown> {
  * dropped along with user information. Only web URLs are returned.
  */
 export function redactUrl(raw: string): string {
-  let parsed: URL;
-  try {
-    parsed = new URL(raw);
-  } catch {
-    return REDACTED;
-  }
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return REDACTED;
-  parsed.username = "";
-  parsed.password = "";
-  // Iterate over a copy because set() removes duplicates from the live iterator.
-  for (const [key, value] of new URLSearchParams(parsed.searchParams)) {
-    if (TOKEN_KEY.test(key) || value.length >= LONG_VALUE) parsed.searchParams.set(key, REDACTED);
-  }
-  parsed.hash = "";
-  const text = parsed.toString();
+  const text = redactBrowserExtensionUrl(raw);
   return text.length > MAX_URL_LENGTH ? `${text.slice(0, MAX_URL_LENGTH)}…` : text;
 }
 

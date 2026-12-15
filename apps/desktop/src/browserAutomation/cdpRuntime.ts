@@ -25,6 +25,29 @@ const cancelledError = (): Error => new Error("Browser operation cancelled.");
 export const abortReason = (signal: AbortSignal): Error =>
   signal.reason instanceof Error ? signal.reason : cancelledError();
 
+/** Reject the public wait immediately, but keep observing a pending operation's eventual result. */
+export const raceWithSignal = <T>(
+  operation: Promise<T>,
+  signal: AbortSignal,
+  reason: (signal: AbortSignal) => Error = abortReason,
+): Promise<T> => {
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(reason(signal));
+    if (signal.aborted) onAbort();
+    else signal.addEventListener("abort", onAbort, { once: true });
+    operation.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
+};
+
 export const throwIfAborted = (signal?: AbortSignal): void => {
   if (signal?.aborted) throw abortReason(signal);
 };

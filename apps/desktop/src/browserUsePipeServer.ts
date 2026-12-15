@@ -571,7 +571,16 @@ export class BrowserHostPipeServer {
     this.bindClientThread(client, threadId);
     const requested = asObject(request?.arguments);
     const budget = asNumber(request?.timeout_ms);
-    const timeoutMs = budget === null ? 60_000 : Math.max(1_000, Math.min(budget, 30 * 60_000));
+    const timeoutMs =
+      budget === null
+        ? 60_000
+        : Math.max(
+            1_000,
+            Math.min(
+              budget,
+              name === "synara_browser_handoff" ? 30 * 60_000 + 10_000 : 30 * 60_000,
+            ),
+          );
     if (signal.aborted) throw new Error("Synara Browser call was cancelled.");
     try {
       return await this.extensionHost.execute({

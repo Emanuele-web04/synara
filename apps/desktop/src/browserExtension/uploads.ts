@@ -5,7 +5,7 @@
 // Layer: Desktop browser extension relay
 
 import { realpath, stat } from "node:fs/promises";
-import { isAbsolute, relative, resolve } from "node:path";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 
 const MAX_FILES = 10;
 const MAX_FILE_BYTES = 2_147_483_647;
@@ -60,17 +60,17 @@ export async function resolveGrantedUploads(
     const real = await realpath(candidate).catch(() => null);
     if (real === null) throw refused(`${entry} is not in this thread's workspace.`);
     const inside = relative(realRoot, real);
-    if (inside === "" || inside.startsWith("..") || isAbsolute(inside)) {
+    if (inside === "" || inside === ".." || inside.startsWith(`..${sep}`) || isAbsolute(inside)) {
       throw refused(`${entry} is outside this thread's workspace.`);
     }
+    if (seen.has(real)) continue;
     const info = await stat(real);
     if (!info.isFile()) throw refused(`${entry} is not a regular file.`);
     if (info.size > MAX_FILE_BYTES) throw refused(`${entry} is too large to attach.`);
     total += info.size;
     if (total > MAX_TOTAL_BYTES) throw refused("these files are too large to attach together.");
-    if (seen.has(real)) continue;
     seen.add(real);
-    files.push({ path: real, name: real.slice(realRoot.length + 1), bytes: info.size });
+    files.push({ path: real, name: inside.split(sep).join("/"), bytes: info.size });
   }
   return files;
 }

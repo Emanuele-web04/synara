@@ -45,3 +45,29 @@ export function isBrowserExtensionToolName(value: unknown): value is BrowserExte
     typeof value === "string" && (BROWSER_EXTENSION_TOOL_NAMES as readonly string[]).includes(value)
   );
 }
+
+const REDACTED = "redacted";
+// A value longer than this is far more likely to be a credential than content.
+const LONG_VALUE = 32;
+const TOKEN_KEY =
+  /(?:^|[_.-])(?:access|accessToken|apiKey|auth|authorization|authToken|bearer|clientSecret|csrf|idToken|refreshToken|sessionId|sso|ticket|verificationCode|xsrf|code|id|jwt|key|nonce|otp|pass|password|secret|session|sig|signature|token)(?:$|[_.-])/i;
+
+/** Safe display form for page addresses, link targets and network summaries.
+ * Use the original URL only inside the browser for site checks and navigation. */
+export function redactBrowserExtensionUrl(raw: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return REDACTED;
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return REDACTED;
+  parsed.username = "";
+  parsed.password = "";
+  // Iterate over a copy because set() removes duplicates from the live iterator.
+  for (const [key, value] of new URLSearchParams(parsed.searchParams)) {
+    if (TOKEN_KEY.test(key) || value.length >= LONG_VALUE) parsed.searchParams.set(key, REDACTED);
+  }
+  parsed.hash = "";
+  return parsed.toString();
+}

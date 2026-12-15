@@ -43,6 +43,14 @@ describe("resolveGrantedUploads", () => {
     expect(files.map((file) => file.bytes)).toEqual([5, 7]);
   });
 
+  it("accepts a filename starting with two dots and counts repeated attachments once", async () => {
+    const { root } = workspace();
+    FS.writeFileSync(Path.join(root, "..draft.txt"), "ok");
+    expect(await resolveGrantedUploads(root, ["..draft.txt", "..draft.txt"])).toMatchObject([
+      { name: "..draft.txt", bytes: 2 },
+    ]);
+  });
+
   it("refuses a path outside the workspace", async () => {
     const { root, outside } = workspace();
     await expect(resolveGrantedUploads(root, [Path.join(outside, "secret.txt")])).rejects.toThrow(

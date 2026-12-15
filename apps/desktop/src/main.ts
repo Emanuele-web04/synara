@@ -690,16 +690,13 @@ const browserOsKeyStore = {
 const browserVault = new BrowserVault(Path.join(BASE_DIR, "browser-vault"), browserOsKeyStore);
 /**
  * Synara Browser: the relay an agent reaches the person's own Chrome through. It
- * starts with the browser host pipe, so an app run that never exposes browser
- * tools also never opens the relay's loopback port.
+ * starts lazily on pairing or the first paired browser tool call.
  */
 const browserExtensionHost = new BrowserExtensionHost({
   dataDir: BASE_DIR,
   port: defaultRelayPort(desktopFlavor),
-  log: (event, fields) =>
-    writeDesktopLogHeader(
-      `browser extension ${event}${fields ? ` ${JSON.stringify(fields)}` : ""}`,
-    ),
+  // Peer metadata includes user-defined profile names and arbitrary close reasons.
+  log: (event) => writeDesktopLogHeader(`browser extension ${event}`),
 });
 let browserSessionRestore: BrowserSessionRestore | undefined;
 const browserVaultCapture = new BrowserVaultCapture(browserVault);

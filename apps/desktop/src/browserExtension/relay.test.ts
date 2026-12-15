@@ -74,6 +74,7 @@ describe("pairing boundary", () => {
     for (const allowedHosts of [
       ["https://docs.example"],
       ["a:443"],
+      ["[::1]:443"],
       ["*bad"],
       Array(501).fill("example.test"),
     ]) {

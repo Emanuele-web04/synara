@@ -5,7 +5,7 @@
 // Layer: Agent gateway
 
 import { ThreadId } from "@synara/contracts";
-import { Effect } from "effect";
+import { Effect, Predicate } from "effect";
 
 import type {
   BrowserAutomationHostShape,
@@ -37,6 +37,7 @@ interface ToolDoc {
 
 const TAB = {
   type: "integer",
+  minimum: 1,
   description: "The agent tab to act on. Omit when exactly one agent tab is open.",
 } as const;
 
@@ -353,7 +354,7 @@ const DOCS: Record<BrowserExtensionToolName, ToolDoc> = {
   },
   synara_browser_close: {
     title: "Close an agent tab",
-    description: `Close an agent-controlled tab in the person's Chrome. Closing cannot be undone, and a lent tab may have existed before the agent used it. ${SHARED_GUIDANCE}`,
+    description: `Close a tab the agent opened. For a lent tab, release control and leave the person's page open. ${SHARED_GUIDANCE}`,
     inputSchema: {
       type: "object",
       properties: { tabId: TAB },
@@ -418,6 +419,67 @@ function failureReason(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+// MCP clients can send arguments that do not match the published schema.
+// In particular, dropping a bad target could act on a different tab or field.
+function validArguments(
+  name: BrowserExtensionToolName,
+  args: Record<string, unknown>,
+  schema: ToolDoc["inputSchema"],
+): boolean {
+  if (Array.isArray(schema.required) && !schema.required.every((key) => Object.hasOwn(args, key)))
+    return false;
+  for (const [key, value] of Object.entries(args)) {
+    const field = schema.properties[key];
+    if (!Predicate.isObject(field)) return false;
+    switch (field.type) {
+      case "integer":
+        if (
+          typeof value !== "number" ||
+          !Number.isSafeInteger(value) ||
+          (typeof field.minimum === "number" && value < field.minimum) ||
+          (typeof field.maximum === "number" && value > field.maximum)
+        )
+          return false;
+        break;
+      case "string":
+        if (
+          typeof value !== "string" ||
+          (key !== "value" && key !== "text" && !value.trim()) ||
+          (Array.isArray(field.enum) && !field.enum.includes(value))
+        )
+          return false;
+        break;
+      case "boolean":
+        if (typeof value !== "boolean") return false;
+        break;
+      case "array":
+        if (
+          !Array.isArray(value) ||
+          !value.length ||
+          value.length > 10 ||
+          !value.every((item) => typeof item === "string" && item.trim())
+        )
+          return false;
+        break;
+      case "object":
+        if (!Predicate.isObject(value)) return false;
+        break;
+      default:
+        return false;
+    }
+  }
+  if (
+    name === "synara_browser_click" ||
+    name === "synara_browser_type" ||
+    name === "synara_browser_upload_file"
+  ) {
+    const targets = [args.ref, args.selector];
+    if (name === "synara_browser_click") targets.push(args.text);
+    return targets.filter((item) => typeof item === "string" && item.trim()).length === 1;
+  }
+  return true;
+}
+
 export function makeBrowserExtensionTools(
   host: BrowserAutomationHostShape,
   options: {
@@ -461,8 +523,10 @@ export function makeBrowserExtensionTools(
               `Unexpected argument for ${name}. Expected ${Object.keys(properties).join(", ") || "no arguments"}.`,
             );
           }
-          if (Object.hasOwn(rawArguments, "tabId") && !Number.isSafeInteger(rawArguments.tabId)) {
-            return mcpToolResultError("Use the integer tabId from synara_browser_status.");
+          if (!validArguments(name, rawArguments, doc.inputSchema)) {
+            return mcpToolResultError(
+              `Invalid arguments for ${name}. Use the declared types and supply only one target.`,
+            );
           }
           const workspaceRoot =
             name === "synara_browser_upload_file" && options.resolveWorkspaceRoot
@@ -474,7 +538,10 @@ export function makeBrowserExtensionTools(
             name,
             arguments: rawArguments,
             ...(workspaceRoot === null ? {} : { workspaceRoot }),
-            timeoutMs: doc.defaultTimeoutMs,
+            timeoutMs:
+              name === "synara_browser_handoff" && typeof rawArguments.timeoutMs === "number"
+                ? Math.max(doc.defaultTimeoutMs, rawArguments.timeoutMs + 10_000)
+                : doc.defaultTimeoutMs,
           };
           const result = yield* execute(call).pipe(
             Effect.catch((error) => Effect.succeed({ __error: failureReason(error) })),

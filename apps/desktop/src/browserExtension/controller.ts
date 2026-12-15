@@ -106,7 +106,7 @@ interface ActionResult extends TabSummary {
   readonly loading: boolean;
 }
 
-export type HandoffStop = "continue" | "timeout" | "closed" | "disconnected";
+export type HandoffStop = "continue" | "timeout" | "closed" | "disconnected" | "cancelled";
 
 /** One request the tab made. Never headers, bodies, cookies or a raw URL. */
 export interface NetworkRequest {
@@ -118,6 +118,7 @@ export interface NetworkRequest {
 }
 
 interface PendingHandoff {
+  readonly message: string;
   readonly tab: AgentTab;
   readonly settle: (stop: HandoffStop) => void;
   readonly timer: NodeJS.Timeout;
@@ -185,11 +186,15 @@ export class BrowserExtensionController {
     const tabId = typeof event.params.tabId === "number" ? event.params.tabId : undefined;
     if (event.method === "pageStatus") {
       const handoffId = event.params.handoffId;
-      if (typeof handoffId === "string" && event.params.state === "attached") {
-        const handoff = this.handoffs.get(handoffId);
-        if (handoff?.tab.tabId === tabId && handoff?.tab.profileId === link.profileId) {
-          this.finishHandoff(handoffId, "continue");
-        }
+      if (typeof handoffId !== "string" || this.relay.link(link.profileId) !== link) return;
+      const handoff = this.handoffs.get(handoffId);
+      if (!handoff || handoff.tab.tabId !== tabId || handoff.tab.profileId !== link.profileId)
+        return;
+      if (event.params.state === "attached") this.finishHandoff(handoffId, "continue");
+      if (event.params.state === "navigated") {
+        // A login can redirect through a blocked provider. Keep the tab paused
+        // and only restore the card once an allowed document has landed.
+        void this.showHandoff(link, handoffId).catch(() => undefined);
       }
       return;
     }
@@ -220,6 +225,10 @@ export class BrowserExtensionController {
         this.trackLentTab(link, tabId, existing);
       } else if (!existing && previous && !previous.lent) {
         this.tabs.set(tabId, previous);
+      } else if (!existing && event.params.agent === true) {
+        // A desktop restart loses the thread grant. Release an orphaned
+        // debugger without closing the page or assigning it to another thread.
+        void link.call("debugger.detach", { tabId, keep: false }).catch(() => undefined);
       }
       return;
     }
@@ -330,6 +339,7 @@ export class BrowserExtensionController {
     for (const [tabId, tab] of this.tabs) {
       if (tab.profileId !== profileId) continue;
       this.endHandoffsFor(tabId, "closed");
+      this.downloads.forget(tabId);
       this.tabs.delete(tabId);
     }
   }
@@ -338,7 +348,7 @@ export class BrowserExtensionController {
     const idleMinutes = this.settings.idleMinutes;
     if (idleMinutes <= 0) return;
     const deadline = Date.now() - idleMinutes * 60_000;
-    for (const tab of [...this.tabs.values()]) {
+    for (const tab of this.tabs.values()) {
       if (
         tab.lent ||
         tab.keepOpen ||
@@ -352,9 +362,14 @@ export class BrowserExtensionController {
       try {
         await link.call("tabs.remove", { tabId: tab.tabId });
       } catch {
-        /* The tab is already gone; forget it either way. */
+        // A timeout is not a confirmed closure. Removal and disconnect events
+        // retire the tab independently if Chrome has already dropped it.
+        continue;
       }
-      if (this.tabs.get(tab.tabId) === tab) this.tabs.delete(tab.tabId);
+      if (this.tabs.get(tab.tabId) === tab) {
+        this.downloads.forget(tab.tabId);
+        this.tabs.delete(tab.tabId);
+      }
     }
   }
 
@@ -379,6 +394,7 @@ export class BrowserExtensionController {
             : "Several agent tabs are open; name the tab to act on.",
         );
       }
+      only.lastUsedAt = Date.now();
       return only;
     }
     const tab = this.tabs.get(tabId);
@@ -392,6 +408,7 @@ export class BrowserExtensionController {
         tabId,
       );
     }
+    tab.lastUsedAt = Date.now();
     return tab;
   }
 
@@ -595,6 +612,7 @@ export class BrowserExtensionController {
     const matches = (tab: AgentTab) => !tab.lent && tab.id === id && tab.threadIds.has(threadId);
     const tab = [...this.tabs.values()].find(matches);
     if (tab) {
+      tab.lastUsedAt = Date.now();
       if (input.profileId !== undefined && tab.profileId !== input.profileId)
         throw new BrowserExtensionError(
           "BrowserActionFailed",
@@ -703,7 +721,9 @@ export class BrowserExtensionController {
       undefined,
       requested !== "" && requested !== "about:blank",
     ).catch(optionalPageResult);
+    context.signal?.throwIfAborted();
     if (page) {
+      this.assertSite(page.url, tabId);
       tab.url = page.url;
       tab.title = page.title;
     }
@@ -722,7 +742,9 @@ export class BrowserExtensionController {
   list(context: BrowserExtensionContext): readonly TabSummary[] {
     return [...this.tabs.values()]
       .filter(
-        (tab) => context.threadId === undefined || tab.lent || tab.threadIds.has(context.threadId),
+        (tab) =>
+          (context.threadId === undefined || tab.lent || tab.threadIds.has(context.threadId)) &&
+          (!tab.url || decideSite(this.settings, tab.url).allowed),
       )
       .map((tab) => ({
         id: tab.lent ? undefined : tab.id,
@@ -812,7 +834,9 @@ export class BrowserExtensionController {
       group: tab.group,
       profileId: tab.profileId,
       lent: tab.lent,
-      requests: answer.requests ?? [],
+      requests: (answer.requests ?? []).filter(
+        (request) => decideSite(this.settings, request.url).allowed,
+      ),
     };
   }
 
@@ -945,7 +969,7 @@ export class BrowserExtensionController {
     if (location.pendingUrl || location.url !== page.url || page.readyState === "loading") {
       const deadline = Date.now() + 10_000;
       while (location.pendingUrl && Date.now() < deadline) {
-        await delay(100, undefined, { signal });
+        await delay(100, undefined, { signal: signal ?? context.signal });
         location = await this.assertCurrentTabSite(link, tabId);
       }
       const cdp = this.guardedCdp(link, tab, signal ?? context.signal);
@@ -1029,11 +1053,17 @@ export class BrowserExtensionController {
     try {
       return await this.withDownloads(tab, async () => {
         const page = await this.observePopup(link, tab, context, (cdp) =>
-          clickElement(cdp, tab.tabId, {
-            ref: input.ref,
-            selector: input.selector,
-            text: input.text,
-          }),
+          clickElement(
+            cdp,
+            tab.tabId,
+            {
+              ref: input.ref,
+              selector: input.selector,
+              text: input.text,
+            },
+            this.guardedCdp(link, tab),
+            context.signal,
+          ),
         );
         return await this.actionResult(link, tab, context, page);
       });
@@ -1064,10 +1094,17 @@ export class BrowserExtensionController {
     }
     await this.ensureAttached(link, tab);
     const type = (cdp: CdpLink) =>
-      typeInto(cdp, tab.tabId, { ref: input.ref, selector: input.selector }, input.text, {
-        clear: input.clear,
-        submit: input.submit,
-      });
+      typeInto(
+        cdp,
+        tab.tabId,
+        { ref: input.ref, selector: input.selector },
+        input.text,
+        {
+          clear: input.clear,
+          submit: input.submit,
+        },
+        this.guardedCdp(link, tab),
+      );
     try {
       return await this.withDownloads(tab, async () => {
         const page = await (input.submit
@@ -1094,7 +1131,9 @@ export class BrowserExtensionController {
     this.touch(tab, context);
     const page = await currentPage(cdp, tab.tabId).catch(optionalPageResult);
     this.assertPageAvailable(tab);
+    context.signal?.throwIfAborted();
     if (page) {
+      this.assertSite(page.url, tab.tabId);
       tab.url = page.url;
       tab.title = page.title;
     }
@@ -1107,6 +1146,37 @@ export class BrowserExtensionController {
       lent: tab.lent,
       data: shot.data,
     };
+  }
+
+  private async handoffAddress(link: ExtensionLink, tabId: number): Promise<string> {
+    const { url } = await this.assertCurrentTabSite(link, tabId);
+    if (!url || url === "about:blank")
+      throw new BrowserExtensionError(
+        "BrowserActionFailed",
+        "Navigate to a web page before requesting a handoff.",
+        tabId,
+      );
+    return url;
+  }
+
+  private async showHandoff(link: ExtensionLink, handoffId: string): Promise<void> {
+    const pending = this.handoffs.get(handoffId);
+    if (!pending) return;
+    const { tab, message } = pending;
+    const url = await this.handoffAddress(link, tab.tabId);
+    if (
+      this.handoffs.get(handoffId) !== pending ||
+      this.tabs.get(tab.tabId) !== tab ||
+      this.relay.link(tab.profileId) !== link
+    )
+      return;
+    await link.call("pageStatus.set", {
+      tabId: tab.tabId,
+      state: "waiting",
+      handoffId,
+      message,
+      url,
+    });
   }
 
   /**
@@ -1134,7 +1204,10 @@ export class BrowserExtensionController {
   > {
     const tab = this.ownedTab(input.tabId, context);
     const link = this.link(tab.profileId);
-    await this.assertCurrentTabSite(link, tab.tabId);
+    await this.handoffAddress(link, tab.tabId);
+    context.signal?.throwIfAborted();
+    if (this.tabs.get(tab.tabId) !== tab || this.relay.link(tab.profileId) !== link)
+      throw new BrowserExtensionError("TabNotOwned", "The tab was released.", tab.tabId);
     if (tab.pendingHandoffId !== null) {
       throw new BrowserExtensionError(
         "HandoffRequired",
@@ -1155,17 +1228,13 @@ export class BrowserExtensionController {
       handoffId,
       tab,
       input.timeoutMs ?? HANDOFF_DEFAULT_TIMEOUT_MS,
+      message.slice(0, 300),
+      input.wait === false ? undefined : context.signal,
     );
     try {
       await link.call("debugger.detach", { tabId: tab.tabId, keep: true });
       tab.detached = true;
-      await this.assertCurrentTabSite(link, tab.tabId);
-      await link.call("pageStatus.set", {
-        tabId: tab.tabId,
-        state: "waiting",
-        handoffId,
-        message: message.slice(0, 300),
-      });
+      await this.showHandoff(link, handoffId);
     } catch (error) {
       this.finishHandoff(handoffId, "closed");
       tab.pendingHandoffId = null;
@@ -1182,16 +1251,18 @@ export class BrowserExtensionController {
       handoffId,
     };
     const settled = pending.then(async (stop) => {
-      if (stop === "timeout" || stop === "disconnected") {
+      if (stop === "timeout" || stop === "disconnected" || stop === "cancelled") {
         await this.assertCurrentTabSite(link, tab.tabId)
-          .then(() =>
-            link.call("pageStatus.set", {
+          .then(({ url }) => {
+            if (!url || this.tabs.get(tab.tabId) !== tab || tab.pendingHandoffId !== handoffId)
+              return;
+            return link.call("pageStatus.set", {
               tabId: tab.tabId,
-              state: "expired",
+              url,
+              state: stop === "cancelled" ? "cancelled" : "expired",
               handoffId,
-              message: "This handoff expired.",
-            }),
-          )
+            });
+          })
           .catch(() => undefined);
       }
       tab.paused = stop !== "continue";
@@ -1223,6 +1294,8 @@ export class BrowserExtensionController {
     handoffId: string,
     tab: AgentTab,
     timeoutMs: number,
+    message: string,
+    signal?: AbortSignal,
   ): Promise<HandoffStop> {
     return new Promise<HandoffStop>((resolve) => {
       const timer = setTimeout(
@@ -1230,7 +1303,18 @@ export class BrowserExtensionController {
         Math.max(1_000, Math.min(timeoutMs, 30 * 60_000)),
       );
       timer.unref?.();
-      this.handoffs.set(handoffId, { tab, timer, settle: resolve });
+      const abort = () => this.finishHandoff(handoffId, "cancelled");
+      this.handoffs.set(handoffId, {
+        tab,
+        timer,
+        message,
+        settle: (stop) => {
+          signal?.removeEventListener("abort", abort);
+          resolve(stop);
+        },
+      });
+      signal?.addEventListener("abort", abort, { once: true });
+      if (signal?.aborted) abort();
     });
   }
 
@@ -1252,27 +1336,38 @@ export class BrowserExtensionController {
   async close(
     input: { readonly tabId?: number | undefined },
     context: BrowserExtensionContext,
-  ): Promise<{ readonly tabId: number; readonly closed: boolean }> {
+  ): Promise<{ readonly tabId: number; readonly closed: boolean; readonly released?: boolean }> {
     const tab = this.ownedTab(input.tabId, context);
     const link = this.link(tab.profileId);
-    this.endHandoffsFor(tab.tabId, "closed");
-    await this.assertCurrentTabSite(link, tab.tabId)
-      .then(() =>
-        link.call("pageStatus.set", {
-          tabId: tab.tabId,
-          state: "cancelled",
-          handoffId: "",
-          message: "This page was handed back.",
-        }),
-      )
-      .catch(() => undefined);
+    context.signal?.throwIfAborted();
+    const handoffId = tab.pendingHandoffId;
+    if (handoffId) {
+      this.endHandoffsFor(tab.tabId, "closed");
+      await this.assertCurrentTabSite(link, tab.tabId)
+        .then(({ url }) => {
+          if (!url || this.tabs.get(tab.tabId) !== tab) return;
+          return link.call("pageStatus.set", {
+            tabId: tab.tabId,
+            state: "cancelled",
+            handoffId,
+            url,
+          });
+        })
+        .catch(() => undefined);
+    }
+    context.signal?.throwIfAborted();
+    if (this.tabs.get(tab.tabId) !== tab || this.relay.link(tab.profileId) !== link)
+      throw new BrowserExtensionError("TabNotOwned", "The tab was released.", tab.tabId);
     try {
-      await link.call("tabs.remove", { tabId: tab.tabId });
+      if (tab.lent) await link.call("debugger.detach", { tabId: tab.tabId, keep: false });
+      else await link.call("tabs.remove", { tabId: tab.tabId });
     } catch (error) {
       throw toBrowserActionError(error, tab.tabId);
     }
     this.downloads.forget(tab.tabId);
     if (this.tabs.get(tab.tabId) === tab) this.tabs.delete(tab.tabId);
-    return { tabId: tab.tabId, closed: true };
+    return tab.lent
+      ? { tabId: tab.tabId, closed: false, released: true }
+      : { tabId: tab.tabId, closed: true };
   }
 }

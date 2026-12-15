@@ -3,7 +3,7 @@ import type { WebContents } from "electron";
 import { describe, expect, it, vi } from "vitest";
 
 import type { BrowserAutomationVisibleRuntime } from "../browserManager";
-import { callFunctionOn, drainOnAbort, evaluateInContext } from "./cdpRuntime";
+import { callFunctionOn, drainOnAbort, evaluateInContext, raceWithSignal } from "./cdpRuntime";
 
 const runtimeWithFailure = (): BrowserAutomationVisibleRuntime => ({
   threadId: ThreadId.makeUnsafe("thread-cdp-errors"),
@@ -21,6 +21,18 @@ const runtimeWithFailure = (): BrowserAutomationVisibleRuntime => ({
 });
 
 describe("CDP ambiguous effects", () => {
+  it("returns the cancellation reason even when a dispatched operation rejects later", async () => {
+    const caller = new AbortController();
+    const cancelled = new Error("turn cancelled");
+    caller.abort(cancelled);
+    await expect(
+      raceWithSignal(Promise.reject(new Error("late CDP reply")), caller.signal),
+    ).rejects.toBe(cancelled);
+    const active = new AbortController();
+    const pending = raceWithSignal(new Promise<void>(() => {}), active.signal, () => cancelled);
+    active.abort();
+    await expect(pending).rejects.toBe(cancelled);
+  });
   it("passes a native Chromium deadline to Runtime.evaluate", async () => {
     const sendCommand = vi.fn(async () => ({ result: { value: "ready" } }));
     const runtime = {

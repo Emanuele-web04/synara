@@ -77,6 +77,7 @@ const lentTabs = new Set<number>();
 const keepOpenTabs = new Set<number>();
 /** Attached tabs a handoff released: still the agent's, just not being driven right now. */
 const handedOffTabs = new Set<number>();
+const handoffCards = new Map<number, string>();
 const network = new NetworkLog();
 
 function text(value: unknown): string {
@@ -306,6 +307,7 @@ function forgetTab(tabId: number): void {
   lentTabs.delete(tabId);
   keepOpenTabs.delete(tabId);
   handedOffTabs.delete(tabId);
+  handoffCards.delete(tabId);
   saveTabs();
 }
 
@@ -381,6 +383,7 @@ async function run(
         throw new Error("The tab was released during attachment.");
       }
       handedOffTabs.delete(tabId);
+      handoffCards.delete(tabId);
       saveTabs();
       await setTabBadge(tabId, "S");
       // Observed in the worker: requests are summarised here rather than pushed
@@ -391,6 +394,8 @@ async function run(
     case "debugger.detach": {
       const tabId = numberParam(params, "tabId");
       const keep = params?.keep === true;
+      // Detachment can clear the lending record before badge cleanup completes.
+      const lent = lentTabs.has(tabId);
       if (keep) {
         handedOffTabs.add(tabId);
         saveTabs();
@@ -404,7 +409,7 @@ async function run(
       await setTabBadge(tabId, "");
       if (!keep && socket === current) {
         forgetTab(tabId);
-        await ungroupTab(tabId);
+        if (!lent) await ungroupTab(tabId);
       }
       return {};
     }
@@ -475,8 +480,9 @@ async function run(
     }
     case "tabs.remove": {
       const tabId = numberParam(params, "tabId");
-      forgetTab(tabId);
+      if (lentTabs.has(tabId)) throw new Error("A lent tab belongs to the person.");
       await chrome.tabs.remove(tabId);
+      forgetTab(tabId);
       return {};
     }
     case "tabs.keepOpen": {
@@ -519,7 +525,14 @@ async function run(
         typeof params?.message === "string" ? params.message : "Finish here, then press Continue.";
       const handoffId = typeof params?.handoffId === "string" ? params.handoffId : "";
       const state = typeof params?.state === "string" ? params.state : "waiting";
-      await injectOverlay(tabId, message, handoffId, state);
+      if (!handedOffTabs.has(tabId)) return {};
+      const url = stringParam(params, "url");
+      if (state === "waiting") handoffCards.set(tabId, handoffId);
+      else {
+        if (handoffCards.get(tabId) !== handoffId) return {};
+        handoffCards.delete(tabId);
+      }
+      await injectOverlay(tabId, message, handoffId, state, url);
       return {};
     }
     case "pageStatus.clear": {
@@ -551,14 +564,21 @@ async function injectOverlay(
   message: string,
   handoffId: string,
   state: string,
+  url: string,
 ): Promise<void> {
   let lastError: unknown;
   for (let attempt = 0; attempt < 10; attempt += 1) {
+    if (
+      !trusted ||
+      !handedOffTabs.has(tabId) ||
+      (state === "waiting" ? handoffCards.get(tabId) !== handoffId : handoffCards.has(tabId))
+    )
+      return;
     try {
       await chrome.scripting.executeScript({
         target: { tabId },
         func: showHandoffCard,
-        args: [message, handoffId, state],
+        args: [message, handoffId, state, url],
       });
       return;
     } catch (error) {
@@ -597,7 +617,8 @@ async function ungroupTab(tabId: number): Promise<void> {
  * `expired` are terminal notices that remove themselves, so a finished handoff never
  * leaves a button that does nothing.
  */
-function showHandoffCard(message: string, handoffId: string, state: string): void {
+function showHandoffCard(message: string, handoffId: string, state: string, url: string): void {
+  if (location.href !== url) return;
   const existing = document.getElementById("synara-handoff-host");
   existing?.remove();
   const host = document.createElement("div");
@@ -873,6 +894,12 @@ chrome.tabs.onCreated.addListener(({ id, openerTabId }) => {
   }
 });
 
+chrome.tabs.onUpdated.addListener((tabId, change) => {
+  const handoffId = handoffCards.get(tabId);
+  if (change.status === "complete" && handoffId && handedOffTabs.has(tabId))
+    send({ method: "pageStatus", params: { tabId, handoffId, state: "navigated" } });
+});
+
 chrome.tabs.onRemoved.addListener(async (tabId) => {
   popupOpeners.delete(tabId);
   await restored;
@@ -894,6 +921,8 @@ chrome.runtime.onMessage.addListener((message, sender) => {
   const handoffId = typeof message.handoffId === "string" ? message.handoffId : "";
   const tabId = sender.tab?.id;
   if (sender.frameId !== 0 || tabId === undefined || !handedOffTabs.has(tabId)) return undefined;
+  if (!trusted || handoffCards.get(tabId) !== handoffId) return undefined;
+  handoffCards.delete(tabId);
   send({ method: "pageStatus", params: { state: "attached", handoffId, tabId } });
   return undefined;
 });
