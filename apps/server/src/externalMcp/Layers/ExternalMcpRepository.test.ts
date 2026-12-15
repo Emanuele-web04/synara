@@ -668,7 +668,6 @@ layer("ExternalMcpRepository", (it) => {
           now: "2026-07-20T00:01:01.000Z",
         }),
       );
-      // Simulate registerTask failing before it can commit a durable task row.
       yield* repository.markOperationCompensating({
         operationId: first.operationId,
         now: "2026-07-20T00:01:02.000Z",
@@ -1000,7 +999,6 @@ layer("ExternalMcpRepository", (it) => {
         }
       }
 
-      // Task writes: markTaskStatus is unguarded; failOperationAndTask fails live tasks only.
       const taskHelpers: Record<
         string,
         {

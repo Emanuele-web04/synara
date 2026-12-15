@@ -917,8 +917,6 @@ layer("ManagedAttachmentRepository", (it) => {
           yield* repository.reserve(
             reserveInput({ attachmentId, relativePath: `attachments/${attachmentId}.txt` }),
           );
-          // Walk the row to `from` along legal edges (the state-transition trigger rejects
-          // anything else), filling the columns each state requires.
           if (from !== "uploading") {
             yield* sql`
               UPDATE managed_attachment_blobs
@@ -968,7 +966,6 @@ layer("ManagedAttachmentRepository", (it) => {
         }
       }
 
-      // Every declared edge is realized by a repository helper.
       for (const from of states) {
         for (const to of MANAGED_ATTACHMENT_TRANSITIONS[from]) {
           assert.isTrue(

@@ -97,8 +97,6 @@ it.skipIf(!process.env.SYNARA_HISTORY_BENCHMARK_OUTPUT)(
       for (const target of milestones) {
         const appendStarted = performance.now();
         for (; appended < target; appended += 1) {
-          // One approval request per 50 rows, most of them answered: the requests
-          // that leave the window are what made each detail read quadratic.
           const approval = appended % 50;
           const requestId = `request-${Math.floor(appended / 50)}`;
           await runtime.runPromise(

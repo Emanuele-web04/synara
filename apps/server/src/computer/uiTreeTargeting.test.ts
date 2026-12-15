@@ -160,7 +160,6 @@ describe("resolving a labelled desktop target", () => {
           role: "push button",
           label: "Hidden",
           onScreen: false,
-          // On screen by coordinates; the source knows better, and is believed.
           frame: { x: 10, y: 10, width: 80, height: 30 },
         }),
       ],
@@ -266,7 +265,6 @@ describe("naming the candidates", () => {
         node({ role: "push button", label: `Button ${index}` }),
       ),
     });
-    // The root counts too: the cap is on the flattened list, not on the children.
     expect(computerTargetCandidates(desktop)).toHaveLength(16);
     const error = thrown(() => resolveComputerSemanticTarget(desktop, { label: "Nope" }));
     expect(error.candidates).toHaveLength(16);

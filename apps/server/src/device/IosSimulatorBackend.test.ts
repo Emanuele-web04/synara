@@ -147,7 +147,6 @@ const SIMCTL_JSON = JSON.stringify({
         udid: "CCCC-3333",
         name: "iPhone 12",
         state: "Shutdown",
-        // Runtime was deleted; booting this would only fail.
         isAvailable: false,
       },
     ],
@@ -215,8 +214,6 @@ describe("simctl device parsing", () => {
 
 describe("accessibility tree normalization", () => {
   it("fills in the attributes the helper omits rather than sending as null", () => {
-    // The helper leaves absent accessibility attributes out of the object
-    // entirely; the contract wants explicit nulls and a complete frame.
     expect(normalizeUiNode({ role: "Button" })).toEqual({
       role: "Button",
       subrole: null,
@@ -225,7 +222,6 @@ describe("accessibility tree normalization", () => {
       frame: { x: 0, y: 0, width: 0, height: 0 },
       activationPoint: null,
       enabled: true,
-      // No frame at all is the shape the helper sends for a NaN frame.
       unframed: true,
       children: [],
     });
@@ -359,14 +355,10 @@ describe("saving a screenshot", () => {
 
     const shot = await backend.screenshot(RECORDING_DEVICE, { save: true });
 
-    // The pane's save button used to route through a browser download, which
-    // put the file wherever the browser chose — or nowhere at all. It has to
-    // land in the same directory the record button writes to.
     expect(shot.path).toBe(
       path.join(directory, "simulator-iphone-17-pro-2026-08-04T12-00-00-000Z.png"),
     );
     expect(await readFile(shot.path!)).toEqual(SCREENSHOT_PNG);
-    // Saving still returns the bytes so an agent can read the screen.
     expect(Buffer.from(shot.bytesBase64, "base64")).toEqual(SCREENSHOT_PNG);
     expect(shot.mimeType).toBe("image/png");
   });
@@ -376,8 +368,6 @@ describe("saving a screenshot", () => {
 
     const shot = await backend.screenshot(RECORDING_DEVICE);
 
-    // The composer attachment and the agent's own tool take this path; neither
-    // should litter the user's Desktop.
     expect(shot.path).toBeUndefined();
     expect(await readdir(directory)).toEqual([]);
   });

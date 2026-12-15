@@ -106,7 +106,6 @@ it.effect("lifts only the old mate defaults and keeps every other value", () =>
       maxParallelTasks: 8,
     });
 
-    // Replaying changes nothing.
     yield* migration;
     assert.deepEqual(yield* readState, after);
     assert.deepEqual(yield* sql`PRAGMA integrity_check`, [{ integrity_check: "ok" }]);

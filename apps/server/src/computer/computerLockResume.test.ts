@@ -14,7 +14,6 @@ const PNG_400x200 = (() => {
 const BOUNDS = { x: 0, y: 0, width: 200, height: 100 };
 
 interface LockableControls {
-  /** Bump the desktop generation, as a lock/resume does. */
   lock: () => void;
   restart: () => void;
   holdNextReadiness: () => { started: Promise<void>; release: () => void };
@@ -24,14 +23,11 @@ interface LockableControls {
    * `[]` models a lock that already released before the next reply.
    */
   interrupt: (pauses: string[]) => void;
-  /** Lift every pause reason while keeping the interruption count. */
   resumeDesktop: () => void;
-  /** Hold click replies until released, to straddle the lock. */
   holdClicks: () => void;
   releaseClicks: () => void;
 }
 
-/** Scripted Cua stub: no Fake — Fake enforces no epoch or grounding. */
 function lockableFixture(): {
   backend: CuaComputerBackend;
   calls: Array<{ name?: string }>;
@@ -55,7 +51,6 @@ function lockableFixture(): {
       desktopPauses: pauses,
     });
     if (method === "probe" || method === "stop") return { ok: true, ...state() };
-    // The host refuses every call while a pause is active.
     if (method === "call" && pauses.length > 0)
       return {
         ok: true,
@@ -132,7 +127,6 @@ function lockableFixture(): {
       };
     if (req.name === "click") {
       if (clickGate) await clickGate;
-      // The reply carries the generation current at delivery, not at dispatch.
       return {
         ok: true,
         ...state(),
@@ -209,7 +203,6 @@ describe("computer lock/resume", () => {
         effect: "dispatched-unknown",
         code: "stale_desktop_epoch",
       });
-      // Uncertain delivery is never replayed automatically.
       expect(clickCount(calls)).toBe(1);
     } finally {
       await backend.dispose();
@@ -221,7 +214,6 @@ describe("computer lock/resume", () => {
     try {
       await backend.captureScreenshot({ kind: "window", windowId: "cua:10:20" });
       controls.lock();
-      // The resume invalidates the pre-lock grounding: stale, refused, nothing sent.
       await expect(backend.click({ x: 50, y: 50 }, "cua:10:20")).rejects.toMatchObject({
         effect: "not-dispatched",
         code: "stale_geometry",
@@ -236,7 +228,6 @@ describe("computer lock/resume", () => {
         code: "stale_geometry",
       });
       expect(clickCount(calls)).toBe(0);
-      // A fresh observation re-grounds, and only then does input flow again.
       await backend.captureScreenshot({ kind: "window", windowId: "cua:10:20" });
       await expect(backend.click({ x: 50, y: 50 }, "cua:10:20")).resolves.toBeDefined();
       expect(clickCount(calls)).toBe(1);
@@ -262,7 +253,6 @@ describe("computer lock/resume", () => {
       controls.interrupt([]);
       await backend.checkInputReady("cua:10:20");
       expect(events).toEqual([{ type: "desktop-interrupted", pauses: [] }]);
-      // A steady count reports nothing further.
       await backend.checkInputReady("cua:10:20");
       expect(events).toHaveLength(1);
     } finally {
@@ -325,7 +315,6 @@ describe("computer lock/resume", () => {
         code: "computer_input_paused",
       });
       expect(events).toEqual([{ type: "desktop-interrupted", pauses: ["screen-lock"] }]);
-      // The pause lifting changes no count — resume is not an interruption.
       controls.resumeDesktop();
       await backend.checkInputReady("cua:10:20");
       expect(events).toHaveLength(1);

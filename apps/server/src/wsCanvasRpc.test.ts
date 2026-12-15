@@ -1,6 +1,3 @@
-// FILE: wsCanvasRpc.test.ts
-// Purpose: Every `canvas.*` RPC and the canvas event stream refuse without Synara Pro (the
-//          stable PRO_REQUIRED error, nothing written) and serve with it.
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";

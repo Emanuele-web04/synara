@@ -1,8 +1,3 @@
-// FILE: providerUsage/providers/claude.test.ts
-// Purpose: Covers Claude's CLI-delegated token lifecycle — expired/rejected credentials trigger
-// a `claude auth status` nudge (never a direct OAuth token call, which would burn the CLI's
-// single-use rotating refresh token) — plus source fallthrough and rate-limit resilience.
-
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import nodePath from "node:path";
@@ -22,7 +17,6 @@ const { readKeychainPasswordMock, managedFragments } = vi.hoisted(() => ({
   managedFragments: { present: false },
 }));
 
-// Managed policy paths are synthetic/absent in these fixture-only tests.
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
   return {
@@ -323,7 +317,6 @@ describe("claudeUsageFetcher", () => {
       subscriptionType: "pro",
     });
 
-    // The CLI refreshes and persists its own rotated credential when nudged.
     const runMock = stubAuthNudge(async () => {
       writeClaudeCreds(credentialsPath, {
         accessToken: "fresh-access-token",
@@ -431,7 +424,6 @@ describe("claudeUsageFetcher", () => {
     expect(fetchMock).not.toHaveBeenCalled();
     expect(runMock).toHaveBeenCalledTimes(1);
 
-    // Within the nudge cooldown, further polls do not re-spawn the CLI.
     const again = await claudeUsageFetcher.fetch({ ...ctx, nowMs: NOW_MS + 30_000 });
     expect(again.status).toBe("needs-auth");
     expect(runMock).toHaveBeenCalledTimes(1);
@@ -499,7 +491,6 @@ describe("claudeUsageFetcher", () => {
     expect(first.status).toBe("ok");
     expect(first.limits.find((limit) => limit.window === "5h")?.usedPercent).toBe(33);
 
-    // Next poll is throttled: keep the last values, mark them stale, and honor Retry-After (~2m).
     throttle = true;
     const throttled = await claudeUsageFetcher.fetch(ctx);
     expect(throttled.status).toBe("ok");
@@ -946,7 +937,6 @@ describe("claudeUsageFetcher durable recovery identity", () => {
     const { context } = fixture();
     const profileHome = nodePath.join(context.homeDir, ".config", "anthropic");
     mkdirSync(profileHome, { recursive: true });
-    // Tools create the directory ahead of use; nothing inside can select credentials.
     expect(await claudeUsageFetcher.recoveryIdentity!(context)).not.toBeNull();
     writeFileSync(nodePath.join(profileHome, "profiles.json"), "{}", "utf8");
     expect(await claudeUsageFetcher.recoveryIdentity!(context)).toBeNull();

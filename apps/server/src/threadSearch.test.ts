@@ -1,7 +1,3 @@
-// FILE: threadSearch.test.ts
-// Purpose: Focused coverage for the palette's message-content search SQL against the migrated SQLite schema.
-// Layer: Server read query tests
-
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { Effect, Layer } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";

@@ -1,4 +1,3 @@
-// Exercises the installed Effect patch, including its compiled runtime entrypoint.
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { Effect } from "effect";
 import { ChildProcessSpawner } from "effect/unstable/process";

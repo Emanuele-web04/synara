@@ -1,10 +1,3 @@
-// FILE: groupWorkspaceScaffold.test.ts
-// Purpose: Verifies group workspace cleanup — removes folders holding only
-//          Synara-generated files, keeps anything the user touched, and never
-//          escapes the managed groups root or follows symlinks.
-// Layer: Server workspace helper tests
-// Exports: Vitest suites for groupWorkspaceScaffold.ts
-
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -53,7 +46,6 @@ describe("cleanupGroupWorkspaceRoot", () => {
 
     expect(result).toEqual({ status: "removed", workspaceRoot });
     await expect(fs.lstat(workspaceRoot)).rejects.toMatchObject({ code: "ENOENT" });
-    // The Groups root itself is untouched.
     expect((await fs.readdir(groupsRoot)).length).toBe(0);
   });
 
@@ -163,7 +155,6 @@ describe("cleanupGroupWorkspaceRoot", () => {
         cleanupGroupWorkspaceRoot({ workspaceRoot: outside, groupsWorkspaceRoot: groupsRoot }),
       ),
     ).resolves.toEqual({ status: "skipped", workspaceRoot: outside });
-    // A nested path (e.g. <groups>/nested/alpha) is not a managed group folder.
     const nested = path.join(groupsRoot, "nested", "alpha");
     await fs.mkdir(nested, { recursive: true });
     await expect(

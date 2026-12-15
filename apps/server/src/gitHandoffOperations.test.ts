@@ -92,7 +92,6 @@ layer("Git handoff operation recovery", (it) => {
       const sql = yield* SqlClient.SqlClient;
       const commandId = CommandId.makeUnsafe("git-handoff-lifecycle-command");
       const lifecycleInput = { ...input, commandId };
-      // Each helper maps the phases it acts on to the resulting phase (null: row deleted).
       const helpers = {
         recordGitHandoffResult: {
           effects: { pending: "git_applied" },

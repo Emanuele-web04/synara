@@ -32,9 +32,7 @@ import {
  */
 
 interface ShellWriter {
-  /** Path under apps/server/src; a trailing slash allows the whole directory. */
   readonly path: string;
-  /** The shell tables the file may write; omitted means any of them. */
   readonly tables?: ReadonlyArray<string>;
   readonly reason: string;
 }
@@ -99,7 +97,6 @@ const SHELL_WRITERS: ReadonlyArray<ShellWriter> = [
   },
 ];
 
-/** Tables the shell must keep reading; guards the derivation below against going blind. */
 const KNOWN_SHELL_TABLES = [
   "project_import_origins",
   "projection_projects",
@@ -123,7 +120,6 @@ function listSourceFiles(directory: string): string[] {
   });
 }
 
-/** Drops comment lines so prose about a write is not mistaken for one. */
 function stripCommentLines(source: string): string {
   return source
     .split("\n")
@@ -150,7 +146,6 @@ const seedEveryShellPath = Effect.gen(function* () {
     (thread_id, project_id, title, model_selection_json, created_at, updated_at)
     VALUES ('writers-thread', 'writers-project', 'Writers',
       '{"provider":"codex","model":"gpt-5"}', ${at}, ${at})`;
-  // A running session makes the shell read background task activities.
   yield* sql`INSERT INTO projection_thread_sessions
     (thread_id, status, provider_name, runtime_mode, last_activity_at, updated_at)
     VALUES ('writers-thread', 'running', 'codex', 'full-access', ${at}, ${at})`;

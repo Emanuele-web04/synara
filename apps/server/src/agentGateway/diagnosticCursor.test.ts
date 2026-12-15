@@ -221,9 +221,6 @@ describe("diagnostic sanitizer", () => {
 
 describe("diagnostic event shaping", () => {
   it("carries a bind's tab list through full-mode shaping instead of clipping it", () => {
-    // The shape the packaged E2E's own journal returned for a browser tool
-    // read: threadId.activity.payload.data.rawOutput.details.structuredContent
-    // sits at depth 6, which the old depth 5 replaced with "[depth limit]".
     const event = {
       sequence: 7,
       type: "thread.activity-appended",

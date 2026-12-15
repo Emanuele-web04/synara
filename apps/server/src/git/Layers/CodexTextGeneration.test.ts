@@ -183,9 +183,7 @@ type FakeCodexOptions = {
   forbiddenChildEnvKeys?: ReadonlyArray<string>;
   holdPipesAfterRootExit?: boolean;
   closePipesAfterRootExit?: boolean;
-  /** Mimic Codex 0.177+: refuse any `--config` key outside this list, naming it the same way. */
   strictConfigKeys?: ReadonlyArray<string>;
-  /** Appends one line per `codex exec` launch. */
   launchLogPath?: string;
   /**
    * How the fake reads `[agents]` in `--config` and config.toml. `roles`
@@ -196,8 +194,6 @@ type FakeCodexOptions = {
   agentsConfig?: "roles" | "settings";
 };
 
-// Collects every `agents.<name>` entry from both config channels, the way
-// Codex merges them, then applies the selected `[agents]` schema.
 const FAKE_CODEX_AGENTS_CONFIG_CHECK = String.raw`
 const fs = require("node:fs");
 const [schema, overrides, configPath] = process.argv.slice(2);
@@ -982,7 +978,6 @@ it.layer(CodexTextGenerationTestLayer)("CodexTextGenerationLive", (it) => {
         requireAzureProviderRouting: true,
         requireNoUserExtensions: true,
         requireToolIsolation: true,
-        // Codex 0.105 reads every `[agents]` entry as a role.
         agentsConfig: "roles",
         requireSecureIsolation: true,
         forbiddenCwd: process.cwd(),
@@ -1980,7 +1975,6 @@ const CODEX_0_177_ACCEPTED_CONFIG_KEYS = [
   ].map((feature) => `features.${feature}`),
 ] as const;
 
-// Each test builds its own layer: refused keys are remembered per layer instance.
 const CodexTextGenerationStrictCliTestLayer = CodexTextGenerationLive.pipe(
   Layer.provideMerge(
     ServerConfig.layerTest(process.cwd(), {
@@ -2043,7 +2037,6 @@ it.effect("keeps agents.enabled out of both config channels when [agents] holds 
         agentsConfig: "roles",
         launchLogPath,
         requireToolIsolation: true,
-        // The other switches this CLI loads still reach the private config.toml.
         codexHomeConfigMustContain: "include_instructions = false",
       },
       Effect.gen(function* () {
@@ -2076,7 +2069,6 @@ it.effect("drops --config keys a stricter CLI refuses and remembers them for tha
         codexVersionOutput: "codex-cli 0.178.0",
         strictConfigKeys: CODEX_0_177_ACCEPTED_CONFIG_KEYS.filter((key) => !refused.has(key)),
         launchLogPath,
-        // Dropped keys stay in the private config.toml.
         codexHomeConfigMustContain: "goals = false",
       },
       Effect.gen(function* () {
@@ -2099,7 +2091,6 @@ it.effect("drops --config keys a stricter CLI refuses and remembers them for tha
     );
     expect(results.first.subject).toBe("Recover from stricter Codex");
     expect(results.second.subject).toBe("Recover from stricter Codex");
-    // One refused key per launch, then success; the next request goes straight through.
     expect(results.launchesAfterFirst).toBe(3);
     expect(countLaunches(launchLogPath)).toBe(4);
   }).pipe(

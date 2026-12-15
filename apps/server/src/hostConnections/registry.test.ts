@@ -22,7 +22,6 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-/** A native socket boundary whose write completion can be held, failed or cancelled. */
 function controlledResponseSocket() {
   const socket = new EventEmitter() as WebSocket;
   Object.setPrototypeOf(socket, WebSocket.prototype);
@@ -415,11 +414,9 @@ describe("renderer remote streams", () => {
     f.registry.setConnector("host", "Mini", dial);
     const first = await f.registry.prepare("host", controllerProtocol);
     const live = await f.attach(first.remoteAttachmentId!);
-    // A dial that fails elsewhere arms the fence without retiring the healthy renderer.
     await expect(f.registry.prepare("host", controllerProtocol)).rejects.toBe(failure);
     expect(f.registry.status("host").state).toBe("connected");
     expect(Date.parse(f.registry.status("host").nextRetryAt!)).toBeGreaterThan(Date.now());
-    // The first stream's renewal fires while the fence holds, so no replacement exists.
     await new Promise((resolve) => setTimeout(resolve, 700));
     expect(dial).toHaveBeenCalledTimes(2);
     expect(f.registry.status("host").state).toBe("connected");
@@ -442,11 +439,9 @@ describe("renderer remote streams", () => {
     const first = await f.registry.prepare("host", controllerProtocol);
     const live = await f.attach(first.remoteAttachmentId!);
     const closed = once(live, "close");
-    // An unrelated dial failure lands after the credential expired, so the fence outlives it.
     vi.setSystemTime(credentialExpiresAt + 1_000);
     await expect(f.registry.prepare("host", controllerProtocol)).rejects.toBe(failure);
     expect(Date.parse(f.registry.status("host").nextRetryAt!)).toBeGreaterThan(credentialExpiresAt);
-    // The renewal fires while the fence holds: no dial, no replacement, stream kept.
     await new Promise((resolve) => setTimeout(resolve, 400));
     expect(dial).toHaveBeenCalledTimes(2);
     expect(live.readyState).toBe(WebSocket.OPEN);
@@ -478,7 +473,6 @@ describe("renderer remote streams", () => {
     const first = await f.registry.prepare("host", controllerProtocol);
     const renderer = await f.attach(first.remoteAttachmentId!);
     const closed = once(renderer, "close");
-    // A close frame did arrive, so the host chose to leave; only its status is absent (1005).
     f.closeHostWithoutStatus();
     await closed;
     expect(f.registry.status("host").state).toBe("idle");

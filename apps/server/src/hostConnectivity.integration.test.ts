@@ -222,7 +222,6 @@ it.each([
       await expect(startup).rejects.toMatchObject({ status: scenario.status, code: scenario.code });
 
     expect(authenticatedRequests).toEqual([`/api/v1/hosts/${hostId}/authorization`]);
-    // Only a failed authorization read is counted, with its fixed category.
     if ("reliability" in scenario)
       expect(reportReliabilityIssue).toHaveBeenCalledExactlyOnceWith(scenario.reliability);
     else expect(reportReliabilityIssue).not.toHaveBeenCalled();

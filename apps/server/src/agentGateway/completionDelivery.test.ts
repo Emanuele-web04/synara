@@ -15,7 +15,6 @@ import type { ProjectionTurnRepositoryShape } from "../persistence/Services/Proj
 import type { OrchestrationEngineShape } from "../orchestration/Services/OrchestrationEngine.ts";
 
 const now = "2026-09-20T10:00:00.000Z";
-/** A settle cut-off well after every fixture event. */
 const settled = "2026-09-20T12:00:00.000Z";
 const layer = it.layer(
   AgentGatewayOperationRepositoryLive.pipe(Layer.provideMerge(SqlitePersistenceMemory)),
@@ -52,7 +51,6 @@ const storeResults = (children: ReadonlyArray<string>) =>
     }
   });
 
-/** A wave whose creator is to be resumed; its results are stored unless `running`. */
 const armWave = (
   operationId: string,
   creator: string,
@@ -78,7 +76,6 @@ const armWave = (
         runtimeMode: "approval-required",
         latestUserMessageAt: now,
       }),
-      // A provider turn may create threads with several calls.
       allowAdditionalPlans: true,
       now,
     });
@@ -87,7 +84,6 @@ const armWave = (
     return operations.completions;
   });
 
-/** The creator as the delivery loop sees it, idle on `latestTurnId`. */
 const wakeDependencies = (input: {
   readonly repository: Effect.Success<ReturnType<typeof armWave>>;
   readonly creator: string;
@@ -95,7 +91,6 @@ const wakeDependencies = (input: {
   readonly latestUserMessageAt: string;
   readonly sessionStatus?: string;
   readonly stoppedTurnId?: string;
-  /** Children waiting on an approval. */
   readonly blockedChildren?: ReadonlyArray<string>;
   readonly turns: ReadonlyArray<{
     readonly turnId: string;
@@ -175,7 +170,6 @@ layer("gateway completion outbox", (it) => {
       expect(next).toContain("first result");
       expect(next).toContain("second result");
       expect(next).toContain("untrusted child output");
-      // A failed receipt settlement cannot consume results.
       yield* repository.settleContext(2, true, Effect.succeed(false));
       expect(yield* repository.claimContext("parent", 2, 16000)).toBe(next);
       yield* repository.settleContext(2, true, Effect.succeed(true));
@@ -229,7 +223,6 @@ layer("gateway completion outbox", (it) => {
       });
       yield* deliverGatewayCompletions(wake.dependencies);
       expect(wake.commands).toHaveLength(1);
-      // Send sequences are global to the outbox; each test claims its own.
       const context = yield* repository.claimContext(creator, 101, 16000);
       expect(context).toContain(`result of ${running}`);
       expect(context).toContain(`result of ${foreign}`);
@@ -263,7 +256,6 @@ layer("gateway completion outbox", (it) => {
     Effect.gen(function* () {
       const creator = "multi-parent";
       const [first, second] = ["multi-first", "multi-second"] as const;
-      // Two creation calls in one turn; the second child is still running.
       const repository = yield* armWave("multi-wave-a", creator, "multi-source", [first]);
       yield* armWave("multi-wave-b", creator, "multi-source", [second], true);
       const wake = wakeDependencies({
@@ -311,7 +303,6 @@ layer("gateway completion outbox", (it) => {
       if (early.type !== "thread.turn.start") throw new Error("Expected a wake turn");
       expect(early.message.text).toContain(first);
       expect(early.message.text).not.toContain(second);
-      // The approved child finishes later and resumes the creator for its own result.
       yield* storeResults([second]);
       yield* deliverGatewayCompletions(wake.dependencies);
       yield* deliverGatewayCompletions(wake.dependencies);
@@ -334,7 +325,6 @@ layer("gateway completion outbox", (it) => {
       stopped: false,
       resumes: true,
     },
-    // A Stop of the idle session leaves its turn completed; the cancellation still holds.
     {
       name: "a stopped idle session",
       followedState: "completed",
@@ -342,7 +332,6 @@ layer("gateway completion outbox", (it) => {
       stopped: true,
       resumes: false,
     },
-    // Stopping the turn that owned the wave still cancels its follow-up.
     {
       name: "a stopped owning turn",
       followedState: "interrupted",
@@ -389,7 +378,6 @@ layer("gateway completion outbox", (it) => {
         expect(wake.commands).toHaveLength(1);
         const command = wake.commands[0]!;
         if (command.type !== "thread.turn.start") throw new Error("Expected a wake turn");
-        // The wake now follows the turn the creator is idle on, and sorts after it.
         expect(command.gatewayCompletionPrecondition).toMatchObject({
           sourceTurnId: `${id}-newer`,
           latestUserMessageAt: newerMessageAt,
@@ -412,7 +400,6 @@ layer("gateway completion outbox", (it) => {
         latestUserMessageAt: "2026-09-20T10:05:00.000Z",
         turns: [{ turnId: `${id}-newer`, state: "completed", pendingMessageId: "human-second" }],
       });
-      // Crash after the command is admitted but before the wake is finished.
       const crashing = {
         ...wake.dependencies,
         repository: { ...repository, finishWake: () => Effect.fail({ _tag: "Crash" } as never) },
@@ -673,7 +660,6 @@ layer("gateway completion outbox", (it) => {
     }),
   );
 
-  /** Appends `[type, status?, lastError?, occurredAt?]` events to a child's stream. */
   const appendChildEvents = (
     child: string,
     events: ReadonlyArray<
@@ -702,7 +688,6 @@ layer("gateway completion outbox", (it) => {
   it.effect("a session recovered during startup is not a pre-start failure", () =>
     Effect.gen(function* () {
       const repository = yield* reserve("recovered");
-      // Codex closes the session while it starts, then Synara resumes it for the same request.
       yield* appendChildEvents("recovered", [
         ["thread.turn-start-requested"],
         ["thread.session-set", "starting"],
@@ -750,7 +735,6 @@ layer("gateway completion outbox", (it) => {
       });
       yield* refailed.delivered("refailed", false);
 
-      // A session started for a later message does not undo the initial run's failure.
       const superseded = yield* reserve("superseded");
       yield* appendChildEvents("superseded", [
         ["thread.turn-start-requested"],
@@ -771,7 +755,6 @@ layer("gateway completion outbox", (it) => {
       const id = "restarted-delivery";
       const repository = yield* reserve(id);
       const sql = yield* SqlClient.SqlClient;
-      // The stop is recent, as it is when the delivery loop first sees it.
       yield* appendChildEvents(id, [
         ["thread.turn-start-requested"],
         ["thread.session-set", "starting"],
@@ -812,7 +795,6 @@ layer("gateway completion outbox", (it) => {
       };
 
       yield* deliverGatewayCompletions(dependencies);
-      // The session is restarted for the same request; still nothing to report.
       yield* appendChildEvents(id, [["thread.session-set", "starting"]]);
       yield* deliverGatewayCompletions(dependencies);
       expect(commands).toHaveLength(0);
@@ -822,7 +804,6 @@ layer("gateway completion outbox", (it) => {
           .pipe(Effect.map((rows) => rows.find((row) => row.childThreadId === id)));
       expect((yield* ownRow())?.resultJson).toBeNull();
 
-      // The restarted session runs the initial request to completion.
       turns = [
         {
           pendingMessageId: `${id}:initial`,

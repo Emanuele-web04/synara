@@ -70,7 +70,6 @@ async function makeDbPath(): Promise<string> {
   return path.join(directory, "state.sqlite");
 }
 
-/** A portable stand-in for the macOS clone: the whole file, or a rejection. */
 const copyWholeFile: MigrationSnapshotCopier = (sourcePath, destinationPath) =>
   nodeFs.promises.copyFile(sourcePath, destinationPath, nodeFs.constants.COPYFILE_EXCL);
 
@@ -108,7 +107,6 @@ function readProbe(databasePath: string): unknown {
   }
 }
 
-/** A generated snapshot name for the given July 2026 day. */
 const snapshotName = (dbPath: string, day: number) =>
   `${path.basename(dbPath)}.pre-migration-v1-to-v2-202607${`${day}`.padStart(2, "0")}T120000000Z-${randomUUID()}.sqlite`;
 
@@ -118,7 +116,6 @@ const readProvenance = async (dbPath: string) =>
     readonly phase: string;
   };
 
-/** Upgrades a seeded database through a copied snapshot and returns that snapshot's path. */
 async function upgradeWithCopiedSnapshot(dbPath: string): Promise<string> {
   await withSeededDatabase(dbPath, (sql) =>
     Effect.gen(function* () {
@@ -155,7 +152,6 @@ describe("copied migration snapshots", () => {
     const header = (await fs.readFile(backupPath)).subarray(0, 100);
     expect([header[18], header[19]]).toEqual([1, 1]);
     expect(readProbe(backupPath)).toEqual({ value: "before-upgrade" });
-    // No scratch directory, sidecar or partial is left beside it.
     expect(await backupNames(dbPath)).toEqual(names);
   });
 
@@ -246,14 +242,12 @@ describe("copied migration snapshots", () => {
       readonly backupPath: string;
     };
     expect(marker.backupPath).toMatch(/\.sqlite$/u);
-    // A pending recovery owns its snapshot: compression leaves it alone.
     await compressSettledMigrationBackups(dbPath);
     expect(await backupNames(dbPath)).toEqual([path.basename(marker.backupPath)]);
 
     await Effect.runPromise(restoreMarkedMigrationBackup(dbPath));
     expect(readProbe(dbPath)).toEqual({ value: "before-upgrade" });
 
-    // The restore's own record keeps its meaning once the snapshot is compressed.
     await compressSettledMigrationBackups(dbPath);
     expect(await backupNames(dbPath)).toEqual([`${path.basename(marker.backupPath)}.gz`]);
     expect(await readProvenance(dbPath)).toMatchObject({
@@ -286,7 +280,6 @@ describe("copied migration snapshots", () => {
       ),
     ).rejects.toThrow();
 
-    // The copy was taken, failed its check, and nothing was published or marked.
     expect(snapshotCopier).toHaveBeenCalledOnce();
     expect(await backupNames(dbPath)).toEqual([]);
     await expect(fs.stat(migrationRecoveryMarkerPath(dbPath))).rejects.toMatchObject({
@@ -375,7 +368,6 @@ describe("compressing copied snapshots", () => {
       backupPath: `${snapshotPath}.gz`,
       phase: "migration-completed",
     });
-    // A second pass has nothing left to do.
     await compressSettledMigrationBackups(dbPath);
     expect(await backupNames(dbPath)).toEqual([`${path.basename(snapshotPath)}.gz`]);
 
@@ -422,7 +414,6 @@ describe("compressing copied snapshots", () => {
     const both = [path.basename(snapshotPath), `${path.basename(snapshotPath)}.gz`];
     expect(await backupNames(dbPath)).toEqual(both);
     expect((await readProvenance(dbPath)).backupPath).toBe(`${snapshotPath}.gz`);
-    // Retention counts the pair as one restore point and removes neither file.
     await Effect.runPromise(pruneMigrationBackups(dbPath, 1));
     expect(await backupNames(dbPath)).toEqual(both);
 
@@ -436,7 +427,6 @@ describe("compressing copied snapshots", () => {
   it("never replaces the snapshot with a compressed copy that differs from it", async () => {
     const dbPath = await makeDbPath();
     const snapshotPath = await upgradeWithCopiedSnapshot(dbPath);
-    // A well-formed gzip stream of the wrong bytes: only a comparison catches it.
     vi.mocked(zlib.createGzip).mockImplementation(() => {
       const chunks: Array<Buffer> = [];
       return new Transform({
@@ -486,7 +476,6 @@ describe("compressing copied snapshots", () => {
 
     await compressSettledMigrationBackups(dbPath);
 
-    // The record may name this snapshot, so the original stays beside its copy.
     expect(await backupNames(dbPath)).toEqual([
       path.basename(snapshotPath),
       `${path.basename(snapshotPath)}.gz`,
@@ -510,7 +499,6 @@ describe("compressing copied snapshots", () => {
     const directory = migrationBackupDirectory(dbPath);
     await fs.mkdir(directory, { recursive: true });
     const name = snapshotName(dbPath, 1);
-    // Incompressible, so the pass is still running when it is interrupted.
     await fs.writeFile(path.join(directory, name), randomBytes(96 * 1024 * 1024));
 
     const fiber = Effect.runFork(compressSettledMigrationBackupsEffect(dbPath));
@@ -539,7 +527,6 @@ describe("platform snapshot copier", () => {
     await platformMigrationSnapshotCopier()!(dbPath, copyPath);
 
     expect((await fs.readFile(copyPath)).equals(content)).toBe(true);
-    // The copy is its own file: later writes to the database must not reach it.
     await fs.appendFile(dbPath, "later write");
     expect((await fs.readFile(copyPath)).equals(content)).toBe(true);
   });

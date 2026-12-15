@@ -1,11 +1,3 @@
-// FILE: ProviderCommandReactor.resumeAndEdits.test.ts
-// Purpose: ProviderCommandReactor cases for resume and goal continuation, Droid forks, interrupt escalation, typed skills, and message edits.
-// Layer: Orchestration integration tests
-// Depends on: providerCommandReactorHarness (ProviderCommandReactorLive with in-memory provider
-//             and persistence services).
-// Note: one contiguous slice of the former single ProviderCommandReactor.test.ts, in its
-//       original order, so CI can run the slices on separate workers.
-
 import { RemoteSessionRegistryLive } from "../../remoteSessions/sessionRegistry";
 import fs from "node:fs";
 import http from "node:http";
@@ -278,7 +270,6 @@ describe("ProviderCommandReactor", () => {
     );
     await harness.drain();
   };
-  // The turn requests the stored message has had, oldest first.
   const turnRequestsFor = async (
     harness: Awaited<ReturnType<typeof createHarness>>,
     messageId: string,
@@ -296,8 +287,6 @@ describe("ProviderCommandReactor", () => {
         ? [event.payload]
         : [],
     );
-  // The provider accepted turn-1 and ran it; it then stopped (Stop, quit or
-  // restart) or finished on its own.
   const runThenSettleTurn = async (
     harness: Awaited<ReturnType<typeof createHarness>>,
     id: string,
@@ -344,7 +333,6 @@ describe("ProviderCommandReactor", () => {
       sendUserTurn(harness, "resume-unsent", "Refactor the settings page"),
     );
     expect(harness.sendTurn).toHaveBeenCalledTimes(1);
-    // Unblocked and idle: the composer offers Resume for the unsent message.
     expect((await readHarnessThread(harness))?.session).toMatchObject({
       status: "stopped",
       lastError: null,
@@ -1239,7 +1227,6 @@ describe("ProviderCommandReactor", () => {
         createdAt: new Date().toISOString(),
       }),
     );
-    // Represent a durable review accepted by an older host, before the new admission guard.
     await Effect.runPromise(harness.sql`UPDATE orchestration_events
       SET payload_json = json_set(payload_json, '$.reviewTarget', json('{"type":"uncommittedChanges"}'))
       WHERE command_id = ${commandId} AND event_type = 'thread.turn-start-requested'`);
@@ -3446,7 +3433,6 @@ describe("ProviderCommandReactor", () => {
       }),
     );
     await waitFor(() => harness.sendTurn.mock.calls.length === 1);
-    // Provider history can be trimmed only after durable file recovery exists.
     expect(refsBeforeRollback).toContain("/revert-rescue/");
     expect(fs.readFileSync(path.join(cwd, "tracked.txt"), "utf8")).toBe("baseline\n");
     expect(fs.existsSync(path.join(cwd, "untracked.txt"))).toBe(false);

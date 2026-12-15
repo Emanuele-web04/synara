@@ -1,7 +1,3 @@
-// FILE: OmpAcpSupport.test.ts
-// Purpose: Verifies OMP ACP spawn, auth, mode, model, and discovery behavior.
-// Layer: Provider ACP support tests
-
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -430,7 +426,6 @@ describe("parseOmpCliModelList", () => {
         upstreamProviderId: "commandcode",
       }),
     ]);
-    // A non-reasoning model (thinking: null) advertises no efforts.
     expect(models[1]).not.toHaveProperty("supportedReasoningEfforts");
   });
 

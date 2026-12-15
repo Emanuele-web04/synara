@@ -200,9 +200,7 @@ describe("captureLinuxProcChildrenMap", () => {
       };
       await writeProc(100, "100 (zsh) S 1 100 100", "zsh\u0000-l\u0000");
       await writeProc(200, "200 (bash) S 1 200 200", "bash\u0000");
-      // Comm with spaces and parentheses must still parse ppid=200.
       await writeProc(201, "201 (node (worker)) S 200 200 200", "node\u0000build.js\u0000");
-      // A zombie has an empty cmdline; its comm stands in.
       await writeProc(202, "202 (sleep) Z 201 200 200", "");
       await writeProc(300, "300 (unrelated) S 1 300 300", "unrelated\u0000");
 

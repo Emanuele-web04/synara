@@ -76,7 +76,6 @@ afterEach(async () => {
   for (const root of cacheRoots.splice(0)) await rm(root, { recursive: true, force: true });
 });
 
-/** A real backend on a machine where the helper build fails with long stderr. */
 async function makeFailingCompileBackend(): Promise<IosSimulatorBackend> {
   const cacheRoot = await mkdtemp(path.join(tmpdir(), "synara-contract-limits-"));
   cacheRoots.push(cacheRoot);
@@ -119,8 +118,6 @@ describe("error messages longer than the contract allows", () => {
     }
 
     expect(state.lastError).toMatch(/Device helper build failed/u);
-    // `device.attach`, `device.getThreadState` and every `device.event` push
-    // encode this value; a failed encode replaces the error with an RPC failure.
     expect(contractViolation(encodeThreadState, state)).toBeNull();
     await manager.dispose();
   });

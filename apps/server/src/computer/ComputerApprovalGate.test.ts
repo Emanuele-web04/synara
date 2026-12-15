@@ -111,12 +111,9 @@ describe("ComputerApprovalGate", () => {
         if (decision === undefined) clipboardPrompts.push(id);
       },
     });
-    // Turn one declines the task prompt.
     const first = gate.requestTask(taskInput("turn-1"));
     gate.respond("a", taskPrompts[0]!, "decline");
     expect(await first).toBe(false);
-    // A clipboard approval is a separate per-call consent: the task decline
-    // neither answers it nor suppresses its prompt.
     const clipboardFirst = gate.request(clipboardInput());
     expect(clipboardPrompts).toHaveLength(1);
     gate.respond("a", clipboardPrompts[0]!, "decline");
@@ -227,7 +224,6 @@ describe("ComputerApprovalGate", () => {
       code: "approval_queue_full",
       retryable: true,
     });
-    // The thread cap is per chat: an uninvolved thread still gets its prompt.
     let otherId = "";
     const other = gate.request({
       threadId: "other",
@@ -273,7 +269,6 @@ describe("ComputerApprovalGate", () => {
     });
     abort.abort();
     await expect(request).rejects.toMatchObject({ name: "AbortError" });
-    // The slot was released: the thread can prompt again.
     const next = gate.request({
       threadId: "stuck",
       signal: new AbortController().signal,
@@ -354,7 +349,6 @@ describe("ComputerApprovalGate", () => {
       },
     });
     const routine = gate.requestTask(input("turn-1"));
-    // A visible-use prompt in the same turn must not cancel the routine one.
     const foreground = gate.requestForegroundTask(input("turn-1"));
     expect(ids).toHaveLength(2);
     gate.respond("a", ids[0]!, "accept");

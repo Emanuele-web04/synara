@@ -75,7 +75,6 @@ layer("TodoService", (it) => {
       const claimed = yield* todos.update({ id, threadId: first, expectedThreadId: null });
       assert.strictEqual(claimed.threadId, first);
 
-      // Targeting the same chat still loses the claim: only the first caller owns it.
       for (const threadId of [first, second]) {
         const lost = yield* Effect.exit(todos.update({ id, threadId, expectedThreadId: null }));
         assert.isTrue(Exit.isFailure(lost));
@@ -98,13 +97,11 @@ layer("TodoService", (it) => {
       const refused = yield* Effect.exit(todos.update({ id: second, threadId: chat }));
       assert.isTrue(Exit.isFailure(refused));
 
-      // Once the first is done, the chat is free again.
       yield* todos.update({ id: first, completed: true });
       const linked = yield* todos.update({ id: second, threadId: chat });
       assert.strictEqual(linked.threadId, chat);
       assert.strictEqual(linked.delegationBaseTurnId, null);
 
-      // Reopening the first keeps it, but not the chat the second now works in.
       const reopened = yield* todos.update({ id: first, completed: false });
       assert.strictEqual(reopened.completedAt, null);
       assert.strictEqual(reopened.threadId, null);

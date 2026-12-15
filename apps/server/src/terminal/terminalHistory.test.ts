@@ -16,8 +16,8 @@ describe("capHistoryBytes", () => {
 
   it("bounds a newline-sparse ANSI flood to ~maxBytes (the runaway-TUI case)", () => {
     // A redrawing TUI repaints via cursor moves with almost no newlines.
-    const frame = `\u001b[H\u001b[2K${"x".repeat(200)}`; // no trailing newline
-    const history = frame.repeat(5_000); // ~1 MB of bytes, ~0 newlines
+    const frame = `\u001b[H\u001b[2K${"x".repeat(200)}`;
+    const history = frame.repeat(5_000);
     const maxBytes = 16_384;
 
     const capped = capHistoryBytes(history, maxBytes);
@@ -28,12 +28,11 @@ describe("capHistoryBytes", () => {
   });
 
   it("never splits a multi-byte UTF-8 code point", () => {
-    const emoji = "🙂"; // 4 UTF-8 bytes, 2 UTF-16 code units
+    const emoji = "🙂";
     const history = `${emoji.repeat(2_000)}`;
-    const capped = capHistoryBytes(history, 401); // odd byte budget to force a mid-char cut
+    const capped = capHistoryBytes(history, 401);
 
     expect(Buffer.byteLength(capped, "utf8")).toBeLessThanOrEqual(401);
-    // A clean decode round-trips with no U+FFFD replacement characters.
     expect(capped).not.toContain("\uFFFD");
     expect(Buffer.from(capped, "utf8").toString("utf8")).toBe(capped);
   });
@@ -160,7 +159,6 @@ describe("TerminalHistoryBuffer", () => {
     const readOnce = new TerminalHistoryBuffer(limits);
     for (const chunk of chunks) {
       interleaved.append(chunk);
-      // Force a materialize+compact between appends.
       interleaved.toString();
       readOnce.append(chunk);
     }

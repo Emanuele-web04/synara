@@ -144,9 +144,6 @@ const makeAppendAndProject =
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 
-// Scenario event appender: generates the event envelope (ids, causation,
-// metadata) so tests only spell the meaningful fields. `prefix` keeps ids
-// unique across the shared per-file test database.
 const makeScenarioAppender = (
   appendAndProject: ReturnType<typeof makeAppendAndProject>,
   prefix: string,
@@ -175,8 +172,6 @@ const exists = (filePath: string) =>
     return fileInfo._tag === "Success";
   });
 
-// Event envelope and the project/thread creation events nearly every scenario
-// starts with; ids are spelled out by callers so replay and rebuild stay traceable.
 const envelope = (eventId: string, commandId: string) => ({
   eventId: EventId.makeUnsafe(eventId),
   commandId: CommandId.makeUnsafe(commandId),
@@ -475,7 +470,6 @@ it.layer(BaseTestLayer)("OrchestrationProjectionPipeline", (it) => {
           updatedAt: now,
         },
       });
-      // Written before links existed: only the single lastKnownPr slot.
       yield* eventStore.append({
         ...base("evt-pr-legacy"),
         type: "thread.meta-updated",
@@ -511,7 +505,6 @@ it.layer(BaseTestLayer)("OrchestrationProjectionPipeline", (it) => {
           updatedAt: "2026-11-13T10:03:00.000Z",
         },
       });
-      // A later event that does not touch PRs must keep the stored links.
       yield* eventStore.append({
         ...base("evt-pr-title"),
         type: "thread.meta-updated",
@@ -715,8 +708,6 @@ it.layer(BaseTestLayer)("OrchestrationProjectionPipeline", (it) => {
       });
       assert.equal(providerRows[0]!.providerName, "pi");
 
-      // Automation-dispatched turns run with the automation's modes but must not
-      // repaint the thread's persisted runtime/interaction modes.
       const automationRequestedAt = "2026-02-26T13:00:20.000Z";
       const automationEvent = yield* eventStore.append({
         type: "thread.turn-start-requested",
@@ -950,8 +941,6 @@ it.layer(BaseTestLayer)("OrchestrationProjectionPipeline", (it) => {
         occurredAt: completedAt,
         payload: { threadId, session: session("ready", null, completedAt) },
       });
-      // A late-arriving session event whose sequence follows completion but
-      // whose occurredAt precedes it (retry, import, reconciliation).
       yield* appendScenarioEvent({
         type: "thread.session-set",
         aggregateKind: "thread",
@@ -1324,7 +1313,6 @@ it.layer(Layer.fresh(makeProjectionPipelinePrefixedTestLayer("synara-text-segmen
               "2026-07-14T10:00:01.000Z",
             ),
           });
-          // Delta 1 starts the message and its first segment.
           yield* append({
             eventId: "evt-text-segments-delta-1",
             commandId: "cmd-text-segments-delta-1",
@@ -1333,7 +1321,6 @@ it.layer(Layer.fresh(makeProjectionPipelinePrefixedTestLayer("synara-text-segmen
             streaming: true,
             segmentStartedAt: "2026-07-14T10:00:02.000Z",
           });
-          // Delta 2 continues segment 1 (no row event in between).
           yield* append({
             eventId: "evt-text-segments-delta-2",
             commandId: "cmd-text-segments-delta-2",
@@ -1341,7 +1328,6 @@ it.layer(Layer.fresh(makeProjectionPipelinePrefixedTestLayer("synara-text-segmen
             text: "scan files.",
             streaming: true,
           });
-          // Delta 3 starts a new segment: a tool row ran in between.
           yield* append({
             eventId: "evt-text-segments-delta-3",
             commandId: "cmd-text-segments-delta-3",
@@ -1352,7 +1338,6 @@ it.layer(Layer.fresh(makeProjectionPipelinePrefixedTestLayer("synara-text-segmen
             streaming: true,
             segmentStartedAt: "2026-07-14T10:00:02.000Z",
           });
-          // Delta 4 continues segment 2.
           yield* append({
             eventId: "evt-text-segments-delta-4",
             commandId: "cmd-text-segments-delta-4",
@@ -1360,7 +1345,6 @@ it.layer(Layer.fresh(makeProjectionPipelinePrefixedTestLayer("synara-text-segmen
             text: "ClaudeAdapter.test.ts (~357KB).",
             streaming: true,
           });
-          // Completion collapses nothing: boundaries persist, tail endedAt advances.
           yield* append({
             eventId: "evt-text-segments-complete",
             commandId: "cmd-text-segments-complete",
@@ -2225,7 +2209,6 @@ it.effect("replays a backlog larger than one commit batch without losing rows or
           ),
         });
       }
-      // No cursors, no rows: the entire backlog replays through bootstrap.
       yield* sql`DELETE FROM projection_state`;
       yield* sql`DELETE FROM projection_thread_messages`;
     }).pipe(Effect.provide(projectionLayer));
@@ -2679,7 +2662,6 @@ it.layer(
         `;
       assert.deepEqual(rowsAfterRequest, [{ pendingApprovalCount: 0, pendingUserInputCount: 1 }]);
 
-      // Simulate rows written by older projectors that treated user-input requests as approvals.
       yield* sql`
             INSERT INTO projection_pending_interactions (
               interaction_kind,
@@ -3407,7 +3389,6 @@ it.layer(
         },
       });
 
-      // An empty non-streaming write keeps the stored text.
       yield* appendAndProject({
         type: "thread.message-sent",
         ...envelope("evt-stream-append-complete", "cmd-stream-append-complete"),
@@ -5644,7 +5625,6 @@ it.layer(makeProjectionPipelinePrefixedTestLayer("synara-projection-pipeline-def
             });
 
           yield* projectionPipeline.bootstrap;
-          // A full pass brings both phase cursors to the same sequence.
           const first = yield* streamedDelta(1, "one ");
           yield* projectionPipeline.projectEvent(first);
           assert.strictEqual(yield* cursorOf(ORCHESTRATION_PROJECTOR_NAMES.hot), first.sequence);

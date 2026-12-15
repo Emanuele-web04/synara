@@ -182,8 +182,6 @@ describe("account RPC owner boundary", () => {
     },
   );
 
-  // The default role for a connection with no registered session is
-  // "client", so an unregistered connection is refused the same way.
   it("refuses a connection with no registered session", async () => {
     const { session, calls } = spySession();
     const handlers = handlersFor(session) as unknown as Record<

@@ -210,9 +210,7 @@ describe("agent gateway target resolver", () => {
           supportsAutoMode: true,
         },
       );
-      // The requested context qualifier survives when the resolved id lacks one.
       assert.equal(yield* resolveModel("opus[1m]"), "claude-opus-6[1m]");
-      // Concrete ids, aliases discovery did not resolve, and the account default stay as sent.
       assert.equal(yield* resolveModel("claude-fable-5-2"), "claude-fable-5-2");
       assert.equal(yield* resolveModel("claude-fable-5-1"), "claude-fable-5-1");
       assert.equal(yield* resolveModel("team-sonnet"), "team-sonnet");

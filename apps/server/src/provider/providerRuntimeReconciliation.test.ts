@@ -665,7 +665,6 @@ describe("planProviderRuntimeReconciliation", () => {
         staleAfterMs: 10_000,
       });
       expectSchemaValidPlans(plans, thread);
-      // Absent, so it falls through to the latest running turn like a missing id.
       expect(plans[0]?.projectedTurnId).toBe(OLD_TURN_ID);
     });
 
@@ -731,9 +730,6 @@ describe("planProviderRuntimeReconciliation", () => {
   });
 
   it("does not settle while the runtime journal has uningested rows", () => {
-    // Persisted-but-uningested rows starve the projection: its staleness is
-    // manufactured, and a completed turn's terminal events may be sitting in
-    // the queue. Settling here "recovers" a turn that finished normally.
     const plans = planProviderRuntimeReconciliation({
       threads: [threadShell()],
       bindings: [binding(null)],

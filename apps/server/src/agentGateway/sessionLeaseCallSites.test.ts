@@ -60,7 +60,6 @@ function stripLineComments(source: string): string {
     .join("\n");
 }
 
-/** Split one argument list on its top-level commas. */
 function splitArguments(argumentList: string): string[] {
   const args: string[] = [];
   let depth = 0;
@@ -90,7 +89,6 @@ function splitArguments(argumentList: string): string[] {
   return args;
 }
 
-/** The fourth argument of every `acquireAgentGatewaySessionLease` call, in source order. */
 function capabilityArgumentsIn(source: string): string[] {
   const withoutComments = stripLineComments(source);
   const call = "acquireAgentGatewaySessionLease(";
@@ -154,7 +152,6 @@ describe("agent gateway lease call sites", () => {
 
   it("grants computer control through every carrier a site uses", () => {
     const enabled = { enableComputerControl: true, cwd: "/tmp/project" };
-    // The start input passed straight through.
     expect(agentGatewayCapabilitiesFor(enabled)).toContain("computer:control");
     // The projection Pi and the Codex manager store instead.
     expect(agentGatewayCapabilitiesFor(captureAgentGatewayCapabilityInput(enabled))).toContain(

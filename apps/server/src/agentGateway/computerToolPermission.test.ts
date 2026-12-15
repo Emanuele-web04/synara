@@ -144,7 +144,6 @@ describe("Synara Computer provider permission", () => {
 
 describe("Synara gateway tool permission name", () => {
   it.each([
-    // Claude's fully-qualified spelling pins the exact `mcp__synara__` server.
     "mcp__synara__synara_create_thread",
     "mcp__synara__computer_click",
     // `<server>_<tool>` reports (OpenCode) with a real catalog name.
@@ -153,10 +152,8 @@ describe("Synara gateway tool permission name", () => {
     "synara_computer_click",
     "synara_device_list",
     "synara_browser_run",
-    // Bare `synara_*` catalog names carry the namespace inside the tool name.
     "synara_project_link_repository",
     "synara_e2e_review",
-    // Hub work tools: a coordinator's background check-in must not stop on them.
     "mcp__synara__synara_mate_request_pr",
     "mcp__synara__synara_mate_workspace",
     "mcp__synara__synara_hub_list_work",
@@ -177,7 +174,6 @@ describe("Synara gateway tool permission name", () => {
     "mcp__synara__not_a_gateway_tool",
     "mcp__synara__synara_create_task",
     "mcp__synara__synara_fs_read",
-    // Foreign server or entirely unknown names.
     "mcp__other__synara_create_thread",
     "other_synara_create_thread",
     "computer_click",
@@ -187,7 +183,6 @@ describe("Synara gateway tool permission name", () => {
     "synara_read_task",
     "synara_overview",
     "synara_synara_create_task",
-    // Not served by the agent gateway at all.
     "synara_desktop",
   ])("does not trust a look-alike or foreign name: %s", (providerName) => {
     expect(isSynaraGatewayToolName(providerName)).toBe(false);

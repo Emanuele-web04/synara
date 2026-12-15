@@ -256,7 +256,6 @@ describe("remote TLS at the real Effect/Node HTTP boundary", () => {
         socket.on("message", (data) => {
           if (data.toString() === "snapshot") socket.send(snapshot);
           else if (data.toString() === "oversized-response") {
-            // Each fragment fits; the assembled response must still stay bounded.
             const part = Buffer.alloc(1024 * 1024, 97);
             for (let index = 0; index < 32; index++)
               socket.send(part, { binary: false, fin: false });

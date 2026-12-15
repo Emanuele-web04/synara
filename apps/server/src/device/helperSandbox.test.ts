@@ -32,7 +32,6 @@ describe("xcodeAppRoot", () => {
   });
 
   it("leaves CommandLineTools alone, since it has no bundle", () => {
-    // Covered by /Library/Developer in the profile instead.
     expect(xcodeAppRoot("/Library/Developer/CommandLineTools")).toBe(
       "/Library/Developer/CommandLineTools",
     );
@@ -77,7 +76,6 @@ describe("sandboxedHelperCommand", () => {
     ]) {
       expect(launch.args.some((arg) => arg.startsWith(`${name}=`))).toBe(true);
     }
-    // The helper's own argv survives, last, so --probe still reaches it.
     expect(launch.args.at(-2)).toBe(context.binaryPath);
     expect(launch.args.at(-1)).toBe("--probe");
   });
@@ -101,12 +99,10 @@ describe("sandboxedHelperCommand", () => {
 
     expect(launch.command).toBe(context.binaryPath);
     expect(launch.args).toEqual(["--probe"]);
-    // Null profile is what tells a later timeout not to blame the sandbox.
     expect(launch.profilePath).toBeNull();
   });
 
   it("runs unconfined rather than failing when the profile is missing", async () => {
-    // A packaging mistake should cost the confinement, not the whole feature.
     const launch = await sandboxedHelperCommand([context.binaryPath], {
       ...context,
       helperSourceDir: "/nonexistent/device-helper",

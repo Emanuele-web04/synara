@@ -142,7 +142,6 @@ it.layer(TestLayer)("hub library", (it) => {
       expect(history.map((commit) => commit.message)).toEqual(["Initialize library"]);
       expect(history[0]?.author).toBe("Synara Library");
 
-      // Second call is a no-op: no extra commits.
       yield* ensureLibraryRepo(git, libraryRoot, testProjectId);
       const again = yield* libraryHistory(git, libraryRoot);
       expect(again.length).toBe(1);
@@ -309,7 +308,6 @@ it.layer(TestLayer)("hub library", (it) => {
       expect(first.commitSha).not.toBe(second.commitSha);
 
       const history = yield* libraryHistory(git, root);
-      // Init + two serialized mutation commits, no interleaved staging.
       expect(history.length).toBe(3);
       const names = yield* Effect.promise(() => fs.readdir(root));
       expect(names).toEqual(expect.arrayContaining(["one.txt", "two.txt"]));
@@ -342,17 +340,14 @@ it.layer(TestLayer)("hub library", (it) => {
 
       const result = yield* moveLibraryRoot({ fromRoot, toRoot, projectId: testProjectId });
       expect(result.moved).toBe(true);
-      // Source left intact; history travels with the copy.
       const sourceKept = yield* Effect.promise(() => fs.readFile(target, "utf8"));
       expect(sourceKept).toBe("kept");
       const copiedHistory = yield* libraryHistory(git, toRoot);
       expect(copiedHistory.map((commit) => commit.message)).toContain("Add keep.md");
 
-      // Re-running the move is idempotent now that the destination is a repo.
       const again = yield* moveLibraryRoot({ fromRoot, toRoot, projectId: testProjectId });
       expect(again.moved).toBe(true);
 
-      // Missing source is a no-op; a non-empty non-repo destination conflicts.
       const missing = yield* moveLibraryRoot({
         fromRoot: path.join(base, "absent"),
         toRoot: path.join(base, "elsewhere"),
@@ -397,10 +392,8 @@ it.layer(TestLayer)("hub library", (it) => {
       const error = yield* failureOf(renameLibraryEntry(root, "a.md", "b.md"));
       expect(error).toBeInstanceOf(LibraryError);
       expect(error.code).toBe("conflict");
-      // The destination is untouched.
       expect(yield* Effect.promise(() => fs.readFile(b, "utf8"))).toBe("b");
 
-      // A fresh destination still renames.
       yield* renameLibraryEntry(root, "a.md", "c.md");
       expect(yield* Effect.promise(() => fs.readFile(path.join(root, "c.md"), "utf8"))).toBe("a");
     }),
@@ -425,7 +418,6 @@ it.layer(TestLayer)("hub library", (it) => {
       );
       expect(optionLike).toBeInstanceOf(GitCommandError);
 
-      // A well-formed but unknown commit fails explicitly.
       const unknown = yield* failureOf(restoreLibraryEntry(git, root, "doc.md", "0".repeat(40)));
       expect(unknown).toBeInstanceOf(GitCommandError);
       expect(unknown.detail).toContain("does not exist");
@@ -496,8 +488,6 @@ it.layer(TestLayer)("hub library", (it) => {
           projectId: testProjectId,
         });
 
-      // Inside a managed root, a fresh empty folder, and a missing path all
-      // pass; the default (non-custom) location always passes.
       yield* allowed(path.join(stateDir, "library"));
       yield* allowed(path.join(base, "missing"), true);
       yield* allowed(path.join(base, "anything"), false);
@@ -505,7 +495,6 @@ it.layer(TestLayer)("hub library", (it) => {
       yield* Effect.promise(() => fs.mkdir(emptyDir));
       yield* allowed(emptyDir);
 
-      // A foreign git repo and a non-empty user directory are refused.
       const foreignRepo = path.join(base, "foreign");
       yield* Effect.promise(() => fs.mkdir(path.join(foreignRepo, ".git"), { recursive: true }));
       const foreignError = yield* failureOf(allowed(foreignRepo));
@@ -519,7 +508,6 @@ it.layer(TestLayer)("hub library", (it) => {
       const nonEmptyError = yield* failureOf(allowed(nonEmpty));
       expect(nonEmptyError.code).toBe("forbidden");
 
-      // A Synara-seeded library (marker present) is accepted.
       const seeded = path.join(base, "seeded");
       yield* Effect.promise(() =>
         fs
@@ -610,9 +598,6 @@ it.layer(TestLayer)("hub library", (it) => {
       const otherProjectId = ProjectId.makeUnsafe("group-library-other");
       const theirs = path.join(base, "theirs");
       yield* ensureLibraryRepo(git, theirs, otherProjectId);
-      // A marker pinning another project makes the path foreign everywhere:
-      // the location assert, moveLibraryRoot's destination check, and
-      // ensureLibraryRepo itself all refuse it for this group.
       const locationError = yield* failureOf(
         assertLibraryRootLocation({
           root: theirs,
@@ -658,7 +643,6 @@ it.layer(TestLayer)("hub library", (it) => {
       if (managedAreaError instanceof LibraryError) {
         expect(managedAreaError.code).toBe("forbidden");
       }
-      // Pointing the same group at its own managed library dir stays allowed.
       yield* Effect.promise(() =>
         fs.mkdir(path.join(stateDir, "project-context", testProjectId, "library"), {
           recursive: true,

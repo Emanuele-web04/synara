@@ -188,9 +188,7 @@ describe("parseCursorUsage", () => {
     expect(snapshot.status).toBe("ok");
     expect(snapshot.planName).toBe("Pro");
     expect(limit(snapshot, "Current")?.usedPercent).toBeCloseTo(15.48);
-    // used = (10000 - 4000) / 100 = $60.00 of $100.00
     expect(usageLine(snapshot, "On-demand")?.value).toContain("60.00");
-    // remaining = (5000 - 1200) / 100 = $38.00 of $50.00
     expect(usageLine(snapshot, "Credits")?.value).toContain("38.00");
   });
 });

@@ -1,7 +1,3 @@
-// FILE: 122_ClearAutomationRunProviderOptions.test.ts
-// Purpose: Verifies queued-run identities are migrated or stopped before snapshots are stripped.
-// Layer: Persistence migration test.
-
 import { assert, it } from "@effect/vitest";
 import { AutomationRunId } from "@synara/contracts";
 import { Effect, Layer, Option } from "effect";

@@ -94,7 +94,6 @@ function collectOpenPaneRequests(manager: DeviceManager): Array<Record<string, u
   return events;
 }
 
-/** Every tool that drives or reads the device the user is watching. */
 const INTERACTION_CALLS = [
   ["device_tap", { udid: DEVICE, x: 10, y: 10 }],
   ["device_swipe", { udid: DEVICE, fromX: 0, fromY: 0, toX: 10, toY: 10 }],
@@ -127,7 +126,6 @@ describe("agent gateway device tools surface", () => {
       "device_configure",
     ]);
     expect(tools.every((tool) => tool.requiredCapability === "device:control")).toBe(true);
-    // Every tool, the read-only ones included, needs a live caller turn.
     expect(tools.every((tool) => tool.requiresActiveTurn === true)).toBe(true);
   });
 });
@@ -153,7 +151,6 @@ describe("agent gateway device tool handlers", () => {
       label: "Fake Toggle",
     })) as { x: number; element: { subrole: string; valueBeforeTap: string } };
 
-    // The switch, not the row centre at x=196.
     expect(result.x).toBe(340);
     expect(result.element).toMatchObject({ subrole: "Switch", valueBeforeTap: "0" });
     expect(backend.callsOfKind("tap")[0]).toMatchObject({ x: 340, y: 222 });
@@ -169,7 +166,6 @@ describe("agent gateway device tool handlers", () => {
 
     expect(result.element.label).toBe("Deep Row");
     expect(backend.callsOfKind("swipe").length).toBeGreaterThan(0);
-    // Landed somewhere tappable rather than merely on screen.
     expect(result.tapPoint.y).toBeGreaterThan(0);
     expect(result.tapPoint.y).toBeLessThan(852);
   });
@@ -518,7 +514,6 @@ describe("agent gateway device tools auto-attach", () => {
 
     await structured("device_launch", { udid: DEVICE, bundleId: "com.example.Demo" });
 
-    // The open-pane request is only useful if the pane has a device to stream.
     expect((await manager.getThreadState(THREAD)).attachedDeviceUdid).toBe(DEVICE);
   });
 
@@ -561,7 +556,6 @@ describe("agent gateway device tools auto-attach", () => {
       bundleId: "com.example.Demo",
     })) as { bundleId?: string };
 
-    // A stream failure must not turn a successful launch into a tool error.
     expect(result.bundleId).toBe("com.example.Demo");
   });
 });
@@ -589,8 +583,6 @@ describe("agent gateway device tools surface the pane on any interaction", () =>
     });
   }
 
-  // Idempotency and non-stealing live in the one shared surfacing wrapper
-  // (handleInteraction -> manager.surfaceDeviceForAgent), so one tool proves them.
   const [tapName, tapArgs] = INTERACTION_CALLS[0];
 
   it("asks the pane to open only once across repeated device_tap calls", async () => {
@@ -615,8 +607,6 @@ describe("agent gateway device tools surface the pane on any interaction", () =>
     await call(tapName, { ...tapArgs });
 
     expect((await manager.getThreadState(THREAD)).attachedDeviceUdid).toBe("FAKE-0002");
-    // The attachment the user chose survives; the request names the agent's
-    // device, which stays reachable from the picker.
     expect(opened.map((event) => event.udid)).toEqual([DEVICE]);
   });
 
@@ -626,7 +616,6 @@ describe("agent gateway device tools surface the pane on any interaction", () =>
 
     await structured("device_list", { includeShutdown: true });
 
-    // Pure discovery, usually called before the agent has picked a device.
     expect(opened).toHaveLength(0);
     expect((await manager.getThreadState(THREAD)).attachedDeviceUdid).toBeNull();
   });
@@ -648,12 +637,10 @@ describe("agent gateway device tools surface the pane on any interaction", () =>
     for (const [name, args] of INTERACTION_CALLS) await call(name, { ...args });
 
     expect(opened).toHaveLength(1);
-    // One attach, so no duplicate stream for the pane to reconcile.
     expect((await manager.getThreadState(THREAD)).attachedDeviceUdid).toBe(DEVICE);
   });
 });
 
-/** The last text block of a result: the screen snapshot, or an error message. */
 function screenText(result: McpToolCallResult): string {
   const texts = result.content.filter((entry) => entry.type === "text");
   const last = texts.at(-1);

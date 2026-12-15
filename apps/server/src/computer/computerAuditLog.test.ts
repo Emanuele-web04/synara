@@ -178,7 +178,6 @@ describe("ComputerAuditLog", () => {
     log.record({ tool: "computer_click", args: { index: -1 }, effect: "verified" });
     await log.flush();
     const lines = (await readFile(filePath, "utf8")).trim().split("\n");
-    // Compaction keeps a bounded newest tail ending in the record just written.
     expect(lines.length).toBeLessThan(COMPUTER_AUDIT_MAX_ENTRIES);
     expect(lines.length).toBeGreaterThan(0);
     expect(JSON.parse(lines.at(-1)!).args).toEqual({ index: -1 });

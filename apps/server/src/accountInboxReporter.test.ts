@@ -140,7 +140,6 @@ describe("automatic private Inbox history", () => {
     f.fetch.mockImplementation(async (url, init) => {
       const auth = new Headers(init?.headers).get("authorization");
       if (url.endsWith("/sync") && f.pushes.length === 1 && auth === "Bearer test-access") {
-        // Another operation renewed the session while this request was in flight.
         await writeAccountCredentials(f.home, rotated);
         return Response.json({ error: "unauthorized", message: "Expired" }, { status: 401 });
       }
@@ -254,7 +253,6 @@ describe("automatic private Inbox history", () => {
             "2026-10-03",
             "2026-10-02",
           ]);
-          // Unchanged live data is not uploaded twice, but a new prompt updates the same day.
           yield* Effect.promise(() => restarted.flushNow());
           expect(f.pushes).toHaveLength(5);
           yield* sql`INSERT INTO profile_stats_deleted_prompts (thread_id, created_at) VALUES ('four', ${stamp(3)})`;
@@ -299,7 +297,6 @@ describe("automatic private Inbox history", () => {
         yield* sql`INSERT INTO projection_thread_messages
         (message_id, thread_id, role, text, is_streaming, source, created_at, updated_at)
         VALUES ('import-message', 'import-thread', 'user', 'historical prompt', 0, 'native', ${stamp(1)}, ${stamp(1)})`;
-        // Import events keep historical occurred_at, not the time they reached this DB.
         const payload = JSON.stringify({
           threadId: "import-thread",
           messageId: "import-message",
@@ -329,7 +326,6 @@ describe("automatic private Inbox history", () => {
         ]);
         const saved = JSON.parse(yield* Effect.promise(() => readFile(cursorPath, "utf8")));
         expect(saved.cursor).toBe(new Date(2026, 9, 5, 4).getTime());
-        // Reusing the machine under another source identity gets independent catch-up.
         const otherHost = "00000000-0000-4000-8000-000000000002";
         yield* Effect.promise(() =>
           writeAccountCredentials(f.home, { ...account, hostId: otherHost }),

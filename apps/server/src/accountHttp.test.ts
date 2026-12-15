@@ -10,9 +10,7 @@ afterEach(() => {
 });
 
 async function startServer(path: string) {
-  // Count only requests to this route. Local port probes may open unrelated sockets.
   const requests: Socket[] = [];
-  // Like the account API edge, leave the idle lifetime entirely up to the client.
   const server = createServer({ keepAliveTimeout: 0 }, (req, res) => {
     if (req.url === path) requests.push(req.socket);
     res.setHeader("content-type", "application/json");
@@ -31,7 +29,6 @@ async function startServer(path: string) {
 }
 
 describe("accountFetch", () => {
-  // Node's fetch drops an idle connection after 4 s; account polls are 10-60 s apart.
   it("reuses one connection across a gap longer than Node's 4 s default", async () => {
     const { origin, requests } = await startServer("/poll");
     const first = await accountFetch(origin + "/poll");

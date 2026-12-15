@@ -113,9 +113,6 @@ layer("QueuedTurnPromotionRepository", (it) => {
           laterSteerSequence,
         );
 
-        // `laterSteerSequence` is currently claimed ('promoting'). cancelThread now
-        // widens to cancel BOTH 'queued' and 'promoting' rows, so the in-flight
-        // claim is cancelled immediately -> nothing pending.
         yield* repository.cancelThread({
           threadId: "thread-queued-promotion",
           updatedAt: now,
@@ -169,7 +166,6 @@ layer("QueuedTurnPromotionRepository", (it) => {
           RETURNING sequence
         `.pipe(Effect.map((rows) => rows[0]!.sequence));
 
-      // Each helper moves a row to `to`, but only from the states listed in `from`.
       const helpers = {
         claimNext: {
           to: "promoting",
@@ -231,7 +227,6 @@ layer("QueuedTurnPromotionRepository", (it) => {
             dispatchMode: "queue",
             createdAt: now,
           });
-          // Only a claimed row carries an owner; every write that leaves 'promoting' clears it.
           yield* sql`
             UPDATE queued_turn_promotions
             SET state = ${state},
@@ -262,7 +257,6 @@ layer("QueuedTurnPromotionRepository", (it) => {
         }
       }
 
-      // Every declared edge is realized by some repository helper.
       for (const from of states) {
         for (const to of QUEUED_TURN_PROMOTION_TRANSITIONS[from]) {
           assert.isTrue(

@@ -443,8 +443,6 @@ describe("ProviderRuntimeReconcilerLive", () => {
       hasPendingEventsForThreads: () => Effect.succeed(false),
     } as unknown as ProviderRuntimeEventRepositoryShape;
 
-    // The start is only a minute old: far short of the 45-minute turn-age
-    // budget, so this can only settle through the injected stalled-start clock.
     const layer = makeProviderRuntimeReconcilerLive({
       staleAfterMs: 1,
       maxStalledStartAgeMs: 30_000,
@@ -550,7 +548,6 @@ describe("ProviderRuntimeReconcilerLive", () => {
     await Effect.gen(function* () {
       const reconciler = yield* ProviderRuntimeReconciler;
       yield* reconciler.reconcileNow;
-      // The projection can remain stale for another observation cycle.
       yield* reconciler.reconcileNow;
       bindingStatus = "error";
       providerSession = {

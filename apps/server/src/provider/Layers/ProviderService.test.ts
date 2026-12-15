@@ -1,8 +1,3 @@
-// FILE: ProviderService.test.ts
-// Purpose: Verifies cross-provider routing, persistence, recovery, and runtime lifecycle behavior.
-// Layer: Provider service integration tests
-// Depends on: ProviderServiceLive with in-memory adapter and SQLite fakes.
-
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -328,7 +323,6 @@ it("keys provider credential fingerprints instead of persisting a raw secret has
   assert.notEqual(fingerprint, credentialsFingerprintForProvider("opencode", options, otherKey));
 });
 
-// Converts deferred listSessions callbacks into typed release handles for race tests.
 function requireReleaseListSessions(release: ReleaseListSessions | undefined): ReleaseListSessions {
   if (typeof release !== "function") {
     assert.fail("Expected listSessions release callback");
@@ -856,7 +850,6 @@ replacementRouting.layer("Claude replacement preparation", (it) => {
                   preparedInput.runtimeMode,
                   failure === "background" ? "full-access" : "auto",
                 );
-                // Background output arrives during asynchronous preparation with no activeTurnId.
                 replacementRouting.claude.emit({
                   type: "content.delta",
                   eventId: asEventId(`${failure}-background-output`),
@@ -2791,7 +2784,6 @@ routing.layer("ProviderServiceLive routing", (it) => {
         if (action === "prewarm") {
           assert.isTrue(yield* provider.prewarmSession!({ threadId }));
         } else if (action === "prewarmWorktree") {
-          // The turn that adopts this process names the same main checkout.
           assert.isTrue(yield* provider.prewarmSession!({ threadId, projectRoot: "/tmp/main" }));
         } else if (action === "automation") {
           const untrusted = { threadId, input: "background", interactiveChat: {} };
@@ -3048,7 +3040,6 @@ routing.layer("ProviderServiceLive routing", (it) => {
         "native session storage is incompatible",
       );
 
-      // A same-thread provider handoff requests the reset explicitly first.
       yield* provider.clearSessionResumeCursor!({ threadId });
       const handedOff = yield* provider.startSession(threadId, {
         provider: "claudeAgent",
@@ -3189,7 +3180,6 @@ routing.layer("ProviderServiceLive routing", (it) => {
       const originalStop = routing.codex.stopSession.getMockImplementation()!;
       routing.codex.stopSession.mockImplementationOnce((id) =>
         Effect.gen(function* () {
-          // Real adapters stop routing before attempting process-tree cleanup.
           yield* originalStop(id);
           return yield* new ProviderAdapterProcessError({
             provider: "codex",
@@ -3457,7 +3447,6 @@ routing.layer("ProviderServiceLive routing", (it) => {
       const provider = yield* ProviderService;
       const threadId = asThreadId("thread-claude-default-executable");
       const homePath = "/tmp/claude-default-executable";
-      // Imports used to save their copy's launch without the app-wide executable.
       const initial = yield* provider.startSession(threadId, {
         provider: "claudeAgent",
         threadId,
@@ -3591,7 +3580,6 @@ routing.layer("ProviderServiceLive routing", (it) => {
       assert.strictEqual(yield* prewarm({ threadId }), false);
       assert.strictEqual(routing.codex.startSession.mock.calls.length, startsAfterLaunch);
 
-      // An idle stop leaves the binding behind; opening the chat resumes it.
       yield* routing.codex.stopSession(threadId);
       assert.strictEqual(yield* prewarm({ threadId }), true);
       assert.strictEqual(routing.codex.startSession.mock.calls.length, startsAfterLaunch + 1);
@@ -3615,7 +3603,6 @@ routing.layer("ProviderServiceLive routing", (it) => {
       } = routing.codex.adapter;
       const startsBefore = routing.codex.startSession.mock.calls.length;
 
-      // An adapter without the capability is left exactly as it was.
       assert.strictEqual(
         yield* provider.prewarmDraftSession!(threadId, draftInput(threadId)),
         false,
@@ -3629,7 +3616,6 @@ routing.layer("ProviderServiceLive routing", (it) => {
       );
       Object.assign(adapter, { prewarmSession, releasePrewarmedSession });
       const previousGetByInstance = routing.registry.getByInstance;
-      // The registry creates a new facade each time, even for the same provider account.
       Object.assign(routing.registry, { getByInstance: () => Effect.succeed({ ...adapter }) });
       yield* Effect.gen(function* () {
         assert.strictEqual(
@@ -3644,14 +3630,12 @@ routing.layer("ProviderServiceLive routing", (it) => {
           autoApproveSynaraTools: false,
         });
         assert.strictEqual(routing.codex.startSession.mock.calls.length, startsBefore);
-        // Nothing was bound: the ordinary prewarm still finds no runtime to resume.
         assert.strictEqual(yield* provider.prewarmSession!({ threadId }), false);
 
         yield* provider.prewarmDraftSession!(threadId, draftInput(threadId));
         assert.strictEqual(prewarmSession.mock.calls.length, 2);
         assert.deepStrictEqual(releasePrewarmedSession.mock.calls, []);
 
-        // One holder: another draft releases the first before taking its place.
         yield* provider.prewarmDraftSession!(otherThreadId, draftInput(otherThreadId));
         assert.deepStrictEqual(releasePrewarmedSession.mock.calls, [[threadId]]);
 
@@ -3773,7 +3757,6 @@ routing.layer("ProviderServiceLive routing", (it) => {
         "prewarm recovery remains owned after request cancellation",
       );
 
-      // A ready event from the recovered runtime must still reach durable state.
       const eventId = asEventId("evt-prewarm-after-disconnect");
       routing.codex.emit({
         type: "session.state.changed",
@@ -3845,7 +3828,6 @@ routing.layer("ProviderServiceLive routing", (it) => {
         asRuntimePayloadRecord(recovered?.runtimePayload).autoApproveSynaraTools,
         true,
       );
-      // The reactor reads these grants to notice a folder edit on a recovered runtime.
       assert.deepStrictEqual(
         yield* provider.getSessionAdditionalDirectories!(threadId),
         additionalDirectories,
@@ -3928,7 +3910,6 @@ routing.layer("ProviderServiceLive routing", (it) => {
         sourceResumeCursor: { threadId: "external-original" },
         sourceCwd: input.sourceCwd,
         cwd: input.cwd,
-        // The copy is made in the resolved account.
         modelSelection: { ...input.modelSelection, instanceId: "codex" },
         providerOptions: input.providerOptions,
         providerInstanceId: "codex",
@@ -4032,7 +4013,6 @@ routing.layer("ProviderServiceLive routing", (it) => {
           providerOptions: { codex: { homePath: codexHome, environment: importEnvironment } },
           runtimeMode: "full-access" as const,
         };
-        // The native account's history remains independent from the import store.
         assert.equal(
           isCodexSharedContinuationStatePrepared({
             env: { ...process.env, ...importEnvironment },
@@ -4627,8 +4607,6 @@ routing.layer("ProviderServiceLive routing", (it) => {
               runtimePayload: { activeTurnId: null },
             });
 
-            // The terminal-generation exception must not widen main's separate
-            // active-turn checks for interaction or item settlement.
             staleSettlementRouting.codex.emit({
               type: "item.completed",
               eventId: asEventId(`retired-unrelated-item-${suffix}`),
@@ -5982,7 +5960,6 @@ routing.layer("ProviderServiceLive routing", (it) => {
               observed.lifecycleGeneration,
             );
             assert.isUndefined(pending.stopControlReceipt?.retiredLifecycleGeneration);
-            // Complete the already accepted control without entering its failed interrupt fence again.
             yield* provider.stopRuntimeSession!({
               threadId,
               expectedLifecycleGeneration: observed.lifecycleGeneration,
@@ -8187,9 +8164,6 @@ routing.layer("ProviderServiceLive routing", (it) => {
       yield* provider.sendTurn({ threadId, input: "spawn a subagent", attachments: [] });
       yield* routing.codex.waitForRuntimeSubscribers();
 
-      // A stopped subagent completes its child turn and flips its child session
-      // to ready — both events ride the parent thread id with the child
-      // identity in providerRefs. Neither may clear the parent's active turn.
       const subagentRefs = {
         providerThreadId: "toolu_subagent_1",
         providerParentThreadId: String(threadId),
@@ -9419,7 +9393,6 @@ idleCleanup.layer("ProviderServiceLive idle cleanup", (it) => {
         10,
         "terminal event persisted",
       );
-      // Let the terminal event also arm the service's normal 100ms idle timer.
       yield* sleep(20);
       const stops = idleCleanup.codex.stopSession.mock.calls.length;
       yield* provider.stopRuntimeSession!({ threadId, onlyIfIdleSince: cutoff });
@@ -9897,8 +9870,6 @@ idleCleanup.layer("ProviderServiceLive idle cleanup", (it) => {
       assert.equal(typeof binding?.lifecycleGeneration, "string");
       const lifecycleGeneration = String(binding?.lifecycleGeneration);
 
-      // Park the idle stop inside its lifecycle run, right where it re-checks
-      // whether new work displaced it.
       const defaultHasSession = idleCleanup.codex.hasSession.getMockImplementation();
       if (!defaultHasSession) assert.fail("Expected the fake adapter hasSession implementation");
       let releaseIdleStop: () => void = () => undefined;
@@ -11968,7 +11939,6 @@ it.effect.each(["matching exit", "missing parent exit"] as const)(
             .getBinding(threadId)
             .pipe(Effect.map((row) => Option.isSome(row) && row.value.status === "stopped")),
         );
-        // Teardown is complete; the journal still owns its blocked first event.
         yield* sleep(20);
         yield* Deferred.succeed(releaseWrite, undefined);
         if (exitOutcome === "missing parent exit") {
@@ -12060,7 +12030,6 @@ it.effect("ProviderServiceLive releases Antigravity teardown when the journal st
         Fiber.join(closing).pipe(Effect.as(true)),
         sleep(3_500).pipe(Effect.as(false)),
       );
-      // Unblock the baseline after observing the timeout so its finalizers can finish.
       writable = true;
       yield* Fiber.join(closing);
       assert.isTrue(closed, "shutdown must finish while the SQLite journal is still full");
@@ -12260,7 +12229,6 @@ it.effect.each([2, 3])(
           emit(ids[2]);
           yield* waitUntil(() => accepted.length === eventCount);
         }
-        // There is no adapter exit to wait for. Only the reader holds fanout open.
         yield* shutdown.codex.stopSession(threadId);
 
         const closing = yield* provider.closeRuntimeEvents.pipe(Effect.forkChild);
@@ -12972,7 +12940,6 @@ idleLruCap.layer("ProviderServiceLive idle LRU runtime cap", (it) => {
           });
         }
 
-        // Stop the oldest idle session promptly and leave the two newer sessions warm.
         yield* waitUntilEffect(
           () => idleLruCap.codex.adapter.hasSession(oldestThread).pipe(Effect.map((has) => !has)),
           1_000,
@@ -12982,7 +12949,6 @@ idleLruCap.layer("ProviderServiceLive idle LRU runtime cap", (it) => {
         assert.isTrue(yield* idleLruCap.codex.adapter.hasSession(middleThread));
         assert.isTrue(yield* idleLruCap.codex.adapter.hasSession(newestThread));
 
-        // Sending a turn to the hibernated thread transparently recovers it.
         const resumed = yield* provider.sendTurn({
           threadId: oldestThread,
           input: "resume after hibernate",
@@ -13047,7 +13013,6 @@ idleLruCap.layer("ProviderServiceLive idle LRU runtime cap", (it) => {
         });
       }
 
-      // idleA is hibernated by LRU, while the running background thread stays live.
       yield* waitUntilEffect(
         () => idleLruCap.codex.adapter.hasSession(idleA).pipe(Effect.map((has) => !has)),
         1_000,

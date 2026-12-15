@@ -32,7 +32,6 @@ layer("032_ReconcileImportedSchemaLineage", (it) => {
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
 
-      // Bring the schema to where Synara and Synara last agreed.
       yield* runMigrations({ toMigrationInclusive: 16 });
 
       // Mark IDs 17-31 applied under Synara's old names so the migrator
@@ -173,11 +172,9 @@ layer("032_ReconcileImportedSchemaLineage", (it) => {
         )
       `;
 
-      // Sanity check: env_mode shouldn't exist yet.
       const beforeColumns = yield* projectionThreadsColumnNames(sql);
       assert.notInclude(beforeColumns, "env_mode");
 
-      // This is what runs on next launch.
       yield* runMigrations({ toMigrationInclusive: 32 });
 
       const afterThreadsColumns = yield* projectionThreadsColumnNames(sql);
@@ -213,8 +210,6 @@ layer("032_ReconcileImportedSchemaLineage", (it) => {
       assert.include(afterMessagesColumns, "dispatch_mode");
       assert.include(afterThreadsColumns, "create_branch_flow_completed");
 
-      // Data-rewrite branches: env_mode derived from worktree_path,
-      // associated_* mirrored from existing branch / worktree fields.
       const [seeded] = yield* sql<{
         readonly env_mode: string;
         readonly associated_worktree_path: string | null;

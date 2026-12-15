@@ -82,7 +82,6 @@ const CLAUDE_CHAT = {
 function makeHarness(
   options: {
     readonly modelSelection?: ModelSelection;
-    /** The production delay where a test is about it; none elsewhere, so timings stay exact. */
     readonly startDelay?: Duration.Input;
   } = {},
 ) {
@@ -135,7 +134,6 @@ function makeHarness(
       service.generate({ ...INPUT, expectedTurnId }),
     );
   const generate = generateFor(TURN_ID);
-  /** Moves the chat on to a new settled turn and asks for that turn's prediction. */
   const generateForNextTurn = (turnId: string) => {
     const next = TurnId.makeUnsafe(turnId);
     state.thread = makeThread(state.thread.modelSelection, next);
@@ -253,7 +251,6 @@ describe("ComposerPredictionServiceLive", () => {
     const results = await harness.run(
       Effect.gen(function* () {
         const stale = yield* harness.generate;
-        // Back on the first turn (a projection that briefly ran ahead): it asks again.
         harness.state.thread = makeThread(CLAUDE_CHAT);
         return [stale, yield* harness.generate];
       }),

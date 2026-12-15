@@ -88,7 +88,6 @@ describe("relocateClaudeImportedCopy", () => {
       existsSync(path.join(destinationStore, "projects", PROJECT_FOLDER, `${originalId}.jsonl`)),
     ).toBe(false);
 
-    // A retry after the move finished changes nothing.
     await expect(
       relocateClaudeImportedCopy({
         sessionId: copyId,

@@ -197,8 +197,6 @@ class FakeHelperProcess extends EventEmitter {
         this.reply(request.id, {});
         return;
       case "stream.stop":
-        // The native helper dispatches on one control queue. A stalled tap
-        // prevents a subsequent stop request from answering as well.
         if (this.simulator.holdTap) {
           void this.simulator.holdTap.resume.then(() => this.reply(request.id, {}));
         } else {
@@ -256,7 +254,6 @@ function makeStack(options: { initiallyBooted?: boolean; compile?: Promise<void>
       return ok("");
     },
   });
-  // As in IosSimulatorBackend.reboot.test.ts: stand in for the compiled binary.
   const compiling = Promise.withResolvers<void>();
   Object.defineProperty(backend, "compileHelperIfNeeded", {
     value: async () => {
@@ -322,7 +319,6 @@ describe("stream start after the simulator was rebooted outside Synara", () => {
     // Simulator.app or the agent's own shell reboots the device. Synara sees
     // no shutdown, so the client still holds the attachment from boot 1.
     simulator.bootGeneration = 2;
-    // The user re-selects the device (detach, then attach the same udid).
     await manager.detach(THREAD);
     await manager.attach(THREAD, DEVICE);
     const settled = await waitForState(

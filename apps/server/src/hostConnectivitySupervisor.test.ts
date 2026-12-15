@@ -1,6 +1,3 @@
-// The supervisor follows the credentials file: no link means nothing runs, a
-// link starts connectivity, a changed link restarts it, an unlink stops it,
-// and rewrites that leave the link alone (token refresh) are ignored.
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -211,7 +208,6 @@ describe("superviseHostConnectivity", () => {
 
     await supervisor.stop();
     expect(stop).toHaveBeenCalledTimes(1);
-    // Stopped supervisors ignore later changes.
     await writeAccountCredentials(dir, { ...LINKED, hostKeyGeneration: 3 });
     await supervisor.reconcile();
     expect(start).toHaveBeenCalledTimes(2);
@@ -257,10 +253,8 @@ describe("superviseHostConnectivity", () => {
     const { dir, start, step } = await loggedRefusalSupervisor("subscription_required");
     expect(start).toHaveBeenCalledTimes(1);
 
-    // The refusal retry is still pending when the host is unlinked.
     await writeAccountCredentials(dir, BASE);
     await step(50);
-    // Nothing to connect: no second attempt.
     expect(start).toHaveBeenCalledTimes(1);
 
     // Unlinking must have cleared the refusal; relinking the same host starts
@@ -275,7 +269,6 @@ describe("superviseHostConnectivity", () => {
     expect(start).toHaveBeenCalledTimes(1);
     expect(logs.filter((line) => line.includes("paused"))).toHaveLength(1);
 
-    // Three more retries of the same unchanged refusal, no new log line.
     await step(2_200);
     await step(4_200);
     expect(start.mock.calls.length).toBeGreaterThan(2);
@@ -318,7 +311,6 @@ describe("superviseHostConnectivity", () => {
       await vi.advanceTimersByTimeAsync(ms);
       await realWait();
     };
-    // Late watcher events from the initial write land inside the backoff.
     await step(0);
     expect(start).toHaveBeenCalledTimes(1);
     return { dir, start, supervisor, step };
@@ -326,11 +318,9 @@ describe("superviseHostConnectivity", () => {
 
   it("spaces refused starts out, ignores token renewals, and retries a changed link at once", async () => {
     const { dir, start, step } = await refusedSupervisor("not_host_owner");
-    // A token renewal rewrites the file without changing the link: no retry.
     await writeAccountCredentials(dir, { ...LINKED, accessToken: "renewed" });
     await step(50);
     expect(start).toHaveBeenCalledTimes(1);
-    // Retries one, two, four… poll intervals apart, polls in between included.
     await step(950);
     expect(start).toHaveBeenCalledTimes(2);
     await step(1_000);
@@ -341,7 +331,6 @@ describe("superviseHostConnectivity", () => {
     expect(start).toHaveBeenCalledTimes(3);
     await step(1_000);
     expect(start).toHaveBeenCalledTimes(4);
-    // A changed link is a different answer to wait for.
     await writeAccountCredentials(dir, { ...LINKED, hostKeyGeneration: 2 });
     await step(50);
     expect(start).toHaveBeenCalledTimes(5);
@@ -352,15 +341,12 @@ describe("superviseHostConnectivity", () => {
     supervisor.wakeAfterRefusal();
     await step(0);
     expect(start).toHaveBeenCalledTimes(2);
-    // More granted reads in the same interval are not a retry each.
     supervisor.wakeAfterRefusal();
     supervisor.wakeAfterRefusal();
     await step(0);
     expect(start).toHaveBeenCalledTimes(2);
-    // Still refused: the backoff resumes (two intervals now) through the next poll.
     await step(1_000);
     expect(start).toHaveBeenCalledTimes(2);
-    // A later granted read may wake it once more.
     supervisor.wakeAfterRefusal();
     await step(0);
     expect(start).toHaveBeenCalledTimes(3);

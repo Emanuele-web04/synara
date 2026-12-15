@@ -39,7 +39,6 @@ describe("a viewerless attach", () => {
     manager.subscribeFrames(DEVICE_A, viewer());
     await until(() => backend.hasStream(DEVICE_A), "device A streaming");
 
-    // An agent on another thread drives device B with no pane open.
     await manager.attach(THREAD_B, DEVICE_B);
     await new Promise((resolve) => setTimeout(resolve, 20));
 
@@ -47,7 +46,6 @@ describe("a viewerless attach", () => {
     expect(backend.hasStream(DEVICE_B)).toBe(false);
     expect((await manager.getThreadState(THREAD_B)).attachPhase).toBeNull();
 
-    // Opening a pane on device B is a viewer asking for it: now it switches.
     manager.subscribeFrames(DEVICE_B, viewer());
     await until(() => backend.hasStream(DEVICE_B), "device B streaming");
   });
@@ -122,7 +120,6 @@ describe("boot ownership", () => {
     await manager.synaraBootedDevices();
     backend.listDevices = listDevices;
 
-    // Still Synara's: quitting shuts it down.
     await manager.dispose();
     expect(backend.callsOfKind("shutdown").map((call) => call.udid)).toContain(DEVICE_A);
   });

@@ -1103,7 +1103,6 @@ describe("OrchestrationEngine", () => {
           await system.run(
             Effect.promise(() => preparationFinished).pipe(Effect.timeout("1 second")),
           );
-          // Preparation has no more asynchronous work before the commit gate.
           await system.run(Effect.yieldNow);
           await system.run(Effect.yieldNow);
         }
@@ -1333,7 +1332,6 @@ describe("OrchestrationEngine", () => {
             });
           }
         }
-        // A delayed original RPC must see the rejection recorded by settlement.
         if (!accepted) {
           await expect(system.run(engine.dispatch(command))).rejects.toMatchObject({
             _tag: "OrchestrationCommandPreviouslyRejectedError",
@@ -1572,7 +1570,7 @@ describe("OrchestrationEngine", () => {
         expect(
           answeredThread.messages.find((message) => message.id === questionId)?.updatedAt,
         ).toBe(createdAt);
-        await system.run(completeQuestion()); // A replay must not reopen the answered card.
+        await system.run(completeQuestion());
         const after = (await system.run(engine.getReadModel())).threads[0]!;
         const response = after.messages.find((message) => message.id === questionId)?.asyncUserInput
           ?.response;
@@ -1730,8 +1728,6 @@ describe("OrchestrationEngine", () => {
           createdAt,
         }),
       );
-      // Each delta fits the journal budget, but their combined text exceeds
-      // 512 KiB. Later output includes a surrogate pair split across deltas.
       const chunks = [
         "é漢😀".repeat(30_000),
         `${"é漢😀".repeat(30_000)}\nSecond segment \ud83d`,
@@ -2091,7 +2087,6 @@ describe("OrchestrationEngine", () => {
     );
     expect(staged[0]?.state).toBe("staged");
 
-    // The same staged receipt remains usable when sent as an ordinary message.
     const accepted = await system.run(engine.dispatch(command, { attachmentPrincipal: principal }));
     await expect(
       system.run(engine.dispatch(command, { attachmentPrincipal: principal })),
@@ -2200,7 +2195,6 @@ describe("OrchestrationEngine", () => {
           }),
         );
         if (lateDelta) {
-          // Snapshot deltas are permitted only after the row is already finalized.
           await expect(
             system.run(
               system.engine.dispatch({
@@ -2329,7 +2323,6 @@ describe("OrchestrationEngine", () => {
     const system = await createOrchestrationSystem();
     const { engine } = system;
     const projectId = asProjectId("project-slow-subscriber");
-    // Overflow by more than one durable replay page (500 events).
     const count = ORCHESTRATION_EVENT_PUBSUB_CAPACITY + 510;
     try {
       const initial = await system.run(
@@ -2345,7 +2338,6 @@ describe("OrchestrationEngine", () => {
       );
       const result = await system.run(
         Effect.gen(function* () {
-          // Attach before loading/processing work, as startup and reactors do.
           const live = yield* engine.subscribeDomainEvents;
           for (let i = 0; i < count; i++) {
             yield* engine.dispatch({
@@ -2477,7 +2469,6 @@ describe("OrchestrationEngine", () => {
     await expect(fs.readFile(supersededPath ?? "", "utf8")).resolves.toBe(supersedingGoal);
     await expect(fs.access(goalFilePath ?? "")).rejects.toThrow();
 
-    // Moving the goal back inline removes the thread's goal files.
     await system.run(
       engine.dispatch({
         type: "thread.meta.update",
@@ -3373,7 +3364,6 @@ describe("OrchestrationEngine", () => {
         attachments: i === 0 ? [attachment] : [],
         at: new Date(Date.parse(createdAt) + i).toISOString(),
       }));
-      // Seed persisted rows directly, as on a restarted host without an in-memory chat history.
       await system.run(system.sql`INSERT INTO projection_thread_messages
         (thread_id, message_id, role, text, attachments_json, sequence, created_at, updated_at, is_streaming)
         SELECT ${sourceThreadId}, value->>'id', value->>'role', value->>'text', value->'attachments', key + 1,
@@ -3399,7 +3389,7 @@ describe("OrchestrationEngine", () => {
       }>`
         SELECT message_id AS id, role, COALESCE(json_extract(text_json, '$'), text) AS text, attachments_json AS attachments,
           created_at AS at FROM projection_thread_messages WHERE thread_id = ${threadId} ORDER BY sequence`);
-      expect(copies.length).toBe(messages.length - 1); // Only the unfinished streaming message is excluded.
+      expect(copies.length).toBe(messages.length - 1);
       expect(new Set(copies.map((row) => row.id)).size).toBe(copies.length);
       expect(
         copies.every((row, i) => {
@@ -3765,7 +3755,6 @@ describe("OrchestrationEngine", () => {
           createdAt: now(),
         }),
       );
-      // Settle every projector cursor at the journal head, where repair leaves them.
       await system.run(system.projectionPipeline.bootstrap);
       // Drift the projection away from the journal without moving any cursor or
       // timestamp, the state repair exists to correct.
@@ -4007,7 +3996,6 @@ describe("OrchestrationEngine", () => {
       ),
     ).rejects.toThrow("already uses workspace root");
 
-    // Creating a Studio container on a root an existing regular project owns must fail too.
     await expect(
       system.run(
         engine.dispatch({
@@ -4023,7 +4011,6 @@ describe("OrchestrationEngine", () => {
       ),
     ).rejects.toThrow("already uses workspace root");
 
-    // Root moves are covered by the same cross-kind ownership rule.
     await expect(
       system.run(
         engine.dispatch({
@@ -4177,7 +4164,6 @@ describe("OrchestrationEngine", () => {
         expect(outcome.failure).toMatchObject({ _tag: "OrchestrationCommandInternalError" });
       }
 
-      // The worker survived: the next command still runs.
       await expect(
         system.run(
           system.engine.dispatch({
@@ -4192,7 +4178,6 @@ describe("OrchestrationEngine", () => {
         ),
       ).resolves.toMatchObject({ sequence: expect.any(Number) });
 
-      // The poisoned envelope was still finished, so `outstanding` did not leak.
       const drained = await system.run(
         Effect.timeoutOption(system.engine.drain, "5 seconds").pipe(Effect.map(Option.isSome)),
       );
@@ -4508,7 +4493,6 @@ describe("OrchestrationEngine", () => {
         });
       }
 
-      // Model persisted activity no longer in the compacted command read model.
       await system.run(system.sql`INSERT INTO projection_thread_activities
         (activity_id, thread_id, tone, kind, summary, payload_json, sequence, created_at)
         VALUES ('archive-background-task', ${childId}, 'info', 'task.updated', 'Background task',

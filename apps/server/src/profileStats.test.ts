@@ -1,8 +1,3 @@
-// FILE: profileStats.test.ts
-// Purpose: Focused coverage for Profile stats SQL aggregation against the migrated SQLite schema.
-// Layer: Server stats tests
-// Exports: Vitest coverage for ProfileStatsQuery.
-
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { Effect, Layer } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
@@ -281,7 +276,6 @@ describe("ProfileStatsQuery", () => {
         yield* recoverClaudeUsage;
         yield* recoverClaudeUsage;
         expect(yield* sql`SELECT * FROM provider_runtime_events`).toEqual(journalBefore);
-        // The verified fallback must outlive ordinary runtime-event retention.
         yield* sql`DELETE FROM provider_runtime_events`;
         const result = yield* stats.getProfileTokenStats({ utcOffsetMinutes: 0 });
         expect(result.lifetimeTotalTokens).toBe(91_328);
@@ -960,7 +954,6 @@ describe("ProfileStatsQuery", () => {
         expect(tokenStats.topProvider).toBe("claudeAgent");
         expect(tokenStats.topProviderPercent).toBeCloseTo(83.3);
         expect(tokenStats.providers).toEqual(["claudeAgent", "codex"]);
-        // Token-based model mix mirrors the token ranking, not the turn counts.
         expect(tokenStats.models).toEqual([
           {
             provider: "claudeAgent",
@@ -977,7 +970,6 @@ describe("ProfileStatsQuery", () => {
             percent: 16.7,
           },
         ]);
-        // Turn-based provider/model mix is unchanged by the token ranking.
         expect(stats.providerModels[0]).toMatchObject({ provider: "codex", turnCount: 2 });
       }),
     );
@@ -1811,8 +1803,6 @@ describe("ProfileStatsQuery", () => {
 
         const stats = yield* statsQuery.getProfileStats({ utcOffsetMinutes: 0 });
 
-        // Retention-hidden and manually deleted threads both keep contributing:
-        // profile stats are lifetime totals and deletion is only a soft hide.
         expect(stats.insights.skillsExplored).toBe(5);
         expect(stats.insights.totalSkillsUsed).toBe(8);
         expect(stats.activity.totalPromptsSent).toBe(4);
@@ -2032,11 +2022,8 @@ describe("ProfileStatsQuery", () => {
 
         const stats = yield* statsQuery.getProfileStats({ utcOffsetMinutes: 0 });
 
-        // Lifetime totals: deleted threads/projects keep their contribution.
         expect(stats.activity.totalPromptsSent).toBe(7);
         expect(stats.activity.totalThreads).toBe(4);
-        // Alpha and Beta tie on prompts (3) and active days (2); the deleted
-        // Alpha thread's later prompt breaks the tie via lastWorkedAt.
         expect(stats.mostWorkedProject).toEqual({
           projectId: "project-alpha",
           title: "Alpha",

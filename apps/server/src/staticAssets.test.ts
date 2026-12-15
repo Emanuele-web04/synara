@@ -51,9 +51,7 @@ describe("negotiateStaticEncodingPreference sidecar ordering", () => {
   it("ranks by client weight before server preference", () => {
     expect(encodings("br;q=0.1, gzip;q=1")).toEqual(["gzip", "br"]);
     expect(encodings("br;q=1, gzip;q=0.5")).toEqual(["br", "gzip"]);
-    // Equal weights fall back to server preference (brotli first).
     expect(encodings("gzip;q=0.5, br;q=0.5")).toEqual(["br", "gzip"]);
-    // An explicit weight beats the wildcard for the same encoding.
     expect(encodings("*;q=1, br;q=0.2")).toEqual(["gzip", "br"]);
   });
 
@@ -72,10 +70,8 @@ describe("negotiateStaticEncodingPreference identity handling", () => {
     );
 
   it("ranks identity among the codings rather than as a fallback", () => {
-    // A client preferring identity must not be handed a lower-ranked sidecar.
     expect(ranking("gzip;q=0.1, identity;q=1")).toEqual(["identity", "gzip"]);
     expect(ranking("gzip;q=1, identity;q=0.1")).toEqual(["gzip", "identity"]);
-    // Equal weights keep the smaller body first.
     expect(ranking("gzip;q=1, identity;q=1")).toEqual(["gzip", "identity"]);
     expect(ranking(undefined)).toEqual(["identity"]);
   });
@@ -92,7 +88,6 @@ describe("negotiateStaticEncodingPreference identity handling", () => {
     expect(identityOk("gzip, br")).toBe(true);
     expect(identityOk("identity;q=0")).toBe(false);
     expect(identityOk("*;q=0")).toBe(false);
-    // An explicit identity weight outranks a zero wildcard.
     expect(identityOk("*;q=0, identity;q=1")).toBe(true);
   });
 });
@@ -115,7 +110,6 @@ describe("isSidecarRequestPath", () => {
   it("flags sidecar extensions and nothing else", () => {
     expect(isSidecarRequestPath("assets/app.js.br")).toBe(true);
     expect(isSidecarRequestPath("assets/app.js.gz")).toBe(true);
-    // Case-insensitive filesystems resolve .BR/.GZ to the real sidecar.
     expect(isSidecarRequestPath("assets/app.js.BR")).toBe(true);
     expect(isSidecarRequestPath("assets/app.js.Gz")).toBe(true);
     expect(isSidecarRequestPath("assets/app.js")).toBe(false);

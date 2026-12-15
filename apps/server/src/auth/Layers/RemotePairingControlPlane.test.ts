@@ -75,7 +75,6 @@ describe("remote pairing through the durable auth control plane", () => {
         const control = yield* AuthControlPlane;
         const apiNow = Date.now() - 30_000;
         const invite = yield* control.remotePairing.create(scope);
-        // The account API rejects any expiry more than ten minutes ahead of its clock.
         expect(Date.parse(invite.expiresAt)).toBeLessThanOrEqual(apiNow + 600_000);
         expect(Date.parse(invite.expiresAt)).toBeGreaterThan(Date.now());
         const verified = yield* control.remotePairing.verifyInvitation(
@@ -339,9 +338,7 @@ describe("remote pairing through the durable auth control plane", () => {
                 expect(invitations[0]?.pendingDevice).toBeNull();
                 return;
               }
-              // A rejected proof can close the channel before the first status poll.
               void pairing.catch(() => {});
-              // Observe the proof-driven request at the owner control plane before approving it.
               await vi.waitFor(async () => {
                 const pending = await Effect.runPromise(control.remotePairing.list(pairingScope));
                 expect(pending[0]?.pendingDevice?.deviceJkt).toBe(deviceJkt);
@@ -401,7 +398,6 @@ describe("remote pairing through the durable auth control plane", () => {
         expect(closed).toEqual([peer.deviceJkt]);
         expect(yield* trust.allowsConnections(scope)).toBe(false);
         expect(yield* trust.authorize(scope, peer.deviceJkt)).toBeUndefined();
-        // A later approval must not silently turn the owner's switch back on.
         const second = yield* control.remotePairing.create(scope);
         yield* control.remotePairing.requestApproval(scope, second.inviteId, other);
         yield* control.remotePairing.approve(scope, second.inviteId, other.deviceJkt);
@@ -497,7 +493,6 @@ describe("remote pairing through the durable auth control plane", () => {
                   identity: { userId: scope.userId, key, publicJwk },
                   label: "Owner phone",
                   signal: abort.signal,
-                  // The first grant only routes the channel; the next one rides in the proof.
                   requestGrant: async () =>
                     routed++ === 0 ? "routing-only-grant" : input.grant(deviceJkt, api.privateKey),
                 }).then(

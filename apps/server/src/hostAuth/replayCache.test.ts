@@ -25,8 +25,6 @@ describe("JwtReplayCache", () => {
   });
 
   it("refuses a replay one second past exp, while the token is still acceptable", () => {
-    // Verification allows clockTolerance past exp. An entry retained only to
-    // exp is swept here — and the token replays in that window.
     const cache = new JwtReplayCache();
     cache.consume("jti-1", EXPIRES_AT, NOW);
     expect(() => cache.consume("jti-1", EXPIRES_AT, EXPIRES_AT + 1)).toThrow(/already been used/);

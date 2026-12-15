@@ -1,7 +1,3 @@
-// FILE: providerUsageSnapshot.test.ts
-// Purpose: Verifies provider usage scans stay bounded for large local archives.
-// Layer: Server provider usage tests
-
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -121,8 +117,6 @@ function assistantLine(input: {
 
 describe("readClaudeUsageSamples", () => {
   it("reads samples from the transcript stream without readFile", async () => {
-    // A record carrying no session or message id falls back to its line number, so the
-    // blank line has to keep its place in the count for that key to stay stable.
     const file = await makeSessionFile(
       [
         JSON.stringify({ type: "user", timestamp: "2026-08-14T09:00:00.000Z" }),
@@ -284,7 +278,6 @@ function totalTokens(samples: ReadonlyArray<{ totalTokens: number }>): number {
   return samples.reduce((total, sample) => total + sample.totalTokens, 0);
 }
 
-// Bumps mtime past filesystem timestamp granularity so a rewrite is always observable.
 async function touchLater(file: string): Promise<void> {
   const later = new Date(Date.now() + 5_000);
   await fs.utimes(file, later, later);
@@ -307,7 +300,6 @@ describe("readRecentClaudeUsageSamples", () => {
 
   it("stops a cancelled read without caching its partial result", async () => {
     const { root, projectDir } = await makeProjectsRoot();
-    // Several read chunks, so the scan has more to read after the cancel.
     const records = Array.from({ length: 2_000 }, (_, index) => line(2, 1, `m${index}`)).join("");
     await fs.writeFile(path.join(projectDir, "a.jsonl"), records);
     const controller = new AbortController();
@@ -336,7 +328,6 @@ describe("readRecentClaudeUsageSamples", () => {
     await fs.writeFile(file, prefix);
     await readRecentClaudeUsageSamples(root);
 
-    // The repeated m1 record is the SDK writing another content block of the same message.
     await fs.appendFile(file, line(2, 40, "m1") + line(1, 60, "m2"));
     await touchLater(file);
     const samples = await readRecentClaudeUsageSamples(root);
@@ -424,7 +415,6 @@ describe("usage reads around server shutdown", () => {
     expect(open).not.toHaveBeenCalled();
     expect(readdir).not.toHaveBeenCalled();
 
-    // Nothing was cached for the refused read, so a restarted server reads the archive.
     resumeProviderUsageScans();
     const lines = await loadLocalProviderUsageLines({ provider: "claudeAgent", homeDir });
     expect(lines.length).toBeGreaterThan(0);

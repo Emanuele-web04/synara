@@ -80,7 +80,6 @@ const readRawKeybindingsConfig = (configPath: string) =>
     return JSON.parse(yield* fileSystem.readFileString(configPath)) as unknown[];
   });
 
-// Project script rules, which no shipped default or reset touches.
 const scriptRules = (count: number): KeybindingRule[] =>
   Array.from({ length: count }, (_, index) => ({
     key: "mod+shift+r",
@@ -933,7 +932,6 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
       });
 
       const persisted = yield* readKeybindingsConfig(keybindingsConfigPath);
-      // Creation commands gain the `|| isMac` escape hatch, even on a rebound key.
       assert.isTrue(
         persisted.some(
           (entry) =>
@@ -950,7 +948,6 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
             entry.when === "!terminalFocus || isMac",
         ),
       );
-      // Non-creation commands keep their original guard untouched.
       assert.isTrue(
         persisted.some(
           (entry) => entry.command === "settings.usage" && entry.when === "!terminalFocus",
@@ -1583,7 +1580,6 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
         ]),
         { _tag: "success", rules: [{ key: "mod+g", command: "terminal.toggle" }] },
       );
-      // The marker itself is not a shortcut a command can be given.
       assert.deepEqual(
         applyKeybindingEdits(
           [],
@@ -1715,7 +1711,6 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
         ]),
         stale,
       );
-      // One stale edit refuses the whole batch, including the valid edits before it.
       assert.deepEqual(
         applyKeybindingEdits(rules, [
           { type: "remove", rule: { key: "mod+g", command: "terminal.toggle" } },
@@ -1723,7 +1718,6 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
         ]),
         stale,
       );
-      // Identity is resolved, so another spelling of a live rule is not stale.
       assert.deepEqual(
         applyKeybindingEdits(
           [{ key: "cmd+k", command: "sidebar.search" }],
@@ -1756,7 +1750,6 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
         ]);
       }).pipe(Effect.flip);
 
-      // The web toasts `error.message` as is.
       assert.instanceOf(error, KeybindingsEditRejectedError);
       assert.instanceOf(error, Error);
       assert.equal(error.message, KEYBINDING_EDIT_STALE_DETAIL);
@@ -1773,7 +1766,6 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
       const keybindings = yield* Keybindings;
       yield* keybindings.loadConfigState;
 
-      // Changed on disk without the cache hearing about it.
       yield* writeKeybindingsConfig(keybindingsConfigPath, [
         { key: "mod+l", command: "terminal.toggle" },
       ]);
@@ -1800,7 +1792,6 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
       ]);
       const keybindings = yield* Keybindings;
 
-      // Cmd+K recorded on macOS arrives as the old portable default, `mod+k`.
       yield* keybindings.editKeybindings([
         {
           type: "set",
@@ -1813,7 +1804,6 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
         { key: "ctrl+k", command: "sidebar.search", when: "!isMac" },
       ]);
 
-      // What was cached matches the file, so the next edit is not refused as stale.
       yield* keybindings.editKeybindings([
         { type: "remove", rule: { key: "cmd+k", command: "sidebar.search" } },
       ]);
@@ -1836,7 +1826,6 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
   it.effect("edits the migrated rules the runtime shows", () =>
     Effect.gen(function* () {
       const { keybindingsConfigPath } = yield* ServerConfig;
-      // The old sidebar search default, which the runtime shows as Cmd+K and Ctrl+K.
       yield* writeKeybindingsConfig(keybindingsConfigPath, [
         { key: "mod+k", command: "sidebar.search" },
       ]);

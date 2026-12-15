@@ -1,6 +1,3 @@
-// FILE: spaces.test.ts
-// Purpose: Covers the durable Space lifecycle and project reassignment invariants.
-
 import { CommandId, ProjectId, SpaceId, type OrchestrationCommand } from "@synara/contracts";
 import { Effect } from "effect";
 import { describe, expect, it } from "vitest";
@@ -285,7 +282,6 @@ describe("Spaces", () => {
       createdAt,
     }));
 
-    // The editor always resends both fields; identical values must not become an event.
     await expect(
       Effect.runPromise(
         decideOrchestrationCommand({
@@ -332,8 +328,6 @@ describe("Spaces", () => {
       icon: "bag",
       createdAt,
     }));
-    // Legacy containers predate the "chat" kind: an ordinary-looking project row named
-    // "Home" whose root is the home directory.
     ({ readModel } = await dispatch(readModel, {
       type: "project.create",
       commandId: CommandId.makeUnsafe("cmd-create-legacy-home"),
@@ -399,7 +393,6 @@ describe("Spaces", () => {
       ),
     ).rejects.toThrow(/workspace root cannot be changed/i);
 
-    // An ordinary project named anything else files normally under the same paths.
     const assigned = await Effect.runPromise(
       decideOrchestrationCommand({
         command: {
@@ -553,7 +546,6 @@ describe("Spaces", () => {
       spaceId,
     }));
 
-    // Already-assigned projects are settled and produce no event; the rest move.
     const batch = await dispatch(readModel, {
       type: "space.projects.assign",
       commandId: CommandId.makeUnsafe("cmd-batch-assign"),
@@ -620,7 +612,6 @@ describe("Spaces", () => {
     }));
     expect(readModel.projects.find((p) => p.id === "project-dangling")?.spaceId).toBeNull();
 
-    // …and non-ordinary kinds ignore the field entirely.
     ({ readModel } = await dispatch(readModel, {
       type: "project.create",
       commandId: CommandId.makeUnsafe("cmd-create-chat-kind"),

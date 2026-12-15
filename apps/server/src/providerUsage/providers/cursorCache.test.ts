@@ -1,7 +1,3 @@
-// FILE: providerUsage/providers/cursorCache.test.ts
-// Purpose: Exercise Cursor credential reads through the public usage cache, with synthetic
-// encrypted cells and a mocked OS process boundary; never accesses a real keychain.
-
 import * as childProcess from "node:child_process";
 
 import { afterEach, beforeEach, expect, it, vi } from "vitest";

@@ -170,7 +170,6 @@ layer("OrchestrationEventStore", (it) => {
           yield* store.hasThreadStopAfter(untargetedThreadId, sourceSequence, actualTurnId),
         );
         const legacyNull = yield* interrupt(nullTargetThreadId);
-        // Exercise a raw null target, then restore the replay-compatible fixture.
         yield* sql`
         UPDATE orchestration_events
         SET payload_json = json_set(payload_json, '$.turnId', NULL)
@@ -340,7 +339,6 @@ layer("OrchestrationEventStore", (it) => {
         throughSequenceInclusive: 1_000,
         limit: 500,
       };
-      // One request per replayFilter branch in buildReadEventRowsFromSequenceQuery.
       const requests = [
         {
           ...baseRequest,
@@ -363,7 +361,6 @@ layer("OrchestrationEventStore", (it) => {
           eventTypes: ["thread.activity-appended"],
           activityKinds: ["approval.requested"],
         },
-        // Empty eventTypes yields the constant-0 predicate (checkpoints projector).
         {
           ...baseRequest,
           filterEnabled: true,

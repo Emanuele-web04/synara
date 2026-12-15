@@ -1,7 +1,3 @@
-// FILE: installIdentity.test.ts
-// Purpose: Verifies the stable install label that scopes a desktop session cookie.
-// Layer: Server auth unit tests.
-
 import { SYNARA_DESKTOP_BUNDLE_ID_ENV } from "@synara/shared/desktopIdentity";
 import { afterEach, describe, expect, it, vi } from "vitest";
 

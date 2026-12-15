@@ -515,7 +515,6 @@ describe("projected activities satisfy the orchestration command schema", () => 
     );
     expect(Object.keys(opened?.payload as Record<string, unknown>)).not.toContain("requestId");
 
-    // `ApprovalRequestId.makeUnsafe` rejects untrimmed input instead of trimming it.
     const [padded] = projectProviderRuntimeActivities(
       runtimeEvent({
         type: "request.opened",
@@ -920,7 +919,6 @@ describe("provider runtime activity projection", () => {
     expect(() => decodeActivityAppendCommand(requested!)).not.toThrow();
     expect(() => decodeActivityAppendCommand(resolved!)).not.toThrow();
 
-    // Events recorded before the field existed still project, without it.
     const [legacy] = projectProviderRuntimeActivities(
       runtimeEvent({
         type: "request.opened",
@@ -1477,7 +1475,6 @@ describe("provider runtime activity projection", () => {
     expect(activity).toMatchObject({
       tone: "info",
       kind: "provider.event.unmapped",
-      // Raw native type/label is the row title.
       summary: "item/agentMessage/completed",
       turnId: TURN_ID,
       payload: {
@@ -1490,10 +1487,8 @@ describe("provider runtime activity projection", () => {
     expect(serializedPayload.length).toBeLessThan(17_000);
     expect(serializedPayload).not.toContain("must-not-reach-the-activity-snapshot");
     expect(serializedPayload).not.toContain("another-secret");
-    // The activity must survive the schema of the command that carries it.
     expect(() => decodeActivityAppendCommand(activity!)).not.toThrow();
 
-    // A passthrough event without a native type is the one case still dropped.
     expect(
       projectProviderRuntimeActivities(
         runtimeEvent({

@@ -41,7 +41,6 @@ async function fixture(enforced?: boolean) {
   const requests: http.IncomingMessage[] = [];
   const held = Promise.withResolvers<() => void>();
   const server = http.createServer((request, response) => {
-    // Only the discovery route may consume the pending response.
     if (request.method !== "GET" || !request.url?.endsWith("/api/v1/instance")) {
       response.writeHead(404).end();
       return;
@@ -335,7 +334,6 @@ it("polls only while remote connections are open and refreshes an idle policy be
   });
   await policy.refresh();
   await sleep(350);
-  // No remote session or legacy socket: only the startup read.
   expect(f.requests).toHaveLength(1);
 
   const release = registry.registerLegacyConnection(() => {});
@@ -375,7 +373,6 @@ it("polls only while remote connections are open and refreshes an idle policy be
   const afterLease = afterSocket;
   await sleep(150);
 
-  // Enforcement turned on while the host was idle: admission reads it before deciding.
   f.reply.enforced = true;
   const refused = await Effect.runPromise(
     Effect.flip(requireRemoteSessionAdmission(registry, { accessOrigin: "remote" })),
@@ -430,7 +427,6 @@ it("never lets an authenticated false requested before a newer true clear enforc
   const { policy, registry } = await f.start(false);
   await policy.refresh();
   expect(registry.remoteBillingEnforced).toBe(true);
-  // A slow snapshot request that began before the public read answers false afterwards.
   await recordRemoteBillingPolicyHint(
     f.stateDir,
     f.accountUrl,
@@ -439,7 +435,6 @@ it("never lets an authenticated false requested before a newer true clear enforc
     requestedBeforePublicTrue,
   );
   expect(registry.remoteBillingEnforced).toBe(true);
-  // A snapshot requested after it is newer proof and is adopted.
   await recordRemoteBillingPolicyHint(
     f.stateDir,
     f.accountUrl,
@@ -448,7 +443,6 @@ it("never lets an authenticated false requested before a newer true clear enforc
     performance.now(),
   );
   expect(registry.remoteBillingEnforced).toBe(false);
-  // An authenticated true is adopted at once and closes unpaid sockets.
   let closed = 0;
   registry.registerLegacyConnection(() => {
     closed++;

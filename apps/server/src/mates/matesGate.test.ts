@@ -31,7 +31,6 @@ import {
 const PRO: ProEntitlement = { pro: true, reason: "pro", validUntil: "2026-12-31T00:00:00.000Z" };
 const LOCKED: ProEntitlement = { pro: false, reason: "not-subscribed", validUntil: null };
 
-/** The shared Pro monitor as the gate sees it, with a billing read the test can hold open. */
 function fakeMonitor(initial: ProEntitlement) {
   let decision = initial;
   let inFlight: Promise<void> | undefined;
@@ -50,7 +49,6 @@ function fakeMonitor(initial: ProEntitlement) {
   return {
     source,
     set,
-    /** Starts a billing read that lands `next` when the returned function is called. */
     read(next: ProEntitlement): () => void {
       let land: (() => void) | undefined;
       inFlight = new Promise<void>((resolve) => {

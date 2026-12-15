@@ -1,11 +1,3 @@
-// FILE: ProviderCommandReactor.claudeCacheReview.test.ts
-// Purpose: ProviderCommandReactor cases for Claude cache review, durable title regeneration, and the cases that follow them.
-// Layer: Orchestration integration tests
-// Depends on: providerCommandReactorHarness (ProviderCommandReactorLive with in-memory provider
-//             and persistence services).
-// Note: one contiguous slice of the former single ProviderCommandReactor.test.ts, in its
-//       original order, so CI can run the slices on separate workers.
-
 import type {
   ClaudeCacheObservation,
   ModelSelection,
@@ -197,7 +189,6 @@ describe("ProviderCommandReactor", () => {
       await harness.drain();
     }
 
-    // A held message whose source delivery a previous process already completed.
     async function seedRecoveredHeldCacheSource(
       harness: Awaited<ReturnType<typeof createHarness>>,
       observation: ClaudeCacheObservation,
@@ -615,7 +606,6 @@ describe("ProviderCommandReactor", () => {
             async () => (await readHarnessThread(harness))?.session?.activeTurnId === turnId,
           );
         }
-        // Fill the ordered source's bounded handoff with unrelated events.
         for (const index of [1, 2, 3]) {
           await Effect.runPromise(
             harness.engine.dispatch({
@@ -657,7 +647,6 @@ describe("ProviderCommandReactor", () => {
         await expect.poll(() => cancelDiscovery.mock.calls.length).toBe(1);
         await harness.drain();
         if (commandType === "thread.turn.interrupt") {
-          // Discovery was cancelled above; its idle provider has no turn to interrupt.
           expect(harness.interruptTurn).not.toHaveBeenCalled();
         } else if (commandType === "thread.conversation.rollback") {
           expect(harness.rollbackConversation).toHaveBeenCalledTimes(1);
@@ -1084,7 +1073,6 @@ describe("ProviderCommandReactor", () => {
       expect(harness.sendTurn.mock.calls[0]?.[0].input).toBe(
         "/compact Keep the established context",
       );
-      // The chat's next turns reuse this process, so it keeps the chat origin.
       expect(harness.sendTurn.mock.calls[0]?.[1]?.interactiveChat).toEqual({});
       expect(harness.sendTurn.mock.calls[0]?.[1]).toHaveProperty("claudeCompactionCancellation");
     });
@@ -2299,7 +2287,6 @@ describe("ProviderCommandReactor", () => {
     });
 
     it("does not compact before a held review whose original message already requests /compact", async () => {
-      // Reviews like this were persisted before /compact stopped being held.
       const observation = expiredCacheObservation();
       const startClaudeCompaction = vi.fn<
         NonNullable<ProviderServiceShape["startClaudeCompaction"]>

@@ -218,8 +218,6 @@ describe("managed worktrees", () => {
     await fs.symlink(canonicalRoot, symlinkedRoot);
     const removals: string[] = [];
     const git = makeGit({ removals });
-    // Threads recorded their worktrees through the symlinked directory, while
-    // the inventory scan reports realpath-canonical entries.
     const threads = paths.map(
       (worktreePath, index) =>
         ({
@@ -288,7 +286,6 @@ describe("managed worktrees", () => {
     const { root, paths } = await makeManagedRoot(2);
     const [activePath, deletedPath] = paths as [string, string];
     const removals: string[] = [];
-    // Retention removes through Git, which deletes the checkout directory itself.
     const git = {
       ...makeGit({ removals }),
       removeWorktree: ({ path: worktreePath }: { path: string }) =>

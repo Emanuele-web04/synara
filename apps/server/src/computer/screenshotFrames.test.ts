@@ -17,7 +17,6 @@ import {
   type ScreenshotFrame,
 } from "./screenshotFrames.ts";
 
-/** A 400×800 desktop rect at (1050, 120) captured into a 200×400 image. */
 const HALF: ScreenshotFrame = {
   id: "shot-1",
   width: 200,
@@ -113,7 +112,6 @@ describe("ScreenshotFrameRegistry", () => {
         message: expect.stringContaining("shot-1"),
       }),
     );
-    // Another thread's picture is not this thread's frame.
     expect(() => frames.resolve("u")).toThrow(ComputerTargetError);
   });
 

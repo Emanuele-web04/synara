@@ -19,8 +19,6 @@ function wallClockInZone(iso: string, timeZone: string): string {
     day: "2-digit",
     hour: "2-digit",
     minute: "2-digit",
-    // Match the production timezoneFormatter (schedule.ts) exactly: hourCycle "h23"
-    // pins midnight to 00:00, whereas hour12:false may resolve to "24:00" per ECMA-402.
     hourCycle: "h23",
   }).formatToParts(new Date(iso));
   const get = (type: string) => parts.find((part) => part.type === type)?.value ?? "??";
@@ -53,7 +51,6 @@ describe("computeNextAutomationRunAt", () => {
   });
 
   it("uses the next weekday slot within the same week", () => {
-    // From Tue 10:00 the 09:30 slot has passed, so the next weekday slot is Wed 09:30.
     expect(
       computeNextAutomationRunAt(
         { type: "weekdays", timeOfDay: "09:30" },
@@ -63,7 +60,6 @@ describe("computeNextAutomationRunAt", () => {
   });
 
   it("skips the weekend to the next Monday for weekday schedules", () => {
-    // Fri 10:00 -> the next weekday 09:30 slot is Monday (Sat/Sun are skipped).
     expect(
       computeNextAutomationRunAt(
         { type: "weekdays", timeOfDay: "09:30" },
@@ -77,9 +73,9 @@ describe("computeNextAutomationRunAt", () => {
     // not exist that day. The gap day must be skipped to the next real 02:30.
     const next = computeNextAutomationRunAt(
       { type: "daily", timeOfDay: "02:30", timezone: "America/New_York" },
-      "2026-03-08T05:00:00.000Z", // 2026-03-08 00:00 EST, before the missing slot
+      "2026-03-08T05:00:00.000Z",
     );
-    expect(next).toBe("2026-03-09T06:30:00.000Z"); // 02:30 EDT the next day
+    expect(next).toBe("2026-03-09T06:30:00.000Z");
     expect(wallClockInZone(next!, "America/New_York")).toBe("2026-03-09 02:30");
   });
 
@@ -90,7 +86,7 @@ describe("computeNextAutomationRunAt", () => {
     // zone, so a wall-clock-only check could not tell the first from the second.
     const first = computeNextAutomationRunAt(
       { type: "daily", timeOfDay: "01:30", timezone: "America/New_York" },
-      "2026-11-01T04:00:00.000Z", // 2026-11-01 00:00 EDT, before either 01:30
+      "2026-11-01T04:00:00.000Z",
     );
     expect(first).toBe("2026-11-01T05:30:00.000Z"); // the FIRST 01:30 (EDT), not 06:30Z
     // No wall-clock assertion on `first`: both duplicate-hour instants (05:30Z and 06:30Z)
@@ -103,7 +99,7 @@ describe("computeNextAutomationRunAt", () => {
       { type: "daily", timeOfDay: "01:30", timezone: "America/New_York" },
       first!,
     );
-    expect(afterFirst).toBe("2026-11-02T06:30:00.000Z"); // next day's 01:30 (EST), not the 2nd 01:30
+    expect(afterFirst).toBe("2026-11-02T06:30:00.000Z");
     expect(wallClockInZone(afterFirst!, "America/New_York")).toBe("2026-11-02 01:30");
 
     // The dispatcher path (computeNextAutomationRunAtAfter with `now` inside the repeated
@@ -111,7 +107,7 @@ describe("computeNextAutomationRunAt", () => {
     const afterInRepeatedHour = computeNextAutomationRunAtAfter(
       { type: "daily", timeOfDay: "01:30", timezone: "America/New_York" },
       first!,
-      "2026-11-01T05:45:00.000Z", // 01:45 EDT — still before the second 01:30 (06:30Z)
+      "2026-11-01T05:45:00.000Z",
     );
     expect(afterInRepeatedHour).toBe("2026-11-02T06:30:00.000Z");
   });
@@ -237,7 +233,6 @@ describe("computeNextAutomationRunAtAfter", () => {
   });
 
   it("returns the immediate next interval slot when it is already future", () => {
-    // The very next slot (10:05) is already after notBefore (10:00), so no coalescing.
     expect(
       computeNextAutomationRunAtAfter(
         { type: "interval", everySeconds: 300 },
@@ -248,7 +243,6 @@ describe("computeNextAutomationRunAtAfter", () => {
   });
 
   it("lands exactly on the next slot boundary, not the missed one", () => {
-    // notBefore sits exactly on 10:05; the strictly-after slot is 10:10.
     expect(
       computeNextAutomationRunAtAfter(
         { type: "interval", everySeconds: 300 },

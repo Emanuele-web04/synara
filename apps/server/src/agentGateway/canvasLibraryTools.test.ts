@@ -36,7 +36,6 @@ import { GatewayToolError, type ToolContext } from "./toolRuntime";
 
 const directories: string[] = [];
 const closers: Array<() => void> = [];
-// These tests exercise the canvas itself: the development opt-in stands in for Synara Pro.
 beforeEach(() => {
   vi.stubEnv(DESIGN_CANVAS_OPT_IN_ENV, "1");
 });
@@ -51,7 +50,6 @@ afterEach(async () => {
 type RenderEvent = Extract<CanvasStreamEvent, { type: "render" }>;
 type ActivityEvent = Extract<CanvasStreamEvent, { type: "activity" }>;
 
-/** An open Synara window: answers every render request on the store's channel. */
 function openWindow(
   store: ReturnType<typeof makeCanvasLibraryStore>,
   answer: (event: RenderEvent) => CanvasSubmitRenderInput["result"],
@@ -80,7 +78,6 @@ function record(store: ReturnType<typeof makeCanvasLibraryStore>) {
   };
 }
 
-/** Only the header matters: the server reads the size from IHDR. */
 function pngBase64(width: number, height: number) {
   const bytes = Buffer.alloc(33);
   Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(bytes, 0);
@@ -92,7 +89,6 @@ function pngBase64(width: number, height: number) {
 }
 
 type TreeNode = { id: string; tag: string; parent: string | null; size: string | null };
-/** The tree format's structure: every layer line's ID, tag, parent and size, in order. */
 function parseTree(text: string): TreeNode[] {
   const nodes: TreeNode[] = [];
   const stack: string[] = [];
@@ -118,7 +114,6 @@ function parseTree(text: string): TreeNode[] {
 }
 
 const threadId = ThreadId.makeUnsafe("caller");
-/** The tools read only the caller thread's id and project. */
 const thread = {
   id: threadId,
   projectId: ProjectId.makeUnsafe("project"),
@@ -209,7 +204,6 @@ it("lists page dividers apart from pages, so an agent never takes one for a page
     icon: "slides",
   });
   expect(read.pages[0]).not.toHaveProperty("icon");
-  // A divider has no canvas: reading or drawing on it fails like any unknown page.
   for (const [name, args] of [
     ["synara_read_canvas", {}],
     ["synara_put_canvas_view", { frame }],
@@ -292,7 +286,6 @@ it("edits without a revision, still honours a stale one and refuses writes after
       await invoke("synara_edit_design_layers", { workId: "work", pageId: "page-main", edit }),
     ),
   ).toMatchObject({ revision: 2, createdNodeIds: [], dropped: [] });
-  // The same mutation ID is a retry: same answer, no new revision.
   expect(
     jsonOf(
       await invoke("synara_edit_design_layers", { workId: "work", pageId: "page-main", edit }),
@@ -401,13 +394,11 @@ it("refuses a queued mutation after its request is cancelled even while the turn
   await expect(request).rejects.toBeDefined();
   release();
   await blocked;
-  // A final queued operation is a barrier for the abandoned request's promise.
   await store.layout({ workId: "work", pageId: "page-main", frames: [] });
   expect((await store.get("work")).pages[0]!.viewport).toEqual({ x: 1, y: 1, zoom: 1 });
 });
 
 const page = { workId: "work", pageId: "page-main" };
-/** The golden-sequence card: Card → title, body, Actions → Primary and Secondary buttons. */
 const CARD_HTML =
   '<div data-name="Card" style="display:flex;flex-direction:column;gap:12px;padding:16px;border-radius:12px;background:#f4f4f5">' +
   "<h2>Pro plan</h2><p>Everything in Basic, plus unlimited projects.</p>" +
@@ -448,7 +439,6 @@ it("passes the golden sequence: frame, card, tree, restyle without a revision, s
   const { store, invoke } = await setup();
   const inserted = await cardFrame(invoke);
   expect(inserted).toMatchObject({ frameId: "card", revision: 2 });
-  // 8 elements and 4 text layers (the labels).
   expect(inserted.createdNodeIds).toHaveLength(12);
   let primary = "";
   const measured = openWindow(store, (event) =>
@@ -488,7 +478,6 @@ it("passes the golden sequence: frame, card, tree, restyle without a revision, s
   expect(found).toMatchObject({ total: 1, matches: [{ frameId: "card", tag: "button" }] });
   primary = found.matches[0].layerId;
 
-  // Atomic: an unknown layer refuses the batch and the error names it.
   const refused = await invoke("synara_edit_design_layers", {
     ...page,
     edit: {
@@ -538,7 +527,6 @@ it("passes the golden sequence: frame, card, tree, restyle without a revision, s
       style: "padding:8px 16px;background-color:#174039;border-radius:8px;cursor:pointer",
     },
   });
-  // The event names the frame and carries the delta clients patch in place.
   expect(events.changed()).toEqual([
     expect.objectContaining({
       scope: "work",
@@ -725,7 +713,6 @@ it("publishes read and write activity with layer IDs and clears it when the turn
   expect(reads.map((event) => event.kind)).toEqual(["read", "read", "read"]);
   expect(reads[0]).toMatchObject({ frameIds: ["card"], layerIds: { card: [actions.id] } });
   expect(reads[1]!.layerIds!.card).toHaveLength(2);
-  // A text layer has no box: its element is named instead.
   expect(reads[2]!.layerIds!.card).not.toContain(label.id);
   events.clear();
 
@@ -797,7 +784,6 @@ it("screenshots one layer at a chosen scale through the open window", async () =
     text: `Screenshot of layer ${primary} in frame card at 186x80px.`,
   });
   expect(shot.content.some((item) => item.type === "image")).toBe(true);
-  // The result ends with the review duty, after the image.
   expect(shot.content.at(-1)).toEqual({ type: "text", text: CANVAS_SCREENSHOT_REVIEW });
   expect(CANVAS_SCREENSHOT_REVIEW).toContain('"Verdict: <what passes>; fixing <what fails>"');
   expect(CANVAS_SCREENSHOT_REVIEW).toContain("before your next write");
@@ -853,7 +839,6 @@ it("reads the chat's selection as IDs and tags, only on a canvas linked to the c
   });
   expect(JSON.stringify(selected)).not.toMatch(/Upgrade|Primary|Pro plan/);
 
-  // A canvas the chat is not linked to stays out of reach, whatever the window shows.
   await store.create({ id: "other", title: "Other" });
   setCanvasChatSelection({
     threadId,
@@ -934,7 +919,6 @@ it("returns a frame or a layer as React code and reads computed styles from the 
   expect(requests.at(-1)!.measure).toEqual({ layerIds: [primary.id], styles: true });
 });
 
-/** The text between one heading of the guide and the next. */
 const guideSection = (heading: string) => {
   const start = CANVAS_GUIDE.indexOf(`\n${heading}\n`);
   expect(start, heading).toBeGreaterThan(-1);
@@ -951,7 +935,6 @@ it("tells agents to read the guide first, in tool text and in every linked turn"
     expect(describe(name), name).toContain("synara_canvas_guide first");
   expect(CANVAS_GUIDE_FIRST).toContain("synara_canvas_guide once per chat before any other");
   expect(CANVAS_GUIDE_FIRST).toContain("brief");
-  // Short: every turn of a linked chat carries it.
   expect(CANVAS_GUIDE_FIRST.length).toBeLessThanOrEqual(200);
 
   const directory = await mkdtemp(path.join(tmpdir(), "synara-canvas-first-"));
@@ -992,13 +975,11 @@ it("tells agents to read the guide first, in tool text and in every linked turn"
   expect(guideSection("## Building on the canvas")).toContain(
     'A linked work still titled "Untitled…" gets a real title with synara_update_canvas',
   );
-  // Topics are fetched once per chat.
   expect(describe("synara_canvas_guide")).toContain("fetch each one once per chat");
   expect(CANVAS_GUIDE).toContain('topic "mobile-status-bar" (fetch it once per chat)');
 });
 
 it("keeps the guide and its topic within a size budget", () => {
-  // About 4.4k tokens: long enough for the method, short enough to be read in full.
   expect(CANVAS_GUIDE.length).toBeLessThanOrEqual(18_000);
   expect(CANVAS_MOBILE_STATUS_BAR_GUIDE.length).toBeLessThanOrEqual(2_500);
 });
@@ -1015,7 +996,6 @@ it("names only tools that exist", async () => {
   const named = new Set(texts.flatMap((text) => text.match(/\bsynara_[a-z_]+/g) ?? []));
   expect(named.size).toBeGreaterThan(10);
   for (const name of named) expect(names.has(name), name).toBe(true);
-  // Every edit operation the guide teaches is one synara_edit_design_layers accepts.
   const edit = tools.find((tool) => tool.definition.name === "synara_edit_design_layers")!;
   const schema = JSON.stringify(edit.definition.inputSchema);
   for (const operation of [
@@ -1041,7 +1021,6 @@ it("serves the guide by default and the mobile status bar as a topic", async () 
   expect(statusBar).toBe(CANVAS_MOBILE_STATUS_BAR_GUIDE);
   expect(statusBar).toContain(CANVAS_MOBILE_STATUS_BAR);
   expect(statusBar).toContain("390x844");
-  // Not offered: Figma import and image generation.
   for (const topic of ["figma-import", "image-generation"])
     expect((await invoke("synara_canvas_guide", { topic })).isError, topic).toBe(true);
 });
@@ -1080,7 +1059,6 @@ it("imports the guide's own markup through the agent path with nothing dropped",
     ["span", CANVAS_GUIDE_SPAN_EXAMPLE],
   ] as const)
     expect((await write(mutationId, html)).dropped, mutationId).toEqual([]);
-  // Each example is quoted in the guide exactly as tested here.
   expect(CANVAS_GUIDE).toContain(CANVAS_GUIDE_ROW_EXAMPLE);
   expect(CANVAS_GUIDE).toContain(CANVAS_GUIDE_SPAN_EXAMPLE);
 
@@ -1088,7 +1066,6 @@ it("imports the guide's own markup through the agent path with nothing dropped",
   const nodes = frame.layers.nodes;
   const named = (name: string) =>
     nodes.find((node) => node.type === "element" && node.attributes["data-name"] === name)!;
-  // The status bar comes back as written: first root, three icons, every attribute kept.
   expect(frame.layers.roots[0]).toBe(named("Status bar").id);
   expect(frame.layers.roots).toHaveLength(3);
   for (const icon of ["Signal", "Wi-Fi", "Battery"])
@@ -1106,7 +1083,6 @@ it("imports the guide's own markup through the agent path with nothing dropped",
   expect(html.replace(/ data-synara-layer-id="[^"]*"/g, "")).toBe(
     CANVAS_MOBILE_STATUS_BAR.replace(/<(\w+)([^<>]*)\/>/g, "<$1$2></$1>"),
   );
-  // The row keeps its fixed lanes; the span stays one rich text block.
   expect(named("File row")).toMatchObject({ tag: "div" });
   const tree = textOf(await invoke("synara_read_design_layers", { ...page, frameId: "phone" }));
   expect(tree).toContain('rich text "Ship twice as fast today" (1 styled span)');
@@ -1155,7 +1131,6 @@ it("holds the HTML and CSS rules the guide states, against the real import", asy
   const texts = (await nodes()).flatMap((node) => (node.type === "text" ? [node.text] : []));
   for (const text of ["Kept", "now", " ", "x", "Plan", "One"]) expect(texts, text).toContain(text);
 
-  // "script, iframe, object, embed, template, meta and link go with everything inside them"
   const removed = await write(
     "removed",
     '<div data-name="Embeds"><script>steal()</script><iframe src="https://example.com">fallback</iframe><p>Stays</p></div>',
@@ -1166,12 +1141,10 @@ it("holds the HTML and CSS rules the guide states, against the real import", asy
   expect(texts).not.toContain("fallback");
   expect((await nodes()).some((node) => node.type === "text" && node.text === "Stays")).toBe(true);
 
-  // "indentation between blocks is not stored"
   const indented = await write(
     "indented",
     "<section>\n  <h3>Title</h3>\n  <p>Body</p>\n</section>",
   );
-  // section, h3, p and their two texts: no layer for the line breaks and indents.
   expect(indented.createdNodeIds).toHaveLength(5);
   const created = new Set<string>(indented.createdNodeIds);
   expect(
@@ -1180,7 +1153,6 @@ it("holds the HTML and CSS rules the guide states, against the real import", asy
     ),
   ).toBe(false);
 
-  // "Grid, margin and tables render too": kept as written, nothing dropped.
   const grid =
     '<div data-name="Grid" style="display:grid;grid-template-columns:1fr 2fr;margin:0 auto;padding:1rem">' +
     "<table><tbody><tr><td>Plan</td><td>$12</td></tr></tbody></table></div>";
@@ -1189,12 +1161,10 @@ it("holds the HTML and CSS rules the guide states, against the real import", asy
   expect(
     stored.find((node) => node.type === "element" && node.attributes["data-name"] === "Grid"),
   ).toMatchObject({
-    // "rem becomes px (16px base)"
     attributes: { style: "display:grid;grid-template-columns:1fr 2fr;margin:0 auto;padding:16px" },
   });
   expect(stored.filter((node) => node.type === "element" && node.tag === "td")).toHaveLength(2);
 
-  // "href, event handlers and any img src but synara-asset:ID or data:image are removed"
   const links = await write(
     "links",
     '<a href="https://example.com" onclick="steal()">Docs</a><img src="https://example.com/a.png">',
@@ -1209,7 +1179,6 @@ it("holds the HTML and CSS rules the guide states, against the real import", asy
     "Dropped event handlers (scripts never run on the canvas): onclick on <a>",
   ]);
 
-  // Interactive states, pseudo-elements, keyframes, font faces and imports are dropped and named.
   const css =
     '.cta:hover{color:red} .cta::before{content:"x"} @keyframes spin{to{rotate:1turn}}' +
     " @font-face{font-family:X} @import url(x.css); body{background:#000}";
@@ -1285,7 +1254,6 @@ it("accepts inline SVG icons through the tools: insert, read, find, code and act
   expect(found.matches.map((match: { layerId: string }) => match.layerId)).toEqual([svg.id]);
   expect(jsonOf(await invoke("synara_find_design_layers", { ...page, tag: "path" })).total).toBe(0);
 
-  // Code export: React's SVG names, IDs scoped to this SVG.
   const code = textOf(
     await invoke("synara_read_design_code", { ...page, frameId: "card", layerId: svg.id }),
   );
@@ -1340,7 +1308,6 @@ it("writes, reads, finds, exports and retexts styled spans as one text block", a
       },
     }),
   );
-  // The span is stored as an ordinary inline layer, through the same sanitizer as any style.
   expect(inserted.dropped).toContainEqual(expect.stringContaining("background-image"));
   const frame = (await store.get("work")).pages[0]!.frames[0]!;
   const nodes = new Map(frame.layers.nodes.map((node) => [node.id, node]));
@@ -1351,12 +1318,10 @@ it("writes, reads, finds, exports and retexts styled spans as one text block", a
     .find((node) => node.type === "element")!;
   expect(span).toMatchObject({ attributes: { style: "font-weight:700;color:#2f6f4e" } });
   const spanText = span.type === "element" ? span.children[0]! : "";
-  // Activity names the block, the one layer the user sees.
   expect(events.activity().map((event) => [event.kind, event.layerIds?.card])).toEqual([
     ["write", [block.id]],
   ]);
 
-  // The tree shows one line with all of the text; read by its ID, it lists the span.
   const tree = textOf(await invoke("synara_read_design_layers", { ...page, frameId: "card" }));
   const line = tree.split("\n").find((item) => item.includes(block.id))!;
   expect(line).toContain('rich text "Ship twice as fast today" (1 styled span)');
@@ -1374,7 +1339,6 @@ it("writes, reads, finds, exports and retexts styled spans as one text block", a
     }),
   ).html as string;
   expect(html).toContain('<span style="font-weight:700;color:#2f6f4e"');
-  // Find matches the block by any of its text, never the span on its own.
   const found = jsonOf(await invoke("synara_find_design_layers", { ...page, text: "twice" }));
   expect(found.matches).toEqual([
     expect.objectContaining({ layerId: block.id, textLayerId: block.id, styledSpans: 1 }),
@@ -1382,7 +1346,6 @@ it("writes, reads, finds, exports and retexts styled spans as one text block", a
   expect(
     jsonOf(await invoke("synara_find_design_layers", { ...page, tag: "span" })).matches,
   ).not.toContainEqual(expect.objectContaining({ layerId: span.id }));
-  // Code export emits the span inside the sentence, on one line.
   const code = textOf(
     await invoke("synara_read_design_code", { ...page, frameId: "card", layerId: block.id }),
   );
@@ -1390,7 +1353,6 @@ it("writes, reads, finds, exports and retexts styled spans as one text block", a
     "Ship <span style={{ boxSizing: 'border-box', color: '#2f6f4e', fontWeight: 700 }}>twice as fast</span> today",
   );
 
-  // Editing one range's text keeps the block and its span; the activity names the block.
   events.clear();
   jsonOf(
     await invoke("synara_edit_design_layers", {
@@ -1405,7 +1367,6 @@ it("writes, reads, finds, exports and retexts styled spans as one text block", a
   expect(events.activity().map((event) => [event.kind, event.layerIds?.card])).toEqual([
     ["edit", [block.id]],
   ]);
-  // set_text on the block makes all of it plain text, and says so.
   const plain = jsonOf(
     await invoke("synara_edit_design_layers", {
       ...page,
@@ -1423,7 +1384,6 @@ it("writes, reads, finds, exports and retexts styled spans as one text block", a
   const retexted = after.find((node) => node.id === block.id);
   expect(retexted?.type === "element" ? retexted.children : null).toHaveLength(1);
   expect(after.some((node) => node.id === span.id)).toBe(false);
-  // An element that holds other layers (the card) is not a text block.
   const card = frame.layers.roots[0]!;
   expect(card).not.toBe(block.id);
   const refused = await invoke("synara_edit_design_layers", {
@@ -1458,7 +1418,6 @@ it("keeps text-wrap balance and pretty through the import and style edits", asyn
     }),
   );
   expect(inserted.dropped).toEqual([]);
-  // Created in document order: h2, its text, p, its text.
   const [heading, , paragraph] = inserted.createdNodeIds as string[];
   const styles = async () =>
     new Map(
@@ -1504,21 +1463,17 @@ it("reads null in an optional field as absent, keeps meaningful nulls, and names
   );
   expect(inserted.createdNodeIds).toHaveLength(2);
   expect((await frameNow()).layers.roots.at(-1)).toBe(inserted.createdNodeIds[0]);
-  // duplicate's parentId: null means the frame root, and stays.
   const copied = jsonOf(
     await edit("dup-root", [{ type: "duplicate", nodeId: named("Primary").id, parentId: null }]),
   );
   expect((await frameNow()).layers.roots).toContain(copied.duplicates[0].newId);
-  // A null where the field needs a value is still refused.
   const refused = await edit("null-html", [{ type: "insert_html", parentId: null, html: null }]);
   expect(refused.isError).toBe(true);
-  // Folders: null still moves a work to the dashboard root.
   jsonOf(await invoke("synara_create_canvas_folder", { id: "folder", title: "Folder" }));
   jsonOf(await invoke("synara_update_canvas", { id: "work", folderId: "folder" }));
   expect((await store.get("work")).folderId).toBe("folder");
   jsonOf(await invoke("synara_update_canvas", { id: "work", folderId: null, archived: null }));
   expect((await store.get("work")).folderId).toBeNull();
-  // A style or attribute edit on a text layer names the element that holds it.
   const label = before.layers.nodes.find(
     (node) => node.type === "text" && node.text === "Upgrade",
   )!;
@@ -1553,11 +1508,9 @@ it("lists a copy's text layers and names the text layers a refused set_text shou
       edit: { frameId: "card", mutationId, operations },
     });
 
-  // The copy's text layers come back with their text, in the idMap's order.
   const copied = jsonOf(await edit("dup", [{ type: "duplicate", nodeId: primary.id }]));
   const [copy] = copied.duplicates;
   expect(copy.textLayers).toEqual([{ id: copy.idMap[label.id], text: "Upgrade" }]);
-  // Retexting the copy is set_text on that ID, as the guide's example shows.
   jsonOf(
     await edit("retext", [{ type: "set_text", nodeId: copy.textLayers[0].id, text: "Brake tune" }]),
   );
@@ -1568,13 +1521,11 @@ it("lists a copy's text layers and names the text layers a refused set_text shou
     '{"type":"set_text","nodeId":"<textLayers[0].id>","text":"Brake tune"}, never on the copy\'s element',
   );
 
-  // set_text on the copy's element names the text layers inside it.
   const refused = await edit("on-element", [{ type: "set_text", nodeId: copy.newId, text: "x" }]);
   expect(refused.isError).toBe(true);
   expect(textOf(refused)).toContain(
     `Layer ${copy.newId} (<button>) holds other layers; set_text one of its text layers: ${copy.textLayers[0].id} "Brake tune".`,
   );
-  // Capped at five, with a count; an element without text says how to add some.
   const list = jsonOf(
     await edit("list", [
       {
@@ -1597,7 +1548,6 @@ it("leads a write's result with a notice when the chat's last screenshot got no 
   const directory = await mkdtemp(path.join(tmpdir(), "synara-canvas-verdict-"));
   directories.push(directory);
   const store = makeCanvasLibraryStore(directory);
-  // Two chats on one gateway: each owes its own verdict.
   const tools = makeCanvasLibraryTools({
     stateDir: directory,
     requireThreadShell: (id) => Effect.succeed({ ...thread, id } as OrchestrationThreadShell),
@@ -1633,9 +1583,7 @@ it("leads a write's result with a notice when the chat's last screenshot got no 
     ).not.toBe(true);
   const noticeOf = (result: McpToolCallResult) => Object.keys(jsonOf(result))[0] === "notice";
 
-  // No screenshot since the last write: no notice.
   expect(noticeOf(await write())).toBe(false);
-  // A screenshot, then a write without a verdict: the notice leads, once.
   await shoot();
   const owed = jsonOf(await write());
   expect(Object.keys(owed)[0]).toBe("notice");
@@ -1647,7 +1595,6 @@ it("leads a write's result with a notice when the chat's last screenshot got no 
   const verdict = "Verdict: spacing, type pass; fixing the hero's last line";
   expect(noticeOf(await write({ verdict }))).toBe(false);
   expect(JSON.stringify(await store.get("work"))).not.toContain("hero's last line");
-  // A put owes the same; a blank verdict counts as none.
   await shoot();
   const put = jsonOf(
     await invoke("synara_put_canvas_view", {
@@ -1657,7 +1604,6 @@ it("leads a write's result with a notice when the chat's last screenshot got no 
     }),
   );
   expect(put.notice).toBe(CANVAS_VERDICT_MISSING);
-  // A refused write settles nothing: the next successful one still carries the notice.
   await shoot();
   const refused = await invoke("synara_edit_design_layers", {
     ...page,
@@ -1669,12 +1615,10 @@ it("leads a write's result with a notice when the chat's last screenshot got no 
   });
   expect(refused.isError).toBe(true);
   expect(noticeOf(await write())).toBe(true);
-  // Another chat's screenshot is that chat's review.
   await shoot("other");
   expect(noticeOf(await write())).toBe(false);
   expect(noticeOf(await write({}, "other"))).toBe(true);
 
-  // The field and the duty are described where agents read them.
   const describe = (name: string) =>
     tools.find((tool) => tool.definition.name === name)!.definition.description;
   for (const name of ["synara_edit_design_layers", "synara_put_canvas_view"]) {

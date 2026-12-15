@@ -5,7 +5,6 @@ import { DeviceManager } from "./DeviceManager.ts";
 
 const THREAD = "11111111-1111-4111-8111-111111111111";
 
-/** The cold-boot failure: booted, but no display published yet. */
 const NO_DISPLAY = "display has no framebuffer surface yet";
 
 async function waitFor(check: () => boolean, what: string): Promise<void> {
@@ -38,7 +37,6 @@ describe("cold-boot attach", () => {
 
     await waitFor(() => backend.hasStream(device.udid), "the retried attach to succeed");
     const settled = await manager.getThreadState(THREAD);
-    // The retry worked, so nothing about the transient failure survives it.
     expect(settled.lastError).toBeNull();
     expect(settled.attachPhase).toBeNull();
     expect(backend.callsOfKind("attachStream").length).toBeGreaterThan(1);
@@ -90,7 +88,6 @@ describe("cold-boot attach", () => {
     await manager.attach(THREAD, device.udid);
 
     expect(await waitForError(manager)).toContain("could not be built");
-    // One attempt: a helper that will not compile will not compile in a second.
     expect(backend.callsOfKind("attachStream")).toHaveLength(1);
   });
 

@@ -20,7 +20,6 @@ afterEach(() => {
 
 it("retries a desired host whose published route disappears during connector recovery", async () => {
   vi.useFakeTimers();
-  // Background retries are jittered; pin it to the nominal delay.
   vi.spyOn(Math, "random").mockReturnValue(0.5);
   const registry = new HostConnectionRegistry();
   registry.setConnector("mini", "Mini", async () => {
@@ -147,7 +146,6 @@ it("waits for trust repair, then recovers from a transient failure even between 
     failure = undefined;
     await port.connect({ hostId: "mini" });
     expect(registry.status("mini").state).toBe("idle");
-    // The next renderer can fail before the supervisor ever observes idle/connected.
     failure = new HostDialError("Route temporarily unavailable", { stage: "no-route" });
     await expect(registry.probe("mini", controllerProtocol)).rejects.toBe(failure);
     failure = undefined;
@@ -279,7 +277,6 @@ it("retries a relationship a renderer parked in an attention state after one slo
     expect(connect).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1_000);
     expect(connect).toHaveBeenCalledTimes(1);
-    // The redial failed transiently, so the fast schedule takes over again.
     await vi.advanceTimersByTimeAsync(2_000);
     expect(connect).toHaveBeenCalledTimes(2);
   } finally {
@@ -308,7 +305,6 @@ it("backs off to 30s polling when no desired hosts are configured", async () => 
     expect(list).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(1_000);
     expect(list).toHaveBeenCalledTimes(2);
-    // Once two consecutive polls see zero desired hosts, polling backs off to 30s.
     await vi.advanceTimersByTimeAsync(29_000);
     expect(list).toHaveBeenCalledTimes(2);
     await vi.advanceTimersByTimeAsync(1_000);

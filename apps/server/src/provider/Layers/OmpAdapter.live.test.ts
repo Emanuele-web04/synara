@@ -96,8 +96,6 @@ const startSession = (
     runtimeMode: "full-access",
     approvalPolicy: "never",
     modelSelection,
-    // binaryPath/agentDir come from the adapter-layer settings; providerOptions
-    // only carries agentDir when a test overrides it per-session.
     ...(extra?.agentDir ? { providerOptions: { omp: { agentDir: extra.agentDir } } } : undefined),
     ...(extra?.resumeCursor !== undefined ? { resumeCursor: extra.resumeCursor } : undefined),
   });
@@ -111,13 +109,11 @@ describe.skipIf(!LIVE)("OmpAdapter live E2E against real `omp acp`", () => {
       Effect.gen(function* () {
         const threadA = ThreadId.makeUnsafe(crypto.randomUUID());
 
-        // 1. Thread create
         const sessionA = yield* startSession(adapter, threadA);
         expect(sessionA.status).toBe("ready");
         expect(sessionA.resumeCursor).toBeDefined();
         const cursor = sessionA.resumeCursor;
 
-        // 2. Turn + streaming
         const turn1 = yield* sendTurn(adapter, threadA, "Reply with exactly: OK");
         const completed1 = yield* waitForEvent(
           events,
@@ -147,7 +143,6 @@ describe.skipIf(!LIVE)("OmpAdapter live E2E against real `omp acp`", () => {
         );
         expect(concurrentError).toBeInstanceOf(ProviderAdapterValidationError);
 
-        // 4. Interrupt the in-flight turn before the provider can finish it
         yield* adapter.interruptTurn(threadA, turn2.turnId);
         const cancelled = yield* waitForEvent(
           events,
@@ -160,7 +155,6 @@ describe.skipIf(!LIVE)("OmpAdapter live E2E against real `omp acp`", () => {
         }
         expect(["cancelled", "interrupted"]).toContain(cancelled.payload.state);
 
-        // 5. Stop + resume via cursor
         yield* adapter.stopSession(threadA);
         const threadB = ThreadId.makeUnsafe(crypto.randomUUID());
         const sessionB = yield* startSession(adapter, threadB, { resumeCursor: cursor });
@@ -181,7 +175,6 @@ describe.skipIf(!LIVE)("OmpAdapter live E2E against real `omp acp`", () => {
           "resumed turn completion",
         );
 
-        // 6. Fork the resumed session into a new thread
         const threadC = ThreadId.makeUnsafe(crypto.randomUUID());
         const forkThread = adapter.forkThread;
         if (forkThread === undefined) {
@@ -214,7 +207,6 @@ describe.skipIf(!LIVE)("OmpAdapter live E2E against real `omp acp`", () => {
   }, 90_000);
 
   it("surfaces failure when the ACP child dies during session setup", async () => {
-    // Fake omp: answers initialize, then dies on the next request.
     const dir = mkdtempSync(nodePath.join(tmpdir(), "omp-fake-"));
     const fake = nodePath.join(dir, "omp");
     writeFileSync(
@@ -301,8 +293,6 @@ describe("OmpAdapter model selection and late updates (in-memory ACP)", () => {
         .onRequest(OfficialAcp.methods.agent.authenticate, () => ({}))
         .onRequest(OfficialAcp.methods.agent.session.new, () => ({
           sessionId: "fake-omp-session",
-          // currentValue already matches the test's modelSelection, so the
-          // adapter's set_config_option calls short-circuit without an RPC.
           configOptions: [
             {
               id: "model",
@@ -420,8 +410,6 @@ describe("OmpAdapter model selection and late updates (in-memory ACP)", () => {
                 30_000,
                 "turn completion",
               );
-              // Settlement has fully finished: activeTurnId is cleared and the
-              // drain is closed. This chunk can only land via the late path.
               yield* Queue.offer(agentToClient, sessionUpdate("LATE-CHUNK"));
               yield* waitForEvent(
                 events,

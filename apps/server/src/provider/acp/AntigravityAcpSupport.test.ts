@@ -185,7 +185,6 @@ describe("Antigravity ACP support", () => {
       "completed",
     );
     expect(command("inProgress", exited(1))).toBe("inProgress");
-    // Another tool's output quoting that line is not a command result.
     expect(command("completed", exited(1), "read_file")).toBe("completed");
   });
 

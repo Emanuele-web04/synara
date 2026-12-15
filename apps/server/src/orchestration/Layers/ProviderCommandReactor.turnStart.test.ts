@@ -1,11 +1,3 @@
-// FILE: ProviderCommandReactor.turnStart.test.ts
-// Purpose: ProviderCommandReactor cases for turn-start baselines, stale resume recovery, title generation, gateway operations, and queued promotion.
-// Layer: Orchestration integration tests
-// Depends on: providerCommandReactorHarness (ProviderCommandReactorLive with in-memory provider
-//             and persistence services).
-// Note: one contiguous slice of the former single ProviderCommandReactor.test.ts, in its
-//       original order, so CI can run the slices on separate workers.
-
 import fs from "node:fs";
 import path from "node:path";
 import type { ProviderKind, ProviderRuntimeEvent } from "@synara/contracts";
@@ -116,7 +108,6 @@ describe("ProviderCommandReactor", () => {
         }),
       );
     try {
-      // Parent with live switch intent: the fork inherits it at generation 0.
       await Effect.runPromise(
         harness.engine.dispatch({
           type: "thread.turn.start",
@@ -163,7 +154,6 @@ describe("ProviderCommandReactor", () => {
         enableComputerControl: true,
       });
       expect(manager.canContinueChatControl(childId)).toBe(true);
-      // Parent intent revoked: a later fork starts without computer control.
       await manager.setControlEnabled(parentId, false);
       await manager.setControlEnabled(parentId, true);
       await Effect.runPromise(
@@ -258,7 +248,6 @@ describe("ProviderCommandReactor", () => {
         expect(harness.interruptTurn).not.toHaveBeenCalled();
         expect(harness.sendTurn).not.toHaveBeenCalled();
         if (!stale) {
-          // The next turn boundary installs the Computer catalog.
           harness.setRuntimeSessionTurnState({ threadId, status: "ready" });
           await harness.emitRuntimeEvent({
             type: "turn.completed",
@@ -1059,7 +1048,6 @@ describe("ProviderCommandReactor", () => {
       expect(acknowledgementReads.mock.calls.length).toBeGreaterThan(0);
       expect(acknowledgementReads.mock.calls.every(([input]) => input.limit === 32)).toBe(true);
       expect(threadReads.mock.calls.some(([, , , , limit]) => limit === 32)).toBe(true);
-      // A cached next head can remove the extra head-only query entirely.
       expect(threadReads.mock.calls.length).toBeLessThan(10);
       expect(
         threadReads.mock.calls.every(
@@ -1087,14 +1075,12 @@ describe("ProviderCommandReactor", () => {
       .fn<CheckpointStoreShape["captureCheckpoint"]>(() => Effect.void)
       .mockImplementationOnce(() => Effect.promise(() => captureGate));
     const harness = await createHarness({
-      // Keep the held checkpoint pending while the fixture writes its 600-event backlog.
       preTurnBaselineTimeout: Duration.minutes(1),
       checkpointStore: {
         isGitRepository: () => Effect.succeed(true),
         captureCheckpoint,
       },
     });
-    // Startup replay has settled; count stored acknowledgement rows, including gaps.
     const acknowledgementReadSizes: number[] = [];
     const readEventSequencePage = harness.deliveryRepository.readEventSequencePage;
     vi.spyOn(harness.deliveryRepository, "readEventSequencePage").mockImplementation((input) =>
@@ -1704,7 +1690,6 @@ describe("ProviderCommandReactor", () => {
   it("publishes a starting session status before the provider session is ready", async () => {
     const harness = await createHarness();
     const now = new Date().toISOString();
-    // Gate provider init so the early status is observable while it is pending.
     let releaseStartSession: (() => void) | undefined;
     const startSessionGate = new Promise<void>((resolve) => {
       releaseStartSession = resolve;
@@ -1726,7 +1711,6 @@ describe("ProviderCommandReactor", () => {
       commandId: "cmd-turn-start-early-status",
     });
 
-    // The slow-provider window: status is already "starting" while init blocks.
     await waitFor(async () => (await readHarnessThread(harness))?.session?.status === "starting");
     expect(harness.sendTurn.mock.calls.length).toBe(0);
 
@@ -1920,7 +1904,6 @@ describe("ProviderCommandReactor", () => {
     );
 
     await waitFor(() => harness.sendTurn.mock.calls.length === 2);
-    // The session restarts once with the persisted cursor intact...
     expect(harness.stopRuntimeSession).toHaveBeenCalledWith({
       threadId: ThreadId.makeUnsafe("thread-1"),
     });
@@ -3252,7 +3235,6 @@ describe("ProviderCommandReactor", () => {
       turnId: asTurnId("turn-running-reservation"),
       eventId: "evt-turn-completed-reservation",
     });
-    // The promotion is consumed and then fails; nothing reaches the provider.
     await waitFor(async () => {
       const promotion = await Effect.runPromise(
         harness.queuedTurnPromotionRepository.getBySequence(queuedSequence),
@@ -3261,8 +3243,6 @@ describe("ProviderCommandReactor", () => {
     });
     expect(harness.sendTurn).not.toHaveBeenCalled();
 
-    // Second call: a fresh queued message behind a fresh live turn must still
-    // promote when that turn settles.
     await seedQueuedTurnBehindLiveTurn(harness, {
       liveTurnId: asTurnId("turn-running-reservation-next"),
       messageId: asMessageId("msg-queue-reservation-next"),

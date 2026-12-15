@@ -52,7 +52,6 @@ describe("launch", () => {
     ).toBe(false);
     expect(launch.args.slice(-3)).toEqual([DEVICE, "com.example.shop", "-flag"]);
     expect(launch.env?.SIMCTL_CHILD_UITESTS).toBe("1");
-    // The toolchain pin survives the extra variables.
     expect(launch.env?.DEVELOPER_DIR).toBe("/Applications/Xcode.app/Contents/Developer");
   });
 });

@@ -267,8 +267,6 @@ function fixture(options?: {
     changeDesktop: () => {
       desktopEpoch += 1;
     },
-    // A host restart resets the driver's epoch counter, so the next reply
-    // reports a generation lower than the baseline the backend last sent.
     restartHost: () => {
       desktopEpoch = 0;
     },
@@ -382,7 +380,6 @@ function gatewayFixture(f: ReturnType<typeof fixture>) {
   return { manager, call, list };
 }
 
-// Observes the single "Message" text field every semantic-lane test targets.
 async function observeMessageField(f: ReturnType<typeof fixture>) {
   f.setElements([
     {
@@ -658,7 +655,6 @@ describe("Cua native boundary", () => {
       expect(JSON.parse(part?.type === "text" ? part.text : "{}").windows).toEqual([
         expect.objectContaining({ id: "cua:10:20" }),
       ]);
-      // A cold scoped content check reads the denylist inventory once. Bundle lookup uses the running inventory.
       expect(f.calls.filter(({ name }) => name === "get_accessibility_tree")).toHaveLength(1);
       expect(f.calls.filter(({ name }) => name === "list_apps")).toHaveLength(1);
       expect(f.calls.filter(({ name }) => name === "list_windows")).toHaveLength(1);
@@ -668,7 +664,6 @@ describe("Cua native boundary", () => {
       expect(
         f.calls.some(({ name }) => name === "get_desktop_state" || name === "launch_app"),
       ).toBe(false);
-      // Both spellings must share the exact window's stable refs and diff baseline.
       const address = {
         role: "AXTextField",
         label: "Address",
@@ -1415,7 +1410,6 @@ describe("Cua native boundary", () => {
         code: "unsupported_operation",
       });
     }
-    // An element that reported no action list at all refuses the same way.
     await expect(f.backend.performAction(passive, "open")).rejects.toMatchObject({
       effect: "not-dispatched",
       code: "unsupported_operation",
@@ -1511,7 +1505,6 @@ describe("Cua native boundary", () => {
     // An AX attribute write has no foreground/background delivery split.
     expect(call?.args).not.toHaveProperty("delivery_mode");
 
-    // A structured refusal is the driver's proof nothing was written.
     f.onTool("select_text", () => ({
       isError: true,
       structuredContent: { effect: "refused", code: "attribute_not_settable" },
@@ -1567,7 +1560,6 @@ describe("Cua native boundary", () => {
       window_id: 20,
       element_token: "message-token",
       semantic_only: true,
-      // Overrides the driver's 30ms-per-character default pacing.
       delay_ms: 0,
     });
     expect(f.calls.find((call) => call.name === "type_text")?.args).not.toHaveProperty(
@@ -1575,8 +1567,6 @@ describe("Cua native boundary", () => {
     );
 
     await f.backend.typeText("keyboard", "cua:10:20");
-    // No element: the driver's atomic focused-field insertion runs first, so
-    // key events are not forced.
     const focusedFieldCall = f.calls.filter((call) => call.name === "type_text")[1]?.args;
     expect(focusedFieldCall).toMatchObject({ text: "keyboard", delay_ms: 10 });
     expect(focusedFieldCall).not.toHaveProperty("force_synthetic");
@@ -1886,7 +1876,6 @@ describe("Cua native boundary", () => {
     const target = await observeMessageField(f);
     await expect(f.backend.setValue(target, "beta")).resolves.toBeDefined();
     expect(f.calls.some((c) => c.name === "set_value")).toBe(true);
-    // The driver still sees the element-addressed semantic write shape.
     expect(f.calls.find((c) => c.name === "set_value")?.args).toMatchObject({
       element_token: "message-token",
       pid: 10,
@@ -2359,7 +2348,6 @@ describe("Cua native boundary", () => {
   });
 
   it("keeps re-probing until a delayed grant lands", async () => {
-    // The test's 10 ms ticks must stay shorter than the re-probe delay.
     const f = fixture({ permissionReprobeDelayMs: 100 });
     f.denyPermissions();
     const gates: Array<() => void> = [];
@@ -2373,8 +2361,6 @@ describe("Cua native boundary", () => {
     arm();
     const pending = f.backend.availability();
     await tick();
-    // Initial check reads missing; probe one reads missing too; the grant only
-    // exists by probe two — matching the multi-second transient seen live.
     gates.shift()!();
     await tick();
     arm();
@@ -2398,7 +2384,6 @@ describe("Cua native boundary", () => {
       status: "connected",
       captureAvailable: true,
     });
-    // Readiness recovery does not itself capture the screen to prove pixels.
     expect(f.calls.filter((call) => call.name === "get_desktop_state")).toHaveLength(1);
   });
   it("marks scoped model state reads and never marks a pane still as a model observation", async () => {
@@ -2425,8 +2410,6 @@ describe("Cua native boundary", () => {
           .filter((call) => call.name === "get_window_state")
           .map((call) => call.modelObservation),
       ).toEqual([true, false]);
-      // The unscoped read is the model's overview — and the only desktop
-      // capture in the whole sequence.
       expect(
         f.calls
           .filter((call) => call.name === "get_desktop_state")
@@ -2477,7 +2460,6 @@ describe("Cua native boundary", () => {
     // The reset counter was adopted as the new baseline: the next call
     // proceeds instead of wedging on stale_desktop_epoch forever.
     await expect(f.backend.checkInputReady("cua:10:20")).resolves.toBeUndefined();
-    // A read straddling a restart fails the same way, as not-dispatched.
     f.changeDesktop();
     await f.backend.checkInputReady("cua:10:20");
     f.restartHost();
@@ -2826,7 +2808,6 @@ describe("Cua native boundary", () => {
       code: "ax_action_refused",
     });
     f.onTool("click", () => ({ structuredContent: { effect: "unverifiable" } }));
-    // Nothing was sent, so a corrected target may use the same observation.
     await expect(f.backend.click({ x: -270, y: 30 }, "cua:10:20")).resolves.toMatchObject({
       effect: "dispatched-unknown",
     });
@@ -3128,8 +3109,6 @@ describe("Cua native boundary", () => {
   });
   it("verifies a moved window through an independent list_windows readback", async () => {
     const f = fixture();
-    // The driver claims the move landed — but Synara only reports verified
-    // once its own list_windows re-read shows the requested frame.
     f.onTool("set_window_frame", (args) => {
       f.setBounds({
         x: Number(args.x),
@@ -3260,13 +3239,9 @@ describe("Cua native boundary", () => {
       },
     );
     const call = f.calls.find((entry) => entry.name === "invoke_menu");
-    // The driver's windowless contract: pid and path, and no window_id to
-    // misread as an exact-window request.
     expect(call?.args).toEqual({ pid: 44, path: ["File", "New Window"] });
-    // No window took part, so the result must not fabricate one.
     const result = await f.backend.invokeMenu!({ pid: 44 }, ["File", "New Window"]);
     expect(result).not.toHaveProperty("windowId");
-    // The pid form fails closed on a malformed pid before any dispatch.
     await expect(f.backend.invokeMenu!({ pid: 0 }, ["File"])).rejects.toMatchObject({
       code: "invalid_arguments",
     });
@@ -3350,7 +3325,6 @@ describe("Cua native boundary", () => {
       windowId: "cua:10:20",
       bytesBase64: "/9j/4AAQ",
     });
-    // scale_factor 2 in the fixture: window-local points become screenshot px.
     expect(f.calls.find((call) => call.name === "zoom")?.args).toEqual({
       pid: 10,
       window_id: 20,
@@ -3410,7 +3384,6 @@ describe("Cua native boundary", () => {
       hidden: true,
     });
     f.calls.length = 0;
-    // Absent or false is the ordinary background launch — no flag on the wire.
     await f.backend.launchApp("TextEdit", [], { hidden: false });
     expect(f.calls.find((call) => call.name === "launch_app")?.args).toEqual({
       name: "TextEdit",
@@ -3441,7 +3414,6 @@ describe("Cua native boundary", () => {
       window_id: 20,
       minimized: true,
     });
-    // The same bare confirmed claim without the readback row is not evidence.
     f.onTool("set_window_minimized", () => ({
       structuredContent: { effect: "confirmed", route: "ax_window_minimized" },
     }));
@@ -3554,8 +3526,6 @@ describe("Cua native boundary", () => {
       ],
       truncated: false,
     });
-    // The driver call is argument-free: window scoping is Synara-side, to the
-    // app that owns the exact window resolved through list_windows.
     await expect(f.backend.getAccessibilityTree!("cua:10:20")).resolves.toEqual({
       apps: [{ pid: 10, name: "TextEdit", bundleId: "com.apple.TextEdit" }],
       windows: [
@@ -3606,7 +3576,6 @@ describe("Cua native boundary", () => {
       effect: "not-dispatched",
       code: "invalid_response",
     });
-    // A scoped read for a dead window refuses before the driver is asked.
     f.onTool("get_accessibility_tree", () => ({
       structuredContent: { apps: [], windows: [] },
     }));
@@ -3625,7 +3594,6 @@ describe("Cua native boundary", () => {
       y: 60,
       capturedAt: expect.any(String),
     });
-    // The fixture window spans x -300..-100, y 20..120: (-200, 60) is inside.
     await expect(f.backend.getCursorPosition!("cua:10:20")).resolves.toMatchObject({
       x: -200,
       y: 60,
@@ -3725,7 +3693,6 @@ describe("Cua native boundary", () => {
     ]);
     const windows = await f.backend.listWindows();
     const byId = new Map(windows.map((w) => [w.id, w]));
-    // Minimized: off the screen list but still claimed by its Space.
     expect(byId.get("cua:10:21")).toMatchObject({
       minimized: true,
       visible: false,
@@ -4419,10 +4386,8 @@ describe("Cua hardening", () => {
       captureAvailable: false,
     });
     expect(f.backend.health().consecutiveFailures).toBeGreaterThan(0);
-    // Inputs keep working: health never gates dispatch.
     f.captureWindow(20);
     await expect(f.backend.typeText("abc", "cua:10:20")).resolves.toBeDefined();
-    // The next refresh re-reads the grants and heals.
     expect(await f.backend.availability()).toMatchObject({ kind: "available" });
     expect(f.backend.health()).toMatchObject({
       status: "connected",
@@ -4454,7 +4419,6 @@ describe("Cua hardening", () => {
       captureAvailable: true,
       consecutiveFailures: 0,
     });
-    // The same failure on a read that asked for pixels still flips health.
     await expect(
       f.backend.getState({
         windowId: "cua:10:20",
@@ -4490,7 +4454,6 @@ describe("Cua hardening", () => {
     expect(Schema.decodeUnknownSync(ComputerState)(state)).toMatchObject({
       previewNote: state.previewNote,
     });
-    // Input is unaffected: targeting data survived the preview failure.
     await expect(f.backend.typeText("abc", "cua:10:20")).resolves.toBeDefined();
     await f.backend.dispose();
   });
@@ -4536,7 +4499,6 @@ describe("Cua hardening", () => {
   });
   it("degrades blind on a mid-task Screen Recording revoke without replaying input", async () => {
     const f = fixture();
-    // Grounded and driving before the revoke lands.
     await f.backend.captureScreenshot({
       kind: "window",
       windowId: "cua:10:20",
@@ -4544,13 +4506,11 @@ describe("Cua hardening", () => {
     await expect(f.backend.click({ x: -275, y: 30 }, "cua:10:20")).resolves.toBeDefined();
     const clicks = f.calls.filter((call) => call.name === "click").length;
 
-    // The revoke lands mid-task: the probe reports the grant missing...
     f.denyScreenRecording();
     expect(await f.backend.availability()).toMatchObject({
       kind: "permission-required",
       missing: ["screenRecording"],
     });
-    // ...perception goes blind but stays available: no pixels, no throw, tree intact...
     const blind = await f.backend.getState({ includeScreenshot: true });
     expect(blind.screenshot).toBeUndefined();
     await expect(
@@ -4565,7 +4525,6 @@ describe("Cua hardening", () => {
   });
   it("requires a fresh granted observation to recover from a failed capture", async () => {
     const f = fixture();
-    // A capture that fails native-side flips health while dispatching zero input...
     f.failOverview();
     await expect(f.backend.getState({ includeScreenshot: true })).rejects.toThrow();
     expect(f.backend.health()).toMatchObject({
@@ -4574,7 +4533,6 @@ describe("Cua hardening", () => {
     });
     const overviews = f.calls.filter((call) => call.name === "get_desktop_state").length;
     expect(f.calls.some((call) => call.name === "click" || isTyping(call.name))).toBe(false);
-    // ...inputs keep working through the outage...
     await expect(f.backend.typeText("abc", "cua:10:20")).resolves.toBeDefined();
     // ...and a latched heal is not enough: only a fresh successful observation
     // recovers, so a still-failing capture flips health right back.
@@ -4603,7 +4561,6 @@ describe("Cua hardening", () => {
       effect: "dispatched-unknown",
     });
     expect(f.calls.filter((call) => isTyping(call.name))).toHaveLength(1);
-    // Uncertain delivery may have moved the window: re-observe first.
     await expect(f.backend.click({ x: -275, y: 30 }, "cua:10:20")).rejects.toMatchObject({
       code: "stale_geometry",
     });
@@ -4616,7 +4573,6 @@ describe("Cua hardening", () => {
     await expect(f.backend.typeText("abc", "cua:10:20")).rejects.toMatchObject({
       effect: "not-dispatched",
     });
-    // A clean refusal dispatched nothing, so the grounding still stands.
     await expect(f.backend.click({ x: -275, y: 30 }, "cua:10:20")).resolves.toBeDefined();
     await f.backend.dispose();
   });
@@ -4842,8 +4798,6 @@ describe("Cua workstream-C speed flags", () => {
   it.each([false, true])(
     "sends explicit include_screenshot:%s on get_state so the driver default never decides",
     async (includeScreenshot) => {
-      // The driver treats an absent include_screenshot as true, so the
-      // no-capture contract has to be pinned explicitly on the wire.
       const f = fixture();
       const state = await f.backend.getState({
         windowId: "cua:10:20",
@@ -4889,8 +4843,6 @@ describe("Cua workstream-C speed flags", () => {
 
     const floored = fixture({ stillIntervalMs: 5 });
     await floored.backend.attachStream(() => undefined);
-    // MIN_STILL_INTERVAL_MS keeps an aggressive value from queueing captures
-    // faster than one encode can finish.
     expect(intervals.mock.calls.some((call) => call[1] === 100)).toBe(true);
     await floored.backend.dispose();
   });

@@ -69,7 +69,6 @@ function makeLatestTurn(state: "running" | "completed"): ReadModelThread["latest
   };
 }
 
-// A thread the parent created with synara_create_thread(s) that has finished a turn.
 function makeCreatedThread(
   id: string,
   overrides: Partial<ReadModelThread> = {},
@@ -152,8 +151,6 @@ describe("decider thread archive cascade", () => {
 
     const events = result as Omit<OrchestrationEvent, "sequence">[];
     expect(events.every((event) => event.type === "thread.archived")).toBe(true);
-    // Descendants first; the commanded thread comes last so the command receipt
-    // records it as the aggregate.
     expect(eventThreadIds(result)).toEqual([
       CHILD_THREAD_ID,
       GRANDCHILD_THREAD_ID,
@@ -244,7 +241,6 @@ describe("decider thread archive cascade", () => {
 
       const events = result as Omit<OrchestrationEvent, "sequence">[];
       expect(events.every((event) => event.type === "thread.archived")).toBe(true);
-      // One instant for the whole family: restore matches on it.
       expect(
         new Set(events.map((event) => (event.payload as { archivedAt: string }).archivedAt)).size,
       ).toBe(1);
@@ -291,7 +287,6 @@ describe("decider thread archive cascade", () => {
           }),
           makeCreatedThread("created-archived", { archivedAt: EARLIER }),
           makeCreatedThread("created-deleted", { deletedAt: EARLIER }),
-          // Reached only through the pinned child, so it stays with it.
           makeCreatedThread("created-under-pinned", {}, ThreadId.makeUnsafe("created-pinned")),
         ],
         true,
@@ -316,14 +311,12 @@ describe("decider thread archive cascade", () => {
               { archivedAt: NOW },
               ThreadId.makeUnsafe("created-with-parent"),
             ),
-            // Archived on its own before the parent: the user put it away.
             makeCreatedThread("created-earlier", { archivedAt: EARLIER }),
             makeCreatedThread(
               "created-under-earlier",
               { archivedAt: NOW },
               ThreadId.makeUnsafe("created-earlier"),
             ),
-            // Left out of the archive (busy at the time) and still active.
             makeCreatedThread("created-active"),
           ]),
         }),

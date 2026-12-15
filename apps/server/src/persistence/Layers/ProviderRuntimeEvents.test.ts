@@ -370,7 +370,6 @@ it.effect(
       assert.isAbove(deleted, 0);
       assert.isAtMost(deleted, 1024);
       assert.isAbove(remaining[0]!.count, 0);
-      // Use the already-owned maintenance cadence; no private busy drain loop.
       yield* repository.pruneSettledOpenTurns;
       const settled =
         yield* sql`SELECT sequence FROM provider_runtime_events WHERE event_type = 'turn.completed'`;
@@ -487,7 +486,6 @@ layer("ProviderRuntimeEventRepository", (it) => {
         ["runtime-event-1"],
       );
 
-      // Incremental turn readers must not replay the already-checked prefix.
       assert.deepStrictEqual(
         (yield* repository.readThreadEvents({
           threadId: "thread-runtime-journal",
@@ -691,11 +689,9 @@ layer("ProviderRuntimeEventRepository", (it) => {
       );
       assert.strictEqual(yield* readOpenTurnReplayCount(orphanThreadId), 1);
 
-      // No projection thread row at all (hard-purged): the open turn is dead.
       yield* repository.pruneSettledOpenTurns;
       assert.strictEqual(yield* readOpenTurnReplayCount(orphanThreadId), 0);
 
-      // Re-open the turn under a live thread: the replay row must survive.
       const reopened = yield* repository.append({
         ...runtimeEvent("runtime-event-orphaned-turn-2", "live replay"),
         threadId: orphanThreadId,
@@ -1035,8 +1031,6 @@ layer("ProviderRuntimeEventRepository", (it) => {
   );
 });
 
-// Fresh (isolated in-memory) database: retention behaviour is asserted through
-// exact row counts, which only hold when no other test shares the journal.
 const retentionLayer = it.layer(
   Layer.fresh(ProviderRuntimeEventRepositoryLive.pipe(Layer.provideMerge(SqlitePersistenceMemory))),
 );
@@ -1098,14 +1092,10 @@ retentionLayer("ProviderRuntimeEventRepository retention", (it) => {
       assert.strictEqual(yield* replayable, openTurnEvents);
       assert.strictEqual(yield* journalSize, openTurnEvents);
 
-      // The terminal event settles the turn and forces a scan, leaving exactly
-      // the bounded diagnostic tail behind.
       yield* acceptEvent(terminalEvent("a"));
       assert.strictEqual(yield* replayable, 0);
       assert.strictEqual(yield* journalSize, PROVIDER_RUNTIME_EVENT_RETAIN_ACCEPTED);
 
-      // A shorter follow-up turn stays below the scan interval: no scan runs,
-      // which is exactly the quadratic-delete behaviour this throttle removes.
       const followUpEvents = 300;
       for (let index = 0; index < followUpEvents; index += 1) {
         yield* acceptEvent(deltaEvent("b", index));
@@ -1116,7 +1106,6 @@ retentionLayer("ProviderRuntimeEventRepository retention", (it) => {
         PROVIDER_RUNTIME_EVENT_RETAIN_ACCEPTED + followUpEvents,
       );
 
-      // Settling the follow-up turn releases the deferred backlog immediately.
       yield* acceptEvent(terminalEvent("b"));
       assert.strictEqual(yield* replayable, 0);
       assert.strictEqual(yield* journalSize, PROVIDER_RUNTIME_EVENT_RETAIN_ACCEPTED);
@@ -1140,7 +1129,6 @@ retentionLayer("ProviderRuntimeEventRepository retention", (it) => {
       );
       const cursorBefore = yield* repository.getConsumerCursor(PROVIDER_RUNTIME_INGESTION_CONSUMER);
 
-      // One page: a turn that settles inside it, then an open follow-up turn.
       const settledEvents = 40;
       const openEvents = 25;
       let last = cursorBefore;
@@ -1192,7 +1180,6 @@ retentionLayer("ProviderRuntimeEventRepository retention", (it) => {
       assert.isAtMost(sizeAfterAck, PROVIDER_RUNTIME_EVENT_RETAIN_ACCEPTED + openEvents);
       assert.isBelow(sizeAfterAck, sizeBeforeAck);
 
-      // Idempotent once the cursor is already there.
       assert.isTrue(
         yield* repository.advanceConsumerCursorThrough({
           consumerName: PROVIDER_RUNTIME_INGESTION_CONSUMER,
@@ -1297,7 +1284,6 @@ const captureSweepLowerBounds = (bounds: number[]) =>
   Effect.provideService(Statement.CurrentTransformer, (statement) =>
     Effect.sync(() => {
       const [query, params] = statement.compile();
-      // The ingestion sweep's first bound is its exclusive lower sequence.
       if (/DELETE FROM provider_runtime_events AS event\s+WHERE event\.sequence >/.test(query)) {
         bounds.push(Number(params[0]));
       }
@@ -1337,7 +1323,6 @@ it.effect("does not rescan a still-open turn's accepted rows on the next retenti
       SELECT COUNT(*) AS retained FROM provider_runtime_events`;
     assert.strictEqual(retainedRow?.retained, interval * 3);
 
-    // Settling the turn sweeps from the start and releases its whole backlog.
     const terminal = yield* repository.append({
       ...runtimeEvent("open-turn-sweep-terminal", ""),
       type: "turn.completed",
@@ -1391,7 +1376,6 @@ it.effect("rescans rows a checkpoint ACK or open-turn pruning may have released"
     assert.isTrue(yield* ackIngestion(through));
     through = yield* appendWarnings(interval * 2, interval);
     assert.isTrue(yield* ackIngestion(through));
-    // The terminal is still protected and already below the remembered floor.
     assert.isAbove(bounds.at(-1)!, terminal.sequence);
     const terminalRows = () =>
       sql`SELECT sequence FROM provider_runtime_events WHERE sequence = ${terminal.sequence}`;
@@ -1411,7 +1395,6 @@ it.effect("rescans rows a checkpoint ACK or open-turn pruning may have released"
     assert.strictEqual(bounds.at(-1), 0);
     assert.lengthOf(yield* terminalRows(), 0);
 
-    // Out-of-band open-turn pruning also resets the floor.
     through = yield* appendWarnings(interval * 4, interval);
     assert.isTrue(yield* ackIngestion(through));
     assert.isAbove(bounds.at(-1)!, 0);

@@ -1,7 +1,3 @@
-// FILE: 120_ProfileStatsDeletedProviderInstances.test.ts
-// Purpose: Verifies archived usage retains an instance id after upgrade.
-// Layer: Persistence migration test.
-
 import { assert, it } from "@effect/vitest";
 import { Effect, Layer } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";

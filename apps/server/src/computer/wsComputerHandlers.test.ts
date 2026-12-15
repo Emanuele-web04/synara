@@ -78,12 +78,10 @@ describe("computer WebSocket handlers", () => {
             : handlers[COMPUTER_WS_METHODS.inputKey]({ key: "enter" });
       const fiber = Effect.runFork(request);
       try {
-        // Let the RPC enter the manager while the first transaction owns the queue.
         await new Promise<void>((resolve) => setImmediate(resolve));
         await Effect.runPromise(Fiber.interrupt(fiber));
         held.resolve();
         await blocking;
-        // A subsequent admitted operation proves the cancelled queue entry drained.
         await manager.withAgentActivity("observer", async () => undefined);
         expect(backend.callsFor("click")).toHaveLength(0);
         expect(backend.callsFor("scroll")).toHaveLength(0);
@@ -170,7 +168,6 @@ describe("computer WebSocket handlers", () => {
     );
 
     expect(result.action).toBe("computer_select_text");
-    // The fake's read-back is the selected substring of the Display value "0".
     expect(result.value).toBe("0");
     const calls = backend.callsFor("selectText");
     expect(calls).toHaveLength(1);
@@ -225,7 +222,6 @@ describe("computer WebSocket handlers", () => {
     await Effect.runPromise(
       handlers[COMPUTER_WS_METHODS.inputKey]({ key: "c", modifiers: ["ctrl", "shift"] }),
     );
-    // A duplicated modifier must not be pressed and released twice.
     await Effect.runPromise(
       handlers[COMPUTER_WS_METHODS.inputKey]({ key: "t", modifiers: ["alt", "alt"] }),
     );

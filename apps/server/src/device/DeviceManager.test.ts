@@ -53,7 +53,6 @@ type ThreadDeviceSnapshot = Awaited<ReturnType<DeviceManager["getThreadState"]>>
  * settles a few turns later. Polling the published state observes that without
  * reaching into the manager's internals.
  */
-/** The stream is brought up after `attach` resolves, so wait for the swap. */
 async function waitForStream(
   backend: FakeDeviceBackend,
   udid: string,
@@ -91,7 +90,6 @@ async function waitForThreadState(
   throw new Error(`Thread ${threadId} never reached the expected device state`);
 }
 
-/** Settle whatever the background attach is doing before asserting on it. */
 async function settleAttach(manager: DeviceManager, threadId: string): Promise<void> {
   await waitForThreadState(manager, threadId, (state) => state.attachPhase == null);
 }
@@ -188,9 +186,6 @@ describe("DeviceManager discovery before the helper exists", () => {
 
     const result = await manager.list({ includeShutdown: true });
 
-    // The helper is only built on first attach, and attaching needs a udid from
-    // this list. Returning nothing here made that unreachable on a fresh
-    // machine: empty picker, so no attach, so no helper, forever.
     expect(result.devices.map((device) => device.udid)).toContain(DEVICE_A);
     expect(result.availability).toEqual(setupRequired);
   });
@@ -201,7 +196,6 @@ describe("DeviceManager discovery before the helper exists", () => {
     });
     const { manager } = makeManager(backend);
 
-    // The one case where discovery genuinely cannot run.
     const result = await manager.list({ includeShutdown: true });
     expect(result.devices).toEqual([]);
     expect(result.availability).toEqual({ kind: "unsupported-platform", platform: "linux" });
@@ -234,8 +228,6 @@ describe("DeviceManager keyframe resync", () => {
 
     await manager.requestKeyframe(DEVICE_A);
 
-    // A fresh compression session is the only way to force an IDR: the helper
-    // has no "keyframe now" call and the natural interval is seconds away.
     expect(backend.callsOfKind("detachStream")).toHaveLength(1);
     expect(backend.callsOfKind("attachStream")).toHaveLength(2);
     expect(backend.hasStream(DEVICE_A)).toBe(true);
@@ -798,7 +790,6 @@ describe("DeviceManager device switching", () => {
 
     await manager.attach(THREAD_A, DEVICE_B);
 
-    // The user started this one; it outlives the session either way.
     expect(backend.callsOfKind("shutdown")).toHaveLength(0);
   });
 
@@ -870,7 +861,6 @@ describe("DeviceManager device switching", () => {
 
   it("frees the slot for the next boot rather than refusing it", async () => {
     const { backend, manager } = makeManager();
-    // At the cap, with every slot held by this one thread's history.
     await manager.boot(DEVICE_A);
     await manager.attach(THREAD_A, DEVICE_A);
     await manager.boot(DEVICE_B);
@@ -888,7 +878,6 @@ describe("DeviceManager device switching", () => {
 });
 
 describe("surviving a crash", () => {
-  /** An in-memory stand-in for the on-disk record. */
   const makeStore = () => {
     let saved: { pid: number; udids: readonly string[] } | null = null;
     return {
@@ -958,7 +947,6 @@ describe("surviving a crash", () => {
   });
 
   it("leaves the devices of a server that is still running", async () => {
-    // Two Synara processes can overlap; the record belongs to the live one.
     const owner = makeStore();
     const { backend, manager } = makeManager(new FakeDeviceBackend(), {
       bootOwnership: owner.store,
@@ -1014,7 +1002,6 @@ describe("DeviceManager lifecycle and agent activity", () => {
       true,
     );
 
-    // An explicit read still discovers fresh state.
     await manager.getThreadState(THREAD_A);
     expect(availability).toHaveBeenCalledTimes(1);
   });
@@ -1301,7 +1288,6 @@ describe("DeviceManager scrolling to an element", () => {
     const centre = match.node.frame.y + match.node.frame.height / 2;
     expect(centre).toBeGreaterThan(852 * 0.12);
     expect(centre).toBeLessThan(852 * 0.88);
-    // Several swipes were needed, and each was followed by a fresh read.
     const swipes = backend.callsOfKind("swipe").length;
     expect(swipes).toBeGreaterThan(1);
     expect(backend.callsOfKind("describeUi").length).toBe(swipes + 1);
@@ -1329,8 +1315,6 @@ describe("DeviceManager scrolling to an element", () => {
 
   it("stops when the list stops moving instead of burning the budget", async () => {
     const backend = new FakeDeviceBackend();
-    // A screen that ignores scrolling entirely: the target stays put however
-    // often it is swiped, which is what a list at its end looks like.
     backend.describeUi = (udid: string) =>
       Promise.resolve({
         udid,
@@ -1361,7 +1345,6 @@ describe("DeviceManager scrolling to an element", () => {
     await expect(manager.scrollToElement(DEVICE_A, { label: "Unreachable" })).rejects.toThrow(
       /appears to be at its end/,
     );
-    // Two swipes: one that could have moved it, one that proves it did not.
     expect(backend.callsOfKind("swipe")).toHaveLength(2);
   });
 
@@ -1371,7 +1354,6 @@ describe("DeviceManager scrolling to an element", () => {
 
     const match = await manager.tapElement(DEVICE_A, { label: "Deep Row" });
 
-    // The tap is the last thing that happens, at the post-scroll point.
     expect(backend.calls.at(-1)).toEqual({
       kind: "tap",
       udid: DEVICE_A,
@@ -1393,7 +1375,6 @@ describe("DeviceManager scrolling through a virtualized list", () => {
       .catch((cause: Error) => cause);
 
     expect(error?.message).toMatch(/No element labelled/);
-    // Naming the labels it did see is what turns a dead end into a next step.
     expect(error?.message).toMatch(/Fake Toggle|Continue|Deep Row/);
   });
 });

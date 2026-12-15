@@ -22,7 +22,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { applyDesignLayerEdits, serializeDesignLayers } from "@synara/shared/designCanvasLayers";
 import { canvasPageList } from "@synara/shared/designCanvasPages";
 
-// Pass-through spies: tests below count what a commit writes to disk.
 vi.mock("./atomicWrite", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./atomicWrite")>();
   return {
@@ -40,7 +39,6 @@ import { putDesignFrame } from "./designCanvasFrames";
 type Store = ReturnType<typeof makeCanvasLibraryStore>;
 
 const directories: string[] = [];
-// These tests exercise the library itself: the development opt-in stands in for Synara Pro.
 beforeEach(() => {
   vi.stubEnv(DESIGN_CANVAS_OPT_IN_ENV, "1");
 });
@@ -202,7 +200,6 @@ describe("works and persistence", () => {
       frameCount: 1,
       preview: { width: 400, height: 600, style: "" },
     });
-    // Previews carry the layer model; the web renders them through the sanitized renderer.
     expect(serializeDesignLayers(listed.works[0]!.preview!.layers, false)).toContain(
       '<h1 style="color:green">Hello</h1>',
     );
@@ -420,7 +417,6 @@ describe("works and persistence", () => {
     await expect(store.putAssets("work", [{ ...asset, data: "AAAAAA==" }])).rejects.toThrow(
       "Asset ID already exists",
     );
-    // A second work with the same bytes shares the file; a duplicate copies no bytes.
     await store.create({ id: "other", title: "Other" });
     await store.putAssets("other", [upload("again", bytes)]);
     await store.duplicate({ workId: "work", id: "copy", title: "Copy" });
@@ -457,7 +453,6 @@ describe("works and persistence", () => {
     await mkdir(path.dirname(fileFor(directory, "legacy")), { recursive: true });
     await writeFile(fileFor(directory, "legacy"), JSON.stringify(legacy));
 
-    // Reading upgrades in memory only: version 3 metadata, bytes still served from the file.
     const { store } = await reopen(directory);
     expect((await store.list()).works.map((work) => work.id)).toEqual(["legacy"]);
     const read = await store.get("legacy");
@@ -480,7 +475,6 @@ describe("works and persistence", () => {
       2,
     );
 
-    // The next change moves the bytes into their file and writes version 3.
     await reopened.store.layout({
       workId: "legacy",
       pageId: "page-main",
@@ -499,7 +493,6 @@ describe("works and persistence", () => {
   });
 });
 
-/** One page list change on the work every test here calls "work". */
 const pages = (store: Store, operation: CanvasPageChangeInput["operation"]) =>
   store.changePages({ workId: "work", operation });
 
@@ -540,9 +533,7 @@ describe("page list: dividers, icons and the cover frame", () => {
     expect(events.every((event) => event.scope === "work" && event.workId === "work")).toBe(true);
     unsubscribe();
 
-    // A new page goes last, under a trailing divider (it starts a new group).
     await pages(store, { type: "create", id: "three", title: "Three" });
-    // Pages and dividers move together through one list.
     await pages(store, { type: "move", id: "d2", beforeId: "page-main" });
     await pages(store, { type: "move", id: "two", beforeId: null });
     work = await store.get("work");
@@ -553,10 +544,8 @@ describe("page list: dividers, icons and the cover frame", () => {
     await expect(pages(store, { type: "move", id: "d1", beforeId: "gone" })).rejects.toThrow(
       "Destination page not found",
     );
-    // Deleting the page under a divider keeps the divider above the page that follows.
     await pages(store, { type: "delete", id: "three" });
     expect(listOf(await store.get("work"))).toEqual(["—d2", "page-main", "—d1", "two"]);
-    // Dividers are not pages: no page operation reaches them, and they leave by their own.
     await expect(pages(store, { type: "rename", id: "d1", title: "X" })).rejects.toThrow(
       "page not found",
     );
@@ -572,7 +561,6 @@ describe("page list: dividers, icons and the cover frame", () => {
     expect(listOf(await store.get("work"))).toEqual(["—d2", "page-main", "two"]);
     await pages(store, { type: "delete_divider", id: "d2" });
     const persisted = JSON.parse(await readFile(fileFor(directory, "work"), "utf8"));
-    // With none left the field is gone, as in a file written before dividers existed.
     expect(persisted).not.toHaveProperty("dividers");
     for (let index = 0; index < 32; index++)
       await pages(store, { type: "add_divider", id: `many${index}`, beforeId: null });
@@ -608,7 +596,6 @@ describe("page list: dividers, icons and the cover frame", () => {
   it("sets and clears a page's canvas colour; files written without one load unchanged", async () => {
     const { store, directory } = await setup();
     await store.create({ id: "work", title: "Work" });
-    // A file from before page colours: no `color` anywhere, and it reads back without one.
     const before = await readFile(fileFor(directory, "work"), "utf8");
     expect(before).not.toContain('"color"');
     const fresh = await reopen(directory);
@@ -643,7 +630,6 @@ describe("page list: dividers, icons and the cover frame", () => {
     const preview = async () => (await store.list()).works[0]!.preview!;
     const tall = { width: 400, height: 600 };
     expect(await preview()).toMatchObject(tall);
-    // Different sizes tell the frames apart in the summary.
     await store.layout({
       workId: "work",
       pageId: "two",
@@ -666,12 +652,10 @@ describe("page list: dividers, icons and the cover frame", () => {
       store.update({ id: "work", cover: { pageId: "missing", frameId: "first" } }),
     ).rejects.toThrow("page not found");
 
-    // The copy's cover follows its new page IDs.
     const copy = await store.duplicate({ workId: "work", id: "copy", title: "Copy" });
     expect(copy.cover).toEqual({ pageId: copy.pages[1]!.id, frameId: "elsewhere" });
     expect(copy.pages[1]!.id).not.toBe("two");
 
-    // A deleted cover frame falls back to the first frame; undoing the delete brings it back.
     const removed = frameOf(await store.get("work"), "elsewhere", "two");
     await store.layout({
       workId: "work",
@@ -688,7 +672,6 @@ describe("page list: dividers, icons and the cover frame", () => {
     });
     expect((await preview()).width).toBe(321);
 
-    // Clearing goes back to the first frame; deleting the cover's page drops the cover.
     await store.update({ id: "work", cover: null });
     expect(await store.get("work")).not.toHaveProperty("cover");
     expect(await preview()).toMatchObject(tall);
@@ -729,7 +712,6 @@ describe("page list: dividers, icons and the cover frame", () => {
     });
     const listed = (await store.list()).works[0]!;
     expect(listed.previewAssets?.map((asset) => asset.id).toSorted()).toEqual(["hero", "inter"]);
-    // A work whose thumbnail uses no assets lists none.
     await store.create({ id: "plain", title: "Plain" });
     await store.putFrame({ workId: "plain", pageId: "page-main", frame: frameInput("card") });
     expect((await store.list()).works.find((work) => work.id === "plain")).not.toHaveProperty(
@@ -741,7 +723,6 @@ describe("page list: dividers, icons and the cover frame", () => {
     const { store, directory } = await setup();
     await workWithFrames(store, "home");
     const before = JSON.parse(await readFile(fileFor(directory, "work"), "utf8"));
-    // A file from before this change: no dividers, icons or cover anywhere.
     expect(before).not.toHaveProperty("dividers");
     expect(before).not.toHaveProperty("cover");
     expect(before.pages[0]).not.toHaveProperty("icon");
@@ -755,7 +736,6 @@ describe("page list: dividers, icons and the cover frame", () => {
     await writeFile(fileFor(directory, "work"), JSON.stringify(before));
     const again = await reopen(directory);
     expect(listOf(await again.store.get("work"))).toEqual(["page-main", "—stale"]);
-    // A divider that reuses a page ID makes the work unreadable, like any duplicate ID.
     before.dividers = [{ id: "page-main", beforePageId: null }];
     await writeFile(fileFor(directory, "work"), JSON.stringify(before));
     await expect((await reopen(directory)).store.get("work")).rejects.toThrow("Duplicate");
@@ -1229,7 +1209,6 @@ describe("comments", () => {
     await expect(
       change(store, { type: "reply", threadId: "full", messageId: "m50", text: "One more" }),
     ).rejects.toThrow("reply limit");
-    // An idempotent retry of an existing message is still accepted at the limit.
     await change(store, { type: "reply", threadId: "full", messageId: "m49", text: "Comment" });
     await change(store, { type: "delete", threadId: "t0" });
     expect(pageOf(await change(store, create)).comments).toHaveLength(200);
@@ -1372,7 +1351,6 @@ describe("agent turns and events", () => {
     });
     await entered.promise;
     const restoring = store.restoreTurn({ workId: "work", ...caller });
-    // Allow a history read performed outside the write queue to observe the paused write.
     await new Promise((resolve) => setTimeout(resolve, 20));
     release.resolve();
     await writing;
@@ -1430,7 +1408,6 @@ describe("agent turns and events", () => {
       caller,
     );
     await comment("on-fresh", "fresh");
-    // A user edit after the turn records nothing in the agent's history.
     await store.layout({
       workId: "work",
       pageId: "page-main",
@@ -1553,7 +1530,6 @@ describe("single-layer updates", () => {
     });
     unsubscribe();
 
-    // One document write, a few KiB, and nothing in the asset store.
     const { calls } = vi.mocked(writeFileStringAtomically).mock;
     const writes = calls.map(([input]) => input);
     expect(writes.map((input) => input.filePath)).toEqual([fileFor(directory, "work")]);
@@ -1650,7 +1626,6 @@ describe("single-layer updates", () => {
     expect(event.delta!.lastLayerEdit).toEqual(edited.frame.lastLayerEdit);
     // Clients never parse HTML: the inserted section arrives as layers.
     expect(JSON.stringify(event.delta)).not.toContain("<section");
-    // Layers no edit touched keep their identity for keyed renderers.
     const untouched = before.layers.nodes.find(
       (node) => node.type === "text" && node.text === "Hello",
     );
@@ -1747,7 +1722,6 @@ describe("agent layer operations", () => {
       text: "Hello",
     });
     expect(after.lastLayerEdit?.duplicates).toEqual(result.duplicates);
-    // A retry of the same mutation answers with the same copies.
     expect((await edit(store, "copies", operations)).duplicates).toEqual(result.duplicates);
     await expect(
       edit(store, "into-void", [
@@ -1821,12 +1795,10 @@ describe("agent layer operations", () => {
         styles: { "background-image": "image-set('a.png' 1x)" },
       },
     ];
-    // The editor's rule: the batch is refused, with the plain message its toast shows.
     const strict = edit(store, "strict", operations, {});
     await expect(strict).rejects.toThrow(/^Unsupported CSS: color loads an external resource/);
     const result = await edit(store, "agent", operations);
     const stored = (id: string) => result.frame.layers.nodes.find((node) => node.id === id);
-    // The heading keeps the color it had; nothing rejected is ever stored.
     expect(stored(heading.id)).toMatchObject({
       attributes: { style: "color:green;font-size:32px" },
     });

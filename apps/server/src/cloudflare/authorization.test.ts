@@ -243,14 +243,12 @@ describe("remote authorization lease", () => {
       signal: abort.signal,
       now: () => clock,
       pollIntervalMs: 1,
-      // Keeps refusals polling quickly; the backoff itself is covered below.
       refusedPollMaxMs: 1,
     });
     try {
       await vi.waitFor(() => expect(poll.available()).toBe(true));
       subscribed = false;
       await vi.waitFor(() => expect(unavailable).toHaveBeenCalledWith(false));
-      // The prior authorization lease has not aged at all; the paid refusal closes it.
       expect(poll.available()).toBe(false);
       const pollsAtRefusal = refresh.mock.calls.length;
       clock += REMOTE_PERMANENT_DENIAL_MS + 1;
@@ -267,7 +265,6 @@ describe("remote authorization lease", () => {
     }
   });
   describe("without open remote connections", () => {
-    /** A poll whose snapshots revoke whatever `revoked` lists, applied as host tombstones. */
     function revocationFixture(options: { pollIntervalMs: number; idlePollIntervalMs: number }) {
       const abort = new AbortController();
       const revoked: string[] = [];
@@ -286,7 +283,6 @@ describe("remote authorization lease", () => {
         log,
         ...options,
       });
-      // The host's device admission: a fresh snapshot first, then durable trust.
       const admit = async (deviceJkt: string) => {
         await poll.ensureFresh();
         return poll.available() && !tombstones.has(deviceJkt);
@@ -313,11 +309,9 @@ describe("remote authorization lease", () => {
       try {
         await vi.waitFor(() => expect(f.refresh).toHaveBeenCalledOnce());
         await sleep(200);
-        // Idle: no lease renewal between admissions.
         expect(f.refresh).toHaveBeenCalledOnce();
         expect(await f.admit("phone")).toBe(true);
         expect(f.refresh).toHaveBeenCalledTimes(2);
-        // A second admission within one poll interval decides on that answer.
         expect(await f.admit("tablet")).toBe(true);
         expect(f.refresh).toHaveBeenCalledTimes(2);
         f.revoked.push("phone");
@@ -340,7 +334,6 @@ describe("remote authorization lease", () => {
           timeout: 500,
         });
         f.revoked.push("phone");
-        // Reaches the connected device within about one poll, without any admission.
         await vi.waitFor(() => expect(f.tombstones.has("phone")).toBe(true), { timeout: 300 });
         f.setOpen(false);
         await sleep(100);
@@ -420,11 +413,9 @@ describe("remote authorization lease", () => {
       });
       expect(poll.available()).toBe(true);
       const gaps = polledAt.slice(1).map((at, index) => at - polledAt[index]!);
-      // Five refusals wait 10, 20, 40, 80 and 160 ms (each with -10% jitter at most).
       [10, 20, 40, 80, 160].forEach((interval, index) =>
         expect(gaps[index]).toBeGreaterThanOrEqual(interval * 0.9 - 1),
       );
-      // The first lease restores the 10 ms cadence.
       expect(gaps[5]).toBeLessThan(144);
     } finally {
       abort.abort();
@@ -432,7 +423,6 @@ describe("remote authorization lease", () => {
     }
   });
   it("lets billing outages expire the existing lease without renewing or retiring trust", async () => {
-    // Polling uses node:timers/promises; control only the separate expiry interval.
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     let billingAvailable = true;
     let clock = 10_000;
@@ -509,7 +499,6 @@ describe("remote authorization lease", () => {
       await vi.advanceTimersByTimeAsync(1_000);
       expect(poll.available()).toBe(false);
       expect(poll.paidAvailable()).toBe(false);
-      // Existing sockets close on the next one-second expiry sweep.
       await vi.advanceTimersByTimeAsync(1_000);
       expect(unavailable).toHaveBeenCalledExactlyOnceWith(false);
       expect(unavailable).not.toHaveBeenCalledWith(true);
@@ -634,7 +623,6 @@ describe("authorization snapshot request", () => {
       }),
     ).resolves.toEqual(snapshot);
     expect(fetch).toHaveBeenCalledTimes(2);
-    // One attempt timeout, not the client's general 15 s bound.
     expect(performance.now() - startedAt).toBeLessThan(1_000);
   });
 
@@ -657,7 +645,6 @@ describe("authorization snapshot request", () => {
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 
-  // Denial confirmation and refusal backoff count answers; a retry must not add any.
   it.each([
     [403, "not_host_owner"],
     [403, "subscription_required"],

@@ -96,7 +96,6 @@ describe("readAccountFile failure evidence", () => {
     fs.chmodSync(accountCredentialsPath(baseDir), 0o000);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
-      // Root ignores the permission bits; the branch under test is unreachable.
       if (process.getuid?.() === 0) return;
       await expect(readAccountFile(baseDir)).resolves.toBeUndefined();
       expect(warn).toHaveBeenCalledWith("[account] session credentials_unreadable", {
@@ -154,7 +153,6 @@ const host: AccountHost = {
 
 const ORGANIZATION = { id: "org_1", name: "Personal — ada@example.com" };
 
-/** What `/me` returns for a caller acting inside {@link ORGANIZATION}. */
 function meResponse(overrides: Record<string, unknown> = {}) {
   return {
     id: "user_1",
@@ -178,7 +176,6 @@ function unimplemented(name: string) {
 const CLIENT_ID = "client_01ABC";
 const WORKOS_API_URL = "https://api.workos.example";
 
-/** A credentials file with a live session, as `synara auth` leaves it. */
 function base64UrlJson(value: object): string {
   return Buffer.from(JSON.stringify(value)).toString("base64url");
 }
@@ -291,11 +288,6 @@ function unauthorized(): AccountApiError {
   return new AccountApiError({ code: "unauthorized", status: 401, message: "Unauthorized" });
 }
 
-/**
- * Renewal backs off on timers and measures its cooldown on the monotonic
- * clock. Fake both, with jitter pinned to its midpoint so every delay is its
- * nominal value (1s, 2s, 4s between attempts; 5s, then 10s, of cooldown).
- */
 function useFakeRenewalClock() {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
   vi.spyOn(Math, "random").mockReturnValue(0.5);
@@ -390,7 +382,6 @@ describe("account credential store", () => {
     );
 
     expect(await readAccountCredentials(baseDir)).toBeUndefined();
-    // An incomplete public-key link is ignored.
     expect(await readAccountFile(baseDir)).not.toHaveProperty("hostId");
   });
 
@@ -517,7 +508,6 @@ describe("withFreshAccessToken", () => {
           upload,
         );
       await expect(attempt()).rejects.toBeInstanceOf(WorkspaceAccessChangedError);
-      // A background poller repeating the refused call logs the fence once.
       await expect(attempt()).rejects.toBeInstanceOf(WorkspaceAccessChangedError);
       expect(upload).not.toHaveBeenCalled();
       expect(warn).toHaveBeenCalledExactlyOnceWith("[account] session identity_fence", {
@@ -607,7 +597,6 @@ describe("withFreshAccessToken", () => {
     });
 
     it("keeps sending a token the wall clock calls expired when the account accepts it", async () => {
-      // This machine's clock runs an hour ahead: by its clock the token expired long ago.
       const baseDir = makeBaseDir();
       const token = jwt(Math.floor(Date.now() / 1_000) - 3_600);
       await writeAccountCredentials(baseDir, credentials({ accessToken: token }));
@@ -906,13 +895,11 @@ describe("withFreshAccessToken", () => {
       await expect(operation()).rejects.toBe(outage);
       expect(refreshAccessToken).toHaveBeenCalledTimes(4);
 
-      // Pollers arriving during the cooldown fail fast without a request.
       await expect(operation()).rejects.toBe(outage);
       vi.advanceTimersByTime(4_999);
       await expect(operation()).rejects.toBe(outage);
       expect(refreshAccessToken).toHaveBeenCalledTimes(4);
 
-      // The next series runs once it passes, and a second failure doubles the wait.
       vi.advanceTimersByTime(1);
       await expect(operation()).rejects.toBe(outage);
       expect(refreshAccessToken).toHaveBeenCalledTimes(8);
@@ -941,7 +928,6 @@ describe("withFreshAccessToken", () => {
         .fn<AccountClient["refreshAccessToken"]>()
         .mockRejectedValue(outage);
       const client = makeClient({ refreshAccessToken });
-      // The service answering 401 is what makes the renewal run.
       const answered = () =>
         settleSkippingSleeps(
           withFreshAccessToken({ baseDir, client }, (accessToken) =>
@@ -952,16 +938,13 @@ describe("withFreshAccessToken", () => {
       await expect(answered()).rejects.toBe(outage);
       expect(refreshAccessToken).toHaveBeenCalledTimes(4);
 
-      // Still inside the cooldown, the service answers this caller: one early series.
       await expect(answered()).rejects.toBe(outage);
       expect(refreshAccessToken).toHaveBeenCalledTimes(8);
-      // That early series is spent; later callers wait out the (doubled) cooldown.
       await expect(answered()).rejects.toBe(outage);
       vi.advanceTimersByTime(9_999);
       await expect(answered()).rejects.toBe(outage);
       expect(refreshAccessToken).toHaveBeenCalledTimes(8);
 
-      // The next ordinary series fails too, which allows one early series again.
       vi.advanceTimersByTime(1);
       await expect(answered()).rejects.toBe(outage);
       expect(refreshAccessToken).toHaveBeenCalledTimes(12);
@@ -1243,13 +1226,10 @@ describe("withFreshAccessToken", () => {
       releaseFn = reject;
     });
 
-    // Operation A: stalls inside `fn` holding the stale snapshot, then fails
-    // with the workspace-changed refusal.
     const stale = withFreshAccessToken({ baseDir, client: makeClient({}) }, () => gate).catch(
       (error: unknown) => error,
     );
 
-    // Meanwhile the session rotates and a host link is stored.
     await writeAccountCredentials(
       baseDir,
       credentials({
@@ -1264,8 +1244,6 @@ describe("withFreshAccessToken", () => {
     const caught = await stale;
     expect(caught).toBeInstanceOf(WorkspaceAccessChangedError);
 
-    // The stale clear was skipped: the rotated session and its host fields
-    // survive untouched.
     expect(await readAccountCredentials(baseDir)).toEqual(
       credentials({
         accessToken: "access-2",
@@ -1337,8 +1315,6 @@ describe("withFreshAccessToken and workspace access", () => {
       organizations: 0,
     });
     expect(await readAccountCredentials(baseDir)).toBeUndefined();
-    // The host registration survives, and so does everything but the session
-    // — including the now-meaningless organization choice.
     expect(await readAccountFile(baseDir)).toEqual({
       accountUrl: "https://accounts.example.com",
       workosClientId: CLIENT_ID,
@@ -1411,7 +1387,6 @@ describe("resolveEnvironmentId", () => {
       .readFileSync(path.join(baseDir, "userdata", "environment-id"), "utf8")
       .trim();
     expect(persisted).toMatch(/^[0-9a-f-]{36}$/u);
-    // Every caller — winners and losers alike — got the persisted id.
     expect(new Set(ids)).toEqual(new Set([persisted]));
   });
 });

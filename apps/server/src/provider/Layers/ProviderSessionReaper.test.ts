@@ -481,7 +481,6 @@ async function assertIdleReaperPreservesResumeCursor(
         }).pipe(Effect.andThen(hasSession(id))),
       );
     } else if (scenario && scenario !== "recent-activity") {
-      // The adapter has accepted work but persistence/projection has not caught up.
       fake.sessions.set(threadId, {
         ...prewarmed,
         status: scenario === "connecting" ? "connecting" : "running",
@@ -491,7 +490,6 @@ async function assertIdleReaperPreservesResumeCursor(
       const hasSession = fake.adapter.hasSession;
       vi.spyOn(fake.adapter, "hasSession").mockImplementationOnce((id) =>
         Effect.gen(function* () {
-          // Activity arrives after the reaper captured its old idle cutoff.
           yield* directory.upsert({ threadId, provider }).pipe(Effect.orDie);
           return yield* hasSession(id);
         }),

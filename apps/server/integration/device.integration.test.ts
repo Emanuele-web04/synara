@@ -61,8 +61,6 @@ const THREAD_ID = `device-e2e-${Date.now()}`;
 
 const describeE2e = ENABLED ? describe : describe.skip;
 
-/** PNG magic: the eight bytes every PNG starts with. */
-/** Every label in an accessibility tree, in document order. */
 function labelsOf(node: unknown, out: string[] = []): string[] {
   const record = node as { label?: unknown; children?: unknown } | null;
   if (record && typeof record.label === "string") out.push(record.label);
@@ -72,10 +70,6 @@ function labelsOf(node: unknown, out: string[] = []): string[] {
   return out;
 }
 
-/**
- * A system permission alert's dismiss button, if one is on screen. Fresh
- * simulator boots raise these over the app under test.
- */
 function alertDismissButton(node: unknown): { readonly x: number; readonly y: number } | null {
   const record = node as {
     label?: unknown;
@@ -154,11 +148,9 @@ function simctl(args: readonly string[]): Promise<void> {
 async function externalReboot(udid: string): Promise<void> {
   await simctl(["shutdown", udid]);
   await simctl(["boot", udid]);
-  // `bootstatus -b` returns once CoreSimulator reports the boot complete.
   await simctl(["bootstatus", udid, "-b"]);
 }
 
-/** Kill an app so a later `launch` starts it at its root screen. */
 function terminateApp(udid: string, bundleId: string): Promise<void> {
   return simctl(["terminate", udid, bundleId]);
 }
@@ -249,8 +241,6 @@ async function connectRpc(negotiation: WsBootstrapNegotiateResult): Promise<RpcS
     pending.delete(String(frame.requestId));
     const exit = frame.exit as { _tag?: string; value?: unknown; cause?: unknown } | undefined;
     if (exit?._tag === "Success") {
-      // Non-streaming RPCs carry the result inline on the Exit; streaming ones
-      // arrive as Chunk frames first and exit with no value.
       entry.resolve(exit.value === undefined ? entry.chunk : exit.value);
       return;
     }
@@ -486,7 +476,6 @@ describeE2e("device pane end-to-end", () => {
     expect(reattached.attachedDeviceUdid).toBe(target.udid);
     expect(reattached.lastError).toBeNull();
 
-    // Input and video must both work against the new boot, not just attach.
     const frames = await collectFrames(
       target.udid,
       async () => {
@@ -565,7 +554,6 @@ describeE2e("device pane end-to-end", () => {
         before.labels,
       );
 
-      // Nothing tells the server this happened; the helper keeps its attachment.
       await externalReboot(udid);
 
       // Everything from here to the tap runs through simctl, never the server.

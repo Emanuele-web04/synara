@@ -1,7 +1,3 @@
-// FILE: CheckpointStore.test.ts
-// Purpose: Verifies filesystem checkpoint store behavior around expensive Git capture work.
-// Layer: Checkpointing tests.
-// Exports: Vitest coverage for CheckpointStoreLive.
 import { execFileSync } from "node:child_process";
 import {
   mkdirSync,
@@ -632,7 +628,6 @@ describe("CheckpointStoreLive", () => {
       }),
     );
 
-    // Every ref is still attempted; one loser must not abandon the batch.
     expect(execute).toHaveBeenCalledTimes(2);
     expect(result).not.toBe("success");
     expect(result).toContain(lockedRef);
@@ -920,7 +915,6 @@ describe("CheckpointStoreLive history integration", () => {
       }),
     );
 
-  // main gains CI files and a shared change; feature diverges from it.
   const prepareDivergedBranches = () => {
     cwd = mkdtempSync(join(tmpdir(), "synara-history-integration-"));
     git(["init", "--initial-branch=main"]);

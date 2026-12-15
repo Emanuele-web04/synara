@@ -117,8 +117,6 @@ describe("bounded Node HTTP server socket lifecycle", () => {
       first.client.resetAndDestroy();
       await withTimeout(firstClosed, "first reset close");
 
-      // Make the failure deterministic across kernels: this is the exact
-      // EventEmitter condition that previously terminated the Node process.
       const second = await withTimeout(openPendingUpgrade(port, server), "second upgrade");
       activeSockets.add(second.client);
       activeSockets.add(second.socket);
@@ -132,7 +130,6 @@ describe("bounded Node HTTP server socket lifecycle", () => {
       await withTimeout(waitForClose(second.socket), "synthetic reset close");
       second.client.destroy();
 
-      // The transport remains healthy after both resets.
       const response = await fetch(`http://127.0.0.1:${port}/health`, {
         signal: AbortSignal.timeout(1_000),
       });

@@ -12,8 +12,6 @@ const store = async () => {
 
 describe("the boot ownership record", () => {
   it("survives the process that wrote it", async () => {
-    // The whole point: a crash runs no finalizer, so the only way the next run
-    // can know which simulators were ours is to have written it down.
     const { file } = await store();
     await makeBootOwnershipStore(file, 4242).write(["A", "B"]);
 
@@ -68,8 +66,6 @@ describe("deciding which boots to reclaim", () => {
   });
 
   it("never reclaims a device the user booted themselves", () => {
-    // The safety property that matters most: only udids we recorded are
-    // candidates, so anything else running stays running.
     expect(orphanedBootUdids({ pid: 9, udids: ["OURS"] }, ["OURS", "THEIRS"], dead)).toEqual([
       "OURS",
     ]);
@@ -91,7 +87,6 @@ describe("processIsAlive", () => {
   });
 
   it("reports a pid that cannot exist as dead", () => {
-    // Above the usual pid_max, so it is safe to assume nothing owns it.
     expect(processIsAlive(0x7fffffff)).toBe(false);
   });
 });

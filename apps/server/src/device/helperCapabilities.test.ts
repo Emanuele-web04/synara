@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 
 import { availabilityFromProbe, parseHelperProbe } from "./helperCapabilities.ts";
 
-/** A probe payload with every capability healthy. */
 const healthyProbe = (overrides: Record<string, unknown> = {}): string =>
   JSON.stringify({
     ok: true,
@@ -52,7 +51,6 @@ describe("parseHelperProbe", () => {
     expect(probe.ok).toBe(false);
     const accessibility = probe.capabilities.find((entry) => entry.id === "accessibility");
     expect(accessibility).toMatchObject({ ok: false, missingSymbol: "AXPTranslator" });
-    // The others are untouched: that separation is the whole point.
     expect(probe.capabilities.filter((entry) => entry.ok)).toHaveLength(3);
   });
 
@@ -92,7 +90,6 @@ describe("availabilityFromProbe", () => {
       ),
     );
 
-    // Nothing works, so this is not "partly usable" — it is a broken helper.
     expect(availability.kind).toBe("helper-unavailable");
   });
 

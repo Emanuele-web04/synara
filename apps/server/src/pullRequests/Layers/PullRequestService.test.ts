@@ -114,7 +114,6 @@ function runServices<A, E>(
   );
 }
 
-/** A `gh` that counts inbox reads per repository and detail reads per number. */
 function countingGitHub(overrides: Partial<GitHubCliShape> = {}) {
   const base = createGitHubCliWithFakeGh().service;
   const inboxReads = new Map<string, number>();
@@ -299,16 +298,13 @@ describe("PullRequestService", () => {
           yield* pullRequests.detail(pr(1));
           yield* pullRequests.detail(pr(1));
           yield* pullRequests.detail(pr(2));
-          // A comment on #1 drops only #1.
           yield* pullRequests.comment({ ...pr(1), body: "Thanks" });
           yield* pullRequests.detail(pr(1));
           yield* pullRequests.detail(pr(2));
-          // So does renaming #2: only #2 is read again.
           yield* pullRequests.editTitle({ ...pr(2), title: "Renamed" });
           yield* pullRequests.detail(pr(1));
           yield* pullRequests.detail(pr(2));
           yield* pullRequests.detail({ ...pr(2), forceRefresh: true });
-          // A (possibly stacked) merge drops every cached pull request in the repository.
           yield* pullRequests.action({ ...pr(1), action: "merge", mergeMethod: "squash" });
           yield* pullRequests.detail(pr(1));
           yield* pullRequests.detail(pr(2));

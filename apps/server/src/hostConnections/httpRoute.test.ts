@@ -1,7 +1,3 @@
-// FILE: httpRoute.test.ts
-// Purpose: Verifies remote negotiation admission and live bridge session ownership.
-// Layer: Host connection route integration tests
-
 import http from "node:http";
 import { once } from "node:events";
 import WebSocket, { WebSocketServer } from "ws";
@@ -48,7 +44,6 @@ import {
 
 const desktopOrigin = "synara://app";
 
-/** Only synthetic owner/client credentials are exposed to this isolated loopback fixture. */
 async function withRemoteNegotiation(
   failure: Error,
   run: (fixture: {

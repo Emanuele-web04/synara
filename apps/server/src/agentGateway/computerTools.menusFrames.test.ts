@@ -190,7 +190,6 @@ describe("computer_set_window_frame", () => {
     expect(payload.action).toBe("computer_set_window_frame");
     expect(payload.windowId).toBe("fake-calculator");
     expect(payload.delivery).toMatchObject({ verified: "confirmed", effect: "verified" });
-    // The fake's own window list is the readback the result stands on.
     const windows = await backend.listWindows();
     expect(windows.find((window) => window.id === "fake-calculator")?.bounds).toEqual({
       x: 200,
@@ -350,7 +349,6 @@ describe("computer_invoke_menu", () => {
     });
     expect(result.isError).toBe(true);
     expect(resultText(result)).toContain("disabled");
-    // The refusal is persistent state, not a one-off: a replay is refused too.
     const replay = await call("computer_invoke_menu", {
       window_id: "fake-terminal",
       path: ["Edit", "Undo"],
@@ -379,7 +377,6 @@ describe("computer_get_accessibility_tree", () => {
     };
     expect(payload.computerId).toBe("desktop");
     expect(payload.truncated).toBe(false);
-    // The default fake desktop: two running apps and their on-screen windows.
     expect(payload.apps.map((app) => app.pid)).toEqual([1_001, 1_002]);
     expect(payload.windows.map((window) => window.id)).toEqual([
       "fake-terminal",
@@ -411,7 +408,6 @@ describe("computer_get_accessibility_tree", () => {
       window_id: "no-such-window",
     });
     expect(missing.isError).toBe(true);
-    // The existence check fails before the backend is asked again.
     expect(backend.callsFor("getAccessibilityTree")).toHaveLength(1);
   });
 
@@ -458,7 +454,6 @@ describe("computer_get_cursor_position", () => {
 
   it("reports containment when scoped to a window, and refuses a dead one", async () => {
     const backend = new FakeComputerBackend();
-    // fake-calculator spans x 1050..1470, y 120..740.
     backend.setCursorPosition({ x: 1_100, y: 200 });
     const { call } = await setup(backend);
     const inside = await call("computer_get_cursor_position", {

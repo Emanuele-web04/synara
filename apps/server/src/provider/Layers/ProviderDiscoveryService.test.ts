@@ -1,9 +1,3 @@
-// FILE: ProviderDiscoveryService.test.ts
-// Purpose: Verifies the discovery service merges provider-native skills with the
-//          unified Synara catalog, filters user-disabled skills, and reports
-//          skill discovery as supported for every provider.
-// Layer: Server provider tests
-
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import * as os from "node:os";
@@ -827,7 +821,6 @@ describe("ProviderDiscoveryService.listModels", () => {
     expect(first.cached).toBe(false);
     expect(adapterCalls).toBe(1);
 
-    // The write daemon flushes asynchronously; wait for the snapshot to land.
     const deadline = Date.now() + 5_000;
     while (!existsSync(catalogPath) && Date.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, 25));
@@ -849,7 +842,6 @@ describe("ProviderDiscoveryService.listModels", () => {
 
   it("ignores a malformed persisted catalog and re-discovers", async () => {
     const catalogPath = path.join(baseDir, "userdata", "provider-models", "catalogs.json");
-    // Private mode: atomicWrite refuses group/other-writable parents.
     await mkdir(path.dirname(catalogPath), { recursive: true, mode: 0o700 });
     await writeFile(catalogPath, "{not-json", "utf8");
 

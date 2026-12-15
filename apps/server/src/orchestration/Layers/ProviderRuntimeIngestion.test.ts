@@ -321,7 +321,6 @@ async function waitForProjectedThread(
   }
 }
 
-// The first drain stops at a row whose dispatch failed; the second retries it.
 async function drainWithRetry(harness: { readonly drain: () => Promise<void> }) {
   await harness.drain().catch(() => undefined);
   await harness.drain();
@@ -581,8 +580,6 @@ describe("ProviderRuntimeIngestion", () => {
       updatedAt: createdAt,
     });
 
-    // `engine.getReadModel()` is the command-side model; pending-interaction
-    // rows and their counts only exist in the projection, so read them there.
     const readProjectedThread = async (
       threadId: ThreadId = ThreadId.makeUnsafe("thread-1"),
     ): Promise<OrchestrationThread | undefined> =>
@@ -775,7 +772,6 @@ describe("ProviderRuntimeIngestion", () => {
       const harness = await createHarness({ autoResumeAfterUsageLimits: true });
       const firstTurnId = await startLimitTurn(harness, "sent");
       const before = (await harness.readProjectedThread())!;
-      // A worktree branch rename restates the current path; it is not a workspace change.
       await Effect.runPromise(
         harness.engine.dispatch({
           type: "thread.meta.update",
@@ -981,7 +977,6 @@ describe("ProviderRuntimeIngestion", () => {
       eventId: asEventId("inline-image-late-text"),
       payload: { streamKind: "assistant_text", delta: lateDelta },
     });
-    // No item/turn terminal follows: the late delta itself must settle and claim.
     const replayed = await waitForProjectedThread(harness.readProjectedThread, (thread) =>
       thread.messages.some(
         (entry) => entry.id === message.id && entry.text === text + lateDelta && !entry.streaming,
@@ -1069,7 +1064,6 @@ describe("ProviderRuntimeIngestion", () => {
         };
         fs.unlinkSync(source);
       }
-      // The boundary failed before a receipt existed; do not fake an accepted claim.
       return Effect.die(new Error("transient admission acknowledgement unavailable"));
     });
     try {
@@ -1388,7 +1382,6 @@ describe("ProviderRuntimeIngestion", () => {
         turnId: asTurnId("replacement"),
         payload: { streamKind: "assistant_text", delta: "new reply" },
       });
-      // Close SQLite and rebuild both the engine and ingestion with empty caches.
       await runtime!.dispose();
       runtime = ManagedRuntime.make(harness.layer);
       scope = await Effect.runPromise(Scope.make("sequential"));
@@ -1499,7 +1492,6 @@ describe("ProviderRuntimeIngestion", () => {
     );
     await Effect.runPromise(Scope.close(scope!, Exit.void));
     const restartedDrain = await harness.restartIngestion();
-    // Late output for a new item remains settled via PR8's durable turn state.
     await Effect.runPromise(
       harness.runtimeEventRepository.append({
         ...first,
@@ -1974,15 +1966,11 @@ describe("ProviderRuntimeIngestion", () => {
         (entry) => entry.kind === "tool.updated",
       );
       expect(activities).toHaveLength(1);
-      // The row stays anchored at the first update and records when the
-      // latest one arrived, so live timing reads from the latest update.
       expect(activities[0]).toMatchObject({
         createdAt: firstAt,
         sequence: first.sequence,
         payload: { data: { elapsedSeconds: 2 }, lastActivityAt: "2026-10-06T12:00:02.000Z" },
       });
-      // A replacement runtime can reuse IDs and an identical snapshot. Neither
-      // row identity nor the dedupe fingerprint may suppress its first update.
       await appendProgress(2, "long-command-turn", "replacement-runtime");
       await harness.drain();
       expect(
@@ -1990,7 +1978,6 @@ describe("ProviderRuntimeIngestion", () => {
           (entry) => entry.kind === "tool.updated",
         ),
       ).toHaveLength(2);
-      // Provider item IDs can be reused by another turn: it needs its own row.
       await appendProgress(3, "next-command-turn");
       await harness.drain();
       expect(
@@ -2547,7 +2534,6 @@ describe("ProviderRuntimeIngestion", () => {
         await harness.drain();
         await new Promise((resolve) => setTimeout(resolve, 40));
         expect(backend.callsOfKind("shutdown")).toHaveLength(0);
-        // Continuing the overlapping turn must retain its lease, not a terminal replay guard.
         await manager.withAgentActivity(threadId, () => manager.tap("FAKE-0001", 1, 1), {
           udid: "FAKE-0001",
           turnId: "device-current-a",
@@ -3278,7 +3264,6 @@ describe("ProviderRuntimeIngestion", () => {
           ...base,
           payload: { streamKind: "assistant_text", delta },
         });
-        // Untyped provider lifecycle notifications project no visible tool row.
         await push({
           type: "item.updated",
           eventId: asEventId(`cjk-update-${index}`),
@@ -3319,7 +3304,6 @@ describe("ProviderRuntimeIngestion", () => {
     const push = (event: ProviderRuntimeEvent) =>
       Effect.runPromise(harness.runtimeEventRepository.append(event));
     const eventId = (suffix: string) => asEventId(`evt-segment-${suffix}`);
-    // Plan text before any tool activity.
     await push({
       type: "content.delta",
       eventId: eventId("1"),
@@ -3340,7 +3324,6 @@ describe("ProviderRuntimeIngestion", () => {
       itemId,
       payload: { streamKind: "assistant_text", delta: "scan files." },
     });
-    // A tool call runs between the second and third text deltas.
     const toolItemId = asItemId("tool-segment-interleave");
     await push({
       type: "item.started",
@@ -3545,7 +3528,6 @@ describe("ProviderRuntimeIngestion", () => {
       payload: { streamKind: "assistant_text", delta: text },
     });
     await push(delta("1", "2026-07-14T00:30:01.000Z", "Still "));
-    // The transcript read lands mid-reply, dated at the notification before it.
     await push({
       type: "runtime.warning",
       eventId: asEventId("evt-monitor-woken-event"),
@@ -3781,7 +3763,6 @@ describe("ProviderRuntimeIngestion", () => {
       ).toBe(false);
 
       if (outcome === "user-interrupt") {
-        // A user stop in the session gap pauses independently of provider events.
         await Effect.runPromise(
           harness.engine.dispatch({
             type: "thread.turn.interrupt",
@@ -4127,7 +4108,6 @@ describe("ProviderRuntimeIngestion", () => {
         ),
       });
 
-      // Re-ingesting another session start must not duplicate the settlement.
       harness.emit({
         type: "session.started",
         eventId: asEventId("evt-session-restarted-orphaned-again"),
@@ -4237,7 +4217,6 @@ describe("ProviderRuntimeIngestion", () => {
     const pending = await harness.readProjectedThread();
     expect(pendingInteractionStatus(pending, requestId)).toBe("pending");
 
-    // Only the provider's live callback owner can settle this request.
     harness.emit({
       ...common,
       type: "request.resolved",
@@ -4748,8 +4727,6 @@ describe("ProviderRuntimeIngestion", () => {
       ),
     );
 
-    // The terminal message owns the image; commentary stays untouched and no
-    // synthetic image-only message was created.
     const commentary = thread.messages.find((message) => message.id === "assistant:commentary");
     expect(commentary?.text).toBe("Generating the image now…");
     const messagesWithImage = thread.messages.filter((message) =>
@@ -4855,7 +4832,6 @@ describe("ProviderRuntimeIngestion", () => {
       eventId: asEventId("evt-replay-image-complete-2"),
     });
 
-    // Give the ingestion worker a beat to process the replay.
     await new Promise((resolve) => setTimeout(resolve, 50));
 
     const finalText = await Effect.runPromise(
@@ -4868,7 +4844,6 @@ describe("ProviderRuntimeIngestion", () => {
       ),
     );
 
-    // Same text, still finalized, and the image markdown is not duplicated.
     expect(finalText).toBe(eventCountBeforeReplay);
     const occurrences = finalText.split(`![Generated image](${imagePath})`).length - 1;
     expect(occurrences).toBe(1);
@@ -5097,7 +5072,6 @@ describe("ProviderRuntimeIngestion", () => {
     await appendDelta("opencode-reasoning-2", "2026-10-03T10:00:30.100Z", "boundary.");
     await harness.startIngestion();
     await harness.drain();
-    // OpenCode publishes no live reasoning preview.
     expect(
       (await harness.readProjectedThread())?.activities.find(
         (activity) => activity.id === activityId,
@@ -5191,7 +5165,6 @@ describe("ProviderRuntimeIngestion", () => {
       } as ProviderRuntimeEvent),
     );
     await harness.drain();
-    // The turn is already settled when a queued provider completion arrives.
     await Effect.runPromise(
       harness.runtimeEventRepository.append({
         ...base,
@@ -5203,7 +5176,6 @@ describe("ProviderRuntimeIngestion", () => {
       }),
     );
     await harness.drain();
-    // A still-later delta must not reopen the terminal row.
     await Effect.runPromise(
       harness.runtimeEventRepository.append({
         ...base,
@@ -5846,14 +5818,12 @@ describe("ProviderRuntimeIngestion", () => {
     );
   }
 
-  // Emits a Codex runtime event for thread-1 stamped with `createdAt`.
   const emitCodex = (
     harness: Awaited<ReturnType<typeof createHarness>>,
     createdAt: string,
     event: { readonly type: string; readonly eventId: EventId; readonly [key: string]: unknown },
   ) => harness.emit({ provider: "codex", createdAt, threadId: asThreadId("thread-1"), ...event });
 
-  // Dispatches a `thread.turn.start` that records the user's delivery-mode request.
   const requestTurn = (
     harness: Awaited<ReturnType<typeof createHarness>>,
     commandId: string,
@@ -6136,7 +6106,6 @@ describe("ProviderRuntimeIngestion", () => {
     const harness = await createHarness();
     const now = new Date().toISOString();
 
-    // Unbound turns default to streaming; buffered requires an explicit request.
     await requestTurn(
       harness,
       "cmd-turn-start-buffered-whitespace",
@@ -6195,7 +6164,6 @@ describe("ProviderRuntimeIngestion", () => {
     });
 
     await harness.drain();
-    // Nothing renderable was ever produced, so completion creates no empty row.
     expect(
       (await harness.readProjectedThread())?.messages.some(
         (message) => message.id === "assistant:item-buffered-whitespace",
@@ -7058,8 +7026,6 @@ describe("ProviderRuntimeIngestion", () => {
     });
     await harness.drain();
 
-    // The session-stop reactor settles the session (activeTurnId: null) and the
-    // runtime's exit event, like several adapters' exits, names no turn.
     await Effect.runPromise(
       harness.engine.dispatch({
         type: "thread.session.set",
@@ -7817,7 +7783,6 @@ describe("ProviderRuntimeIngestion", () => {
     completed("evt-command-completed", "item-command-output", {
       rawInput: { command: "printf lines" },
     });
-    // Empty raw streams on the completed item must not hide the buffered output.
     outputDelta("evt-empty-stream-buffered-output", "item-empty-stream-output", "from delta\n");
     completed("evt-empty-stream-completed", "item-empty-stream-output", {
       rawInput: { command: "printf buffered" },
@@ -8188,7 +8153,6 @@ describe("ProviderRuntimeIngestion", () => {
         turnId: asTurnId("turn-diff-burst"),
         payload: { unifiedDiff: singleLineFileDiff(`file-${index}.txt`) },
       } as ProviderRuntimeEvent);
-      // The thread's other events between patches do not close the diff run.
       await append({
         type: "runtime.warning",
         eventId: asEventId(`diff-burst-warning-${index}`),
@@ -9304,7 +9268,6 @@ describe("ProviderRuntimeIngestion", () => {
     } as const;
     harness.emit(briefEvent);
     await harness.drain();
-    // A journal replay of the same event must not duplicate the brief.
     harness.emit(briefEvent);
     await harness.drain();
 
@@ -9351,7 +9314,6 @@ describe("ProviderRuntimeIngestion", () => {
     );
     expect(unnamed.title).toBe("Subagent");
 
-    // The spawn arrives later with only a prompt: the placeholder takes its first line.
     emitCodex(harness, now, {
       type: "item.completed",
       eventId: asEventId("evt-prompt-spawn"),
@@ -9427,8 +9389,6 @@ describe("ProviderRuntimeIngestion", () => {
     const harness = await createHarness();
     const now = new Date().toISOString();
 
-    // Inside the "survey" child, a collab call names both a new child and the
-    // root conversation that launched survey (Codex reports back to "root").
     emitCodex(harness, now, {
       type: "item.completed",
       eventId: asEventId("evt-child-collab"),
@@ -9903,7 +9863,6 @@ describe("ProviderRuntimeIngestion", () => {
         createdAt,
       });
       await harness.drain();
-      // The replacement generation owns a newer turn on the persisted child.
       await Effect.runPromise(
         harness.engine.dispatch({
           type: "thread.session.set",
@@ -10013,7 +9972,6 @@ describe("ProviderRuntimeIngestion", () => {
         `,
       );
 
-    // A tool starting is runtime activity — and a tracked in-flight tool.
     harness.emit({
       type: "item.started",
       eventId: asEventId("live-tool-start"),
@@ -10028,13 +9986,11 @@ describe("ProviderRuntimeIngestion", () => {
 
     let row = (await sessionRow())[0];
     expect(row?.lastActivityAt).toBe("2026-09-10T00:10:00.000Z");
-    // A tool call starting IS real work.
     expect(row?.lastProgressAt).toBe("2026-09-10T00:10:00.000Z");
     let inFlight = await tools();
     expect(inFlight.map((entry) => entry.itemId)).toEqual(["tool-live-1"]);
     expect(inFlight[0]?.turnId).toBe(turnId);
 
-    // A later delta moves lastActivityAt; the tool stays in flight.
     harness.emit({
       type: "content.delta",
       eventId: asEventId("live-delta"),
@@ -10068,7 +10024,6 @@ describe("ProviderRuntimeIngestion", () => {
     expect(row?.lastActivityAt).toBe("2026-09-10T00:14:00.000Z");
     expect(row?.lastProgressAt).toBe("2026-09-10T00:14:00.000Z");
 
-    // Tool completion clears the in-flight row (and counts as activity).
     harness.emit({
       type: "item.completed",
       eventId: asEventId("live-tool-done"),
@@ -10103,7 +10058,6 @@ describe("ProviderRuntimeIngestion", () => {
     expect(row?.lastActivityAt).toBe("2026-09-10T00:25:00.000Z");
     expect(row?.lastProgressAt).toBe("2026-09-10T00:20:00.000Z");
 
-    // Real output after the echo stamps progress again.
     harness.emit({
       type: "content.delta",
       eventId: asEventId("live-progress"),
@@ -10280,8 +10234,6 @@ describe("ProviderRuntimeIngestion", () => {
         await harness.drain();
 
         if (mode === "buffered") {
-          // Buffered delivery keeps holding late text for a late completion;
-          // the next turn proves none is coming and settles it, unlost.
           expect(await projectedMessage(harness, "assistant:late-item")).toMatchObject({
             text: "Answer.",
             streaming: false,
@@ -10443,7 +10395,6 @@ describe("ProviderRuntimeIngestion", () => {
         ),
       ).toBe(false);
 
-      // The live turn still finalizes normally when its own terminal arrives.
       await push(harness, {
         type: "item.completed",
         eventId: asEventId("ambiguous-thought-completed"),
@@ -10749,7 +10700,6 @@ describe("ProviderRuntimeIngestion", () => {
       const turnId = asTurnId("turn-completion-id");
       await startTurn(harness, turnId, "streaming");
       await push(harness, assistantDelta(turnId, "live-item", "completion-id-delta", "Live text"));
-      // A different item completes with its own text and no streamed deltas.
       await push(harness, assistantCompleted(turnId, "other-item", "completion-id-other", "Other"));
       await harness.drain();
 

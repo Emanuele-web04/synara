@@ -47,7 +47,6 @@ describe("messageRequestsVisibleUse", () => {
       "drive my screen",
       "porta il browser in primo piano",
       "mostrami il browser sullo schermo",
-      // Real requests the old patterns missed.
       "Please use my default browser. Bring the window forward so we can all see what's going on, then open a new tab",
       "Yes, bring Dia to the front so I can watch.",
       "bring Dia to the front and show me.",
@@ -167,7 +166,6 @@ describe("computerForegroundAuthorizationForMessages", () => {
     expect(computerForegroundAuthorizationForMessages(messages, apps).userRequestedVisibleUse).toBe(
       true,
     );
-    // Consent reconstructs from the persisted transcript, not a prior resolver call or global state.
     expect(
       computerForegroundAuthorizationForMessages(structuredClone(messages), apps)
         .userRequestedVisibleUse,

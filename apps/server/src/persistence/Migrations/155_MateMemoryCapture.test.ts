@@ -30,7 +30,6 @@ it.effect("adds the memory-capture cursor table without touching existing data",
       INSERT INTO mate_memory_capture (project_id, message_id, message_created_at, reviewed_at)
       VALUES ('mate-1', 'msg-3', '2026-12-01T00:00:03.000Z', '2026-12-01T00:05:00.000Z')
     `;
-    // One cursor per mate.
     assert.ok(
       yield* sql`
         INSERT INTO mate_memory_capture (project_id, message_id, message_created_at, reviewed_at)

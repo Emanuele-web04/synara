@@ -300,7 +300,6 @@ layer("GitHubCliLive", (it) => {
       assert.strictEqual(result.summary.number, 42);
       assert.strictEqual(result.summary.state, "open");
       assert.strictEqual(result.headSha, "abc123");
-      // Fields gh did not report normalize to safe fallbacks, not fabricated values.
       assert.strictEqual(result.summary.isDraft, false);
       assert.strictEqual(result.summary.mergeability, "unknown");
       assert.strictEqual(result.summary.additions, null);
@@ -597,7 +596,6 @@ layer("GitHubCliLive", (it) => {
               ],
               pullRequestTotalCount: 120,
               issues: [fakeInboxIssueNode(12, { comments: { totalCount: 5 } })],
-              // Ignored by the lists decoder: the involvement document reads it.
               mine: [fakeInboxIssueNode(3)],
               reviewRequested: [9],
               reviewRequestedCount: 60,
@@ -735,7 +733,6 @@ layer("GitHubCliLive", (it) => {
       );
       mockedRunProcess.mockResolvedValue(processResult(fakeInboxGraphQlJson({})));
 
-      // A fresh layer: the shared one may already have turned the stack fields off.
       yield* Effect.gen(function* () {
         const gh = yield* GitHubCli;
         const input = { cwd: "/repo", repository: "acme/app", state: "open" } as const;
@@ -2055,7 +2052,6 @@ it.effect("serves cached background PR lookups while paused and gates only misse
     expect(miss._tag).toBe("Failure");
     if (miss._tag === "Failure") expect(miss.failure.reason).toBe("rate-limited");
     expect(mockedRunProcess).toHaveBeenCalledTimes(2);
-    // Mutation-required lookups retain their existing ungated path.
     yield* gh.getPullRequest({ cwd: "/paused-cache", reference: "#78" });
     expect(mockedRunProcess).toHaveBeenCalledTimes(3);
   }).pipe(Effect.provide(GitHubCliLive)),

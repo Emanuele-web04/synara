@@ -170,7 +170,6 @@ it.effect("starts 8 mate tasks at once by default and queues the rest without du
     );
     assert.deepEqual(yield* states(hub), { held: 8, queued: 3 });
 
-    // A freed slot admits the next task in order, and only one.
     yield* finish(claimed[0]!);
     const next = yield* claimRace([hub], 10);
     assert.deepEqual(

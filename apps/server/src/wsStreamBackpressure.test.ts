@@ -215,7 +215,6 @@ describe("wsStreamBackpressure", () => {
           yield* Queue.offer(input, { sequence: 1 });
           expect(yield* pull).toEqual([{ sequence: 1 }]);
           yield* Queue.offer(input, { sequence: 2 });
-          // No next pull/ACK: sequence 1 must still occupy the only slot.
           yield* Deferred.await(sourceClosed).pipe(Effect.timeout("500 millis"));
           const result = yield* pull.pipe(Effect.exit);
           expect(Exit.isFailure(result)).toBe(true);
@@ -240,7 +239,6 @@ describe("wsStreamBackpressure", () => {
           yield* Queue.offer(input, { sequence: 1 });
           const first = yield* pull;
           const next = yield* pull.pipe(Effect.forkScoped);
-          // Starting the next pull acknowledges and releases sequence 1.
           yield* Effect.yieldNow;
           yield* Queue.offer(input, { sequence: 2 });
           return [...first, ...(yield* Fiber.join(next))];
@@ -259,10 +257,10 @@ describe("wsStreamBackpressure", () => {
           const ingress = yield* budget.acquire(event, 15);
           const delivery = yield* budget.acquire(event, 15);
           ingress.release();
-          ingress.release(); // Releasing a stage twice must not release delivery's charge.
+          ingress.release();
           const result = yield* Effect.exit(budget.acquire({}, 1));
           expect(Exit.isFailure(result)).toBe(true);
-          delivery.release(); // Cleanup after failure is also idempotent.
+          delivery.release();
           delivery.release();
           const afterFailure = yield* Effect.exit(budget.acquire(event, 15));
           expect(Exit.isFailure(afterFailure)).toBe(true);

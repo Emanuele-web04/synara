@@ -31,7 +31,6 @@ const OrchestrationProjectionSnapshotQueryLive = OrchestrationProjectionSnapshot
   Layer.provide(ServerSettingsService.layerTest()),
 );
 
-// Opt-in only. Each invocation uses a fresh process and a disposable database.
 it.skipIf(!process.env.SYNARA_STREAMING_BENCHMARK_OUTPUT)(
   "measures the production streaming engine",
   async () => {

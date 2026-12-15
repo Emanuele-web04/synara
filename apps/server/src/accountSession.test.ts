@@ -139,7 +139,6 @@ describe("billing account scope", () => {
     await session.status();
     expect(registerDevice).toHaveBeenCalledTimes(2);
 
-    // Still granted, still refused for another reason: the backoff holds.
     await session.billingStatus();
     await session.status();
     expect(registerDevice).toHaveBeenCalledTimes(2);
@@ -181,7 +180,6 @@ describe("billing account scope", () => {
     const client = makeClient({
       async billingCheckout(token) {
         if (token === "access-1") {
-          // Enrollment completes while checkout is waiting for its first response.
           if (linkHost) await writeAccountCredentials(baseDir, { ...stored, ...linkedHostFields });
           throw new AccountApiError({ code: "unauthorized", status: 401, message: "Expired" });
         }
@@ -255,7 +253,6 @@ function meResponse(overrides: Partial<AccountMe> = {}): AccountMe {
   } as AccountMe;
 }
 
-/** A stored file with a live session, as a completed sign-in leaves it. */
 function credentials(overrides: Record<string, unknown> = {}) {
   return {
     accountUrl: ACCOUNT_URL,
@@ -359,8 +356,6 @@ describe("status", () => {
     expect(await session.status()).toEqual({ state: "signed-out" });
   });
 
-  // The access token outlives `synara auth` by about five minutes, so the
-  // common case for a returning user is an expired one.
   it("refreshes an expired access token and persists the rotated pair", async () => {
     const baseDir = makeBaseDir();
     await writeAccountCredentials(baseDir, credentials());
@@ -413,7 +408,6 @@ describe("status", () => {
     );
 
     expect(await session.status()).toEqual({ state: "signed-out" });
-    // The host registration is not part of the session and must survive it.
     expect(await readAccountFile(baseDir)).toMatchObject(linkedHostFields);
   });
 
@@ -628,7 +622,6 @@ describe("status", () => {
       }),
     );
     try {
-      // A status poller asks repeatedly; the log says why once.
       expect(await session.status()).toEqual({ state: "signed-out" });
       expect(await session.status()).toEqual({ state: "signed-out" });
       expect(warn).toHaveBeenCalledExactlyOnceWith("[account] session status_unauthorized", {
@@ -666,18 +659,15 @@ describe("status", () => {
         }),
       );
 
-      // Status reads keep reporting signed in, but stop re-posting the refusal.
       for (let read = 0; read < 3; read++)
         expect(await session.status()).toMatchObject({ state: "signed-in" });
       expect(registerDevice).toHaveBeenCalledOnce();
 
-      // The first retry waits at most a minute; the next refusal doubles it.
       vi.advanceTimersByTime(60_000);
       await session.status();
       await session.status();
       expect(registerDevice).toHaveBeenCalledTimes(2);
 
-      // Another workspace is another registration: no waiting.
       await writeAccountCredentials(
         baseDir,
         credentials({ userId: "user_1", organizationId: "org_2", accessToken: "access-2" }),
@@ -734,7 +724,6 @@ describe("status", () => {
 
     const failed = await enroll(accountServiceUnavailable);
     await vi.waitFor(() => expect(failed.calls.mock.calls.length).toBeGreaterThanOrEqual(2));
-    // Signing out ends the retries.
     fs.rmSync(failed.baseDir, { recursive: true, force: true });
 
     const refused = await enroll(() =>
@@ -863,8 +852,6 @@ describe("OTP sign-in", () => {
     });
     expect(await readAccountFile(baseDir)).toMatchObject({
       organizationId: ORGANIZATION.id,
-      // The user id rides along with the session: the usage reporter keys
-      // its watermark identity on it (multi-member orgs).
       userId: "user_1",
       accessToken: "access-1",
       refreshToken: "refresh-1",
@@ -948,7 +935,6 @@ describe("OTP sign-in", () => {
     vi.stubEnv("SYNARA_REMOTE_CONNECTIONS", "1");
     const baseDir = makeBaseDir();
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    // A slow early step can take longer than the independent enrollment step.
     const instanceMs = 500;
     const registrationMs = 25;
     let elapsed = 0;
@@ -1049,7 +1035,6 @@ describe("OTP sign-in", () => {
     expect(await readAccountFile(baseDir)).not.toHaveProperty("hostId");
   });
 
-  // Expiry drops the session's workspace, but the retained owner still identifies the host.
   it.each([ORGANIZATION.id, undefined])(
     "keeps an existing host registration for the same owner (workspace=%s)",
     async (organizationId) => {
@@ -1236,8 +1221,6 @@ describe("OTP sign-in", () => {
     expect(stored).toMatchObject({ accountUrl: ACCOUNT_URL });
   });
 
-  // The credential file is the one place the code could plausibly end up,
-  // since it is the only thing this module writes to disk.
   it("never writes the code to the credential file", async () => {
     const baseDir = makeBaseDir();
     const session = sessionFor(baseDir, otpClient());
@@ -1329,11 +1312,6 @@ describe("OTP sign-in", () => {
 });
 
 describe("PKCE SSO sign-in", () => {
-  /**
-   * A client whose authorize/exchange legs succeed, recording what they were
-   * given. The recorded authorize input is how a test plays the browser: it
-   * fetches the loopback redirect URI with a code and the flow's own state.
-   */
   function ssoClient(overrides: Partial<AccountClient> = {}) {
     const authorizeInputs: Array<{
       provider: string;
@@ -1377,7 +1355,6 @@ describe("PKCE SSO sign-in", () => {
     return { client, authorizeInputs, exchangeInputs };
   }
 
-  /** Plays the browser: delivers `code` to the attempt's loopback listener. */
   function deliverCallback(redirectUri: string, params: Record<string, string>) {
     const url = new URL(redirectUri);
     for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
@@ -1398,7 +1375,6 @@ describe("PKCE SSO sign-in", () => {
     const redirect = new URL(input.redirectUri);
     expect(redirect.hostname).toBe("127.0.0.1");
     expect(redirect.protocol).toBe("http:");
-    // base64url S256 output is 43 characters, no padding.
     expect(input.codeChallenge).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(input.state.length).toBeGreaterThan(0);
 
@@ -1436,7 +1412,6 @@ describe("PKCE SSO sign-in", () => {
         .update(exchangeInputs[0]?.codeVerifier ?? "")
         .digest("base64url"),
     ).toBe(input.codeChallenge);
-    // Scoped pair persisted, as on every other path.
     expect(await readAccountFile(baseDir)).toMatchObject({
       organizationId: ORGANIZATION.id,
       accessToken: "access-1",

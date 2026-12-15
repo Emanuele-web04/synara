@@ -335,7 +335,6 @@ layer("ProjectAgentRepository", (it) => {
         cursor = { createdAt: last.createdAt, id: last.id };
       }
       assert.deepEqual(delivered.sort(), rows.map((row) => row.id).sort());
-      // Re-inserting the same source_event_id dedupes to the stored row.
       const { inserted: deduped, event: dedupedEvent } = yield* repository.insertInboxEvent({
         id: ProjectInboxEventId.makeUnsafe("bbbb-0000-0000-0000-0000000000dd"),
         projectId: inboxProjectId,
@@ -525,7 +524,6 @@ layer("ProjectAgentRepository", (it) => {
       assert.equal(reset >= 1, true);
       const digest = yield* repository.getDigest(digestProjectId);
       assert.equal(Option.isSome(digest) && digest.value.generationState === "failed", true);
-      // A second reset leaves the failed digest untouched.
       const again = yield* repository.resetInterruptedDigests();
       const digestAfter = yield* repository.getDigest(digestProjectId);
       assert.equal(
@@ -594,7 +592,6 @@ layer("ProjectAgentRepository", (it) => {
       yield* write("disk-1", null, 1);
       const head = yield* repository.getDocumentHead(docProjectId, "notes.md");
       assert.equal(Option.isSome(head) && head.value.diskHash === "disk-1", true);
-      // The mirror write bumps the marker without inserting a revision.
       yield* repository.markDocumentDiskSynced({
         projectId: docProjectId,
         logicalPath: "notes.md",
@@ -602,7 +599,6 @@ layer("ProjectAgentRepository", (it) => {
       });
       const synced = yield* repository.getDocumentHead(docProjectId, "notes.md");
       assert.equal(Option.isSome(synced) && synced.value.diskHash === "disk-1-mirrored", true);
-      // Stale expectedRevision still maps to a revision-mismatch failure.
       const conflict = yield* Effect.exit(write("disk-2", 0, 2));
       assert.equal(Exit.isFailure(conflict), true);
       if (Exit.isFailure(conflict)) {

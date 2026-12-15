@@ -1,9 +1,3 @@
-// FILE: usageAnalyticsStats.test.ts
-// Purpose: Usage analytics SQL against the migrated SQLite schema: hourly token
-// deltas, turns, provider-reported cost (per turn and running totals), and the
-// API-price estimate for a provider that reports none.
-// Layer: Server stats tests
-
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { Effect, Layer } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
@@ -29,7 +23,6 @@ import { antigravitySessionDigest } from "./provider/antigravityCli";
 const NOW = Date.parse("2026-09-30T19:00:00.000Z");
 const WINDOW = { from: "2026-09-30T00:00:00.000Z", to: "2026-10-01T00:00:00.000Z" };
 
-// USD per token, as in LiteLLM's table.
 const PRICING: UsagePricingSource = {
   load: async () => ({
     status: "fresh",
@@ -114,7 +107,6 @@ const SESSION_FILES: TranscriptUsageReader = {
       ],
       [usage({ dedupeKey: "m1:r1", reportedCostUsd: 0.3 })],
       [usage({ provider: "codex", model: "gpt-5-codex", cwd: "/elsewhere/tool" })],
-      // A Claude Code worktree of an unknown repo counts as that repo.
       [
         usage({
           dedupeKey: "m2:r2",
@@ -281,7 +273,6 @@ describe("UsageAnalyticsQuery", () => {
     expect(result.turns).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ hour: "2026-09-30T13:00:00.000Z", turns: 1, failedTurns: 1 }),
-        // A chat container is not a project.
         expect.objectContaining({ provider: "cursor", projectId: null, turns: 2 }),
       ]),
     );
@@ -291,11 +282,9 @@ describe("UsageAnalyticsQuery", () => {
       costByProvider[row.provider] = (costByProvider[row.provider] ?? 0) + row.costUsd;
     }
     expect(costByProvider.codex).toBeCloseTo(0.25);
-    // A running total of 1.5 then 2 is two turns costing 1.5 and 0.5.
     expect(costByProvider.cursor).toBeCloseTo(2);
     // Codex reported its own cost here, so its tokens are not priced again.
     expect(result.costs.every((row) => row.source === "reported")).toBe(true);
-    // Nothing needed an estimate, so the price list was not loaded.
     expect(result.pricing).toEqual({ status: "unavailable", fetchedAt: null });
 
     expect(result.projects).toEqual([{ projectId: "project-app", title: "App" }]);
@@ -474,7 +463,6 @@ describe("UsageAnalyticsQuery estimates", () => {
       }),
     );
 
-    // 3,000 tokens: 2,000 cached, 300 output, 700 other input, in two quarter hours.
     const estimated = result.costs.filter((row) => row.source === "estimated");
     expect(estimated.map((row) => row.hour).toSorted()).toEqual([
       "2026-09-30T08:00:00.000Z",
@@ -534,7 +522,6 @@ describe("UsageAnalyticsQuery estimates", () => {
             'full-access', 'default', 'local',
             '2026-09-30T08:00:00.000Z', '2026-09-30T09:00:00.000Z', NULL)
         `;
-        // Codex leaves out the running total while it equals this request's tokens.
         yield* sql`
           INSERT INTO projection_thread_activities (
             activity_id, thread_id, turn_id, tone, kind, summary, payload_json, sequence, created_at
@@ -571,7 +558,6 @@ describe("UsageAnalyticsQuery estimates", () => {
             'full-access', 'default', 'local',
             '2026-09-30T08:00:00.000Z', '2026-09-30T09:00:00.000Z', NULL)
         `;
-        // Cursor $2, then Grok's own total $3, then Cursor $4: $2 + $3 + $2.
         yield* sql`
           INSERT INTO projection_thread_activities (
             activity_id, thread_id, turn_id, tone, kind, summary, payload_json, sequence, created_at
@@ -611,7 +597,6 @@ describe("UsageAnalyticsQuery estimates", () => {
             '{"provider":"claudeAgent","model":"claude-opus-5-5"}', 'full-access', 'default',
             'local', '2026-09-30T08:00:00.000Z', '2026-09-30T09:00:00.000Z', NULL)
         `;
-        // The legacy result holds the process's running total (1 + 2 = 3).
         yield* sql`
           INSERT INTO projection_thread_activities (
             activity_id, thread_id, turn_id, tone, kind, summary, payload_json, sequence, created_at
@@ -809,7 +794,6 @@ describe("UsageAnalyticsQuery on this Mac", () => {
       const key = `${row.provider}:${row.source}`;
       costs[key] = (costs[key] ?? 0) + row.costUsd;
     }
-    // The copied response counts once.
     expect(costs["claudeAgent:reported"]).toBeCloseTo(0.4);
     expect(costs["codex:estimated"]).toBeCloseTo(1_000 * 1e-6 + 100 * 1e-5, 10);
     expect(costs["cursor:reported"]).toBeCloseTo(2);
@@ -821,7 +805,6 @@ describe("UsageAnalyticsQuery on this Mac", () => {
   });
 });
 
-/** Antigravity's totals in a result. */
 const agyTotals = (result: StatsGetUsageAnalyticsResult) => ({
   tokens: result.tokens
     .filter((row) => row.provider === "antigravity")
@@ -955,7 +938,6 @@ describe("UsageAnalyticsQuery with agy's own records", () => {
     expect(requested.toSorted()).toEqual(["conv-1", "conv-elsewhere"]);
     expect(result.sessionFileProviders).toEqual([]);
     expect(result.unavailableProviders).toEqual([]);
-    // The first thread's 800 context tokens become agy's 5,100; the second keeps its 500.
     expect(result.tokens.filter((row) => row.provider === "antigravity")).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -1101,7 +1083,6 @@ describe("UsageAnalyticsQuery with agy's own records", () => {
       ]),
     );
 
-    // Prompts without usage: agy's format may have changed, so only Synara's rows count.
     const unread = await onThisMac([[agyTurn], [terminalTurn]], ["conv-1", "conv-terminal"]);
     expect(unread.sessionFileProviders).toEqual([]);
     expect(agyTotals(unread)).toEqual({ tokens: 1_300, turns: 1, estimatedUsd: 0 });

@@ -87,7 +87,6 @@ describe("OpenCodePartIndex", () => {
     expect(index.partsForMessage("b")).toEqual([{ messageID: "b", output: "1" }]);
     expect(index.partsForMessage("missing")).toEqual([]);
 
-    // Replacing a part keeps a single index entry; moving it re-homes it.
     index.set("a1", { messageID: "a", output: "1 updated" });
     expect(index.partsForMessage("a").map((part) => part.output)).toEqual(["1 updated", "2"]);
     index.set("a2", { messageID: "b", output: "2" });

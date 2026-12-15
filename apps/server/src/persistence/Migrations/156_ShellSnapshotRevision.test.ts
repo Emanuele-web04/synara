@@ -69,7 +69,6 @@ it.effect("adds the shell snapshot revision counter without touching existing da
     yield* sql`DELETE FROM project_import_origins WHERE source_key = 'source-2'`;
     assert.deepEqual(yield* revision, [5]);
 
-    // A bump commits or rolls back with the write that caused it.
     const rolledBack = yield* sql
       .withTransaction(
         sql`UPDATE projection_thread_sessions SET last_activity_at = ${at(3)}`.pipe(
@@ -80,7 +79,6 @@ it.effect("adds the shell snapshot revision counter without touching existing da
     assert.equal(rolledBack, "rollback");
     assert.deepEqual(yield* revision, [5]);
 
-    // Replaying keeps the count and the single row.
     yield* migration;
     assert.deepEqual(yield* revision, [5]);
     assert.ok(

@@ -107,7 +107,6 @@ function harness(input: {
     codexHomePath?: string;
     claudeBinaryPath?: string;
   };
-  /** Extra provider accounts and the native catalog each one exposes. */
   accounts?: ReadonlyArray<{
     instanceId: string;
     provider: ProjectImportProvider;
@@ -136,7 +135,6 @@ function harness(input: {
     provider: string;
     cursor: string | null;
   }[] = [];
-  // What ProviderService persists for each native copy: the account it is bound to.
   const providerBindings = new Map<ThreadId, { provider: string; providerInstanceId: string }>();
   const catalogs = new Map(
     providers.map((provider) => [provider, nativeCatalog(input.root, provider)]),
@@ -337,7 +335,6 @@ function harness(input: {
   };
   return {
     ...handlers,
-    /** A new server process: same durable state, empty catalog cache. */
     restart: makeHandlers,
     discover,
     lookup,
@@ -517,7 +514,6 @@ describe("project import routes", () => {
       name: "configured Codex executable with default home",
       provider: "codex" as const,
       paths: { codexBinaryPath: "codex" },
-      // Account options drop an override equal to the default command, like every launch.
       expected: { codex: {} },
     },
     {
@@ -1153,7 +1149,6 @@ describe("project import routes", () => {
     await expect(Effect.runPromise(restarted.importProject(request))).resolves.toMatchObject({
       status: "imported",
     });
-    // A cold server does not know the client's provider selection: one read per account.
     expect(test.discover.mock.calls.map(([provider]) => provider)).toEqual([
       "codex",
       "claudeAgent",
@@ -1239,7 +1234,6 @@ describe("project import routes", () => {
       thread: { externalId: id, cwd: subfolder, alreadyImported: false },
     });
     expect(test.discover).not.toHaveBeenCalled();
-    // The lookup resolves the same project the full catalog lists it under.
     const catalogProject = (await test.preview()).projects[0]!;
     expect(catalogProject.key).toBe(hit.project.key);
 
@@ -1514,7 +1508,6 @@ describe("project import routes", () => {
         threadKey: project.threads.find((thread) => thread.externalId === original.id)!.key,
       }),
     );
-    // The provider store now also holds the native copy the import created.
     const copy = {
       ...original,
       id: copyId,
@@ -1743,7 +1736,6 @@ describe("continuing an imported conversation with another account", () => {
       sourceHome: workStore,
     });
     expect(claudeConfigDirForEnvironment(history.claudeEnvironment!)).toBe(workStore);
-    // The copy is bound before it moves, and moved before its history is read.
     expect(test.importExternalThread.mock.invocationCallOrder[0]!).toBeLessThan(
       test.relocateClaudeCopy.mock.invocationCallOrder[0]!,
     );
@@ -1760,7 +1752,6 @@ describe("continuing an imported conversation with another account", () => {
       "claude_work",
     );
 
-    // Older pages are read from the account the copy now lives in.
     const older = await Effect.runPromise(
       test.loadProjectImportHistory({ threadId: result.threadId!, cursor: "1" }),
     );
@@ -1773,8 +1764,6 @@ describe("continuing an imported conversation with another account", () => {
     });
     expect(claudeConfigDirForEnvironment(paged.claudeEnvironment!)).toBe(workStore);
 
-    // The copy shows up in the destination store's history: it stays hidden there,
-    // and the original stays listed as imported.
     const base = nativeCatalog(path.dirname(path.dirname(workStore)), "claudeAgent");
     test.discover.mockImplementation(async (provider, source) =>
       source.instanceId === "claude_work"
@@ -1818,7 +1807,6 @@ describe("continuing an imported conversation with another account", () => {
     expect(test.readHistory).not.toHaveBeenCalled();
     expect(test.stopRuntimeSession).toHaveBeenCalledWith({ threadId: origin.threadId });
 
-    // The retry names another account; the copy already belongs to the first one.
     const retried = await Effect.runPromise(
       test.importProject({ ...request, destinationProviderInstanceId: "claude_home" }),
     );

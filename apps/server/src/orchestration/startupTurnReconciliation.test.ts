@@ -368,7 +368,6 @@ describe("planRestartTurnReconciliation", () => {
     expect(commands[1]).toMatchObject({
       commandId: `restart-reconcile:errored-with-requests:user-input:input-after-error:${NOW}`,
     });
-    // Only the stale turn pointer is settled: the error status and its banner survive.
     expect(commands[2]).toEqual({
       type: "thread.session.set",
       commandId: `restart-reconcile-active-turn:errored-with-requests:${NOW}`,
@@ -477,8 +476,6 @@ describe("planRestartTurnReconciliation", () => {
         createdAt: NOW,
       },
     ]);
-    // Deterministic: the same inputs produce the same command ids, so a re-run
-    // within one startup dedups through the engine's command receipts.
     expect(planRestartTurnReconciliation({ threads, now: NOW })).toEqual(commands);
   });
 
@@ -993,7 +990,6 @@ describe("reconcileRestartStuckTurns selection", () => {
           listUnsettled: () => Effect.succeed([]),
         } as never),
         Effect.provideService(ProviderSessionRuntimeRepository, {
-          // Clean shutdown already marked the runtime stopped.
           list: () => Effect.succeed([]),
         } as never),
       ),

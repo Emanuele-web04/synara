@@ -32,7 +32,6 @@ async function makeSyncKeyPath(label: string): Promise<string> {
   return hostSecretsSyncKeyPath(path.join(root, "secrets"));
 }
 
-/** Asserts a device is still unpaired: no Sync Key was adopted at that path. */
 async function expectUnpaired(filePath: string): Promise<void> {
   await expect(
     readHostSecretsSyncKey({
@@ -43,7 +42,6 @@ async function expectUnpaired(filePath: string): Promise<void> {
   ).resolves.toBeUndefined();
 }
 
-/** Next character in the code alphabet: a near-miss that is still a valid code. */
 function rotateCodeCharacter(code: string, index: number): string {
   const current = PAIRING_CODE_ALPHABET.indexOf(code.charAt(index));
   if (current < 0) throw new Error(`code character ${index} is outside the alphabet`);
@@ -625,9 +623,6 @@ describe("HostSecretsCoordinator revocation rotation", () => {
   });
 
   it("refuses to rotate against a device that is absent or already revoked", async () => {
-    // A full re-seal and version bump of every Host Secret is the cost of a
-    // revocation. Spending it on an id the account service will reject buys
-    // nothing and rewrites every host for no removal at all.
     const syncKeyFilePath = await makeSyncKeyPath("unknown-target");
     const oldSyncKey = await generateSyncKey();
     await writeHostSecretsSyncKey({
@@ -682,7 +677,6 @@ describe("HostSecretsCoordinator revocation rotation", () => {
 
     expect(api.revokeDevice).not.toHaveBeenCalled();
     expect(api.putHostSecret).not.toHaveBeenCalled();
-    // The refusal is total: no journal was left behind to resume later.
     await expect(
       readHostSecretsPendingRotation({
         filePath: syncKeyFilePath,
@@ -747,7 +741,6 @@ describe("HostSecretsCoordinator revocation rotation", () => {
     // Burning the pairing must also leave the disk untouched: the last attempt
     // is the one an attacker times a crash against.
     await expectUnpaired(recipientPath);
-    // The pairing is gone: even the CORRECT code no longer works.
     await expect(recipient.confirmSyncKey({ verificationCode: "ZZZZZZ" })).rejects.toThrow(
       /Receive a Sync-Key wrap before confirming/i,
     );

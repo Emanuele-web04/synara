@@ -58,7 +58,6 @@ const clearProjection = (sql: SqlClient.SqlClient) =>
     discard: true,
   }).pipe(Effect.andThen(resetShellSnapshotMemo));
 
-/** Seeds `project-<key>` holding one live `thread-<key>`. */
 const seedProjectThread = (
   sql: SqlClient.SqlClient,
   key: string,
@@ -142,8 +141,6 @@ const projectionSnapshotLayer = it.layer(
   ),
 );
 
-// Every test starts from empty tables: the layer and its database are shared by the
-// whole file, and the suite runs in random order.
 const resetDatabase = Effect.flatMap(Effect.service(SqlClient.SqlClient), (sql) =>
   Effect.forEach(
     [
@@ -213,7 +210,6 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (layerIt) => {
           [prose],
         );
 
-      // The command can be durable before its provider has assigned a turn ID.
       yield* sql`INSERT INTO projection_turns
         (thread_id, pending_message_id, state, requested_at, checkpoint_status, checkpoint_files_json)
         VALUES (${threadId}, ${messageId}, 'pending', ${now}, 'missing', '[]')`;
@@ -604,8 +600,6 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (layerIt) => {
       const outsideWindow = detail.thread.activities
         .filter((activity) => (activity.sequence ?? 0) <= 2001)
         .map((activity) => activity.id);
-      // Each of task-0, task-1 and task-3 keeps only its newest lastToolName;
-      // task-2 was superseded by its completion. The untouched field survives.
       assert.deepEqual(outsideWindow, ["early-description"]);
       assert.isTrue(detail.thread.activities.some((activity) => activity.id === "progress-4000"));
     }),
@@ -1416,9 +1410,6 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (layerIt) => {
       assert.equal(snapshotActivities[1]?.id, asEventId("activity-5"));
       assert.equal(snapshotActivities.at(-1)?.id, asEventId("activity-504"));
 
-      // Thread detail keeps a far deeper window (2_000) than the bulk snapshot,
-      // so the same 506-row thread is returned whole - including the activities
-      // the snapshot had to drop.
       const detailActivities = Option.getOrThrow(
         yield* snapshotQuery.getThreadDetailById(threadId),
       ).activities;
@@ -1587,11 +1578,6 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (layerIt) => {
       yield* clearProjection(sql);
       yield* seedProjectThread(sql, "turn-window");
 
-      // 2_150 activities across three turns, so the raw 2_000-row detail cap
-      // falls at sequence 151 - in the middle of `turn-cutoff` (51..250):
-      //   turn-old    -> sequence 1..50      (fully outside the window)
-      //   turn-cutoff -> sequence 51..250    (straddles the cap)
-      //   turn-recent -> sequence 251..2150
       yield* sql`
         INSERT INTO projection_thread_activities (
           activity_id, thread_id, turn_id, tone, kind, summary,
@@ -1631,10 +1617,8 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (layerIt) => {
         detailActivities.filter((activity) => activity.turnId === asTurnId("turn-cutoff")).length,
         0,
       );
-      // Turns entirely older than the window are still dropped.
       assert.isFalse(detailActivities.some((activity) => activity.turnId === asTurnId("turn-old")));
 
-      // The bulk snapshot keeps its own, much smaller cap and does not turn-align.
       const snapshot = yield* snapshotQuery.getSnapshot();
       const snapshotActivities = snapshot.threads[0]?.activities ?? [];
       assert.equal(snapshotActivities.length, 500);
@@ -1694,7 +1678,6 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (layerIt) => {
         websites.map((activity) => activity.id),
         [asEventId("early-website")],
       );
-      // Enrich retained legacy usage without exempting accounting from the caps.
       yield* sql`UPDATE projection_thread_activities SET kind = 'context-window.updated'
         WHERE activity_id IN ('oversized-activity-1', 'oversized-activity-2000')`;
       yield* sql`UPDATE projection_thread_activities SET kind = 'turn.completed'
@@ -1740,9 +1723,6 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (layerIt) => {
 
       yield* clearProjection(sql);
       yield* seedProjectThread(sql, "mixed-counters");
-      // 2_100 provider rows, one per second, on the runtime journal counter:
-      //   turn-early  -> provider-1..1000
-      //   turn-latest -> provider-1001..2100
       yield* sql`
         INSERT INTO projection_thread_activities (
           activity_id, thread_id, turn_id, tone, kind, summary,
@@ -1763,8 +1743,6 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (layerIt) => {
           strftime('%Y-%m-%dT%H:%M:%fZ', '2026-11-25T10:00:00', '+' || n || ' seconds')
         FROM rows
       `;
-      // A server-created recap from the latest turn. It carries its own append
-      // event's orchestration sequence, a counter far behind the runtime one.
       yield* insertActivity(sql, {
         id: "threads-created-recap",
         threadId: "thread-mixed-counters",
@@ -1791,8 +1769,6 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (layerIt) => {
       const activities = Option.isSome(detail) ? detail.value.activities : [];
       const ids = activities.map((activity) => activity.id);
 
-      // The recap is among the 2_000 newest rows by time, so it is returned
-      // with its counter labelled, between the provider rows around it.
       const recap = activities.find((activity) => activity.id === "threads-created-recap");
       assert.equal(recap?.sequenceSource, "orchestration");
       const recapIndex = ids.indexOf(asEventId("threads-created-recap"));
@@ -2258,7 +2234,6 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (layerIt) => {
       );
       assert.equal(snapshot.threads[0]?.pullRequests?.[0]?.pullRequest.number, 1);
 
-      // Stored links win over the legacy slot.
       const second = {
         pullRequest: {
           number: 2,
@@ -2369,7 +2344,6 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (layerIt) => {
             (thread_id, project_id, title, model_selection_json, created_at, updated_at)
             VALUES (${threadId}, 'background-count-project', 'Background',
               '{"provider":"claudeAgent","model":"claude-opus-4-6"}', ${now}, ${now})`;
-          // Every thread holds the same still-running background work.
           yield* sql`INSERT INTO projection_thread_activities
             (activity_id, thread_id, tone, kind, summary, payload_json, sequence, created_at)
             VALUES
@@ -2404,7 +2378,6 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (layerIt) => {
               '{"taskId":"d","isBackgrounded":true}', 5, ${now}),
             ('alive-v-warning', ${threads.alive}, 'info', 'runtime.warning', 'Runtime warning',
               '{"nativeEventType":"other","data":{"tasks":[{"task_id":"e"}]}}', 7, ${now})`;
-        // Every task backgrounded on this thread has since ended.
         yield* sql`INSERT INTO projection_thread_activities
           (activity_id, thread_id, tone, kind, summary, payload_json, sequence, created_at)
           VALUES
@@ -2448,7 +2421,6 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (layerIt) => {
           );
         }
 
-        // The last outstanding tasks end: the count drops to zero.
         yield* sql`INSERT INTO projection_thread_activities
           (activity_id, thread_id, tone, kind, summary, payload_json, sequence, created_at)
           VALUES
@@ -2518,8 +2490,6 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (layerIt) => {
         // A reply still streaming never moves the preview; the last finished one stays.
         yield* message(threads.streaming, "assistant", "Finished answer.", 1);
         yield* message(threads.streaming, "assistant", "Still typ", 2, { streaming: true });
-        // A turn that ended in tools only, then failed: its empty assistant row and the
-        // system notice are skipped for the newest reply that said something.
         yield* message(threads.toolOnly, "assistant", "Here is the plan.", 1);
         yield* message(threads.toolOnly, "user", "Go ahead", 2);
         yield* message(threads.toolOnly, "assistant", "", 3);
@@ -2572,7 +2542,6 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (layerIt) => {
         assert.equal(long?.length, 240);
         assert.isTrue(long?.endsWith("word…"));
 
-        // Internal reads skip the message read entirely.
         const internal = yield* query.getShellSnapshot();
         assert.isTrue(internal.threads.every((thread) => thread.latestReplyPreview === undefined));
         const internalSingle = Option.getOrThrow(yield* query.getThreadShellById(threads.replied));
@@ -2844,7 +2813,6 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (layerIt) => {
         });
       }
 
-      // Diff reads include the live revision; default history above stays completed-only.
       const liveContext = Option.getOrThrow(
         yield* snapshotQuery.getThreadCheckpointContext(ThreadId.makeUnsafe("thread-context"), {
           includeLiveCheckpoints: true,
@@ -2897,8 +2865,6 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (layerIt) => {
         });
       }
 
-      // The turn-diff context matches the checkpoint context's completed filter:
-      // the incomplete placeholder (count 3) neither raises the max nor resolves.
       const turnDiffContext = yield* snapshotQuery.getThreadTurnDiffContext(
         ThreadId.makeUnsafe("thread-context"),
         asTurnId("turn-2"),
@@ -3294,8 +3260,6 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (layerIt) => {
         assert.equal(reconciliationShell.value.updatedAt, "2026-07-23T09:30:00.000Z");
       }
 
-      // Oldest-first ordering, so a bounded sweep drains the longest-stuck
-      // threads first.
       const oldestCandidate = yield* snapshotQuery.listStaleInFlightThreadIds({
         updatedBefore: "2026-07-23T09:00:00.000Z",
         limit: 1,
@@ -3356,8 +3320,6 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (layerIt) => {
       // activity assertions, so the original stuck-signature control is first.
       yield* sql`UPDATE projection_thread_sessions SET updated_at = '2026-07-24T00:00:00.000Z' WHERE thread_id = 'thread-running-without-turn'`;
 
-      // Exact stuck signature: an interrupted previous turn, an optimistic
-      // starting session, and no runtime binding left to supply an active id.
       yield* sql`UPDATE projection_turns SET state = 'interrupted', completed_at = '2026-07-21T01:00:00.000Z', checkpoint_turn_count = NULL, checkpoint_status = NULL WHERE thread_id = 'thread-queued-oldest'`;
       yield* sql`DELETE FROM provider_session_runtime WHERE thread_id = 'thread-queued-oldest'`;
       assert.deepEqual(
@@ -3387,7 +3349,6 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (layerIt) => {
         (yield* quietCandidates("2026-07-23T09:00:00.000Z")).includes(quietThreadId),
         false,
       );
-      // Once that activity is itself older than the cutoff, it is stale again.
       assert.equal(
         (yield* quietCandidates("2026-07-23T10:00:00.000Z")).includes(quietThreadId),
         true,
@@ -3450,7 +3411,6 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (layerIt) => {
         assert.deepEqual(deleted?.messages, []);
         assert.deepEqual(deleted?.activities, []);
 
-        // Decider idempotency depends on deleted threads keeping their lifecycle rows.
         const commandThread = (yield* snapshotQuery.getCommandReadModel()).threads.find(
           (thread) => thread.id === "thread-soft-deleted",
         );
@@ -3738,7 +3698,6 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (layerIt) => {
           asMessageId("message-assistant"),
         );
 
-        // Missing and soft-deleted threads read as none, exactly like the full detail.
         for (const absentId of [
           asThreadId("thread-detail-without-activities-missing"),
           asThreadId("thread-detail-without-activities-deleted"),

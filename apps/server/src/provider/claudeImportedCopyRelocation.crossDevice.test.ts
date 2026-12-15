@@ -34,7 +34,6 @@ beforeEach(async () => {
   sourceStore = path.join(root, "account-a", ".claude");
   destinationStore = path.join(root, "account-b", ".claude");
   const actual = await vi.importActual<typeof fsPromises>("node:fs/promises");
-  // Every rename out of the source store crosses a file system boundary.
   renameSpy = vi.spyOn(fsPromises, "rename").mockImplementation(async (from, to) => {
     if (String(from).startsWith(sourceStore)) {
       throw Object.assign(new Error("cross-device link not permitted"), { code: "EXDEV" });
@@ -72,7 +71,6 @@ it("copies, verifies and only then removes the copy from the source store", asyn
     }),
   ).resolves.toEqual({ moved: true });
 
-  // Each entry took the copy-and-verify path: a rename refused, then a verified temporary renamed.
   const renames = renameSpy.mock.calls.map(([from]) => String(from));
   expect(renames.filter((from) => from.startsWith(sourceStore))).toHaveLength(2);
   expect(renames.filter((from) => from.endsWith(".tmp"))).toHaveLength(2);
@@ -82,7 +80,6 @@ it("copies, verifies and only then removes the copy from the source store", asyn
   expect(existsSync(copy)).toBe(false);
   expect(existsSync(path.join(directory, copyId))).toBe(false);
   expect(checksum(original)).toBe(originalSum);
-  // No temporary entries are left behind in the destination folder.
   expect((await fsPromises.readdir(target)).toSorted()).toEqual(
     [copyId, `${copyId}.jsonl`].toSorted(),
   );

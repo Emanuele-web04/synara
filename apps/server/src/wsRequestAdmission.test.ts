@@ -112,13 +112,11 @@ describe("WsRequestAdmission", () => {
           },
         ]);
 
-        // Another client's lane is its own and is reported on its own.
         yield* admission.acquire(2, ORCHESTRATION_WS_METHODS.getSnapshot);
         yield* admission.acquire(2, ORCHESTRATION_WS_METHODS.getSnapshot);
         yield* admission.acquire(2, WS_METHODS.gitStatus).pipe(Effect.exit);
         expect(logs).toHaveLength(2);
 
-        // After the interval the next rejection logs again with the skipped count.
         yield* TestClock.adjust(WS_REQUEST_REJECTION_LOG_INTERVAL_MS);
         yield* admission.acquire(1, WS_METHODS.gitStatus).pipe(Effect.exit);
         expect(logs).toHaveLength(3);

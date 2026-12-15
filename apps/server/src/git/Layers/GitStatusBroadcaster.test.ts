@@ -39,7 +39,6 @@ function makeTestLayer(state: {
   currentStatus: GitStatusResult;
   detailsCalls: number;
   statusCalls: number;
-  /** Holds every status read open after it captured the current status. */
   statusGate?: Effect.Effect<void>;
 }) {
   const gitCore = {
@@ -344,7 +343,6 @@ describe("GitStatusBroadcasterLive", () => {
         }
         expect(state.statusCalls).toBe(GIT_STATUS_CACHE_MAX_ENTRIES + 1);
 
-        // The most recent directories are still cached (details reuse, no reload).
         yield* broadcaster.getStatus({
           cwd: `/worktrees/repo-${GIT_STATUS_CACHE_MAX_ENTRIES}`,
         });

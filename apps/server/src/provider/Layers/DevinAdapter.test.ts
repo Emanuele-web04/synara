@@ -1,8 +1,3 @@
-// FILE: DevinAdapter.test.ts
-// Purpose: Compact adapter/runtime contract tests for Devin session configuration,
-// model discovery, and plan-mode fail-closed behavior.
-// Layer: Provider adapter tests
-
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { fileURLToPath } from "node:url";
 import type * as Acp from "@agentclientprotocol/sdk";
@@ -185,9 +180,7 @@ function makeDevinAdapterTestLayer(
 }
 
 interface WedgeRuntimePlan {
-  /** Prompt behavior per prompt CALL (task, continuation, task, ...), in order. Last entry repeats. */
   readonly prompts: ReadonlyArray<AcpSessionRuntimeShape["prompt"]>;
-  /** When present, the makeAcpRuntime call at this index fails instead. */
   readonly failStartAtIndex?: number;
   readonly beforeCreate?: (index: number) => Effect.Effect<void, never, Scope.Scope>;
   readonly cancel?: (index: number) => Effect.Effect<void>;
@@ -250,7 +243,6 @@ const SPAWN_READY_LINE =
 const stripHarnessPrefix = (text: string): string =>
   text.replace(/^<synara_host_context>[\s\S]*?<\/synara_host_context>/, "");
 
-/** Advance past the supervisor tick, the fuse, and the recovery's resume-replay gate. */
 function advanceThroughRecovery(): Effect.Effect<void> {
   return advanceTimers(
     WEDGE_TEST_OPTIONS.stallFuseMs + WEDGE_TEST_OPTIONS.checkIntervalMs * 2 + 2_000,
@@ -2494,7 +2486,6 @@ describe("resolveDevinToolCallUpdatedTurnId", () => {
   it("routes same-turn updates to the active turn and suppresses during replay", () => {
     const toolCallTurnIds = new Map<string, TurnId>([["tc-1", asTurnId("turn-A")]]);
 
-    // A not-yet-recorded id belongs to the active turn.
     expect(
       resolveDevinToolCallUpdatedTurnId({
         toolCallId: "tc-2",
@@ -2504,7 +2495,6 @@ describe("resolveDevinToolCallUpdatedTurnId", () => {
       }),
     ).toBe(asTurnId("turn-B"));
 
-    // A recorded id with no active turn (between turns) stays on its turn.
     expect(
       resolveDevinToolCallUpdatedTurnId({
         toolCallId: "tc-1",
@@ -2514,7 +2504,6 @@ describe("resolveDevinToolCallUpdatedTurnId", () => {
       }),
     ).toBe(asTurnId("turn-A"));
 
-    // Resume replay stays suppressed like every other session/update event.
     expect(
       resolveDevinToolCallUpdatedTurnId({
         toolCallId: "tc-1",
@@ -3038,7 +3027,6 @@ describe("Devin permission requests", () => {
         const openedCount = () =>
           runtimeEvents.filter((event) => event.type === "request.opened").length;
 
-        // Approving `ls` for the session …
         const first = yield* handles
           .requestPermission(
             makePermissionParams("call-1", {
@@ -3055,7 +3043,6 @@ describe("Devin permission requests", () => {
           outcome: { outcome: "selected", optionId: "allow-always" },
         });
 
-        // … approves the exact same command without prompting …
         const second = yield* handles.requestPermission(
           makePermissionParams("call-2", {
             kind: "execute",
@@ -3149,7 +3136,6 @@ describe("Devin permission requests", () => {
         yield* adapter.respondToRequest(threadId, otherMcpOpened!.requestId as never, "cancel");
         expect(yield* Fiber.join(otherMcp)).toEqual({ outcome: { outcome: "cancelled" } });
 
-        // The same tool resolves without prompting again.
         const sameMcp = yield* handles.requestPermission(
           makePermissionParams("call-8", {
             kind: "other",
@@ -3316,7 +3302,6 @@ describe("Devin permission requests", () => {
         });
         yield* adapter.sendTurn({ threadId, input: "coordinate", attachments: [] });
 
-        // A Synara gateway tool call resolves without ever surfacing a prompt.
         yield* handles.emitToolCall("call-gw", "pending", {
           kind: "other",
           data: {
@@ -3345,7 +3330,6 @@ describe("Devin permission requests", () => {
         });
         expect(runtimeEvents.some((event) => event.type === "request.opened")).toBe(false);
 
-        // A non-gateway tool still prompts.
         const regular = yield* handles
           .requestPermission(
             makePermissionParams("call-regular", {
@@ -4352,7 +4336,6 @@ it.each([
             ? { outcome: "cancelled" }
             : { outcome: "selected", optionId: "reject-once" },
         });
-        // Rejection is child ownership, not an inactive parent or global denial.
         expect(
           yield* handles.requestPermission(
             makePermissionParams("new-parent-tool", { kind: "execute" }),

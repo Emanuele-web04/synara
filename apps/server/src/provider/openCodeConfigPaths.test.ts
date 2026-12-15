@@ -1,8 +1,3 @@
-// FILE: openCodeConfigPaths.test.ts
-// Purpose: Locks the OpenCode config path resolution order and the config
-//          fingerprint used to invalidate the model discovery cache.
-// Layer: Server provider tests
-
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import nodePath from "node:path";
 import { tmpdir } from "node:os";
@@ -110,7 +105,6 @@ describe("openCodeCompatibleConfigFingerprint", () => {
       }),
     ).resolves.toBeNull();
 
-    // Creating the file must change the fingerprint (null -> value).
     mkdirSync(configDir, { recursive: true });
     writeFileSync(configPath, '{"provider":{}}', { flag: "w" });
     const created = await openCodeCompatibleConfigFingerprint({
@@ -120,7 +114,6 @@ describe("openCodeCompatibleConfigFingerprint", () => {
     });
     expect(created).not.toBeNull();
 
-    // A rename inside the file changes its size, so the fingerprint must move.
     writeFileSync(configPath, '{"provider":{"renamed-model":{}}}');
     const renamed = await openCodeCompatibleConfigFingerprint({
       homeDir: home,

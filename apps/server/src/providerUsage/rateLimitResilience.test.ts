@@ -1,7 +1,3 @@
-// FILE: providerUsage/rateLimitResilience.test.ts
-// Purpose: Unit-covers the shared last-good/cooldown helper: serving cached usage while throttled,
-// clamping a hostile Retry-After, per-account keying, and reset.
-
 import type { ServerProviderUsageSnapshot } from "@synara/contracts";
 import { describe, expect, it } from "vitest";
 
@@ -38,7 +34,6 @@ describe("createRateLimitResilience", () => {
     expect(served.detail).toContain("~5m");
     expect(served.limits).toHaveLength(0);
 
-    // The cooldown must keep short-circuiting so we don't hammer the throttled endpoint.
     expect(resilience.serveDuringCooldown("home", NOW_MS + 60_000)?.status).toBe("error");
   });
 
@@ -70,7 +65,6 @@ describe("createRateLimitResilience", () => {
     expect(served.stale).toBe(true);
     // `updatedAt` still says when the data was actually fetched, not when it was re-served.
     expect(served.updatedAt).toBe("2026-06-09T12:00:00.000Z");
-    // Fresh snapshots never carry the flag.
     expect(goodSnapshot().stale).toBeUndefined();
   });
 

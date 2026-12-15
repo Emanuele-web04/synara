@@ -90,16 +90,13 @@ afterEach(() => {
   rmSync(baseDir, { recursive: true, force: true });
 });
 
-// The first runtime a harness spawns is the prewarmed one.
 const WARM_PID = 4101;
 
 function makeHarness(
   options: {
     readonly gateway?: boolean;
     readonly reconnectFails?: boolean;
-    /** Give every runtime a process whose exit proof the test settles by hand. */
     readonly processes?: boolean;
-    /** Hold every runtime's creation until the test calls `releaseQueries`. */
     readonly holdQueries?: boolean;
     readonly authType?: string;
     readonly fromDiskCache?: () => boolean;
@@ -108,7 +105,6 @@ function makeHarness(
   const queries: FakeQuery[] = [];
   const launches: ClaudeQueryOptions[] = [];
   const revokedTokens: string[] = [];
-  // One entry per exit proof requested for the prewarmed runtime's process.
   const warmExitProofs: Array<{ readonly succeed: () => void; readonly fail: () => void }> = [];
   let releaseQueries: () => void = () => undefined;
   const queriesReleased = new Promise<void>((resolve) => {
@@ -120,7 +116,6 @@ function makeHarness(
     createQuery: (input) => {
       launches.push(input.options);
       const query = new FakeQuery();
-      // Only the prewarmed runtime is ever asked to reconnect.
       query.reconnectFails = options.reconnectFails === true;
       queries.push(query);
       if (options.processes) input.options.spawnClaudeCodeProcess?.({} as never);
@@ -146,7 +141,6 @@ function makeHarness(
               if (child) child.exitCode = 0;
               return proven;
             };
-            // An exited process proves at once, however often the proof is asked for.
             if (rootPid !== WARM_PID || children.get(rootPid)?.exitCode === 0) {
               return Promise.resolve(exit());
             }
@@ -211,7 +205,6 @@ function makeHarness(
     } as unknown as AgentGatewayCredentialsShape;
     layer = layer.pipe(Layer.provideMerge(Layer.succeed(AgentGatewayCredentials, credentials)));
   }
-  // Lets the prewarmed process exit, so nothing is left for the layer's shutdown to wait on.
   const releaseWarmExit = Effect.sync(() => {
     for (const proof of warmExitProofs) proof.succeed();
     const warm = children.get(WARM_PID);
@@ -486,7 +479,6 @@ describe("ClaudeAdapterLive draft warm slot", () => {
       assert.equal(harness.queries.length, 1);
       assert.equal(harness.queries[0]?.closeCalls, 0);
       assert.isTrue(yield* adapter.hasSession(DRAFT));
-      // The slot is empty again, so the idle deadline has nothing left to reap.
       yield* TestClock.adjust("1 minute");
       assert.equal(harness.queries[0]?.closeCalls, 0);
     }).pipe(Effect.provide(harness.layer));
@@ -517,7 +509,6 @@ describe("ClaudeAdapterLive draft warm slot", () => {
       yield* TestClock.adjust("2 seconds");
       assert.equal(harness.queries[0]?.closeCalls, 1);
 
-      // A later first turn starts cold, exactly as it did before prewarm existed.
       yield* adapter.startSession(startInput(DRAFT));
       assert.equal(harness.queries.length, 2);
     }).pipe(Effect.provide(harness.layer));
@@ -551,7 +542,6 @@ describe("ClaudeAdapterLive draft warm slot", () => {
       assert.equal(harness.queries[0]?.closeCalls, 1);
       assert.equal(harness.queries[1]?.closeCalls, 0);
 
-      // The evicted draft starts cold and leaves the other draft's runtime alone.
       yield* adapter.startSession(startInput(DRAFT));
       assert.equal(harness.queries.length, 3);
       assert.equal(harness.queries[1]?.closeCalls, 0);
@@ -583,7 +573,6 @@ describe("ClaudeAdapterLive draft warm slot", () => {
         yield* prewarm(adapter, startInput(DRAFT));
         assert.equal(harness.queries[1]?.closeCalls, 0);
       }).pipe(Effect.provide(harness.layer));
-      // The layer's scope has closed.
       assert.equal(harness.queries[1]?.closeCalls, 1);
     });
   });
@@ -659,7 +648,6 @@ describe("ClaudeAdapterLive draft warm slot", () => {
       assert.equal(harness.queries[0]?.closeCalls, 1);
       assert.equal(harness.queries[1]?.closeCalls, 0);
       assert.deepEqual(harness.queries[1]?.reconnectCalls, []);
-      // The discarded runtime's gateway credential is revoked with it.
       assert.equal(harness.revokedTokens.length, 1);
       assert.isTrue(yield* adapter.hasSession(DRAFT));
     }).pipe(Effect.provide(harness.layer));
@@ -686,7 +674,6 @@ describe("ClaudeAdapterLive draft warm slot", () => {
         yield* settleMicrotasks;
         assert.equal(harness.warmExitProofs.length, 1);
 
-        // The unproven process is still owned: stopAll does not finish before it exits.
         let stopped = false;
         const stopping = yield* adapter.stopAll().pipe(
           Effect.tap(() =>
@@ -728,7 +715,6 @@ describe("ClaudeAdapterLive draft warm slot", () => {
       const adapter = yield* ClaudeAdapter;
       yield* prewarm(adapter, startInput(DRAFT));
 
-      // A model or mode switch in the draft: the new launch is ready before the old exit is proven.
       assert.isTrue(
         yield* prewarm(adapter, startInput(DRAFT, { runtimeMode: "approval-required" })),
       );
@@ -752,7 +738,6 @@ describe("ClaudeAdapterLive draft warm slot", () => {
       harness.warmExitProofs[0]?.fail();
       yield* settleMicrotasks;
 
-      // The next start for the thread owes that proof first, and waits for it.
       let restarted = false;
       const restarting = yield* adapter.startSession(startInput(DRAFT)).pipe(
         Effect.tap(() =>
@@ -768,7 +753,6 @@ describe("ClaudeAdapterLive draft warm slot", () => {
       yield* harness.releaseWarmExit;
       yield* Fiber.join(restarting);
 
-      // Proven now, so nothing is owed any more.
       yield* adapter.stopAll();
       assert.equal(harness.warmExitProofs.length, 2);
     }).pipe(Effect.ensuring(harness.releaseWarmExit), Effect.provide(harness.layer));
@@ -782,13 +766,11 @@ describe("ClaudeAdapterLive draft warm slot", () => {
       yield* settleMicrotasks;
       assert.equal(harness.queries.length, 1);
 
-      // The socket drops while the CLI is still starting.
       const cancelling = yield* Fiber.interrupt(prewarming).pipe(Effect.forkChild);
       yield* settleMicrotasks;
       harness.releaseQueries();
       yield* Fiber.join(cancelling);
 
-      // The runtime exists, so something has to own it: the slot does, and stopAll closes it.
       assert.equal(harness.queries[0]?.closeCalls, 0);
       yield* adapter.stopAll();
       assert.equal(harness.queries[0]?.closeCalls, 1);

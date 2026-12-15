@@ -375,7 +375,6 @@ describe("localImageEffectRouteLayer", () => {
         expect(etag).toMatch(/^"[a-f\d]{64}"$/);
         await full.arrayBuffer();
 
-        // Media elements probe with an open-ended range, then seek.
         for (const [range, start, end] of [
           ["bytes=0-", 0, 63],
           ["bytes=16-31", 16, 31],
@@ -420,7 +419,6 @@ describe("localImageEffectRouteLayer", () => {
         expect(await full.text()).toBe("0123456789");
       }
 
-      // Same inode, size and mtime: ctime must still invalidate the old range.
       writeFileSync(videoPath, "abcdefghij");
       utimesSync(videoPath, timestamp, timestamp);
       expect(statSync(videoPath)).toMatchObject({
@@ -546,7 +544,6 @@ describe("localImageEffectRouteLayer", () => {
   });
 
   it("opens a generated PNG in a sibling Git worktree only with its canonical file grant", async () => {
-    // Keep the fixture outside temporary roots, which already permit generated images.
     const root = makeRepoTempDir("synara-linked-preview-");
     const workspace = path.join(root, "playjelly");
     const worktree = path.join(root, "playjelly-test-synara");
@@ -593,7 +590,6 @@ describe("localImageEffectRouteLayer", () => {
       expect(response.headers.get("content-type")).toContain("image/png");
       expect(Buffer.from(await response.arrayBuffer())).toEqual(bytes);
 
-      // Neither the containing worktree nor a subsequently retargeted link inherits the grant.
       params.set("path", unrelatedPath);
       expect((await preview()).status).toBe(404);
       rmSync(linkPath);

@@ -329,7 +329,6 @@ describe("helper stdio control channel", () => {
     });
 
     await expect(client.request("ping")).resolves.toBe("ok");
-    // The fake reports the SIGTERM that dispose sends as an exit right away.
     await client.dispose();
 
     expect(exits).toEqual([]);
@@ -362,13 +361,11 @@ describe("helper frame envelope handling", () => {
     const [helperRecord] = parser.push(record({ payload: accessUnit, keyframe: true }));
     if (!helperRecord) throw new Error("expected one record");
 
-    // What the socket handler does before handing the frame to the transport.
     const decoded = decodeDeviceFrame(helperRecord);
     expect(decoded.ok).toBe(true);
     if (!decoded.ok) return;
     expect(Array.from(decoded.frame.payload)).toEqual(Array.from(accessUnit));
 
-    // What the transport then puts on the wire, and what the browser decodes.
     const republished = decodeDeviceFrame(
       encodeDeviceFrame({ header: decoded.frame.header, payload: decoded.frame.payload }),
     );
@@ -391,7 +388,6 @@ describe("device point bounds", () => {
     accessibilityAvailable: true,
   };
 
-  /** A client with a fixed attachment, so normalize() can be exercised alone. */
   const attachedClient = () => {
     const client = new HelperClient({ binaryPath: "/nonexistent" });
     (client as unknown as { attachment: typeof attachment }).attachment = attachment;

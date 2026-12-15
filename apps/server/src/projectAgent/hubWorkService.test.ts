@@ -241,7 +241,6 @@ tests("Hub work provenance, ownership and lifecycle", (it) => {
       assert.equal(first.items[0]!.creationSpec.taskKey, "alpha");
       const ids = first.items.map((item) => item.id);
 
-      // A retry in a later wake, under a different request id, must not fork work.
       const wake = yield* h.service.submit({
         ...keyed,
         callerTurnId: TurnId.makeUnsafe(`${h.projectId}:turn:2`),
@@ -253,7 +252,6 @@ tests("Hub work provenance, ownership and lifecycle", (it) => {
         ids,
       );
 
-      // A restart reads the same frozen decisions from persistence.
       const restarted = yield* h.restart().submit({
         ...keyed,
         callerTurnId: TurnId.makeUnsafe(`${h.projectId}:turn:3`),
@@ -283,7 +281,6 @@ tests("Hub work provenance, ownership and lifecycle", (it) => {
         ),
         true,
       );
-      // A refined reason is not a different decision.
       assert.equal(
         (yield* h.service.submit({
           ...keyed,
@@ -350,7 +347,6 @@ tests("Hub work provenance, ownership and lifecycle", (it) => {
         extended.items.map((item) => item.id),
         [first.items[0]!.id, extended.items[1]!.id],
       );
-      // The frozen task keeps its worker and its position; only the new task is added.
       const frozen = (yield* h.repository.get(first.items[0]!.id))!;
       assert.equal(frozen.workerThreadId, h.workerId);
       assert.equal(frozen.taskIndex, 0);
@@ -376,7 +372,6 @@ tests("Hub work provenance, ownership and lifecycle", (it) => {
         },
         64,
       );
-      // Model the pre-upgrade durable record and request receipt together.
       for (const item of initial.items) {
         const { taskKey: _key, taskFingerprint: _fingerprint, ...record } = item;
         yield* h.repository.save({
@@ -441,7 +436,6 @@ tests("Hub work provenance, ownership and lifecycle", (it) => {
         ),
         true,
       );
-      // One new task alongside replays stays within the cap.
       const extended = yield* h.service.submit({
         ...plan,
         requestId: "cap-extended",
@@ -482,7 +476,6 @@ tests("Hub work provenance, ownership and lifecycle", (it) => {
           ...command,
           commandId: "idle-command",
         });
-        // An idle task's admission reserved a fresh slot: a second start must not share it.
         assert.equal(
           Exit.isFailure(
             yield* Effect.exit(h.service.admitFollowup({ ...command, commandId: "idle-another" })),

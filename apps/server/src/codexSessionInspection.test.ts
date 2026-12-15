@@ -247,7 +247,6 @@ it("retries failed stale-auth teardown during later lifecycle listing", () => {
   fs.writeFileSync(authPath, auth("changed-account", "new-token"));
   manager.listSessions();
   expect(stop).toHaveBeenCalledOnce();
-  // A failed process-tree exit proof retains the closed context as a barrier.
   context.teardownFailed = true;
   manager.listSessions();
   expect(stop).toHaveBeenCalledTimes(2);

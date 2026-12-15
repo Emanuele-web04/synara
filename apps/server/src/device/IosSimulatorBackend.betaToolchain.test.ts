@@ -16,7 +16,6 @@ interface BackendSetup {
   readonly processEnv?: NodeJS.ProcessEnv;
   /** What `xcode-select -p` reports; defaults to stable Xcode. */
   readonly selected?: string;
-  /** `/Applications` listing for discovery; defaults to none. */
   readonly applications?: readonly string[];
 }
 

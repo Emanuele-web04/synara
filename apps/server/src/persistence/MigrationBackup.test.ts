@@ -106,10 +106,8 @@ async function openBackupFixture(backupPath: string): Promise<DatabaseSync> {
   return new DatabaseSync(inspectionPath, { readOnly: true });
 }
 
-/** A July 2026 day, as the compact UTC date every generated artifact name carries. */
 const artifactDay = (day: number) => `202607${`${day}`.padStart(2, "0")}`;
 
-/** Ages a marker to the state where startup has stopped retrying and fails closed. */
 async function exhaustResumeBudget(markerPath: string): Promise<void> {
   const marker = JSON.parse(await fs.readFile(markerPath, "utf8")) as Record<string, unknown>;
   await fs.writeFile(
@@ -549,8 +547,6 @@ describe("migration backups", () => {
 
     const markerPath = migrationRecoveryMarkerPath(dbPath);
     expect(await fs.readFile(markerPath, "utf8")).toContain("migration-in-progress");
-    // Spend the resume budget so startup is past self-healing and back to
-    // failing closed, which is the state this reclaim has to survive.
     await exhaustResumeBudget(markerPath);
 
     const partials = Array.from(
@@ -607,7 +603,6 @@ describe("migration backups", () => {
       ),
     );
 
-    // Success is what clears the marker; nothing else is allowed to.
     await expect(fs.stat(markerPath)).rejects.toMatchObject({ code: "ENOENT" });
     // Re-snapshotting here would both point recovery at the broken database and
     // copy the whole file on every restart.
@@ -726,7 +721,6 @@ describe("migration backups", () => {
     await expect(Effect.runPromise(inspectPendingMigrationRecovery(dbPath))).rejects.toThrow(
       MigrationRecoveryRequiredError,
     );
-    // The snapshot the operator restores from must still be intact.
     const marker = JSON.parse(await fs.readFile(markerPath, "utf8")) as { backupPath: string };
     await expect(fs.stat(marker.backupPath)).resolves.toBeDefined();
   });
@@ -1561,7 +1555,6 @@ describe("migration backups", () => {
     expect(migrationCount).toBe(migrationEntries.length);
     expect(await backupPaths(dbPath)).toEqual([]);
 
-    // A current schema is a no-op startup and must not consume retention slots.
     expect(await startDatabase()).toBe(migrationEntries.length);
     expect(await backupPaths(dbPath)).toEqual([]);
   });
@@ -1645,7 +1638,6 @@ describe("migration backups", () => {
       ),
     );
 
-    // The short `YYYYMMDDThhmm` stamp is the form the released writer used.
     const trackerRepairs = [1, 2, 3].map(
       (value) => `${basename}.pre-tracker-repair-v0.6.0-${artifactDay(value)}T1355.sqlite`,
     );
@@ -1706,7 +1698,6 @@ describe("migration backups", () => {
         undatedTrackerRepair,
       ].toSorted(),
     );
-    // Restorable snapshots are off limits before the recovery marker is validated.
     expect(remainingBackups.filter((name) => name.includes("pre-migration")).toSorted()).toEqual(
       [...preMigrationBackups].toSorted(),
     );

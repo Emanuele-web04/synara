@@ -1,7 +1,3 @@
-// FILE: MigrationReplay.test.ts
-// Purpose: Proves the replayed migration range is re-runnable against its own post-state.
-// Layer: SQLite migration test
-
 import { assert, it } from "@effect/vitest";
 import { Effect, Layer } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
@@ -43,13 +39,11 @@ const schemaObjects = (sql: SqlClient.SqlClient) =>
     ORDER BY type, name
   `;
 
-/** Reproduces exactly what a lineage reconciliation leaves behind. */
 const forgetMigrationsFromReplayPoint = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id >= ${REPLAY_FROM_MIGRATION_ID}`;
 });
 
-/** Durable rows owned by tables the replayed range rebuilds, drops, or backfills. */
 const seedDurableState = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   yield* sql`
@@ -80,7 +74,6 @@ const seedDurableState = Effect.gen(function* () {
       '2026-07-24T10:00:01.000Z', '2026-07-24T10:00:01.000Z'
     )
   `;
-  // Only representable after migration 62 consolidated approvals and user input.
   yield* sql`
     INSERT INTO projection_pending_interactions (
       interaction_kind, request_id, thread_id, status, created_at

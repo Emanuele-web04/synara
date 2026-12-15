@@ -1,6 +1,3 @@
-// FILE: assistantImageAttachments.test.ts
-// Purpose: Exercise filesystem scope, Markdown selection and managed snapshot recovery.
-// Layer: Server storage boundary tests with the real SQLite attachment repository.
 import * as fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";

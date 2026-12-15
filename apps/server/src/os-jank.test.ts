@@ -1,6 +1,3 @@
-// FILE: os-jank.test.ts
-// Purpose: Verifies PATH hydration keeps inherited entries and macOS fallbacks.
-
 import { describe, expect, it, vi } from "vitest";
 
 import { fixPath } from "./os-jank";
@@ -52,7 +49,6 @@ describe("fixPath", () => {
         throw new Error("unknown flag");
       })
       .mockImplementationOnce(() => undefined);
-    // Whatever launchd has is better than nothing once every login shell has failed.
     const readLaunchctlPath = vi.fn(() => "/usr/bin:/bin:/usr/sbin:/sbin");
     const logWarning = vi.fn();
 
@@ -67,7 +63,6 @@ describe("fixPath", () => {
 
     expect(readPath).toHaveBeenNthCalledWith(1, "/opt/homebrew/bin/nu");
     expect(readPath).toHaveBeenNthCalledWith(2, "/bin/zsh");
-    // Asked exactly once, and only after every candidate shell had its turn.
     expect(readLaunchctlPath).toHaveBeenCalledTimes(1);
     expect(logWarning).toHaveBeenCalledWith(
       "Failed to read PATH from login shell /opt/homebrew/bin/nu.",
@@ -97,7 +92,6 @@ describe("fixPath", () => {
     expect(env.PATH).toBe("/opt/homebrew/bin:/usr/bin");
   });
 
-  // A populated PATH is not evidence of hydration: every process inherits one.
   it("still probes when PATH is populated but the hydration marker is absent", () => {
     const env: NodeJS.ProcessEnv = {
       SHELL: "/bin/zsh",

@@ -512,7 +512,6 @@ describe("teardownProviderProcessTree", () => {
       },
     ).catch(() => undefined);
 
-    // The root exits immediately, so every poll used to trigger its own `ps`.
     expect(sleepCalls).toBeGreaterThan(60);
     expect(inspectCalls).toBeLessThanOrEqual(sleepCalls / 4);
   });

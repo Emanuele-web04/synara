@@ -240,8 +240,6 @@ it.layer(Layer.fresh(testLayer))("099_InvalidateProjectionThreadsCursor", (it) =
           },
         });
 
-        // The current projector sets updated_at to completion; regress it to the
-        // turn-start time to simulate a database upgraded from the buggy version.
         const [before] = yield* sql<{ readonly updatedAt: string }>`
           SELECT updated_at AS "updatedAt"
           FROM projection_threads
@@ -283,7 +281,6 @@ it.layer(Layer.fresh(testLayer))("099_InvalidateProjectionThreadsCursor", (it) =
         `;
         assert.strictEqual(cursorRerun!.count, 0);
 
-        // First startup after upgrade: the bootstrap replay heals the stale row.
         yield* projectionPipeline.bootstrap;
 
         const [after] = yield* sql<{ readonly updatedAt: string }>`

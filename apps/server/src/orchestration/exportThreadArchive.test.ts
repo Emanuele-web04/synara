@@ -1,8 +1,3 @@
-// FILE: exportThreadArchive.test.ts
-// Purpose: Verifies thread export archives stay readable and preserve transcript content.
-// Layer: Orchestration utility tests
-// Depends on: exportThreadArchive ZIP writer and node:zlib for round-trip reads.
-
 import zlib from "node:zlib";
 
 import type { OrchestrationThread } from "@synara/contracts";
@@ -30,7 +25,6 @@ const LOCAL_HEADER_SIG = 0x04034b50;
 const CENTRAL_HEADER_SIG = 0x02014b50;
 
 function readZip(buffer: Buffer): ZipEntry[] {
-  // EOCD is the last record; scan backwards for its signature.
   let eocdOffset = -1;
   for (let i = buffer.length - 22; i >= 0; i -= 1) {
     if (buffer.readUInt32LE(i) === 0x06054b50) {

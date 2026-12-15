@@ -25,7 +25,7 @@ function fixture() {
     logger: { warn, info },
     readLoop: () => ({ activeMs: 1_000_000, utilization: 0.9 }),
   });
-  monitor.sample(); // Discard startup, as the production service does.
+  monitor.sample();
   return {
     monitor,
     histogram,
@@ -267,7 +267,6 @@ it("detects a stall entirely between idle reporting ticks", () => {
   });
   const stop = startEventLoopMonitor(monitor);
   try {
-    // 1 startup discard + 3 quiet samples switch to idle reporting.
     for (let i = 0; i < 4; i++) {
       now += 1000;
       vi.advanceTimersByTime(1000);
@@ -275,12 +274,10 @@ it("detects a stall entirely between idle reporting ticks", () => {
     expect(monitor.isIdle()).toBe(true);
     expect(histogram.disable).not.toHaveBeenCalled();
 
-    // While idle, the timer backs off to 5s (no tick at +1s).
     now += 1000;
     vi.advanceTimersByTime(1000);
     expect(monitor.isIdle()).toBe(true);
 
-    // A block starts and finishes before the next coarse tick.
     utilization = 0.44;
     activeMs = 2200;
     histogram.record(2_220_000_000);

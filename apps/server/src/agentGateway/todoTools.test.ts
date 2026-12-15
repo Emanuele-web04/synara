@@ -19,7 +19,6 @@ import type { ToolContext, ToolEntry } from "./toolRuntime.ts";
 const PROJECTS = [
   { id: "project-a", kind: "project", title: "Project A", workspaceRoot: "/repos/project-a" },
   { id: "project-b", kind: "project", title: "Project B", workspaceRoot: "/repos/project-b" },
-  // The service is shared by every test here, so the list test files under its own project.
   { id: "project-list", kind: "project", title: "Listed", workspaceRoot: "/repos/listed" },
   { id: "project-chat", kind: "chat", title: "Chats", workspaceRoot: "/home/tester/chats" },
 ] as const;

@@ -135,7 +135,6 @@ describe("forkAcpTurnIdleWatchdog", () => {
         scope,
         isTurnActive: () => active,
         isAwaitingHuman: () => false,
-        // Epoch baseline → the turn reads as effectively infinitely idle.
         lastActivityAt: () => 0,
         touchActivity: () => {},
         onIdleTimeout: (idleMs) =>

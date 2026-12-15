@@ -35,7 +35,6 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-// Lists OpenCode's standalone flag and Antigravity's login subcommand (1.5.17+).
 const CURRENT_HELP =
   "FLAGS\n  --standalone  Run with a private server\n\nSUBCOMMANDS\n  login  Sign in\n";
 
@@ -97,7 +96,6 @@ it.skipIf(process.platform === "win32")(
     const input = fixture("devin");
     const patch = prepareProviderAuthenticationSettings(input);
     const settings = patch ? applyServerSettingsPatch(input.settings, patch) : input.settings;
-    // The platform opener the login reaches on PATH records what it was started with.
     const realOpeners = path.join(input.root, "real openers");
     const record = path.join(input.root, "opened.json");
     mkdirSync(realOpeners);
@@ -121,7 +119,6 @@ fs.renameSync(${JSON.stringify(`${record}.tmp`)}, ${JSON.stringify(record)});
     };
     const resolved = await resolveProviderAuthenticationLaunch({ ...input, settings, baseEnv });
     expect(resolved.env.HOME).not.toBe(input.homeDir);
-    // The login opens its page the way agy does, from inside the terminal Synara gives it.
     const link = "https://accounts.google.com/o/oauth2/auth?state=a'b c&x=$HOME";
     const launch = { ...resolved, command: "/bin/sh", args: ["-c", 'open "$1"', "sh", link] };
 
@@ -165,7 +162,6 @@ it.skipIf(process.platform === "win32")(
     const input = fixture("antigravity");
     const patch = prepareProviderAuthenticationSettings(input);
     const settings = patch ? applyServerSettingsPatch(input.settings, patch) : input.settings;
-    // The platform opener on PATH records any attempt to open a browser.
     const realOpeners = path.join(input.root, "real openers");
     const record = path.join(input.root, "opened");
     mkdirSync(realOpeners);
@@ -183,7 +179,6 @@ it.skipIf(process.platform === "win32")(
     expect(resolved.env.SSH_CONNECTION).toBeTruthy();
     expect(resolved.env.PATH).not.toContain("browser-openers");
     expect(resolved.clientOpensSignInLink).toBe(true);
-    // Like agy 1.5: on a desktop it opens the page from PATH; over SSH it only prints the link.
     const agy = path.join(input.root, "agy");
     writeFileSync(
       agy,
@@ -318,7 +313,6 @@ it.skipIf(process.platform === "win32").each([
     const patch = prepareProviderAuthenticationSettings(input);
     const settings = patch ? applyServerSettingsPatch(input.settings, patch) : input.settings;
     const launch = await resolveProviderAuthenticationLaunch({ ...input, settings });
-    // Native providers must persist exactly the roots later managed sessions receive.
     if (["devin", "antigravity", "droid"].includes(provider)) {
       const instance = deriveProviderInstances(settings).find(
         (entry) => entry.instanceId === input.instanceId,

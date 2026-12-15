@@ -81,7 +81,6 @@ it.layer(TestLayer)("WorkspaceFileSystemLive", (it) => {
           const result = yield* request.pipe(
             Effect.exit,
             Effect.timeoutOption("1 second"),
-            // Even the broken implementation must release its native open before test cleanup.
             Effect.ensuring(
               Effect.sync(() => {
                 const writer = openSync(fifo, constants.O_RDWR | constants.O_NONBLOCK);

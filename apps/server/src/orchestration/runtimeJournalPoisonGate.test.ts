@@ -10,7 +10,6 @@ describe("makeRuntimeJournalPoisonGate", () => {
 
     expect(gate.noteBlockedDrain(7, START_MS)).toBe(false);
     expect(gate.noteBlockedDrain(7, START_MS + 400)).toBe(false);
-    // Attempt limit reached, but not enough wall-clock time with zero progress.
     expect(gate.noteBlockedDrain(7, START_MS + 800)).toBe(false);
     expect(gate.noteBlockedDrain(7, START_MS + 1_000)).toBe(true);
   });

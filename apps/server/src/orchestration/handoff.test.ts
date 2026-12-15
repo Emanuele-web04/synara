@@ -1,8 +1,3 @@
-// FILE: handoff.test.ts
-// Purpose: Verifies bootstrap transcripts stay within the replay char budget.
-// Layer: Orchestration mapping tests
-// Depends on: handoff.
-
 import { MessageId, type OrchestrationMessage, ThreadId } from "@synara/contracts";
 import { describe, expect, it } from "vitest";
 
@@ -138,12 +133,10 @@ describe("buildPriorTranscriptBootstrapText", () => {
     expect(text).not.toBeNull();
     expect(text!.length).toBeLessThanOrEqual(32_000);
     expect(text).toContain("omitted to fit the context budget");
-    // The most recent messages survive verbatim; the oldest summaries are gone.
     expect(text).toContain("marker-299");
     expect(text).toContain("marker-294");
     expect(text).not.toContain("marker-0 ");
     expect(text).not.toContain("marker-1 ");
-    // Kept summaries stay in chronological order.
     expect(text!.indexOf("marker-250")).toBeLessThan(text!.indexOf("marker-290"));
   });
 

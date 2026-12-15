@@ -1,11 +1,3 @@
-// FILE: ProviderCommandReactor.sessionLifecycle.test.ts
-// Purpose: ProviderCommandReactor cases for provider instances, resume cursors, transcript recaps, Stop and interrupt routing, and user-input responses.
-// Layer: Orchestration integration tests
-// Depends on: providerCommandReactorHarness (ProviderCommandReactorLive with in-memory provider
-//             and persistence services).
-// Note: one contiguous slice of the former single ProviderCommandReactor.test.ts, in its
-//       original order, so CI can run the slices on separate workers.
-
 import type { ModelSelection, OrchestrationSession } from "@synara/contracts";
 import {
   CommandId,
@@ -758,7 +750,6 @@ describe("ProviderCommandReactor", () => {
         ),
       ),
     );
-    // Stop the source runtime while the replacement is still starting.
     expect(harness.stopRuntimeSession).toHaveBeenCalledWith({ threadId });
     expect(harness.clearSessionResumeCursor).not.toHaveBeenCalled();
     expect(harness.startSession.mock.calls).toHaveLength(2);
@@ -1114,7 +1105,6 @@ describe("ProviderCommandReactor", () => {
         await setSession("retained-rebind-stale", { ...settled, runtimeMode: "approval-required" });
       }
       if (switchTo) {
-        // A switch saved while a turn runs waits for the next turn start.
         await setSession("retained-rebind-running", {
           ...settled,
           status: "running",
@@ -4136,7 +4126,6 @@ describe("ProviderCommandReactor", () => {
         threadId: ThreadId.makeUnsafe("thread-1"),
         requestId: asApprovalRequestId("user-input-request-1"),
         lifecycleGeneration: "user-input-generation-1",
-        // Single, array, and mixed answer shapes all reach the provider unchanged.
         answers: {
           sandbox_mode: "workspace-write",
           features: ["CLI scaffolding", "Type checking"],
@@ -4713,7 +4702,6 @@ describe("ProviderCommandReactor", () => {
       );
       expect(resolvedActivity).toBeUndefined();
 
-      // Explicit invalidation is terminal, unlike an ambiguous delivery failure.
       harness.respondToUserInput.mockImplementation(() => Effect.void);
       await Effect.runPromise(
         harness.engine.dispatch({
@@ -5028,7 +5016,6 @@ describe("ProviderCommandReactor", () => {
         goalStartBehavior: "defer",
       }),
     );
-    // Recovery has already settled its old turn. No adapter terminal event remains.
     await Effect.runPromise(
       harness.engine.dispatch({
         type: "thread.session.set",
@@ -5402,7 +5389,6 @@ describe("ProviderCommandReactor", () => {
     );
 
     await waitFor(() => harness.sendTurn.mock.calls.length === 1);
-    // Explicit stop keeps the provider binding: only the runtime is stopped.
     expect(harness.stopSession).not.toHaveBeenCalled();
     const input = harness.sendTurn.mock.calls[0]?.[0] as { input?: string } | undefined;
     expect(input?.input).not.toContain("<sidechat_context>");

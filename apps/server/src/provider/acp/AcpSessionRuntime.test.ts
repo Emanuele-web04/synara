@@ -1,6 +1,3 @@
-// FILE: AcpSessionRuntime.test.ts
-// Purpose: Cover ACP request setup, lifecycle ownership, and notification handling.
-
 import { describe, expect, it, vi } from "vitest";
 
 import * as OfficialAcp from "@agentclientprotocol/sdk";
@@ -422,10 +419,8 @@ describe("makeStartupInteractionRegistry", () => {
       const fiber = yield* registry.dispatch("a").pipe(Effect.forkChild);
       yield* Effect.yieldNow;
 
-      // complete before any handler exists: the dispatch must stay buffered.
       yield* registry.complete();
       yield* registry.register(handler);
-      // A second register after the flush must not re-deliver.
       yield* registry.register(handler);
 
       const result = yield* Fiber.join(fiber);
@@ -625,8 +620,6 @@ describe("AcpSessionRuntime initialize validation", () => {
 });
 
 describe("AcpSessionRuntime startup timeouts", () => {
-  // Per-step budget; the aggregate handshake budget stays far above it so the
-  // step timeout is what fires first.
   const STEP_TIMEOUT_MS = 1_000;
   const TOTAL_TIMEOUT_MS = 60_000;
   // Generous vitest timeout: the flow is real-async and contains no sleeps,

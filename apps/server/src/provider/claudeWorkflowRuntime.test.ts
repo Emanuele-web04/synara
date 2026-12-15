@@ -107,7 +107,6 @@ describe("applyClaudeWorkflowJournalLines", () => {
     expect(state.agents.get("a423ae8cef86a1ed4")?.state).toBe("running");
     expect(applyClaudeWorkflowJournalLines(state, [JOURNAL_RESULT])).toBe(true);
     expect(state.agents.get("a423ae8cef86a1ed4")?.state).toBe("completed");
-    // Replays and garbage are inert.
     expect(applyClaudeWorkflowJournalLines(state, [JOURNAL_RESULT, "not json", ""])).toBe(false);
     expect(state.agents.size).toBe(1);
   });
@@ -135,9 +134,7 @@ describe("applyClaudeWorkflowAgentTranscriptLines", () => {
     expect(agent.promptPreview).toBe("Decompose this research question into angles.\n\nDetails.");
     expect(agent.model).toBe("claude-sonnet-4-6");
     expect(agent.effort).toBe("high");
-    // Latest usage line wins: 1 + 946 + 20318 + 34.
     expect(agent.tokens).toBe(21_299);
-    // tool_use blocks dedupe by id across streamed line repeats.
     expect(agent.toolCalls).toBe(2);
     expect(agent.recentToolNames).toEqual(["WebSearch", "StructuredOutput"]);
     expect(agent.startedAt).toBe("2026-07-14T22:48:58.400Z");
@@ -217,7 +214,6 @@ describe("collectClaudeWorkflowRuntime", () => {
     withDir((dir, fileSystem) =>
       Effect.gen(function* () {
         const state = makeClaudeWorkflowRuntimeState();
-        // Nothing on disk yet: quiet no-op.
         expect(yield* collectClaudeWorkflowRuntime(fileSystem, dir, state)).toBe(false);
 
         writeFileSync(path.join(dir, "journal.jsonl"), `${JOURNAL_STARTED}\n`);
@@ -231,11 +227,8 @@ describe("collectClaudeWorkflowRuntime", () => {
         expect(agent.toolCalls).toBe(1);
         expect(agent.tokens).toBe(3 + 17_276 + 0 + 97);
 
-        // No growth: no change reported.
         expect(yield* collectClaudeWorkflowRuntime(fileSystem, dir, state)).toBe(false);
 
-        // Appended lines (including a trailing partial) are picked up; the
-        // partial line stays unconsumed.
         appendFileSync(
           path.join(dir, "agent-a423ae8cef86a1ed4.jsonl"),
           `${AGENT_FINAL_LINE}\n{"tr`,
@@ -255,7 +248,6 @@ describe("collectClaudeWorkflowRuntime", () => {
       Effect.gen(function* () {
         const state = makeClaudeWorkflowRuntimeState();
         writeFileSync(path.join(dir, "journal.jsonl"), `${JOURNAL_STARTED}\n`);
-        // 6MB of padding pushes the agent transcript over the 5MB cap.
         writeFileSync(
           path.join(dir, "agent-a423ae8cef86a1ed4.jsonl"),
           `${AGENT_USER_LINE}\n${"x".repeat(6 * 1024 * 1024)}\n`,

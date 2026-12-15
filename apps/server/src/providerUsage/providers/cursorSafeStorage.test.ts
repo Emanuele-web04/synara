@@ -1,8 +1,3 @@
-// FILE: providerUsage/providers/cursorSafeStorage.test.ts
-// Purpose: Cursor safe-storage envelope detection, bounded "Cursor Safe Storage" keychain
-// reads, and os_crypt v10 token decryption — all with synthetic fixtures, never real
-// credentials or a real keychain.
-
 import * as childProcess from "node:child_process";
 import { createCipheriv, pbkdf2Sync } from "node:crypto";
 

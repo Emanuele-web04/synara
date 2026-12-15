@@ -141,7 +141,6 @@ describe("readClaudeMonitorEvents", () => {
         ]);
         expect(yield* readClaudeMonitorEvents(fileSystem, cursor, input)).toEqual([]);
 
-        // A partially written line waits for its newline.
         const ended = notificationLine("event-2", "2026-10-09T15:12:06.840Z", MONITOR_ENDED);
         appendFileSync(transcript, ended.slice(0, 40));
         expect(yield* readClaudeMonitorEvents(fileSystem, cursor, input)).toEqual([]);

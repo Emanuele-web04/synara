@@ -87,7 +87,6 @@ describe("makeCursorSafeSnapshotLiveStream", () => {
               yield* Queue.offer(live, event(2));
               yield* Deferred.await(advanced);
               expect(bootstrap).toBeDefined();
-              // WeakRef targets live until the end of the current JS job.
               yield* Effect.promise(async () => {
                 await setImmediate();
                 await session.post("HeapProfiler.collectGarbage");
@@ -705,7 +704,6 @@ describe("makeCursorSafeSnapshotLiveStream", () => {
             replay: () =>
               Stream.concat(
                 Stream.fromEffect(PubSub.publish(live, event(highWater + 1))).pipe(Stream.drain),
-                // Out-of-fence rows stay filtered out of the batch.
                 Stream.make(event(3), event(4), event(highWater), event(highWater + 1)),
               ),
           }).pipe(Stream.take(2), Stream.runCollect);
@@ -1025,12 +1023,10 @@ describe("makeCursorSafeSnapshotLiveStream", () => {
       code: "ORCHESTRATION_RESNAPSHOT_REQUIRED",
       retryable: true,
     });
-    // A different subscriber's first demand stays retryable.
     await expect(start("client-2:orchestration.shell")).rejects.toMatchObject({
       code: "ORCHESTRATION_RESNAPSHOT_REQUIRED",
       retryable: true,
     });
-    // Each chain escalates independently on its own repeat.
     await expect(start("client-1:orchestration.shell")).rejects.toMatchObject({
       code: "ORCHESTRATION_SNAPSHOT_STALLED",
       retryable: false,
@@ -1085,7 +1081,6 @@ describe("makeCursorSafeSnapshotLiveStream", () => {
       code: "ORCHESTRATION_RESNAPSHOT_REQUIRED",
     });
 
-    // A healthy start (fence caught up) resets the loop detection.
     await Effect.runPromise(
       Effect.scoped(
         makeCursorSafeSnapshotLiveStream({
@@ -1099,7 +1094,6 @@ describe("makeCursorSafeSnapshotLiveStream", () => {
       ),
     );
 
-    // The next stale demand is a fresh first offense, retryable again.
     await expect(failingStart()).rejects.toMatchObject({
       code: "ORCHESTRATION_RESNAPSHOT_REQUIRED",
       retryable: true,

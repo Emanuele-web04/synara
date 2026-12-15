@@ -170,7 +170,6 @@ layer("NodeSqliteClient", (it) => {
       yield* Fiber.join(f1);
       yield* Fiber.join(f3);
 
-      // Interrupt an active transaction mid-flight: its write must roll back.
       const f4Started = yield* Deferred.make<void>();
       const f4 = yield* Effect.forkChild(
         sql.withTransaction(
@@ -184,7 +183,6 @@ layer("NodeSqliteClient", (it) => {
       yield* Deferred.await(f4Started);
       yield* Fiber.interrupt(f4);
 
-      // Next transaction and standalone query must succeed cleanly.
       yield* sql.withTransaction(sql`INSERT INTO interrupt_probe(id) VALUES (5)`);
       const rows = yield* sql<{ id: number }>`SELECT id FROM interrupt_probe ORDER BY id`;
       assert.deepEqual(rows, [{ id: 1 }, { id: 3 }, { id: 5 }]);
@@ -213,7 +211,6 @@ layer("NodeSqliteClient", (it) => {
       );
       yield* Deferred.await(txInserted);
 
-      // Start a standalone read while txFiber still holds the transaction, then let txFiber abort.
       const readFiber = yield* Effect.forkChild(sql<{ id: number }>`SELECT id FROM serial_probe`);
       yield* Effect.yieldNow;
       yield* Deferred.succeed(releaseTx, undefined);
@@ -241,12 +238,10 @@ layer("NodeSqliteClient", (it) => {
       const numRowsAgain = yield* read;
       assert.equal(typeof numRowsAgain[0]?.a, "number");
 
-      // Interpolated fast statement fragment inside another template.
       const cond = sql`c = ${3}`;
       const fragRows = yield* sql<{ e: string }>`SELECT e FROM rich WHERE ${cond}`;
       assert.deepEqual(fragRows, [{ e: "five" }]);
 
-      // Reserved connection fails once its scope closes.
       const scope = yield* Scope.make();
       const reserved = yield* Scope.provide(sql.reserve, scope);
       const resRows = yield* reserved.execute("SELECT a FROM rich", [], undefined);

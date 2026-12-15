@@ -104,7 +104,6 @@ const ConnectionIdentityRpc = Rpc.make("test.connection-identity", {
     metadata: Schema.NullOr(Schema.String),
   }),
 });
-// The native dispatch witness is inert; admission must stop it before dispatch.
 const NativeStateRpc = Rpc.make(COMPUTER_WS_METHODS.getState, {
   payload: Schema.Struct({}),
   success: Schema.String,
@@ -496,9 +495,6 @@ async function startTestServer(
       ),
     ),
   );
-  // The negotiation layer owns WS_BOOTSTRAP_PATH, which the compression tests
-  // also need: which underlying ws server (compressed vs uncompressed) handles
-  // an upgrade is decided by path in nodeHttpServer.
   const localRoutes = Layer.merge(
     makeWebsocketNegotiationRouteLayer(),
     makeWebsocketRpcRouteLayer(rpcHttpEffectSource),
@@ -746,14 +742,12 @@ describe("websocket RPC payload admission", () => {
       expect(untrusted.headers.get("cache-control")).toBe("no-store");
       expect(untrusted.headers.get("vary")).toBe("Origin");
 
-      // A lookalike of the desktop scheme is not the desktop scheme.
       const lookalike = await fetch(negotiateHttpUrl(server), {
         headers: { origin: "synara://app.evil.com" },
       });
       expect(lookalike.status).toBe(403);
       expect(lookalike.headers.get("access-control-allow-origin")).toBeNull();
 
-      // The desktop origin is reflected, and only that origin.
       const desktop = await fetch(negotiateHttpUrl(server), {
         headers: { origin: "synara://app" },
       });
@@ -761,8 +755,6 @@ describe("websocket RPC payload admission", () => {
       expect(desktop.headers.get("access-control-allow-origin")).toBe("synara://app");
       expect(desktop.headers.get("vary")).toBe("Origin");
 
-      // No Origin at all (CLI clients) passes without reflection, matching
-      // the WS upgrade's own behavior.
       const noOrigin = await fetch(negotiateHttpUrl(server));
       expect(noOrigin.status).toBe(200);
       expect(noOrigin.headers.get("access-control-allow-origin")).toBeNull();
@@ -908,8 +900,6 @@ describe("websocket RPC payload admission", () => {
   it("rejects numeric negotiation params the RPC schema would reject", async () => {
     const server = await startTestServer();
     try {
-      // Number() accepts hex and exponential notation; Schema.Int does not.
-      // The two transports must decode identically.
       for (const raw of ["0x1", "1e0", " 1 ", "+1", "1.0"]) {
         const response = await fetch(
           negotiateHttpUrl(server, { [WS_NEGOTIATE_QUERY.minRevision]: raw }),
@@ -1138,7 +1128,6 @@ describe("websocket permessage-deflate negotiation", () => {
   it("keeps authentication and the payload ceiling on the uncompressed feature socket", async () => {
     const server = await startTestServer();
     try {
-      // Compatible, flagged, but no token: refused exactly like any feature socket.
       const unauthenticated = new URL(featureSocketUrl(server, "invalid-token"));
       unauthenticated.searchParams.delete("wsToken");
       unauthenticated.searchParams.set(
@@ -1172,7 +1161,6 @@ describe("websocket permessage-deflate negotiation", () => {
       expect(bootstrap.extensions).not.toContain("permessage-deflate");
       bootstrap.terminate();
 
-      // Any other value keeps the default: compression, as for every client without it.
       const issued = await Effect.runPromise(server.sessions.issue());
       const websocket = await Effect.runPromise(
         server.sessions.issueWebSocketToken(issued.sessionId),
@@ -1208,7 +1196,6 @@ describe("websocket permessage-deflate negotiation", () => {
       expect(connected.socket.extensions).toContain("permessage-deflate");
       const close = waitForCloseInfo(connected.socket);
 
-      // Highly compressible oversized frame: tiny on the wire, over the limit inflated.
       connected.socket.send(makeRpcFrame(MAX_WEBSOCKET_MESSAGE_BYTES + 1, "203"), {
         binary: false,
         compress: true,
@@ -1402,7 +1389,6 @@ describe("websocketRpcRouteLayer connection lifecycle", () => {
             }),
           );
         const { socket } = await connectExistingSession(server, issued.sessionId, {
-          // The authenticated upgrade must overwrite a client-supplied connection-session key.
           headers: { [WS_CONNECTION_SESSION_HEADER]: "owner:forged" },
         });
         const response = await updaterStatus(socket);
@@ -1451,7 +1437,6 @@ describe("websocketRpcRouteLayer connection lifecycle", () => {
       const remoteKey = server.observedConnectionSessionKeys.at(-1)!;
       const principal = server.connectionSessions.lookup(remoteKey)!.attachmentPrincipal;
 
-      // Positive controls prove both dispatch and the approved remote connection work.
       expect((await request(ownerSocket, COMPUTER_WS_METHODS.getState)).exit).toMatchObject({
         _tag: "Success",
         value: "native-dispatch",
@@ -1547,7 +1532,7 @@ describe("websocketRpcRouteLayer connection lifecycle", () => {
         if (frame._tag !== "Chunk") return;
         if (id === "510") {
           stalledBatch = true;
-          return; // No ACK: the first live batch must remain budgeted.
+          return;
         }
         if (id === "511") replay.push(...frame.values);
         if (id === "512") healthy.push(...frame.values);
@@ -1572,7 +1557,6 @@ describe("websocketRpcRouteLayer connection lifecycle", () => {
       await waitForObserved(() => stalledBatch);
       await server.releaseBudgetStream();
       await waitForObserved(() => server.observedBudgetStream.finalized === 1);
-      // Let RpcServer pull again to observe the already-failed subscription.
       socket.send(JSON.stringify({ _tag: "Ack", requestId: "510" }));
       await waitForObserved(() => exits.has("510") && exits.has("511"));
       expect(JSON.stringify(exits.get("510"))).toContain(ORCHESTRATION_STREAM_OVERFLOW_CODE);
@@ -1613,7 +1597,6 @@ describe("websocketRpcRouteLayer connection lifecycle", () => {
       await waitForObserved(() => server.transportFinalizers.count >= 1);
       expect(server.observedGitAction.finalized).toBe(0);
 
-      // Finish while no socket is observing, then recover the retained result.
       await server.releaseGitAction();
       await waitForObserved(() => server.observedGitAction.finalized === 1);
       const second = await connectExistingSession(server, first.sessionId);

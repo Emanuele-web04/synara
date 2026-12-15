@@ -14,7 +14,6 @@ const PNG_400x200 = (() => {
 })();
 const BOUNDS = { x: 0, y: 0, width: 200, height: 100 };
 
-/** Scripted Cua stub: no Fake — Fake enforces no Space or grounding. */
 function spaceFixture(): {
   backend: CuaComputerBackend;
   calls: Array<{ name?: string }>;
@@ -90,7 +89,6 @@ function spaceFixture(): {
 describe("computer Space churn", () => {
   const platformDescriptor = Object.getOwnPropertyDescriptor(process, "platform")!;
   beforeEach(() => {
-    // Exercise a Linux backend connected to this fixture's macOS native host.
     Object.defineProperty(process, "platform", { ...platformDescriptor, value: "linux" });
   });
   afterEach(() => {
@@ -100,9 +98,7 @@ describe("computer Space churn", () => {
   it("a Space change between prepare and dispatch refuses once, sends no drag, stays observable", async () => {
     const { backend, calls, moveOffSpace } = spaceFixture();
     try {
-      // Prepared on its Space: the observation grounds the drag.
       await backend.captureScreenshot({ kind: "window", windowId: "cua:10:20" });
-      // The window leaves the Space before dispatch.
       moveOffSpace();
       // A single refusal naming the pause — never a dispatch, never a retry.
       const refused = await withDesktopDeliveryMode("foreground", () =>
@@ -114,7 +110,6 @@ describe("computer Space churn", () => {
         inputPause: { windowId: "cua:10:20" },
       });
       expect(calls.filter((call) => call.name === "drag")).toHaveLength(0);
-      // Read-only observation stays available on the next call.
       await expect(backend.getState({ windowId: "cua:10:20" })).resolves.toMatchObject({
         computerId: "desktop",
       });

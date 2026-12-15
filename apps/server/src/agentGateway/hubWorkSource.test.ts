@@ -278,7 +278,6 @@ turnLayer("Hub source pending-message association", (it) => {
         const recap = recapFor(request.id);
         const forged = recapFor("not-a-request");
         const messages = [request, recap, forged];
-        // As MateService resolves it: the recap id names the user message the tasks answer.
         const delegatedSources = (messageId: string) => {
           const sourceId = ownRecapSourceMessageId(messageId);
           const source = messages.find((entry) => entry.id === sourceId && isHumanMessage(entry));
@@ -332,7 +331,6 @@ turnLayer("Hub source pending-message association", (it) => {
           resolved.map((source) => [source.messageId, source.text]),
           [[request.id, "Fix the picker, then test it"]],
         );
-        // The next step may name the request itself, as the "Finished work" note tells it to.
         const named = yield* resolveHubWorkSource({
           snapshotQuery: snapshotQuery(messages),
           projectionTurns,
@@ -477,7 +475,6 @@ it("a message the user wrote into a running check-in stands for that turn", () =
     createdAt: later(5),
   });
   assert.equal(humanMessageSteeredIntoTurn([wake, steer], checkinTurn())?.id, "steer");
-  // Also when bound to the turn by id; the latest of several wins.
   const bound = message("bound", { startsNewTurn: false, createdAt: later(9) });
   assert.equal(humanMessageSteeredIntoTurn([wake, steer, bound], checkinTurn())?.id, "bound");
 });
@@ -549,7 +546,6 @@ turnLayer("Hub source of a check-in the user wrote into", (it) => {
         selected.map((source) => [source.messageId, source.text]),
         [["steer", "great, now add the tests too"]],
       );
-      // Without the user's message the automation still authorizes nothing.
       const refused = yield* resolveHubWorkSource({
         snapshotQuery: snapshotQuery([wake]),
         projectionTurns,

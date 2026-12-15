@@ -108,7 +108,6 @@ function makeThreadShell(
   };
 }
 
-/** Completed-turn shell with an idle live session row (a settled card). */
 function makeSessionShell(
   threadId: string,
   projectId = "project-a",
@@ -136,7 +135,6 @@ function makeSessionShell(
   });
 }
 
-/** Settled card whose turn is running against a live session row. */
 const makeRunningShell = (threadId: string): OrchestrationThreadShell =>
   makeSessionShell(threadId, "project-a", {
     latestTurn: {
@@ -244,13 +242,10 @@ const toolById = (tools: ReadonlyArray<ToolEntry>, name: string): ToolEntry => {
 const runHandler = (tool: ToolEntry, args: Record<string, unknown>, ctx = context) =>
   Effect.runPromise(tool.handler(args, ctx));
 
-/** Loose view of every kanban payload shape; per-test field reads stay self-documenting. */
 type JsonPayload = Record<string, any>;
 
 const jsonText = (result: McpToolCallResult): JsonPayload => {
   const content = result.content[0];
-  // Surface the raw isError flag alongside the parsed text so callers can
-  // assert error-ness and payload fields against one view.
   if (result.isError) {
     return {
       isError: true,
@@ -276,7 +271,6 @@ type BoardPayload = {
   callerThreadId?: string;
 };
 
-/** Run the board read and index every project's cards by column key. */
 async function boardByColumn(tools: ReadonlyArray<ToolEntry>, args: Record<string, unknown> = {}) {
   const payload = jsonText(
     await runHandler(toolById(tools, "synara_read_kanban_board"), args),
@@ -323,7 +317,6 @@ describe("synara_read_kanban_board", () => {
     ).toEqual([["thread-draft"], ["thread-running"], ["thread-waiting"], ["thread-done"]]);
     const waitingCard = byColumn.awaitingYou![0]!;
     expect(waitingCard.attention).toContain("awaiting-approval");
-    // The chat container's thread must not surface on the ordinary-project board.
     expect(Object.values(byColumn).flatMap((cards) => cards.map((c) => c.threadId))).not.toContain(
       "thread-chat",
     );
@@ -364,7 +357,6 @@ describe("synara_read_kanban_card", () => {
 });
 
 describe("synara_create_kanban_task", () => {
-  /** A creation-saga payload that satisfies the SynaraCreateThreadsResult contract. */
   const createOk = (threadIds: string[]) =>
     Effect.succeed(
       mcpOk({
@@ -432,7 +424,6 @@ describe("synara_create_kanban_task", () => {
     });
     expect(result.threadId).toBe("thread-created");
     expect(result.card.column).toBe("done");
-    // The board tracks the task; finishing it must not start a turn on its creator.
     expect(created[0]).toMatchObject({ resumeCreatorOnComplete: false });
   });
 
@@ -650,7 +641,6 @@ describe("kanban write concurrency per card", () => {
       target: "inProgress",
       message: "go",
     });
-    // Yield so the first call holds its per-card key before the duplicate arrives.
     await Promise.resolve();
     const duplicate = await runHandler(tool, {
       threadId: "thread-a",
@@ -665,7 +655,6 @@ describe("kanban write concurrency per card", () => {
     release();
     const won = jsonText(await first);
     expect(won.turnStarted).toBe(true);
-    // Exactly one turn started: the duplicate never dispatched.
     expect(started).toHaveLength(1);
   });
 
@@ -688,8 +677,6 @@ describe("kanban write concurrency per card", () => {
       target: "inProgress",
       message: "go",
     });
-    // Yield so the first call holds its global per-card key before the
-    // cross-session duplicate arrives.
     await Promise.resolve();
     const duplicate = await runHandler(
       tool,
@@ -803,7 +790,6 @@ describe("synara_create_kanban_draft", () => {
     expect(spec.projectId).toBe("project-a");
     expect(spec.modelSelection.provider).toBe("claudeAgent");
     expect(metaUpdated).toEqual([{ threadId: "thread-draft-created", notes: "Do it well" }]);
-    // No turn started: the card stays a draft.
     expect(started).toHaveLength(0);
   });
 });

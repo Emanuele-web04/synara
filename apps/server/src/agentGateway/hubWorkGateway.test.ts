@@ -57,7 +57,6 @@ function harness(
   options?: {
     readonly maxConcurrentWorkers?: number;
     readonly mate?: boolean;
-    /** Also stores a mate profile, so SQL admission applies the shared Parallel tasks cap. */
     readonly mateProfile?: boolean;
     readonly onCreateThreadStart?: () => Effect.Effect<void>;
     readonly ownerNote?: Parameters<typeof makeHubWorkGateway>[0]["ownerNote"];
@@ -290,7 +289,6 @@ tests("Hub work gateway integration", (it) => {
       pro = true;
       assert.equal((yield* mate.gateway.service.admitFollowup(mateTurn))?.state, "starting");
       pro = false;
-      // The same admission may finish dispatching after a lapse without taking a second slot.
       assert.equal(
         (yield* mate.gateway.service.admitFollowup(mateTurn))?.admissionCommandId,
         mateTurn.commandId,
@@ -324,14 +322,11 @@ tests("Hub work gateway integration", (it) => {
       assert.equal(first?.isError, undefined);
       assert.match(toolText(first!), /"note": "Frontend owns app\. Hand such work to that mate\."/);
       assert.deepEqual(asked, [[mate.projectId]]);
-      // A replay started nothing new: no hint again.
       const replay = yield* mate.gateway.submit(mate.input, mate.context);
       assert.notMatch(toolText(replay!), /"note"/);
       assert.equal(asked.length, 1);
-      // An ordinary Hub never asks.
       const hub = yield* harness("owner-note-hub", { ownerNote: () => Effect.succeed("never") });
       assert.notMatch(toolText((yield* hub.gateway.submit(hub.input, hub.context))!), /"note"/);
-      // Leave no queued work behind for the next test's scan.
       for (const h of [mate, hub]) {
         for (const record of yield* h.repository.list(h.projectId)) {
           yield* h.gateway.service.cancel({ workItemId: record.id }, { kind: "user" });
@@ -556,7 +551,6 @@ tests("Hub work gateway integration", (it) => {
         const accepted = yield* h.gateway.submit(keyed, h.context);
         assert.equal(accepted?.isError, undefined);
         yield* h.gateway.tick;
-        // One worker slot: the first task starts, the second stays queued.
         assert.equal(h.calls.length, 1);
         const records = yield* h.repository.list(h.projectId);
         assert.deepEqual(
@@ -598,7 +592,6 @@ tests("Hub work gateway integration", (it) => {
         );
         assert.equal(extended?.isError, undefined);
         yield* h.recreate().tick;
-        // The frozen second task was admitted once the first one finished earlier.
         assert.equal((yield* h.repository.list(h.projectId)).length, 3);
       }),
   );
@@ -715,7 +708,6 @@ tests("Hub work gateway integration", (it) => {
           maxConcurrentWorkers: 12,
           onCreateThreadStart: () => Effect.sync(() => started.push("start")),
         });
-        // Creations per call stay capped at 8, so a 14-task plan arrives as two calls.
         const plan = (requestId: string, from: number, count: number) =>
           h.gateway.submit(
             {
@@ -729,7 +721,6 @@ tests("Hub work gateway integration", (it) => {
             },
             h.context,
           );
-        // A retried call races its original: the frozen plan admits each task once.
         const submitted = yield* Effect.all(
           [plan("mate-plan-a", 0, 8), plan("mate-plan-a", 0, 8), plan("mate-plan-b", 8, 6)],
           { concurrency: "unbounded" },
@@ -739,7 +730,6 @@ tests("Hub work gateway integration", (it) => {
         }
         assert.equal((yield* h.repository.list(h.projectId)).length, 14);
 
-        // One scan starts every free slot in the same wave.
         yield* h.gateway.tick;
         const running = (yield* h.repository.list(h.projectId)).filter(
           (record) => record.state === "working" && record.slotHeld,
@@ -766,7 +756,6 @@ tests("Hub work gateway integration", (it) => {
         assert.equal(after.filter((record) => record.state === "queued").length, 1);
         assert.equal(started.length, 13);
 
-        // Leave nothing queued or held for the next test's scan.
         for (const record of after) {
           if (record.state === "working") {
             yield* h.gateway.service.setState({ workItemId: record.id, state: "completed" });

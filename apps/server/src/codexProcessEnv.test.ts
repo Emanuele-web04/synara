@@ -845,7 +845,6 @@ describe("buildCodexProcessEnv", () => {
       expect(overlayConfig).toContain('kept = "after the managed block"');
       expect(overlayConfig).toContain('url = "http://127.0.0.1:64449/mcp"');
       expect(overlayConfig).not.toContain("http://127.0.0.1:61240/mcp");
-      // Two string-embedded begin markers plus the single rebuilt block.
       expect(overlayConfig.match(/^# >>> synara managed config >>>$/gm)).toHaveLength(3);
       expect(overlayConfig.match(/^\[mcp_servers\.synara\]$/gm)).toHaveLength(1);
     } finally {
@@ -967,7 +966,6 @@ describe("buildCodexProcessEnv", () => {
         parentConfig,
       );
       expect(readFileSync(path.join(sourceHome, "config.toml"), "utf8")).toBe(sourceConfig);
-      // A same-instance auth probe must recover only the complete current block.
       await buildCodexProcessEnv({
         env: { SYNARA_HOME: childRuntimeHome, CODEX_HOME: inheritedConfigHome },
         platform: "win32",
@@ -1570,7 +1568,6 @@ describe("buildCodexProcessEnv account overlays", () => {
       });
       const overlayHomePath = firstEnv.CODEX_HOME;
       expect(overlayHomePath).toBeTruthy();
-      // Simulate legacy overlay state that symlinked shared private files in.
       for (const entry of ["auth.json", "models_cache.json"]) {
         symlinkSync(path.join(fixture.homePath, entry), path.join(overlayHomePath!, entry));
       }

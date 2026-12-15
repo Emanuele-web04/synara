@@ -53,7 +53,6 @@ describe("verifySessionCredential", () => {
   let hostIdentity: HostIdentity;
   let api: KeyPair;
   let device: KeyPair;
-  /** An unrelated, equally well-formed device key — the attacker's. */
   let otherDevice: KeyPair;
   let deviceJkt: string;
   let jwks: ApiJwks;
@@ -228,7 +227,6 @@ describe("verifySessionCredential", () => {
   });
 
   it("refuses a proof one second past the freshness window", async () => {
-    // DPoP proofs carry no exp, so this window is their entire lifetime.
     await expect(verify({ dpop: await dpopProof(), nowSeconds: NOW + 60 + 1 })).rejects.toThrow(
       /DPoP claims are invalid/,
     );

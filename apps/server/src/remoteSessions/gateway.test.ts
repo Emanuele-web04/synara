@@ -57,7 +57,6 @@ class TestSocket extends EventEmitter implements RelaySocket {
     this.emit("message", Buffer.from(JSON.stringify(frame)) as RawData, false);
   }
 
-  /** Every handshake frame this socket emitted back to the peer, decoded. */
   frames(type: string): Array<Record<string, unknown>> {
     return this.sent
       .map((raw) => JSON.parse(raw) as Record<string, unknown>)
@@ -81,7 +80,6 @@ async function hostIdentity(label: string): Promise<HostIdentity> {
   return generateAndPersistHostIdentity(path.join(directory, "host.json"));
 }
 
-/** A device key plus the credential/DPoP pair the authorize path really verifies. */
 async function devicePeer(identity: HostIdentity, environmentId: string, userId: string) {
   const device = await generateKeyPair("EdDSA", { extractable: true });
   const publicJwk = await exportJWK(device.publicKey);
@@ -140,7 +138,6 @@ async function mintFixture(
     environmentId,
     hostId: HOST_ID,
     keyGeneration: 1,
-    // Owner path: no account API round trip, so the fixture stays offline.
     ownerUserId: userId,
     getApiJwks: async () => jwks,
   });

@@ -1,10 +1,3 @@
-// FILE: config.test.ts
-// Purpose: Verifies pure server configuration path derivation helpers, plus the
-//          realpath canonicalization applied to homeDir/chatWorkspaceRoot/
-//          studioWorkspaceRoot so reported roots match the REALPATH-canonicalized
-//          roots stored on project rows (see wsRpc.ts's
-//          canonicalizeProjectWorkspaceRoot).
-
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { Effect } from "effect";
 import fs from "node:fs";

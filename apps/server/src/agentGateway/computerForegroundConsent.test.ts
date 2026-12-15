@@ -65,7 +65,6 @@ describe("makeComputerForegroundConsent", () => {
       userRequestedVisibleUse: true,
     });
     expect(loadMessages).toHaveBeenCalledOnce();
-    // A new turn starts over.
     expect(await consent.resolveForegroundAuthorization(context("turn-2"))).toEqual({
       userRequestedVisibleUse: false,
     });

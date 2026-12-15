@@ -1,8 +1,3 @@
-// FILE: providerLifecycleCoordinator.test.ts
-// Purpose: Verifies per-thread lifecycle serialization and generation ownership rules.
-// Layer: Provider lifecycle unit tests
-// Depends on: makeProviderLifecycleCoordinator.
-
 import { ThreadId } from "@synara/contracts";
 import { Deferred, Effect, Fiber } from "effect";
 import { describe, expect, it, vi } from "vitest";

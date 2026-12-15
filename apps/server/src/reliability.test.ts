@@ -57,7 +57,6 @@ describe("server reliability IPC", () => {
   });
 
   it("bounds repeating remote failures per code: peers every 30 s, host state every 10 min", async () => {
-    // A fresh module keeps this window state independent of other tests.
     vi.resetModules();
     const { reportReliabilityIssue: report } = await import("./reliability");
     const sendMessage = vi.fn();

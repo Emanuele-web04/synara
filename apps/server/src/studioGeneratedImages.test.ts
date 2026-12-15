@@ -113,7 +113,6 @@ describe("copyGeneratedImageToStudioWorkspace", () => {
         trustedSourceRoots: [trustedRoot],
       }),
     );
-    // A replayed completion (server restart, provider replay) copies the same bytes.
     const second = await Effect.runPromise(
       copyGeneratedImageToStudioWorkspace({
         sourcePath,

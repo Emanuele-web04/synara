@@ -1,8 +1,3 @@
-// FILE: betaUsageSnapshot.test.ts
-// Purpose: Coverage for the Remote-only usage snapshot writer — counts, atomic
-//          file output, and the Remote bundle-id gate in server main.ts.
-// Layer: Server maintenance tests
-
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -78,9 +73,8 @@ describe("writeBetaUsageSnapshot", () => {
     expect(snapshot).not.toHaveProperty("turnBreakdown");
     expect(typeof snapshot.generatedAt).toBe("string");
     expect(snapshot).not.toHaveProperty("providers");
-    expect(snapshot.projects).toBe(1); // deleted project excluded
-    expect(snapshot.activeThreads).toBe(3); // stale turn's thread still counted
-    // Atomic: no temp files left behind, private mode.
+    expect(snapshot.projects).toBe(1);
+    expect(snapshot.activeThreads).toBe(3);
     expect(readdirSync(join(root, "diagnostics"))).toEqual([BETA_USAGE_SNAPSHOT_FILE_NAME]);
     if (process.platform !== "win32") {
       expect(statSync(file).mode & 0o777).toBe(0o600);

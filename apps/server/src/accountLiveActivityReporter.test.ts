@@ -307,7 +307,6 @@ async function waitForIo(ms = 50) {
 
 async function advancePollClock(ms: number) {
   await vi.advanceTimersByTimeAsync(ms);
-  // The poll schedules its next timer after file I/O and response handling finish.
   const until = Date.now() + 2_000;
   while (vi.getTimerCount() === 0 && Date.now() < until)
     await new Promise((resolve) => setImmediate(resolve));
@@ -355,7 +354,6 @@ it("asks for watches only once remote access was ever set up on this host", asyn
     await advancePollClock(1_000);
     expect(hasIdentity).toHaveBeenCalledTimes(1);
     expect(fetch).not.toHaveBeenCalled();
-    // The first approval is noticed on the next 15 s cycle, as an empty watch list is today.
     setUp = true;
     await advancePollClock(15_000);
     expect(fetch).toHaveBeenCalledTimes(1);
@@ -368,7 +366,6 @@ it("asks for watches only once remote access was ever set up on this host", asyn
   }
 });
 
-/** A stand-in for the session registry: `connect` opens a device session. */
 function remoteSessionsFixture() {
   const listeners = new Set<() => void>();
   let open = 0;
@@ -408,7 +405,6 @@ it("backs off refused reads and reads again whenever a device connects", async (
   try {
     await advancePollClock(1_000);
     expect(fetch).toHaveBeenCalledTimes(1);
-    // One minute after the first refusal, as before; then two.
     await advancePollClock(59_000);
     expect(fetch).toHaveBeenCalledTimes(1);
     await advancePollClock(1_000);
@@ -422,10 +418,8 @@ it("backs off refused reads and reads again whenever a device connects", async (
     devices.connect();
     await advancePollClock(5_000);
     expect(fetch).toHaveBeenCalledTimes(4);
-    // Still refused: the backoff continues while that device stays connected...
     await advancePollClock(60_000);
     expect(fetch).toHaveBeenCalledTimes(4);
-    // ...and a second device connecting wakes it again.
     devices.connect();
     await advancePollClock(0);
     expect(fetch).toHaveBeenCalledTimes(5);
@@ -471,7 +465,6 @@ it("reads the watch list while devices connect and, after a grace window, once a
     await advance(15_000);
     expect(fetch).toHaveBeenCalledTimes(3);
     devices.disconnect();
-    // Within the grace window the 15 s cadence continues.
     await advance(9 * 60_000);
     const atGraceEnd = fetch.mock.calls.length;
     expect(atGraceEnd).toBeGreaterThanOrEqual(3 + 36);
@@ -523,13 +516,10 @@ it("reports a watched turn when it changes and otherwise as a heartbeat inside t
           try {
             yield* advance(1_000);
             expect(puts).toHaveLength(1);
-            // Unchanged for 25 s: read every 5 s, nothing sent.
             yield* advance(25_000);
             expect(puts).toHaveLength(1);
-            // The heartbeat keeps the host fresh well inside the 90 s staleness window.
             yield* advance(5_000);
             expect(puts).toHaveLength(2);
-            // A change is sent on the next read.
             yield* sql`UPDATE projection_turns SET state='completed' WHERE turn_id='turn-1'`;
             yield* advance(5_000);
             expect(puts).toHaveLength(3);

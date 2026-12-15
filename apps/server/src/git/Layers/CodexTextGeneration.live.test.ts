@@ -91,7 +91,6 @@ function startMockCodexBackend(): Promise<MockCodexBackend> {
   const server = createServer(async (request, response) => {
     const url = request.url ?? "";
     if (/^[a-z]+:\/\//iu.test(url)) {
-      // Plain-HTTP proxy request for another host.
       refusedHosts.push(new URL(url).host);
       response.writeHead(403).end();
       return;
@@ -105,7 +104,6 @@ function startMockCodexBackend(): Promise<MockCodexBackend> {
     }
     response.writeHead(404, { "content-type": "application/json" }).end("{}");
   });
-  // HTTPS proxy tunnel for another host: record and refuse it.
   server.on("connect", (request, socket) => {
     refusedHosts.push(request.url ?? "");
     socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
@@ -120,9 +118,6 @@ function startMockCodexBackend(): Promise<MockCodexBackend> {
 
 const API_KEY_ENV_NAME = "CODEX_LIVE_CONTRACT_API_KEY";
 
-// An API-key provider keeps the run local: since 0.177 the ChatGPT sign-in path
-// requires an HTTPS backend for workspace routing. Apps, connectors and plugins,
-// which need ChatGPT sign-in, stay switched off by the same overrides either way.
 function writeSourceCodexHome(directory: string, port: number) {
   writeFileSync(
     nodePath.join(directory, "config.toml"),
@@ -166,7 +161,6 @@ describe.skipIf(!LIVE)("Codex text generation live contract", () => {
   afterEach(async () => {
     const capturePath = process.env.CODEX_LIVE_CAPTURE_PATH;
     if (capturePath) {
-      // Debugging aid: what the CLI asked the local backend for, and which hosts it tried.
       writeFileSync(
         capturePath,
         JSON.stringify({ requests: backend.requests, refusedHosts: backend.refusedHosts }, null, 2),

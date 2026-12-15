@@ -388,7 +388,6 @@ it("gives a resumed legacy row without an ordering sequence this delta's sequenc
   const system = await openSystem();
   try {
     await system.seed();
-    // Rows imported or migrated before sequences existed carry none.
     await system.run(
       system.repository.upsert({
         messageId,
@@ -454,7 +453,6 @@ it("settles a late delta for a finalized message instead of reopening it, across
       streaming: false,
     });
 
-    // After a restart the command model no longer holds the message.
     await system.runtime.dispose();
     system = await openSystem(dir);
     await system.delta("late-tail-two", " Tail two.");

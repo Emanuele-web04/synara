@@ -33,7 +33,6 @@ it.effect("adds the watch gate columns without touching existing automations", (
       );
     });
     const columns = yield* sql<ColumnInfo>`PRAGMA table_info(automation_definitions)`;
-    // One row with a value in every required column, whatever the table looks like at 153.
     const required = columns.filter((column) => column.notnull === 1 && column.dflt_value === null);
     const values = required.map((column) =>
       column.name === "automation_id"

@@ -55,13 +55,11 @@ describe("status-upstream-refresh cache TTL (#515)", () => {
     });
     const failed = Exit.succeed("failed" as const);
 
-    // Push origin to the cap.
     for (let index = 0; index < 5; index += 1) {
       policy.timeToLive(failed, originKey);
     }
     expect(Duration.toMillis(policy.timeToLive(failed, originKey))).toBe(300_000);
 
-    // Fork starts from zero and only reaches the second backoff tier.
     expect(Duration.toMillis(policy.timeToLive(failed, forkKey))).toBe(30_000);
     expect(Duration.toMillis(policy.timeToLive(failed, forkKey))).toBe(60_000);
   });
@@ -71,7 +69,6 @@ describe("status-upstream-refresh cache TTL (#515)", () => {
     const repoBKey = cacheKey({ cwd: "/repo-b" });
     const failed = Exit.succeed("failed" as const);
 
-    // Push repo A's origin to the cap.
     for (let index = 0; index < 5; index += 1) {
       policy.timeToLive(failed, repoAKey);
     }
@@ -81,7 +78,6 @@ describe("status-upstream-refresh cache TTL (#515)", () => {
     // inheriting repo A's poisoned backoff.
     expect(Duration.toMillis(policy.timeToLive(failed, repoBKey))).toBe(30_000);
 
-    // A success in repo A only resets repo A's backoff.
     expect(Duration.toMillis(policy.timeToLive(Exit.succeed("refreshed"), repoAKey))).toBe(15_000);
     expect(Duration.toMillis(policy.timeToLive(failed, repoBKey))).toBe(60_000);
   });
@@ -109,7 +105,6 @@ describe("status-upstream-refresh cache TTL (#515)", () => {
 
     expect(Duration.toMillis(policy.timeToLive(Exit.succeed("refreshed"), key))).toBe(15_000);
 
-    // After success the remote is back to the baseline failure TTL.
     expect(Duration.toMillis(policy.timeToLive(failed, key))).toBe(30_000);
   });
 

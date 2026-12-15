@@ -967,7 +967,6 @@ it("aborts a turn interrupted while its prompt is still committing", async () =>
     });
     const turn = await send(adapter);
     await waitFor(() => expect(spy).toHaveBeenCalled());
-    // prompt() is gated in preflight — nothing exists for abort() to reach.
     expect(session.isStreaming).toBe(false);
     await Effect.runPromise(adapter.interruptTurn(threadId, turn.turnId));
     releasePrompt();
@@ -1040,7 +1039,6 @@ it("rejects steering into an untracked SDK run instead of orphaning a queued tur
 });
 
 it("keeps the turn alive through SDK overflow compaction and its continuation", async () => {
-  // Pi summarizes history and the split-turn prefix separately before retrying.
   const calls = responses("success", "overflow", "success", "success", "success");
   await withAdapter(async (adapter, events) => {
     await send(adapter);
@@ -1331,7 +1329,6 @@ it.each(["success", "failure", "cancel", "rejection"] as const)(
             "lease-1",
             turn.turnId,
           );
-          // Interrupt already revoked this lease; terminal retirement is idempotent.
           expect(credentials.retireSessionTurn).not.toHaveBeenCalled();
         } else {
           expect(credentials.retireSessionTurn).toHaveBeenCalledExactlyOnceWith(

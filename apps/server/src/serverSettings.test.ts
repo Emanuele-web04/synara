@@ -158,7 +158,6 @@ describe("ServerSettingsService", () => {
           sourceControlWritingStyle: "custom",
           sourceControlCustomInstructions: "Use short bullets.\nKeep titles concise.",
         });
-        // A fresh service over the same isolated settings path proves reload, not just cached state.
         return yield* Effect.gen(function* () {
           const restarted = yield* ServerSettingsService;
           yield* restarted.start;
@@ -1077,7 +1076,6 @@ describe("gateBetaOnlyProviders", () => {
     const gated = gateBetaOnlyProviders(withOmpEnabled, ompGatedOff);
     expect(gated.providers.omp.enabled).toBe(false);
     expect(gated.providers.codex.enabled).toBe(true);
-    // The input object is untouched — the persisted value survives.
     expect(withOmpEnabled.providers.omp.enabled).toBe(true);
   });
 

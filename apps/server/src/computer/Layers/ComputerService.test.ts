@@ -5,7 +5,6 @@ import { FakeComputerBackend } from "../FakeComputerBackend.ts";
 import { ComputerService, type ComputerServiceShape } from "../Services/ComputerService.ts";
 import { makeComputerServiceLayer } from "./ComputerService.ts";
 
-/** Builds the service exactly as the server does, then runs `body` against it. */
 async function withComputerService(
   backend: FakeComputerBackend,
   body: (service: ComputerServiceShape) => Promise<void>,

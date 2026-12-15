@@ -111,8 +111,6 @@ describe("resolving a label to an element", () => {
       }
     })();
     expect(error).toBeInstanceOf(DeviceUiTargetError);
-    // The list has to reach the agent through the message: every transport
-    // between here and the model carries only that.
     expect(error?.message).toMatch(/Dark Appearance/);
     expect(error?.candidates.length).toBeGreaterThan(0);
   });
@@ -187,7 +185,6 @@ describe("planning a scroll step", () => {
   it("swipes upward to pull a target below the fold into view", () => {
     const below = node({ role: "Button", frame: { x: 0, y: 1_500, width: 402, height: 44 } });
     const step = planScrollStep(below, screen);
-    // Content follows the finger, so reaching downward means dragging up.
     expect(step).not.toBeNull();
     expect((step as NonNullable<typeof step>).toY).toBeLessThan(
       (step as NonNullable<typeof step>).fromY,

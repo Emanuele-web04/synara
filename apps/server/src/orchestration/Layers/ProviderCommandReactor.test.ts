@@ -1,8 +1,3 @@
-// FILE: ProviderCommandReactor.test.ts
-// Purpose: Verifies provider intent orchestration, queueing, rollback, and transcript bootstrap flows.
-// Layer: Orchestration integration tests
-// Depends on: ProviderCommandReactorLive with in-memory provider and persistence services.
-
 import { captureCrashResumeRecord, planQuitResumeTurns } from "../quitResume.ts";
 import { reconcileRestartStuckTurns } from "../startupTurnReconciliation.ts";
 import { gatewayWakeMessageId } from "../../agentGateway/gatewayWake.ts";
@@ -176,7 +171,6 @@ describe("ProviderCommandReactor", () => {
         }),
       );
 
-    // Holds the next provider send until the returned release resolves it with its accepted turn.
     const gateNextSend = (harness: Awaited<ReturnType<typeof createHarness>>) => {
       let release!: (value: { threadId: ThreadId; turnId: TurnId }) => void;
       const gate = new Promise<{ threadId: ThreadId; turnId: TurnId }>((resolve) => {
@@ -186,7 +180,6 @@ describe("ProviderCommandReactor", () => {
       return release;
     };
 
-    // A native turn starts, waits for the reactor to observe it, then ends on a usage limit.
     const emitNativeStartThenUsageLimit = async (
       harness: Awaited<ReturnType<typeof createHarness>>,
       turnId: TurnId,
@@ -510,7 +503,6 @@ describe("ProviderCommandReactor", () => {
             createdAt: new Date().toISOString(),
           });
           stopSequence = stopped.sequence;
-          // The Stop is durable before the later source-admission event.
           return yield* dispatch(command);
         });
       });
@@ -1638,7 +1630,6 @@ describe("ProviderCommandReactor", () => {
         });
         const threadId = ThreadId.makeUnsafe("thread-1");
         const now = new Date().toISOString();
-        // Started outside the reactor, like a runtime prewarmed after a server restart.
         const recovered = await Effect.runPromise(
           harness.startSession(threadId, {
             threadId,
@@ -1796,7 +1787,6 @@ describe("ProviderCommandReactor", () => {
     await harness.drain();
     expect(harness.sendTurn.mock.calls[0]?.[0].input).toContain("delegated result");
     expect(harness.sendTurn.mock.calls[0]?.[0].input).toContain("untrusted child output");
-    // Consumed here, so the next human message does not carry the same results again.
     expect((await harness.completionState())[0]?.context_consumed).toBe(1);
   });
 

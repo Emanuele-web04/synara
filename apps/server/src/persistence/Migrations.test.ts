@@ -1,5 +1,3 @@
-// Purpose: Verify canonical and historical migration upgrades preserve durable application state.
-// Layer: SQLite persistence boundary, including released main and private Remote lineages.
 import RemoteAccessControlsMigration from "./Migrations/140_RemoteAccessControls.ts";
 import RemoteDeviceTrustMigration from "./Migrations/138_RemoteDeviceTrust.ts";
 import RemoteConnectionPreferencesMigration from "./Migrations/139_RemoteConnectionPreferences.ts";
@@ -110,10 +108,8 @@ layer("reconcileMigrationLineage", (it) => {
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
 
-      // Bring the schema to the last shared migration.
       yield* runMigrations({ toMigrationInclusive: 16 });
 
-      // Record a foreign lineage from 17 through past Synara's latest ID.
       const latestSynaraId = Math.max(...migrationEntries.map(([id]) => id));
       for (let id = 17; id <= latestSynaraId + 3; id++) {
         yield* sql`
@@ -139,7 +135,6 @@ layer("reconcileMigrationLineage", (it) => {
       assert.include(afterColumns, "env_mode");
       assert.include(afterColumns, "archived_at");
 
-      // The tracker now mirrors the Synara lineage exactly; foreign rows are gone.
       const rows = yield* trackerRows(sql);
       assert.deepStrictEqual(
         rows.map((row) => [row.migration_id, row.name]),
@@ -194,7 +189,6 @@ layer("reconcileMigrationLineage", (it) => {
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* runMigrations({ toMigrationInclusive: 135 });
-      // Released main reserved Remote's slots 136–140 and applied the common migration at 141.
       yield* UsageLimitRecoveryMigration;
       yield* sql`INSERT INTO effect_sql_migrations (migration_id, name)
         VALUES (141, 'ProjectionThreadsUsageLimitRecovery')`;
@@ -289,7 +283,6 @@ layer("reconcileMigrationLineage", (it) => {
       const rows = yield* trackerRows(sql);
       assert.deepStrictEqual(rows, rowsBefore);
 
-      // The suite shares one in-memory database through the layer.
       yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id = ${futureId}`;
     }),
   );
@@ -309,7 +302,6 @@ layer("reconcileMigrationLineage", (it) => {
       const error = yield* Effect.flip(runMigrations());
       assert.strictEqual(error._tag, "MigrationLineageError");
 
-      // Nothing was deleted on the unrecognized database.
       const rowsAfter = yield* trackerRows(sql);
       assert.deepStrictEqual(rowsAfter, rowsBefore);
     }),
@@ -1736,8 +1728,6 @@ managedAttachmentsConstraintsLayer("managed attachment schema constraints", (it)
 
 const latestMigrationId = Math.max(...migrationEntries.map(([id]) => id));
 
-// `migrationEntries` is `as const`, so an inferred Map keys on the literal id union and rejects
-// the plain `number` ids these helpers are looked up with. Widen the key type once, here.
 const canonicalNamesById = new Map<number, string>(
   migrationEntries.map(([id, name]) => [id, name] as const),
 );
@@ -1922,7 +1912,6 @@ layer("historical account upgrades", (it) => {
             yield* sql`SELECT environment_id, root_fingerprint, enabled, allow_connections FROM remote_access_state`,
             access.map((row) => ({ allow_connections: 1, ...row })),
           );
-          // Reprepare after ALTER: Node 24 caches the pre-migration SELECT * column metadata.
           assert.deepStrictEqual(
             yield* sql`SELECT * FROM auth_pairing_links AS upgraded_pairing`,
             pairing.map((row) => Object.assign({}, row, { access_origin: null })),
@@ -1962,7 +1951,6 @@ layer("historical account upgrades", (it) => {
               lineage.entries.slice(0, lineage.canonicalPrefix),
             );
             yield* AccountUsageSyncMigration;
-            // Includes the interrupted Identity case: schema committed before tracker.
             yield* AccountUsageSyncIdentityMigration;
             yield* sql`UPDATE account_usage_sync SET watermark_minute = '2026-01-01T00:00:00Z', last_failure_at = 'sentinel', account_identity = 'authority#account'`;
             for (const entry of lineage.tail.slice(0, tailLength)) {

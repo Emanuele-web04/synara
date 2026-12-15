@@ -1,7 +1,3 @@
-// FILE: opencodeRuntime.poolSdk.test.ts
-// Purpose: Covers managed server ownership while the OpenCode SDK loads.
-// Layer: Provider runtime tests
-
 import { Cause, Deferred, Effect, Exit, Fiber, Layer, Scope, Sink, Stream } from "effect";
 import { ChildProcessSpawner } from "effect/unstable/process";
 import { expect, it, vi } from "vitest";

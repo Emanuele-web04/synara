@@ -27,7 +27,6 @@ describe("makeGitHubReadGate", () => {
     await Effect.runPromise(read.pipe(Effect.flip));
     expect(reads).toBe(0);
 
-    // A read refused by the pause must not push the pause further out.
     clock.value += 1;
     expect(await Effect.runPromise(read)).toBe(1);
   });
@@ -68,7 +67,6 @@ describe("makeGitHubReadGate", () => {
         const startedBeforeLimit = started;
 
         gate.noteFailure(rateLimited);
-        // The occupying reads finish later, while their queued peers are still paused.
         clock.value += GITHUB_INBOX_RATE_LIMIT_FALLBACK_PAUSE_MS - 1;
         yield* Deferred.succeed(release, undefined);
         const exits = yield* Effect.forEach(fibers, Fiber.join);

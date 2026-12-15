@@ -48,7 +48,6 @@ const clearShell = Effect.gen(function* () {
   yield* sql`DELETE FROM projection_spaces`;
   yield* sql`DELETE FROM projection_state`;
   yield* sql`DELETE FROM orchestration_events`;
-  // The layer, and so the memo, is shared by every test in this file.
   yield* invalidateShellSnapshotMemo;
 });
 
@@ -381,7 +380,6 @@ it.layer(
         .pipe(Effect.flip);
       assert.equal(rolledBack, "rollback");
 
-      // The next event reuses the rolled-back cursor value with different rows.
       yield* setProjectionFence(5);
       yield* sql`UPDATE projection_threads SET title = 'Committed'
         WHERE thread_id = 'memo-rollback'`;
@@ -431,7 +429,6 @@ it.layer(
         preview,
       );
 
-      // A change still reaches both shapes.
       yield* setProjectionFence(5);
       assert.notStrictEqual(yield* query.getShellSnapshot(), plain);
       assert.notStrictEqual(
@@ -453,7 +450,6 @@ it.layer(
 
       const during = yield* query.withShellSnapshotMemoSuspended!(
         Effect.gen(function* () {
-          // Repair replays rows behind cursors that land back where they were.
           yield* sql`UPDATE projection_threads SET title = 'Replaying'
             WHERE thread_id = 'memo-suspended'`;
           const first = yield* query.getShellSnapshot();
@@ -467,7 +463,6 @@ it.layer(
       );
       assert.notStrictEqual(during, before);
 
-      // Nothing loaded during the suspension survives it, and memoizing resumes.
       const after = yield* query.getShellSnapshot();
       assert.equal(after.threads[0]?.title, "Repaired");
       assert.notStrictEqual(after, during);
@@ -523,7 +518,6 @@ it.layer(
       const sql = yield* SqlClient.SqlClient;
       const columns = yield* sql<{ name: string }>`
         SELECT name FROM pragma_table_info('projection_thread_sessions') ORDER BY name`;
-      // A new session column must join one list: the revision counts writes to the first.
       assert.deepEqual(
         columns.map((column) => column.name),
         [
@@ -568,7 +562,6 @@ it.layer(
       yield* setProjectionFence(4);
 
       const before = yield* query.getShellSnapshot();
-      // A replayed runtime event older than the stored activity: the MAX keeps it.
       yield* sql`UPDATE projection_thread_sessions
         SET last_activity_at = MAX(COALESCE(last_activity_at, ${now}), ${now})
         WHERE thread_id = 'memo-activity-noop'`;
@@ -674,7 +667,6 @@ it.layer(
       yield* seedThread("memo-key-failure");
       yield* setProjectionFence(4);
 
-      // Before the load: the call still succeeds, unmemoized.
       settingsSnapshotFaults.calls = 0;
       settingsSnapshotFaults.failOnCall = 1;
       const beforeFailure = yield* query.getShellSnapshot();

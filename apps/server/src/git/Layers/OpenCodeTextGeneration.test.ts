@@ -1,8 +1,3 @@
-// FILE: OpenCodeTextGeneration.test.ts
-// Purpose: Locks down OpenCode git text-generation behavior around server reuse,
-// plain-text JSON parsing, and upstream structured-output failures.
-// Depends on: OpenCodeTextGenerationServiceLive, OpenCodeRuntime, ServerConfig, TestClock.
-
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import { Duration, Effect, Fiber, Layer } from "effect";
@@ -68,7 +63,6 @@ const OpenCodeRuntimeTestDouble: OpenCodeRuntimeShape = {
       runtimeMock.state.startCalls.push(binaryPath);
       runtimeMock.state.startCwds.push(cwd);
 
-      // Mirror the production scoped cleanup so we can assert idle shutdown behavior.
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
           runtimeMock.state.closeCalls.push(url);

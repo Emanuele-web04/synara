@@ -48,7 +48,6 @@ function makeContext(provider: ProviderKind = "claudeAgent", threadId = THREAD):
 async function setup(
   backend = new FakeComputerBackend(),
   authorizeAction?: AgentGatewayComputerToolsOptions["authorizeAction"],
-  /** Defaults to the user having asked to see the screen; the gate's own tests override it. */
   resolveForegroundAuthorization: AgentGatewayComputerToolsOptions["resolveForegroundAuthorization"] = async () => ({
     userRequestedVisibleUse: true,
   }),
@@ -109,7 +108,6 @@ describe("computer_set_window_minimized", () => {
     expect(payload.action).toBe("computer_set_window_minimized");
     expect(payload.windowId).toBe("fake-calculator");
     expect(payload.delivery).toMatchObject({ verified: "confirmed", effect: "verified" });
-    // Off screen but still listed — the semantic tools keep it addressable.
     const window = (await backend.listWindows()).find(
       (candidate) => candidate.id === "fake-calculator",
     );
@@ -219,7 +217,6 @@ describe("computer_set_app_visibility", () => {
     };
     expect(payload.action).toBe("computer_set_app_visibility");
     expect(payload.delivery).toMatchObject({ verified: "confirmed", effect: "verified" });
-    // Every window of that pid leaves the screen; the other app's stays.
     const windows = await backend.listWindows();
     expect(windows.find((window) => window.id === "fake-calculator")).toMatchObject({
       visible: false,
@@ -308,7 +305,6 @@ describe("computer_launch_app hidden", () => {
       wait_for_window: false,
     });
     expect(result.isError).not.toBe(true);
-    // The option arrives as the third argument only when asked for.
     expect(backend.callsFor("launchApp").at(-1)?.args).toEqual(["TextEdit", [], { hidden: true }]);
     const windows = await backend.listWindows();
     const launched = windows.find((window) => window.appName === "TextEdit");

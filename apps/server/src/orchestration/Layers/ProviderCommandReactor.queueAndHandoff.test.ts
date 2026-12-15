@@ -1,11 +1,3 @@
-// FILE: ProviderCommandReactor.queueAndHandoff.test.ts
-// Purpose: ProviderCommandReactor cases for queued turns, Stop authority, Debug mode, group tools, and same-thread provider handoff.
-// Layer: Orchestration integration tests
-// Depends on: providerCommandReactorHarness (ProviderCommandReactorLive with in-memory provider
-//             and persistence services).
-// Note: one contiguous slice of the former single ProviderCommandReactor.test.ts, in its
-//       original order, so CI can run the slices on separate workers.
-
 import { planRestartTurnReconciliation } from "../startupTurnReconciliation.ts";
 import type { ModelSelection, ProviderRuntimeEvent, ProviderSession } from "@synara/contracts";
 import {
@@ -192,7 +184,6 @@ describe("ProviderCommandReactor", () => {
       }),
     );
 
-    // The child shares the parent's provider session, which is mid-turn.
     harness.setRuntimeSessionTurnState({
       threadId: "thread-1",
       status: "running",
@@ -547,8 +538,6 @@ describe("ProviderCommandReactor", () => {
       createdAt: now,
     });
 
-    // No turn.completed/turn.aborted is emitted: the recovery drain alone
-    // must promote the queued message.
     await waitFor(() => harness.sendTurn.mock.calls.length === 1);
     expect(harness.sendTurn.mock.calls[0]?.[0]).toMatchObject({
       threadId: ThreadId.makeUnsafe("thread-1"),
@@ -1131,8 +1120,6 @@ describe("ProviderCommandReactor", () => {
     await harness.drain();
     expect(harness.startSession).not.toHaveBeenCalled();
 
-    // The next turn applies it: a context override is spawn-fixed and resumes
-    // the same conversation.
     await startTurn("claude-1m");
     await waitFor(() => harness.startSession.mock.calls.length === 1);
     expect(harness.startSession.mock.calls[0]?.[1]).toMatchObject({
@@ -1146,7 +1133,6 @@ describe("ProviderCommandReactor", () => {
     await waitFor(() => harness.sendTurn.mock.calls.length === 2);
     harness.startSession.mockClear();
 
-    // Effort is fixed at subprocess spawn, so an effort change restarts at the next turn.
     await Effect.runPromise(
       harness.engine.dispatch({
         type: "thread.meta.update",
@@ -1276,7 +1262,6 @@ describe("ProviderCommandReactor", () => {
       return state.pipe(Option.getOrThrow).lastAckedSequence >= change.sequence;
     });
 
-    // The live turn keeps running; the change waits on the thread for the next turn.
     expect(harness.startSession.mock.calls.length).toBe(1);
     expect(harness.stopSession.mock.calls.length).toBe(0);
     const thread = await readHarnessThread(harness);
@@ -1478,7 +1463,6 @@ describe("ProviderCommandReactor", () => {
       }),
     );
 
-    // No explicit selection: the persisted desired override must still apply.
     await Effect.runPromise(
       harness.engine.dispatch({
         type: "thread.turn.start",
@@ -1932,7 +1916,6 @@ describe("ProviderCommandReactor", () => {
           createdAt: now,
         }),
       );
-      // Keep the original send uncertain without executing or replaying it.
       await Effect.runPromise(
         harness.deliveryRepository.claim({
           consumerName: PROVIDER_COMMAND_REACTOR_CONSUMER,
@@ -2221,7 +2204,6 @@ describe("ProviderCommandReactor", () => {
       scenario !== "known child owner"
     )
       await recordStop();
-    // Model a previous process's durable deliveries without replaying any sends.
     for (const event of Array.from(
       await Effect.runPromise(Stream.runCollect(harness.engine.readEvents(0))),
     )) {
@@ -2409,7 +2391,6 @@ describe("ProviderCommandReactor", () => {
           createdAt: now,
         });
       }
-      // Recover persisted queued work without replaying its original deliveries.
       const events = Array.from(
         await Effect.runPromise(Stream.runCollect(harness.engine.readEvents(0))),
       );
@@ -2424,7 +2405,6 @@ describe("ProviderCommandReactor", () => {
       }
       const originalTurnId = asTurnId("promoted-stale-original");
       const replacementTurnId = asTurnId("promoted-stale-replacement");
-      // The promotion wins its reservation just before another turn becomes live.
       harness.interceptEngineDispatch((command) => {
         if (
           command.type === "thread.turn.dispatch-queued" &&
@@ -2774,7 +2754,6 @@ describe("ProviderCommandReactor", () => {
     await Effect.runPromise(send("bootstrap-computer", false));
     await waitFor(() => harness.sendTurn.mock.calls.length === 1);
     await harness.drain();
-    // The current session has the opposite provisioning from the next turn.
     registry.issue(threadId, "claudeAgent", {
       additionalCapabilities: enable ? [] : ["computer:control"],
     });
@@ -3301,7 +3280,6 @@ describe("ProviderCommandReactor", () => {
         "task.started",
       ),
     );
-    // The same durable retirement used at boot must keep native replay correlation.
     const beforeRestart = await readHarnessThread(harness);
     if (!beforeRestart) throw new Error("Missing Devin thread before restart cleanup");
     const retirementCommands = planRestartTurnReconciliation({
@@ -3569,7 +3547,6 @@ describe("ProviderCommandReactor", () => {
     await waitFor(() => harness.sendTurn.mock.calls.length === 1);
     harness.hasLiveRuntimeTasks.mockReturnValue(Effect.succeed(true));
 
-    // Only Hand off may stop background tasks, after the user agrees to.
     await Effect.runPromise(
       harness.engine.dispatch({
         type: "thread.meta.update",
@@ -3693,7 +3670,6 @@ describe("ProviderCommandReactor", () => {
     await new Promise((resolve) => setTimeout(resolve, 120));
     expect(harness.startSession.mock.calls.length).toBe(1);
 
-    // The turn ends on the old provider; the projected row settles ready.
     await setHarnessSession(harness, {
       commandId: "cmd-deferred-session-ready",
       status: "ready",
@@ -3882,7 +3858,6 @@ describe("ProviderCommandReactor", () => {
         provider: "claudeAgent",
         modelSelection: { provider: "claudeAgent", model: "claude-sonnet-4-6" },
       });
-      // The user's next turns reuse this process, so it starts with the chat origin.
       expect(harness.startSessionWithOutcome.mock.calls.at(-1)?.[2]?.interactiveChat).toEqual({});
       await waitFor(async () =>
         Boolean(
@@ -3896,7 +3871,6 @@ describe("ProviderCommandReactor", () => {
       const handoffActivity = after?.activities.find(
         (activity) => activity.kind === "provider.handoff",
       );
-      // Keyed by the requesting command so the client can await this outcome.
       expect(handoffActivity?.id).toBe("provider-handoff:cmd-handoff-to-claude");
       expect(handoffActivity?.payload).toMatchObject({
         sourceProvider: "grok",
@@ -3907,7 +3881,6 @@ describe("ProviderCommandReactor", () => {
       expect((handoffActivity?.payload as { contextText: string }).contextText).toContain(
         "first turn on grok",
       );
-      // Same Synara thread: id, transcript, project, and workspace survive.
       expect(after?.id).toBe(threadId);
       expect(after?.projectId).toBe(before?.projectId);
       expect(after?.worktreePath).toBe(before?.worktreePath);
@@ -3917,7 +3890,6 @@ describe("ProviderCommandReactor", () => {
       );
       expect(after?.modelSelection).toMatchObject({ provider: "claudeAgent" });
       expect(after?.session?.providerName).toBe("claudeAgent");
-      // Same "handed off from" metadata a new-thread handoff carries.
       await waitFor(async () => (await readHarnessThread(harness))?.handoff !== null);
       expect((await readHarnessThread(harness))?.handoff).toMatchObject({
         sourceThreadId: threadId,
@@ -3925,14 +3897,12 @@ describe("ProviderCommandReactor", () => {
         bootstrapStatus: "completed",
       });
 
-      // The next turn runs on the target and carries the prior transcript.
       await sendSecondTurn(harness, true);
       await waitFor(() => harness.sendTurn.mock.calls.length === 2);
       expect(harness.startSession.mock.calls).toHaveLength(3);
       expect(harness.startSession.mock.calls.at(-1)?.[1].enableComputerControl).toBe(true);
       expect(harness.sendTurn.mock.calls[1]?.[0].input).toContain("<thread_context>");
       expect(harness.sendTurn.mock.calls[1]?.[0].input).toContain("first turn on grok");
-      // The handoff divider explains the fresh session; no lost-history notice.
       await new Promise((resolve) => setTimeout(resolve, 100));
       expect(
         (await readHarnessThread(harness))?.activities.some(
@@ -4003,7 +3973,6 @@ describe("ProviderCommandReactor", () => {
         thread?.activities.find((activity) => activity.kind === "provider.handoff.failed"),
       ).toMatchObject({ id: "provider-handoff-failed:cmd-handoff-to-claude", tone: "error" });
 
-      // The thread stays usable on the source provider.
       await sendSecondTurn(harness);
       await waitFor(() => harness.sendTurn.mock.calls.length === 2);
       expect(harness.sendTurn.mock.calls[1]?.[0].input).toContain("continue after the handoff");
@@ -4312,7 +4281,6 @@ describe("ProviderCommandReactor", () => {
         }),
       );
 
-      // Clearing the source continuation stops its runtime and the tasks in it.
       await waitFor(() => harness.startSession.mock.calls.length === 2);
       expect(harness.clearSessionResumeCursor).toHaveBeenCalledWith({ threadId });
       await waitFor(async () =>
@@ -4400,11 +4368,9 @@ describe("ProviderCommandReactor", () => {
         modelSelection: { provider: "claudeAgent", model: "claude-sonnet-4-6" },
       }),
     );
-    // The stored update waits for the next turn, which rebinds the session.
     await harness.drain();
     expect(harness.startSession.mock.calls.length).toBe(1);
 
-    // An explicit turn naming the stored provider rebinds to it.
     await Effect.runPromise(
       harness.engine.dispatch({
         type: "thread.turn.start",

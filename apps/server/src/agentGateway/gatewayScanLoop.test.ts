@@ -28,7 +28,6 @@ describe("runGatewayScanLoop", () => {
       assert.equal(counter.passes, 1);
 
       for (let second = 0; second < 5; second += 1) {
-        // A streaming turn: a burst of domain events inside every interval.
         for (let event = 0; event < 50; event += 1) Queue.offerUnsafe(wake, undefined);
         yield* TestClock.adjust("1 second");
       }
@@ -82,7 +81,6 @@ describe("runGatewayScanLoop", () => {
       yield* TestClock.adjust("1 millis");
       assert.equal(counter.passes, 3);
 
-      // More wakes right behind it do not add passes inside the active interval.
       for (let event = 0; event < 50; event += 1) Queue.offerUnsafe(wake, undefined);
       yield* TestClock.adjust("900 millis");
       assert.equal(counter.passes, 3);

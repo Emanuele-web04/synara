@@ -25,7 +25,6 @@ const DEVICE_LIST_JSON = JSON.stringify({
  */
 class FakeHelper {
   attachCalls: Array<{ readonly udid: string; readonly force: boolean }> = [];
-  /** Bumped by the test to simulate the simulator rebooting underneath us. */
   bootGeneration = 1;
   running = true;
 
@@ -60,7 +59,6 @@ class FakeHelper {
     return this.attachedDevice!;
   }
 
-  /** Set by a test to make the next N injections report non-delivery. */
   undeliverableCalls = 0;
   requestCalls: string[] = [];
 
@@ -148,7 +146,6 @@ describe("simulator reboot", () => {
       await backend.shutdown(DEVICE);
     }
 
-    // Every cycle worked; none fell into the permanent-failure state.
     expect(helper.attachCalls).toHaveLength(3);
     expect(helper.attachCalls.every((call) => !call.force)).toBe(true);
   });
@@ -227,7 +224,6 @@ describe("concurrent helper starts", () => {
       },
     });
 
-    /** Start the pane's stream and an agent's tap together, then let the compile finish. */
     const runConcurrently = async () => {
       const stream = backend.attachStream(DEVICE, () => {});
       const tap = backend.tap(DEVICE, 10, 10);
@@ -256,8 +252,6 @@ describe("concurrent helper starts", () => {
 
     await backend.dispose();
 
-    // A helper the backend no longer references is a live process nothing
-    // will ever stop.
     expect(created.filter((helper) => !disposed.has(helper))).toHaveLength(0);
   });
 

@@ -448,7 +448,6 @@ it.skipIf(process.platform !== "darwin")(
       expect(captured?.command).toBe("sleep 3");
       expect(captured?.startedAt).toMatch(/^(Sun|Mon|Tue|Wed|Thu|Fri|Sat) [A-Z][a-z]{2} /);
       if (!captured) throw new Error("Owned test child was not captured");
-      // Both probes must use the same stable locale, even if the parent changes it.
       process.env.LC_ALL = "fr_FR.UTF-8";
       expect(killer.inspect?.({ descendants: [captured] })).toEqual({
         verified: true,
@@ -484,7 +483,6 @@ it.skipIf(process.platform === "win32")(
         captured = tree.descendants.find((row) => row.command === "sleep 3");
       }
       expect(captured?.startedAt).toBeDefined();
-      // The process-table scan runs in a child process; RPCs keep being served.
       expect(timerFiredDuringScan).toBe(true);
     } finally {
       child.kill("SIGKILL");

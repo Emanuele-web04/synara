@@ -177,9 +177,6 @@ describe("HostMintService", () => {
   });
 
   it("refuses a mint request that wraps another user's grant", async () => {
-    // The device key is the attacker's throughout, so the cnf.jkt check
-    // passes; only tying grant.sub to the mint request's sub stops the
-    // attacker from having a credential minted under the victim's identity.
     await expect(
       service().mint(
         await mintRequest(await grant({ subject: "victim" }), { subject: "attacker" }),
@@ -188,9 +185,6 @@ describe("HostMintService", () => {
   });
 
   it("refuses a mint request whose protected header claims another typ", async () => {
-    // The mint request is the UNAUTHENTICATED front door and publicKeyJwk is
-    // read from the unverified payload, so pinning typ/alg is the whole
-    // defence against cross-protocol header confusion.
     await expect(
       service().mint(await mintRequest(await grant(), { typ: GRANT_JWT_TYP })),
     ).rejects.toThrow(/protected header is invalid/);
@@ -205,7 +199,6 @@ describe("HostMintService", () => {
   });
 
   it("refuses an hour-long grant", async () => {
-    // Likewise hard-coded against GRANT_MAX_AGE_SECONDS.
     await expect(
       service().mint(await mintRequest(await grant({ expiresAt: NOW + 3_600 }))),
     ).rejects.toThrow(/grant lifetime exceeds/);

@@ -1,8 +1,3 @@
-// FILE: managedTerminalWrappers.test.ts
-// Purpose: Pin how the managed terminal wrappers locate the CLIs they shadow. The lookup runs
-//          against the caller's `baseEnv`, not this process's, because the wrapper is written for
-//          the terminal that env describes.
-
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";

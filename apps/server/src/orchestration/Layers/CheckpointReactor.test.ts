@@ -425,7 +425,6 @@ function listRevertRescueRefs(cwd: string): ReadonlyArray<string> {
     .filter((ref) => ref.includes("/revert-rescue/"));
 }
 
-// Let Git initialize the metadata from a per-file template in a single spawn.
 const gitRepositoryTemplates = new Map<boolean, string>();
 function createGitRepository(hasInitialCommit = true) {
   let template = gitRepositoryTemplates.get(hasInitialCommit);
@@ -1331,7 +1330,6 @@ describe("CheckpointReactor", () => {
       providerSessionCwd: cwd,
     });
     await harness.drain();
-    // Pin the TTL clock so the cache window does not depend on test speed.
     let now = Date.now();
     const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
     const classify = vi.spyOn(projectImportPaths, "canonicalImportPath");
@@ -1413,10 +1411,8 @@ describe("CheckpointReactor", () => {
     Object.assign(harness.provider.service, { streamPersistedEvents: Stream.fromPubSub(bus) });
     await harness.start();
     await harness.drain();
-    // drain leaves its last wake pulse queued; let that scan finish first.
     await new Promise((resolve) => setTimeout(resolve, 50));
     const repository = await runtime!.runPromise(Effect.service(ProviderRuntimeEventRepository));
-    // Every scan reads one runtime page; nothing else reads it while no lane is active.
     const scans = vi.spyOn(repository, "readAfter");
     const started = performance.now();
     let lastSequence = 0;
@@ -1434,11 +1430,9 @@ describe("CheckpointReactor", () => {
       );
       lastSequence = row.sequence;
       await Effect.runPromise(PubSub.publish(bus, row));
-      // Streamed deltas arrive spaced out, giving a per-row wake time to scan.
       await Effect.runPromise(Effect.sleep("1 millis"));
     }
     await new Promise((resolve) => setTimeout(resolve, 50));
-    // At most the coalesced idle scan (one per second) may have run.
     const elapsedSeconds = Math.floor((performance.now() - started) / 1_000);
     expect(scans.mock.calls.length).toBeLessThanOrEqual(elapsedSeconds);
     // The cursor still moves past ignored rows on drain.
@@ -1917,7 +1911,6 @@ describe("CheckpointReactor", () => {
       ).toBe(false);
       expect(gitRefExists(harness.cwd, checkpointRefForThreadTurn(threadId, 1))).toBe(false);
 
-      // A finite cut must not mark future turns unavailable indefinitely.
       await Effect.runPromise(
         harness.provider.publish(nativeCompletion("recovery-cut-future", threadId)),
       );
@@ -3620,7 +3613,6 @@ describe("CheckpointReactor", () => {
           ?.settleOutcome,
       ).toBeNull();
       expect(wakes).toHaveLength(0);
-      // The newer attempt remains runnable and can complete normally afterwards.
       const nextTurn = asTurnId("next-turn");
       await Effect.runPromise(
         h.engine.dispatch({
@@ -5087,7 +5079,6 @@ describe("CheckpointReactor", () => {
       [firstTurnId, 1],
       [secondTurnId, 2],
     ]);
-    // Each summary lists only files changed after that turn's own start checkpoint.
     expect(thread.checkpoints.at(-1)?.files?.map((file) => file.path)).toEqual(["b.txt"]);
     // Turn 1's ref still holds turn A's tree instead of the tree after turn B.
     expect(runGit(harness.cwd, ["rev-parse", firstTurnRef]).trim()).toBe(firstTurnCommit);
@@ -5122,8 +5113,6 @@ describe("CheckpointReactor", () => {
     const messageStartRef = checkpointRefForThreadMessageStart(threadId, messageId);
     await waitForGitRefExists(harness.cwd, messageStartRef);
 
-    // Simulate a missing message-start baseline when the provider's
-    // turn.started arrives, regardless of which startup path dropped it.
     runGit(harness.cwd, ["update-ref", "-d", messageStartRef]);
     fs.writeFileSync(path.join(harness.cwd, "README.md"), "early provider edit\n");
 
@@ -5323,7 +5312,6 @@ describe("CheckpointReactor", () => {
     );
 
     expect(thread.checkpoints[0]?.assistantMessageId).toBe(assistantMessageId);
-    // The early placeholder is not frozen as the final checkpoint: it includes later edits.
     expect(thread.checkpoints[0]?.files?.map((file) => file.path).sort()).toEqual([
       "README.md",
       "late.txt",
@@ -5406,7 +5394,6 @@ describe("CheckpointReactor", () => {
   });
 
   it("does not report a missing baseline when the turn itself initializes the git repository", async () => {
-    // A scaffolding turn starts in a plain folder and runs `git init` mid-turn.
     const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "synara-checkpoint-plain-"));
     tempDirs.push(workspace);
     const harness = await createHarness({
@@ -5867,8 +5854,6 @@ describe("CheckpointReactor", () => {
           Effect.provideService(ProviderRuntimeEventRepository, harness.runtimeEvents),
         ),
       );
-      // A client reconnect must retain the selectable turn; command/Undo readers
-      // keep their completed-only checkpoint context.
       if (terminalState === "completed") {
         const hydrated = Option.getOrThrow(
           await Effect.runPromise(query.getThreadDetailSnapshotById(threadId)),
@@ -5887,7 +5872,6 @@ describe("CheckpointReactor", () => {
         );
         expect(commandContext.checkpoints).toHaveLength(0);
       }
-      // Query the immutable tool-completion snapshot, not newer work in the checkout.
       fs.writeFileSync(path.join(harness.cwd, "not-yet-captured.txt"), "later\n", "utf8");
       for (const ignoreWhitespace of [false, true]) {
         const liveDiff = await Effect.runPromise(
@@ -5994,7 +5978,6 @@ describe("CheckpointReactor", () => {
       );
       expect(gitRefExists(harness.cwd, lastLiveRef)).toBe(true);
 
-      // Failed final capture must not discard the last readable preview.
       const captureCheckpoint = harness.checkpointStore.captureCheckpoint;
       const capture = vi
         .spyOn(harness.checkpointStore, "captureCheckpoint")
@@ -6446,7 +6429,6 @@ describe("CheckpointReactor", () => {
     );
     expect(liveCaptures()).toBe(3);
 
-    // An edit inside the next window stays pending; its own completion drops it.
     await emitFileChange(7);
     await appendAndDrain({
       type: "turn.completed",
@@ -6677,7 +6659,6 @@ describe("CheckpointReactor", () => {
       gitRefExists(harness.cwd, checkpointRefForThreadTurn(ThreadId.makeUnsafe("thread-1"), 1)),
     ).toBe(false);
 
-    // The second event is still processed by the same worker.
     await waitForGitRefExists(
       harness.cwd,
       checkpointRefForThreadTurn(ThreadId.makeUnsafe("thread-1"), 0),
@@ -7770,10 +7751,6 @@ describe("CheckpointReactor", () => {
     expect(listRevertRescueRefs(harness.cwd)).toEqual([]);
   });
 
-  /**
-   * Bring a harness to the state every thread-scope revert test needs: a ready
-   * session and two completed turns whose filesystem checkpoints already exist.
-   */
   async function seedRevertableThread(
     harness: Awaited<ReturnType<typeof createHarness>>,
     commandPrefix: string,
@@ -7861,7 +7838,6 @@ describe("CheckpointReactor", () => {
     // only correct outcome of a revert that could not finish.
     expect(fs.readFileSync(path.join(harness.cwd, "README.md"), "utf8")).toBe("v3\n");
     expect(fs.readFileSync(untrackedPath, "utf8")).toBe("preserve\n");
-    // Nothing was trimmed, so the conversation must be untouched too.
     expect(harness.provider.rollbackConversation).not.toHaveBeenCalled();
     // Compensation succeeded, so the snapshot has done its job and must not leak.
     await harness.drain();
@@ -7912,7 +7888,6 @@ describe("CheckpointReactor", () => {
       (activity) => activity.kind === "checkpoint.revert.failed",
     );
     const payload = failure?.payload as { detail?: string } | undefined;
-    // Name it in the human-readable detail so a person can find and restore it.
     expect(payload?.detail).toContain(rescueRefs[0]);
   });
 

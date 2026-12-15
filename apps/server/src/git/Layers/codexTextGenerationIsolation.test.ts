@@ -1,7 +1,3 @@
-// FILE: codexTextGenerationIsolation.test.ts
-// Purpose: Verifies config, environment, tool, credential, and resource isolation.
-// Layer: Server text-generation isolation tests.
-
 import { execFileSync } from "node:child_process";
 import {
   existsSync,
@@ -401,7 +397,6 @@ it.layer(NodeServices.layer)("Codex text-generation isolation", (it) => {
           codexVersion,
         ).toBe(false);
         expect(runtime.agents, codexVersion).toBeUndefined();
-        // The other switches load on every supported CLI and stay in place.
         expect(overrides).toContain("tools.update_plan.enabled=false");
         expect(overrides).toContain("cloud.skills.enabled=false");
         expect(runtime).toMatchObject({

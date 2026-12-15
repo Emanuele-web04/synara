@@ -1,6 +1,3 @@
-// FILE: dispatchCommandNormalization.test.ts
-// Purpose: Verifies client command normalization for managed workspaces and uploads.
-
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -63,7 +60,6 @@ describe("makeDispatchCommandNormalizer", () => {
 
     const result = await Effect.runPromise(normalizer({ command: projectCreateCommand() }));
 
-    // Normalization alone must not have scaffolded anything yet.
     expect(preparedRoots).toEqual([]);
     expect(result.prepareWorkspaceRoot).not.toBeNull();
 

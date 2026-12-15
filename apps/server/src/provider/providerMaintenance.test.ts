@@ -83,7 +83,6 @@ const CLAUDE_DEFINITION = {
   },
 } as const satisfies PackageManagedProviderMaintenanceDefinition;
 
-/** The trailing name of a probed path, whichever separator the host joined it with. */
 function fileNameOf(probedPath: string): string {
   return probedPath.slice(Math.max(probedPath.lastIndexOf("/"), probedPath.lastIndexOf("\\")) + 1);
 }
@@ -103,7 +102,6 @@ describe("providerMaintenance", () => {
       ),
       "C:\\Users\\Test User\\AppData\\Roaming\\npm",
     );
-    // Project-local node_modules paths are not global installs; no prefix.
     assert.strictEqual(deriveNpmGlobalPrefix("/repo/node_modules/.bin/codex"), null);
   });
 
@@ -238,8 +236,6 @@ describe("providerMaintenance", () => {
     });
 
     it("prefers .BAT over .CMD, matching Windows' own PATHEXT precedence", async () => {
-      // The list this replaced was ["", ".exe", ".cmd", ".bat"], which resolved this pair the
-      // wrong way round whenever both shims existed.
       const { probed } = await runWithVirtualFileSystem(new Set(), {
         binaryPath: "codex",
         platform: "win32",
@@ -288,7 +284,6 @@ describe("providerMaintenance", () => {
     });
 
     it("probes the native POSIX defaults when the supplied environment has no PATH", async () => {
-      // Do not fall back to process.env: Node itself uses /usr/bin:/bin when PATH is absent.
       const { probed } = await runWithVirtualFileSystem(new Set(), {
         binaryPath: "codex",
         platform: "darwin",

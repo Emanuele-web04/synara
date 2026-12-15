@@ -59,13 +59,10 @@ describe("computer approval lease", () => {
     });
     const tool = tools.find((entry) => entry.definition.name === "computer_type_text")!;
     try {
-      // Turn one opens its consent prompt and waits for the user.
       const first = Effect.runPromise(
         tool.handler({ text: "late", include_screenshot: false }, context(threadId, "turn-1")),
       );
       await opened.promise;
-      // The turn ends and a new one prompts: the boundary cancels the old
-      // prompt, so the user's late accept for turn one settles false.
       const next = gate.requestTask({
         threadId,
         turnId: "turn-2",
@@ -115,7 +112,6 @@ describe("computer approval lease", () => {
       expect(result.isError).toBe(true);
       expect(publishes).toBe(0);
       expect(backend.callsFor("typeText")).toHaveLength(0);
-      // The gate is unpoisoned: a fresh prompt still works.
       const live = gate.request({
         threadId,
         signal: new AbortController().signal,

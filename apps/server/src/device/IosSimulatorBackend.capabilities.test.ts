@@ -57,7 +57,6 @@ const ALL_OK = {
   encoder: "ok",
 } as const;
 
-/** A helper whose attach always succeeds; capability gating runs before it. */
 class StubHelper {
   readonly running = true;
   private attaching = false;
@@ -75,7 +74,6 @@ class StubHelper {
     };
   }
   start(): void {}
-  /** Forced re-attaches, which rebuild the helper's input client. */
   static forcedAttaches = 0;
   async attach(_udid?: string, options: { readonly force?: boolean } = {}) {
     if (options.force) {
@@ -90,10 +88,8 @@ class StubHelper {
     if (!this.attachedDevice) throw new Error("helper attachment is not available");
     return { x, y };
   }
-  /** Every helper request, so tests can see how work was split across RPCs. */
   static requests: Array<{ readonly method: string; readonly params: Record<string, unknown> }> =
     [];
-  /** Errors the next requests throw, in order. */
   static failures: Error[] = [];
   /** When set, `describe-ui` waits on it, standing in for a slow AX walk. */
   static describeGate: Promise<void> | null = null;
@@ -136,11 +132,6 @@ async function capabilityCacheKey(): Promise<string> {
   return deviceHelperCacheKey("Xcode 26.3\nBuild version 17D1", revision)!;
 }
 
-/**
- * A backend wired to a cache directory containing a fake helper binary, so
- * `cachedHelperPath()` resolves and the probe runs.
- */
-/** Cache directories made by `makeBackend`, removed after each test. */
 const cacheRoots: string[] = [];
 
 afterEach(async () => {
@@ -150,7 +141,6 @@ afterEach(async () => {
 async function makeBackend(
   capabilities: Record<string, unknown>,
   options: {
-    /** Overrides the nth `xcodebuild -version` answer (1-based); undefined keeps the default. */
     readonly xcodeVersion?: (call: number) => ProcessRunResult | undefined;
   } = {},
 ) {
@@ -267,8 +257,6 @@ describe("text input", () => {
 
     await expect(backend.typeText(DEVICE, "a".repeat(300))).resolves.toEqual({ skipped: 0 });
 
-    // ~36 ms a keystroke against a 15 s deadline: a 300-character string sent
-    // whole timed out, and the retry typed it twice.
     const chunks = StubHelper.requests
       .filter((request) => request.method === "text")
       .map((request) => (request.params.text as string).length);
@@ -306,7 +294,6 @@ describe("live touch coalescing", () => {
 describe("live touch lane", () => {
   it("delivers pane touches while an accessibility read is still running", async () => {
     const { backend } = await makeBackend(ALL_OK);
-    // Attach first, the way an open pane already has.
     await backend.touch(DEVICE, "down", 1, 1);
     await backend.touch(DEVICE, "up", 1, 1);
     StubHelper.requests = [];
@@ -419,7 +406,6 @@ describe("a broken input path", () => {
 });
 
 describe("a transient xcodebuild -version failure", () => {
-  /** What `runProcess` reports when `xcodebuild -version` overruns its 20s timeout. */
   const timedOut: ProcessRunResult = {
     stdout: "",
     stderr: "",
@@ -429,23 +415,16 @@ describe("a transient xcodebuild -version failure", () => {
   };
 
   it("recovers once xcodebuild answers again and the cached helper is still there", async () => {
-    // The first `xcodebuild -version` is the one inside the agent's first tap
-    // (the capability probe resolving the helper cache key); it times out once.
     const { backend } = await makeBackend(ALL_OK, {
       xcodeVersion: (call) => (call === 1 ? timedOut : undefined),
     });
 
-    // The very same tap then finds the cached helper and works.
     await expect(backend.tap(DEVICE, 10, 10)).resolves.toBeUndefined();
 
-    // Every later xcodebuild call succeeds and the binary is in the cache, so
-    // nothing is left to report as broken.
     expect(await backend.availability()).toMatchObject({ kind: "available" });
   });
 
   it("recovers when the transient failure hit the cache-key probe inside availability", async () => {
-    // Call 1 is the license check (fine); call 2 resolves the helper cache key
-    // inside the same availability() and fails once.
     const { backend } = await makeBackend(ALL_OK, {
       xcodeVersion: (call) => (call === 2 ? timedOut : undefined),
     });

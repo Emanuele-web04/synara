@@ -173,7 +173,6 @@ async function setup(
 
 type ToolsByName = Map<string, { definition: { inputSchema: unknown } }>;
 
-/** One property's `enum`, for the schemas whose vocabulary is backend-dependent. */
 function schemaEnum(byName: ToolsByName, tool: string, property: string): readonly string[] {
   const schema = byName.get(tool)?.definition.inputSchema as
     | { properties?: Record<string, { enum?: readonly string[] }> }
@@ -343,8 +342,6 @@ describe("agent gateway computer tools", () => {
   });
 
   it("carries the caller's name to the backend that draws the agent cursor", async () => {
-    // The tool layer is the only place that knows what a thread is called, and
-    // the badge on the human's desktop is the only reason it has to say so.
     const names: Array<string | null> = [];
     const backend = Object.assign(new FakeComputerBackend(), {
       setDrivingAgent: async (name: string | null) => {
@@ -363,10 +360,6 @@ describe("agent gateway computer tools", () => {
 
   it("exposes the native batch fast path behind computer:control, with 15 specialist tools hidden", async () => {
     const { byName, tools } = await setup();
-    // 33 registered desktop tools: 18 advertised, including the batch fast
-    // path, plus 15 specialists. The 7 recording/replay tools, the three click
-    // variants and computer_hotkey are gone entirely — their behavior folded
-    // into computer_click's count/button and computer_press_key's chord.
     expect(tools.map((tool) => tool.definition.name)).toEqual([
       "computer_spaces",
       "computer_list_windows",
@@ -482,7 +475,6 @@ describe("agent gateway computer tools", () => {
           | undefined
       )?.destructiveHint,
     ).toBe(false);
-    // Waiting touches nothing at all.
     expect(computerToolRequiresApproval("computer_wait")).toBe(false);
     for (const name of COMPUTER_APPROVAL_REQUIRED_TOOLS) {
       expect(computerToolRequiresApproval(name)).toBe(true);
@@ -598,8 +590,8 @@ describe("agent gateway computer tools", () => {
 
     expect(Array.isArray(payload.elements)).toBe(true);
     const roles = payload.elements.map((element: { role: string }) => element.role);
-    expect(roles).toContain("button"); // Calculate
-    expect(roles).toContain("text-field"); // Display
+    expect(roles).toContain("button");
+    expect(roles).toContain("text-field");
     for (const element of payload.elements) {
       expect(typeof element.label).toBe("string");
       expect(element.label.length).toBeGreaterThan(0);
@@ -608,7 +600,6 @@ describe("agent gateway computer tools", () => {
       expect(element.windowId).toBeUndefined();
     }
     expect(payload.elementWindowId).toBe("fake-calculator");
-    // The full text rendering stays opt-in; the digest always rides.
     expect(payload.text).toBeUndefined();
 
     const withText = await call("computer_get_state", { include_text: true });
@@ -749,7 +740,6 @@ describe("agent gateway computer tools", () => {
     });
     expect(backend.callsFor("click")).toHaveLength(1);
 
-    // Naming an earlier screenshot reads the coordinates in that one instead.
     const workspace = await see();
     expect(workspace.screenshotId).toBe("shot-2");
     await call("computer_click", {
@@ -765,7 +755,6 @@ describe("agent gateway computer tools", () => {
     // Use a different point so the generic uncertain-action loop guard does
     // not preempt this coordinate-frame assertion.
     await call("computer_click", { x: 8, y: 8, include_screenshot: false });
-    // Back in the workspace frame: eight screenshot pixels cover ten desktop points.
     expect(backend.callsFor("click").at(-1)?.args[0]).toEqual({ x: 10, y: 10 });
 
     // An id this conversation was never given is refused, naming the ones it
@@ -802,7 +791,6 @@ describe("agent gateway computer tools", () => {
     expect(backend.callsFor("click")).toHaveLength(0);
     expect(backend.callsFor("scroll")).toHaveLength(0);
 
-    // A label needs no picture: it is resolved from the accessibility tree.
     const byLabel = await call("computer_click", {
       label: "Calculate",
       role: "button",
@@ -825,9 +813,6 @@ describe("agent gateway computer tools", () => {
   it("zooms into a region and maps points and scroll distances through its scale", async () => {
     const { backend, call, see } = await setup();
     await see();
-    // The rect is in the workspace screenshot's pixels, and that picture is the
-    // 1920-wide desktop downscaled to 1536, so each of its pixels is 1.25
-    // desktop points: this asks for the desktop rect (1050, 120) 400x800.
     const result = await call("computer_screenshot", {
       x: 840,
       y: 96,
@@ -839,8 +824,6 @@ describe("agent gateway computer tools", () => {
     expect(result.isError).not.toBe(true);
     const text = result.content.find((entry) => entry.type === "text");
     const payload = JSON.parse(text?.type === "text" ? text.text : "{}");
-    // 800 logical pixels squeezed into 400 screenshot pixels halves the scale,
-    // so screenshot pixel (100, 100) is desktop point (1250, 320).
     expect(payload).toMatchObject({
       screenshot: {
         width: 200,
@@ -856,16 +839,12 @@ describe("agent gateway computer tools", () => {
       maxDimension: 400,
     });
 
-    // The server owns the arithmetic the model used to be asked for. (Each
-    // action skips its observation so the zoom stays the frame under test.)
     const skip = { include_screenshot: false };
     await call("computer_click", { x: 100, y: 100, ...skip });
     expect(backend.callsFor("click").at(-1)?.args[0]).toEqual({
       x: 1_250,
       y: 320,
     });
-    // A scroll distance is in the same pixels as the point, so 40 pixels of a
-    // half-scale picture is 80 pixels of content.
     await call("computer_scroll", {
       x: 100,
       y: 100,
@@ -883,7 +862,6 @@ describe("agent gateway computer tools", () => {
       { x: 1_050, y: 120 },
       { x: 1_250, y: 320 },
     ]);
-    // Zooming again is measured in the zoomed picture, and clipped to it.
     await call("computer_screenshot", {
       x: 100,
       y: 300,
@@ -938,8 +916,6 @@ describe("agent gateway computer tools", () => {
 
     expect(result.isError).not.toBe(true);
     expect(result.content.map((entry) => entry.type)).toEqual(["text", "image"]);
-    // The fake terminal is the focused window, so an untargeted zoom lands on
-    // it and says so, mapping the same way an explicit window capture does.
     const text = result.content.find((entry) => entry.type === "text");
     expect(JSON.parse(text?.type === "text" ? text.text : "{}")).toMatchObject({
       screenshot: {
@@ -979,7 +955,6 @@ describe("agent gateway computer tools", () => {
     const { call, see } = await setup(backend);
     await see();
 
-    // Screenshot pixel 44 of the downscaled workspace frame is desktop point 55.
     const result = await call("computer_click", { x: 44, y: 44 });
     expect(result.isError).not.toBe(true);
     const entry = result.content[0];
@@ -1015,12 +990,9 @@ describe("agent gateway computer tools", () => {
     expect(backend.callsFor("captureScreenshot").at(-1)?.args[0]).toEqual({
       kind: "window",
       windowId: "fake-terminal",
-      // Action observations spend a smaller pixel budget than perception ones.
       maxDimension: COMPUTER_ACTION_OBSERVATION_MAX_DIMENSION,
     });
 
-    // The observation is the picture the model reads next, so it is also the
-    // one its next coordinates are in: (5, 5) of the terminal is desktop (45, 45).
     await call("computer_click", { x: 5, y: 5 });
     expect(backend.callsFor("click").at(-1)?.args[0]).toEqual({ x: 45, y: 45 });
     // The identical capture comes back as screenshotUnchanged, and the model is
@@ -1044,7 +1016,6 @@ describe("agent gateway computer tools", () => {
     expect(backend.callsFor("captureScreenshot").at(-1)?.args[0]).toEqual({
       kind: "window",
       windowId: "fake-calculator",
-      // Action observations spend a smaller pixel budget than perception ones.
       maxDimension: COMPUTER_ACTION_OBSERVATION_MAX_DIMENSION,
     });
   });
@@ -1105,11 +1076,9 @@ describe("agent gateway computer tools", () => {
     expect(backend.callsFor("captureScreenshot").at(-1)?.args[0]).toEqual({
       kind: "window",
       windowId: "fake-calculator",
-      // Action observations spend a smaller pixel budget than perception ones.
       maxDimension: COMPUTER_ACTION_OBSERVATION_MAX_DIMENSION,
     });
 
-    // The camel-case spelling works here for the same reason it does on targets.
     const typed = await call("computer_type_text", {
       text: "hi",
       windowId: "fake-terminal",
@@ -1310,7 +1279,6 @@ describe("agent gateway computer tools", () => {
     });
     expect(backend.callsFor("captureScreenshot")).toHaveLength(2);
 
-    // A different window is a different picture, however identical its pixels.
     const other = await call("computer_press_key", {
       key: "enter",
       window_id: "fake-calculator",
@@ -1355,14 +1323,12 @@ describe("agent gateway computer tools", () => {
     expect(failure?.type === "text" ? failure.text : "").toContain("label_contains");
     expect(backend.callsFor("scroll")).toHaveLength(3);
 
-    // The recovery the refusal names breaks the streak.
     await call("computer_get_state", { include_screenshot: false });
     backend.queueScreenshots(["changed-before", "changed-after"]);
     const changed = await call("computer_scroll", args);
     expect(changed.isError).not.toBe(true);
     expect(changed.content.map((entry) => entry.type)).toEqual(["text", "image"]);
 
-    // Counter restarted: the next scroll is allowed, not refused.
     const after = await call("computer_scroll", otherArgs);
     expect(after.isError).not.toBe(true);
     expect(backend.callsFor("scroll").length).toBeGreaterThan(3);
@@ -1376,8 +1342,6 @@ describe("agent gateway computer tools", () => {
     try {
       const { backend, call, see } = await setup();
       await see();
-      // Distinct distances keep the generic repeated-action guard out of the
-      // way so the scroll-specific streak is what refuses.
       const args = { window_id: "fake-calculator", delta_x: 0, delta_y: 20 };
       const otherArgs = { window_id: "fake-calculator", delta_x: 0, delta_y: 40 };
 
@@ -1901,8 +1865,6 @@ describe("agent gateway computer tools", () => {
     const args = { key: "enter", include_screenshot: false };
     await call("computer_press_key", args);
     await call("computer_press_key", args);
-    // Even another press_key with a different key breaks the repeat — the
-    // model changed what it was doing.
     const other = await call("computer_press_key", {
       key: "tab",
       include_screenshot: false,
@@ -1946,7 +1908,6 @@ describe("agent gateway computer tools", () => {
     backend.failNext("captureScreenshot");
     const result = await call("computer_press_key", { key: "enter" });
 
-    // The key press happened; losing the screenshot must not report failure.
     expect(result.isError).not.toBe(true);
     expect(result.content.map((entry) => entry.type)).toEqual(["text"]);
     expect(resultJson(result)).toMatchObject({ action: "computer_press_key" });
@@ -1981,7 +1942,6 @@ describe("agent gateway computer tools", () => {
       node: expect.objectContaining({ label: "Display" }),
     });
     expect(selectCalls[0]?.args[1]).toEqual({ start: 0, length: 2 });
-    // The fake's read-back is the substring the range covers: "468"[0..2].
     expect(resultJson(selectText)).toMatchObject({
       action: "computer_select_text",
       value: "46",
@@ -2276,7 +2236,6 @@ describe("agent gateway computer tools", () => {
     const { backend, call, manager, see } = await setup();
     await see("thread-a");
 
-    // The first action to land owns the desktop; nothing asks for it explicitly.
     const owned = await call("computer_click", { x: 10, y: 10 }, undefined, "thread-a");
     expect(owned.isError).not.toBe(true);
 
@@ -2305,7 +2264,6 @@ describe("agent gateway computer tools", () => {
       expect(perception.isError).not.toBe(true);
     }
 
-    // Turn end hands the desktop over; the roles then swap.
     await manager.releaseDesktopControl("thread-a");
     const handover = await call("computer_type_text", { text: "hello" }, undefined, "thread-b");
     expect(handover.isError).not.toBe(true);
@@ -2315,13 +2273,6 @@ describe("agent gateway computer tools", () => {
     });
   });
 
-  /**
-   * Models spell an omitted optional field as an explicit `null` all the time.
-   * Deciding "this scroll has a target" from which keys are present read that
-   * as a target, built an empty one, and had it refused as
-   * computer_target_invalid — a hard failure for a request that meant "scroll
-   * wherever the pointer is".
-   */
   it("reads an explicitly null scroll target as no target", async () => {
     const { backend, call, see } = await setup();
     await see();
@@ -2360,8 +2311,6 @@ describe("agent gateway computer tools", () => {
     expect(resultJson(result)).toMatchObject({
       action: "computer_scroll",
       scroll: {
-        // Screenshot pixels converted to desktop pixels by the frame's 0.8
-        // scale before anything is injected.
         requested: { deltaX: 0, deltaY: 375 },
         injected: { deltaX: 0, deltaY: 375 },
         gearing: 1,
@@ -2512,7 +2461,6 @@ describe("agent gateway computer tools", () => {
     expect(backend.callsFor("typeText")).toHaveLength(0);
     expect(backend.callsFor("pressKey")).toHaveLength(0);
     expect(backend.callsFor("drag")).toHaveLength(0);
-    // Perception is untouched: refusing to read the screen protects nobody.
     const seen = await call("computer_list_windows", {}, "pi");
     expect(seen.isError).not.toBe(true);
   });
@@ -2649,7 +2597,6 @@ describe("agent gateway computer tools", () => {
     const backend = new FakeComputerBackend();
     const { call } = await setup(backend);
 
-    // Establishes the terminal's capture as what this thread has already seen.
     const first = await call("computer_press_key", {
       key: "enter",
       window_id: "fake-terminal",
@@ -2799,7 +2746,6 @@ describe("agent gateway computer tools", () => {
       elementsTruncated?: boolean;
       elementsOmitted?: number;
     };
-    // The default tree's elements are all in one window: the id is hoisted.
     const windowId = all.elementWindowId!;
     expect(windowId).toBe("fake-calculator");
 
@@ -2943,8 +2889,6 @@ describe("agent gateway computer tools", () => {
       text: expect.stringContaining("cannot bring a window forward"),
     });
 
-    // And it is approval-gated, being the one tool whose whole effect is on
-    // what the person at the machine sees.
     expect(computerToolRequiresApproval("computer_activate_window")).toBe(true);
   });
 
@@ -3009,7 +2953,6 @@ describe("agent gateway computer tools", () => {
     const schema = byName.get("computer_drag")?.definition.inputSchema as {
       properties: { duration_ms: { maximum: number; minimum: number } };
     };
-    // The clamp is the schema's own bound, not a second opinion about it.
     expect(schema.properties.duration_ms).toMatchObject({
       maximum: 30_000,
       minimum: 0,
@@ -3018,7 +2961,6 @@ describe("agent gateway computer tools", () => {
 });
 
 describe("agent gateway computer setup prompts", () => {
-  /** One tool call against a backend whose window read fails the given way. */
   async function readFailingWith(error: unknown) {
     const backend = Object.assign(new FakeComputerBackend(), {
       listWindows: () => Promise.reject(error),
@@ -3069,7 +3011,6 @@ describe("agent gateway computer setup prompts", () => {
     expect(setupPrompts).toEqual([]);
   });
 
-  /** One `computer_list_windows` against a backend that succeeds but is blocked. */
   async function readWith(overrides: Partial<FakeComputerBackend>) {
     const backend = Object.assign(new FakeComputerBackend(), overrides);
     const manager = new ComputerManager({ backend, actionSettleMs: 0 });
@@ -3220,15 +3161,12 @@ describe("agent gateway computer setup prompts", () => {
     const run = async (name: string, args: Record<string, unknown>) =>
       await Effect.runPromise(byName.get(name)!.handler(args, makeContext()));
 
-    // A perception read with an image: the note lands in the JSON text part
-    // beside the picture.
     const state = await run("computer_get_state", { include_screenshot: true });
     expect(state.content.map((entry) => entry.type)).toEqual(["text", "image"]);
     expect((resultJson(state) as { setupRequired?: string }).setupRequired).toContain(
       "Synara needs Accessibility and has shown the user a setup card",
     );
 
-    // And a failure, which used to hand back the backend's sentence alone.
     backend.failNext("captureScreenshot");
     const failed = await run("computer_screenshot", {
       window_id: "fake-terminal",
@@ -3448,7 +3386,6 @@ it("waits for a window's surface to go quiet when settle is requested", async ()
   expect(backend.callsFor("waitForSettle")[0]?.args[0]).toMatchObject({
     windowId: "fake-terminal",
   });
-  // Watching is not touching: no input, no raise, no capture rode along.
   expect(backend.callsFor("click")).toHaveLength(0);
   expect(backend.callsFor("raiseWindow")).toHaveLength(0);
   expect(backend.callsFor("captureScreenshot")).toHaveLength(0);
@@ -3715,7 +3652,6 @@ describe("computer never-raise gate", () => {
       expect(raised.isError).not.toBe(true);
       expect(consent).toHaveBeenCalledTimes(1);
       expect(backend.callsFor("raiseWindow").length).toBeGreaterThan(0);
-      // The grant holds for the turn: a second raise does not prompt again.
       await call("computer_activate_window", { window_id: "fake-calculator" });
       expect(consent).toHaveBeenCalledTimes(1);
     } finally {
@@ -3881,7 +3817,6 @@ describe("computer never-raise gate", () => {
         (await call("computer_activate_window", { window_id: "fake-calculator" })).isError,
       ).toBe(true);
       expect(backend.callsFor("raiseWindow")).toEqual([]);
-      // The user replies "yes, show me": the next read authorizes.
       authorized = true;
       const allowed = await call("computer_activate_window", { window_id: "fake-calculator" });
       expect(allowed.isError).not.toBe(true);
@@ -3919,7 +3854,6 @@ describe("computer_activate_window foreground restore", () => {
         expect.anything(),
         expect.anything(),
       );
-      // The whole excursion — raise plus restore — runs in foreground scope.
       expect(deliveryModes).toEqual(["foreground", "foreground"]);
       expect(backend.callsFor("raiseWindow").map((entry) => entry.args[0])).toEqual([
         "fake-calculator",
@@ -3952,8 +3886,6 @@ describe("computer_activate_window foreground restore", () => {
 });
 
 describe("computer_inspect", () => {
-  // The route is provider-agnostic; one gated and one gate-less provider cover
-  // both approval branches.
   it.each(["claudeAgent", "pi"] as const)(
     "preserves specialist reads and image results for %s",
     async (provider) => {
@@ -4137,10 +4069,8 @@ describe("computer_run", () => {
         [2, "select_text", true],
         [3, "press_key", true],
       ]);
-      // computerId rides once on the envelope, not on every step.
       for (const entry of payload.steps) expect(entry.result).not.toHaveProperty("computerId");
       expect(payload.state.elements.map((element) => element.label)).toContain("Display");
-      // The closing state's listing is one window: id hoisted, as in get_state.
       expect(payload.state.elementWindowId).toBe("fake-calculator");
       expect(backend.callsFor("click")).toHaveLength(1);
       expect(backend.callsFor("typeText").map((entry) => entry.args[0])).toEqual(["468"]);
@@ -4179,7 +4109,6 @@ describe("computer_run", () => {
         ok: false,
         error: { message: "seat unavailable" },
       });
-      // The third step never dispatched.
       expect(backend.callsFor("pressKey")).toHaveLength(0);
     } finally {
       await manager.dispose();
@@ -4274,13 +4203,9 @@ describe("computer_run", () => {
         ],
       });
       expect(result.isError).not.toBe(true);
-      // raise + restore are foreground; everything the click path touches —
-      // its own window aim included — stays in the batch's background mode.
       expect(modes.slice(0, 2)).toEqual(["foreground", "foreground"]);
       expect(modes.slice(2).every((mode) => mode === "background")).toBe(true);
       expect(modes.length).toBeGreaterThan(2);
-      // The restore re-covered the calculator, so the click restacks its own
-      // target — required on a compositing backend for the point to route.
       expect(backend.callsFor("raiseWindow").map((entry) => entry.args[0])).toEqual([
         "fake-calculator",
         "fake-terminal",
@@ -4346,8 +4271,6 @@ describe("computer_run", () => {
         ],
       });
       expect(result.isError).not.toBe(true);
-      // The wait-step poll and the closing state read both ran as model
-      // observations — they satisfy a pending post-resume observation gate.
       expect(observed.length).toBeGreaterThanOrEqual(2);
       expect(observed.every(Boolean)).toBe(true);
     } finally {
@@ -4380,7 +4303,6 @@ describe("computer_run", () => {
         ),
       );
       expect(result.isError).toBe(true);
-      // The turn died before step two: one click dispatched, nothing typed.
       expect(backend.callsFor("click")).toHaveLength(1);
       expect(backend.callsFor("typeText")).toHaveLength(0);
     } finally {
@@ -4629,7 +4551,6 @@ describe("computer_get_state diff", () => {
       expect(baseline.elementChanges.removed).toEqual([]);
       expect(baseline.elementChanges.changed).toEqual([]);
 
-      // Change outside the tool surface so its automatic diff does not move this baseline.
       await manager.setValue(THREAD, { label: "Display", windowId: "fake-calculator" }, "468");
       const diff = resultJson(
         await call("computer_get_state", {
@@ -4662,7 +4583,6 @@ describe("computer_get_state diff", () => {
           },
         ],
       });
-      // And a steady third read reports nothing at all.
       const steady = resultJson(
         await call("computer_get_state", {
           window_id: "fake-calculator",
@@ -4689,7 +4609,6 @@ describe("computer_get_state diff", () => {
     const { manager, call } = await setup();
     try {
       await call("computer_get_state", { window_id: "fake-calculator" });
-      // A different scope has its own baseline: this is a first read, not a diff.
       const other = resultJson(await call("computer_get_state", { diff: true })) as {
         elementChanges: { added: unknown[] };
       };
@@ -4984,7 +4903,6 @@ describe("computer_get_state app hint", () => {
         await call("computer_get_state", { window_id: "slack-window" }),
       ) as { appHint?: string };
       expect(second.appHint).toBeUndefined();
-      // A second thread has not seen it.
       const other = resultJson(
         await call("computer_get_state", { window_id: "slack-window" }, undefined, "other-thread"),
       ) as { appHint?: string };
@@ -5082,7 +5000,6 @@ describe("multi-app driving", () => {
         const killed = await call("computer_kill_app", { window_id: "fake-calculator" });
         expect(killed.isError).not.toBe(true);
         expect(backend.callsFor("killApp").map((entry) => entry.args[0])).toEqual([1002]);
-        // The closed window leaves the list: the next call names the miss.
         const gone = await call("computer_kill_app", { window_id: "fake-calculator" });
         expect(gone.isError).toBe(true);
         expect(backend.callsFor("killApp")).toHaveLength(1);
@@ -5176,8 +5093,6 @@ describe("multi-app driving", () => {
           path: ["File", "New Window"],
         });
         expect(result.isError).not.toBe(true);
-        // The app name resolved to its live pid, and no window id rides the
-        // dispatch — the driver's windowless contract, exactly.
         const dispatched = backend.callsFor("invokeMenu").at(-1)?.args[0] as Record<
           string,
           unknown
@@ -5384,7 +5299,6 @@ describe("multi-app driving", () => {
           screenshotUnchanged?: boolean;
           screenshot: { screenshotId: string };
         };
-        // The pixels still cost a capture — only their delivery is deduplicated.
         expect(backend.callsFor("getState")).toHaveLength(2);
         expect(payload.screenshotUnchanged).toBe(true);
         expect(payload.screenshot.screenshotId).toBe(first.screenshotId);
@@ -5400,8 +5314,6 @@ describe("multi-app driving", () => {
       const { call, see, manager } = await setup(backend);
       try {
         await see();
-        // Same window, new pixels: byte identity is the only proof nothing
-        // changed, so a different capture ships as a new frame.
         backend.queueScreenshots([
           Buffer.from("a-different-desktop").toString("base64"),
           Buffer.from("a-different-desktop").toString("base64"),
@@ -5535,7 +5447,6 @@ describe("element refs", () => {
 
       const result = await call("computer_click", { ref: saves[1]!.ref });
       expect(result.isError).not.toBe(true);
-      // The second Save's centre: ordinal 1, not the first match a label search finds.
       expect(backend.callsFor("click").at(-1)?.args[0]).toEqual({ x: 230, y: 115 });
 
       const byOrdinal = await call("computer_click", { label: "Save", ref_ordinal: 1 });
@@ -5589,7 +5500,6 @@ describe("element refs", () => {
       });
       expect(wrongRole.isError).toBe(true);
 
-      // A claim that agrees with the listing is accepted.
       const right = await call("computer_click", {
         ref: calculate.ref,
         label: "Calculate",
@@ -5845,7 +5755,6 @@ describe("computer_run flow control", () => {
       });
       expect(run.steps[3]!.skipped).toBeUndefined();
       expect(run.skipped).toBe(2);
-      // Only the two un-skipped clicks dispatched — a skipped step touches nothing.
       expect(backend.callsFor("click")).toHaveLength(2);
     } finally {
       await manager.dispose();
@@ -6033,8 +5942,6 @@ describe("computer_help", () => {
       );
       expect(help.batchStep.fields).not.toContain("include_screenshot");
       expect(JSON.stringify(help)).not.toContain("computer_drag");
-      // Form a supported hidden step from the returned route; no direct call
-      // to an unadvertised tool is needed at the provider boundary.
       const run = await call("computer_run", {
         steps: [
           { type: "set_value", window_id: "fake-calculator", label: "Display", value: "12345" },
@@ -6121,8 +6028,6 @@ describe("computer_help", () => {
       expect(json.chapters).toContain("computer_browser_prepare");
       expect(json.chapters).toContain("computer_invoke_menu");
       expect(json.chapters).toContain("set_window_minimized");
-      // The generated index is part of the "all" read: a discovery-only name
-      // that no chapter's prose names proves the catalog joined the chapters.
       expect(json.chapters).toContain("computer_write_clipboard");
       expect(json.chapters).toContain("Available as computer_run steps");
     } finally {

@@ -75,7 +75,6 @@ describe("computer preview task eviction", () => {
   it("a dispatching task survives flooding while idle tasks are evicted", async () => {
     const { backend, endTaskCalls } = evictionFixture();
     try {
-      // Live task attaches first.
       await withComputerTask({ threadId: "evict-live", turnId: "turn-live" }, () =>
         backend.getState({ windowId: "cua:10:20", includeTree: true }),
       );
@@ -92,10 +91,8 @@ describe("computer preview task eviction", () => {
           );
         }
       }
-      // The live task still ends its preview: it was never evicted.
       await backend.endTask("evict-live", "turn-live");
       expect(endTaskCalls()).toBe(1);
-      // A task that stopped dispatching early was evicted: ending it is silent.
       await backend.endTask("flood-0", "turn-0");
       expect(endTaskCalls()).toBe(1);
     } finally {

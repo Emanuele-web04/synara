@@ -42,10 +42,6 @@ function deferred(): {
   return { promise, resolve };
 }
 
-/**
- * A calculator buried under a full-screen browser: the live failure window
- * scoping exists for, where a bare coordinate click lands on the browser.
- */
 function coveredCalculatorWindows(): readonly ComputerWindow[] {
   return [
     {
@@ -155,12 +151,10 @@ describe("ComputerManager window-scoped typing", () => {
       action: "computer_type_text",
       windowId: "editor-a",
     });
-    // One whole-string dispatch with no element target, not a refusal.
     expect(type).toHaveBeenCalledExactlyOnceWith("hello world", "editor-a");
     expect(backend.callsFor("focusWindow")).toHaveLength(0);
     expect(backend.callsFor("getState")).toHaveLength(1);
 
-    // A window that does not exist still refuses before any key is sent.
     await expect(manager.typeText("a", "x", "gone")).rejects.toMatchObject({
       code: "computer_target_not_found",
     });
@@ -565,7 +559,6 @@ describe("ComputerManager and FakeComputerBackend", () => {
     expect(degraded[0]?.availability).toMatchObject({
       message: expect.stringContaining("The backend vanished"),
     });
-    // Panels drop stale snapshots by version, so a live change must move it.
     expect(degraded[0]?.version).toBeGreaterThan(seeded[0]!.version);
 
     backend.emitHealthChanged({
@@ -636,8 +629,6 @@ describe("ComputerManager and FakeComputerBackend", () => {
     const backend = new FakeComputerBackend();
     const manager = new ComputerManager({ backend });
 
-    // Both reads degrade the same way: the pre-engagement probe and the
-    // establishing read a live backend answers with.
     backend.failNext("probeAvailability", new Error("probe exploded"));
     const status = await manager.getStatus();
     expect(status.availability).toMatchObject({
@@ -673,8 +664,6 @@ describe("ComputerManager and FakeComputerBackend", () => {
 
     expect(state.lastError).toBeDefined();
     expect(state.lastError!.length).toBeLessThanOrEqual(2_048);
-    // The availability verdict on the same payload is clamped the same way,
-    // so encoding the state succeeds end to end.
     expect(state.availability.kind).toBe("backend-unavailable");
     if (state.availability.kind === "backend-unavailable") {
       expect(state.availability.message.length).toBeLessThanOrEqual(2_048);
@@ -782,7 +771,6 @@ describe("ComputerManager and FakeComputerBackend", () => {
       action: "computer_perform_action",
       point: { x: 1_180, y: 228 },
     });
-    // The fake's read-back is the substring the range covers: "468"[0..2].
     await expect(
       manager.selectText("thread-1", { label: "Display" }, { start: 0, length: 2 }),
     ).resolves.toMatchObject({
@@ -873,7 +861,6 @@ describe("ComputerManager and FakeComputerBackend", () => {
       x: 1_100,
       y: 200,
     });
-    // The coordinate is authoritative, so no accessibility tree is read for it.
     expect(backend.callsFor("getState")).toHaveLength(perceptionCalls);
 
     // A coordinate that misses the window is refused rather than clicked
@@ -895,8 +882,6 @@ describe("ComputerManager and FakeComputerBackend", () => {
     const backend = new FakeComputerBackend();
     const manager = new ComputerManager({ backend });
 
-    // Both endpoints inside fake-calculator (1050,120,420,620). The drag grabs
-    // the named window: its origin's frame is the authority for scoping.
     await manager.drag(
       "thread-1",
       { x: 1_100, y: 200, windowId: "fake-calculator" },
@@ -904,8 +889,6 @@ describe("ComputerManager and FakeComputerBackend", () => {
       400,
     );
     expect(backend.callsFor("focusWindow").at(-1)?.args).toEqual(["fake-calculator"]);
-    // The Fake records the gesture itself; the focusWindow call above is what
-    // proves the window the drag was scoped to.
     expect(backend.callsFor("drag").at(-1)?.args).toEqual([
       { x: 1_100, y: 200 },
       { x: 1_200, y: 400 },
@@ -944,15 +927,10 @@ describe("ComputerManager and FakeComputerBackend", () => {
     await expect(covered).rejects.toMatchObject({
       code: "computer_target_occluded",
     });
-    // The refusal has to name what is in the way, or the model has nothing to
-    // act on but a retry.
     await expect(covered).rejects.toThrow(/Browser/);
-    // Nothing was injected: the point of refusing is that no click lands in the
-    // covering window.
     expect(backend.callsFor("click")).toHaveLength(0);
     expect(backend.callsFor("focusWindow")).toHaveLength(0);
 
-    // A label target resolves to the same buried window and is refused too.
     await expect(
       manager.click("thread-1", { label: "Calculate", role: "button" }),
     ).rejects.toMatchObject({ code: "computer_target_occluded" });
@@ -985,7 +963,6 @@ describe("ComputerManager and FakeComputerBackend", () => {
     ).rejects.toThrow(/plugin has no raiseWindow/);
     expect(backend.callsFor("click")).toHaveLength(0);
 
-    // The next call raises normally and is not held against the target.
     await expect(
       manager.click("thread-1", {
         x: 1_100,
@@ -1046,8 +1023,6 @@ describe("ComputerManager and FakeComputerBackend", () => {
     });
     const manager = new ComputerManager({ backend, actionSettleMs: 0 });
 
-    // A refusal means nothing was delivered, so the caller has to be told that
-    // and told what to change; the compositor only names the call it declined.
     backend.failNext(
       "click",
       new ComputerBackendError("The computer backend rejected pressButton.", {
@@ -1066,7 +1041,6 @@ describe("ComputerManager and FakeComputerBackend", () => {
     await expect(refused).rejects.toThrow(/no input was sent/);
     await expect(refused).rejects.toThrow(/label instead of a coordinate/);
 
-    // An unscoped action has no window to blame, so its error is left alone.
     backend.failNext(
       "click",
       new ComputerBackendError("The computer backend rejected pressButton.", {
@@ -1113,17 +1087,11 @@ describe("ComputerManager and FakeComputerBackend", () => {
       else process.env[name] = value;
     };
 
-    /**
-     * The settle is a bare `setTimeout(resolve, actionSettleMs)`: whether it
-     * ran is visible as a timer scheduled with exactly that delay, which is a
-     * deterministic check no elapsed-time assertion can match.
-     */
     const settleWaitedFor = (
       spy: { readonly mock: { readonly calls: readonly (readonly unknown[])[] } },
       ms: number,
     ) => spy.mock.calls.some((call) => call[1] === ms);
 
-    /** A backend whose key presses report whatever verdict the test sets. */
     class ProvenBackend extends FakeComputerBackend {
       proof: ComputerBackendActionResult = {};
       override async pressKey(key: string): Promise<ComputerBackendActionResult> {
@@ -1171,7 +1139,6 @@ describe("ComputerManager and FakeComputerBackend", () => {
       setEnv("SYNARA_CUA_ACTION_SETTLE_MS", "0");
       const zeroed = new ComputerManager({ backend: new FakeComputerBackend() });
       const zero = await pressThenObserve(zeroed);
-      // 0 means no settle leg at all — no timer is even scheduled.
       expect(zero.spy.mock.calls.some((call) => call[1] === 0)).toBe(false);
       await zeroed.dispose();
     });
@@ -1265,10 +1232,6 @@ describe("ComputerManager and FakeComputerBackend", () => {
       await manager.dispose();
     });
 
-    /**
-     * The same press-and-observe pair, but with the window the action named —
-     * the only case the driver observer can scope to.
-     */
     const pressThenObserveWindow = (
       manager: ComputerManager,
       spy = vi.spyOn(globalThis, "setTimeout"),
@@ -1292,7 +1255,6 @@ describe("ComputerManager and FakeComputerBackend", () => {
         timeoutMs: 5_000,
         quietMs: 60,
       });
-      // The observer answered the settle itself; no blind timer ran beside it.
       expect(settleWaitedFor(spy, 60)).toBe(false);
       await manager.dispose();
     });
@@ -1509,7 +1471,6 @@ describe("ComputerManager and FakeComputerBackend", () => {
     });
     const manager = new ComputerManager({ backend: drivable });
 
-    // Pane input belongs to the human, who is not an agent and takes no lease.
     await manager.click(undefined, { x: 10, y: 10 });
     expect(names).toEqual([]);
 
@@ -1517,7 +1478,6 @@ describe("ComputerManager and FakeComputerBackend", () => {
     await manager.click("thread-1", { x: 10, y: 10 });
     expect(names).toEqual(["Luna"]);
 
-    // A rename while this thread is on screen reaches the badge immediately.
     manager.setThreadLabel("thread-1", "Luna · seat fix");
     expect(names).toEqual(["Luna", "Luna · seat fix"]);
 
@@ -1553,20 +1513,16 @@ describe("ComputerManager and FakeComputerBackend", () => {
     await manager.typeText("thread-1", "hi");
     expect(openRequests).toEqual(["thread-1"]);
 
-    // Giving up the desktop ends the turn: the next attributed action
-    // surfaces the pane once more, then goes silent again within the turn.
     await manager.releaseDesktopControl("thread-1");
     await manager.click("thread-1", { x: 20, y: 20 });
     expect(openRequests).toEqual(["thread-1", "thread-1"]);
     await manager.typeText("thread-1", "again");
     expect(openRequests).toEqual(["thread-1", "thread-1"]);
 
-    // A second thread surfaces independently of the first.
     await manager.releaseDesktopControl("thread-1");
     await manager.pressKey("thread-2", "enter");
     expect(openRequests).toEqual(["thread-1", "thread-1", "thread-2"]);
 
-    // A removed thread must be explicitly restored before it may act again.
     await manager.handleThreadRemoved("thread-2");
     await expect(manager.pressKey("thread-2", "enter")).rejects.toThrow("revoked");
     await manager.handleThreadRestored("thread-2");
@@ -1592,7 +1548,6 @@ describe("ComputerManager and FakeComputerBackend", () => {
     await manager.click("thread-a", { x: 10, y: 10 });
     expect(openRequests).toEqual(["thread-a"]);
 
-    // thread-a goes silent past idle and thread-b evicts its stale lease.
     nowMs = 2_000;
     await manager.click("thread-b", { x: 20, y: 20 });
     expect(openRequests).toEqual(["thread-a", "thread-b"]);
@@ -1629,13 +1584,9 @@ describe("ComputerManager and FakeComputerBackend", () => {
     const backend = new FakeComputerBackend();
     const manager = new ComputerManager({ backend });
     try {
-      // Minimizing the terminal's window and hiding pid 1002 (the calculator)
-      // are both ordinary drives, so both dispatch.
       await manager.setWindowMinimized("thread-1", "fake-terminal", true);
       await manager.setAppVisibility("thread-1", 1_002, true);
       expect(backend.callsFor("setAppVisibility")).toHaveLength(1);
-      // A pid nothing resolves to reaches the backend, whose own refusal is
-      // what surfaces.
       await expect(manager.setAppVisibility("thread-1", 9_999, true)).rejects.toThrow(
         /No running application has pid 9999/,
       );
@@ -1673,7 +1624,6 @@ describe("ComputerManager and FakeComputerBackend", () => {
         ["File", "New Window"],
       ]);
       expect(backend.callsFor("listApps")).toHaveLength(1);
-      // No window took part, so the result names no window.
       expect(result.windowId).toBeUndefined();
       // An unknown spelling refuses with the list_apps pointer rather than
       // guessing a process.
@@ -1757,10 +1707,8 @@ describe("ComputerManager and FakeComputerBackend", () => {
       expect(shown.note).toContain("computer_browser_prepare");
       expect(shown.note).toContain("computer_browser_state");
       expect(shown.note).not.toContain("allow_launch");
-      // Hiding is not an unhide: no note, even with no window.
       const hidden = await manager.setAppVisibility(undefined, 6_001, true);
       expect(hidden.note).toBeUndefined();
-      // An app whose window the listing holds earns no note either.
       const withWindow = await manager.setAppVisibility(undefined, 1_002, false);
       expect(withWindow.note).toBeUndefined();
     } finally {
@@ -1772,10 +1720,8 @@ describe("ComputerManager and FakeComputerBackend", () => {
     const backend = new FakeComputerBackend();
     const manager = new ComputerManager({ backend });
     try {
-      // Leave the backend default nonactivating launch intact.
       await manager.launchApp("thread-1", "kcalc");
       expect(backend.callsFor("launchApp").at(-1)?.args).toEqual(["kcalc", []]);
-      // Hiding remains an explicit option.
       await manager.launchApp("thread-1", "kcalc", [], 0, { hidden: true });
       expect(backend.callsFor("launchApp").at(-1)?.args).toEqual(["kcalc", [], { hidden: true }]);
       // Unhidden windows still do not request foreground activation.
@@ -1820,7 +1766,6 @@ describe("ComputerManager and FakeComputerBackend", () => {
 
     await manager.click(undefined, { x: 10, y: 10 });
     await manager.launchApp(undefined, "kcalc");
-    // A whitespace-only caller is not a thread either.
     await manager.pressKey("  ", "enter");
 
     expect(actions.every((action) => !("threadId" in action))).toBe(true);
@@ -1873,7 +1818,6 @@ describe("ComputerManager and FakeComputerBackend", () => {
       code: "computer_controlled_by_other_thread",
     });
 
-    // Both panels learned about the handover without polling.
     expect(
       states.some((state) => state.threadId === "thread-b" && state.controlledByOtherThread),
     ).toBe(true);
@@ -1949,8 +1893,6 @@ describe("ComputerManager and FakeComputerBackend", () => {
     await manager.launchApp("thread-a", "kcalc");
     await expect(manager.typeText("thread-b", "hi")).rejects.toThrow(/another conversation/);
 
-    // What provider runtime ingestion calls on turn.completed / turn.aborted /
-    // session.exited.
     await manager.releaseDesktopControl("thread-a");
     await expect(manager.getThreadState("thread-b")).resolves.toMatchObject({
       controlledByOtherThread: false,
@@ -1972,7 +1914,6 @@ describe("ComputerManager and FakeComputerBackend", () => {
       controlledByOtherThread: true,
     });
 
-    // Removing the owning thread frees the desktop the same way.
     await manager.handleThreadRemoved("thread-b");
     await expect(manager.click("thread-a", { x: 10, y: 10 })).resolves.toMatchObject({
       action: "computer_click",
@@ -2119,7 +2060,6 @@ describe("ComputerManager and FakeComputerBackend", () => {
     await started.promise;
 
     await manager.releaseDesktopControl("thread-a");
-    // Still A's desktop: the release is recorded, not applied.
     await expect(manager.typeText("thread-b", "hi")).rejects.toThrow(/another conversation/);
     await expect(manager.getThreadState("thread-b")).resolves.toMatchObject({
       controlledByOtherThread: true,
@@ -2127,7 +2067,6 @@ describe("ComputerManager and FakeComputerBackend", () => {
 
     finish.resolve();
     await inFlight;
-    // The drain completed the release, and told every thread so.
     await expect(manager.getThreadState("thread-b")).resolves.toMatchObject({
       controlledByOtherThread: false,
     });
@@ -2214,7 +2153,6 @@ describe("ComputerManager and FakeComputerBackend", () => {
     });
     await expect(manager.typeText("thread-b", "hi")).rejects.toThrow(/another conversation/);
 
-    // The owning turn can still release normally.
     await manager.releaseDesktopControl("thread-a", "turn-2");
     await expect(manager.getThreadState("thread-b")).resolves.toMatchObject({
       controlledByOtherThread: false,
@@ -2326,7 +2264,6 @@ describe("ComputerManager and FakeComputerBackend", () => {
     await manager.getThreadState("thread-a");
     await manager.getThreadState("thread-b");
 
-    // thread-a holds the desktop under turn-1, then goes silent past idle.
     await manager.withAgentActivity(
       "thread-a",
       () => manager.click("thread-a", { x: 10, y: 10 }),
@@ -2334,14 +2271,12 @@ describe("ComputerManager and FakeComputerBackend", () => {
       "turn-1",
     );
     nowMs = 2_000;
-    // thread-b evicts the stale lease — turn-1's authority dies with it.
     await manager.withAgentActivity(
       "thread-b",
       () => manager.click("thread-b", { x: 10, y: 10 }),
       undefined,
       "turn-9",
     );
-    // thread-b goes idle too; thread-a re-claims with no turn attribution.
     nowMs = 4_000;
     await manager.withAgentActivity("thread-a", () => manager.click("thread-a", { x: 11, y: 11 }));
     // Had the dead stamp survived eviction, this release would be refused as
@@ -2404,7 +2339,6 @@ describe("ComputerManager and FakeComputerBackend", () => {
     });
     await started.promise;
     await manager.releaseDesktopControl("thread-a");
-    // The next turn waits for the old operation, then takes a fresh lease.
     const nextTurn = manager.click("thread-a", { x: 20, y: 20 });
     expect(backend.callsFor("click")).toHaveLength(1);
     finish.resolve();
@@ -2483,8 +2417,6 @@ describe("ComputerManager and FakeComputerBackend", () => {
 
     const started = deferred();
     const finish = deferred();
-    // Nothing here asks for thread state: this is a thread whose only contact
-    // with the manager is the tool calls it makes.
     const inFlight = manager.withAgentActivity("thread-a", async () => {
       await manager.click("thread-a", { x: 10, y: 10 });
       started.resolve();
@@ -2499,7 +2431,6 @@ describe("ComputerManager and FakeComputerBackend", () => {
 
     finish.resolve();
     await inFlight;
-    // Once the call really has finished, the idle lease is up for grabs again.
     await expect(manager.click("thread-b", { x: 20, y: 20 })).resolves.toMatchObject({
       action: "computer_click",
     });
@@ -2507,12 +2438,6 @@ describe("ComputerManager and FakeComputerBackend", () => {
     await manager.dispose();
   });
 
-  /**
-   * Every publish reads the window list, and every window read can report a
-   * change, so one change used to schedule a pass whose own reads scheduled the
-   * next — multiplied by thread count, on a desktop where nothing more than a
-   * clock title was moving.
-   */
   it("coalesces a burst of window changes into a single publish pass", async () => {
     const backend = new FakeComputerBackend();
     const manager = new ComputerManager({
@@ -2546,7 +2471,6 @@ describe("ComputerManager and FakeComputerBackend", () => {
     }
     await new Promise((resolve) => setTimeout(resolve, 40));
 
-    // One pass, one thread state each, one window read each — not twenty.
     expect(publishes).toEqual(["thread-a", "thread-b"]);
     expect(backend.callsFor("listWindows").length - readsBefore).toBe(1);
 
@@ -2569,7 +2493,6 @@ describe("ComputerManager and FakeComputerBackend", () => {
     await expect(manager.click("thread-a", { x: 10, y: 10 })).resolves.toMatchObject({
       action: "computer_click",
     });
-    // Perception from another thread neither takes the lease nor renews it.
     await manager.getState({});
     await manager.listWindows();
     await expect(manager.click("thread-a", { x: 10, y: 10 })).resolves.toMatchObject({
@@ -2601,9 +2524,6 @@ describe("ComputerManager and FakeComputerBackend", () => {
     backend.emitFrame(true, false);
     expect(sink.received).toHaveLength(count);
 
-    // Frames ride the binary transport alone. The JSON event channel used to
-    // carry a `computer.frame` header beside every one of them, which its only
-    // consumer read and dropped.
     expect(eventTypes).not.toContain("computer.frame");
 
     await manager.dispose();
@@ -2694,8 +2614,6 @@ describe("ComputerManager and FakeComputerBackend", () => {
       windowId: "fake-terminal",
     });
 
-    // A minimized focus holder and an unfocused rest leave nothing with focus
-    // on screen except the calculator, the topmost visible window.
     backend.emitWindowsChanged([
       {
         id: "fake-terminal",
@@ -2719,7 +2637,6 @@ describe("ComputerManager and FakeComputerBackend", () => {
     const topmost = await manager.captureFocusedWindow();
     expect(topmost.windowId).toBe("fake-calculator");
 
-    // With no capturable window at all, the whole workspace is the answer.
     backend.emitWindowsChanged([]);
     const workspace = await manager.captureFocusedWindow(1_024);
     expect(workspace.windowId).toBeUndefined();
@@ -2947,7 +2864,6 @@ describe("ComputerManager and FakeComputerBackend", () => {
     expect(live.windows.map((window) => window.title)).toEqual(["Terminal", "Calculator"]);
     expect(live.screenSize).toEqual({ width: 1_920, height: 1_080, scale: 1 });
     expect(backend.callsFor("availability").length).toBeGreaterThan(0);
-    // The engagement republish reaches the thread nobody acted in, too.
     expect(states.findLast((state) => state.threadId === "thread-2")?.windows).toHaveLength(2);
 
     await manager.dispose();
@@ -2973,12 +2889,6 @@ describe("ComputerManager and FakeComputerBackend", () => {
     await inputManager.dispose();
   });
 
-  /**
-   * Image tokens scale with pixel area, and a mutating action attaches a shot
-   * every time, so the observation spends a quarter of the perception budget.
-   * The mapping metadata is what keeps that free: the agent converts pixels to
-   * desktop coordinates through region and scale either way.
-   */
   it("downscales large action observations while keeping the coordinate mapping exact", async () => {
     const tall = COMPUTER_ACTION_OBSERVATION_MAX_DIMENSION + 1_000;
     const backend = new FakeComputerBackend({
@@ -3016,8 +2926,6 @@ describe("ComputerManager and FakeComputerBackend", () => {
     expect(region.x + width / 2 / scale).toBeCloseTo(region.x + region.width / 2, 0);
     expect(region.y + height / 2 / scale).toBeCloseTo(region.y + region.height / 2, 0);
 
-    // Perception keeps the full budget: zooming back in is how the agent reads
-    // detail the observation lost.
     await manager.captureFocusedWindow();
     expect(backend.callsFor("captureScreenshot").at(-1)?.args[0]).toEqual({
       kind: "window",
@@ -3061,7 +2969,6 @@ describe("ComputerManager and FakeComputerBackend", () => {
     });
     expect(first.result.scroll).toEqual({
       requested: { deltaX: 0, deltaY: 400 },
-      // Reported to two decimals; the backend gets the unrounded deltas.
       injected: { deltaX: 0, deltaY: 57.14 },
       traveledY: 400,
       gearing: 7,
@@ -3072,7 +2979,6 @@ describe("ComputerManager and FakeComputerBackend", () => {
     expect(legs[1]).toBeCloseTo(64 / 7, 6);
     expect(first.observation !== undefined && "screenshot" in first.observation).toBe(true);
 
-    // A measured window is trusted in one delivery: no probe, one injection.
     const second = await manager.scrollCalibrated("thread-1", { x: 1_100, y: 200 }, 0, 400, {
       observe: true,
     });
@@ -3149,7 +3055,6 @@ describe("ComputerManager and FakeComputerBackend", () => {
       observe: true,
     });
 
-    // 1536/1920 = 0.8, so 800 capture pixels of travel are 1000 logical ones.
     expect(result.result.scroll?.traveledY).toBe(1_000);
     expect(result.result.scroll?.gearing).toBe(25);
 
@@ -3197,7 +3102,6 @@ describe("ComputerManager and FakeComputerBackend", () => {
     });
     expect(second.result.scroll?.injected).toEqual({ deltaX: 0, deltaY: 400 });
     expect(second.result.scroll?.traveledY).toBe(0);
-    // Delivery decides whether the caller can reuse its previous image.
     expect(second.observation).toHaveProperty("screenshot");
     expect(second.observation).toHaveProperty("windowId", "fake-calculator");
     expect(measurements).toEqual([]);
@@ -3211,7 +3115,6 @@ describe("ComputerManager and FakeComputerBackend", () => {
     await manager.scrollCalibrated("thread-1", { x: 1_100, y: 200 }, 0, 400, {
       observe: true,
     });
-    // Three on the probing first scroll: before, after the probe, after the rest.
     expect(backend.callsFor("captureScreenshot")).toHaveLength(3);
 
     const unobserved = await manager.scrollCalibrated("thread-1", { x: 1_100, y: 200 }, 0, 400, {
@@ -3254,7 +3157,6 @@ describe("ComputerManager and FakeComputerBackend", () => {
     expect(result.result.scroll?.traveledY).toBeUndefined();
     expect(result.observation).toBeUndefined();
     expect(backend.callsFor("scroll")).toHaveLength(1);
-    // The before-capture failed, so nothing to compare an after-capture against.
     expect(backend.callsFor("captureScreenshot")).toHaveLength(1);
 
     await manager.dispose();
@@ -3911,7 +3813,6 @@ describe("ComputerManager foreground containment", () => {
         expect(backend.calls).toEqual([]);
         expect(input).not.toHaveBeenCalled();
         expect(actions).toEqual([]);
-        // Refusing one thread must not reserve the desktop until its turn ends.
         await expect(manager.click("other-thread", { x: 100, y: 100 })).resolves.toMatchObject({
           action: "computer_click",
         });
@@ -3930,7 +3831,6 @@ describe("ComputerManager foreground containment", () => {
       now: () => clock,
     });
     try {
-      // The human drives the desktop through the pane: no owning thread.
       await manager.click(undefined, { x: 100, y: 100 });
       const refused = await manager
         .foregroundWithRestore("thread-1", "fake-calculator", undefined, VISIBLE_USE_AUTHORIZED)
@@ -3940,7 +3840,6 @@ describe("ComputerManager foreground containment", () => {
         effect: "not-dispatched",
       });
       expect(foregroundRaisedIds(backend)).toEqual([]);
-      // Quiet for the guard window: the same authorized raise now runs.
       clock += 2_001;
       const result = await manager.foregroundWithRestore(
         "thread-1",
@@ -3978,7 +3877,6 @@ describe("ComputerManager foregroundWithRestore", () => {
     const manager = new ComputerManager({ backend, actionSettleMs: 0 });
     const actions = foregroundRestoreActions(manager);
     try {
-      // The default fake listing is topmost-first: fake-terminal is frontmost.
       const result = await manager.foregroundWithRestore(
         "thread-1",
         "fake-calculator",
@@ -4056,7 +3954,6 @@ describe("ComputerManager foregroundWithRestore", () => {
         VISIBLE_USE_AUTHORIZED,
       );
       expect(order).toEqual(["raise:fake-calculator", "input", "raise:fake-terminal"]);
-      // The activate approval covers the whole excursion, restore included.
       expect(request).not.toHaveBeenCalled();
     } finally {
       request.mockRestore();
@@ -4234,7 +4131,6 @@ describe("ComputerManager withForegroundRestore", () => {
       const result = await manager.withForegroundRestore(
         "thread-1",
         async () => {
-          // The foreground call raises its target past the user's window.
           listing.current = calculatorFirst;
           return "typed";
         },
@@ -4317,8 +4213,6 @@ describe("ComputerManager withForegroundRestore", () => {
         },
         VISIBLE_USE_AUTHORIZED,
       );
-      // Whether the excursion stole the frontmost is unknown — that is the
-      // warn, not silence.
       expect(warn).toHaveBeenCalledWith("[computer] foreground call left focus unverified", {
         previousWindowId: "fake-terminal",
       });
@@ -4335,7 +4229,6 @@ describe("ComputerManager masked activation", () => {
     vi.unstubAllEnvs();
   });
 
-  /** The canary's two flags, both required before any shield may arm. */
   function armMaskedActivation(apps = "org.kde.kcalc"): void {
     vi.stubEnv("SYNARA_CUA_MASKED_ACTIVATION", "1");
     vi.stubEnv("SYNARA_CUA_MASKED_APPS", apps);
@@ -4348,7 +4241,6 @@ describe("ComputerManager masked activation", () => {
     return new FakeComputerBackend({ agentDialect: "macos", shield: true, ...options });
   }
 
-  /** The engage→raise→restore→release order, as one recorded method list. */
   function shieldExcursionOrder(backend: FakeComputerBackend): readonly string[] {
     return backend.calls
       .filter((call) => ["engageShield", "raiseWindow", "releaseShield"].includes(call.method))
@@ -4386,7 +4278,6 @@ describe("ComputerManager masked activation", () => {
       });
       const shieldId = (engage.args[0] as { shieldId: string }).shieldId;
       expect(shieldId).toMatch(/^shield-[0-9a-f]{8}$/);
-      // The manager minted the id, so release names the same one.
       expect(backend.callsFor("releaseShield").map((call) => call.args[0])).toEqual([shieldId]);
       expect(backend.activeShields()).toEqual([]);
       expect(actions).toHaveLength(1);
@@ -4469,7 +4360,6 @@ describe("ComputerManager masked activation", () => {
       {
         id: "fake-calculator",
         title: "Calculator",
-        // A display name, not the bundle id the opt-in list carries.
         appName: "Calculator",
         pid: 1_002,
         bounds: { x: 1_050, y: 120, width: 420, height: 620 },
@@ -4631,9 +4521,7 @@ it("publishes a reported thread error exactly once, then lets refresh own the fi
   });
   await manager.getThreadState("err-thread");
   await manager.recordThreadError("err-thread", "backend hiccup");
-  // The report lands in exactly one published snapshot...
   expect(states.filter((state) => state.lastError === "backend hiccup")).toHaveLength(1);
-  // ...and the next publish reports the physical read, not a stale echo.
   await manager.getThreadState("err-thread");
   expect(states.at(-1)?.lastError).toBeNull();
   expect(states.filter((state) => state.lastError === "backend hiccup")).toHaveLength(1);
