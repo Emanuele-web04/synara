@@ -5,10 +5,14 @@
 
 import "../index.css";
 
-import { expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 
 import ChatMarkdown from "./ChatMarkdown";
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 const diagram = "flowchart LR\n  accTitle: Review flow\n  A[Ready] --> B[Review]";
 const fenceWith = (info: string, code: string) => "```" + info + "\n" + code + "\n```";
@@ -104,6 +108,43 @@ it("matches the fence language without regard to casing but keeps file reference
     await settledSvg("Review flow");
     expect(renderedImage("File flow")).toBeNull();
     expect(document.querySelector(".chat-markdown pre")?.textContent).toContain("File flow");
+  } finally {
+    await screen.unmount();
+  }
+});
+
+it("keeps image-backed flowcharts as source without starting the image load", async () => {
+  const imageUrl = "https://example.invalid/mermaid-image.png";
+  const source = `flowchart LR\n  A@{ img: "${imageUrl}", w: 40, h: 40 } --> B`;
+  const nativeSourceSetter = Object.getOwnPropertyDescriptor(
+    HTMLImageElement.prototype,
+    "src",
+  )?.set;
+  if (!nativeSourceSetter) {
+    throw new Error("Missing native image source setter");
+  }
+  let imageRequests = 0;
+  vi.spyOn(HTMLImageElement.prototype, "src", "set").mockImplementation(function (
+    this: HTMLImageElement,
+    value: string,
+  ) {
+    if (value === imageUrl) {
+      imageRequests += 1;
+      return;
+    }
+    nativeSourceSetter.call(this, value);
+  });
+  const decode = vi
+    .spyOn(HTMLImageElement.prototype, "decode")
+    .mockImplementation(() => new Promise<void>(() => {}));
+  const screen = await render(
+    <ChatMarkdown text={`${fence(source)}\n\n${fence(diagram)}`} cwd={undefined} />,
+  );
+  try {
+    await settledSvg("Review flow");
+    expect(imageRequests).toBe(0);
+    expect(decode).not.toHaveBeenCalled();
+    expect(document.querySelector(".chat-markdown")?.textContent).toContain("img:");
   } finally {
     await screen.unmount();
   }
