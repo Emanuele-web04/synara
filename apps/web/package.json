@@ -57,6 +57,7 @@
     "lexical": "^0.41.0",
     "mdast-util-from-markdown": "^2.0.3",
     "mdast-util-gfm-table": "^2.0.0",
+    "mermaid": "12.4.1",
     "micromark-extension-gfm-table": "^2.1.1",
     "micromark-util-decode-string": "2.0.1",
     "monaco-editor": "0.57.0",

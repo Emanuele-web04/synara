@@ -140,3 +140,52 @@ it("renders interactive sanitized HTML only in the file's Markdown preview", asy
     restoreNativeApi();
   }
 });
+
+it("renders a Mermaid fence in the file's Markdown preview", async () => {
+  const contents = [
+    "# Flow",
+    "",
+    "```mermaid",
+    "flowchart LR",
+    "  accTitle: Preview flow",
+    "  A[Ready] --> B[Review]",
+    "```",
+    "",
+  ].join("\n");
+  const readFile = vi.fn(async (input: { relativePath: string }) => ({
+    ...loadedMarkdown(input.relativePath),
+    contents,
+  }));
+  const restoreNativeApi = installNativeApi({ projects: { readFile } } as unknown as NativeApi);
+  const queryClient = makeQueryClient();
+  const screen = await render(
+    <QueryClientProvider client={queryClient}>
+      <WorkspaceFilePreview workspaceRoot={WORKSPACE_ROOT} filePath={FILE_A} />
+    </QueryClientProvider>,
+  );
+  try {
+    await page.getByRole("radio", { name: "Preview" }).click();
+    await expect
+      .poll(
+        () => {
+          const image = document.querySelector<HTMLImageElement>(
+            '.editor-markdown-preview img[alt="Preview flow"]',
+          );
+          return Boolean(image?.complete && image.naturalWidth > 0);
+        },
+        { timeout: 15_000 },
+      )
+      .toBe(true);
+    const image = document.querySelector<HTMLImageElement>(".editor-markdown-preview img")!;
+    const svg = await fetch(image.src).then((response) => response.text());
+    expect(svg).toContain("Ready");
+    expect(svg).toContain("Review");
+    expect(document.querySelector(".editor-markdown-preview pre")?.textContent ?? "").not.toContain(
+      "flowchart LR",
+    );
+  } finally {
+    await screen.unmount();
+    queryClient.clear();
+    restoreNativeApi();
+  }
+});

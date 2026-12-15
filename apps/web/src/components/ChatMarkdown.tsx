@@ -26,7 +26,9 @@ import React, {
   useContext,
   type CSSProperties,
   isValidElement,
+  lazy,
   memo,
+  Suspense,
   useDeferredValue,
   useEffect,
   useLayoutEffect,
@@ -45,7 +47,10 @@ import { copyTextToClipboard, useCopyToClipboard } from "../hooks/useCopyToClipb
 import { resolveDiffThemeName, type DiffThemeName } from "../lib/diffTheme";
 import { LRUCache } from "../lib/lruCache";
 import { dedentCode, parseCodeFenceInfo, type CodeFenceInfo } from "../lib/codeFence";
-import { MAX_SYNTAX_HIGHLIGHT_INPUT_CHARS } from "../lib/syntaxHighlightingLimits";
+import {
+  MAX_MERMAID_DIAGRAM_LENGTH,
+  MAX_SYNTAX_HIGHLIGHT_INPUT_CHARS,
+} from "../lib/syntaxHighlightingLimits";
 import { getFileIconName, pathLooksLikeKnownFile } from "../file-icons";
 import { CentralIcon } from "~/lib/central-icons";
 import {
@@ -117,6 +122,7 @@ import {
   FindAwareCodeFallback,
   FindAwareMarkdownText,
   FindAwareShikiHtml,
+  useChatFindActive,
 } from "./ChatMarkdownFind";
 import { useTranslation } from "~/i18n";
 
@@ -125,6 +131,8 @@ const MARKDOWN_LINK_POSITION_SUFFIX_PATTERN = /:\d+(?::\d+)?$/;
 const MARKDOWN_EXTERNAL_LINK_CLASS_NAME =
   "inline font-medium text-[var(--info-foreground)] underline-offset-2 hover:underline";
 const MARKDOWN_EXTERNAL_LINK_ICON_CLASS_NAME = `${COMPOSER_INLINE_CHIP_TOKEN_ICON_CLASS_NAME} ${COMPOSER_INLINE_CHIP_ICON_LABEL_GAP_CLASS_NAME}`;
+// Mermaid is heavy and only fences that need it should download it.
+const LazyMermaidDiagram = lazy(() => import("./MermaidDiagram"));
 
 function isExternalHttpHref(href: string | undefined): href is string {
   return typeof href === "string" && EXTERNAL_HTTP_HREF_PATTERN.test(href);
@@ -1204,14 +1212,17 @@ function MarkdownCodeBlock({
   children,
   direction,
   defaultWrap: defaultWrapProp,
+  allowWrap: allowWrapProp,
 }: {
   code: string;
   fence: CodeFenceInfo;
   children: ReactNode;
   direction?: "ltr" | undefined;
   defaultWrap?: boolean | undefined;
+  allowWrap?: boolean | undefined;
 }) {
   const { t } = useTranslation();
+  const allowWrap = allowWrapProp ?? true;
 
   const [copied, setCopied] = useState(false);
   const [wrap, setWrap] = useState(defaultWrapProp ?? false);
@@ -1247,18 +1258,20 @@ function MarkdownCodeBlock({
       <div className="chat-markdown-codeblock__header">
         <CodeBlockHeaderTitle fence={fence} />
         <div className="chat-markdown-codeblock__actions">
-          <IconButton
-            className="chat-markdown-codeblock__action"
-            onClick={toggleWrap}
-            title={wrap ? t("chat:disableSoftWrap") : t("chat:enableSoftWrap")}
-            label={wrap ? t("chat:disableSoftWrap") : t("chat:enableSoftWrap")}
-            aria-pressed={wrap}
-            data-active={wrap ? "true" : "false"}
-            size="icon-xs"
-            variant="ghost"
-          >
-            <TextWrapIcon className="size-3" />
-          </IconButton>
+          {allowWrap ? (
+            <IconButton
+              className="chat-markdown-codeblock__action"
+              onClick={toggleWrap}
+              title={wrap ? t("chat:disableSoftWrap") : t("chat:enableSoftWrap")}
+              label={wrap ? t("chat:disableSoftWrap") : t("chat:enableSoftWrap")}
+              aria-pressed={wrap}
+              data-active={wrap ? "true" : "false"}
+              size="icon-xs"
+              variant="ghost"
+            >
+              <TextWrapIcon className="size-3" />
+            </IconButton>
+          ) : null}
           <IconButton
             className="chat-markdown-codeblock__action"
             onClick={handleCopy}
@@ -1659,7 +1672,9 @@ const MARKDOWN_COMPONENTS: Components = {
       defaultWrapCode,
       isUserVariant,
       usesAutomaticBlockDirection,
+      resolvedTheme,
     } = useContext(MarkdownRenderContext)!;
+    const chatFindActive = useChatFindActive();
     const sourceText = useContext(MarkdownSourceTextContext);
     const renderInlineVisual = useContext(InlineVisualEmbedContext);
     const codeBlock = extractCodeBlock(children);
@@ -1693,14 +1708,34 @@ const MARKDOWN_COMPONENTS: Components = {
       </pre>
     );
 
+    // A fenced file reference keeps its code view; only an authored mermaid fence
+    // becomes a diagram, and the info string is matched without regard to casing.
+    const rendersDiagram =
+      fence.language.toLowerCase() === "mermaid" &&
+      !fence.isFileReference &&
+      !isStreaming &&
+      !chatFindActive &&
+      code.length <= MAX_MERMAID_DIAGRAM_LENGTH;
+
     return (
       <MarkdownCodeBlock
         code={code}
         fence={fence}
         direction={usesAutomaticBlockDirection ? "ltr" : undefined}
         defaultWrap={defaultWrapCode}
+        allowWrap={!rendersDiagram}
       >
-        {code.length > MAX_SYNTAX_HIGHLIGHT_INPUT_CHARS ? (
+        {rendersDiagram ? (
+          <CodeHighlightErrorBoundary fallback={highlightedFallback}>
+            <Suspense fallback={highlightedFallback}>
+              <LazyMermaidDiagram
+                code={code}
+                theme={resolvedTheme === "dark" ? "dark" : "light"}
+                fallback={highlightedFallback}
+              />
+            </Suspense>
+          </CodeHighlightErrorBoundary>
+        ) : code.length > MAX_SYNTAX_HIGHLIGHT_INPUT_CHARS ? (
           highlightedFallback
         ) : (
           <CodeHighlightErrorBoundary fallback={highlightedFallback}>
