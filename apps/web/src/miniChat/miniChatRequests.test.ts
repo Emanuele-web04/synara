@@ -1,19 +1,23 @@
 import type { ThreadId } from "@synara/contracts";
 import { describe, expect, it, vi } from "vitest";
 
-import { onMiniChatPopOutRequest, popOutThreadInMiniChat } from "./miniChatRequests";
+import { onMiniChatRequest, openNewMiniChat, popOutThreadInMiniChat } from "./miniChatRequests";
 
-describe("popOutThreadInMiniChat", () => {
-  it("hands the chat to the listener until it unsubscribes", () => {
+describe("miniChatRequests", () => {
+  it("hands a popped-out chat and a new chat to the listener until it unsubscribes", () => {
     const listener = vi.fn();
-    const unsubscribe = onMiniChatPopOutRequest(listener);
+    const unsubscribe = onMiniChatRequest(listener);
 
     popOutThreadInMiniChat("thread-1" as ThreadId);
-    expect(listener).toHaveBeenCalledExactlyOnceWith("thread-1");
+    openNewMiniChat();
+    expect(listener.mock.calls).toEqual([
+      [{ kind: "thread", threadId: "thread-1" }],
+      [{ kind: "new" }],
+    ]);
 
     unsubscribe();
-    popOutThreadInMiniChat("thread-2" as ThreadId);
-    expect(listener).toHaveBeenCalledTimes(1);
+    openNewMiniChat();
+    expect(listener).toHaveBeenCalledTimes(2);
   });
 
   it("does nothing when no mini chat host is mounted", () => {

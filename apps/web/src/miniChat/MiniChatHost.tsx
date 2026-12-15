@@ -5,13 +5,13 @@
 // Layer: Global runtime component (renders null until a chat is asked for)
 // Depends on: desktopBridge.miniChat (absent in browsers and older desktops).
 
-import type { ThreadId } from "@synara/contracts";
+import type { DesktopMiniChatOpenRequest, ThreadId } from "@synara/contracts";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useComposerDraftStore } from "../composerDraftStore";
 import { useStore } from "../store";
 import { MiniChat } from "./MiniChat";
-import { onMiniChatPopOutRequest } from "./miniChatRequests";
+import { onMiniChatRequest } from "./miniChatRequests";
 import { startQuickDraftThread } from "./quickDraft";
 
 /** Whether a quick chat draft is still waiting for its first message. */
@@ -30,7 +30,7 @@ export function MiniChatHost() {
 
   useEffect(() => {
     let disposed = false;
-    const unsubscribe = window.desktopBridge?.miniChat?.onOpen((request) => {
+    const open = (request: DesktopMiniChatOpenRequest) => {
       if (request.kind === "thread") {
         setThreadId(request.threadId as ThreadId);
         return;
@@ -45,15 +45,15 @@ export function MiniChatHost() {
         quickDraftRef.current = created;
         setThreadId(created);
       });
-    });
+    };
+    const unsubscribeDesktop = window.desktopBridge?.miniChat?.onOpen(open);
+    const unsubscribeApp = onMiniChatRequest(open);
     return () => {
       disposed = true;
-      unsubscribe?.();
+      unsubscribeDesktop?.();
+      unsubscribeApp();
     };
   }, []);
-
-  // "Pop out in new window" on a chat in the app.
-  useEffect(() => onMiniChatPopOutRequest(setThreadId), []);
 
   return threadId ? <MiniChat threadId={threadId} onClosed={close} /> : null;
 }

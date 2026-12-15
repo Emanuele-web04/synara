@@ -79,6 +79,7 @@ export function useOnboarding(): UseOnboardingResult {
   const engaged = useOnboardingDialogStore((store) => store.engaged);
   const openStore = useOnboardingDialogStore((store) => store.open);
   const closeStore = useOnboardingDialogStore((store) => store.close);
+  const markFirstRunCompleted = useOnboardingDialogStore((store) => store.markFirstRunCompleted);
   const markStartupGateSettled = useOnboardingDialogStore((store) => store.markStartupGateSettled);
 
   const settingsSettled = settingsQuery.isSuccess || settingsQuery.isError;
@@ -131,6 +132,7 @@ export function useOnboarding(): UseOnboardingResult {
     if (installationKey !== null) {
       setStorage({ completedAt, installationKey });
     }
+    if (openReason === "first-run") markFirstRunCompleted();
     closeStore();
     if (serverCompletedAt === null) {
       void updateSettingsAndWait({ onboardingCompletedAt: completedAt });
