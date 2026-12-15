@@ -27,7 +27,6 @@ const storageError = (cause: unknown) =>
       });
 const conflict = (message: string) => new HubWorkRepositoryError({ message, code: "conflict" });
 
-// Ordinary Hubs keep their hard ceiling; mates may go up to the Parallel tasks ceiling.
 const HUB_MAX_CONCURRENT_WORKERS = DEFAULT_PROJECT_AGENT_LIMITS.maxConcurrentWorkers;
 
 export const makeHubWorkRepository = Effect.gen(function* () {
@@ -98,8 +97,6 @@ export const makeHubWorkRepository = Effect.gen(function* () {
       sql
         .withTransaction(
           Effect.gen(function* () {
-            // A request id freezes its source scope and task set; extending the
-            // plan requires a new request id, including after a restart.
             const [request] = yield* sql<{
               readonly scopeKey: string;
               readonly fingerprint: string;
@@ -119,8 +116,6 @@ export const makeHubWorkRepository = Effect.gen(function* () {
             }
             const existing = yield* readScope(input.projectId, input.scopeKey);
             const frozen = new Map(existing.map((record) => [record.id, record]));
-            // Recheck the decision under the write transaction: the service's
-            // earlier scope read may have raced another coordinator submission.
             for (const record of input.records) {
               const previous = frozen.get(record.id);
               if (
@@ -137,15 +132,12 @@ export const makeHubWorkRepository = Effect.gen(function* () {
                 );
               }
             }
-            // Already frozen under this scope: keep the first decision instead of
-            // forking a second worker for the same task.
             const records = input.records.filter((record) => !frozen.has(record.id));
             let taskIndex = existing.reduce(
               (highest, record) => Math.max(highest, record.taskIndex),
               -1,
             );
             for (const record of records) {
-              // Only the transaction can allocate an append position safely.
               const stored = { ...record, taskIndex: ++taskIndex };
               yield* sql`
                 INSERT INTO project_agent_work_items

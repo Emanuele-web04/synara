@@ -1,8 +1,3 @@
-// FILE: ConversationStorageSettingsPanels.tsx
-// Purpose: Own settings panels for managed worktrees and archived conversations.
-// Layer: Settings UI components
-// Exports: WorktreesSettingsPanel, ArchivedSettingsPanel
-
 import type { ThreadId } from "@synara/contracts";
 import { pluralize } from "~/i18n/pluralize";
 import {
@@ -30,6 +25,7 @@ import { formatWorktreePathForDisplay, isThreadAssociatedWithWorktree } from "~/
 import { toastManager } from "../ui/toast";
 import { SettingsEmptyState, SettingsListRow, SettingsSection } from "./SettingsPanelPrimitives";
 import { useTranslation } from "~/i18n";
+import { settleAfter } from "~/lib/settle";
 
 type ArchivedSortableThread = {
   id: string;
@@ -61,7 +57,6 @@ export function WorktreesSettingsPanel({ active }: { readonly active: boolean })
   const removeDeletedThreadFromClientState = useStore(
     (store) => store.removeDeletedThreadFromClientState,
   );
-  // Shell metadata is enough for association labels and avoids rerendering on transcript ticks.
   const threadShells = useStore(useMemo(() => createThreadShellsSelector(), []));
 
   const worktreesByWorkspaceRoot = useMemo(() => {
@@ -275,19 +270,14 @@ export function ArchivedSettingsPanel({ active }: { readonly active: boolean }) 
   );
   const threadShells = useStore(useMemo(() => createThreadShellsSelector(), []));
   const projects = useStore((store) => store.projects);
-  // Each row stands for the threads a restore brings back with it: its subagent
-  // subtree, and the agent-created children archived together with their creator.
-  // Deleting the row removes them too; children go first so a mid-flight failure
-  // cannot strand them without a parent row.
+  // Each row stands for its restore family; deleting it removes children first so a mid-flight failure cannot strand them.
   const collectRowFamily = useCallback(
     (threadId: ThreadId) =>
       collectThreadFamilyDescendants(threadShells, threadId, wasArchivedWithCreator),
     [threadShells],
   );
   const archivedGroups = useMemo(() => {
-    // Represent each archived subtree once. Normally that is a top-level thread;
-    // a child whose parent is still active/missing is also a root and must remain
-    // visible so legacy retention state can be recovered.
+    // A child whose parent is still active or missing is also a root, so legacy retention state stays recoverable.
     const archivedThreadById = new Map(
       threadShells
         .filter((thread) => thread.archivedAt != null)
@@ -319,7 +309,6 @@ export function ArchivedSettingsPanel({ active }: { readonly active: boolean }) 
     }
     return groups.filter((group) => group.threads.length > 0);
   }, [projects, threadShells]);
-  // The child threads each row carries, for its count and for search.
   const childThreadsByRowId = useMemo(
     () =>
       new Map(
@@ -345,7 +334,6 @@ export function ArchivedSettingsPanel({ active }: { readonly active: boolean }) 
   const trimmedSearchQuery = useDeferredValue(searchQuery).trim();
   const isSearching = trimmedSearchQuery.length > 0;
   const unknownProjectLabel = t("workspace:list_unknownProject");
-  // Match the text each row shows: a project-name hit keeps its whole group.
   const visibleArchivedGroups = useMemo(() => {
     const needle = trimmedSearchQuery.toLowerCase();
     if (needle.length === 0) return archivedGroups;
@@ -455,33 +443,35 @@ export function ArchivedSettingsPanel({ active }: { readonly active: boolean }) 
     );
     if (!confirmed) return;
     setIsDeletingAll(true);
-    // `.finally` instead of try/finally: React Compiler skips components that use it.
-    await (async () => {
-      try {
-        await deleteArchivedThreadsFromClient({
-          api: api.orchestration,
-          threadIds: rootThreadIds.flatMap(collectSubtreeDeletionOrder),
-          removeDeletedThreadFromClientState,
-        });
-        toastManager.add({
-          type: "success",
-          title: t("settings:archivedThreadsDeleted"),
-          description: t("settings:archivedPermanentlyRemoved", {
-            value0: archivedThreadCount,
-            value1: pluralize(archivedThreadCount, "thread was", "threads were"),
-          }),
-        });
-      } catch (error) {
-        toastManager.add({
-          type: "error",
-          title: t("settings:couldNotDeleteAllArchivedThreads"),
-          description:
-            error instanceof Error ? error.message : t("settings:unableToDeleteTheThreads"),
-        });
-      }
-    })().finally(() => {
-      setIsDeletingAll(false);
-    });
+    await settleAfter(
+      async () => {
+        try {
+          await deleteArchivedThreadsFromClient({
+            api: api.orchestration,
+            threadIds: rootThreadIds.flatMap(collectSubtreeDeletionOrder),
+            removeDeletedThreadFromClientState,
+          });
+          toastManager.add({
+            type: "success",
+            title: t("settings:archivedThreadsDeleted"),
+            description: t("settings:archivedPermanentlyRemoved", {
+              value0: archivedThreadCount,
+              value1: pluralize(archivedThreadCount, "thread was", "threads were"),
+            }),
+          });
+        } catch (error) {
+          toastManager.add({
+            type: "error",
+            title: t("settings:couldNotDeleteAllArchivedThreads"),
+            description:
+              error instanceof Error ? error.message : t("settings:unableToDeleteTheThreads"),
+          });
+        }
+      },
+      () => {
+        setIsDeletingAll(false);
+      },
+    );
   }, [
     archivedGroups,
     archivedThreadCount,
@@ -546,7 +536,6 @@ export function ArchivedSettingsPanel({ active }: { readonly active: boolean }) 
             }
           }}
         />
-        {/* min-h matches the xs button, so the row keeps its height while Delete all is hidden. */}
         <div className="flex min-h-7 items-center justify-between gap-2 sm:min-h-6">
           <span className="text-ui-sm text-muted-foreground">
             {isSearching ? (
@@ -562,7 +551,6 @@ export function ArchivedSettingsPanel({ active }: { readonly active: boolean }) 
               </>
             )}
           </span>
-          {/* Delete all covers every archived thread, so hide it while the list is filtered. */}
           {isSearching ? null : (
             <Button
               size="xs"

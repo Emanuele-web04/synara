@@ -1,8 +1,3 @@
-// Proves the thread-detail snapshot contract the web client relies on: the
-// snapshot's message text is exactly the streamed deltas at or below its
-// `snapshotSequence`, never a delta from a later event. The client fences live
-// deltas by that sequence, so any later delta inside the text would be applied
-// twice.
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   CommandId,
@@ -83,8 +78,6 @@ it("fences streamed deltas and rollback revisions with the projected detail", as
     const sequenceByDelta = new Map<string, number>();
     const observed: Array<{ readonly snapshotSequence: number; readonly text: string }> = [];
     const progress = { writing: true };
-    // Interleave detail reads with the delta writes the way a reconnecting
-    // client's projection reads race a live stream.
     await Promise.all([
       (async () => {
         for (const [index, delta] of deltas.entries()) {
@@ -146,8 +139,6 @@ it("fences streamed deltas and rollback revisions with the projected detail", as
     expect(afterRollback.thread.messages).toEqual([]);
     expect(afterRollback.historyRevisionSequence).toBe(rollback.sequence);
 
-    // A durable event can lead its projections. Its revision must not make old
-    // detail look authoritative for a rollback that has not been applied yet.
     const eventStore = await runtime.runPromise(Effect.service(OrchestrationEventStore));
     const pendingRollback = await runtime.runPromise(
       eventStore.append({

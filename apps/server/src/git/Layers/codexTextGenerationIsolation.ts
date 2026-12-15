@@ -1,7 +1,3 @@
-// FILE: codexTextGenerationIsolation.ts
-// Purpose: Builds a non-executable Codex runtime and one-way auth snapshot for text generation.
-// Layer: Server text-generation isolation helpers.
-
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -79,11 +75,7 @@ function readMacManagedPreference(
   }
 }
 
-/**
- * Managed/system layers can outrank CLI overrides or add MCP servers through
- * recursive config merging. The auxiliary path therefore fails closed rather
- * than claiming a tool-free runtime when such a layer is present.
- */
+/** Managed/system config layers can outrank CLI overrides or add MCP servers, so fail closed instead of claiming a tool-free runtime. */
 export function assertNoExternalCodexConfigLayers(
   options: {
     readonly platform?: NodeJS.Platform;
@@ -157,8 +149,6 @@ function readOptionalStringList(
   );
 }
 
-// These fields describe transport and credential routing only. Everything
-// else, especially command-backed provider auth, is absent from the child.
 const SAFE_MODEL_PROVIDER_KEYS = [
   "name",
   "base_url",
@@ -304,10 +294,6 @@ function selectedProviderEnvironmentKeys(
   return [...names].sort();
 }
 
-/**
- * Parses the complete TOML document, then constructs a new positive-allowlist
- * document. No source section is copied textually into the executable home.
- */
 export function buildCodexTextGenerationConfig(source: string): CodexTextGenerationConfig {
   let root: UnknownRecord;
   try {
@@ -360,9 +346,7 @@ export function buildCodexTextGenerationConfig(source: string): CodexTextGenerat
     if (hasOwn(root.model_providers, selectedProviderId)) {
       const rawSelectedProvider = root.model_providers[selectedProviderId];
       if (selectedProviderId === "amazon-bedrock") {
-        // Current Codex exposes Bedrock as a built-in provider, while 0.105
-        // rejects provider `aws` fields. Preserve the selected built-in and
-        // carry only its region through the fresh environment.
+        // Current Codex has a built-in Bedrock provider while 0.105 rejects provider `aws` fields; keep the built-in and carry only its region.
         awsRegion = inspectAmazonBedrockProvider(rawSelectedProvider);
       } else {
         selectedProvider = allowSelectedModelProvider(selectedProviderId, rawSelectedProvider);
@@ -443,9 +427,6 @@ const TOOL_FEATURES_DISABLED = [
   "memories",
   "memory_tool",
   "dynamic_tools",
-  // Codex 0.169+ offers view_image, goals and user-question tools by default.
-  // The rest of this group matches the switches Codex itself sets for its
-  // read-only temporary structured threads.
   "view_image",
   "goals",
   "hooks",
@@ -480,11 +461,8 @@ const TOOL_CONFIG_SETTINGS: ReadonlyArray<ToolConfigSetting> = [
 ];
 
 /**
- * Before Codex 0.145, `[agents]` maps role names to role tables, so
- * `agents.enabled = false` reads as a malformed role and the CLI refuses to
- * load its config at all. From 0.145 `[agents]` holds settings, and since 0.177
- * its `enabled` switch, rather than `features.multi_agent`, turns off subagent
- * tools.
+ * Before 0.145 `[agents]` maps role names, so `agents.enabled = false` makes the CLI refuse its config.
+ * From 0.145 it holds settings, and since 0.177 `enabled` turns off subagent tools.
  */
 const AGENTS_SETTINGS_TABLE_MINIMUM_CODEX_VERSION = "0.145.0";
 const AGENTS_DISABLED_SETTING: ToolConfigSetting = ["agents.enabled", false];
@@ -515,12 +493,7 @@ function setDottedConfigValue(root: UnknownRecord, key: string, value: unknown):
   table[segments[segments.length - 1]!] = value;
 }
 
-/**
- * Codex 0.177 rejects any `--config` key missing from its schema and fails the
- * whole command. These names are gone from that schema, so they are written
- * only to the private config.toml: older CLIs still read them there, and
- * newer ones ignore them.
- */
+/** Codex 0.177 rejects any `--config` key missing from its schema, so these go only to config.toml, which older CLIs still read. */
 const CONFIG_FILE_ONLY_KEYS: ReadonlySet<string> = new Set([
   "tools.view_image",
   "include_apply_patch_tool",
@@ -536,12 +509,6 @@ function configOverrideKey(override: string): string {
   return separator === -1 ? override : override.slice(0, separator);
 }
 
-/**
- * Keys Synara may stop sending through `--config` when a stricter CLI rejects
- * them. For the CLI version it runs, Synara writes each one it sends to the
- * private config.toml too, so dropping it from the command line keeps the same
- * setting for any CLI that still knows it.
- */
 export const CODEX_TEXT_GENERATION_DROPPABLE_CLI_CONFIG_KEYS: ReadonlySet<string> = new Set([
   ...TOOL_CONFIG_SETTINGS.map(([key]) => key),
   AGENTS_DISABLED_SETTING[0],
@@ -549,13 +516,6 @@ export const CODEX_TEXT_GENERATION_DROPPABLE_CLI_CONFIG_KEYS: ReadonlySet<string
   "model_catalog_json",
 ]);
 
-/**
- * Every entry uses Codex's highest-precedence `--config` channel and repeats a
- * setting from the private config.toml built for the same `codexVersion`. Keys
- * in `rejectedKeys` are left out after the installed CLI refused them. The
- * private text-only model catalog additionally prevents 0.105 model metadata
- * from forcing apply_patch or usable image reads.
- */
 export function buildCodexTextGenerationCliConfigArgs(
   modelCatalogPath: string,
   codexVersion: string,
@@ -574,11 +534,6 @@ export function buildCodexTextGenerationCliConfigArgs(
 
 const REJECTED_CLI_CONFIG_KEY_PATTERN = /unknown configuration field `([^`]+)` for -c\/--config/u;
 
-/**
- * Returns the `--config` key a strict Codex CLI refused, when it is one that
- * config.toml also carries. Any other failure, including a refused key Synara
- * cannot drop safely, returns undefined so the caller reports it as before.
- */
 export function parseDroppableRejectedCodexConfigKey(output: string): string | undefined {
   const key = REJECTED_CLI_CONFIG_KEY_PATTERN.exec(output)?.[1];
   return key !== undefined && CODEX_TEXT_GENERATION_DROPPABLE_CLI_CONFIG_KEYS.has(key)
@@ -587,10 +542,7 @@ export function parseDroppableRejectedCodexConfigKey(output: string): string | u
 }
 
 export function buildCodexTextGenerationModelCatalog(model: string): string {
-  // Codex 0.105 advertises a view_image compatibility stub even when its
-  // config flag is false. A text-only catalog makes that handler reject the
-  // call before resolving or reading its path; `features.view_image=false`
-  // removes the tool on CLI versions that honor it (0.169 and newer).
+  // Codex 0.105 advertises a view_image stub even when disabled; a text-only catalog makes it reject before reading the path.
   return JSON.stringify({
     models: [
       {
@@ -622,10 +574,7 @@ export function buildCodexTextGenerationModelCatalog(model: string): string {
   });
 }
 
-/**
- * `codexVersion` must come from the binary that will read this file: some
- * settings are only valid from a given CLI version onward.
- */
+/** `codexVersion` must come from the binary that will read this file, since some settings are only valid from a given version. */
 export function buildCodexTextGenerationRuntimeConfig(
   sourceConfig: string,
   modelCatalogPath: string,
@@ -844,11 +793,7 @@ export type CodexTextGenerationAuthSnapshot = {
   readonly mode: "api-key" | "chatgpt";
 };
 
-/**
- * Copies credentials one way into the scoped home. ChatGPT refresh tokens are
- * blanked so the auxiliary process cannot redeem or rotate a single-use token,
- * and the independent candidate is discarded with the scoped home.
- */
+/** ChatGPT refresh tokens are blanked so the auxiliary process cannot redeem or rotate a single-use token. */
 export function prepareCodexTextGenerationAuthSnapshot(
   authSource: CodexPreparedAuthSource,
   isolatedHomePath: string,

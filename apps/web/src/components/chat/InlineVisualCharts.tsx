@@ -1,11 +1,3 @@
-// FILE: InlineVisualCharts.tsx
-// Purpose: The chart blocks of a native inline visual: labeled horizontal bars (a before/after
-//          item as one row, its old value faint behind the new one) and a measured, hoverable
-//          line chart. Laid out by the visual's own width, and drawn at the column's real
-//          pixel width so text and strokes stay crisp at every size.
-// Layer: Chat transcript row content
-// Exports: InlineVisualBarChart, InlineVisualLineChart
-
 import type { InlineVisualBlock } from "@synara/contracts";
 import { useId, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
 
@@ -58,8 +50,6 @@ export function InlineVisualBarChart({ block }: { readonly block: BarChartBlock 
       <div
         role="list"
         className={cn(
-          // Wide: label, bar, and figure columns shared by every row; narrow: the label
-          // and figures share a line above a full-width bar.
           "flex flex-col gap-2.5 @md/visual:grid @md/visual:items-center @md/visual:gap-x-4 @md/visual:gap-y-2",
           compared
             ? "@md/visual:grid-cols-[fit-content(36%)_minmax(5rem,1fr)_max-content_max-content]"
@@ -82,11 +72,6 @@ export function InlineVisualBarChart({ block }: { readonly block: BarChartBlock 
   );
 }
 
-/**
- * One item on one row: its label, its bar, and its figures, joining the chart's shared
- * columns when the visual is wide. A before/after item draws the old value faintly
- * behind the new one and adds the change.
- */
 function BarRow({
   item,
   domain,
@@ -126,7 +111,6 @@ function BarRow({
           <span className="block text-muted-foreground opacity-80">{item.detail}</span>
         ) : null}
       </span>
-      {/* One group beside the label when narrow; its own columns once the chart is wide. */}
       <span className="col-start-2 row-start-1 flex items-baseline justify-end gap-2 text-chat-sm whitespace-nowrap tabular-nums @md/visual:contents">
         <span
           className={cn(
@@ -162,7 +146,6 @@ function BarRow({
           color={dimmed && !compared ? "var(--chart-muted)" : "var(--chart-accent)"}
         />
         {item.baseline !== undefined && item.baseline > 0 && item.value > item.baseline ? (
-          // The new value covers the old one; a notch keeps where it ended.
           <span
             aria-hidden
             className="absolute inset-y-0 w-0.5 -translate-x-1/2 bg-[var(--background)] opacity-80"
@@ -174,10 +157,8 @@ function BarRow({
   );
 }
 
-/** Smallest drawn length of a non-zero bar, so a tiny value still shows where it sits. */
 const MIN_BAR = "3px";
 
-/** A bar's track, with a zero line over its bars when the domain crosses zero. */
 function Track({
   domain,
   className,
@@ -220,7 +201,6 @@ function BarFill({
   return (
     <span
       className="absolute inset-y-0 rounded-full"
-      // A loss ends at zero; a gain starts there.
       style={
         value < 0
           ? { right: `${100 - span.zero}%`, width: length, background: color }
@@ -230,13 +210,11 @@ function BarFill({
   );
 }
 
-/** Whole percents, except small changes and near-total drops (-99.8% is not -100%). */
 function changeDecimals(change: number): number {
   const size = Math.abs(change);
   return size < 10 || (size >= 99.5 && size < 100) ? 1 : 0;
 }
 
-/** The relative change, green or red when the agent said which way is better. */
 function ChangeBadge({
   baseline,
   value,
@@ -264,7 +242,6 @@ function ChangeBadge({
 
 const PLOT_TOP = 8;
 const PLOT_RIGHT = 8;
-/** Points are marked while there are few enough of them to tell apart. */
 const MARKED_POINTS = 16;
 
 export function InlineVisualLineChart({ block }: { readonly block: LineChartBlock }) {
@@ -273,7 +250,6 @@ export function InlineVisualLineChart({ block }: { readonly block: LineChartBloc
   const containerRef = useRef<HTMLDivElement>(null);
   const gradientId = useId();
   const [width, setWidth] = useState(0);
-  // The axis font (the chat's small size, set in Settings) measures the labels.
   const [font, setFont] = useState({ shorthand: "", size: 13 });
   const [hover, setHover] = useState<number | null>(null);
 
@@ -309,7 +285,6 @@ export function InlineVisualLineChart({ block }: { readonly block: LineChartBloc
   const measure = (text: string) => measureTextWidth(text, font.shorthand, font.size);
   const plotLeft = Math.ceil(Math.max(...tickLabels.map(measure))) + 10;
   const plotWidth = Math.max(0, width - plotLeft - PLOT_RIGHT);
-  // Wide charts stay low and narrow ones keep enough height to read a trend.
   const height = Math.round(Math.min(240, Math.max(160, width * 0.36)));
   const plotBottom = Math.ceil(font.size * 2);
   const plotHeight = height - PLOT_TOP - plotBottom;
@@ -318,7 +293,6 @@ export function InlineVisualLineChart({ block }: { readonly block: LineChartBloc
   const y = (value: number) =>
     PLOT_TOP + plotHeight - ((value - low) / (high - low || 1)) * plotHeight;
 
-  // The first, the last, and evenly stepped labels between that do not touch.
   const widestLabel = Math.max(...block.labels.map(measure));
   const labelIndexes = axisLabelIndexes(count, plotWidth, widestLabel * 1.5 + 12);
   const single = block.series.length === 1;
@@ -487,7 +461,6 @@ export function InlineVisualLineChart({ block }: { readonly block: LineChartBloc
   );
 }
 
-/** A dot of radius `r` at every value, skipping gaps and the hovered point. */
 function pointsPath(
   values: ReadonlyArray<number | null>,
   x: (index: number) => number,
@@ -507,7 +480,6 @@ function pointsPath(
 
 let measureContext: CanvasRenderingContext2D | null | undefined;
 
-/** A label's drawn width in the given CSS font; an estimate until the font is known. */
 function measureTextWidth(text: string, font: string, size: number): number {
   measureContext ??= document.createElement("canvas").getContext("2d");
   if (measureContext === null || font === "") return text.length * size * 0.6;
@@ -515,7 +487,6 @@ function measureTextWidth(text: string, font: string, size: number): number {
   return measureContext.measureText(text).width;
 }
 
-/** The filled region under each unbroken run of a line, down to the baseline. */
 function areaPath(
   values: ReadonlyArray<number | null>,
   x: (index: number) => number,
@@ -541,7 +512,6 @@ function areaPath(
   return path;
 }
 
-/** A polyline that breaks at null values instead of bridging the gap. */
 function linePath(
   values: ReadonlyArray<number | null>,
   x: (index: number) => number,

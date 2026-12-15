@@ -1,11 +1,3 @@
-// FILE: ComposerExtrasPanel.tsx
-// Purpose: Composer `+` panel — one flat "Add" list (files, frontmost app window, goal, and the
-//   plan / debug / fast toggles) rendered with the shared command-menu panel chrome above the
-//   composer. The window row captures the frontmost app directly; its trailing arrow (or
-//   ArrowRight) opens the full window list as a second view.
-// Layer: Chat composer presentation
-// Depends on: ComposerMenuPanel chrome, the AppSnap window picker hook, caller-owned composer state.
-
 import type {
   DesktopAppSnapWindowEntry,
   ProviderInteractionMode,
@@ -70,7 +62,6 @@ export function ComposerExtrasPanel(props: {
   onAddAttachments: (files: File[]) => void;
   onToggleFastMode: () => void;
   onInteractionModeChange: (mode: ProviderInteractionMode) => void;
-  /** Turns the draft into a `/goal` command so the goal chip flow is the same as typing it. */
   onInsertGoal: () => void;
   onClose: () => void;
   panelId: string;
@@ -83,15 +74,12 @@ export function ComposerExtrasPanel(props: {
   const [view, setView] = useState<"root" | "windows">("root");
   const [activeRowId, setActiveRowId] = useState<string | null>(ROW_FILES);
 
-  // Listed while the panel is open (not only in the window view) so the root row can
-  // name the frontmost app and capture it in one click.
   const appSnap = useAppSnapWindows({
     open: true,
     ...(props.threadId === undefined ? {} : { threadId: props.threadId }),
   });
   const firstWindow = appSnap.windows?.[0] ?? null;
-  // An app can place untitled auxiliary windows above its document. Stay within
-  // the first app's public identity; without it, do not guess from the app name.
+  // An app can put untitled auxiliary windows above its document; match by the first app's bundle id, never by app name.
   const frontmostWindow =
     (firstWindow?.bundleIdentifier
       ? appSnap.windows?.find(
@@ -208,7 +196,6 @@ export function ComposerExtrasPanel(props: {
   const selectableRowIds = groups.flatMap((group) =>
     group.rows.filter((row) => !row.disabled).map((row) => row.id),
   );
-  // Keep the highlight on a row that still exists after navigating between views.
   const highlightedRowId =
     activeRowId && selectableRowIds.includes(activeRowId)
       ? activeRowId
@@ -257,9 +244,7 @@ export function ComposerExtrasPanel(props: {
     }
   };
 
-  // The composer editor keeps focus while the panel is open so the user can keep typing;
-  // the panel therefore claims only its own navigation keys, in capture phase, so Enter
-  // cannot reach the composer form and send the draft.
+  // The composer keeps focus so typing continues; the panel claims only its navigation keys in capture phase so Enter cannot send the draft.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;

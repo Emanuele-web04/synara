@@ -5,11 +5,6 @@ import { IdentityProviderError, type EnvironmentScopeResolution } from "../ident
 import { clearUserCache } from "../identity/userCache";
 import { createV1Routes } from "./v1";
 
-/**
- * The fresh path of the organization gate, without a database: `DELETE /me`
- * resolves the session with `freshMembership: true` and answers 400 for a
- * missing body before it touches anything else.
- */
 function setup() {
   const userId = `user_${crypto.randomUUID()}`;
   const orgId = `org_${crypto.randomUUID()}`;
@@ -44,7 +39,6 @@ describe("requireOrgSession with fresh membership", () => {
   it("reads the live user and membership together, and provisions with the user's email", async () => {
     const f = setup();
     const pending = f.request();
-    // Membership is asked for while the user read is still outstanding.
     await vi.waitFor(() => expect(f.resolveEnvironmentScope).toHaveBeenCalledTimes(1));
     expect(f.getUser).toHaveBeenCalledTimes(1);
     const email = f.resolveEnvironmentScope.mock.calls[0]![1] as () => Promise<string>;
@@ -74,7 +68,6 @@ describe("requireOrgSession with fresh membership", () => {
     outage.user.reject(new Error("user read failed"));
     outage.scope.reject(new IdentityProviderError(404, "Membership not found"));
     const unavailable = await outage.request();
-    // Before the reads ran together, a failed user read stopped here: 502, not 401.
     expect(unavailable.status).toBe(502);
     vi.restoreAllMocks();
   });

@@ -1,9 +1,3 @@
-// FILE: GrokAdapter.resume.test.ts
-// Purpose: Covers that a Grok restart only reloads a native session created with the
-//          requested process-start model flags (`-m` / `--reasoning-effort`).
-// Layer: Provider adapter tests
-// Note: kept apart from GrokAdapter.test.ts because it mocks the Grok ACP runtime module.
-
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { type GrokModelOptions, ThreadId } from "@synara/contracts";
 import { Effect, Layer } from "effect";

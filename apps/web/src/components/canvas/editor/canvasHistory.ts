@@ -15,42 +15,32 @@ import {
 } from "@synara/shared/designCanvasLayers";
 import { selectionKey, type CanvasSelectionItem } from "../canvasStores";
 
-/** A change the editor can send and later invert. Only the user's own changes are recorded. */
 export type CanvasChange =
   | { kind: "edit"; frameId: string; operations: readonly DesignLayerEdit[] }
-  /** Selection changes are undo steps; nothing is sent. */
   | { kind: "selection"; items: readonly CanvasSelectionItem[] }
   | {
       kind: "layout";
       frames: readonly CanvasFrameLayoutPatch[];
-      /** The page's frames in a new paint order (a layers panel reorder). */
       order?: readonly string[];
     }
   | {
       kind: "restore";
       frames: readonly DesignFrame[];
       removeFrameIds: readonly string[];
-      /** Comment threads of restored frames, which removing a frame deletes with it. */
       comments?: readonly CanvasCommentThread[];
     }
   | { kind: "exports"; settings: readonly CanvasExportSettingsPatch[] };
 
-/** Replaces one node's export rows; null removes them. */
 export type CanvasExportSettingsPatch = {
   key: string;
   entries: readonly CanvasExportEntry[] | null;
 };
 
-/**
- * One sent change and what reverts it. `undo` can need more than one change (a removed frame
- * comes back, then its export rows); `redo` puts the step's result back from any part of it.
- */
 export type CanvasHistoryStep = {
   undo: readonly CanvasChange[];
   redo: readonly CanvasChange[];
 };
 
-/** One user action. The steps of one gesture or command undo (last first) and redo together. */
 export type CanvasHistoryEntry = {
   pageId: string;
   steps: readonly CanvasHistoryStep[];
@@ -62,7 +52,6 @@ const parentOf = (tree: DesignLayerTree, id: string) => {
   return null;
 };
 
-/** The parent and following sibling that put `id` back exactly where it is now. */
 export function placementOf(tree: DesignLayerTree, id: string) {
   const parent = parentOf(tree, id);
   const siblings = parent?.children ?? tree.roots;
@@ -70,12 +59,10 @@ export function placementOf(tree: DesignLayerTree, id: string) {
   return { parentId: parent?.id ?? null, ...(next ? { beforeId: next } : {}) };
 }
 
-/** The subtree rooted at `id`, as a standalone forest with the same IDs. */
 export const subtreeOf = designLayerSubtree;
 
 const layerOf = (tree: DesignLayerTree, id: string) => tree.nodes.find((node) => node.id === id);
 
-/** Reapply the touched declarations in cascade order, preserving unrelated style edits. */
 function invertStylePatch(source: string, patch: Readonly<Record<string, string | null>>) {
   const declared = declaredStyles(source);
   const order = new Map([...declared.keys()].map((key, index) => [key, index]));
@@ -111,9 +98,6 @@ function orderLayerRestores(operations: DesignLayerEdit[]): DesignLayerEdit[] {
   return result;
 }
 
-/**
- * Inverse operations computed from the frame as it was before `operations` ran.
- */
 export function invertEdit(
   frame: DesignFrame,
   operations: readonly DesignLayerEdit[],
@@ -122,11 +106,9 @@ export function invertEdit(
 ): DesignLayerEdit[] {
   const inverse: DesignLayerEdit[] = [];
   let layers = frame.layers;
-  // A combined move/delete such as ungroup saves the subtree that actually reaches delete.
   let tracking =
     operations.some((operation) => operation.type === "move") &&
     operations.some((operation) => operation.type === "delete");
-  // `createdNodeIds` covers every insert of the edit: they are removed once, not per insert.
   let insertsInverted = false;
   for (const operation of operations) {
     switch (operation.type) {
@@ -189,7 +171,6 @@ export function invertEdit(
         if (insertsInverted) break;
         insertsInverted = true;
         const created = new Set(createdNodeIds);
-        // Remove only the inserted roots; their descendants go with them.
         for (const id of createdNodeIds) {
           const parent = parentOf(after.layers, id);
           if (!parent || !created.has(parent.id)) inverse.unshift({ type: "delete", nodeId: id });
@@ -206,7 +187,6 @@ export function invertEdit(
       try {
         layers = applyDesignLayerEdits(layers, [operation]);
       } catch {
-        // The server may have merged the edit onto a newer tree than this client has seen.
         tracking = false;
       }
     }
@@ -214,17 +194,13 @@ export function invertEdit(
   return tracking ? inverse : orderLayerRestores(inverse);
 }
 
-/**
- * Redo replays inserts with their original IDs, so later undo entries that reference those
- * layers keep working.
- */
+/** Redo replays inserts with their original IDs so later undo entries that reference those layers keep working. */
 export function replayableEdit(
   operations: readonly DesignLayerEdit[],
   createdNodeIds: readonly string[],
   after: DesignFrame,
 ): DesignLayerEdit[] {
   if (!operations.some((operation) => operation.type === "insert_html")) return [...operations];
-  // Layers inserted with their IDs replay as they are; the HTML imports' layers replay once.
   const withIds = new Set(
     operations.flatMap((operation) =>
       operation.type === "insert_layers" ? operation.layers.nodes.map((node) => node.id) : [],
@@ -246,7 +222,6 @@ export function replayableEdit(
       if (!parentId || !created.has(parentId)) parents.add(parentId);
     }
     const inserts: DesignLayerEdit[] = [];
-    // Recreate the last sibling first and skip anchors from explicit inserts that have yet to run.
     for (const parentId of parents) {
       const parent = parentId ? layerOf(after.layers, parentId) : null;
       const siblings = parent?.type === "element" ? parent.children : after.layers.roots;
@@ -269,7 +244,6 @@ export function replayableEdit(
 
 type PageState = Pick<CanvasPage, "frames" | "comments" | "exportSettings">;
 
-/** The export rows of a page that `owned` claims, as a patch that puts them back. */
 function exportRowsBack(
   page: Pick<CanvasPage, "exportSettings">,
   owned: (frameId: string, layerId: string | undefined) => boolean,
@@ -281,15 +255,10 @@ function exportRowsBack(
   return settings.length ? [{ kind: "exports", settings }] : [];
 }
 
-/**
- * Frames that `remove` drops come back with the comment threads and export rows the server
- * deleted with them. The rows follow the frames, which they need to exist.
- */
 function restoreRemovedFrames(page: PageState, removeIds: ReadonlySet<string>): CanvasChange[] {
   const frames = page.frames.filter((frame) => removeIds.has(frame.id));
   if (frames.length === 0) return [];
   const comments = page.comments.filter((thread) => removeIds.has(thread.frameId));
-  // Restoring a missing frame appends it. A removed suffix already lands in the right order.
   const hasFollowingFrame = page.frames
     .slice(-frames.length)
     .some((frame) => !removeIds.has(frame.id));
@@ -307,7 +276,6 @@ function restoreRemovedFrames(page: PageState, removeIds: ReadonlySet<string>): 
   ];
 }
 
-/** Undo of a layout write: geometry, titles and flags back, removed frames restored whole. */
 export function invertLayout(
   page: PageState,
   patches: readonly CanvasFrameLayoutPatch[],
@@ -339,7 +307,6 @@ export function invertLayout(
   ];
 }
 
-/** Undo of a frame restore: replaced frames back as they were, created frames removed. */
 export function invertRestore(
   page: PageState,
   change: Extract<CanvasChange, { kind: "restore" }>,
@@ -358,10 +325,7 @@ export function invertRestore(
   ];
 }
 
-/**
- * Export rows of the layers an edit deletes (and their descendants). Editing keeps them, but
- * the next layout write drops rows of missing layers, so the undo of a delete puts them back.
- */
+/** Editing keeps export rows, but the next layout write drops rows of missing layers, so undoing a delete restores them. */
 export function deletedLayerRows(
   page: Pick<CanvasPage, "exportSettings">,
   frame: DesignFrame,
@@ -393,15 +357,10 @@ export function invertExportSettings(
 
 const MAX_HISTORY = 200;
 
-/**
- * A bounded linear history of one work: a new change clears redo. Listeners hear every change,
- * so controls can show whether there is anything to undo or redo.
- */
 export class CanvasHistory {
   private past: CanvasHistoryEntry[] = [];
   private future: CanvasHistoryEntry[] = [];
   private listeners = new Set<() => void>();
-  /** Calls `listener` after every change; returns the unsubscribe. */
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
     return () => {
@@ -429,7 +388,6 @@ export class CanvasHistory {
     this.changed();
     return entry;
   }
-  /** Moves the newest redo entry back to undo (its undo did not happen), and vice versa. */
   returnUndo() {
     const entry = this.future.pop();
     if (entry) this.past.push(entry);
@@ -440,7 +398,6 @@ export class CanvasHistory {
     if (entry) this.future.push(entry);
     this.changed();
   }
-  /** A replay that could not be reverted either is dropped rather than retried forever. */
   discardLastRedo() {
     this.future.pop();
     this.changed();
@@ -457,10 +414,6 @@ export class CanvasHistory {
   }
 }
 
-/**
- * One editor's way into a work's history. Its groups (one gesture or command) collect only
- * that editor's steps, so another editor on the same work never lands inside them.
- */
 export class CanvasHistoryRecorder {
   private depth = 0;
   private group: { pageId: string; steps: CanvasHistoryStep[] } | null = null;
@@ -472,7 +425,6 @@ export class CanvasHistoryRecorder {
   open() {
     this.depth++;
   }
-  /** Drops cancelled writes from the open group, keeping steps for other edits. */
   discard(matches: (step: CanvasHistoryStep) => boolean = () => true) {
     if (this.group) this.group.steps = this.group.steps.filter((step) => !matches(step));
   }
@@ -489,11 +441,6 @@ export type CanvasReplayResult =
   | { status: "done"; entry: CanvasHistoryEntry }
   | { status: "failed"; cause: unknown; reverted: boolean };
 
-/**
- * The frames and layers an undo or redo of `entry` changes, for the canvas to bring them into
- * view: edited layers (or their frame when the edit removes them), frames moved, renamed,
- * flagged, restored or given export rows, and a selection put back.
- */
 export function canvasHistoryTargets(
   entry: CanvasHistoryEntry,
   direction: "undo" | "redo",
@@ -514,7 +461,6 @@ export function canvasHistoryTargets(
             add(kind === "layer" && layerId ? layerItem(frameId, layerId) : frameItem(frameId));
         }
       else {
-        // Layers that are there once the change is made: inserted roots and changed layers.
         const ids = change.operations.flatMap((operation) =>
           operation.type === "insert_layers"
             ? operation.layers.roots
@@ -536,11 +482,6 @@ const layerItem = (frameId: string, layerId: string): CanvasSelectionItem => ({
   layerId,
 });
 
-/**
- * Undoes or redoes one entry. When a change fails part-way, every step it touched is put
- * back the other way, so the document never keeps half an undo; the entry then stays where
- * it was, to be retried. Only when that revert fails too is the entry dropped.
- */
 export async function replayCanvasHistory(
   history: CanvasHistory,
   direction: "undo" | "redo",
@@ -576,7 +517,6 @@ export async function replayCanvasHistory(
   }
 }
 
-/** Unused histories are kept this long, so switching the pane to the full layout keeps one. */
 export const CANVAS_HISTORY_GRACE_MS = 60_000;
 
 const histories = new Map<
@@ -584,7 +524,6 @@ const histories = new Map<
   { history: CanvasHistory; holders: number; drop: ReturnType<typeof setTimeout> | undefined }
 >();
 
-/** The undo history of a work, shared by every editor open on it in this window. */
 export function canvasHistoryFor(workId: string): CanvasHistory {
   let held = histories.get(workId);
   if (!held)
@@ -592,7 +531,6 @@ export function canvasHistoryFor(workId: string): CanvasHistory {
   return held.history;
 }
 
-/** Keeps a work's history while an editor shows it; it is forgotten after the last one goes. */
 export function holdCanvasHistory(workId: string): () => void {
   canvasHistoryFor(workId);
   const held = histories.get(workId)!;

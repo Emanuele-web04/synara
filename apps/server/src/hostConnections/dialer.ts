@@ -37,10 +37,7 @@ const RECENTLY_TIMED_OUT_PROBE_TTL_MS = 60_000;
 const RECENTLY_TIMED_OUT_PROBE_BUDGET_MS = 300;
 const MAX_TIMED_OUT_PROBE_CACHE_ENTRIES = 256;
 
-// Tracks candidate URLs whose /health probe timed out (e.g. a phone on cellular
-// trying a non-routable home LAN IP). Subsequent connects within 60s still probe
-// them so returning to Wi-Fi switches back to LAN immediately, but cap the probe
-// wait to 300ms instead of burning 1.5s on every reconnect.
+// Briefly remembered probe timeouts get a capped probe wait so reconnects do not burn 1.5s each
 const recentlyTimedOutProbeUrls = new Map<string, number>();
 
 function recordTimedOutProbeUrl(url: string, now = Date.now()): void {
@@ -90,7 +87,6 @@ export const controllerProtocol: WsBootstrapNegotiateInput = {
 export interface DialInput extends RemoteChannelInput {
   readonly identity: DialIdentity;
   readonly client?: WsBootstrapNegotiateInput;
-  /** Valid host-minted session credential from a recent dial; skips grant + mint RTTs when accepted. */
   readonly cachedCredential?: CachedSessionCredential | undefined;
 }
 export interface DialedSession {
@@ -221,7 +217,6 @@ function requestGrantWithSignal(
   });
 }
 
-/** Health chooses preference; the actual upgrade and TLS handshake decide reachability. */
 async function openRemoteTransport<Socket>(
   input: RemoteChannelInput,
   authenticate: (outer: WebSocket, signal: AbortSignal) => Promise<Socket>,
@@ -241,16 +236,12 @@ async function openRemoteTransport<Socket>(
   const signal = input.signal ? AbortSignal.any([input.signal, deadline]) : deadline;
   const skipGrant = options.skipGrant === true;
 
-  // Overlap the grant with route discovery. Wait for it before opening the
-  // socket because the host starts its authorization timer on connection.
+  // Overlap the grant with route discovery, but wait for it before opening the socket: the host starts its auth timer on connection.
   const firstGrantPromise = skipGrant
     ? Promise.resolve("")
     : requestGrantWithSignal(input.requestGrant, signal);
   void firstGrantPromise.catch(() => {});
 
-  // When a host advertises only one endpoint (and no custom probe was injected),
-  // there is no transport preference decision to make: skip the extra /health
-  // RTT and let the real WS upgrade + TLS handshake determine reachability.
   const singleDirectCandidate = candidates.length === 1 && !input.probe ? candidates[0] : undefined;
   let race: TransportRaceResult;
   let ordered: readonly TransportCandidate[];
@@ -288,7 +279,6 @@ async function openRemoteTransport<Socket>(
   for (let index = 0; index < ordered.length; index += 1) {
     const candidate = ordered[index]!;
     if (signal.aborted) break;
-    // Each attempt consumes its own grant. The first overlaps route discovery.
     const grant = skipGrant
       ? ""
       : await (index === 0
@@ -336,7 +326,6 @@ export function openRemoteTlsChannel(input: RemoteChannelInput) {
   );
 }
 
-/** Request/response handshake with one owned listener set and no orphan rejection on send failure. */
 export function exchangeRemoteFrame(
   socket: WebSocket,
   request: unknown,
@@ -467,8 +456,6 @@ export async function dialHost(input: DialInput): Promise<DialedSession> {
     } catch (cause) {
       socket.terminate();
       if (Schema.is(WsCompatibilityError)(cause)) throw cause;
-      // Only fall back to a fresh grant+mint when the host rejected the cached
-      // credential (for example after a key rotation or trust generation bump).
       const isAuthRejection =
         cause instanceof HostDialError && cause.detail.closeCode === HOST_SESSION_CLOSE_AUTH_FAILED;
       if (!isAuthRejection) {

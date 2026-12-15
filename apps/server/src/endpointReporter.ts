@@ -24,7 +24,6 @@ export function networkFingerprint(): string {
   );
 }
 
-/** Reports once on startup and again whenever the machine's network topology changes. */
 export function startEndpointReporter(options: EndpointReporterOptions): () => void {
   const fingerprint = options.fingerprint ?? networkFingerprint;
   let previous = fingerprint();
@@ -41,8 +40,6 @@ export function startEndpointReporter(options: EndpointReporterOptions): () => v
     }
   };
   const report = async () => {
-    // Starting the attempt consumes the retry. Only a new network change
-    // during this attempt can require a second report after it succeeds.
     phase = "reporting";
     try {
       await options.report();

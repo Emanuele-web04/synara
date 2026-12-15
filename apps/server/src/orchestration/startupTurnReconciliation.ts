@@ -1,50 +1,15 @@
-/**
- * startupTurnReconciliation - heal restart-orphaned turns at server boot.
- *
- * Provider runtimes (Codex app-server, ACP children, etc.) are purely
- * in-memory: every one of them dies with the server process. A turn only
- * leaves the "running" state when its runtime emits a terminal event, so any
- * turn that was still in flight when the process exited has no surviving runtime
- * to ever complete it. After a restart its persisted projection rows still say
- * `session.status = "running"` / `activeTurnId != null` / `latestTurn = running`,
- * and the UI shows "Working" forever (observed in the wild as multi-hour stuck
- * turns).
- *
- * `projectionPipeline.bootstrap` faithfully replays the event log into the
- * projection tables, so it restores that stale "running" state verbatim — it is
- * not its job to second-guess history. This module runs once, immediately after
- * bootstrap and before the server starts accepting client commands, and emits
- * stale pending-request failure activities, a `thread.message.assistant.complete`
- * for every assistant message the dead runtime left streaming (keeping the text
- * already persisted), plus a terminal
- * `thread.session.set { status: "interrupted", activeTurnId: null }` for each
- * orphaned thread. That reuses the normal event-sourced path: activity handlers
- * resolve dead approval/user-input requests, and the projection's session-set
- * handler closes the newest still-open turn (`finalizeTurnStateFromSessionStatus`
- * → "interrupted", with `completedAt`), so the UI clears blocked composers and
- * spinners instead of hanging.
- *
- * The runtime idle watchdog (AcpTurnIdleWatchdog) only protects turns started in
- * the *current* process; this is its restart-time counterpart for turns
- * orphaned by a process boundary the watchdog never saw. The same argument
- * applies to unresolved approval/user-input interactions, whose answer callback
- * is equally in-memory: their durable rows are settled here too, which is the
- * boot-time counterpart to the turn/session-scoped settlement in
- * `Layers/ProviderRuntimeIngestion.ts` (that one reacts to runtime events, and a
- * hard-killed process emits none).
- *
- * @module startupTurnReconciliation
- */
-import type {
-  OrchestrationCommand,
-  ModelSelection,
-  OrchestrationMessage,
-  OrchestrationPendingInteraction,
-  OrchestrationThreadActivity,
-  OrchestrationSession,
-  RuntimeMode,
-  ThreadId,
-  TurnId,
+/** Runtimes die with the server so replayed turns stay running forever; heal them after bootstrap, before accepting commands. */
+import {
+  CHECKPOINT_REVERT_FAILED_ACTIVITY_KIND,
+  type OrchestrationCommand,
+  type ModelSelection,
+  type OrchestrationMessage,
+  type OrchestrationPendingInteraction,
+  type OrchestrationThreadActivity,
+  type OrchestrationSession,
+  type RuntimeMode,
+  type ThreadId,
+  type TurnId,
 } from "@synara/contracts";
 import { CommandId, EventId } from "@synara/contracts";
 import {
@@ -55,11 +20,7 @@ import { Array as Arr, Effect, Option } from "effect";
 import type { ProjectionPendingInteraction } from "../persistence/Services/ProjectionPendingInteractions.ts";
 import { ProjectionPendingInteractionRepository } from "../persistence/Services/ProjectionPendingInteractions.ts";
 import { ProviderSessionRuntimeRepository } from "../persistence/Services/ProviderSessionRuntime.ts";
-import {
-  CHECKPOINT_REVERT_FAILED_ACTIVITY_KIND,
-  threadHasCheckpointRevertInProgress,
-  threadHasInFlightTurn,
-} from "./commandInvariants.ts";
+import { threadHasCheckpointRevertInProgress, threadHasInFlightTurn } from "./commandInvariants.ts";
 import {
   buildStalePendingRequestSettlementCommand,
   isUnsettledPendingInteraction,
@@ -73,7 +34,6 @@ import { reportReliabilityIssue } from "../reliability";
 
 const TASK_DISCOVERY_THREAD_BATCH_SIZE = 100;
 
-/** The `thread.session.set` variant of the internal orchestration command union. */
 type ThreadSessionSetCommand = Extract<
   OrchestrationCommand,
   { readonly type: "thread.session.set" }
@@ -87,13 +47,11 @@ type RestartReconciliationCommand =
   | ThreadActivityAppendCommand
   | AssistantMessageCompleteCommand;
 
-/** The durable interaction fields the planner needs; a full row is fine. */
 export type ReconcilablePendingInteraction = Pick<
   ProjectionPendingInteraction,
   "threadId" | "interactionKind" | "requestId" | "status"
 >;
 
-/** Minimal persisted thread shape the planner inspects (a superset is fine). */
 export interface ReconcilableThread {
   readonly id: ThreadId;
   readonly runtimeMode: RuntimeMode;
@@ -117,46 +75,16 @@ export interface ReconcilableThread {
     | undefined;
 }
 
-/**
- * True when a thread's persisted state implies a turn that only a now-dead
- * in-process runtime could ever advance. A clean session (idle/ready/interrupted/
- * stopped/error with no active turn and no open turn) is left untouched.
- */
 function needsRestartReconciliation(thread: ReconcilableThread): boolean {
   return threadHasInFlightTurn(thread) || hasDanglingActiveTurn(thread);
 }
 
-/**
- * A session that already reports a terminal status while still naming an active
- * turn is invisible to `threadHasInFlightTurn` (its turn has been settled), but
- * the dangling `activeTurnId` keeps every "is this thread busy?" check true, so
- * the composer stays blocked and Stop stays armed with nothing to stop.
- */
+/** A terminal session still naming an active turn keeps the composer blocked and Stop armed with nothing to stop. */
 function hasDanglingActiveTurn(thread: ReconcilableThread): boolean {
   return thread.session?.activeTurnId != null && !threadHasInFlightTurn(thread);
 }
 
-/**
- * Plans one settlement per unanswerable human request on a thread.
- *
- * Two sources, deliberately unioned:
- *
- *  - The thread's timeline activities, which is what the UI's own pending-request
- *    derivation reads.
- *  - The durable `projection_pending_interactions` rows, which are the
- *    settlement authority behind `pendingApprovalCount` /
- *    `pendingUserInputCount`. A row can outlive its timeline evidence: an
- *    answer attempt against a dead runtime already appended a
- *    `respond.failed` activity (so the timeline derivation considers the
- *    request closed) while leaving the row `retryable`, and the thread-detail
- *    activity window is bounded, so an old request can fall out of it entirely.
- *    Either way the row kept the question card up with nothing able to answer
- *    it.
- *
- * Timeline-derived commands win on collision: they carry no lifecycle
- * generation, so they close every open instance of the request id rather than
- * just the row's generation.
- */
+/** Union timeline activities and durable rows, since a row can outlive its timeline evidence; timeline commands win on collision. */
 function planStalePendingRequestCommands(input: {
   readonly thread: ReconcilableThread;
   readonly pendingInteractions: ReadonlyArray<ReconcilablePendingInteraction>;
@@ -165,10 +93,7 @@ function planStalePendingRequestCommands(input: {
   const commands: ThreadActivityAppendCommand[] = [];
   if (input.thread.pendingInteractions !== undefined) {
     for (const interaction of input.thread.pendingInteractions) {
-      // A process restart loses every live provider callback. Pending,
-      // responding, and previously retryable rows are therefore no longer
-      // answerable. Legacy uncertain rows also need durable terminal settlement,
-      // even if a stale failure already removed them from the activity summary.
+      // A restart loses every live callback, so pending, responding, retryable and legacy uncertain rows are all unanswerable.
       if (!isUnsettledPendingInteraction(interaction)) {
         continue;
       }
@@ -250,13 +175,7 @@ function planStaleCheckpointRevertCommand(input: {
   };
 }
 
-/**
- * Finalizes assistant messages a dead runtime left mid-stream. Only live
- * ingestion ever dispatches `thread.message.assistant.complete`, so without this
- * the orphaned turn's partial answer stays `streaming` forever: it never folds
- * into the settled turn, cannot be copied, and is skipped by search. The decider
- * re-reads the persisted row, so the text already streamed is kept as is.
- */
+/** Only live ingestion completes assistant messages, so an orphaned partial answer would stay streaming forever; persisted text is kept. */
 function planStreamingMessageFinalizeCommands(input: {
   readonly thread: ReconcilableThread;
   readonly now: string;
@@ -275,7 +194,6 @@ function planStreamingMessageFinalizeCommands(input: {
     }));
 }
 
-/** A provider task a dead runtime left open, retired with a "stopped" end. */
 export interface RestartOrphanedTask {
   readonly taskId: string;
   readonly toolUseId?: string;
@@ -286,8 +204,6 @@ export interface RestartOrphanedTask {
 interface OpenTask {
   startedAt: string;
   turnId: TurnId | null;
-  // Present only while the task's own start is still open, so a re-listed
-  // task that already ended cannot rewrite its launching call's outcome.
   toolUseId?: string;
   workflowTaskId?: string;
 }
@@ -342,14 +258,7 @@ function mergeActivitiesWithFullTaskHistory(
   return [...detailActivities, ...missing].toSorted(compareReconcilableActivities);
 }
 
-/**
- * Tasks still open in a thread's activity log that started before this process:
- * provider runtimes live in-process, so none of them can still be running, and
- * without an end the UI keeps counting them as running agents or background
- * work. Mirrors the client's notion of outstanding work: a start, a
- * "moved to background" patch or notice opens a task; a completion or a
- * terminal/paused status patch closes it.
- */
+/** Runtimes live in-process, so tasks started before this process cannot still run; mirrors the client's open and close rules. */
 export function findRestartOrphanedTasks(
   activities: NonNullable<ReconcilableThread["activities"]>,
   startedBefore: string,
@@ -420,11 +329,7 @@ function planOrphanedTaskCommands(input: {
   readonly now: string;
 }): ReadonlyArray<ThreadActivityAppendCommand> {
   const activities = input.thread.activities ?? [];
-  // Server and clients order a thread's activities by sequence alone. The
-  // orchestration counter a plain append would get is unrelated to the provider
-  // journal sequence the task's start carries, and can be lower, which would
-  // order the end before its start and reopen the task. Continue the thread's
-  // provider sequence instead.
+  // An orchestration counter can be lower than the start's provider sequence and reopen the task; continue the provider sequence.
   let lastProviderSequence: number | undefined;
   for (const activity of activities) {
     if (activity.sequence === undefined || activity.sequenceSource === "orchestration") continue;
@@ -444,8 +349,6 @@ function planOrphanedTaskCommands(input: {
         payload: {
           taskId: task.taskId,
           status: "stopped",
-          // A dead local runtime is retired now; Devin session/load can later
-          // confirm native outcomes while preserving the original task owner.
           ...((input.thread.session?.providerName ?? input.thread.modelSelection?.provider) ===
           "devin"
             ? { awaitingProviderConfirmation: true }
@@ -490,21 +393,10 @@ function buildStalePendingRequestCommand(input: {
   });
 }
 
-/**
- * Pure planner: maps persisted threads to stale-request resolution commands,
- * streaming-message finalization, and terminal `thread.session.set` commands.
- * Extracted from the effectful runner so the reliability-critical selection
- * logic is unit-testable without a database, clock, or engine.
- *
- * `now` is threaded in (rather than read from a clock) so the same inputs always
- * produce the same commands — including a deterministic, per-startup `commandId`
- * that lets the engine's receipt dedup treat a re-run as a no-op.
- */
 export function planRestartTurnReconciliation(input: {
   readonly threads: ReadonlyArray<ReconcilableThread>;
   readonly pendingInteractions?: ReadonlyArray<ReconcilablePendingInteraction>;
   readonly now: string;
-  /** When this process started: tasks opened before it are retired as stopped. */
   readonly retireTasksStartedBefore?: string;
 }): ReadonlyArray<RestartReconciliationCommand> {
   const pendingInteractions = input.pendingInteractions ?? [];
@@ -545,8 +437,6 @@ export function planRestartTurnReconciliation(input: {
     }
     commands.push(...planStreamingMessageFinalizeCommands({ thread, now: input.now }));
     if (!hasInFlightTurn) {
-      // Preserve the terminal status (and its banner) - only the stale active
-      // turn pointer is wrong here.
       commands.push({
         type: "thread.session.set",
         commandId: CommandId.makeUnsafe(`restart-reconcile-active-turn:${thread.id}:${input.now}`),
@@ -572,11 +462,8 @@ export function planRestartTurnReconciliation(input: {
         threadId: thread.id,
         status: "interrupted",
         providerName: thread.session?.providerName ?? null,
-        // Prefer the session's own mode; fall back to the thread default when the
-        // thread never had a materialized session row.
         runtimeMode: thread.session?.runtimeMode ?? thread.runtimeMode,
         activeTurnId: null,
-        // "interrupted" is a clean stop, not an error: no lastError banner.
         lastError: null,
         updatedAt: input.now,
       },
@@ -586,24 +473,7 @@ export function planRestartTurnReconciliation(input: {
   return commands;
 }
 
-/**
- * Reconcile restart-orphaned turns once at boot.
- *
- * Reads the engine's in-memory command read model (post-bootstrap projection
- * state, kept current as commands commit), hydrates only stuck thread details to
- * discover stale human requests, and dispatches the resulting cleanup commands.
- * Every failure mode is contained and logged: a failed thread-detail read or a
- * failed individual dispatch must never block the server from coming up.
- *
- * Deliberately not a second `getCommandReadModel()` load. That query costs ~150ms
- * on a large database and this runs on the blocking startup path, after the
- * orchestration reactor has already started — so re-reading it would be both
- * slower and staler than the model the engine is already maintaining.
- *
- * The command reactor can already have replayed a pending send by this point.
- * Inspect and settle each candidate under its provider admission lease so
- * previous-process work cannot be confused with a runtime started during boot.
- */
+/** Failures are contained so startup never blocks; reuse the engine's model since getCommandReadModel costs about 150ms on this path. */
 export const reconcileRestartStuckTurns: Effect.Effect<
   void,
   never,
@@ -634,8 +504,6 @@ export const reconcileRestartStuckTurns: Effect.Effect<
     ),
   );
   const unsettledByThread = new Map(Object.entries(Arr.groupBy(unsettled, (row) => row.threadId)));
-  // A runtime row the previous process never marked stopped belongs to a
-  // runtime that died with it (a clean shutdown stops every runtime first).
   const runtimeRows = yield* ProviderSessionRuntimeRepository;
   const deadRuntimeThreadIds = new Set(
     (yield* runtimeRows.list({ excludeStopped: true }).pipe(
@@ -650,11 +518,7 @@ export const reconcileRestartStuckTurns: Effect.Effect<
       .map((row) => row.threadId),
   );
   const now = new Date().toISOString();
-  // Work started by this process is live; everything opened before it is not.
   const processStartedAt = new Date(Date.now() - process.uptime() * 1000).toISOString();
-  // `engine.getReadModel()` only carries checkpoint-revert activities, so
-  // scan task-lifecycle rows across live threads via the indexed query to find
-  // background or agent tasks left open by a prior process or clean stop.
   const readTaskLifecycleActivities = (threadIds: ReadonlyArray<ThreadId>, mode?: "discovery") =>
     snapshotQuery.listTaskLifecycleActivitiesByThreads(threadIds, mode).pipe(
       Effect.catchCause((cause) =>
@@ -665,8 +529,6 @@ export const reconcileRestartStuckTurns: Effect.Effect<
       ),
     );
   const threadsNeedingRestartCleanup: Array<(typeof readModel.threads)[number]> = [];
-  // Limit the startup scan to one batch of thread histories in memory. The
-  // later read under the lease still includes progress rows for sequence allocation.
   for (const threads of Arr.chunksOf(readModel.threads, TASK_DISCOVERY_THREAD_BATCH_SIZE)) {
     const taskActivitiesByThread = new Map(
       Object.entries(
@@ -687,8 +549,6 @@ export const reconcileRestartStuckTurns: Effect.Effect<
         thread.hasPendingUserInput ||
         unsettledByThread.has(thread.id) ||
         deadRuntimeThreadIds.has(thread.id) ||
-        // Native children share their root runtime and have no runtime row of
-        // their own. Hydrate their pinned task state before trusting the capped tail.
         (thread.parentThreadId != null && deadRuntimeThreadIds.has(thread.parentThreadId)) ||
         findRestartOrphanedTasks(
           taskActivitiesByThread.get(thread.id) ?? thread.activities ?? [],
@@ -712,10 +572,7 @@ export const reconcileRestartStuckTurns: Effect.Effect<
           Effect.gen(function* () {
             const pendingInteractions = unsettledByThread.get(thread.id);
             const fallback = pendingInteractions ? { ...thread, pendingInteractions } : thread;
-            // The common path reads all task transitions under the lease in the
-            // same transaction as the session, messages and pending interactions.
-            // If that read fails, retain the previous independent recovery reads:
-            // a malformed old task must not strand a streaming message or callback.
+            // Normally one lease-held read; if it fails, fall back to independent reads so a malformed old task cannot strand a message or callback.
             const restart = yield* snapshotQuery.getThreadRestartContextById(thread.id).pipe(
               Effect.catchCause((cause) =>
                 Effect.logWarning("retrying restart reconciliation with thread detail", {

@@ -1,16 +1,3 @@
-// FILE: ProductAnalyticsAnnouncement.tsx
-// Purpose: One-time startup sheet telling Stable desktop users that product analytics is
-//          on, what it shares and never shares, with a shortcut to Settings › Privacy.
-// Layer: Root web overlay
-// Exports: ProductAnalyticsAnnouncement, PRODUCT_ANALYTICS_ANNOUNCEMENT_STORAGE_KEY
-//
-// Shown only while this installation is actually sharing. An installation first seen with
-// sharing off is acknowledged silently: that user already chose in Settings, and turning
-// sharing back on there must not pop this sheet over the page. Remote also sends technical
-// diagnostics under the same switch and uses its own disclosure. The sheet waits for
-// first-run onboarding and for the team sharing consent, which opens outside
-// the announcement slot; then it takes the shared slot.
-
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Schema } from "effect";
@@ -31,10 +18,6 @@ import { cn } from "~/lib/utils";
 import { AnnouncementSheet } from "./AnnouncementSheet";
 import { AnnouncementBackdrop, DEVICE_SHADOW_CLASS_NAME } from "./AnnouncementBackdrop";
 
-/**
- * True once nothing outside the announcement slot can still claim the screen: the
- * account has loaded and, when signed in, no team sharing consent is owed.
- */
 function useClearOfOutsideDialogs(wanted: boolean): boolean {
   const account = useAccount();
   const signedIn = account.status?.state === "signed-in";
@@ -44,7 +27,6 @@ function useClearOfOutsideDialogs(wanted: boolean): boolean {
   });
   if (!wanted || account.statusQuery.isPending) return false;
   if (!signedIn) return true;
-  // The consent dialog uses cached enrollment even when a refetch fails.
   return enrollment.data === undefined ? enrollment.isError : !enrollment.data;
 }
 
@@ -146,7 +128,6 @@ function NoticeGroup({
   );
 }
 
-/** Settings › Privacy in miniature over the launch sheets' orange backdrop: sharing on. */
 function ProductAnalyticsAnnouncementHero() {
   return (
     <div className="absolute inset-0 select-none">

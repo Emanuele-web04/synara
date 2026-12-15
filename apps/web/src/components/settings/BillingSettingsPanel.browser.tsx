@@ -18,8 +18,6 @@ const fixture = vi.hoisted(() => ({
   navigate: vi.fn(),
 }));
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => fixture.navigate }));
-// The projection the real hook derives from the status read, so a panel that
-// asks "was this a sign-out?" sees the same answer here as in the app.
 vi.mock("~/hooks/useAccount", () => ({
   useAccount: () => ({
     status: fixture.status,
@@ -73,7 +71,6 @@ function signedIn(id = "user_a"): AccountStatus {
     },
   };
 }
-/** Each plan card opens its own checkout. */
 async function choosePlan(interval: "monthly" | "yearly") {
   await page.getByRole("button", { name: `Choose ${interval}`, exact: true }).click();
 }
@@ -106,8 +103,6 @@ describe("Synara Alto settings", () => {
   });
 
   it("waits for the account read instead of offering a sign-in", async () => {
-    // Launch, wake and network blips leave the read unanswered. A live session
-    // must not be shown as a lost one, and no sign-in prompt may appear.
     fixture.status = null;
     await render(panel(new QueryClient()));
     await expect.element(page.getByText("Checking your account…")).toBeVisible();

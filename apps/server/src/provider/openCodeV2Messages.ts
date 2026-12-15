@@ -83,9 +83,7 @@ const emptyTokens = (): TokenUsageInfo => ({
 });
 const errorMessage = (error: SessionStructuredError) => error.message;
 const partId = (messageID: string, ordinal: number) => `${messageID}:part:${ordinal}`;
-// V2 numbers text and reasoning blocks separately (both start at 0), while its
-// stored content interleaves them with tools. Keying by kind and ordinal keeps
-// live events and recovered snapshots on the same part ID.
+// V2 numbers text and reasoning blocks separately; key by kind and ordinal so live events and recovered snapshots share part IDs.
 const blockPartId = (messageID: string, type: "text" | "reasoning", ordinal: number) =>
   `${messageID}:${type}:${ordinal}`;
 type AssistantBlock = SessionMessageAssistant["content"][number];
@@ -262,14 +260,11 @@ export function openCodeV2Message(
   };
 }
 
-/** State is subscription-owned and bounded; snapshots use identical item IDs after reconnect. */
 export function createOpenCodeV2EventMapper(
   directory: string,
   resolveForm: (id: string) => FormInfo | undefined = () => undefined,
 ) {
   const messages = new Map<string, SessionMessageAssistant>();
-  // A mapper created after a reconnect may first see a message's later blocks,
-  // so keep each block's native ordinal instead of inferring it from position.
   const blockOrdinals = new WeakMap<AssistantBlock, number>();
   const outcomes = new Map<string, OpenCodeExecutionEvent>();
   const shellExits = new Map<string, OpenCodeShellExitEvent>();
@@ -294,7 +289,6 @@ export function createOpenCodeV2EventMapper(
   function completedShell(part: Part): OpenCodeShellExitEvent[] {
     const shell = part.type === "tool" ? detectOpenCodeBackgroundShell(part) : null;
     const outcome = shell ? shellExits.get(shell.taskId) : undefined;
-    // A fast command can exit before the tool result announces its background hand-off.
     return outcome ? [outcome] : [];
   }
   function rememberOutcome(event: OpenCodeExecutionEvent) {
@@ -312,8 +306,6 @@ export function createOpenCodeV2EventMapper(
       return [];
     const childID = part.state.metadata.sessionID;
     const outcome = typeof childID === "string" ? outcomes.get(childID) : undefined;
-    // A child can finish before its parent publishes the background tool result.
-    // Replay that terminal only after the adapter has registered the task.
     return outcome ? [outcome] : [];
   }
   function remember(message: SessionMessageAssistant) {
@@ -419,7 +411,6 @@ export function createOpenCodeV2EventMapper(
       case "session.inbox.enqueued": {
         const item = event.data.item;
         if (item.type === "user") {
-          // A new prompt admits work before execution, including subagent follow-ups.
           return [
             {
               id: event.id,
@@ -546,8 +537,6 @@ export function createOpenCodeV2EventMapper(
           remember(message);
         }
         const type = event.type.startsWith("session.reasoning.") ? "reasoning" : "text";
-        // Like the V2 server, append a block when it starts so it keeps its
-        // place between tools; later events update that same block.
         const index = message.content.findIndex(
           (block) => block.type === type && blockOrdinals.get(block) === ordinal,
         );
@@ -561,8 +550,6 @@ export function createOpenCodeV2EventMapper(
         blockOrdinals.set(block, ordinal);
         if (index === -1) message.content.push(block);
         else message.content[index] = block;
-        // Emit only the changed part; replaying every earlier tool on each token
-        // turns long responses into quadratic work.
         return [
           {
             id: event.id,

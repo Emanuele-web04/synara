@@ -1,8 +1,3 @@
-// FILE: useEffortWheelStep.browser.tsx
-// Purpose: Wheel capture, pass-through and accumulation of the shared effort wheel hook.
-// Layer: Web browser tests
-// Depends on: useEffortWheelStep and a real React/browser runtime.
-
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
@@ -24,7 +19,6 @@ function WheelTarget(props: {
   );
 }
 
-// Returns whether the hook cancelled the event, i.e. kept the page from scrolling.
 function wheelOver(testId: string, init: WheelEventInit): boolean {
   const event = new WheelEvent("wheel", { bubbles: true, cancelable: true, ...init });
   page.getByTestId(testId).element().dispatchEvent(event);

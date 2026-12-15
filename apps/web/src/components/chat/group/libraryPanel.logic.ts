@@ -1,8 +1,3 @@
-// FILE: libraryPanel.logic.ts
-// Purpose: Pure helpers for the group Library panel — sort/filter/flatten of the
-//          per-directory entry listing the `projectAgent.library.*` RPCs return.
-// Layer: Chat UI logic (framework-free)
-
 import type { LibraryEntry } from "@synara/contracts";
 
 import { getFileIconName } from "~/file-icons";
@@ -24,8 +19,6 @@ export interface LibraryRow {
   readonly depth: number;
 }
 
-// Buckets are derived from the shared file-icon table so the Type filter stays
-// consistent with the icons rows already render.
 const DOCUMENT_ICON_NAMES = new Set([
   "file-pdf",
   "page-text",
@@ -61,8 +54,6 @@ export function libraryEntryTypeBucket(
   return "other";
 }
 
-// Name/directory-first compare, mirroring the server listing order so an
-// untouched column keeps directories above files.
 export function compareLibraryEntries(
   a: LibraryEntry,
   b: LibraryEntry,
@@ -102,7 +93,6 @@ export function entryMatchesLibraryFilters(
   return true;
 }
 
-// Click-to-sort: same key flips direction, a new key starts ascending.
 export function nextLibrarySort(current: LibrarySortState, key: LibrarySortKey): LibrarySortState {
   if (current.key !== key) return { key, direction: "asc" };
   return { key, direction: current.direction === "asc" ? "desc" : "asc" };
@@ -121,7 +111,6 @@ export function toggleLibraryDirectory(
   return next;
 }
 
-// Directory contents keyed by directory relative path ("" is the root).
 export type LibraryEntriesByDirectory = ReadonlyMap<string, readonly LibraryEntry[]>;
 
 function flattenInto(
@@ -142,16 +131,11 @@ function flattenInto(
   const filtering = input.typeFilter !== "all";
   for (const entry of sortLibraryEntries(entries, input.sort)) {
     if (entry.kind === "directory") {
-      // Descend into a directory when it is expanded, or when a search/type
-      // filter is active so matching (loaded) descendants still surface.
       const descend = searching || filtering || input.expandedDirectories.has(entry.relativePath);
       const childRows: LibraryRow[] = [];
       if (descend) {
         flattenInto(childRows, entry.relativePath, depth + 1, input);
       }
-      // Under a type filter a directory is only a container: show it iff it
-      // yields visible children. While searching, also keep directories whose
-      // own name matches the query.
       const visible = filtering
         ? childRows.length > 0
         : searching
@@ -169,9 +153,6 @@ function flattenInto(
   }
 }
 
-// Flatten the loaded tree into display order. A non-empty query searches every
-// directory already loaded (expansion state is ignored while searching — the
-// server lists per-directory, so unloaded folders are out of scope).
 export function flattenLibraryRows(input: {
   readonly entriesByDir: LibraryEntriesByDirectory;
   readonly expandedDirectories: ReadonlySet<string>;
@@ -184,5 +165,4 @@ export function flattenLibraryRows(input: {
   return rows;
 }
 
-// The seeded folder is expanded by default so first-open shows the structure.
 export const DEFAULT_EXPANDED_DIRECTORIES: ReadonlySet<string> = new Set(["Artifacts"]);

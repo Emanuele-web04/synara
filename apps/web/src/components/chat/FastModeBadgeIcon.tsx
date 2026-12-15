@@ -3,9 +3,6 @@ import { FastModeIcon, FastModeOutlineIcon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
 import { useTranslation } from "~/i18n";
 
-// The fast-mode bolt every read-only model summary shows. A notice means fast mode
-// was requested but is not serving, so the bolt turns into a muted outline that
-// carries the reason.
 export function FastModeBadgeIcon(props: {
   notice?: FastModeNotice | null | undefined;
   className?: string | undefined;

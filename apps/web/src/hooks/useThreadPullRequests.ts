@@ -1,10 +1,3 @@
-// FILE: useThreadPullRequests.ts
-// Purpose: Shared PR-badge source for thread rows (sidebar tree, activity view, kanban
-//          cards). Polls live git status per checkout plus the stored PR reference per
-//          thread, then resolves which PR each thread row should surface.
-// Layer: UI state hook (resolution rules live in Sidebar.logic.ts)
-// Exports: useThreadPullRequests, resolveThreadPullRequestFallback, toThreadPullRequest
-
 import type {
   GitStatusResult,
   OrchestrationThreadPullRequest,
@@ -32,11 +25,7 @@ export type ThreadPullRequestSource = Pick<
   "id" | "projectId" | "branch" | "envMode" | "worktreePath" | "lastKnownPr" | "pullRequests"
 >;
 
-/**
- * A PR the user, the agent, or the app's create/checkout flows linked to the thread is the
- * thread's PR regardless of which branch the checkout is on, so branch validation (which
- * guards branch-discovered PRs against a moved checkout) must not hide it.
- */
+/** A linked PR is the thread's PR regardless of checkout branch, so branch validation for branch-discovered PRs must not hide it. */
 function hasExplicitCurrentPullRequest(
   links: ReadonlyArray<OrchestrationThreadPullRequestLink> | null | undefined,
 ): boolean {
@@ -45,12 +34,9 @@ function hasExplicitCurrentPullRequest(
 }
 
 const THREAD_PR_STALE_TIME_MS = 30_000;
-// Every visible row costs one GitHub API call per tick, so badges poll at the relaxed git-status
-// cadence. Local pushes, merges, and turn activity still refresh them through git invalidation.
+// Every visible row costs one GitHub API call per tick, so badges poll at the relaxed git-status cadence.
 const THREAD_PR_REFETCH_INTERVAL_MS = 300_000;
 
-// Also accepts persisted `lastKnownPr` entries, whose draft/mergeability/diff fields are
-// optional because older rows predate them.
 export function toThreadPullRequest(
   pr:
     | NonNullable<ThreadPullRequest>
@@ -83,12 +69,6 @@ export function toThreadPullRequest(
   };
 }
 
-/**
- * Resolution for a thread row without live git-status coverage: rows revealed before the
- * shared hook picks them up (activity paging reveals a row a paint earlier) or rendered
- * where no checkout is resolvable. Runs the same persisted-PR validation as the live
- * path, so a stale "open" badge the resolver already ruled out cannot reappear here.
- */
 export function resolveThreadPullRequestFallback(input: {
   readonly branch: string | null;
   readonly hasDedicatedWorktree: boolean;
@@ -108,21 +88,9 @@ export function resolveThreadPullRequestFallback(input: {
   });
 }
 
-/**
- * Resolves the PR badge for each given thread. Callers pass only the rows they render:
- * every distinct thread-owned worktree gets a polled git-status query and every stored PR
- * reference a polled lookup. Shared local checkouts intentionally use only the durable thread PR:
- * their live branch may belong to another concurrent thread.
- */
 export function useThreadPullRequests(input: {
   readonly threads: readonly ThreadPullRequestSource[];
   readonly projectCwdById: ReadonlyMap<ProjectId, string>;
-  /**
-   * When true, a thread only enters the map once its live git-status query has
-   * resolved — no persisted `lastKnownPr` fallback. For claims that must be
-   * live-confirmed (e.g. the needs-review filter); badge rendering keeps the
-   * default persisted fallback.
-   */
   readonly requireLiveStatus?: boolean;
 }): ReadonlyMap<ThreadId, ThreadPullRequest> {
   const { threads, projectCwdById, requireLiveStatus } = input;
@@ -187,8 +155,6 @@ export function useThreadPullRequests(input: {
     for (let index = 0; index < threadGitStatusCwds.length; index += 1) {
       const cwd = threadGitStatusCwds[index];
       if (!cwd) continue;
-      // Keep the last successful snapshot during a failed background refetch. React Query
-      // retains that data, and it is still a better branch authority than stale thread metadata.
       const status = threadGitStatusQueries[index]?.data;
       if (status) {
         statusByCwd.set(cwd, status);
@@ -217,9 +183,6 @@ export function useThreadPullRequests(input: {
       if (requireLiveStatus && status === undefined) {
         continue;
       }
-      // requireLiveStatus also narrows the persisted channel to PRs the
-      // resolve-query actually re-fetched — a raw lastKnownPr is not live
-      // confirmation either.
       const persistedPr = requireLiveStatus
         ? (liveResolvedStoredPrByThreadId.get(target.threadId) ?? null)
         : (storedPrByThreadId.get(target.threadId) ??

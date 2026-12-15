@@ -1,5 +1,3 @@
-// A draft prewarm is derived from server state alone; the client only names the
-// project, the model and the runtime mode.
 import {
   DEFAULT_SERVER_SETTINGS,
   ProjectId,

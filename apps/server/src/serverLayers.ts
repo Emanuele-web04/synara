@@ -113,19 +113,11 @@ export function makeServerRuntimeServicesLayer(
   const agentGatewayCredentialsLayer =
     options.agentGatewayCredentialsLayer ?? AgentGatewayCredentialsWithSecretsLive;
 
-  // Build the runtime graph in flat dependency tiers instead of nesting repeated
-  // Layer.provideMerge chains per service. Effect memoizes every layer by reference,
-  // so shared services (ServerSettings, Terminal, DeviceService, ComputerService,
-  // TodoService, GitHubInboxService, AgentGatewayCredentials) remain singletons while
-  // avoiding redundant DAG traversal and ServiceMap merges during Layer.build.
-
-  // Tier 1: Foundation services and leaf repositories (depend only on NodeServices / external inputs).
   const tier1 = Layer.mergeAll(
     ServerSettingsLive,
     agentGatewayCredentialsLayer,
     GitCoreLive,
     GitLayerLive,
-    // GitHubInboxService lists GitLab issues through glab.
     GitLabCliLive,
     TextGenerationLayerLive,
     TerminalLayerLive,
@@ -172,7 +164,6 @@ export function makeServerRuntimeServicesLayer(
     ThreadDiagnosticsQueryLive,
   ).pipe(Layer.provideMerge(NodeServices.layer));
 
-  // Tier 2: Services depending on Tier 1.
   const tier2 = Layer.mergeAll(
     ProviderHealthLive,
     CheckpointStoreLive,
@@ -190,12 +181,10 @@ export function makeServerRuntimeServicesLayer(
     GitHubInboxServiceLive,
     PullRequestAutoFixServiceLive,
     ComposerPredictionServiceLive,
-    // Inbox chat recaps (Beta): listens for finished turns; inert on Stable.
     ChatRecapServiceLive,
     AutomationServiceLive,
   ).pipe(Layer.provideMerge(tier1));
 
-  // Tier 3: Services depending on Tier 2 (CheckpointStore, SessionCredential, Automation, GitHubInbox, ExternalMcpService).
   const tier3 = Layer.mergeAll(
     CheckpointDiffQueryLive,
     CheckpointReactorLive,
@@ -208,10 +197,8 @@ export function makeServerRuntimeServicesLayer(
     AutomationRunReactorLive,
   ).pipe(Layer.provideMerge(tier2));
 
-  // SynMate shares the initialized Hub and pull request services with the runtime.
   const tier3WithMates = MateServiceLive.pipe(Layer.provideMerge(tier3));
 
-  // Tier 4: Services depending on Tier 3 (AuthControlPlane, ProfileStatsArchive, ProjectAgentService).
   const tier4 = Layer.mergeAll(
     ServerAuthLive,
     ThreadDeletionReactorLive,
@@ -219,12 +206,9 @@ export function makeServerRuntimeServicesLayer(
     ProjectAgentReactorLive,
     MateReactorLive,
     AgentGatewayLive,
-    // Watch gates read pull requests (tier 3).
     AutomationWatchGatesLive,
   ).pipe(Layer.provideMerge(tier3WithMates));
 
-  // Tier 5: Top-level orchestration reactors depending on ProviderCommandReactor & ProviderRuntimeIngestion.
-  // The automation scheduler hands each due pass the watch gate checker (tier 4).
   return Layer.mergeAll(
     OrchestrationReactorLive,
     UsageLimitRecoveryReactorLive,
@@ -232,19 +216,13 @@ export function makeServerRuntimeServicesLayer(
   ).pipe(Layer.provideMerge(tier4));
 }
 
-/**
- * Compose the two top-level server graphs around one credential layer. Provider
- * adapters issue tokens from this registry and the HTTP gateway verifies those
- * same tokens, so constructing them independently would break scoped MCP.
- */
+/** Provider adapters issue tokens from this registry and the HTTP gateway verifies them, so both graphs share one credential layer. */
 export function makeServerApplicationLayers() {
   const agentGatewayCredentialsLayer = AgentGatewayCredentialsWithSecretsLive;
   const runtimeServicesLayer = makeServerRuntimeServicesLayer({
     agentGatewayCredentialsLayer,
   });
-  // Provider start/discovery gates must observe the same settings instance as
-  // the RPC layer. Reusing this layer in the final graph lets Effect memoize a
-  // single ServerSettings service instead of capturing private defaults.
+  // Provider gates must see the same ServerSettings instance as the RPC layer; reusing this layer lets Effect memoize one service.
   const providerLayer = makeServerProviderLayer({ agentGatewayCredentialsLayer }).pipe(
     Layer.provideMerge(ServerSettingsLive),
   );

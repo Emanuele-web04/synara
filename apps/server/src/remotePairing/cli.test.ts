@@ -153,7 +153,6 @@ describe("runRemotePairingCode", () => {
       rootNeedsRepair: false,
     }) as RemoteAccessResult;
 
-  /** Answers `create-code` with the code above and each `list` with the next state. */
   const scriptedHost = (...states: RemoteAccessResult[]) => {
     const operations: string[] = [];
     const request = async (input: RemoteAccessRequest): Promise<RemoteAccessResult> => {

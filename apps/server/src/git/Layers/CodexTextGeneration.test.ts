@@ -183,21 +183,11 @@ type FakeCodexOptions = {
   forbiddenChildEnvKeys?: ReadonlyArray<string>;
   holdPipesAfterRootExit?: boolean;
   closePipesAfterRootExit?: boolean;
-  /** Mimic Codex 0.177+: refuse any `--config` key outside this list, naming it the same way. */
   strictConfigKeys?: ReadonlyArray<string>;
-  /** Appends one line per `codex exec` launch. */
   launchLogPath?: string;
-  /**
-   * How the fake reads `[agents]` in `--config` and config.toml. `roles`
-   * mimics Codex before 0.145, which maps every entry to a role table and
-   * refuses to load anything else; `settings` mimics 0.177 and requires
-   * `agents.enabled = false` in both channels to turn off subagent tools.
-   */
   agentsConfig?: "roles" | "settings";
 };
 
-// Collects every `agents.<name>` entry from both config channels, the way
-// Codex merges them, then applies the selected `[agents]` schema.
 const FAKE_CODEX_AGENTS_CONFIG_CHECK = String.raw`
 const fs = require("node:fs");
 const [schema, overrides, configPath] = process.argv.slice(2);
@@ -476,7 +466,6 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexOptions) {
         'if [ -n "$output_path" ]; then',
         '  node -e \'const fs=require("node:fs"); const value=process.argv[2] ?? ""; fs.writeFileSync(process.argv[1], Buffer.from(value, "base64"));\' "$output_path" "${SYNARA_FAKE_CODEX_OUTPUT_B64:-e30=}"',
         "fi",
-        // Keep descendants alive through SIGTERM to exercise process-group escalation.
         'if [ "$SYNARA_FAKE_CODEX_HOLD_PIPES_AFTER_ROOT_EXIT" = "1" ]; then',
         '  node -e \'const fs=require("node:fs"),{spawn}=require("node:child_process"); const [pid,ready]=process.argv.slice(1); const source=`const fs=require("node:fs"); const [ready]=process.argv.slice(1); process.on("SIGHUP",()=>{}); process.on("SIGTERM",()=>{}); fs.writeFileSync(ready,"ready"); setInterval(()=>{},1000);`; const child=spawn(process.execPath,["-e",source,ready],{stdio:["ignore",1,2]}); fs.writeFileSync(pid,String(child.pid)); const wait=new Int32Array(new SharedArrayBuffer(4)); const deadline=Date.now()+2000; while(!fs.existsSync(ready)&&Date.now()<deadline) Atomics.wait(wait,0,0,10); if(!fs.existsSync(ready)){child.kill("SIGKILL");process.exit(3)} child.unref();\' "$SYNARA_FAKE_CODEX_PID_MARKER" "$SYNARA_FAKE_CODEX_READY_MARKER" || exit 27',
         "fi",
@@ -498,8 +487,6 @@ function withFakeCodexEnv<A, E, R>(input: FakeCodexOptions, effect: Effect.Effec
     const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "synara-codex-text-" });
     const binDir = yield* makeFakeCodexBinary(tempDir, input);
 
-    // The executable embeds its fixture. Isolate both homes so real account
-    // state cannot affect the fake CLI or its version probe.
     return yield* Effect.acquireUseRelease(
       acquireCodexEnvLock(),
       () =>
@@ -982,7 +969,6 @@ it.layer(CodexTextGenerationTestLayer)("CodexTextGenerationLive", (it) => {
         requireAzureProviderRouting: true,
         requireNoUserExtensions: true,
         requireToolIsolation: true,
-        // Codex 0.105 reads every `[agents]` entry as a role.
         agentsConfig: "roles",
         requireSecureIsolation: true,
         forbiddenCwd: process.cwd(),
@@ -1925,9 +1911,6 @@ for (const [diagnostic, denyTermination, longCleanup] of [
   );
 }
 
-// Every `--config` key Codex 0.177.1 accepted when checked against the real binary
-// (see CodexTextGeneration.live.test.ts). A key Synara starts sending must be checked
-// against the CLI and added here, or written to config.toml only.
 const CODEX_0_177_ACCEPTED_CONFIG_KEYS = [
   "approval_policy",
   "sandbox_mode",
@@ -1980,7 +1963,6 @@ const CODEX_0_177_ACCEPTED_CONFIG_KEYS = [
   ].map((feature) => `features.${feature}`),
 ] as const;
 
-// Each test builds its own layer: refused keys are remembered per layer instance.
 const CodexTextGenerationStrictCliTestLayer = CodexTextGenerationLive.pipe(
   Layer.provideMerge(
     ServerConfig.layerTest(process.cwd(), {
@@ -2038,12 +2020,10 @@ it.effect("keeps agents.enabled out of both config channels when [agents] holds 
     const generated = yield* withFakeCodexEnv(
       {
         output: JSON.stringify({ title: "Keep titles on Codex 0.144" }),
-        // The last Codex CLI whose `[agents]` table maps role names to roles.
         codexVersionOutput: "codex-cli 0.144.6",
         agentsConfig: "roles",
         launchLogPath,
         requireToolIsolation: true,
-        // The other switches this CLI loads still reach the private config.toml.
         codexHomeConfigMustContain: "include_instructions = false",
       },
       Effect.gen(function* () {
@@ -2076,7 +2056,6 @@ it.effect("drops --config keys a stricter CLI refuses and remembers them for tha
         codexVersionOutput: "codex-cli 0.178.0",
         strictConfigKeys: CODEX_0_177_ACCEPTED_CONFIG_KEYS.filter((key) => !refused.has(key)),
         launchLogPath,
-        // Dropped keys stay in the private config.toml.
         codexHomeConfigMustContain: "goals = false",
       },
       Effect.gen(function* () {
@@ -2099,7 +2078,6 @@ it.effect("drops --config keys a stricter CLI refuses and remembers them for tha
     );
     expect(results.first.subject).toBe("Recover from stricter Codex");
     expect(results.second.subject).toBe("Recover from stricter Codex");
-    // One refused key per launch, then success; the next request goes straight through.
     expect(results.launchesAfterFirst).toBe(3);
     expect(countLaunches(launchLogPath)).toBe(4);
   }).pipe(

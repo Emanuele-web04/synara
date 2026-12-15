@@ -47,7 +47,6 @@ describe("ensureLocalSshRuntime", () => {
     });
     expect(await readFile(file)).toEqual(archive);
     expect(progress).toHaveBeenLastCalledWith(archive.byteLength, archive.byteLength);
-    // A verified cache needs no network at all, so offline desktops can still set up hosts.
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => Promise.reject(new Error("offline"))),
@@ -195,7 +194,6 @@ describe("installRuntimeScript", () => {
     const runtime = join(root, "home", ".synara-ssh", "scope", "runtime");
     for (const version of ["1.0.0", "1.1.0", "1.2.0"])
       expect((await install(version, archive)).stdout.trim()).toBe("SYNARA_SSH_V1 true");
-    // 1.0.0 went unused for 20 days; 1.1.0 is just as old but its server is still running.
     const stale = new Date(Date.now() - 20 * 86_400_000);
     for (const version of ["1.0.0", "1.1.0"])
       await utimes(join(runtime, version, "last-used"), stale, stale);
@@ -226,7 +224,6 @@ describe("installRuntimeScript", () => {
 });
 
 describe("startHostScript ensure", () => {
-  // A stand-in runtime whose node answers every call successfully: status reports ready.
   async function fakeRuntime(home: string, version: string) {
     const runtime = join(home, ".synara-ssh", "scope", "runtime", version);
     await mkdir(join(runtime, "node", "bin"), { recursive: true });
@@ -277,7 +274,6 @@ describe("startHostScript restart", () => {
     await chmod(join(runtime, "node", "bin", "node"), 0o755);
     await writeFile(join(runtime, "cli", "dist", "index.mjs"), "");
     await writeFile(join(runtime, "installed"), "");
-    // An unrelated process that happens to hold the recorded pid.
     const bystander = spawn("sleep", ["30"], { stdio: "ignore" });
     try {
       await writeFile(join(home, ".synara-ssh", "scope", "server.pid"), `${bystander.pid}\n`);

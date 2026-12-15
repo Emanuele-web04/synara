@@ -1,6 +1,3 @@
-// FILE: useStableCallback.browser.tsx
-// Purpose: Verifies a stable callback keeps one identity while running the latest closure.
-
 import { expect, it } from "vitest";
 import { renderHook } from "vitest-browser-react";
 

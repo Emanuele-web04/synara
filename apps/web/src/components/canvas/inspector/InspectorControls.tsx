@@ -1,15 +1,3 @@
-// FILE: InspectorControls.tsx
-// Purpose: Dense building blocks of the canvas inspector: sections, field rows, scrubbable
-//          number fields, icon toggle groups, selects, checkbox rows and the property row
-//          shared by Fill, Text color, Border and Shadow. Every control is the app's own at
-//          its densest size: xs inputs and selects on the borderless soft fill, icon-xs
-//          buttons, the "sm" SegmentedPicker squared off to the fields' radius, the app
-//          checkbox; sections are 32px headers (the sidebar's muted label) over 24px rows 8px
-//          apart.
-// Layer: Canvas editor UI
-// Depends on: @base-ui NumberField (scrubbing), ui/input, ui/toggle, ui/select, ui/checkbox,
-//             SegmentedPicker, ComposerPickerSelectPopup.
-
 import { NumberField as NumberFieldPrimitive } from "@base-ui/react/number-field";
 import {
   closestCenter,
@@ -47,12 +35,6 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../../ui/tooltip";
 import { TREE_SECTION_LABEL_CLASS_NAME } from "../../ui/TreeRow";
 import { clamp, formatNumber, largeStepFor, parseCssInput, type CssInput } from "./inspectorValues";
 
-// ── Shared chrome ────────────────────────────────────────────────────────
-
-/**
- * Field chrome shared by every inspector input: the app's xs input control, borderless on the
- * soft fill. An open picker or popover for the field keeps its focus border.
- */
 export const INSPECTOR_FIELD_CLASS_NAME = cn(
   inputControlClassName("xs", { filled: true }),
   "min-w-0 gap-1 px-1.5",
@@ -60,13 +42,10 @@ export const INSPECTOR_FIELD_CLASS_NAME = cn(
   "data-disabled:pointer-events-none data-disabled:opacity-64",
 );
 
-/** Bare text input inside an inspector field; it takes the field's text size. */
 export const INSPECTOR_INPUT_CLASS_NAME =
   "font-system-ui h-full w-full min-w-0 bg-transparent tabular-nums outline-none placeholder:text-[var(--color-text-foreground-tertiary)] disabled:cursor-default";
 
 const NUDGE_COMMIT_DELAY_MS = 350;
-
-// ── Section and rows ─────────────────────────────────────────────────────
 
 export function InspectorSection({
   title,
@@ -79,14 +58,10 @@ export function InspectorSection({
   children,
 }: {
   title: string;
-  /** Header controls shown while the section has content (direction, more, add another…). */
   headerAction?: ReactNode;
-  /** A header control shown even while the section is empty (e.g. Export's copy menu). */
   headerMenu?: ReactNode;
-  /** Nothing set yet: the header is dimmed and clicking it adds a default value. */
   empty?: boolean;
   disabled?: boolean;
-  /** The header toggles the body open and closed. */
   collapsible?: boolean;
   onAdd?: (() => void) | undefined;
   children?: ReactNode;
@@ -94,13 +69,10 @@ export function InspectorSection({
   const { t } = useTranslation();
   const [open, setOpen] = useState(true);
   const canAdd = empty && onAdd && !disabled;
-  // Content follows the 32px header directly; 24px rows 8px apart, 12px below.
   const body =
     !empty && children ? (
       <div className="flex flex-col gap-2 px-3 pt-1 pb-3">{children}</div>
     ) : null;
-  // The title is the sidebar's muted section label; an unset section's comes up on hover, where
-  // clicking it adds a value.
   const titleClassName = cn(
     TREE_SECTION_LABEL_CLASS_NAME,
     "transition-colors",
@@ -158,10 +130,6 @@ export function InspectorSection({
   );
 }
 
-/**
- * A sub-block revealed by a toggle (individual corners, per-side padding). It stays mounted
- * while closed, so its spacing is inside: place it in a gapless column under its row.
- */
 export function InspectorExpand({
   open,
   dense = false,
@@ -181,10 +149,6 @@ export function InspectorExpand({
   );
 }
 
-/**
- * One inspector row of up to two fields, full width. A label column is only used
- * inside popovers (Export settings, shadow details), where fields need a caption.
- */
 export function InspectorRow({
   label,
   children,
@@ -195,9 +159,7 @@ export function InspectorRow({
   label?: string | undefined;
   children: ReactNode;
   columns?: 1 | 2 | 3;
-  /** A 6px gap, for rows inside a narrow column (padding beside the alignment pad). */
   dense?: boolean;
-  /** A small button after the fields (per-side padding…). */
   trailing?: ReactNode;
 }) {
   const fields = (
@@ -223,10 +185,6 @@ export function InspectorRow({
   );
 }
 
-/**
- * The property row: one field holding a swatch, the value and a detail (opacity or a
- * summary), followed by a remove button. Fill, Text color, Border and Shadow all use it.
- */
 export function InspectorPropertyRow({
   children,
   active = false,
@@ -235,9 +193,7 @@ export function InspectorPropertyRow({
   onRemove,
   className,
 }: {
-  /** The field's contents: swatch, value and detail. */
   children: ReactNode;
-  /** A picker or popover for this row is open; the field keeps its hover gray. */
   active?: boolean;
   disabled?: boolean;
   removeLabel?: string | undefined;
@@ -262,10 +218,6 @@ export function InspectorPropertyRow({
   );
 }
 
-/**
- * The row for a list-valued property whose items differ across the selection ("Click to
- * replace mixed fills"): pressing it gives every selected node the first node's list.
- */
 export function InspectorMixedRow({
   label,
   disabled = false,
@@ -288,7 +240,6 @@ export function InspectorMixedRow({
   );
 }
 
-/** A full-width text action inside a section ("Add flex", "Wrap in flex"). */
 export function InspectorActionRow({
   label,
   hint,
@@ -296,7 +247,6 @@ export function InspectorActionRow({
   onClick,
 }: {
   label: string;
-  /** A dimmed shortcut after the label. */
   hint?: string | undefined;
   disabled?: boolean;
   onClick: () => void;
@@ -309,21 +259,17 @@ export function InspectorActionRow({
   );
 }
 
-/** A labelled group inside a section (Flex inside Layout, Layer and Backdrop in Filters). */
 export function InspectorSubheader({
   title,
   dimmed = false,
   children,
 }: {
   title: string;
-  /** The group is empty; its label reads as a placeholder. */
   dimmed?: boolean;
-  /** Controls at the end of the row. */
   children?: ReactNode;
 }) {
   return (
     <div className="flex h-6 min-w-0 items-center gap-2">
-      {/* Below the section's own label: smaller, in the same muted tone, never louder. */}
       <h4
         className={cn(
           "min-w-0 flex-1 truncate text-ui-xs font-normal",
@@ -338,10 +284,6 @@ export function InspectorSubheader({
   );
 }
 
-/**
- * Rows reordered by dragging their handle (fill and filter stacks). The handle shows
- * in the section gutter on hover; a list of one has nothing to reorder and shows none.
- */
 export function InspectorSortableList({
   ids,
   reorderLabel,
@@ -349,12 +291,10 @@ export function InspectorSortableList({
   onReorder,
   children,
 }: {
-  /** One stable key per row, in order. */
   ids: readonly string[];
   reorderLabel: (index: number) => string;
   disabled?: boolean;
   onReorder: (from: number, to: number) => void;
-  /** Renders row `index`. */
   children: (index: number) => ReactNode;
 }) {
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }));
@@ -429,44 +369,28 @@ function SortableRow({
   );
 }
 
-// ── Number field ─────────────────────────────────────────────────────────
-
 export type InspectorNumberFieldProps = {
-  /** Scrub handle inside the field: a letter ("W") or a small icon. Drag it to scrub. */
   label?: ReactNode;
-  /** Trailing text ("%", "Gap"); it scrubs when the field has no leading label. */
   suffix?: ReactNode;
-  /** A control at the end of the field, such as the sizing mode chip. */
   trailing?: ReactNode;
   ariaLabel: string;
-  /** Numeric base for scrubbing and arrow keys; null when unknown or mixed. */
   value: number | null;
-  /** Text shown when not editing (keywords like "Fill"); defaults to the number. */
   text?: string | undefined;
   mixed?: boolean;
-  /** Unit for scrubbed values and bare typed numbers ("" for unitless). */
   unit?: string;
   min?: number;
   max?: number;
   step?: number;
   largeStep?: number;
   disabled?: boolean;
-  /** No field chrome: the number sits inside another field (a color's opacity). */
   bare?: boolean;
   className?: string;
   inputClassName?: string;
-  /** Live DOM update while scrubbing or nudging with the arrow keys. */
   onPreview?: ((value: number) => void) | undefined;
-  /** Persist: typed text (Enter or blur), a released scrub, or settled arrow nudges. */
   onCommit: (input: CssInput) => void;
 };
 
-/**
- * A compact number field. The label scrubs (Base UI ScrubArea), arrows nudge by 1 (Shift 8,
- * Alt 0.1), and typing accepts units, keywords and arithmetic ("12px", "50%",
- * "auto", "24*2"), which Base UI's own numeric input would reject, so its text handlers are
- * bypassed.
- */
+/** Typing accepts units, keywords and arithmetic that Base UI's numeric input rejects, so its text handlers are bypassed. */
 export function InspectorNumberField({
   label,
   suffix,
@@ -491,7 +415,6 @@ export function InspectorNumberField({
   const [nudged, setNudged] = useState<number | null>(null);
   const pending = useRef<number | null>(null);
   const timer = useRef<number | null>(null);
-  /** A scrub moved the value; previews already show it, so compare nothing on release. */
   const scrubbed = useRef(false);
   /** Escape discards the draft; the blur it causes must not commit it. */
   const discardOnBlur = useRef(false);
@@ -510,10 +433,8 @@ export function InspectorNumberField({
     if (next !== null)
       latestCommit.current({ kind: "length", value: next, unit: latestUnit.current });
   };
-  // A nudge still waiting when the field goes away belongs to the layers it previewed.
   useEffect(() => () => flush(), []);
 
-  // Once the stored value catches up with a scrub or nudge, show the stored value again.
   useEffect(() => {
     if (pending.current === null) setNudged(null);
   }, [value]);
@@ -568,7 +489,6 @@ export function InspectorNumberField({
       }}
       className={cn(
         bare ? "flex min-w-0 items-center" : INSPECTOR_FIELD_CLASS_NAME,
-        // The field's icon lane: a label sits centred in the field's first 24px.
         !bare && label !== undefined && "gap-0 ps-0",
         trailing !== undefined && "pe-1",
         className,
@@ -643,15 +563,10 @@ function ScrubHandle({ children, lane = false }: { children: ReactNode; lane?: b
   );
 }
 
-/** A letter label for number fields ("X", "W"), in the field's icon lane. */
 export function FieldLetter({ children }: { children: ReactNode }) {
   return <span className="text-ui-xs font-medium">{children}</span>;
 }
 
-/**
- * A Hugeicon used as a field label or toggle glyph: 14px, or 12px with `small` (drawn with a
- * heavier stroke at that size, as the app's other small Hugeicons are).
- */
 export function InspectorIcon({
   icon: Icon,
   small = false,
@@ -669,17 +584,13 @@ export function InspectorIcon({
   );
 }
 
-// ── Toggles ──────────────────────────────────────────────────────────────
-
 export type ToggleOption<T extends string> = {
   value: T;
   label: string;
   icon: ReactNode;
-  /** The tooltip, when it says more than the label (its shortcut). */
   tooltip?: ReactNode;
 };
 
-/** Icon options that pick one value (direction, alignment…): the app's segmented picker. */
 export function InspectorToggleGroup<T extends string>({
   value,
   options,
@@ -694,7 +605,6 @@ export function InspectorToggleGroup<T extends string>({
   onChange: (value: T) => void;
   ariaLabel: string;
   disabled?: boolean;
-  /** Sized to its icons rather than its column (a header's direction toggle). */
   compact?: boolean;
   className?: string;
 }) {
@@ -713,7 +623,6 @@ export function InspectorToggleGroup<T extends string>({
   );
 }
 
-/** One pressable icon with a tooltip: the app's xs toggle. */
 export function InspectorToggle({
   label,
   pressed,
@@ -747,8 +656,6 @@ export function InspectorToggle({
   );
 }
 
-// ── Select ───────────────────────────────────────────────────────────────
-
 export type SelectOption<T extends string> = { value: T; label: string };
 
 export function InspectorSelect<T extends string>({
@@ -767,7 +674,6 @@ export function InspectorSelect<T extends string>({
   ariaLabel: string;
   disabled?: boolean;
   mixed?: boolean;
-  /** A small muted chip inside another field (W/H sizing mode), not a field of its own. */
   chip?: boolean;
   className?: string;
 }) {
@@ -800,8 +706,6 @@ export function InspectorSelect<T extends string>({
     </Select>
   );
 }
-
-// ── Checkbox row ─────────────────────────────────────────────────────────
 
 export function InspectorCheckbox({
   label,

@@ -1,7 +1,3 @@
-// FILE: ipcChannels.ts
-// Purpose: Defines the data-only IPC channel contract shared by Electron main and preload.
-// Layer: Desktop IPC contract
-
 export const DESKTOP_IPC_CHANNELS = {
   pickFolder: "desktop:pick-folder",
   saveFile: "desktop:save-file",
@@ -34,9 +30,27 @@ export const DESKTOP_IPC_CHANNELS = {
     setEnabled: "desktop:keep-awake-set-enabled",
     setRemoteAccessAllowed: "desktop:keep-awake-set-remote-access-allowed",
   },
+  notchIsland: {
+    getState: "desktop:notch-island-get-state",
+    setEnabled: "desktop:notch-island-set-enabled",
+    setEntitled: "desktop:notch-island-set-entitled",
+    publishSnapshot: "desktop:notch-island-publish-snapshot",
+    publishChat: "desktop:notch-island-publish-chat",
+    chatCommand: "desktop:notch-island-chat-command",
+  },
+  miniChat: {
+    open: "desktop:mini-chat-open",
+    setCompact: "desktop:mini-chat-set-compact",
+    setCompactHeight: "desktop:mini-chat-set-compact-height",
+    dockChat: "desktop:mini-chat-dock-chat",
+    openThreadInApp: "desktop:mini-chat-open-thread-in-app",
+  },
   menuAction: "desktop:menu-action",
   setMenuShortcuts: "desktop:set-menu-shortcuts",
   setAttentionBadgeCount: "desktop:set-attention-badge-count",
+  quickChat: {
+    setShortcuts: "desktop:quick-chat-set-shortcuts",
+  },
   quitConfirmationRequest: "desktop:quit-confirmation-request",
   quitConfirmationResponse: "desktop:quit-confirmation-response",
   quitConfirmationBegin: "desktop:quit-confirmation-begin",
@@ -69,8 +83,6 @@ export const DESKTOP_IPC_CHANNELS = {
   backendReady: "desktop:backend-ready",
   transcribeVoice: "desktop:server-transcribe-voice",
   computerPreviewFrame: "computerPreview.frame",
-  // Renderer preview demand for the native frame tap: the helper captures only
-  // while a main-window preview is subscribed.
   computerPreviewSubscribe: "desktop:computer-preview-subscribe",
   computerPreviewUnsubscribe: "desktop:computer-preview-unsubscribe",
   computerSetCursorStyle: "desktop:computer-set-cursor-style",

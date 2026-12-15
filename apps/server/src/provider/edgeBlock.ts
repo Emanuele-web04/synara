@@ -1,6 +1,4 @@
-// Provider API hosts sit behind Cloudflare, which can refuse a healthy request with an
-// HTML 403 page ("Attention Required! | Cloudflare", "Just a moment..."). CLIs surface
-// only text, so the page's markers are the evidence the login itself is fine.
+// Cloudflare can refuse a healthy request with an HTML 403 page; CLIs surface only text, so its markers show the login is fine.
 const CLOUDFLARE_PAGE_PATTERN = /cloudflare|attention required|just a moment/i;
 const HTTP_403_PATTERN = /\b403\b/;
 

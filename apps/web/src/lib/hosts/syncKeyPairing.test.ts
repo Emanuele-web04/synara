@@ -1,7 +1,3 @@
-// FILE: syncKeyPairing.test.ts
-// Purpose: Locks down the transferable pairing request and the shared short-code input rules.
-// Layer: Web remote-access feature tests
-
 import type { SyncKeyPairingRequest } from "@synara/contracts";
 import { describe, expect, it } from "vitest";
 

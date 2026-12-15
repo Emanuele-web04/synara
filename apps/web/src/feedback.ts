@@ -34,7 +34,6 @@ function feedbackEndpoint(): string {
 }
 
 // Older endpoints require the original shape and accept null for each field.
-// Never derive values from the session, browser or user-provided metadata.
 const LEGACY_EMPTY_DIAGNOSTICS = {
   appVersion: null,
   submittedAt: null,
@@ -57,8 +56,7 @@ const LEGACY_EMPTY_DIAGNOSTICS = {
   viewport: null,
 };
 
-// Snapshot once per draft. A lost response must be retryable with the same
-// idempotency key and identical attachment, even if new errors have arrived.
+// Snapshot once per draft so a lost response can be retried with the same idempotency key and identical attachment.
 export function prepareFeedback(
   category: FeedbackCategory | null,
   details: string,
@@ -84,8 +82,7 @@ export async function submitFeedback(
     consent !== undefined &&
     (!(await readFeedbackLogConsent()) || consent !== feedbackLogConsentRevision())
   ) {
-    // A previous attempt may already have reached the server. Keep that ID tied
-    // to the original payload, even when consent now rules out sending it again.
+    // A previous attempt may already have reached the server, so keep that ID tied to the original payload.
     throw new Error("Feedback could not be delivered.");
   }
   const report = {

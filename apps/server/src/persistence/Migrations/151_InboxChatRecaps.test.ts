@@ -1,7 +1,3 @@
-/**
- * Verifies that the Inbox chat-recap migration only adds its table: existing rows of earlier
- * tables survive it, replaying it keeps the recaps it holds, and its keys, checks and indexes hold.
- */
 import { assert, it } from "@effect/vitest";
 import { Effect } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
@@ -43,21 +39,16 @@ it.effect("adds the chat-recap table without touching existing data", () =>
       )
     `;
     yield* insert("r1", "thread-1", "turn-1", "completed", "Added the Inbox chat.", 0);
-    // The same chat sends again on its next turn.
     yield* insert("r2", "thread-1", "turn-2", "failed", "Tests failed; waits for you.", 1);
     yield* insert("r3", "thread-2", "turn-1", "failed", "The turn failed.", 0);
     yield* insert("r4", "thread-2", "turn-2", "failed", "The turn failed again.", 0);
-    // Every recap covers a turn.
     assert.ok(yield* insert("r7", "thread-3", null, "failed", "No turn", 0).pipe(Effect.flip));
-    // One recap per turn, one id per recap.
     assert.ok(yield* insert("r5", "thread-1", "turn-1", "completed", "Again", 0).pipe(Effect.flip));
     assert.ok(yield* insert("r1", "thread-3", "turn-1", "completed", "Again", 0).pipe(Effect.flip));
-    // Only the three turn outcomes, a non-empty recap and a 0/1 flag.
     assert.ok(yield* insert("r6", "thread-3", "t", "running", "Working", 0).pipe(Effect.flip));
     assert.ok(yield* insert("r6", "thread-3", "t", "completed", "", 0).pipe(Effect.flip));
     assert.ok(yield* insert("r6", "thread-3", "t", "completed", "Done", 2).pipe(Effect.flip));
 
-    // A turn's files and duration: unknown (null) by default, never negative.
     const facts = (id: string, filesChanged: number | null, durationMs: number | null) => sql`
       INSERT INTO inbox_chat_recaps (
         recap_id, thread_id, project_id, turn_id, outcome, recap, files_changed, duration_ms,
@@ -82,14 +73,12 @@ it.effect("adds the chat-recap table without touching existing data", () =>
       ],
     );
 
-    // Pages read newest first through the index, without a sort of their own.
     const plan = yield* sql<{ readonly detail: string }>`
       EXPLAIN QUERY PLAN
       SELECT recap_id FROM inbox_chat_recaps ORDER BY created_at DESC, recap_id DESC LIMIT 10
     `;
     assert.ok(plan.some((step) => step.detail.includes("idx_inbox_chat_recaps_created_at")));
     assert.ok(!plan.some((step) => step.detail.includes("TEMP B-TREE")));
-    // A later page seeks to its cursor instead of walking from the newest row.
     const pagePlan = yield* sql<{ readonly detail: string }>`
       EXPLAIN QUERY PLAN
       SELECT recap_id FROM inbox_chat_recaps
@@ -106,7 +95,6 @@ it.effect("adds the chat-recap table without touching existing data", () =>
     assert.ok(indexes.some((index) => index.name === "idx_inbox_chat_recaps_thread"));
     assert.ok(indexes.some((index) => index.name === "idx_inbox_chat_recaps_unread"));
 
-    // Replaying the migration keeps every recap.
     const recaps = sql`SELECT * FROM inbox_chat_recaps ORDER BY recap_id`;
     const saved = yield* recaps;
     assert.equal(saved.length, 5);

@@ -11,7 +11,6 @@ import {
 } from "./run-artifact-wait.ts";
 
 const PRODUCER = "Build portable JavaScript";
-// Attempt 1 ran from minute 0; attempt 2 started at minute 60.
 const minute = (n: number) => n * 60_000;
 const ATTEMPT_2 = minute(60);
 
@@ -63,7 +62,6 @@ describe("decideRunArtifact with one producer (portable-build)", () => {
       kind: "wait",
     });
     expect(decideRunArtifact(first([], ok([])))).toMatchObject({ kind: "wait" });
-    // The producer succeeded but its upload is not listed yet.
     expect(
       decideRunArtifact(first([], ok([job("completed", "success", minute(3))]))),
     ).toMatchObject({ kind: "wait" });
@@ -112,7 +110,6 @@ describe("decideRunArtifact with one producer (portable-build)", () => {
     for (const producer of [
       job("queued"),
       job("in_progress"),
-      // Finished in this attempt, upload not listed yet.
       job("completed", "success", minute(64)),
     ])
       expect(decideRunArtifact(rerun([artifact(7, minute(3))], ok([producer])))).toMatchObject({
@@ -122,9 +119,7 @@ describe("decideRunArtifact with one producer (portable-build)", () => {
 
   it("imports this attempt's artifact on a full rerun, never the old one", () => {
     const state = rerun([artifact(7, minute(3)), artifact(12, minute(63))]);
-    // The new upload is attributable without the job list.
     expect(decideRunArtifact(state)).toMatchObject({ kind: "use", artifactId: 12 });
-    // Even if the job list is unreadable or ambiguous.
     expect(
       decideRunArtifact({
         ...state,
@@ -147,7 +142,6 @@ describe("decideRunArtifact with one producer (portable-build)", () => {
           rerun([artifact(7, minute(3))], ok([job("completed", conclusion, minute(63))])),
         ),
       ).toMatchObject({ kind: "fail" });
-      // A carried-over producer that did not succeed cannot vouch for an old upload.
       expect(
         decideRunArtifact(
           rerun([artifact(7, minute(3))], ok([job("completed", conclusion, minute(4))])),
@@ -170,11 +164,9 @@ describe("decideRunArtifact with one producer (portable-build)", () => {
 
   it("classifies duplicate job names on a rerun only when they agree", () => {
     const old = [artifact(7, minute(3))];
-    // Both entries belong to this attempt: wait for its upload.
     expect(decideRunArtifact(rerun(old, ok([job("queued"), job("queued")])))).toMatchObject({
       kind: "wait",
     });
-    // Both carried over successfully: nothing in this attempt can upload.
     expect(
       decideRunArtifact(
         rerun(
@@ -183,7 +175,6 @@ describe("decideRunArtifact with one producer (portable-build)", () => {
         ),
       ),
     ).toMatchObject({ kind: "use", artifactId: 7 });
-    // One old, one current: ambiguous, so fail closed instead of guessing.
     expect(
       decideRunArtifact(rerun(old, ok([job("completed", "success", minute(4)), job("queued")]))),
     ).toMatchObject({ kind: "fail", reason: expect.stringContaining("re-run all jobs") });
@@ -232,8 +223,6 @@ describe("decideRunArtifact with one producer (portable-build)", () => {
   });
 });
 
-// The macOS icon catalog has two producers: the Linux restore uploads it on an
-// exact hit (the compile is then skipped), the compile uploads it after a miss.
 const RESTORE = "Restore macOS icon";
 const COMPILE = "Compile macOS icon";
 const icon = (id: number, createdAt: number, expired = false): RunArtifact => ({
@@ -269,7 +258,6 @@ describe("decideRunArtifact with two producers (mac-icon-catalog)", () => {
       kind: "use",
       artifactId: 5,
     });
-    // A portable-build artifact never stands in for the catalog.
     expect(decideRunArtifact(iconFirst([artifact(7, minute(3))]))).toEqual({
       kind: "need-jobs",
     });
@@ -286,12 +274,10 @@ describe("decideRunArtifact with two producers (mac-icon-catalog)", () => {
       [],
       [restoreJob("queued")],
       [restoreJob("in_progress")],
-      // Hit: upload not listed yet, compile skipped.
       [
         restoreJob("completed", "success", minute(2)),
         compileJob("completed", "skipped", minute(2)),
       ],
-      // Miss: the compile is created only after the restore.
       [restoreJob("completed", "success", minute(2))],
       [restoreJob("completed", "success", minute(2)), compileJob("queued")],
       [
@@ -305,7 +291,6 @@ describe("decideRunArtifact with two producers (mac-icon-catalog)", () => {
   it.each(["failure", "cancelled", "timed_out", null])(
     "fails fast when either producer completes with %s",
     (conclusion) => {
-      // A failed restore skips the compile; neither will upload.
       expect(
         decideRunArtifact(
           iconFirst(
@@ -317,7 +302,6 @@ describe("decideRunArtifact with two producers (mac-icon-catalog)", () => {
           ),
         ),
       ).toMatchObject({ kind: "fail", reason: expect.stringContaining(RESTORE) });
-      // A miss whose compile failed or never got a runner.
       expect(
         decideRunArtifact(
           iconFirst(
@@ -347,7 +331,6 @@ describe("decideRunArtifact with two producers (mac-icon-catalog)", () => {
   });
 
   it("imports the carried-over catalog when a partial rerun repeats neither producer", () => {
-    // Hit in attempt 1: the restore uploaded, the compile was skipped.
     expect(
       decideRunArtifact(
         iconRerun(
@@ -359,7 +342,6 @@ describe("decideRunArtifact with two producers (mac-icon-catalog)", () => {
         ),
       ),
     ).toMatchObject({ kind: "use", artifactId: 5 });
-    // Miss in attempt 1: the compile uploaded.
     expect(
       decideRunArtifact(
         iconRerun(
@@ -403,7 +385,6 @@ describe("decideRunArtifact with two producers (mac-icon-catalog)", () => {
   });
 });
 
-// Replays scripted responses, repeating the last one.
 const next = <T>(list: readonly T[] | undefined, index: number): T =>
   list![Math.min(index, list!.length - 1)]!;
 
@@ -445,7 +426,6 @@ describe("waitForRunArtifact", () => {
     await expect(run.result).resolves.toBe(7);
     expect(run.calls).toEqual({ started: 0, artifacts: 3, jobs: 2 });
     expect(run.sleeps).toEqual([10_000, 10_000]);
-    // One line per state change, not per poll.
     expect(run.log).toEqual([
       `[portable-build-wait] no artifact yet; "${PRODUCER}" is in_progress`,
       "[portable-build-wait] importing artifact 7 (uploaded by this attempt's producer)",

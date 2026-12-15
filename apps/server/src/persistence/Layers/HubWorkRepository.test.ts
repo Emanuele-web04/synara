@@ -139,12 +139,10 @@ layer("Hub work durable admission", (it) => {
           replay.items.map((item) => item.id),
           [record.id],
         );
-        // A frozen task is never forked by a retry that carries a different plan.
         const changed = yield* Effect.exit(
           submitWork(repository, [{ ...record, fingerprint: "changed" }]),
         );
         assert.equal(Exit.isFailure(changed), true);
-        // The same request id may not be reused for a different source scope.
         const rescoped = yield* Effect.exit(
           submitWork(repository, [{ ...record, id: "rescoped", scopeKey: "other-source" }], {
             scopeKey: "other-source",
@@ -193,7 +191,6 @@ layer("Hub work durable admission", (it) => {
           requestId: "beta-request",
           fingerprint: "beta-request-plan",
         };
-        // Both plans were prepared before either transaction allocated its index.
         const appended = yield* Effect.all(
           [submitWork(repository, [alpha]), submitWork(repository, [beta])],
           { concurrency: 2 },
@@ -205,7 +202,6 @@ layer("Hub work durable admission", (it) => {
         const stored = yield* repository.list(hub);
         assert.deepEqual(stored.map((record) => record.id).toSorted(), ["alpha", "beta"]);
         assert.deepEqual(stored.map((record) => record.taskIndex).toSorted(), [0, 1]);
-        // Retrying one exact request must not expand it to a different key set.
         const changedRequest = yield* Effect.exit(
           submitWork(repository, [
             {

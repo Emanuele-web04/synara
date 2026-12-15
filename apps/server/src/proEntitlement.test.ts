@@ -1,6 +1,3 @@
-// FILE: proEntitlement.test.ts
-// Purpose: The Synara Pro decision: granted, none, signed out, offline within and past the
-//          grace, invalid data, the per-authority record across a restart, and the account source.
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -72,7 +69,6 @@ async function tempDir() {
   return directory;
 }
 
-/** A monitor over a scripted billing service and a movable clock. */
 async function monitorFor(input: {
   stateDir: string;
   identity?: ProAccountIdentity | null;
@@ -103,7 +99,6 @@ describe("decideProEntitlement", () => {
       validUntil: record().validUntil,
     });
     const periodEnd = Date.parse(record().validUntil!);
-    // Past the paid period but within the 72 h grace: still Pro.
     expect(
       decideProEntitlement({ identity: ALICE, record: record(), now: periodEnd + 71 * HOUR }).pro,
     ).toBe(true);
@@ -136,7 +131,6 @@ describe("decideProEntitlement", () => {
     expect(decideProEntitlement({ identity: ALICE, record: null, now: NOW }).reason).toBe(
       "unverified",
     );
-    // The clock moved back well before the confirmation: no grant from it.
     expect(
       decideProEntitlement({ identity: ALICE, record: record(), now: NOW - 6 * 60_000 }).pro,
     ).toBe(false);
@@ -323,7 +317,6 @@ describe("createProEntitlementMonitor", () => {
     await monitor.refresh();
     expect(monitor.current()).toMatchObject({ pro: true, reason: "pro" });
     clock.now = Date.parse(validUntil) + 72 * HOUR;
-    // Gates read the decision live, before any refresh.
     expect(monitor.current()).toMatchObject({ pro: false, reason: "expired" });
     onChange.mockClear();
     await monitor.refresh();
@@ -392,7 +385,6 @@ describe("createProEntitlementMonitor", () => {
     });
     stops.push(() => monitor.stop());
     await monitor.start();
-    // The first read (granted) has settled and been saved.
     await vi.waitFor(() => expect(onChange).toHaveBeenCalledTimes(1));
     expect(monitor.current().pro).toBe(true);
     const pending = monitor.refresh();
@@ -516,7 +508,6 @@ describe("accountProBillingSource", () => {
       },
     });
     await expect(source.readBillingStatus()).rejects.toThrow(/account changed/);
-    // Nothing was written for the wrong account.
     expect((await readdir(baseDir)).some((name) => name.startsWith("pro-entitlement-"))).toBe(
       false,
     );

@@ -74,8 +74,6 @@ void (async () => {
     console.log(JSON.stringify({ count: cookies.length, fields: Object.keys(cookies[0] ?? {}) }));
     stage = "initialize";
     const keyStore = {
-      // Mirror production's backend gate: on Linux the basic_text backend is
-      // not secure, so this smoke must not report a secure-restore pass there.
       available: async () =>
         safeStorage.isEncryptionAvailable() &&
         (process.platform !== "linux" || safeStorage.getSelectedStorageBackend() !== "basic_text"),
@@ -88,7 +86,7 @@ void (async () => {
     await restore.rememberImport(["example.test"]);
     stage = "shutdown";
     await restore.shutdown();
-    restore.dispose(); // Simulate will-quit before resetting the in-process cookie jar.
+    restore.dispose();
     stage = "replay";
     await session
       .fromPartition("persist:session-smoke")

@@ -1,9 +1,3 @@
-// FILE: inlineVisualMain.ts
-// Purpose: Electron main process for the inline-visual isolation E2E. It opens one window with
-//          the app window's own webPreferences, webview hardening, and subframe navigation
-//          guard, then hosts agent-style pages exactly as the transcript does (sandboxed srcdoc).
-// Layer: Desktop E2E fixture (not shipped)
-
 import { writeFileSync } from "node:fs";
 import * as path from "node:path";
 
@@ -41,7 +35,6 @@ const theme = {
 };
 const leak = (label: string) => `${recorderOrigin}/leak?via=${label}`;
 
-// Each page is what an agent could publish; each reports back to the host page.
 const pages = {
   webview: `<script>
     const before = { definedInFrame: typeof customElements.get("webview") };
@@ -79,9 +72,6 @@ const documents = Object.fromEntries(
   Object.entries(pages).map(([name, html]) => [name, buildInlineVisualDocument(html, theme)]),
 );
 
-// The host page: the frame attributes InlineVisualFrame renders, plus a
-// control <webview> in the app's own document and a heartbeat that shows
-// whether the app's main thread keeps running.
 const shell = `<!doctype html><html><body><script>
   window.probes = [];
   window.beats = [];
@@ -124,7 +114,6 @@ void app.whenReady().then(async () => {
     width: 900,
     height: 700,
     show: true,
-    // The app window's own preferences (apps/desktop/src/main.ts).
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,

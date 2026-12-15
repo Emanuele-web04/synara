@@ -1,15 +1,4 @@
-// FILE: editorRuntime.ts
-// Purpose: Load the standalone editor engine once with the editing features
-//          Synara exposes, the JSON/CSS/HTML language workers, and build its
-//          appearance from Synara's theme tokens and the shared Shiki theme.
-// Layer: Web editor runtime
-// Exports: monaco, editorAppearance, EDITOR_LINE_HEIGHT_PX
-// Depends on: editorHighlighting (tokenization), editorProviders (language service bridge).
-
 import * as monaco from "monaco-editor/editor/editor.api";
-// Code OSS editing features. Chrome that duplicates Synara's own surfaces stays
-// out: the command palette and quick-open pickers, the context menu, the inline
-// rename box, code lens and inline completions (nothing provides them).
 import "monaco-editor/features/codeEditor/register";
 import "monaco-editor/features/diffEditor/register";
 import "monaco-editor/features/diffEditorBreadcrumbs/register";
@@ -28,8 +17,6 @@ import "monaco-editor/features/folding/register";
 import "monaco-editor/features/format/register";
 import "monaco-editor/features/gotoError/register";
 import "monaco-editor/features/gotoSymbol/register";
-// Go to / peek definition, type definition and references: the feature module
-// above only registers ctrl-click links.
 import "monaco-editor/editor/contrib/gotoSymbol/browser/goToCommands";
 import "monaco-editor/features/hover/register";
 import "monaco-editor/features/inPlaceReplace/register";
@@ -49,8 +36,6 @@ import "monaco-editor/features/smartSelect/register";
 import "monaco-editor/features/snippet/register";
 import "monaco-editor/features/stickyScroll/register";
 import "monaco-editor/features/suggest/register";
-// The completion controller itself only ships with the inline-completions
-// feature, which stays out; register it directly.
 import "monaco-editor/editor/contrib/suggest/browser/suggestController";
 import "monaco-editor/features/toggleTabFocusMode/register";
 import "monaco-editor/features/tokenization/register";
@@ -60,10 +45,6 @@ import "monaco-editor/features/wordHighlighter/register";
 import "monaco-editor/features/wordOperations/register";
 import "monaco-editor/features/wordPartOperations/register";
 import "monaco-editor/features/codicon/register";
-// JSON, CSS/SCSS/LESS and HTML keep the engine's language workers (completion,
-// hover, symbols, colours, folding, formatting, diagnostics). TypeScript and
-// JavaScript use the project-aware server compiler instead, so the engine's
-// TypeScript worker is never loaded. Shiki still tokenizes every language.
 import { jsonDefaults } from "monaco-editor/languages/features/json/register";
 import {
   cssDefaults,
@@ -93,8 +74,7 @@ import { registerEditorProviders } from "./editorProviders";
   },
 };
 jsonDefaults.setModeConfiguration({ ...jsonDefaults.modeConfiguration, tokens: false });
-// Tailwind's @theme, @apply, @utility and friends are ordinary in Synara
-// projects; the CSS service honours this lint rule though its typings omit it.
+// Tailwind's @theme, @apply and @utility are normal in Synara projects; the CSS service honours this lint rule though its typings omit it.
 for (const defaults of [cssDefaults, scssDefaults, lessDefaults])
   defaults.setOptions({
     ...defaults.options,
@@ -105,7 +85,6 @@ for (const defaults of [cssDefaults, scssDefaults, lessDefaults])
 const providers = registerEditorProviders();
 if (import.meta.hot) import.meta.hot.dispose(() => providers.dispose());
 
-/** Row height shared with the Pierre previews (`--diffs-line-height`). */
 export const EDITOR_LINE_HEIGHT_PX = 20;
 
 function hex(channel: number) {
@@ -115,12 +94,6 @@ function hex(channel: number) {
 // detected instead of painting black.
 const UNSET_FILL = "#010203";
 let colorContext: CanvasRenderingContext2D | null | undefined;
-/**
- * Resolves a CSS colour token to the opaque `#rrggbb` form the engine accepts.
- * Synara's tokens are often translucent (`--alpha(... / 4%)`, `color-mix` with
- * transparent), so the token is composited over `base`, the surface it would
- * sit on; tokens the canvas cannot parse, and fully transparent ones, fall back.
- */
 function tokenColor(style: CSSStyleDeclaration, name: string, fallback: string, base?: string) {
   const value = style.getPropertyValue(name).trim();
   if (!value) return fallback;
@@ -150,11 +123,6 @@ function tokenColor(style: CSSStyleDeclaration, name: string, fallback: string, 
 const alpha = (color: string, opacity: number) =>
   `${color.slice(0, 7)}${hex(Math.round(opacity * 255))}`;
 
-/**
- * The engine's construction options for a surface: Synara's theme tokens for
- * every colour, the shared Shiki theme for syntax and bracket pairs, and the
- * chat code font. Re-run when the theme or the typography settings change.
- */
 export function editorAppearance(
   container: HTMLElement,
   theme: "light" | "dark",
@@ -168,7 +136,6 @@ export function editorAppearance(
     dark ? "#18181b" : "#ffffff",
     dark ? "#000000" : "#ffffff",
   );
-  // Every other token is read as it would render over the background.
   const color = (name: string, fallback: string) => tokenColor(style, name, fallback, background);
   const surface = color("--app-code-viewer-surface", background);
   const sticky = color("--app-code-viewer-sticky-surface", surface);
@@ -184,7 +151,6 @@ export function editorAppearance(
   const destructive = color("--destructive", "#dc2626");
   const warning = color("--warning", "#d97706");
   const info = color("--info", accent);
-  // Bracket pair colours come from the same GitHub theme Shiki colours the code with.
   const shiki = (name: string, fallback: string) =>
     editorThemeColor(highlighter, theme, name) ?? fallback;
   const name = `synara-${theme}`;

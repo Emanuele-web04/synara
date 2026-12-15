@@ -1,4 +1,3 @@
-// Polar protocol stays here; callers receive only account-scoped commercial facts.
 import { PolarError } from "@polar-sh/sdk";
 import { createPolar, errors, webhooks, type models } from "@polar-sh/sdk/2026-10";
 import type {
@@ -16,7 +15,6 @@ export class BillingCheckoutNotCreatedError extends Error {
   }
 }
 
-// A catalog failure blocks purchases while the customer and portal APIs can still work.
 export class BillingCatalogUnavailableError extends Error {}
 
 export type BillingSnapshot = {
@@ -106,7 +104,6 @@ export function createPolarBillingProvider(config: PolarBillingConfig): BillingP
       product_id: scopedIds,
       limit: 100,
     });
-    // Refuse a truncated/ambiguous commercial state rather than accidentally permitting another purchase.
     if (result.pagination.total_count > 100) throw new Error("Too many Polar subscriptions");
     if (
       result.items.some(
@@ -121,8 +118,7 @@ export function createPolarBillingProvider(config: PolarBillingConfig): BillingP
   }
   async function listCheckouts(productIds: readonly string[], status?: models.CheckoutStatus[]) {
     const items: models.Checkout[] = [];
-    // This fallback is for an unknown POST outcome. Known sessions use their ID.
-    // A bounded, incomplete scan can recover a match, but cannot prove absence.
+    // Fallback for an unknown POST outcome; a bounded, incomplete scan can recover a match but cannot prove absence.
     for (let page = 1; page <= 10; page++) {
       const result = await polar.checkouts.list({
         organization_id: config.organizationId,
@@ -245,8 +241,7 @@ export function createPolarBillingProvider(config: PolarBillingConfig): BillingP
       return {
         customerId: customer.id,
         productIds: all.map((item) => item.product_id),
-        // Checkout metadata is copied to its subscription. A started subscription
-        // settles only that exact purchase, even if it ended before our first sync.
+        // Checkout metadata is copied to its subscription, so a started subscription settles only that exact purchase.
         settledCheckoutAttempts: all.flatMap((item) => {
           const attemptId = item.metadata.synara_checkout_attempt_id;
           return item.customer.id === customer.id &&
@@ -275,8 +270,7 @@ export function createPolarBillingProvider(config: PolarBillingConfig): BillingP
         if (checkout.id !== checkoutId) throw new Error("Polar checkout ID mismatch");
         return checkoutResult(checkout, userId, attemptId, expectedProductId);
       }
-      // Polar's external-customer filter joins an existing Customer, which is
-      // absent before the first confirmation. Authority remains the exact attempt.
+      // Polar's external-customer filter joins an existing Customer, absent before the first confirmation; the exact attempt stays the authority.
       const candidates = await listCheckouts([expectedProductId]);
       const found = candidates.items.filter(
         (item) => item.metadata.synara_checkout_attempt_id === attemptId,
@@ -354,8 +348,7 @@ export function createPolarBillingProvider(config: PolarBillingConfig): BillingP
           : undefined;
       const eventId = headers["webhook-id"];
       if (!eventId || eventId.length > 200) throw new Error("Invalid Polar webhook scope");
-      // Unmapped Polar customers are legitimate. A known provider ID can resolve
-      // the immutable local mapping when customer deletion clears external_id.
+      // Unmapped Polar customers are legitimate; a known provider ID can resolve the local mapping when deletion clears external_id.
       if (!userId && !customerId) return null;
       return { eventId, ...(userId ? { userId } : {}), ...(customerId ? { customerId } : {}) };
     },

@@ -1,11 +1,3 @@
-// FILE: DockList.tsx
-// Purpose: Shared shape of the right-dock run lists (Subagents, Background tasks): the
-//          scroll container, "Active · 2" section headings, and a finished section that
-//          folds its tail behind "Show more".
-// Layer: Chat right-dock UI primitives
-// Exports: DOCK_LIST_CLASS_NAME, DOCK_LIST_SECONDARY_TEXT_CLASS_NAME, DockListHeading,
-//          DockListCappedSection
-
 import { useState, type ReactNode } from "react";
 
 import { DisclosureChevron } from "~/components/ui/DisclosureChevron";
@@ -28,7 +20,6 @@ export function DockListHeading({ label, count }: { label: string; count: number
   );
 }
 
-// A heading, the first `limit` rows, and the rest behind a "Show more" toggle.
 export function DockListCappedSection<Item>({
   label,
   items,

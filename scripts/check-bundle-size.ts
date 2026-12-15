@@ -1,7 +1,4 @@
 #!/usr/bin/env node
-// FILE: check-bundle-size.ts
-// Purpose: Enforces portable build and packaged desktop release size budgets in CI.
-// Layer: CI and release verification script
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, extname, join, relative, resolve } from "node:path";

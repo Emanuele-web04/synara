@@ -1,6 +1,5 @@
 import type { ProviderRuntimeEvent } from "@synara/contracts";
 
-/** Short, factual labels. Never display arguments, typed text, or model reasoning. */
 export function cursorToolActivity(tool: string): string {
   switch (tool) {
     case "computer_click":
@@ -93,7 +92,6 @@ export function cursorRuntimeActivity(event: ProviderRuntimeEvent): string | und
   }
 }
 
-/** Cosmetic updates never block input. Debounce brief tools and deduplicate token events. */
 export class CursorActivity {
   private owner: string | null = null;
   private base = "Thinking";
@@ -145,7 +143,6 @@ export class CursorActivity {
       const text = this.owner === null ? null : waiting ? this.base : (active?.text ?? this.base);
       if (text === this.last) return;
       this.last = text;
-      // Catch synchronous and asynchronous backend failures alike.
       void Promise.resolve()
         .then(() => (this.disposed ? undefined : this.publish(text)))
         .catch(() => undefined);

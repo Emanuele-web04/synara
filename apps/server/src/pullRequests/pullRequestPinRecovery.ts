@@ -19,36 +19,24 @@ import {
   selectRecoverablePullRequestPins,
 } from "../pullRequests.logic";
 
-/** Unique remote lookups per list request. Pins are capped per project, so this bounds recovery
- * work before any GitHub request is considered. */
 export const PULL_REQUEST_PIN_RECOVERY_LIMIT = PROJECT_PULL_REQUEST_PIN_LIMIT + 4;
 
-/** One repository's inbox batch, as pin recovery needs it. */
 export type PinRecoveryContext = {
   readonly cwd: string;
   readonly repository: string;
   readonly projects: ReadonlyArray<OrchestrationProject>;
-  /** Either list (pull requests or issues) hit the page cap, so a pin may be missing. */
   readonly truncated: boolean;
 };
 
-/**
- * Restore pinned pull requests and issues that fall outside a repository's capped inbox lists.
- * Pins do not record a kind, so each lookup asks GitHub for "issue or pull request #n". Only an
- * exact per-number NOT_FOUND answer deletes a pin; permission, auth, timeout, and transport
- * failures keep it for a later retry.
- */
 export function recoverPinnedInboxItems<C extends PinRecoveryContext>(input: {
   state: GitHubInboxState;
   pins: ReadonlyArray<ProjectPullRequestPin>;
   pinStore: ProjectPullRequestPinsShape;
-  /** Project-local identity keys (`projectPullRequestIdentityKey`) already in the response. */
   presentKeys: ReadonlySet<string>;
   recoveryContexts: ReadonlyArray<C>;
   repositoryKeysByProject: ReadonlyMap<ProjectId, Set<string>>;
   projectById: ReadonlyMap<ProjectId, OrchestrationProject>;
-  // Deliberately boolean, not a type predicate: callers check values already typed
-  // GitHubCliError, and a predicate would narrow the false branch to `never`.
+  // Boolean, not a type predicate: callers pass values typed GitHubCliError, so a predicate would narrow the false branch to never.
   isGlobalError: (error: unknown) => boolean;
   loadItems: (
     context: C,
@@ -91,8 +79,6 @@ export function recoverPinnedInboxItems<C extends PinRecoveryContext>(input: {
       })),
     });
 
-    // Budget unique remote lookups rather than project-local rows. Shared repositories fan one
-    // result out to every owning project without consuming the recovery budget repeatedly.
     const pinsByLookup = new Map<string, ProjectPullRequestPin[]>();
     for (const row of allMissingPins) {
       const context = contextByRepository.get(row.repositoryKey.trim().toLowerCase());
@@ -213,7 +199,6 @@ export function recoverPinnedInboxItems<C extends PinRecoveryContext>(input: {
       }
       const result = lookup.results?.get(first.number);
       if (result?._tag !== "found") continue;
-      // A pin in the other list (for example a merged PR while viewing Open) stays out of this one.
       if ((result.item.item.state === "open" ? "open" : "closed") !== input.state) continue;
       items.push(input.buildItem(context, result));
     }

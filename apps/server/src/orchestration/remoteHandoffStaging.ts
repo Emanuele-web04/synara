@@ -1,5 +1,3 @@
-// Disk-backed workspace transfer staging. Only server-derived operation keys
-// select paths, and no RPC can allocate more than one bounded chunk at a time.
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs/promises";
 import path from "node:path";
@@ -62,8 +60,6 @@ export function makeRemoteHandoffStaging(root: string, worktreesDir: string) {
   };
   type StagePaths = ReturnType<typeof paths>;
 
-  // Reject overlapping mutation for one stage, so the recorded offset is
-  // authoritative across duplicate delivery and intentional retry.
   const locked = <A, E, R>(stage: StagePaths, effect: Effect.Effect<A, E, R>) =>
     Effect.acquireUseRelease(
       Effect.suspend(() => {
@@ -205,8 +201,6 @@ export function makeRemoteHandoffStaging(root: string, worktreesDir: string) {
       }
     }).pipe(Effect.uninterruptible);
 
-  // Restart cleanup never removes a checkout until the coordinator verifies
-  // its Git ownership and the absence of an accepted orchestration receipt.
   const reap = <E, R>(
     settleDestination: (
       stage: StagePaths,

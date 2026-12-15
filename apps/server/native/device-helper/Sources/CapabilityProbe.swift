@@ -1,23 +1,8 @@
-// Per-capability preflight.
-//
-// `--probe` used to answer one question ("can the helper run?"), which meant a
-// single renamed accessibility symbol took streaming and input down with it.
-// This reports each capability separately so the app can degrade precisely:
-// accessibility broken, streaming and input unaffected.
-//
-// Symbol presence comes from `SymbolManifest`; where a live check is cheap and
-// meaningfully stronger than a name lookup, the probe performs it (the encoder
-// actually creates a VideoToolbox session, since a present framework that
-// refuses to allocate is exactly the failure worth catching).
-
 import Foundation
 import VideoToolbox
 
 enum CapabilityProbe {
 
-  /// Probes every capability. `simulatorKitHandle` is the already-dlopen'd
-  /// SimulatorKit, or nil when it would not load — in which case HID is
-  /// reported as failed rather than silently passing on name lookups.
   static func run(simulatorKitHandle: UnsafeMutableRawPointer?) -> [CapabilityReport] {
     HelperCapability.allCases.map { capability in
       switch capability {
@@ -79,7 +64,6 @@ enum CapabilityProbe {
     }
   }
 
-  /// Whether a protocol declares a selector, required or optional.
   private static func protocolDeclares(_ selector: Selector, in proto: Protocol) -> Bool {
     for isRequired in [true, false] {
       var count: UInt32 = 0
@@ -94,9 +78,6 @@ enum CapabilityProbe {
     return false
   }
 
-  /// Creates and tears down a small compression session. A missing VideoToolbox
-  /// is not the realistic failure — a session that will not allocate is, and
-  /// only an allocation catches it.
   private static func probeEncoder() -> CapabilityReport {
     var session: VTCompressionSession?
     let status = VTCompressionSessionCreate(
@@ -120,8 +101,6 @@ enum CapabilityProbe {
     return CapabilityReport(capability: .encoder, missing: [], failure: nil)
   }
 
-  /// The probe's JSON payload: per-capability results plus the toolchain they
-  /// were measured against, so a report pins the exact Xcode that broke.
   static func payload(
     reports: [CapabilityReport],
     developerDirectory: String,
@@ -135,7 +114,6 @@ enum CapabilityProbe {
     }
 
     var payload: [String: Any] = [
-      // `ok` stays the whole-helper answer so an older caller keeps working.
       "ok": reports.allSatisfy(\.ok) && deviceSetError == nil,
       "protocolVersion": 1,
       "developerDirectory": developerDirectory,
@@ -157,8 +135,6 @@ enum CapabilityProbe {
     ]
     let version = xcodebuildVersion()
     if let version {
-      // Parsed here so every consumer reads the same fields rather than
-      // re-deriving them from raw `xcodebuild` output.
       if let marketing = firstMatch(#"Xcode\s+([\d.]+)"#, in: version) {
         info["xcodeVersion"] = marketing
       }

@@ -4,9 +4,6 @@ import * as SqlClient from "effect/unstable/sql/SqlClient";
 export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
 
-  // Older session projections cleared latest_turn_id when a provider became
-  // idle. Recover those claims from actual turn history; a ready session alone
-  // cannot prove completion because it also occurs before the first turn.
   yield* sql`DROP VIEW IF EXISTS external_mcp_active_capacity_claims`;
   yield* sql`
     CREATE VIEW external_mcp_active_capacity_claims AS

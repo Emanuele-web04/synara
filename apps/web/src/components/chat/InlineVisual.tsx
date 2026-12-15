@@ -1,9 +1,3 @@
-// FILE: InlineVisual.tsx
-// Purpose: One agent-published inline visual, drawn the way it was published: a component
-//          spec with the app's own components, or an HTML document in a sandboxed frame.
-// Layer: Chat transcript row content
-// Exports: InlineVisual
-
 import type { InlineVisualActivityPayload, ThreadId } from "@synara/contracts";
 
 import { ArtifactTurnCard } from "../artifacts/ArtifactTurnCard";

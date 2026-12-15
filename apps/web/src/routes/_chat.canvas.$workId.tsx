@@ -13,7 +13,6 @@ export const Route = createFileRoute("/_chat/canvas/$workId")({
 function CanvasRoute() {
   const { workId } = Route.useParams();
   const { page, chat } = Route.useSearch();
-  // A deep link without Synara Pro shows the locked view; the work itself is never read.
   return (
     <CanvasRouteGate>
       <CanvasWorkView

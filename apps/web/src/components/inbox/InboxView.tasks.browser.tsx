@@ -59,7 +59,6 @@ vi.mock("../tasks/useTodos", async (importOriginal) => ({
   useTaskRows: () => fixture.rows,
   useTodoMutations: () => fixture,
 }));
-// The floating card's fields are independent of the Inbox grid's width calculation.
 vi.mock("../tasks/TaskCard", () => ({
   TaskCard: ({ className, onClose }: { className: string; onClose: () => void }) => (
     <section aria-label="Task details" className={className}>
@@ -120,7 +119,6 @@ it("keeps today's tasks beside the recap when their card opens on a laptop", asy
     expect(besideRecap()).toBe(true);
     await page.getByRole("button", { name: "Review today's task", exact: true }).click();
     await expect.element(page.getByRole("region", { name: "Task details" })).toBeVisible();
-    // Wait past the card's padding transition before checking settled geometry.
     await new Promise((resolve) => window.setTimeout(resolve, 250));
     expect(besideRecap()).toBe(true);
     await page.getByRole("button", { name: "Close task" }).click();

@@ -31,7 +31,6 @@ const processResult = (stdout: string, code = 0) => ({
   timedOut: false,
 });
 
-/** Trimmed from `glab issue list --output json` (GitLab REST issue objects). */
 const glabIssueFixture = {
   id: 9001,
   iid: 12,

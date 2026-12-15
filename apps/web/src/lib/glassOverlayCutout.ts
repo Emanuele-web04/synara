@@ -1,49 +1,22 @@
-// FILE: glassOverlayCutout.ts
-// Purpose: On a translucent window, cuts the page out from under floating overlays so a
-//          translucent menu, picker, or toast shows the window's glass rather than
-//          the text it covers.
-// Layer: Desktop window material helper
-// Exports: installGlassOverlayCutout, registerInPageGlassOverlay, computedColorAlpha
-//
-// A backdrop blur cannot hide what sits behind an element over a see-through region:
-// Chromium composites the blurred copy over the sharp original, so text stays readable
-// through a thin fill. Overlays are portaled next to the app root, so the root can instead be
-// clipped with one hole per overlay; behind each hole only the window's coat and the natively
-// blurred desktop remain. Paint-only: it never changes layout, hit-testing of the overlay, or
-// scroll position.
+// Chromium composites the blurred copy over the sharp original, so text stays readable through a thin fill; clip the root instead.
 
 import { FLOATING_OVERLAY_SURFACE_CLASS_NAME } from "~/surfaceStyles";
 
-// Hover cards appear on every row crossing. Re-clipping the entire app for each one
-// changes its compositing while the pointer moves; give them a dense fill in index.css
-// instead, without touching the page's clip or hit-testing.
+// Hover cards appear on every row crossing; re-clipping the app for each changes compositing, so they get a dense fill in index.css.
 const HOVER_OVERLAY_SELECTOR = '[data-slot="tooltip-popup"], [data-slot="preview-card-popup"]';
 
-/** Portaled overlays (rendered outside the app root): the root is cut out from under them. */
 const OVERLAY_SELECTOR = `:is(.${FLOATING_OVERLAY_SURFACE_CLASS_NAME}, .composer-picker-menu-surface, .chat-composer-surface):not(${HOVER_OVERLAY_SELECTOR})`;
 
-/** An overlay fading in or out is cut out only once it covers more than it reveals. */
 const MIN_OVERLAY_OPACITY = 0.5;
 
-/**
- * Frames to keep reading after the last covering overlay is gone. Some overlays stay mounted
- * while hidden (kept-mounted tooltips), so "nothing mounted" never arrives; this lets the loop
- * stop anyway, and outlasts a fade so it does not stop halfway through one.
- */
+/** Some overlays stay mounted while hidden, so "nothing mounted" never arrives; extra frames stop the loop and outlast a fade. */
 const IDLE_FRAMES_BEFORE_STOP = 30;
 
-/**
- * Set on a portaled overlay that sits on another portaled layer instead of on the page: a
- * select or tooltip inside a dialog, a menu opened from a popover. That layer is not part of
- * the root, so it cannot be cut out from under the overlay, and the overlay's thin fill would
- * leave it readable. index.css gives a backed overlay a near-opaque fill instead.
- */
+/** An overlay on another portaled layer cannot be cut out from under, so index.css gives it a near-opaque fill instead. */
 const BACKED_OVERLAY_ATTRIBUTE = "data-glass-backed";
 
-/** Backing per showing overlay, read once when it appears rather than every frame. */
 const backedOverlays = new WeakMap<HTMLElement, boolean>();
 
-/** Alpha of a computed CSS color (`rgb()`, `rgba()`, or a `color()`/`oklab()` with `/ a`). */
 export function computedColorAlpha(color: string): number {
   if (color === "transparent") return 0;
   const match = color.startsWith("rgba(")
@@ -52,14 +25,8 @@ export function computedColorAlpha(color: string): number {
   return match ? Number(match[1]) : 1;
 }
 
-/** A layer counts as backing only if it paints: an invisible click-catcher does not. */
 const MIN_BACKING_ALPHA = 0.5;
 
-/**
- * Whether the first painted thing under the overlay's centre is another portaled layer.
- * The overlay's own subtree and its ancestors (positioner, portal container) are skipped, and
- * so is anything unpainted, such as the transparent backdrop a modal menu puts behind itself.
- */
 function isBackedByPortaledLayer(overlay: HTMLElement, root: HTMLElement): boolean {
   const rect = overlay.getBoundingClientRect();
   const stack = document.elementsFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
@@ -86,7 +53,6 @@ interface CutoutRect {
   radius: number;
 }
 
-/** Two decimals: sub-pixel precision without long float tails in the path string. */
 function n(value: number): number {
   return Math.round(value * 100) / 100;
 }
@@ -108,7 +74,6 @@ function roundedRectPath(rect: CutoutRect): string {
   ].join(" ");
 }
 
-/** Full box with one rounded hole; separate inverse clips are intersected for multiple holes. */
 function inverseRectPath(width: number, height: number, rect: CutoutRect): string {
   return `M0 0 H${Math.ceil(width)} V${Math.ceil(height)} H0 Z ${roundedRectPath(rect)}`;
 }
@@ -129,28 +94,18 @@ function cutoutRectWithin(element: HTMLElement, box: DOMRect): CutoutRect {
   };
 }
 
-// ─── In-page overlays ────────────────────────────────────────────────────────────
-// A raised surface that floats over content from inside the page (a floating side panel, the
-// PR composer) cannot be cut out of the root: the hole would take the surface with it. Its
-// wrapper registers here instead, and the content next to it (the wrapper's siblings) gets
-// the hole. Only on a whole-window glass shell; elsewhere those surfaces sit on opaque content.
+// In-page raised surfaces cannot be cut from the root or the hole takes them too; their wrapper's siblings get the hole.
 
-/** The raised surface inside a registered wrapper. */
 const IN_PAGE_SURFACE_SELECTOR = ".chat-raised-panel-surface, .chat-composer-surface";
 
 const inPageOverlayWrappers = new Set<HTMLElement>();
 let cutoutId = 0;
 let scheduleInstalledCutout: (() => void) | null = null;
 
-/**
- * Registers the wrapper of an in-page overlay; the content beside it is cut out from under
- * its raised surface while it stays registered. Returns the unregister function.
- */
 export function registerInPageGlassOverlay(wrapper: HTMLElement): () => void {
   inPageOverlayWrappers.add(wrapper);
   const observer = new MutationObserver(() => scheduleInstalledCutout?.());
-  // Side-panel visibility changes on the host. Hidden Git/preview content updates
-  // must not restart the frame loop; visible surfaces are already measured every frame.
+  // Hidden Git/preview content updates must not restart the frame loop; visible surfaces are already measured every frame.
   observer.observe(wrapper, { attributes: true, attributeFilter: ["aria-hidden"] });
   scheduleInstalledCutout?.();
   return () => {
@@ -160,11 +115,6 @@ export function registerInPageGlassOverlay(wrapper: HTMLElement): () => void {
   };
 }
 
-/**
- * Keeps page content clipped around every open overlay while the window is translucent.
- * Returns a disposer. Idle cost is one MutationObserver on the body's direct children plus
- * one per portal container; the per-frame work only runs while an overlay is showing.
- */
 export function installGlassOverlayCutout(root: HTMLElement): () => void {
   const documentElement = document.documentElement;
   const observedContainers = new WeakSet<Node>();
@@ -207,8 +157,7 @@ export function installGlassOverlayCutout(root: HTMLElement): () => void {
       if (box.rects.length === 1) {
         element.style.clipPath = `path(evenodd, "${inverseRectPath(box.width, box.height, box.rects[0]!)}")`;
       } else {
-        // Even-odd holes in one path XOR where overlays overlap. Intersect individual
-        // inverse clips instead, so their shared area stays hidden too.
+        // Even-odd holes in one path XOR where overlays overlap; intersecting inverse clips keeps the shared area hidden.
         if (!svg.isConnected) document.body.append(svg);
         const group = document.createElementNS(svgNamespace, "g");
         const prefix = `glass-cutout-${++cutoutId}`;
@@ -262,7 +211,6 @@ export function installGlassOverlayCutout(root: HTMLElement): () => void {
     next: Map<HTMLElement, CutoutBox>,
     activeOverlays: Set<HTMLElement>,
   ): number => {
-    // Only the portal containers are searched: the root holds the whole transcript.
     const overlays: HTMLElement[] = [];
     for (const child of document.body.children) {
       if (child === root || child === svg) continue;
@@ -273,7 +221,6 @@ export function installGlassOverlayCutout(root: HTMLElement): () => void {
     const onPage: HTMLElement[] = [];
     for (const overlay of overlays) {
       if (!isCoveringOverlay(overlay)) {
-        // A kept-mounted overlay can reopen somewhere else; read its backing again then.
         backedOverlays.delete(overlay);
         overlay.removeAttribute(BACKED_OVERLAY_ATTRIBUTE);
         continue;
@@ -307,8 +254,6 @@ export function installGlassOverlayCutout(root: HTMLElement): () => void {
       activeOverlays.add(surface);
       for (const sibling of wrapper.parentElement.children) {
         if (!(sibling instanceof HTMLElement) || sibling === wrapper) continue;
-        // A closed Environment card can leave its preview rail visible. That chrome
-        // still needs cutting out under the open panel, while open surfaces stay intact.
         if (inPageOverlayWrappers.has(sibling) && sibling.getAttribute("aria-hidden") !== "true")
           continue;
         addCutout(next, sibling, [surface]);
@@ -347,9 +292,6 @@ export function installGlassOverlayCutout(root: HTMLElement): () => void {
     if (covering > 0) {
       idleFrames = 0;
       unchangedFrames = changed ? 0 : unchangedFrames + 1;
-      // Stop spinning at 60–120fps once overlays settle; ResizeObserver,
-      // MutationObserver, window resize, and scroll events wake the loop
-      // immediately whenever any geometry or visibility changes.
       if (unchangedFrames > IDLE_FRAMES_BEFORE_STOP) return;
     } else {
       unchangedFrames = 0;
@@ -384,7 +326,6 @@ export function installGlassOverlayCutout(root: HTMLElement): () => void {
     for (const child of document.body.children) {
       if (child === root || child === svg || observedContainers.has(child)) continue;
       observedContainers.add(child);
-      // Attributes too: a kept-mounted overlay reopens by flipping its state attributes.
       containerObserver.observe(child, { attributes: true, childList: true, subtree: true });
     }
   };
@@ -393,7 +334,6 @@ export function installGlassOverlayCutout(root: HTMLElement): () => void {
     schedule();
   });
   bodyObserver.observe(document.body, { childList: true });
-  // The material and scope can change while an overlay is open (Appearance settings).
   const materialObserver = new MutationObserver(schedule);
   materialObserver.observe(documentElement, {
     attributes: true,

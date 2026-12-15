@@ -1,5 +1,3 @@
-// Query definitions for the GitHub inbox: one list query per state and sort (a superset every filter is
-// applied to on the client), the sidebar review badge that shares it, and issue detail.
 import type {
   GitHubInboxListResult,
   GitHubInboxState,
@@ -30,11 +28,8 @@ export const githubInboxQueryKeys = {
     ] as const,
 };
 
-/** Poll while the page is visible; the server snapshot (4 minutes) makes most polls free. */
 export const GITHUB_INBOX_POLL_INTERVAL_MS = 5 * 60_000;
-/** The sidebar badge keeps the open list warm this often when the inbox is closed. */
 export const GITHUB_INBOX_BADGE_POLL_INTERVAL_MS = 15 * 60_000;
-/** Pull request and issue detail polling while their pane is visible. */
 export const GITHUB_ITEM_DETAIL_POLL_INTERVAL_MS = 2 * 60_000;
 export const GITHUB_ITEM_DETAIL_STALE_TIME_MS = 60_000;
 
@@ -69,10 +64,6 @@ export function selectGitHubReviewRequestBadgeCount(
   return { count: result.reviewRequestedCount, incomplete: result.reviewRequestedCountIncomplete };
 }
 
-/**
- * The sidebar review badge observes the open inbox list rather than a count endpoint. With the
- * inbox open the badge costs nothing extra; with it closed, the list refreshes every 15 minutes.
- */
 export function githubInboxReviewBadgeQueryOptions(sort: GitHubInboxSort = "created") {
   return queryOptions({
     queryKey: githubInboxQueryKeys.list("open", sort),
@@ -117,7 +108,6 @@ export function githubIssueCommentMutationOptions(queryClient: QueryClient) {
     networkMode: "always",
     mutationFn: (input: GitHubIssueCommentInput) =>
       ensureNativeApi().githubInbox.issueComment(input),
-    // A comment changes the issue's comment count and `updatedAt`, so both lists may reorder.
     onSettled: (_result, _error, input) =>
       Promise.all([
         queryClient.invalidateQueries({

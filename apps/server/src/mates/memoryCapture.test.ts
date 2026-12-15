@@ -137,7 +137,6 @@ describe("planMemoryCapture", () => {
     expect(plan.batch.length).toBeGreaterThan(0);
     expect(plan.batch.length).toBeLessThan(MEMORY_CAPTURE_BATCH_MAX);
     expect(plan.cursor.messageId).toBe(plan.batch.at(-1)!.id);
-    // The model sees every message of the batch.
     const { prompt } = buildMemoryNotesExtractionPrompt({
       messages: plan.batch.map((entry) => entry.text),
       memoryIndex: "",
@@ -145,7 +144,6 @@ describe("planMemoryCapture", () => {
     for (const [index, entry] of plan.batch.entries()) {
       expect(prompt).toContain(`[${index + 1}] ${entry.text.slice(0, 1_000)}`);
     }
-    // The next review starts with the first message left out.
     expect(pendingCaptureMessages({ messages: long, cursor: plan.cursor, nowMs: NOW })[0]?.id).toBe(
       long[plan.batch.length]!.id,
     );
@@ -290,7 +288,6 @@ describe("acceptCapturedNotes", () => {
       quote: `Please fix the header`,
     }));
     const kept = acceptCapturedNotes({ candidates: many, messages, memoryIndex: "" });
-    // One quote backs one note.
     expect(kept).toHaveLength(1);
     expect(kept[0]).toEqual({
       title: "Rule 0 with a break",

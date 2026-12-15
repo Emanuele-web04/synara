@@ -1,8 +1,3 @@
-// FILE: showInFileManager.ts
-// Purpose: Picks between opening a path in the file manager and revealing it inside its folder.
-// Layer: Desktop file-manager dispatch
-// Depends on: Electron shell methods and the shared macOS app bundle predicate.
-
 import type { Shell } from "electron";
 import { isMacAppBundlePath } from "@synara/shared/filesystemPlatform";
 

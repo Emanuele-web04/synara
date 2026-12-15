@@ -1,12 +1,3 @@
-// FILE: PullRequestRow.tsx
-// Purpose: One row of the code review list, for a pull request or an issue, in two lines: the
-//          title (up to two lines, full title on hover), then a kind/state glyph, the author (the
-//          same label as the detail header), the relative time, and the number muted at the
-//          end. A sibling pin control never opens the detail; GitLab issues have none,
-//          because pins are kept per GitHub repository.
-// Layer: Pull request presentation
-// Exports: PullRequestRow, githubInboxItemLabel
-
 import type { GitHubInboxItem, GitHubInboxSort } from "@synara/contracts";
 import { pullRequestListProjectContexts } from "@synara/shared/githubRepository";
 import { isGitLabRepositoryReference } from "@synara/shared/gitlabRepository";
@@ -26,7 +17,6 @@ import { GitHubItemStateGlyph } from "./PullRequestStateGlyph";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { useTranslation, t } from "~/i18n";
 
-/** How a row names its item in accessible labels: "pull request #42", "issue #7". */
 export function githubInboxItemLabel(item: Pick<GitHubInboxItem, "kind" | "number">): string {
   return t("git:symbol2", {
     value0: item.kind === "issue" ? t("settings:issue") : t("chat:pullRequest"),
@@ -46,9 +36,7 @@ export const PullRequestRow = function PullRequestRow({
   entry: GitHubInboxItem;
   sort?: GitHubInboxSort;
   selected: boolean;
-  /** Several projects in view: adds the preferred local context to the second line. */
   showProjectTitle?: boolean;
-  /** The preferred project's glyph, shown before its name when the project title is shown. */
   projectIcon?: ReactNode;
   onClick: (entry: GitHubInboxItem) => void;
   onTogglePinned: (entry: GitHubInboxItem) => void;
@@ -72,8 +60,6 @@ export const PullRequestRow = function PullRequestRow({
   return (
     <div
       className={cn(
-        // The list bleeds past the column padding and this padding pays it back, so the hover
-        // surface keeps a halo while the title still sits on the filter bar's vertical.
         "group flex w-full items-stretch rounded-lg text-left transition-colors",
         selected
           ? "bg-[color-mix(in_srgb,var(--color-text-foreground)_7%,transparent)]"

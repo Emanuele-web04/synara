@@ -70,11 +70,8 @@ import { resolvePackageManagedProviderMaintenance } from "../providerMaintenance
 import { writePiInstallFixture } from "../testing/piSdkFixture.ts";
 import { providerIsolatedHomePath } from "../providerProcessEnv.ts";
 
-// ── Test helpers ────────────────────────────────────────────────────
-
 const encoder = new TextEncoder();
 
-// An unsigned ChatGPT id token shaped like the one `codex login` stores in auth.json.
 function codexIdToken(payload: Record<string, unknown>): string {
   const base64Url = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
   return `${base64Url({ alg: "RS256", typ: "JWT" })}.${base64Url(payload)}.signature`;
@@ -215,7 +212,6 @@ function withProcessPlatform<T, E, R>(
   );
 }
 
-// Scope-bound process.env overrides; `undefined` deletes the variable. Restored when the test scope closes.
 function scopedEnv(overrides: Record<string, string | undefined>) {
   return Effect.acquireRelease(
     Effect.sync(() => {
@@ -371,10 +367,6 @@ const cachedReadyCodexStatus = {
   message: "Codex CLI is installed and authenticated.",
 } satisfies ServerProviderStatus;
 
-/**
- * Create a temporary CODEX_HOME scoped to the current Effect test.
- * Cleanup is registered in the test scope rather than via Vitest hooks.
- */
 function withTempCodexHome(configContent?: string) {
   return Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
@@ -386,8 +378,6 @@ function withTempCodexHome(configContent?: string) {
 
     yield* Effect.acquireRelease(
       Effect.sync(() => {
-        // Override the runtime and source homes so ambient state cannot skew
-        // the resolved CODEX_HOME during this test.
         const overrides: Record<string, string> = {
           CODEX_HOME: tmpDir,
           SYNARA_HOME: runtimeDir,
@@ -519,7 +509,6 @@ it.layer(NodeServices.layer)("ProviderHealth", (it) => {
         prependPathEntry({ Path: "C:\\Windows", HOME: "home" }, "C:\\npm", "win32"),
         { Path: "C:\\npm;C:\\Windows", HOME: "home" },
       );
-      // An already duplicated environment collapses to the key Node would keep.
       assert.deepStrictEqual(
         prependPathEntry({ Path: "C:\\Windows", PATH: "C:\\short" }, "C:\\npm", "win32"),
         { PATH: "C:\\npm;C:\\short;C:\\Windows" },
@@ -1114,8 +1103,6 @@ it.layer(NodeServices.layer)("ProviderHealth", (it) => {
           Layer.provideMerge(
             ServerSettingsService.layerTest({
               ...allProvidersDisabledSettings,
-              // This race test only exercises refresh serialization. Keep it hermetic so
-              // provider-maintenance advisory lookups cannot consume the test deadline.
               enableProviderUpdateChecks: false,
               providers: {
                 ...allProvidersDisabledSettings.providers,
@@ -1583,12 +1570,6 @@ it.layer(NodeServices.layer)("ProviderHealth", (it) => {
     });
   });
 
-  // ── checkCodexProviderStatus tests ────────────────────────────────
-  //
-  // These tests control CODEX_HOME to ensure the custom-provider detection
-  // in checkCodexProviderStatus does not interfere with the auth-probe
-  // path being tested.
-
   describe("checkCodexProviderStatus", () => {
     it.effect("uses configured codex binary for version and auth probes", () =>
       Effect.gen(function* () {
@@ -1920,7 +1901,6 @@ it.layer(NodeServices.layer)("ProviderHealth", (it) => {
         assert.strictEqual(status.available, false);
         assert.strictEqual(status.authStatus, "unknown");
         assert.strictEqual(status.message, "Codex CLI (`codex`) is not installed or not on PATH.");
-        // Lets the client say "not installed" for this and nothing else that is unavailable.
         assert.strictEqual(status.installed, false);
       }).pipe(Effect.provide(failingSpawnerLayer("spawn codex ENOENT"))),
     );
@@ -2043,8 +2023,6 @@ it.layer(NodeServices.layer)("ProviderHealth", (it) => {
     );
   });
 
-  // ── Custom model provider: checkCodexProviderStatus integration ───
-
   describe("checkCodexProviderStatus with custom model provider", () => {
     it.effect("skips auth probe and returns ready when a custom model provider is configured", () =>
       Effect.gen(function* () {
@@ -2068,8 +2046,6 @@ it.layer(NodeServices.layer)("ProviderHealth", (it) => {
         );
       }).pipe(
         Effect.provide(
-          // The spawner only handles --version; if the test attempts
-          // "login status" the throw proves the auth probe was NOT skipped.
           mockSpawnerLayer((args) => {
             const joined = args.join(" ");
             if (joined === "--version") return { stdout: "codex 1.0.0\n", stderr: "", code: 0 };
@@ -2085,7 +2061,6 @@ it.layer(NodeServices.layer)("ProviderHealth", (it) => {
       Effect.gen(function* () {
         yield* withTempCodexHome('model_provider = "openai"\n');
         const status = yield* checkCodexProviderStatus;
-        // The auth probe runs and sees "not logged in" → error
         assert.strictEqual(status.status, "error");
         assert.strictEqual(status.authStatus, "unauthenticated");
       }).pipe(
@@ -2101,8 +2076,6 @@ it.layer(NodeServices.layer)("ProviderHealth", (it) => {
       ),
     );
   });
-
-  // ── parseAuthStatusFromOutput pure tests ──────────────────────────
 
   describe("parseAuthStatusFromOutput", () => {
     it("recognizes the Codex CLI ChatGPT login status on stderr as voice capable", () => {
@@ -2161,8 +2134,6 @@ it.layer(NodeServices.layer)("ProviderHealth", (it) => {
     });
   });
 
-  // ── readCodexConfigModelProviderForEnv tests ─────────────────────────────
-
   describe("readCodexConfigModelProviderForEnv", () => {
     it.effect("handles comments and whitespace", () =>
       Effect.gen(function* () {
@@ -2187,8 +2158,6 @@ it.layer(NodeServices.layer)("ProviderHealth", (it) => {
       }),
     );
   });
-
-  // ── checkClaudeProviderStatus tests ──────────────────────────
 
   describe("checkClaudeProviderStatus", () => {
     it.effect("fails closed for Auto when the Claude CLI version is unparseable", () =>
@@ -2663,8 +2632,6 @@ it.layer(NodeServices.layer)("ProviderHealth", (it) => {
                 }
                 if (joined === "auth status") {
                   authStatusCalls += 1;
-                  // First probe loses a refresh-token rotation race; the retry
-                  // observes the settled, rotated token.
                   return authStatusCalls === 1
                     ? {
                         stdout: '{"loggedIn":false,"authMethod":"none"}\n',
@@ -2984,7 +2951,6 @@ it.layer(NodeServices.layer)("ProviderHealth", (it) => {
 
     it.effect("keeps the first Pi CLI probe bounded when it never finishes", () =>
       Effect.gen(function* () {
-        // A timeout stays advisory even without Pi credentials: a slow CLI must not flip Pi off.
         const root = mkdtempSync(join(OS.tmpdir(), "synara-pi-health-"));
         const binary = writePiInstallFixture(root, "timeout");
         const started = yield* Deferred.make<void>();
@@ -3172,7 +3138,6 @@ it.layer(NodeServices.layer)("ProviderHealth", (it) => {
               return { stdout: "1.5.20\n", stderr: "", code: 0 };
             }
             if (joined === "models") {
-              // agy 1.5.20 without a Google sign-in or API key.
               return {
                 stdout: "Fetching available models...\n",
                 stderr:
@@ -3580,8 +3545,6 @@ it.layer(NodeServices.layer)("ProviderHealth", (it) => {
     it.effect("returns ready with auth guidance when no Devin API key is set", () =>
       Effect.gen(function* () {
         yield* scopedEnv({ WINDSURF_API_KEY: undefined, DEVIN_API_KEY: undefined });
-        // Stub the credential read so a real `devin auth login` on the host
-        // cannot leak an "authenticated" result into this test.
         const status = yield* makeCheckDevinProviderStatus(undefined, async () => undefined);
         assert.strictEqual(status.status, "ready");
         assert.strictEqual(status.available, true);
@@ -3941,8 +3904,6 @@ it.layer(NodeServices.layer)("ProviderHealth", (it) => {
       ),
     );
   });
-
-  // ── parseClaudeAuthStatusFromOutput pure tests ────────────────────
 
   describe("parseClaudeAuthStatusFromOutput", () => {
     it("JSON without auth marker is warning", () => {

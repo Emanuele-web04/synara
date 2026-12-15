@@ -15,16 +15,6 @@ import { describe, expect, it } from "vitest";
 import { decodeOutboundJson, outboundHttp } from "./outboundHttp";
 import { OutboundPolicyError } from "./outboundHttpPolicy";
 
-/**
- * A port nothing is listening on, so every connection attempt is refused.
- *
- * HTTPS because the outbound policy rejects plain HTTP destinations outright,
- * which would fail the request before it ever reaches a socket.
- *
- * Taken by opening a server and closing it, which is more reliable than picking
- * a number and hoping: the OS will not hand the same port out again while this
- * process holds the reference.
- */
 async function refusedPort(): Promise<number> {
   const server: NetServer = createNetServer();
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -77,22 +67,9 @@ const loopbackPolicyFor = (allowedOrigins: ReadonlyArray<string>, maxRedirects =
   allowLoopbackHttp: true,
 });
 
-/**
- * These cover the observable contract: a refused connection rejects, and the
- * client is still usable afterwards.
- *
- * The specific regression behind the `on`/`once` change is not reproducible
- * here. It needs a host whose addresses all refuse so Happy Eyeballs emits
- * `error` more than once, and the client pins DNS to a single address, so a
- * request from this suite can only ever emit once. It was reproduced by hand
- * against a real multi-address host: the request rejected correctly, execution
- * continued, and the process then died on the second emit.
- */
 describe("outbound requests that cannot connect", () => {
   it("survives an immediate TLS connection error and serves the next request", async () => {
-    // A synchronous pinned lookup can destroy the TLS socket during its
-    // constructor, before Node attaches its error handlers. Keep the fatal
-    // regression in a child process and exercise the real transport there.
+    // A synchronous pinned lookup can destroy the TLS socket in its constructor before Node attaches error handlers; test it in a child process.
     const directory = await mkdtemp(join(tmpdir(), "synara-outbound-tls-"));
     try {
       for (const name of ["outboundHttpPolicy", "outboundHttp"]) {
@@ -169,8 +146,6 @@ console.log("survived");
   });
 });
 
-// A literal 198.18.x.x URL exercises the pinned-address check without DNS:
-// literal hosts go through the same assertion as resolved answers.
 const benchmarkPolicyFor = (origin: string) => ({
   service: "benchmark-test",
   allowedOrigins: [origin],
@@ -194,8 +169,6 @@ describe("benchmark-range opt-in", () => {
   });
 
   it("lets an opted-in request past the address check", async () => {
-    // Nothing answers on the benchmark range here, so the request still fails at
-    // the socket — the assertion is that policy stopped rejecting it.
     const failure = await outboundHttp
       .request({
         policy: {
@@ -276,7 +249,6 @@ describe("loopback HTTP transport", () => {
     const { server, origin } = await listenHttpServer((_request, response) => {
       response.writeHead(200, { "content-type": "text/event-stream" });
       response.write("data: first\n\n");
-      // Never ends: a buffered read would wait for the timeout.
     });
     try {
       const seen: string[] = [];

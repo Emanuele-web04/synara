@@ -1,7 +1,3 @@
-// FILE: processRuntime.ts
-// Purpose: Spawns Node child processes from platform-neutral launch requests.
-// Layer: Shared platform runtime
-
 import {
   execSync as nodeExecSync,
   execFile as nodeExecFile,
@@ -32,9 +28,7 @@ export { didProcessFailToSpawn } from "./processSpawnOutcome.ts";
 type ProcessPlanningOptions = Pick<ProcessLaunchInput, "platform" | "requireExecutable">;
 
 type ProcessGroupOptions = {
-  /** Own a POSIX process group while keeping Windows launches attached for tree control. */
   readonly ownProcessGroup?: boolean;
-  /** Opt-in for agent processes; internal request-path helpers keep their priority. */
   readonly lowerPriority?: boolean;
 };
 
@@ -105,7 +99,6 @@ function runtimeOptions<T extends ProcessPlanningOptions & ProcessGroupOptions>(
   return nodeOptions;
 }
 
-/** Spawn a process without exposing platform-specific Node flags to callers. */
 export function spawnProcess(
   command: string,
   args: ReadonlyArray<string>,
@@ -125,7 +118,6 @@ export function spawnProcess(
   return spawnPlannedProcess(plan, options);
 }
 
-/** Spawn an already planned command. Used by infrastructure that logs the plan first. */
 export function spawnPlannedProcess(
   plan: ProcessLaunchPlan,
   options?: RuntimeSpawnOptions & { readonly stdio?: PipeStdio },
@@ -160,7 +152,6 @@ export function spawnPlannedProcess(
   return trackProcessSpawn(child);
 }
 
-/** Synchronous counterpart used by bounded discovery and compatibility probes. */
 export function spawnProcessSync(
   command: string,
   args: ReadonlyArray<string>,
@@ -185,10 +176,6 @@ export function spawnProcessSync(
   }) as SpawnSyncReturns<string> | SpawnSyncReturns<Buffer>;
 }
 
-/**
- * Runs an explicitly configured shell snippet while keeping host shell and
- * window policy inside the shared process boundary.
- */
 export function execShellCommandSync(
   command: string,
   options: RuntimeExecShellSyncOptions,
@@ -204,20 +191,12 @@ export function execShellCommandSync(
 
 export type TerminalKillSignal = "SIGTERM" | "SIGKILL";
 
-/**
- * Roots a teardown must never signal: pid <= 1 (launchd/init), out-of-range
- * values, and this process itself.
- */
+/** Never signal pid <= 1 (launchd/init), out-of-range values or this process. */
 function isSignalableOwnedPid(pid: number): boolean {
   return Number.isSafeInteger(pid) && pid > 1 && pid <= 0x7fffffff && pid !== process.pid;
 }
 
-/**
- * Signals an owned Windows process tree with `taskkill /T /F`, the only
- * tree-wide signal Windows provides. It runs through this boundary rather than
- * a shell `exec`, because a shell-wrapped `taskkill` flashes a console window
- * under a GUI parent.
- */
+/** `taskkill /T /F` is the only tree-wide signal on Windows; run it directly because a shell-wrapped one flashes a console window. */
 function signalWindowsProcessTree(rootPid: number): void {
   try {
     execProcessFile(
@@ -226,17 +205,10 @@ function signalWindowsProcessTree(rootPid: number): void {
       { encoding: "utf8" },
       () => undefined,
     );
-  } catch {
-    // A tree that is already gone needs no second signal.
-  }
+  } catch {}
 }
 
-/**
- * Signal one owned child the way the host platform can honor it. POSIX callers
- * keep Node's direct `child.kill`; Windows routes through the tree boundary
- * because an npm-installed CLI is a `.cmd` shim whose real process runs under
- * cmd.exe, so signalling the wrapper leaves the command itself running.
- */
+/** Windows routes through the tree boundary: an npm CLI is a `.cmd` shim run under cmd.exe, so killing the wrapper misses it. */
 export function signalOwnedChildProcess(
   child: { readonly pid?: number | undefined; kill(signal?: NodeJS.Signals): unknown },
   signal: TerminalKillSignal,
@@ -250,7 +222,6 @@ export function signalOwnedChildProcess(
   child.kill(signal);
 }
 
-/** Callback-compatible execFile for SDK hooks that require that interface. */
 export function execProcessFile(
   command: string,
   args: ReadonlyArray<string>,

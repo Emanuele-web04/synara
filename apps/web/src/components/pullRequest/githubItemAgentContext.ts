@@ -1,10 +1,3 @@
-// FILE: githubItemAgentContext.ts
-// Purpose: Turn a loaded pull request or issue detail into what the agent actions hand over:
-//          the card source (Send to agent and Ask cards) and the standalone sidechat context.
-// Layer: Pull request presentation logic
-// Exports: githubItemCardSourceFromPullRequest, githubItemCardSourceFromIssue,
-//          githubItemSidechatContext, GitHubItemAgentTarget
-
 import type {
   GitHubIssueDetail,
   ProjectId,
@@ -16,7 +9,6 @@ import type { GitHubItemCardSource } from "~/components/chat/environment/environ
 import { pullRequestStateLabel } from "./PullRequestStateGlyph";
 import { resolveIssueStatePresentation } from "./pullRequestStatePresentation";
 
-/** One item, in the project the agent action runs in. */
 export interface GitHubItemAgentTarget {
   projectId: ProjectId;
   source: GitHubItemCardSource;

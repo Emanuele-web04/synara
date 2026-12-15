@@ -24,8 +24,6 @@ const or = (left: KeybindingWhenNode, right: KeybindingWhenNode): KeybindingWhen
   right,
 });
 
-// Every tree up to depth 3 over two names: enough to cover each operator as the left
-// and right operand of every other one, which is where parentheses can go missing.
 function treesUpTo(depth: number): KeybindingWhenNode[] {
   if (depth === 0) return [id("a"), id("b")];
   const smaller = treesUpTo(depth - 1);

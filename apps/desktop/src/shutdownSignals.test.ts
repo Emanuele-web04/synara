@@ -29,12 +29,7 @@ describe("installShutdownSignalHandlers", () => {
   });
 
   it("is the only place main.ts registers shutdown signals", () => {
-    // Electron replaces a handler registered at module load, and Node does not
-    // reinstall one that is registered twice, so main.ts must leave signal
-    // registration to installShutdownSignalHandlers.
     const main = readFileSync(new URL("./main.ts", import.meta.url), "utf8");
-    // Any listener whose event is not a plain non-signal string literal, so a
-    // looped or variable registration is caught too.
     const direct = main
       .split("\n")
       .filter((line) =>

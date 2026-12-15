@@ -29,8 +29,6 @@ export const makeThreadSnoozeReactorLive = () =>
 
       const runPass = Effect.gen(function* () {
         let delayMs = RECHECK_INTERVAL_MS;
-        // Event consumption can change the map while dispatch yields; each pass
-        // processes only the deadlines it observed at its start.
         const currentDeadlines = Array.from(deadlines);
         for (const [threadId, deadline] of currentDeadlines) {
           const dueInMs = Date.parse(deadline) - Date.now();
@@ -49,7 +47,6 @@ export const makeThreadSnoozeReactorLive = () =>
             })
             .pipe(
               Effect.as(true),
-              // A newer schedule, cancellation or archive can win before dispatch.
               Effect.catchTag("OrchestrationCommandInvariantError", () => Effect.succeed(false)),
               Effect.catchCause((cause) => {
                 if (Cause.hasInterruptsOnly(cause)) return Effect.failCause(cause);
@@ -122,8 +119,6 @@ export const makeThreadSnoozeReactorLive = () =>
               );
             }
           });
-          // Losing the event consumer would leave the cache stale indefinitely.
-          // Recover the entire subscription/snapshot boundary if either side stops.
           yield* scheduleDeadlines.pipe(Effect.raceFirst(consumeEvents));
         }),
       );

@@ -1,7 +1,3 @@
-// FILE: providerUsage/providers/cursorSafeStorage.ts
-// Purpose: Recognize Cursor's safeStorage envelopes and unseal macOS v10 tokens with a
-// bounded keychain read through the shared process runtime. Unsupported cells stay inert.
-
 import { createDecipheriv, pbkdf2Sync } from "node:crypto";
 import nodePath from "node:path";
 
@@ -11,19 +7,12 @@ import type { ProviderUsageContext } from "../types";
 
 const SEALED_MARK = "cursor-safe-storage:";
 const SEALED_V1_PREFIX = "cursor-safe-storage:v1:";
-// Chromium os_crypt macOS parameters (shared by every Electron safeStorage consumer).
 const OS_CRYPT_SALT = "saltysalt";
 const OS_CRYPT_ITERATIONS = 1003;
 const OS_CRYPT_IV = Buffer.alloc(16, 0x20);
 const MAX_TOKEN_LENGTH = 8192;
-// A plausible bearer credential: printable ASCII, no whitespace.
 const TOKENISH = /^[\x21-\x7e]+$/u;
 
-/**
- * True when a stored `cursorAuth/accessToken` cell is safe-storage sealed rather than a
- * usable token. Covers the documented `cursor-safe-storage:` text envelope and a raw
- * os_crypt blob coerced to UTF-8 (version tag followed by binary ciphertext).
- */
 export function isCursorSafeStorageValue(value: string): boolean {
   if (value.startsWith(SEALED_MARK)) {
     return true;
@@ -31,10 +20,6 @@ export function isCursorSafeStorageValue(value: string): boolean {
   return (value.startsWith("v10") || value.startsWith("v11")) && !TOKENISH.test(value);
 }
 
-/**
- * Read the "Cursor Safe Storage" generic-password key from the macOS login keychain.
- * Bounded like readDroidSecureKey: fixed executable, clean environment, no shell.
- */
 function readCursorSafeStorageKey(
   ctx: Pick<ProviderUsageContext, "platform" | "homeDir" | "env">,
 ): Promise<string | null> {
@@ -65,7 +50,6 @@ function readCursorSafeStorageKey(
   }).catch(() => null);
 }
 
-// Validate the supported envelope before requesting OS consent or allocating its payload.
 function cursorSafeStorageCiphertext(stored: string): Buffer | null {
   if (!stored.startsWith(SEALED_V1_PREFIX)) {
     return null;
@@ -94,7 +78,6 @@ function cursorSafeStorageCiphertext(stored: string): Buffer | null {
   return ciphertext;
 }
 
-// Chromium's macOS v10 scheme: PBKDF2-HMAC-SHA1, then AES-128-CBC with a space-filled IV.
 function decryptCursorSafeStorageToken(ciphertext: Buffer, password: string): string | null {
   const key = pbkdf2Sync(password, OS_CRYPT_SALT, OS_CRYPT_ITERATIONS, 16, "sha1");
   try {
@@ -108,12 +91,6 @@ function decryptCursorSafeStorageToken(ciphertext: Buffer, password: string): st
   }
 }
 
-/**
- * Unseal a safe-storage cell to a usable access token. Only the macOS v10 scheme is
- * supported; everything else (Linux v11, Windows DPAPI, unknown versions, isolation
- * contexts, denied keychain reads) resolves to null so callers fall through to the
- * generic keychain entry or needs-auth without sending the sealed text as Bearer.
- */
 export async function unsealCursorSafeStorageValue(
   ctx: Pick<ProviderUsageContext, "platform" | "homeDir" | "env" | "isolateCredentials">,
   stored: string,

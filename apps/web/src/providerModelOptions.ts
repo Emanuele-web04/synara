@@ -44,15 +44,12 @@ export interface ModelSelectionBuildMetadata {
 export interface ProviderModelOption {
   slug: string;
   name: string;
-  /** Discovered provider aliases that resolve to this model (see SelectableModelOption). */
   aliases?: ReadonlyArray<string>;
   description?: string;
   upstreamProviderId?: string;
   upstreamProviderName?: string;
 }
 
-/** Old picker-only role keys are not model selectors. An exact, non-custom
- * catalog entry can still prove that an opaque selector is a real model. */
 export function getOmpModelSelectionIssue(
   model: string,
   options: ReadonlyArray<{ slug: string; isCustom?: boolean }>,
@@ -73,16 +70,10 @@ export interface ProviderModelOptionGroup {
   options: ProviderModelOption[];
 }
 
-// Normalize known families to their canonical casing, keeping the provider's
-// variant wording. Unknown or freeform names pass through unchanged.
 function normalizeCatalogModelName(name: string): string {
   return normalizeModelDisplayName(name);
 }
 
-/**
- * Returns the provider provenance shown when a model is detached from its
- * normal upstream-provider group (for example, inside Favourites).
- */
 export function providerModelOptionProvenanceLabel(input: {
   provider: ProviderKind;
   option: ProviderModelOption;
@@ -139,17 +130,12 @@ function normalizeDynamicModelSlug(provider: ProviderKind, slug: string): string
   return normalizeModelSlug(slug, provider) ?? slug;
 }
 
-// Claude discovery order comes from the CLI's own catalog, which interleaves
-// families (Haiku ahead of Opus) and shifts with every CLI release. Rank Claude
-// models by our curated catalog instead so the picker stays strongest-first and
-// static-only models land next to their family rather than after the list.
+// The CLI's Claude catalog interleaves families and shifts each release; rank by our curated catalog to keep strongest-first.
 const CLAUDE_CATALOG_RANK_BY_SLUG: ReadonlyMap<string, number> = new Map(
   MODEL_OPTIONS_BY_PROVIDER.claudeAgent.map((model, index) => [model.slug as string, index]),
 );
 
-// Claude Code lists its current models by alias (`fable`, `opus[1m]`) with the
-// concrete id in `resolvedModel`. List a catalog model or a release newer than the
-// catalog under that id: the static alias table can name an older release.
+// Claude Code lists models by alias with the concrete id in resolvedModel; list under that id since the alias table can name an older release.
 export function normalizeClaudeModelOptionSlug(model: {
   slug: string;
   resolvedModel?: string | undefined;
@@ -164,9 +150,6 @@ export function normalizeClaudeModelOptionSlug(model: {
     : normalizeDynamicModelSlug("claudeAgent", model.slug);
 }
 
-// Models the CLI exposes but the catalog does not know yet (a release landing
-// before Synara updates) sort just ahead of their family's newest catalog model,
-// so a new Opus stays below Fable. Other unknown models sort first.
 function claudeModelRank(slug: string): number {
   const catalogRank = CLAUDE_CATALOG_RANK_BY_SLUG.get(slug);
   if (catalogRank !== undefined) {
@@ -185,15 +168,6 @@ function orderClaudeModelOptions<T extends ProviderModelOption>(
   );
 }
 
-/**
- * Folds runtime-discovered models into the static option list for a provider:
- * discovered models lead (with display names recovered from the static list when
- * possible), static built-ins fill gaps unless discovery fully owns the catalog
- * (codex/antigravity/opencode/cursor/droid/grok/devin). Codex also owns a successful
- * empty catalog. User-defined custom models survive except for Droid.
- * Claude is the exception: its discovered and static built-in models are merged
- * into the curated catalog order.
- */
 export function mergeDynamicModelOptions(input: {
   provider: ProviderKind;
   staticOptions: ReadonlyArray<ProviderModelOption & { isCustom?: boolean }>;
@@ -206,14 +180,11 @@ export function mergeDynamicModelOptions(input: {
     upstreamProviderName?: string | null | undefined;
   }>;
 }): ReadonlyArray<ProviderModelOption & { isCustom?: boolean }> {
-  // Custom and selected-model placeholders have generated names, not curated metadata.
   const staticNameBySlug = new Map(
     input.staticOptions.filter((model) => !model.isCustom).map((model) => [model.slug, model.name]),
   );
   const dynamicNormalizedSlugs = new Set<string>();
   const normalizedDynamicOptions: ProviderModelOption[] = [];
-  // Claude aliases (`fable`) that discovery resolved to another id: a thread or
-  // draft that stored the alias resolves through them to the model that runs.
   const claudeAliasesBySlug = new Map<string, string[]>();
 
   for (const dynamicModel of input.dynamicModels) {
@@ -256,8 +227,6 @@ export function mergeDynamicModelOptions(input: {
       slug: normalizedSlug,
       name:
         staticNameBySlug.get(normalizedSlug) ??
-        // Claude Code names rows by alias ("Opus (1M context)"); an uncatalogued
-        // Claude release reads better as its versioned id ("Claude Opus 6").
         (input.provider === "claudeAgent" && resolveNewestKnownClaudeFamilyModel(normalizedSlug)
           ? displayNameFallback
           : undefined) ??
@@ -277,10 +246,6 @@ export function mergeDynamicModelOptions(input: {
     });
   }
 
-  // Scoped providers (omp/pi/opencode) surface catalog slugs as
-  // `<upstream-provider>/<model>`. A bare custom slug naming the same model id
-  // duplicates the discovered row; drop it only when exactly one discovered
-  // option carries that id so an ambiguous name never silently wins.
   const scopedProvider =
     input.provider === "omp" || input.provider === "pi" || input.provider === "opencode";
   const dynamicIdPartCounts = scopedProvider
@@ -411,7 +376,6 @@ export function groupProviderModelOptionsWithFavorites(input: {
   ];
 }
 
-/** Long grouped model lists collapse provider sections to keep submenus scannable. */
 export const COLLAPSIBLE_MODEL_GROUP_THRESHOLD = 3;
 
 export function shouldUseCollapsibleModelGroups(groupCount: number, isSearching: boolean): boolean {
@@ -440,7 +404,6 @@ export function buildNextProviderOptions(
 ): ProviderOptions {
   if (provider === "codex") {
     const next = { ...(modelOptions as CodexModelOptions | undefined), ...patch };
-    // Every existing Fast control selects a speed explicitly, including Standard.
     if ("fastMode" in patch) {
       const { serviceTier: _serviceTier, ...standardOrFast } = next;
       return standardOrFast;

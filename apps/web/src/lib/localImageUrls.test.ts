@@ -31,7 +31,6 @@ describe("local image URL helpers", () => {
     expect(isLocalVideoMarkdownSrc("file:///C:/Users/me/clip%20one.ogv")).toBe(true);
     expect(isLocalVideoMarkdownSrc("https://example.com/clip.mp4")).toBe(false);
     expect(isLocalVideoMarkdownSrc("/Users/me/file.mkv")).toBe(false);
-    // Kinds never overlap: a video is never an <img> source and vice versa.
     expect(isLocalImageMarkdownSrc("out/clip.mp4")).toBe(false);
     expect(isLocalVideoMarkdownSrc("out/shot.png")).toBe(false);
     expect(isLocalVideoMarkdownSrc("out/spec.pdf")).toBe(false);

@@ -1,11 +1,3 @@
-// FILE: AccountsSettingsPanel.tsx
-// Purpose: Settings → Accounts. Every signed-in (or not yet signed-in) account of every
-//          enabled agent in one place, and one account's detail view. Built from the
-//          account list and editor and the Usage page's account card; this file fetches
-//          usage once, lays them out, and routes between the list and an account.
-// Layer: Settings panel
-// Exports: AccountsSettingsPanel, AccountsSettingsPanelProps
-
 import { PROVIDER_DISPLAY_NAMES, type ServerProviderUsageSnapshot } from "@synara/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
@@ -31,10 +23,8 @@ import { ProviderAccountsList } from "./ProviderAccountsList";
 
 export type AccountsSettingsPanelProps = AppSettingsBinding & {
   readonly active: boolean;
-  /** The account whose detail view is open; null shows every account. */
   readonly accountId: string | null;
   readonly updateSettingsAndWait: (patch: Partial<AppSettings>) => Promise<void>;
-  /** Opens an account's detail view, or returns to the list with null. */
   readonly onOpenAccount: (instanceId: string | null) => void;
 };
 
@@ -49,7 +39,6 @@ export function AccountsSettingsPanel({
   const { t } = useTranslation();
   const statuses = useProviderStatusesForLocalConfig();
   const statusByInstance = useMemo(() => providerStatusesByInstance(statuses), [statuses]);
-  // One usage fetch for the whole page; nothing is fetched while the page is closed.
   const usageQuery = useQuery(serverAllProviderUsageQueryOptions({ enabled: active }));
   const usageByInstance = useMemo(
     () =>
@@ -91,7 +80,6 @@ export function AccountsSettingsPanel({
         {account && usageSnapshot ? (
           <ProviderUsageCard
             snapshot={usageSnapshot}
-            // The card already names the agent; an unnamed default account adds nothing.
             accountLabel={
               account.label === PROVIDER_DISPLAY_NAMES[account.provider] ? null : account.label
             }

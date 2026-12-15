@@ -1,11 +1,3 @@
-// FILE: ComposerEffortBars.tsx
-// Purpose: Rising bars beside the composer model trigger that show the reasoning effort and
-//   change it: the mouse wheel steps it, a click sets a level, the arrow keys step it, and
-//   hovering a bar previews its level.
-// Layer: Chat composer presentation
-// Depends on: composer trait ladder/step planning, the trait commit hook, the shared effort
-//   wheel hook, and the shared tooltip.
-
 import type { ProviderInstanceId, ProviderKind, ThreadId } from "@synara/contracts";
 import { type KeyboardEvent, type MouseEvent, type PointerEvent, useRef, useState } from "react";
 
@@ -42,11 +34,9 @@ type ComposerEffortBarsProps = {
   disabled?: boolean | undefined;
 };
 
-// Shortest bar as a share of the tallest, so the first level still reads as a bar.
 const MIN_BAR_HEIGHT_PERCENT = 40;
 const LEVEL_INDEX_ATTRIBUTE = "data-effort-level-index";
 
-// The picker resolves the ladder once for both the bars and the adjacent label width.
 export function ComposerEffortBars(props: ComposerEffortBarsProps) {
   const { t } = useTranslation();
   const { provider, selection, prompt, ladder } = props;
@@ -57,13 +47,8 @@ export function ComposerEffortBars(props: ComposerEffortBarsProps) {
     model: props.model,
     modelOptions: props.modelOptions,
   });
-  // Controlled so wheel stepping can show the ladder before the hover delay runs out.
   const [isLadderOpen, setIsLadderOpen] = useState(false);
-  // The bar under the pointer, shown star-rating style until the pointer leaves. Visual
-  // only: aria-valuenow and the store keep the committed level.
   const [previewIndex, setPreviewIndex] = useState<number | null>(null);
-  // Last bar the pointer was over, so a wheel step that cleared the preview stays cleared
-  // until the pointer reaches another bar.
   const hoveredIndexRef = useRef<number | null>(null);
 
   const commitPlan = (plan: ComposerEffortChangePlan | null) => {
@@ -74,7 +59,6 @@ export function ComposerEffortBars(props: ComposerEffortBarsProps) {
     disabled: props.disabled,
     onWheel: () => {
       setIsLadderOpen(true);
-      // The wheel moves the committed level; a leftover preview would contradict it.
       setPreviewIndex(null);
     },
     onStep: (direction) => {
@@ -93,7 +77,6 @@ export function ComposerEffortBars(props: ComposerEffortBarsProps) {
   };
 
   const handlePointerMove = (event: PointerEvent<HTMLSpanElement>) => {
-    // Touch has no hover; a tap commits through the click.
     if (props.disabled || event.pointerType === "touch") return;
     const index = resolveBarIndex(event.target);
     if (index === null || index === hoveredIndexRef.current) return;
@@ -123,8 +106,6 @@ export function ComposerEffortBars(props: ComposerEffortBarsProps) {
   return (
     <Tooltip open={isLadderOpen} onOpenChange={setIsLadderOpen}>
       <TooltipTrigger
-        // Open almost at once (like the context meter): the stock delay hid the ladder
-        // before a quick look at the bars could read it.
         delay={150}
         closeOnClick={false}
         render={
@@ -153,7 +134,6 @@ export function ComposerEffortBars(props: ComposerEffortBarsProps) {
         }
       >
         {levels.map((level, levelIndex) => (
-          // Each bar's hit area spans the full trigger height, so a click needs no aim.
           <span
             key={level.value}
             aria-hidden="true"
@@ -161,10 +141,7 @@ export function ComposerEffortBars(props: ComposerEffortBarsProps) {
             data-filled={levelIndex <= filledThroughIndex ? "" : undefined}
             className="flex w-1.5 items-center justify-center"
           >
-            {/* The bars stand on the trigger text's baseline, like a glyph in "6 Astra
-                Medium": a zero-width strut in the trigger's type gives this line box the
-                same baseline at any UI font size, and the bar box (no text of its own)
-                aligns its bottom edge to it. */}
+            {/* A zero-width strut in the trigger's type gives the same baseline at any UI font size; the bars align their bottom to it. */}
             <span className="inline-flex items-baseline text-ui-sm">
               <span>{"​"}</span>
               <span className="flex h-2.5 w-[3px] items-end">
@@ -183,7 +160,6 @@ export function ComposerEffortBars(props: ComposerEffortBarsProps) {
         ))}
       </TooltipTrigger>
       <TooltipPopup side="top" sideOffset={6} variant="picker">
-        {/* Highest effort on top, matching the wheel: scrolling up means more effort. */}
         <span data-slot="composer-effort-ladder" className="flex flex-col py-0.5">
           {levels
             .map((level, levelIndex) => ({ level, levelIndex }))
@@ -194,7 +170,6 @@ export function ComposerEffortBars(props: ComposerEffortBarsProps) {
                 <span
                   key={level.value}
                   data-active-level={isActive ? "" : undefined}
-                  // The hovered bar's row lights up like a hovered menu item.
                   data-highlighted={levelIndex === shownPreviewIndex ? "" : undefined}
                   className={cn(
                     "-mx-1 flex items-center gap-1.5 ps-1 pe-2 text-ui-sm leading-5",
@@ -217,7 +192,6 @@ export function ComposerEffortBars(props: ComposerEffortBarsProps) {
   );
 }
 
-// Ladder index of the bar an event landed on, or null when it missed every bar.
 function resolveBarIndex(target: EventTarget | null): number | null {
   if (!(target instanceof Element)) return null;
   const bar = target.closest(`[${LEVEL_INDEX_ATTRIBUTE}]`);

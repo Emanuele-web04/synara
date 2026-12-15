@@ -1,5 +1,3 @@
-// Projection→frozen snapshot→existing product sender→real SQLite D1 boundary proof.
-// All rows and fetches are synthetic/in-process; no provider or external network runs.
 import { mkdtempSync, readFileSync, readdirSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -209,7 +207,6 @@ describe("product-consent host usage", () => {
     await collect.flush();
     expect(bodies[0].events).toEqual([expect.objectContaining({ event: "feature.used" })]);
     await collect.flush();
-    // Settle the chained sender promises without advancing the frozen receipt clock.
     await new Promise((resolve) => setTimeout(resolve, 0));
     const hostBody = bodies.find((body) => body.hostUsage);
     expect(bodies.filter((body) => body.hostUsage)).toHaveLength(1);
@@ -548,7 +545,6 @@ describe("product-consent host usage", () => {
         .spyOn(AtomicWrite, "writeFileStringAtomically")
         .mockImplementation((input) =>
           Effect.gen(function* () {
-            // Hold the actual atomic writer after the producer's final consent read.
             markWrite();
             yield* Effect.promise(() => held);
             return yield* realWrite(input);
@@ -618,7 +614,6 @@ describe("product-consent host usage", () => {
           ),
         );
         yield* Effect.promise(() => reached);
-        // A failed policy unlink leaves this file intact, but durable consent is already off.
         expect(
           JSON.parse(readFileSync(join(root, "product-analytics/host-usage-policy.json"), "utf8"))
             .enabled,

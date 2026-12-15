@@ -1,10 +1,3 @@
-// FILE: InlineVisualBlocks.tsx
-// Purpose: A component-spec inline visual drawn with the app's own components: fetches the
-//          spec, then renders its blocks (prose, stats, charts, tables, lists, callouts,
-//          comparisons, calculators, follow-up choices, tabs) in the reply's flow.
-// Layer: Chat transcript row content
-// Exports: InlineVisualBlocks
-
 import {
   INLINE_VISUAL_DEFAULT_HEIGHT,
   INLINE_VISUAL_UNFRAMED_BLOCK_TYPES,
@@ -54,9 +47,7 @@ import { InlineVisualEmbedContext } from "./inlineVisualEmbedContext";
 import { useTranslation } from "~/i18n";
 
 export interface InlineVisualBlocksActions {
-  /** Markdown links and file paths resolve against this. */
   readonly cwd: string | undefined;
-  /** Sends a follow-up choice as the reader's next message; absent where sending is not possible. */
   readonly onSendChoice?: ((message: string) => void) | undefined;
 }
 
@@ -147,17 +138,11 @@ function VisualFigure({
       aria-label={title}
       data-inline-visual-blocks=""
     >
-      {/* A visual never embeds another one; a fence in its prose stays code. */}
       <InlineVisualEmbedContext.Provider value={null}>{children}</InlineVisualEmbedContext.Provider>
     </figure>
   );
 }
 
-/**
- * Data blocks in one framed panel under the visual's title, split by hairlines, with
- * the data source and actions at its foot. Follow-up choices are the reader's next
- * step rather than part of the figure, so they follow the panel.
- */
 function PanelledVisual({
   visual,
   spec,
@@ -283,7 +268,6 @@ function VisualPanel({
   );
 }
 
-/** A top-level block as a band of the panel: stats run edge to edge, the rest are inset. */
 function PanelSection({
   block,
   stateKey,
@@ -388,8 +372,6 @@ function StatsBlock({
 }) {
   const lead = block.items.find((item) => item.lead);
   const rest = block.items.filter((item) => item !== lead);
-  // Every cell spans the same rows of the grid, so labels, figures, and details
-  // line up across a row even when one of them wraps.
   const rows = rest.some((item) => item.detail || item.trend) ? 3 : 2;
   return (
     <div
@@ -425,7 +407,6 @@ function StatsBlock({
   );
 }
 
-/** The headline number, set large with its context beside it. */
 function LeadStat({ item }: { readonly item: StatItem }) {
   return (
     <div className="flex min-w-0 flex-col gap-0.5 px-(--visual-inset) pt-3 pb-3.5">
@@ -573,7 +554,6 @@ function ListBlock({
     <InlineVisualSurface
       title={block.title}
       aside={
-        // The tick count rides on the title row; without a title it would sit alone.
         style === "checklist" && block.title !== undefined ? (
           <span className="text-chat-sm text-muted-foreground tabular-nums">
             {checked.filter(Boolean).length}/{block.items.length}
@@ -668,8 +648,6 @@ function CalloutBlock({ block }: { readonly block: BlockOf<"callout"> }) {
 function CompareBlock({ block }: { readonly block: BlockOf<"compare"> }) {
   const { t } = useTranslation();
 
-  // Each card spans a row per point (plus its heading), so the same point lines
-  // up across cards placed side by side.
   const rows = 1 + Math.max(...block.options.map((option) => option.points.length));
   return (
     <div className="inline-visual-compare" data-count={block.options.length}>
@@ -700,7 +678,6 @@ function CompareBlock({ block }: { readonly block: BlockOf<"compare"> }) {
               </div>
             ) : null}
           </div>
-          {/* The list's own box steps aside so each point is a row of the card's grid. */}
           <dl className="m-0 contents">
             {option.points.map((point, pointIndex) => (
               <div
@@ -757,7 +734,6 @@ function ChoicesBlock({
   );
 }
 
-/** Labels short and few enough to share a capsule without truncating. */
 function compactTabs(tabs: BlockOf<"tabs">["tabs"]): boolean {
   return tabs.length <= 3 && tabs.every((tab) => tab.label.length <= 12);
 }
@@ -782,7 +758,6 @@ function TabsBlock({
         options={block.tabs.map((entry, index) => ({ value: String(index), label: entry.label }))}
         onValueChange={setActive}
         ariaLabel={t("chat:views")}
-        // The capsule splits its width evenly; more or longer labels wrap as a tab row instead.
         {...(compactTabs(block.tabs) ? { className: "max-w-md" } : { variant: "buttons" as const })}
       />
       <div className="flex min-w-0 flex-col gap-4">

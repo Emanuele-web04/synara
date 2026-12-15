@@ -9,9 +9,6 @@ import { cuaRequest, CUA_HOST_SOCKET_ENV, type CuaReply } from "@synara/shared/c
 import { CuaDriverHost } from "../cuaDriverHost";
 import { pngDimensions } from "../../../server/src/pngHeader";
 
-/** Runs the real server/provider/web client with the real GUI-owned Cua host.
- * The fixture-only socket restricts the native surface; it never manufactures
- * action success, a screenshot, a provider callback or an approval response. */
 export async function runLiveFixture(directory: string, binaryPath: string) {
   const serverEntry = process.env.SYNARA_CUA_FIXTURE_SERVER;
   if (!serverEntry?.endsWith("/apps/server/dist/index.mjs"))
@@ -68,8 +65,6 @@ export async function runLiveFixture(directory: string, binaryPath: string) {
   target.showInactive();
   target.webContents.on("will-navigate", (event) => event.preventDefault());
   target.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-  // SYNARA_CUA_FIXTURE_ENDPOINT/CAPABILITY: external trusted driver, same
-  // override as electron.ts — the adhoc bundle holds no TCC grants of its own.
   const externalEndpoint = process.env.SYNARA_CUA_FIXTURE_ENDPOINT ?? "";
   const capability =
     externalEndpoint.length > 0
@@ -385,10 +380,7 @@ export async function runLiveFixture(directory: string, binaryPath: string) {
   target.on("closed", closing);
   process.on("SIGTERM", closing);
   try {
-    // A cold production boot exceeds 30 s here: fixPath probes each candidate
-    // login shell with a 5 s execFileSync timeout before the HTTP listener and
-    // the readiness marker land. 120 s bounds that without hiding a wedged
-    // server — the wait still exits as soon as the marker appears.
+    // A cold boot exceeds 30 s because fixPath probes each login shell with a 5 s timeout; 120 s still exits when the marker appears.
     for (
       let attempt = 0;
       attempt < 1200 && !exited && !output.includes("Synara running");
@@ -412,9 +404,6 @@ export async function runLiveFixture(directory: string, binaryPath: string) {
     clearTimeout(timeout);
     process.removeListener("SIGTERM", closing);
     if (!exited) server.kill("SIGTERM");
-    // Stop native admission before retiring the GUI-owned host. Never replace
-    // or force-kill an input generation whose cooperative cleanup is unknown.
-    // External mode sends the same `stop` method over the socket.
     if (host) await host.stop();
     else await cuaRequest(nativeEndpoint, { method: "stop", capability }).catch(() => undefined);
     for (const client of clients) client.destroy();

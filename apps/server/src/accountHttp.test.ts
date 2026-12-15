@@ -10,9 +10,7 @@ afterEach(() => {
 });
 
 async function startServer(path: string) {
-  // Count only requests to this route. Local port probes may open unrelated sockets.
   const requests: Socket[] = [];
-  // Like the account API edge, leave the idle lifetime entirely up to the client.
   const server = createServer({ keepAliveTimeout: 0 }, (req, res) => {
     if (req.url === path) requests.push(req.socket);
     res.setHeader("content-type", "application/json");
@@ -31,7 +29,6 @@ async function startServer(path: string) {
 }
 
 describe("accountFetch", () => {
-  // Node's fetch drops an idle connection after 4 s; account polls are 10-60 s apart.
   it("reuses one connection across a gap longer than Node's 4 s default", async () => {
     const { origin, requests } = await startServer("/poll");
     const first = await accountFetch(origin + "/poll");
@@ -56,8 +53,6 @@ describe("createServerAccountClient", () => {
     vi.stubEnv("SYNARA_ACCOUNT_URL", origin);
     vi.stubEnv("SYNARA_ACCOUNT_ISSUER", "http://identity.invalid/api/v1");
 
-    // `.invalid` never resolves, so a request proves the request used the address;
-    // the stub's body is not instance metadata, so decoding it may fail afterwards.
     const client = createServerAccountClient("http://identity.invalid");
     await client.instance().catch(() => undefined);
     expect(requests).toHaveLength(1);

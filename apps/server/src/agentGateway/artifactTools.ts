@@ -172,8 +172,6 @@ function websites(input: VisualInputs, threadId: string) {
     );
 }
 
-// No path supplied by the agent or renderer is read. Resolve an immutable
-// website recorded in this chat and check its contents before copying it.
 function localWebsite(input: VisualInputs, threadId: string, revision: unknown) {
   return Effect.gen(function* () {
     const local = (yield* websites(input, threadId)).find(({ site }) => site.visualId === revision);

@@ -1,11 +1,3 @@
-// FILE: BillingSettingsPanel.tsx
-// Purpose: The "Synara Alto" section of the Usage Billing tab — monthly and yearly
-//          plan cards that each open their checkout plus what Alto includes, or the
-//          current plan with Manage and links to the features it unlocks. Checkout and
-//          the customer portal open in the browser through Polar, using the
-//          server-selected billing environment.
-// Layer: Web settings feature
-
 import type { AccountBillingStatus, AccountStatus } from "@synara/contracts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
@@ -42,7 +34,6 @@ import { settleAfter } from "~/lib/settle";
 
 type BillingPlan = AccountBillingStatus["plans"][number];
 
-/** What Alto adds on top of Free; mirrors the plan list on trysynara.com/pricing. */
 const ALTO_FEATURES: ReadonlyArray<{
   icon: typeof BellIcon;
   title: string;
@@ -72,10 +63,8 @@ const ALTO_FEATURES: ReadonlyArray<{
   },
 ];
 
-/** Deep-link target for "See plans" / plan links elsewhere in Settings. */
 export const SYNARA_PLAN_SECTION_ID = "settings-synara-plan";
 
-/** Opens the plan section of Usage & limits. */
 export function useOpenSynaraPlan() {
   const navigate = useNavigate();
   return () =>
@@ -85,15 +74,8 @@ export function useOpenSynaraPlan() {
     });
 }
 
-/**
- * The signed-in account's Synara plan for Settings › Profile. Null until the plan is
- * known — and in builds without billing, where it is never asked for — so the profile
- * never flashes a guess.
- */
 export function useSynaraPlan(): { readonly granted: boolean; readonly open: () => void } | null {
   const { status, me } = useAccount();
-  // `me` is the availability projection: an unanswered read is not a signed-in
-  // account, and it is not a sign-out either — this hook simply stays null.
   const signedIn = me !== null;
   const query = useQuery({
     ...accountBillingQueryOptions(status),
@@ -118,7 +100,6 @@ export function BillingSettingsPanel() {
   );
 }
 
-/** Rejects a billing redirect that left the vendor origin for the current environment. */
 function assertVerifiedBillingRedirect(
   redirect: { readonly environment: AccountBillingStatus["environment"]; readonly url: string },
   environment: AccountBillingStatus["environment"],
@@ -143,7 +124,6 @@ function BillingAccountPanel({
   const navigate = useNavigate();
   const query = useQuery(accountBillingQueryOptions(status));
   const [pending, setPending] = useState(false);
-  // `opened` asks the user to refresh once they are back from the browser.
   const [message, setMessage] = useState<{ text: string; opened: boolean } | null>(null);
   const mounted = useRef(false);
   useEffect(() => {
@@ -214,8 +194,6 @@ function BillingAccountPanel({
       }
     >
       {!signedIn ? (
-        // A status read that has not answered is not a sign-out: offer the
-        // sign-in only when the server said there is no session.
         signedOut ? (
           <SettingsCard>
             <SettingsListRow
@@ -267,7 +245,6 @@ function BillingAccountPanel({
                 Everything on this computer stays free. Alto adds Remote, so your agents can reach
                 you when you’re away from it.
               </p>
-              {/* Each card opens its own checkout. */}
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 {sortPlans(billing.plans).map((plan) => (
                   <PlanCard
@@ -292,7 +269,6 @@ function BillingAccountPanel({
               onOpenSection={(section) => void navigate({ to: "/settings", search: { section } })}
             />
           ) : (
-            // Anyone with no plan on offer right now: never an empty section.
             <SettingsCard>
               <SettingsListRow
                 title="Free"
@@ -312,7 +288,6 @@ function BillingAccountPanel({
             </SettingsCard>
           )}
           {billing.canCheckout && billing.canManage ? (
-            // A former subscriber keeps the portal for invoices and payment details.
             <button
               type="button"
               className="self-start px-2 text-ui-sm text-muted-foreground underline-offset-2 hover:text-foreground hover:underline disabled:opacity-64"
@@ -346,14 +321,12 @@ function BillingAccountPanel({
   );
 }
 
-/** Monthly before yearly, whatever order the catalog returns. */
 function sortPlans(plans: ReadonlyArray<BillingPlan>): BillingPlan[] {
   return plans.toSorted((a, b) =>
     a.interval === b.interval ? 0 : a.interval === "month" ? -1 : 1,
   );
 }
 
-/** Whole-percent saving of the yearly plan over twelve monthly payments, if any. */
 function yearlySavingsPercent(plans: ReadonlyArray<BillingPlan>): number | null {
   const monthly = plans.find((plan) => plan.interval === "month");
   const yearly = plans.find((plan) => plan.interval === "year");
@@ -364,7 +337,6 @@ function yearlySavingsPercent(plans: ReadonlyArray<BillingPlan>): number | null 
   return percent > 0 ? percent : null;
 }
 
-/** One plan per card. Yearly is the recommended choice whenever both are on offer. */
 function PlanCard(props: {
   plan: BillingPlan;
   plans: ReadonlyArray<BillingPlan>;
@@ -392,7 +364,6 @@ function PlanCard(props: {
         {savings ? <Badge variant="info">Save {savings}%</Badge> : null}
       </div>
       <div className="flex items-baseline gap-1.5">
-        {/* The card's headline figure: a heading size, like the page title. */}
         <span className="text-2xl font-semibold tracking-tight text-foreground tabular-nums">
           {formatBillingPrice(props.plan)}
         </span>
@@ -412,7 +383,6 @@ function PlanCard(props: {
   );
 }
 
-/** What Alto unlocks, with the features that are not out yet marked as such. */
 function AltoFeatureList() {
   return (
     <SettingsCard>
@@ -435,7 +405,6 @@ function AltoFeatureList() {
   );
 }
 
-/** A subscriber's plan, with Manage for invoices and links to what Alto turns on. */
 function ActiveAltoCard(props: {
   billing: AccountBillingStatus;
   disabled: boolean;

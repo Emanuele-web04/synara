@@ -34,10 +34,7 @@ export function rewriteThreadIdsAsMarkdownLinks(
 ): string {
   if (text.length === 0) return text;
   let next = text;
-  // Coordinator messages sometimes cite threads as `[label](synara://thread/<title>)`
-  // — with raw spaces in the target — which markdown cannot parse at all.
-  // Resolve the target (id or title, raw or %-encoded) into a `thread://` link
-  // when it names a known thread; otherwise %-encode it so it still renders.
+  // Coordinator messages sometimes cite threads as `synara://thread/<title>` with raw spaces, which markdown cannot parse.
   const threadByKey = new Map<string, { id: string; title: string }>();
   for (const thread of threads) {
     threadByKey.set(thread.id.toLowerCase(), thread);
@@ -50,9 +47,7 @@ export function rewriteThreadIdsAsMarkdownLinks(
       let decoded = target;
       try {
         decoded = decodeURIComponent(target).trim();
-      } catch {
-        // Malformed %-encoding: keep the raw target.
-      }
+      } catch {}
       const thread = threadByKey.get(decoded.toLowerCase());
       return thread
         ? `[${label}](thread://${thread.id})`

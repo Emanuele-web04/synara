@@ -15,20 +15,6 @@ export const OrchestrationEventDeliveryState = Schema.Literals([
 ]);
 export type OrchestrationEventDeliveryState = typeof OrchestrationEventDeliveryState.Type;
 
-// One consumer's delivery of one journaled event.
-//   in progress -> inflight | retry
-//   blocked     -> dead | uncertain   (needs operator reconciliation; fences thread purge)
-//   settled     -> succeeded          (terminal)
-//
-//   (claim) ─> inflight ─markRetryable | requeueExpired─> retry ─claim─> inflight
-//              inflight ─complete─> succeeded
-//              inflight ─markTerminalFailure─> dead | uncertain
-//   dead | uncertain ─reconcile─> retry (safe_retry) | succeeded (accepted, abandon)
-//   any unsettled state ─CheckpointReactor proven-receipt settlement─> succeeded
-//
-// The SQL guards in `Layers/OrchestrationEventDeliveries.ts` enforce this table; the
-// lifecycle matrix in `OrchestrationEventDeliveries.test.ts` fails when one drifts.
-// `CheckpointReactor.ts` and `profileStatsArchive.ts` repeat these sets as SQL literals.
 export const BLOCKED_ORCHESTRATION_EVENT_DELIVERY_STATES = [
   "dead",
   "uncertain",
@@ -36,7 +22,6 @@ export const BLOCKED_ORCHESTRATION_EVENT_DELIVERY_STATES = [
 export type BlockedOrchestrationEventDeliveryState =
   (typeof BLOCKED_ORCHESTRATION_EVENT_DELIVERY_STATES)[number];
 
-/** Every state a delivery may move to from the keyed state. */
 export const ORCHESTRATION_EVENT_DELIVERY_TRANSITIONS = {
   inflight: ["retry", "succeeded", "dead", "uncertain"],
   retry: ["inflight", "succeeded"],
@@ -106,7 +91,6 @@ export const ProviderBlockingDeliveryEvidence = Schema.Struct({
 });
 export type ProviderBlockingDeliveryEvidence = typeof ProviderBlockingDeliveryEvidence.Type;
 
-/** Private provider recovery fence; it never participates in the global ACK. */
 export const providerThreadProcessedConsumerName = (threadId: string) =>
   `provider-command-reactor.thread-processed.v1:${JSON.stringify(threadId)}`;
 
@@ -114,16 +98,11 @@ export interface OrchestrationEventDeliveryRepositoryShape {
   readonly getConsumerState: (
     consumerName: string,
   ) => Effect.Effect<Option.Option<OrchestrationConsumerState>, PersistenceSqlError>;
-  /** Journal positions for an already-admitted prefix, without reloading its payloads. */
   readonly readEventSequencePage: (input: {
     readonly sequenceExclusive: number;
     readonly throughSequenceInclusive: number;
     readonly limit: number;
   }) => Effect.Effect<ReadonlyArray<{ readonly sequence: number }>, PersistenceSqlError>;
-  /**
-   * Records already-processed quarantined work after validating its journal owner.
-   * One retained row per blocked thread; a journaled thread.deleted clears it.
-   */
   readonly recordThreadProcessedSequence: (input: {
     readonly threadId: string;
     readonly eventSequence: number;

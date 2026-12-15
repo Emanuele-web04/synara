@@ -1,7 +1,3 @@
-// FILE: desktopWindowTranslucency.test.ts
-// Purpose: Guard the renderer's read of the desktop's window backing, including a bridge
-//          value the app does not recognize, which must not enable glass.
-
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { readDesktopWindowTranslucency } from "./desktopWindowTranslucency";
@@ -83,8 +79,6 @@ describe("readDesktopWindowTranslucency", () => {
   });
 
   it("stays null without a see-through window", () => {
-    // Windows and Linux sessions without a blurring compositor, a window the desktop created
-    // opaque, and a browser tab all leave the bridge without a value.
     stubBridge(undefined);
     expect(readDesktopWindowTranslucency()).toBeNull();
     (globalThis as WindowSlot).window = {};

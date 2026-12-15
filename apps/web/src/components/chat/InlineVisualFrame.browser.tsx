@@ -31,8 +31,6 @@ function visual(id: string, height = 240): InlineVisualActivityPayload {
   };
 }
 
-// Pages report what they observed with postMessage, the one channel an
-// opaque-origin page has; the test reads only messages that carry `probe`.
 const probes: Array<Record<string, unknown>> = [];
 const recordProbe = (event: MessageEvent) => {
   if (event.data && typeof event.data === "object" && "probe" in event.data) {
@@ -82,8 +80,6 @@ async function mount(
     await screen.unmount();
     client.clear();
   };
-  // What a transcript update hands an unchanged row: an equal payload decoded
-  // into a new object, and fresh callbacks.
   const rerenderAsTranscriptUpdate = () => screen.rerender(tree({ ...shown }, () => {}));
   return { screen, getInlineVisual, openExternal, rerenderAsTranscriptUpdate };
 }
@@ -108,7 +104,6 @@ it("renders a chart and fits the frame to the page's own height", async () => {
 
 it("runs page scripts but keeps them away from the app, the network, and new windows", async () => {
   const probe = visual("2");
-  // The page opens with a script: the policy must already apply to it.
   const html = `<script>
     const violations = [];
     document.addEventListener("securitypolicyviolation", (event) => violations.push(event.effectiveDirective));
@@ -165,8 +160,6 @@ it("keeps showing a page whose frame is re-inserted into the document", async ()
   );
   await expect.poll(() => probes.filter((entry) => entry.probe === "moved-ready").length).toBe(1);
 
-  // A list that cannot move a row intact re-inserts it; the frame gets a new
-  // browsing context and loads its srcdoc again. That is not a navigation.
   const element = frame()!;
   element.parentElement!.insertBefore(element, element.nextSibling);
 
@@ -304,7 +297,6 @@ it("forwards a wheel over the page so the transcript can release follow", async 
   await userEvent.wheel(frame()!, { delta: { y: -120 } });
   await expect.poll(() => onScrollIntent.mock.calls.at(-1)).toEqual([true]);
 
-  // Another window cannot fake the frame's messages.
   window.postMessage(
     { jsonrpc: "2.0", method: "synara/notifications/scroll-intent", params: { upward: false } },
     "*",
@@ -362,8 +354,6 @@ it("coalesces untrusted frame height floods instead of remeasuring for every mes
   expect(changes).toBeLessThanOrEqual(Math.ceil((performance.now() - startedAt) / 100) + 1);
 });
 
-// ICE uses a separate network stack, so CSP alone is insufficient. Exercise
-// the actual opaque frame and attempts to recover a fresh constructor.
 it("removes WebRTC capabilities before page code and prevents constructor recovery", async () => {
   const shown = visual("e");
   await mount(
@@ -403,8 +393,6 @@ it("stops parsing before agent code when capability removal is unavailable", asy
       `<script>parent.postMessage({probe:"agent-executed"},"*");</script>`,
       { appearance: "dark", variables: {} },
     );
-    // Controlled runtime fixture, before the trusted bootstrap: simulate a
-    // platform exposing an immutable capability that cannot be restricted.
     isolated.srcdoc = documentSource.replace(
       "<script>",
       `<script>Object.defineProperty(window,"RTCPeerConnection",{value:function(){},writable:false,configurable:false});parent.postMessage({probe:"runtime-ready"},"*");</script><script>`,

@@ -115,7 +115,6 @@ describe("MateBubble pictures", () => {
     expect(
       [...document.querySelectorAll(".reply-image__label")].map((label) => label.textContent),
     ).toEqual(["Prima", "Dopo", "Dark"]);
-    // The previews sit under the bubble, not inside it.
     const bubbleBox = bubble.getBoundingClientRect();
     const groupBox = document.querySelector(".reply-images")!.getBoundingClientRect();
     expect(groupBox.top).toBeGreaterThanOrEqual(bubbleBox.bottom);
@@ -127,7 +126,6 @@ describe("MateBubble pictures", () => {
       index: 0,
     });
 
-    // Keyboard: the previews are buttons in reading order.
     const dark = page.getByRole("button", { name: "Preview Dark" });
     (dark.element() as HTMLElement).focus();
     await userEvent.keyboard("{Enter}");
@@ -179,7 +177,6 @@ describe("MateBubble pictures", () => {
     );
     const fallback = document.querySelector(".reply-image__fallback")!;
     expect(fallback.textContent).toContain("Mancante");
-    // Its label is not shown twice.
     const label = fallback.parentElement!.querySelector(".reply-image__label")!;
     expect(getComputedStyle(label).display).toBe("none");
     await expect.element(page.getByRole("button", { name: "Preview Dark" })).toBeVisible();

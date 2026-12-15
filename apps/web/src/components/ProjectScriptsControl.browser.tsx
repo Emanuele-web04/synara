@@ -1,7 +1,3 @@
-// FILE: ProjectScriptsControl.browser.tsx
-// Purpose: Browser regressions for the chat-header project action control.
-// Layer: Browser UI test
-
 import "../index.css";
 
 import { type ProjectScript, type ResolvedKeybindingsConfig } from "@synara/contracts";
@@ -59,8 +55,6 @@ describe("ProjectScriptsControl", () => {
   it("renders no header control until a script exists", async () => {
     await using _ = await mountProjectScriptsControl();
 
-    // The slot is the header's New thread button now; the control itself stays empty, and
-    // creating the first action moved to the Environment panel's Actions section.
     expect(page.getByRole("button", { name: "Add action" }).elements()).toHaveLength(0);
     expect(page.getByRole("button", { name: "Script actions" }).elements()).toHaveLength(0);
   });

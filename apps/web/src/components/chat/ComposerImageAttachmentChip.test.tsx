@@ -32,10 +32,8 @@ describe("ComposerImageAttachmentChip", () => {
       />,
     );
 
-    // The provenance line renders "ChatGPT" exactly once — no "ChatGPT / ChatGPT".
     expect(markup).not.toContain("ChatGPT / ChatGPT");
     const provenanceMatches = markup.match(/ChatGPT/g) ?? [];
-    // Only the visible provenance label (title attribute + text share the node).
     expect(provenanceMatches.length).toBeGreaterThan(0);
   });
 
@@ -48,7 +46,6 @@ describe("ComposerImageAttachmentChip", () => {
       sizeBytes: 2048,
       previewUrl: "blob:appsnap-legacy",
       file: new File(["image"], "appsnap.png", { type: "image/png" }),
-      // Older drafts persisted the provenance under the "appshot" discriminator.
       source: {
         kind: "appshot",
         captureId: "capture-legacy",

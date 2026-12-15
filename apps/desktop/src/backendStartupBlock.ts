@@ -1,6 +1,3 @@
-// FILE: backendStartupBlock.ts
-// Purpose: Classifies expected backend startup blocks that need user action, not crash retries.
-
 import { StringDecoder } from "node:string_decoder";
 
 import {
@@ -51,8 +48,6 @@ export type BackendStartupBlock =
 export class BackendStartupBlockDetector {
   private output = "";
   private block: BackendStartupBlock | null = null;
-  // Set once the backend reports readiness: startup blocks can no longer occur,
-  // so later output skips decoding and scanning for the rest of the session.
   private frozen: { readonly result: BackendStartupBlock | null } | null = null;
   private readonly decoders = {
     stdout: new StringDecoder("utf8"),
@@ -70,10 +65,6 @@ export class BackendStartupBlockDetector {
     this.append(this.decoders[source].end());
   }
 
-  /**
-   * Stops classifying output once startup has finished. The classification seen
-   * so far is kept for `read()`; the retained output window is released.
-   */
   freeze(): void {
     if (this.frozen) return;
     this.frozen = { result: this.read() };
@@ -127,8 +118,6 @@ export class BackendStartupBlockDetector {
       return { kind: "migration-schema-too-new", block: schemaTooNewBlock };
     }
     if (this.block) return this.block;
-    // Not a structured prefix above on purpose: an unreadable record here is an
-    // ordinary failed start, never a reason to open database recovery.
     const backupSpaceBlock = parseMigrationBackupSpaceStartupBlock(this.output);
     if (backupSpaceBlock) return { kind: "migration-backup-space", block: backupSpaceBlock };
     return containsStructuredStartupBlock(this.output)

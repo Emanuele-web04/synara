@@ -119,7 +119,6 @@ describe("openCodeBinarySearchDirectories", () => {
     expect(dirs).toContain("/home/test/.local/share/pnpm");
     expect(dirs).toContain("/home/test/Library/pnpm");
     expect(dirs).toContain("/home/test/.yarn/bin");
-    // The installer's own dir leads the list.
     expect(dirs[0]).toBe("/home/test/.opencode/bin");
   });
 

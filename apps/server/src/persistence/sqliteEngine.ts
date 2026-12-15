@@ -1,23 +1,4 @@
-/**
- * Shared high-performance SQLite execution and transaction engine for Node
- * (`node:sqlite`) and Bun (`bun:sqlite`).
- *
- * Design principles:
- * - Both `node:sqlite` and `bun:sqlite` execute synchronously in a single JS
- *   turn. Checking transaction state, executing a statement, catching errors,
- *   and recording an automatic SQLite rollback therefore happen atomically
- *   without per-statement latches, `Effect.suspend`, or `Effect.onExit`.
- * - Normal successful DML/SELECT statements incur zero C++ `isTransaction`
- *   checks; transaction liveness is probed only on the error path or after
- *   statements that can end a transaction without throwing (e.g. `ROLLBACK`,
- *   `COMMIT`, `END`, `PRAGMA`, or unrecognised SQL prefixes).
- * - Transaction control statements (`BEGIN`, `COMMIT`, `ROLLBACK`, `SAVEPOINT`,
- *   `ROLLBACK TO SAVEPOINT`) are prepared once per connection and reused.
- * - Simple tagged-template queries cache their compiled SQL and prepared
- *   statement handle per `TemplateStringsArray` call site, avoid parameter
- *   array allocations for 0–3 bind arguments, and evaluate in a single Effect
- *   fiber step when no custom `Tracer` or `CurrentTransformer` is active.
- */
+/** node:sqlite and bun:sqlite run synchronously in one JS turn, so state check, statement and error handling are atomic. */
 import { Clock } from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -47,15 +28,10 @@ const EMPTY_DML_SUCCESS: Effect.Effect<ReadonlyArray<never>, never> = Effect.suc
   EMPTY_DML_ROWS,
 );
 
-// Node 24.13 can reuse a stale SELECT * column list after SQLite recompiles a
-// statement across DDL/rollback. Only cache known schema-stable prefixes; DDL,
-// rollback, comments, and unknown prefixes invalidate the prepared cache.
+// Node 24.13 can reuse a stale SELECT * column list after recompiles across DDL/rollback, so only schema-stable prefixes are cached.
 const SCHEMA_STABLE_SQL =
   /^\s*(?:SELECT|WITH|INSERT|UPDATE|DELETE|REPLACE|PRAGMA|BEGIN|COMMIT|END|SAVEPOINT|RELEASE)\b/i;
 
-// Statements that can never end a `BEGIN`-opened SQLite transaction on success.
-// Any other statement (COMMIT, END, ROLLBACK, PRAGMA, comments, unknown) checks
-// `isTransactionActive(true)` after succeeding inside a transaction.
 const SAFE_NON_TX_ENDING_SQL =
   /^\s*(?:SELECT|WITH|INSERT|UPDATE|DELETE|REPLACE|SAVEPOINT|RELEASE)\b/i;
 
@@ -133,11 +109,6 @@ interface MutexWaiter {
   resume: () => void;
 }
 
-/**
- * Single-connection FIFO mutex with a zero-allocation uncontended fast path.
- * Standalone queries skip acquisition completely while unlocked because SQLite
- * execution is synchronous and cannot yield mid-statement.
- */
 class SqliteMutex {
   locked = false;
   private readonly waiters: Array<MutexWaiter | undefined> = [];
@@ -156,13 +127,10 @@ class SqliteMutex {
         this.waiters.length = 0;
         this.head = 0;
       } else if (this.head >= 64 && this.head * 2 >= this.waiters.length) {
-        // Under sustained contention the queue may never drain. Move only
-        // when the consumed prefix can pay for copying the remaining waiters.
         this.waiters.splice(0, this.head);
         this.head = 0;
       }
       if (!waiter.cancelled) {
-        // Ownership transfers directly to the resumed waiter while `locked` remains true.
         waiter.resume();
         return;
       }
@@ -170,11 +138,7 @@ class SqliteMutex {
     this.locked = false;
   }
 
-  /**
-   * Interrupt-safe contended acquisition. Must be invoked inside an
-   * `Effect.uninterruptibleMask` with `restore` so cancellation after direct
-   * handoff releases the lock immediately without leaking ownership.
-   */
+  /** Must run inside Effect.uninterruptibleMask with restore so cancellation after direct handoff releases the lock. */
   acquireRestored(restore: <A, E, R>(eff: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>) {
     let acquired = false;
     const wait = Effect.callback<void>((resume) => {
@@ -292,17 +256,11 @@ function buildLazySegments(
   return segments;
 }
 
-// Probe once at module load whether Effect 4 exposes the standard Effect prototype
-// with `~effect/Effect/evaluate` so our fast statement and transaction effects can
-// execute in 1 fiber step while keeping a 100% public fallback if Effect changes.
+// Probe at load whether Effect exposes `~effect/Effect/evaluate` for the fast path, keeping a public fallback if that changes.
 const WITH_FIBER_SAMPLE = Effect.withFiber(() => Effect.void);
 const EFFECT_PROTO = Object.getPrototypeOf(WITH_FIBER_SAMPLE) as Record<string, unknown>;
 const SUPPORTS_DIRECT_EVALUATE = typeof EFFECT_PROTO[EFFECT_EVALUATE_KEY] === "function";
 
-/**
- * Single monomorphic connection/transaction object allocated once per outer
- * transaction (zero per-transaction method closures) or reservation.
- */
 class SqliteConnectionHandle<S> implements Connection {
   readonly _owner: SqliteRuntime<S>;
   readonly _isTransaction: boolean;
@@ -414,7 +372,6 @@ class SqliteRuntime<S> {
   private lastTemplate: CompiledTemplate<S> | undefined = undefined;
   private schemaEpoch = 0;
 
-  // Lazily prepared reusable transaction-control statements (0 prepare calls after warmup).
   private beginStmt: S | undefined;
   private commitStmt: S | undefined;
   private rollbackStmt: S | undefined;
@@ -615,11 +572,7 @@ class SqliteRuntime<S> {
     return entry;
   }
 
-  /**
-   * Core atomic synchronous execution path.
-   * Checking `tx.failure`/`tx.closed`, stepping SQLite, and capturing an
-   * automatic rollback into `tx.failure` execute in one uninterrupted JS turn.
-   */
+  /** Checking tx.failure/tx.closed, stepping SQLite and capturing an automatic rollback must run in one uninterrupted JS turn. */
   executeSync(
     tx: SqliteConnectionHandle<S> | undefined,
     mode: ExecMode,
@@ -808,8 +761,7 @@ class SqliteRuntime<S> {
       return span === undefined ? wrapped : Effect.provideService(wrapped, Tracer.ParentSpan, span);
     };
 
-    // Register cleanup before acquisition. A scheduler yield immediately after
-    // BEGIN is then safe without masking or wrapping the uncontended body.
+    // Register cleanup before acquisition so a scheduler yield right after BEGIN is safe.
     return Effect.onExitPrimitive(
       Effect.suspend(() => {
         if (!this.mutex.locked) {
@@ -839,8 +791,7 @@ class SqliteRuntime<S> {
           if (span !== undefined && clock !== undefined) {
             span.event("db.transaction.rollback", clock.currentTimeNanosUnsafe());
           }
-          // Internal control statements bypass prepareEntry. Reads prepared
-          // after transactional DDL may still describe the discarded schema.
+          // Control statements bypass prepareEntry; reads prepared after transactional DDL may describe the discarded schema.
           this.invalidatePreparedCache();
           if (!tx.closed && this.backend.isTransactionActive(true)) {
             try {
@@ -860,7 +811,6 @@ class SqliteRuntime<S> {
               }
             }
           }
-          // Preserve a failing body's own cause, including interruptions.
           return Exit.isSuccess(exit) && tx.failure !== undefined
             ? Effect.fail(tx.failure)
             : undefined;
@@ -1007,10 +957,6 @@ if (SUPPORTS_DIRECT_EVALUATE) {
   Object.setPrototypeOf(FastTransactionEffect.prototype, EFFECT_PROTO);
 }
 
-/**
- * Monomorphic fast statement class. Uses fixed in-object slots for 0–3 bind
- * arguments (zero params array allocation) and evaluates in 1 Effect fiber step.
- */
 class FastSqliteStatement<S> {
   readonly _rt: SqliteRuntime<S>;
   readonly _tpl: CompiledTemplate<S> | undefined;
@@ -1350,7 +1296,6 @@ function makeFastConstructor<S>(
         }
         return base(strings, p0 as any, p1 as any, p2 as any);
       }
-      // Read 4+ template interpolations from `arguments` to keep 0–3 param calls allocation-free.
       const args: Array<any> = [];
       let allSimple = true;
       for (let i = 0; i < argc; i++) {

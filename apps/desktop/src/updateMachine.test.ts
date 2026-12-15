@@ -21,7 +21,6 @@ const runtimeInfo = {
   runningUnderArm64Translation: false,
 } as const;
 
-// Exercises pending-update replacement at the desktop updater's state boundary.
 describe("updateMachine", () => {
   const pendingRemoteUpdate = {
     ...createInitialDesktopUpdateState("1.0.7-remote.16", runtimeInfo, "remote"),

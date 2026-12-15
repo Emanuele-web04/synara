@@ -7,8 +7,6 @@ import {
   GITHUB_ITEM_DETAIL_STALE_TIME_MS,
 } from "./githubInboxQueryOptions";
 
-// Pull request lists live in the GitHub inbox query (`githubInboxQueryOptions.ts`); these keys
-// cover pull request detail and diff only.
 export const pullRequestQueryKeys = {
   all: ["pull-requests"] as const,
   detail: (input: PullRequestDetailInput | null) =>
@@ -30,7 +28,6 @@ export const pullRequestQueryKeys = {
   autoFix: (threadId: ThreadId | null) => ["pull-requests", "auto-fix", threadId] as const,
 };
 
-/** Distinguish a cold-load failure from a background failure with usable cached data. */
 export function pullRequestQueryErrorState<TData, TError>(
   query: { data: TData | undefined; error: TError | null; isError: boolean },
   enabled = true,
@@ -76,7 +73,6 @@ export function pullRequestDiffQueryOptions(input: PullRequestDetailInput | null
   });
 }
 
-/** Auto-fix CI state for a thread. The server watcher changes it every minute at most. */
 export function pullRequestAutoFixQueryOptions(threadId: ThreadId | null, enabled: boolean) {
   return queryOptions({
     queryKey: pullRequestQueryKeys.autoFix(threadId),

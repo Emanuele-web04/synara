@@ -108,8 +108,6 @@ function liveSession(input: {
 
 describe("planProviderRuntimeReconciliation", () => {
   it("preserves a live manual turn beyond the abandonment deadline", () => {
-    // Assistant messages and tool progress do not advance the thread shell's
-    // updatedAt. A long turn can have an old shell while its adapter is live.
     expect(
       planProviderRuntimeReconciliation({
         threads: [threadShell()],
@@ -543,14 +541,6 @@ describe("planProviderRuntimeReconciliation", () => {
     ]);
   });
 
-  /**
-   * A plan is only ever consumed by building `thread.session.set` and
-   * `thread.activity.append` from it (ProviderRuntimeReconciler.applyPlan). Those
-   * commands are built in code and never decoded, so nothing but this check
-   * enforces the schema-only refinements on what the plan carries - and this is
-   * the stuck-thread recovery path, so a rejected command breaks exactly the
-   * mechanism meant to un-stick the thread.
-   */
   const commandsFromPlan = (
     plan: ProviderRuntimeReconciliationPlan,
     thread: OrchestrationThreadShell,
@@ -665,7 +655,6 @@ describe("planProviderRuntimeReconciliation", () => {
         staleAfterMs: 10_000,
       });
       expectSchemaValidPlans(plans, thread);
-      // Absent, so it falls through to the latest running turn like a missing id.
       expect(plans[0]?.projectedTurnId).toBe(OLD_TURN_ID);
     });
 
@@ -700,17 +689,11 @@ describe("planProviderRuntimeReconciliation", () => {
         nowMs: NOW,
         staleAfterMs: 10_000,
       });
-      // A live session that claims to be running but names no turn is evidence of
-      // nothing. Aligning onto '' would write a session command the schema rejects.
       expect(plans).toEqual([]);
     });
   });
 
   it("does not settle while the provider's runtime-event pump is unhealthy", () => {
-    // A quiet projection plus a missing/settled-looking live session is exactly
-    // what a stalled event stream produces for a turn that is in fact
-    // progressing. Settling on evidence the process cannot observe kills live
-    // turns; the abandoned clock is the only escape hatch.
     const plans = planProviderRuntimeReconciliation({
       threads: [threadShell()],
       bindings: [binding(null)],
@@ -731,9 +714,6 @@ describe("planProviderRuntimeReconciliation", () => {
   });
 
   it("does not settle while the runtime journal has uningested rows", () => {
-    // Persisted-but-uningested rows starve the projection: its staleness is
-    // manufactured, and a completed turn's terminal events may be sitting in
-    // the queue. Settling here "recovers" a turn that finished normally.
     const plans = planProviderRuntimeReconciliation({
       threads: [threadShell()],
       bindings: [binding(null)],
@@ -815,9 +795,6 @@ describe("planProviderRuntimeReconciliation", () => {
   });
 
   it("does not abandon a turn past the max age while assistant messages still advance", () => {
-    // The reconciliation query overlays the latest message activity onto the
-    // shell timestamp. A streaming turn must not become a settle candidate just
-    // because the persisted thread/session lifecycle rows have stayed quiet.
     const plans = planProviderRuntimeReconciliation({
       threads: [
         threadShell({
@@ -840,9 +817,6 @@ describe("planProviderRuntimeReconciliation", () => {
   });
 
   it("settles a start stranded without a turn on the shorter stalled-start bound", () => {
-    // Ten minutes of `starting` with no turn is not a live turn: the turn start
-    // is already bounded elsewhere, so the projection must recover before the
-    // full max turn age.
     const stalledAt = "2026-07-23T19:50:00.000Z";
     const plans = planProviderRuntimeReconciliation({
       threads: [
@@ -897,8 +871,6 @@ describe("planProviderRuntimeReconciliation", () => {
           }),
         ],
         bindings: [binding(null)],
-        // This adapter is still connecting now. The old projection is not
-        // evidence that this live connection has exhausted its owned timeout.
         liveSessions: [liveSession({ status: "connecting" })],
         pumpHealth: [],
         nowMs: NOW,
@@ -1002,8 +974,6 @@ describe("planProviderRuntimeReconciliation", () => {
   });
 
   it("honors a lagging runtime journal for a stalled start until the max turn age", () => {
-    // Rows sitting in the journal may hold the turn.started for this start, so
-    // the stalled-start clock must not preempt ingestion catching up.
     const stalledAt = "2026-07-23T19:50:00.000Z";
     const plans = planProviderRuntimeReconciliation({
       threads: [

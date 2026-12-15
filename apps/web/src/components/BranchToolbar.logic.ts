@@ -38,11 +38,6 @@ export function resolveDraftEnvModeAfterBranchChange(input: {
   return "local";
 }
 
-/**
- * Group threads use a concrete working directory as their entire workspace.
- * Branch-selector patches still speak in project/worktree terms, so normalize
- * them at this boundary instead of leaking worktree metadata into the thread.
- */
 export function resolveFixedLocalWorkspacePatch(input: {
   currentWorkingDirectory: string | null;
   patch: ThreadWorkspacePatch;
@@ -64,26 +59,42 @@ export function resolveFixedLocalWorkspacePatch(input: {
   };
 }
 
+/**
+ * The branch a new worktree starts from until the user picks one: the project's last
+ * pick while it still exists, otherwise `fallbackBranch` (usually the current checkout).
+ * Until the branch list loads (`undefined`) the last pick is trusted as is.
+ */
+export function resolveDefaultWorktreeBaseBranch(input: {
+  rememberedBranch: string | undefined;
+  branches: ReadonlyArray<Pick<GitBranch, "name">> | undefined;
+  fallbackBranch: string | null;
+}): string | null {
+  const { rememberedBranch, branches, fallbackBranch } = input;
+  return rememberedBranch !== undefined &&
+    (branches?.some((branch) => branch.name === rememberedBranch) ?? true)
+    ? rememberedBranch
+    : fallbackBranch;
+}
+
 export function resolveBranchToolbarValue(input: {
   envMode: EnvMode;
   activeWorktreePath: string | null;
   activeThreadBranch: string | null;
   currentGitBranch: string | null;
+  defaultWorktreeBaseBranch: string | null;
   gitStatusResolved: boolean;
 }): string | null {
   const { envMode, activeWorktreePath, activeThreadBranch, currentGitBranch } = input;
   if (envMode === "worktree" && !activeWorktreePath) {
-    return activeThreadBranch ?? currentGitBranch;
+    return activeThreadBranch ?? input.defaultWorktreeBaseBranch;
   }
-  // A resolved null branch must not fall back to stale thread metadata.
   if (input.gitStatusResolved) {
     return currentGitBranch;
   }
   return currentGitBranch ?? activeThreadBranch;
 }
 
-// Local threads should mirror the concrete checkout; stale thread metadata makes
-// the current Git branch appear selectable while clicks only perform a no-op.
+// Stale thread metadata makes the current Git branch look selectable while clicks do nothing.
 export function shouldSyncLocalThreadBranch(input: {
   envMode: EnvMode;
   activeWorktreePath: string | null;
@@ -104,7 +115,6 @@ export function shouldSyncLocalThreadBranch(input: {
   );
 }
 
-// Branch-only local updates should keep the paired worktree metadata intact.
 export function resolveAssociatedWorktreeMetadataAfterWorkspacePatch(input: {
   branch: string | null;
   worktreePath: string | null;

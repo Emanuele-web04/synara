@@ -1,9 +1,3 @@
-// FILE: ConnectionsAddComputerDialog.tsx
-// Purpose: "Add" on Control other devices — redeem another computer's pairing
-//          code, compare its identity, and request access from it.
-// Layer: Settings UI components
-// Exports: ConnectionsAddComputerDialog
-
 import { useEffect, useId, useRef, useState } from "react";
 
 import { useTranslation } from "~/i18n";
@@ -98,8 +92,7 @@ function AddComputerDialogContent({
           setError(null);
           setNotice(null);
           if (preparingDevice) {
-            // Get the fingerprint before redeeming the single-use code so a local
-            // setup failure leaves that code available for the next attempt.
+            // Get the fingerprint before redeeming the single-use code so a local setup failure leaves the code available for the next attempt.
             const info = await callRemoteAccess({ operation: "device-info" });
             if (!mounted.current) return;
             if (info.kind === "device-registration-revoked") {
@@ -147,8 +140,6 @@ function AddComputerDialogContent({
             const fallback = t("settings:pairingDeviceIdentityUnavailable");
             setError(readAccountErrorCode(cause) ? accountErrorMessage(cause, fallback) : fallback);
           } else if (request.operation === "re-register-device") {
-            // A failed attempt may have consumed this challenge or saved a new key.
-            // Find rechecks the current identity before offering another challenge.
             setDeviceRecoveryId(null);
             const fallback = t("settings:pairingDeviceRegistrationFailed");
             setError(readAccountErrorCode(cause) ? accountErrorMessage(cause, fallback) : fallback);

@@ -1,9 +1,3 @@
-// FILE: HostDiscoverabilityPrompt.test.tsx
-// Purpose: The consent prompt opens for a shared workspace and stays shut for
-//          a personal one (ADR 0002/0015), and both answers are recorded.
-// Layer: Component rendering tests
-// Depends on: the prompt, a mocked NativeApi, and React server rendering.
-
 import type {
   AccountHost,
   AccountMe,
@@ -46,9 +40,6 @@ vi.mock("~/nativeApi", () => ({
   readNativeApi: () => ({ account: {}, hosts: hostsApiMock }) as unknown as NativeApi,
 }));
 
-// The Dialog portals to document.body, which React's static renderer has no
-// concept of. Substituting a plain wrapper keeps `open` observable in the
-// markup — the one thing this component decides.
 const capturedDialogOpen: (boolean | undefined)[] = [];
 vi.mock("~/components/ui/dialog", () => ({
   Dialog: ({ open, children }: { open?: boolean; children: ReactNode }) => {
@@ -119,9 +110,6 @@ function renderPrompt(input: { enrollment: HostEnrollment | null; organizationNa
 }
 
 describe("HostDiscoverabilityPrompt", () => {
-  // Desktop registers its bundled host automatically and discoverability
-  // defaults on — in a team that default would silently hand every member
-  // code execution on someone's laptop, so it must be asked for once.
   it("opens for a multi-member workspace", () => {
     const { html, open } = renderPrompt({
       enrollment: {
@@ -176,7 +164,6 @@ describe("HostDiscoverabilityPrompt", () => {
     expect(html).toBe("");
   });
 
-  // An identity-provider hiccup must not manufacture a sharing prompt.
   it("stays shut when the member count is unavailable", () => {
     const { open } = renderPrompt({
       enrollment: {

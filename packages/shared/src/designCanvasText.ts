@@ -1,15 +1,3 @@
-// FILE: designCanvasText.ts
-// Purpose: Rich text in the canvas layer model. A text block is an element that holds text
-//          layers and, for styled ranges, plain `span` layers that hold only text and only
-//          typography declarations. A styled range is therefore an ordinary inline element layer
-//          with its own stable ID: no new node type, so stored works and agents' HTML need nothing
-//          new. The editor, the agent reads, the code export and the store share these rules, so
-//          they agree on what one block of text is and how an edit to it is written.
-// Layer: Shared canvas model (pure, no DOM)
-// Exports: DESIGN_TEXT_TAGS, DESIGN_TEXT_RANGE_PROPERTIES, designTextBlockKind,
-//          isDesignTextRangeSpan, designTextRuns, normalizeDesignTextRuns, styleDesignTextRange,
-//          designTextEditOperations and the style helpers they use
-
 import type { DesignLayer, DesignLayerAppliedEdit } from "@synara/contracts";
 import { DESIGN_VOID_TAGS, declaredStyles, designStyleKey } from "./designCanvasLayers";
 
@@ -17,25 +5,15 @@ type Nodes = ReadonlyMap<string, DesignLayer>;
 type ElementLayer = Extract<DesignLayer, { type: "element" }>;
 export type DesignTextStylePatch = Readonly<Record<string, string | null>>;
 
-/**
- * Elements that hold text even when empty; an empty `div` is a box, not a text layer. Only tags
- * a layer can have (`DESIGN_HTML_TAGS`): the importer stores `abbr`, `cite`, `q`, `time` and
- * other phrasing tags as `span`, and `legend` as `div`.
- */
+/** Only tags a layer can have: the importer stores `abbr`, `cite`, `q`, `time` as `span` and `legend` as `div`. */
 export const DESIGN_TEXT_TAGS: ReadonlySet<string> = new Set(
   "a b blockquote button caption code dd dt em figcaption h1 h2 h3 h4 h5 h6 i label li mark p pre small span strong sub sup td th".split(
     " ",
   ),
 );
-/** Elements that never hold editable text, whatever their children. */
 const NOT_TEXT_TAGS = new Set(["img", "input", "br", "hr", "select", "textarea", "svg"]);
-/** Text blocks whose content the HTML parser keeps as text only: no styled ranges inside. */
 const PLAIN_ONLY_TAGS = new Set(["option", "optgroup"]);
 
-/**
- * What a styled range may declare: font, size, weight, colour, letter spacing, line height,
- * case, decoration and text stroke, and no backgrounds; anything else belongs to the block.
- */
 export const DESIGN_TEXT_RANGE_PROPERTIES: ReadonlySet<string> = new Set([
   "color",
   "font",
@@ -75,7 +53,6 @@ export const DESIGN_TEXT_DECORATION_PROPERTIES: ReadonlySet<string> = new Set([
 export const isDesignTextRangeProperty = (property: string) =>
   DESIGN_TEXT_RANGE_PROPERTIES.has(designStyleKey(property));
 
-/** Whether an inline style declares only what a styled range may carry. */
 export function isDesignTextRangeStyle(style: string | undefined): boolean {
   for (const property of declaredStyles(style ?? "").keys())
     if (!DESIGN_TEXT_RANGE_PROPERTIES.has(property)) return false;
@@ -90,11 +67,6 @@ const textOf = (nodes: Nodes, node: ElementLayer) =>
     })
     .join("");
 
-/**
- * A styled range: a `span` with no attribute but its style, only range declarations, and only
- * text inside. Any other span (a class, a layer name, padding, a nested element) is a layer of
- * its own, as before.
- */
 export function isDesignTextRangeSpan(nodes: Nodes, id: string): boolean {
   const node = nodes.get(id);
   return (
@@ -106,15 +78,6 @@ export function isDesignTextRangeSpan(nodes: Nodes, id: string): boolean {
   );
 }
 
-/**
- * The one predicate for text blocks. "plain": an element that holds only text (or nothing, when
- * its tag holds text): edited in place as before. "rich": text with styled ranges, edited in
- * place as one block; its spans are not layers on the canvas or in the layers panel. A range
- * is part of a text: the block also holds text of its own or another range. A span holding all
- * of the text (a button's label) is a layer of its own, so that block is null, like
- * anything else that keeps its children as layers. A flex or grid container is never rich:
- * there each span is a box of its own.
- */
 export function designTextBlockKind(nodes: Nodes, id: string): "plain" | "rich" | null {
   const node = nodes.get(id);
   if (node?.type !== "element" || NOT_TEXT_TAGS.has(node.tag) || DESIGN_VOID_TAGS.has(node.tag))
@@ -141,7 +104,6 @@ export function designTextBlockKind(nodes: Nodes, id: string): "plain" | "rich" 
 export const isDesignTextBlock = (nodes: Nodes, id: string) =>
   designTextBlockKind(nodes, id) !== null;
 
-/** Whether styled ranges may be written into this text block (the parser keeps them). */
 export function canHoldDesignTextRanges(nodes: Nodes, id: string): boolean {
   const node = nodes.get(id);
   if (node?.type !== "element" || PLAIN_ONLY_TAGS.has(node.tag)) return false;
@@ -149,23 +111,18 @@ export function canHoldDesignTextRanges(nodes: Nodes, id: string): boolean {
   return !/\b(?:flex|grid)\b/i.test(display);
 }
 
-/** The range spans of a rich text block, in order (none for any other layer). */
 export function designTextRangeSpans(nodes: Nodes, id: string): string[] {
   const node = nodes.get(id);
   if (node?.type !== "element" || designTextBlockKind(nodes, id) !== "rich") return [];
   return node.children.filter((child) => nodes.get(child)?.type === "element");
 }
 
-/** One run of a text block: characters that share one style. */
 export type DesignTextRun = {
   text: string;
-  /** Range declarations; empty for text with the block's own style. */
   style: string;
-  /** The span layer these characters came from, so an edit can keep its ID. */
   source?: string;
 };
 
-/** A text block as runs: its own text unstyled, each span's text with the span's style. */
 export function designTextRuns(nodes: Nodes, id: string): DesignTextRun[] {
   const node = nodes.get(id);
   if (node?.type !== "element") return [];
@@ -177,7 +134,6 @@ export function designTextRuns(nodes: Nodes, id: string): DesignTextRun[] {
   });
 }
 
-/** Every character of a text block, its spans' text included. */
 export const designTextBlockText = (nodes: Nodes, id: string) =>
   designTextRuns(nodes, id)
     .map((run) => run.text)
@@ -186,7 +142,6 @@ export const designTextBlockText = (nodes: Nodes, id: string) =>
 const serialize = (declarations: ReadonlyMap<string, string>) =>
   [...declarations].map(([property, value]) => `${property}:${value}`).join(";");
 
-/** Whether two inline styles declare the same values, in any order. */
 export function sameDesignTextStyle(a: string, b: string): boolean {
   if (a === b) return true;
   const left = declaredStyles(a);
@@ -196,10 +151,7 @@ export function sameDesignTextStyle(a: string, b: string): boolean {
   return true;
 }
 
-/**
- * `style` with `patch` applied: null removes a declaration, and a declaration that is set moves
- * last, so it wins over a shorthand declared before it.
- */
+/** A declaration that is set moves last so it wins over a shorthand declared before it. */
 export function patchDesignTextStyle(style: string, patch: DesignTextStylePatch): string {
   const declarations = declaredStyles(style);
   for (const [property, value] of Object.entries(patch)) {
@@ -210,11 +162,9 @@ export function patchDesignTextStyle(style: string, patch: DesignTextStylePatch)
   return serialize(declarations);
 }
 
-/** A nested range read back as one: the inner declarations win over the outer ones. */
 export const overlayDesignTextStyle = (outer: string, inner: string) =>
   patchDesignTextStyle(outer, Object.fromEntries(declaredStyles(inner)));
 
-/** Only what a styled range may declare. */
 function rangeStyle(style: string): string {
   const declarations = declaredStyles(style);
   for (const property of declarations.keys())
@@ -222,12 +172,6 @@ function rangeStyle(style: string): string {
   return serialize(declarations);
 }
 
-/**
- * The normal form a commit writes: empty runs dropped, declarations a range may not carry left
- * out, runs without declarations unstyled (their span unwrapped), and neighbours with the same
- * style merged into one, which keeps the first span it came from. Runs are flat by type, so
- * spans never nest. Idempotent.
- */
 export function normalizeDesignTextRuns(runs: readonly DesignTextRun[]): DesignTextRun[] {
   const result: DesignTextRun[] = [];
   for (const run of runs) {
@@ -249,10 +193,6 @@ export function normalizeDesignTextRuns(runs: readonly DesignTextRun[]): DesignT
   return result;
 }
 
-/**
- * Applies `patch` to the characters `[start, end)`: runs are split at both ends and every piece
- * keeps the span it came from. Properties a range may not declare are ignored.
- */
 export function styleDesignTextRange(
   runs: readonly DesignTextRun[],
   start: number,
@@ -283,14 +223,9 @@ export function styleDesignTextRange(
   return normalizeDesignTextRuns(result);
 }
 
-/** Every run restyled with `patch` (the whole block), e.g. to clear range overrides. */
 export const styleDesignTextRuns = (runs: readonly DesignTextRun[], patch: DesignTextStylePatch) =>
   styleDesignTextRange(runs, 0, Number.MAX_SAFE_INTEGER, patch);
 
-/**
- * A range over all of a block's text is the block's own style (else the span would read as a
- * layer of its own): it comes back as `style` for the block, with the text unstyled.
- */
 export function hoistDesignTextRuns(runs: readonly DesignTextRun[]): {
   runs: DesignTextRun[];
   style: ReadonlyMap<string, string> | null;
@@ -301,7 +236,6 @@ export function hoistDesignTextRuns(runs: readonly DesignTextRun[]): {
   return { runs: [{ text: only.text, style: "" }], style: declaredStyles(only.style) };
 }
 
-/** Adds `declarations` to every run that does not declare them itself (moving them off the block). */
 export function pushDownDesignTextStyle(
   runs: readonly DesignTextRun[],
   declarations: ReadonlyMap<string, string>,
@@ -321,15 +255,6 @@ const sameRuns = (a: readonly DesignTextRun[], b: readonly DesignTextRun[]) =>
     (run, index) => run.text === b[index]!.text && sameDesignTextStyle(run.style, b[index]!.style),
   );
 
-/**
- * The layer edit that turns a text block's children into `runs`, written with the operations
- * every client already replays: deletes (in document order, so an undo puts each back before
- * its old neighbour), set_attributes and set_text on what is kept, and insert_layers with IDs
- * from `newId` for new spans and text. Kept layers never move: a span keeps its ID for the first
- * styled run that came from it, in order, and unstyled runs reuse the block's own text layers
- * between them, so ranges an edit does not touch keep their identity. Null when the runs already
- * match the block (also when only the spans' grouping differs).
- */
 export function designTextEditOperations(
   nodes: Nodes,
   containerId: string,

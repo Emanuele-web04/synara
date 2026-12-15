@@ -1,6 +1,3 @@
-// Historical notes published verbatim on both surfaces. Each surface owns
-// its release list, ordering and any platform-specific copy.
-/** A single highlight inside a release. */
 export interface ChangelogFeature {
   readonly id: string;
   readonly title: string;
@@ -10,7 +7,6 @@ export interface ChangelogFeature {
   readonly details?: string;
 }
 
-/** One released version, with its date label and feature highlights. */
 export interface ChangelogEntry {
   readonly version: string;
   readonly date: string;
@@ -20,6 +16,155 @@ export interface ChangelogEntry {
 }
 
 const archive = {
+  "2.3.0": {
+    date: "Dec 14",
+    features: [
+      {
+        id: "approve-a-pull-request-or-edit-its-title-in-code-review",
+        title: "Approve a pull request or edit its title in Code review",
+        description:
+          "Read the diff, approve the change or continue your review on GitHub. To rename a pull request, select the pencil beside its title. Enter or clicking away saves the edit, Escape cancels it, and a rejected edit restores the previous title.",
+      },
+      {
+        id: "mention-a-mate-by-name",
+        title: "Mention a Mate by name",
+        description:
+          "Type @ in Chats or Mates and choose a Mate by name and role. Select the mention later to open the right conversation, even after a rename. A mention links to the chat without sending a message, assigning work or sharing the other conversation.",
+      },
+      {
+        id: "open-saved-artifacts-from-mates-replies",
+        title: "Open saved Artifacts from Mates replies",
+        description:
+          "A preview now appears where the Mate placed it in the answer. If the reply leaves out the preview, Synara adds a card when the turn finishes. Choose Open to return to the original thread with the Artifact selected.",
+      },
+      {
+        id: "follow-background-commands-in-opencode",
+        title: "Follow background commands in OpenCode",
+        description:
+          "When OpenCode hands a shell command off to the background and reports its process, you can follow it in the transcript and Environment panel. The indicator follows the reported process, so a wrapper that exits early can clear the indicator before the underlying build ends.",
+      },
+      {
+        id: "report-a-bug-from-the-sidebar",
+        title: "Report a bug from the sidebar",
+        description:
+          "On desktop or mobile, Report a bug opens a form with space for reproduction steps. If delivery fails, your draft stays available for another attempt. General feedback stays separate.",
+      },
+      {
+        id: "know-what-goes-into-a-bug-report",
+        title: "Know what goes into a bug report",
+        description:
+          "Synara 2.3.0 Stable sends the category and details you submit. It does not automatically attach an error log, your chat history or the contents of your project. Include the steps to reproduce the issue and leave out secrets.",
+      },
+      {
+        id: "read-comparisons-and-copy-the-underlying-data",
+        title: "Read comparisons and copy the underlying data",
+        description:
+          "Inline visuals can lead with the main figure and show before and after values together. Wide tables turn into cards in narrow chats. Expand opens a larger view, and Copy data gives you Markdown tables to paste into a report.",
+      },
+      {
+        id: "check-merge-readiness-at-a-glance",
+        title: "Check merge readiness at a glance",
+        description:
+          "Switch between Summary, Changes and Timeline while keeping the line counts visible on Changes. Expand checks and labels below the title, see conflicts when they exist and identify long branch names by their endings.",
+      },
+      {
+        id: "see-which-model-a-subagent-used",
+        title: "See which model a subagent used",
+        description:
+          "Each compact run row shows the agent, status and elapsed time alongside the provider, full model name and available reasoning effort. You can compare runs without opening each one.",
+      },
+      {
+        id: "get-back-to-work-sooner-on-desktop",
+        title: "Get back to work sooner on desktop",
+        description:
+          "The window can appear while the local server starts. Synara loads less-used panels and Mates assets on demand. On quit, the window can close while pending provider work finishes within a bounded wait.",
+      },
+      {
+        id: "reconnect-to-several-computers-with-less-waiting",
+        title: "Reconnect to several computers with less waiting",
+        description:
+          "Synara can request access to paired hosts together and reuse recent workspace state on reconnect. A missing host need not hold up the others. Long remote threads do less work before showing their latest messages.",
+      },
+      {
+        id: "keep-the-first-words-of-a-reply-prompt",
+        title: "Keep the first words of a reply prompt",
+        description:
+          "Across all ten built-in providers, Synara passes the first text fragment through immediately and groups small follow-up fragments for up to 40 milliseconds. It flushes pending text at tool and reasoning boundaries to preserve reading order.",
+      },
+      {
+        id: "return-to-recent-work-with-less-reloading",
+        title: "Return to recent work with less reloading",
+        description:
+          "Synara keeps a bounded set of recent threads, highlighted code and Artifact previews ready for reuse. Moving the pointer over a long transcript needs fewer layout checks, and offscreen videos wait until you scroll closer.",
+      },
+      {
+        id: "choose-what-stays-on-the-rail",
+        title: "Choose what stays on the rail",
+        description:
+          "Spaces, Kanban, pull requests, automations and Studio start in the overflow menu on the default rail. Use Customize to bring favorites back. Secondary text and icons take a subtle cool tint that adapts to the theme in light and dark modes.",
+      },
+      {
+        id: "reduce-background-work-between-turns",
+        title: "Reduce background work between turns",
+        description:
+          "Inbox reuses an identity check only within one sync pass and checks again if the token changes. Routine billing refreshes avoid rewriting unchanged accounts, and idle Mates need fewer database reads.",
+      },
+      {
+        id: "stay-signed-in-across-desktop-restarts",
+        title: "Stay signed in across desktop restarts",
+        description:
+          "Changing local ports no longer loses the desktop session. If an account check is slow or interrupted, retry from the rail or Connections settings. Expired or revoked sessions still require sign-in.",
+      },
+      {
+        id: "keep-rewound-replies-out-of-the-conversation",
+        title: "Keep rewound replies out of the conversation",
+        description:
+          "Late text and completion events for removed turns can no longer bring a reply back after a rewind, including during recovery after a restart. New turns can still reuse a provider item ID.",
+      },
+      {
+        id: "keep-claude-accounts-connected-to-the-macos-keychain",
+        title: "Keep Claude accounts connected to the macOS Keychain",
+        description:
+          "A custom Claude home path now keeps access to the login Keychain and uses a separate account entry. Existing sessions stay under the selected .claude folder. Global CLI preferences stored in .claude.json one level above it do not carry over automatically.",
+      },
+      {
+        id: "use-the-full-space-below-panel-headers",
+        title: "Use the full space below panel headers",
+        description:
+          "The Artifact preview fills the dock below its title instead of shifting to the right. Inbox, Mates, the editor and maximized panels leave room for sidebar navigation and history controls.",
+      },
+      {
+        id: "read-long-code-lines-and-recreate-a-removed-mate",
+        title: "Read long code lines and recreate a removed Mate",
+        description:
+          "Code blocks in Mates wrap by default so long commands stay inside the message. If you remove a Mate and the same proposal comes back, you get a fresh card you can act on.",
+      },
+      {
+        id: "respect-approval-boundaries-in-delegated-work",
+        title: "Respect approval boundaries in delegated work",
+        description:
+          "A Mate that requires approval cannot silently take full control of a thread with broader permissions. Delegated reports can also finish without holding up other work waiting to settle.",
+      },
+      {
+        id: "keep-composer-suggestions-tied-to-the-right-reply",
+        title: "Keep composer suggestions tied to the right reply",
+        description:
+          "When an agent posts a later update without a new request, the composer keeps the original response paired with your question when preparing suggestions.",
+      },
+      {
+        id: "guard-local-writes-after-a-database-rollback",
+        title: "Guard local writes after a database rollback",
+        description:
+          "If SQLite ends a transaction unexpectedly, Synara blocks subsequent writes in that transaction from being saved independently. The guard covers both Node and Bun.",
+      },
+      {
+        id: "find-the-right-shortcut-for-closing-a-thread-tab",
+        title: "Find the right shortcut for closing a thread tab",
+        description:
+          "The keyboard reference now documents Cmd+W on macOS and Ctrl+W on Windows and Linux when the terminal is neither focused nor open as a workspace. The shortcut itself is unchanged.",
+      },
+    ],
+  },
   "2.2.0": {
     date: "Dec 13",
     features: [
@@ -4578,7 +4723,6 @@ export function archivedRelease(version: keyof typeof archive): ChangelogEntry {
   return { version, ...archive[version] };
 }
 
-// Older releases with different highlights on each surface still share some entries.
 const highlights = {
   "cursor-launch-fallbacks": {
     title: "Cursor launch fallback is much sturdier",

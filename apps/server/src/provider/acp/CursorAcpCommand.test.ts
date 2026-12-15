@@ -1,12 +1,3 @@
-/**
- * CursorAcpCommand tests - regression coverage for Cursor CLI executable/env resolution.
- *
- * Protects the Cursor/Grok collision where the bare `agent` name can belong to
- * Grok while Cursor's current ACP-capable executable is `cursor-agent`, and
- * keeps auth/status subprocesses browserless.
- *
- * @module CursorAcpCommand.test
- */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const virtualWindowsFiles = vi.hoisted(() => new Map<string, "file" | "directory">());

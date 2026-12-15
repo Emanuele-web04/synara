@@ -31,8 +31,6 @@ function toolOutputText(part: OpenCodeToolPart): string | undefined {
   return nonEmptyString(state?.output);
 }
 
-// A named delegate tool's launch line, anchored to its own line so prose that
-// quotes the marker is not mistaken for a launch.
 const DELEGATION_STARTED_REGEX = /^\s*Delegation started:\s*([A-Za-z0-9_.:-]{1,120})\s*$/m;
 const DELEGATION_DESCRIPTION_MAX_LENGTH = 120;
 
@@ -49,10 +47,6 @@ function firstLine(value: string | undefined): string | undefined {
     : line;
 }
 
-// A subagent tool result that keeps the child running after the launching call
-// returns. OpenCode reports the background hand-off in the tool metadata, in the
-// result's structured state, or only in the `<task state="running">` tag its
-// output carries, depending on the protocol version.
 const BACKGROUND_TASK_STATES = new Set([
   "running",
   "pending",
@@ -63,7 +57,6 @@ const BACKGROUND_TASK_STATES = new Set([
 ]);
 
 const MARKER_OUTPUT_MAX_LENGTH = 4_000;
-// A launch line is only evidence when it is a whole result on its own line.
 const DELEGATION_LINE_REGEX = /^Delegation started:\s*([A-Za-z0-9_.:-]{1,120})$/;
 const TASK_TAG_LINE_REGEX = /^<task\b([^>]*)>[\s\S]*$/;
 
@@ -110,9 +103,6 @@ function taskTag(text: string): { readonly id?: string; readonly state?: string 
 }
 
 export interface OpenCodeToolResultStartInput {
-  // Absent when the result arrived without its launching call (a resubscribed
-  // stream, or a launch that began before this turn's cache): only the result's
-  // own explicit markers are trusted then.
   readonly tool?: string | undefined;
   readonly input?: Record<string, unknown> | undefined;
   readonly structured?: Record<string, unknown> | undefined;
@@ -120,12 +110,6 @@ export interface OpenCodeToolResultStartInput {
   readonly title?: string | undefined;
 }
 
-/**
- * A background subagent launch as a single tool result reports it. The legacy
- * `session.next.tool.*` event stream carries no tool parts, so the launch has to
- * be read from the same markers the part path uses: the structured result, or
- * the task tag in the output.
- */
 export function detectOpenCodeBackgroundTaskStartFromToolResult(
   result: OpenCodeToolResultStartInput,
 ): OpenCodeBackgroundTaskStart | null {
@@ -133,11 +117,7 @@ export function detectOpenCodeBackgroundTaskStartFromToolResult(
   const input = result.input;
 
   if (toolName === undefined) {
-    // No cached call to name the tool, so nothing ties this result to a subagent
-    // launch. Only a marker that is the result's entire line counts: a tool that
-    // greps provider docs or reads a launcher's source must not fabricate work.
-    // The id is a row key here, never claimed as the child session: an id this
-    // path cannot verify must not be able to absorb another child as its alias.
+    // Only a marker that is the result's whole line counts, so a tool that greps docs cannot fabricate work; the id is a row key only.
     const line = singleLineOutput(result.outputText);
     if (line === undefined) {
       return null;
@@ -167,7 +147,6 @@ export function detectOpenCodeBackgroundTaskStartFromToolResult(
   if (toolName === "task" || toolName === "subagent") {
     const structured = result.structured;
     const tag = result.outputText !== undefined ? taskTag(result.outputText) : undefined;
-    // Only a field opencode names as the session is trusted as the child session.
     const childSessionId =
       nonEmptyString(structured?.sessionID) ??
       nonEmptyString(structured?.sessionId) ??
@@ -219,9 +198,6 @@ export function detectOpenCodeBackgroundTaskStart(
   part: OpenCodeToolPart,
 ): OpenCodeBackgroundTaskStart | null {
   const state = asRecord(part.state);
-  // A call that is still running can already own a backgrounded child: the
-  // launcher returns as soon as the child starts, so waiting for the terminal
-  // state keeps live work invisible while it runs.
   if (state?.status !== "completed" && state?.status !== "running") {
     return null;
   }
@@ -232,16 +208,12 @@ export function detectOpenCodeBackgroundTaskStart(
     const metadata = asRecord(state.metadata) ?? asRecord(part.metadata);
     const outputText = toolOutputText(part);
     const tag = outputText !== undefined ? taskTag(outputText) : undefined;
-    // As on the result path, a tag id keys the row but is never claimed as the
-    // child session id, which only a metadata field can establish.
     const childSessionId =
       nonEmptyString(metadata?.sessionId) ?? nonEmptyString(metadata?.sessionID);
     if (!childSessionId && tag?.id === undefined) {
       return null;
     }
-    // An explicit flag wins; otherwise only the task tag's own open state proves
-    // the child outlived its launching call. A foreground subagent's part is
-    // also "running" while it works, so the part's status is not evidence.
+    // Only the task tag's open state proves the child outlived its call; a foreground subagent's part is also running.
     const background =
       metadata?.background === true
         ? true
@@ -317,7 +289,6 @@ function isOpenCodeShellTool(name: string | undefined) {
   return normalized === "bash" || normalized === "shell";
 }
 
-/** A tool result that handed a still-running shell to OpenCode. */
 export function detectOpenCodeBackgroundShell(
   part: OpenCodeToolPart,
 ): OpenCodeBackgroundShellStart | null {
@@ -334,7 +305,6 @@ export interface OpenCodeToolResultShellInput {
   readonly outputText?: string | undefined;
 }
 
-/** The live `session.next.tool.*` result shape of the same background hand-off. */
 export function detectOpenCodeBackgroundShellFromToolResult(
   result: OpenCodeToolResultShellInput,
 ): OpenCodeBackgroundShellStart | null {
@@ -379,8 +349,6 @@ function detectPluginSettlement(text: string): OpenCodeBackgroundTaskSettlement 
   if (!taskId) {
     return null;
   }
-  // A task-notification marks the end of a delegation; default to completed
-  // unless the body reads as a failure.
   const status = NOTIFICATION_FAILED_REGEX.test(body) ? "failed" : "completed";
   return { taskId, status, summary: undefined };
 }

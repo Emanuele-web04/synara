@@ -6,18 +6,12 @@ import stableConfig from "./vitest.browser.stable.config";
 const chatViewFile = "src/components/ChatView.browser.tsx";
 const { testNamePattern, ...stableTestConfig } = stableConfig.test!;
 const stablePattern = testNamePattern as RegExp;
-// Complementary groups keep every stable ChatView case in exactly one project.
-// The final fallback also owns unknown future stable cases instead of silently skipping them.
-// Keep pane/follow cases and workspace tab navigation with their related projects.
 const followPattern =
   "(?:restores streaming follow|anchor|scroll|tool|detached (?:reading|transcript)|\\bpanes?\\b|split widths|split collapses)";
 const tabNavigationPattern =
   "(?:pending editor chat tab switch|horizontal tabs|Cmd/Ctrl\\+W yields to the editor surface)";
 const projectPattern = `(?:project|worktree|Space|approval|preserves three answers|queued|queue|sidebar|handoff|${tabNavigationPattern})`;
 
-// Each full test name maps to one remainder, and each remainder has one
-// owner. Group smaller buckets by measured time without pinning test names.
-// The project slice counts match the workflow matrix (see .github/CI.md).
 export const CHAT_SLICE_COUNTS = {
   "chat-follow": 2,
   "chat-projects": 3,
@@ -30,7 +24,6 @@ const sliceByRemainder: Record<ChatProject, readonly number[]> = {
   "chat-workflows": [1, 2, 3, 3, 1, 2, 3, 2, 1],
 };
 
-// Keep EventRouter on shard 9 and move lighter neighbors to spare capacity.
 const componentSequencer = createPinnedShardSequencer({
   10: {
     "src/components/chat/group/GroupSettingsDialog.browser.tsx": 10,
@@ -55,7 +48,6 @@ function sliceCondition(project: ChatProject): string {
   const count = Number(match?.[2]);
   if (!match || index > count || !Object.values(CHAT_SLICE_COUNTS).some((n) => n === count))
     throw new Error(`Invalid VITEST_BROWSER_CHAT_SLICE: ${slice}`);
-  // Vitest also resolves unselected projects with different slice counts.
   if (count !== CHAT_SLICE_COUNTS[project]) return "";
   const owners = sliceByRemainder[project];
   const endings = owners.flatMap((owner, remainder) =>

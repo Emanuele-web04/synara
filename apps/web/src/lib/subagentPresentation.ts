@@ -1,7 +1,3 @@
-// FILE: subagentPresentation.ts
-// Purpose: Normalizes subagent identity and status (labels, tones, dots) for sidebar/chat UI.
-// Exports: Shared presentation helpers consumed by sidebar rows, chat cards, and thread hydration.
-
 import {
   buildSubagentIdentityDirectory,
   extractSubagentIdentityHints as extractParsedSubagentIdentityHints,
@@ -61,9 +57,7 @@ type SubagentThreadLike = {
   activities?: ReadonlyArray<SubagentThreadActivityLike> | undefined;
 };
 
-// The parent's identity directory plus the first spawn prompt seen per child:
-// later collab items (send_input, wait) may carry follow-up messages that the
-// shared directory merge would prefer, but the label should name the task.
+// Later collab items may carry follow-up messages the directory merge would prefer, but the label should name the first task.
 type ParentSubagentIdentityIndex = {
   directory: ReturnType<typeof buildSubagentIdentityDirectory>;
   firstPromptByProviderThreadId: ReadonlyMap<string, string>;
@@ -88,8 +82,6 @@ function basename(value: string): string {
   return slashIndex >= 0 ? value.slice(slashIndex + 1) : value;
 }
 
-// Seeds the accent color only. Provider ids (tool_use ids, conversation uuids,
-// the `subagent:<parent>:<id>` tail) are never shown as a label.
 function fallbackAccentSeed(value: string | null): string | null {
   const normalized = normalizeWhitespace(value);
   if (!normalized) {
@@ -104,8 +96,6 @@ function fallbackAccentSeed(value: string | null): string | null {
   return basename(normalized);
 }
 
-// Mirrors the server's prompt-derived child title: first non-empty line,
-// whitespace-collapsed, clipped to 60 characters.
 function subagentPromptLabel(prompt: string | null | undefined): string | null {
   const line = prompt
     ?.split(/\r?\n/)
@@ -129,14 +119,10 @@ function normalizeRole(role: string | null | undefined): string | null {
   return normalized ? normalized.toLowerCase() : null;
 }
 
-// Worker-tier agent types are internal effort carriers; never surface them as a
-// role even when persisted thread metadata or titles still contain them.
 function suppressWorkerTierRole(role: string | null): string | null {
   return role !== null && isWorkerTierSubagentRole(role) ? null : role;
 }
 
-// Placeholders the server persists before identity arrives: "Subagent",
-// "Subagent <provider id>" (older builds), and "Subagent [role]".
 function isGenericSubagentTitle(title: string | null): boolean {
   if (!title) {
     return true;
@@ -275,9 +261,6 @@ function resolveSubagentIdentityFromParentActivity(input: {
   };
 }
 
-// "Subagent N": the child's 1-based position among threads sharing its parent,
-// ordered by creation time then id. Null when the thread list does not include
-// the child itself, since siblings cannot be counted reliably then.
 function resolveSubagentSiblingLabel(input: {
   thread: Pick<SubagentThreadLike, "id" | "parentThreadId">;
   threads: ReadonlyArray<SubagentThreadLike>;
@@ -311,7 +294,6 @@ function resolveSubagentSiblingLabel(input: {
   return index >= 0 ? t("chat:subagent3", { number: index + 1 }) : null;
 }
 
-// Stable 32-bit hash for per-subagent picks (accent color, avatar glyph).
 export function hashLabelSeed(seed: string): number {
   let hash = 0;
   for (const character of seed) {
@@ -331,8 +313,6 @@ export function resolveSubagentPresentation(input: {
   role?: string | null | undefined;
   title?: string | null | undefined;
   fallbackId?: string | null | undefined;
-  // Shown when no nickname, role, or usable title is known (defaults to
-  // "Subagent"). Provider ids are never shown as a label.
   placeholderLabel?: string | null | undefined;
 }): SubagentPresentation {
   const explicitNickname = normalizeWhitespace(input.nickname);
@@ -340,7 +320,6 @@ export function resolveSubagentPresentation(input: {
   const normalizedTitle = normalizeWhitespace(input.title);
   const parsedTitle = parseBracketedSubagentLabel(normalizedTitle);
   const parsedTitleRole = suppressWorkerTierRole(parsedTitle.role);
-  // Titles persisted as "Nickname [worker-low]" drop the worker-tier suffix.
   const titleWithoutWorkerRole =
     parsedTitle.role !== null && parsedTitleRole === null ? parsedTitle.nickname : normalizedTitle;
   const parsedTitleNickname = isGenericSubagentTitle(parsedTitle.nickname)
@@ -486,9 +465,6 @@ export function humanizeSubagentStatus(
   }
 }
 
-// Short form for agent rows: the "Claude " prefix is redundant next to a
-// model name ("Haiku 4.5" reads as well as "Claude Haiku 4.5" and halves the
-// label), and non-Claude names pass through unchanged.
 export function formatSubagentModelLabel(model: string | null | undefined): string | undefined {
   const displayName = formatModelDisplayName(normalizeWhitespace(model));
   return displayName === undefined ? undefined : withoutClaudePrefix(displayName);
@@ -498,10 +474,6 @@ export function withoutClaudePrefix(modelName: string): string {
   return modelName.startsWith("Claude ") ? modelName.slice("Claude ".length) : modelName;
 }
 
-// Status is the only hue in the agent panels: the dot always carries it, the
-// text echoes it only while live (running) or when something went wrong
-// (failed); terminal/neutral states read as plain muted text. Light themes take
-// the darker shade so the text stays readable on a white surface.
 export function subagentStatusTextToneClassName(
   statusKind: SubagentStatusKind | null | undefined,
 ): string {
@@ -515,8 +487,6 @@ export function subagentStatusTextToneClassName(
   }
 }
 
-// The past-tense outcome word on a finished subagent row ("Done", "Stopped by
-// you") also names its state, so it takes the dot's hue in a readable shade.
 export function subagentOutcomeTextToneClassName(
   statusKind: SubagentStatusKind | null | undefined,
 ): string {
@@ -537,11 +507,7 @@ interface SubagentThreadStatusSource {
   hasLiveTailWork?: boolean | undefined;
 }
 
-// A child thread's own state, for places that know only the thread (sidebar
-// rows, nested subagents): live work wins, then the latest turn's outcome. An
-// interrupted turn is a stopped subagent; a thread that never ran has none. A
-// "running" turn only counts while the child has a session: Codex children
-// have none and their turns never close, so it would read as running forever.
+// A running turn only counts while the child has a session: Codex children have none and their turns never close.
 export function resolveSubagentThreadStatusKind(
   thread: SubagentThreadStatusSource,
 ): SubagentStatusKind | null {

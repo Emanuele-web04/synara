@@ -1,11 +1,3 @@
-// FILE: KanbanStatusIcon.tsx
-// Purpose: Linear-style column status glyph — dashed circle (Draft), half-filled
-//          yellow pie (In Progress), filled indigo check (Done), raised hand
-//          (Awaiting you, attention-colored). Shared by board column headers
-//          and card status labels.
-// Layer: Kanban UI component
-// Exports: KanbanStatusIcon
-
 import { STATUS_GLYPH_CUTOUT_STROKE } from "~/components/ui/status-chip";
 import { cn } from "~/lib/utils";
 import type { KanbanColumnKey } from "./kanban.logic";
@@ -49,9 +41,6 @@ export function KanbanStatusIcon({
     );
   }
   if (column === "awaitingYou") {
-    // Raised-hand glyph — the human's ball is in play, distinct from the draft
-    // dashed circle and the in-progress pie. Attention-colored (amber) like the
-    // awaiting-you pills so the column reads coherently at a glance.
     return (
       <svg
         viewBox="0 0 14 14"

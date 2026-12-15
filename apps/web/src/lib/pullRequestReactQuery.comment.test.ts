@@ -35,7 +35,6 @@ describe("pullRequestCommentMutationOptions", () => {
 
     await Reflect.apply(options.onSettled, undefined, [{}, null, input, undefined, undefined]);
 
-    // The detail state (open) names the list a new comment can reorder or pull in.
     expect(queryClient.getQueryState(openListKey)?.isInvalidated).toBe(true);
     expect(queryClient.getQueryState(closedListKey)?.isInvalidated).toBe(false);
     expect(queryClient.getQueryState(detailKey)?.isInvalidated).toBe(true);

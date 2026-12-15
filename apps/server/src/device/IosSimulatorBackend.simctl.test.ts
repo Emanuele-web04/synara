@@ -1,9 +1,3 @@
-/**
- * The simctl invocations behind the E2E-oriented backend operations: launch
- * options, environment configuration, and keyboard-layout detection. A stubbed
- * process runner records each command so the exact arguments are asserted
- * without an Xcode.
- */
 import { describe, expect, it } from "vitest";
 
 import type { ProcessRunResult } from "../processRunner.ts";
@@ -52,7 +46,6 @@ describe("launch", () => {
     ).toBe(false);
     expect(launch.args.slice(-3)).toEqual([DEVICE, "com.example.shop", "-flag"]);
     expect(launch.env?.SIMCTL_CHILD_UITESTS).toBe("1");
-    // The toolchain pin survives the extra variables.
     expect(launch.env?.DEVELOPER_DIR).toBe("/Applications/Xcode.app/Contents/Developer");
   });
 });

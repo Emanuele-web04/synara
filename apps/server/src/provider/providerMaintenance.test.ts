@@ -83,16 +83,12 @@ const CLAUDE_DEFINITION = {
   },
 } as const satisfies PackageManagedProviderMaintenanceDefinition;
 
-/** The trailing name of a probed path, whichever separator the host joined it with. */
 function fileNameOf(probedPath: string): string {
   return probedPath.slice(Math.max(probedPath.lastIndexOf("/"), probedPath.lastIndexOf("\\")) + 1);
 }
 
 describe("providerMaintenance", () => {
   it("pins the npm global prefix that owns the detected binary", () => {
-    // npm's global prefix follows the node that runs it, so without --prefix a
-    // second node install (e.g. nvm) would receive the update while Synara
-    // keeps checking the copy it originally detected.
     assert.strictEqual(
       deriveNpmGlobalPrefix("/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js"),
       "/opt/homebrew",
@@ -103,7 +99,6 @@ describe("providerMaintenance", () => {
       ),
       "C:\\Users\\Test User\\AppData\\Roaming\\npm",
     );
-    // Project-local node_modules paths are not global installs; no prefix.
     assert.strictEqual(deriveNpmGlobalPrefix("/repo/node_modules/.bin/codex"), null);
   });
 
@@ -213,8 +208,6 @@ describe("providerMaintenance", () => {
       );
 
       assert.deepStrictEqual(probed, [join("/first", "codex"), join("/second", "codex")]);
-      // Resolution stops at the hit, so /third is never touched, and the detected directory is
-      // the PATH entry rather than anything derived from the command name.
       assert.strictEqual(capabilities.update, null);
     });
 
@@ -225,9 +218,6 @@ describe("providerMaintenance", () => {
         env: { PATH: "C:\\bin", PATHEXT: ".EXE;.CMD" },
       });
 
-      // An installation can be an extensionless file that nothing could spawn directly; this
-      // resolver is reporting on what is installed, not picking something to run.
-      // Candidates are joined with the host separator, so compare file names rather than paths.
       assert.deepStrictEqual(probed.map(fileNameOf), [
         "codex",
         "codex.EXE",
@@ -238,8 +228,6 @@ describe("providerMaintenance", () => {
     });
 
     it("prefers .BAT over .CMD, matching Windows' own PATHEXT precedence", async () => {
-      // The list this replaced was ["", ".exe", ".cmd", ".bat"], which resolved this pair the
-      // wrong way round whenever both shims existed.
       const { probed } = await runWithVirtualFileSystem(new Set(), {
         binaryPath: "codex",
         platform: "win32",
@@ -288,7 +276,6 @@ describe("providerMaintenance", () => {
     });
 
     it("probes the native POSIX defaults when the supplied environment has no PATH", async () => {
-      // Do not fall back to process.env: Node itself uses /usr/bin:/bin when PATH is absent.
       const { probed } = await runWithVirtualFileSystem(new Set(), {
         binaryPath: "codex",
         platform: "darwin",
@@ -313,8 +300,6 @@ describe("providerMaintenance", () => {
   });
 
   it("reports an unknowable latest version for self-updating providers", () => {
-    // `cursor-agent update` exists, but no registry publishes its version, so the
-    // advisory can never reach "current" — callers must not read that as "outdated".
     const advisory = createProviderVersionAdvisory({
       provider: "cursor",
       currentVersion: "2026.07.09-c59fd9a",

@@ -7,9 +7,7 @@ import {
   pathLooksLikeKnownFile,
 } from "./file-icons";
 
-// Object.prototype member names, which lookup keys can collide with because they are
-// derived from untrusted text. Only `constructor` and `__proto__` survive the lowercased
-// basename (`toString` becomes `tostring` and misses by luck), so pin them all.
+// Lookup keys come from untrusted text and can collide with Object.prototype member names.
 const PROTOTYPE_MEMBER_TOKENS = [
   "constructor",
   "__proto__",
@@ -22,7 +20,6 @@ const PROTOTYPE_MEMBER_TOKENS = [
 
 describe("getFileIconName", () => {
   it("falls back to the bracket glyph for unknown or icon-less types", () => {
-    // Swift/Go/Ruby have no dedicated Central icon, so they use the bracket.
     assert.equal(getFileIconName("App.swift"), "code-brackets");
     assert.equal(getFileIconName("main.go"), "code-brackets");
     assert.equal(getFileIconName("server.rb"), "code-brackets");
@@ -69,7 +66,6 @@ describe("getAttachmentIconName", () => {
   });
 
   it("falls back to the MIME type when the filename has no extension", () => {
-    // A download named only by its Content-Type (e.g. a UUID with a calendar body).
     assert.equal(
       getAttachmentIconName({ name: "99247298-78c2-44ba-a1f6", mimeType: "text/calendar" }),
       "calendar-days",

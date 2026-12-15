@@ -43,11 +43,12 @@ describe("access-token verification failures", () => {
       const onError = vi.fn(
         (_error: Error) => new Response("Service unavailable", { status: 500 }),
       );
-      const app = new Hono().onError(onError).route(
-        "/api/v1",
-        // Rejected verification ends before any database access.
-        createV1Routes({ verifier } as unknown as Parameters<typeof createV1Routes>[0]),
-      );
+      const app = new Hono()
+        .onError(onError)
+        .route(
+          "/api/v1",
+          createV1Routes({ verifier } as unknown as Parameters<typeof createV1Routes>[0]),
+        );
       const response = await app.request("/api/v1/me", {
         headers: { authorization: `Bearer ${token}` },
       });

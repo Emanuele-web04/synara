@@ -1,13 +1,8 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
-// Single-domain dev deployment (synara.vrbty.dev): this app owns the domain;
-// non-profile pages proxy to the marketing site. /_next is shared by both
-// apps and Next reserves it (config rewrites never fire there), so asset
-// requests resolve local-first via a guarded self-probe: a local hit serves
-// as-is, a miss proxies to the marketing origin. The x-asset-probe header
-// stops the probe from re-entering this middleware. Production never sets
-// MARKETING_ORIGIN and never enters any branch here.
+// /_next is shared by both apps and Next reserves it, so assets resolve local-first via a guarded self-probe;
+// the x-asset-probe header stops re-entry.
 const marketingOrigin = process.env.MARKETING_ORIGIN;
 const PROBE_HEADER = "x-asset-probe";
 

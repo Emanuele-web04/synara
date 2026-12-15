@@ -1,16 +1,3 @@
-// FILE: TaskCard.tsx
-// Purpose: A Hub task in a mate's thread (HoloBot's thread/TaskCard.tsx): the head (who works on
-//          it, its title, when it started, its state chip), then what its state calls for, read
-//          from the same state as the chip (stateWords' taskPhase): while it runs, HoloBot's live
-//          line (a pulsing dot, what it does now in plain words, "· 2m 4s · 14 steps"); while it
-//          waits on an approval, SynMate's approval card right in the card; once it ended, its
-//          plan as a checklist (long plans fold their finished lines) and its summary. The foot
-//          says where the plan is ("Step 1 of 1", or "1 of 1 step" once ended) or why it is
-//          queued, with small Stop (projectAgent.resolveWorker, as the Hub's own stop does) and
-//          Open (its own thread in the right pane) capsules.
-// Layer: SynMate thread UI
-// Exports: TaskCard
-
 import type { Mate, HubWorkItem, HubWorkProgressStep } from "@synara/contracts";
 import { ProjectId, ThreadId } from "@synara/contracts";
 import { useMemo } from "react";
@@ -46,7 +33,6 @@ import {
   useThreadPendingApprovals,
 } from "../../chat/group/HubPendingApprovals";
 
-/** Checklist lines a card shows before the finished ones fold into "N earlier steps done". */
 const MAX_STEPS = 6;
 
 type StepStatus = HubWorkProgressStep["status"];
@@ -55,7 +41,6 @@ function stepClass(status: StepStatus): "done" | "current" | "todo" {
   return status === "completed" ? "done" : status === "inProgress" ? "current" : "todo";
 }
 
-/** A checklist mark: filled check when done, a ring with a dot while running, an empty ring. */
 function StepMark({ status }: { readonly status: StepStatus }) {
   const kind = stepClass(status);
   return kind === "done" ? (
@@ -67,11 +52,6 @@ function StepMark({ status }: { readonly status: StepStatus }) {
   );
 }
 
-/**
- * The worker thread at work, for the live line (read while the task runs; no subscription of
- * its own): its newest tool step and how many tool steps its running turn took, when its
- * activity is loaded, and since when the turn runs.
- */
 function useWorkerLive(threadId: ThreadId | null, enabled: boolean) {
   const on = enabled && threadId !== null;
   const ids = useStore((state) => (on ? (state.activityIdsByThreadId?.[threadId] ?? null) : null));
@@ -104,23 +84,19 @@ export function TaskCard({ task, mate }: { readonly task: HubWorkItem; readonly 
   const { t } = useTranslation();
   const openTask = useOpenTask();
   const { stopping, stop: runStop } = useStopAction();
-  // One state for the chip and for what the card shows under its head.
   const phase = taskPhase(task.state);
   const steps = task.progress?.steps ?? [];
   const worker = task.workerThreadId;
   const progressLine = task.progress?.summary?.trim() || null;
   const live = useWorkerLive(worker, phase === "live");
-  // What it does now: its own progress line, else its newest tool step, else its plan's step.
   const liveText =
     progressLine ??
     live.step ??
     steps.find((step) => step.status === "inProgress")?.text ??
     t(taskStateKey(task.state));
-  // Waiting: the approval it waits on, answered right here.
   const waiting = useThreadPendingApprovals(phase === "waiting" ? worker : null);
   const approval = waiting.approvals?.[0] ?? null;
   const responder = useThreadApprovalResponder(waiting.thread);
-  // Long plans keep their last few lines; the finished ones before them fold into one line.
   const firstOpen = steps.findIndex((step) => step.status !== "completed");
   const leadingDone = firstOpen === -1 ? steps.length : firstOpen;
   const hiddenDone =
@@ -129,7 +105,6 @@ export function TaskCard({ task, mate }: { readonly task: HubWorkItem; readonly 
   const reasonKey = phase === "queued" ? queueReasonKey(task.queueReason) : null;
   const meta = [
     stepWords ? t(stepWords.key, stepWords.values) : null,
-    // The chip already says Queued: only a known reason adds a line.
     reasonKey && reasonKey !== taskStateKey("queued") ? t(reasonKey) : null,
   ]
     .filter(Boolean)
@@ -137,8 +112,6 @@ export function TaskCard({ task, mate }: { readonly task: HubWorkItem; readonly 
   const summary = phase === "ended" ? (task.resultSummary ?? progressLine) : null;
   const when = useTimeAgo(task.createdAt);
   const canStop = OPEN_TASK_STATES.has(task.state);
-  // The approval card is the card's answer: no foot under it. A finished task with nothing to
-  // count is one compact card whose head opens it (an arrow says so).
   const hasFoot = !approval && (canStop || meta.length > 0);
   const stop = () =>
     runStop(() => {

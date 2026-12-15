@@ -1,10 +1,3 @@
-// FILE: TimelineWorkEntryRow.computerDenial.test.tsx
-// Purpose: Pins the denial wiring: a computer-control denial renders the
-// actionable card (not a buried tool-error line) in both densities, and the
-// setup prompt renders its card the same way — neither is capped, collapsed,
-// or truncated into a plain row.
-// Layer: Chat transcript UI regression test
-
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";

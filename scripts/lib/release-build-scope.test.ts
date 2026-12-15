@@ -32,8 +32,6 @@ describe("release build scope", () => {
   });
 
   it("packages every leg on a runner of its own architecture", () => {
-    // release-platform.yml launches each app in the job that packaged it, which
-    // proves startup only when the runner has the target's architecture.
     const runnerArch: Record<string, string> = {
       "macos-15": "arm64",
       "macos-15-intel": "x64",
@@ -76,8 +74,6 @@ describe("release build scope", () => {
   });
 
   it("pre-warms exactly the runner and target pairs every release Cua leg restores", () => {
-    // The cache key binds the runner's OS, toolchain and target, so a missing or
-    // mismatched producer leg leaves that release leg compiling from source.
     const producer = parse(
       readFileSync(
         new URL("../../.github/workflows/cua-release-cache.yml", import.meta.url),

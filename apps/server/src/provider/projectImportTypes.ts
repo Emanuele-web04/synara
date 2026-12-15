@@ -1,4 +1,3 @@
-// Provider-owned discovery metadata. Runtime bindings and import decisions belong to orchestration.
 export interface NativeImportProject {
   readonly id: string;
   readonly title: string;
@@ -20,6 +19,5 @@ export interface NativeProjectImportCatalog {
   readonly sourceHome: string;
   readonly projects: ReadonlyArray<NativeImportProject>;
   readonly sessions: ReadonlyArray<NativeImportSession>;
-  /** Only the newest sessions up to the requested limit were read. */
   readonly truncated?: boolean;
 }

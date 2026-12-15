@@ -7,8 +7,7 @@ import {
 } from "../../composerDraftStore";
 import { composerImageBlobKey, persistComposerImageBlob } from "../../lib/composerImageBlobStore";
 
-// A sync superseded mid-write is followed by another for the same images, so a
-// write already in flight for a key is joined instead of started again.
+// A superseded sync is followed by another for the same images, so an in-flight write for a key is joined, not restarted.
 const composerImageBlobWritesInFlight = new Map<string, Promise<string>>();
 
 function persistComposerImageBlobOnce(input: {
@@ -28,24 +27,13 @@ function persistComposerImageBlobOnce(input: {
   return write;
 }
 
-/**
- * An entry restored after a reload has no live image until its bytes are read
- * back, so it is kept rather than treated as removed while that read is pending.
- */
 function isAwaitingRestore(
   attachment: PersistedComposerImageAttachment,
   liveImageIds: ReadonlySet<string>,
 ): boolean {
-  // Removal updates persisted references explicitly. A transient read error
-  // must not make attachment sync interpret an unrestored image as removed.
   return !liveImageIds.has(attachment.id) && attachment.blobKey !== undefined;
 }
 
-// Shared by the live-composer and prompt-history attachment sync effects.
-// Every image persists its bytes as an IndexedDB blob and only metadata reaches
-// localStorage, so persistence cost stays flat however many images a draft
-// holds. An image already stored under its expected key is not written again.
-// Falls back to the already-persisted attachment when an image cannot be stored.
 async function stagePersistedComposerImageAttachments(input: {
   threadId: ThreadId;
   images: ReadonlyArray<ComposerImageAttachment>;
@@ -56,8 +44,7 @@ async function stagePersistedComposerImageAttachments(input: {
       input.getPersistedAttachments().map((attachment) => [attachment.id, attachment]),
     );
     const stagedAttachmentById = new Map<string, PersistedComposerImageAttachment>();
-    // One write at a time: twenty maximum-size images must not open twenty
-    // concurrent IndexedDB transactions with their bodies.
+    // One write at a time: twenty max-size images must not open twenty concurrent IndexedDB transactions.
     for (const image of input.images) {
       try {
         const existingPersisted = existingPersistedById.get(image.id);
@@ -86,7 +73,6 @@ async function stagePersistedComposerImageAttachments(input: {
       }
     }
     const liveImageIds = new Set(input.images.map((image) => image.id));
-    // Keep the stored order; entries still being restored stay in place.
     const ordered: PersistedComposerImageAttachment[] = [];
     for (const persisted of input.getPersistedAttachments()) {
       const staged = stagedAttachmentById.get(persisted.id);
@@ -154,7 +140,6 @@ export function useComposerAttachmentPersistence({
       if (cancelled) {
         return;
       }
-      // Stage attachments in persisted draft state first so persist middleware can write them.
       void syncComposerDraftPersistedAttachments(threadId, staged);
     })();
     return () => {

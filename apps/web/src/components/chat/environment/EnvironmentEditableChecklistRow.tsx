@@ -1,7 +1,3 @@
-// FILE: EnvironmentEditableChecklistRow.tsx
-// Purpose: Shared editable checklist-row interaction for pinned messages.
-// Layer: Environment panel UI primitive
-
 import {
   useEffect,
   useRef,
@@ -40,7 +36,6 @@ interface EnvironmentEditableChecklistRowProps {
   onRename: (label: string | null) => void;
 }
 
-/** Cancels the timer a ref holds, if any. */
 function clearScheduledTimeout(timeoutRef: RefObject<number | null>): void {
   if (timeoutRef.current !== null) {
     window.clearTimeout(timeoutRef.current);

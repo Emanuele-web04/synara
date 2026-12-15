@@ -1,9 +1,4 @@
-/**
- * Pi agent-directory resolution shared by the Pi adapter and Pi health checks.
- *
- * Kept free of Pi SDK imports so provider health refreshes can locate the
- * agent dir without loading the SDK (and its native clipboard module).
- */
+/** Kept free of Pi SDK imports so health refreshes locate the agent dir without loading the SDK and its native clipboard module. */
 import * as OS from "node:os";
 import path from "node:path";
 
@@ -18,10 +13,6 @@ function trimToUndefined(value: string | null | undefined): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
-/**
- * Mirrors the Pi SDK's `getAgentDir()` (`PI_CODING_AGENT_DIR`, else
- * `~/.pi/agent`) for callers that must not import the SDK.
- */
 export function defaultPiSdkAgentDir(
   env: Readonly<NodeJS.ProcessEnv> = process.env,
   homeDir: string = OS.homedir(),

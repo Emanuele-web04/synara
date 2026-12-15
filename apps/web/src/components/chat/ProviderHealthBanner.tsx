@@ -1,9 +1,3 @@
-// FILE: ProviderHealthBanner.tsx
-// Purpose: Surfaces provider availability warnings above the active chat. A signed-out
-//          provider gets a Sign in action that runs the CLI's login inside Synara.
-// Layer: Chat status presentation
-// Exports: ProviderHealthBanner
-
 import { PROVIDER_DISPLAY_NAMES, type ServerProviderStatus } from "@synara/contracts";
 import { useState } from "react";
 import { providerAccountNeedsSignIn } from "~/lib/providerSetupStatus";

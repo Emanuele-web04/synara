@@ -393,9 +393,6 @@ layer("AgentGatewayOperationRepository", (it) => {
     }),
   );
 
-  // Drive every repository write from every status. Guarded writes must follow the declared
-  // table; unguarded ones are pinned as unguarded, because they rely on `markDispatching`
-  // electing a single writer per operation rather than on a SQL status check.
   it.effect("moves an operation only along the declared lifecycle transitions", () =>
     Effect.gen(function* () {
       const repository = yield* AgentGatewayOperationRepository;

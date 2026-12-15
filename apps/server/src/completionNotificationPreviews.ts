@@ -91,9 +91,6 @@ function firstVisibleLine(node: MarkdownNode): string {
 
 function readFinalPreview(sql: SqlClient.SqlClient, threadId: string, turnId: string) {
   return Effect.gen(function* () {
-    // The durable terminal record proves the exact provider and that the visible
-    // assistant message belongs to a finished run. Some adapters omit terminal
-    // turn IDs, so accept those only when the journal's latest start owns them.
     const [row] = yield* sql<{ title: string; provider: unknown }>`
       SELECT substr(thread.title, 1, ${MAX_MARKDOWN_CHARS}) AS title,
         json_extract(terminal.event_json, '$.provider') AS provider
@@ -122,9 +119,6 @@ function readFinalPreview(sql: SqlClient.SqlClient, threadId: string, turnId: st
       row.provider === "codex" ? yield* readCodexAssistantPhases(sql, threadId, turnId) : undefined;
     if (phases?.hasPhases && !phases.finalMessageId) return { title, provider };
 
-    // Where providers omit phase metadata, match the transcript's newest
-    // assistant row by causal order. Choose before checking its stream status,
-    // so an older progress line never stands in for an unfinished final row.
     const [message] = yield* sql<{ markdown: string | null }>`
       SELECT CASE WHEN is_streaming = 0 AND async_user_input_json IS NULL THEN
         substr(COALESCE(json_extract(text_json, '$'), text), 1, ${MAX_MARKDOWN_CHARS})

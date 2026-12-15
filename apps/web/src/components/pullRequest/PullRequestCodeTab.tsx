@@ -1,9 +1,4 @@
-// FILE: PullRequestCodeTab.tsx
-// Purpose: The Code tab of the pull request detail surface — owns the diff query and the
-//          patch viewport. Lazy-loaded by PullRequestDetailPanel so the diff renderer and its
-//          worker infrastructure never ship to users who only read the list or Summary.
-// Layer: Pull request presentation
-// Exports: PullRequestCodeTab (default export for React.lazy)
+// Lazy-loaded so the diff renderer and worker infrastructure never ship to users who only read the list or Summary.
 
 import type { PullRequestDetail, PullRequestDetailInput } from "@synara/contracts";
 import { useQuery } from "@tanstack/react-query";
@@ -39,9 +34,7 @@ export function PullRequestCodeTab({
   const [collapsedFiles, setCollapsedFiles] = useState<Set<string>>(() => new Set());
   const diffQuery = useQuery(pullRequestDiffQueryOptions(input));
 
-  // Parse once per distinct patch (mirroring DiffPanel): every collapse toggle
-  // and theme change re-renders this tab, and the patch can be up to 8 MiB.
-  // Totals come from the parsed result rather than a second full parse.
+  // Parse once per distinct patch: every collapse toggle or theme change re-renders this tab and a patch can be 8 MiB.
   const patch = diffQuery.data?.patch;
   const renderablePatch = useMemo(
     () => getRenderablePatch(patch, `pull-request:${input.projectId}:${input.number}`),

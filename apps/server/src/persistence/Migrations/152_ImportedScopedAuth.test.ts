@@ -14,7 +14,6 @@ it.effect(
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* runMigrations({ toMigrationInclusive: 137 });
-      // Recreate the imported schema before applying the remote pairing migrations.
       yield* sql`ALTER TABLE auth_pairing_links RENAME COLUMN role TO scopes`;
       yield* sql`ALTER TABLE auth_pairing_links ADD COLUMN proof_key_thumbprint TEXT`;
       yield* sql`ALTER TABLE auth_sessions RENAME COLUMN role TO scopes`;

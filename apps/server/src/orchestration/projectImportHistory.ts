@@ -42,11 +42,9 @@ export interface ReadProjectImportHistoryInput {
   readonly sourceCreatedAt: string;
   readonly providerOptions?: ProviderStartOptions | undefined;
   readonly providerInstanceId?: ProviderInstanceId;
-  /** Claude account environment when its config dir is not the server's own. */
   readonly claudeEnvironment?: NodeJS.ProcessEnv | undefined;
   readonly cwd?: string | undefined;
   readonly cursor?: string;
-  /** Upper date boundary of the already imported newer page. */
   readonly before?: string | undefined;
 }
 
@@ -80,7 +78,6 @@ export function makeProjectImportHistoryReader(registry: ProviderAdapterRegistry
   ): Effect.fn.Return<ProjectImportHistoryPage, unknown> {
     if (input.provider === "claudeAgent") {
       const page = yield* projectImportPromise(async () => {
-        // Read the independent fork, never the original conversation.
         const [history, dates] = await Promise.all([
           readClaudeSessionMessagePageInEnvironment({
             sessionId: input.nativeId,

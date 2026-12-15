@@ -41,7 +41,6 @@ describe("collectSubagentDescendants", () => {
     const threads = [
       thread("root"),
       thread("child", "root"),
-      // Corrupted rows: the root claims the child as its parent, and a thread points at itself.
       { id: "root", parentThreadId: "child" },
       thread("self", "self"),
     ];

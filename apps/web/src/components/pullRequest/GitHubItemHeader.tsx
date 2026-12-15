@@ -1,14 +1,3 @@
-// FILE: GitHubItemHeader.tsx
-// Purpose: The header a GitHub item's detail opens with, the same for pull requests and issues:
-//          a state pill (its chevron opens the host's state menu) beside "repo #n"; the large
-//          title; then author, time, and (pull requests) head to base, the head branch shortened
-//          in the middle. Labels live in the info card under it. The actions (and, on a narrow
-//          window, the back control) live in the page's top bar. Hosts that show the detail as a
-//          page use it (the inbox); the chat dock keeps its compact header. With `onRenameTitle`
-//          a pencil beside the title turns it into a field in place.
-// Layer: Pull request presentation
-// Exports: GitHubItemHeader, GitHubItemHeaderItem, GitHubItemBackButton, MiddleTruncatedText
-
 import {
   PULL_REQUEST_TITLE_MAX_LENGTH,
   type GitHubIssueDetail,
@@ -38,6 +27,7 @@ import {
 } from "./pullRequestStatePresentation";
 import { PR_BODY_TEXT_CLASS_NAME, PR_QUIET_INK_CLASS_NAME } from "./pullRequestText";
 import { useTranslation } from "~/i18n";
+import { isImeComposingKeyEvent } from "~/lib/keyboardEvents";
 
 type HeaderFields =
   | "number"
@@ -49,7 +39,6 @@ type HeaderFields =
   | "updatedAt"
   | "labels";
 
-/** What the header shows, from either detail. Pull request detail carries no assignees. */
 export type GitHubItemHeaderItem =
   | ({
       kind: "pullRequest";
@@ -60,14 +49,8 @@ export type GitHubItemHeaderItem =
       HeaderFields | "state" | "stateReason" | "assignees"
     >);
 
-/** Characters a middle-shortened name keeps at its end ("docs/keybindings-re…e-sync"). */
 const MIDDLE_TRUNCATION_TAIL_LENGTH = 6;
 
-/**
- * A name that gives up characters from its middle rather than its end, so a long branch keeps
- * the suffix that tells it apart. CSS only: the head truncates with an ellipsis and the tail
- * never shrinks, so the name reads whole whenever it fits. The title carries the full name.
- */
 export function MiddleTruncatedText({ text, className }: { text: string; className?: string }) {
   if (text.length <= MIDDLE_TRUNCATION_TAIL_LENGTH * 2) {
     return (
@@ -84,17 +67,12 @@ export function MiddleTruncatedText({ text, className }: { text: string; classNa
   );
 }
 
-/** Large heading: one of the two places a fixed size is allowed. The field shares it. */
 const TITLE_TEXT_CLASS_NAME =
   "text-[1.5rem] leading-[1.25] font-semibold tracking-tight break-words";
 
 const trimTitle = (value: string) => value.trim();
 const titleError = (value: string) => (value.length === 0 ? "empty" : null);
 
-/**
- * The title as a field in place, at the heading's size. Enter or leaving the field saves a
- * changed, non-empty title; Escape keeps the old one. Either way `onDone` closes the field.
- */
 function GitHubItemTitleField({
   title,
   onCommit,
@@ -127,8 +105,7 @@ function GitHubItemTitleField({
         onDone();
       }}
       onKeyDown={(event) => {
-        // Enter that confirms an IME composition must not save the title.
-        if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+        if (isImeComposingKeyEvent(event.nativeEvent)) return;
         if (event.key === "Enter") {
           event.preventDefault();
           event.currentTarget.blur();
@@ -145,7 +122,6 @@ function GitHubItemTitleField({
   );
 }
 
-/** Returns a narrow layout from the detail to the list; leads the detail page's top bar. */
 export function GitHubItemBackButton({
   onBack,
   className,
@@ -175,9 +151,7 @@ export function GitHubItemHeader({
   className,
 }: {
   item: GitHubItemHeaderItem;
-  /** The entries of the state pill's menu (Draft / Ready for review). Absent: a plain pill. */
   stateMenu?: ReactNode;
-  /** Saves a new title. Absent: the title cannot be edited and shows no pencil. */
   onRenameTitle?: ((title: string) => void) | undefined;
   className?: string;
 }) {
@@ -270,8 +244,6 @@ export function GitHubItemHeader({
           </IconButton>
         ) : null}
       </div>
-      {/* The author leads in full ink; time and the separators recede to the quiet tier, and
-          the branches sit between the two. */}
       <PullRequestMetaLine className={cn(PR_BODY_TEXT_CLASS_NAME, "mt-3", PR_QUIET_INK_CLASS_NAME)}>
         <PullRequestActorLabel
           actor={item.author}

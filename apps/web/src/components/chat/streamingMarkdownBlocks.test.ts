@@ -12,7 +12,6 @@ import {
   type StreamingMarkdownChildren,
 } from "./streamingMarkdownBlocks";
 
-// Samples exercising every construct the splitter must not cut through.
 const STREAMING_MARKDOWN_CORPUS: Readonly<Record<string, string>> = {
   headings:
     "# Title\n\nIntro paragraph.\n\n## Part one\n\nBody one.\n\n### Part two\n\nBody two.\n",
@@ -74,7 +73,6 @@ function boundaries(blocks: readonly StreamingMarkdownBlock[]): number[] {
 function expectValidBoundaries(text: string, blocks: readonly StreamingMarkdownBlock[]): void {
   const ranges = topLevelRanges(text);
   for (const boundary of boundaries(blocks)) {
-    // Every boundary starts a top-level node and falls inside none.
     expect(ranges.some((range) => range.start === boundary)).toBe(true);
     expect(ranges.some((range) => range.start < boundary && boundary < range.end)).toBe(false);
   }
@@ -99,8 +97,6 @@ describe("splitStreamingMarkdownBlocks", () => {
         const resumed = splitStreamingMarkdownBlocks(prefix, previous);
         const fresh = splitStreamingMarkdownBlocks(prefix);
         expect(resumed.blocks).toEqual(fresh.blocks);
-        // Settled blocks of the shorter prefix stay settled, unchanged, unless
-        // a definition arrived and the whole text falls back to one parse.
         const settled = previous.blocks.slice(0, -1);
         if (resumed.blocks.length > 1 || !/\]:/.test(prefix)) {
           expect(resumed.blocks.slice(0, settled.length)).toEqual(settled);
@@ -137,14 +133,12 @@ describe("splitStreamingMarkdownBlocks", () => {
     expect(boundaries(splitStreamingMarkdownBlocks(tableText).blocks)).toEqual([
       tableText.indexOf("## Next"),
     ]);
-    // HTML blocks that can span blank lines stop all further splitting.
     expect(splitStreamingMarkdownBlocks(STREAMING_MARKDOWN_CORPUS.htmlBlocks!).blocks).toHaveLength(
       1,
     );
   });
 
   it("closes a list item's fence at a column-0 heading and tracks the next fence", () => {
-    // The indented fence after the heading is top-level; it swallows `## later`.
     const text = STREAMING_MARKDOWN_CORPUS.listFenceClosedByHeading!;
     expect(boundaries(splitStreamingMarkdownBlocks(text).blocks)).toEqual([
       text.indexOf("# heading"),
@@ -160,7 +154,6 @@ describe("splitStreamingMarkdownBlocks", () => {
     expect(splitStreamingMarkdownBlocks(STREAMING_MARKDOWN_CORPUS.footnotes!).blocks).toHaveLength(
       1,
     );
-    // Inside fenced code, `[key: string]:` is code, not a definition.
     expect(
       splitStreamingMarkdownBlocks(STREAMING_MARKDOWN_CORPUS.tsIndexSignature!).blocks.length,
     ).toBeGreaterThan(1);
@@ -177,8 +170,6 @@ describe("splitStreamingMarkdownBlocks", () => {
   });
 
   it("renders random line mixes identically block by block and as a whole", () => {
-    // Seeded so a failure reproduces; each line is a construct the scanner
-    // has to classify (or give up on) correctly.
     const lines = [
       "",
       "",
@@ -274,7 +265,6 @@ describe("splitStreamingMarkdownBlocks", () => {
   });
 });
 
-// Text children as-is, elements by key: what React reconciles by.
 function childShape(children: readonly ReactNode[]): Array<string | null> {
   return children.map((child) =>
     typeof child === "string" ? child : (child as { key: string | null }).key,

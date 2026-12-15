@@ -192,7 +192,6 @@ describe("closed Hub recovery attention", () => {
     );
     try {
       await vi.waitFor(() => expect(useProjectAgentSummariesStore.getState().loaded).toBe(true));
-      // Allow the visible interval's immediate refresh to finish before measuring the next period.
       await new Promise((resolve) => window.setTimeout(resolve, 0));
       const initialRequests = harness.listSummaries.mock.calls.length;
       harness.listSummaries.mockResolvedValue({

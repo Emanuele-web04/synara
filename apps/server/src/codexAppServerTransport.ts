@@ -8,8 +8,7 @@ import {
 } from "@synara/shared/jsonrpc-stdio";
 
 export const CODEX_APP_SERVER_MAX_FRAME_BYTES = JSONRPC_STDIO_MAX_FRAME_BYTES;
-// Plugin catalogs have no pagination in the app-server protocol and can exceed
-// the conversation budget. Keep their larger responses on discovery processes.
+// Plugin catalogs have no pagination in the app-server protocol and can exceed the conversation budget; keep them on discovery.
 export const CODEX_APP_SERVER_MAX_DISCOVERY_FRAME_BYTES = 32 * 1024 * 1024;
 export const CODEX_APP_SERVER_MAX_QUEUED_STDIN_BYTES = JSONRPC_STDIO_MAX_QUEUED_STDIN_BYTES;
 
@@ -29,19 +28,10 @@ export class CodexAppServerTransportError extends JsonRpcStdioTransportError {
   }
 }
 
-/**
- * Whether a stdout line the framer dropped has to end the session.
- *
- * Only an oversized line does: a frame past the budget was on the wire, so a
- * response we may be waiting on is gone. Invalid UTF-8 costs only its own line.
- * Codex subprocesses and hooks can leak arbitrary output onto the same pipe,
- * which the manager already ignores when it is not JSON, and the framer has
- * resynchronized past it.
- */
+/** Only an oversized line is fatal: a frame past the budget may have carried a response we wait on; invalid UTF-8 costs only its line. */
 export const isFatalCodexLineError = (error: JsonRpcStdioTransportError): boolean =>
   error.reason === "frame-too-large";
 
-/** Codex-compatible name for the shared raw-byte JSONL framer. */
 export class CodexJsonlFramer extends JsonRpcStdioFramer {
   constructor(maxFrameBytes = CODEX_APP_SERVER_MAX_FRAME_BYTES) {
     super(maxFrameBytes, (error) => {
@@ -56,7 +46,6 @@ export class CodexJsonlFramer extends JsonRpcStdioFramer {
   }
 }
 
-/** Codex-compatible name for the shared bounded, drain-aware JSONL writer. */
 export class CodexJsonlWriter extends JsonRpcStdioWriter {
   constructor(
     writable: ConstructorParameters<typeof JsonRpcStdioWriter>[0],

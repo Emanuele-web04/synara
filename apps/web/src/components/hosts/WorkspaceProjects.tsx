@@ -110,7 +110,6 @@ type SortableProjectHandleProps = Pick<
 
 type WorkspaceMenuState = { position: { x: number; y: number }; session: WorkspaceSession };
 
-/** Destination projects under one heading per computer, in menu order. */
 function groupHandoffChoicesByComputer<T extends { readonly computer: string }>(
   choices: readonly T[],
 ): [string, T[]][] {
@@ -125,7 +124,6 @@ function groupHandoffChoicesByComputer<T extends { readonly computer: string }>(
 
 type WorkspaceRowMenuItem =
   | { label: string; icon: LucideIcon; onClick: () => void; separator?: boolean }
-  // Custom rows (submenus) keep their place among the plain actions.
   | { key: string; node: ReactNode };
 
 function WorkspaceRowMenu({
@@ -157,7 +155,6 @@ function WorkspaceRowMenu({
         align="start"
         side="bottom"
         sideOffset={0}
-        // Content-sized past the sidebar minimum, like the native chat menu.
         className={cn(SIDEBAR_CONTEXT_MENU_PANEL_CLASS_NAME, "w-auto")}
       >
         {items.map((item) =>
@@ -249,7 +246,6 @@ function selectedThreadPath(
   );
 }
 
-/** Mutations stay with the captured host; classic and Activity rows share its controls. */
 export function WorkspaceThreadActions({
   entry,
   children,
@@ -277,7 +273,6 @@ export function WorkspaceThreadActions({
     choice.select();
   };
   const onlyHandoffChoice = handoffChoices.length === 1 ? handoffChoices[0] : undefined;
-  // One destination stays a plain row; several share one submenu, like the native chat menu.
   const handoffMenuRow =
     handoffChoices.length > 1 ? (
       <MenuSub keepOpenOnFocusOut>
@@ -345,7 +340,6 @@ export function WorkspaceThreadActions({
   const archiveInWorkspace = (owner: WorkspaceSession) => {
     if (thread.parentThreadId) return;
     void runWorkspaceSidebarAction(owner, (actions) => {
-      // Keep the owning frame visible if its existing archive flow asks for confirmation.
       const currentPath =
         readWorkspaceSessions().find((current) => current.host === owner.host)?.summary?.path ??
         "/";
@@ -363,7 +357,6 @@ export function WorkspaceThreadActions({
     )
       .then((confirmed) => {
         if (!confirmed || !nextSettled || !readAvailableWorkspaceNavigation(owner)?.sidebar) return;
-        // This controller owns the visible toast even if Done removes the row or closes its frame route.
         showUndoToast(
           `done-undo:${owner.host.executionScope.environmentId}:${threadId}:${randomUUID()}`,
           {
@@ -460,7 +453,6 @@ export function WorkspaceThreadRow({
   entry: WorkspaceThreadEntry;
   topLevel?: boolean;
   threadJumpLabel?: string | null;
-  /** The rich hover card local chat rows show, when this chat has one. */
   renderHoverCard?: ((anchorId: string) => ReactNode) | undefined;
 }) {
   const topLevel = topLevelProp ?? false;

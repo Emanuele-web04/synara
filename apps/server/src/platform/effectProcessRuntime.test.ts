@@ -1,7 +1,3 @@
-// FILE: effectProcessRuntime.test.ts
-// Purpose: Verifies shared Windows launch decisions reach Effect child-process commands.
-// Layer: Server platform runtime test
-
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as executable from "@synara/shared/executable";
 import os from "node:os";

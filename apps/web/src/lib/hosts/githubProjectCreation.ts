@@ -13,7 +13,6 @@ import {
 } from "../githubProjectProvisioning";
 import { waitForRecoverableProjectInReadModel } from "../projectCreateRecovery";
 
-/** Runs only inside the execution host's frame; never forwards credentials or an RPC client. */
 export async function provisionGitHubProjectOnHost({
   api,
   input,
@@ -68,7 +67,6 @@ export async function provisionGitHubProjectOnHost({
       }));
     if (!available()) throw new Error(t("git:cloneConnectionChanged"));
     if (!result.project || !result.snapshot) throw new Error(t("git:cloneProjectStillSyncing"));
-    // Recovery preserves the durable project, not the cancelled UI operation.
     syncSnapshot(result.snapshot);
     signal.throwIfAborted();
     const path = await openProject(result.project.id, signal);

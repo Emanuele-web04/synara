@@ -1,5 +1,3 @@
-// Deterministic app-server protocol peer, launched as `node app-server` by the
-// real Codex adapter. No model, credentials, network, or live application state.
 const fs = require("node:fs");
 const path = require("node:path");
 const readline = require("node:readline");

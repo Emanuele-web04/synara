@@ -19,7 +19,6 @@ import {
   type WorktreeSetupResolution,
 } from "../ChatView.logic";
 import { useChatPendingInteractions } from "./useChatPendingInteractions";
-// Preparation belongs to the task, so navigation can reconnect its controls.
 const setupResolutions = new Map<ThreadId, WorktreeSetupResolution>();
 function threadSetupResolutionRef(threadId: ThreadId) {
   return {
@@ -165,7 +164,6 @@ export function useChatLocalDispatch({
     setLocalDispatch(null);
   }, [setLocalDispatch]);
 
-  // "Work locally" starts the takeover deadline when the send leaves setup.
   const clearLocalDispatchWorktreeSetup = useCallback(() => {
     setLocalDispatch((current) =>
       current?.worktreeSetup
@@ -186,14 +184,7 @@ export function useChatLocalDispatch({
     [worktreeSetupResolutionRef, setWorktreeSetupPendingAction],
   );
 
-  // The dispatch marker normally clears when the thread stream echoes the sent
-  // turn. Once the turn RPC has resolved the server owns the turn, so a stream
-  // that never echoes (dead subscription, lost event) must not lock the
-  // composer forever: this fallback force-clears the marker after a bound. The
-  // startedAt match keeps a stale timer from clearing a newer dispatch, and an
-  // already-acknowledged dispatch is left alone — the send spinner has
-  // released, and the awaiting-turn bridge legitimately keeps `localDispatch`
-  // alive until takeover or its own fail-open bound.
+  // Once the turn RPC resolved, force-clear the dispatch marker after a bound so a stream that never echoes cannot lock the composer.
   useEffect(() => {
     updateThreadDispatch(threadId, (current) => ({
       ...current,
@@ -220,8 +211,6 @@ export function useChatLocalDispatch({
     [threadId, setLocalDispatch],
   );
 
-  // Fallback cleanup for a failed worktree setup: clears the dispatch after the
-  // error hold unless a newer dispatch already replaced it.
   const scheduleFailedWorktreeSetupDispatchReset = useCallback(() => {
     const failedDispatchStartedAt =
       useThreadDispatchStore.getState().threads[threadId]?.localDispatch?.startedAt;
@@ -245,9 +234,7 @@ export function useChatLocalDispatch({
     if (!turnTakenOver) {
       return;
     }
-    // A failed worktree setup would otherwise reset in the same commit that
-    // painted the error (thread errors count as takeover), so hold the
-    // row briefly before letting it animate out.
+    // A failed worktree setup would reset in the same commit that painted the error, so hold the row briefly.
     if (localDispatchWorktreeSetupFailed) {
       const failedDispatchStartedAt = localDispatch?.startedAt;
       if (!failedDispatchStartedAt) {
@@ -276,8 +263,6 @@ export function useChatLocalDispatch({
     turnTakenOver,
   ]);
 
-  // Fail-open: if takeover never arrives, clear the awaiting-turn bridge so
-  // Thinking cannot stick forever. Skipped while worktree setup is active.
   useEffect(() => {
     if (!localDispatch || turnTakenOver || localDispatch.worktreeSetup) {
       return;

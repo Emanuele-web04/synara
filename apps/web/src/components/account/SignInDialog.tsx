@@ -1,14 +1,3 @@
-// FILE: SignInDialog.tsx
-// Purpose: "Sign in to Synara" modal — provider SSO through the
-// system browser (authorization code + PKCE with a loopback redirect,
-// server-brokered, deep-linked to Google/Apple/GitHub) and in-app email OTP:
-// the user enters their email, receives a 6-digit code, and enters it in the
-// same dialog. Sign-in and sign-up are one path. Dismissable; a successful
-// sign-in with no profile hands off to the onboarding modal.
-// `SignInPanel` is the same flow without the dialog chrome, embedded by the
-// first-run onboarding.
-// Layer: Web account feature.
-
 import type { AccountSsoProvider, AccountStatus } from "@synara/contracts";
 import { useEffect, useId, useRef, useState, type ComponentType } from "react";
 import { SiApple, SiGithub, SiGoogle } from "react-icons/si";
@@ -36,18 +25,14 @@ import { settleAfter } from "~/lib/settle";
 interface SignInDialogProps {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
-  /** Called with the fresh status after any successful auth; decides onboarding vs close. */
   readonly onSignedIn: (status: AccountStatus) => void;
 }
 
 export function SignInDialog({ open, onOpenChange, onSignedIn }: SignInDialogProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      {/* "Not now" and Escape close it, so the corner X would be a third way out. */}
       <DialogPopup showCloseButton={false} className="overflow-hidden sm:max-w-[400px]">
-        {/* The popup clips to its rounded corners; this layer scrolls when a short
-            window cannot fit the whole dialog. State lives below DialogPopup,
-            which unmounts on close, so every open starts from a clean form. */}
+        {/* The popup clips to its rounded corners so this layer scrolls on short windows; state sits below DialogPopup so every open starts clean. */}
         <div className="min-h-0 overflow-y-auto">
           <SignInPanel onDismiss={() => onOpenChange(false)} onSignedIn={onSignedIn} />
         </div>
@@ -56,21 +41,16 @@ export function SignInDialog({ open, onOpenChange, onSignedIn }: SignInDialogPro
   );
 }
 
-/** The waiting state of a PKCE attempt: which one, for the cancel RPC. */
 type SsoWait = { readonly ssoId: string };
 
-/** `dialog` is the standalone sign-in modal; `embedded` sits inside a host surface's card. */
 type SignInPanelVariant = "dialog" | "embedded";
 
 interface SignInPanelProps {
-  /** Called with the fresh status after any successful auth. */
   readonly onSignedIn: (status: AccountStatus) => void;
-  /** Shown as "Not now" in the dialog variant. */
   readonly onDismiss?: () => void;
   readonly variant?: SignInPanelVariant;
 }
 
-/** The title registers with the dialog only when the panel is the dialog. */
 function SignInPanelTitle(props: { variant: SignInPanelVariant; children: React.ReactNode }) {
   return props.variant === "dialog" ? (
     <DialogTitle className="font-system-ui text-[22px] leading-7 font-semibold tracking-[-0.02em]">
@@ -81,7 +61,6 @@ function SignInPanelTitle(props: { variant: SignInPanelVariant; children: React.
   );
 }
 
-/** The SSO providers in dialog order; each button's accessible name says what it does. */
 const SSO_BUTTONS: readonly {
   readonly provider: AccountSsoProvider;
   readonly label: string;
@@ -92,7 +71,6 @@ const SSO_BUTTONS: readonly {
   { provider: "github", label: "GitHub", Icon: SiGithub },
 ];
 
-/** "Not now" plus the Escape key that does the same, shared by both dialog steps. */
 function DismissRow(props: { onDismiss: () => void }) {
   return (
     <button
@@ -113,39 +91,22 @@ export function SignInPanel({ onSignedIn, onDismiss, variant = "dialog" }: SignI
   const account = useAccount();
   const [email, setEmail] = useState("");
   const [error, setError] = useState<string | null>(null);
-  // Whether `error` came from a provider sign-in rather than the email field.
-  // The dialog shows a provider failure under the provider row and leaves the
-  // email field valid; the embedded card keeps its single error slot.
+  // Whether the error came from a provider sign-in; the dialog shows it under the provider row and leaves the email field valid.
   const [errorFromSso, setErrorFromSso] = useState(false);
-  // Stable id linking the email input to its error text for assistive tech.
   const emailErrorId = useId();
   const [ssoWait, setSsoWait] = useState<SsoWait | null>(null);
-  // The OTP code-entry step, entered once a code was sent. Only the address
-  // is held — the code lives in the step's own state and dies with it.
   const [otpEmail, setOtpEmail] = useState<string | null>(null);
-  // Abandoning the dialog mid-SSO aborts the pending completeSso RPC so it
-  // does not resolve into a closed dialog later, and tells the server to
-  // drop the attempt (closing its loopback listener).
+  // Abandoning the dialog mid-SSO aborts the pending completeSso RPC and tells the server to drop the attempt and its loopback listener.
   const ssoAbortRef = useRef<AbortController | null>(null);
   const ssoIdRef = useRef<string | null>(null);
   const cancelSso = account.cancelSso;
-  // Ref'd for the unmount cleanup below: keying the effect on the function
-  // itself would rerun the cleanup — and cancel a LIVE attempt — whenever
-  // its identity moved, so the effect stays empty-dep and reads through here.
+  // Ref'd so the empty-dep unmount cleanup does not cancel a live attempt when the function's identity changes.
   const cancelSsoRef = useRef(cancelSso);
   useEffect(() => {
     cancelSsoRef.current = cancelSso;
   });
 
-  // Abort on EVERY way out of the dialog, not only the visible "Stop
-  // waiting" control: this content unmounts on outer close, Escape, and
-  // "Not now", so the cleanup is the one place that
-  // covers them all. An explicit user close is a cancellation of the client
-  // request AND of the server-side attempt; server-side completion tolerance
-  // stays only for genuine transport loss (reconnect recovery via the
-  // status query). Unmount-only on purpose: a rerender (mutation state
-  // settling, the waiting spinner appearing) must never cancel a live
-  // attempt, so the dependency array stays empty.
+  // Abort on every way out (outer close, Escape, Not now); unmount-only so a rerender never cancels a live attempt.
   useEffect(() => {
     return () => {
       ssoAbortRef.current?.abort();
@@ -156,13 +117,7 @@ export function SignInPanel({ onSignedIn, onDismiss, variant = "dialog" }: SignI
 
   const busy = account.sendOtp.isPending || account.beginSso.isPending || ssoWait !== null;
 
-  /**
-   * A sign-in error must never outrank a sign-in that actually happened: a
-   * slow provider can push the grant past a timeout while the session still
-   * lands on disk (the server already re-checks, but the RPC itself can be
-   * the leg that failed). Before showing any sign-in error, re-ask the
-   * authoritative status — signed-in means advance, not apologize.
-   */
+  /** A sign-in error must not outrank a sign-in that landed: a slow provider can time out while the session still lands, so re-ask status first. */
   const signedInDespiteError = async (): Promise<boolean> => {
     try {
       const { data } = await account.statusQuery.refetch();
@@ -170,16 +125,13 @@ export function SignInPanel({ onSignedIn, onDismiss, variant = "dialog" }: SignI
         onSignedIn(data);
         return true;
       }
-    } catch {
-      // Unknowable status changes nothing; the original error stands.
-    }
+    } catch {}
     return false;
   };
 
   const handleSso = async (provider: AccountSsoProvider) => {
     setError(null);
-    // Held locally so the guard below cannot be weakened by the `finally`
-    // (or a newer attempt) nulling the shared ref before the catch reads it.
+    // Held locally so the finally or a newer attempt nulling the shared ref cannot weaken the guard before the catch reads it.
     const attempt: { controller: AbortController | null } = { controller: null };
     await settleAfter(
       async () => {
@@ -197,19 +149,14 @@ export function SignInPanel({ onSignedIn, onDismiss, variant = "dialog" }: SignI
           ssoIdRef.current = null;
           onSignedIn(status);
         } catch (cause) {
-          // The user's own abort ("Stop waiting", closing the dialog) is a
-          // decision, not an outcome — swallow it entirely.
           if (attempt.controller?.signal.aborted) return;
-          // Any failure may hide a success (a slow provider, an interrupted RPC
-          // whose sign-in still landed): the authoritative status decides first.
+          // Any failure may hide a success (slow provider, interrupted RPC); the authoritative status decides first.
           if (await signedInDespiteError()) {
             ssoIdRef.current = null;
             return;
           }
           setSsoWait(null);
-          // A server-side interruption (reconnect, superseded request) with a
-          // genuinely signed-out outcome resets to the buttons with plain copy —
-          // never the runtime's own interrupt vocabulary.
+          // A server-side interruption with a genuinely signed-out outcome shows plain copy, never the runtime's interrupt vocabulary.
           setErrorFromSso(true);
           setError(
             isSignInCancellation(cause)
@@ -224,17 +171,7 @@ export function SignInPanel({ onSignedIn, onDismiss, variant = "dialog" }: SignI
     );
   };
 
-  /**
-   * Sends the code, surviving one transport interruption.
-   *
-   * A WebSocket reconnect (a stream restart, a dropped socket) interrupts every
-   * request in flight on the old runtime, and a one-shot user-initiated call
-   * has no natural retry the way a poll does. Sending a code is idempotent from
-   * the user's side — a second code supersedes the first — so a single retry on
-   * the reconnected transport turns an unavoidable dead end into a no-op.
-   * Only interruptions are retried: a real refusal (rate limit, bad address)
-   * must surface immediately rather than being sent twice.
-   */
+  /** A reconnect interrupts in-flight requests; sending a code is idempotent, so retry once on interruption only; real refusals surface at once. */
   const sendOtpResilient = async (trimmedEmail: string) => {
     try {
       return await account.sendOtp.mutateAsync({ email: trimmedEmail });
@@ -256,10 +193,7 @@ export function SignInPanel({ onSignedIn, onDismiss, variant = "dialog" }: SignI
       const sent = await sendOtpResilient(trimmed);
       setOtpEmail(sent.email);
     } catch (cause) {
-      // A transport interruption is not an outcome: the socket was torn down
-      // (a stream restart, a reconnect) while this one-shot request was in
-      // flight. Say so plainly rather than claiming the send failed, since the
-      // provider may well have sent the code.
+      // A transport interruption is not an outcome and the provider may have sent the code, so do not claim the send failed.
       setError(
         isSignInCancellation(cause)
           ? "The connection restarted. Try again."
@@ -278,9 +212,6 @@ export function SignInPanel({ onSignedIn, onDismiss, variant = "dialog" }: SignI
           const status = await account.authenticateOtp.mutateAsync({ email: otpEmail, code });
           onSignedIn(status);
         } catch (cause) {
-          // Any failure keeps the step open with its inline error — unless
-          // the session actually landed despite the error, in which case
-          // advancing is the only honest outcome.
           if (await signedInDespiteError()) return;
           throw cause;
         }
@@ -344,8 +275,6 @@ export function SignInPanel({ onSignedIn, onDismiss, variant = "dialog" }: SignI
         </div>
         {ssoWaiting ?? (
           <>
-            {/* Each provider button carries its provider through the PKCE authorize
-                URL, so the browser lands on that provider's sign-in. */}
             <Button
               size="lg"
               shape="capsule"
@@ -414,7 +343,6 @@ export function SignInPanel({ onSignedIn, onDismiss, variant = "dialog" }: SignI
     );
   }
 
-  // Only an email-step failure marks the email field invalid.
   const emailFieldError = error !== null && !errorFromSso;
 
   return (
@@ -430,8 +358,6 @@ export function SignInPanel({ onSignedIn, onDismiss, variant = "dialog" }: SignI
 
         {ssoWaiting ?? (
           <>
-            {/* Email first: it holds initial focus, so a returning user types and
-                presses Return without reaching for the mouse. */}
             <form
               className="flex flex-col gap-2"
               onSubmit={(event) => {
@@ -439,8 +365,7 @@ export function SignInPanel({ onSignedIn, onDismiss, variant = "dialog" }: SignI
                 void handleEmailSubmit();
               }}
             >
-              {/* The focus variant is spelled exactly as InputGroup's own grey focus
-                  border so cn() replaces it; any other spelling loses the cascade. */}
+              {/* The focus variant is spelled exactly as InputGroup's own grey focus border so cn() replaces it; any other spelling loses the cascade. */}
               <InputGroup className="h-12 rounded-[14px] ps-1.5 pe-1.5 has-[input:focus-visible,textarea:focus-visible]:border-[var(--sign-in-accent)] has-[input:focus-visible,textarea:focus-visible]:ring-4 has-[input:focus-visible,textarea:focus-visible]:ring-[var(--sign-in-accent)]/15">
                 <InputGroupInput
                   type="email"
@@ -449,8 +374,7 @@ export function SignInPanel({ onSignedIn, onDismiss, variant = "dialog" }: SignI
                   aria-label="Email"
                   className="caret-[var(--sign-in-accent)]"
                   value={email}
-                  // Read-only, not disabled, while busy: a disabled field drops
-                  // focus, and a failed send must leave the user typing.
+                  // Read-only, not disabled, while busy: a disabled field drops focus and a failed send must leave the user typing.
                   readOnly={busy}
                   aria-invalid={emailFieldError || undefined}
                   aria-describedby={emailFieldError ? emailErrorId : undefined}
@@ -476,10 +400,7 @@ export function SignInPanel({ onSignedIn, onDismiss, variant = "dialog" }: SignI
               {emailFieldError ? emailError : null}
             </form>
 
-            {/* Per-provider buttons, honestly: each one carries its provider
-                through the PKCE authorize URL, so the browser genuinely lands
-                on that provider's sign-in — the deep link the device grant
-                could never transmit. */}
+            {/* Each provider button carries its provider through the PKCE authorize URL so the browser lands on that provider's sign-in. */}
             {/* Three across needs ~100px a button; phone-width popups stack them. */}
             <div className="grid grid-cols-1 gap-2 min-[400px]:grid-cols-3">
               {SSO_BUTTONS.map(({ provider, label, Icon }) => (
@@ -508,22 +429,14 @@ export function SignInPanel({ onSignedIn, onDismiss, variant = "dialog" }: SignI
 }
 
 interface CodeEntryStepProps {
-  /** The address the code was sent to, shown in the subtitle. */
   readonly email: string;
   readonly submitting: boolean;
   readonly resending: boolean;
-  /** Redeems the 6 digits. Throws to keep the step open with an inline error. */
   readonly onSubmit: (code: string) => Promise<void>;
-  /** Emails a fresh code, invalidating the old one. */
   readonly onResend: () => Promise<void>;
   readonly onUseDifferentEmail: () => void;
 }
 
-/**
- * The state behind every emailed 6-digit code entry — the code, its inline
- * error, the resend cooldown — shared by the dialog and embedded steps so the
- * two never drift in how a code is redeemed, rejected, or resent.
- */
 function useCodeEntry({
   submitting,
   resending,
@@ -532,10 +445,7 @@ function useCodeEntry({
 }: Pick<CodeEntryStepProps, "submitting" | "resending" | "onSubmit" | "onResend">) {
   const [code, setCode] = useState("");
   const [error, setError] = useState<string | null>(null);
-  // Stable id linking the input to its error text for assistive tech.
   const errorId = useId();
-  // Flipped by a successful resend, back off on the next countdown render
-  // tick after a few seconds; the subtitle swap the design asks for.
   const [resent, setResent] = useState(false);
   const [resendAvailableAtMs, setResendAvailableAtMs] = useState(
     () => Date.now() + RESEND_COOLDOWN_SECONDS * 1000,
@@ -549,7 +459,6 @@ function useCodeEntry({
   const cooldownSecondsLeft = Math.max(0, (resendAvailableAtMs - nowMs) / 1000);
   const resendDisabled = cooldownSecondsLeft > 0 || resending;
   const complete = code.length === VERIFICATION_CODE_LENGTH;
-  // The active box is where the next digit lands; while full, the last box.
   const activeIndex = Math.min(code.length, VERIFICATION_CODE_LENGTH - 1);
 
   const submit = async (candidate: string) => {
@@ -592,8 +501,6 @@ function useCodeEntry({
     }
   };
 
-  // "New code sent" reads for a few seconds, then the ordinary subtitle
-  // returns while the countdown still runs.
   useEffect(() => {
     if (!resent) return;
     const timeout = window.setTimeout(() => setResent(false), 4000);
@@ -618,12 +525,7 @@ function useCodeEntry({
 
 type CodeEntry = ReturnType<typeof useCodeEntry>;
 
-/**
- * One visually hidden input holds the whole code — the six cells only render
- * its value — so focus, caret, paste, and `autocomplete="one-time-code"` all
- * behave like the single text field they really are. `boxes` draws six
- * separate boxes; `bar` draws one field split into six cells, three and three.
- */
+/** One visually hidden input holds the whole code so focus, caret, paste and one-time-code autocomplete behave like a single text field. */
 function CodeInput(props: {
   readonly entry: CodeEntry;
   readonly submitting: boolean;
@@ -633,7 +535,6 @@ function CodeInput(props: {
   const { inputRef } = entry;
   const bar = props.appearance === "bar";
   return (
-    // Clicking anywhere on the row focuses the input; the cells are presentation only.
     <label
       className={cn(
         "relative flex cursor-text",
@@ -651,14 +552,12 @@ function CodeInput(props: {
         autoComplete="one-time-code"
         maxLength={VERIFICATION_CODE_LENGTH}
         value={entry.code}
-        // Read-only, not disabled, while a code is checked: a disabled input
-        // loses focus, so a wrong code would leave nothing to type into.
+        // Read-only, not disabled, while a code is checked: a disabled input loses focus so a wrong code leaves nothing to type into.
         readOnly={submitting}
         aria-busy={submitting || undefined}
         aria-label="Sign-in code"
         aria-invalid={entry.error !== null || undefined}
         aria-describedby={entry.error !== null ? entry.errorId : undefined}
-        // The code field is the only thing to type into on this step.
         autoFocus
         onChange={(event) => entry.handleCodeChange(event.target.value)}
       />
@@ -667,12 +566,10 @@ function CodeInput(props: {
         const digit = entry.code[index];
         return bar ? (
           <span
-            // Fixed slots; the position is the identity of a cell.
             key={index}
             aria-hidden
             className={cn(
               "flex flex-1 items-center justify-center border-e font-mono text-ui-xl font-medium last:border-e-0",
-              // The wider rule after the third digit splits the code as it is read.
               index === 2 ? "border-[color:var(--color-border-heavy)]" : "border-border",
               active &&
                 "bg-[var(--sign-in-accent)]/8 shadow-[inset_0_0_0_1.5px_var(--sign-in-accent)]",
@@ -685,7 +582,6 @@ function CodeInput(props: {
           </span>
         ) : (
           <span
-            // Fixed slots; the position is the identity of a box.
             key={index}
             aria-hidden
             className={cn(
@@ -702,7 +598,6 @@ function CodeInput(props: {
   );
 }
 
-/** role="alert" announces a wrong code or a failed resend when the cells clear. */
 function CodeEntryError(props: { readonly entry: CodeEntry; readonly className?: string }) {
   return props.entry.error ? (
     <p
@@ -715,7 +610,6 @@ function CodeEntryError(props: { readonly entry: CodeEntry; readonly className?:
   ) : null;
 }
 
-/** The code step of the sign-in dialog: the orbit carries a "code sent" badge. */
 function DialogCodeEntryStep({
   email,
   submitting,
@@ -790,10 +684,6 @@ function DialogCodeEntryStep({
   );
 }
 
-/**
- * The six-box code-entry step ("Check your email") of the embedded sign-in
- * card in the first-run onboarding.
- */
 function CodeEntryStep({
   email,
   submitting,

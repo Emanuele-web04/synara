@@ -15,7 +15,6 @@ import { useCommittedPathname } from "./useCommittedPathname";
 
 it("renders a shell subscriber once per navigation with matching pathname and params", async () => {
   const renders: Array<{ pathname: string; threadId: string | null }> = [];
-  // Memoized like the compiled shell, so only its own subscriptions re-render it.
   const Shell = memo(function Shell() {
     renders.push({
       pathname: useCommittedPathname(),
@@ -51,7 +50,6 @@ it("renders a shell subscriber once per navigation with matching pathname and pa
     await router.navigate({ to: "/$threadId", params: { threadId: "thread-b" } });
     await expect.poll(() => router.state.status).toBe("idle");
 
-    // `useLocation` here renders twice, the first time with "/thread-b" and "thread-a".
     expect(renders).toEqual([{ pathname: "/thread-b", threadId: "thread-b" }]);
   } finally {
     await view.unmount();

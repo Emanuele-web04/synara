@@ -16,7 +16,6 @@ export {
   withoutDesktopCancellation,
 } from "@synara/shared/desktopOperationQueue";
 
-/** A detached continuation cannot turn a completed call into fresh input authority. */
 export function assertDesktopOperationAdmission(): void {
   const operation = desktopOperationContext();
   if (operation && !operation.active) {
@@ -27,8 +26,7 @@ export function assertDesktopOperationAdmission(): void {
   operation?.signal?.throwIfAborted();
 }
 
-/** The Synara-bound queue: closed/full/target-switch failures stay
- * `ComputerBackendError`s so gateway `instanceof` checks keep working. */
+/** Closed/full/target-switch failures stay `ComputerBackendError`s so gateway `instanceof` checks keep working. */
 export class DesktopOperationQueue extends SharedDesktopOperationQueue {
   constructor() {
     super(ComputerBackendError);

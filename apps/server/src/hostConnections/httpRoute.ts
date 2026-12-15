@@ -3,15 +3,6 @@ import {
   decodeRemoteResourceReference,
   REMOTE_RESOURCE_LOCAL_PREFIX,
 } from "@synara/shared/remoteResources";
-// FILE: httpRoute.ts
-// Purpose: The local `/ws/remote/:hostId` upgrade a renderer uses to reach a
-//          host this shell has dialed, plus the negotiate answer the renderer's
-//          transport asks for before upgrading.
-// Layer: server host connections
-//
-// Owner-only: the socket is a full-privilege bridge onto another machine, so
-// only a connection the shell itself trusts as its console (the same rule the
-// local `/ws` applies for the desktop bridge and loopback) may take it.
 
 import { upgradeNativeWebSocket } from "../nodeHttpServer";
 
@@ -60,7 +51,6 @@ function hostIdParam(params: Readonly<Record<string, string | undefined>>): stri
   }
 }
 
-/** Negotiation is carried inside the paired TLS channel to the real host. */
 export const hostConnectionRouteLayer = Layer.effectDiscard(
   Effect.gen(function* () {
     const router = yield* HttpRouter.HttpRouter;
@@ -80,8 +70,6 @@ export const hostConnectionRouteLayer = Layer.effectDiscard(
         const hasCredential = Boolean(
           request.headers.authorization || authRequest.cookies[cookieName],
         );
-        // Match the controller's auth-optional loopback policy. Explicit credentials
-        // always retain their role; public/SSH-forwarded servers still require auth.
         const session = (yield* decideWithBillingPolicy(
           yield* RemoteSessionRegistryService,
           (remoteBillingEnforced) =>
@@ -158,9 +146,7 @@ export const hostConnectionRouteLayer = Layer.effectDiscard(
         const hostId = hostIdParam(yield* HttpRouter.params);
         if (!hostId) return HttpServerResponse.text("Not Found", { status: 404 });
 
-        // Same admission as the local `/ws`: loopback/desktop-bridge trust, or
-        // an authenticated owner session. A paired client-role session is not
-        // allowed to pivot through this shell onto another machine.
+        // Same admission as local /ws; a paired client-role session must not pivot onto another machine
         const authenticated = yield* authenticateRpcWebSocketUpgrade({
           config,
           legacyToken: url.searchParams.get("token"),
@@ -181,8 +167,6 @@ export const hostConnectionRouteLayer = Layer.effectDiscard(
 
         const bridge = Effect.scoped(
           Effect.gen(function* () {
-            // The upgrade's scoped finalizer terminates this socket on cancellation;
-            // the registry then detaches forwarding and closes the far-side stream.
             const socket = yield* upgradeNativeWebSocket(request.source);
             if (
               !registry.attach(
@@ -197,8 +181,7 @@ export const hostConnectionRouteLayer = Layer.effectDiscard(
             yield* Effect.callback<void>((resume) => {
               const closed = () => resume(Effect.void);
               const failed = () => {
-                // Receiver errors already start a protocol close (for example
-                // 1009). Do not replace that refusal with an abrupt TCP reset.
+                // Receiver errors already start a protocol close (e.g. 1009); do not replace that refusal with an abrupt TCP reset.
                 if (socket.readyState === socket.OPEN) socket.terminate();
               };
               socket.once("close", closed);
@@ -211,8 +194,6 @@ export const hostConnectionRouteLayer = Layer.effectDiscard(
             return HttpServerResponse.empty();
           }),
         );
-        // Match `/ws`: durable owner sessions own their live bridges too. The
-        // intentional trusted-loopback/desktop path has no session to expire.
         return authenticated
           ? yield* (yield* SessionCredentialService).runAuthenticatedConnection(
               authenticated.sessionId,
@@ -239,10 +220,7 @@ export const hostConnectionRouteLayer = Layer.effectDiscard(
       ),
     );
 
-    // Each negotiation reserves a fresh far-side RPC stream.
-    // (`/ws/remote/:hostId/ws/bootstrap` is deliberately not served: every
-    // shell new enough to bridge also serves HTTP negotiate, so the legacy
-    // bootstrap socket is never needed on this path.)
+    // The legacy bootstrap socket is not served here: every shell that can bridge also serves HTTP negotiate
     yield* router.add(
       "GET",
       `${HOST_CONNECTION_WS_PATH_PREFIX}:hostId${WS_NEGOTIATE_HTTP_PATH}`,
@@ -278,8 +256,6 @@ export const hostConnectionRouteLayer = Layer.effectDiscard(
         if (!hostId || !registry.hasConnector(hostId)) {
           return HttpServerResponse.text("No open connection to that host", { status: 404 });
         }
-        // Desktop renderers fetch from synara://app, just as on the local
-        // negotiation route. Reflect only origins the bridge already trusts.
         const origin = normalizeCorsOrigin(request.headers.origin);
         const corsHeaders =
           origin && isTrustedAppOrigin({ origin, requestOrigin: url.origin, config })

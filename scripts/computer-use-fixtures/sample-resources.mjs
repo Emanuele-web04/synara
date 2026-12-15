@@ -1,5 +1,3 @@
-// Read-only sampling of the two exact fixture executable paths. This script
-// neither enumerates window content nor sends input or signals to processes.
 import { execFileSync } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -16,8 +14,6 @@ const pattern = application.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const samples = [];
 const startedAt = Date.now();
 let seen = false;
-// Foreground cancellation adds native generations; cover the complete bounded
-// suite instead of truncating it after the first thirty seconds.
 for (let attempt = 0; attempt < 240; attempt += 1) {
   let pids;
   try {

@@ -1,8 +1,3 @@
-// FILE: voiceTranscription.ts
-// Purpose: Owns the desktop-specific voice transcription flow for Electron builds.
-// Layer: Desktop IPC + ChatGPT upload bridge
-// Depends on: Codex auth discovery, Electron net uploads, and the shared server voice contract.
-
 import { signalOwnedChildProcess, spawnProcess } from "@synara/shared/processRuntime";
 
 import { app, ipcMain } from "electron";
@@ -24,8 +19,7 @@ import {
   type OutboundHttpResponse,
 } from "@synara/shared/outboundHttp";
 import { SERVER_TRANSCRIBE_VOICE_CHANNEL } from "./ipcChannels";
-
-// --- Input validation ------------------------------------------------------
+import type { DesktopVoiceTranscriptionWireInput } from "./ipcWireCodec";
 
 function normalizeVoiceBase64(value: string): string | null {
   const normalized = value.trim().replace(/\s+/g, "");
@@ -44,7 +38,7 @@ function isLikelyWavBuffer(buffer: Buffer): boolean {
   );
 }
 
-function decodeDesktopVoiceAudio(input: ServerVoiceTranscriptionInput): Buffer {
+function decodeDesktopVoiceAudio(input: DesktopVoiceTranscriptionWireInput): Buffer {
   if (input.mimeType !== "audio/wav") {
     throw new Error("Only WAV audio is supported for voice transcription.");
   }
@@ -58,17 +52,33 @@ function decodeDesktopVoiceAudio(input: ServerVoiceTranscriptionInput): Buffer {
     throw new Error("Voice messages are limited to 120 seconds.");
   }
 
-  const normalizedBase64 = normalizeVoiceBase64(input.audioBase64);
-  if (!normalizedBase64 || !isLikelyVoiceBase64(normalizedBase64)) {
-    throw new Error("The recorded audio could not be decoded.");
-  }
+  let audioBuffer: Buffer;
+  if (input.audioBytes instanceof Uint8Array) {
+    if (input.audioBytes.byteLength === 0) {
+      throw new Error("The recorded audio could not be decoded.");
+    }
+    if (input.audioBytes.byteLength > SERVER_VOICE_TRANSCRIPTION_MAX_AUDIO_BYTES) {
+      throw new Error("Voice messages are limited to 10 MB.");
+    }
+    audioBuffer = Buffer.from(
+      input.audioBytes.buffer,
+      input.audioBytes.byteOffset,
+      input.audioBytes.byteLength,
+    );
+  } else {
+    const normalizedBase64 =
+      typeof input.audioBase64 === "string" ? normalizeVoiceBase64(input.audioBase64) : null;
+    if (!normalizedBase64 || !isLikelyVoiceBase64(normalizedBase64)) {
+      throw new Error("The recorded audio could not be decoded.");
+    }
 
-  const audioBuffer = Buffer.from(normalizedBase64, "base64");
-  if (!audioBuffer.length || audioBuffer.toString("base64") !== normalizedBase64) {
-    throw new Error("The recorded audio could not be decoded.");
-  }
-  if (audioBuffer.length > SERVER_VOICE_TRANSCRIPTION_MAX_AUDIO_BYTES) {
-    throw new Error("Voice messages are limited to 10 MB.");
+    audioBuffer = Buffer.from(normalizedBase64, "base64");
+    if (!audioBuffer.length || audioBuffer.toString("base64") !== normalizedBase64) {
+      throw new Error("The recorded audio could not be decoded.");
+    }
+    if (audioBuffer.length > SERVER_VOICE_TRANSCRIPTION_MAX_AUDIO_BYTES) {
+      throw new Error("Voice messages are limited to 10 MB.");
+    }
   }
   if (!isLikelyWavBuffer(audioBuffer)) {
     throw new Error("The recorded audio is not a valid WAV file.");
@@ -82,12 +92,9 @@ function readNonEmptyString(value: unknown): string | null {
   return normalized.length > 0 ? normalized : null;
 }
 
-// --- Auth discovery --------------------------------------------------------
-
 const VOICE_DISCOVERY_FORCE_KILL_MS = 1_000;
 const VOICE_DISCOVERY_EXIT_DEADLINE_MS = 2_000;
 
-/** The part of a spawned discovery child that teardown needs. */
 export interface VoiceDiscoveryChild {
   readonly pid?: number | undefined;
   readonly exitCode: number | null;
@@ -96,12 +103,7 @@ export interface VoiceDiscoveryChild {
   once(event: "exit" | "close", listener: () => void): unknown;
 }
 
-/**
- * Stops one auth-discovery child and waits for it to exit. An npm-installed
- * Codex is a `.cmd` shim on Windows, so only the owned-tree signal reaches the
- * node process behind cmd.exe; signalling the wrapper would leave it running
- * once per voice message.
- */
+/** An npm-installed Codex is a `.cmd` shim on Windows; only the owned-tree signal reaches the node process behind cmd.exe. */
 export async function stopVoiceDiscoveryChild(
   child: VoiceDiscoveryChild,
   platform: NodeJS.Platform = process.platform,
@@ -121,7 +123,6 @@ export async function stopVoiceDiscoveryChild(
   }, VOICE_DISCOVERY_FORCE_KILL_MS);
   forceKill.unref();
 
-  // A discovery child that never reports exit must not hold the voice message open.
   const deadline = new Promise<void>((resolve) => {
     setTimeout(resolve, VOICE_DISCOVERY_EXIT_DEADLINE_MS).unref();
   });
@@ -143,8 +144,6 @@ async function resolveDesktopVoiceAuth(
     let settled = false;
     let stdoutBuffer = "";
     let stopping: Promise<void> | null = null;
-    // The handshake result waits for the child's exit, so a stopped voice
-    // message leaves no app-server process behind.
     const stopDiscovery = (): Promise<void> => (stopping ??= stopVoiceDiscoveryChild(child));
     const rejectOnce = (error: Error) => {
       if (settled) {
@@ -178,9 +177,7 @@ async function resolveDesktopVoiceAuth(
         );
       }
     });
-    child.stderr.on("data", () => {
-      // Ignore stderr noise from the discovery process; the JSON-RPC result is authoritative.
-    });
+    child.stderr.on("data", () => {});
     child.stdout.on("data", (chunk) => {
       stdoutBuffer += chunk.toString();
       const lines = stdoutBuffer.split(/\n/);
@@ -257,8 +254,6 @@ async function resolveDesktopVoiceAuth(
   });
 }
 
-// --- Network upload --------------------------------------------------------
-
 export async function requestDesktopVoiceTranscription(input: {
   readonly audioBuffer: Buffer;
   readonly mimeType: string;
@@ -281,9 +276,7 @@ function readVoiceResponseErrorMessage(statusCode: number, body: string): string
     if (providerMessage) {
       return providerMessage;
     }
-  } catch {
-    // Fall back to a status-based message when the upstream body is not JSON.
-  }
+  } catch {}
 
   if (statusCode === 401) {
     return "Your ChatGPT login has expired. Sign in again.";
@@ -295,10 +288,8 @@ function readVoiceResponseErrorMessage(statusCode: number, body: string): string
   return `Transcription failed with status ${statusCode}.`;
 }
 
-// --- IPC entrypoint --------------------------------------------------------
-
 async function transcribeVoiceViaDesktopBridge(
-  input: ServerVoiceTranscriptionInput,
+  input: DesktopVoiceTranscriptionWireInput,
 ): Promise<ServerVoiceTranscriptionResult> {
   const audioBuffer = decodeDesktopVoiceAudio(input);
   const auth = await resolveDesktopVoiceAuth(input.cwd?.trim() || process.cwd());
@@ -328,6 +319,7 @@ export function registerDesktopVoiceTranscriptionHandler(): void {
   ipcMain.removeHandler(SERVER_TRANSCRIBE_VOICE_CHANNEL);
   ipcMain.handle(
     SERVER_TRANSCRIBE_VOICE_CHANNEL,
-    async (_event, input: ServerVoiceTranscriptionInput) => transcribeVoiceViaDesktopBridge(input),
+    async (_event, input: DesktopVoiceTranscriptionWireInput) =>
+      transcribeVoiceViaDesktopBridge(input),
   );
 }

@@ -45,7 +45,6 @@ describe("createDesktopPlatformBuildConfig", () => {
     });
     assert.match(String(remote.nsis?.guid), /^[0-9a-f-]{36}$/);
     assert.notEqual(remote.nsis?.guid, WINDOWS_INSTALLER_GUID);
-    // Reserved by the retired Synara Beta's installed uninstaller.
     assert.notEqual(remote.nsis?.guid, "a8e63b48-d4f3-4db5-9e12-368107afe65d");
     const linux = createDesktopPlatformBuildConfig({
       platform: "linux",
@@ -57,8 +56,6 @@ describe("createDesktopPlatformBuildConfig", () => {
   });
 
   it("aligns each Linux flavor's executable, desktop entry class and Electron desktopName", () => {
-    // GNOME on Wayland matches a window's app_id (desktopName without `.desktop`) to the
-    // desktop entry's file name or StartupWMClass; a mismatch draws a generic icon.
     const expected = {
       production: "synara",
       canary: "synara-canary",
@@ -149,8 +146,6 @@ describe("createDesktopPlatformBuildConfig", () => {
     assert.equal(dmg.writeUpdateInfo, false);
     assert.equal(mac.entitlements, MAC_ENTITLEMENTS_PATH);
     assert.equal(mac.entitlementsInherit, MAC_INHERITED_ENTITLEMENTS_PATH);
-    // Only Chromium's `.pak` data files skip their own signature; the
-    // framework's signature still seals them. No code may ever match.
     assert.deepStrictEqual(mac.signIgnore, ["\\.pak$"]);
     const skipsOwnSignature = (file: string) =>
       (mac.signIgnore as string[]).some((pattern) => new RegExp(pattern).test(file));
@@ -225,8 +220,6 @@ describe("createDesktopPlatformBuildConfig", () => {
     ]);
     assert.equal(MAC_ICON_ASSETS_CAR_STAGE_PATH, "apps/desktop/resources/Assets.car");
     assert.equal(MAC_ICON_ASSETS_CAR_BUNDLE_PATH, "Resources/Assets.car");
-    // macOS 26 reads the layered icon out of Assets.car; without this key the
-    // bundle falls back to the flat ICNS and never gets the glass material.
     assert.equal(extendInfo.CFBundleIconName, MAC_ICON_ASSET_NAME);
     assert.equal(extendInfo.NSMicrophoneUsageDescription, MICROPHONE_USAGE_DESCRIPTION);
     assert.equal(extendInfo.NSAudioCaptureUsageDescription, AUDIO_CAPTURE_USAGE_DESCRIPTION);

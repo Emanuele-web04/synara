@@ -57,7 +57,6 @@ class TestSocket extends EventEmitter implements RelaySocket {
     this.emit("message", Buffer.from(JSON.stringify(frame)) as RawData, false);
   }
 
-  /** Every handshake frame this socket emitted back to the peer, decoded. */
   frames(type: string): Array<Record<string, unknown>> {
     return this.sent
       .map((raw) => JSON.parse(raw) as Record<string, unknown>)
@@ -81,7 +80,6 @@ async function hostIdentity(label: string): Promise<HostIdentity> {
   return generateAndPersistHostIdentity(path.join(directory, "host.json"));
 }
 
-/** A device key plus the credential/DPoP pair the authorize path really verifies. */
 async function devicePeer(identity: HostIdentity, environmentId: string, userId: string) {
   const device = await generateKeyPair("EdDSA", { extractable: true });
   const publicJwk = await exportJWK(device.publicKey);
@@ -109,14 +107,11 @@ async function devicePeer(identity: HostIdentity, environmentId: string, userId:
     })
       .setProtectedHeader({ alg: "EdDSA", typ: DPOP_JWT_TYP, jwk: publicJwk })
       .setIssuedAt(now)
-      // Fresh jti per proof: the gateway's replay cache would otherwise mask
-      // whatever the test is actually trying to observe.
       .setJti(randomUUID())
       .sign(device.privateKey);
   return { deviceJkt, credential, dpop };
 }
 
-/** A real mint service plus a factory for genuinely valid mint requests. */
 async function mintFixture(
   identity: HostIdentity,
   environmentId: string,
@@ -140,13 +135,9 @@ async function mintFixture(
     environmentId,
     hostId: HOST_ID,
     keyGeneration: 1,
-    // Owner path: no account API round trip, so the fixture stays offline.
     ownerUserId: userId,
     getApiJwks: async () => jwks,
   });
-  // Each call carries a fresh grant jti so a second request is not rejected by
-  // the mint service's own replay cache — the gateway's state machine, not the
-  // replay cache, is what must refuse it.
   const mintRequest = async (): Promise<string> => {
     const now = Math.floor(Date.now() / 1_000);
     const grant = await new SignJWT({
@@ -349,10 +340,6 @@ describe("RemoteConnectionGateway", () => {
   });
 
   it("bridges only once when two authorize frames arrive in the same tick", async () => {
-    // `ws` delivers every frame in a TCP segment synchronously. Without the
-    // serial handshake chain both frames observe state === "authorize", both
-    // verify (distinct DPoP jtis defeat the replay cache), and both bridge the
-    // same socket — registering the forwarder twice and duplicating every RPC.
     const identity = await hostIdentity("serial");
     const environmentId = "gateway-serial-environment";
     const peer = await devicePeer(identity, environmentId, "user-1");
@@ -388,7 +375,6 @@ describe("RemoteConnectionGateway", () => {
       dpop: second,
     });
     await vi.waitFor(() => expect(socket.frames("session_ready").length).toBeGreaterThan(0));
-    // Let a concurrent second handshake finish before asserting it never ran.
     await new Promise((resolve) => setTimeout(resolve, 50));
 
     expect(bridgeToLocal).toHaveBeenCalledTimes(1);
@@ -398,8 +384,6 @@ describe("RemoteConnectionGateway", () => {
   });
 
   it("refuses a second mint request once the handshake has left the mint state", async () => {
-    // The handshake is one-shot. Re-entering mint would let one socket issue
-    // unlimited credentials.
     const identity = await hostIdentity("mint-once");
     const environmentId = "gateway-mint-once-environment";
     const fixture = await mintFixture(identity, environmentId, "minted-user");

@@ -1,6 +1,3 @@
-// Only the dedicated successful default-branch producer may supply cross-run
-// release inputs: Cua binaries and the macOS icon catalog. Exact build-key and
-// content verification still happen on import.
 export async function findCuaArtifact(github, repo, key) {
   if (!/^(?:cua|mac-icon)-v1-[a-f0-9]{64}$/.test(key))
     throw new Error("Invalid release cache key.");
@@ -9,8 +6,6 @@ export async function findCuaArtifact(github, repo, key) {
     ...repo,
     workflow_id: "cua-release-cache.yml",
   });
-  // Bound lookup cost even if unrelated workflows upload colliding names. A
-  // miss compiles pinned source; it never relaxes trust or fingerprint checks.
   for (let page = 1; page <= 3; page++) {
     const { data } = await github.rest.actions.listArtifactsForRepo({
       ...repo,

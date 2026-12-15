@@ -143,8 +143,6 @@ describe("OpenCode V2 background shell lifecycle", () => {
 
 describe("OpenCode V2 assistant blocks", () => {
   const step = { sessionID: "ses_v2", assistantMessageID: "msg_step" };
-  // As OpenCode V2 stores a step: reasoning and text ordinals each start at 0,
-  // and blocks keep their arrival order around tools.
   const recovered = openCodeV2Message(
     step.sessionID,
     {

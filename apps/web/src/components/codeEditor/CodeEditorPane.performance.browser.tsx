@@ -1,5 +1,3 @@
-// Opt-in Chromium component benchmark for Pierre input work and React state churn.
-// Run with VITE_PIERRE_BENCHMARK=1 and test:browser; writes node_modules/.cache/pierre-performance.json.
 import "../../index.css";
 import { File, FileDiff } from "@pierre/diffs";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";

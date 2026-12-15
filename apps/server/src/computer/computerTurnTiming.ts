@@ -8,7 +8,6 @@ type TurnTiming = {
   firstWrite?: number;
 };
 
-/** Opt-in local timing only: no screenshots, payloads, or model context. */
 export class ComputerTurnTimings {
   private readonly turns = new Map<string, TurnTiming>();
 

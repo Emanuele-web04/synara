@@ -1,7 +1,3 @@
-// FILE: desktopProjectRecovery.ts
-// Purpose: Detects desktop startup snapshots that can hide projects while thread rows still exist.
-// Exports: snapshot shape guard used by the desktop bootstrap repair path.
-
 import type { OrchestrationReadModel, OrchestrationShellSnapshot } from "@synara/contracts";
 
 type ProjectRecoverySnapshot = OrchestrationReadModel | OrchestrationShellSnapshot;
@@ -19,12 +15,7 @@ export function hasLiveThreadsWithMissingProjects(snapshot: ProjectRecoverySnaps
   });
 }
 
-/**
- * A genuinely empty profile is a valid first-run state, not evidence that its
- * projections are damaged. Rebuilding projections in that case is expensive
- * and, when the desktop bootstrap reruns, can keep the orchestration database
- * busy long enough for unrelated provider commands to time out.
- */
+/** An empty profile is a valid first run; rebuilding projections is expensive and can keep the DB busy so provider commands time out. */
 export function shouldRepairDesktopProjectSnapshot(snapshot: ProjectRecoverySnapshot): boolean {
   const requiresEmptyProjectShellRepair =
     "requiresEmptyProjectShellRepair" in snapshot &&

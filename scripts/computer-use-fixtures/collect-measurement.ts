@@ -1,8 +1,3 @@
-/** Run only against an isolated benchmark instance using an existing
- * diagnostics-capable gateway session. Credentials stay in the environment.
- * Example: bun scripts/computer-use-fixtures/collect-measurement.ts
- * --thread-id ID --turn-id ID --started-at ISO --out /private/tmp/run.json
- */
 import { writeFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { collectComputerRun, type DiagnosticToolCaller } from "./measurement.ts";
@@ -39,8 +34,6 @@ async function main(): Promise<void> {
     );
   }
   let requestId = 0;
-  // The gateway's existing transport is stateless JSON-RPC over HTTP, also
-  // used by agent-gateway-mcp-proxy.mjs. No SDK, bootstrap or credential scan.
   const call: DiagnosticToolCaller = async (name, args) => {
     const id = ++requestId;
     const response = await fetch(url, {

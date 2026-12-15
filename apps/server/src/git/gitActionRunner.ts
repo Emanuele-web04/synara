@@ -21,8 +21,7 @@ interface Action {
   outcome?: Exit.Exit<void, WsRpcError>;
 }
 
-// Receipts are bounded independently of operation size and duration. Missing
-// receipts on resume (including after a server restart) must never rerun Git.
+// Receipts are bounded; missing receipts on resume (including after a server restart) must never rerun Git.
 const COMPLETED_ACTIONS_TO_KEEP = 256;
 
 export const makeGitActionRunner = (
@@ -43,8 +42,7 @@ export const makeGitActionRunner = (
     };
 
     return (input: GitRunStackedActionInput) => {
-      // Older clients cannot resume an interrupted request. Preserve their
-      // request-owned cancellation instead of silently detaching mutations.
+      // Older clients cannot resume an interrupted request, so keep their request-owned cancellation instead of detaching mutations.
       if (!input.recoverable && !input.resume) {
         return Stream.callback<GitActionProgressEvent, WsRpcError>(
           (queue) =>

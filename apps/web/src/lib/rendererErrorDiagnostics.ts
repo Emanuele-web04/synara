@@ -21,7 +21,6 @@ export async function reportHandledIssue(issue: DesktopDiagnosticIssue): Promise
   }
 }
 
-/** Only fixed categories cross IPC; RPC payloads and identifiers are never serialized. */
 export function rendererRpcActivity(
   method: string,
   params: unknown,
@@ -63,9 +62,7 @@ export function rendererRpcActivity(
         }
       }
     }
-  } catch {
-    // Malformed input and unavailable bridges must not affect RPC behavior.
-  }
+  } catch {}
 }
 
 export function recordRendererActivity(
@@ -75,12 +72,9 @@ export function recordRendererActivity(
   try {
     if (typeof window !== "undefined")
       window.desktopBridge?.betaDiagnostics?.recordActivity?.({ activity, phase });
-  } catch {
-    // Diagnostics must never affect the action being observed.
-  }
+  } catch {}
 }
 
-/** Stable and browser clients have no diagnostics bridge and attach no listeners. */
 export function installRendererErrorDiagnostics(): (() => void) | undefined {
   const diagnostics = window.desktopBridge?.betaDiagnostics;
   if (!diagnostics) return undefined;
@@ -92,13 +86,10 @@ export function installRendererErrorDiagnostics(): (() => void) | undefined {
     }
     if (!message) return;
     try {
-      // IPC is a diagnostics boundary too; main independently enforces the same policy.
       diagnostics.reportError(
         sanitizeDiagnosticError({ source: "renderer", message, ...(stack ? { stack } : {}) }),
       );
-    } catch {
-      // Diagnostics must never change exception handling or app behavior.
-    }
+    } catch {}
   };
   const onError = (event: ErrorEvent): void => {
     try {

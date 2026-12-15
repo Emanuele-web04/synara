@@ -1,17 +1,9 @@
-/* FILE: newMate.css
-   Purpose: New mate: the progress line along the top edge (with a Computer step), the question
-            with "Use a preset" beside it, the computer rows and the identity fields (the look
-            picker and the defaults rows are the mate sheet's, mates.css). Kit tokens only
-            (kit/holobot.css); text follows the UI font size. */
-
 .hb .new-mate {
   display: flex;
   flex-direction: column;
   gap: var(--hb-gutter-lg);
-  /* Room under the progress line before the question. */
   padding-top: var(--hb-gutter-lg);
 }
-/* "New mate" and, quieter beside it, "Step 1 of 2". */
 .hb .new-mate__eyebrow {
   display: inline-flex;
   align-items: baseline;
@@ -25,7 +17,6 @@
   color: color-mix(in srgb, var(--muted-foreground) 75%, transparent);
 }
 
-/* Absolute to the <dialog> itself, so it stays on the top edge while the box scrolls. */
 .hb .new-mate__progress {
   position: absolute;
   inset: 0 0 auto 0;
@@ -45,7 +36,6 @@
   }
 }
 
-/* The question, and "Use a preset" quietly at its end. */
 .hb .new-mate__head {
   display: flex;
   align-items: flex-start;
@@ -74,7 +64,6 @@
   color: var(--muted-foreground);
 }
 
-/* Computer */
 .hb .new-mate__computers {
   display: flex;
   flex-direction: column;
@@ -154,7 +143,6 @@
   box-shadow: none;
 }
 
-/* Mate */
 .hb .new-mate__identity {
   display: flex;
   align-items: center;
@@ -211,7 +199,6 @@
   color: var(--muted-foreground);
   opacity: 0.7;
 }
-/* Back and Continue / Create: a full-size capsule. */
 .hb .new-mate__footer .hb-btn {
   height: 36px;
   padding: 0 var(--hb-gutter-lg);

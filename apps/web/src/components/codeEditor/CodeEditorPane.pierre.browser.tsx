@@ -1,5 +1,3 @@
-// With the native engine disabled, the same pane props mount Pierre's
-// contenteditable, report edits and history, and honour the save chord.
 import "../../index.css";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRef, useState } from "react";
@@ -68,7 +66,6 @@ it.each([false, true])(
         <Harness diff={diff} onHistoryChange={historyChanged} />
       </QueryClientProvider>,
     );
-    // Pierre renders a web component; the native engine would render .monaco-editor.
     await expect.poll(() => document.querySelector("diffs-container")).not.toBeNull();
     expect(document.querySelector(".monaco-editor")).toBeNull();
     const textbox = page.getByRole("textbox");

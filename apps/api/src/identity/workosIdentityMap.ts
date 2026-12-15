@@ -1,5 +1,3 @@
-// Preserve Synara ownership when an operator migrates WorkOS environments.
-// Explicit ID pairs only: neither email nor provider-supplied external IDs authorize linking.
 import { Schema } from "effect";
 
 const IdMap = Schema.Record(Schema.String, Schema.String);
@@ -11,7 +9,6 @@ const IdentityMap = Schema.Struct({
 
 export type WorkosIdentityMap = typeof IdentityMap.Type;
 
-// Bind the migration to its destination and reject ambiguous ownership mappings.
 export function parseWorkosIdentityMap(raw: string, clientId: string): WorkosIdentityMap {
   try {
     const parsed = Schema.decodeUnknownSync(IdentityMap)(JSON.parse(raw));

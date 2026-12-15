@@ -1,8 +1,3 @@
-// FILE: mateHubs.test.ts
-// Purpose: Which Hubs the Hubs UI lists next to SynMate: every Hub but the mates, and none until
-//          SynMate's first snapshot says which Hubs are mates.
-// Layer: SynMate state tests
-
 import { ProjectId } from "@synara/contracts";
 import { describe, expect, it } from "vitest";
 

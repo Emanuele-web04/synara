@@ -1,9 +1,3 @@
-// FILE: useProviderStatusRefresh.ts
-// Purpose: Shared provider-status refresh hooks — focus/periodic version checks plus an
-//          imperative refresh callback for UI affordances (voice auth retry, banners).
-// Layer: Web hooks
-// Exports: useProviderStatusRefresh, useRefreshProviderStatusesNow
-
 import { useEffect } from "react";
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import type { ServerProviderStatus } from "@synara/contracts";
@@ -29,10 +23,6 @@ function writeProviderStatusesToConfigCache(
   return reconcileServerProviderStatuses(queryClient, providers);
 }
 
-/**
- * Imperative one-shot provider-status refresh: re-checks providers on the server
- * and folds the result into the cached server config. Surfaces failures as a toast.
- */
 export function useRefreshProviderStatusesNow(): RefreshProviderStatusesNow {
   const { t } = useTranslation();
 
@@ -154,8 +144,7 @@ export function useProviderStatusRefresh(options: ProviderStatusRefreshOptions):
       typeof intervalMs === "number" && intervalMs > 0
         ? window.setInterval(() => void refreshProviderStatuses(), intervalMs)
         : null;
-    // On desktop, restoring the window emits both visibility and focus.
-    // Let it settle before starting CLI probes that would outlive a quick hide.
+    // On desktop, restoring the window emits both visibility and focus; let it settle before CLI probes that would outlive a quick hide.
     let focusTimer: number | undefined;
     const cancelFocusRefresh = () => {
       window.clearTimeout(focusTimer);

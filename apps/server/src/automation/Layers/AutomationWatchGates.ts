@@ -1,9 +1,3 @@
-// FILE: AutomationWatchGates.ts
-// Purpose: Builds the watch gate checker from the pull request service, the git layer and the
-//          project read model. A gate reads the automation's project and the projects linked to
-//          it (a Hub's repositories), in that order, and nothing else.
-// Layer: Automation service layer
-
 import type { ProjectId } from "@synara/contracts";
 import { Effect, Layer } from "effect";
 

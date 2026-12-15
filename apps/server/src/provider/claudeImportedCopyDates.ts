@@ -19,7 +19,6 @@ function queuedCommandSourceUuid(entry: Record<string, unknown>): string | undef
     : undefined;
 }
 
-/** Restore original message dates only inside a newly created native copy. */
 export async function restoreClaudeImportedCopyDates(input: {
   readonly sourceSessionId: string;
   readonly copiedSessionId: string;
@@ -29,16 +28,12 @@ export async function restoreClaudeImportedCopyDates(input: {
   if (input.copiedSessionId === input.sourceSessionId) {
     throw new Error("The native Claude copy must have a different session ID.");
   }
-  // SDK SessionMessage does not declare timestamps. Read persisted dates only
-  // for the selected source and retain the SDK-selected frozen message chain.
   const sourceDates = await readClaudeImportMessageDates({
     sessionId: input.sourceSessionId,
     ...(input.configDir ? { configDir: input.configDir } : {}),
   });
   const dates = new Map<string, string>();
   for (const message of input.sourceMessages) {
-    // Some SDK versions expose a timestamp beyond the public SessionMessage
-    // declaration. Never substitute the time of import.
     const timestamp =
       sourceDates.get(message.uuid) ??
       (message as SessionMessage & { timestamp?: unknown }).timestamp;
@@ -67,10 +62,7 @@ export async function restoreClaudeImportedCopyDates(input: {
         typeof origin.messageUuid !== "string"
       )
         return line;
-      // The SDK materializes a queued_command attachment as a user message
-      // keyed by attachment.source_uuid. When that reference names no copied
-      // entry the fork preserves it verbatim on the attachment itself, so the
-      // attachment carries this message's provenance instead of its own uuid.
+      // The SDK materializes a queued_command attachment as a user message keyed by source_uuid; unresolved refs stay verbatim on the attachment.
       let timestamp = dates.get(origin.messageUuid);
       let provenanceUuid = origin.messageUuid;
       if (timestamp === undefined) {

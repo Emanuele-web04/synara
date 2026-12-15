@@ -1,10 +1,3 @@
-// FILE: PullRequestContextCard.tsx
-// Purpose: Attachment-style cards for GitHub item context (the "Repair" / "Add to chat"
-//   bubbles, and the inbox's Send to agent / Ask cards for pull requests and issues): the composer card (remove) and the transcript card (click to reveal the
-//   prompt the card carried). Both share the AttachmentCard shell so they read like the
-//   file and pasted-text attachments beside them.
-// Layer: Chat composer/transcript presentation
-
 import { useState, type ComponentType } from "react";
 
 import {
@@ -32,7 +25,6 @@ const SCOPE_ICONS: Record<PullRequestContextScope, ComponentType<{ className?: s
 
 interface PullRequestContextCardShellProps {
   scope: PullRequestContextScope;
-  /** Absent means a pull request. An issue card always shows the issue glyph. */
   itemKind?: PullRequestContextItemKind | undefined;
   title: string;
   subtitle: string;
@@ -69,8 +61,6 @@ interface ComposerPullRequestContextCardProps {
   onRemove: () => void;
 }
 
-// Composer attachment: the card is the whole affordance — there is no inline text to edit,
-// the prompt rides along hidden and is dropped by removing the card.
 export function ComposerPullRequestContextCard(props: ComposerPullRequestContextCardProps) {
   return <PullRequestContextCardShell {...props} />;
 }
@@ -83,8 +73,6 @@ interface UserMessagePullRequestContextCardProps {
   text: string;
 }
 
-// Transcript echo: clicking the card reveals the exact prompt the agent received so the
-// user can audit what "Repair" asked for.
 export function UserMessagePullRequestContextCard({
   scope,
   itemKind,

@@ -27,7 +27,6 @@ function makeMaps(): Record<StreamRetryField, Map<string, number>> {
   >;
 }
 
-/** Populates every field for `key`; timer ids are unique per key and field. */
 function populate(maps: Record<StreamRetryField, Map<string, number>>, key: string, base: number) {
   STREAM_RETRY_FIELDS.forEach((field, index) => maps[field].set(key, base + index));
 }

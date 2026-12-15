@@ -104,7 +104,6 @@ export function useChatTerminalController({
     [activeThreadId, setWorkspaceTabInStore],
   );
   const toggleTerminalVisibility = useCallback(() => {
-    // Returning to chat keeps the terminal workspace open with the chat tab selected.
     if (terminalWorkspaceTerminalTabActive) {
       setTerminalOpen(false);
     } else {

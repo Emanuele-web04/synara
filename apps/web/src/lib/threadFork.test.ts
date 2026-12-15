@@ -132,8 +132,6 @@ describe("dispatchThreadFork", () => {
       "Remember APPLE",
       "![Old snapshot](./literal%2520.png)",
     ]);
-    // The original file may be gone; the new thread needs the snapshot id and
-    // already-decoded alias to render this Markdown from managed bytes.
     expect(command.importedMessages[1]?.attachments).toEqual([
       {
         type: "image",

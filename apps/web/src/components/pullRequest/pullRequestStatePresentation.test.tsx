@@ -43,7 +43,6 @@ describe("resolveIssueStatePresentation", () => {
       shortLabel: "Closed",
       iconKind: "issue-closed",
     });
-    // A closed issue without a reason reads as completed, as it does on GitHub.
     expect(resolveIssueStatePresentation({ state: "closed", stateReason: null }).iconKind).toBe(
       "issue-closed",
     );

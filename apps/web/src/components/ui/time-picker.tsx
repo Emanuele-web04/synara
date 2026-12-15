@@ -13,7 +13,6 @@ function pad(value: number): string {
   return value.toString().padStart(2, "0");
 }
 
-/** Parse an "HH:MM" string into clamped hour/minute numbers (defaults to 00:00). */
 function parseTime(value: string): { hour: number; minute: number } {
   const [rawHour, rawMinute] = value.split(":");
   const hour = Number.parseInt(rawHour ?? "", 10);
@@ -24,11 +23,6 @@ function parseTime(value: string): { hour: number; minute: number } {
   };
 }
 
-/**
- * shadcn-style scrollable time picker: two columns (hours / minutes) of selectable
- * values with the active one highlighted, mirroring the date-time picker blocks.
- * Emits an "HH:MM" string so it drops in wherever a native `<input type="time">` was.
- */
 export function TimePicker({
   value,
   onChange,
@@ -74,8 +68,6 @@ function TimeColumn({
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const selectedRef = useRef<HTMLButtonElement | null>(null);
 
-  // Center the active value when the picker opens, scrolling only this column
-  // (never the surrounding menu) so the selection is visible without a jump.
   useEffect(() => {
     const container = scrollRef.current;
     const item = selectedRef.current;

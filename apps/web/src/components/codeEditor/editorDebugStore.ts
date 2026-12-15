@@ -49,7 +49,6 @@ const initial = (): EditorDebugState => ({
 });
 const registries = new WeakMap<QueryClient, Map<string, EditorDebugStore>>();
 
-/** Workspace-owned debug state survives changing editor/diff surfaces without starting another process. */
 export class EditorDebugStore {
   private state = initial();
   private listeners = new Set<() => void>();
@@ -145,7 +144,6 @@ export class EditorDebugStore {
       if (generation !== this.generation) return;
       this.sequence = snapshot.sequence;
       this.pollFailures = 0;
-      // A target can stop before its launch handshake finishes becoming ready.
       const trackedTargets = new Set(snapshot.connections.map((item) => item.id));
       for (const id of this.targetStates.keys())
         if (!trackedTargets.has(id)) this.targetStates.delete(id);
@@ -284,8 +282,7 @@ export class EditorDebugStore {
         this.targetStates.get(connectionId) === execution
       )
         this.targetStates.set(connectionId, { phase: "running" });
-      // Polling can deliver the next stop (or termination) before the control
-      // response. That newer state must remain authoritative.
+      // Polling can deliver the next stop or termination before the control response; that newer state must stay authoritative.
       if (
         generation === this.generation &&
         connectionId === this.state.connectionId &&
@@ -314,8 +311,7 @@ export class EditorDebugStore {
       if (generation !== this.generation) return;
       this.report(error);
       this.update({ busy: false });
-      // The request or its acknowledgement may have been lost. Keep Stop available
-      // and use the server's next snapshot to reconcile the session.
+      // The request or its acknowledgement may have been lost; keep Stop available and reconcile with the server's next snapshot.
       void this.poll(generation);
       return;
     }

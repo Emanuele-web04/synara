@@ -1,4 +1,3 @@
-// Keep Apple submission state beside the exact payload, never in shared caches.
 import { spawn, spawnSync } from "node:child_process";
 import { hashFile } from "./file-digest.ts";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -12,14 +11,7 @@ export interface NotarySubmission {
   stapledSha256?: string;
 }
 export const payloadDigest = hashFile;
-/**
- * `ditto` arguments for the archive uploaded to Apple's notary service. The
- * archive is read once by Apple and discarded, so it trades a slightly larger
- * upload for much less compression time: level 1 archived the 850 MB app in
- * 6.8 s against 18.3 s at the default level, for a 9% larger file, and
- * extracts to an identical bundle. The update ZIP that ships to users keeps
- * the default level.
- */
+/** Level 1 archived the 850 MB app in 6.8 s versus 18.3 s at default for a 9% larger file; the shipped update ZIP keeps default. */
 export function appNotaryArchiveArgs(app: string, archive: string): string[] {
   return [
     "-c",
@@ -33,8 +25,7 @@ export function appNotaryArchiveArgs(app: string, archive: string): string[] {
   ];
 }
 export function appNotaryStateDirectory(app: string): string {
-  // Bundle discovery treats a directory ending in .app as executable content.
-  // Retained submission state must never masquerade as another app bundle.
+  // Bundle discovery treats a directory ending in .app as executable content, so retained state must not look like one.
   return join(dirname(app), `.app-notary-${basename(app)}-state`);
 }
 export function reusableSubmission(state: NotarySubmission, digest: string): boolean {
@@ -64,8 +55,6 @@ export function runMacCommand(command: string, args: readonly string[], stage: s
       (args[1] === "staple" || args[1] === "validate");
     const retryDelaysMs = [5_000, 15_000, 30_000];
     for (let attempt = 0; ; attempt += 1) {
-      // Capture only credential-free ticket commands so retries require the
-      // observed transport failure, not exit 68 or a validation failure alone.
       const result = spawnSync(
         command,
         [...args],
@@ -92,8 +81,6 @@ export function runMacCommand(command: string, args: readonly string[], stage: s
       console.warn(
         `[notarization] ${stage}: ticket connection lost; retry ${attempt + 1}/3 in ${delayMs / 1000}s.`,
       );
-      // This build-only command runner is synchronous. Wait without starting a
-      // second subprocess or resubmitting/rebuilding the signed payload.
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delayMs);
     }
   });
@@ -145,8 +132,7 @@ export async function notarizeMacPayload(
   let waitError: unknown;
   try {
     await new Promise<void>((resolve, reject) => {
-      // Human-readable output is deliberately inherited: --output-format json
-      // suppresses progress. A failed wait keeps Apple's submission ID intact.
+      // Output is inherited because --output-format json suppresses progress; a failed wait keeps Apple's submission ID.
       const child = spawn("xcrun", ["notarytool", "wait", state.id, ...auth], { stdio: "inherit" });
       child.once("error", reject);
       child.once("exit", (code) =>
@@ -164,7 +150,6 @@ export async function notarizeMacPayload(
   } catch (error) {
     throw waitError ?? error;
   }
-  // Save Apple's diagnostics on success and failure, without credentials.
   const logPath = join(stateDir, `${state.id}.log.json`);
   try {
     runMacCommand(

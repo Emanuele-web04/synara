@@ -1,4 +1,3 @@
-// Startup: spawn of the Electron process -> first paint, sidebar, transcript, typing.
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { LAST_ROUTE_THREAD } from "./builds.mjs";
@@ -13,7 +12,6 @@ import {
   processTree,
 } from "./launch.mjs";
 
-// Runs in the renderer. A mounted editor behind a modal cannot accept user input.
 function probe({ composer, messageRow }) {
   const { innerWidth, innerHeight } = window;
   function visible(element) {
@@ -50,8 +48,6 @@ function probe({ composer, messageRow }) {
   };
 }
 
-// Give the text and restored thread a chance to paint, then check they survived.
-// A hidden window may stop receiving animation frames.
 function afterFrame() {
   return new Promise((resolve) => {
     const timeout = setTimeout(() => resolve(false), 500);
@@ -97,7 +93,6 @@ async function measureReady(session, startedAt, expectTranscript, timeoutMs, mar
       await typeCharacter(session, sentinel[1]);
       continue;
     }
-    // A restored draft might already contain the sentinel. Verify the actual insertion.
     const text = state.composerText;
     const inserted =
       before !== undefined &&
@@ -126,8 +121,6 @@ async function measureReady(session, startedAt, expectTranscript, timeoutMs, mar
   );
 }
 
-// Send only to the isolated Electron PID. Never use global keystrokes. Take the
-// timestamp in the helper immediately before dispatch, excluding Swift startup.
 function macAction(app, action) {
   if (app.exited() || !Number.isSafeInteger(app.pid) || app.pid <= 0)
     throw new Error("benchmark process unavailable");

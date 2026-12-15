@@ -11,7 +11,6 @@ const config: AvatarStorageConfig = {
   publicBaseUrl: "https://avatars.example.com",
 };
 
-/** A fetch that never answers — it only rejects when its signal aborts. */
 const stalledFetch = ((_input: Parameters<typeof fetch>[0], init?: RequestInit) =>
   new Promise((_resolve, reject) => {
     init?.signal?.addEventListener("abort", () => {

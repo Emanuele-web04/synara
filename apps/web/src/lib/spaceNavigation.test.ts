@@ -10,8 +10,6 @@ import {
 } from "./spaceNavigation";
 import type { Project, SidebarThreadSummary } from "../types";
 
-// No server paths resolved: container classification then falls back to `kind` alone, which is
-// exactly the partition these rules care about (see isHomeChatContainerProject).
 const paths: ServerWorkspacePaths = {
   homeDir: null,
   chatWorkspaceRoot: null,
@@ -63,8 +61,6 @@ function thread(input: {
   };
 }
 
-// The upgraded-install shape that produced the bug report: every pre-existing project kept
-// `space_id = NULL`, so the user's own Space is genuinely empty while Void holds everything.
 const voidProject = project({ id: "project-void", spaceId: null });
 const homeChatContainer = project({ id: "project-home", kind: "chat" });
 const voidThread = thread({ id: "thread-void", projectId: "project-void" });
@@ -74,9 +70,6 @@ const projectById = new Map([
 ]);
 
 describe("selecting an empty Space", () => {
-  // The user-visible symptom: clicking a Space in the switcher appeared to do nothing. Selecting
-  // an empty Space fell through to the generic "/" restore, which reopened the *previous* Space's
-  // thread, and useRouteSpaceSync then wrote that thread's Space back over the click.
   it("never lands on a thread belonging to another Space", () => {
     const target: SpaceSelectionTarget = resolveSpaceSelectionTarget({
       spaceId: workSpaceId,
@@ -91,7 +84,6 @@ describe("selecting an empty Space", () => {
     expect(target).toEqual({ kind: "empty", spaceId: workSpaceId });
 
     const restored = resolveChatIndexRestoreRoute({
-      // The Space we just left is still the remembered route.
       lastThreadRoute: { threadId: voidThread.id },
       availableSplitViewIds: new Set(),
       threadIds: [voidThread.id],
@@ -124,9 +116,6 @@ describe("selecting an empty Space", () => {
     ).toEqual({ threadId: homeThread.id });
   });
 
-  // activeSpaceId lives in sessionStorage and is empty on a fresh launch; the remembered route
-  // lives in localStorage and survives. Scoping unconditionally would drop the user out of the
-  // Space they closed the app in, so a landing with no Space intent must not filter.
   it("restores the remembered route unscoped when the landing carries no Space intent", () => {
     expect(
       resolveChatIndexRestoreRoute({
@@ -136,7 +125,6 @@ describe("selecting an empty Space", () => {
         sidebarThreadSummaryById: { [voidThread.id]: { projectId: voidThread.projectId } },
         groupProjectIds: new Set(),
         draftProjectIdByThreadId: new Map(),
-        // Unscoped startup preserves the remembered split without applying a Space policy.
         rememberedSplitViewThreadIds: undefined,
         landingSpace: null,
       }),
@@ -286,7 +274,6 @@ describe("resolveSpaceSelectionTarget", () => {
         projects: [voidProject],
         projectById,
         threads: [voidThread],
-        // Both were remembered for this Space but their project has since moved to Void.
         rememberedThreadId: voidThread.id,
         rememberedProjectId: voidProject.id,
         paths,

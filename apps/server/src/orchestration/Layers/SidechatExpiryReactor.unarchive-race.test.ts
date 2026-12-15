@@ -100,8 +100,6 @@ describe("SidechatExpiryReactor unarchive view race", () => {
       const reactor = await runtime.runPromise(Effect.service(SidechatExpiryReactor));
       await Effect.runPromise(reactor.start.pipe(Scope.provide(scope)));
 
-      // The shell can publish the unarchived projection before this reactor sees
-      // the matching domain event. The view must still seed from that projection.
       thread = { ...thread, archivedAt: null };
       await Effect.runPromise(reactor.viewStarted(thread.id));
 

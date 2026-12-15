@@ -56,7 +56,6 @@ it("pages the SDK-selected Claude chain in an isolated account without transferr
     expect(recent.messages[0]?.message).toEqual({ content: "Message 6" });
     expect(recent.messages.at(-1)?.message).toEqual({ content: "Message 25" });
     expect(Buffer.byteLength(JSON.stringify(recent))).toBeLessThan(16_000);
-    // A concurrent continuation cannot shift an ID-based older-page boundary.
     rows.push({
       type: "assistant",
       uuid: randomUUID(),

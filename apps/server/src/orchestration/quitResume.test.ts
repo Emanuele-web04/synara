@@ -77,7 +77,6 @@ const makeThread = (id: string, overrides: Partial<QuitResumeThread> = {}): Quit
   ...overrides,
 });
 
-/** A thread whose latest turn is genuinely running right now. */
 const makeRunningThread = (id: string, overrides: Partial<QuitResumeThread> = {}) =>
   makeThread(id, {
     latestTurn: makeLatestTurn(`${id}-turn`, "running"),
@@ -98,7 +97,6 @@ const makeRecord = (
   })),
 });
 
-/** A thread whose provider is still connecting: session starting, no turn yet. */
 const makeConnectingThread = (id: string, overrides: Partial<QuitResumeThread> = {}) =>
   makeThread(id, {
     latestTurn: null,
@@ -269,10 +267,8 @@ describe("buildQuitResumeRecord", () => {
       },
       threads: [
         makeRunningThread("a"),
-        // Finished while the dialog was open: nothing to resume.
         makeThread("finished", { latestTurn: makeLatestTurn("finished-turn", "completed") }),
         makeRunningThread("deleted", { deletedAt: "2026-06-14T09:30:00.000Z" }),
-        // Provider still starting: in flight, but no turn to name yet.
         makeConnectingThread("connecting"),
         makeConnectingThread("reconnecting", {
           latestTurn: makeLatestTurn("reconnecting-old", "completed", BEFORE_RECORD),
@@ -374,12 +370,10 @@ describe("planQuitResumeTurns", () => {
     expect(plan.skipped).toEqual([]);
     expect(plan.commands).toEqual([
       {
-        // A hidden continuation: the prompt reaches the provider, not the chat.
         type: "thread.turn.resume",
         commandId: `quit-resume:${RECORD_ID}:a`,
         threadId: threadId("a"),
         continuationPrompt: PROMPT,
-        // Re-checked by the decider inside the serialized dispatch.
         resumePrecondition: { recordedTurnId: turnId("a-turn"), recordedAt: RECORDED_AT },
         createdAt: RECORDED_AT,
       },
@@ -391,7 +385,6 @@ describe("planQuitResumeTurns", () => {
       record: makeRecord([
         { threadId: "interrupted", turnId: "interrupted-turn" },
         { threadId: "errored", turnId: "errored-turn" },
-        // A later turn interrupted by the quit still counts as "where you left off".
         { threadId: "superseded", turnId: "superseded-turn" },
         { threadId: "completed", turnId: "completed-turn" },
         { threadId: "completed-later", turnId: "completed-later-turn" },
@@ -428,17 +421,13 @@ describe("planQuitResumeTurns", () => {
         { threadId: "answered", turnId: null },
       ]),
       threads: [
-        // Never reached the provider: still no turn after restart reconciliation.
         makeThread("fresh", { latestTurn: null }),
-        // Previous turn had completed before the record; the new one never started.
         makeThread("follow-up", {
           latestTurn: makeLatestTurn("follow-up-old", "completed", BEFORE_RECORD),
         }),
-        // The pending turn started after the record and was interrupted by the quit.
         makeThread("started-then-stopped", {
           latestTurn: { ...makeLatestTurn("started-turn"), startedAt: AFTER_RECORD },
         }),
-        // A turn finished on its own after the record: nothing left to continue.
         makeThread("answered", {
           latestTurn: makeLatestTurn("answered-turn", "completed", AFTER_RECORD),
         }),
@@ -500,7 +489,6 @@ describe("quit resume record file", () => {
   const run = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     Effect.runPromise(effect.pipe(Effect.provide(testLayer)) as Effect.Effect<A, E, never>);
 
-  // Claims expire by wall-clock age; pin the clock to the fixtures' quit time.
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(NOW));
@@ -563,7 +551,6 @@ describe("quit resume record file", () => {
         const persisted = yield* readQuitResumeRecord(path);
         yield* clearQuitResumeRecord(path);
         const cleared = yield* readQuitResumeRecord(path);
-        // Clearing twice is fine (force remove).
         yield* clearQuitResumeRecord(path);
         const fs = yield* FileSystem.FileSystem;
         yield* fs.writeFileString(path, "{ not json");
@@ -591,7 +578,6 @@ describe("quit resume record file", () => {
         const path = config.quitResumeStatePath;
         const claimPath = `${path}.claimed`;
         yield* persistQuitResumeRecord({ path, record });
-        // Simulate the previous process dying immediately after the atomic rename.
         yield* fs.rename(path, claimPath);
 
         const unavailable = yield* claimQuitResumeRecord(path).pipe(
@@ -627,7 +613,6 @@ describe("quit resume record file", () => {
         const afterClaim = yield* readQuitResumeRecord(path);
         const pendingAfterCrash = yield* readPendingQuitResumeRecord(path);
         const reclaimedAfterCrash = yield* claimQuitResumeRecord(path);
-        // A quit prepared while startup is still dispatching must keep its own record.
         yield* persistQuitResumeRecord({ path, record: second });
         const newerWhileClaimed = yield* readQuitResumeRecord(path);
         if (claimed.kind === "record" && claimed.claimPath !== undefined) {
@@ -755,7 +740,6 @@ describe("quit resume record file", () => {
       `quit-resume:${RECORD_ID}:a`,
       `quit-resume:${RECORD_ID}:b`,
     ]);
-    // Receipt identity includes the entire command, not just its ID.
     expect(result.retryAttempts).toEqual(result.firstAttempts);
     expect(
       result.retryAttempts.every(
@@ -818,7 +802,6 @@ describe("quit resume record file", () => {
           abandonAfter: Duration.millis(50),
         });
         const persisted = yield* readQuitResumeRecord(path);
-        // Still alive well after the abandon delay → the quit was cancelled.
         const abandoned = yield* Effect.sleep(Duration.millis(400)).pipe(
           Effect.andThen(readQuitResumeRecord(path)),
         );
@@ -871,7 +854,6 @@ describe("quit resume record file", () => {
           });
           yield* Deferred.await(interruptStarted);
           const persisted = yield* readQuitResumeRecord(config.quitResumeStatePath);
-          // The acknowledgement and durable record must exist while dispatch is still blocked.
           const interruptPending = !(yield* Deferred.isDone(interruptFinished));
           yield* Deferred.succeed(releaseInterrupt, undefined);
           yield* Deferred.await(interruptFinished);

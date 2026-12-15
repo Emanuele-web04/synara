@@ -22,7 +22,6 @@ const bootstrap = vi.hoisted(() => ({
   rotateSshCapability: vi.fn(),
 }));
 
-// `ssh -W` is replaced by a plain TCP stream to the ingress; everything above it is real.
 vi.mock("./sshTransport", async (original) => ({
   ...(await original<typeof import("./sshTransport")>()),
   sshControllerEnabled: () => true,
@@ -65,7 +64,6 @@ function sessions(): SessionCredentialServiceShape {
   } as unknown as SessionCredentialServiceShape;
 }
 
-/** Stands in for the host's own `/ws`: it echoes, so a bridged frame proves the full path. */
 async function localServer(): Promise<number> {
   const server = new WebSocketServer({ port: 0, host: "127.0.0.1" });
   server.on("connection", (socket) => socket.on("message", (data) => socket.send(data)));

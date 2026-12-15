@@ -27,8 +27,6 @@ describe("renderer bootstrap ordering", () => {
     expect(appImportIndex).toBeGreaterThan(pairingBootstrapIndex);
 
     expect(MAIN_SOURCE).not.toContain('import "./storageOriginMigration";');
-    // Boot warmup slices run before bootstrapExecutionContext() resolves, so they must stay
-    // free of execution-scoped stores and routing modules.
     for (const source of BOOT_WARMUP_SOURCES) {
       expect(source).not.toMatch(
         /["']\.\/(?:store|composerDraftStore|appSettings|router|main|lib\/hosts)/u,

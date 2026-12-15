@@ -45,8 +45,6 @@ const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
 const modKey = isMac ? "Meta" : "Control";
 const chord = (key: string) => `{${modKey}>}${key}{/${modKey}}`;
 
-// The app's own default bindings for the chords the canvas also uses (apps/server keybindings),
-// compiled by the same compiler the app resolves them with.
 const RULES: KeybindingRule[] = [
   { key: "mod+b", command: "sidebar.toggle", when: "!terminalFocus" },
   { key: "mod+i", command: "sidebar.importThread", when: "!terminalFocus" },
@@ -54,11 +52,6 @@ const RULES: KeybindingRule[] = [
 ];
 const KEYBINDINGS: ResolvedKeybindingRule[] = RULES.map((rule) => compileKeybindingRule(rule)!);
 
-/**
- * The app's global shortcut listener as `routes/_chat.tsx` installs it: on the window, in the
- * capture phase, so it sees every key before the canvas. A command it resolves is run and the
- * key is stopped there.
- */
 const fired: string[] = [];
 function appShortcuts(event: KeyboardEvent) {
   if (matchesFixedShortcut(event, "navigation.back", "MacIntel")) {
@@ -159,7 +152,6 @@ describe("canvas keys against the app's global shortcuts", () => {
       await userEvent.keyboard(chord("d"));
       await vi.waitFor(() => expect(native.canvas.editLayers).toHaveBeenCalledTimes(3));
       expect(fired).toEqual([]);
-      // ⌘[ (one step back) is the desktop app's Back elsewhere; the canvas keeps it here.
       if (isMac) {
         await userEvent.keyboard(chord("[["));
         expect(fired).toEqual([]);

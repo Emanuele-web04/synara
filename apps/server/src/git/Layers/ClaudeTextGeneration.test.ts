@@ -1,8 +1,3 @@
-// FILE: ClaudeTextGeneration.test.ts
-// Purpose: Verifies Claude CLI text-generation behavior not covered by provider routing tests.
-// Layer: Server git text-generation tests
-// Exports: Vitest specs for ClaudeTextGenerationServiceLive
-
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, it, assert } from "@effect/vitest";
 import { Effect, Fiber, FileSystem, Layer, Sink, Stream } from "effect";
@@ -59,8 +54,6 @@ function mockSpawnerLayer(
     code: number;
   },
 ) {
-  // These fixtures inspect logical CLI arguments, not the scheduling launcher.
-  // The real priority-enabled launch is covered by effectProcessRuntime.test.ts.
   return Layer.mergeAll(
     ServerSettingsService.layerTest({ lowerProviderProcessPriority: false }),
     Layer.succeed(
@@ -416,8 +409,6 @@ describe("ClaudeTextGenerationServiceLive", () => {
 
       assert.strictEqual(generated.title, "Provider instances");
       assert.notStrictEqual(isolatedCwd, "");
-      // The request-local directory is scoped to the child process and removed
-      // before generation returns.
       assert.strictEqual(existsSync(isolatedCwd), false);
     }).pipe(
       Effect.provide(ClaudeTextGenerationServiceLive),
@@ -728,14 +719,11 @@ describe("Claude text generation identity", () => {
       assert.strictEqual(launch.env?.CLAUDE_CODE_ENTRYPOINT, "synara");
       assert.match(launch.env?.CLAUDE_AGENT_SDK_CLIENT_APP ?? "", /^synara\//);
       assert.isUndefined(launch.env?.SYNARA_CLAUDE_CHAT_IDENTITY);
-      // A supplied name skips Claude Code's own session-naming request.
       assert.strictEqual(launch.args[launch.args.indexOf("--name") + 1], "Synara text generation");
-      // Background memory consolidation stays off, as under the SDK entrypoint.
       assert.strictEqual(
         launch.args[launch.args.indexOf("--settings") + 1],
         '{"autoDreamEnabled":false}',
       );
-      // The profile check walks the isolated workspace, never the repository.
       const [context, email] =
         vi.mocked(claudeUsage.hasNativeClaudeChatProfile).mock.calls[0] ?? [];
       assert.strictEqual(context?.workingDirectory, launch.cwd);

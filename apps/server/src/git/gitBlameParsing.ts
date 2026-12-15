@@ -1,6 +1,5 @@
 import type { GitBlameLineResult } from "@synara/contracts";
 
-// Object IDs are 40 hex characters for SHA-1 repositories and 64 for SHA-256.
 const BLAME_HEADER_PATTERN = /^([0-9a-f]{40,64}) \d+ \d+(?: \d+)?$/;
 const UNCOMMITTED_SHA_PATTERN = /^0{40,64}$/;
 const SHORT_SHA_LENGTH = 7;

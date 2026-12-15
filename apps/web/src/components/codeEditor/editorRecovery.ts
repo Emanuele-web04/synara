@@ -2,9 +2,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { flushWorkspaceEditors, hasUnsavedWorkspaceEditors } from "~/lib/workspaceEditorSession";
 import { t } from "~/i18n";
 
-/** Failed native module imports are cached for the lifetime of the document.
- * A fresh document retries the whole graph, including failed dependencies.
- * Never unload a native editor draft that could not be saved. */
+/** Failed native module imports are cached per document, so reload retries them; never unload an unsaved draft. */
 export async function reloadEditorAfterSave(
   client: QueryClient,
   reload: () => void = () => window.location.reload(),

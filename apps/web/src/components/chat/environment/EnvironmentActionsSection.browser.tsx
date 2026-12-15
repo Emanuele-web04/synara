@@ -1,9 +1,3 @@
-// FILE: EnvironmentActionsSection.browser.tsx
-// Purpose: Browser regressions for the Environment panel's Actions section — the surface
-//          that now owns creating the first project action after the top bar slot became
-//          the New thread button.
-// Layer: Browser UI test
-
 import "../../../index.css";
 
 import { type ProjectScript, type ResolvedKeybindingsConfig } from "@synara/contracts";

@@ -1,7 +1,3 @@
-// FILE: terminalRuntimeAppearance.ts
-// Purpose: Resolve terminal theme, font, and system-message styling from app chrome tokens.
-// Layer: Terminal runtime infrastructure
-
 import { Terminal, type ITheme } from "@xterm/xterm";
 
 const FALLBACK_MONO_FONT_FAMILY =
@@ -9,8 +5,7 @@ const FALLBACK_MONO_FONT_FAMILY =
 const FALLBACK_TERMINAL_FONT_SIZE_PX = 12;
 const TERMINAL_FONT_WEIGHT = 300;
 const TERMINAL_BOLD_FONT_WEIGHT = 500;
-// WCAG AA. TUIs such as Claude Code default to truecolor palettes tuned for dark backgrounds,
-// which bypass the ANSI theme and fade into a light terminal unless xterm raises their contrast.
+// WCAG AA; truecolor TUI palettes tuned for dark backgrounds bypass the ANSI theme and fade on light unless xterm raises contrast.
 const LIGHT_TERMINAL_MINIMUM_CONTRAST_RATIO = 4.5;
 
 const DARK_TERMINAL_THEME_FALLBACK = {
@@ -128,7 +123,6 @@ export function getTerminalBoldFontWeight(): number {
   return TERMINAL_BOLD_FONT_WEIGHT;
 }
 
-// 1 leaves colors untouched; the dark theme keeps its palette as designed.
 export function getTerminalMinimumContrastRatio(): number {
   if (typeof document === "undefined" || document.documentElement.classList.contains("dark")) {
     return 1;
@@ -244,8 +238,6 @@ function resolveTerminalCssColor(
     return fallback;
   }
 
-  // Fast path: read the custom property straight from the single root computed
-  // style snapshot and normalize hex/rgb(a) without DOM probes or canvas readbacks.
   const directValue = varNames ? resolveCssVarChain(rootStyle ?? null, varNames) : null;
   const directLegacyColor = directValue ? normalizeSimpleLegacyColor(directValue) : null;
   if (directLegacyColor) {
@@ -270,15 +262,11 @@ function resolveTerminalCssColor(
   return rememberNormalizedColor(cacheKey, toLegacyXtermColor(resolvedColor, fallback));
 }
 
-// A see-through terminal background (whole-window glass) needs xterm's `allowTransparency`.
 export function isTerminalBackgroundTranslucent(theme: ITheme): boolean {
   return theme.background?.startsWith("rgba(") ?? false;
 }
 
-// The terminal's background color: `--app-terminal-surface: transparent` (whole-window glass,
-// index.css) clears it. The cleared color keeps the theme's RGB at zero alpha rather than
-// becoming transparent black: xterm paints reverse-video text in the opaque form of the theme
-// background, which would otherwise be black on any theme.
+// The cleared background keeps the theme RGB at zero alpha, since xterm paints reverse-video text in the opaque background color.
 function resolveTerminalBackground(
   fallback: string,
   rootStyle: CSSStyleDeclaration | null,
@@ -358,9 +346,7 @@ export function terminalThemeFromApp(): ITheme {
   if (cachedThemeResult && cachedThemeResult.key === cacheKey) {
     return cachedThemeResult.theme;
   }
-  // Complex color resolution depends on the whole custom-property environment
-  // (for example color-mix over --color-text-accent), not just the literal probe
-  // input. Do not let those results survive a theme signature change.
+  // Complex color resolution (e.g. color-mix over --color-text-accent) depends on the whole environment, so clear the cache on theme change.
   normalizedColorCache.clear();
 
   const fallbackTheme = isDark ? DARK_TERMINAL_THEME_FALLBACK : LIGHT_TERMINAL_THEME_FALLBACK;

@@ -1,7 +1,3 @@
-// FILE: src/debounce.ts
-// Purpose: Tiny debouncer for the filter search box — commits once the user
-// pauses typing, and cancels on unmount or the next keystroke.
-
 export interface Debounced<T> {
   (value: T): void;
   cancel: () => void;

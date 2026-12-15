@@ -56,8 +56,6 @@ export function registerArtifactRoutes(
     if (!validPublicId(id)) return c.notFound();
     if (!deps.initializeBilling) return c.notFound();
     await deps.initializeBilling();
-    // Read the live grant and the publication in a single database snapshot.
-    // The viewer never calls Polar or authorizes using a cached object.
     const [site] = await db
       .select({
         id: sites.id,
@@ -94,7 +92,6 @@ export function registerArtifactRoutes(
         return c.json({ title, objectKey, ...(site.html === null ? {} : { html: site.html }) });
       }
     }
-    // Older viewers and self-hosted links retain their original contract.
     let html = site.html;
     if (html === null && objectKey && deps.storage) {
       html = await readArtifactObject(deps.storage, site.id, objectKey).catch(() => null);
@@ -134,8 +131,6 @@ export function registerArtifactRoutes(
     if (denied) return denied;
     const { html, title, revision, expectedPublicationUrl } = snapshot;
     return db.transaction(async (tx) => {
-      // Serialize with the account erasure fence and concurrent creates. Recheck
-      // after the external billing round-trip, without holding a lock across it.
       await tx.execute(
         sql`SELECT pg_advisory_xact_lock(hashtextextended(${`billing:${userId}`}, 0))`,
       );
@@ -154,7 +149,6 @@ export function registerArtifactRoutes(
         return stalePublication();
 
       if (existing) {
-        // A DELETE after the check must win over an in-flight update.
         const [updated] = await tx
           .update(sites)
           .set({ html, title, revision, objectKey: null, storageAttemptAt: null })

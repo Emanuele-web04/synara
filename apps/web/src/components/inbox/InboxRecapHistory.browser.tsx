@@ -128,7 +128,6 @@ it("blocks manual saving from a remote frame, leaving private history accessible
   fixture.save.mockReset();
   fixture.enrollment.mockReset();
   fixture.list.mockReset().mockResolvedValue({ recaps: [], nextCursor: null });
-  // A recap exists, so remote execution (not missing data) must disable the action.
   const slot = {
     from: "2026-09-30T19:00:00.000Z",
     to: "2026-10-01T19:00:00.000Z",

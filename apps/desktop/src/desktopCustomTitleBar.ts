@@ -1,9 +1,3 @@
-// FILE: desktopCustomTitleBar.ts
-// Purpose: Persist the Windows/Linux custom title bar and rounded window corner
-//          preferences for Electron boot.
-// Layer: Desktop main process
-// Depends on: filesystem; preference must be readable before BrowserWindow creation.
-
 import * as FS from "node:fs";
 import * as Path from "node:path";
 
@@ -17,7 +11,6 @@ import {
 export interface PersistedCustomTitleBarPreference {
   readonly version: 1;
   readonly enabled: boolean;
-  /** Absent in files written before the rounded corners toggle existed. */
   readonly roundedCorners?: boolean;
 }
 
@@ -49,10 +42,6 @@ function readPersistedPreference(filePath: string): PersistedCustomTitleBarPrefe
   }
 }
 
-/**
- * Both preferences from one read, so they always come from the same file version.
- * Frameless windows keep Electron's rounded corners unless the user turned them off.
- */
 export function readCustomTitleBarSettings(filePath: string): {
   readonly enabled: boolean | null;
   readonly roundedCorners: boolean;
@@ -95,8 +84,6 @@ export function resolveDesktopCustomTitleBarState(input: {
     ? (input.preference ?? defaultCustomTitleBarPreference(input.platform))
     : false;
   const active = supported ? input.active : false;
-  // Corner rounding only exists on frameless windows, so it only forces a restart
-  // when the window stays frameless across the relaunch.
   const cornersPending =
     preference && active && input.roundedCornersPreference !== input.roundedCornersActive;
   return {
@@ -106,7 +93,6 @@ export function resolveDesktopCustomTitleBarState(input: {
     roundedCornersPreference: input.roundedCornersPreference,
     roundedCornersActive: input.roundedCornersActive,
     restartRequired: supported && (preference !== active || cornersPending),
-    // Only the frameless window draws its own caption buttons.
     windowButtonLayout: active ? (input.windowButtonLayout ?? null) : null,
   };
 }

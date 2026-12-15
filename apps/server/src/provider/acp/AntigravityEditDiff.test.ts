@@ -121,7 +121,6 @@ describe("withAntigravityEditDiff", () => {
         rawInput: {
           _toolName: "edit_file",
           Path: PATH,
-          // Listed out of file order on purpose.
           Edits: [
             { Target: "70\n", Replacement: "70 changed\n" },
             { Target: "line 10\n", Replacement: "line 10 a\nline 10 b\n" },
@@ -133,7 +132,6 @@ describe("withAntigravityEditDiff", () => {
     );
     const patch = String(result.data.unifiedDiff);
     expect(patch.match(/^@@ .* @@$/gmu)).toEqual(["@@ -7,7 +7,8 @@", "@@ -67,7 +68,7 @@"]);
-    // A mid-line target still renders the whole line on both sides.
     expect(patch).toContain("-line 70\n+line 70 changed\n");
   });
 
@@ -160,7 +158,6 @@ describe("withAntigravityEditDiff", () => {
       "+bar();",
     ]);
 
-    // Snippet-only: the replacement is found once, so the hunk lands on line 4.
     const snippet = editDiff(editCall({ status: "completed", rawInput }), diskWith(after));
     expect(snippet.data.unifiedDiff).toBe(whole.data.unifiedDiff);
   });
@@ -247,7 +244,6 @@ describe("withAntigravityEditDiff", () => {
       Target: "line 300\n",
       Replacement: "line 300 changed\n",
     };
-    // The texts arrived cut to a prefix, and the snippet is not on disk any more.
     const truncated = editDiff(
       editCall({
         status: "completed",
@@ -364,7 +360,6 @@ describe("readAntigravityEditedFile", () => {
   });
 
   afterAll(() => {
-    // Only the directories mkdtemp created above, never a fallback path.
     for (const created of [dir, outside]) {
       if (created?.startsWith(prefix)) rmSync(created, { recursive: true, force: true });
     }

@@ -1,5 +1,3 @@
-// Native owner-boundary regression: no simulator or private framework is loaded.
-// Compile with HIDBridge.m + DTUHIDTransport.m and Foundation/CoreGraphics.
 #import <Foundation/Foundation.h>
 #import "../Sources/HIDBridge.h"
 

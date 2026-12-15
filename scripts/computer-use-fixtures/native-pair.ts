@@ -1,4 +1,3 @@
-// Run one randomized pair on the same fixture. The critic receives blind.json only.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash, randomInt } from "node:crypto";
@@ -60,7 +59,6 @@ const runFixture = (action: string) =>
   );
 const save = (file: string, object: unknown) =>
   writeFile(file, JSON.stringify(object, null, 2) + "\n", { flag: "wx", mode: 0o600 });
-// Bundle IDs, tool names, provider issue text and file paths can identify the arm.
 const publicState = (s: Record<string, unknown>) => {
   const { fixtureId: _fixture, pid: _pid, sampleId: _sample, windowId: _window, ...state } = s;
   return state;
@@ -171,7 +169,6 @@ try {
         ...blindNativeTrace(trace, adapterElapsedMs),
         ...observedNativeToolCalls(trace, system),
       };
-      // Preserve completed arms if the other one cannot start.
       await save(join(dir, "judging.json"), packets[label]);
     } finally {
       runFixture("stop");

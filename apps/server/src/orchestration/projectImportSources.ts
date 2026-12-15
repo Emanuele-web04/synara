@@ -1,9 +1,3 @@
-// FILE: projectImportSources.ts
-// Purpose: Resolve every Codex/Claude account (provider instance) into the local
-//          storage project import scans, using the same account environment the
-//          runtime launches that account with.
-// Layer: Server orchestration (project import)
-
 import { homedir } from "node:os";
 import nodePath from "node:path";
 
@@ -35,30 +29,17 @@ export interface ProjectImportSource {
   readonly isDefault: boolean;
   /** Disabled non-default accounts are listed but never scanned or imported from. */
   readonly enabled: boolean;
-  /** Display name of a non-default account. */
   readonly accountLabel?: string;
-  /** Display name of every account, default included. */
   readonly displayName: string;
-  /** Settings-derived launch options for this account. */
   readonly providerOptions: ProviderStartOptions | undefined;
-  /** Codex account home override; history lives in this (base) home. */
   readonly codexHomePath?: string;
-  /** Environment the account's Codex/Claude runtime is launched with. */
   readonly environment: NodeJS.ProcessEnv;
-  /**
-   * Claude accounts whose config dir differs from the server process's own must
-   * be read through a child process: the SDK only reads process.env.
-   */
+  /** Claude accounts with a different config dir must be read through a child process because the SDK only reads process.env. */
   readonly claudeEnvironment?: NodeJS.ProcessEnv;
   readonly claudeConfigDir?: string;
 }
 
-/**
- * Default accounts first, so a store shared by several accounts is attributed to
- * the default. Every account is returned; `enabled` tells callers which ones may
- * be scanned. A disabled default stays usable for listing (import refuses it
- * with a clear error).
- */
+/** Default accounts come first so a shared store is attributed to the default; a disabled default stays listable but import refuses it. */
 export function resolveProjectImportSources(
   settings: ServerSettings,
   providers: ReadonlyArray<ProjectImportProvider>,
@@ -77,7 +58,6 @@ export function resolveProjectImportSources(
   return instances.map(projectImportSourceFor(paths));
 }
 
-/** Accounts whose store may be read: every enabled account and each default. */
 export function isScannableProjectImportSource(source: ProjectImportSource): boolean {
   return source.enabled || source.isDefault;
 }
@@ -126,18 +106,12 @@ function projectImportSourceFor(paths: {
   };
 }
 
-/** An account and the canonical store it reads; null when that could not be resolved. */
 export interface ProjectImportAccountStore {
   readonly source: ProjectImportSource;
   readonly home: string | null;
 }
 
-/**
- * The accounts a copy of a conversation found in `sourceInstanceId` can continue
- * with, that account first. Claude Code: every other enabled Claude Code account,
- * because the copy can move into its store. Codex: only enabled accounts reading
- * the same store, because a Codex copy cannot leave the store it was forked in.
- */
+/** A Claude copy can move into any other enabled Claude account's store; a Codex copy cannot leave the store it was forked in. */
 export function projectImportDestinations(
   stores: ReadonlyArray<ProjectImportAccountStore>,
   sourceInstanceId: string,
@@ -161,7 +135,6 @@ export function projectImportDestinations(
   ];
 }
 
-/** Every account with its store, resolved concurrently; an unreadable store is null. */
 export function resolveProjectImportAccountStores(
   sources: ReadonlyArray<ProjectImportSource>,
 ): Promise<ReadonlyArray<ProjectImportAccountStore>> {
@@ -173,7 +146,6 @@ export function resolveProjectImportAccountStores(
   );
 }
 
-/** The storage identity a source was discovered from; import revalidates it. */
 export function resolveProjectImportSourceHome(source: ProjectImportSource): Promise<string> {
   return source.provider === "codex"
     ? resolveCodexProjectImportHome({
@@ -183,7 +155,6 @@ export function resolveProjectImportSourceHome(source: ProjectImportSource): Pro
     : canonicalImportPath(source.claudeConfigDir ?? ambientClaudeConfigDir());
 }
 
-/** A store path in display form, with the user's home directory shown as `~`. */
 export function displayProjectImportPath(value: string, homeDir: string = homedir()): string {
   if (!homeDir || !isWorkspaceRootWithin(value, homeDir, { platform: process.platform })) {
     return value;

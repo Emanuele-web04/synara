@@ -1,6 +1,5 @@
 import { compareVersions } from "~/whatsNew/logic";
 
-// A public, operator-controlled file. No account credentials or app data are sent.
 export const ANNOUNCEMENT_FEED_URL =
   "https://raw.githubusercontent.com/Emanuele-web04/synara/main/announcements/desktop.json";
 const MAX_FEED_BYTES = 16_384;
@@ -94,7 +93,6 @@ export function selectRemoteAnnouncement(
     input.announcements.length > MAX_NOTICES
   )
     return null;
-  // Prerelease identifiers select a channel; version bounds compare the numeric base.
   const baseVersion = version.split("-")[0] ?? "";
   if (!VERSION.test(baseVersion)) return null;
   for (const candidate of input.announcements) {

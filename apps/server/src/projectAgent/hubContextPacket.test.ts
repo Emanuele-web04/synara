@@ -62,8 +62,6 @@ describe("hub context packet", () => {
     const worker = hubContextPacketRoleIntro("worker");
     expect(worker).toContain("You do not route hub work");
     expect(worker).toContain("cannot create threads or send messages to other threads");
-    // Only claims the server enforces: thread creation and cross-thread
-    // messages are refused, hub automations are a role rule.
     expect(worker).toContain("the server rejects those calls");
     expect(worker).toContain("hub automations belong to the coordinator");
   });

@@ -1,9 +1,3 @@
-// FILE: providerModelDiscoveryCache.test.ts
-// Purpose: Locks the shared model discovery cache semantics: fresh hits,
-//          stale-while-revalidate, single-flight, project isolation, failure
-//          replay, the timeout ceiling, and detachment from caller interrupts.
-// Layer: Server provider tests
-
 import type { ProviderListModelsResult } from "@synara/contracts";
 import { Deferred, Effect, Exit, Fiber } from "effect";
 import { describe, expect, it } from "vitest";
@@ -100,9 +94,6 @@ describe("makeProviderModelDiscoveryCache", () => {
 
     expect(stale.models).toEqual(CATALOG.models);
     expect(stale.cached).toBe(true);
-    // The stale read must finish while discovery is still blocked. Wait for
-    // its detached start, then join completion rather than assuming a timer
-    // tick has also committed the refreshed catalog on a busy runner.
     await expect.poll(() => calls).toBe(2);
     Deferred.doneUnsafe(refreshGate, Effect.void);
     await Effect.runPromise(cache.lookup(KEY, discover, "if-stale"));
@@ -165,7 +156,6 @@ describe("makeProviderModelDiscoveryCache", () => {
         concurrency: "unbounded",
       }),
     );
-    // Detached discovery may start after the next timer tick on a busy runner.
     await expect.poll(() => calls).toBe(1);
     expect((await Effect.runPromise(cache.lookup(KEY, discover))).models).toEqual(CATALOG.models);
     Deferred.doneUnsafe(gate, Effect.void);
@@ -260,7 +250,6 @@ describe("makeProviderModelDiscoveryCache", () => {
       return calls === 1 ? CATALOG : renamed;
     });
 
-    // Same key, same fingerprint: the fresh window still serves the cache.
     await Effect.runPromise(cache.lookup({ ...KEY, configFingerprint: "config-v1" }, discover));
     const cachedRead = await Effect.runPromise(
       cache.lookup({ ...KEY, configFingerprint: "config-v1" }, discover),
@@ -268,7 +257,6 @@ describe("makeProviderModelDiscoveryCache", () => {
     expect(cachedRead.cached).toBe(true);
     expect(calls).toBe(1);
 
-    // The config file changed, so a new fingerprint must miss and rediscover.
     const refreshed = await Effect.runPromise(
       cache.lookup({ ...KEY, configFingerprint: "config-v2" }, discover),
     );
@@ -444,7 +432,6 @@ describe("makeProviderModelDiscoveryCache", () => {
     await Effect.runPromise(cache.lookup(KEY, discover));
     clock.advance(5_000);
     await Effect.runPromise(cache.lookup(KEY, discover));
-    // A timer turn does not prove detached revalidation has finished.
     await expect.poll(() => cache.size()).toBe(0);
     const results = await Effect.runPromise(
       Effect.all([cache.lookup(KEY, discover), cache.lookup(KEY, discover)], {
@@ -550,7 +537,6 @@ describe("makeProviderModelDiscoveryCache", () => {
       onCatalogsChanged: (entries) => snapshots.push(entries),
     });
 
-    // Dead entries are dropped at hydration and the file is rewritten empty.
     expect(snapshots).toEqual([[]]);
     let calls = 0;
     const discover = Effect.sync(() => {
@@ -586,7 +572,6 @@ describe("makeProviderModelDiscoveryCache", () => {
       },
     ]);
 
-    // An authoritative empty result removes the stored catalog and emits.
     clock.advance(60 * 60_000);
     const empty = Effect.succeed({ ...CATALOG, models: [] });
     await Effect.runPromise(cache.lookup(KEY, empty));
@@ -595,8 +580,6 @@ describe("makeProviderModelDiscoveryCache", () => {
     expect(cache.size()).toBe(0);
     expect(snapshots.at(-1)).toEqual([]);
 
-    // The empty result replays as a short-lived failure entry; wait it out,
-    // re-store, then clear() emits the emptied snapshot.
     clock.advance(31_000);
     await Effect.runPromise(cache.lookup(KEY, discover));
     await flush();

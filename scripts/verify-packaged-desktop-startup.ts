@@ -1,7 +1,4 @@
 #!/usr/bin/env node
-// FILE: verify-packaged-desktop-startup.ts
-// Purpose: Launches a packaged desktop payload from an isolated temporary tree before upload.
-// Layer: Release verification script
 
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import {
@@ -260,7 +257,6 @@ export async function verifyPackagedRuntimeDependencies(
     "apps/server/dist/runtimeDependencySmoke.mjs",
   );
   const env: NodeJS.ProcessEnv = { ...isolatedEnvironment, ELECTRON_RUN_AS_NODE: "1" };
-  // A workspace loader or NODE_PATH could conceal a missing packaged dependency.
   delete env.NODE_OPTIONS;
   delete env.NODE_PATH;
   const result = spawnSync(runtime.executable, [entry], {
@@ -282,8 +278,6 @@ export async function verifyPackagedRuntimeDependencies(
   await verifyPackagedCloudflared(runtime, isolatedEnvironment, timeoutMs);
 }
 
-// The fresh app has no account, so its ordinary startup does not exercise the connector.
-// Use the final payload's helper with no credentials or clients, then prove tree teardown.
 async function verifyPackagedCloudflared(
   runtime: PackagedRuntime,
   isolatedEnvironment: NodeJS.ProcessEnv,
@@ -296,7 +290,6 @@ async function verifyPackagedCloudflared(
   );
   if (!existsSync(binary)) throw new Error("Packaged Cloudflare connector is missing.");
   const directory = mkdtempSync(join(tmpdir(), "synara-connector-smoke-"));
-  // Never forward provider, account, signing or Cloudflare credentials/configuration.
   const env = Object.fromEntries(
     ["PATH", "SystemRoot", "TMPDIR", "TMP", "TEMP"].flatMap((name) =>
       isolatedEnvironment[name] === undefined ? [] : [[name, isolatedEnvironment[name]]],
@@ -383,7 +376,6 @@ export function createPackagedDesktopSmokeEnvironment(
     ELECTRON_ENABLE_LOGGING: "1",
   };
   delete env.SYNARA_AUTH_TOKEN;
-  // Qualify the installer's account default, not the release operator's override.
   delete env.SYNARA_ACCOUNT_URL;
   delete env.ELECTRON_RUN_AS_NODE;
   for (const path of [
@@ -431,7 +423,6 @@ function waitForExit(child: ChildProcess, timeoutMs: number): Promise<boolean> {
 async function terminateProcessTree(child: ChildProcess): Promise<void> {
   if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
   if (process.platform === "win32") {
-    // Bounded: a taskkill that cannot finish must not hold the smoke open.
     spawnSync("taskkill", ["/pid", String(child.pid), "/t", "/f"], {
       stdio: "ignore",
       windowsHide: true,
@@ -511,7 +502,6 @@ export async function verifyPackagedDesktopStartup(
     const launch = prepareLaunch(options, extractionRoot);
     const env = createPackagedDesktopSmokeEnvironment(join(temporaryRoot, "state"), options);
     await verifyPackagedRuntimeDependencies(launch.runtime, env, options.timeoutMs);
-    // Isolated release flavors never use Stable's data home.
     const appHome =
       options.executableName === "synara-remote" ? env.SYNARA_REMOTE_HOME! : env.SYNARA_HOME!;
     logDirectory = join(appHome, "userdata", "logs");

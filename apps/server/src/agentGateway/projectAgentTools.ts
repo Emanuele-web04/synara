@@ -39,9 +39,6 @@ export function makeProjectAgentTools(
       .resolvePrincipalForThread(ThreadId.makeUnsafe(threadId))
       .pipe(Effect.mapError((error) => new ToolInputError(error.message)));
 
-  // Tool args are untrusted agent input — decode them through the same
-  // contract schemas the service enforces for its own callers so limits like
-  // note/title/path length apply to tool calls too.
   const decodeInput = <S extends Schema.Top & { readonly DecodingServices: never }>(
     schema: S,
     args: unknown,

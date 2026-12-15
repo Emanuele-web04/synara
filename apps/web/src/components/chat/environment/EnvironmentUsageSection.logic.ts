@@ -1,6 +1,3 @@
-// FILE: EnvironmentUsageSection.logic.ts
-// Purpose: Pure compact-summary decisions for provider rows in the Environment panel.
-
 import { t } from "~/i18n";
 import { rateLimitWindowDisplayLabel } from "~/lib/rateLimits";
 import type { ServerProviderUsageSnapshot } from "@synara/contracts";
@@ -33,7 +30,6 @@ export function resolveEnvironmentProviderUsageSummary(
   input: {
     readonly providerName: string;
     readonly rows: ReadonlyArray<ProviderUsageDisplayRow>;
-    /** Live batch snapshot when available; the row renders without one (local/thread fallbacks). */
     readonly snapshot: ServerProviderUsageSnapshot | undefined;
     readonly hasUsageLines: boolean;
   },

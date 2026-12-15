@@ -1,10 +1,3 @@
-// FILE: data/changelog.ts
-// Purpose: Curated Synara release notes powering the public /changelog page.
-// Layer: static data (server-importable). Mirrors the in-app "What's new"
-//        changelog from the Synara desktop app, newest release first.
-// Note: To add a release, prepend a new entry. `date` is rendered verbatim,
-//       so keep the format consistent (e.g. "Jun 4").
-
 import {
   archivedFeature,
   archivedRelease,
@@ -14,6 +7,7 @@ import {
 export type { ChangelogEntry, ChangelogFeature } from "@synara/shared/releaseHistory";
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
+  archivedRelease("2.3.0"),
   archivedRelease("2.2.0"),
   archivedRelease("2.1.0"),
   {

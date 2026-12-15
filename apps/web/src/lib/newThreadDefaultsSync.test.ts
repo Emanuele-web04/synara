@@ -46,7 +46,6 @@ describe("createNewThreadDefaultsSync", () => {
     respond = () => serverDefaults();
   });
 
-  // A server that stores each write over the copy it was last given.
   const serveFrom = (initial: NewThreadDefaults) => {
     let stored = initial;
     respond = (patch) => {
@@ -213,13 +212,11 @@ describe("createNewThreadDefaultsSync", () => {
     await vi.advanceTimersByTimeAsync(300);
     expect(writes).toEqual([{ runtimeMode: "auto" }, { runtimeMode: "approval-required" }]);
 
-    // The first write lands (its echo and its answer); the second still owns the field.
     sync.receive(serverDefaults({ runtimeMode: "auto" }));
     answers[0]?.(serverDefaults({ runtimeMode: "auto" }));
     await vi.advanceTimersByTimeAsync(0);
     expect(useComposerDraftStore.getState().stickyRuntimeMode).toBe("approval-required");
 
-    // An answer without defaults (an older server) changes nothing.
     answers[1]?.(undefined);
     await vi.advanceTimersByTimeAsync(0);
     expect(useComposerDraftStore.getState().stickyRuntimeMode).toBe("auto");

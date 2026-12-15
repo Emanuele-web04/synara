@@ -1,12 +1,3 @@
-// FILE: InboxChat.tsx
-// Purpose: The Inbox chat (Beta, /inbox/chat): feeds InboxChatView with this computer's and every
-//          connected computer's recaps (one message per finished turn), this computer's chats
-//          that wait on the user (pinned) and that are still working (typing rows), and opens a
-//          chat where it lives (a mate's on the Mates page, another computer's on that computer).
-//          While the page is in front of the user its messages count as read.
-// Layer: Inbox UI (route component for /inbox/chat)
-// Exports: default InboxChat
-
 import type { ThreadId } from "@synara/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -49,7 +40,6 @@ import {
   type InboxWaitingView,
 } from "./InboxChatView";
 
-/** While the page is in front of the user, every computer's messages count as read. */
 function useReadWhileOpen(
   localUnread: number,
   remote: readonly { readonly session: WorkspaceSession; readonly unreadCount: number }[],
@@ -79,7 +69,6 @@ function useReadWhileOpen(
   }, [localUnread, remoteUnread]);
 }
 
-/** A chat a row is about: where it lives and what the row shows of it. */
 interface ChatRef {
   readonly hostKey: string | null;
   readonly threadId: ThreadId;
@@ -98,7 +87,6 @@ export default function InboxChat() {
   const nowMs = useNowMs(true, 15_000);
   useChatRecapsLiveSync();
   const status = useChatRecapsStore((store) => store.status);
-  // A Stable host that asks for Synara Alto has no Inbox chat: the Inbox page instead.
   useEffect(() => {
     if (status === "subscription_required" || status === "sign_in_required")
       void navigate({ to: "/inbox", replace: true });
@@ -111,7 +99,6 @@ export default function InboxChat() {
   const mates = useMatesStore((store) => store.data.mates);
   const [replyKey, setReplyKey] = useState<string | null>(null);
 
-  // This computer's live chats: the same lists and rules as the Inbox page's.
   const dismissed = useDismissedThreadStatusKeys();
   const { visibleNonGroupThreads } = useActivityThreads({
     hideAutomationRunThreads: !settings.showAutomationRunThreads,
@@ -159,7 +146,6 @@ export default function InboxChat() {
         face: mate
           ? { kind: "mate", mate }
           : { kind: "provider", provider: thread ? resolveThreadDisplayProvider(thread) : null },
-        // A mate's chat opens where it lives, on the Mates page.
         open: () =>
           mate ? openMate(mate) : void navigate({ to: "/$threadId", params: { threadId } }),
         reply: (text) => replyToChat(threadId, text),
@@ -204,7 +190,6 @@ export default function InboxChat() {
       recap: row.recap.recap,
       at: row.recap.createdAt,
       unread: row.recap.readAt === null,
-      // A recap from a computer on an older build has neither.
       filesChanged: row.recap.filesChanged ?? null,
       durationMs: row.recap.durationMs ?? null,
     };

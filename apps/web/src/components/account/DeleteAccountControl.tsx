@@ -1,5 +1,3 @@
-// Account erasure entry point for Settings. Reuses the shared alert dialog and
-// fenced account mutation; local workspace history is never deleted here.
 import { useState } from "react";
 import { useAccount } from "~/hooks/useAccount";
 import { Button } from "~/components/ui/button";
@@ -16,7 +14,6 @@ import {
   AlertDialogTitle,
 } from "~/components/ui/alert-dialog";
 
-/** The Delete account row of Settings › Profile › Synara account, with its confirmation. */
 export function DeleteAccountControl() {
   const { t } = useTranslation();
   const account = useAccount();

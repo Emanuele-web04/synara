@@ -28,7 +28,6 @@ function start(executable: string, ready: (value: boolean) => void = () => {}) {
 }
 
 it("reports a connector that exits on its own", async () => {
-  // The runtime rejects the connector arguments and exits at once.
   const connector = start(process.execPath);
   try {
     await vi.waitFor(
@@ -40,12 +39,10 @@ it("reports a connector that exits on its own", async () => {
   }
 });
 
-// The fixture relies on an executable shebang.
 it.skipIf(process.platform === "win32")("does not report a connector this host stops", async () => {
   const executable = join(home, "connector.sh");
   await fsp.writeFile(executable, "#!/bin/sh\nsleep 30\n", { mode: 0o755 });
   let probes = 0;
-  // The first readiness update precedes the spawn; later ones follow a probe of the child.
   const connector = start(executable, () => probes++);
   await vi.waitFor(() => expect(probes).toBeGreaterThanOrEqual(2), {
     timeout: 10_000,

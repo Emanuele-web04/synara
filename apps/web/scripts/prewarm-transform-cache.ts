@@ -1,17 +1,3 @@
-// FILE: prewarm-transform-cache.ts
-// Purpose: Compiles the two slowest React Compiler modules into a browser
-//          lane's transform cache while the lane installs Chromium and starts
-//          Vite, so its tests reuse the entries instead of compiling them.
-// Layer: Web build config (CI). Node runs it; its compile child runs on Bun.
-//
-// Node computes each key with the Node version and NODE_ENV the lane's Vitest
-// process has, and holds the cache's claim on each entry, so a test process
-// reaching the module waits for it and takes the claim over if Node dies. Bun
-// compiles about twice as fast as Node. It first compiles a real component
-// that Node compiles too, and nothing Bun compiled is published unless the two
-// entries are byte-identical. Nothing here fails the lane: a module that is
-// not published is compiled by the tests as before.
-
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -30,17 +16,10 @@ import {
 
 const webRoot = path.resolve(import.meta.dirname, "..");
 
-// One cold compile on an M5 Pro with Node 26: ChatView.tsx 40 s, Sidebar.tsx
-// 10 s, every other module under a second. ChatView first: tests load it first.
 export const PREWARM_MODULES = ["src/components/ChatView.tsx", "src/components/Sidebar.tsx"];
 const CANARY_MODULE = "src/components/BranchToolbar.tsx";
 const CHILD_TIMEOUT_MS = 150_000;
 
-/**
- * The entry Vite's browser-test transform of `module` reads: Vitest sets
- * NODE_ENV=test, and the hook gets the client environment, moduleType "tsx",
- * the absolute path and the file's bytes.
- */
 export function prewarmEntryPath(directory: string, id: string, code: string): string {
   const env = { ...process.env, NODE_ENV: process.env.NODE_ENV ?? "test" };
   const salt = transformCacheSalt({ productionBuild: false, buildSourcemap: false, env });
@@ -48,7 +27,6 @@ export function prewarmEntryPath(directory: string, id: string, code: string): s
   return transformCacheEntryPath(directory, key);
 }
 
-/** The compiler plugin, driven exactly as parallel-transform.worker.mjs drives it. */
 export async function loadCompiler(): Promise<(id: string, code: string) => Promise<string>> {
   const { createReactCompilerPlugin } = await import("./react-compiler-plugin.mjs");
   const plugin = (await createReactCompilerPlugin()) as unknown as {
@@ -73,16 +51,11 @@ export async function loadCompiler(): Promise<(id: string, code: string) => Prom
   };
 }
 
-/**
- * A lane only pre-warms a module its restored cache holds an older compile of
- * (found by the source map), so a lane that never loads it does not pay for it.
- */
 async function loadedByThisLane(directory: string, ids: readonly string[]): Promise<Set<string>> {
   const names = await fs.promises.readdir(directory, { recursive: true }).catch(() => []);
   const found = new Set<string>();
   for (const name of names.filter((entry) => entry.endsWith(".json"))) {
     const file = path.join(directory, name);
-    // An entry embeds its module's source, and these modules are large.
     if ((await fs.promises.stat(file)).size < 100_000) continue;
     const entry = await fs.promises.readFile(file, "utf8");
     for (const id of ids) {
@@ -136,8 +109,7 @@ async function prewarm(directory: string): Promise<void> {
       [import.meta.filename, "--child"],
       {
         cwd: webRoot,
-        // JavaScriptCore sizes its heap from the machine's memory: ChatView.tsx
-        // peaked at 16 GB on a 48 GB Mac, and at 6.7 GB with this, no slower.
+        // JavaScriptCore sizes its heap from machine memory: ChatView.tsx peaked at 16 GB on a 48 GB Mac, 6.7 GB with this.
         env: { ...process.env, BUN_JSC_forceRAMSize: String(3 * 1024 ** 3) },
         stdio: ["pipe", "pipe", "inherit"],
       },
@@ -158,7 +130,6 @@ async function prewarm(directory: string): Promise<void> {
     expected.catch(() => undefined);
     log(`compiling ${claimed.map(({ module }) => module).join(", ")} with Bun`);
 
-    // One line per module, in order: its entry exactly as the child wrote it.
     let index = -1;
     for await (const line of createInterface({ input: child.stdout })) {
       if (index === -1) {
@@ -183,20 +154,17 @@ async function prewarm(directory: string): Promise<void> {
     const status = await exited;
     if (status !== "code 0" && !child.killed) log(`warning: the Bun child ended with ${status}.`);
   } finally {
-    // A test process waiting on an unpublished module compiles it itself.
     await Promise.all(claimed.map(({ claim }) => claim.release()));
     log(`done after ${elapsed()}`);
   }
 }
 
 async function child(): Promise<void> {
-  // stdout carries only entries.
   console.log = console.error;
   const modules = JSON.parse(await text(process.stdin)) as { id: string; code: string }[];
   const compile = await loadCompiler();
   for (const { id, code } of modules) {
     const entry = `${await compile(id, code)}\n`;
-    // Flush before the next compile blocks the event loop, so it is published now.
     await new Promise((resolve) => process.stdout.write(entry, resolve));
   }
 }
@@ -206,7 +174,6 @@ if (import.meta.main) {
     if (process.argv[2] === "--child") await child();
     else {
       const directory = process.env.SYNARA_WEB_TRANSFORM_CACHE_DIR?.trim();
-      // Babel resolves paths from the working directory, as in the lane's Vitest.
       process.chdir(webRoot);
       if (directory) await prewarm(path.resolve(webRoot, directory));
     }

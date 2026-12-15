@@ -1,6 +1,3 @@
-// Shared page chrome for every route this app serves (profile, not-found): the
-// full-width top nav with the Synara lockup and the hairline footer. Pure SSR.
-
 import type { ReactNode } from "react";
 import { SynaraLogo } from "@synara/profile-ui/logo";
 import { ThemeToggle } from "./ThemeToggle";
@@ -48,7 +45,6 @@ export function SiteFooter({ width = "max-w-[720px]" }: { width?: string }) {
   );
 }
 
-/** Nav + centered 720px column + footer — the frame both routes share. */
 export function PageShell({ children }: { children: ReactNode }) {
   return (
     <div className="flex min-h-dvh flex-col">

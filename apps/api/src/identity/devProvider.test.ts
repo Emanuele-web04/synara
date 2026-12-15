@@ -28,8 +28,6 @@ describe("the dev identity safety gate", () => {
     );
   });
 
-  // The gate is re-checked inside the provider factory itself, so a config
-  // object built by hand — bypassing loadApiConfig — still cannot start it.
   it("is enforced by the provider factory, not only by config loading", async () => {
     vi.stubEnv("NODE_ENV", "production");
     await expect(createDevIdentityProvider()).rejects.toThrow(ApiConfigError);
@@ -53,8 +51,6 @@ describe("the dev identity safety gate", () => {
 
 describe("createDevIdentityProvider", () => {
   it("signs a user in with the OTP code it printed to stdout", async () => {
-    // WORKOS_API_KEY may legitimately be set in the shell running this suite;
-    // the dev provider must still be constructible for its own test.
     vi.stubEnv("WORKOS_API_KEY", "");
     vi.stubEnv("NODE_ENV", "test");
 
@@ -68,9 +64,6 @@ describe("createDevIdentityProvider", () => {
       const challenge = await provider.verifier.createOtpChallenge({ email });
       expect(challenge.email).toBe(email);
 
-      // The one place the code exists is the stdout line — exactly the
-      // deliberate, gated exception the dev provider makes to the no-leak
-      // rules. Read it back the way a contributor would.
       const line = logged.find((entry) => entry.includes(`[dev-identity] OTP for ${email}`));
       expect(line).toBeTruthy();
       const code = /(\d{6})$/.exec(line as string)?.[1] as string;
@@ -79,13 +72,9 @@ describe("createDevIdentityProvider", () => {
       const tokens = await provider.verifier.authenticateWithOtp({ email, code });
       expect(tokens.user.email).toBe(email);
 
-      // The minted token verifies against the same provider — the full loop
-      // a signed-in client performs, with no network beyond localhost.
       const session = await provider.verifier.verifyAccessToken(tokens.accessToken);
       expect(session.userId).toBe(tokens.user.id);
 
-      // And the grant issuer provisions a personal workspace for it, like the
-      // hosted provider would.
       const scope = await provider.grants.resolveEnvironmentScope(session, email);
       expect(scope.kind).toBe("selection_required");
       if (scope.kind === "selection_required") {

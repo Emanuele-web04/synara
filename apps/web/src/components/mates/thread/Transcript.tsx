@@ -1,15 +1,3 @@
-// FILE: Transcript.tsx
-// Purpose: A mate thread's transcript (HoloBot's thread/Transcript.tsx), following the tail: while
-//          it is at its end it stays there as rows come and grow (a reply, the typing row, a
-//          card, the composer growing); scrolling up leaves the tail and reading older rows is not
-//          interrupted until the reader scrolls back down, sends (a new message of the user's at
-//          the end, `followKey`), or jumps to the latest (the main chat's own round
-//          ScrollToBottomButton). Rules in transcriptFollow.ts. It says whether rows run under the
-//          top strip or the composer (`onEdges`), so the pane fades and blurs there only. Rows
-//          coming in above the reader leave them on the row they were reading.
-// Layer: SynMate thread UI
-// Exports: Transcript, TranscriptEdges
-
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { useMediaQuery } from "~/hooks/useMediaQuery";
@@ -25,13 +13,10 @@ import {
   type ScrollMetrics,
 } from "./transcriptFollow";
 
-/** The jump's glide to the end. */
 const GLIDE_MS = 320;
 
 export interface TranscriptEdges {
-  /** Rows run under the top strip. */
   readonly top: boolean;
-  /** Rows run under the composer. */
   readonly bottom: boolean;
 }
 
@@ -41,12 +26,10 @@ const metricsOf = (el: HTMLElement): ScrollMetrics => ({
   clientHeight: el.clientHeight,
 });
 
-/** Where `row` is in the scrolled content of `el`. */
 function offsetIn(el: Element, row: Element): number {
   return row.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop;
 }
 
-/** The first row reaching below `top` (rows are in order, so a binary search). */
 function rowAt(el: HTMLElement, top: number): Element | null {
   const rows = el.children;
   let low = 0;
@@ -73,14 +56,9 @@ export function Transcript({
   onEdges,
   children,
 }: {
-  /** Another conversation in the same list: it opens at its end. */
   readonly opens: unknown;
-  /** What changes the rows (new rows, the typing row): the end stays in view while following. */
   readonly watch: readonly unknown[];
-  /** The user's newest message: when another one arrives (a send), the list goes to its end
-   * and follows again. Nothing else re-arms a reader who scrolled away. */
   readonly followKey?: string | null;
-  /** The floating composer's height: the last row stays clear of it. */
   readonly bottomInsetPx: number;
   readonly onEdges?: (edges: TranscriptEdges) => void;
   readonly children: ReactNode;
@@ -88,7 +66,6 @@ export function Transcript({
   const scroller = useRef<HTMLDivElement>(null);
   const reduced = useMediaQuery("(prefers-reduced-motion: reduce)");
   const follow = useRef<FollowState>(initialFollow);
-  // A jump to the latest under way: each frame aims at the end as it is then.
   const jumping = useRef(false);
   const glide = useRef(0);
   const [far, setFar] = useState(false);
@@ -98,8 +75,6 @@ export function Transcript({
   useEffect(() => {
     onEdgesRef.current = onEdges;
   });
-  // The row at the top of the view and where it was: rows coming in above it move the list by
-  // as much, so the reader stays on it.
   const anchor = useRef<{ row: Element; top: number } | null>(null);
 
   const measure = () => {
@@ -134,7 +109,6 @@ export function Transcript({
     if (before && !follow.current.following) stopGlide();
     measure();
   };
-  /** Keeps the end in view while following (a jump's glide follows it on its own). */
   const pin = () => {
     const el = scroller.current;
     if (!el) return;
@@ -143,14 +117,12 @@ export function Transcript({
         el.scrollTop = el.scrollHeight;
         follow.current = { following: true, lastTop: el.scrollTop };
       } else if (follow.current.following) {
-        // The reader scrolled up before the scroll event arrived: they are leaving the tail.
         onScroll();
         return;
       }
     }
     measure();
   };
-  /** To the very end, gliding; from far up, most of the way at once. */
   const toEnd = () => {
     const el = scroller.current;
     if (!el) return;
@@ -180,14 +152,10 @@ export function Transcript({
   };
 
   useEffect(() => stopGlide, []);
-  // Another conversation opens at its end.
   useLayoutEffect(() => {
     stopGlide();
     follow.current = initialFollow;
   }, [opens]);
-  // New rows, and anything that changes size afterwards (a row laid out again, the composer
-  // growing above the list's end): the end stays in view while following; a detached reader
-  // keeps the row they were reading.
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el) return;
@@ -204,10 +172,8 @@ export function Transcript({
     observer.observe(el);
     for (const child of el.children) observer.observe(child);
     return () => observer.disconnect();
-    // `watch` stands for the rows; the handlers read refs.
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, watch);
-  // The user sent: to the end, following again (not on the first rows of a thread).
   const sentKey = useRef(followKey ?? null);
   useLayoutEffect(() => {
     const next = followKey ?? null;
@@ -215,7 +181,6 @@ export function Transcript({
     const had = sentKey.current !== null;
     sentKey.current = next;
     if (had && next !== null) toEnd();
-    // `toEnd` reads refs only.
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [followKey]);
 
@@ -224,7 +189,6 @@ export function Transcript({
       <div className="thread" ref={scroller} onScroll={onScroll}>
         {children}
       </div>
-      {/* The main chat's own button, above the composer as there. */}
       <ScrollToBottomButton
         visible={far}
         onClick={toEnd}

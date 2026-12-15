@@ -6,10 +6,6 @@ import { columnExists } from "./schemaHelpers.ts";
 export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
 
-  // Group lifecycle: pause/archive are persisted on the coordinator config so
-  // they survive restarts; paused_automation_ids remembers which automations a
-  // pause disabled so resume re-enables exactly that set (never user-disabled
-  // ones).
   if (!(yield* columnExists(sql, "project_agent_configs", "paused_at"))) {
     yield* sql.unsafe(`
       ALTER TABLE project_agent_configs

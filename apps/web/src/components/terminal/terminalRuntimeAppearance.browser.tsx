@@ -1,7 +1,3 @@
-// FILE: terminalRuntimeAppearance.browser.ts
-// Purpose: Verifies terminal theme colors resolve from live browser CSS variables.
-// Layer: Browser rendering tests for terminal runtime appearance
-
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
@@ -64,7 +60,6 @@ describe("terminalThemeFromApp", () => {
     root.style.setProperty("--app-terminal-surface", "transparent");
     const theme = terminalThemeFromApp();
 
-    // The theme's own RGB survives: xterm paints reverse-video text in its opaque form.
     expect(theme.background).toBe("rgba(15, 15, 17, 0)");
     expect(isTerminalBackgroundTranslucent(theme)).toBe(true);
   });

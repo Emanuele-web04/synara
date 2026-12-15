@@ -1,8 +1,3 @@
-// FILE: OmpSessionHistory.ts
-// Purpose: Reads user-visible messages from Oh My Pi's local JSONL session store.
-// Layer: Provider persistence compatibility
-// Exports: readOmpSessionHistory and OmpSessionMessage.
-
 import * as fs from "node:fs/promises";
 import * as nodePath from "node:path";
 
@@ -27,8 +22,6 @@ function recordValue(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
-// Prompts Synara injected while hosting a session carry the harness policy
-// block; imported history should show only the user's text.
 const SYNARA_HOST_CONTEXT_PATTERN = /<synara_host_context>[\s\S]*?<\/synara_host_context>/gu;
 
 function visibleMessageText(content: unknown): string {
@@ -62,7 +55,6 @@ async function findOmpSessionPath(sessionsDir: string, sessionId: string): Promi
       continue;
     }
     for (const entry of entries) {
-      // Session files are named `<iso-timestamp>_<sessionId>.jsonl`.
       if (entry.isFile() && entry.name.endsWith(`_${sessionId}.jsonl`)) {
         return nodePath.join(dirPath, entry.name);
       }
@@ -71,7 +63,6 @@ async function findOmpSessionPath(sessionsDir: string, sessionId: string): Promi
   return null;
 }
 
-// Filters tool/result and context rows so imports match the user-visible transcript.
 export async function readOmpSessionHistory(
   agentDir: string,
   sessionId: string,

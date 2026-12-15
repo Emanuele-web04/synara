@@ -84,21 +84,14 @@ export class RemoteConnectionGateway {
       15_000,
     );
     handshakeTimer.unref();
-    // A terminal close is not replayed to listeners attached after credential
-    // verification. Observe it before the first handshake await, and make the
-    // same listener own any registry entry created later.
+    // A terminal close is not replayed to later listeners; observe it before the first handshake await.
     socket.on("close", () => {
       socketClosed = true;
       clearTimeout(handshakeTimer);
       removeSession?.();
       removeSession = undefined;
     });
-    // Handshake frames are processed STRICTLY SERIALLY. `ws` delivers every
-    // frame in a TCP segment synchronously, so an async-per-frame handler
-    // would let two `session_authorize` frames both observe state ===
-    // "authorize" before either reassigns it — each verifying (distinct DPoP
-    // jtis defeat the replay cache) and each bridging the same socket, which
-    // registers the forwarder twice and duplicates every subsequent RPC.
+    // ws delivers frames synchronously, so handle handshake frames serially or two authorize frames both bridge the socket.
     let handshake: Promise<void> = Promise.resolve();
     socket.on("message", (raw, binary) => {
       if (state === "bridged" || socketClosed) return;
@@ -150,8 +143,6 @@ export class RemoteConnectionGateway {
             frame.type === "mint_and_authorize" &&
             typeof frame.request === "string"
           ) {
-            // Single-RTT cold handshake: the device-signed mint request already
-            // proves key possession and carries a fresh single-use account grant.
             const minted = await this.options.mintService.mint(frame.request);
             peer = {
               userId: minted.userId,
@@ -197,8 +188,7 @@ export class RemoteConnectionGateway {
             via,
             close: (code, reason) => socket.close(code, reason),
           });
-          // Registration precedes the second trust read: a revoke racing the
-          // first read either closes this entry or is observed before bridging.
+          // Registration precedes the second trust read, so a revoke racing the first read closes this entry or is seen before bridging.
           await this.options.authorizeDevice(peer.userId, peer.deviceJkt, peer.trustGeneration);
           if (socketClosed || socket.readyState !== WebSocket.OPEN) return;
           state = "bridged";
@@ -228,9 +218,7 @@ export class RemoteConnectionGateway {
             removeSession = undefined;
             return;
           }
-          // Do not invite application traffic until the ordinary local WS path is
-          // ready to receive it. Otherwise a fast peer can race the async token
-          // issuance/local connection setup and lose its first RPC frame.
+          // Do not invite traffic until the local WS path is ready, or a fast peer can lose its first RPC frame during async setup.
           clearTimeout(handshakeTimer);
           socket.send(
             JSON.stringify({

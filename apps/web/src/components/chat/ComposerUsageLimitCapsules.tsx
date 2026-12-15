@@ -1,12 +1,3 @@
-// FILE: ComposerUsageLimitCapsules.tsx
-// Purpose: Provider usage limits above the composer. A reached limit opens a card on its
-// own (like Claude Code's limit prompt and the cache-review card): reset time, usage
-// windows, auto-resume switches, and Change model. Collapsing it leaves a capsule that
-// reopens it; resuming and approaching-limit states stay compact capsules.
-// The clock only re-renders labels; it never dispatches work.
-// Layer: Chat composer UI
-// Exports: ComposerUsageLimitCapsules, ComposerUsageLimitCard, usageLimitCardKey
-
 import {
   PROVIDER_DISPLAY_NAMES,
   type OrchestrationThread,
@@ -52,11 +43,8 @@ type UsageLimitRecovery = NonNullable<OrchestrationThread["usageLimitRecovery"]>
 const COUNTDOWN_REFRESH_MS = 15_000;
 const WARNING_ICON_CLASS_NAME = "size-3.5 shrink-0 text-warning";
 
-/** A reset within half a day reads as a bare time (a five-hour window past midnight is
- *  still "00:29"); a weekly reset carries its weekday. */
 const RESET_TIME_ONLY_WITHIN_MS = 12 * 3_600_000;
 
-/** Clock time in the user's timestamp format (the transcript's own helper). */
 function formatResetTime(
   resetMs: number,
   nowMs: number,
@@ -71,9 +59,7 @@ function formatResetTime(
 }
 
 interface UsageLimitInputs {
-  /** Current quota state after the "show rate-limit warnings" preference. */
   rateLimitStatus: RateLimitStatus | null;
-  /** The owning computer's durable wait, when one is armed and no turn is running. */
   recovery: UsageLimitRecovery | null;
 }
 
@@ -101,7 +87,6 @@ function useUsageLimitView({ rateLimitStatus, recovery }: UsageLimitInputs): Usa
       ? { kind: "warning", status: rateLimitStatus }
       : { kind: "none" };
   }
-  // The armed wait owns the deadline; otherwise the provider's reported reset does.
   const resetAt = recovery?.resetAt ?? rateLimitStatus?.resetsAt;
   const resetMs = resetAt ? Date.parse(resetAt) : Number.NaN;
   const resetPending = Number.isFinite(resetMs) && resetMs > nowMs;
@@ -116,8 +101,6 @@ function useUsageLimitView({ rateLimitStatus, recovery }: UsageLimitInputs): Usa
   };
 }
 
-/** Identity of one limit episode for the card's collapsed state: a new wait or a new
- *  reported reset reopens the card. */
 export function usageLimitCardKey(
   threadId: string,
   { rateLimitStatus, recovery }: UsageLimitInputs,
@@ -133,19 +116,15 @@ function providerDisplayName(provider: ProviderKind | undefined): string | null 
 }
 
 interface ComposerUsageLimitCapsulesProps extends UsageLimitInputs {
-  /** The approaching-limit tip is not dismissed and not shown elsewhere (Environment). */
   showWarning: boolean;
-  /** The limit card is showing, so the capsule row stays quiet. */
   cardOpen: boolean;
   onOpenCard: () => void;
   onDismissWarning: () => void;
   onCancelRecovery: () => void;
 }
 
-/** Capsule-row presence: the approaching tip, live resume progress, or the collapsed card. */
 const wholePercentFormatters = new Map<string, Intl.NumberFormat>();
 
-/** Formats a 0–1 ratio as a whole percent; formatters are cached per locale. */
 function formatWholePercent(locale: string, value: number): string {
   let formatter = wholePercentFormatters.get(locale);
   if (!formatter) {
@@ -338,7 +317,6 @@ interface ComposerUsageLimitCardProps extends UsageLimitInputs {
   onChangeModel?: (() => void) | undefined;
 }
 
-/** The reached-limit card: opens on its own, collapses into the capsule row. */
 export function ComposerUsageLimitCard({
   provider,
   instanceId,
@@ -439,7 +417,6 @@ export function ComposerUsageLimitCard({
   );
 }
 
-/** Same lane and padding as ComposerChoiceRow (stacked), with a switch instead of a chip. */
 function UsageLimitSwitchRow({
   label,
   description,
@@ -483,7 +460,6 @@ function UsageLimitSwitchRow({
   );
 }
 
-/** Live usage windows for the limited account, from the same snapshot as Environment → Usage. */
 function UsageLimitWindows({
   provider,
   instanceId,
@@ -492,8 +468,7 @@ function UsageLimitWindows({
   instanceId: string | undefined;
 }): ReactNode {
   const usageQuery = useQuery(serverAllProviderUsageQueryOptions());
-  // The thread can outlive its settings entry. Keep its quota scoped to the
-  // original account while settings load or after an account is removed.
+  // The thread can outlive its settings entry; keep its quota scoped to the original account while settings load.
   const usageInstanceId = instanceId ?? provider;
   const snapshot = usageQuery.data?.find(
     (entry) =>

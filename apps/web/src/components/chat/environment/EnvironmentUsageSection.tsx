@@ -1,6 +1,3 @@
-// FILE: EnvironmentUsageSection.tsx
-// Purpose: "Usage" section of the Environment panel — a compact menu per account of the active provider.
-
 import {
   DEFAULT_SERVER_SETTINGS_VIEW,
   type ProviderKind,
@@ -150,8 +147,6 @@ export function EnvironmentUsageSection({
       (snapshot?.limits.length ?? 0) > 0 ||
       (snapshot?.usageLines.length ?? 0) > 0 ||
       (snapshot?.resetCredits?.availableCount ?? 0) > 0;
-    // Unused default providers should not crowd the panel. Configured extra
-    // accounts stay visible so an expired login or failed usage check is clear.
     if (
       instance.isDefault &&
       providerInstances.length === 1 &&

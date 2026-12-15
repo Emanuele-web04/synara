@@ -23,8 +23,6 @@ function checkpoint(
   roots.push(assetsDirectory);
   const version = flavor === "production" ? "1.2.3" : `1.2.3-${flavor}.1`;
   const arch = archOverride ?? (flavor === "remote" && platform === "mac" ? "arm64" : "x64");
-  // Electron Builder's AppImage target emits x86_64 for Intel while provenance
-  // records the matrix spelling; other targets keep the matrix spelling.
   const nativeFileArch = platform === "linux" && arch === "x64" ? "x86_64" : arch;
   const productName = { production: "Synara", remote: "Synara-Remote" }[flavor];
   const stem = `${productName}-${version}-${nativeFileArch}`;
@@ -183,7 +181,6 @@ describe("same-run release artifact checkpoint", () => {
       platform: "linux",
       arch: "arm64",
     });
-    // The x86_64 alias belongs to Intel checkpoints only.
     const aliased = checkpoint("linux", "production", "arm64");
     renameSync(
       aliased.payloadPath,
@@ -229,7 +226,6 @@ describe("same-run release artifact checkpoint", () => {
     ["source tag", { sourceTag: null, publication: false }],
   ])("rejects a checkpoint from a different %s", async (field, change) => {
     const { input, changeManifest } = checkpoint();
-    // Keep publication equal for the tag case so it reaches the tag contract.
     if (field === "source tag")
       changeManifest((manifest) => {
         manifest.publication = false;
@@ -302,7 +298,6 @@ describe("same-run release artifact checkpoint", () => {
 
   it("rechecks the current subject DN even when the Windows publisher is unchanged", async () => {
     const { input } = signedWindowsCheckpoint();
-    // The existing normalizer accepts the reordered fields from native certificate output.
     await expect(verifyReleaseArtifactCheckpoint(input)).resolves.toMatchObject({
       signing: { status: "verified" },
     });

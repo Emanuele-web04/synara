@@ -1,13 +1,3 @@
-// FILE: MatesNoticeRow.tsx
-// Purpose: SynMate's cards where a mate's activity shows in Synara's own transcript: the "From
-//          <mate>" line in a chat a mate wrote to or stopped, and, when a mate's thread opens in the
-//          normal thread view, its delegation and choice cards and the "Message from"
-//          row; in a task thread a mate started, its Hub brief as "Message from <mate>" and the
-//          brief as that mate's bubble (the delegation protocol never shows). They are the SynMate
-//          page's own cards (thread/MatesCards.tsx, thread/HandoffLine.tsx), kit-scoped.
-// Layer: SynMate UI (lazy-loaded by MessagesTimeline only when mate rows render)
-// Exports: MatesNoticeRow, MatesMessageFromRow, MatesHubBriefRow
-
 import { MATE_DELEGATION_MESSAGE_PREFIX, type Mate, type ThreadId } from "@synara/contracts";
 
 import { delegationBrief } from "~/mates/matesState.logic";
@@ -19,7 +9,6 @@ import "./thread/thread.css";
 import { HandoffMessage } from "./thread/HandoffLine";
 import { MessageFromRow, MatesCard } from "./thread/MatesCards";
 
-/** One SynMate card for a `mates.*` work-log entry (activity id in `entryId`). */
 export function MatesNoticeRow({
   entryId,
   notice,
@@ -36,7 +25,6 @@ export function MatesNoticeRow({
   );
 }
 
-/** Replaces a delegation's long prompt in the target mate's chat with who asked and the brief. */
 export function MatesMessageFromRow({ messageId }: { readonly messageId: string }) {
   const delegationId = messageId.slice(MATE_DELEGATION_MESSAGE_PREFIX.length);
   const brief = useMatesStore((store) => delegationBrief(store.data.delegations, delegationId));
@@ -48,8 +36,6 @@ export function MatesMessageFromRow({ messageId }: { readonly messageId: string 
   );
 }
 
-/** A mate's Hub delegation at the top of the task thread it started: "Message from <mate>" (it
- * opens the message as a card) and the brief as the mate's bubble, never the protocol text. */
 export function MatesHubBriefRow({
   mate,
   brief,

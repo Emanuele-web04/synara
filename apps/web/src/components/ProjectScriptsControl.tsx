@@ -1,9 +1,4 @@
 import { useTranslation } from "~/i18n";
-// FILE: ProjectScriptsControl.tsx
-// Purpose: Chat-header control for running a project's actions (scripts).
-//          Creating and editing an action lives in ProjectActionDialog, which this control
-//          shares with the Environment panel's Actions section.
-// Layer: Chat shell header control
 
 import type { ProjectScript, ResolvedKeybindingsConfig } from "@synara/contracts";
 import { ChevronDownIcon, PlusIcon, SettingsIcon } from "~/lib/icons";
@@ -54,7 +49,6 @@ export default function ProjectScriptsControl({
   const [editingScriptId, setEditingScriptId] = useState<string | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
 
-  // Manual memoization kept: this file does not compile under React Compiler (see compile-report).
   const primaryScript = useMemo(() => {
     if (preferredScriptId) {
       const preferred = scripts.find((script) => script.id === preferredScriptId);
@@ -94,7 +88,6 @@ export default function ProjectScriptsControl({
   return (
     <>
       {primaryScript ? (
-        // Icon-only, flat header controls: the action's name lives in the tooltip.
         <ChatHeaderSplitGroup label={t("workspace:projectActions")}>
           <ChatHeaderIconButton
             tone="surface"

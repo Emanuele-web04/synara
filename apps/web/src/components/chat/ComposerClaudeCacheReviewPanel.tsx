@@ -10,12 +10,8 @@ import { ComposerChoiceRow } from "./ComposerChoiceRow";
 import { COMPOSER_INPUT_SURFACE_CLASS_NAME } from "./composerPickerStyles";
 import { useTranslation } from "~/i18n";
 
-// "never" continues like "continue" and turns the review off, as Claude Code's
-// "Don't ask me again" does.
 export type ClaudeCacheReviewDecision = "continue" | "compact" | "cancel" | "never";
 
-// An accepted choice is already visible in the transcript (compaction progress
-// or the resumed turn), so the panel only returns if the review fails.
 export function isClaudeCacheReviewPanelVisible(review: PendingClaudeCacheReview): boolean {
   return review.status !== "responding" && review.status !== "compacting";
 }
@@ -59,12 +55,10 @@ export function ComposerClaudeCacheReviewPanel({
   const actionable = review.status === "pending" || review.status === "failed";
   const disabled = !actionable || submittedReview === review;
   const contextTokens = review.assessment.contextTokens;
-  // Idle time when the message was held, so the wording stays stable.
   const idleSeconds = assessClaudeCache(
     review.assessment,
     Date.parse(review.createdAt),
   ).idleSeconds;
-  // Claude Code's resume prompt wording, so both apps ask the same way.
   const title =
     review.status === "uncertain"
       ? t("chat:requestStatusIsUncertain")

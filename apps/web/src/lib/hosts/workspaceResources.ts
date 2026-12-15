@@ -15,7 +15,6 @@ export type WorkspaceResourceRequester = (
 function bodySize(body: NonNullable<WorkspaceResourceRequest["body"]>): number {
   if (typeof body === "string") return new TextEncoder().encode(body).byteLength;
   if (ArrayBuffer.isView(body)) return body.byteLength;
-  // Files and Blobs can originate in the child realm, where instanceof Blob is false.
   const tag = Object.prototype.toString.call(body);
   if (
     (tag === "[object Blob]" || tag === "[object File]") &&

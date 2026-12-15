@@ -1,12 +1,3 @@
-// FILE: inlineVisual.ts
-// Purpose: Builds the sandboxed frame document for an inline visual and reads the
-//          messages its bootstrap posts back to the host.
-// Layer: Shared runtime (consumed by the web transcript; contracts own the payload schema)
-// Exports: INLINE_VISUAL_CONTENT_SECURITY_POLICY, buildInlineVisualDocument,
-//          buildHtmlFilePreviewDocument, readInlineVisualFrameMessage,
-//          inlineVisualThemeMessage, inlineVisualLinkResult, clampInlineVisualHeight,
-//          INLINE_VISUAL_SERIES_COLORS, readInlineVisualEmbedIds
-
 import {
   INLINE_VISUAL_EMBED_FENCE,
   INLINE_VISUAL_MAX_HEIGHT,
@@ -27,17 +18,11 @@ export {
 
 export type InlineVisualAppearance = "light" | "dark";
 
-/** The app theme a host hands a visual, as CSS custom properties on `:root`. */
 export interface InlineVisualTheme {
   readonly appearance: InlineVisualAppearance;
   readonly variables: Readonly<Record<string, string>>;
 }
 
-/**
- * Categorical chart series 2 to 6, muted so several read as one palette.
- * Series 1 is the theme's accent (`--chart-accent`), set in the base styles.
- * The app's own `--chart-*` tokens are neutral grays meant for UI chrome.
- */
 export const INLINE_VISUAL_SERIES_COLORS: Readonly<
   Record<InlineVisualAppearance, readonly string[]>
 > = {
@@ -52,8 +37,6 @@ export function clampInlineVisualHeight(height: number): number {
   );
 }
 
-// The bridge reuses MCP Apps method names (JSON-RPC over postMessage) so the
-// same host can later serve MCP App documents without a second protocol.
 const SIZE_CHANGED_METHOD = "ui/notifications/size-changed";
 const OPEN_LINK_METHOD = "ui/open-link";
 const HOST_CONTEXT_CHANGED_METHOD = "ui/notifications/host-context-changed";
@@ -68,11 +51,7 @@ export type InlineVisualFrameMessage =
   | { readonly type: "scroll-intent"; readonly upward: boolean }
   | { readonly type: "stopped" };
 
-/**
- * Reads one message a visual's frame posted. The caller must already have
- * checked that it came from that frame's window; the page can post anything,
- * so every field is validated here and anything else is ignored.
- */
+/** The page can post anything, so every field is validated here and anything else is ignored. */
 export function readInlineVisualFrameMessage(data: unknown): InlineVisualFrameMessage | undefined {
   if (typeof data !== "object" || data === null) return undefined;
   const { jsonrpc, id, method, params } = data as Record<string, unknown>;
@@ -112,12 +91,10 @@ export function readInlineVisualFrameMessage(data: unknown): InlineVisualFrameMe
   }
 }
 
-/** The empty JSON-RPC result a host sends back for a frame's request. */
 export function inlineVisualLinkResult(id: string | number) {
   return { jsonrpc: "2.0", id, result: {} } as const;
 }
 
-/** Posted into a mounted visual when the app theme or font size changes. */
 export function inlineVisualThemeMessage(theme: InlineVisualTheme) {
   return {
     jsonrpc: "2.0",
@@ -126,29 +103,20 @@ export function inlineVisualThemeMessage(theme: InlineVisualTheme) {
   } as const;
 }
 
-// The page sits on the transcript's own background, inherits the reader's
-// font and chat size, and honors reduced motion even when its own CSS forgets.
-// Plain elements (headings, tables, buttons, inputs) look like the app, so a
-// page reads as part of the reply without its own design system. Everything
-// sits in :where() (no specificity), so the page's own rules always win.
 const BASE_CSS =
-  // Derived from the theme variables, so they follow theme changes live.
   ":root{--chart-accent:var(--info);--series-1:var(--chart-accent);--chart-muted:color-mix(in srgb,var(--foreground) 18%,var(--background));--chart-grid:color-mix(in srgb,var(--foreground) 8%,transparent);--rule:color-mix(in srgb,var(--foreground) 11%,transparent);--surface:color-mix(in srgb,var(--foreground) 3%,var(--background));--control-height:2.15em}" +
   "html{color:var(--foreground);font-family:var(--font-sans);font-size:var(--font-size);line-height:1.5;-webkit-font-smoothing:antialiased;-webkit-text-size-adjust:100%;scrollbar-width:none}" +
   "html::-webkit-scrollbar{display:none}body{margin:0}code,kbd,pre,samp{font-family:var(--font-mono)}" +
   ":where(h1,h2,h3,h4){margin:0 0 .5em;font-weight:600;line-height:1.3}:where(h1){font-size:1.3em}:where(h2){font-size:1.15em}:where(h3){font-size:1em}:where(h4){font-size:.85em;font-weight:500;color:var(--muted-foreground)}" +
   ":where(p){margin:0 0 .75em}:where(p:last-child){margin-bottom:0}:where(small){font-size:.85em}:where(small,.muted){color:var(--muted-foreground)}:where(hr){border:0;border-top:1px solid var(--rule);margin:1em 0}" +
   ":where(table){border-collapse:collapse;font-variant-numeric:tabular-nums}:where(th){font-size:.85em;font-weight:500;color:var(--muted-foreground);text-align:left}:where(th,td){padding:.45em 1.25em .45em 0;border-bottom:1px solid var(--rule)}:where(th:last-child,td:last-child){padding-right:0}:where(tbody tr:last-child>td){border-bottom:0}" +
-  // After the table rules, so a numeric header cell lines up with its column.
   ":where(.num){text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}" +
   ":where(button,input,select,textarea){font:inherit;color:inherit}" +
   ":where(button,select,input:not([type=checkbox],[type=radio],[type=range],[type=color])){box-sizing:border-box;min-height:var(--control-height);padding:0 .75em;border:1px solid var(--rule);border-radius:calc(var(--radius) - 2px);background:transparent}" +
   ":where(button){display:inline-flex;align-items:center;justify-content:center;gap:.4em;font-weight:500;white-space:nowrap;cursor:pointer;transition:background-color .15s,border-color .15s}:where(button:hover){background:var(--secondary)}" +
   ":where(button[aria-pressed=true]){background:var(--secondary);border-color:color-mix(in srgb,var(--foreground) 24%,transparent)}:where(button.primary){background:var(--primary);color:var(--primary-foreground);border-color:transparent}" +
   ":where(button,input,select,textarea):where(:disabled){opacity:.5;cursor:default}:where(input[type=checkbox],input[type=radio],input[type=range],progress){accent-color:var(--chart-accent)}:where(label){display:inline-flex;align-items:center;gap:.5em}" +
-  // A segmented control: buttons with aria-pressed inside .segmented.
   ":where(.segmented){display:inline-flex;gap:2px;padding:2px;border-radius:calc(var(--radius) - 1px);background:var(--secondary)}:where(.segmented>button){min-height:calc(var(--control-height) - 4px);border-color:transparent;background:transparent;color:var(--muted-foreground)}:where(.segmented>button[aria-pressed=true]){background:var(--background);color:var(--foreground);border-color:var(--rule);box-shadow:0 1px 2px rgb(0 0 0/.06)}" +
-  // A status tag: .tag with data-tone accent, success, warning, or danger.
   ":where(.tag){display:inline-flex;align-items:center;gap:.3em;padding:.05em .55em;border-radius:999px;font-size:.85em;font-weight:500;white-space:nowrap;background:var(--secondary);color:var(--muted-foreground)}:where(.tag[data-tone=accent]){background:color-mix(in srgb,var(--chart-accent) 14%,transparent);color:color-mix(in srgb,var(--chart-accent) 80%,var(--foreground))}:where(.tag[data-tone=success]){background:color-mix(in srgb,var(--success) 14%,transparent);color:color-mix(in srgb,var(--success) 70%,var(--foreground))}:where(.tag[data-tone=warning]){background:color-mix(in srgb,var(--warning) 16%,transparent);color:color-mix(in srgb,var(--warning) 60%,var(--foreground))}:where(.tag[data-tone=danger]){background:color-mix(in srgb,var(--destructive) 14%,transparent);color:color-mix(in srgb,var(--destructive) 75%,var(--foreground))}" +
   ":where(:focus-visible){outline:2px solid var(--ring);outline-offset:1px}" +
   "@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}";
@@ -162,14 +130,7 @@ function themeCss(theme: InlineVisualTheme): string {
   return `:root{${declarations}}${BASE_CSS}`;
 }
 
-// Runs before any agent markup. It (1) applies theme updates the host posts,
-// (2) reports the content height so the host can fit the frame, (3) turns
-// link clicks into host requests instead of frame navigations (a srcdoc
-// document resolves relative and #fragment links against the *app's* URL),
-// (4) forwards scroll gestures, which never reach the host document from inside
-// a frame, so a reader scrolling over a visual still detaches transcript
-// follow, and (5) replaces storage that the opaque origin refuses with an
-// in-memory stand-in so ordinary page code keeps working.
+// A srcdoc document resolves relative and #fragment links against the app's URL, and scroll gestures inside a frame never reach the host.
 const BOOTSTRAP_SCRIPT = `(function(){
 var style=document.getElementById(${JSON.stringify(THEME_STYLE_ID)}),base=${JSON.stringify(BASE_CSS)},parentWindow=window.parent,linkId=0;
 function post(message){if(parentWindow&&parentWindow!==window)parentWindow.postMessage(message,"*");}
@@ -188,12 +149,7 @@ window.addEventListener("touchmove",function(event){if(touchY===null||event.touc
 window.addEventListener("keydown",function(event){if(event.defaultPrevented||event.ctrlKey||event.metaKey||event.altKey)return;var target=event.target;if(target&&(target.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName||"")))return;var key=event.key;if(key==="ArrowUp"||key==="PageUp"||key==="Home"||(key===" "&&event.shiftKey))scrollIntent(true);else if(key==="ArrowDown"||key==="PageDown"||key==="End"||key===" ")scrollIntent(false);},true);
 })();`;
 
-/**
- * The `srcdoc` for a visual. Policy, theme, and bootstrap come before every
- * byte of the agent's document: the parser hoists them into the head the
- * page's own markup then continues, so even a page that opens with a script
- * runs under the policy.
- */
+/** Policy, theme and bootstrap precede the agent document: the parser hoists them into head, so a script-first page still obeys the CSP. */
 export function buildInlineVisualDocument(html: string, theme: InlineVisualTheme): string {
   return [
     "<!doctype html>",
@@ -206,7 +162,6 @@ export function buildInlineVisualDocument(html: string, theme: InlineVisualTheme
   ].join("");
 }
 
-/** The same exact-body rule is used by placement discovery and markdown rendering. */
 export function readInlineVisualEmbedId(body: string): string | null {
   const id = body.trim();
   return /^vis_[0-9a-f]{32}$/.test(id) ? id : null;
@@ -219,7 +174,6 @@ const EMBED_PATTERN = new RegExp(
   "gm",
 );
 
-/** Complete, exact visual fences; malformed fences remain ordinary code. */
 export function readInlineVisualEmbedIds(text: string): string[] {
   if (!text.includes(INLINE_VISUAL_EMBED_FENCE)) return [];
   return Array.from(text.matchAll(EMBED_PATTERN)).flatMap((match) => {

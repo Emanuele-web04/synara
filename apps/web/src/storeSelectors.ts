@@ -1,7 +1,3 @@
-// FILE: storeSelectors.ts
-// Purpose: Stable Zustand selectors for entity lookups and lightweight sidebar projections.
-// Exports: Selector factories used by routes and sidebar-heavy components.
-
 import type { ProjectId, ThreadEnvironmentMode, ThreadId } from "@synara/contracts";
 import { isAutomationRunThread } from "@synara/shared/automationMode";
 import { isSidechatThread, sidechatContextMatchesGitHubItem } from "@synara/shared/sidechatThread";
@@ -118,8 +114,6 @@ export function createAllThreadsSelector(): (state: AppState) => readonly Thread
   };
 }
 
-// Shell fields read by the completion and attention collectors. Streaming timestamps
-// and other shell changes leave notification candidates untouched.
 function notificationShellsEqual(left: ThreadShell | undefined, right: ThreadShell | undefined) {
   return (
     left === right ||
@@ -136,7 +130,6 @@ function notificationShellsEqual(left: ThreadShell | undefined, right: ThreadShe
   );
 }
 
-/** Retains the notification projection until an input that can change a candidate does. */
 export function createNotificationThreadsSelector(): (state: AppState) => readonly Thread[] {
   let previousThreadIds: readonly ThreadId[] | undefined;
   let previousThreadShellById = {} as AppState["threadShellById"];
@@ -180,11 +173,7 @@ export interface AccountRateLimitThreadActivities {
 
 const EMPTY_RATE_LIMIT_THREADS: readonly AccountRateLimitThreadActivities[] = [];
 
-/** Threads narrowed to just their account rate-limit activities (the only input
- *  `deriveAccountRateLimits` reads). Unlike `createAllThreadsSelector`, this ignores message
- *  slices entirely and returns a reference-stable result while ordinary activities stream in:
- *  the result only changes when a rate-limit activity itself is added, removed, or replaced.
- *  Usage chips subscribe here so a streaming turn does not re-render them per store flush. */
+/** Narrowed to rate-limit activities so a streaming turn does not re-render usage chips on every store flush. */
 export function createAccountRateLimitThreadsSelector(): (
   state: AppState,
 ) => readonly AccountRateLimitThreadActivities[] {
@@ -225,8 +214,6 @@ export function createAccountRateLimitThreadsSelector(): (
       }
     }
 
-    // Rate-limit activities are rare, so nearly every activity append lands here with an
-    // element-wise identical result; keep the previous reference to spare subscribers.
     const unchanged =
       nextResult.length === previousResult.length &&
       nextResult.every((entry, entryIndex) => {
@@ -248,25 +235,11 @@ export function createAccountRateLimitThreadsSelector(): (
   };
 }
 
-/** Shell-only projection of all threads, in `threadIds` order.
- *
- *  It reads only `threadIds` + `threadShellById`, so it never rebuilds for message/activity
- *  *content* changes — but it is NOT fully stable while a turn streams: `ThreadShell.updatedAt`
- *  is part of the shell, and `threadShellsEqual` compares it, so every delta that advances
- *  `updatedAt` writes a new shell and yields a new array here. That comparison has to stay:
- *  the shell is where `updatedAt` lives, and the sidebar both sorts by it
- *  (`components/Sidebar.logic.ts`) and renders it (`components/SidebarSearchPalette.tsx`).
- *
- *  So: cheaper and far less churny than `createAllThreadsSelector` (one new array per delta
- *  instead of rebuilding every thread's message/activity lists), but subscribers that must not
- *  re-render during streaming should select a narrower slice (e.g.
- *  `createThreadWorkspaceMetadataSelector`) rather than relying on this being stable. */
+/** Not stable while streaming: updatedAt lives in the shell and the sidebar sorts by it, so each advancing delta yields a new array. */
 export function createThreadShellsSelector(): (state: AppState) => readonly ThreadShell[] {
   return (state) => collectByIds(state.threadIds, state.threadShellById, EMPTY_THREAD_SHELLS);
 }
 
-/** True when no known thread has any messages (vacuously true with zero threads).
- *  Reads message id lists only, so streaming content updates do not invalidate it. */
 export function createAllThreadsMessagelessSelector(): (state: AppState) => boolean {
   let previousThreadIds: readonly ThreadId[] | undefined;
   let previousMessageIdsByThreadId: AppState["messageIdsByThreadId"] | undefined;
@@ -289,7 +262,6 @@ export function createAllThreadsMessagelessSelector(): (state: AppState) => bool
   };
 }
 
-/** A thread's shell without `updatedAt`, the one field every streamed delta rewrites. */
 export type ThreadShellSettings = Omit<ThreadShell, "updatedAt">;
 
 function threadShellSettingsEqual(left: ThreadShell, right: ThreadShell): boolean {
@@ -301,9 +273,6 @@ function threadShellSettingsEqual(left: ThreadShell, right: ThreadShell): boolea
   return true;
 }
 
-/** One thread's shell for subscribers that act on its settings (project, model, modes,
- *  workspace) and must not re-render while it streams: the result keeps its identity until
- *  a field other than `updatedAt` changes. */
 export function createThreadShellSettingsSelector(
   threadId: ThreadId | null | undefined,
 ): (state: AppState) => ThreadShellSettings | undefined {
@@ -347,7 +316,6 @@ export function createThreadWorkspaceMetadataSelector(
       return EMPTY_THREAD_WORKSPACE_METADATA;
     }
 
-    // Shell-only: avoid subscribing preview panes to live message/activity detail slices.
     const source = state.threadShellById?.[threadId];
     const envMode = source?.envMode;
     const worktreePath = source?.worktreePath ?? null;
@@ -387,10 +355,6 @@ const EMPTY_THREAD_GIT_ACTIONS_METADATA: ThreadGitActionsMetadata = {
   title: undefined,
 };
 
-/** Shell-only git-action inputs (worktree, branch, title) that stay reference-stable
- *  while a turn streams. The git actions control is always mounted on the chat
- *  surface and only reads these fields; subscribing it to the full derived Thread
- *  re-rendered it on every message/activity delta. */
 export function createThreadGitActionsMetadataSelector(
   threadId: ThreadId | null | undefined,
 ): (state: AppState) => ThreadGitActionsMetadata {
@@ -459,16 +423,7 @@ export function createSidebarThreadSummariesSelector(): (
   };
 }
 
-/**
- * Per-thread durable last-activity stamp (epoch ms), keyed by thread id. The
- * kanban heartbeat reads this because `SidebarThreadSummary.updatedAt` freezes
- * during streaming (the sidebar summary build is skipped on the streaming hot
- * path), while the durable thread shell's `updatedAt` advances on every appended
- * message — a busy-but-quiet turn must keep its heartbeat fresh. Derives only
- * from reference-stable records (`threadIds` / `threadShellById`) and returns
- * the previous result by reference when no surfaced timestamp actually advanced,
- * so the board only re-derives when a thread's durable activity really moved.
- */
+/** The sidebar summary updatedAt freezes while streaming but the shell updatedAt advances per message; the kanban heartbeat needs the latter. */
 const EMPTY_LAST_ACTIVITY_TIMESTAMP: Readonly<Record<string, number | null>> = Object.freeze({});
 
 export function createLastActivityTimestampSelector(): (
@@ -495,9 +450,6 @@ export function createLastActivityTimestampSelector(): (
       return previousResult;
     }
 
-    // Fast path: when no thread's durable stamp moved since the last surface,
-    // keep the existing result object so board consumers do not re-derive for
-    // unrelated shell churn (e.g. meta-only bumps that keep `updatedAt`).
     let anyChanged = false;
     for (const threadId of previousThreadIds) {
       const stamp = previousThreadShellById?.[threadId]?.updatedAt;
@@ -521,9 +473,7 @@ export function createLastActivityTimestampSelector(): (
     for (const threadId of previousThreadIds) {
       const stamp = nextShellUpdatedAtByThreadId[threadId];
       if (!stamp) {
-        // Absent shell / stamp: do not conflate with an explicit null — a
-        // pruned shell must read as "no durable stamp" (C1) so the heartbeat
-        // never falls back to the frozen sidebar summary.
+        // A pruned shell must read as no durable stamp so the heartbeat never falls back to the frozen sidebar summary.
         continue;
       }
       const parsed = Date.parse(stamp);
@@ -594,15 +544,11 @@ export function createComposerThreadMentionSourcesSelector(): (
 }
 
 export interface SidebarThreadVisibilityOptions {
-  /** Drop the per-run threads standalone automations create (pinned ones stay). */
   readonly hideAutomationRunThreads?: boolean;
-  /** Explicit access for Snoozed sections and user-initiated search. */
   readonly includeSnoozed?: boolean;
-  /** Status aggregation includes hidden children, navigation does not. */
   readonly includeSubagents?: boolean;
 }
 
-/** A snoozed task also hides its subagent subtree, including pinned children. */
 export function collectSnoozedThreadIds(
   threads: readonly Pick<SidebarThreadSummary, "id" | "parentThreadId" | "snoozedUntil">[],
 ): ReadonlySet<ThreadId> {
@@ -616,16 +562,10 @@ export function collectSnoozedThreadIds(
   return ids;
 }
 
-/**
- * Whether a thread row belongs in user-facing thread lists (sidebar tree, Kanban,
- * project picker, search). Housekeeping consumers that must see every thread
- * (retention and reconciliation) read the unfiltered summaries selector instead.
- */
 export function isSidebarThreadVisible(
   thread: SidebarThreadSummary,
   options?: SidebarThreadVisibilityOptions,
 ): boolean {
-  // Sidechats live in their host's dock (a thread's, or the inbox's for standalone ones).
   if (isSidechatThread(thread)) return false;
   if (thread.parentThreadId && !options?.includeSubagents) return false;
   if (thread.snoozedUntil != null && !options?.includeSnoozed) return false;
@@ -634,7 +574,6 @@ export function isSidebarThreadVisible(
   return !isAutomationRunThread(thread);
 }
 
-// Newest activity first, so index 0 is the sidechat a host reopens.
 function createSortedSidechatSummariesSelector(
   matches: (thread: SidebarThreadSummary) => boolean,
 ): (state: AppState) => readonly SidebarThreadSummary[] {
@@ -672,7 +611,6 @@ export function createSidechatSummariesForSourceSelector(
   );
 }
 
-/** Sidechats for one GitHub item; Ask can scope reuse to its chosen project. */
 export function createSidechatSummariesForGitHubItemSelector(item: {
   readonly projectId?: ProjectId;
   readonly repository: string;
@@ -685,8 +623,6 @@ export function createSidechatSummariesForGitHubItemSelector(item: {
   );
 }
 
-// Sidebar lists show top-level threads only. Subagent threads live in the
-// Environment panel, the Subagents dock and their parent's transcript.
 export function createSidebarDisplayThreadsSelector(
   options?: SidebarThreadVisibilityOptions,
 ): (state: AppState) => readonly SidebarThreadSummary[] {
@@ -711,15 +647,7 @@ export function createSidebarDisplayThreadsSelector(
   };
 }
 
-/**
- * Last time each project was actually *used*, i.e. when a thread of that project last received a
- * user message (falling back to the thread's creation time for threads never written to).
- *
- * Deliberately not `Project.updatedAt`: that timestamp only moves when project *metadata* changes
- * (creation, rename, pin, scripts), so ranking by it surfaces the most recently created project
- * instead of the one you were last talking in. Deliberately not thread `updatedAt` either: that
- * churns on every streamed token and would rebuild this map continuously.
- */
+/** Not Project.updatedAt (moves only on metadata changes) and not thread updatedAt (churns on every streamed token). */
 export function createProjectLastActivityAtSelector(): (
   state: AppState,
 ) => ReadonlyMap<ProjectId, string> {

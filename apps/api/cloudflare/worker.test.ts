@@ -683,7 +683,6 @@ describe("Cloudflare account API container configuration", () => {
       expect(state.forward).not.toHaveBeenCalled();
     });
 
-    // Once forwarded, the API may have spent the token: that outcome is unknown.
     it.each([
       [
         "throws a transient error",
@@ -742,7 +741,6 @@ describe("Cloudflare account API container configuration", () => {
       expect(state.forward).toHaveBeenCalledTimes(1);
       expect(state.start).toHaveBeenCalledTimes(1);
       expect(renew).toHaveBeenCalledTimes(2);
-      // Other routes and methods still reach the API process.
       await container.fetch(instance("HEAD"));
       await container.fetch(new Request("https://api.example/api/v1/instance/"));
       await container.fetch(new Request("https://api.example/api/v1/me"));
@@ -769,7 +767,6 @@ describe("Cloudflare account API container configuration", () => {
       await expectInstance(await container.fetch(instance()));
       expect(state.start).toHaveBeenCalledTimes(2);
       expect(state.forward).toHaveBeenCalledTimes(2);
-      // An SDK-driven restart also drops the cached answer.
       container.onStart();
       await expectInstance(await container.fetch(instance()));
       expect(state.forward).toHaveBeenCalledTimes(3);

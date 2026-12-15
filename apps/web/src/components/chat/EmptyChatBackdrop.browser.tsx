@@ -1,6 +1,3 @@
-// FILE: EmptyChatBackdrop.browser.tsx
-// Purpose: Exercises ripple cleanup while a retained chat pane is hidden.
-
 import "../../index.css";
 import { expect, it } from "vitest";
 import { page } from "vitest/browser";
@@ -24,7 +21,6 @@ it("restores the still Temple image after hiding the pane during a ripple", asyn
     await expect.poll(() => canvas.toDataURL() === still).toBe(false);
 
     pane.style.visibility = "hidden";
-    // Give the active frame time to observe the parked pane without a resize.
     await new Promise<void>((resolve) =>
       requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
     );

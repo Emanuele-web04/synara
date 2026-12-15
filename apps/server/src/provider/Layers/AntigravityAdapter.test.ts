@@ -68,7 +68,6 @@ const MODELS = {
   ],
 };
 
-/** A fake `agy acp` session whose updates and prompt results the test drives. */
 function makeControllableRuntime(
   options: {
     readonly sessionSetupMethod?: "new" | "load" | "resume";
@@ -662,7 +661,6 @@ describe("Antigravity ACP adapter", () => {
             })
             .pipe(Effect.forkChild);
           const request = yield* Deferred.await(opened);
-          // Keep the event subscriber paused so request.resolved cannot publish until Stop starts.
           filling = true;
           for (let index = 0; index <= PROVIDER_ADAPTER_RUNTIME_EVENT_BUFFER_CAPACITY; index++) {
             fake.emit(assistantText("pending output"));
@@ -808,7 +806,6 @@ describe("Antigravity ACP adapter", () => {
             yield* Effect.promise(() => waitFor(() => fake.prompts.length === 2));
             fake.rejectPrompt(1);
           }
-          // Finish the original turn even if the steering input could not be sent.
           if (reason === "rejected") fake.finishPrompt("end_turn", 0);
           yield* Effect.promise(() =>
             waitFor(
@@ -1113,7 +1110,6 @@ describe("Antigravity ACP adapter", () => {
     const commands: unknown[] = [];
     const spawner = ChildProcessSpawner.make((command) => {
       commands.push(command);
-      // Stop at the real spawn boundary: this test verifies argv without launching agy.
       return Effect.fail(
         PlatformError.badArgument({
           module: "ChildProcess",
@@ -1346,7 +1342,6 @@ describe("Antigravity ACP adapter", () => {
             fake.emit(assistantText("started"));
             yield* Effect.sleep("30 millis");
             fake.finishPrompt("end_turn", 0);
-            // The prompt returned, but the background command is still running.
             yield* Effect.sleep("200 millis");
             if (steer) {
               yield* adapter.steerTurn!(
@@ -1396,7 +1391,6 @@ describe("Antigravity ACP adapter", () => {
         const collector = yield* collectTurn(adapter);
         yield* adapter.sendTurn({ threadId, input: "build it", attachments: [] });
         fake.emit(toolCall("call-steps", "inProgress", updateStepsInput("in_progress"), "other"));
-        // Later updates of the same call name it by id only.
         fake.emit(toolCall("call-steps", "completed", {}, "other"));
         fake.emit(toolCall("call-steps-2", "completed", updateStepsInput("done"), "other"));
         const failing = { CommandLine: "bun run build", _toolName: "run_command" };
@@ -1449,7 +1443,6 @@ describe("Antigravity ACP adapter", () => {
     const pollRow = rowOf("manage_task");
     expect(pollRow).toMatchObject({ title: "Checked background task" });
     expect(pollRow).not.toHaveProperty("detail");
-    // The command failed in the transcript only: agy finished the turn normally.
     expect(events.at(-1)).toMatchObject({
       type: "turn.completed",
       payload: { state: "completed" },
@@ -1556,8 +1549,6 @@ describe("Antigravity ACP adapter", () => {
     const completion = events.at(-1) as Extract<ProviderRuntimeEvent, { type: "turn.completed" }>;
     expect(completion.type).toBe("turn.completed");
     expect(completion.payload.state).toBe("cancelled");
-    // The prompt had returned, so closing the session (not session/cancel)
-    // stops the background command.
     expect(fake.cancels()).toBe(0);
   });
 
@@ -1626,7 +1617,6 @@ describe("Antigravity ACP adapter", () => {
       );
       expect(JSON.stringify(data).length).toBeLessThan(4_000);
     } finally {
-      // Only the directory mkdtemp created above, never a fallback path.
       if (dir.startsWith(join(tmpdir(), "synara-agy-edit-"))) {
         rmSync(dir, { recursive: true, force: true });
       }
@@ -1900,8 +1890,6 @@ const noLegacyDiscovery = async (): Promise<never> => {
 };
 
 describe("Antigravity model discovery", () => {
-  // Like agy answering requests side by side: the model changes at once, and the reply, sent a
-  // moment later, describes whichever model the session has by then.
   const makeDiscoveryRuntime = () => {
     let current = "neon";
     let inFlight = 0;

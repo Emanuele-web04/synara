@@ -1,33 +1,3 @@
-// focus-probe: samples the user's focus state at a fixed rate so a fixture or
-// certification run can prove zero focus theft. Read-only: it never posts an
-// event, activates an app, or touches another process's state. Output is
-// newline-delimited JSON on stdout; analysis lives in
-// apps/desktop/src/cuaFixtures/focusProbe.ts.
-//
-// Usage:
-//   focus-probe --duration <seconds> [--hz <rate>] [--label <text>]
-//   focus-probe --stdin [--duration <seconds>] [--hz <rate>]
-//   focus-probe --once
-//
-// Options: --hz (default 50, 1-500), --top-win-every <n> (CGWindowList read
-// every n-th tick; default 5), --label <text> recorded in the meta line.
-//
-// --stdin stops sampling when stdin reaches EOF, so a parent holds the pipe
-// open for the measured section and closes it to stop. --duration is a hard
-// cap in both modes. SIGINT/SIGTERM/SIGHUP stop cleanly.
-//
-// Exit codes: 0 clean stop, 1 usage error, 2 runtime failure.
-//
-// Sample line shape (keys absent fields are emitted as null):
-//   {"t":<ms since start>,"pid":<frontmost pid>,"app":<frontmost name>,
-//    "keyWin":<AX focused window CGWindowID>,"keyTitle":<its title>,
-//    "topWin":<topmost layer-0 CGWindowID for front pid>,"topTitle":<title>,
-//    "space":<SLSGetActiveSpace id>,"focused":"<pid>:<role>:<title>"}
-//
-// keyWin/focused need Accessibility trust (AXIsProcessTrusted on this binary);
-// topWin/topTitle need nothing, and topTitle additionally needs a screen
-// recording grant to carry the real title. space needs the private
-// SLSGetActiveSpace symbol. Every field degrades to null independently.
 #import <AppKit/AppKit.h>
 #import <ApplicationServices/ApplicationServices.h>
 #import <CoreGraphics/CoreGraphics.h>
@@ -47,8 +17,6 @@
 typedef void (*SLPSGetFrontProcessFn)(ProcessSerialNumber *psn);
 typedef int (*CGSMainConnectionIDFn)(void);
 typedef uint64_t (*SLSGetActiveSpaceFn)(int);
-// Private HIServices bridge: AXUIElement -> CGWindowID. Resolved dynamically,
-// same story as the SkyLight symbols in space_ctl.m.
 typedef AXError (*AXUIElementGetWindowFn)(AXUIElementRef element, CGWindowID *windowId);
 
 static volatile sig_atomic_t gSignalStop = 0;
@@ -104,8 +72,7 @@ static void cfText(CFStringRef string, char *buffer, size_t size) {
 }
 
 static pid_t frontmostPid(void) {
-  // NSWorkspace's cached frontmost application needs a serviced run loop.
-  // This sampler polls synchronously, so prefer the native current reading.
+  // NSWorkspace's cached frontmost application needs a serviced run loop; this sampler polls synchronously, so prefer the native reading.
   if (gGetFront) {
     ProcessSerialNumber psn = {0, 0};
     gGetFront(&psn);
@@ -113,7 +80,6 @@ static pid_t frontmostPid(void) {
     if (GetProcessPID(&psn, &pid) == noErr && pid > 0)
       return pid;
   }
-  // Only the fallback needs AppKit's cached observation refreshed.
   CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0, true);
   NSRunningApplication *front = NSWorkspace.sharedWorkspace.frontmostApplication;
   if (front)
@@ -131,8 +97,7 @@ static void frontmostName(pid_t pid, char *buffer, size_t size) {
     strncpy(buffer, name.UTF8String, size - 1);
 }
 
-// One AX round trip for a list of attributes; failed entries come back as
-// AXValue-wrapped AXError and are skipped by the string/number readers.
+// One AX round trip for several attributes; failed entries come back as AXValue-wrapped AXError and are skipped by the readers.
 static CFArrayRef copyAttributes(AXUIElementRef element, CFArrayRef attributes) {
   CFArrayRef values = NULL;
   if (AXUIElementCopyMultipleAttributeValues(element, attributes,
@@ -147,11 +112,6 @@ static bool attrIsError(CFTypeRef value) {
   return !value || CFGetTypeID(value) != CFStringGetTypeID();
 }
 
-// AX focused ("key") window of the frontmost app + the system focused element.
-// Both need this process to hold the Accessibility grant. focusedPid is the
-// owner of the system-wide focused element: typing focus can move to another
-// app (desktop, menu bar, agent target) while frontmostApplication still
-// reads the human's app, so it is a first-class theft field.
 static void axSample(pid_t frontPid, CGWindowID *keyWindow, char *keyTitle, size_t keyTitleSize,
                      pid_t *focusedPid, char *focused, size_t focusedSize) {
   *keyWindow = kCGNullWindowID;
@@ -224,7 +184,6 @@ static void axSample(pid_t frontPid, CGWindowID *keyWindow, char *keyTitle, size
     CFRelease(attributes);
     if (*focusedPid < 1)
       AXUIElementGetPid((AXUIElementRef)element, focusedPid);
-    // A compact identity string: the analyzer only needs change detection.
     snprintf(focused, focusedSize, "%d:%s:%s", (int)*focusedPid, role, label);
     CFRelease(element);
   } else if (element) {
@@ -233,8 +192,6 @@ static void axSample(pid_t frontPid, CGWindowID *keyWindow, char *keyTitle, size
   CFRelease(system);
 }
 
-// Topmost normal-layer onscreen window owned by the frontmost process. Needs
-// no grant for the id; the title follows the screen-recording grant.
 static void topWindowSample(pid_t frontPid, CGWindowID *window, char *title, size_t titleSize) {
   *window = kCGNullWindowID;
   title[0] = 0;
@@ -278,9 +235,7 @@ static void emitSample(double tMs, bool withTopWindow) {
   char focused[384];
   axSample(pid, &keyWindow, keyTitle, sizeof(keyTitle), &focusedPid, focused, sizeof(focused));
 
-  // CGWindowListCopyWindowInfo costs ~5-10 ms per call, so this field runs on
-  // a divisor of the tick rate. An unsampled tick emits null rather than a
-  // stale repeat, so the analyzer never mistakes a repeat for a reading.
+  // CGWindowListCopyWindowInfo costs about 5-10 ms per call, so it runs on a divisor of the tick rate and unsampled ticks emit null.
   CGWindowID topWindow = kCGNullWindowID;
   char topTitle[512];
   topTitle[0] = 0;
@@ -330,16 +285,12 @@ static bool stdinClosed(void) {
   return false;
 }
 
-// nanosleep/usleep/mach_wait_until all overshoot badly under macOS timer
-// coalescing on this class of process (measured: 40-80% over the ask). poll()
-// wakes within ~5% and a short spin closes the rest, so the tick cadence the
-// report advertises is the cadence samples actually ran at.
+// nanosleep/usleep/mach_wait_until overshoot 40-80% under timer coalescing; poll() wakes within ~5% and a short spin closes the rest.
 static void waitUntil(double deadlineMs, double startEpochMs, uint64_t startTicks) {
   double remainingMs = deadlineMs - monotonicMs();
   if (remainingMs <= 0)
     return;
-  // deadlineMs is on the monotonicMs() scale whose zero is startEpochMs;
-  // convert the *delta* to mach ticks or the deadline lands eons out.
+  // deadlineMs is on the monotonicMs() scale whose zero is startEpochMs, so convert the delta to mach ticks or the deadline lands far out.
   uint64_t deadline = startTicks + (uint64_t)((deadlineMs - startEpochMs) * 1e6 *
                                             (double)gTimebase.denom / (double)gTimebase.numer);
   if (remainingMs > 3.0)

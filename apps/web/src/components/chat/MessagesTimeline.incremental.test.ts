@@ -103,7 +103,6 @@ const planEntry = (id: string, createdAt: string, turnId: string): TimelineEntry
     updatedAt: createdAt,
   },
 });
-/** One settled turn: request, tool work, narration, final answer. */
 function settledTurn(index: number, seconds: number): TimelineEntry[] {
   const turnId = `turn-${index}`;
   return [
@@ -120,7 +119,6 @@ function settledTurn(index: number, seconds: number): TimelineEntry[] {
 }
 const settledThread = (turns: number): TimelineEntry[] =>
   Array.from({ length: turns }, (_, index) => settledTurn(index, index * 10)).flat();
-/** A live turn appended after `settledThread`: request, work, streaming answer. */
 const liveTail = (seconds: number, text = "partial"): TimelineEntry[] => [
   userEntry("live-u", isoAt(seconds), "turn-live"),
   workEntry("live-w", isoAt(seconds + 1), "Reading", { turnId: "turn-live" }),
@@ -208,10 +206,6 @@ const withTiming = (id: string, timing: TurnTiming): InputOverrides => ({
 });
 const referenceRows = (entries: TimelineEntry[], overrides: InputOverrides = {}) =>
   deriveMessagesTimelineRows({ ...baseInput, ...overrides, timelineEntries: entries });
-/**
- * Feeds one transcript through the incremental derivation, asserting at every
- * flush that it reproduces the full derivation row for row.
- */
 function harness(scopeKey = "thread-1") {
   let cache: MessagesTimelineRowsCache | null = null;
   let hits = 0;
@@ -551,7 +545,6 @@ describe("deriveMessagesTimelineRowsIncremental", () => {
     expect(test.flush([]).cache).toBeNull();
   });
 });
-// Deterministic churn: every flush must match the full derivation row for row.
 describe("deriveMessagesTimelineRowsIncremental under churn", () => {
   function mulberry32(seed: number) {
     let state = seed;
@@ -657,7 +650,6 @@ describe("deriveMessagesTimelineRowsIncremental under churn", () => {
   }
 });
 describe("deriveMessagesTimelineRowsIncremental steered turns", () => {
-  // A native steer is a user message inside the turn it steers.
   const steerEntry = (id: string, createdAt: string, turnId: string): TimelineEntry => {
     const entry = userEntry(id, createdAt, turnId);
     return isMessageEntry(entry)
@@ -694,7 +686,6 @@ describe("deriveMessagesTimelineRowsIncremental steered turns", () => {
     expect(second.rows).toEqual(first.rows);
   });
 
-  // Real steers are unbound; one saved before `startsNewTurn` existed has only its dispatch mode.
   const unboundSteers: Array<[string, Record<string, unknown>]> = [
     ["an unbound steer", { startsNewTurn: false, dispatchMode: "steer" }],
     ["a steer saved before startsNewTurn existed", { dispatchMode: "steer" }],

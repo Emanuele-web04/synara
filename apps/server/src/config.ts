@@ -1,11 +1,3 @@
-/**
- * ServerConfig - Runtime configuration services.
- *
- * Defines process-level server configuration and networking helpers used by
- * startup and runtime layers.
- *
- * @module ServerConfig
- */
 import { Effect, FileSystem, Layer, Path, ServiceMap } from "effect";
 import { existsSync } from "node:fs";
 import OS from "node:os";
@@ -66,9 +58,6 @@ export function remoteAccessPolicyError(
   return null;
 }
 
-/**
- * ServerDerivedPaths - Derived paths from the base directory.
- */
 export interface ServerDerivedPaths {
   readonly stateDir: string;
   readonly secretsDir: string;
@@ -88,9 +77,6 @@ export interface ServerDerivedPaths {
   readonly hostIdentityPath: string;
 }
 
-/**
- * ServerConfigShape - Process/runtime configuration required by the server.
- */
 export interface ServerConfigShape extends ServerDerivedPaths {
   readonly mode: RuntimeMode;
   readonly port: number;
@@ -106,14 +92,10 @@ export interface ServerConfigShape extends ServerDerivedPaths {
   readonly publicUrl: URL | undefined;
   readonly sshForwardPort?: number | undefined;
   readonly allowInsecureRemote: boolean;
-  // Trusted operator rollout interlock; never supplied by a client request.
   readonly remoteBillingPolicyRequired?: boolean;
   readonly noBrowser: boolean;
   readonly authToken: string | undefined;
   readonly desktopShutdownToken?: string | undefined;
-  // Overrides the platform trash directory group deletes move libraries into.
-  // Left unset in production; tests point it at a temp dir so nothing touches
-  // the real ~/.Trash.
   readonly trashDir?: string | undefined;
   readonly migrationDivergenceConsent?: string | undefined;
   readonly autoBootstrapProjectFromCwd: boolean;
@@ -139,10 +121,7 @@ export function preparePrivateServerPaths(
   if (!existsSync(repairMarkerPath)) {
     repairPrivateTreeSync(paths.stateDir, platform);
   }
-  // Create or repair the main database before any SQLite client can open it.
-  // SQLite sidecars are created inside this 0700 state directory, which is the
-  // portable privacy boundary while SQLite owns their creation; POSIX startup
-  // repair additionally narrows existing regular files to 0600.
+  // SQLite sidecars are created in this 0700 state directory; POSIX repair also narrows existing files to 0600.
   ensurePrivateFileSync(paths.dbPath, { platform });
   ensurePrivateFileSync(repairMarkerPath, { platform });
 }
@@ -212,17 +191,8 @@ export interface ResolvedWorkspaceRoots {
 }
 
 /**
- * resolveCanonicalWorkspaceRoots - Derives homeDir/chatWorkspaceRoot/studioWorkspaceRoot/
- * groupsWorkspaceRoot and canonicalizes each via {@link realpathNearestExisting}.
- *
- * Project rows store REALPATH-canonicalized workspace roots (see
- * `canonicalizeProjectWorkspaceRoot` in wsRpc.ts), so the roots the server
- * reports in config/welcome payloads must be canonicalized the same way.
- * Otherwise a symlinked chat/Studio ancestor (e.g. a symlinked `~/Documents`)
- * makes client-side classifiers mis-detect which container a thread belongs
- * to. The Studio root in particular may not exist yet (it's created lazily),
- * so canonicalization walks up to the nearest existing ancestor and
- * re-appends the not-yet-created remainder.
+ * Project rows store realpath-canonical roots, so reported roots must match.
+ * The Studio root may not exist yet, so walk up to the nearest existing ancestor.
  */
 export const resolveCanonicalWorkspaceRoots = Effect.fn(function* (input: {
   readonly homeDir: string;
@@ -242,9 +212,6 @@ export const resolveCanonicalWorkspaceRoots = Effect.fn(function* (input: {
   return { homeDir, chatWorkspaceRoot, studioWorkspaceRoot, groupsWorkspaceRoot };
 });
 
-/**
- * ServerConfig - Service tag for server runtime configuration.
- */
 export class ServerConfig extends ServiceMap.Service<ServerConfig, ServerConfigShape>()(
   "synara/config/ServerConfig",
 ) {
@@ -298,8 +265,6 @@ export class ServerConfig extends ServiceMap.Service<ServerConfig, ServerConfigS
           allowInsecureRemote: false,
           remoteBillingPolicyRequired: false,
           noBrowser: false,
-          // Tests must never write to the real ~/.Trash — default the trash
-          // target inside the scoped base dir unless overridden.
           trashDir: path.join(baseDir, "trash"),
           ...overrides,
         } satisfies ServerConfigShape;
@@ -311,11 +276,7 @@ export const resolveStaticDir = Effect.fn(function* () {
   const { join, resolve } = yield* Path.Path;
   const { exists } = yield* FileSystem.FileSystem;
 
-  // The desktop shell passes a real-disk snapshot of the bundled client so static
-  // serving survives app.asar being replaced beneath the running app (a stale
-  // in-process asar header otherwise serves bytes from the wrong offsets).
-  // Honored only when it actually contains the client, so a stale or bogus env
-  // value degrades to the normal lookup instead of breaking serving.
+  // The snapshot survives app.asar being replaced under the running app (a stale header serves wrong offsets).
   const snapshotDir = process.env.SYNARA_STATIC_DIR?.trim();
   if (snapshotDir) {
     const snapshotClient = resolve(snapshotDir);

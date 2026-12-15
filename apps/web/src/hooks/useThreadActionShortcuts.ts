@@ -22,7 +22,6 @@ export interface ThreadActionShortcutsInput {
   readonly onMarkUnread: (threadId: ThreadId) => void;
 }
 
-/** Dispatch to Sidebar's menu actions; an empty focused split pane has no active chat. */
 export function useThreadActionShortcuts({
   enabled,
   keybindings,

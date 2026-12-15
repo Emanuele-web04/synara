@@ -5,7 +5,6 @@ import path from "node:path";
 import { expect } from "vitest";
 import { workspaceRpc } from "./rpc";
 
-/** A real provider-scoped MCP request crosses a real paired channel into the other built server. */
 export async function verifyRemoteMcp(input: {
   controller: { origin: string; baseDir: string };
   host: { origin: string; baseDir: string };
@@ -72,7 +71,6 @@ export async function verifyRemoteMcp(input: {
       ],
     }),
   );
-  // Loopback clients cannot manufacture a delegated agent principal.
   const denied = await local.request<{ isError?: boolean }>("agentGateway.call", {
     environmentId: (await local.request<{ environmentId: string }>("server.getEnvironment"))
       .environmentId,
@@ -149,7 +147,6 @@ export async function verifyRemoteMcp(input: {
     "LOCAL MCP caller",
   );
   expect(localShell.threads.some((thread) => thread.id === data[5].threadId)).toBe(false);
-  // Dispose test chats so the existing sidebar fixture retains its original rows.
   for (const [rpc, ids] of [
     [local, [threadId]],
     [remote, [threadId, data[5].threadId]],

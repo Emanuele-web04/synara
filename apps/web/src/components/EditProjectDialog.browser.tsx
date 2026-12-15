@@ -125,7 +125,6 @@ describe("EditProjectDialog", () => {
       const search = page.getByRole("searchbox", { name: "Search icons" });
       await expect.element(search).toHaveFocus();
 
-      // The right end of the tab row is picker background, not a control.
       const tabs = page.getByRole("tablist", { name: "Project icon type" });
       const { width, height } = tabs.element().getBoundingClientRect();
       await tabs.click({ position: { x: width - 8, y: height / 2 } });

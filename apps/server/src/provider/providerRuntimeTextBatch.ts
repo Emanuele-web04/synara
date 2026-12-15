@@ -2,7 +2,6 @@ import type { ProviderRuntimeEvent, RuntimeEventRawSource } from "@synara/contra
 import { Stream } from "effect";
 import { isDeepStrictEqual } from "node:util";
 
-// Only continuation batches wait. The first ready chunk flushes immediately.
 export const PROVIDER_RUNTIME_TEXT_BATCH_WINDOW_MS = 40;
 export const PROVIDER_RUNTIME_TEXT_BATCH_MAX_BYTES = 32 * 1024;
 export const PROVIDER_RUNTIME_TEXT_BATCH_MAX_EVENTS = 256;
@@ -45,7 +44,6 @@ const emptyPlainRecord = (value: unknown) => {
   );
 };
 
-/** Unknown metadata can encode ordering/segmentation semantics: never discard it. */
 export function isBatchableAssistantText(event: ProviderRuntimeEvent): event is TextEvent {
   return (
     event.type === "content.delta" &&
@@ -59,11 +57,6 @@ export function isBatchableAssistantText(event: ProviderRuntimeEvent): event is 
   );
 }
 
-/**
- * Opt in only at an adapter that mints fresh IDs and has already projected all
- * ordering and routing fields. Native logging precedes this boundary. Keep the
- * source tags but avoid journaling a second copy of each mapped text delta.
- */
 export function freshMappedRuntimeEvents(
   stream: Stream.Stream<ProviderRuntimeEvent>,
   diagnosticSource: RuntimeEventRawSource,

@@ -58,9 +58,7 @@ export type FrameDom = {
   host: HTMLElement;
   shadow: ShadowRoot;
   root: HTMLElement;
-  /** A layer's element, from the frame renderer's map rather than a DOM query. */
   layer: (layerId: string) => DesignLayerElement | null;
-  /** Rewrites a layer (the frame root for null) from the model, dropping a live preview. */
   restore: (layerId: string | null) => void;
 };
 export type StylePatch = Readonly<Record<string, string | null>>;
@@ -69,81 +67,47 @@ export type CanvasEditorApi = {
   work: CanvasWork;
   page: CanvasPage;
   readOnly: boolean;
-  /** The chat this canvas is shown beside, if any (comments are sent there). */
   threadId: ThreadId | null;
   selection: readonly CanvasSelectionItem[];
-  /**
-   * Selects, as an undo step. `record: false` leaves history alone (a gesture's
-   * intermediate state); `from` records the change from that selection instead of the current.
-   */
   select: (
     items: readonly CanvasSelectionItem[],
     options?: { record?: boolean; from?: readonly CanvasSelectionItem[] },
   ) => void;
   frame: (frameId: string) => DesignFrame | undefined;
   layers: (frameId: string) => LayerIndex | undefined;
-  /** Live element of a selection item: the frame root for frames, an `SVGElement` for an SVG. */
   elementFor: {
     (item: Extract<CanvasSelectionItem, { kind: "frame" }>): HTMLElement | null;
     (item: CanvasSelectionItem): DesignLayerElement | null;
   };
   registerFrame: (frameId: string, dom: FrameDom | null) => void;
-  /** Increments whenever rendered frames change; re-measure DOM when it does. */
   domVersion: number;
   bumpDom: () => void;
   fonts: ReadonlyMap<string, string>;
-  /**
-   * Applies a style patch to the live DOM only (scrubbing, color dragging). `quiet` previews
-   * (canvas gestures) do not bump `domVersion`, so nothing re-renders while the pointer moves.
-   */
   previewStyles: (
     items: readonly CanvasSelectionItem[],
     patch: StylePatch,
     options?: { quiet?: boolean },
   ) => void;
-  /** Drops live previews on these items: they show their saved styles again. */
   discardPreview: (items: readonly CanvasSelectionItem[]) => void;
-  /** Saves a style patch as one undo step. Frames receive frame styles. False if refused. */
   commitStyles: (items: readonly CanvasSelectionItem[], patch: StylePatch) => Promise<boolean>;
   run: (change: CanvasChange, options?: { record?: boolean }) => Promise<CanvasChangeResult | null>;
-  /** Groups every `run` inside `task` into one undo step. */
   batch: <A>(task: () => Promise<A>) => Promise<A>;
-  /** Drops cancelled writes from the open batch. Omit the predicate to discard the whole batch. */
   discardBatch: (matches?: (step: CanvasHistoryStep) => boolean) => void;
   undo: () => Promise<void>;
   redo: () => Promise<void>;
-  /** The shared editor commands (keyboard, menus, layers panel, tools). */
   commands: CanvasCommands;
-  /** This client's saved camera on the page; it is never written to the shared work. */
   viewport: DesignViewport;
-  /**
-   * Moves the camera and remembers it for this page. `automatic` placements (an empty page
-   * centred on first visit) are not remembered, so the first frames still fit the camera.
-   */
   setViewport: (viewport: DesignViewport, options?: { automatic?: boolean }) => void;
-  /** The camera as shown, previews included; pans and wheel zooms move it without a render. */
   camera: CanvasLiveCamera;
-  /** False until the camera was moved or placed on this page in this client. */
   cameraPlaced: boolean;
   editingText: Extract<CanvasSelectionItem, { kind: "layer" }> | null;
   setEditingText: (item: Extract<CanvasSelectionItem, { kind: "layer" }> | null) => void;
-  /**
-   * Opens a thread by ID (on its page, switching to it; comments hidden with ⇧C show again), or
-   * closes the open one.
-   */
   openComment: (target: { threadId: string; pageId?: string } | null) => void;
   activeCommentId: string | null;
   onAskAgent: ((prompt: string) => void) | null;
-  /** Shows another page of this work (PageUp / PageDown); null where the host cannot. */
   selectPage: ((pageId: string) => void) | null;
-  /** Opens the canvas library (⌘⇧D); null where the host cannot. */
   openLibrary: (() => void) | null;
-  /**
-   * Gives the keyboard back to the canvas (a rename ended with Enter or Escape), so single-key
-   * shortcuts work again.
-   */
   focusCanvas: () => void;
-  /** The canvas element `focusCanvas` focuses; CanvasViewport sets it. */
   attachViewport: (element: HTMLElement | null) => void;
 };
 
@@ -159,13 +123,9 @@ export function useCanvasEditor(): CanvasEditorApi {
 
 const mutationId = () => `m_${randomUUID().replaceAll("-", "")}`;
 
-/** The write queue's empty start: a settled promise is safe to share. */
 const IDLE_QUEUE: Promise<unknown> = Promise.resolve();
 
-/**
- * Makes everything `task` changes one undo step. Kept outside the provider: React Compiler
- * cannot lower try/finally.
- */
+/** Outside the provider because React Compiler cannot lower try/finally. */
 async function recordAsOneStep<A>(recorder: CanvasHistoryRecorder, task: () => Promise<A>) {
   recorder.open();
   try {
@@ -175,10 +135,6 @@ async function recordAsOneStep<A>(recorder: CanvasHistoryRecorder, task: () => P
   }
 }
 
-/**
- * The editor's commands, built once per client and language. They read the editor through
- * `getEditor` when they run, never while rendering.
- */
 function useCanvasCommandsApi(
   getEditor: () => CanvasEditorApi,
   client: ReturnType<typeof useQueryClient>,
@@ -220,11 +176,7 @@ function useCanvasCommandsApi(
   );
 }
 
-/**
- * Publishes the editor (and its work) a render produced. Rendered as the provider's first child,
- * its layout effect runs before every layout effect of the editor's children, so commands,
- * effects and handlers always see the committed render's editor, never a discarded one.
- */
+/** Rendered first so its layout effect runs before the children's, so commands see the committed editor. */
 function CanvasEditorLatestSync({
   editorRef,
   workRef,
@@ -267,14 +219,12 @@ export function CanvasEditorProvider({
   const frames = useRef(new Map<string, FrameDom>());
   const [domVersion, setDomVersion] = useState(0);
   const bumpDom = useCallback(() => setDomVersion((value) => value + 1), []);
-  // Cameras by page for this provider; a page not moved yet opens where openCanvasCamera says.
   const cameraKey = canvasCameraKey(work.id, page.id);
   const [cameras, setCameras] = useState<Readonly<Record<string, CanvasCamera>>>({});
   const camera = useMemo(
     () => cameras[cameraKey] ?? openCanvasCamera(work.id, { id: page.id, viewport: page.viewport }),
     [cameraKey, cameras, page.id, page.viewport, work.id],
   );
-  /** Saves a camera under the page it belongs to, so a page switch never mixes them up. */
   const saveCamera = useCallback((key: string, viewport: DesignViewport, placed: boolean) => {
     setCameras((current) => ({ ...current, [key]: { key, viewport, placed } }));
     if (placed) saveCanvasCamera(key, viewport);
@@ -293,17 +243,14 @@ export function CanvasEditorProvider({
     () => liveCamera.sync(cameraKey, { x: savedX, y: savedY, zoom: savedZoom }),
     [cameraKey, liveCamera, savedX, savedY, savedZoom],
   );
-  // A camera previewed when the editor closes is still this page's.
   useLayoutEffect(() => () => liveCamera.commit(), [liveCamera]);
 
-  /** The editor as last rendered, for callbacks that run after an await (commands, undo). */
   const latestEditor = useRef<CanvasEditorApi | null>(null);
   const [editingText, setEditingText] = useState<CanvasEditorApi["editingText"]>(null);
   const [activeCommentId, setActiveCommentId] = useState<string | null>(null);
   const queue = useRef<Promise<unknown>>(IDLE_QUEUE);
   const history = canvasHistoryFor(work.id);
   useEffect(() => holdCanvasHistory(work.id), [work.id]);
-  // This editor's undo groups; another editor on the same work has its own.
   const recorder = useMemo(() => new CanvasHistoryRecorder(history), [history]);
   const storedSelection = useCanvasEditorStore((state) => state.selection[work.id]);
   const setStoredSelection = useCanvasEditorStore((state) => state.setSelection);
@@ -316,7 +263,6 @@ export function CanvasEditorProvider({
     () => new Map(page.frames.map((frame) => [frame.id, frame])),
     [page.frames],
   );
-  // Agents may delete what the user selected; drop what no longer exists.
   const selection = useMemo(
     () =>
       storedSelection?.pageId === page.id
@@ -346,9 +292,7 @@ export function CanvasEditorProvider({
     },
     [page.id, readOnly, recorder, setStoredSelection, work.id],
   );
-  // A thread opened from another page's row opens once that page shows.
   const [pendingComment, setPendingComment] = useState<string | null>(null);
-  // Switching pages leaves text editing and open comments behind; each page has its camera.
   const [shownPageId, setShownPageId] = useState(page.id);
   if (shownPageId !== page.id) {
     setShownPageId(page.id);
@@ -378,7 +322,6 @@ export function CanvasEditorProvider({
   );
 
   const fonts = useCanvasFonts(work.id, work.assets);
-  // Previews resolve work images too, so a fill stack holding an image previews whole.
   const assetUrl = useCanvasAssetUrls(work.id, work.assets);
   const showBeside = useCanvasEditorStore((state) => state.showBeside);
   useEffect(
@@ -411,10 +354,7 @@ export function CanvasEditorProvider({
     [t],
   );
 
-  /**
-   * The newest saved work. A queued send runs right after the previous one resolved, before
-   * React re-renders, so it reads the cache the previous write updated, not the render's copy.
-   */
+  /** A queued send runs before React re-renders, so it must read the cache the previous write updated. */
   const latestWork = useCallback((): CanvasWork => {
     const rendered = workRef.current;
     const cached = client.getQueryData<CanvasWork>(canvasWorkQueryKey(rendered.id));
@@ -422,14 +362,12 @@ export function CanvasEditorProvider({
       ? cached
       : rendered;
   }, [client]);
-  /** One write: its saved work goes to the cache, and its own echo is not refetched. */
   const write = useCallback(
     <A,>(task: () => Promise<A>, savedWork?: (result: A) => CanvasWork) =>
       runCanvasWrite(client, workRef.current.id, task, savedWork),
     [client],
   );
 
-  /** Sends one change, in order, and records how to revert it unless this is an undo/redo. */
   const send = useCallback(
     async (
       change: CanvasChange,
@@ -548,7 +486,6 @@ export function CanvasEditorProvider({
 
   const replay = useCallback(
     (direction: "undo" | "redo") => {
-      // A read-only canvas (archived, or a viewer) never writes, undo included.
       if (readOnly) return Promise.resolve();
       return enqueue(async () => {
         const result = await replayCanvasHistory(history, direction, (change, entryPage) =>
@@ -556,8 +493,6 @@ export function CanvasEditorProvider({
         );
         if (result.status === "failed") fail(result.cause);
         if (result.status !== "done") return;
-        // The step shows where it happened: on its page (switched to when it is another one),
-        // with what it changed brought into view when it is off screen.
         const { pageId: target } = result.entry;
         const current = latestEditor.current;
         if (target !== current?.page.id && current?.selectPage) current.selectPage(target);
@@ -571,7 +506,6 @@ export function CanvasEditorProvider({
     [enqueue, fail, history, readOnly, send],
   );
 
-  /** Everything `task` changes through `run` becomes one undo step. */
   const batch = useCallback(
     <A,>(task: () => Promise<A>): Promise<A> => recordAsOneStep(recorder, task),
     [recorder],
@@ -604,8 +538,6 @@ export function CanvasEditorProvider({
 
   const commitStyles = useCallback(
     async (items: readonly CanvasSelectionItem[], patch: StylePatch) => {
-      // The layer being typed into keeps its element until the edit ends (the inspector can
-      // stay open beside it): the change shows on it now and is saved like any other.
       const typing = editingText
         ? items.filter((item) => selectionKey(item) === selectionKey(editingText))
         : [];
@@ -630,7 +562,6 @@ export function CanvasEditorProvider({
     [batch, editingText, previewStyles, run],
   );
 
-  // Commands are built once and read the editor as it is when they run.
   const getEditor = useCallback(() => latestEditor.current!, []);
   const commands = useCanvasCommandsApi(getEditor, client, fail, t);
 
@@ -707,7 +638,6 @@ export function CanvasEditorProvider({
       work,
     ],
   );
-  // Before any effect or event handler of this render runs, commands see this render's editor.
   return (
     <CanvasEditorContext.Provider value={value}>
       <CanvasEditorLatestSync editorRef={latestEditor} workRef={workRef} value={value} />

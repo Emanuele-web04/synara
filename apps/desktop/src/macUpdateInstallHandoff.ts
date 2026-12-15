@@ -1,6 +1,3 @@
-// Owns native macOS staging and relaunch for one explicit install attempt.
-// electron-updater still owns the verified ZIP proxy; recovery removes our callback.
-
 type NativeMacUpdater = {
   once(event: "update-downloaded", listener: () => void): unknown;
   removeListener(event: "update-downloaded", listener: () => void): unknown;
@@ -21,7 +18,6 @@ export class MacUpdateInstallHandoff {
     return this.phase === "blocked" ? RELAUNCH_REQUIRED_MESSAGE : null;
   }
 
-  // Always fetch the current proxy; native Squirrel may retain a previous attempt's payload.
   async prepare(timeoutMs: number): Promise<void> {
     if (this.blockedReason !== null) throw new Error(this.blockedReason);
     if (this.phase !== "idle") throw new Error("An update install is already pending.");

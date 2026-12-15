@@ -25,10 +25,7 @@ export const makeOrchestrationReactor = Effect.gen(function* () {
     yield* threadGitMetadataReactor.start;
     yield* providerRuntimeIngestion.start;
     yield* sidechatExpiryReactor.start;
-    // Install every runtime observer before provider command dispatch can
-    // begin. Reverse-order finalization then drains provider commands first,
-    // side-chat expiry second, runtime ingestion third, Git metadata fourth,
-    // checkpoints fifth, and Hub output last.
+    // Reverse-order finalization drains provider commands first, then side-chat expiry, ingestion, Git metadata, checkpoints, Hub output.
     yield* providerCommandReactor.start;
   });
 

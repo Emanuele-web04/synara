@@ -61,8 +61,6 @@ describe("real TypeScript project intelligence", () => {
       process.platform === "win32" ? "junction" : "dir",
     );
     const originalRealpath = ts.sys.realpath!;
-    // Model Windows short/long paths: both spellings reach the same library files,
-    // while TypeScript canonicalizes them differently from require.resolve().
     const realpath = vi.spyOn(ts.sys, "realpath").mockImplementation((file) => {
       const real = originalRealpath(file);
       return isPathInside(installedLibraryRoot, real)
@@ -155,14 +153,12 @@ describe("real TypeScript project intelligence", () => {
     );
     const answer = request("documentSymbols").symbols?.find((symbol) => symbol.name === "answer");
     expect(answer).toBeDefined();
-    // The extent spans the whole declaration so outlines and sticky headers can enclose it.
     expect(answer!.extent!.length).toBeGreaterThan(answer!.location.length);
     expect(
       request("workspaceSymbols", { query: "add" }).symbols?.some(
         (symbol) => symbol.name === "add",
       ),
     ).toBe(true);
-    // Renaming an import use preserves the exported API and introduces a local alias.
     const alias = request("rename", { newName: "sum" }).edits;
     expect(alias).toHaveLength(1);
     expect(alias?.[0]?.relativePath).toBe("main.ts");

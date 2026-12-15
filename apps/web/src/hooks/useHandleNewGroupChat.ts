@@ -1,13 +1,4 @@
 import { useTranslation } from "~/i18n";
-// FILE: useHandleNewGroupChat.ts
-// Purpose: Starts ordinary AI threads inside a specific Group container project.
-//          Groups are explicit — never auto-created — so the target project id is
-//          always passed in. The group's coordinator worker-routing defaults
-//          (model selection / provider options) seed the fresh draft inside
-//          handleNewThread, which is the single mint point for every
-//          user-initiated thread in a group.
-// Layer: Web hook
-// Exports: useHandleNewGroupChat
 
 import type { ProjectId } from "@synara/contracts";
 
@@ -32,8 +23,6 @@ export function useHandleNewGroupChat() {
           .getDraftThreadByProjectId(projectId, "chat");
         return handleNewThread(projectId, {
           ...threadOptions,
-          // Migrate a pre-fix local draft in place: its ordinary reference folder was
-          // stored in worktreePath even though no Git worktree existed.
           workingDirectory:
             threadOptions?.fresh === true
               ? null
@@ -41,8 +30,6 @@ export function useHandleNewGroupChat() {
         });
       },
       fresh: options?.fresh,
-      // A group owns one durable local workspace per chat. Reopening its stored draft
-      // must never inherit an old project/worktree environment.
       forceLocalWorkspace: true,
       errorLabel: t("chat:unableToPrepareANewHubChat"),
     });

@@ -1,6 +1,3 @@
-// FILE: spaces.test.ts
-// Purpose: Verifies web-client Space command batching and partial-failure reporting.
-
 import {
   SPACE_PROJECTS_ASSIGN_MAX_COUNT,
   type NativeApi,
@@ -124,7 +121,6 @@ describe("close-action Space membership fence", () => {
   const targetSpaceId = SpaceId.makeUnsafe("space-after-move");
 
   beforeEach(async () => {
-    // Finish receipts left by the batching cases without a production-only reset hook.
     projection.refreshShell.mockResolvedValue(true);
     await reconcilePendingProjectSpaceMoves();
     projection.refreshShell.mockReset();

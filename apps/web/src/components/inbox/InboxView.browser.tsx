@@ -63,7 +63,6 @@ it("opens a Stable Inbox deep link", async () => {
   const inbox = createRoute({
     getParentRoute: () => root,
     path: "/inbox",
-    // Reuse the production guard in this small router, without its app layout context.
     beforeLoad: (inboxRoute as AnyRoute).options.beforeLoad,
     component: () => {
       mounted();

@@ -7,7 +7,6 @@ import { ipcMain, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents }
 import type { BetaDiagnostics } from "./betaDiagnostics";
 import { DESKTOP_IPC_CHANNELS } from "./ipcChannels";
 
-/** Only the Remote main-window frame can report bounded exception fields. */
 export function attachBetaRendererDiagnostics(
   webContents: WebContents,
   diagnostics: BetaDiagnostics,
@@ -63,9 +62,7 @@ export function attachBetaRendererDiagnostics(
   });
   webContents.on("console-message", (details) => {
     if (details.level !== "error" || typeof details.message !== "string") return;
-    // Global exceptions/rejections are reported with their original stacks.
-    // Keep the console fallback during startup and for browser-only errors
-    // such as CORS failures, which do not dispatch a window error event.
+    // Keep the console fallback for browser-only errors such as CORS failures, which dispatch no window error event.
     if (capturesUnhandledErrors && /^Uncaught\b/.test(details.message)) return;
     diagnostics.trackError("renderer", details.message);
   });

@@ -1,9 +1,4 @@
 import { useTranslation } from "~/i18n";
-// FILE: EditorActionPicker.tsx
-// Purpose: Synara's command picker for editor commands, navigation results,
-//          problems and workspace symbols.
-// Layer: Web editor UI
-// Exports: EditorActionPicker, EditorActionRow
 
 import {
   Command,
@@ -19,9 +14,7 @@ import {
 export interface EditorActionRow {
   id: string;
   label: string;
-  /** Secondary text: a location, a severity, an action kind. */
   detail?: string | undefined;
-  /** The configured chord, formatted for the platform (ShortcutKbd capsule). */
   shortcut?: string | undefined;
   run: () => void | Promise<void>;
 }

@@ -1,18 +1,9 @@
-// FILE: SubagentAvatar.tsx
-// Purpose: Small deterministic glyph avatars for subagents (Codex-style): a geometric mark
-//          tinted with the subagent's accent color, picked from its stable key so siblings
-//          that share a color still read apart. Plus a compact stack for summary rows.
-// Layer: Chat UI primitive
-// Exports: SubagentAvatar, SubagentAvatarStack
-
 import type { ReactNode } from "react";
 
 import { hashLabelSeed } from "~/lib/subagentPresentation";
 import { cn } from "~/lib/utils";
 
-// Each glyph draws in currentColor on a 16×16 grid; opacity layers add depth.
 const SUBAGENT_GLYPHS: ReadonlyArray<ReactNode> = [
-  // Petals
   <>
     <circle cx="5" cy="5" r="3" opacity="0.5" />
     <circle cx="11" cy="5" r="3" opacity="0.5" />
@@ -20,7 +11,6 @@ const SUBAGENT_GLYPHS: ReadonlyArray<ReactNode> = [
     <circle cx="11" cy="11" r="3" opacity="0.5" />
     <circle cx="8" cy="8" r="2.5" />
   </>,
-  // Diamonds
   <>
     <path d="M8 1.5 10.5 4 8 6.5 5.5 4Z" opacity="0.55" />
     <path d="M8 9.5 10.5 12 8 14.5 5.5 12Z" opacity="0.55" />
@@ -28,7 +18,6 @@ const SUBAGENT_GLYPHS: ReadonlyArray<ReactNode> = [
     <path d="M12 5.5 14.5 8 12 10.5 9.5 8Z" opacity="0.55" />
     <path d="M8 5.5 10.5 8 8 10.5 5.5 8Z" />
   </>,
-  // Orbit
   <>
     <circle
       cx="8"
@@ -41,7 +30,6 @@ const SUBAGENT_GLYPHS: ReadonlyArray<ReactNode> = [
     />
     <circle cx="8" cy="8" r="2.75" />
   </>,
-  // Dot grid
   <>
     {[3.5, 8, 12.5].flatMap((cy) =>
       [3.5, 8, 12.5].map((cx) => (
@@ -55,12 +43,10 @@ const SUBAGENT_GLYPHS: ReadonlyArray<ReactNode> = [
       )),
     )}
   </>,
-  // Quartered disc
   <>
     <circle cx="8" cy="8" r="6.5" opacity="0.45" />
     <path d="M8 1.5v13M1.5 8h13" stroke="currentColor" strokeWidth="1.4" opacity="0.9" />
   </>,
-  // Burst
   <>
     {[0, 45, 90, 135].map((angle) => (
       <rect
@@ -83,7 +69,6 @@ export function SubagentAvatar({
   accentColor,
   className,
 }: {
-  /** Stable per-subagent key (the provider thread id). */
   seed: string;
   accentColor: string;
   className?: string;

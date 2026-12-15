@@ -6,7 +6,6 @@ import { cn, isMacNavigatorPlatform } from "~/lib/utils";
 const KBD_CLASS_NAME =
   "pointer-events-none inline-flex h-5 min-w-5 select-none items-center justify-center gap-1 rounded bg-muted px-1 font-medium font-sans text-muted-foreground text-ui leading-snug [&_svg:not([class*='size-'])]:size-3";
 
-/** The shortcut capsule over the plain key cap (`ShortcutKbd`). */
 const SHORTCUT_KBD_CLASS_NAME =
   "h-5 gap-0.5 rounded-full bg-foreground/5 px-2 text-muted-foreground dark:bg-foreground/12";
 
@@ -24,11 +23,6 @@ function KbdGroup({ className, ...props }: React.ComponentProps<"kbd">) {
   );
 }
 
-/**
- * A shortcut chord in one capsule: the look of the Settings keybinding list. Every place that
- * shows a keybinding (sidebar hints, menus, palettes, tooltips, dialogs) renders it through
- * here, so the style cannot drift. Size and tone overrides go in `className`.
- */
 function ShortcutKbd({
   shortcutLabel,
   className,
@@ -54,12 +48,6 @@ function ShortcutKbd({
   );
 }
 
-/**
- * What a shortcut capsule shows. Symbol labels ("⇧⌘K") get a hair of space between keys so a word
- * key ("⇧⌘Right") stays legible, and truncate from the modifiers while the key stays visible.
- * Anything the split does not reproduce exactly ("Ctrl+Shift+K", or a chord on the plus key)
- * already reads as one chord and is shown as written.
- */
 function shortcutKbdParts(shortcutLabel: string): { text: string; className: string }[] {
   const parts = splitShortcutLabel(shortcutLabel);
   if (parts.join("") !== shortcutLabel) return [{ text: shortcutLabel, className: "truncate" }];
@@ -69,10 +57,6 @@ function shortcutKbdParts(shortcutLabel: string): { text: string; className: str
   }));
 }
 
-/**
- * `ShortcutKbd` as a DOM element, for menus built without React (the browser's context menu,
- * `contextMenuFallback.ts`), so a shortcut reads the same in both.
- */
 export function createShortcutKbdElement(shortcutLabel: string, className?: string): HTMLElement {
   const kbd = document.createElement("kbd");
   kbd.dataset.slot = "kbd";
@@ -87,7 +71,6 @@ export function createShortcutKbdElement(shortcutLabel: string, className?: stri
   return kbd;
 }
 
-/** The "submit this dialog" chord, spelled for the host platform. */
 export function getSubmitShortcutKeyShortcuts(): string {
   return isMacNavigatorPlatform() ? "Meta+Enter" : "Control+Enter";
 }

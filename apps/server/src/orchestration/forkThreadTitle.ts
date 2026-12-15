@@ -1,17 +1,10 @@
-// FILE: forkThreadTitle.ts
-// Purpose: Assign stable, lineage-wide sequence titles to forked threads.
-// Layer: Orchestration domain helper
-
 import { isSidechatThread, type SidechatIdentityFields } from "@synara/shared/sidechatThread";
 
 interface ForkLineageThread extends SidechatIdentityFields {
   readonly id: string;
   readonly projectId: string;
   readonly title: string;
-  // `undefined` is admitted alongside `null` because the orchestration read
-  // model carries these as optional branded ids: under
-  // `exactOptionalPropertyTypes` an explicitly-undefined property is not
-  // assignable to an optional that only admits `string | null`.
+  // undefined is admitted with null because exactOptionalPropertyTypes rejects an explicit undefined on an optional string or null.
   readonly forkSourceThreadId?: string | null | undefined;
 }
 

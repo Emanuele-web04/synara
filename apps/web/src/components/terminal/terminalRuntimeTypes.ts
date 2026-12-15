@@ -1,7 +1,3 @@
-// FILE: terminalRuntimeTypes.ts
-// Purpose: Shared types and stable identity helpers for persistent terminal runtimes.
-// Layer: Terminal runtime infrastructure
-
 import type { FitAddon } from "@xterm/addon-fit";
 import type { SearchAddon } from "@xterm/addon-search";
 import type { WebglAddon } from "@xterm/addon-webgl";
@@ -84,7 +80,6 @@ export interface TerminalRuntimeEntry {
   pendingWrites: TerminalPendingWrite[];
   pendingWriteLength: number;
   pendingWriteBytes: number;
-  /** `performance.now()` of the last write handed to xterm; gates the Linux leading-edge write. */
   lastWriteFlushAt: number;
   linkMatchCache: Map<string, TerminalLinkMatch[]>;
   outputEventVersion: number;

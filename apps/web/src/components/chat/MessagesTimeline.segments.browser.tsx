@@ -68,7 +68,6 @@ it("renders a reopened tokenized CJK reply as one intact Markdown list", async (
 
 const at = (second: number) => `2026-09-12T12:00:${String(second).padStart(2, "0")}.000Z`;
 
-// Left edge of the first rendered glyph inside `root`.
 function firstGlyphLeft(root: Element): number {
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
     acceptNode: (node) =>

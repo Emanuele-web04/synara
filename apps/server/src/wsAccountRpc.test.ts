@@ -1,7 +1,3 @@
-// The account RPC owner boundary: every account method is owner-only —
-// reads included — because the machine account is owner state, and a paired
-// client-role session must neither read nor replace it. These tests iterate
-// the handler map, so a newly added account RPC is covered by construction.
 import { WS_METHODS, type SavedInboxRecap } from "@synara/contracts";
 import { AccountApiError } from "@synara/shared/account";
 import { Effect } from "effect";
@@ -42,12 +38,6 @@ const SAMPLE_INPUTS: Record<string, unknown> = {
   [WS_METHODS.accountOpenVerificationUrl]: { url: "https://auth.example.com/device?code=x" },
 };
 
-/**
- * An account session whose every method records the call. Anything a
- * client-role request managed to reach would show up as a recorded call —
- * including the status read, which is the method most tempting to leave
- * unguarded.
- */
 function spySession(): { session: AccountSession; calls: () => string[] } {
   const calls: string[] = [];
   const record =
@@ -175,15 +165,11 @@ describe("account RPC owner boundary", () => {
       );
 
       expect(result.message).toMatch(/owner authorization/i);
-      // The guard must fire before any handler work: no credential-file read
-      // or write can have happened because the session was never invoked.
       expect(calls()).toEqual([]);
       expect(openBrowser).not.toHaveBeenCalled();
     },
   );
 
-  // The default role for a connection with no registered session is
-  // "client", so an unregistered connection is refused the same way.
   it("refuses a connection with no registered session", async () => {
     const { session, calls } = spySession();
     const handlers = handlersFor(session) as unknown as Record<

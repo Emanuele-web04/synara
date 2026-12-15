@@ -1,9 +1,3 @@
-// FILE: logic.ts
-// Purpose: Pure rules for the app tour: which steps to show for the controls on screen,
-//          and where the step card goes beside the control it points at.
-// Layer: Web UI logic (no React, no DOM)
-// Exports: resolveTourSteps, placeTourCard, TourRect, TourCardPlacement
-
 export interface TourRect {
   readonly left: number;
   readonly top: number;
@@ -14,17 +8,10 @@ export interface TourRect {
 export interface TourCardPlacement {
   readonly left: number;
   readonly top: number;
-  /** Which side of the anchor the card sits on; `center` when there is no anchor. */
   readonly side: "right" | "bottom" | "left" | "top" | "center";
-  /** Where the caret points along the card's facing edge, in card pixels. */
   readonly caret: number | null;
 }
 
-/**
- * Steps whose control is hidden (a rail item the user removed, a narrow window) are
- * skipped. When none of the controls are on screen the tour still runs, every card
- * centered, so it never silently vanishes.
- */
 export function resolveTourSteps<Step extends { readonly anchor: string }>(
   steps: readonly Step[],
   isOnScreen: (anchor: string) => boolean,
@@ -38,14 +25,8 @@ export function resolveTourSteps<Step extends { readonly anchor: string }>(
 const clamp = (value: number, min: number, max: number) =>
   Math.min(Math.max(value, min), Math.max(min, max));
 
-/** Keeps the caret clear of the card's rounded corners. */
 const CARET_INSET = 22;
 
-/**
- * Prefers the right of the anchor (the rail and sidebar sit on the left), then below,
- * left, above. The card's top aligns a little above the anchor so it hangs down beside
- * it, and always stays `margin` inside the viewport.
- */
 export function placeTourCard(input: {
   readonly anchor: TourRect | null;
   readonly card: { readonly width: number; readonly height: number };

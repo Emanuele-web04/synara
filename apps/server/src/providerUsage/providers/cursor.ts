@@ -1,9 +1,3 @@
-// FILE: providerUsage/providers/cursor.ts
-// Purpose: Live Cursor usage fetcher. Reads the Cursor access token from its VS Code-style
-// state.vscdb (key cursorAuth/accessToken) or the macOS keychain ("cursor-access-token")
-// read-only, then calls the Cursor DashboardService (Connect RPC) for the current billing
-// period usage + credit grants.
-
 import nodePath from "node:path";
 
 import type { ServerProviderUsageLimit, ServerProviderUsageLine } from "@synara/contracts";
@@ -68,7 +62,6 @@ async function readCursorStoredAuth(ctx: ProviderUsageContext): Promise<CursorAu
   return readCursorKeychainAuth(ctx);
 }
 
-// A sealed or absent cell must not shadow the legacy credential; isolated accounts never use it.
 async function readCursorKeychainAuth(ctx: ProviderUsageContext): Promise<CursorAuth | null> {
   if (ctx.isolateCredentials) {
     return null;
@@ -164,7 +157,6 @@ export const cursorUsageFetcher: ProviderUsageFetcher = {
   async fetch(ctx) {
     let auth = await readCursorStoredAuth(ctx);
     if (auth && isCursorSafeStorageValue(auth.accessToken)) {
-      // Only the coalesced fetch may access safeStorage; cached polls never prompt.
       const unsealed = await unsealCursorSafeStorageValue(ctx, auth.accessToken);
       auth = unsealed ? { ...auth, accessToken: unsealed } : await readCursorKeychainAuth(ctx);
     }
@@ -198,7 +190,6 @@ export const cursorUsageFetcher: ProviderUsageFetcher = {
         );
       }
 
-      // Credit grants are best-effort — absence shouldn't fail the snapshot.
       let creditsJson: unknown;
       try {
         const creditsResult = await fetchJson({

@@ -7,18 +7,15 @@ import type {
 import { pngDimensions } from "./pngHeader";
 
 const RENDER_TIMEOUT_MS = 20_000;
-/** Measuring only lays the frame out; a tree read waits this long before showing `?`. */
 export const CANVAS_MEASURE_TIMEOUT_MS = 5_000;
 type RenderEvent = Extract<CanvasStreamEvent, { type: "render" }>;
 type RenderResult = { png: string; width: number; height: number };
 type Answer = CanvasSubmitRenderInput["result"];
 type Pending = {
-  /** Settles the request with a window's answer. */
   answer: (result: Answer) => void;
   timer: ReturnType<typeof setTimeout>;
 };
 const pending = new Map<string, Pending>();
-/** Editor clients currently subscribed to canvas events; only they can rasterize a frame. */
 let renderClients = 0;
 
 export function registerCanvasRenderClient(): () => void {
@@ -31,10 +28,8 @@ export function registerCanvasRenderClient(): () => void {
   };
 }
 
-/** Whether a window could answer a render request right now. */
 export const hasCanvasRenderClient = () => renderClients > 0;
 
-/** One request on the render channel; the first answer wins. */
 function requestFromWindow<A>(
   publish: (event: RenderEvent) => void,
   input: Omit<RenderEvent, "type" | "requestId">,
@@ -82,11 +77,6 @@ function requestFromWindow<A>(
   });
 }
 
-/**
- * The server has no layout engine, so an open Synara window renders the frame through the same
- * sanitized renderer the canvas uses and posts back a PNG. The first answer wins. With
- * `layerId` the image is the frame cropped to that layer's box.
- */
 export function requestCanvasRender(
   publish: (event: RenderEvent) => void,
   input: {
@@ -113,10 +103,6 @@ export function requestCanvasRender(
   });
 }
 
-/**
- * Layer boxes (and optionally computed styles) of one frame, laid out by an open window.
- * Layers the window could not find (text layers, hidden or missing ones) are left out.
- */
 export function requestCanvasMeasure(
   publish: (event: RenderEvent) => void,
   input: {
@@ -145,7 +131,6 @@ export function requestCanvasMeasure(
       label: "Measurement",
       accept: (result) => {
         if ("error" in result) throw new Error(`Measuring failed: ${result.error}`);
-        // An older window answers every render request with an image.
         if (!("layers" in result))
           throw new Error("Measuring failed: this Synara window cannot measure layers.");
         return new Map(

@@ -1,14 +1,5 @@
-// FILE: configureElectronNetwork.ts
-// Purpose: Applies BetterWright's required Chromium network switches before app.ready
-//          without loading betterwright/electron (which pulls in `ws` at module eval).
-// Layer: Desktop startup helper
-// Exports: configureDesktopElectronNetwork
-
 import type { App } from "electron";
 
-// Matches betterwright/electron's configureElectronNetwork() switches.
-// Tested for parity in configureElectronNetwork.test.ts so BetterWright upgrades
-// that add new switches are caught immediately.
 export function configureDesktopElectronNetwork(
   commandLine: App["commandLine"],
   isReady: boolean,

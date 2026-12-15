@@ -1,5 +1,3 @@
-// Runs independent shutdown work together without letting one failure cancel the rest.
-
 import { Effect, Exit } from "effect";
 
 export function settleConcurrentTeardowns<Item, E, R>(

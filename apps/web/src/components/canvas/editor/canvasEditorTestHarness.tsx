@@ -1,9 +1,3 @@
-// FILE: canvasEditorTestHarness.tsx
-// Purpose: Shared stand-ins for the canvas editor's browser tests: a small in-memory server that
-//          answers the editor's RPCs the way the real store does, a mounted editor, and real
-//          pointer and key events. Test-only; nothing in the app imports it.
-// Layer: Canvas editor tests
-
 import type {
   CanvasCommentThread,
   CanvasEditLayersInput,
@@ -88,7 +82,6 @@ export const workOf = (frames: DesignFrame[], page: Partial<CanvasPage> = {}): C
     {
       id: "page1",
       title: "Page 1",
-      // The frame's origin sits at the viewport's top-left corner, at 100%.
       viewport: { x: 0, y: 0, zoom: 1 },
       frames,
       comments: [],
@@ -114,7 +107,6 @@ const mergeStyle = (style: string, patch: Readonly<Record<string, string | null>
   return [...declarations].map(([key, value]) => `${key}:${value}`).join(";");
 };
 
-/** HTML to layers with fresh IDs, as the server's importer would make them. */
 function importHtml(html: string, nextId: () => string): DesignLayerTree {
   const parsed = new DOMParser().parseFromString(`<body>${html}</body>`, "text/html");
   const nodes: DesignLayer[] = [];
@@ -148,11 +140,6 @@ function importHtml(html: string, nextId: () => string): DesignLayerTree {
   return { roots, nodes };
 }
 
-/**
- * The canvas store's behaviour for the editor's RPCs, in memory: layer edits (set_styles merged
- * into the style attribute, insert_html imported with new IDs), layout patches, frame restores
- * and the comment and export-row cleanup that frame removal does.
- */
 export function serveCanvas(native: CanvasNativeMock, initial: CanvasWork) {
   let saved = initial;
   let second = 2;
@@ -202,11 +189,9 @@ export function serveCanvas(native: CanvasNativeMock, initial: CanvasWork) {
           layers,
         };
       } else if (operation.type === "insert_layers") {
-        // Like the store, inserted layers count as created (undo removes them by these IDs).
         createdNodeIds.push(...operation.layers.nodes.map((node) => node.id));
         applied = operation;
       } else if (operation.type === "duplicate" || operation.type === "replace_html")
-        // Agent-only operations; the editor never sends them.
         throw new Error(`${operation.type} is not served by the editor harness.`);
       else applied = operation;
       tree = applyDesignLayerEdits(tree, [applied]);
@@ -303,14 +288,12 @@ export function serveCanvas(native: CanvasNativeMock, initial: CanvasWork) {
       if (!frame) throw new Error(`No frame "${frameId}" on page "${pageId}"`);
       return frame;
     },
-    /** Makes the n-th call (1-based, counted from now on) of a method fail. */
     failCall(method: keyof typeof calls, ...nth: number[]) {
       failures[method] = nth.map((value) => calls[method] + value);
     },
   };
 }
 
-/** The editor API of the mounted canvas, for direct calls (undo, run, batch). */
 export const mounted: { editor: CanvasEditorApi | null; commits: number } = {
   editor: null,
   commits: 0,
@@ -372,11 +355,6 @@ function Window({
 const host = (frameId: string) =>
   document.querySelector<HTMLElement>(`[data-canvas-frame-id="${frameId}"]`)!;
 
-/**
- * Mounts one editor on `work` (page1) with its viewport at 600×400 and the camera at 0,0 100%;
- * `toolbar` adds the floating toolbar (with the zoom menu in it), `pages` lets the editor switch
- * pages (PageUp / PageDown, a comment or undo on another page).
- */
 export async function mountCanvas(
   work: CanvasWork,
   {
@@ -431,7 +409,6 @@ export const selection = () =>
       item.kind === "frame" ? `frame:${item.frameId}` : item.layerId,
     ) ?? [];
 
-/** A real pointer event; `buttons` is 1 while the primary button is down. */
 export function pointer(
   target: Element,
   type: "pointerdown" | "pointermove" | "pointerup" | "pointercancel",
@@ -455,7 +432,6 @@ export function pointer(
   );
 }
 
-/** A screen point at a viewport-local position (the camera sits at 0,0 100%). */
 export function viewportPoint(root: HTMLElement, x: number, y: number) {
   const box = root.getBoundingClientRect();
   return { x: box.left + x, y: box.top + y };

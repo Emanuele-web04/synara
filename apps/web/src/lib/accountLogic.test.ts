@@ -1,8 +1,3 @@
-// FILE: accountLogic.test.ts
-// Purpose: Locks down the pure account UI helpers — error-code classification,
-// handle sanitizing/validation, and display derivations.
-// Layer: Web account feature unit tests.
-
 import type { AccountMe } from "@synara/contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -63,7 +58,6 @@ describe("formatResendCountdown", () => {
 
 describe("accountErrorMessage", () => {
   it("shows the message of a classified account error", () => {
-    // A WsRpcError as it crosses the wire: tagged, message we wrote.
     expect(
       accountErrorMessage(
         Object.assign(new Error("That handle is already taken"), {
@@ -73,7 +67,6 @@ describe("accountErrorMessage", () => {
         "fallback",
       ),
     ).toBe("That handle is already taken");
-    // Bare code without the tag still qualifies — the code is ours.
     expect(
       accountErrorMessage(
         Object.assign(new Error("That code didn't work — check it and try again"), {
@@ -84,8 +77,6 @@ describe("accountErrorMessage", () => {
     ).toBe("That code didn't work — check it and try again");
   });
 
-  // Raw runtime/transport internals must never become UI copy: this is the
-  // guard that keeps "All fibers interrupted without error" out of a dialog.
   it("falls back for unclassified errors, runtime internals, and non-errors", () => {
     expect(accountErrorMessage(new Error("All fibers interrupted without error"), "fallback")).toBe(
       "fallback",
@@ -97,7 +88,6 @@ describe("accountErrorMessage", () => {
         "fallback",
       ),
     ).toBe("fallback");
-    // An unrecognized code is not ours to quote.
     expect(
       accountErrorMessage(
         Object.assign(new Error("weird upstream text"), { code: "not_a_real_code" }),
@@ -128,7 +118,6 @@ describe("isSignInCancellation", () => {
         Object.assign(new Error("interrupted"), { _tag: "InterruptedException" }),
       ),
     ).toBe(true);
-    // The squashed runtime form seen rendered in the live bug.
     expect(isSignInCancellation(new Error("All fibers interrupted without error"))).toBe(true);
   });
 
@@ -227,9 +216,6 @@ describe("display derivations", () => {
 
 describe("resolveAccountAvailability", () => {
   it("treats an unanswered read as unknown, never as a sign-out", () => {
-    // The boot, wake-from-sleep and network-blip cases: no data, the read is
-    // pending or has failed. Presenting these as signed-out is the false
-    // sign-out this helper exists to prevent.
     expect(resolveAccountAvailability({ status: null, pending: true, error: false })).toEqual({
       me: null,
       statusPending: true,

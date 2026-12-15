@@ -5,10 +5,7 @@ import { ensureNativeApi } from "~/nativeApi";
 import { addWsTransportStateListener } from "~/wsTransportEvents";
 import { useComputerStateStore } from "../computerStateStore";
 
-// Push events never carry a full snapshot, so every surface that renders
-// computer availability (the ambient preview and the composer's computer-control
-// toggle) seeds the store with one getThreadState on mount and re-seeds on
-// transport reopen.
+// Push events never carry a full snapshot, so surfaces seed the store with getThreadState on mount and on transport reopen.
 export function useThreadComputerStateSeed(threadId: ThreadId): void {
   const upsertThreadState = useComputerStateStore((store) => store.upsertThreadState);
 
@@ -25,10 +22,7 @@ export function useThreadComputerStateSeed(threadId: ThreadId): void {
         .then((state) => {
           if (!cancelled) upsertThreadState(state);
         })
-        .catch(() => {
-          // The state push or the next transport-open seed can still provide a
-          // usable availability result after a transient RPC failure.
-        });
+        .catch(() => {});
     };
     seed();
     const unsubscribe = addWsTransportStateListener((state) => {

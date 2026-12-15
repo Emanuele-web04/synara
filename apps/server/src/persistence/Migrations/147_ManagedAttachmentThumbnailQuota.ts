@@ -1,4 +1,3 @@
-// Charge optional thumbnails to the same storage quota as the original.
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 import * as Effect from "effect/Effect";
 import { columnExists } from "./schemaHelpers.ts";

@@ -1,9 +1,3 @@
-// FILE: DeviceLinkApproval.tsx
-// Purpose: The owner's half of the headless device-code flow — enter the code a
-//          browserless machine printed, approve the link (ADR 0015 path 3).
-// Layer: Route-level screen (mounted at /link).
-// Exports: DeviceLinkApproval, DeviceCodeField
-
 import { useCallback, useId, useState } from "react";
 
 import { SidebarHeaderNavigationControls } from "~/components/SidebarHeaderNavigationControls";
@@ -27,15 +21,6 @@ type ApprovalState =
   | { readonly status: "approved" }
   | { readonly status: "failed"; readonly message: string };
 
-/**
- * The code field.
- *
- * Extracted so the normalization is testable without a browser: everything
- * interesting about this input happens between the keystroke and the state
- * write. Displayed as `ABCD-EFGH` in `--font-mono` — a proportional font makes
- * an 8-character code read as a word, and a code is meant to be compared
- * character by character against another screen.
- */
 export function DeviceCodeField({
   value,
   disabled,
@@ -43,7 +28,6 @@ export function DeviceCodeField({
   onSubmit,
   describedBy,
 }: {
-  /** The normalized code — uppercase, alphabet-only, at most 8 characters. */
   value: string;
   disabled: boolean;
   onValueChange: (normalized: string) => void;
@@ -129,8 +113,6 @@ export function DeviceLinkApproval() {
                 describedBy={statusId}
                 onValueChange={(next) => {
                   setCode(next);
-                  // A new code makes the previous verdict meaningless; leaving
-                  // a stale error under a fresh code reads as this code failing.
                   if (state.status !== "idle") setState({ status: "idle" });
                 }}
                 onSubmit={() => void submit()}

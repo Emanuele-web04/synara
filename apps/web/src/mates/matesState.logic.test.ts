@@ -262,7 +262,6 @@ describe("altoGrantRetry", () => {
   it("re-opens SynMate once per grant, however often the server keeps refusing", () => {
     let retried = false;
     let retries = 0;
-    // The page's status cycles refused -> loading -> refused while the plan shows Alto.
     for (const status of ["refused", "loading", "refused", "loading", "refused"]) {
       const next = altoGrantRetry({
         granted: true,
@@ -273,7 +272,6 @@ describe("altoGrantRetry", () => {
       if (next.retry) retries += 1;
     }
     expect(retries).toBe(1);
-    // Losing Alto and getting it back allows one more.
     retried = altoGrantRetry({ granted: false, subscriptionRequired: true, retried }).retried;
     expect(altoGrantRetry({ granted: true, subscriptionRequired: true, retried }).retry).toBe(true);
   });

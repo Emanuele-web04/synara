@@ -10,9 +10,7 @@ import type { Effect } from "effect";
 
 import type { GitLabCliError } from "../Errors.ts";
 
-/** One GitLab issue as `glab` reports it, normalized to the inbox's issue fields. */
 export interface GitLabIssueData {
-  /** The project-scoped `iid`, which GitLab shows as `#12`. */
   readonly number: number;
   readonly title: string;
   readonly url: string;
@@ -29,14 +27,9 @@ export interface GitLabIssueData {
 
 export interface GitLabIssueList {
   readonly issues: ReadonlyArray<GitLabIssueData>;
-  /** The project has more issues in this state than one page returned. */
   readonly truncated: boolean;
 }
 
-/**
- * Read-only GitLab access through `glab`, so Synara stores no GitLab tokens. Every command names
- * its host, so GitLab.com and self-hosted instances use whatever `glab auth login` configured.
- */
 export interface GitLabCliShape {
   readonly listIssues: (input: {
     readonly project: GitLabProjectRef;
@@ -47,8 +40,6 @@ export interface GitLabCliShape {
     readonly project: GitLabProjectRef;
     readonly number: number;
   }) => Effect.Effect<GitLabIssueData, GitLabCliError>;
-  /** True when `glab` is signed in to the host, which marks a self-hosted host without
-   * "gitlab" in its name as GitLab. Never fails: a missing `glab` is simply false. */
   readonly isAuthenticatedHost: (input: { readonly host: string }) => Effect.Effect<boolean>;
 }
 

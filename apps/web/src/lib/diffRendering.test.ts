@@ -1,8 +1,3 @@
-// FILE: diffRendering.test.ts
-// Purpose: Verifies shared git patch helpers used by diff chrome and header badges.
-// Layer: Web diff utility tests
-// Depends on: Vitest and diffRendering helpers
-
 import { describe, expect, it } from "vitest";
 import {
   buildFileDiffRenderKey,
@@ -119,7 +114,6 @@ describe("resolveDiffCopyText", () => {
   });
 });
 
-/** Parses a one-file patch under `cacheKey`, failing the test when it is not exactly one file. */
 const singleFileParser = (cacheKey: string) => (patch: string) => {
   const renderable = getRenderablePatch(patch, cacheKey);
   if (renderable?.kind !== "files" || renderable.files.length !== 1) {
@@ -354,7 +348,6 @@ describe("file diff identity helpers", () => {
 
     const keys = renderable.files.map((file) => buildFileDiffRenderKey(file));
     expect(new Set(keys).size).toBe(keys.length);
-    // Re-parsing the same patch yields the same identity for selection persistence.
     const reparsed = getRenderablePatch(twoFilePatch, "git-pane:test");
     if (reparsed?.kind !== "files") return;
     expect(reparsed.files.map((file) => buildFileDiffRenderKey(file))).toEqual(keys);
@@ -415,7 +408,6 @@ describe("sortFileDiffsByPath", () => {
     const original = [...renderable.files];
     const sorted = sortFileDiffsByPath(renderable.files);
 
-    // Numeric-aware ordering keeps item2 before item10, and the input is untouched.
     expect(sorted.map((file) => resolveFileDiffPath(file))).toEqual([
       "src/item2.ts",
       "src/item10.ts",
@@ -462,7 +454,6 @@ describe("fileDiffStatsByPath", () => {
       "+++ b/db/schema.sql",
       "@@ -1,4 +1,4 @@",
       " CREATE TABLE users (id INTEGER);",
-      // A removed SQL comment "-- drop legacy index" and an added "++ counter".
       "--- drop legacy index",
       "-DROP INDEX users_legacy;",
       "+++ counter",

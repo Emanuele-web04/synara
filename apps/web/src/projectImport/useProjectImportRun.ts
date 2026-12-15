@@ -1,9 +1,3 @@
-// FILE: useProjectImportRun.ts
-// Purpose: Runs an import queue with one request per conversation, so progress, "stop
-//          after current" and "retry failed" work between durable imports. Shared by the
-//          import dialog and the onboarding step.
-// Layer: Web hook
-
 import {
   PROJECT_IMPORT_THREAD_PAGE_MAX,
   type ImportProjectResult,
@@ -32,12 +26,10 @@ export interface ProjectImportFailure {
   readonly key: string;
   readonly title: string;
   readonly error: string;
-  /** Null when the project's conversations could not be listed; reselecting retries it. */
   readonly item: ProjectImportQueueItem | null;
 }
 
 export interface ProjectImportProgress {
-  /** Null while the conversations of whole-project selections are being listed. */
   readonly current: number | null;
   readonly total: number;
   readonly title: string;
@@ -54,7 +46,6 @@ function errorText(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback;
 }
 
-/** Every conversation of a project, newest first, one bounded page at a time. */
 async function listAllProjectImportThreads(
   api: NativeApi,
   projectKey: string,
@@ -80,10 +71,6 @@ async function listAllProjectImportThreads(
   return threads;
 }
 
-/**
- * Turns the selection into requests. A project selected as a whole imports every
- * conversation it holds, not only the loaded ones, so its remaining pages are listed first.
- */
 export async function prepareProjectImportQueue(input: {
   readonly projects: readonly ProjectImportProject[];
   readonly picks: ProjectImportPicks;
@@ -91,7 +78,6 @@ export async function prepareProjectImportQueue(input: {
   readonly scope: ProjectImportScope;
   readonly remainingCatalogThreads?: (project: ProjectImportProject) => number;
   readonly relinkedRoots: Readonly<Record<string, string>>;
-  /** The account each store's copies continue with; omit for the accounts they were found in. */
   readonly destinations?: ProjectImportDestinations;
   readonly isStopped: () => boolean;
   readonly t: Translate;
@@ -145,7 +131,6 @@ export function useProjectImportRun(options: {
   readonly onResult?:
     | ((result: ImportProjectResult, item: ProjectImportQueueItem) => void)
     | undefined;
-  /** After every batch, once the shell snapshot was refreshed. */
   readonly onFinished?: (() => void) | undefined;
 }) {
   const { t } = useTranslation();
@@ -171,7 +156,6 @@ export function useProjectImportRun(options: {
     return () => {
       mountedRef.current = false;
       stopRef.current = true;
-      // Leaving mid-batch stops after the current request; release the caller's guard.
       if (runningRef.current) optionsRef.current.onBusyChange?.(false);
     };
   }, []);
@@ -196,7 +180,6 @@ export function useProjectImportRun(options: {
         if (!mountedRef.current) return;
         const failed = new Map(prepared.failures.map((failure) => [failure.key, failure]));
         const succeeded = new Set<string>();
-        // This batch supersedes earlier failures of the same items and projects.
         const retried = new Set(
           prepared.items.flatMap((item) => [item.key, projectImportItemKey(item.projectKey, "*")]),
         );
@@ -232,13 +215,10 @@ export function useProjectImportRun(options: {
         setProgress((current) =>
           current ? { ...current, current: current.current ?? 0, title: "" } : current,
         );
-        // Refresh once per batch. Import events also update the live store while it runs.
         try {
           const snapshot = await api.orchestration.getShellSnapshot();
           if (mountedRef.current) syncSnapshot(snapshot);
-        } catch {
-          // A reconnect hydrates the store; successful durable imports stay successful.
-        }
+        } catch {}
       } catch (caught) {
         if (mountedRef.current) setError(errorText(caught, t("workspace:couldNotStartTheImport")));
       } finally {

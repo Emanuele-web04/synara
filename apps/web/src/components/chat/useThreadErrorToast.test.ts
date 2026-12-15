@@ -1,8 +1,3 @@
-// FILE: useThreadErrorToast.test.ts
-// Purpose: Guards the thread error toast payload and its quarantine recovery action.
-// Layer: Chat status presentation tests
-// Depends on: the toast option builder and the provider-delivery block format.
-
 import { ThreadId } from "@synara/contracts";
 import { formatProviderDeliveryBlockDetail } from "@synara/shared/providerDeliveryBlock";
 import { describe, expect, it } from "vitest";
@@ -93,8 +88,6 @@ describe("decideThreadErrorToastAction", () => {
   });
 
   it("never toasts a live error while the thread is on screen", () => {
-    // The transcript's inline banner already reports it — a toast would show
-    // the same failure twice.
     expect(
       decideThreadErrorToastAction({
         previous: "an earlier failure",

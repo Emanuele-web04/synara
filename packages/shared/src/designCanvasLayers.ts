@@ -13,7 +13,6 @@ import {
   designSvgAttributeProblem,
 } from "./designCanvasSvg";
 
-/** The family a font asset is known by in designs: its catalog name or a work-local name. */
 export const designFontFamily = (asset: CanvasAsset) => asset.font?.family ?? `Canvas-${asset.id}`;
 
 export const DESIGN_LAYER_ATTRIBUTE = "data-synara-layer-id";
@@ -29,10 +28,6 @@ const ATTRIBUTES = new Set(
   ),
 );
 
-/**
- * Whether a layer may carry `name="value"`. SVG elements (whose names never clash with the HTML
- * tags) follow the SVG subset's per-attribute value rules.
- */
 export function isDesignAttributeAllowed(tag: string, name: string, value: string): boolean {
   if (name === DESIGN_LAYER_ATTRIBUTE) return false;
   if (DESIGN_SVG_TAGS.has(tag)) return designSvgAttributeProblem(tag, name, value) === null;
@@ -48,11 +43,9 @@ export function isDesignAttributeAllowed(tag: string, name: string, value: strin
   );
 }
 
-/** Custom properties keep their case; every other property name is case-insensitive. */
 export const designStyleKey = (property: string) =>
   property.startsWith("--") ? property : property.toLowerCase();
 
-/** Declarations exactly as written (no shorthand expansion), last one wins. */
 export function declaredStyles(style: string): Map<string, string> {
   const result = new Map<string, string>();
   let depth = 0;
@@ -82,19 +75,9 @@ export function declaredStyles(style: string): Map<string, string> {
   return result;
 }
 
-/** The SVG layer a node sits in while validating: its layer count so far. */
 type SvgScope = { count: number };
 
-/**
- * A bounded, connected forest: every ID occurs once and has exactly one owner. HTML layers use
- * the HTML tags; an `svg` layer holds only the SVG subset (text only inside its `title` and
- * `desc`), at most `DESIGN_CANVAS_MAX_SVG_LAYERS` layers, and no SVG element lives outside one.
- */
-export function validateDesignLayers(
-  tree: DesignLayerTree,
-  /** Where the forest's roots will sit (`insert_layers`): inside an SVG element, they are SVG. */
-  context?: { parentTag: string },
-): void {
+export function validateDesignLayers(tree: DesignLayerTree, context?: { parentTag: string }): void {
   if (tree.nodes.length > DESIGN_CANVAS_MAX_LAYERS)
     throw new Error(
       `View exceeds its ${DESIGN_CANVAS_MAX_LAYERS.toLocaleString("en-US")}-layer limit.`,
@@ -145,11 +128,9 @@ export function validateDesignLayers(
   if (visited.size !== nodes.size) throw new Error("Canvas contains orphan layers.");
 }
 
-/** Whether a layer is an inline SVG: one leaf on the canvas, its inner nodes not selectable. */
 export const isDesignSvgLayer = (node: DesignLayer | undefined): boolean =>
   node?.type === "element" && node.tag === "svg";
 
-/** The subtree rooted at `id`, as a standalone forest with the same IDs (empty when absent). */
 export function designLayerSubtree(tree: DesignLayerTree, id: string): DesignLayerTree {
   const nodes = new Map(tree.nodes.map((node) => [node.id, node]));
   const collected: DesignLayer[] = [];
@@ -181,11 +162,7 @@ function insertChildren(children: string[], ids: readonly string[], beforeId: st
   children.splice(index, 0, ...ids);
 }
 
-/**
- * Replays edits the server already applied and validated (see `DesignLayerAppliedEdit`) and
- * returns the same tree the server stored, down to node and attribute order. Layers the edits
- * do not touch keep their object identity, so renderers can skip them.
- */
+/** Must return the same tree the server stored, down to node and attribute order. */
 export function applyDesignLayerEdits(
   tree: DesignLayerTree,
   operations: readonly DesignLayerAppliedEdit[],
@@ -194,7 +171,6 @@ export function applyDesignLayerEdits(
   const nodes = new Map<string, DesignLayer>(tree.nodes.map((node) => [node.id, node]));
   const copied = new Set<DesignLayer>();
   let roots: string[] | null = null;
-  // The server appends created layers in creation order and drops deleted ones in place.
   const removed = new Set<string>();
   let created: string[] = [];
   const writable = (id: string): MutableLayer => {
@@ -293,7 +269,6 @@ const escapeText = (value: string) =>
   value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 const escapeAttribute = (value: string) => escapeText(value).replaceAll('"', "&quot;");
 
-/** Rendering and exported HTML are projections of the persisted layer model. */
 export function serializeDesignLayers(tree: DesignLayerTree, includeIds = true): string {
   validateDesignLayers(tree);
   const nodes = new Map(tree.nodes.map((node) => [node.id, node]));
@@ -306,7 +281,6 @@ export function serializeDesignLayers(tree: DesignLayerTree, includeIds = true):
     const identity = includeIds ? ` ${DESIGN_LAYER_ATTRIBUTE}="${escapeAttribute(node.id)}"` : "";
     const open = `<${node.tag}${attributes}${identity}>`;
     if (DESIGN_VOID_TAGS.has(node.tag)) return open;
-    // HTML strips the first newline in these elements; double it to preserve the model text.
     const children = node.children.map((child) => render(child)).join("");
     const prefix = ["pre", "textarea"].includes(node.tag) && children.startsWith("\n") ? "\n" : "";
     return `${open}${prefix}${children}</${node.tag}>`;

@@ -1,7 +1,3 @@
-// FILE: claudeProcessEnv.test.ts
-// Purpose: Covers Claude env sanitization so stale process tokens do not shadow CLI OAuth.
-// Layer: Provider utility tests.
-// Exports: Vitest coverage for apps/server/src/provider/claudeProcessEnv.ts.
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -93,8 +89,6 @@ describe("claudeProcessEnv", () => {
       ...options,
       platform: "darwin",
     });
-    // HOME stays put so the login Keychain stays reachable; the config directory is where
-    // a HOME swap kept it, so sessions and existing files are found as before.
     assert.equal(mac.HOME, "/home/server");
     assert.equal(mac.CLAUDE_CONFIG_DIR, path.join("/home/server", "claude-default", ".claude"));
     assert.equal(mac.CLAUDE_SECURESTORAGE_CONFIG_DIR, mac.CLAUDE_CONFIG_DIR);

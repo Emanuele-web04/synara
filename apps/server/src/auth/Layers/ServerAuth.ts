@@ -98,7 +98,6 @@ export const makeServerAuth = Effect.gen(function* () {
     Pick<BootstrapGrant, "subject" | "role" | "accessOrigin" | "label">,
     AuthError
   > => {
-    // Only the desktop's exact private startup secret positively proves local issuance.
     if (config.mode === "desktop" && isTrustedLocalServerToken(config, credential)) {
       return Effect.succeed({
         subject: "desktop-bootstrap",
@@ -153,7 +152,6 @@ export const makeServerAuth = Effect.gen(function* () {
       Effect.flatMap((session) => requireRemoteSessionAdmission(remoteSessions, session)),
     );
 
-  // Identity introspection must not turn a commercial lease refusal into sign-out.
   const getSessionState: ServerAuthShape["getSessionState"] = (request) =>
     verifyRequestIdentity(request).pipe(
       Effect.map(
@@ -259,7 +257,6 @@ export const makeServerAuth = Effect.gen(function* () {
       .createPairingLink({
         role: input?.role ?? "client",
         subject: input?.role === "owner" ? "owner-bootstrap" : "one-time-token",
-        // Pairing links are remote capabilities even when they carry the owner role.
         accessOrigin: "remote",
         ...(input?.label ? { label: input.label } : {}),
       })

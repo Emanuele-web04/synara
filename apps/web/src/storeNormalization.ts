@@ -1,7 +1,3 @@
-// FILE: storeNormalization.ts
-// Purpose: Normalizes orchestration projects, threads, messages, and activities with stable identity.
-// Exports: Pure normalization and equality helpers consumed by projection and event reduction.
-
 import {
   ApprovalRequestId,
   MessageId,
@@ -69,8 +65,7 @@ export type ProjectNormalizationInput = Pick<
 > & { readonly additionalFolders?: ReadonlyArray<string> | undefined };
 
 export const MAX_THREAD_MESSAGES = 2_000;
-// Matches the server-side activity retention budget: a smaller client cap would
-// silently drop work the server still serves in its snapshots.
+// Matches the server's activity retention budget: a smaller client cap would drop work the server still serves.
 const MAX_THREAD_ACTIVITIES = 2_000;
 const LOCAL_USER_MESSAGE_RETENTION_MS = 10_000;
 const PENDING_INTERACTION_REQUEST_KINDS = new Set(["approval.requested", "user-input.requested"]);
@@ -205,7 +200,6 @@ export function threadShellsEqual(left: ThreadShell | undefined, right: ThreadSh
     (left.subagentRole ?? null) === (right.subagentRole ?? null) &&
     (left.forkSourceThreadId ?? null) === (right.forkSourceThreadId ?? null) &&
     (left.sidechatSourceThreadId ?? null) === (right.sidechatSourceThreadId ?? null) &&
-    // The context never changes after creation; its URL identifies the item.
     (left.sidechatContext?.url ?? null) === (right.sidechatContext?.url ?? null) &&
     (left.sidechatLastActivityAt ?? null) === (right.sidechatLastActivityAt ?? null) &&
     (left.sidechatExpiredAt ?? null) === (right.sidechatExpiredAt ?? null) &&
@@ -263,11 +257,6 @@ export function arraysShallowEqual<T>(
   return true;
 }
 
-/**
- * Structural equality for the message's text-segment list (streamed assistant
- * slices). Used on the normalize fast path so segment updates propagate when
- * deltas extend or re-slice a message.
- */
 export function textSegmentArraysEqual(
   left:
     | ReadonlyArray<{
@@ -421,7 +410,6 @@ export function normalizeProject(
       ? null
       : normalizeModelSelection(incoming.defaultModelSelection, previous?.defaultModelSelection);
   const scripts = normalizeProjectScripts(incoming.scripts, previous?.scripts);
-  // Keep the previous array when nothing changed so a resync stays a no-op.
   const incomingAdditionalFolders = incoming.additionalFolders ?? [];
   const additionalFolders =
     previous?.additionalFolders &&
@@ -432,16 +420,6 @@ export function normalizeProject(
   const hasKnownLegacyExpansion =
     rememberedUiState.projectOrderCount === 0 &&
     (rememberedUiState.expandedProjectCount > 0 || rememberedUiState.isLegacyExpansionPayload);
-  // Expansion resolves from three states, in priority order:
-  // 1. Previous match — a previous project with the same workspace root keeps its
-  //    live expansion, so server syncs never clobber local toggles.
-  // 2. Remembered state — when this cwd is known to the persisted order, or the
-  //    payload is a legacy expansion-only payload, reuse the remembered expansion.
-  // 3. Default — a project we have never seen starts expanded.
-  // `isLegacyExpansionPayload` is true only while the remembered payload uses the
-  // legacy shape (expandedProjectCwds with no projectOrderCwds). It flips off for
-  // good once modern order state is remembered, and is what lets an empty legacy
-  // list mean "all collapsed" instead of "no preference, default expanded".
   const expanded =
     (previous && projectCwdKey(previous.cwd) === workspaceRootKey
       ? previous.expanded
@@ -589,9 +567,7 @@ export function normalizeChatMessage(
   previous: ChatMessage | undefined,
 ): ChatMessage {
   const attachments = normalizeChatAttachments(incoming.attachments, previous?.attachments);
-  // Partial live updates omit skills/mentions; keep the previous arrays so optimistic
-  // rows don't lose plugin metadata before thread.message-sent arrives. If message edit
-  // can remove @mentions, treat explicit incoming.skills/mentions === [] as a clear.
+  // Partial live updates omit skills/mentions; keep the previous arrays so optimistic rows keep plugin metadata; explicit [] clears.
   const skills =
     incoming.skills && incoming.skills.length > 0 ? incoming.skills : (previous?.skills ?? []);
   const mentions =
@@ -741,13 +717,7 @@ function shouldRetainLiveAssistantMessageForHotPath(
   );
 }
 
-/**
- * A locally dispatched user message has no server twin until the dispatch is
- * projected, so a snapshot generated before that projection legitimately lacks
- * it. Retaining it for a short window keeps what the user just sent on screen,
- * while still letting a deliberate server-side removal (checkpoint rewind) win
- * once the window closes.
- */
+/** A local user message has no server twin until projected; retain it briefly so an older snapshot does not drop it, while rewinds still win. */
 function shouldRetainLiveUserMessageForHotPath(
   previousThread: Thread,
   message: ChatMessage,
@@ -780,8 +750,7 @@ function mergeReadModelMessagesWithLiveHotPath(
   incomingMessages: ReadModelThread["messages"],
   previousThread: Thread | undefined,
   options?: {
-    // Turn the snapshot has just settled: its message contents are final, so the
-    // "local row looks richer" heuristics must not resurrect mid-stream text.
+    // A turn the snapshot just settled has final contents; the "local row looks richer" heuristics must not resurrect mid-stream text.
     readonly authoritativeTurnId?: TurnId | null;
   },
 ): ReadModelThread["messages"] {
@@ -842,8 +811,7 @@ function mergeReadModelMessagesWithLiveHotPath(
     }
 
     changed = true;
-    // Segments must spell the text they ship with: the snapshot's describe its
-    // own (shorter) text, so keep whichever side still covers the retained text.
+    // Segments must spell the text they ship with; the snapshot's describe its shorter text, so keep the side that covers the retained text.
     const { textSegments: _incomingTextSegments, ...incomingMessageWithoutSegments } =
       incomingMessage;
     const retainedTextSegments = [incomingMessage.textSegments, previousMessage.textSegments].find(
@@ -893,9 +861,7 @@ function mergeReadModelMessagesWithLiveHotPath(
     return incomingMessages;
   }
 
-  // `toSorted` is stable, so equal `createdAt` values keep insertion order
-  // (incoming order first, then retained local rows). Tie-breaking on the random
-  // message id instead would reshuffle same-millisecond rows on every merge.
+  // toSorted is stable so equal createdAt keeps insertion order; tie-breaking on the random message id would reshuffle rows.
   return [...mergedById.values()].toSorted((left, right) =>
     left.createdAt.localeCompare(right.createdAt),
   );
@@ -1002,13 +968,7 @@ function mergeReadModelSessionWithLiveHotPath(
       lastError: previousSession.lastError ?? incomingSession.lastError,
     };
   }
-  // When the snapshot is strictly newer than the local session AND carries a
-  // terminal latestTurn for a different turn than the one preserved locally, the
-  // server has provably moved past the local turn — resurrecting "running" with
-  // the stale activeTurnId would desync the session from the (adopted) settled
-  // turn forever. Equal timestamps are ambiguous (a queued follow-up can start in
-  // the same millisecond the prior turn settles), so they preserve the local
-  // running session and let the next live event or snapshot resolve the race.
+  // Equal timestamps are ambiguous (a queued follow-up can start in the same millisecond), so preserve the local running session.
   const supersededByTerminalTurn =
     incomingSession.updatedAt > previousSession.updatedAt &&
     options.incomingLatestTurn != null &&
@@ -1097,7 +1057,6 @@ function clearSettledTurnStreamingFlags(
   return changed ? nextMessages : messages;
 }
 
-// A cancellation must survive older detail hydration and sidebar snapshots alike.
 function normalizeUsageLimitRecovery(
   incoming: Pick<ReadModelThread, "usageLimitRecovery" | "updatedAt">,
   previous: Thread | undefined,
@@ -1131,12 +1090,7 @@ export function mergeReadModelThreadDetailWithLiveHotPath(
     return incoming;
   }
 
-  // A scoped projection refresh is authoritative for a *terminal transition*: the
-  // turn it settles must not keep local streaming flags or a resurrected running
-  // session alive. It is not authoritative for message contents, so the normal
-  // merge still runs — skipping it drops locally streamed assistant text and
-  // locally preserved mentions/skills/attachments the snapshot has not caught up
-  // with yet.
+  // A scoped refresh is authoritative for a terminal transition, not message contents; skipping the merge would drop locally streamed text.
   const settledLocalTurnId =
     previousThread.latestTurn?.state === "running" &&
     incoming.latestTurn !== null &&
@@ -1340,24 +1294,8 @@ export function normalizeActivities(
 
 type ThreadActivity = Thread["activities"][number];
 
-/**
- * Incremental equivalent of repeatedly calling
- * `normalizeActivities([...previous, activity], previous)` while folding a batch of
- * `thread.activity-appended` events into one thread write.
- *
- * `normalizeActivities` re-dedupes, re-maps and re-caps the whole list for every activity, which
- * is O(events x activities) inside a batch. The accumulator keeps an id index instead, so each
- * append is O(1) amortised while staying observationally identical:
- * - unseen ids append at the end, known ids merge in place via `preferRicherActivity`,
- * - the cap is applied after every append (not just once at the end), so retention of pending
- *   approval/user-input requests is decided at exactly the same points,
- * - `result()` returns `previous` by reference when the batch changed nothing, and `append()`
- *   reports per-activity change so callers can reproduce the old `updatedAt` bumping rule.
- */
 export interface ThreadActivityAccumulator {
-  /** Appends one already-sequenced activity. Returns true when the accumulated list changed. */
   readonly append: (activity: ThreadActivity) => boolean;
-  /** Accumulated activities, reference-identical to `previous` when nothing changed. */
   readonly result: () => Thread["activities"];
 }
 
@@ -1365,9 +1303,7 @@ export function createThreadActivityAccumulator(
   previous: Thread["activities"],
 ): ThreadActivityAccumulator {
   const deduped = dedupeActivitiesById(previous);
-  // `dedupeActivitiesById` only returns a new array when it actually removed a duplicate, so a
-  // different reference here means the first `append()` must report a change even if that append
-  // is itself a no-op (matching `normalizeActivities`, which dedupes `previous` on every call).
+  // dedupeActivitiesById returns a new array only when it removed a duplicate, so the first append must report that change even if a no-op.
   let pendingDedupeChange = deduped !== previous;
   let working: ThreadActivity[] = deduped;
   let owned = pendingDedupeChange;
@@ -1412,7 +1348,6 @@ export function createThreadActivityAccumulator(
       }
       if (working.length > MAX_THREAD_ACTIVITIES) {
         const capped = capThreadActivities(working);
-        // `capThreadActivities` only filters, so an unchanged length means unchanged contents.
         if (capped.length !== working.length) {
           working = capped;
           owned = true;
@@ -1434,21 +1369,12 @@ export function withOrchestrationEventSequence(
   activity: OrchestrationThreadActivity,
   sequence: number,
 ): OrchestrationThreadActivity {
-  // Match the read-model projection: runtime journal activity sequences and
-  // orchestration envelope sequences are different counters. Overwriting the
-  // former only on live updates reorders snapshot history into the new turn.
   return activity.sequence !== undefined
     ? activity
     : { ...activity, sequence, sequenceSource: "orchestration" };
 }
 
-/**
- * How many of the oldest activities to drop so the tail stays under the cap
- * *without* cutting a turn in half — a half-dropped turn renders as an incomplete
- * work group. Extends the minimum drop forward to the next turn boundary, unless
- * that would consume the whole array (a single turn larger than the cap), where
- * showing a partial turn beats showing nothing.
- */
+/** Dropping must not cut a turn in half (it renders an incomplete work group); a single turn larger than the cap shows partially. */
 function resolveTurnAlignedDropCount(
   activities: readonly Thread["activities"][number][],
   minimumDropCount: number,
@@ -1464,15 +1390,12 @@ function resolveTurnAlignedDropCount(
   return dropCount >= activities.length ? minimumDropCount : dropCount;
 }
 
-// Task state outlives the transcript window. Keep its latest patches rather than
-// letting progress-only updates erase ownership, launch identity, or completion.
+// Task state outlives the transcript window; keep the latest patches so progress updates do not erase ownership or completion.
 function retainTaskActivityIds(
   activities: readonly Thread["activities"][number][],
   retainedIds: Set<string>,
 ): void {
   const latest = new Map<string, Thread["activities"][number]>();
-  // Use the same ordering as task-state consumers, including sequence and
-  // terminal-event ties, so trimming cannot resurrect completed work.
   for (const activity of orderedActivities(activities)) {
     if (activity.kind === "turn.tasks.updated") {
       latest.set("task-list", activity);
@@ -1524,9 +1447,7 @@ export function capThreadActivities<TActivity extends Thread["activities"][numbe
   const retainedRequests = new Map(
     pendingInteractionsFromActivities(activities).map((request) => [request.key, request]),
   );
-  // A request in the tail may already be closed by an older array entry:
-  // runtime and orchestration sequences are independent counters. Keep its
-  // settlement evidence alongside it so trimming cannot reopen the card.
+  // A tail request may be closed by an older entry (independent sequence counters); keep settlement evidence so trimming cannot reopen the card.
   for (const activity of tail) {
     if (!PENDING_INTERACTION_REQUEST_KINDS.has(activity.kind)) continue;
     const identity = pendingInteractionActivityIdentity(activity);
@@ -1563,8 +1484,6 @@ export function capThreadActivities<TActivity extends Thread["activities"][numbe
       retainedIds.add(activity.id);
       continue;
     }
-    // Outside the normal window, keep only the latest failure and terminal
-    // evidence per instance. Repeated retries must not bypass the activity cap.
     const detail = asActivityRecord(activity.payload)?.detail;
     const stale =
       (activity.kind === "provider.approval.respond.failed" ||
@@ -1635,18 +1554,13 @@ function pendingInteractionsFromActivities(
       continue;
     }
   }
-  // Apply invalidations after replay: a later failure can sort before its
-  // request when orchestration and runtime sequence counters are mixed.
+  // Apply invalidations after replay: a later failure can sort before its request when sequence counters are mixed.
   if (openRequests.size === 0) return [];
   const isStale = createStalePendingInteractionMatcher(activities);
   return [...openRequests.values()].filter((request) => !isStale(request));
 }
 
-/** Dedupe specialized for the streaming hot path: when `activities` extends the previously
- *  normalized (already deduped) array by appending, only the appended tail can introduce a
- *  duplicate, so membership checks against the previous `byId` record replace the full
- *  Map-building pass. Any other shape (replaced slot, snapshot rewrite, missing previous
- *  slice) falls back to `dedupeActivitiesById` for identical results. */
+/** Only the appended tail can introduce duplicates when activities extends the previous array; otherwise fall back to the full dedupe. */
 export function dedupeActivitiesByIdAfterAppend<TActivity extends Thread["activities"][number]>(
   activities: ReadonlyArray<TActivity>,
   previousActivities: ReadonlyArray<TActivity> | undefined,
@@ -1847,8 +1761,7 @@ function normalizeLatestTurn(
     requestedAt: incoming.requestedAt,
     startedAt: incoming.startedAt,
     completedAt: incoming.completedAt,
-    // The only link from a prompt to a turn that failed before any output;
-    // edit-and-resend reads it through failedTailTurnHintFor.
+    // The only link from a prompt to a turn that failed before any output; edit-and-resend reads it through failedTailTurnHintFor.
     ...(incoming.pendingMessageId != null ? { pendingMessageId: incoming.pendingMessageId } : {}),
     assistantMessageId: incoming.assistantMessageId,
     ...(nextSourceProposedPlan ? { sourceProposedPlan: nextSourceProposedPlan } : {}),
@@ -1859,7 +1772,6 @@ export function normalizeThreadFromReadModel(
   incoming: ReadModelThread,
   previous: Thread | undefined,
   snapshotSequence?: number,
-  /** `restoringSession`: see resolveInitialLastVisitedAt. */
   options: { readonly restoringSession?: boolean } = {},
 ): Thread {
   const modelSelection = normalizeModelSelection(incoming.modelSelection, previous?.modelSelection);
@@ -1981,8 +1893,7 @@ export function normalizeThreadFromReadModel(
   const pendingSourceProposedPlan =
     latestTurn?.sourceProposedPlan ??
     (incoming.session?.status === "running" ? previous?.pendingSourceProposedPlan : undefined);
-  // Snapshots carry no pending request. Preserve known clears as well as live
-  // claims; native compaction explicitly clears the server's pending request.
+  // Snapshots carry no pending request; preserve known clears too (native compaction clears the server's pending request).
   const pendingTurnStartMessageId =
     claudeCacheReview?.status === "compacting" ? null : previous?.pendingTurnStartMessageId;
 
@@ -2030,7 +1941,6 @@ export function normalizeThreadFromReadModel(
     previous.hasActionableProposedPlan === resolvedHasActionableProposedPlan &&
     (previous.forkSourceThreadId ?? null) === (incoming.forkSourceThreadId ?? null) &&
     (previous.sidechatSourceThreadId ?? null) === (incoming.sidechatSourceThreadId ?? null) &&
-    // The context never changes after creation; its URL identifies the item.
     (previous.sidechatContext?.url ?? null) === (incoming.sidechatContext?.url ?? null) &&
     (previous.sidechatLastActivityAt ?? null) === (incoming.sidechatLastActivityAt ?? null) &&
     (previous.sidechatExpiredAt ?? null) === (incoming.sidechatExpiredAt ?? null) &&
@@ -2126,8 +2036,6 @@ export function normalizeThreadFromReadModel(
     ...(resolvedHasActionableProposedPlan !== undefined
       ? { hasActionableProposedPlan: resolvedHasActionableProposedPlan }
       : {}),
-    // Only thread shells carry the server's background-task count and reply preview; detail
-    // keeps them.
     ...(previous?.pendingBackgroundTaskCount !== undefined
       ? { pendingBackgroundTaskCount: previous.pendingBackgroundTaskCount }
       : {}),
@@ -2144,7 +2052,6 @@ export function normalizeThreadShellSnapshot(
   incoming: ShellSnapshotThread,
   previous: Thread | undefined,
   snapshotSequence?: number,
-  /** `restoringSession`: see resolveInitialLastVisitedAt. */
   options: { readonly restoringSession?: boolean } = {},
 ): {
   shell: ThreadShell;
@@ -2272,8 +2179,7 @@ export function normalizeThreadShellSnapshot(
     ...(usageLimitRecoverySequence !== undefined ? { usageLimitRecoverySequence } : {}),
     claudeCacheReview,
     ...(claudeCacheReviewSequence !== undefined ? { claudeCacheReviewSequence } : {}),
-    // The sidebar shell snapshot/event does not carry detail-only annotations, so keep those
-    // values instead of clobbering them with `undefined`. Goals are shell state and update here.
+    // The sidebar shell carries no detail-only annotations; keep them instead of clobbering with undefined (goals are shell state).
     ...(previous?.pinnedMessages !== undefined ? { pinnedMessages: previous.pinnedMessages } : {}),
     ...(previous?.notes !== undefined ? { notes: previous.notes } : {}),
     ...(previous?.goalAchievements !== undefined
@@ -2316,7 +2222,6 @@ export function normalizeThreadShellSnapshot(
       ...(latestTurn?.sourceProposedPlan
         ? { pendingSourceProposedPlan: latestTurn.sourceProposedPlan }
         : {}),
-      // Keep known clears when shell snapshots replace the normalized turn state.
       ...(claudeCacheReview?.status === "compacting"
         ? { pendingTurnStartMessageId: null }
         : previous?.pendingTurnStartMessageId !== undefined
@@ -2481,10 +2386,7 @@ export function resolveThreadSidebarMetadata(
         session: thread.session,
       }),
     ),
-    // The server's count covers threads whose detail is not live here; local
-    // activity is only a fallback for servers that do not send it. Thread-wide,
-    // so background work stays visible after a finished subagent wakes the
-    // agent into a newer turn.
+    // The server count covers threads whose detail is not live here and is thread-wide, so background work stays visible.
     pendingBackgroundWorkCount:
       thread.pendingBackgroundTaskCount ??
       Math.max(

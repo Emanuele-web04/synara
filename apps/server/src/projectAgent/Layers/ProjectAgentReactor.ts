@@ -17,18 +17,12 @@ const SETTLE_EVENT_TYPES: ReadonlySet<OrchestrationEvent["type"]> = new Set([
   "thread.session-stop-requested",
 ]);
 
-// Turn-ownership signals: who started the worker's active turn decides
-// whether the ladder may steer it (coordinator/ladder only) and re-arms
-// monitoring on terminally settled workers.
 const TURN_REQUEST_EVENT_TYPES: ReadonlySet<OrchestrationEvent["type"]> = new Set([
   "thread.turn-start-requested",
   "thread.turn-queued",
 ]);
 
-// Request-side waiting signals ride `thread.activity-appended` — the provider
-// raising an approval/input request marks the worker waiting; the
-// response-requested event types fire when the USER answers and are not
-// worker-waiting signals.
+// Waiting signals ride thread.activity-appended; response-requested events fire when the USER answers and are not waiting signals.
 const REQUEST_ACTIVITY_KINDS: ReadonlySet<string> = new Set([
   "approval.requested",
   "user-input.requested",
@@ -37,7 +31,6 @@ const REQUEST_ACTIVITY_KINDS: ReadonlySet<string> = new Set([
 const make = Effect.gen(function* () {
   const orchestrationEngine = yield* OrchestrationEngineService;
   const projectAgent = yield* ProjectAgentService;
-  // Attach first so a Retry promoted while startup reconciles stays visible.
   const domainEvents = yield* orchestrationEngine.subscribeDomainEvents;
 
   const recoveredRetryStarts = new Map<ThreadId, number>();
@@ -69,7 +62,6 @@ const make = Effect.gen(function* () {
       const payload = event.payload;
       if (!("threadId" in payload)) return;
       const threadId = payload.threadId as ThreadId;
-      // Startup recovery may already own a later Retry than this buffered event.
       if (event.sequence <= (recoveredRetryStarts.get(threadId) ?? -1)) return;
 
       if (TURN_REQUEST_EVENT_TYPES.has(event.type)) {
@@ -84,9 +76,7 @@ const make = Effect.gen(function* () {
               ? payload.dispatchOrigin
               : null,
           turnId: "turnId" in payload && typeof payload.turnId === "string" ? payload.turnId : null,
-          // `thread.turn-queued` only enqueues behind a running turn — the
-          // running turn keeps its ownership until promotion emits
-          // `thread.turn-start-requested`.
+          // thread.turn-queued only enqueues; the running turn keeps ownership until promotion emits thread.turn-start-requested.
           eventType: event.type,
           createdAt: new Date().toISOString(),
         });
@@ -108,9 +98,7 @@ const make = Effect.gen(function* () {
       }
 
       if (!SETTLE_EVENT_TYPES.has(event.type)) return;
-      // The recovery ladder's own dispatches (queued steer interrupts, the
-      // explicit interrupt) must not settle the worker — an "interrupted"
-      // outcome would end the episode it is trying to fix.
+      // Recovery ladder dispatches must not settle the worker: an "interrupted" outcome would end the episode it is fixing.
       if (event.commandId !== null && event.commandId.startsWith(WORKER_RECOVERY_COMMAND_PREFIX)) {
         return;
       }

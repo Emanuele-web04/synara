@@ -1,7 +1,3 @@
-// FILE: viteConfig.test.ts
-// Purpose: Verifies when Vite activates the React Compiler and retains React
-// Fast Refresh for the web development pipeline.
-
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { resolveConfig, type InlineConfig } from "vite";
 

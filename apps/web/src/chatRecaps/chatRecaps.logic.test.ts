@@ -46,7 +46,6 @@ describe("applyChatRecapEvent", () => {
     expect(orderedChatRecaps(data).map((item) => item.id)).toEqual(["a1", "a2", "b1"]);
     expect(threadHasUnreadRecap(data, a1.threadId)).toBe(true);
 
-    // Reading a chat reads every message about it.
     data = applyChatRecapEvent(data, {
       type: "recaps-read",
       threadIds: [a1.threadId],
@@ -101,7 +100,6 @@ describe("buildInboxChatRows", () => {
           recap("today-1", "b", "2026-12-07T09:00:00"),
         ],
       },
-      // The same ids on another computer are other messages.
       { hostKey: "studio-mac", recaps: [recap("today-1", "b", "2026-12-07T10:00:00")] },
     ]);
     expect(

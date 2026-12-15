@@ -1,8 +1,3 @@
-// FILE: 119_ProviderSessionRuntimeInstanceId.test.ts
-// Purpose: Verifies legacy runtime payload model selections are canonicalized to
-//          the instance-id shape and provider_instance_id is backfilled.
-// Layer: Persistence migration test
-
 import { ModelSelection } from "@synara/contracts";
 import { assert, it } from "@effect/vitest";
 import { Effect, Layer, Schema } from "effect";
@@ -70,8 +65,6 @@ layer("119_ProviderSessionRuntimeInstanceId", (it) => {
       assert.equal(payload.modelSelection?.instanceId, "codex");
       assert.equal(payload.modelSelection?.provider, undefined);
       assert.equal(payload.modelSelection?.model, "gpt-5.4");
-      // Recovery decodes the compact persisted form back into the canonical
-      // provider-and-instance selection used by the runtime.
       assert.deepStrictEqual(decodeModelSelection(payload.modelSelection), {
         provider: "codex",
         instanceId: "codex",

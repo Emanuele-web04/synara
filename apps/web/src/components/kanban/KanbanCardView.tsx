@@ -1,9 +1,3 @@
-// FILE: KanbanCardView.tsx
-// Purpose: Presentational kanban card — title, draft preview, provider/branch/env/PR
-//          meta row with status pill and relative timestamp.
-// Layer: UI component (pure; drag wiring lives in KanbanColumn)
-// Exports: KanbanCardView
-
 import { GLASS_RAISED_SURFACE_CLASS_NAME } from "~/surfaceStyles";
 import type { ThreadId } from "@synara/contracts";
 
@@ -33,29 +27,19 @@ import { KanbanStatusIcon } from "./KanbanStatusIcon";
 import { kanbanThreadCardId, refineAttentionFlagsForLivePr, type KanbanCard } from "./kanban.logic";
 import { useTranslation } from "~/i18n";
 
-/** Resolved PR badge per thread from the board root's useThreadPullRequests call. */
 export type KanbanCardPrLookup = ReadonlyMap<ThreadId, ThreadPullRequest>;
 
 export interface KanbanCardViewProps {
   card: KanbanCard;
   onOpen?: (card: KanbanCard) => void;
-  /** Right-click handler — opens the sidebar-style thread/draft context menu. */
   onContextMenu?: (card: KanbanCard, event: React.MouseEvent) => void;
-  /** Keyboard handler — the board uses it for Alt+Arrow draft reorder. */
   onKeyDown?: (card: KanbanCard, event: React.KeyboardEvent) => void;
   prByThreadId: KanbanCardPrLookup;
-  /** Rendered inside the DragOverlay — lifted styling, no interactions. */
   isOverlay?: boolean;
-  /** The in-column original while its overlay clone is being dragged. */
   isDragSource?: boolean;
-  /** Shared wall-clock tick from the board root for live elapsed labels. */
   nowMs?: number;
 }
 
-/**
- * At-a-glance status tag. Terminal-first threads get a dedicated "Terminal" tag —
- * an idle terminal is not a draft, so column status would be misleading.
- */
 function KanbanCardColumnLabel({ card }: { card: KanbanCard }) {
   const { t } = useTranslation();
 
@@ -75,10 +59,6 @@ function KanbanCardColumnLabel({ card }: { card: KanbanCard }) {
   );
 }
 
-// Pills that merely restate the card's column add nothing, so we drop them and
-// let the column label speak: "Working"/"Connecting" duplicate the "In Progress"
-// column, and "Completed" duplicates "Done". Distinct, actionable states
-// (Pending Approval, Awaiting Input, Plan Ready) still surface as pills.
 const REDUNDANT_COLUMN_PILL_LABELS = new Set(["Working", "Connecting", "Completed"]);
 
 function KanbanCardStatusPill({ card }: { card: KanbanCard }) {
@@ -95,14 +75,6 @@ function KanbanCardStatusPill({ card }: { card: KanbanCard }) {
   return <ThreadStatusPillChip pill={pill} />;
 }
 
-/**
- * v2-path red attention pills. Failed and stuck render their label so the card is
- * never a silent normal card (D1); awaiting-approval/awaiting-input/needs-review
- * also carry their pill flags. A card can carry more than one flag (stuck +
- * needs-review), so up to two pills render — kept compact, never a wall of red.
- * Classic cards never set `attention`, so this stays empty for the 3-column
- * escape hatch.
- */
 function KanbanCardAttentionPill({
   card,
   pr,
@@ -113,17 +85,10 @@ function KanbanCardAttentionPill({
   if (!card.attention || card.attention.length === 0) {
     return null;
   }
-  // Preserve the resolved-empty vs not-yet-resolved distinction: an explicit
-  // `null` PR means live resolution settled with no open PR (drop needs-review),
-  // while `undefined` means the row has not resolved yet (keep the initial pill).
-  // Refinement operates on raw flags (`card.attention`); display copy is mapped
-  // after, so the comparison never drifts from the flag set.
   const refinedFlags = refineAttentionFlagsForLivePr(
     card.attention,
     pr === null ? null : pr?.state,
   );
-  // Tone follows what the pill actually renders — a refined-out needs-review can
-  // never hide a failed/stuck flag behind a red pill (M1). Up to two labels.
   const visibleFlags = refinedFlags.slice(0, 2);
   const tone = visibleFlags.some((flag) => flag === "failed" || flag === "stuck")
     ? "bg-destructive/8 text-destructive ring-destructive/30"
@@ -157,8 +122,6 @@ function KanbanCardViewComponent({
 
   const isOverlay = isOverlayProp ?? false;
   const isDragSource = isDragSourceProp ?? false;
-  // Thread-backed draft cards keep their own title, so the unsent prompt is shown
-  // separately; local drafts and unsent-prompt cards already title themselves from it.
   const showDraftPreview =
     card.column === "draft" &&
     card.draftPrompt.length > 0 &&
@@ -169,9 +132,6 @@ function KanbanCardViewComponent({
     envMode: card.envMode,
     worktreePath: card.worktreePath,
   }).worktreeBadgeLabel;
-  // An explicit null from the resolver means the persisted PR was ruled out (e.g. the
-  // checkout moved on); rows the board root has not resolved yet get the same validation
-  // without live status instead of the raw — possibly stale — persisted badge.
   const pr = card.thread
     ? prByThreadId.has(card.threadId)
       ? (prByThreadId.get(card.threadId) ?? null)
@@ -197,12 +157,9 @@ function KanbanCardViewComponent({
       className={cn(
         "flex w-full cursor-pointer flex-col gap-1.5 rounded-lg bg-card/70 px-3 py-2.5 text-left transition-colors",
         RAISED_SURFACE_CHROME_CLASS_NAME,
-        // The shared raised chrome drops its border in dark mode (shadow-only),
-        // which leaves kanban cards edgeless against the column. Re-add a faint
-        // hairline so each card stays visually separated in dark mode.
+        // The shared raised chrome drops its border in dark mode (shadow-only), leaving cards edgeless; re-add a faint hairline.
         "dark:border dark:border-white/[0.05]",
         "hover:bg-card focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
-        // A dragged card floats over the board, so it keeps its opaque fill on a glass window.
         isOverlay ? "bg-card shadow-lg dark:shadow-lg" : GLASS_RAISED_SURFACE_CLASS_NAME,
         isDragSource && "opacity-40",
       )}
@@ -254,8 +211,6 @@ function KanbanCardViewComponent({
         ) : null}
         <span className="ml-auto flex min-w-0 shrink-0 items-center gap-2">
           {card.isOptimisticDispatch ? (
-            // Optimistically In Progress — the thread's real status (Draft/Completed)
-            // would contradict the column until the first runtime signal arrives.
             <>
               <span className="flex shrink-0 items-center gap-1.5 text-ui-sm leading-snug text-info">
                 <LoaderIcon className="size-3 shrink-0 animate-spin" aria-hidden />

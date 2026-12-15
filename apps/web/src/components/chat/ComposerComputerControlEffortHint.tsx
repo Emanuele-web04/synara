@@ -1,9 +1,3 @@
-// FILE: ComposerComputerControlEffortHint.tsx
-// Purpose: Composer tip suggesting Medium effort while a chat drives the desktop, with
-// one-click apply and a permanent dismiss.
-// Layer: Chat composer UI
-// Exports: ComposerComputerControlEffortHint
-
 import { useTranslation } from "~/i18n";
 import { MonitorIcon } from "~/lib/icons";
 import {

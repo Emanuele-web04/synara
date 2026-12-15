@@ -1,7 +1,3 @@
-// FILE: robots.ts
-// Purpose: Generates /robots.txt for search, AI discovery, and sitemap hints.
-// Layer: Next.js metadata route.
-
 import type { MetadataRoute } from "next";
 import {
   AI_DISCOVERY_PATHS,
@@ -34,7 +30,6 @@ export default function robots(): MetadataRoute.Robots {
         disallow: PRIVATE_PATHS,
       },
       {
-        // Training controls are explicit so they are not mistaken for search visibility controls.
         userAgent: [...AI_TRAINING_USER_AGENTS],
         allow: PUBLIC_ALLOW_PATHS,
         disallow: PRIVATE_PATHS,

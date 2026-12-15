@@ -1,9 +1,3 @@
-// FILE: ComposerSnoozeNotice.tsx
-// Purpose: Composer strip for a snoozed chat: when it returns, how long is left,
-//          that sending cancels the reminder, and Return now / Change time.
-// Layer: Chat composer UI
-// Exports: ComposerSnoozeNotice
-
 import { useState } from "react";
 
 import { ClockIcon } from "~/lib/icons";
@@ -35,7 +29,6 @@ export function ComposerSnoozeNotice({
     <div
       role="status"
       data-testid="composer-snooze-notice"
-      // Same corners as the banner frame so the tint never pokes past its rounded top.
       className={cn(
         COMPOSER_NOTICE_CONTENT_CLASS_NAME,
         "squircle flex flex-wrap items-center gap-x-3 gap-y-2 rounded-[inherit] bg-info/8",

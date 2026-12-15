@@ -1,10 +1,3 @@
-// FILE: ProjectFolderList.tsx
-// Purpose: The "Source folders" field of a project: its folders, primary first, with
-//          per-row "Make primary" and remove actions, the shared "Add folder" row, and the
-//          multi-folder hint.
-// Layer: Web UI (Create project and Edit project dialogs)
-// Exports: ProjectFolderList, ProjectFolderAddRow
-
 import { deriveProjectFolderLabels } from "@synara/shared/projectFolders";
 import { FolderPathInput, type BrowseFolders } from "~/lib/hosts/FolderPathInput";
 import { useId, useState, type ReactNode } from "react";
@@ -18,7 +11,6 @@ import { dialogFieldLabelClassName } from "./ui/dialog";
 import { IconButton } from "./ui/icon-button";
 import { useTranslation } from "~/i18n";
 
-/** Bordered summary list shared by project dialogs (folders, handoff destination). */
 export const PROJECT_FOLDER_LIST_CLASS_NAME =
   "divide-y divide-foreground/10 overflow-hidden rounded-xl border border-border";
 export const PROJECT_FOLDER_ROW_CLASS_NAME = "flex min-h-12 items-center gap-2.5 px-3.5 py-1.5";
@@ -26,15 +18,11 @@ export const PROJECT_FOLDER_ROW_ICON_CLASS_NAME =
   "size-4 shrink-0 text-[var(--color-text-foreground-tertiary)]";
 
 export function ProjectFolderList(props: {
-  /** Absolute paths; the first one is the primary folder. */
   readonly folders: ReadonlyArray<string>;
   readonly disabled: boolean;
-  /** Omitted when the primary folder cannot change here (editing an existing project). */
   readonly onMakePrimary?: ((index: number) => void) | undefined;
   readonly onRemove: (index: number) => void;
-  /** Keeps the primary row without a remove action. */
   readonly primaryLocked?: boolean | undefined;
-  /** Last row: how another folder is added (native picker or a typed path). */
   readonly addRow: ReactNode;
   readonly className?: string | undefined;
 }) {
@@ -101,21 +89,14 @@ export function ProjectFolderList(props: {
   );
 }
 
-/**
- * The "Add folder" row of a folder list: a native folder picker in the desktop app, or a
- * typed path where no native picker exists (browser builds, remote computers).
- */
 export function ProjectFolderAddRow(props: {
   readonly picker: boolean;
   readonly disabled: boolean;
-  /** The native picker is open. */
   readonly picking?: boolean | undefined;
-  /** A folder is being dragged over the window. */
   readonly highlighted?: boolean | undefined;
   readonly inputId?: string | undefined;
   readonly browse: BrowseFolders | undefined;
   readonly onBrowse: () => void;
-  /** Adds a typed folder; returns false to keep the text for correction. */
   readonly onAdd: (path: string) => boolean;
   readonly onInputChange?: (() => void) | undefined;
 }) {

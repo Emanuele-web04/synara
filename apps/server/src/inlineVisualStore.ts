@@ -1,9 +1,3 @@
-// FILE: inlineVisualStore.ts
-// Purpose: Where inline visual documents live on disk, and how they are written, read, and removed.
-// Layer: Server persistence helper for thread-owned agent output
-// Exports: INLINE_VISUALS_DIRECTORY, inlineVisualThreadDirectory, inlineVisualFilePath,
-//          writeInlineVisual, readInlineVisual
-
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -15,13 +9,7 @@ import { resolveAttachmentRelativePath } from "./attachmentPaths";
 import { toSafeThreadAttachmentSegment } from "./attachmentStore";
 import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE } from "./privatePathPermissions";
 
-/**
- * Visual documents sit in a folder below the attachments root. The attachments
- * HTTP route refuses this prefix (agent HTML must never be served from the app
- * origin), and the rollback prune only scans root-level files, so undoing an
- * unrelated turn cannot delete a visual that is still shown. Thread deletion
- * removes the thread's folder explicitly.
- */
+/** The attachments route refuses this prefix so agent HTML is never served from the app origin */
 export const INLINE_VISUALS_DIRECTORY = "visuals";
 
 const isInlineVisualId = Schema.is(InlineVisualId);
@@ -30,7 +18,6 @@ export function inlineVisualThreadDirectory(input: {
   readonly attachmentsDir: string;
   readonly threadId: string;
 }): string | null {
-  // Attachment prefixes are lossy; directory ownership hashes the complete ID.
   const threadSegment = toSafeThreadAttachmentSegment(input.threadId);
   if (!threadSegment) return null;
   return resolveAttachmentRelativePath({
@@ -48,8 +35,6 @@ export function inlineVisualFilePath(input: {
   if (!isInlineVisualId(input.visualId)) return null;
   const directory = inlineVisualThreadDirectory(input);
   if (directory === null) return null;
-  // Keep private drafts outside the ordinary visual RPC's namespace, but
-  // inside the same thread deletion and blocked attachment subtree.
   if (input.artifactOwner !== undefined) {
     if (!/^[0-9a-f]{64}$/.test(input.artifactOwner)) return null;
     return path.join(directory, "artifacts", input.artifactOwner, `${input.visualId}.json`);
@@ -57,11 +42,6 @@ export function inlineVisualFilePath(input: {
   return path.join(directory, `${input.visualId}.html`);
 }
 
-/**
- * Writes the document through a temporary file, so a reader never sees half a
- * page. Returns whether the file already existed: an identical retry rewrites
- * the same id, and only the call that created the file may remove it again.
- */
 export async function writeInlineVisual(input: {
   readonly attachmentsDir: string;
   readonly threadId: string;
@@ -89,7 +69,6 @@ export async function writeInlineVisual(input: {
   return { filePath, existed };
 }
 
-/** The stored document, or null when it is missing, oversized, or the id is invalid. */
 export async function readInlineVisual(input: {
   readonly attachmentsDir: string;
   readonly threadId: string;

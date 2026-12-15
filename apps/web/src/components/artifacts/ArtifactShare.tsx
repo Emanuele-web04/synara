@@ -41,7 +41,6 @@ export function useArtifactPublication(
     queryFn: () => request("status"),
     enabled,
     retry: false,
-    // Keep publication status warm across scroll/popover toggles within staleTime.
     gcTime: 5 * 60_000,
     staleTime: 30_000,
   });
@@ -61,8 +60,7 @@ function PublishPopover({ page }: { page: ArtifactPage }) {
   const client = useQueryClient();
   const [open, setOpen] = useState(false);
   const { queryKey, request, status } = useArtifactPublication(scope, target, open && !local);
-  // This only creates a private copy. Wait for the converted revision to
-  // arrive in the thread and render before enabling the separate upload.
+  // This only creates a private copy; wait for the converted revision to render before enabling the separate upload.
   const convert = useMutation({
     mutationFn: () => ensureNativeApi().orchestration.artifact({ ...target, action: "convert" }),
     retry: false,

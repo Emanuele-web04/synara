@@ -1,14 +1,3 @@
-// FILE: TaskPane.tsx
-// Purpose: A task's own thread in the right pane (HoloBot's right-pane ThreadPane with
-//          TaskBar): the face of the mate that works on it and its title, Close; under it the
-//          state, when it started and its pull request; the merge proof when that setting is on
-//          and the task has a pull request; then the worker's thread itself in Synara's chat view
-//          (tool work and follow-ups as in any Synara thread; a diff or a browser link opens in
-//          the thread's own view, a thread link in this pane), its pending approval as SynMate's
-//          approval card over the composer.
-// Layer: SynMate thread UI
-// Exports: TaskPane
-
 import type { Mate, HubWorkItem, ThreadId } from "@synara/contracts";
 import { useEffect, useState } from "react";
 
@@ -131,11 +120,6 @@ export function TaskPane({
   );
 }
 
-/**
- * The local counterpart of the merge proof: a finished task whose project has no pull
- * request merges its branch straight into the project checkout. The server refuses a dirty
- * tree, a running turn and conflicts; every outcome surfaces as a toast here.
- */
 function ApplyLocalRow({ threadId }: { readonly threadId: ThreadId }) {
   const { t } = useTranslation();
   const [busy, setBusy] = useState(false);
