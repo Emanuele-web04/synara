@@ -49,7 +49,7 @@ import {
   type OpenCodePoolEntryState,
   type OpenCodeRuntimeShape,
 } from "../opencodeRuntime.ts";
-import { withOpenCodeV2Client } from "../openCodeV2Client.ts";
+import * as OpenCodeV2Client from "../openCodeV2Client.ts";
 import { createOpenCodeV2EventMapper } from "../openCodeV2Messages.ts";
 import { OpenCodeAdapter, type OpenCodeAdapterShape } from "../Services/OpenCodeAdapter.ts";
 import {
@@ -1789,7 +1789,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
   ])("$name", async ({ external, state, cli, degraded, ids }) => {
     const base = { baseUrl: "http://opencode.test", directory: "/repo" };
     let modelReads = 0;
-    const client = withOpenCodeV2Client(createOpencodeClient(base), {
+    const client = OpenCodeV2Client.withOpenCodeV2Client(createOpencodeClient(base), {
       ...base,
       external,
       fetch: Object.assign(
@@ -8901,6 +8901,149 @@ describe("OpenCode background subagent tasks", () => {
       });
     },
   );
+
+  it.each(["record", "live exit"] as const)(
+    "consumes OpenCode events while launch and reconnect shell lookups are pending (%s)",
+    async (source) => {
+      const disconnected = createSubscribedEventQueue();
+      const reconnected = createSubscribedEventQueue();
+      const runtime = createMockOpenCodeRuntime({
+        eventSubscriptions: [disconnected.stream, reconnected.stream],
+      });
+      const launchLookup = Deferred.makeUnsafe<AbortSignal>();
+      const reconnectLookup = Deferred.makeUnsafe<AbortSignal>();
+      const launchResponse = Promise.withResolvers<undefined>();
+      const mode = vi.spyOn(OpenCodeV2Client, "isOpenCodeV2Client").mockReturnValue(true);
+      const lookup = vi.spyOn(OpenCodeV2Client, "openCodeV2ShellSettlement");
+      lookup.mockImplementationOnce(async (_client, _id, signal) => {
+        Effect.runSync(Deferred.succeed(launchLookup, signal));
+        return launchResponse.promise;
+      });
+      const reconnectResponse =
+        Promise.withResolvers<
+          Awaited<ReturnType<typeof OpenCodeV2Client.openCodeV2ShellSettlement>>
+        >();
+      lookup.mockImplementationOnce(async (_client, _id, signal) => {
+        Effect.runSync(Deferred.succeed(reconnectLookup, signal));
+        return reconnectResponse.promise;
+      });
+
+      try {
+        await runWithAdapter(runtime, undefined, (adapter, threadId) =>
+          Effect.gen(function* () {
+            const launchOutput = Deferred.makeUnsafe<void>();
+            const reconnectOutput = Deferred.makeUnsafe<void>();
+            const completed = Deferred.makeUnsafe<ProviderRuntimeEvent>();
+            const terminals: ProviderRuntimeEvent[] = [];
+            yield* adapter.streamEvents.pipe(
+              Stream.runForEach((event) => {
+                if (event.type === "item.completed" && event.itemId === "call-shell-background") {
+                  return Deferred.succeed(launchOutput, undefined);
+                }
+                if (event.type === "runtime.warning" && event.payload.willRetry === true) {
+                  return Deferred.succeed(reconnectOutput, undefined);
+                }
+                if (event.type === "task.completed") {
+                  terminals.push(event);
+                  return Deferred.succeed(completed, event);
+                }
+                return Effect.void;
+              }),
+              Effect.forkChild,
+            );
+            yield* startFullAccess(adapter, threadId);
+            yield* sendTestTurn(adapter, threadId, "run the release build");
+            pushOpenCodePart(disconnected, backgroundShellToolPart());
+            yield* Deferred.await(launchLookup);
+            yield* Deferred.await(launchOutput).pipe(Effect.timeout("2 seconds"), Effect.orDie);
+            launchResponse.resolve(undefined);
+            disconnected.close();
+
+            const reconnectSignal = yield* Deferred.await(reconnectLookup);
+            reconnected.push({
+              id: "stream-active",
+              type: "session.status",
+              properties: {
+                sessionID: "opencode-session-1",
+                status: { type: "retry", attempt: 1, message: "stream active", next: 1 },
+              },
+            });
+            yield* Deferred.await(reconnectOutput).pipe(Effect.timeout("2 seconds"), Effect.orDie);
+
+            if (source === "record") {
+              reconnectResponse.resolve({ status: "failed", summary: "Exit code: 2" });
+            } else {
+              reconnected.push({
+                id: "native-shell-exit",
+                type: "synara.opencode.shell.ended",
+                properties: { shellId: "sh_background_test", status: "completed" },
+              });
+            }
+            expect(
+              yield* Deferred.await(completed).pipe(Effect.timeout("2 seconds"), Effect.orDie),
+            ).toMatchObject({
+              payload: {
+                taskId: "sh_background_test",
+                ...(source === "record"
+                  ? { status: "failed", summary: "Exit code: 2" }
+                  : { status: "completed" }),
+              },
+            });
+            yield* adapter.stopSession(threadId);
+            if (source === "live exit") expect(reconnectSignal.aborted).toBe(true);
+            expect(terminals).toHaveLength(1);
+          }),
+        );
+      } finally {
+        disconnected.close();
+        reconnected.close();
+        launchResponse.resolve(undefined);
+        reconnectResponse.resolve(undefined);
+        lookup.mockRestore();
+        mode.mockRestore();
+      }
+    },
+  );
+
+  it("settles a background shell whose exit arrives before its launch part", async () => {
+    const eventQueue = createSubscribedEventQueue();
+    const runtime = createMockOpenCodeRuntime();
+    const events = await runWithAdapter(runtime, eventQueue, (adapter, threadId) =>
+      Effect.gen(function* () {
+        const eventsFiber = yield* Stream.runCollect(
+          Stream.take(Stream.filter(adapter.streamEvents, onlyTaskEvents), 3),
+        ).pipe(Effect.forkChild);
+
+        yield* adapter.startSession({
+          provider: "opencode",
+          threadId,
+          runtimeMode: "full-access",
+        });
+        yield* sendTestTurn(adapter, threadId, "run the release build");
+        // A reconnect can deliver the shell's terminal before the snapshot that
+        // recovers its launch part; the row must not stay running.
+        eventQueue.push({
+          id: "native-shell-early-exit",
+          type: "synara.opencode.shell.ended",
+          properties: { shellId: "sh_background_test", status: "completed" },
+        });
+        pushOpenCodePart(eventQueue, backgroundShellToolPart());
+
+        const collected = Array.from(yield* Fiber.join(eventsFiber));
+        eventQueue.close();
+        return collected;
+      }),
+    );
+
+    expect(events.map((event) => event.type)).toEqual([
+      "task.started",
+      "task.updated",
+      "task.completed",
+    ]);
+    expect(events[2]).toMatchObject({
+      payload: { taskId: "sh_background_test", status: "completed" },
+    });
+  });
 });
 
 describe("OpenCode legacy tool-event background tasks", () => {

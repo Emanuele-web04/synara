@@ -30,8 +30,33 @@ interface OpenCodeShellExitEvent {
   readonly type: "synara.opencode.shell.ended";
   readonly properties: {
     readonly shellId: string;
-    readonly status: "completed" | "failed" | "stopped";
+    readonly status: OpenCodeShellSettlement["status"];
     readonly summary?: string;
+  };
+}
+
+export interface OpenCodeShellSettlement {
+  readonly status: "completed" | "failed" | "stopped";
+  readonly summary?: string;
+}
+
+/**
+ * One mapping from a shell's reported state to a task settlement. The live event
+ * mapper and the adapter's reconnect reconciliation both use it so a recovered
+ * shell closes its row the same way the event would have.
+ */
+export function openCodeShellExitSettlement(
+  status: "running" | "exited" | "timeout" | "killed",
+  exit: unknown,
+): OpenCodeShellSettlement | null {
+  if (status === "running") return null;
+  const settlementStatus =
+    status === "killed" ? "stopped" : status === "exited" && exit === 0 ? "completed" : "failed";
+  return {
+    status: settlementStatus,
+    ...(settlementStatus === "failed" && typeof exit === "number"
+      ? { summary: `Exit code: ${exit}` }
+      : {}),
   };
 }
 
@@ -246,18 +271,15 @@ export function createOpenCodeV2EventMapper(
   function shellEnded(
     eventId: string,
     shellId: string,
-    status: OpenCodeShellExitEvent["properties"]["status"],
-    exit: unknown,
+    settlement: OpenCodeShellSettlement,
   ): OpenCodeShellExitEvent {
     const event: OpenCodeShellExitEvent = {
       id: eventId,
       type: "synara.opencode.shell.ended",
       properties: {
         shellId,
-        status,
-        ...(status === "failed" && typeof exit === "number"
-          ? { summary: `Exit code: ${exit}` }
-          : {}),
+        status: settlement.status,
+        ...(settlement.summary !== undefined ? { summary: settlement.summary } : {}),
       },
     };
     shellExits.set(shellId, event);
@@ -312,14 +334,8 @@ export function createOpenCodeV2EventMapper(
     switch (event.type) {
       case "shell.exited": {
         const { id, status, exit } = event.data;
-        if (status === "running") return [];
-        const outcome =
-          status === "killed"
-            ? "stopped"
-            : status === "exited" && exit === 0
-              ? "completed"
-              : "failed";
-        return [shellEnded(event.id, id, outcome, exit)];
+        const settlement = openCodeShellExitSettlement(status, exit);
+        return settlement ? [shellEnded(event.id, id, settlement)] : [];
       }
       case "permission.asked":
         return [
@@ -407,7 +423,7 @@ export function createOpenCodeV2EventMapper(
         const metadata = item.payload.metadata;
         if (metadata?.source === "shell" && typeof metadata.shellID === "string") {
           if (metadata.state === "cancelled" || metadata.killed === true) {
-            return [shellEnded(event.id, metadata.shellID, "stopped", metadata.exit)];
+            return [shellEnded(event.id, metadata.shellID, { status: "stopped" })];
           }
           if (metadata.state === "completed" || metadata.state === "error") {
             const succeeded =
@@ -416,12 +432,12 @@ export function createOpenCodeV2EventMapper(
               metadata.timeout !== true &&
               metadata.signal === undefined;
             return [
-              shellEnded(
-                event.id,
-                metadata.shellID,
-                succeeded ? "completed" : "failed",
-                metadata.exit,
-              ),
+              shellEnded(event.id, metadata.shellID, {
+                status: succeeded ? "completed" : "failed",
+                ...(!succeeded && typeof metadata.exit === "number"
+                  ? { summary: `Exit code: ${metadata.exit}` }
+                  : {}),
+              }),
             ];
           }
           return [];

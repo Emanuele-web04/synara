@@ -132,8 +132,12 @@ import {
   resolvePreferredOpenCodeModelProviders,
 } from "../OpenCodeDiscovery.ts";
 import { nonNegativeFiniteNumber, nonNegativeInteger, positiveInteger } from "../tokenUsage.ts";
-import type { NormalizedOpenCodeEvent } from "../openCodeV2Messages.ts";
-import { isOpenCodeV2Client, openCodeV2ExecutionOutcome } from "../openCodeV2Client.ts";
+import type { NormalizedOpenCodeEvent, OpenCodeShellSettlement } from "../openCodeV2Messages.ts";
+import {
+  isOpenCodeV2Client,
+  openCodeV2ExecutionOutcome,
+  openCodeV2ShellSettlement,
+} from "../openCodeV2Client.ts";
 import { requireIdleForkSource } from "../forkSource.ts";
 
 export { flattenOpenCodeCliModels, flattenOpenCodeModels, resolvePreferredOpenCodeModelProviders };
@@ -270,13 +274,15 @@ interface OpenCodeSessionContext extends OpenCodeMessageState<Part> {
       readonly launchContext: OpenCodeSessionContext;
       readonly launchTurnId: TurnId | undefined;
       readonly childTurnId?: TurnId | undefined;
-      readonly shell?: true;
+      shell?: "publishing" | "published";
       settled: boolean;
       settlementStatus?: "completed" | "failed" | "stopped";
     }
   >;
   readonly backgroundTaskIdBySessionId: Map<string, string>;
   readonly backgroundTaskIdAliases: Map<string, string>;
+  readonly pendingShellExits: Map<string, OpenCodeShellSettlement>;
+  readonly shellLookupPermits: Semaphore.Semaphore;
   readonly toolInputByCallId: Map<
     string,
     { readonly tool: string; readonly input: Record<string, unknown> }
@@ -1229,6 +1235,24 @@ function rememberOpenCodeBackgroundTaskAlias(
   context.backgroundTaskIdAliases.set(aliasTaskId, owningTaskId);
 }
 
+const OPENCODE_PENDING_SHELL_EXIT_LIMIT = 64;
+const OPENCODE_SHELL_LOOKUP_CONCURRENCY = 4;
+
+function rememberOpenCodePendingShellExit(
+  context: OpenCodeSessionContext,
+  shellId: string,
+  settlement: OpenCodeShellSettlement,
+): void {
+  if (context.pendingShellExits.has(shellId)) return;
+  if (context.pendingShellExits.size >= OPENCODE_PENDING_SHELL_EXIT_LIMIT) {
+    const oldest = context.pendingShellExits.keys().next().value;
+    if (oldest !== undefined) {
+      context.pendingShellExits.delete(oldest);
+    }
+  }
+  context.pendingShellExits.set(shellId, settlement);
+}
+
 const OPENCODE_TOOL_INPUT_CACHE_LIMIT = 32;
 
 function rememberOpenCodeToolInput(
@@ -1533,6 +1557,7 @@ const releaseOpenCodeSessionResources = Effect.fn("releaseOpenCodeSessionResourc
     context.backgroundTasks.clear();
     context.backgroundTaskIdBySessionId.clear();
     context.backgroundTaskIdAliases.clear();
+    context.pendingShellExits.clear();
     context.subagentSessions.clear();
   }).pipe(
     Effect.ensuring(
@@ -1980,6 +2005,7 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
           readonly status: "completed" | "failed" | "stopped";
           readonly summary?: string | undefined;
           readonly raw?: unknown;
+          readonly onlyIfUnsettled?: true;
         },
       ) {
         const taskId = context.backgroundTasks.has(input.taskId)
@@ -1988,7 +2014,10 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
         const task = context.backgroundTasks.get(taskId);
         if (
           task === undefined ||
-          (task.settled && !(task.settlementStatus === "completed" && input.status === "failed"))
+          (task.settled &&
+            (input.onlyIfUnsettled ||
+              task.settlementStatus !== "completed" ||
+              input.status !== "failed"))
         ) {
           return false;
         }
@@ -2127,6 +2156,49 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
         return true;
       });
 
+      const settleOpenCodeBackgroundShellFromServer = Effect.fn(
+        "settleOpenCodeBackgroundShellFromServer",
+      )(function* (context: OpenCodeSessionContext, taskId: string) {
+        const task = context.backgroundTasks.get(taskId);
+        if (task?.shell !== "published" || task.settled || (yield* Ref.get(context.stopped)))
+          return;
+        const settlement = yield* runOpenCodeSdk("shell.get", (signal) =>
+          openCodeV2ShellSettlement(context.client, taskId, signal),
+        ).pipe(
+          Effect.timeout("3 seconds"),
+          Effect.catch((error) =>
+            Effect.logWarning(
+              `${adapterConfig.displayName} background shell reconciliation failed`,
+              error,
+            ).pipe(Effect.as(undefined)),
+          ),
+        );
+        if (settlement === undefined || (yield* Ref.get(context.stopped))) return;
+        yield* settleOpenCodeBackgroundTask(context, {
+          taskId,
+          ...settlement,
+          onlyIfUnsettled: true,
+          raw: { source: "synara.opencode.shell.reconciled" },
+        });
+      });
+
+      const reconcileOpenCodeBackgroundShellTasks = Effect.fn(
+        "reconcileOpenCodeBackgroundShellTasks",
+      )(function* (context: OpenCodeSessionContext) {
+        if (!isOpenCodeV2Client(context.client)) return;
+        const liveShellTaskIds = [...context.backgroundTasks]
+          .filter(([, task]) => task.shell === "published" && !task.settled)
+          .map(([taskId]) => taskId);
+        yield* Effect.forEach(
+          liveShellTaskIds,
+          (taskId) =>
+            context.shellLookupPermits.withPermit(
+              settleOpenCodeBackgroundShellFromServer(context, taskId),
+            ),
+          { concurrency: OPENCODE_SHELL_LOOKUP_CONCURRENCY, discard: true },
+        );
+      });
+
       const registerOpenCodeBackgroundShellTask = Effect.fn("registerOpenCodeBackgroundShellTask")(
         function* (
           context: OpenCodeSessionContext,
@@ -2142,14 +2214,15 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
           if (existing !== undefined) {
             return false;
           }
-          context.backgroundTasks.set(taskId, {
+          const task: NonNullable<ReturnType<OpenCodeSessionContext["backgroundTasks"]["get"]>> = {
             childSessionId: null,
             toolUseId: input.toolUseId,
             launchContext: context,
             launchTurnId: input.turnId,
-            shell: true,
+            shell: "publishing",
             settled: false,
-          });
+          };
+          context.backgroundTasks.set(taskId, task);
           const runtimeTaskId = RuntimeTaskId.makeUnsafe(taskId);
           yield* emit(context, {
             ...buildEventBase({
@@ -2179,6 +2252,21 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
               toolUseId: input.toolUseId,
             },
           });
+          task.shell = "published";
+          const pendingShellExit = context.pendingShellExits.get(taskId);
+          if (pendingShellExit !== undefined) {
+            context.pendingShellExits.delete(taskId);
+            yield* settleOpenCodeBackgroundTask(context, {
+              taskId,
+              ...pendingShellExit,
+              raw: { source: "synara.opencode.shell.early-exit" },
+            });
+          } else if (isOpenCodeV2Client(context.client)) {
+            yield* settleOpenCodeBackgroundShellFromServer(context, taskId).pipe(
+              context.shellLookupPermits.withPermit,
+              Effect.forkIn(context.sessionScope),
+            );
+          }
           return true;
         },
       );
@@ -3075,12 +3163,17 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
       ) {
         if (event.type === "synara.opencode.shell.ended") {
           const { shellId, status, summary } = event.properties;
-          if (rootContext.backgroundTasks.get(shellId)?.shell === true) {
+          if (rootContext.backgroundTasks.get(shellId)?.shell === "published") {
             yield* settleOpenCodeBackgroundTask(rootContext, {
               taskId: shellId,
               status,
               summary,
               raw: event,
+            });
+          } else {
+            rememberOpenCodePendingShellExit(rootContext, shellId, {
+              status,
+              ...(summary !== undefined ? { summary } : {}),
             });
           }
           return;
@@ -4555,6 +4648,7 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                     ),
                   ),
                 );
+                yield* reconcileOpenCodeBackgroundShellTasks(context).pipe(Effect.forkScoped);
                 yield* Stream.fromAsyncIterable(
                   subscription.stream,
                   (cause) =>
@@ -4569,7 +4663,7 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                     return handleSubscribedEvent(context, event);
                   }),
                 );
-              }),
+              }).pipe(Effect.scoped),
             );
             if (eventsAbortController.signal.aborted || (yield* Ref.get(context.stopped))) {
               return;
@@ -5020,6 +5114,8 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                   backgroundTasks: new Map(),
                   backgroundTaskIdBySessionId: new Map(),
                   backgroundTaskIdAliases: new Map(),
+                  pendingShellExits: new Map(),
+                  shellLookupPermits: yield* Semaphore.make(OPENCODE_SHELL_LOOKUP_CONCURRENCY),
                   toolInputByCallId: new Map(),
                   subagentSessions: new Map(),
                   modelContextLimitBySlug: started.modelContextLimitBySlug,

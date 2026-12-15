@@ -22,8 +22,10 @@ import {
 } from "./openCodeV2Mapping.ts";
 import {
   createOpenCodeV2EventMapper,
+  openCodeShellExitSettlement,
   openCodeV2Message,
   type NormalizedOpenCodeEvent,
+  type OpenCodeShellSettlement,
 } from "./openCodeV2Messages.ts";
 
 const result = <T>(data: T) => ({ data });
@@ -76,6 +78,16 @@ const nativeClients = new WeakMap<
       sessionID: string,
       signal: AbortSignal,
     ) => Promise<import("./openCodeV2Messages.ts").OpenCodeExecutionEvent | undefined>;
+    readonly shellState: (
+      shellId: string,
+      signal: AbortSignal,
+    ) => Promise<
+      | {
+          readonly status: "running" | "exited" | "timeout" | "killed";
+          readonly exit: number | undefined;
+        }
+      | undefined
+    >;
   }
 >();
 
@@ -91,6 +103,18 @@ export async function openCodeV2ExecutionOutcome(
   return nativeClients.get(client)?.isV2()
     ? nativeClients.get(client)?.outcome(sessionID, signal)
     : undefined;
+}
+
+export async function openCodeV2ShellSettlement(
+  client: OpencodeClient,
+  shellId: string,
+  signal: AbortSignal,
+): Promise<OpenCodeShellSettlement | undefined> {
+  const native = nativeClients.get(client);
+  if (native?.isV2() !== true) return undefined;
+  const shell = await native.shellState(shellId, signal);
+  if (shell === undefined) return undefined;
+  return openCodeShellExitSettlement(shell.status, shell.exit) ?? undefined;
 }
 
 export function withOpenCodeV2Client(
@@ -112,6 +136,16 @@ export function withOpenCodeV2Client(
   const submissions = new Map<string, number>();
   nativeClients.set(legacy, {
     isV2: () => protocol === "v2",
+    shellState: async (shellId, signal) => {
+      try {
+        const shell = await native.shell.get({ id: shellId, location }, { signal });
+        return { status: shell.data.status, exit: shell.data.exit };
+      } catch {
+        // No record (removed shell, older server) or a failed read proves
+        // nothing about the task; the normal event path stays authoritative.
+        return undefined;
+      }
+    },
     outcome: async (sessionID, signal) => {
       const submitted = submissions.get(sessionID);
       if (submitted === undefined) return undefined;
