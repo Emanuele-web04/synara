@@ -837,6 +837,24 @@ export function createV1Routes(deps: {
   }
 
   /**
+   * Locks the profile row and reads its avatar. Every write that displaces an avatar key reads it
+   * through this: from an unlocked snapshot, two racing writes schedule the same old key for
+   * cleanup and orphan the other object forever.
+   */
+  async function lockProfileAvatar(
+    tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
+    userId: string,
+  ) {
+    const [locked] = await tx
+      .select({ avatarSource: profiles.avatarSource, avatarKey: profiles.avatarKey })
+      .from(profiles)
+      .where(eq(profiles.userId, userId))
+      .limit(1)
+      .for("update");
+    return locked;
+  }
+
+  /**
    * The one avatar resolution both the owner's `/me` and the public profile
    * use, so the two reads can never disagree about whose face is on a
    * profile. `ssoUrl` is whatever sso-sourced URL the caller has — the live
@@ -1331,18 +1349,8 @@ export function createV1Routes(deps: {
           ? Math.max(-720, Math.min(840, parsed.utcOffsetMinutes))
           : undefined;
 
-      // The upsert runs in a transaction behind a SELECT ... FOR UPDATE so
-      // the avatar key it displaces is read under the row lock: a snapshot
-      // read (like `existing` above) can race a concurrent avatar write and
-      // schedule cleanup of a key that write already displaced — orphaning
-      // the key THIS write displaced forever.
       displacedAvatarKey = await db.transaction(async (tx) => {
-        const [locked] = await tx
-          .select({ avatarSource: profiles.avatarSource, avatarKey: profiles.avatarKey })
-          .from(profiles)
-          .where(eq(profiles.userId, session.userId))
-          .limit(1)
-          .for("update");
+        const locked = await lockProfileAvatar(tx, session.userId);
 
         const shouldClearAvatar =
           parsed.avatarSource !== undefined &&
@@ -1489,18 +1497,8 @@ export function createV1Routes(deps: {
       return errorResponse(c, 502, "internal_error", "Storing the avatar failed — try again");
     }
 
-    // The displaced key is read under a row lock in the same transaction as
-    // the write: two concurrent uploads (or an upload racing the delete
-    // route) serialized on the lock each see the key THEIR write displaced.
-    // Off a snapshot read (`existing`) both racers would see the same old
-    // key and the loser's interim object would be orphaned forever.
     const saved = await db.transaction(async (tx) => {
-      const [locked] = await tx
-        .select({ avatarKey: profiles.avatarKey })
-        .from(profiles)
-        .where(eq(profiles.userId, session.userId))
-        .limit(1)
-        .for("update");
+      const locked = await lockProfileAvatar(tx, session.userId);
       if (!locked) return { kind: "missing" } as const;
       await tx
         .update(profiles)
@@ -1554,15 +1552,8 @@ export function createV1Routes(deps: {
       return errorResponse(c, 404, "profile_not_found", "You have no profile yet");
     }
 
-    // Same locked read-then-write as the upload route: the key scheduled for
-    // cleanup must be the one THIS write displaced, not a stale snapshot.
     const displacedKey = await db.transaction(async (tx) => {
-      const [locked] = await tx
-        .select({ avatarKey: profiles.avatarKey })
-        .from(profiles)
-        .where(eq(profiles.userId, session.userId))
-        .limit(1)
-        .for("update");
+      const locked = await lockProfileAvatar(tx, session.userId);
       await tx
         .update(profiles)
         .set({ avatarSource: "sso", avatarKey: null, updatedAt: new Date() })
@@ -2363,7 +2354,9 @@ export function createV1Routes(deps: {
     }
   });
 
-  v1.post("/hosts/grants", async (c) => {
+  async function requireGrantSession(c: Context): Promise<OrgSession | Response> {
+    // Limited by IP before the session gate, which makes two live WorkOS calls: one caller could
+    // otherwise burn the provider quota and take authorization down for the whole deployment.
     if (!grantRateLimiter.tryConsume(`ip:${callerIp(c)}`)) {
       return errorResponse(c, 429, "rate_limited", "Too many grant requests — slow down");
     }
@@ -2374,6 +2367,12 @@ export function createV1Routes(deps: {
     if (!grantRateLimiter.tryConsume(`user:${session.userId}`)) {
       return errorResponse(c, 429, "rate_limited", "Too many grant requests — slow down");
     }
+    return session;
+  }
+
+  v1.post("/hosts/grants", async (c) => {
+    const session = await requireGrantSession(c);
+    if (session instanceof Response) return session;
     const parsed = await readRequestBody(c, BatchGrantRequest);
     if (parsed instanceof Response) return parsed;
     const uniqueHostIds = [...new Set(parsed.hostIds)];
@@ -2475,22 +2474,8 @@ export function createV1Routes(deps: {
   });
 
   v1.post("/hosts/:id/grant", async (c) => {
-    // Rate limit BEFORE the session gate: requireOrgSession with
-    // freshMembership makes two live WorkOS calls, so limiting afterwards
-    // would let one caller burn provider quota without bound and take the
-    // whole deployment's authorization down with 502s. Keyed on IP here and
-    // on the user below, so neither a single address nor a single account
-    // can outrun the limit.
-    if (!grantRateLimiter.tryConsume(`ip:${callerIp(c)}`)) {
-      return errorResponse(c, 429, "rate_limited", "Too many grant requests — slow down");
-    }
-    const session = await requireOrgSession(c, { freshMembership: true });
+    const session = await requireGrantSession(c);
     if (session instanceof Response) return session;
-    const accessDenied = await requireRemoteAccess(c, session.userId);
-    if (accessDenied) return accessDenied;
-    if (!grantRateLimiter.tryConsume(`user:${session.userId}`)) {
-      return errorResponse(c, 429, "rate_limited", "Too many grant requests — slow down");
-    }
     const parsed = await readRequestBody(c, GrantRequest);
     if (parsed instanceof Response) return parsed;
     const hostId = c.req.param("id");
