@@ -3296,6 +3296,22 @@ describe("steerTurn", () => {
     expect(context.collabReceiverTurns.get("child_provider_1")).toBe("turn_active");
   });
 
+  it.each([null, "turn_replacement"])(
+    "refuses a guarded steer when Codex has moved to %s",
+    async (liveTurnId) => {
+      const { manager, context, sendRequest } = createSendTurnHarness();
+      context.session.status = liveTurnId ? "running" : "ready";
+      context.session.activeTurnId = liveTurnId ?? undefined;
+      await expect(
+        manager.steerTurn(
+          { threadId: asThreadId("thread_1"), input: "Keep going" },
+          TurnId.makeUnsafe("turn_original"),
+        ),
+      ).rejects.toThrow("The requested steering turn has already ended or changed.");
+      expect(sendRequest).not.toHaveBeenCalled();
+    },
+  );
+
   it("requires turn/steer to return the active turn id", async () => {
     const { manager, context, sendRequest } = createSendTurnHarness();
     context.session.status = "running";

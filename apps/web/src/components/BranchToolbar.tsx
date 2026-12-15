@@ -546,6 +546,7 @@ export default function BranchToolbar({
           /* ChatView stays mounted across thread switches; reset optimistic checkout state so a previous thread's branch cannot paint. */
           <BranchToolbarBranchSelector
             key={threadId}
+            projectId={activeProject.id}
             activeProjectCwd={branchProjectCwd ?? activeProject.cwd}
             activeThreadBranch={activeThreadBranch}
             activeWorktreePath={activeWorktreePath}

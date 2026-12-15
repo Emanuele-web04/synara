@@ -1155,7 +1155,21 @@ const makeWsRpcHandlersLayer = () =>
         Effect.gen(function* () {
           const attachmentPrincipal = yield* CurrentManagedAttachmentPrincipal;
           return yield* runtimeStartup.enqueueCommand(
-            orchestrationEngine.dispatch(command, { attachmentPrincipal }),
+            orchestrationEngine.dispatch(command, {
+              attachmentPrincipal,
+              readLiveSteerTurn: (ownerThreadId) =>
+                providerService
+                  .listSessions()
+                  .pipe(
+                    Effect.map(
+                      (sessions) =>
+                        sessions.find(
+                          (session) =>
+                            session.threadId === ownerThreadId && session.status === "running",
+                        )?.activeTurnId,
+                    ),
+                  ),
+            }),
           );
         });
 

@@ -25,6 +25,7 @@ import { Deferred, Effect, Fiber, FileSystem, Layer, Option, Stream } from "effe
 
 import {
   CodexAppServerManager,
+  CodexSteerRejectedError,
   type CodexAppServerStartSessionInput,
   type CodexAppServerSendTurnInput,
 } from "../../codexAppServerManager.ts";
@@ -692,6 +693,35 @@ turnPreparationLayer("CodexAdapterLive turn input preparation", (it) => {
       });
       assert.equal(turnPreparationManager.sendTurnImpl.mock.calls.length, 1);
       assert.equal(turnPreparationManager.steerTurnImpl.mock.calls.length, 1);
+    }),
+  );
+
+  it.effect("keeps a guarded steer RPC refusal distinct from a transport error", () =>
+    Effect.gen(function* () {
+      const adapter = yield* CodexAdapter;
+      const steerTurn = adapter.steerTurn;
+      assert.ok(steerTurn);
+      const input = {
+        threadId: asThreadId("thread-guarded"),
+        input: "Keep going",
+        attachments: [],
+      };
+      const options = { expectedTurnId: asTurnId("turn-original") };
+      turnPreparationManager.steerTurnImpl.mockRejectedValueOnce(
+        new CodexSteerRejectedError("turn/steer failed: no active turn"),
+      );
+      const rejected = yield* Effect.result(steerTurn(input, options));
+      assert.equal(
+        rejected._tag === "Failure" && rejected.failure._tag,
+        "ProviderAdapterValidationError",
+      );
+
+      turnPreparationManager.steerTurnImpl.mockRejectedValueOnce(new Error("RPC timed out"));
+      const uncertain = yield* Effect.result(steerTurn(input, options));
+      assert.equal(
+        uncertain._tag === "Failure" && uncertain.failure._tag,
+        "ProviderAdapterRequestError",
+      );
     }),
   );
 

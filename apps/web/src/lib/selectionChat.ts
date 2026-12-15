@@ -10,6 +10,7 @@ import { createAssistantSelectionAttachment } from "./assistantSelections";
 import { createSidechatThread } from "./sidechatCreation";
 import type { NewThreadOptions } from "./threadBootstrap";
 import { randomUUID } from "./utils";
+import { resolveDefaultWorktreeBaseBranch } from "../components/BranchToolbar.logic";
 import type { TranscriptAssistantSelection } from "../components/chat/chatSelectionActions";
 import { isSidechatThread } from "@synara/shared/sidechatThread";
 
@@ -66,8 +67,18 @@ export async function startSelectionChat(
 
   let branch: string | null = null;
   if (input.envMode === "worktree") {
-    const status = await ensureNativeApi().git.status({ cwd: input.projectCwd });
-    branch = status.branch;
+    const { git } = ensureNativeApi();
+    const rememberedBranch =
+      useProjectEnvironmentStore.getState().worktreeBaseBranchByProjectId[input.projectId];
+    const [status, branchList] = await Promise.all([
+      git.status({ cwd: input.projectCwd }),
+      rememberedBranch ? git.listBranches({ cwd: input.projectCwd }) : null,
+    ]);
+    branch = resolveDefaultWorktreeBaseBranch({
+      rememberedBranch,
+      branches: branchList?.branches ?? [],
+      fallbackBranch: status.branch,
+    });
     if (!branch) throw new Error("Check out a branch before starting a new worktree.");
   }
   const threadId = await input.createThread(input.projectId, {

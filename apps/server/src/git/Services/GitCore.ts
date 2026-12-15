@@ -309,6 +309,20 @@ export interface GitCoreShape {
     },
   ) => Effect.Effect<GitCreateDetachedWorktreeResult, GitCommandError>;
 
+  /**
+   * Best effort: fetch the remote branch a new worktree's base follows. Short deadline,
+   * never fails; offline or unauthenticated repositories keep their cached remote refs.
+   */
+  readonly refreshWorktreeBase: (input: {
+    readonly cwd: string;
+    readonly ref: string;
+  }) => Effect.Effect<void>;
+
+  /**
+   * Best effort, macOS only: clone the source checkout's ignored dependency trees
+   * (node_modules) into a new worktree with APFS clones when every tracked
+   * lockfile matches. Never fails; `onCloneStart` runs only when a clone begins.
+   */
   readonly seedWorktreeDependencies: (input: {
     readonly sourceCwd: string;
     readonly worktreePath: string;

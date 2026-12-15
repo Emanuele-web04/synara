@@ -1989,6 +1989,213 @@ it.layer(TestLayer)("git integration", (it) => {
       }),
     );
 
+    describe("starting from the upstream branch", () => {
+      // `source` tracks the remote, and a teammate pushed a commit it has not fetched.
+      const setupStaleCheckout = () =>
+        Effect.gen(function* () {
+          const remote = yield* makeTmpDir();
+          const source = yield* makeTmpDir();
+          const teammate = yield* makeTmpDir();
+          yield* git(remote, ["init", "--bare"]);
+          const { initialBranch } = yield* initRepoWithCommit(source);
+          yield* writeTextFile(path.join(source, ".gitignore"), ".env\n");
+          yield* writeTextFile(path.join(source, ".worktreeinclude"), ".env\n");
+          yield* git(source, ["add", "."]);
+          yield* git(source, ["commit", "-m", "configure worktree files"]);
+          yield* writeTextFile(path.join(source, ".env"), "LOCAL_ONLY=yes\n");
+          yield* git(source, ["remote", "add", "origin", remote]);
+          yield* git(source, ["push", "-u", "origin", initialBranch]);
+
+          yield* git(teammate, ["clone", "--branch", initialBranch, remote, "."]);
+          yield* git(teammate, ["config", "user.email", "teammate@test.com"]);
+          yield* git(teammate, ["config", "user.name", "Teammate"]);
+          const pushTeammateCommit = (name: string) =>
+            Effect.gen(function* () {
+              yield* writeTextFile(path.join(teammate, name), `${name}\n`);
+              yield* git(teammate, ["add", name]);
+              yield* git(teammate, ["commit", "-m", `teammate ${name}`]);
+              yield* git(teammate, ["push", "origin", "HEAD"]);
+              return yield* git(teammate, ["rev-parse", "HEAD"]);
+            });
+          const upstreamHead = yield* pushTeammateCommit("upstream.txt");
+          const localHead = yield* git(source, ["rev-parse", "HEAD"]);
+          const worktreePath = path.join(yield* makeTmpDir(), "wt");
+          return {
+            source,
+            initialBranch,
+            localHead,
+            upstreamHead,
+            worktreePath,
+            pushTeammateCommit,
+          };
+        });
+
+      const createForSetup = (input: Parameters<typeof createDetachedWorktreeForSetup>[1]) =>
+        Effect.gen(function* () {
+          const { worktree } = yield* createDetachedWorktreeForSetup(
+            yield* GitCore,
+            { newBranch: "synara/abcd1234", ...input },
+            () => Effect.void,
+            () => Effect.void,
+          );
+          return worktree.ref;
+        });
+
+      it.effect("fetches a stale base and compares the new branch with the same commit", () =>
+        Effect.gen(function* () {
+          const repo = yield* setupStaleCheckout();
+          const { source, initialBranch, worktreePath } = repo;
+          const core = yield* GitCore;
+
+          const ref = yield* createForSetup({
+            cwd: source,
+            ref: initialBranch,
+            path: worktreePath,
+            startFromUpstream: true,
+          });
+
+          expect(ref).toBe(repo.upstreamHead);
+          expect(yield* git(source, ["rev-parse", initialBranch])).toBe(repo.localHead);
+          expect((yield* core.statusDetails(worktreePath)).aheadCount).toBe(0);
+
+          yield* writeTextFile(path.join(worktreePath, "feature.txt"), "my change\n");
+          yield* git(worktreePath, ["add", "feature.txt"]);
+          yield* git(worktreePath, ["commit", "-m", "my commit"]);
+          // The upstream moving on must not show up as changes made by this branch either.
+          yield* repo.pushTeammateCommit("later.txt");
+          yield* git(source, ["fetch", "origin"]);
+
+          expect((yield* core.statusDetails(worktreePath)).aheadCount).toBe(1);
+          const { patch } = yield* core.readBranchPatch(worktreePath);
+          const range = yield* core.readRangeContext(worktreePath, initialBranch);
+          expect(range.commitSummary).toContain("my commit");
+          expect(range.commitSummary).not.toContain("teammate");
+          for (const text of [patch, range.diffPatch, range.diffSummary]) {
+            expect(text).toContain("feature.txt");
+            expect(text).not.toContain("upstream.txt");
+            expect(text).not.toContain("later.txt");
+          }
+        }),
+      );
+
+      it.effect("keeps the local branch when it has unpushed commits", () =>
+        Effect.gen(function* () {
+          const { source, initialBranch, worktreePath } = yield* setupStaleCheckout();
+          yield* writeTextFile(path.join(source, "local.txt"), "unpushed\n");
+          yield* git(source, ["add", "local.txt"]);
+          yield* git(source, ["commit", "-m", "unpushed"]);
+
+          const ref = yield* createForSetup({
+            cwd: source,
+            ref: initialBranch,
+            path: worktreePath,
+            startFromUpstream: true,
+          });
+
+          expect(ref).toBe(yield* git(source, ["rev-parse", initialBranch]));
+          expect(existsSync(path.join(worktreePath, "local.txt"))).toBe(true);
+        }),
+      );
+
+      it.effect("falls back to the last fetched upstream when the remote is unreachable", () =>
+        Effect.gen(function* () {
+          const repo = yield* setupStaleCheckout();
+          yield* git(repo.source, ["fetch", "origin"]);
+          yield* git(repo.source, [
+            "remote",
+            "set-url",
+            "origin",
+            path.join(repo.source, "missing-remote"),
+          ]);
+
+          const ref = yield* createForSetup({
+            cwd: repo.source,
+            ref: repo.initialBranch,
+            path: repo.worktreePath,
+            startFromUpstream: true,
+          });
+
+          expect(ref).toBe(repo.upstreamHead);
+        }),
+      );
+
+      it.effect("fetches a remote branch that has no local copy", () =>
+        Effect.gen(function* () {
+          const repo = yield* setupStaleCheckout();
+          yield* git(repo.source, ["checkout", "-b", "work"]);
+          yield* git(repo.source, ["branch", "-D", repo.initialBranch]);
+
+          const ref = yield* createForSetup({
+            cwd: repo.source,
+            ref: `origin/${repo.initialBranch}`,
+            path: repo.worktreePath,
+            startFromUpstream: true,
+          });
+
+          expect(ref).toBe(repo.upstreamHead);
+        }),
+      );
+
+      it.effect("still copies included files when the copied checkout is clean", () =>
+        Effect.gen(function* () {
+          const repo = yield* setupStaleCheckout();
+
+          const ref = yield* createForSetup({
+            cwd: repo.source,
+            ref: repo.initialBranch,
+            path: repo.worktreePath,
+            copyChangesFrom: repo.source,
+            startFromUpstream: true,
+          });
+
+          expect(ref).toBe(repo.upstreamHead);
+          expect(yield* readTextFile(path.join(repo.worktreePath, ".env"))).toBe(
+            "LOCAL_ONLY=yes\n",
+          );
+        }),
+      );
+
+      for (const { label, file } of [
+        { label: "uncommitted", file: "README.md" },
+        { label: "untracked", file: "notes.txt" },
+      ]) {
+        it.effect(`keeps the local commit under copied ${label} changes`, () =>
+          Effect.gen(function* () {
+            const repo = yield* setupStaleCheckout();
+            yield* writeTextFile(path.join(repo.source, file), "edited locally\n");
+
+            const ref = yield* createForSetup({
+              cwd: repo.source,
+              ref: repo.initialBranch,
+              path: repo.worktreePath,
+              copyChangesFrom: repo.source,
+              startFromUpstream: true,
+            });
+
+            expect(ref).toBe(repo.localHead);
+            expect(yield* readTextFile(path.join(repo.worktreePath, file))).toBe(
+              "edited locally\n",
+            );
+          }),
+        );
+      }
+
+      it.effect("uses the local branch untouched unless the caller opts in", () =>
+        Effect.gen(function* () {
+          const repo = yield* setupStaleCheckout();
+          yield* git(repo.source, ["fetch", "origin"]);
+
+          const ref = yield* createForSetup({
+            cwd: repo.source,
+            ref: repo.initialBranch,
+            path: repo.worktreePath,
+          });
+
+          expect(ref).toBe(repo.localHead);
+        }),
+      );
+    });
+
     it.effect(
       "checks out managed worktrees in parallel unless checkout.workers is configured",
       () =>

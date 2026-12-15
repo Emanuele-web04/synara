@@ -17,11 +17,13 @@ export const createDetachedWorktreeForSetup = (
   armRollback: (rollback: Effect.Effect<void>) => Effect.Effect<void>,
 ) => {
   const create = git.createDetachedWorktree(input, { onPhase });
+  // The network fetch runs before the repository mutation guard is taken.
+  const refreshBase = input.startFromUpstream ? git.refreshWorktreeBase(input) : Effect.void;
   if (input.seedDependencies !== true || process.platform !== "darwin") {
-    return git.withMutation(input.cwd, create);
+    return refreshBase.pipe(Effect.andThen(git.withMutation(input.cwd, create)));
   }
 
-  return git
+  const createWithRollback = git
     .withMutation(
       input.cwd,
       Effect.uninterruptibleMask((restore) =>
@@ -88,6 +90,7 @@ export const createDetachedWorktreeForSetup = (
       ),
       Effect.map(({ result }) => result),
     );
+  return refreshBase.pipe(Effect.andThen(createWithRollback));
 };
 
 export const makeDetachedWorktreeSetupStream = <E, R>(input: {

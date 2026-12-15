@@ -8,6 +8,7 @@ import {
   resolveDraftEnvModeAfterBranchChange,
   resolveFixedLocalWorkspacePatch,
   resolveBranchToolbarValue,
+  resolveDefaultWorktreeBaseBranch,
   shouldSyncLocalThreadBranch,
 } from "./BranchToolbar.logic";
 
@@ -89,6 +90,40 @@ describe("resolveFixedLocalWorkspacePatch", () => {
   });
 });
 
+describe("resolveDefaultWorktreeBaseBranch", () => {
+  const branches = [{ name: "feature/checkout" }, { name: "main" }];
+
+  it.each([
+    { case: "keeps the last pick", rememberedBranch: "main", branches, expected: "main" },
+    {
+      case: "drops a deleted pick",
+      rememberedBranch: "gone",
+      branches,
+      expected: "feature/checkout",
+    },
+    {
+      case: "uses the checkout before any pick",
+      rememberedBranch: undefined,
+      branches,
+      expected: "feature/checkout",
+    },
+    {
+      case: "trusts the last pick while branches load",
+      rememberedBranch: "main",
+      branches: undefined,
+      expected: "main",
+    },
+  ])("$case", ({ rememberedBranch, branches, expected }) => {
+    expect(
+      resolveDefaultWorktreeBaseBranch({
+        rememberedBranch,
+        branches,
+        fallbackBranch: "feature/checkout",
+      }),
+    ).toBe(expected);
+  });
+});
+
 describe("resolveBranchToolbarValue", () => {
   it.each([
     { envMode: "local" as const, activeWorktreePath: null },
@@ -98,6 +133,7 @@ describe("resolveBranchToolbarValue", () => {
       ...workspace,
       activeThreadBranch: "feature/former-branch",
       currentGitBranch: null,
+      defaultWorktreeBaseBranch: null,
     };
     expect(resolveBranchToolbarValue({ ...input, gitStatusResolved: true })).toBeNull();
     expect(resolveBranchToolbarValue({ ...input, gitStatusResolved: false })).toBe(
@@ -105,13 +141,14 @@ describe("resolveBranchToolbarValue", () => {
     );
   });
 
-  it("defaults new-worktree mode to current git branch when no explicit base branch is set", () => {
+  it("shows the default worktree base when no explicit base branch is set", () => {
     expect(
       resolveBranchToolbarValue({
         envMode: "worktree",
         activeWorktreePath: null,
         activeThreadBranch: null,
-        currentGitBranch: "main",
+        currentGitBranch: "feature/checkout",
+        defaultWorktreeBaseBranch: "main",
         gitStatusResolved: true,
       }),
     ).toBe("main");
@@ -124,6 +161,7 @@ describe("resolveBranchToolbarValue", () => {
         activeWorktreePath: null,
         activeThreadBranch: "feature/base",
         currentGitBranch: branch,
+        defaultWorktreeBaseBranch: branch,
         gitStatusResolved: true,
       }),
     ).toBe("feature/base");
@@ -136,6 +174,7 @@ describe("resolveBranchToolbarValue", () => {
         activeWorktreePath: null,
         activeThreadBranch: "feature/base",
         currentGitBranch: "main",
+        defaultWorktreeBaseBranch: "develop",
         gitStatusResolved: true,
       }),
     ).toBe("main");

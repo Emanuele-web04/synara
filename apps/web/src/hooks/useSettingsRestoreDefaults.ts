@@ -65,6 +65,9 @@ export function useSettingsRestoreDefaults({
       ? ["settings:moveSentMessagesToTop"]
       : []),
     ...(settings.showOpenThreadTabs !== defaults.showOpenThreadTabs ? ["settings:threadTabs"] : []),
+    ...(settings.fetchBeforeCreatingWorktree !== defaults.fetchBeforeCreatingWorktree
+      ? ["settings:worktrees_fetchBeforeCreating"]
+      : []),
     ...(settings.archiveDeletesOrphanedWorktree !== defaults.archiveDeletesOrphanedWorktree
       ? ["settings:deleteWorktreeOnArchive"]
       : []),

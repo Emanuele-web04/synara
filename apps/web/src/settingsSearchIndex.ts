@@ -78,6 +78,7 @@ export const ROW_EXTRA_KEYWORDS: Readonly<Record<string, readonly string[]>> = {
     "default provider default agent default account",
   ],
   "setting-new-threads": ["settings:pickTheDefaultWorkspaceModeForNewlyCreatedDraft2"],
+  "setting-fetch-before-creating-worktree": ["pull update sync origin main base branch upstream"],
   "setting-delete-worktree-on-archive": ["settings:afterArchiveSUndoPeriodRemoveACleanWorktree2"],
   "setting-move-sent-messages-to-top": ["settings:moveEachSentMessageToTheTopOfThe2"],
   "setting-thread-tabs": ["settings:showOpenThreadsAsTabsInTheChatHeader3"],

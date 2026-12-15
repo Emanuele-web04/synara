@@ -115,12 +115,16 @@ export function applyMateStreamEvent(data: MatesData, event: MateStreamEvent): M
   }
 }
 
-const byName = (left: Mate, right: Mate) => left.name.localeCompare(right.name);
+const byName = (left: Pick<Mate, "name">, right: Pick<Mate, "name">) =>
+  left.name.localeCompare(right.name);
 
-export function orderedMates(mates: readonly Mate[]): {
-  readonly main: Mate | null;
-  readonly pinned: readonly Mate[];
-  readonly others: readonly Mate[];
+/** SynMate first, then pinned mates, then the rest; each group by name. */
+export function orderedMates<T extends Pick<Mate, "kind" | "name" | "pinned">>(
+  mates: readonly T[],
+): {
+  readonly main: T | null;
+  readonly pinned: readonly T[];
+  readonly others: readonly T[];
 } {
   return {
     main: mates.find((mate) => mate.kind === "main") ?? null,

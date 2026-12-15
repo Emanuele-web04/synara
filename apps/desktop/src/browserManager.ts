@@ -2272,6 +2272,9 @@ export class DesktopBrowserManager {
 
   private clearRuntimeViewportOverride(runtime: LiveTabRuntime): void {
     if (runtime.webContents.isDestroyed() || !runtime.webContents.debugger.isAttached()) return;
+    // browser_resize can temporarily reset guest zoom to 100%. Reapply the
+    // requested panel zoom even when it matches the last cached presentation.
+    this.runtimePageZoomFactors.delete(runtime.key);
     void runtime.webContents.debugger
       .sendCommand("Emulation.clearDeviceMetricsOverride")
       .catch(() => {});

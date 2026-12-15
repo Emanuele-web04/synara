@@ -361,6 +361,12 @@ export const GENERATED_SETTINGS_SEARCH_ROWS: readonly GeneratedSettingsSearchRow
     description: "settings:askBeforeClosingATerminalTabAndClearingIts",
   },
   {
+    target: "setting-fetch-before-creating-worktree",
+    section: "worktrees",
+    title: "settings:worktrees_fetchBeforeCreating",
+    description: "settings:worktrees_fetchBeforeCreatingDescription",
+  },
+  {
     target: "setting-delete-worktree-on-archive",
     section: "worktrees",
     title: "settings:deleteWorktreeOnArchive",

@@ -3823,14 +3823,29 @@ const make = Effect.gen(function* () {
           steerProvider,
           thread?.session?.supportsNativeTurnSteering,
         );
+      const expectedActiveTurnId = event.payload.expectedActiveTurnId;
+      if (expectedActiveTurnId !== undefined && !isNativeSteer) return;
       let deliveryTurnId: TurnId | undefined;
       if (isNativeSteer) {
         let activeTurnId = thread?.session?.activeTurnId ?? undefined;
-        if (!activeTurnId) {
+        if (!activeTurnId || expectedActiveTurnId !== undefined) {
+          const sessionThreadId =
+            expectedActiveTurnId === undefined
+              ? event.payload.threadId
+              : (thread?.parentThreadId ?? event.payload.threadId);
           const runtimeSession = (yield* providerService.listSessions()).find(
-            (session) => session.threadId === event.payload.threadId,
+            (session) => session.threadId === sessionThreadId,
           );
-          activeTurnId = toTurnId(runtimeSession?.activeTurnId);
+          if (expectedActiveTurnId !== undefined) {
+            if (
+              runtimeSession?.status !== "running" ||
+              runtimeSession.activeTurnId !== expectedActiveTurnId
+            )
+              return;
+            activeTurnId = expectedActiveTurnId;
+          } else {
+            activeTurnId = toTurnId(runtimeSession?.activeTurnId);
+          }
         }
         if (!activeTurnId) {
           return;

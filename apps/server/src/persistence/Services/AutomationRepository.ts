@@ -227,6 +227,7 @@ export interface MarkAutomationRunSucceededResult {
 }
 
 export const MarkAutomationRunResultInput = Schema.Struct({
+  expectedStatus: AutomationRun.fields.status,
   id: AutomationRunId,
   result: Schema.NullOr(AutomationRunResult),
   updatedAt: Schema.String,

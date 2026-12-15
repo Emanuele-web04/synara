@@ -264,6 +264,9 @@ export const GitCreateDetachedWorktreeInput = Schema.Struct({
   newBranch: Schema.optional(TrimmedNonEmptyStringSchema),
   progressId: Schema.optional(TrimmedNonEmptyStringSchema),
   seedDependencies: Schema.optional(Schema.Boolean),
+  // Fetch the base branch first and start from its upstream when the local
+  // branch is only behind it. The local branch itself never moves.
+  startFromUpstream: Schema.optional(Schema.Boolean),
 });
 export type GitCreateDetachedWorktreeInput = typeof GitCreateDetachedWorktreeInput.Type;
 

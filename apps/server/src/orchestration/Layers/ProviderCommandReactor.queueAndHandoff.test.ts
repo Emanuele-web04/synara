@@ -768,6 +768,103 @@ describe("ProviderCommandReactor", () => {
     expect(message?.startsNewTurn).toBe(true);
   });
 
+  it.each([null, "turn-replacement"])(
+    "does not deliver an accepted guarded steer after its target changed to %s",
+    async (liveTurnId) => {
+      const harness = await createHarness();
+      const now = new Date().toISOString();
+      const threadId = ThreadId.makeUnsafe("thread-1");
+      const expectedActiveTurnId = asTurnId("turn-original");
+      const messageId = asMessageId("late-guarded-steer");
+      await setHarnessSession(harness, {
+        commandId: "cmd-session-late-guarded-steer",
+        status: "running",
+        providerName: "codex",
+        activeTurnId: expectedActiveTurnId,
+        at: now,
+      });
+      // Admission already saw the old turn. Only delivery sees the terminal
+      // event or the replacement, before that change reaches the projection.
+      harness.setRuntimeSessionTurnState(
+        liveTurnId === null
+          ? { threadId, status: "ready" }
+          : { threadId, status: "running", activeTurnId: asTurnId(liveTurnId) },
+      );
+      await Effect.runPromise(
+        harness.engine.dispatch({
+          type: "thread.turn.start",
+          commandId: CommandId.makeUnsafe("cmd-late-guarded-steer"),
+          threadId,
+          message: { messageId, role: "user", text: "Keep going", attachments: [] },
+          dispatchMode: "steer",
+          expectedActiveTurnId,
+          runtimeMode: "approval-required",
+          interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+          createdAt: now,
+        }),
+      );
+      await harness.drain();
+      expect(harness.sendTurn).not.toHaveBeenCalled();
+      expect(harness.steerTurn).not.toHaveBeenCalled();
+      expect(harness.interruptTurn).not.toHaveBeenCalled();
+      const thread = (await Effect.runPromise(harness.engine.getReadModel())).threads[0];
+      expect(thread?.messages).toContainEqual(expect.objectContaining({ id: messageId }));
+      expect(thread?.activities).toContainEqual(
+        expect.objectContaining({
+          kind: "provider.turn.start.failed",
+          payload: expect.objectContaining({ messageId, settlementStatus: "retryable" }),
+        }),
+      );
+    },
+  );
+
+  it("reuses the live runtime for a guarded steer despite a different runtime mode", async () => {
+    const harness = await createHarness();
+    const now = new Date().toISOString();
+    const threadId = ThreadId.makeUnsafe("thread-1");
+    const expectedActiveTurnId = asTurnId("turn-original");
+    harness.setRuntimeSessionTurnState({
+      threadId,
+      status: "running",
+      activeTurnId: expectedActiveTurnId,
+      runtimeMode: "approval-required",
+    });
+    await setHarnessSession(harness, {
+      commandId: "cmd-guarded-steer-mode-session",
+      status: "running",
+      activeTurnId: expectedActiveTurnId,
+      at: now,
+    });
+    harness.startSession.mockClear();
+    harness.stopSession.mockClear();
+    await Effect.runPromise(
+      harness.engine.dispatch({
+        type: "thread.turn.start",
+        commandId: CommandId.makeUnsafe("cmd-guarded-steer-mode"),
+        threadId,
+        message: {
+          messageId: asMessageId("message-guarded-steer-mode"),
+          role: "user",
+          text: "Keep going",
+          attachments: [],
+        },
+        dispatchMode: "steer",
+        expectedActiveTurnId,
+        runtimeMode: "full-access",
+        interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+        createdAt: now,
+      }),
+    );
+    await harness.drain();
+    expect(harness.steerTurn).toHaveBeenCalledWith(
+      expect.objectContaining({ threadId }),
+      expect.objectContaining({ expectedTurnId: expectedActiveTurnId }),
+    );
+    expect(harness.startSession).not.toHaveBeenCalled();
+    expect(harness.stopSession).not.toHaveBeenCalled();
+    expect(harness.sendTurn).not.toHaveBeenCalled();
+  });
+
   it("never interrupts the live turn for an ordinary queue follow-up", async () => {
     const harness = await createHarness({
       threadModelSelection: {
@@ -841,7 +938,7 @@ describe("ProviderCommandReactor", () => {
     });
   });
 
-  it("falls back to interrupt plus priority queue for steering without native support", async () => {
+  it.each([false, true])("binds a queued steer (guarded: %s)", async (guarded) => {
     const harness = await createHarness({
       threadModelSelection: {
         provider: "cursor",
@@ -879,6 +976,7 @@ describe("ProviderCommandReactor", () => {
           attachments: [],
         },
         dispatchMode: "steer",
+        ...(guarded ? { expectedActiveTurnId: asTurnId("turn-running") } : {}),
         runtimeMode: "approval-required",
         interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
         createdAt: now,
@@ -903,11 +1001,11 @@ describe("ProviderCommandReactor", () => {
         readonly dispatchMode: string | null;
         readonly startsNewTurn: number | null;
       }>`
-        SELECT turn_id AS "turnId", dispatch_mode AS "dispatchMode",
-          starts_new_turn AS "startsNewTurn"
-        FROM projection_thread_messages
-        WHERE thread_id = 'thread-1' AND message_id = 'msg-steer-cursor'
-      `,
+      SELECT turn_id AS "turnId", dispatch_mode AS "dispatchMode",
+        starts_new_turn AS "startsNewTurn"
+      FROM projection_thread_messages
+      WHERE thread_id = 'thread-1' AND message_id = 'msg-steer-cursor'
+    `,
     );
     expect(queuedProjectedMessages).toEqual([
       { turnId: null, dispatchMode: "steer", startsNewTurn: 1 },
@@ -954,11 +1052,11 @@ describe("ProviderCommandReactor", () => {
         readonly dispatchMode: string | null;
         readonly startsNewTurn: number | null;
       }>`
-        SELECT turn_id AS "turnId", dispatch_mode AS "dispatchMode",
-          starts_new_turn AS "startsNewTurn"
-        FROM projection_thread_messages
-        WHERE thread_id = 'thread-1' AND message_id = 'msg-steer-cursor'
-      `,
+      SELECT turn_id AS "turnId", dispatch_mode AS "dispatchMode",
+        starts_new_turn AS "startsNewTurn"
+      FROM projection_thread_messages
+      WHERE thread_id = 'thread-1' AND message_id = 'msg-steer-cursor'
+    `,
     );
     expect(projectedMessages).toEqual([
       { turnId: "turn-1", dispatchMode: "steer", startsNewTurn: 1 },

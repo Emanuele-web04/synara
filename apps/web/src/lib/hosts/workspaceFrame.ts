@@ -59,6 +59,8 @@ export interface WorkspaceMateSummary extends Pick<
 > {
   readonly unread: boolean;
   readonly preview: string | null;
+  /** When it last did something; null when unknown, absent from a computer that does not say. */
+  readonly activityAt?: string | null;
 }
 
 export interface WorkspaceChatRecapsSummary {

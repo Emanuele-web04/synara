@@ -1709,7 +1709,7 @@ export const createComposerDraftStoreState =
       });
       return inserted;
     },
-    addBrowserAnnotations: (threadId, annotations) => {
+    addBrowserAnnotations: (threadId, annotations, options) => {
       if (threadId.length === 0 || annotations.length === 0) {
         return 0;
       }
@@ -1747,6 +1747,7 @@ export const createComposerDraftStoreState =
           ordinals.add(normalized.ordinal);
           insertedCount += 1;
         }
+        if (options?.atomic && insertedCount !== annotations.length) insertedCount = 0;
         if (insertedCount === 0) {
           return state;
         }

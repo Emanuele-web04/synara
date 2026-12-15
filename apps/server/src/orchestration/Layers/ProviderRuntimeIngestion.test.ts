@@ -6643,7 +6643,7 @@ describe("ProviderRuntimeIngestion", () => {
     );
   });
 
-  it("flushes the active Codex turn when a steer requests streaming mode", async () => {
+  it.each(["legacy", "guarded", "replaced"])("scopes steer streaming (%s)", async (scenario) => {
     const harness = await createHarness();
     const now = new Date().toISOString();
 
@@ -6693,6 +6693,19 @@ describe("ProviderRuntimeIngestion", () => {
       ),
     ).toBe(false);
 
+    if (scenario !== "legacy") {
+      harness.setProviderSession({
+        provider: "codex",
+        status: "running",
+        runtimeMode: "approval-required",
+        threadId: asThreadId("thread-1"),
+        activeTurnId: asTurnId(
+          scenario === "guarded" ? "turn-late-streaming-mode" : "turn-replacement",
+        ),
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
     await Effect.runPromise(
       harness.engine.dispatch({
         type: "thread.turn.start",
@@ -6706,12 +6719,23 @@ describe("ProviderRuntimeIngestion", () => {
         },
         assistantDeliveryMode: "streaming",
         dispatchMode: "steer",
+        ...(scenario !== "legacy"
+          ? { expectedActiveTurnId: asTurnId("turn-late-streaming-mode") }
+          : {}),
         runtimeMode: "approval-required",
         interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
         createdAt: now,
       }),
     );
 
+    if (scenario === "replaced") {
+      await harness.drain();
+      const thread = (await Effect.runPromise(harness.engine.getReadModel())).threads[0];
+      expect(
+        thread?.messages.some((message) => message.id === "assistant:item-late-streaming-mode"),
+      ).toBe(false);
+      return;
+    }
     const flushedThread = await waitForThread(harness.engine, (entry) =>
       entry.messages.some(
         (message: ProviderRuntimeTestMessage) =>

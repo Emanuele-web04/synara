@@ -17,6 +17,14 @@ describe("composerDraftStore browser annotations", () => {
     resetComposerDraftStore();
   });
 
+  it("keeps a shared comment atomic when one target cannot be added", () => {
+    const store = useComposerDraftStore.getState();
+    const batch = [makeBrowserAnnotation({ id: "a" }), makeBrowserAnnotation({ id: "a" })];
+    expect(store.addBrowserAnnotations(threadId, batch, { atomic: true })).toBe(0);
+    expect(useComposerDraftStore.getState().draftsByThreadId[threadId]).toBeUndefined();
+    expect(store.addBrowserAnnotations(threadId, batch)).toBe(1);
+  });
+
   it("isolates batches by thread and keeps ordinals stable after removal", () => {
     const store = useComposerDraftStore.getState();
     expect(store.addBrowserAnnotation(threadId, makeBrowserAnnotation({ id: "a" }))).toBe(true);

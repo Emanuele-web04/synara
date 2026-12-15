@@ -5119,6 +5119,7 @@ export default function ChatView({
     activeThread,
     activeProject,
     activeRootBranch,
+    gitBranches: branchesQuery.data?.branches,
     isServerThread,
     isLocalDraftThread,
     isHomeChatContainer,

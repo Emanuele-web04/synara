@@ -1,5 +1,6 @@
 import {
   DEFAULT_MODEL_BY_PROVIDER,
+  type GitBranch,
   RuntimeMode,
   ThreadId,
   type ModelSelection,
@@ -32,11 +33,13 @@ import {
   waitForRecoverableProjectForDuplicateCreate,
 } from "../../lib/projectCreateRecovery";
 import { formatTerminalContextLabel, type TerminalContextDraft } from "../../lib/terminalContext";
+import { useProjectEnvironmentStore } from "../../projectEnvironmentStore";
 import { buildModelSelection } from "../../providerModelOptions";
 import { readActiveSpaceId } from "../../spacesUiStore";
 import { useStore } from "../../store";
 import type { Project } from "../../types";
 import { type Thread } from "../../types";
+import { resolveDefaultWorktreeBaseBranch } from "../BranchToolbar.logic";
 import { formatPastedTextTitleSeed } from "./queuedComposerPreview";
 interface Input {
   activeThread: Thread;
@@ -73,13 +76,23 @@ interface Input {
   queryClient: QueryClient;
 }
 
-/** Read the branch straight from Git: git status also looks up the PR on GitHub, costing a second or more per send. */
-async function fetchCheckoutBranch(queryClient: QueryClient, cwd: string): Promise<string | null> {
+/**
+ * Reads the branches and the checkout's current one straight from Git. Git status
+ * would also look up the branch's pull request on GitHub, which costs a second or
+ * more per send while nothing is on screen yet.
+ */
+async function fetchCheckoutBranches(
+  queryClient: QueryClient,
+  cwd: string,
+): Promise<{ branches: ReadonlyArray<GitBranch>; current: string | null }> {
   const { branches } = await queryClient.fetchQuery({
     ...gitBranchesQueryOptions(cwd),
     staleTime: 0,
   });
-  return branches.find((branch) => branch.current && !branch.isRemote)?.name ?? null;
+  return {
+    branches,
+    current: branches.find((branch) => branch.current && !branch.isRemote)?.name ?? null,
+  };
 }
 
 export async function prepareChatSendWorkspace({
@@ -281,8 +294,13 @@ export async function prepareChatSendWorkspace({
   const shouldCreateWorktree =
     isFirstMessage && nextThreadEnvMode === "worktree" && !nextThreadWorktreePath;
   if (shouldCreateWorktree) {
+    // The picker can lag behind a checkout change, or show the selected ref before
+    // branches load. Only a fresh read can tell us whether to copy the source edits.
+    let checkoutBranches: ReadonlyArray<GitBranch>;
     try {
-      worktreeSourceBranch = await fetchCheckoutBranch(queryClient, targetProjectCwdForSend);
+      const checkout = await fetchCheckoutBranches(queryClient, targetProjectCwdForSend);
+      checkoutBranches = checkout.branches;
+      worktreeSourceBranch = checkout.current;
     } catch {
       setStoreThreadError(
         threadIdForSend,
@@ -290,7 +308,12 @@ export async function prepareChatSendWorkspace({
       );
       return false;
     }
-    nextThreadBranch ??= worktreeSourceBranch;
+    nextThreadBranch ??= resolveDefaultWorktreeBaseBranch({
+      rememberedBranch:
+        useProjectEnvironmentStore.getState().worktreeBaseBranchByProjectId[targetProjectIdForSend],
+      branches: checkoutBranches,
+      fallbackBranch: worktreeSourceBranch,
+    });
   }
 
   if (shouldResumeSettledLocalThread) {
@@ -300,7 +323,8 @@ export async function prepareChatSendWorkspace({
     }
 
     try {
-      currentActiveGitBranchForSend = await fetchCheckoutBranch(queryClient, gitBranchSourceCwd);
+      currentActiveGitBranchForSend = (await fetchCheckoutBranches(queryClient, gitBranchSourceCwd))
+        .current;
       if (currentActiveGitBranchForSend === null) {
         const status = await queryClient.fetchQuery({
           ...gitStatusQueryOptions(gitBranchSourceCwd),

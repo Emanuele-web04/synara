@@ -377,6 +377,7 @@ export interface ComposerDraftStoreState {
   addBrowserAnnotations: (
     threadId: ThreadId,
     annotations: ReadonlyArray<Omit<BrowserAnnotationDraft, "ordinal"> & { ordinal?: number }>,
+    options?: { atomic: boolean },
   ) => number;
   removeBrowserAnnotation: (threadId: ThreadId, annotationId: string) => void;
   clearBrowserAnnotations: (threadId: ThreadId) => void;
