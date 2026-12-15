@@ -398,8 +398,8 @@ import {
   OrchestrationImportThreadResult,
   OrchestrationRpcSchemas,
   OrchestrationShellSnapshot,
-  OrchestrationShellStreamItem,
-  OrchestrationThreadStreamItem,
+  OrchestrationShellWireStreamItem,
+  OrchestrationThreadWireStreamItem,
 } from "./orchestration";
 
 import {
@@ -744,7 +744,7 @@ export const WsOrchestrationPrepareQuitResumeRpc = Rpc.make(
 
 export const WsOrchestrationSubscribeShellRpc = Rpc.make(ORCHESTRATION_WS_METHODS.subscribeShell, {
   payload: OrchestrationRpcSchemas.subscribeShell.input,
-  success: OrchestrationShellStreamItem,
+  success: OrchestrationShellWireStreamItem,
   error: WsRpcError,
   stream: true,
 });
@@ -762,7 +762,7 @@ export const WsOrchestrationSubscribeThreadRpc = Rpc.make(
   ORCHESTRATION_WS_METHODS.subscribeThread,
   {
     payload: OrchestrationRpcSchemas.subscribeThread.input,
-    success: OrchestrationThreadStreamItem,
+    success: OrchestrationThreadWireStreamItem,
     error: WsRpcError,
     stream: true,
   },
@@ -1864,7 +1864,9 @@ export const WsSubscribeServerLifecycleRpc = Rpc.make(WS_METHODS.subscribeServer
 });
 
 export const WsSubscribeServerConfigRpc = Rpc.make(WS_METHODS.subscribeServerConfig, {
-  payload: Schema.Struct({}),
+  payload: Schema.Struct({
+    includeInitialSettings: Schema.optional(Schema.Boolean),
+  }),
   success: ServerConfigStreamEvent,
   error: WsRpcError,
   stream: true,

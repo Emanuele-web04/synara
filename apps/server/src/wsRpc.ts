@@ -29,6 +29,10 @@ import { QueuedTurnPromotionRepository } from "./persistence/Services/QueuedTurn
 import { AutomationRepository } from "./persistence/Services/AutomationRepository";
 import { ALTO_ACCESS_ERROR_CODES, RemoteAgentResult } from "@synara/contracts";
 import { parseComputerInvocation } from "@synara/shared/computerInvocation";
+import {
+  createCompactShellStreamEncoder,
+  createCompactThreadStreamEncoder,
+} from "@synara/shared/wsCompactWire";
 import { superviseHostConnections } from "./hostConnections/supervisor";
 import { remoteConnectionsUnavailableReason } from "./remoteFeaturePolicy";
 import { accountStateDirectory } from "./accountAuth";
@@ -92,10 +96,12 @@ import {
   type ProviderStartOptions,
   type OrchestrationShellStreamEvent,
   type OrchestrationShellStreamItem,
+  type OrchestrationShellWireStreamItem,
   type ProjectId,
   type OrchestrationThreadDetailSnapshot,
   type OrchestrationThreadPullRequest,
   type OrchestrationThreadStreamItem,
+  type OrchestrationThreadWireStreamItem,
   type ServerConfigStreamEvent,
   type ServerDiagnosticsResult,
   type ServerLifecycleStreamEvent,
@@ -2157,8 +2163,9 @@ const makeWsRpcHandlersLayer = () =>
             }),
             "Failed to reconcile provider delivery",
           ),
-        [ORCHESTRATION_WS_METHODS.subscribeShell]: (input, { clientId }) =>
-          streamAdmission.guard(
+        [ORCHESTRATION_WS_METHODS.subscribeShell]: (input, { clientId }) => {
+          const compactEncoder = input.compact === true ? createCompactShellStreamEncoder() : null;
+          return streamAdmission.guard(
             clientId,
             { key: "orchestration.shell" },
             makeCursorSafeSnapshotLiveStream({
@@ -2203,39 +2210,64 @@ const makeWsRpcHandlersLayer = () =>
                     ),
                   ),
             }).pipe(
-              Stream.mapEffect((item) => {
-                if (item.kind === "snapshot") {
-                  return Effect.succeed(
-                    Option.some<OrchestrationShellStreamItem>({
+              // Preserve Effect chunk batching so bursts of shell events share one RPC Chunk + Ack.
+              Stream.mapArrayEffect((items) =>
+                Effect.forEach(items, (item) => {
+                  if (item.kind === "snapshot") {
+                    const snapItem: OrchestrationShellStreamItem = {
                       kind: "snapshot",
                       snapshot: item.snapshot,
-                    }),
-                  );
-                }
-                if (item.kind === "event") {
-                  return toShellStreamEvent(item.event);
-                }
-                if (item.kind === "replay") {
-                  return Effect.forEach(item.events, toShellStreamEvent).pipe(
-                    Effect.map((resolved) =>
-                      Option.some<OrchestrationShellStreamItem>({
-                        kind: "replay",
-                        events: resolved.filter(Option.isSome).map((entry) => entry.value),
-                        highWaterSequence: item.highWaterSequence,
+                    };
+                    return Effect.succeed(
+                      Option.some<OrchestrationShellWireStreamItem>(
+                        compactEncoder ? compactEncoder.encode(snapItem) : snapItem,
+                      ),
+                    );
+                  }
+                  if (item.kind === "event") {
+                    return toShellStreamEvent(item.event).pipe(
+                      Effect.map(
+                        Option.map(
+                          (event): OrchestrationShellWireStreamItem =>
+                            compactEncoder ? compactEncoder.encode(event) : event,
+                        ),
+                      ),
+                    );
+                  }
+                  if (item.kind === "replay") {
+                    return Effect.forEach(item.events, toShellStreamEvent).pipe(
+                      Effect.map((resolved) => {
+                        const replayItem: OrchestrationShellStreamItem = {
+                          kind: "replay",
+                          events: resolved.filter(Option.isSome).map((entry) => entry.value),
+                          highWaterSequence: item.highWaterSequence,
+                        };
+                        return Option.some<OrchestrationShellWireStreamItem>(
+                          compactEncoder ? compactEncoder.encode(replayItem) : replayItem,
+                        );
                       }),
-                    ),
-                  );
-                }
-                return Effect.succeed(Option.none<OrchestrationShellStreamItem>());
-              }),
-              Stream.flatMap((item) =>
-                Option.isSome(item) ? Stream.succeed(item.value) : Stream.empty,
+                    );
+                  }
+                  return Effect.succeed(Option.none<OrchestrationShellWireStreamItem>());
+                }).pipe(
+                  Effect.map(
+                    (resolved) =>
+                      resolved as Arr.NonEmptyReadonlyArray<
+                        Option.Option<OrchestrationShellWireStreamItem>
+                      >,
+                  ),
+                ),
               ),
+              Stream.filter(Option.isSome),
+              Stream.map((entry) => entry.value),
             ),
-          ),
+          );
+        },
         [ORCHESTRATION_WS_METHODS.unsubscribeShell]: () => Effect.void,
-        [ORCHESTRATION_WS_METHODS.subscribeThread]: (input, { clientId }) =>
-          streamAdmission.guard(
+        [ORCHESTRATION_WS_METHODS.subscribeThread]: (input, { clientId }) => {
+          const compactEncoder =
+            input.compact === true ? createCompactThreadStreamEncoder(input.threadId) : null;
+          return streamAdmission.guard(
             clientId,
             {
               key: `orchestration.thread:${input.threadId}`,
@@ -2368,29 +2400,36 @@ const makeWsRpcHandlersLayer = () =>
                       }),
                     )
                   : Effect.succeed(
-                      Arr.map(items, (item): OrchestrationThreadStreamItem => {
+                      Arr.map(items, (item): OrchestrationThreadWireStreamItem => {
+                        let decoded: OrchestrationThreadStreamItem;
                         switch (item.kind) {
                           case "event":
-                            return { kind: "event", event: item.event };
+                            decoded = { kind: "event", event: item.event };
+                            break;
                           case "replay":
-                            return { kind: "replay", events: item.events };
+                            decoded = { kind: "replay", events: item.events };
+                            break;
                           case "preview":
-                            return {
+                            decoded = {
                               kind: "preview",
                               snapshot: Option.getOrThrow(item.snapshot.detail),
                             };
+                            break;
                           case "snapshot":
-                            return {
+                            decoded = {
                               kind: "snapshot",
                               snapshot: Option.getOrThrow(item.snapshot.detail),
                             };
+                            break;
                         }
+                        return compactEncoder ? compactEncoder.encode(decoded) : decoded;
                       }),
                     ),
               ),
               trackSidechatVisibility(input.threadId),
             ),
-          ),
+          );
+        },
         [ORCHESTRATION_WS_METHODS.unsubscribeThread]: () => Effect.void,
         [WS_METHODS.subscribeOrchestrationDomainEvents]: (_, { clientId }) =>
           streamAdmission.guard(
@@ -3403,20 +3442,34 @@ const makeWsRpcHandlersLayer = () =>
               ),
             ),
           ),
-        [WS_METHODS.subscribeServerConfig]: (_, { clientId }) =>
+        [WS_METHODS.subscribeServerConfig]: (input, { clientId }) =>
           streamAdmission.guard(
             clientId,
             { key: "server.config" },
             Stream.concat(
-              Stream.fromEffect(
-                loadServerConfig.pipe(
-                  Effect.map(
-                    (config): ServerConfigStreamEvent => ({
-                      type: "snapshot" as const,
-                      config,
-                    }),
+              Stream.concat(
+                Stream.fromEffect(
+                  loadServerConfig.pipe(
+                    Effect.map(
+                      (config): ServerConfigStreamEvent => ({
+                        type: "snapshot" as const,
+                        config,
+                      }),
+                    ),
                   ),
                 ),
+                input.includeInitialSettings === true
+                  ? Stream.fromEffect(
+                      serverSettings.getSettingsView.pipe(
+                        Effect.map(
+                          (settings): ServerConfigStreamEvent => ({
+                            type: "settingsUpdated" as const,
+                            payload: { settings },
+                          }),
+                        ),
+                      ),
+                    )
+                  : Stream.empty,
               ),
               Stream.merge(
                 bufferLiveUiStream(keybindings.streamChanges, {

@@ -37,7 +37,17 @@ function closeBoundedRelay(socket: WebSocket, code: number, reason: string): voi
 export function sendBoundedRelayFrame(socket: RelaySocket, data: string | Uint8Array): boolean {
   if (socket.readyState !== WebSocket.OPEN) return false;
   const bytes = typeof data === "string" ? Buffer.byteLength(data) : data.byteLength;
-  if (socket instanceof WebSocket && socket.bufferedAmount + bytes > MAX_PENDING_BYTES) {
+  // Reserve WebSocket framing (and worst-case deflate stored-block overhead when
+  // permessage-deflate is active on incompressible data) so bufferedAmount never
+  // exceeds MAX_PENDING_BYTES.
+  const framingOverhead =
+    socket instanceof WebSocket && socket.extensions.includes("permessage-deflate")
+      ? Math.ceil(bytes / 16_384) * 5 + 64
+      : 16;
+  if (
+    socket instanceof WebSocket &&
+    socket.bufferedAmount + bytes + framingOverhead > MAX_PENDING_BYTES
+  ) {
     closeBoundedRelay(socket, 1009, "Remote consumer is too slow");
     return false;
   }

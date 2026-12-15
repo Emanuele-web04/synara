@@ -194,6 +194,7 @@ import {
 import {
   isLiveThreadStreamDelivering,
   isThreadDetailVerifiedInSync,
+  shouldDeferProjectionReconcileForActiveLiveStream,
 } from "../threadDetailCatchupPolicy";
 import { useAppDensity } from "../hooks/useAppDensity";
 import { useChatWidth } from "../hooks/useChatWidth";
@@ -3606,6 +3607,27 @@ function EventRouter() {
               catchupBackoff.lastProjectionReconciledAt +
                 THREAD_DETAIL_PROJECTION_RECONCILE_MAX_INTERVAL_MS,
             ),
+          );
+          continue;
+        }
+        if (
+          now >= nextProjectionReconcileAt &&
+          threadStates.get(threadId, "projectionReconcileInFlight") === undefined &&
+          shouldDeferProjectionReconcileForActiveLiveStream({
+            hasSnapshot: threadStates.get(threadId, "snapshotSequence") !== undefined,
+            hasRepairPending: hasThreadProjectionRepairPending(threadId),
+            draftAwaitingProjection: draftThreadAwaitingProjection,
+            lastLiveEventAt: threadStates.get(threadId, "lastLiveEventAt") ?? null,
+            nowMs: now,
+            liveWindowMs: THREAD_DETAIL_CATCHUP_INTERVAL_MS,
+            lastProjectionReconciledAt: catchupBackoff.lastProjectionReconciledAt,
+            maxIntervalMs: THREAD_DETAIL_PROJECTION_RECONCILE_MAX_INTERVAL_MS,
+          })
+        ) {
+          threadStates.set(
+            threadId,
+            "nextProjectionReconcileAt",
+            now + nextThreadProjectionReconcileDelayMs(threadId),
           );
           continue;
         }

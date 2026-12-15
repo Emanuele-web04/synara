@@ -24,6 +24,7 @@ import {
   type OutboundHttpResponse,
 } from "@synara/shared/outboundHttp";
 import { SERVER_TRANSCRIBE_VOICE_CHANNEL } from "./ipcChannels";
+import type { DesktopVoiceTranscriptionWireInput } from "./ipcWireCodec";
 
 // --- Input validation ------------------------------------------------------
 
@@ -44,7 +45,7 @@ function isLikelyWavBuffer(buffer: Buffer): boolean {
   );
 }
 
-function decodeDesktopVoiceAudio(input: ServerVoiceTranscriptionInput): Buffer {
+function decodeDesktopVoiceAudio(input: DesktopVoiceTranscriptionWireInput): Buffer {
   if (input.mimeType !== "audio/wav") {
     throw new Error("Only WAV audio is supported for voice transcription.");
   }
@@ -58,17 +59,33 @@ function decodeDesktopVoiceAudio(input: ServerVoiceTranscriptionInput): Buffer {
     throw new Error("Voice messages are limited to 120 seconds.");
   }
 
-  const normalizedBase64 = normalizeVoiceBase64(input.audioBase64);
-  if (!normalizedBase64 || !isLikelyVoiceBase64(normalizedBase64)) {
-    throw new Error("The recorded audio could not be decoded.");
-  }
+  let audioBuffer: Buffer;
+  if (input.audioBytes instanceof Uint8Array) {
+    if (input.audioBytes.byteLength === 0) {
+      throw new Error("The recorded audio could not be decoded.");
+    }
+    if (input.audioBytes.byteLength > SERVER_VOICE_TRANSCRIPTION_MAX_AUDIO_BYTES) {
+      throw new Error("Voice messages are limited to 10 MB.");
+    }
+    audioBuffer = Buffer.from(
+      input.audioBytes.buffer,
+      input.audioBytes.byteOffset,
+      input.audioBytes.byteLength,
+    );
+  } else {
+    const normalizedBase64 =
+      typeof input.audioBase64 === "string" ? normalizeVoiceBase64(input.audioBase64) : null;
+    if (!normalizedBase64 || !isLikelyVoiceBase64(normalizedBase64)) {
+      throw new Error("The recorded audio could not be decoded.");
+    }
 
-  const audioBuffer = Buffer.from(normalizedBase64, "base64");
-  if (!audioBuffer.length || audioBuffer.toString("base64") !== normalizedBase64) {
-    throw new Error("The recorded audio could not be decoded.");
-  }
-  if (audioBuffer.length > SERVER_VOICE_TRANSCRIPTION_MAX_AUDIO_BYTES) {
-    throw new Error("Voice messages are limited to 10 MB.");
+    audioBuffer = Buffer.from(normalizedBase64, "base64");
+    if (!audioBuffer.length || audioBuffer.toString("base64") !== normalizedBase64) {
+      throw new Error("The recorded audio could not be decoded.");
+    }
+    if (audioBuffer.length > SERVER_VOICE_TRANSCRIPTION_MAX_AUDIO_BYTES) {
+      throw new Error("Voice messages are limited to 10 MB.");
+    }
   }
   if (!isLikelyWavBuffer(audioBuffer)) {
     throw new Error("The recorded audio is not a valid WAV file.");
@@ -298,7 +315,7 @@ function readVoiceResponseErrorMessage(statusCode: number, body: string): string
 // --- IPC entrypoint --------------------------------------------------------
 
 async function transcribeVoiceViaDesktopBridge(
-  input: ServerVoiceTranscriptionInput,
+  input: DesktopVoiceTranscriptionWireInput,
 ): Promise<ServerVoiceTranscriptionResult> {
   const audioBuffer = decodeDesktopVoiceAudio(input);
   const auth = await resolveDesktopVoiceAuth(input.cwd?.trim() || process.cwd());
@@ -328,6 +345,7 @@ export function registerDesktopVoiceTranscriptionHandler(): void {
   ipcMain.removeHandler(SERVER_TRANSCRIBE_VOICE_CHANNEL);
   ipcMain.handle(
     SERVER_TRANSCRIBE_VOICE_CHANNEL,
-    async (_event, input: ServerVoiceTranscriptionInput) => transcribeVoiceViaDesktopBridge(input),
+    async (_event, input: DesktopVoiceTranscriptionWireInput) =>
+      transcribeVoiceViaDesktopBridge(input),
   );
 }

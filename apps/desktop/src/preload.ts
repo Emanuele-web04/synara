@@ -12,12 +12,57 @@ import type {
 import { normalizeDesktopWsUrl, resolveDesktopWsUrlFromEnv } from "./desktopWsBridge";
 import { DESKTOP_IPC_CHANNELS } from "./ipcChannels";
 import {
+  createContextMenuIconWireSender,
+  createNotificationIconWireSender,
+  encodeClipboardPngForIpc,
+  encodeVoiceTranscriptionForIpc,
+  type BrowserPreviewWireResult,
+} from "./ipcWireCodec";
+import {
   parseQuitConfirmationReference,
   parseQuitConfirmationResponse,
 } from "./runningChatsQuitGuard";
 import { createRendererIdleMemoryReclamation } from "./rendererIdleMemoryReclamation";
 
 const IPC = DESKTOP_IPC_CHANNELS;
+const contextMenuIconWireSender = createContextMenuIconWireSender();
+const notificationIconWireSender = createNotificationIconWireSender();
+const browserPreviewCache = new Map<string, { readonly hash: string; readonly url: string }>();
+
+function clearBrowserPreviewCacheForTab(key: string): void {
+  const existing = browserPreviewCache.get(key);
+  if (existing) {
+    URL.revokeObjectURL(existing.url);
+    browserPreviewCache.delete(key);
+  }
+}
+
+async function captureBrowserPreviewViaIpc(input: {
+  readonly threadId: string;
+  readonly tabId: string;
+}): Promise<string | null> {
+  const key = `${input.threadId}:${input.tabId}`;
+  const cached = browserPreviewCache.get(key);
+  const result = (await ipcRenderer.invoke(IPC.browser.capturePreview, {
+    ...input,
+    ...(cached ? { lastHash: cached.hash } : {}),
+  })) as BrowserPreviewWireResult | string | null;
+  if (result === null) {
+    clearBrowserPreviewCacheForTab(key);
+    return null;
+  }
+  if (typeof result === "string") {
+    return result;
+  }
+  if (result.kind === "unchanged") {
+    return cached?.url ?? null;
+  }
+  const bytes = new Uint8Array(result.jpeg);
+  const url = URL.createObjectURL(new Blob([bytes], { type: "image/jpeg" }));
+  clearBrowserPreviewCacheForTab(key);
+  browserPreviewCache.set(key, { hash: result.hash, url });
+  return url;
+}
 // Live computerPreview.onFrame listeners in this renderer.
 let computerPreviewListenerCount = 0;
 
@@ -321,7 +366,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   ...(windowTranslucency ? { windowTranslucency } : {}),
   getAppIcon: () => ipcRenderer.invoke(IPC.getAppIcon),
   setAppIcon: (icon) => ipcRenderer.invoke(IPC.setAppIcon, icon),
-  showContextMenu: (items, position) => ipcRenderer.invoke(IPC.contextMenu, items, position),
+  showContextMenu: (items, position) =>
+    ipcRenderer.invoke(IPC.contextMenu, contextMenuIconWireSender.encode(items), position),
   openExternal: (url: string) => ipcRenderer.invoke(IPC.openExternal, url),
   safariAccess: {
     getInfo: () => ipcRenderer.invoke(IPC.safariAccess.getInfo),
@@ -333,7 +379,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     showInFolder: (path: string) => ipcRenderer.invoke(IPC.showInFolder, path),
   },
   clipboard: {
-    writeImagePngDataUrl: (dataUrl: string) => ipcRenderer.invoke(IPC.clipboardWriteImage, dataUrl),
+    writeImagePngDataUrl: (dataUrl: string) =>
+      ipcRenderer.invoke(IPC.clipboardWriteImage, encodeClipboardPngForIpc(dataUrl)),
   },
   windowControls: {
     minimize: () => ipcRenderer.invoke(IPC.windowMinimize),
@@ -470,7 +517,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   },
   notifications: {
     isSupported: () => ipcRenderer.invoke(IPC.notificationsIsSupported),
-    show: (input) => ipcRenderer.invoke(IPC.notificationsShow, input),
+    show: (input) =>
+      ipcRenderer.invoke(IPC.notificationsShow, notificationIconWireSender.encode(input)),
   },
   appSnap: {
     captureCurrentApp: (requestId) => ipcRenderer.invoke(IPC.appSnap.captureCurrentApp, requestId),
@@ -533,7 +581,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     acknowledgeSnapshot: () => ipcRenderer.invoke(IPC.storageMigration.acknowledge),
   },
   server: {
-    transcribeVoice: (input) => ipcRenderer.invoke(IPC.transcribeVoice, input),
+    transcribeVoice: (input) =>
+      ipcRenderer.invoke(IPC.transcribeVoice, encodeVoiceTranscriptionForIpc(input)),
   },
   browser: {
     vault: {
@@ -573,7 +622,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     copyScreenshotToClipboard: (input) =>
       ipcRenderer.invoke(IPC.browser.copyScreenshotToClipboard, input),
     captureScreenshot: (input) => ipcRenderer.invoke(IPC.browser.captureScreenshot, input),
-    capturePreview: (input) => ipcRenderer.invoke(IPC.browser.capturePreview, input),
+    capturePreview: (input) => captureBrowserPreviewViaIpc(input),
     navigate: (input) => {
       recordBrowserActivity("browser.navigate");
       return ipcRenderer.invoke(IPC.browser.navigate, input);

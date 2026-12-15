@@ -1,0 +1,111 @@
+{
+  "version": 1,
+  "recordedAt": "2026-12-15T13:14:47.941Z",
+  "channels": {
+    "idle": {
+      "localWs": {
+        "sentBytes": 1119,
+        "receivedBytes": 434614,
+        "totalBytes": 435733
+      },
+      "remotePairedDesktop": {
+        "sentBytes": 1707,
+        "receivedBytes": 435572,
+        "totalBytes": 437279
+      },
+      "remoteIos": {
+        "sentBytes": 1707,
+        "receivedBytes": 24281,
+        "totalBytes": 25988
+      },
+      "sshHost": {
+        "sentBytes": 1119,
+        "receivedBytes": 434614,
+        "totalBytes": 435733
+      }
+    },
+    "streamingClaudeTurn": {
+      "localWs": {
+        "sentBytes": 6688,
+        "receivedBytes": 1246897,
+        "totalBytes": 1253585
+      },
+      "remotePairedDesktop": {
+        "sentBytes": 11510,
+        "receivedBytes": 1252743,
+        "totalBytes": 1264253
+      },
+      "remoteIos": {
+        "sentBytes": 11510,
+        "receivedBytes": 276972,
+        "totalBytes": 288482
+      },
+      "sshHost": {
+        "sentBytes": 6688,
+        "receivedBytes": 1246897,
+        "totalBytes": 1253585
+      }
+    },
+    "openingBigThread": {
+      "localWs": {
+        "sentBytes": 174,
+        "receivedBytes": 780113,
+        "totalBytes": 780287
+      },
+      "remotePairedDesktop": {
+        "sentBytes": 232,
+        "receivedBytes": 781283,
+        "totalBytes": 781515
+      },
+      "remoteIos": {
+        "sentBytes": 232,
+        "receivedBytes": 91096,
+        "totalBytes": 91328
+      },
+      "sshHost": {
+        "sentBytes": 174,
+        "receivedBytes": 780113,
+        "totalBytes": 780287
+      }
+    },
+    "remoteSnapshot": {
+      "localWs": {
+        "sentBytes": 689,
+        "receivedBytes": 414324,
+        "totalBytes": 415013
+      },
+      "remotePairedDesktop": {
+        "sentBytes": 1165,
+        "receivedBytes": 415296,
+        "totalBytes": 416461
+      },
+      "remoteIos": {
+        "sentBytes": 1165,
+        "receivedBytes": 32689,
+        "totalBytes": 33854
+      },
+      "sshHost": {
+        "sentBytes": 689,
+        "receivedBytes": 414324,
+        "totalBytes": 415013
+      }
+    }
+  },
+  "electronIpc": {
+    "computerPreviewFrames30": 1969376,
+    "browserCapturePreview10Ticks": 1880340,
+    "voiceTranscription2MB": 2796299,
+    "clipboardWriteImage400KB": 533367,
+    "contextMenu5Opens": 216405,
+    "notifications5Pushes": 267390,
+    "totalBytes": 7663177
+  },
+  "totals": {
+    "localWs": 2884618,
+    "remotePairedDesktop": 2899508,
+    "remoteIos": 439652,
+    "sshHost": 2884618,
+    "electronIpc": 7663177,
+    "grandTotal": 16771573
+  }
+}

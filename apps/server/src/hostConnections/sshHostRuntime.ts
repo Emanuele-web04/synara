@@ -48,6 +48,7 @@ import {
   sshCapabilityHeader,
   SSH_TRUSTED_RPC_PATH,
   SSH_TRUSTED_SESSION_SECONDS,
+  SSH_TRUSTED_WS_PER_MESSAGE_DEFLATE,
 } from "./sshTrustedProtocol";
 import {
   openSshStream,
@@ -205,7 +206,7 @@ export function makeSshHostRuntime(options: {
     const socket = new WebSocket(`ws://127.0.0.1:${route.port}${SSH_TRUSTED_RPC_PATH}`, {
       createConnection: () => openSshStream(route),
       headers: { authorization: sshCapabilityHeader(capability) },
-      perMessageDeflate: false,
+      perMessageDeflate: SSH_TRUSTED_WS_PER_MESSAGE_DEFLATE,
       maxPayload: MAX_WEBSOCKET_MESSAGE_BYTES,
       handshakeTimeout: 15_000,
     });

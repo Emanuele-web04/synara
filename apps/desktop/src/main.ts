@@ -86,6 +86,12 @@ import type {
 import type { CancellationToken, UpdateDownloadedEvent } from "electron-updater";
 
 import { buildContextMenuTemplate } from "./contextMenuTemplate";
+import {
+  createContextMenuIconWireCache,
+  createNotificationIconWireCache,
+  sliceTightUint8Array,
+  type DesktopNotificationWireInput,
+} from "./ipcWireCodec";
 import { isKeyboardShortcutsHelpChord } from "@synara/shared/browserShortcuts";
 import { getMacTrafficLightPosition } from "@synara/shared/desktopChrome";
 import { formatBytes } from "@synara/shared/formatBytes";
@@ -1260,26 +1266,40 @@ function getDestructiveMenuIcon(): Electron.NativeImage | undefined {
 // Renderer-rasterized Central icons: 32px PNGs shown in a 16pt macOS menu slot.
 const CONTEXT_MENU_ICON_DATA_URL_PREFIX = "data:image/png;base64,";
 const CONTEXT_MENU_ICON_MAX_DATA_URL_LENGTH = 64_000;
+const CONTEXT_MENU_ICON_MAX_BYTES = 48_000;
+const contextMenuIconCache = createContextMenuIconWireCache<Electron.NativeImage>((pngBytes) => {
+  if (process.platform !== "darwin" || pngBytes.byteLength > CONTEXT_MENU_ICON_MAX_BYTES) {
+    return undefined;
+  }
+  const icon = nativeImage.createFromBuffer(Buffer.from(pngBytes), { scaleFactor: 2 });
+  if (icon.isEmpty()) return undefined;
+  icon.setTemplateImage(true);
+  return icon;
+});
+const notificationIconCache = createNotificationIconWireCache<Electron.NativeImage>(
+  (pngBytes) => {
+    const icon = nativeImage.createFromBuffer(Buffer.from(pngBytes));
+    return icon.isEmpty() ? undefined : icon;
+  },
+  Math.floor((512 * 1024 * 3) / 4),
+);
 // NSMenu sizes to its widest title and Electron has no minimum width; trailing em
 // spaces add a little breathing room on the right of macOS context menus.
 const MAC_CONTEXT_MENU_LABEL_TRAILING_PADDING = "\u2003\u2003";
 
-function createContextMenuIcon(dataUrl: unknown): Electron.NativeImage | undefined {
+function resolveContextMenuIcon(item: {
+  readonly iconCacheKey?: unknown;
+  readonly iconPngBytes?: unknown;
+  readonly iconDataUrl?: unknown;
+}): Electron.NativeImage | undefined {
+  if (process.platform !== "darwin") return undefined;
   if (
-    process.platform !== "darwin" ||
-    typeof dataUrl !== "string" ||
-    dataUrl.length > CONTEXT_MENU_ICON_MAX_DATA_URL_LENGTH ||
-    !dataUrl.startsWith(CONTEXT_MENU_ICON_DATA_URL_PREFIX)
+    typeof item.iconDataUrl === "string" &&
+    item.iconDataUrl.length > CONTEXT_MENU_ICON_MAX_DATA_URL_LENGTH
   ) {
     return undefined;
   }
-  const icon = nativeImage.createFromBuffer(
-    Buffer.from(dataUrl.slice(CONTEXT_MENU_ICON_DATA_URL_PREFIX.length), "base64"),
-    { scaleFactor: 2 },
-  );
-  if (icon.isEmpty()) return undefined;
-  icon.setTemplateImage(true);
-  return icon;
+  return contextMenuIconCache.resolve(item);
 }
 let updatePollTimer: ReturnType<typeof setInterval> | null = null;
 let updateStartupTimer: ReturnType<typeof setTimeout> | null = null;
@@ -2570,6 +2590,8 @@ function showDesktopNotification(input: {
   threadId?: string;
   /** The sender's picture (a mate's mascot) as a PNG data URL, in place of the app icon. */
   iconDataUrl?: string;
+  /** Pre-decoded sender picture (from binary/cached IPC), in place of the app icon. */
+  iconImage?: Electron.NativeImage;
 }): boolean {
   const title = typeof input.title === "string" ? input.title.trim() : "";
   const body = typeof input.body === "string" ? input.body.trim() : "";
@@ -2583,7 +2605,9 @@ function showDesktopNotification(input: {
 
   // macOS always draws the app icon itself; a sender's picture becomes the notification's
   // image attachment there, and replaces the app icon on Windows and Linux.
-  const senderIcon = input.iconDataUrl ? nativeImage.createFromDataURL(input.iconDataUrl) : null;
+  const senderIcon =
+    input.iconImage ??
+    (input.iconDataUrl ? nativeImage.createFromDataURL(input.iconDataUrl) : null);
   const icon = senderIcon && !senderIcon.isEmpty() ? senderIcon : resolveNotificationIconPath();
   const notification = new Notification({
     title,
@@ -4515,7 +4539,10 @@ async function startCuaHost(options?: { readonly deferLifecycle?: boolean }): Pr
     helperPath: resolveAppSnapHelperPath(),
     send: (channel, frame) => {
       if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
-        mainWindow.webContents.send(channel, frame);
+        mainWindow.webContents.send(channel, {
+          ...frame,
+          jpeg: sliceTightUint8Array(frame.jpeg),
+        });
       }
     },
     onError: (error) => safeConsoleError("[desktop] computer frame tap failed", error),
@@ -5961,8 +5988,13 @@ function registerIpcHandlers(waitForBrowserSessionReady?: () => Promise<void>): 
               ? `${label}${MAC_CONTEXT_MENU_LABEL_TRAILING_PADDING}`
               : label,
           resolveIcon: (item) =>
-            createContextMenuIcon(item.iconDataUrl) ??
-            (item.destructive === true ? getDestructiveMenuIcon() : undefined),
+            resolveContextMenuIcon(
+              item as {
+                readonly iconCacheKey?: unknown;
+                readonly iconPngBytes?: unknown;
+                readonly iconDataUrl?: unknown;
+              },
+            ) ?? (item.destructive === true ? getDestructiveMenuIcon() : undefined),
           onSelect: resolve,
         });
         if (template.length === 0) {
@@ -6007,20 +6039,29 @@ function registerIpcHandlers(waitForBrowserSessionReady?: () => Promise<void>): 
   });
 
   ipcMain.removeHandler(IPC.clipboardWriteImage);
-  ipcMain.handle(IPC.clipboardWriteImage, async (_event, rawDataUrl: unknown) => {
-    if (typeof rawDataUrl !== "string") {
-      return false;
-    }
-    if (rawDataUrl.length > MAX_CLIPBOARD_IMAGE_DATA_URL_LENGTH) {
+  ipcMain.handle(IPC.clipboardWriteImage, async (_event, rawPayload: unknown) => {
+    let image: Electron.NativeImage;
+    if (rawPayload instanceof Uint8Array) {
+      if (
+        rawPayload.byteLength === 0 ||
+        rawPayload.byteLength > MAX_CLIPBOARD_IMAGE_DATA_URL_LENGTH
+      ) {
+        return false;
+      }
+      image = nativeImage.createFromBuffer(Buffer.from(rawPayload));
+    } else if (typeof rawPayload === "string") {
+      if (rawPayload.length > MAX_CLIPBOARD_IMAGE_DATA_URL_LENGTH) {
+        return false;
+      }
+      const dataUrl = rawPayload.trim();
+      if (!dataUrl.startsWith("data:image/png;base64,")) {
+        return false;
+      }
+      image = nativeImage.createFromDataURL(dataUrl);
+    } else {
       return false;
     }
 
-    const dataUrl = rawDataUrl.trim();
-    if (!dataUrl.startsWith("data:image/png;base64,")) {
-      return false;
-    }
-
-    const image = nativeImage.createFromDataURL(dataUrl);
     if (image.isEmpty()) {
       return false;
     }
@@ -6293,28 +6334,16 @@ function registerIpcHandlers(waitForBrowserSessionReady?: () => Promise<void>): 
   ipcMain.removeHandler(IPC.notificationsShow);
   ipcMain.handle(
     IPC.notificationsShow,
-    async (
-      _event,
-      input:
-        | {
-            title?: unknown;
-            body?: unknown;
-            silent?: unknown;
-            suppressWhenForeground?: unknown;
-            threadId?: unknown;
-            icon?: unknown;
-          }
-        | null
-        | undefined,
-    ) => {
-      const iconDataUrl = readNotificationIconDataUrl(input?.icon);
+    async (_event, input: DesktopNotificationWireInput | null | undefined) => {
+      const iconImage = notificationIconCache.resolve(input);
+      const iconDataUrl = iconImage ? null : readNotificationIconDataUrl(input?.icon);
       return showDesktopNotification({
         title: typeof input?.title === "string" ? input.title : "",
         body: typeof input?.body === "string" ? input.body : "",
         silent: input?.silent === true,
         suppressWhenForeground: input?.suppressWhenForeground === true,
         ...(typeof input?.threadId === "string" ? { threadId: input.threadId } : {}),
-        ...(iconDataUrl ? { iconDataUrl } : {}),
+        ...(iconImage ? { iconImage } : iconDataUrl ? { iconDataUrl } : {}),
       });
     },
   );

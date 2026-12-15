@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   isLiveThreadStreamDelivering,
   isThreadDetailVerifiedInSync,
+  shouldDeferProjectionReconcileForActiveLiveStream,
 } from "./threadDetailCatchupPolicy";
 
 describe("isThreadDetailVerifiedInSync", () => {
@@ -39,5 +40,46 @@ describe("isLiveThreadStreamDelivering", () => {
   it("is true only while the last live event is inside the window", () => {
     expect(isLiveThreadStreamDelivering(9_000, 10_000, 1_500)).toBe(true);
     expect(isLiveThreadStreamDelivering(8_500, 10_000, 1_500)).toBe(false);
+  });
+});
+
+describe("shouldDeferProjectionReconcileForActiveLiveStream", () => {
+  const base = {
+    hasSnapshot: true,
+    hasRepairPending: false,
+    draftAwaitingProjection: false,
+    lastLiveEventAt: 9_800,
+    nowMs: 10_000,
+    liveWindowMs: 1_500,
+    lastProjectionReconciledAt: null,
+    maxIntervalMs: 36_000,
+  };
+
+  it("defers while live stream is delivering with a snapshot and no repair pending", () => {
+    expect(shouldDeferProjectionReconcileForActiveLiveStream(base)).toBe(true);
+  });
+
+  it("never defers when snapshot is missing, repair is pending, or draft awaits projection", () => {
+    expect(shouldDeferProjectionReconcileForActiveLiveStream({ ...base, hasSnapshot: false })).toBe(
+      false,
+    );
+    expect(
+      shouldDeferProjectionReconcileForActiveLiveStream({ ...base, hasRepairPending: true }),
+    ).toBe(false);
+    expect(
+      shouldDeferProjectionReconcileForActiveLiveStream({ ...base, draftAwaitingProjection: true }),
+    ).toBe(false);
+  });
+
+  it("stops deferring once the live stream goes quiet or maxIntervalMs elapses", () => {
+    expect(
+      shouldDeferProjectionReconcileForActiveLiveStream({ ...base, lastLiveEventAt: 8_000 }),
+    ).toBe(false);
+    expect(
+      shouldDeferProjectionReconcileForActiveLiveStream({
+        ...base,
+        lastProjectionReconciledAt: 10_000 - 36_000,
+      }),
+    ).toBe(false);
   });
 });

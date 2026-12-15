@@ -129,13 +129,12 @@ export class RemoteTlsServer {
   readonly #ws = new WebSocketServer({
     noServer: true,
     maxPayload: MAX_MESSAGE_BYTES,
-    // Bounded by maxConnections (32) with no per-connection sliding window retained
-    // across frames; older clients that do not advertise permessage-deflate stay uncompressed.
-    perMessageDeflate: {
-      serverNoContextTakeover: true,
-      clientNoContextTakeover: true,
-      threshold: 1024,
-    },
+    // Bounded by maxConnections (32) with context takeover enabled so small
+    // repetitive RPC/streaming frames share the compression dictionary across
+    // frames. Clients requesting server_no_context_takeover keep per-frame
+    // deflate, and older clients that do not advertise permessage-deflate stay
+    // uncompressed via standard RFC 7692 negotiation.
+    perMessageDeflate: true,
   });
   #secureContext: tls.SecureContext;
   readonly #contexts = new WeakMap<Duplex, RemoteIngressContext>();
@@ -356,7 +355,7 @@ export async function connectRemoteWebSocket(
       createConnection: () => secure,
       handshakeTimeout: REMOTE_HANDSHAKE_TIMEOUT_MS,
       maxPayload: MAX_RELAY_RESPONSE_BYTES,
-      perMessageDeflate: false,
+      perMessageDeflate: true,
     });
     const abort = () => {
       inner.terminate();

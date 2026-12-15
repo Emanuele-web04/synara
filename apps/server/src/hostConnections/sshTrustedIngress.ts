@@ -37,6 +37,7 @@ import {
   sshCapabilityMatches,
   SSH_TRUSTED_RPC_PATH,
   SSH_TRUSTED_SESSION_SECONDS,
+  SSH_TRUSTED_WS_PER_MESSAGE_DEFLATE,
 } from "./sshTrustedProtocol";
 
 const SSH_USER = "ssh";
@@ -157,7 +158,7 @@ export async function startSshTrustedIngress(
   const websocket = new WebSocketServer({
     noServer: true,
     maxPayload: MAX_WEBSOCKET_MESSAGE_BYTES,
-    perMessageDeflate: false,
+    perMessageDeflate: SSH_TRUSTED_WS_PER_MESSAGE_DEFLATE,
   });
   server.on("upgrade", (request: http.IncomingMessage, socket: Duplex, head: Buffer) => {
     void (async () => {

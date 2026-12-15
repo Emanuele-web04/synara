@@ -1380,6 +1380,18 @@ export const OrchestrationShellStreamItem = Schema.Union([
 ]);
 export type OrchestrationShellStreamItem = typeof OrchestrationShellStreamItem.Type;
 
+export const OrchestrationCompactWireItem = Schema.Struct({
+  kind: Schema.Literal("c"),
+  d: Schema.Json,
+});
+export type OrchestrationCompactWireItem = typeof OrchestrationCompactWireItem.Type;
+
+export const OrchestrationShellWireStreamItem = Schema.Union([
+  OrchestrationShellStreamItem,
+  OrchestrationCompactWireItem,
+]);
+export type OrchestrationShellWireStreamItem = typeof OrchestrationShellWireStreamItem.Type;
+
 export const SpaceCreateCommand = Schema.Struct({
   type: Schema.Literal("space.create"),
   commandId: CommandId,
@@ -3116,6 +3128,12 @@ export const OrchestrationThreadStreamItem = Schema.Union([
 ]);
 export type OrchestrationThreadStreamItem = typeof OrchestrationThreadStreamItem.Type;
 
+export const OrchestrationThreadWireStreamItem = Schema.Union([
+  OrchestrationThreadStreamItem,
+  OrchestrationCompactWireItem,
+]);
+export type OrchestrationThreadWireStreamItem = typeof OrchestrationThreadWireStreamItem.Type;
+
 export const OrchestrationCommandReceiptStatus = Schema.Literals(["accepted", "rejected"]);
 export type OrchestrationCommandReceiptStatus = typeof OrchestrationCommandReceiptStatus.Type;
 
@@ -3326,6 +3344,9 @@ export const OrchestrationSubscribeShellInput = Schema.Struct({
   // Delivers a cursor-resume gap as one `replay` item (including when empty so
   // the client can immediately mark its cached shell live).
   batchReplay: Schema.optional(Schema.Boolean),
+  // Opt-in compact wire encoding (`WS_COMPACT_WIRE_CAPABILITY`): strips default
+  // fields, shortens repeated keys, and sends sparse diffs on live updates.
+  compact: Schema.optional(Schema.Boolean),
 });
 export type OrchestrationSubscribeShellInput = typeof OrchestrationSubscribeShellInput.Type;
 
@@ -3346,6 +3367,10 @@ export const OrchestrationSubscribeThreadInput = Schema.Struct({
   // Opt-in for large cold thread opens: emits a fast tail `preview` item ahead
   // of the full `snapshot` so mobile clients paint the latest messages quickly.
   progressiveSnapshot: Schema.optional(Schema.Boolean),
+  // Opt-in compact wire encoding (`WS_COMPACT_WIRE_CAPABILITY`): deduplicates
+  // message text/textSegments, compacts event envelopes, and delta-encodes
+  // cumulative reasoning previews and repeated tool inputs.
+  compact: Schema.optional(Schema.Boolean),
 });
 export type OrchestrationSubscribeThreadInput = typeof OrchestrationSubscribeThreadInput.Type;
 
