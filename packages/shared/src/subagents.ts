@@ -1,7 +1,3 @@
-// FILE: subagents.ts
-// Purpose: Shared parsing helpers for subagent runtime payloads used by server ingestion and web UI.
-// Exports: Payload decoders for receiver ids, receiver agents, agent states, and identity hints.
-
 export interface ParsedSubagentReceiverAgent {
   providerThreadId: string;
   agentId?: string | undefined;

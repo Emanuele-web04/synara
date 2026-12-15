@@ -1,8 +1,3 @@
-// FILE: pathContainment.ts
-// Purpose: Native-path containment check for already-resolved filesystem paths.
-// Layer: Shared platform runtime (node:path; not for browser bundles)
-// Exports: isPathInside
-
 import path from "node:path";
 
 /**

@@ -1,8 +1,3 @@
-// FILE: loginShellEnvironment.ts
-// Purpose: Caches the login-shell environment probe on disk so cold starts stop paying
-// ~1s to source the user's interactive rc on every launch.
-// Exports: canonical probe names plus cached reader factories used by the server and desktop.
-
 import * as FS from "node:fs";
 import * as OS from "node:os";
 import * as Path from "node:path";
@@ -10,13 +5,6 @@ import * as Path from "node:path";
 import { readEnvironmentFromLoginShell, type ShellEnvironmentReader } from "./shell";
 import { resolveSynaraHomeDirectory } from "./synaraHome";
 
-/**
- * The variables every probe captures, regardless of what the caller asked for.
- *
- * One canonical set is what lets the backend (which only needs PATH) and the desktop
- * shell (which also needs the agent socket and Homebrew/XDG roots) share a single cache
- * entry: whoever probes first pays for all of them, and the other reads the file.
- */
 export const LOGIN_SHELL_ENVIRONMENT_NAMES = [
   "PATH",
   "SSH_AUTH_SOCK",
@@ -80,12 +68,6 @@ interface LoginShellEnvironmentCacheEntry {
   readonly environment: Record<string, string>;
 }
 
-/**
- * Startup files that can change PATH for a given shell.
- *
- * Only files that exist are fingerprinted, and the resulting list is part of the cache
- * key — so a file appearing or disappearing invalidates the entry just like an edit does.
- */
 function listShellStartupFiles(
   shell: string,
   homeDirectory: string,
@@ -97,8 +79,6 @@ function listShellStartupFiles(
 
   if (shellName === "zsh") {
     return [
-      // macOS/Arch put the system files directly in /etc; Debian, Ubuntu and Fedora build
-      // zsh with `--enable-etcdir=/etc/zsh`, so both layouts have to be tracked.
       "/etc/zshenv",
       "/etc/zprofile",
       "/etc/zshrc",
@@ -138,8 +118,6 @@ function listShellStartupFiles(
           : home(".config", "nushell");
     return ["env.nu", "config.nu", "login.nu"].map((name) => Path.join(configDirectory, name));
   }
-  // An unrecognized shell still reads the POSIX profiles often enough to be worth
-  // tracking; the age ceiling covers whatever else it sources.
   return ["/etc/profile", home(".profile")];
 }
 
@@ -182,8 +160,6 @@ function computeCacheKey(input: {
   readonly shell: string;
   readonly homeDirectory: string;
 }): LoginShellEnvironmentCacheKey {
-  // The interpreter itself is fingerprinted alongside its rc files: a shell upgrade can
-  // change the defaults the rc files build on without touching any of them.
   const startupFiles = [
     input.shell,
     ...listShellStartupFiles(input.shell, input.homeDirectory, input.platform),
@@ -385,21 +361,11 @@ export interface CachedLoginShellEnvironmentOptions {
   readonly env?: NodeJS.ProcessEnv;
   readonly platform?: NodeJS.Platform;
   readonly homeDirectory?: string;
-  /** Explicit cache file; `null` disables persistence entirely (used by tests). */
   readonly cachePath?: string | null;
   readonly probe?: ShellEnvironmentReader;
   readonly now?: () => number;
 }
 
-/**
- * Wraps the login-shell probe with an on-disk cache.
- *
- * The returned reader has the same contract as {@link readEnvironmentFromLoginShell}, so
- * it drops straight into the existing candidate-shell loops. On a hit nothing is spawned;
- * on a miss the probe runs exactly as before (same 5s timeout, same error propagation) and
- * its result is persisted. Only a probe that actually produced a PATH is cached — a shell
- * that answered with nothing is a failure to retry, not a result to remember.
- */
 export function createCachedLoginShellEnvironmentReader(
   options: CachedLoginShellEnvironmentOptions = {},
 ): ShellEnvironmentReader {
@@ -417,7 +383,6 @@ export function createCachedLoginShellEnvironmentReader(
 
   return (shell, names, execFile) => {
     const probeNames = unionNames(LOGIN_SHELL_ENVIRONMENT_NAMES, names);
-    // Without a cache there is nothing to key, so the fingerprint's file stats are skipped too.
     const key =
       cachePath === null || homeDirectory === null
         ? null
@@ -459,12 +424,6 @@ export function createCachedLoginShellEnvironmentReader(
   };
 }
 
-/**
- * PATH-only view of {@link createCachedLoginShellEnvironmentReader}, shaped like
- * `readPathFromLoginShell` for callers that hydrate nothing else. It still probes and
- * caches the full canonical set, so the desktop shell can reuse whatever the backend
- * captured and vice versa.
- */
 export function createCachedLoginShellPathReader(
   options: CachedLoginShellEnvironmentOptions = {},
 ): (shell: string, execFile?: Parameters<ShellEnvironmentReader>[2]) => string | undefined {

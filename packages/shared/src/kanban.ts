@@ -1,8 +1,3 @@
-// Shared kanban vocabulary and v2 column derivation (Draft / In Progress /
-// Awaiting you / Done), one derivation serving both the web board and the
-// server read tool. Staleness consults an injected epoch-ms `now`; no
-// wall-clock calls here.
-
 import type { OrchestrationSessionStatus } from "@synara/contracts";
 
 export type KanbanColumnV2Key = "draft" | "inProgress" | "awaitingYou" | "done";
@@ -21,7 +16,6 @@ export type KanbanAttentionFlag =
   | "awaiting-input"
   | "needs-review";
 
-/** Red-pill copy for the attention flags a card can carry. */
 export const KANBAN_ATTENTION_LABELS: Record<KanbanAttentionFlag, string> = {
   failed: "Failed",
   stuck: "Stuck",
@@ -41,7 +35,6 @@ export interface KanbanThreadDerivationInput {
     completedAt: string | null;
   } | null;
   session: {
-    /** The orchestrator's session status label (`OrchestrationSessionStatus`). */
     status: OrchestrationSessionStatus;
     updatedAt: string;
     lastError?: string | null;
@@ -59,9 +52,7 @@ export interface KanbanThreadDerivationInput {
   hasLiveTailWork?: boolean;
 }
 
-/** Default warn threshold for a stale session heartbeat (20 min). */
 export const KANBAN_STUCK_WARN_MS = 20 * 60_000;
-/** Default hard threshold for a definite stuck session (40 min). */
 export const KANBAN_STUCK_HARD_MS = 40 * 60_000;
 
 export type KanbanAwaitingYouReason = "pending-approval" | "pending-input" | "failed" | "stuck";
@@ -92,7 +83,6 @@ function canSessionAnswerPendingRequests(session: KanbanThreadDerivationInput["s
   return !SESSION_ANSWER_UNANSWERABLE.has(session.status);
 }
 
-/** Settled = terminal outcome: interrupted/error, or completed with a non-running session. */
 export function isKanbanTurnSettled(
   t: Pick<KanbanThreadDerivationInput, "latestTurn" | "session">,
 ): boolean {
@@ -115,7 +105,6 @@ export function isKanbanTurnSettled(
   return true;
 }
 
-/** Live latest turn; null/unstarted turns are handled by hasKanbanLiveWork branches. */
 export function hasKanbanLiveLatestTurn(
   t: Pick<KanbanThreadDerivationInput, "latestTurn" | "session">,
 ): boolean {
@@ -125,7 +114,6 @@ export function hasKanbanLiveLatestTurn(
   return !isKanbanTurnSettled(t);
 }
 
-/** Whether the thread currently has live work (pending requests, live tail, or live turn/session). */
 export function hasKanbanLiveWork(t: KanbanThreadDerivationInput): boolean {
   const canAnswerPending = canSessionAnswerPendingRequests(t.session);
   if ((t.hasPendingApprovals === true || t.hasPendingUserInput === true) && canAnswerPending) {
@@ -134,7 +122,6 @@ export function hasKanbanLiveWork(t: KanbanThreadDerivationInput): boolean {
   if (t.hasLiveTailWork === true) {
     return true;
   }
-  // A requested turn that has not produced startedAt yet is still live work.
   if (t.latestTurn?.state === "running") {
     return true;
   }
@@ -177,23 +164,16 @@ function heartbeatAgeMs(t: HeartbeatInput, opts: { now: number }): number | null
   return heartbeat !== null ? Math.max(0, opts.now - heartbeat) : null;
 }
 
-/** Whether the effective heartbeat is stale past-or-at the hard stuck threshold. */
 function isHardStuck(t: HeartbeatInput, opts: { now: number }): boolean {
   const ageMs = heartbeatAgeMs(t, opts);
   return ageMs !== null && ageMs >= KANBAN_STUCK_HARD_MS;
 }
 
-/** Whether the effective heartbeat is stale past-or-at the warn stuck threshold. */
 function isWarnStuck(t: HeartbeatInput, opts: { now: number }): boolean {
   const ageMs = heartbeatAgeMs(t, opts);
   return ageMs !== null && ageMs >= KANBAN_STUCK_WARN_MS;
 }
 
-/**
- * Why the human is the binding constraint: failed > pending approval/input >
- * stuck (live work with a heartbeat past the hard threshold). A dead session's
- * pending flags fall through to the underlying live/done state.
- */
 export function deriveKanbanAwaitingYouReason(
   t: KanbanThreadDerivationInput,
   opts: { now: number },
@@ -245,10 +225,6 @@ export function deriveKanbanColumnV2(
   return "done";
 }
 
-/**
- * Card attention flags: the awaiting-you reason as a pill, plus "stuck" on a
- * warn-stale heartbeat while still In Progress, plus needs-review per caller.
- */
 export function deriveKanbanAttention(
   t: KanbanThreadDerivationInput,
   opts: { now: number; needsReview?: boolean },
@@ -264,9 +240,6 @@ export function deriveKanbanAttention(
   } else if (reason === "stuck") {
     flags.push("stuck");
   }
-  // A warn-stale heartbeat earns the "stuck" pill while the card is still In
-  // Progress; once the hard threshold hoists it to Awaiting you the reason flag
-  // already carries "stuck", so do not double-push it.
   if (hasKanbanLiveWork(t) && isWarnStuck(t, opts) && reason !== "stuck") {
     flags.push("stuck");
   }

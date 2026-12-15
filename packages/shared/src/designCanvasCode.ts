@@ -1,33 +1,21 @@
-// FILE: designCanvasCode.ts
-// Purpose: "Copy as code" for canvas frames and layers, shared by the editor's copy
-//          menu and the agents' code read tool: pure, no DOM, design content escaped.
-// Exports: canvasNodeToReact, CanvasCodeFlavor
-
 import { DESIGN_CANVAS_MAX_DEPTH, type DesignFrame, type DesignLayer } from "@synara/contracts";
 import { declaredStyles, DESIGN_HTML_TAGS } from "./designCanvasLayers";
 import { DESIGN_SVG_TAGS, DESIGN_SVG_TEXT_TAGS, scopeDesignSvgAttribute } from "./designCanvasSvg";
 import { designTextBlockKind } from "./designCanvasText";
 
-/** "Copy as code": React with inline styles (⌥R) or with Tailwind classes (⌥T). */
 export type CanvasCodeFlavor = "css" | "tailwind";
 
 type ElementLayer = Extract<DesignLayer, { type: "element" }>;
 type Styles = Map<string, string>;
 type Layout = "flex" | "block" | "inline";
-/** `svg`: the ID scope of the inline SVG the children sit in; `parent` their element's tag. */
 type ChildContext = { preserve: boolean; layout: Layout; svg?: string | null; parent?: string };
 
 const own = <T>(table: Readonly<Record<string, T>>, key: string): T | undefined =>
   Object.hasOwn(table, key) ? table[key] : undefined;
 
-// --- JS literals: design content is untrusted, so every value is escaped for its position. ---
-
-// With the `u` flag a surrogate range matches only unpaired halves; emoji pass through.
 const LITERAL_ESCAPED = /[\\'"\p{Cc}\u2028\u2029\ud800-\udfff]/gu;
 const ATTRIBUTE_UNSAFE = /["\\&\p{Cc}\u2028\u2029\ud800-\udfff]/u;
-// JSX trims edge whitespace, decodes entities and rejects braces and angle brackets in text.
 const TEXT_UNSAFE = /^\s|\s$|[{}<>&\p{Cc}\u2028\u2029\ud800-\udfff]|\/[/*]/u;
-// Inside one line, between tags, JSX keeps spaces: only these need a string literal there.
 const INLINE_TEXT_UNSAFE = /[{}<>&\p{Cc}\u2028\u2029\ud800-\udfff]|\/[/*]/u;
 const SHORT_ESCAPES: Readonly<Record<string, string>> = {
   "\\": "\\\\",
@@ -36,7 +24,6 @@ const SHORT_ESCAPES: Readonly<Record<string, string>> = {
   "\t": "\\t",
 };
 
-/** A one-line JS string literal, valid whatever the value contains. */
 function jsString(value: string, quote: "'" | '"'): string {
   const body = value.replace(LITERAL_ESCAPED, (char) => {
     if (char === "'" || char === '"') return char === quote ? `\\${char}` : char;
@@ -48,11 +35,8 @@ function jsString(value: string, quote: "'" | '"'): string {
 const jsxAttributeValue = (value: string) =>
   ATTRIBUTE_UNSAFE.test(value) ? `{${jsString(value, '"')}}` : `"${value}"`;
 
-// --- Declarations and their cascade ---
-
 const PROPERTY_NAME = /^(?:--[\w-]+|-?[a-z][a-z\d]*(?:-[a-z\d]+)*)$/;
 
-/** Declarations as written, with `!important` dropped and multi-line values joined. */
 function declarations(style: string | undefined): [string, string][] {
   if (!style) return [];
   return [...declaredStyles(style)].flatMap(([property, raw]): [string, string][] => {
@@ -64,7 +48,6 @@ function declarations(style: string | undefined): [string, string][] {
   });
 }
 
-// Longhands a shorthand resets, where its name alone doesn't say.
 const COVERED: Readonly<Record<string, RegExp>> = {
   inset: /^(?:top|right|bottom|left|inset-.+)$/,
   gap: /^(?:row|column)-gap$/,
@@ -82,7 +65,6 @@ const COVERED: Readonly<Record<string, RegExp>> = {
   "border-style": /^border-.+-style$/,
   "border-color": /^border-.+-color$/,
 };
-// Shorthands that reset every `<name>-*` property (other than border radii and table borders).
 const PREFIX_SHORTHANDS = new Set(
   "margin padding background background-position border border-top border-right border-bottom border-left border-block border-inline border-image margin-block margin-inline padding-block padding-inline inset-block inset-inline text-decoration transition animation grid-template grid-row grid-column list-style mask column-rule scroll-margin scroll-padding white-space font-variant".split(
     " ",
@@ -100,7 +82,6 @@ function covers(shorthand: string, longhand: string): boolean {
   );
 }
 
-/** Last declaration wins, and a shorthand drops the longhands declared before it. */
 function cascade(entries: Iterable<readonly [string, string]>): Styles {
   const styles: Styles = new Map();
   for (const [property, value] of entries) {
@@ -111,9 +92,6 @@ function cascade(entries: Iterable<readonly [string, string]>): Styles {
   return styles;
 }
 
-// --- React inline styles ---
-
-// React appends `px` to bare numbers except on these.
 const UNITLESS = new Set(
   "animation-iteration-count aspect-ratio column-count columns flex flex-grow flex-shrink font-weight grid-area grid-column grid-column-end grid-column-start grid-row grid-row-end grid-row-start line-clamp -webkit-line-clamp line-height opacity order orphans scale tab-size widows z-index zoom fill-opacity flood-opacity stop-opacity stroke-miterlimit stroke-opacity stroke-width".split(
     " ",
@@ -123,7 +101,6 @@ const NUMBER = /^-?(?:\d+\.?\d*|\.\d+)$/;
 
 const capitalize = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
 
-/** `font-size` → `fontSize`, `-webkit-x` → `WebkitX`, `-ms-x` → `msX`, `--x` → `'--x'`. */
 function reactKey(property: string): string {
   if (property.startsWith("--")) return jsString(property, "'");
   const vendor = property.startsWith("-");
@@ -144,10 +121,6 @@ const compareKeys = (a: string, b: string) => {
   return x < y ? -1 : x > y ? 1 : a < b ? -1 : a > b ? 1 : 0;
 };
 
-/**
- * Keys are alphabetical, except that a shorthand always comes before the longhands declared
- * after it: React applies them in key order, so `inset` after `bottom` would undo `bottom`.
- */
 function styleObject(styles: ReadonlyMap<string, string>): string {
   const keys = new Map([...styles.keys()].map((property) => [property, reactKey(property)]));
   const sorted = [...keys.keys()].toSorted((a, b) => compareKeys(keys.get(a)!, keys.get(b)!));
@@ -166,9 +139,6 @@ function styleObject(styles: ReadonlyMap<string, string>): string {
   return `{{ ${entries.join(", ")} }}`;
 }
 
-// --- Tailwind ---
-
-/** Splits a value on top-level whitespace, keeping `calc(a + b)` whole. */
 function splitValue(value: string): string[] {
   const parts: string[] = [];
   let depth = 0;
@@ -354,7 +324,6 @@ const RADIUS: Sides = [
   "rounded-bl",
 ];
 
-/** CSS 1–4 value box shorthands (top, right, bottom, left; or corners from top-left). */
 function sides(
   value: string,
   [all, y, x, ...edges]: Sides,
@@ -466,7 +435,6 @@ function growShrink(name: "grow" | "shrink", value: string): string | null {
   return NUMBER.test(value) ? `${name}-[${value}]` : null;
 }
 
-/** Tailwind (v4) classes for one declaration, or null to keep it as an inline style. */
 function tailwindClasses(property: string, value: string): readonly string[] | null {
   const keywordTable = own(KEYWORD_CLASSES, property);
   if (keywordTable) return one(own(keywordTable, value.toLowerCase()) ?? null);
@@ -512,7 +480,6 @@ function tailwindClasses(property: string, value: string): readonly string[] | n
         own(FONT_WEIGHTS, value.toLowerCase()) ?? (/^\d+$/.test(value) ? `font-[${value}]` : null),
       );
     case "font-family": {
-      // Double-quoted names become single-quoted so the class stays inside className="…".
       const families = value
         .split(",")
         .map((family) => family.trim().replace(/^"([^"']*)"$/, "'$1'"));
@@ -569,8 +536,6 @@ function tailwind(styles: Styles): { classes: string[]; inline: Styles } {
   return { classes: [...classes], inline };
 }
 
-// --- Elements ---
-
 const VOID_TAGS = new Set("img input br hr meta link source area col embed track wbr".split(" "));
 const BLOCK_TAGS = new Set(
   "div p h1 h2 h3 h4 h5 h6 main section article header footer nav aside ul ol li dl dt dd table thead tbody tfoot tr th td caption pre blockquote figure figcaption details summary hr form".split(
@@ -580,7 +545,6 @@ const BLOCK_TAGS = new Set(
 const INLINE_TAGS = new Set(
   "span a b strong em i u s small sub sup mark label code abbr cite q time".split(" "),
 );
-// Text styles a copied layer inherited from the frame and its ancestors on the canvas.
 const INHERITED = new Set(
   "color font font-family font-feature-settings font-size font-style font-variant font-weight letter-spacing line-height text-align text-shadow text-transform white-space word-spacing word-break overflow-wrap -webkit-font-smoothing -moz-osx-font-smoothing".split(
     " ",
@@ -588,9 +552,7 @@ const INHERITED = new Set(
 );
 const LAYER_ROOT_POSITIONING = /^(?:position|top|right|bottom|left|inset(?:-.+)?|z-index)$/;
 
-// Styles and classes are written separately; the rest only mean something to the editor.
 const SKIPPED_ATTRIBUTE = /^(?:style|class|data-name|data-hidden|data-locked|data-synara-.*)$/;
-// Valid JSX in every toolchain: no namespaces (`a:b`) or dots.
 const JSX_ATTRIBUTE_NAME = /^[A-Za-z_][\w-]*$/;
 const REACT_RESERVED = /^(?:on|(?:ref|key|children|dangerouslysetinnerhtml)$)/i;
 const REACT_ATTRIBUTE_NAMES: Readonly<Record<string, string>> = {
@@ -612,7 +574,6 @@ const REACT_ATTRIBUTE_NAMES: Readonly<Record<string, string>> = {
   accesskey: "accessKey",
   datetime: "dateTime",
 };
-// A static export of a form control: React warns about `value`/`checked` without a handler.
 const UNCONTROLLED: Readonly<Record<string, string>> = {
   value: "defaultValue",
   checked: "defaultChecked",
@@ -623,7 +584,6 @@ const BOOLEAN_ATTRIBUTES = new Set(
   ),
 );
 
-// SVG attributes React knows by a camelCase name; the rest are written as stored.
 const REACT_SVG_NAMES = new Set(
   "clip-path clip-rule color-interpolation fill-opacity fill-rule paint-order shape-rendering stop-color stop-opacity stroke-dasharray stroke-dashoffset stroke-linecap stroke-linejoin stroke-miterlimit stroke-opacity stroke-width vector-effect".split(
     " ",
@@ -707,7 +667,6 @@ function rootExtras(styles: Styles, hasText: boolean): void {
 
 const MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
 
-/** One comment line: nothing in a title can end the comment or start a new line. */
 const commentText = (text: string) =>
   text
     .replace(/[\s\p{Cc}]+/gu, " ")
@@ -723,7 +682,6 @@ export function canvasNodeToReact(input: {
   /** null exports the whole frame (root = frame div); otherwise that layer's subtree. */
   layerId: string | null;
   flavor: CanvasCodeFlavor;
-  /** For the header comment. */
   title: string;
   date: Date;
 }): string {
@@ -750,13 +708,11 @@ export function canvasNodeToReact(input: {
       if (!node || seen.has(id)) return false;
       seen.add(id);
       if (node.type === "text") return node.text.trim() !== "";
-      // An SVG's title and description are not text on the page.
       return visible(node) && node.tag !== "svg" && node.children.some(visit);
     };
     return ids.some(visit);
   };
 
-  /** An element's opening tag, without its closing `>`. */
   const opening = (
     tag: string,
     attributes: Readonly<Record<string, string>>,
@@ -795,7 +751,6 @@ export function canvasNodeToReact(input: {
     before: ElementLayer | string | undefined,
     after: ElementLayer | string | undefined,
   ): string[] => {
-    // HTML collapsing; trimmed only where the browser wouldn't render the space either.
     const edge = (neighbor: ElementLayer | string | undefined) =>
       context.layout === "flex" ||
       (neighbor === undefined
@@ -814,14 +769,12 @@ export function canvasNodeToReact(input: {
 
   const children = (ids: readonly string[], context: ChildContext, depth: number): string[] => {
     if (depth > DESIGN_CANVAS_MAX_DEPTH) return [];
-    // Adjacent text runs merge, as hidden layers between them don't render.
     const items: (ElementLayer | string)[] = [];
     for (const id of ids) {
       const node = nodes.get(id);
       if (!node || visited.has(id)) continue;
       visited.add(id);
       const last = items.at(-1);
-      // Inside an SVG only its title and description hold text.
       if (node.type === "text" && context.svg && !DESIGN_SVG_TEXT_TAGS.has(context.parent ?? ""))
         continue;
       if (node.type === "text") {
@@ -836,12 +789,6 @@ export function canvasNodeToReact(input: {
     );
   };
 
-  /**
-   * A text with styled spans (`@synara/shared/designCanvasText`) reads as one line of JSX, as
-   * the sentence it is: `Ship <span style={…}>twice as fast</span> today`. Spaces between
-   * tags stay as written; text at the line's edges that starts or ends with one, or holds what
-   * JSX would read as markup, becomes a string literal.
-   */
   const richText = (node: ElementLayer, preserve: boolean): string | null => {
     if (designTextBlockKind(nodes, node.id) !== "rich") return null;
     const collapse = (value: string) => (preserve ? value : value.replace(/[ \t\n\r\f]+/g, " "));
@@ -879,7 +826,6 @@ export function canvasNodeToReact(input: {
         return [inner ? `${open}>${literal(inner, false, false)}</${item.tag}>` : `${open} />`];
       }
       let value = collapse(item);
-      // A block's own edges render no space, as the browser lays it out.
       if (!preserve && first) value = value.replace(/^ /, "");
       if (!preserve && end) value = value.replace(/ $/, "");
       return value ? [literal(value, first, end)] : [];
@@ -896,7 +842,6 @@ export function canvasNodeToReact(input: {
     depth: number,
     svg: string | null = null,
   ): string[] => {
-    // An inline SVG's IDs are scoped to it, as on the canvas; its descendants share its scope.
     const scope = svg ?? (node.tag === "svg" ? node.id : null);
     const context = {
       preserve: preserves(node.tag, styles, inheritedPreserve),
@@ -928,7 +873,6 @@ export function canvasNodeToReact(input: {
       ["height", `${frame.height}px`],
       ...frameDeclarations.filter(([property]) => property !== "width" && property !== "height"),
     ]);
-    // What DESIGN_FRAME_BASE_CSS gives every frame root.
     if (!styles.has("position")) styles.set("position", "relative");
     if (!["overflow", "overflow-x", "overflow-y"].some((property) => styles.has(property)))
       styles.set("overflow", "hidden");
@@ -953,16 +897,13 @@ export function canvasNodeToReact(input: {
       ancestors.unshift(parent);
       id = parents.get(id);
     }
-    // Children, not the layer itself: an explicitly copied hidden layer is still exported.
     const subtreeHasText = hasText(node.children);
-    // Pasted elsewhere, the layer no longer inherits the frame's text styles, so carry them.
     const inherited = subtreeHasText
       ? [frameDeclarations, ...ancestors.map(declarationsOf)]
           .flat()
           .filter(([property]) => INHERITED.has(property))
       : [];
     const styles = cascade([...inherited, ...declarationsOf(node)]);
-    // The layer is now the component's root: drop where it sat in its old parent.
     for (const property of styles.keys())
       if (LAYER_ROOT_POSITIONING.test(property)) styles.delete(property);
     rootExtras(styles, subtreeHasText);
@@ -970,7 +911,6 @@ export function canvasNodeToReact(input: {
       (preserve, ancestor) => preserves(ancestor.tag, new Map(declarationsOf(ancestor)), preserve),
       preserves("div", new Map(frameDeclarations), false),
     );
-    // A shape copied from inside an SVG keeps that SVG's ID scope and attribute names.
     const svgRoot = ancestors.find((ancestor) => ancestor.tag === "svg")?.id ?? null;
     return layer(node, styles, inheritedPreserve, 0, svgRoot);
   };

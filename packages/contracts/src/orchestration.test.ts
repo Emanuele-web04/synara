@@ -493,9 +493,6 @@ it.effect("decodes thread.created runtime mode for historical events", () =>
 
 it.effect("strips client-sent dispatchOrigin from thread.turn.start commands", () =>
   Effect.gen(function* () {
-    // dispatchOrigin is server-assigned (automation engine only). The client command
-    // schema deliberately omits it, so a spoofed value must not survive decoding —
-    // otherwise any WS client could fake the "Sent via Automation" label.
     const command = yield* decodeClientOrchestrationCommand({
       type: "thread.turn.start",
       commandId: "cmd-turn-start-origin",

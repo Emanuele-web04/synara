@@ -1,24 +1,13 @@
-// FILE: mcpConnectors.ts
-// Purpose: The Connectors catalog plus the URL and server-name rules shared by server and web.
-// Layer: Shared runtime utility
-// Exports: MCP_CONNECTOR_CATEGORIES, MCP_CONNECTOR_PRESETS, findMcpConnectorPreset,
-//   normalizeMcpConnectorUrl, defaultMcpConnectorName, mcpConnectorSlug, mcpConnectorServerName
-
-/** Synara-owned gateway identity, shared with provider diagnostics and config builders. */
 export const SYNARA_MCP_SERVER_NAME = "synara";
-/** Catalog shelves, in display order. */
 export const MCP_CONNECTOR_CATEGORIES = ["popular", "developer", "productivity"] as const;
 export type McpConnectorCategory = (typeof MCP_CONNECTOR_CATEGORIES)[number];
 
 export interface McpConnectorPreset {
-  /** Stable catalog key; also the slug of the provider-facing server name. */
   readonly id: string;
   readonly name: string;
   readonly category: McpConnectorCategory;
   readonly description: string;
-  /** The vendor's hosted Streamable HTTP endpoint, in normalized form (see below). */
   readonly url: string;
-  /** The vendor's own page about this MCP server. */
   readonly docsUrl: string;
   /**
    * The server registers no clients itself, so the user brings their own
@@ -67,7 +56,6 @@ export const MCP_CONNECTOR_PRESETS = [
     id: "convex",
     name: "Convex",
     category: "developer",
-    // The hosted server only guides setup; deployment tools use a separate local connector.
     description: "Start Convex apps and get setup and scaling guidance.",
     url: "https://mcp.convex.dev/mcp",
     docsUrl: "https://docs.convex.dev/ai/overview",
@@ -223,7 +211,6 @@ export type McpConnectorUrlResult =
       readonly reasonCode?: McpConnectorUrlReasonCode;
     };
 
-/** URL.hostname is canonicalized by URL (including IPv4 shorthand and IPv6). */
 export function isMcpLoopbackHostname(hostname: string): boolean {
   return (
     hostname === "localhost" || hostname === "[::1]" || /^127(?:\.(?:\d{1,3})){3}$/u.test(hostname)
@@ -270,7 +257,6 @@ export function normalizeMcpConnectorUrl(raw: string): McpConnectorUrlResult {
   return { ok: true, url: parsed.href };
 }
 
-/** A readable default name for a custom server: its host without `mcp.`/`api.`/`www.`. */
 export function defaultMcpConnectorName(url: string): string {
   const host = new URL(url).hostname.replace(/^(?:mcp|api|www)\./u, "");
   return host.slice(0, MCP_CONNECTOR_MAX_NAME_LENGTH);
@@ -292,12 +278,10 @@ export function mcpConnectorSlug(name: string): string {
   return slug.slice(0, MAX_SLUG_LENGTH).replace(/_+$/u, "");
 }
 
-/** The MCP server name providers see, e.g. `supabase_connector`. */
 export function mcpConnectorServerName(slug: string): string {
   return `${slug}${MCP_CONNECTOR_SERVER_NAME_SUFFIX}`;
 }
 
-/** `@` mentions of a connector reference `connector://<serverName>`. */
 export const MCP_CONNECTOR_MENTION_PATH_PREFIX = "connector://";
 
 export function mcpConnectorMentionPath(serverName: string): string {
@@ -308,18 +292,12 @@ export function isMcpConnectorMentionPath(path: string): boolean {
   return path.startsWith(MCP_CONNECTOR_MENTION_PATH_PREFIX);
 }
 
-/** The provider-facing server name, or null for anything that is not a valid one. */
 export function serverNameFromMcpConnectorMentionPath(path: string): string | null {
   if (!isMcpConnectorMentionPath(path)) return null;
   const serverName = path.slice(MCP_CONNECTOR_MENTION_PATH_PREFIX.length);
   return /^[a-z][a-z0-9_]*$/u.test(serverName) ? serverName : null;
 }
 
-/**
- * Providers whose sessions receive connector servers. ACP agents (including
- * Antigravity's `agy acp`) negotiate HTTP or use Synara's stdio proxy; Pi and
- * Devin receive none.
- */
 export const MCP_CONNECTOR_PROVIDER_IDS = [
   "claudeAgent",
   "codex",

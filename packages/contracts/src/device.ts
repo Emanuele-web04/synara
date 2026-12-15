@@ -2,8 +2,6 @@ import { Schema } from "effect";
 
 import { IsoDateTime, NonNegativeInt, ThreadId, TrimmedNonEmptyString } from "./baseSchemas";
 
-// ── WebSocket surface ────────────────────────────────────────────────
-
 export const DEVICE_WS_METHODS = {
   list: "device.list",
   boot: "device.boot",
@@ -27,13 +25,9 @@ export const DEVICE_WS_METHODS = {
   subscribeEvents: "device.subscribeEvents",
 } as const;
 
-// One channel carries every device push so a pane costs a single stream lease
-// out of WS_STREAM_LIMITS, the same way orchestration multiplexes its domain events.
 export const DEVICE_WS_CHANNELS = {
   event: "device.event",
 } as const;
-
-// ── Core identifiers and enums ───────────────────────────────────────
 
 const DEVICE_UDID_MAX_LENGTH = 128;
 const DEVICE_TEXT_MAX_LENGTH = 4_096;
@@ -41,10 +35,6 @@ const DEVICE_PATH_MAX_LENGTH = 1_024;
 const DEVICE_URL_MAX_LENGTH = 8_192;
 export const DEVICE_MESSAGE_MAX_LENGTH = 2_048;
 
-/**
- * Simulator UDIDs are UUIDs today; the charset is widened so an Android
- * emulator serial (`emulator-5554`) fits the same contract without a schema break.
- */
 export const DeviceUdid = TrimmedNonEmptyString.check(
   Schema.isMaxLength(DEVICE_UDID_MAX_LENGTH),
 ).check(Schema.isPattern(/^[A-Za-z0-9._:-]+$/));
@@ -61,10 +51,6 @@ export const DeviceRuntimeState = Schema.Literals([
 ]);
 export type DeviceRuntimeState = typeof DeviceRuntimeState.Type;
 
-/**
- * Who owns the boot. Synara only auto-shuts down devices it booted itself;
- * anything the user started (pane picker, Simulator.app) outlives the session.
- */
 export const DeviceBootSource = Schema.Literals(["synara", "user"]);
 export type DeviceBootSource = typeof DeviceBootSource.Type;
 
@@ -90,7 +76,6 @@ export const DeviceDescriptor = Schema.Struct({
   platform: DevicePlatform,
   udid: DeviceUdid,
   name: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
-  /** Human-readable runtime label, e.g. `iOS 18.2`. */
   runtime: TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
   state: DeviceRuntimeState,
   bootSource: DeviceBootSource,
@@ -120,8 +105,6 @@ export type DeviceDescriptor = typeof DeviceDescriptor.Type;
 export const DeviceState = DeviceDescriptor;
 export type DeviceState = DeviceDescriptor;
 
-// ── Availability / setup gating ──────────────────────────────────────
-
 export const DeviceSetupStepId = Schema.Literals([
   "install-xcode",
   "accept-xcode-license",
@@ -135,28 +118,14 @@ export const DeviceSetupStep = Schema.Struct({
   id: DeviceSetupStepId,
   label: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
   done: Schema.Boolean,
-  /** Optional one-line hint, e.g. the command that completes the step. */
   detail: Schema.optional(Schema.String.check(Schema.isMaxLength(DEVICE_MESSAGE_MAX_LENGTH))),
 });
 export type DeviceSetupStep = typeof DeviceSetupStep.Type;
 
-/**
- * The helper capabilities that can fail independently.
- *
- * Each maps to one group of private symbols the helper resolves at runtime
- * (see `apps/server/native/device-helper/Sources/SymbolManifest.swift`). Apple
- * moves these between Xcode releases, and they do not move together: naming
- * them individually is what lets a broken accessibility path leave streaming
- * and input working.
- */
 export const DeviceCapabilityId = Schema.Literals([
-  /** Reading the device framebuffer — the live video stream. */
   "framebuffer",
-  /** Injecting touches, keys and hardware buttons. */
   "hid",
-  /** Reading the accessibility tree (`device_describe_ui`). */
   "accessibility",
-  /** Hardware H.264 encoding of captured frames. */
   "encoder",
 ]);
 export type DeviceCapabilityId = typeof DeviceCapabilityId.Type;
@@ -164,14 +133,11 @@ export type DeviceCapabilityId = typeof DeviceCapabilityId.Type;
 export const DeviceCapabilityStatus = Schema.Struct({
   id: DeviceCapabilityId,
   ok: Schema.Boolean,
-  /** The private symbol that could not be resolved, when that is the cause. */
   missingSymbol: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
-  /** A failure that is not a missing symbol (framework load, encoder refusal). */
   detail: Schema.optional(Schema.String.check(Schema.isMaxLength(DEVICE_MESSAGE_MAX_LENGTH))),
 });
 export type DeviceCapabilityStatus = typeof DeviceCapabilityStatus.Type;
 
-/** The toolchain a capability report was measured against. */
 export const DeviceToolchain = Schema.Struct({
   xcodeVersion: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(64))),
   xcodeBuild: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(64))),
@@ -186,11 +152,6 @@ export type DeviceToolchain = typeof DeviceToolchain.Type;
 export const DeviceAvailability = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("available"),
-    /**
-     * Present when the helper reported per-capability results. Optional so an
-     * older server (or a fake backend) that only answers "available" still
-     * validates; absent means "no capability detail", not "nothing works".
-     */
     capabilities: Schema.optional(
       Schema.Array(DeviceCapabilityStatus).check(Schema.isMaxLength(16)),
     ),
@@ -204,21 +165,11 @@ export const DeviceAvailability = Schema.Union([
     kind: Schema.Literal("setup-required"),
     steps: Schema.Array(DeviceSetupStep).check(Schema.isMaxLength(16)),
   }),
-  /**
-   * Setup is complete and the helper runs, but at least one capability failed
-   * its preflight — typically a private symbol Apple moved in a new Xcode.
-   *
-   * Distinct from `setup-required` because there is nothing for the user to
-   * install: the pane opens and everything backed by a working capability keeps
-   * working. Only the broken parts refuse, and they say which Xcode broke them.
-   */
   Schema.Struct({
     kind: Schema.Literal("degraded"),
     capabilities: Schema.Array(DeviceCapabilityStatus).check(Schema.isMaxLength(16)),
     toolchain: Schema.optional(DeviceToolchain),
   }),
-  // The private-framework helper is compiled on demand against the user's Xcode;
-  // a compile or launch failure is a designed state, not a generic error toast.
   Schema.Struct({
     kind: Schema.Literal("helper-unavailable"),
     message: TrimmedNonEmptyString.check(Schema.isMaxLength(DEVICE_MESSAGE_MAX_LENGTH)),
@@ -226,7 +177,6 @@ export const DeviceAvailability = Schema.Union([
 ]);
 export type DeviceAvailability = typeof DeviceAvailability.Type;
 
-/** The capabilities each device operation depends on, for precise failures. */
 export const DEVICE_CAPABILITY_LABELS: Record<DeviceCapabilityId, string> = {
   framebuffer: "Screen capture",
   hid: "Touch and keyboard input",
@@ -234,62 +184,30 @@ export const DEVICE_CAPABILITY_LABELS: Record<DeviceCapabilityId, string> = {
   encoder: "Video encoding",
 };
 
-// ── Thread-scoped state ──────────────────────────────────────────────
-
-/**
- * How far along a thread's attachment is.
- *
- * A cold boot takes the better part of a minute and then publishes its display
- * a few seconds after reporting itself booted, so "attached" is not one instant
- * but a sequence. The pane says which stage it is in rather than showing a bare
- * spinner for a minute, and the phases are named for what the user is waiting
- * on, not for the internal call that is in flight.
- */
-export const DeviceAttachPhase = Schema.Literals([
-  /** The simulator is starting up. */
-  "booting",
-  /** Booted, but it has not published a screen to capture yet. */
-  "waiting-for-display",
-  /** The display exists; the video stream is being opened. */
-  "connecting",
-]);
+export const DeviceAttachPhase = Schema.Literals(["booting", "waiting-for-display", "connecting"]);
 export type DeviceAttachPhase = typeof DeviceAttachPhase.Type;
 
-/** Most devices one thread state can list; a machine can have more simulators than this. */
 export const DEVICE_THREAD_STATE_MAX_DEVICES = 64;
 
 export const ThreadDeviceState = Schema.Struct({
   threadId: ThreadId,
-  /** Monotonic per thread; lets the pane drop out-of-order pushes. */
   version: NonNegativeInt,
   attachedDeviceUdid: Schema.NullOr(DeviceUdid),
-  /**
-   * Set while the attachment is still coming up, null once it is streaming or
-   * has failed. Non-null with `attachedDeviceUdid` already set is the normal
-   * case: the thread's intent is recorded first so the pane can name the device
-   * it is waiting on.
-   */
   attachPhase: Schema.optional(Schema.NullOr(DeviceAttachPhase)),
-  /** Devices the pane may show: booted devices plus anything Synara is booting. */
   devices: Schema.Array(DeviceDescriptor).check(
     Schema.isMaxLength(DEVICE_THREAD_STATE_MAX_DEVICES),
   ),
-  /** True while an agent tool is driving input, so the pane can show the badge. */
   agentActive: Schema.Boolean,
   availability: DeviceAvailability,
   lastError: Schema.NullOr(Schema.String.check(Schema.isMaxLength(DEVICE_MESSAGE_MAX_LENGTH))),
 });
 export type ThreadDeviceState = typeof ThreadDeviceState.Type;
 
-// ── Control-plane inputs and results ─────────────────────────────────
-
-/** Devices Synara itself booted are capped globally; viewing already-booted devices is not. */
 export const DEVICE_SYNARA_BOOT_LIMIT = 3;
 
 const DeviceTargetInput = Schema.Struct({ udid: DeviceUdid });
 
 export const DeviceListInput = Schema.Struct({
-  /** Include shut-down devices; the pane picker wants them, the agent usually does not. */
   includeShutdown: Schema.optional(Schema.Boolean),
 });
 export type DeviceListInput = typeof DeviceListInput.Type;
@@ -303,10 +221,6 @@ export type DeviceListResult = typeof DeviceListResult.Type;
 export const DeviceBootInput = DeviceTargetInput;
 export type DeviceBootInput = typeof DeviceBootInput.Type;
 
-/**
- * Boot is refusable rather than fatal: past DEVICE_SYNARA_BOOT_LIMIT the caller
- * is handed the shutdown candidates so the pane can prompt instead of erroring.
- */
 export const DeviceBootResult = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("booted"), device: DeviceDescriptor }),
   Schema.Struct({
@@ -332,10 +246,6 @@ export type DeviceDetachInput = typeof DeviceDetachInput.Type;
 export const DeviceThreadInput = Schema.Struct({ threadId: ThreadId });
 export type DeviceThreadInput = typeof DeviceThreadInput.Type;
 
-// ── Input injection ──────────────────────────────────────────────────
-
-// Device points, not pixels. The ceiling clears any current iPad in points
-// while still rejecting nonsense coordinates from a mis-scaled canvas.
 const DeviceCoordinate = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 20_000 }));
 
 /**
@@ -374,7 +284,6 @@ export const DeviceSwipeInput = Schema.Struct({
 });
 export type DeviceSwipeInput = typeof DeviceSwipeInput.Type;
 
-/** Bulk entry: the helper synthesizes the key sequence so the agent sends one call. */
 export const DeviceTypeTextInput = Schema.Struct({
   udid: DeviceUdid,
   text: Schema.String.check(Schema.isMaxLength(DEVICE_TEXT_MAX_LENGTH)),
@@ -390,10 +299,6 @@ export const DeviceKeyModifier = Schema.Literals([
 ]);
 export type DeviceKeyModifier = typeof DeviceKeyModifier.Type;
 
-/**
- * Per-key HID, used by the pane's keyboard passthrough. `keyCode` is a HID
- * usage code, and down/up stay separate so held keys and repeats survive the hop.
- */
 export const DeviceKeyEventInput = Schema.Struct({
   udid: DeviceUdid,
   keyCode: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 65_535 })),
@@ -416,8 +321,6 @@ export const DevicePressButtonInput = Schema.Struct({
   button: DeviceHardwareButton,
 });
 export type DevicePressButtonInput = typeof DevicePressButtonInput.Type;
-
-// ── App lifecycle ────────────────────────────────────────────────────
 
 export const DeviceBundleId = TrimmedNonEmptyString.check(Schema.isMaxLength(256));
 export type DeviceBundleId = typeof DeviceBundleId.Type;
@@ -457,8 +360,6 @@ export const DeviceOpenUrlInput = Schema.Struct({
 });
 export type DeviceOpenUrlInput = typeof DeviceOpenUrlInput.Type;
 
-// ── Read tools ───────────────────────────────────────────────────────
-
 export const DeviceScreenshotInput = Schema.Struct({
   udid: DeviceUdid,
   /**
@@ -491,7 +392,6 @@ export const DeviceScreenshotResult = Schema.Struct({
   sizeBytes: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 32 * 1024 * 1024 })),
   bytesBase64: TrimmedNonEmptyString.check(Schema.isMaxLength(44 * 1024 * 1024)),
   capturedAt: IsoDateTime,
-  /** Where the PNG was written, when the caller asked for it to be saved. */
   path: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(DEVICE_PATH_MAX_LENGTH))),
 });
 export type DeviceScreenshotResult = typeof DeviceScreenshotResult.Type;
@@ -501,9 +401,7 @@ export type DeviceStartRecordingInput = typeof DeviceStartRecordingInput.Type;
 
 export const DeviceStartRecordingResult = Schema.Struct({
   udid: DeviceUdid,
-  /** Absolute so the pane can reveal the eventual file without reconstructing server paths. */
   path: TrimmedNonEmptyString.check(Schema.isMaxLength(DEVICE_PATH_MAX_LENGTH)),
-  /** Server time keeps elapsed recording UI independent of request latency and client clocks. */
   startedAt: IsoDateTime,
 });
 export type DeviceStartRecordingResult = typeof DeviceStartRecordingResult.Type;
@@ -515,11 +413,8 @@ export const DeviceStopRecordingResult = Schema.Struct({
   udid: DeviceUdid,
   /** Repeated because stopping can finish after the pane that started the recording is gone. */
   path: TrimmedNonEmptyString.check(Schema.isMaxLength(DEVICE_PATH_MAX_LENGTH)),
-  /** Zero remains representable when simctl had to be killed before its first frame was flushed. */
   sizeBytes: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER })),
-  /** Measured on the server so RPC transit time is not counted as recorded footage. */
   durationMs: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER })),
-  /** A stable completion time lets callers order recordings completed after reconnects. */
   stoppedAt: IsoDateTime,
 });
 export type DeviceStopRecordingResult = typeof DeviceStopRecordingResult.Type;
@@ -543,30 +438,15 @@ export type DeviceUiPoint = typeof DeviceUiPoint.Type;
 
 export interface DeviceUiNode {
   readonly role: string;
-  /** Separates controls that share a role, e.g. `Switch` inside `CheckBox`. */
   readonly subrole: string | null;
   readonly label: string | null;
   readonly value: string | null;
   readonly frame: DeviceUiFrame;
-  /**
-   * The control's own hit point in device points. UIKit merges a settings row
-   * and the control inside it into a single element whose frame spans the row,
-   * so for a switch the frame centre is dead space and only this point toggles
-   * it. Tap this instead of the frame centre whenever it is present.
-   */
   readonly activationPoint: DeviceUiPoint | null;
-  /**
-   * `accessibilityIdentifier`: the stable, locale-independent handle a test
-   * should target, when the app sets one. Labels change with language and copy.
-   */
   readonly identifier?: string | null | undefined;
-  /** False for a disabled control; absent is treated as enabled. */
   readonly enabled?: boolean | undefined;
-  /** Holds keyboard focus: where typed text lands. */
   readonly focused?: boolean | undefined;
-  /** A selected tab, segment, or row. */
   readonly selected?: boolean | undefined;
-  /** Placeholder text of an empty field, which iOS also reports as its value. */
   readonly placeholder?: string | null | undefined;
   /**
    * The element reported no usable frame (NaN or infinite, typical of
@@ -602,12 +482,6 @@ export const DeviceDescribeUiResult = Schema.Struct({
 });
 export type DeviceDescribeUiResult = typeof DeviceDescribeUiResult.Type;
 
-/**
- * Scroll a labelled element into the tappable band.
- *
- * The swipe loop belongs to the server: driven by hand it becomes a guess at
- * distances, an overshoot, and a describe between every attempt.
- */
 export const DEVICE_SCROLL_MIN_SWIPES = 1;
 export const DEVICE_SCROLL_MAX_SWIPES = 32;
 
@@ -625,15 +499,11 @@ export type DeviceScrollToElementInput = typeof DeviceScrollToElementInput.Type;
 
 export const DeviceScrollToElementResult = Schema.Struct({
   udid: DeviceUdid,
-  /** The element as it stands after scrolling, ready to tap without re-reading. */
   element: DeviceUiNode,
   tapPoint: DeviceUiPoint,
 });
 export type DeviceScrollToElementResult = typeof DeviceScrollToElementResult.Type;
 
-// ── Push events ──────────────────────────────────────────────────────
-
-/** Why the pane is being opened without the user asking, so the UI can explain itself. */
 export const DeviceOpenPaneReason = Schema.Literals([
   "agent-install",
   "agent-launch",
@@ -662,8 +532,6 @@ export type DeviceOpenPaneRequestedEvent = typeof DeviceOpenPaneRequestedEvent.T
 export const DeviceEvent = Schema.Union([DeviceThreadStateEvent, DeviceOpenPaneRequestedEvent]);
 export type DeviceEvent = typeof DeviceEvent.Type;
 
-// ── Frame channel envelope (type-level contract only) ────────────────
-
 /**
  * Encoded video frames ride the existing WebSocket as binary messages prefixed
  * with this header, so a frame can be routed to the right pane without parsing
@@ -687,11 +555,9 @@ export const DEVICE_FRAME_MAGIC = 0x5346;
 export const DEVICE_FRAME_VERSION = 1;
 export const DEVICE_FRAME_FLAG_KEYFRAME = 0b0000_0001;
 export const DEVICE_FRAME_FLAG_CODEC_CONFIG = 0b0000_0010;
-/** Bytes before the variable-length device id. */
 export const DEVICE_FRAME_HEADER_FIXED_BYTES = 17;
 export const DEVICE_FRAME_MAX_DEVICE_ID_BYTES = 255;
 
-/** Sparse text control messages carried alongside the H.264 envelopes. */
 export const DeviceFrameServerMessage = Schema.Union([
   Schema.Struct({ type: Schema.Literal("device.frame.geometry"), geometry: DeviceGeometry }),
   Schema.Struct({ type: Schema.Literal("device.frame.touch-error") }),

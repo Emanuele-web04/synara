@@ -7,11 +7,6 @@ export interface RotatingFileSinkOptions {
   readonly maxFiles: number;
   readonly throwOnError?: boolean;
   readonly mode?: number;
-  /**
-   * Keep one append descriptor open between writes instead of opening and
-   * closing the file for every chunk. It is reopened after rotation and after a
-   * failed write. Call `close()` when the sink is no longer used.
-   */
   readonly keepFileOpen?: boolean;
 }
 
@@ -75,7 +70,6 @@ export class RotatingFileSink {
     }
   }
 
-  /** Releases the open descriptor, if any. Later writes reopen the file. */
   close(): void {
     this.closeFile();
   }
@@ -103,14 +97,11 @@ export class RotatingFileSink {
     this.fd = null;
     try {
       fs.closeSync(fd);
-    } catch {
-      // The descriptor is unusable either way; the next write reopens the file.
-    }
+    } catch {}
   }
 
   private rotate(): void {
     try {
-      // Close before renaming so the next write opens the fresh base file.
       this.closeFile();
       const oldest = this.withSuffix(this.maxFiles);
       if (fs.existsSync(oldest)) {

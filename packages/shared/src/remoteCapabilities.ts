@@ -23,12 +23,10 @@ const unavailableMethods = new Set<string>([
 // keeps refusing, since its browser cannot reach the execution computer's loopback.
 const hostAdmittedMethods = new Set<string>([WS_METHODS.serverResolveMcpConnectorProposal]);
 
-/** Both the controller UI and the authenticated host enforce this boundary. */
 export function remoteMethodUnavailable(method: string): boolean {
   return unavailableMethods.has(method);
 }
 
-/** The host's side of {@link remoteMethodUnavailable}, for requests from remote devices. */
 export function remoteHostMethodUnavailable(method: string): boolean {
   return unavailableMethods.has(method) && !hostAdmittedMethods.has(method);
 }

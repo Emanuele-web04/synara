@@ -16,7 +16,6 @@ export type PullRequestState = typeof PullRequestState.Type;
 export const PullRequestMergeMethod = Schema.Literals(["merge", "squash", "rebase"]);
 export type PullRequestMergeMethod = typeof PullRequestMergeMethod.Type;
 
-// `approve` submits an approving review as the signed-in GitHub user; it changes no PR state.
 export const PullRequestAction = Schema.Literals([
   "merge",
   "ready",
@@ -120,10 +119,6 @@ export const PullRequestStackEntry = Schema.Struct({
 });
 export type PullRequestStackEntry = typeof PullRequestStackEntry.Type;
 
-/**
- * GitHub orders stack entries from the ultimate base branch upwards. `position` is the selected
- * pull request's one-based position, so merging that PR affects entries `1...position` atomically.
- */
 export const PullRequestStack = Schema.Struct({
   number: PositiveInt,
   size: PositiveInt,
@@ -133,7 +128,6 @@ export const PullRequestStack = Schema.Struct({
 });
 export type PullRequestStack = typeof PullRequestStack.Type;
 
-/** Compact stack identity used by list rows; full entries stay detail-only. */
 export const PullRequestStackSummary = Schema.Struct({
   number: PositiveInt,
   size: PositiveInt,
@@ -180,8 +174,6 @@ export const PullRequestListEntry = Schema.Struct({
   reviewDecision: Schema.NullOr(Schema.String),
   viewerReviewRequested: Schema.Boolean,
   isPinned: Schema.optional(Schema.Boolean).pipe(Schema.withDecodingDefault(() => false)),
-  // A repository-level row can belong to several local projects/worktrees. The fallback keeps a
-  // newer client compatible with a server that still sends one project-local row at a time.
   projectContexts: Schema.optional(Schema.Array(PullRequestProjectContext)).pipe(
     Schema.withDecodingDefault(() => []),
   ),
@@ -195,8 +187,6 @@ export const PullRequestListEntry = Schema.Struct({
     Schema.withDecodingDefault(() => null),
   ),
   labels: Schema.Array(PullRequestLabel),
-  // The inbox query returns these with the row at no extra cost. Decoding defaults keep rows
-  // from an older server (or a recovered pin) valid during version skew.
   commentCount: Schema.optional(NonNegativeInt).pipe(Schema.withDecodingDefault(() => 0)),
   assignees: Schema.optional(Schema.Array(PullRequestActor)).pipe(
     Schema.withDecodingDefault(() => []),
@@ -254,12 +244,9 @@ export const PullRequestDetail = Schema.Struct({
   commentsIncomplete: Schema.Boolean,
   commits: Schema.Array(PullRequestCommit),
   mergeCapabilities: PullRequestMergeCapabilities,
-  // A missing field is a standalone PR or a brief older-server/newer-client version skew.
   stack: Schema.optional(Schema.NullOr(PullRequestStack)).pipe(
     Schema.withDecodingDefault(() => null),
   ),
-  // Stack lookup is optional for rendering detail, but merge UX must distinguish an unavailable
-  // lookup from a confirmed standalone pull request.
   stackMetadataIncomplete: Schema.optional(Schema.Boolean).pipe(
     Schema.withDecodingDefault(() => false),
   ),
@@ -278,7 +265,6 @@ export const PullRequestActionInput = Schema.Struct({
   number: PositiveInt,
   action: PullRequestAction,
   mergeMethod: Schema.optional(PullRequestMergeMethod),
-  /** The chat whose existing link should reflect a successful reopen. */
   threadId: Schema.optional(ThreadId),
 });
 export type PullRequestActionInput = typeof PullRequestActionInput.Type;
@@ -287,13 +273,10 @@ export const PullRequestCommentInput = Schema.Struct({
   projectId: ProjectId,
   repository: TrimmedNonEmptyString,
   number: PositiveInt,
-  // GitHub rejects comment bodies past 65536 characters; enforcing it here keeps oversized
-  // payloads off the wire and out of subprocess plumbing entirely.
   body: TrimmedNonEmptyString.check(Schema.isMaxLength(65536)),
 });
 export type PullRequestCommentInput = typeof PullRequestCommentInput.Type;
 
-/** GitHub rejects pull request titles longer than this. */
 export const PULL_REQUEST_TITLE_MAX_LENGTH = 256;
 
 export const PullRequestEditTitleInput = Schema.Struct({
@@ -327,8 +310,6 @@ export const PullRequestActionResult = Schema.Struct({
   repository: TrimmedNonEmptyString,
   number: PositiveInt,
   workspaceRoot: TrimmedNonEmptyString,
-  // Async merges may finish immediately or be handed to GitHub's merge queue. Older servers and
-  // non-merge actions omit the field, which decodes as null for rolling dev restarts.
   mergeOutcome: Schema.optional(Schema.NullOr(Schema.Literals(["merged", "enqueued"]))).pipe(
     Schema.withDecodingDefault(() => null),
   ),
@@ -340,7 +321,6 @@ export class PullRequestsUnavailableError extends Schema.TaggedErrorClass<PullRe
   {
     reason: Schema.Literals(["gh-not-installed", "gh-not-authenticated", "rate-limited"]),
     message: TrimmedNonEmptyString,
-    /** When a rate-limited request may be retried. Absent for the gh setup reasons. */
     retryAt: Schema.optional(IsoDateTime),
   },
 ) {}

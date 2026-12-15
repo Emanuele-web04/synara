@@ -1,7 +1,3 @@
-// FILE: outboundHttp.ts
-// Purpose: Owns bounded, origin-pinned, DNS-safe outbound HTTP for server integrations.
-// Layer: Shared Node/Electron network security boundary
-
 import { randomUUID } from "node:crypto";
 import type { LookupAddress } from "node:dns";
 import * as Dns from "node:dns/promises";
@@ -53,12 +49,7 @@ export interface OutboundHttpPolicy {
   readonly maxConcurrent: number;
   readonly maxQueued: number;
   readonly requirePublicAddress?: boolean;
-  /** Permits loopback HTTP; "ipv4-subnet" additionally permits all of 127.0.0.0/8. */
   readonly allowLoopbackHttp?: boolean | "ipv4-subnet";
-  /**
-   * Permits the RFC 2544 benchmarking range 198.18.0.0/15, which fake-ip DNS
-   * modes (Clash/Mihomo, Surge) hand out for the hosts they proxy.
-   */
   readonly allowBenchmarkAddressRange?: boolean;
 }
 
@@ -69,11 +60,6 @@ export interface OutboundHttpRequest {
   readonly headers?: ConstructorParameters<typeof Headers>[0];
   readonly body?: string | Uint8Array;
   readonly signal?: AbortSignal;
-  /**
-   * Called after each body chunk of the final response; returning true stops
-   * reading and settles with the bytes received so far. Lets a caller end at
-   * a protocol boundary of a stream the server keeps open (an SSE event).
-   */
   readonly stopReadingAfter?: (chunk: Uint8Array, headers: Headers) => boolean;
 }
 
@@ -345,8 +331,6 @@ async function resolvePinnedAddresses(
 export function invokePinnedDnsLookup(
   pinned: PinnedAddress | ReadonlyArray<PinnedAddress>,
   options: { readonly all?: boolean | undefined } | undefined,
-  // Match Node/Bun's Happy Eyeballs lookup callback shape (`LookupAddress[]`, not
-  // a readonly structural twin) so `http.request({ lookup })` typechecks.
   callback: (
     err: NodeJS.ErrnoException | null,
     address: string | LookupAddress[],
@@ -472,8 +456,6 @@ async function requestHop(input: {
           }
           chunks.push(bytes);
           if (settled || !stopReadingAfter) return;
-          // A throwing caller hook must fail this request, not escape the
-          // stream's event emitter and take the process down.
           let stop: boolean;
           try {
             stop = stopReadingAfter(bytes, headers);
@@ -488,19 +470,11 @@ async function requestHop(input: {
           }
         });
         response.once("end", finish);
-        // `on`, not `once`: a stream can emit `error` more than once, and a
-        // second emit with no listener attached is fatal to the process.
         response.on("error", (cause) => {
           settle(new OutboundHttpError("request", "Outbound response failed.", cause));
         });
       },
     );
-    // Also `on` rather than `once`. Happy Eyeballs tries each resolved address
-    // in turn, so a host that refuses all of them emits `error` once per
-    // attempt. `once` detaches after the first, `settle` correctly ignores the
-    // rest as duplicates, and those later emits then reach a request with no
-    // error listener. Node treats an unhandled `error` event as fatal, so the
-    // whole server exits: a failed favicon fetch could take the process down.
     request.on("error", (cause) => {
       if (input.signal.aborted) {
         settle(abortedError(input.signal.reason));

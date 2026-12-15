@@ -1,6 +1,3 @@
-// FILE: providerMetadata.ts
-// Purpose: Exhaustive non-secret provider identity and presentation metadata.
-
 import { PROVIDER_DISPLAY_NAMES, type ProviderKind } from "@synara/contracts";
 
 export interface ProviderDescriptor {
@@ -15,7 +12,6 @@ export interface ProviderDescriptor {
    * can route steers without a runtime round-trip; keep the two in sync.
    */
   readonly supportsNativeTurnSteering: boolean;
-  /** Synara docs page covering install, sign-in, and verification for this runtime. */
   readonly setupDocsHref: string;
   readonly usage: {
     readonly signInCommand: string;
@@ -146,8 +142,6 @@ export const PROVIDER_DESCRIPTOR_BY_KIND = Object.fromEntries(
   PROVIDER_DESCRIPTORS.map((descriptor) => [descriptor.kind, descriptor]),
 ) as Record<ProviderKind, (typeof PROVIDER_DESCRIPTORS)[number]>;
 
-// Accepts plain strings so projection-sourced provider names can be checked
-// without casts; unknown providers are simply not steerable.
 export const providerSupportsNativeTurnSteering = (kind: string, negotiated?: boolean): boolean =>
   kind === "antigravity"
     ? negotiated === true

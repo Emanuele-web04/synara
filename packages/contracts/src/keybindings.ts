@@ -120,7 +120,6 @@ export const STATIC_KEYBINDING_COMMANDS = [
   "search.content",
 ] as const;
 
-// Shared list of numbered thread-jump commands used by the web shortcut UI.
 export const THREAD_JUMP_KEYBINDING_COMMANDS = [
   "thread.jump.1",
   "thread.jump.2",
@@ -134,8 +133,6 @@ export const THREAD_JUMP_KEYBINDING_COMMANDS = [
 ] as const;
 export type ThreadJumpKeybindingCommand = (typeof THREAD_JUMP_KEYBINDING_COMMANDS)[number];
 
-// Shared list of numbered space-jump commands used by the web shortcut UI. Index 0 is
-// the first tab in the space strip (Void), matching the visual order of the switcher.
 export const SPACE_JUMP_KEYBINDING_COMMANDS = [
   "space.jump.1",
   "space.jump.2",
@@ -149,8 +146,6 @@ export const SPACE_JUMP_KEYBINDING_COMMANDS = [
 ] as const;
 export type SpaceJumpKeybindingCommand = (typeof SPACE_JUMP_KEYBINDING_COMMANDS)[number];
 
-// Shared list of numbered open-thread-tab jumps used by the web shortcut UI. Index 0 is
-// the leftmost tab in the chat header's tab strip. They ship without default bindings.
 export const THREAD_TAB_JUMP_KEYBINDING_COMMANDS = [
   "threadTab.jump.1",
   "threadTab.jump.2",

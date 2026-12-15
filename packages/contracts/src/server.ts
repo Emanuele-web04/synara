@@ -24,7 +24,6 @@ export const SERVER_VOICE_TRANSCRIPTION_MAX_CLIP_DURATION_MS = 120_000;
 export const SERVER_VOICE_TRANSCRIPTION_MAX_AUDIO_BYTES = 10 * 1024 * 1024;
 const SERVER_VOICE_TRANSCRIPTION_MAX_AUDIO_BASE64_CHARS = 14_000_000;
 
-/** Owner-only diagnostic pages reuse the provider diagnostic readers and sanitizer. */
 export const ServerReadThreadDiagnosticsInput = Schema.Struct({
   source: Schema.Literals(["events", "runtime"]),
   threadId: ThreadId.check(Schema.isMaxLength(256)),
@@ -41,11 +40,6 @@ export const ServerReadThreadDiagnosticsInput = Schema.Struct({
 });
 export type ServerReadThreadDiagnosticsInput = typeof ServerReadThreadDiagnosticsInput.Type;
 
-/**
- * RPC JSON codecs must describe JSON values explicitly. `Schema.Unknown`
- * has no JSON representation and encodes successful pages as null.
- * The existing diagnostic readers own payload redaction and bounded detail.
- */
 export const ServerReadThreadDiagnosticsResult = Schema.Struct({
   threadId: ThreadId.check(Schema.isMaxLength(256)),
   events: Schema.Array(Schema.Json).check(Schema.isMaxLength(200)),
@@ -110,9 +104,6 @@ const ServerProviderStatusWire = Schema.Struct({
   enabled: Schema.optional(Schema.Boolean),
   status: ServerProviderStatusState,
   available: Schema.Boolean,
-  // False only when the provider's CLI was not found at all. An unavailable provider
-  // without it is installed but could not be used, which is a different thing to tell
-  // the user than "not installed".
   installed: Schema.optional(Schema.Boolean),
   availability: Schema.optional(Schema.Literals(["available", "unavailable"])),
   unavailableReason: Schema.optional(TrimmedNonEmptyString),
@@ -162,9 +153,6 @@ const ServerProviderStatusSource = Schema.Struct({
   enabled: Schema.optional(Schema.Boolean),
   status: ServerProviderStatusState,
   available: Schema.Boolean,
-  // False only when the provider's CLI was not found at all. An unavailable provider
-  // without it is installed but could not be used, which is a different thing to tell
-  // the user than "not installed".
   installed: Schema.optional(Schema.Boolean),
   availability: Schema.optional(Schema.Literals(["available", "unavailable"])),
   unavailableReason: Schema.optional(TrimmedNonEmptyString),
@@ -237,7 +225,6 @@ export const ServerDesignCanvasAccess = Schema.Struct({
 });
 export type ServerDesignCanvasAccess = typeof ServerDesignCanvasAccess.Type;
 
-/** Opaque per-session cache scope. A switch between two subscribers also clears the preview. */
 export const ServerArtifactAccess = Schema.Struct({
   ownerScope: Schema.optional(Schema.String),
   canManage: Schema.optional(Schema.Boolean),
@@ -256,13 +243,10 @@ export const ServerConfig = Schema.Struct({
   worktreesDir: TrimmedNonEmptyString,
   keybindingsConfigPath: TrimmedNonEmptyString,
   keybindings: ResolvedKeybindingsConfig,
-  // The shipped bindings, so the shortcut editor can tell customized commands from
-  // untouched ones and give a new binding its command's default condition.
   defaultKeybindings: Schema.optional(ResolvedKeybindingsConfig),
   issues: ServerConfigIssues,
   providers: ServerProviderStatuses,
   availableEditors: Schema.Array(EditorId),
-  /** Absent from servers older than the Pro gate; clients treat absence as locked. */
   designCanvas: Schema.optional(ServerDesignCanvasAccess),
   artifacts: Schema.optional(ServerArtifactAccess),
 });
@@ -363,8 +347,6 @@ export const ServerProviderUsageSnapshot = Schema.Struct({
   planName: Schema.optional(TrimmedNonEmptyString),
   detail: Schema.optional(TrimmedNonEmptyString),
   resetCredits: Schema.optional(ServerCodexResetCredits),
-  // True when this is a re-served last-good snapshot (e.g. the provider is rate-limiting live
-  // fetches) rather than a fresh read; `updatedAt` then still reflects the original fetch time.
   stale: Schema.optional(Schema.Boolean),
 });
 export type ServerProviderUsageSnapshot = typeof ServerProviderUsageSnapshot.Type;
@@ -378,9 +360,6 @@ export type ServerGetProviderUsageSnapshotInput = typeof ServerGetProviderUsageS
 export const ServerGetProviderUsageSnapshotResult = Schema.NullOr(ServerProviderUsageSnapshot);
 export type ServerGetProviderUsageSnapshotResult = typeof ServerGetProviderUsageSnapshotResult.Type;
 
-// Batch live-usage fetch for supported providers, powering the Settings → Usage section and
-// provider-scoped usage chips. Unfiltered requests return one entry per enabled supported instance
-// (including needs-auth/error) so the UI can render a row each.
 export const ServerListProviderUsageInput = Schema.Struct({
   forceRefresh: Schema.optional(Schema.Boolean),
   provider: Schema.optional(ProviderKind),
@@ -406,8 +385,6 @@ export const ServerLocalServerProcess = Schema.Struct({
   command: TrimmedNonEmptyString,
   displayName: TrimmedNonEmptyString,
   pageTitle: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(200))),
-  // Working directory of the listening process, when resolvable. Surfaced in the
-  // UI and used to attribute manually-started dev servers to a project by folder.
   cwd: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(4_096))),
   args: Schema.String.check(Schema.isMaxLength(1_000)),
   ports: Schema.Array(PositiveInt),
@@ -417,8 +394,6 @@ export const ServerLocalServerProcess = Schema.Struct({
 });
 export type ServerLocalServerProcess = typeof ServerLocalServerProcess.Type;
 
-// Read-only paired preview. Only paths on a project-owned development
-// listener are accepted. Omit the resource to list that chat's listeners.
 export const ServerPreviewWebsiteInput = Schema.Struct({
   threadId: ThreadId,
   resource: Schema.optional(
@@ -548,13 +523,8 @@ export const ServerGenerateThreadRecapResult = Schema.Struct({
 });
 export type ServerGenerateThreadRecapResult = typeof ServerGenerateThreadRecapResult.Type;
 
-/** Longest composer suggestion the server returns; longer output is cut at a word boundary. */
 export const COMPOSER_PREDICTION_MAX_CHARS = 320;
 
-// Composer predictions: one predicted next user message for the thread's
-// settled latest turn. The client sends only ids; the server derives the
-// conversation, provider, and account from the read model. Without a suggestion,
-// `outcome` says whether asking again for the same turn can help.
 export const ServerGenerateComposerPredictionInput = Schema.Struct({
   threadId: ThreadId.check(Schema.isMaxLength(256)),
   expectedTurnId: TurnId.check(Schema.isMaxLength(256)),
@@ -562,12 +532,6 @@ export const ServerGenerateComposerPredictionInput = Schema.Struct({
 export type ServerGenerateComposerPredictionInput =
   typeof ServerGenerateComposerPredictionInput.Type;
 
-/**
- * `suggested`: `suggestion` holds the prediction. `none`: the model answered with no
- * suggestion for this turn. `unavailable`: the request stopped before provider generation.
- * `generation-unavailable`: generation may have run without yielding a usable answer.
- * Both unavailable results can be retried, with a smaller budget after provider work.
- */
 export const ComposerPredictionOutcome = Schema.Literals([
   "suggested",
   "none",
@@ -580,14 +544,11 @@ export const ServerGenerateComposerPredictionResult = Schema.Struct({
   suggestion: Schema.NullOr(
     TrimmedNonEmptyString.check(Schema.isMaxLength(COMPOSER_PREDICTION_MAX_CHARS)),
   ),
-  /** Absent on servers that predate it, which return a bare `suggestion: null` for every miss. */
   outcome: Schema.optional(ComposerPredictionOutcome),
 });
 export type ServerGenerateComposerPredictionResult =
   typeof ServerGenerateComposerPredictionResult.Type;
 
-// Schema-validated automation intent extraction for composer-triggered creation.
-// The UI still owns confirmation/error copy; this result only describes what the model understood.
 export const ServerAutomationIntentMissingField = Schema.Literals([
   "schedule",
   "taskPrompt",
@@ -644,13 +605,6 @@ export type ServerUpsertKeybindingResult = typeof ServerUpsertKeybindingResult.T
 
 export const MAX_KEYBINDING_EDITS = 64;
 
-/**
- * One step of a shortcut-editor change. `set` adds a binding (replacing exactly
- * `replacing` when given, leaving the command's other bindings alone), `remove` drops
- * one binding and leaves the command unassigned when it was the last, and `reset`
- * restores the shipped bindings for one command or, without `command`, for every
- * built-in command.
- */
 export const ServerKeybindingEdit = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("set"),
@@ -676,7 +630,6 @@ export type ServerEditKeybindingsResult = typeof ServerEditKeybindingsResult.Typ
 export const ServerConfigUpdatedPayload = Schema.Struct({
   issues: ServerConfigIssues,
   providers: ServerProviderStatuses,
-  /** Present when the update is a design canvas access change; clients refetch the config. */
   designCanvas: Schema.optional(ServerDesignCanvasAccess),
   artifacts: Schema.optional(ServerArtifactAccess),
 });
@@ -810,7 +763,6 @@ export const ServerUpdateSettingsResult = Schema.Struct({
 });
 export type ServerUpdateSettingsResult = typeof ServerUpdateSettingsResult.Type;
 
-/** Aggregate runtime counters only: safe for the unauthenticated health route. */
 const RuntimeMilliseconds = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
 export const ServerRuntimeStatus = Schema.Struct({
   available: Schema.Boolean,
@@ -822,7 +774,6 @@ export const ServerRuntimeStatus = Schema.Struct({
   utilization: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })),
   stallWindowCount: NonNegativeInt,
   maxStallMs: RuntimeMilliseconds,
-  /** Ambiguous suspend/scheduling gaps excluded from active-stall percentiles. */
   discardedIdleGapCount: Schema.optional(NonNegativeInt),
   discardedIdleGapMs: Schema.optional(RuntimeMilliseconds),
   lastStall: Schema.NullOr(

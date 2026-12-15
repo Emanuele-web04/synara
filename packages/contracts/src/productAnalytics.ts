@@ -1,5 +1,3 @@
-// Product analytics carries only closed categories and installation-local identity.
-// Login and billing identifiers do not belong in this cross-process contract.
 import * as Schema from "effect/Schema";
 import { STATIC_KEYBINDING_COMMANDS } from "./keybindings";
 import { ReliabilityCode } from "./reliability";
@@ -13,7 +11,6 @@ export const ANONYMOUS_PRODUCT_EVENTS = [
 ] as const;
 export const ANONYMOUS_PRODUCT_RETRY_DAYS = 7;
 
-/** Events that describe a remote connection attempt and may carry connection detail. */
 export const PRODUCT_CONNECTION_EVENTS = [
   "connection.pair",
   "connection.connect",
@@ -22,10 +19,8 @@ export const PRODUCT_CONNECTION_EVENTS = [
 
 const InstallationEvent = Schema.Literals([
   "app.open",
-  // Once per UTC day while the app runs, so long sessions still count as active days.
   "app.active",
   "feature.used",
-  // A built-in shortcut or slash command; see ProductAnalyticsCommand.
   "command.used",
   ...PRODUCT_CONNECTION_EVENTS,
   "chat.request",
@@ -125,14 +120,9 @@ export const PRODUCT_CONNECTION_FAILURES = [
 ] as const;
 export const ProductAnalyticsConnectionFailure = Schema.Literals(PRODUCT_CONNECTION_FAILURES);
 export type ProductAnalyticsConnectionFailure = typeof ProductAnalyticsConnectionFailure.Type;
-/** The client's network kind during a connection attempt. */
 export const PRODUCT_CONNECTION_NETWORKS = ["wifi", "cellular", "wired", "other", "none"] as const;
 export const ProductAnalyticsNetwork = Schema.Literals(PRODUCT_CONNECTION_NETWORKS);
 export type ProductAnalyticsNetwork = typeof ProductAnalyticsNetwork.Type;
-/**
- * The path a connection attempt used: `local` is the LAN pairing path, `direct` an
- * account-published direct endpoint, `tunnel` the managed Cloudflare tunnel.
- */
 export const PRODUCT_CONNECTION_ROUTES = ["local", "direct", "tunnel"] as const;
 export const ProductAnalyticsRoute = Schema.Literals(PRODUCT_CONNECTION_ROUTES);
 export type ProductAnalyticsRoute = typeof ProductAnalyticsRoute.Type;
@@ -155,10 +145,8 @@ const TokenCount = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 1_00
 export const ProductAnalyticsChannel = Schema.Literals(["stable", "beta", "remote"]);
 export type ProductAnalyticsChannel = typeof ProductAnalyticsChannel.Type;
 
-/** A random receipt deduplicates delivery and has no installation or account scope. */
 export const AnonymousProductRecord = Schema.Struct({
   id: Schema.String.check(Schema.isUUID(4)),
-  // The queue uses ts for expiry. On this wire it carries only a UTC day.
   ts: Schema.String.check(
     Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/),
     Schema.makeFilter((day) => {
@@ -227,7 +215,6 @@ export const ProductAnalyticsEnvelope = Schema.Struct({
   appVersion: Schema.String,
   ...InstallationInput.fields,
   event: ProductAnalyticsEvent,
-  // Turn failures on `turn.completed`; connection failures on PRODUCT_CONNECTION_EVENTS.
   failure: Schema.optional(
     Schema.Union([ProductAnalyticsTurnFailure, ProductAnalyticsConnectionFailure]),
   ),

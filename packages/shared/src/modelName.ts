@@ -1,10 +1,3 @@
-// FILE: modelName.ts
-// Purpose: Turns raw model slugs and provider labels into Synara's canonical display names
-// ("gpt-6-astra" → "GPT-6 Astra", "claude-opus-4-8" → "Claude Opus 4.8"). Dependency-free so
-// surfaces that avoid the contracts package (the public profile app) share the exact same
-// naming as the desktop; model.ts layers the built-in catalog names on top.
-// Layer: Shared domain helpers (no I/O)
-
 const MODEL_TOKEN_DISPLAY_NAMES: Readonly<Record<string, string>> = {
   deepseek: "DeepSeek",
   glm: "GLM",
@@ -17,10 +10,6 @@ const MODEL_TOKEN_DISPLAY_NAMES: Readonly<Record<string, string>> = {
   xhigh: "XHigh",
 };
 
-// First tokens that mark a provider-supplied label as a model-family name
-// worth normalizing: the brand tokens plus families whose casing is already
-// title-case. Anything else (custom names like "MyModel", "K2P6") keeps its
-// original casing untouched.
 const MODEL_FAMILY_TOKENS: ReadonlySet<string> = new Set([
   ...Object.keys(MODEL_TOKEN_DISPLAY_NAMES),
   "adaptive",
@@ -70,15 +59,10 @@ function joinModelVersionTokens(tokens: string[]): string[] {
   return merged;
 }
 
-// Canonical brand shapes that differ from plain space-joined words.
 function restoreModelNameSeparators(name: string): string {
   return name.replace(/\bGPT (\d)/gu, "GPT-$1");
 }
 
-// Turns a raw model slug into a readable label when no built-in name exists.
-// Provider-scoped custom ids ("vendor/model") stay verbatim; everything else is
-// tokenized on -/_, version fragments rejoined with ".", known model-family
-// brands restored to their canonical casing, and GPT versions rehyphenated.
 export function humanizeModelSlug(slug: string): string {
   if (slug.includes("/")) {
     return slug;

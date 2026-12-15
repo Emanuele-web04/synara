@@ -12,7 +12,6 @@ export const REMOTE_RESOURCE_PATH = "/v2/resource";
 export const REMOTE_RESOURCE_LOCAL_PREFIX = "/api/remote/resource/";
 export const MAX_REMOTE_RESOURCE_METADATA_BYTES = 16 * 1024;
 
-/** Only this manifest can select a host route. There is no caller-supplied URL. */
 export function remoteResourceRoute(resource: RemoteResource): {
   path: string;
   method: "GET" | "POST";

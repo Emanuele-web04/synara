@@ -1,7 +1,3 @@
-/**
- * Sanitize an arbitrary string into a valid, lowercase git branch fragment.
- * Strips quotes, collapses separators, limits to 64 chars.
- */
 export const WORKTREE_BRANCH_PREFIX = "synara";
 const TEMP_WORKTREE_BRANCH_PATTERN = /^([a-z0-9][a-z0-9-]*)\/[0-9a-f]{8}$/;
 // Exact 64-bit namespace fingerprints preserve pre-cutover worktrees without
@@ -39,10 +35,6 @@ export function sanitizeBranchFragment(raw: string): string {
   return branchFragment.length > 0 ? branchFragment : "update";
 }
 
-/**
- * Sanitize a string into a `feature/…` branch name.
- * Preserves an existing `feature/` prefix or slash-separated namespace.
- */
 export function sanitizeFeatureBranchName(raw: string): string {
   const sanitized = sanitizeBranchFragment(raw);
   if (sanitized.includes("/")) {
@@ -84,7 +76,6 @@ function resolveUniqueBranchName(
     const candidate = candidateComponents.join("/");
     const conflict = conflictComponent(candidate);
     if (conflict === undefined) return candidate;
-    // A suffixed candidate can encounter a shorter occupied namespace.
     if (conflict < component) {
       component = conflict;
       suffix = 2;
@@ -94,10 +85,6 @@ function resolveUniqueBranchName(
   }
 }
 
-/**
- * Resolve a unique `feature/…` branch name that doesn't collide with
- * any existing branch. Appends a numeric suffix when needed.
- */
 export function resolveAutoFeatureBranchName(
   existingBranchNames: readonly string[],
   preferredBranch?: string,
@@ -147,8 +134,6 @@ export function buildTemporaryWorktreeBranchName(): string {
   return `${WORKTREE_BRANCH_PREFIX}/${token}`;
 }
 
-// Preserve semantic thread branches when transient worktree placeholders briefly
-// appear in git status during rename/bootstrap transitions.
 export function resolveThreadBranchRegressionGuard(input: {
   currentBranch: string | null;
   nextBranch: string | null;

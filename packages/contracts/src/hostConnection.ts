@@ -1,9 +1,3 @@
-// FILE: hostConnection.ts
-// Purpose: The client-side view of an outbound session to another host — what
-//          the shell opened, over which transport, and how a renderer reaches
-//          it. Schema-only.
-// Layer: contracts (schema-only)
-
 import { Schema } from "effect";
 
 import { IsoDateTime, TrimmedNonEmptyString } from "./baseSchemas";
@@ -44,7 +38,6 @@ export const HostConnectionState = Schema.Literals([
 ]);
 export type HostConnectionState = typeof HostConnectionState.Type;
 
-/** Local remote negotiation may resume only after the controller recovers this relationship. */
 export const RemoteConnectionUnavailable = Schema.Struct({
   code: Schema.Literal("REMOTE_CONNECTION_REQUIRES_ATTENTION"),
   state: Schema.Literals(["needs-sign-in", "revoked", "incompatible", "stopped"]),
@@ -70,7 +63,6 @@ export const HostConnection = Schema.Struct({
   startedAt: IsoDateTime,
   /** When the minted session credential expires; the shell re-mints before then. */
   credentialExpiresAt: IsoDateTime,
-  /** Local path a renderer upgrades on to reach this session. */
   wsPath: TrimmedNonEmptyString,
 });
 export type HostConnection = typeof HostConnection.Type;
@@ -94,7 +86,6 @@ export const DesiredHostConnection = Schema.Struct({
 });
 export type DesiredHostConnection = typeof DesiredHostConnection.Type;
 
-/** Confirmed trust on this controller, including intentionally disconnected hosts. */
 export const PairedHost = Schema.Struct({
   hostId: TrimmedNonEmptyString,
   environmentId: TrimmedNonEmptyString,

@@ -7,27 +7,12 @@ import {
   TrimmedNonEmptyString,
 } from "./baseSchemas";
 
-// ── Request field bounds ─────────────────────────────────────────────
-//
-// Every externally-supplied string and array in a request contract carries an
-// explicit maximum: an unbounded field on an unauthenticated (or merely
-// authenticated) route lets a caller inflate database rows, responses, and
-// logs to whatever the transport accepts. The values are generous for honest
-// input — display names, hostnames, and URLs are all short in practice — and
-// exist to bound abuse, not to police taste. Response-only fields stay
-// unbounded (the server is the author of those).
-
-/** Human-entered names: display name, workspace name, host name. */
 export const ACCOUNT_NAME_MAX_LENGTH = 200;
 /** RFC 5321 caps a mail path at 256 octets; nothing longer is a deliverable address. */
 export const ACCOUNT_EMAIL_MAX_LENGTH = 320;
-/** A host endpoint URL. Real endpoint origins are tens of characters. */
 export const ACCOUNT_ENDPOINT_URL_MAX_LENGTH = 2048;
-/** How many endpoints one host may advertise; a real host has a handful. */
 export const ACCOUNT_HOST_ENDPOINTS_MAX = 16;
-/** A semver-ish app version string. */
 export const ACCOUNT_APP_VERSION_MAX_LENGTH = 64;
-/** Opaque provider-issued tokens/ids the client echoes back on auth routes. */
 export const ACCOUNT_AUTH_TOKEN_MAX_LENGTH = 4096;
 
 const AccountNameString = boundedTrimmedNonEmptyString(ACCOUNT_NAME_MAX_LENGTH);
@@ -35,7 +20,6 @@ const AccountEmailString = boundedTrimmedNonEmptyString(ACCOUNT_EMAIL_MAX_LENGTH
 const AccountAuthTokenString = boundedTrimmedNonEmptyString(ACCOUNT_AUTH_TOKEN_MAX_LENGTH);
 const AccountAppVersionString = boundedTrimmedNonEmptyString(ACCOUNT_APP_VERSION_MAX_LENGTH);
 
-/** Explicit self-service erasure confirmation; the authenticated user owns the target. */
 export const DeleteAccountRequest = Schema.Struct({
   confirmation: Schema.Literal("delete"),
   email: AccountEmailString,
@@ -64,11 +48,6 @@ export type AccountHostPlatform = typeof AccountHostPlatform.Type;
 export const AccountHostKind = Schema.Literals(["local", "ssh-managed"]);
 export type AccountHostKind = typeof AccountHostKind.Type;
 
-/**
- * A WorkOS organization as this API surfaces it. Organizations are the unit of
- * host ownership: every user has at least a personal one, and a team is the
- * same thing with more members.
- */
 export const OrganizationSummary = Schema.Struct({
   id: TrimmedNonEmptyString,
   name: TrimmedNonEmptyString,
@@ -83,43 +62,25 @@ export const AccountHost = Schema.Struct({
   kind: AccountHostKind,
   endpoints: Schema.Array(AccountHostEndpoint),
   appVersion: Schema.optional(TrimmedNonEmptyString),
-  /** Authorization owner. */
   ownerUserId: TrimmedNonEmptyString,
-  /** Whether non-owner members of the owning organization may see and use it. */
   discoverable: Schema.Boolean,
-  /** Whether a host public key is currently linked. */
   linked: Schema.Boolean,
   /** Monotonic key epoch; host proofs bind to this value. */
   keyGeneration: NonNegativeInt,
-  /** Set by list reads to distinguish an owner row from an org-visible row. */
   mine: Schema.optional(Schema.Boolean),
   createdAt: TrimmedNonEmptyString,
   lastSeenAt: TrimmedNonEmptyString,
 });
 export type AccountHost = typeof AccountHost.Type;
 
-/**
- * The handle a profile is known by. Lowercase so it reads the same everywhere
- * it is shown and compares the same everywhere it is stored, and bounded at
- * both ends by the pattern: it must start on an alphanumeric and may not end
- * on a hyphen, which is what keeps `-`, `a-`, and `--` out.
- */
 export const AccountProfileHandle = Schema.String.check(
   Schema.isPattern(/^[a-z0-9][a-z0-9-]{1,28}[a-z0-9]$/),
 );
 export type AccountProfileHandle = typeof AccountProfileHandle.Type;
 
-/**
- * An avatar accent, as the web app's `PROFILE_AVATAR_COLORS` palette writes
- * them. Checked as a hex triplet rather than against the palette itself: the
- * palette is a web-side design decision that will change without a deploy of
- * the account service, and a server that rejected tomorrow's swatch would be
- * the thing standing between a user and their own profile.
- */
 export const AccountProfileAvatarColor = Schema.String.check(Schema.isPattern(/^#[0-9a-fA-F]{6}$/));
 export type AccountProfileAvatarColor = typeof AccountProfileAvatarColor.Type;
 
-/** The owner's selected theme accent for each public-profile appearance. */
 export const AccountProfileThemeAccent = Schema.Struct({
   light: AccountProfileAvatarColor,
   dark: AccountProfileAvatarColor,
@@ -150,13 +111,6 @@ export const AccountProfileSocialLinks = Schema.Struct({
 });
 export type AccountProfileSocialLinks = typeof AccountProfileSocialLinks.Type;
 
-/**
- * Where a profile's avatar image comes from:
- *
- *   sso         — mirror the identity provider's picture (the default).
- *   uploaded    — serve the image the owner uploaded via PUT /profile/avatar.
- *   placeholder — no image at all; clients render initials on `avatarColor`.
- */
 export const AccountProfileAvatarSource = Schema.Literals(["sso", "uploaded", "placeholder"]);
 export type AccountProfileAvatarSource = typeof AccountProfileAvatarSource.Type;
 
@@ -169,11 +123,6 @@ export type AccountProfileAvatarSource = typeof AccountProfileAvatarSource.Type;
 export const UpdatableAvatarSource = Schema.Literals(["sso", "placeholder"]);
 export type UpdatableAvatarSource = typeof UpdatableAvatarSource.Type;
 
-/**
- * The part of a user's identity Synara owns, as opposed to what WorkOS knows.
- * Its existence is what "onboarding is finished" means — there is no separate
- * flag, so a profile row and a completed onboarding are the same fact.
- */
 export const AccountProfile = Schema.Struct({
   handle: AccountProfileHandle,
   displayName: TrimmedNonEmptyString,
@@ -183,16 +132,8 @@ export const AccountProfile = Schema.Struct({
    * Optional for wire compat with pre-accent servers; absent means null.
    */
   themeAccent: Schema.optional(Schema.NullOr(AccountProfileThemeAccent)),
-  /** Custom public-profile accent. Null follows theme; omission preserves it on PUT. */
   accentColor: Schema.optional(Schema.NullOr(AccountProfileAvatarColor)),
-  /** The owner's published social usernames; absent (older servers) means none. */
   socialLinks: Schema.optional(Schema.NullOr(AccountProfileSocialLinks)),
-  /**
-   * Whether the profile is served publicly at trysynara.com/@handle.
-   * Optional-with-default rather than required so a client built before
-   * visibility existed still decodes a server's answer; absent means
-   * private, which is also the default for every new profile.
-   */
   public: Schema.optional(Schema.Boolean),
   /**
    * The resolved avatar image URL — an uploaded object's public URL, the
@@ -213,13 +154,7 @@ export const AccountMe = Schema.Struct({
   image: Schema.optional(TrimmedNonEmptyString),
   /** The organization the caller's token is scoped to; hosts belong to it. */
   organization: OrganizationSummary,
-  /**
-   * The caller's Synara profile, or `null` when they have not onboarded.
-   * Optional rather than required so a client built before profiles existed
-   * still decodes a response from a server that sends them.
-   */
   profile: Schema.optional(Schema.NullOr(AccountProfile)),
-  /** Current public-page availability, including entitlement; absent hides public links. */
   publicProfileAvailable: Schema.optional(Schema.Boolean),
 });
 export type AccountMe = typeof AccountMe.Type;
@@ -239,17 +174,9 @@ export const UpdateProfileRequest = Schema.Struct({
    * PUT, while null clears them.
    */
   themeAccent: Schema.optional(Schema.NullOr(AccountProfileThemeAccent)),
-  /** Custom public-profile accent. Null follows theme; omission preserves it on PUT. */
   accentColor: Schema.optional(Schema.NullOr(AccountProfileAvatarColor)),
-  /** Absent preserves stored links; null clears all; an object replaces the set. */
   socialLinks: Schema.optional(Schema.NullOr(AccountProfileSocialLinks)),
-  /** Optional so pre-visibility clients keep writing profiles unchanged. */
   public: Schema.optional(Schema.Boolean),
-  /**
-   * The owner's UTC offset, stored so the PUBLIC profile buckets days and
-   * hours in the owner's time — the page shows the same rhythm the app
-   * shows them. Refreshed on every profile save; optional for old clients.
-   */
   utcOffsetMinutes: Schema.optional(Schema.Int),
   /**
    * Switches the avatar to the identity provider's picture or a placeholder.
@@ -262,7 +189,6 @@ export const UpdateProfileRequest = Schema.Struct({
 });
 export type UpdateProfileRequest = typeof UpdateProfileRequest.Type;
 
-/** The body of `PATCH /api/v1/organization` — the workspace rename. */
 export const UpdateOrganizationRequest = Schema.Struct({
   name: AccountNameString,
 });
@@ -300,14 +226,6 @@ export const ListHostsResponse = Schema.Struct({
 });
 export type ListHostsResponse = typeof ListHostsResponse.Type;
 
-/**
- * What `/instance` publishes about this deployment's identity wiring.
- *
- * `clientId` and `workosApiUrl` are DEPRECATED: every provider call is
- * proxied through this service, so Synara's own clients no longer talk to
- * the identity provider directly and need neither field. They stay in the
- * wire contract for stability — do not remove or repurpose them.
- */
 export const InstanceInfo = Schema.Struct({
   version: TrimmedNonEmptyString,
   /** Deployment policy only; this never grants an account paid access. */
@@ -331,7 +249,6 @@ export const AccountErrorCode = Schema.Literals([
   "organization_required",
   "environment_already_linked",
   "not_host_owner",
-  /** Commercial remote access is separate from ownership and paired-device trust. */
   "subscription_required",
   "billing_unavailable",
   "host_not_linked",
@@ -378,12 +295,6 @@ export const AccountErrorCode = Schema.Literals([
    * resend and start over).
    */
   "invalid_verification_code",
-  /**
-   * The account resolved to more than one organization, and V1 is
-   * personal-org-only: rather than silently scoping to whichever the
-   * provider listed first, sign-in fails closed until workspace selection
-   * ships.
-   */
   "multiple_organizations_unsupported",
   /**
    * Workspace rename is limited to single-member (personal) organizations
@@ -456,9 +367,7 @@ export type OtpSendRequest = typeof OtpSendRequest.Type;
  * the client may learn, and the emailed code itself must never appear.
  */
 export const OtpSendResponse = Schema.Struct({
-  /** Echo of the address the code was sent to. */
   email: TrimmedNonEmptyString,
-  /** When the emailed code stops working, ISO-8601. */
   expiresAt: TrimmedNonEmptyString,
 });
 export type OtpSendResponse = typeof OtpSendResponse.Type;
@@ -499,7 +408,6 @@ export type AccountSsoProvider = typeof AccountSsoProvider.Type;
 export const AuthorizeUrlRequest = Schema.Struct({
   provider: AccountSsoProvider,
   redirectUri: boundedTrimmedNonEmptyString(ACCOUNT_ENDPOINT_URL_MAX_LENGTH),
-  /** base64url S256 challenge derived from the (never-transmitted) verifier. */
   codeChallenge: AccountAuthTokenString,
   /** Random CSRF binder echoed back on the loopback callback. */
   state: AccountAuthTokenString,
@@ -600,7 +508,6 @@ export const AccountStatus = Schema.Union([
 ]);
 export type AccountStatus = typeof AccountStatus.Type;
 
-/** Asks WorkOS to email the 6-digit sign-in code to `email`. */
 export const AccountSendOtpInput = OtpSendRequest;
 export type AccountSendOtpInput = typeof AccountSendOtpInput.Type;
 
@@ -626,12 +533,6 @@ export const AccountBeginSsoInput = Schema.Struct({
 });
 export type AccountBeginSsoInput = typeof AccountBeginSsoInput.Type;
 
-/**
- * What the sign-in dialog needs from a started SSO attempt: the handle to
- * complete/abandon it by, and the provider's authorize URL (deep-linked to
- * the chosen provider) for the browser hand-off. There is no user code —
- * the loopback redirect is the binding.
- */
 export const AccountBeginSsoResult = Schema.Struct({
   ssoId: TrimmedNonEmptyString,
   authorizeUrl: TrimmedNonEmptyString,
@@ -664,7 +565,6 @@ export type AccountUpdateProfileInput = typeof AccountUpdateProfileInput.Type;
  */
 export const ACCOUNT_AVATAR_BASE64_MAX_LENGTH = 400_000;
 
-/** The image types PUT /profile/avatar accepts, mirrored client-side. */
 export const AccountAvatarContentType = Schema.Literals(["image/webp", "image/jpeg", "image/png"]);
 export type AccountAvatarContentType = typeof AccountAvatarContentType.Type;
 
@@ -695,7 +595,6 @@ export const AccountOpenVerificationUrlInput = Schema.Struct({
 });
 export type AccountOpenVerificationUrlInput = typeof AccountOpenVerificationUrlInput.Type;
 
-/** Connector credentials are served exclusively to the proof-authenticated execution host. */
 export const RemoteTunnelRequest = Schema.Struct({
   originPort: Schema.Int.check(
     Schema.isGreaterThanOrEqualTo(1024),

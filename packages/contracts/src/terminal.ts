@@ -42,15 +42,10 @@ export type TerminalSessionInput = Schema.Codec.Encoded<typeof TerminalSessionIn
 export const TerminalOpenInput = Schema.Struct({
   ...TerminalSessionInput.fields,
   cwd: TrimmedNonEmptyStringSchema,
-  // Runs only the server-selected authentication entry point for this account.
   providerAuthInstanceId: Schema.optional(ProviderInstanceId),
   cols: Schema.optional(TerminalColsSchema),
   rows: Schema.optional(TerminalRowsSchema),
   env: Schema.optional(TerminalEnvSchema),
-  // When false, the PTY is still drained and history is still maintained, but
-  // live `output` events are not broadcast. Used for headless background
-  // sessions (e.g. dev servers) whose output no renderer consumes. Defaults to
-  // true so interactive terminals stream as usual.
   streamOutput: Schema.optional(Schema.Boolean),
 });
 export type TerminalOpenInput = Schema.Codec.Encoded<typeof TerminalOpenInput>;
@@ -92,8 +87,6 @@ export const TerminalCloseInput = Schema.Struct({
   ...TerminalThreadInput.fields,
   terminalId: Schema.optional(TerminalIdSchema),
   deleteHistory: Schema.optional(Schema.Boolean),
-  // Automatic replacement/retirement must verify inactivity on the server.
-  // Requires a terminalId; an unavailable process snapshot rejects the close.
   onlyIfIdle: Schema.optional(Schema.Boolean),
 });
 export type TerminalCloseInput = Schema.Codec.Encoded<typeof TerminalCloseInput>;
@@ -109,7 +102,6 @@ export const TerminalSessionSnapshot = Schema.Struct({
   pid: Schema.NullOr(Schema.Int.check(Schema.isGreaterThan(0))),
   history: Schema.String,
   replayPreamble: Schema.optional(Schema.String.check(Schema.isMaxLength(4_096))),
-  // Sign-in terminals only: the CLI prints its sign-in link without opening it, so the client does.
   clientOpensSignInLink: Schema.optional(Schema.Boolean),
   exitCode: Schema.NullOr(Schema.Int),
   exitSignal: Schema.NullOr(Schema.Int),

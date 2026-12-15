@@ -109,13 +109,6 @@ export function cuaComputerTaskKey(task: CuaComputerTask): string {
   return JSON.stringify([task.threadId, task.turnId ?? null]);
 }
 
-/**
- * Shield ids travel both directions of the `shield` request — the caller
- * mints them so a lost engage reply still leaves a releasable handle, and
- * the helper echoes them in its events. A conservative printable-ASCII shape
- * keeps the id safe to carry on the helper's whitespace-delimited stdin
- * command lines.
- */
 export const CUA_SHIELD_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 /** Geometry bounds a shield may cover: display-scale points, never absurd. */
 export const CUA_SHIELD_MAX_EXTENT = 32_768;
@@ -145,12 +138,6 @@ const shieldExtent = (value: unknown): number | undefined =>
     ? value
     : undefined;
 
-/**
- * Validates `args` on a `{method:"shield"}` host request. Returns the
- * discriminated action or `undefined` for anything malformed — the host
- * turns that into a `not-dispatched` refusal rather than dispatching on
- * half-parsed geometry.
- */
 export function parseCuaShieldArgs(value: unknown): CuaShieldArgs | undefined {
   if (!value || typeof value !== "object") return undefined;
   const args = value as Record<string, unknown>;
@@ -183,8 +170,7 @@ export function parseCuaShieldArgs(value: unknown): CuaShieldArgs | undefined {
     return undefined;
   const label =
     typeof args.label === "string"
-      ? // The helper paints the label verbatim: strip control/format
-        // characters and cap it so a malicious or broken caller cannot smuggle
+      ? // characters and cap it so a malicious or broken caller cannot smuggle
         // escape sequences or an unbounded string onto the operator's screen.
         args.label
           .replace(/[\p{Cc}\p{Cf}]/gu, "")
@@ -240,8 +226,6 @@ export class CuaTransportError extends Error {
   }
 }
 
-/** One bounded request per connection. A timeout closes the connection; the GUI
- * broker retires the active driver before admitting its next generation. */
 export function cuaRequest<T = unknown>(
   socketPath: string,
   request: unknown,
@@ -345,11 +329,8 @@ export interface CuaToolResult {
 export interface CuaCleanupAcknowledgement {
   /** Echoes the spawned child's PID so a reply cannot vouch for another process. */
   readonly pid: number;
-  /** `true` once the in-gate has stopped admitting new input. */
   readonly input_admission_closed: boolean;
-  /** `true` once every registered input release and action context has drained. */
   readonly cleanup_complete: boolean;
-  /** Outstanding releases/contexts; the acknowledgement is complete only at `0`. */
   readonly pending_input: number;
 }
 /**
@@ -373,7 +354,6 @@ export function cuaCleanupAcknowledged(
 }
 export interface CuaReply {
   ok: boolean;
-  /** GUI-host desktop interruption generation; absent on direct native replies. */
   desktopEpoch?: number;
   /**
    * Sorted list of the host's currently-active desktop pause reasons
@@ -393,34 +373,14 @@ export interface CuaReply {
    * approvals.
    */
   desktopInterruptions?: number;
-  /**
-   * The `synara_native_revision` the running driver reported at handshake —
-   * a positive number for the patched build, `0` for an unpatched upstream
-   * driver. Absent until the first driver spawn answers, and absent on
-   * direct native replies. Backends use it to advertise only the
-   * capabilities the live driver actually has.
-   */
   driverNativeRevision?: number;
   /** Verified Linux browser-only dispatch-epoch and input-drain support.
    * This never certifies native desktop input, focus neutrality, or Escape.
    * False/absent until the running child completes the exact host handshake. */
   driverBrowserInputControl?: boolean;
-  /**
-   * The platform the host — and therefore the driver it supervises — runs
-   * on (`"darwin"`, `"win32"`, `"linux"`). Always present on host replies;
-   * backends key dialect and platform-specific semantics off the host's
-   * truth rather than the local process, so a remote endpoint on another
-   * OS still reports honestly.
-   */
   hostPlatform?: string;
-  /**
-   * The tool's MCP-shaped result — and, for `cancel_input`, the cleanup
-   * acknowledgement object (`pid`, `input_admission_closed`,
-   * `cleanup_complete`, `pending_input`) documented above.
-   */
   result?: CuaToolResult & Record<string, unknown>;
   error?: string;
-  /** The delivery verdict a failed or uncertain action reports; see {@link CuaEffect}. */
   effect?: CuaEffect;
 }
 export const CUA_READ_TOOLS = new Set([
@@ -481,13 +441,6 @@ export const CUA_BROWSER_TOOLS = new Set([
   "browser_download",
   "browser_pointer",
 ]);
-/**
- * Browser calls whose in-flight loss must be reported as an uncertain effect.
- * `get_browser_state` is the only read in the family; every other name can
- * commit a page-visible or process-visible effect once dispatched
- * (browser_dialog's inspect action is read-only, but the conservative verdict
- * on a lost call is still "dispatched-unknown").
- */
 export const CUA_BROWSER_MUTATION_TOOLS = new Set([
   "browser_prepare",
   "browser_navigate",

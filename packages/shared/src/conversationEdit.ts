@@ -1,8 +1,3 @@
-// FILE: conversationEdit.ts
-// Purpose: Shared policy for deciding whether a user message can be edited and replayed.
-// Layer: Shared orchestration utility
-// Exports: collectTailTurnIds, failedTailTurnHintFor, resolveTailUserMessageEditTarget, resolveLatestTailUserMessageEditTarget
-
 type TurnMessageLike<TTurnId extends string = string> = {
   readonly id: string;
   readonly turnId?: TTurnId | null | undefined;
@@ -37,17 +32,11 @@ export type TailUserMessageEditTarget =
         | "spans-multiple-turns";
     };
 
-/** The turn a tail prompt started when that turn settled without assistant output. */
 export type FailedTailTurnHint = {
   readonly turnId: string;
   readonly pendingMessageId: string;
 };
 
-// A turn can fail after it starts (model unavailable, provider error) before it
-// produces any assistant message. The user message it was started from keeps
-// `turnId: null`, so message-only tail resolution reports `missing-turn-metadata`
-// even though the turn exists and can be rolled back. Derive that missing link
-// from the settled turn so edit-and-resend can replay the prompt instead.
 export function failedTailTurnHintFor(
   turn:
     | {
@@ -100,7 +89,6 @@ function findLatestConversationUserMessageIndex(
 ): number {
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index];
-    // Structured replies are not editable, but still close the preceding prompt tail.
     if (
       message?.role === "user" &&
       (isNativeEditableSource(message.source) || message.source === "async-user-input")
@@ -111,7 +99,6 @@ function findLatestConversationUserMessageIndex(
   return -1;
 }
 
-// Edits are only safe at the tail: either replay the last concrete turn, or replace the active prompt.
 export function resolveTailUserMessageEditTarget(input: {
   readonly messages: ReadonlyArray<EditableMessageLike>;
   readonly messageId: string;

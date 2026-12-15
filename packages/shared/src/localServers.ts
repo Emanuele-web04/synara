@@ -1,8 +1,3 @@
-// FILE: localServers.ts
-// Purpose: Shared presentation helpers for detected local dev servers.
-// Layer: Shared runtime utility (consumed by web UI surfaces).
-// Depends on: ServerLocalServerProcess contract shape.
-
 import type { ServerLocalServerProcess } from "@synara/contracts";
 
 import { isWorkspaceRootWithin } from "./threadWorkspace";
@@ -12,14 +7,6 @@ export interface LocalServerRunIdentity {
   readonly cwd: string;
 }
 
-/**
- * Human-facing address for a detected local dev server.
- *
- * Every entry the monitor reports is a localhost port, so we always present it
- * as a full "localhost:<port>" rather than echoing back the raw bind host
- * (127.0.0.1, ::1, 0.0.0.0) or — worse — a bare ":<port>". The port is taken
- * from the reliable ports list, falling back to the first usable address port.
- */
 export function localServerAddressLabel(server: ServerLocalServerProcess): string {
   const ports = server.ports.length > 0 ? server.ports : firstAddressPort(server);
   if (ports.length === 0) {
@@ -51,9 +38,6 @@ export function localServerFolderLabel(server: ServerLocalServerProcess): string
   return segments.at(-1) ?? null;
 }
 
-// Single ownership rule for linking a detected listener to a tracked project run.
-// Prefer exact PTY/process lineage, then fall back to cwd containment for tools
-// whose listening child obscures the original process id.
 export function localServerMatchesRun(
   server: ServerLocalServerProcess,
   run: LocalServerRunIdentity,

@@ -1,25 +1,7 @@
-// FILE: designCanvasSvg.ts
-// Purpose: The inline SVG subset canvas layers may hold, shared by the server (authoritative, on
-//          import and on every validation) and the renderer (again, before anything reaches the
-//          DOM): the allowed elements, each attribute's value rule, and the per-SVG ID scope that
-//          keeps one SVG's gradients and clip paths out of reach of every other layer.
-// Layer: Canvas shared model, pure (no DOM, no parsing)
-// Exports: DESIGN_SVG_NAMESPACE, DESIGN_SVG_TAGS, DESIGN_SVG_TEXT_TAGS, DESIGN_SVG_ID_PREFIX,
-//          designSvgAttributeProblem, designSvgScopedId, scopeDesignSvgAttribute,
-//          designSvgUsesCurrentColor
-
 import type { DesignLayerTree } from "@synara/contracts";
 
 export const DESIGN_SVG_NAMESPACE = "http://www.w3.org/2000/svg";
 
-/**
- * Every element an SVG layer may contain, its `svg` root included. Names are case-sensitive, as
- * in SVG. Shapes, groups, gradients, clip paths and masks only: nothing that runs script, embeds
- * HTML, loads or references other content (`use`, `image`, `a`), animates, or styles by sheet.
- * `mask` holds the same shapes as `clipPath` and is reached only through the SVG's own scoped
- * IDs, so it can paint nothing a clip path could not. `title` and `desc` are the accessible name
- * and description; they hold text only.
- */
 export const DESIGN_SVG_TAGS: ReadonlySet<string> = new Set([
   "svg",
   "g",
@@ -40,23 +22,16 @@ export const DESIGN_SVG_TAGS: ReadonlySet<string> = new Set([
   "desc",
 ]);
 
-/** SVG elements that hold text (and only text). Text anywhere else in an SVG is not kept. */
 export const DESIGN_SVG_TEXT_TAGS: ReadonlySet<string> = new Set(["title", "desc"]);
 
 const GRADIENT_TAGS = new Set(["linearGradient", "radialGradient"]);
 
-/**
- * Rendered SVG IDs start with this. It holds a dot, which no layer ID can, so `sc.<svg layer
- * ID>.<id>` is unique to one SVG layer of a frame; HTML IDs with this prefix are not rendered.
- */
 export const DESIGN_SVG_ID_PREFIX = "sc.";
 
 const SVG_ID = /^[A-Za-z_][A-Za-z0-9_-]{0,79}$/;
-/** `url(#id)`: the only reference an SVG may make, to an element of the same SVG. */
 const FRAGMENT_URL = /url\(\s*(["']?)#([A-Za-z_][A-Za-z0-9_-]{0,79})\1\s*\)/g;
 const ANY_URL = /url\s*\(/i;
 const NUMBER = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
-// No rem or viewport units: they would follow Synara's own document, not the frame.
 const LENGTH =
   /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?(?:px|em|ex|ch|pt|pc|cm|mm|in|q|%)?$/i;
 const PERCENT_NUMBER = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?%?$/;
@@ -90,7 +65,6 @@ const keywords =
 const matches = (pattern: RegExp) => (value: string) =>
   pattern.test(value.trim()) ? null : "has an unsupported value";
 
-/** A colour (or paint) value: plain colours and colour functions, `url(#id)` where allowed. */
 function colorProblem(value: string, references: boolean): string | null {
   if (value.length > MAX_VALUE) return "is too long";
   const rest = references ? value.replace(FRAGMENT_URL, " ") : value;
@@ -113,9 +87,7 @@ const transform = (value: string) =>
 
 type Rule = (value: string, tag: string) => string | null;
 
-/** Each allowed SVG attribute and the check its value must pass (case-sensitive names). */
 const SVG_ATTRIBUTES: Readonly<Record<string, Rule>> = {
-  // Generic attributes, as on HTML layers. `style` is checked by the CSS sanitizers.
   id: (value) => (SVG_ID.test(value) ? null : "must be a plain identifier"),
   class: () => null,
   style: () => null,
@@ -124,7 +96,6 @@ const SVG_ATTRIBUTES: Readonly<Record<string, Rule>> = {
   "aria-label": () => null,
   "aria-labelledby": () => null,
   "aria-describedby": () => null,
-  // Geometry.
   viewBox: (value, tag) =>
     tag === "svg" && tokens(value).length === 4 && tokens(value).every((item) => NUMBER.test(item))
       ? null
@@ -159,7 +130,6 @@ const SVG_ATTRIBUTES: Readonly<Record<string, Rule>> = {
   offset: percentNumber,
   transform,
   gradientTransform: transform,
-  // Painting.
   fill: (value) => colorProblem(value, true),
   stroke: (value) => colorProblem(value, true),
   color: (value) => colorProblem(value, false),
@@ -191,7 +161,6 @@ const SVG_ATTRIBUTES: Readonly<Record<string, Rule>> = {
   visibility: keywords("visible", "hidden", "collapse", "inherit"),
   display: keywords("none", "inline", "block", "inline-block", "inherit"),
   overflow: keywords("visible", "hidden", "auto", "scroll", "clip", "inherit"),
-  // References: only to an element of the same SVG (scoped when rendered).
   "clip-path": (value) =>
     value.trim() === "none" ||
     /^url\(\s*(["']?)#[A-Za-z_][A-Za-z0-9_-]{0,79}\1\s*\)$/.test(value.trim())
@@ -202,7 +171,6 @@ const SVG_ATTRIBUTES: Readonly<Record<string, Rule>> = {
     /^url\(\s*(["']?)#[A-Za-z_][A-Za-z0-9_-]{0,79}\1\s*\)$/.test(value.trim())
       ? null
       : "may only reference an element of its own SVG",
-  // A gradient may inherit the stops of another gradient of the same SVG.
   href: (value, tag) =>
     GRADIENT_TAGS.has(tag) && /^#[A-Za-z_][A-Za-z0-9_-]{0,79}$/.test(value.trim())
       ? null
@@ -214,10 +182,6 @@ const SVG_ATTRIBUTES: Readonly<Record<string, Rule>> = {
   spreadMethod: keywords("pad", "reflect", "repeat"),
 };
 
-/**
- * Why `name="value"` is refused on the SVG element `tag`, or null when it is allowed as written.
- * Data attributes are allowed (the layer's name, hidden and locked flags among them).
- */
 export function designSvgAttributeProblem(tag: string, name: string, value: string): string | null {
   if (/^data-[a-z0-9_.:-]+$/.test(name)) return null;
   if (/^on/i.test(name)) return "event handlers never run on the canvas";
@@ -227,7 +191,6 @@ export function designSvgAttributeProblem(tag: string, name: string, value: stri
   return rule(value, tag);
 }
 
-/** The ID an SVG element renders with: unique to its SVG layer (`svgLayerId`) in the frame. */
 export const designSvgScopedId = (svgLayerId: string, id: string) =>
   `${DESIGN_SVG_ID_PREFIX}${svgLayerId}.${id}`;
 
@@ -252,7 +215,6 @@ export function scopeDesignSvgAttribute(
   return value;
 }
 
-/** Whether an SVG layer paints with `currentColor`, so its `color` sets the icon's colour. */
 export function designSvgUsesCurrentColor(tree: DesignLayerTree, svgLayerId: string): boolean {
   const nodes = new Map(tree.nodes.map((node) => [node.id, node]));
   const seen = new Set<string>();

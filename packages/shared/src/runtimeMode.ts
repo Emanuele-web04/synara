@@ -11,7 +11,6 @@ export function providerSupportsAutoRuntimeMode(provider: ProviderKind): boolean
   return AUTO_RUNTIME_MODE_PROVIDERS.has(provider);
 }
 
-/** Whether the Agent Gateway supports this mode for a delegated target. */
 export function providerSupportsDelegatedRuntimeMode(
   provider: ProviderKind,
   mode: RuntimeMode,
@@ -24,11 +23,6 @@ export function unsupportedAutoRuntimeModeMessage(provider: ProviderKind): strin
   return `Provider "${provider}" does not support Auto runtime mode. Auto is available only for Codex and Claude Code.`;
 }
 
-/**
- * Human-readable reason an Auto-mode model selection is invalid, or null when
- * the selection may run in Auto. Shared by orchestration and automations so
- * both enforce the identical policy.
- */
 export function autoRuntimeModeSelectionIssue(input: {
   readonly runtimeMode: RuntimeMode;
   readonly modelSelection: {

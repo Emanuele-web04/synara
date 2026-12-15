@@ -72,7 +72,6 @@ describe("host auth contracts", () => {
   });
 
   it("pins every token lifetime literal so widening the constant cannot slip past", () => {
-    // These bound each token's blast radius; assert the literal, not the constant a mutation could widen alongside its own consumer.
     expect(GRANT_MAX_AGE_SECONDS).toBe(60);
     expect(MINT_REQUEST_MAX_AGE_SECONDS).toBe(120);
     expect(SESSION_CREDENTIAL_MAX_AGE_SECONDS).toBe(3600);
@@ -83,7 +82,6 @@ describe("host auth contracts", () => {
   });
 
   it("pins scope, audience, issuer, and typ literals shared by the host and account API", () => {
-    // A silent rename here desynchronizes this host from every peer that hardcodes the same literal.
     expect(HOST_CONNECT_SCOPE).toBe("host:connect");
     expect(SYNARA_RELAY_AUDIENCE).toBe("synara-relay");
     expect(SYNARA_SESSION_AUDIENCE).toBe("synara-session");
@@ -101,13 +99,13 @@ describe("host auth contracts", () => {
   it("rejects device user codes with any length or character the generator cannot produce", () => {
     const decode = Schema.decodeUnknownSync(LinkDeviceApproveRequest);
     for (const userCode of [
-      "ABCDEFG", // 7 chars
-      "ABCDEFGHJ", // 9 chars
-      "abcdefgh", // lowercase
-      "ABCDEFGI", // excluded I
-      "ABCDEFGO", // excluded O
-      "ABCDEF20", // excluded 0
-      "ABCDEF21", // excluded 1
+      "ABCDEFG",
+      "ABCDEFGHJ",
+      "abcdefgh",
+      "ABCDEFGI",
+      "ABCDEFGO",
+      "ABCDEF20",
+      "ABCDEF21",
     ]) {
       expect(() => decode({ userCode })).toThrow();
     }
@@ -116,7 +114,6 @@ describe("host auth contracts", () => {
   });
 
   it("rejects non-base64url JWK coordinates and DPoP ath, and still decodes valid ones", () => {
-    // Base64Url guards JWK x/y (which flow into importJWK), the link nonce, deviceCode, and DPoP ath.
     const decodeHost = Schema.decodeUnknownSync(HostPublicKeyJwk);
     expect(() => decodeHost({ kty: "OKP", crv: "Ed25519", x: "" })).toThrow();
     expect(() => decodeHost({ kty: "OKP", crv: "Ed25519", x: "has spaces!" })).toThrow();
@@ -140,7 +137,6 @@ describe("host auth contracts", () => {
   });
 
   it("strips a private d component from a device JWK instead of passing it through", () => {
-    // Not a mutation target, but a silently-relied-on behaviour: importJWK must never see a private key.
     expect(
       Schema.decodeUnknownSync(DevicePublicKeyJwk)({
         kty: "OKP",

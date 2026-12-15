@@ -2,8 +2,6 @@ import { Schema } from "effect";
 import { EnvironmentId, boundedTrimmedNonEmptyString } from "./baseSchemas";
 
 const ResourceId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{1,256}$/));
-// Thread ids are any trimmed non-empty string: iOS creates `ios:<uuid>:thread`,
-// and subagent and automation threads use `:`-separated ids as well.
 const ResourceThreadId = boundedTrimmedNonEmptyString(1024);
 const ResourcePath = boundedTrimmedNonEmptyString(4096);
 const ResourceText = boundedTrimmedNonEmptyString(256);
@@ -11,7 +9,6 @@ export const RemoteResource = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("attachment"),
     attachmentId: ResourceId,
-    // Hosts without thumbnail support ignore the field and serve the original.
     variant: Schema.optional(Schema.Literal("thumbnail")),
   }),
   Schema.Struct({

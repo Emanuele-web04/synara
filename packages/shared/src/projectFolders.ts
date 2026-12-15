@@ -1,15 +1,8 @@
-// FILE: projectFolders.ts
-// Purpose: Validate, label, and describe the source folders of a multi-folder project.
-// Layer: Shared util (server decider/provider wiring and the web Create project dialog)
-// Exports: findProjectFolderProblem, deriveProjectFolderLabels, buildProjectFoldersPreamble,
-//          projectFoldersSessionIssue
-
 import type { ProviderKind } from "@synara/contracts";
 
 import { PROVIDER_DESCRIPTOR_BY_KIND } from "./providerMetadata";
 import { isWorkspaceRootWithin, normalizeWorkspaceRootForComparison } from "./threadWorkspace";
 
-/** Native folder grants: Codex writable roots, Claude additional directories, Antigravity --add-dir. */
 const MULTI_FOLDER_PROVIDERS: ReadonlySet<string> = new Set([
   "codex",
   "claudeAgent",
@@ -72,7 +65,6 @@ export function findProjectFolderProblem(
   return null;
 }
 
-/** Shortest distinct trailing path for each folder: `api`, or `server/api` when two are named `api`. */
 export function deriveProjectFolderLabels(paths: ReadonlyArray<string>): ReadonlyArray<string> {
   const segments = paths.map((path) => path.replace(/\\/g, "/").split("/").filter(Boolean));
   const labels = segments.map((parts, index) => parts.at(-1) ?? paths[index]!);
@@ -92,15 +84,9 @@ export function deriveProjectFolderLabels(paths: ReadonlyArray<string>): Readonl
   return labels;
 }
 
-/**
- * Ambient context for a multi-folder project, prefixed to the provider input like the
- * project packet. Null for a single-folder project. `primaryFolder` is where the chat
- * runs: the project's primary folder, or its worktree for a worktree chat.
- */
 export function buildProjectFoldersPreamble(input: {
   readonly primaryFolder: string;
   readonly additionalFolders: ReadonlyArray<string>;
-  /** The project's primary folder when `primaryFolder` is a worktree of it. */
   readonly worktreeOf?: string | null | undefined;
 }): string | null {
   if (input.additionalFolders.length === 0) return null;

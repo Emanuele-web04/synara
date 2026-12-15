@@ -1,11 +1,3 @@
-// FILE: text.ts
-// Purpose: Small, dependency-free text helpers shared across server and web so
-// repeated string semantics (count pluralization, etc.) live in one place.
-// Layer: Shared runtime utility
-// Exports: normalizeLineEndings, pluralize, nonEmptyTrimmed, splitsSurrogatePair, stripTerminalControlSequences, unicodeSafeEndOffset
-
-// Workspace text buffers use LF; retain the separate on-disk format metadata
-// when this representation is used for editing or comparison.
 export function normalizeLineEndings(contents: string): string {
   return contents.replaceAll("\r\n", "\n").replaceAll("\r", "\n");
 }
@@ -47,17 +39,12 @@ export function nonEmptyTrimmed(value: string | null | undefined): string | unde
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
-// Removes actual terminal control sequences while preserving ordinary brackets
-// and visible text between separate OSC controls (including hyperlink labels).
 export function stripTerminalControlSequences(value: string): string {
   return value
     .replace(/(?:\u001B\[|\u009B)[0-?]*[ -/]*[@-~]/gu, "")
     .replace(/(?:\u001B\]|\u009D)[^\u0007\u001B\u009C]*(?:\u0007|\u001B\\|\u009C)/gu, "");
 }
 
-// Returns the singular or plural form of a noun based on `count`. The plural
-// defaults to `${singular}s`; pass an explicit plural for irregular forms or
-// when a verb travels with the noun (e.g. "thread is" / "threads are").
 export function pluralize(count: number, singular: string, plural = `${singular}s`): string {
   return count === 1 ? singular : plural;
 }

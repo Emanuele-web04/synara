@@ -1,16 +1,5 @@
-// FILE: gitlabRepository.ts
-// Purpose: GitLab remote parsing and repository references. A GitLab reference is
-//          `host/namespace…/project` (`gitlab.com/acme/app`, `git.example.com/group/sub/app`). Its
-//          first segment is a hostname with a dot, which a GitHub `owner/repo` owner can never be,
-//          so the server and the web tell the two apart from the string alone.
-// Exports: GitLabProjectRef, parseGitLabRemoteUrl, isLikelyGitLabHost, gitlabRepositoryReference,
-//          parseGitLabRepositoryReference, isGitLabRepositoryReference,
-//          repositoryHostingServiceName, gitlabProjectWebUrl
-
 export interface GitLabProjectRef {
-  /** Lowercased web host. Keeps a port only when an HTTP(S) remote named one; SSH ports are not web ports. */
   readonly host: string;
-  /** Namespace path with subgroups and the project, without `.git` (`group/sub/app`). */
   readonly path: string;
 }
 
@@ -47,11 +36,6 @@ function projectRef(host: string | null, path: string | null): GitLabProjectRef 
   return { host, path };
 }
 
-/**
- * Parse a git remote URL that could point at a GitLab project: HTTP(S), `ssh://`, and scp-like
- * `git@host:group/project.git` forms on any host except GitHub. Credentials in the URL are
- * dropped. Whether the host really runs GitLab is decided separately.
- */
 export function parseGitLabRemoteUrl(url: string | null | undefined): GitLabProjectRef | null {
   const trimmed = url?.trim() ?? "";
   if (trimmed.length === 0) return null;
@@ -82,7 +66,6 @@ export function parseGitLabRemoteUrl(url: string | null | undefined): GitLabProj
   return projectRef(normalizeHost(host), normalizePath(path));
 }
 
-/** GitLab.com, or a host named after GitLab (`gitlab.example.com`, `gitlab-ce.corp.net`). */
 export function isLikelyGitLabHost(host: string): boolean {
   const labels = hostWithoutPort(host.trim().toLowerCase()).split(".");
   return labels.some((label) => label.startsWith("gitlab"));
@@ -104,12 +87,10 @@ export function parseGitLabRepositoryReference(
   );
 }
 
-/** True for `host/namespace/project` references; false for GitHub `owner/repo`. */
 export function isGitLabRepositoryReference(reference: string | null | undefined): boolean {
   return parseGitLabRepositoryReference(reference) !== null;
 }
 
-/** The service a repository reference lives on, for agent prompts that name where its text came from. */
 export function repositoryHostingServiceName(
   reference: string | null | undefined,
 ): "GitHub" | "GitLab" {

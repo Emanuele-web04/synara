@@ -46,7 +46,6 @@ export const ProviderSession = Schema.Struct({
   threadId: ThreadId,
   resumeCursor: Schema.optional(Schema.Unknown),
   activeTurnId: Schema.optional(TurnId),
-  /** Negotiated for runtimes whose steering support depends on the running version. */
   supportsNativeTurnSteering: Schema.optional(Schema.Boolean),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
@@ -82,7 +81,6 @@ export const ProviderSessionStartInput = Schema.Struct({
   approvalPolicy: Schema.optional(ProviderApprovalPolicy),
   sandboxMode: Schema.optional(ProviderSandboxMode),
   providerOptions: Schema.optional(ProviderStartOptions),
-  /** Explicit per-thread provisioning for the Linux computer MCP tools. */
   enableComputerControl: Schema.optional(Schema.Boolean),
   /**
    * Pre-approve the Synara group/gateway MCP tools (`mcp__synara__*`,
@@ -117,7 +115,6 @@ export const ProviderForkThreadInput = Schema.Struct({
   sourceThreadId: ThreadId,
   threadId: ThreadId,
   lifecycleGeneration: Schema.optional(TrimmedNonEmptyString),
-  /** External imports must pin a completed native transcript boundary. */
   requireCompletedSource: Schema.optional(Schema.Boolean),
   /**
    * Fork only the native history through the end of this source turn ("Fork
@@ -130,21 +127,10 @@ export const ProviderForkThreadInput = Schema.Struct({
   sourceResumeCursor: Schema.optional(Schema.Unknown),
   sourceCwd: Schema.optional(TrimmedNonEmptyString),
   cwd: Schema.optional(TrimmedNonEmptyString),
-  /** Extra folders of a multi-folder project; see `ProviderSessionStartInput`. */
   additionalDirectories: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   modelSelection: Schema.optional(ModelSelection),
   providerOptions: Schema.optional(ProviderStartOptions),
-  /**
-   * The computer-control fact a start would carry, so a fork leases the same
-   * gateway capabilities as its source instead of silently losing
-   * `computer:control` at the fork boundary.
-   */
   enableComputerControl: Schema.optional(Schema.Boolean),
-  /**
-   * Same hand-off as `enableComputerControl`: the gateway-approval fact a
-   * start would carry, so a fork leases the same pre-approved Synara tools as
-   * its source session.
-   */
   autoApproveSynaraTools: Schema.optional(Schema.Boolean),
   runtimeMode: RuntimeMode,
 });
@@ -212,7 +198,6 @@ export const ProviderCompactThreadInput = Schema.Struct({
 });
 export type ProviderCompactThreadInput = typeof ProviderCompactThreadInput.Type;
 
-/** What a local draft would send with its first turn; the server derives the rest itself. */
 export const ProviderPrewarmDraft = Schema.Struct({
   projectId: ProjectId,
   modelSelection: ModelSelection,
@@ -220,7 +205,6 @@ export const ProviderPrewarmDraft = Schema.Struct({
 });
 export type ProviderPrewarmDraft = typeof ProviderPrewarmDraft.Type;
 
-/** Start a chat's stopped provider runtime ahead of its next turn, e.g. when a client opens it. */
 export const ProviderPrewarmThreadInput = Schema.Struct({
   threadId: ThreadId,
   /**
@@ -234,7 +218,6 @@ export const ProviderPrewarmThreadInput = Schema.Struct({
 export type ProviderPrewarmThreadInput = typeof ProviderPrewarmThreadInput.Type;
 
 export const ProviderPrewarmThreadResult = Schema.Struct({
-  /** False when the runtime was already live or there was nothing to resume. */
   started: Schema.Boolean,
 });
 export type ProviderPrewarmThreadResult = typeof ProviderPrewarmThreadResult.Type;

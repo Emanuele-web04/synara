@@ -30,7 +30,6 @@ describe("canvas page list", () => {
 
   it("moves pages and dividers through one order", () => {
     const list = canvasPageList({ pages, dividers: [{ id: "x", beforePageId: "b" }] });
-    // A page moved away leaves the divider above whatever follows it.
     const moved = moveCanvasPageListItem(list, "b", null);
     expect(ids(moved)).toEqual(["a", "|x", "c", "b"]);
     expect(canvasPageListParts(moved).dividers).toEqual([{ id: "x", beforePageId: "c" }]);

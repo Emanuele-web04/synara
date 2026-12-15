@@ -1,5 +1,3 @@
-// Purpose: Bounds desktop updater commands shared by wsRpc and the owned backend IPC channel.
-// Layer: Cross-process contracts; updater policy and execution remain in Electron.
 import { Schema } from "effect";
 
 import { boundedTrimmedNonEmptyString, NonNegativeInt } from "./baseSchemas";

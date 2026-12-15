@@ -31,7 +31,6 @@ describe("Nushell login environment cache", () => {
             now: () => 1_000,
             probe: () => ({ PATH: `path-${++probes}` }),
           };
-          // Recreate the reader to exercise disk reuse across application launches.
           const read = () => createCachedLoginShellPathReader(options)(shell);
           Assert.equal(read(), "path-1");
           Assert.equal(read(), "path-1");
@@ -41,7 +40,6 @@ describe("Nushell login environment cache", () => {
           Assert.equal(read(), "path-2");
           Assert.equal(read(), "path-2");
 
-          // Change size as well as contents, without relying on mtime resolution.
           FS.writeFileSync(configPath, "# Enable mise and another toolchain\n");
           Assert.equal(read(), "path-3");
           Assert.equal(read(), "path-3");

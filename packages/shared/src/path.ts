@@ -1,8 +1,3 @@
-// FILE: path.ts
-// Purpose: Shared path classification and workspace-relative conversion helpers.
-// Layer: Cross-package utility
-// Exports: absolute-path predicates plus safe workspace relative path helpers
-
 export function isWindowsDrivePath(value: string): boolean {
   return /^[a-zA-Z]:[/\\]/.test(value);
 }
@@ -39,7 +34,6 @@ function normalizePathSeparators(value: string): string {
   return value.replace(/\\/g, "/");
 }
 
-// For paths whose separators have already been normalized to forward slashes.
 export function isNormalizedWindowsAbsolutePath(value: string): boolean {
   return isWindowsDrivePath(value) || value.startsWith("//");
 }
@@ -96,9 +90,6 @@ export function workspaceRelativePathOf(targetPath: string, workspaceRoot: strin
   return isWorkspaceRelativePathSafe(relativePath) ? relativePath : null;
 }
 
-// Inverse of `workspaceRelativePathOf`: joins a workspace root with a
-// forward-slash relative path, matching the root's own separator style so the
-// result stays a valid native path on Windows.
 export function joinWorkspaceRelativePath(workspaceRoot: string, relativePath: string): string {
   const separator = workspaceRoot.includes("\\") ? "\\" : "/";
   const normalizedRoot = workspaceRoot.replace(/[\\/]+$/, "");

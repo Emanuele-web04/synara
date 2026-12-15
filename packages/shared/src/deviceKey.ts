@@ -44,14 +44,9 @@ function loadJose(): Promise<JoseModule> {
   return josePromise;
 }
 
-/**
- * WebCrypto generation parameters. Exported so a platform keystore that mints
- * the key itself (Secure Enclave, TPM) can be checked against the same curve.
- */
 export const DEVICE_KEY_ALGORITHM = { name: "ECDSA", namedCurve: "P-256" } as const;
 export const DEVICE_KEY_JWS_ALGORITHM = "ES256" as const;
 
-/** Audience of everything addressed to one host: `synara-host:<environmentId>`. */
 export function hostAudience(environmentId: string): string {
   return `synara-host:${environmentId}`;
 }
@@ -80,11 +75,6 @@ function publicKeyOf(key: CryptoKey | CryptoKeyPair): CryptoKey {
  * *is* the device's identity.
  */
 export interface GenerateDeviceKeyOptions {
-  /**
-   * Private-key extractability is opt-in. A file-backed platform keystore may
-   * export once into its owner-only durable format, then re-import the runtime
-   * handle as non-extractable; browser callers keep the secure default.
-   */
   readonly extractable?: boolean;
 }
 
@@ -129,21 +119,13 @@ export async function deviceThumbprint(jwk: DevicePublicKeyJwk): Promise<string>
   return calculateJwkThumbprint(jwk as JWK, "sha256");
 }
 
-/** ES256 for EC device keys, EdDSA for OKP — mirrors the API's verifier. */
 function jwsAlgorithmFor(jwk: DevicePublicKeyJwk): string {
   return jwk.kty === "EC" ? DEVICE_KEY_JWS_ALGORITHM : "EdDSA";
 }
 
-/**
- * UUIDv4 for the `jti` claim. `crypto.randomUUID` is absent in insecure
- * browser contexts; `getRandomValues` is guaranteed wherever `subtle` is, so
- * the fallback costs nothing and removes a whole class of "works everywhere
- * except this one embed" bug.
- */
 function newJti(): string {
   if (typeof globalThis.crypto.randomUUID === "function") return globalThis.crypto.randomUUID();
   const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
-  // Version 4, variant 10xx, per RFC 4122 §4.4.
   bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x40;
   bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80;
   const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -182,7 +164,6 @@ export interface DeviceRegistrationInput extends ProofTiming {
   readonly userId: string;
   readonly displayName: string;
   readonly platform: AccountDevicePlatform;
-  /** The account API's issuer string (`API_PUBLIC_URL`). */
   readonly audience: string;
 }
 

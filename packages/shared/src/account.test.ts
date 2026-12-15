@@ -289,8 +289,6 @@ describe("createAccountClient", () => {
       );
     });
 
-    // The organization is what the caller acts inside; a response missing it
-    // means the server did not resolve one, which is not a usable session.
     it("rejects a response with no organization", async () => {
       const fetchMock = vi
         .fn()
@@ -319,8 +317,6 @@ describe("createAccountClient", () => {
       const error = await client.me("orgless-token").catch((caught: unknown) => caught);
 
       expect(error).toBeInstanceOf(OrganizationRequiredError);
-      // Not an AccountApiError: the caller recovers by refreshing into one of
-      // these, and the generic branch would have hidden the list entirely.
       expect(error).not.toBeInstanceOf(AccountApiError);
       expect((error as OrganizationRequiredError).organizations).toEqual([
         { id: "org_1", name: "Personal" },
@@ -343,8 +339,6 @@ describe("createAccountClient", () => {
       await expect(client.me("orgless-token")).rejects.toBeInstanceOf(OrganizationRequiredError);
     });
 
-    // A 403 that is not about organizations must stay an AccountApiError, or
-    // the CLI would prompt for a workspace over an unrelated refusal.
     it("keeps an ordinary 403 as an AccountApiError", async () => {
       const fetchMock = vi
         .fn()
@@ -364,8 +358,6 @@ describe("createAccountClient", () => {
         message: "Pick a workspace",
         organizations: [{ id: "org_1", name: "Personal" }],
       };
-      // A fresh Response per call: a body can only be read once, so a shared
-      // one would make the second assertion fail for the wrong reason.
       const fetchMock = vi.fn(() => Promise.resolve(jsonResponse(body, { status: 403 })));
       const client = createAccountClient({ baseUrl: BASE_URL, fetch: fetchMock });
 
@@ -392,7 +384,6 @@ describe("createAccountClient", () => {
       const seenSignals: Array<AbortSignal | null | undefined> = [];
       const fetchMock = vi.fn().mockImplementation((_url: string, init: RequestInit) => {
         seenSignals.push(init.signal);
-        // What undici throws when the AbortSignal.timeout fires mid-request.
         return Promise.reject(new DOMException("The operation timed out", "TimeoutError"));
       });
       const client = createAccountClient({ baseUrl: BASE_URL, fetch: fetchMock });
@@ -587,15 +578,10 @@ describe("createAccountClient", () => {
       });
       const call = fetchMock.mock.calls[0];
       if (call === undefined) throw new Error("expected fetch to have been called");
-      // Proxied, like the poll: the provider is invisible on this wire.
       expect(call[0]).toBe(`${BASE_URL}/api/v1/auth/refresh`);
       expect(JSON.parse(call[1].body as string)).toEqual({ refreshToken: "refresh-1" });
     });
 
-    // The account authorizes on the organization claim alone, and the
-    // provider only mints it when the grant names an organization. Dropping
-    // this field is how a refresh silently produces a token every host route
-    // then refuses.
     it("sends organizationId when a workspace is named", async () => {
       const fetchMock = vi.fn().mockResolvedValue(refreshedResponse());
       const client = createAccountClient({ baseUrl: BASE_URL, fetch: fetchMock });
@@ -610,9 +596,6 @@ describe("createAccountClient", () => {
       });
     });
 
-    // Omitted rather than sent empty: a blank organizationId fails schema
-    // validation server-side, where an absent one is the ordinary org-less
-    // refresh.
     it("omits organizationId entirely when none is given", async () => {
       const fetchMock = vi.fn().mockResolvedValue(refreshedResponse());
       const client = createAccountClient({ baseUrl: BASE_URL, fetch: fetchMock });
@@ -625,8 +608,6 @@ describe("createAccountClient", () => {
     });
 
     it("throws instead of returning undefined tokens when the success body loses a field", async () => {
-      // Persisting `undefined` as an access token would look like a signed-in
-      // session that fails on every later call, with nothing pointing here.
       const fetchMock = vi.fn().mockResolvedValue(
         jsonResponse({
           accessToken: "access-2",
@@ -638,8 +619,6 @@ describe("createAccountClient", () => {
       await expect(client.refreshAccessToken({ refreshToken: "refresh-1" })).rejects.toThrow();
     });
 
-    // A blank or whitespace token decodes as a string but is not a credential.
-    // Storing one produces a session that looks live and fails every call.
     it.each([
       ["accessToken", { accessToken: "   " }],
       ["refreshToken", { refreshToken: "" }],
@@ -680,8 +659,6 @@ describe("createAccountClient", () => {
       ).resolves.toMatchObject({ accessToken: expect.any(String) });
     });
 
-    // The service does not always echo the field; its absence is not a
-    // mismatch.
     it("accepts a response that omits organizationId", async () => {
       const fetchMock = vi.fn().mockResolvedValue(refreshedResponse());
       const client = createAccountClient({ baseUrl: BASE_URL, fetch: fetchMock });

@@ -58,9 +58,6 @@ export const ProjectAgentWorkerRouting = Schema.Struct({
 });
 export type ProjectAgentWorkerRouting = typeof ProjectAgentWorkerRouting.Type;
 
-// Remote URLs are handed to `git remote add` and `git push`; `ext::sh -c ...`
-// executes on push and a leading `-` parses as an option, so only the safe
-// transports are allowed and the anchored pattern rejects option-looking input.
 export const LIBRARY_REMOTE_URL_PATTERN = /^(https|ssh):\/\/\S+$|^git@[A-Za-z0-9._-]+:\S+$/;
 export const LibraryRemoteUrl = TrimmedNonEmptyString.check(
   Schema.isMaxLength(2_048),
@@ -362,12 +359,6 @@ export const ProjectManagedWorkerStuckKind = Schema.Literals([
 ]);
 export type ProjectManagedWorkerStuckKind = typeof ProjectManagedWorkerStuckKind.Type;
 
-// Durable record for a thread the coordinator created. Unlike a task it does
-// not require an active goal, so settle/wake/stuck reporting covers every
-// coordinator-created thread. `batchId` identifies the creation batch (the
-// gateway operation id, which is caller+turn+requestId scoped) and drives the
-// all-workers-settled roll-up; `requestId` is the model's creation request id
-// kept for receipts and task/attempt ids.
 export const ProjectManagedWorker = Schema.Struct({
   projectId: ProjectId,
   threadId: ThreadId,
@@ -380,29 +371,15 @@ export const ProjectManagedWorker = Schema.Struct({
   waitingSince: Schema.NullOr(IsoDateTime),
   stuckKind: Schema.NullOr(ProjectManagedWorkerStuckKind),
   stuckSince: Schema.NullOr(IsoDateTime),
-  /** Task prompt recorded at creation so the stall-recovery ladder can
-   * re-dispatch it durably after a restart. */
   taskPrompt: Schema.NullOr(Schema.String),
-  /** Stall-recovery ladder state, all durable. `recoveryEpisode` keys the
-   * active silent episode (its `stuckSince` value); `recoveryStep` is the
-   * furthest step attempted for it (0 none, 1 nudged, 2 re-dispatched);
-   * `recoveriesUsed` is the lifetime count feeding the per-thread cap. */
   recoveryEpisode: Schema.NullOr(IsoDateTime),
   recoveryStep: Schema.Int,
   nudgeAt: Schema.NullOr(IsoDateTime),
   recoveriesUsed: Schema.Int,
   needsYou: Schema.Boolean,
   needsYouAt: Schema.NullOr(IsoDateTime),
-  /** Origin of the turn currently owning the thread: the coordinator ("agent"
-   * dispatches), the recovery ladder ("automation"), or the user. The ladder
-   * only steers/interrupts turns it or the coordinator started — a
-   * user-originated turn is left alone. */
   activeTurnOrigin: Schema.NullOr(Schema.Literals(["coordinator", "ladder", "user"])),
-  /** Command id that requested the current turn — provenance for
-   * `activeTurnOrigin`. */
   activeTurnCommandId: Schema.NullOr(Schema.String),
-  /** Latest structured `synara_project_report_result` summary; the settle row
-   * and batch roll-up prefer it over the generic outcome phrase. */
   resultSummary: Schema.NullOr(Schema.String),
   resultAt: Schema.NullOr(IsoDateTime),
   createdAt: IsoDateTime,
@@ -426,16 +403,12 @@ export const ProjectAgentOverview = Schema.Struct({
   projectId: ProjectId,
   configured: Schema.Boolean,
   config: Schema.NullOr(ProjectAgentConfig),
-  // Linked projects are a project-level relation that exists before the group is
-  // configured, so they surface outside `config`.
   linkedProjectIds: Schema.Array(ProjectId),
   goal: Schema.NullOr(ProjectGoal),
   digest: Schema.NullOr(ProjectDigest),
   blockers: Schema.Array(ProjectAgentBlocker),
   recentOutcomes: Schema.Array(ProjectActivity),
   coordinatorStatus: Schema.Literals(["unconfigured", "idle", "running", "paused", "stopped"]),
-  /** Durable managed-worker rows so the Overview can bucket threads (a
-   * `needsYou` worker lands in "Waiting on you") and render worker state. */
   workers: Schema.optional(Schema.Array(ProjectManagedWorker)),
   hubWorkItems: Schema.optional(Schema.Array(HubWorkItem)),
 });
@@ -445,8 +418,6 @@ export const ProjectAgentResolveWorkerInput = Schema.Struct({
   requestId: ProjectAgentRequestId,
   projectId: ProjectId,
   threadId: ThreadId,
-  /** "stop" interrupts the worker's active turn; "retry" re-dispatches its
-   * recorded task prompt under the recovery ladder's ownership. */
   action: Schema.Literals(["stop", "retry"]),
 });
 export type ProjectAgentResolveWorkerInput = typeof ProjectAgentResolveWorkerInput.Type;
@@ -481,15 +452,10 @@ export const ProjectAgentSummary = Schema.Struct({
   pausedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
   archivedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
   revision: ProjectAgentRevision,
-  /** Threads that belong to the group (same union as the panel Overview):
-   * task-assigned + indexed + the coordinator thread itself. */
   memberThreadIds: Schema.optional(Schema.Array(ThreadId)),
   needsYouThreadIds: Schema.optional(Schema.Array(ThreadId)),
-  /** Projects linked into the group as repositories. */
   linkedProjectIds: Schema.optional(Schema.Array(ProjectId)),
-  /** An active or paused goal exists — completed/stopped goals do not count. */
   hasGoal: Schema.optional(Schema.Boolean),
-  /** instructions.md differs from the seeded default. */
   instructionsConfigured: Schema.optional(Schema.Boolean),
 });
 export type ProjectAgentSummary = typeof ProjectAgentSummary.Type;
@@ -527,7 +493,6 @@ export const ProjectAgentConfigureInput = Schema.Struct({
   ),
   autoMemoryEnabled: Schema.optional(Schema.Boolean),
   userDisplayName: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(120))),
-  /** The coordinator's first message on a new Hub; defaults to the Hub welcome (SynMate mates set their own). */
   greeting: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(2_000))),
   libraryPath: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   libraryRemoteUrl: Schema.optional(Schema.NullOr(LibraryRemoteUrl)),
@@ -549,8 +514,6 @@ export const ProjectAgentUnlinkProjectInput = Schema.Struct({
 });
 export type ProjectAgentUnlinkProjectInput = typeof ProjectAgentUnlinkProjectInput.Type;
 
-// Coordinator-side repository linking: the tool resolves one of the two
-// reference forms into `linkedProjectId` before the shared link path runs.
 export const ProjectAgentLinkRepositoryInput = Schema.Struct({
   requestId: ProjectAgentRequestId,
   projectId: ProjectId,
@@ -625,18 +588,12 @@ export const ProjectAgentLibraryAddResult = Schema.Struct({
 });
 export type ProjectAgentLibraryAddResult = typeof ProjectAgentLibraryAddResult.Type;
 
-// One shape serves pause/resume/archive/unarchive/restart-coordinator.
 export const ProjectAgentGroupControlInput = Schema.Struct({
   requestId: ProjectAgentRequestId,
   projectId: ProjectId,
 });
 export type ProjectAgentGroupControlInput = typeof ProjectAgentGroupControlInput.Type;
 
-// Deleting a group additionally requires the group's current title, checked
-// server-side — the typed-name confirmation is not just a client nicety.
-// `requireEmpty` is the guarded onboarding-discard path: the service re-checks
-// inside the project lock that nothing was ever added to the group and
-// refuses the delete when it is no longer untouched.
 export const ProjectAgentDeleteGroupInput = Schema.Struct({
   requestId: ProjectAgentRequestId,
   projectId: ProjectId,
@@ -871,10 +828,6 @@ export const ProjectAgentStreamEvent = Schema.Union([
     type: Schema.Literal("document-head-updated"),
     head: ProjectDocumentHead,
   }),
-  // One batch per index write — carries the rows actually written so a
-  // watcher can patch its list without re-listing the whole index (e.g. the
-  // Overview's Threads tab when the coordinator starts a worker thread in a
-  // linked repo).
   Schema.Struct({
     type: Schema.Literal("thread-index-upserted"),
     projectId: ProjectId,
@@ -935,15 +888,10 @@ export const PROJECT_AGENT_USER_WRITABLE_PATHS = ["instructions.md", "notes.md"]
 export const PROJECT_AGENT_COORDINATOR_CURATED_PREFIXES = ["decisions.md", "docs/"] as const;
 export const PROJECT_AGENT_WORKER_INBOX_PREFIX = "inbox/";
 
-// ----- Group Library (git-versioned file store) -----
-
 export const LibraryEntry = Schema.Struct({
-  /** File or directory name, e.g. "notes.md". */
   name: TrimmedNonEmptyString,
-  /** Path relative to the library root, e.g. "Artifacts/brief.pdf". */
   relativePath: TrimmedNonEmptyString,
   kind: Schema.Literals(["file", "directory"]),
-  /** 0 for directories. */
   sizeBytes: NonNegativeInt,
   modifiedAt: IsoDateTime,
 });
@@ -962,7 +910,6 @@ export const ProjectAgentLibraryListInput = Schema.Struct({
   /** A query searches descendants. Older hosts omit nextCursor even on the last page. */
   query: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
   cursor: Schema.optional(NonNegativeInt),
-  /** Directory to list, relative to the library root. Omit for the root. */
   relativePath: Schema.optional(TrimmedNonEmptyString),
 });
 export type ProjectAgentLibraryListInput = typeof ProjectAgentLibraryListInput.Type;
@@ -994,8 +941,6 @@ export const ProjectAgentLibraryDeleteInput = Schema.Struct({
 });
 export type ProjectAgentLibraryDeleteInput = typeof ProjectAgentLibraryDeleteInput.Type;
 
-/** Commit created by a library mutation (`sha` is the previous HEAD when the
- *  mutation produced no index change). */
 export const ProjectAgentLibraryMutationResult = Schema.Struct({
   commitSha: TrimmedNonEmptyString,
 });
@@ -1016,8 +961,6 @@ export type ProjectAgentLibraryHistoryResult = typeof ProjectAgentLibraryHistory
 export const ProjectAgentLibraryRestoreInput = Schema.Struct({
   projectId: ProjectId,
   relativePath: TrimmedNonEmptyString,
-  // Full 40-hex sha only: it lands in `git checkout <sha> -- <path>` where a
-  // leading dash or ref expression would become an option/attack surface.
   sha: Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/)),
 });
 export type ProjectAgentLibraryRestoreInput = typeof ProjectAgentLibraryRestoreInput.Type;

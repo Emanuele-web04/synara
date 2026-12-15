@@ -1,8 +1,3 @@
-// FILE: threadWorkspace.ts
-// Purpose: Share worktree and workspace-root helpers used across web and server flows.
-// Layer: Shared util
-// Exports: associated worktree helpers plus workspace-root comparison helpers
-
 export interface AssociatedWorktreeMetadata {
   associatedWorktreePath: string | null;
   associatedWorktreeBranch: string | null;
@@ -29,7 +24,6 @@ function isLikelyWindowsWorkspaceRoot(value: string, platform?: string): boolean
   return /^[a-z]:([\\/]|$)/i.test(value) || value.startsWith("\\\\") || value.startsWith("//");
 }
 
-// Normalizes import-path identity without changing the original stored display path.
 export function normalizeWorkspaceRootForComparison(
   value: string,
   options?: NormalizeWorkspaceRootForComparisonOptions,
@@ -101,9 +95,6 @@ export function isWorkspaceRootWithin(
   return normalizedCandidate.startsWith(prefix);
 }
 
-// Per-thread scratch working directories (under a per-user cache container)
-// used when a provider session starts before any project workspace exists,
-// e.g. a chat's first turn racing its workspace provisioning.
 export const SCRATCH_WORKSPACES_DIRNAME = "synara-codex-workspaces";
 
 // True when an absolute path points inside a per-thread scratch workspace.
@@ -119,10 +110,6 @@ export function isScratchWorkspacePath(filePath: string): boolean {
 export function deriveAssociatedWorktreeMetadata(input: {
   branch?: string | null;
   worktreePath?: string | null;
-  // Checked with `!== undefined` below to distinguish "derive from worktreePath"
-  // (undefined) from "explicitly none" (null). The thread schema marks these
-  // Schema.optional, so the param type must admit an explicit undefined under
-  // exactOptionalPropertyTypes.
   associatedWorktreePath?: string | null | undefined;
   associatedWorktreeBranch?: string | null | undefined;
   associatedWorktreeRef?: string | null | undefined;
@@ -152,7 +139,6 @@ export function deriveAssociatedWorktreeMetadata(input: {
 export function deriveAssociatedWorktreeMetadataPatch(input: {
   branch?: string | null;
   worktreePath?: string | null;
-  // Same undefined-aware semantics as deriveAssociatedWorktreeMetadata above.
   associatedWorktreePath?: string | null | undefined;
   associatedWorktreeBranch?: string | null | undefined;
   associatedWorktreeRef?: string | null | undefined;

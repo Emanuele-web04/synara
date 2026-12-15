@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
 
-// The desktop preflight and server recovery guard must agree on the durable marker name.
 export function migrationRecoveryMarkerPath(dbPath: string): string {
   return `${dbPath}.migration-recovery.json`;
 }

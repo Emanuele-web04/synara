@@ -1,15 +1,3 @@
-/**
- * The macOS privacy grants desktop control needs, in the words the user reads.
- *
- * Three surfaces have to agree on this copy — the server backend's availability
- * message, the desktop app's send-time preflight, and the web card and settings
- * panel — and they used to spell it out separately, which is how "Screen
- * Recording and Accessibility" and "Accessibility and Screen Recording" ended up
- * describing the same state in the same session. One ordering, one label per
- * grant, one place that knows what to say about a stale ad-hoc grant.
- *
- * @module computerGrants
- */
 import type {
   ComputerBuildSignature,
   ComputerPermission,
@@ -71,7 +59,6 @@ export const COMPUTER_BLOCKING_PERMISSIONS: readonly ComputerPermission[] = [
   "inputMonitoring",
 ];
 
-/** Whether any of these missing grants stops the desktop being driven at all. */
 export function computerGrantsBlockControl(permissions: readonly ComputerPermission[]): boolean {
   return COMPUTER_BLOCKING_PERMISSIONS.some((permission) => permissions.includes(permission));
 }
@@ -99,14 +86,12 @@ export const TCC_SERVICE_NAMES: Readonly<Record<ComputerPermission, string>> = {
   inputMonitoring: "ListenEvent",
 };
 
-/** The missing grants in `COMPUTER_PERMISSIONS` order, deduplicated. */
 export function sortComputerPermissions(
   permissions: readonly ComputerPermission[],
 ): readonly ComputerPermission[] {
   return COMPUTER_PERMISSIONS.filter((permission) => permissions.includes(permission));
 }
 
-/** "Accessibility", or "Accessibility and Screen Recording". */
 export function listComputerPermissions(permissions: readonly ComputerPermission[]): string {
   const labels = sortComputerPermissions(permissions).map(
     (permission) => COMPUTER_PERMISSION_LABELS[permission],

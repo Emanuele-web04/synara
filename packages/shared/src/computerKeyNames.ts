@@ -21,12 +21,6 @@
  * @module computerKeyNames
  */
 
-/**
- * The canonical spelling of every non-printable key the desktop backends can
- * synthesize, lowercased. DOM `KeyboardEvent.key` names, lowercased, are the
- * spelling — that is what the pane already has in hand, and the agent tools
- * describe the same words.
- */
 export const COMPUTER_NAMED_KEYS = [
   "escape",
   "enter",
@@ -61,7 +55,6 @@ export type ComputerNamedKey = (typeof COMPUTER_NAMED_KEYS)[number];
 
 const NAMED_KEY_SET: ReadonlySet<string> = new Set(COMPUTER_NAMED_KEYS);
 
-/** Whether `name` is one of the canonical named keys. */
 export function isComputerNamedKey(name: string): name is ComputerNamedKey {
   return NAMED_KEY_SET.has(name);
 }

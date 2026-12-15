@@ -1,7 +1,3 @@
-// FILE: secretRequest.ts
-// Purpose: Carries a private answer to the host without storing it in thread activity.
-// Layer: contracts (schema-only)
-
 import { Schema } from "effect";
 
 import { ThreadId, TrimmedNonEmptyString } from "./baseSchemas";

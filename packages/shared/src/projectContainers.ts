@@ -1,11 +1,3 @@
-// FILE: projectContainers.ts
-// Purpose: Classify system-managed project containers versus ordinary projects. Managed
-//          chat and Studio containers carry their own kind, but the legacy Home chat
-//          container kept `kind: "project"` and is recognized by its row shape: the
-//          canonical "Home" title plus the reserved chat/home workspace root.
-// Layer: Shared domain helper
-// Exports: chat-container root resolution, legacy Home row detection, ordinary-project rule
-
 import type { ProjectKind } from "@synara/contracts";
 
 import {
@@ -18,7 +10,6 @@ export interface ProjectContainerWorkspacePaths {
   readonly chatWorkspaceRoot?: string | null | undefined;
 }
 
-/** The chat container root falls back to the home directory when no dedicated root is set. */
 export function resolveChatContainerWorkspaceRoot(
   paths: ProjectContainerWorkspacePaths,
 ): string | null {

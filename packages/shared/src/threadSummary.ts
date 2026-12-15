@@ -67,9 +67,6 @@ function isActivityOrderStable(activities: ReadonlyArray<OrderableActivity>): bo
   return true;
 }
 
-// Store activity arrays are immutable and appended in order, so the common case is already
-// sorted; a linear pre-check plus a per-array cache avoids re-copying and re-sorting the full
-// list on every summary recomputation (this runs per store flush while a thread streams).
 function orderedActivities<TActivity extends OrderableActivity>(
   activities: ReadonlyArray<TActivity>,
 ): ReadonlyArray<TActivity> {
@@ -227,7 +224,6 @@ function resolveLatestProposedPlan(input: {
   );
 }
 
-// Tracks the open human-request lifecycles from timeline activities.
 export function derivePendingThreadRequestIds(input: {
   readonly activities: ReadonlyArray<
     Pick<OrchestrationThreadActivity, "createdAt" | "id" | "kind" | "payload" | "sequence">
@@ -334,7 +330,6 @@ export function derivePendingThreadRequestIds(input: {
 type ThreadSummaryMessage = Pick<OrchestrationMessage, "role" | "createdAt" | "dispatchOrigin"> &
   Partial<Pick<OrchestrationMessage, "updatedAt">>;
 
-/** User-message updates preserve the send time on turn binding and advance it on resend. */
 export function resolveHumanMessageAt(message: ThreadSummaryMessage): string | null {
   if (
     message.role !== "user" ||

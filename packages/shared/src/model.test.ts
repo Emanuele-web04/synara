@@ -144,7 +144,6 @@ describe("normalizeModelSlug", () => {
   });
 
   it("uses provider-specific aliases", () => {
-    // Bare aliases match Claude Code 2.1.335's `resolvedModel` for each alias.
     expect(normalizeModelSlug("fable", "claudeAgent")).toBe("claude-fable-5-2");
     expect(normalizeModelSlug("fable-5.2", "claudeAgent")).toBe("claude-fable-5-2");
     expect(normalizeModelSlug("claude-fable-5.2", "claudeAgent")).toBe("claude-fable-5-2");
@@ -264,14 +263,12 @@ describe("resolveSelectableModel", () => {
   });
 
   it("prefers an alias discovery resolved over the static alias table", () => {
-    // Claude Code resolves `fable` to its newest release; the static table can lag.
     const options = [
       { slug: "claude-fable-5-3", name: "Claude Fable 5.3", aliases: ["fable"] },
       { slug: "claude-fable-5-2", name: "Claude Fable 5.2" },
     ];
     expect(resolveSelectableModel("claudeAgent", "fable", options)).toBe("claude-fable-5-3");
     expect(resolveSelectableModel("claudeAgent", " Fable ", options)).toBe("claude-fable-5-3");
-    // Exact ids and names an option does not claim keep resolving as before.
     expect(resolveSelectableModel("claudeAgent", "claude-fable-5-2", options)).toBe(
       "claude-fable-5-2",
     );
@@ -916,8 +913,6 @@ describe("claudeSelectionRequiresRestart", () => {
   });
 
   it("does not restart for a non-max effort change", () => {
-    // Non-max effort rides in the flag-settings layer (`effortLevel`) and
-    // switches live via applyFlagSettings.
     expect(
       claudeSelectionRequiresRestart(
         selection("claude-opus-4-8", { effort: "high" }),
@@ -942,7 +937,6 @@ describe("claudeSelectionRequiresRestart", () => {
   });
 
   it("does not restart when fast mode toggles", () => {
-    // fastMode is a Settings key applied live via applyFlagSettings.
     expect(
       claudeSelectionRequiresRestart(
         selection("claude-opus-4-8", { effort: "high" }),

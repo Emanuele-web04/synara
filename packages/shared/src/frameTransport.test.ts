@@ -206,7 +206,6 @@ describe("shared frame transport", () => {
     }
     expect(transport.statsFor("desktop")[0]?.queued).toBe(1);
 
-    // Deltas before the next keyframe are undecodable under the new config.
     transport.publish("desktop", { sequence: 41, keyframe: false, codecConfig: false });
     transport.publish("desktop", { sequence: 42, keyframe: true, codecConfig: false });
     expect(transport.statsFor("desktop")[0]?.queued).toBe(2);
@@ -280,7 +279,6 @@ describe("frame drain and still recovery", () => {
   });
 });
 
-/** A TCP socket stand-in: bytes stay queued until the test drains them. */
 function slowSocket() {
   let pending = 0;
   const drainListeners = new Set<() => void>();
@@ -309,7 +307,6 @@ describe("frame sink over a slow socket", () => {
   it("counts bytes still queued on the socket, which a settled send hides", async () => {
     const socket = slowSocket();
     const sink = makeFrameSink({
-      // Resolves at once, like Effect's WebSocket writer after `ws.send`.
       send: async (bytes) => socket.write(bytes.byteLength),
       isOpen: () => true,
       byteStream: socket.byteStream,
@@ -342,7 +339,6 @@ describe("frame sink over a slow socket", () => {
       transport.publish("device", { sequence, keyframe: false, codecConfig: false });
     }
     await Promise.resolve();
-    // Two frames fill the budget; the rest are queued, then shed.
     expect(sent).toEqual([1, 2]);
     expect(transport.statsFor("device").at(0)?.dropped ?? 0).toBeGreaterThan(0);
 

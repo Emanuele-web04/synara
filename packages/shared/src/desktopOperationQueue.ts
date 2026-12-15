@@ -54,7 +54,6 @@ export type DesktopOperationErrorCtor = new (
   options?: { retryable?: boolean; cause?: unknown },
 ) => Error;
 
-/** One desktop operation includes targeting, input, and its returned observation. */
 export class DesktopOperationQueue {
   private readonly context = new AsyncLocalStorage<{ active: boolean }>();
   private readonly scopedContext = new AsyncLocalStorage<{ active: boolean; key: string }>();
@@ -70,8 +69,6 @@ export class DesktopOperationQueue {
 
   run<A>(action: () => Promise<A>, signal?: AbortSignal): Promise<A> {
     if (this.closed) return Promise.reject(new this.errorCtor("Computer manager is closed."));
-    // Tool calls wrap manager actions in the same transaction. Detached work
-    // must enqueue again once that transaction finishes.
     if (this.context.getStore()?.active) {
       assertDesktopOperationActive();
       if (signal) {
@@ -99,8 +96,6 @@ export class DesktopOperationQueue {
         }),
       );
     }
-    // Capture the caller's live scope before waiting: the queue owns its own
-    // transaction, but RPC interruption and caller revocation still cancel it.
     const inheritedSignal = desktopOperationSignal();
     const callerSignal =
       signal && inheritedSignal
@@ -139,15 +134,6 @@ export class DesktopOperationQueue {
     return result;
   }
 
-  /**
-   * Run an exact-target operation concurrently with other exact targets.
-   *
-   * Calls sharing a key stay ordered. An exclusive `run` waits for every
-   * already-admitted scoped call, while a scoped call waits behind an
-   * exclusive call that was queued first. This is a writer barrier with
-   * per-key readers: focus-sensitive desktop work remains globally exclusive,
-   * but independently addressed semantic mutations can overlap.
-   */
   runScoped<A>(key: string, action: () => Promise<A>, signal?: AbortSignal): Promise<A> {
     if (this.closed) return Promise.reject(new this.errorCtor("Computer manager is closed."));
     if (this.context.getStore()?.active) {
@@ -256,7 +242,6 @@ export class DesktopOperationQueue {
     return admission;
   }
 
-  /** Abort active work and reject queued work; native cleanup is backend-owned. */
   async close(): Promise<void> {
     this.closed = true;
     this.activeController?.abort();

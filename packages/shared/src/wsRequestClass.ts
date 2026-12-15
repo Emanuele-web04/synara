@@ -1,10 +1,3 @@
-// FILE: wsRequestClass.ts
-// Purpose: Per-connection unary RPC classes and their concurrency budgets.
-// Layer: Shared server/web protocol policy
-// Why: The server admits at most this many unary requests per class and
-//      connection and rejects the rest; the web transport queues against the same
-//      budgets so it never sends a request the server would reject.
-
 import { ORCHESTRATION_WS_METHODS, WS_METHODS, WsRpcError } from "@synara/contracts";
 
 export type WsRequestClass = "control" | "standard" | "expensive-read";
@@ -100,7 +93,6 @@ export const WS_REQUEST_CAPACITY_EXCEEDED_CODES = [
   "RPC_REQUEST_CAPACITY_EXCEEDED",
 ] as const;
 
-/** The retryable rejection for a class whose budget is in use. */
 export function makeWsRequestCapacityError(requestClass: WsRequestClass): WsRpcError {
   return new WsRpcError({
     message: `WebSocket ${requestClass} request capacity exceeded.`,

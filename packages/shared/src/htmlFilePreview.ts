@@ -33,8 +33,6 @@ export const STOPPED_METHOD = "synara/notifications/visual-stopped";
 // stop parsing if a runtime cannot enforce that boundary.
 export const DISABLE_WEBRTC_SCRIPT = `try{["RTCPeerConnection","webkitRTCPeerConnection","mozRTCPeerConnection","RTCIceGatherer","RTCIceTransport","RTCDtlsTransport","RTCRtpSender","RTCRtpReceiver","RTCSctpTransport","RTCQuicTransport"].forEach(function(name){Object.defineProperty(window,name,{value:undefined,writable:false,configurable:false});});}catch(error){window.stop();document.documentElement.replaceChildren();post({jsonrpc:"2.0",method:${JSON.stringify(STOPPED_METHOD)}});return;}`;
 
-// Replaces storage that the opaque origin refuses with an in-memory stand-in
-// so ordinary page code keeps working.
 export const MEMORY_STORAGE_SCRIPT = `function memoryStorage(){var items=new Map();return{get length(){return items.size;},key:function(index){var keys=Array.from(items.keys());return index>=0&&index<keys.length?keys[index]:null;},getItem:function(key){key=String(key);return items.has(key)?items.get(key):null;},setItem:function(key,value){items.set(String(key),String(value));},removeItem:function(key){items.delete(String(key));},clear:function(){items.clear();}};}["localStorage","sessionStorage"].forEach(function(name){try{window[name].getItem("");}catch(error){try{Object.defineProperty(window,name,{value:memoryStorage(),configurable:true});}catch(ignored){}}});`;
 
 const HTML_FILE_PREVIEW_BOOTSTRAP_SCRIPT = `(function(){
@@ -47,12 +45,6 @@ document.addEventListener("click",function(event){if(!event.isTrusted||event.def
 
 export const LEADING_DOCTYPE = /^﻿?\s*<!doctype[^>]*>/i;
 
-/**
- * The `srcdoc` for a standalone workspace HTML file preview. The CSP and
- * bootstrap come before every byte of the file so even a page starting with
- * `<script>` runs under the policy, while leaving the file's own styles and
- * color scheme untouched.
- */
 export function buildHtmlFilePreviewDocument(html: string): string {
   return [
     "<!doctype html>",

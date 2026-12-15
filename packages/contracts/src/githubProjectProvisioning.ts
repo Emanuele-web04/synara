@@ -21,7 +21,6 @@ export const GitHubProjectProvisionInput = Schema.Struct({
   directoryName: BoundedDirectoryName,
   commandId: CommandId,
   projectId: ProjectId,
-  /** Destination for a newly registered project; reusing an existing project preserves its Space. */
   newProjectSpaceId: Schema.NullOr(SpaceId),
   defaultModelSelection: ModelSelection,
   createdAt: IsoDateTime,

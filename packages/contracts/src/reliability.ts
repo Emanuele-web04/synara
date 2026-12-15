@@ -99,7 +99,6 @@ export const RELIABILITY_MAX_RECORD_AGE_DAYS = 7;
 export const RELIABILITY_MAX_EVENTS_PER_POST = 50;
 export const RELIABILITY_MAX_BODY_BYTES = 64 * 1024;
 
-/** A short-lived random receipt deduplicates delivery without identifying an installation. */
 export const ReliabilityRecord = Schema.Struct({
   v: Schema.Literal(1),
   id: Schema.String.check(Schema.isUUID(4)),

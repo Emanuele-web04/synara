@@ -1,14 +1,3 @@
-// FILE: localPreviewFiles.ts
-// Purpose: Single source of truth for the /api/local-image route shape consumed by
-//          both the server (HTTP route + filesystem allowlist) and the web client
-//          (URL builder + markdown image/video source detection). The route serves
-//          every allowlisted preview file: images (rendered via <img>), videos
-//          (rendered via a native <video>, streamed with HTTP Range requests) and
-//          PDFs (rendered by the browser's built-in viewer in an <iframe>).
-// Layer: Shared utility (no runtime dependencies)
-// Exports: route path, preview-file extension allowlists, and helper predicates
-//          derived from them.
-
 export const LOCAL_IMAGE_ROUTE_PATH = "/api/local-image" as const;
 
 // Lower-case extensions (with leading dot) that the server is willing to serve and
@@ -33,7 +22,6 @@ const SUPPORTED_LOCAL_IMAGE_EXTENSIONS_SET: ReadonlySet<string> = new Set(
   SUPPORTED_LOCAL_IMAGE_EXTENSIONS,
 );
 
-/** Lower-cased extension (with leading dot) of a path, or null when there is none. */
 export function lowerCaseExtensionOf(filePath: string): string | null {
   const dot = filePath.lastIndexOf(".");
   if (dot < 0) return null;

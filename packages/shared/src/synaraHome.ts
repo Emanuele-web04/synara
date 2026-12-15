@@ -1,15 +1,9 @@
-// FILE: synaraHome.ts
-// Purpose: Resolves the user-level Synara base directory without Effect, so the backend
-// server and the Electron main process agree on one location during early startup.
-// Exports: expandHomePath, resolveSynaraHomeDirectory, SYNARA_HOME_ENV_NAME.
-
 import * as OS from "node:os";
 import * as Path from "node:path";
 
 export const SYNARA_HOME_ENV_NAME = "SYNARA_HOME";
 export const DEFAULT_SYNARA_HOME_DIRECTORY_NAME = ".synara";
 
-/** Expands a leading `~` against the user's home directory; other inputs pass through. */
 export function expandHomePath(input: string, homeDirectory: string = OS.homedir()): string {
   if (input === "~") {
     return homeDirectory;
@@ -29,11 +23,9 @@ export function expandHomePath(input: string, homeDirectory: string = OS.homedir
  */
 export function resolveSynaraHomeDirectory(
   options: {
-    /** Explicit override; falls back to `SYNARA_HOME` from `env`. */
     readonly configuredHome?: string | undefined;
     readonly env?: NodeJS.ProcessEnv;
     readonly homeDirectory?: string;
-    /** Flavor-specific default (`.synara-canary`), used only when nothing is configured. */
     readonly directoryName?: string;
   } = {},
 ): string {

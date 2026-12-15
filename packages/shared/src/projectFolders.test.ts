@@ -1,8 +1,3 @@
-// FILE: projectFolders.test.ts
-// Purpose: Verifies multi-folder project validation, labels, and the provider preamble.
-// Layer: Shared runtime utility tests
-// Depends on: Vitest and projectFolders helpers
-
 import { describe, expect, it } from "vitest";
 import {
   buildProjectFoldersPreamble,

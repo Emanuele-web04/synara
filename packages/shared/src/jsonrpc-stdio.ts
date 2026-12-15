@@ -2,7 +2,6 @@ import type { Writable } from "node:stream";
 
 import { ByteAccumulator } from "./byteAccumulator";
 
-/** Default byte budgets shared by the Codex and native helper transports. */
 export const JSONRPC_STDIO_MAX_FRAME_BYTES = 16 * 1024 * 1024;
 export const JSONRPC_STDIO_MAX_QUEUED_STDIN_BYTES = 32 * 1024 * 1024;
 
@@ -62,12 +61,10 @@ function rethrowLineError(error: JsonRpcStdioTransportError): never {
   throw error;
 }
 
-/** Raw-byte JSONL framing. Retaining bytes until newline keeps split UTF-8 safe. */
 export class JsonRpcStdioFramer {
   private readonly pending = new ByteAccumulator();
   private readonly decoder = new TextDecoder("utf-8", { fatal: true });
   private ended = false;
-  /** Set while the remainder of a dropped line is being skipped to its newline. */
   private skipping = false;
 
   constructor(
@@ -144,7 +141,6 @@ export class JsonRpcStdioFramer {
     }
   }
 
-  /** Discards buffered bytes and permanently closes this framer. */
   close(): void {
     this.discardFrame();
     this.skipping = false;
@@ -168,7 +164,6 @@ export class JsonRpcStdioFramer {
     this.pending.clear();
   }
 
-  /** Returns the overflow error instead of throwing, so the caller can resync. */
   private append(chunk: Buffer): JsonRpcStdioTransportError | undefined {
     if (chunk.length === 0) return undefined;
     const observedBytes = this.pending.byteLength + chunk.length;
@@ -183,7 +178,6 @@ export class JsonRpcStdioFramer {
     return undefined;
   }
 
-  /** The decoded line, or the decode failure. Either way the bytes are consumed. */
   private takeFrame(): string | JsonRpcStdioTransportError {
     let frame = this.pending.take(this.pending.byteLength);
     if (frame.at(-1) === 0x0d) frame = frame.subarray(0, -1);
@@ -206,7 +200,6 @@ type PendingWrite = {
   readonly reject: (error: Error) => void;
 };
 
-/** Serializes JSONL writes, bounds retained frames, and honors stream drain. */
 export class JsonRpcStdioWriter {
   private readonly pending: PendingWrite[] = [];
   private queuedBytes = 0;
@@ -388,7 +381,6 @@ export interface JsonRpcStdioRequestRegistryOptions {
   readonly lifecycle?: JsonRpcStdioLifecycleHooks;
 }
 
-/** Correlates requests with responses and provides process lifecycle hooks. */
 export class JsonRpcStdioRequestRegistry {
   private readonly pending: Map<string, JsonRpcPendingRequest>;
   private readonly requestTimeoutMs: number;
@@ -492,7 +484,6 @@ export class JsonRpcStdioRequestRegistry {
     return request;
   }
 
-  /** Resolve a response. Returns false for an unknown or notification-shaped id. */
   handleResponse(response: JsonRpcResponse): boolean {
     const request = this.takePending(String(response.id));
     if (!request) return false;

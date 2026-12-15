@@ -1,11 +1,3 @@
-// FILE: mates.ts
-// Purpose: Pure SynMate rules shared by the server, the web app and tests: mate templates, the
-//          deterministic project scan that suggests mates, scope path matching, mascot palette
-//          picks, and the economy model a new mate starts on.
-// Layer: Shared runtime utilities (no I/O)
-// Exports: MATE_TEMPLATES, MATE_CREW, suggestMateDrafts, mateScopePathMatches, filesOutsideMateScope,
-//          mascotForIndex, economyModelSlug, sentenceList
-
 import {
   MATE_MASCOT_COLORS,
   MATE_NAME_MAX_LENGTH,
@@ -16,8 +8,6 @@ import {
   type ProjectId,
 } from "@synara/contracts";
 
-// ── Templates ────────────────────────────────────────────────────────
-
 export interface MateTemplate {
   readonly name: string;
   readonly role: string;
@@ -25,7 +15,6 @@ export interface MateTemplate {
   readonly instructions: string;
 }
 
-/** Roles a new mate can start from (ported from HoloBot `apps/desktop/src/mates/templates.ts`). */
 export const MATE_TEMPLATES: readonly MateTemplate[] = [
   {
     name: "Frontend",
@@ -64,10 +53,7 @@ export const MATE_TEMPLATES: readonly MateTemplate[] = [
   },
 ];
 
-/** The coding crew created in one click: the ones that do not exist yet. */
 export const MATE_CREW = ["Frontend", "Backend", "QA"] as const;
-
-// ── Mascots ──────────────────────────────────────────────────────────
 
 const PALETTE_SHAPES: readonly Exclude<MateMascotShape, "synara">[] = [
   "circle",
@@ -81,7 +67,6 @@ const PALETTE_SHAPES: readonly Exclude<MateMascotShape, "synara">[] = [
   "pill",
 ];
 
-/** The n-th mascot of the palette, cycling shapes and colors independently. */
 export function mascotForIndex(index: number): MateMascot {
   const safe = Math.max(0, Math.floor(index));
   return {
@@ -90,15 +75,11 @@ export function mascotForIndex(index: number): MateMascot {
   };
 }
 
-// ── Project scan ─────────────────────────────────────────────────────
-
-/** Most suggestions of one scan. */
 export const MATE_SUGGESTIONS_MAX = 3;
 
 const FRONTEND_FOLDERS = ["web", "frontend", "client", "site", "landing"];
 const BACKEND_FOLDERS = ["api", "server", "backend", "services", "engine"];
 const MOBILE_FOLDERS = ["ios", "android", "mobile"];
-/** Folders never looked into. */
 export const MATE_SCAN_SKIPPED_FOLDERS: ReadonlySet<string> = new Set([
   "node_modules",
   "target",
@@ -111,27 +92,21 @@ export const MATE_SCAN_SKIPPED_FOLDERS: ReadonlySet<string> = new Set([
 export interface MateProjectScanInput {
   readonly projectId: ProjectId;
   readonly projectName: string;
-  /** Names of the project's top-level folders (no hidden folders, no build output). */
   readonly topFolders: readonly string[];
-  /** Names of the folders under `apps/`, when there is one. */
   readonly appsFolders: readonly string[];
   readonly hasGitHubWorkflows: boolean;
-  /** Names of the mates that exist, to avoid duplicates. */
   readonly takenNames: readonly string[];
 }
 
 export interface MateProjectScan {
   readonly drafts: readonly MateDraft[];
-  /** The folders the drafts are about; empty when the draft covers the whole project. */
   readonly found: readonly string[];
-  /** The card's question, for example "api has apps/web and server. Set up mates for them?". */
   readonly message: string;
 }
 
 const cut = (value: string, max: number) =>
   value.length <= max ? value : `${value.slice(0, Math.max(0, max - 1)).trimEnd()}…`;
 
-/** `a`, `a and b`, `a, b and c`; past six items, the first five and `N more`. */
 export function sentenceList(items: readonly string[]): string {
   const shown = items.length > 6 ? [...items.slice(0, 5), `${items.length - 5} more`] : items;
   if (shown.length === 0) return "";
@@ -147,12 +122,6 @@ function freeName(name: string, projectName: string, taken: readonly string[]): 
   return used(longer) ? name : longer;
 }
 
-/**
- * What a project's folders suggest as mates (ported from HoloBot `engine/core/src/mates/suggest.rs`).
- * Deterministic: no model call. Frontend, Backend and Mobile from folder names at the top level
- * or under `apps/`, CI from `.github/workflows`; at most three. A project with none of these gets
- * one mate named after it, for the whole project.
- */
 export function suggestMateDrafts(input: MateProjectScanInput): MateProjectScan {
   const groups: Array<{ name: string; folders: string[] }> = [
     { name: "Frontend", folders: [] },
@@ -222,11 +191,8 @@ export function suggestMateDrafts(input: MateProjectScanInput): MateProjectScan 
   };
 }
 
-// ── Scope paths ──────────────────────────────────────────────────────
-
 const globCache = new Map<string, RegExp>();
 
-/** Compiles a repository-relative glob: `**` crosses folders, `*` and `?` stay in one. */
 function compileGlob(glob: string): RegExp {
   const cached = globCache.get(glob);
   if (cached) return cached;
@@ -253,15 +219,12 @@ function compileGlob(glob: string): RegExp {
   return compiled;
 }
 
-/** True when `path` (repository-relative, `/`-separated) is inside any of `globs`. */
 export function mateScopePathMatches(path: string, globs: readonly string[]): boolean {
   if (globs.length === 0) return true;
   const normalized = path.replace(/\\/g, "/").replace(/^\.\//, "");
   return globs.some((glob) => {
-    // "./apps/web" names the same folder as "apps/web".
     const trimmed = glob.trim().replace(/^\.\//, "");
     if (!trimmed) return false;
-    // A bare folder ("apps/web") covers everything inside it.
     if (!/[*?]/.test(trimmed)) {
       const folder = trimmed.replace(/\/+$/, "");
       return normalized === folder || normalized.startsWith(`${folder}/`);
@@ -270,7 +233,6 @@ export function mateScopePathMatches(path: string, globs: readonly string[]): bo
   });
 }
 
-/** The changed files a task touched outside its mate's path scope (empty scope: none). */
 export function filesOutsideMateScope(
   files: readonly string[],
   globs: readonly string[],
@@ -278,8 +240,6 @@ export function filesOutsideMateScope(
   if (globs.length === 0) return [];
   return files.filter((file) => !mateScopePathMatches(file, globs));
 }
-
-// ── Engines ──────────────────────────────────────────────────────────
 
 /**
  * The model a new mate starts on: its provider's economy model when the provider has one in

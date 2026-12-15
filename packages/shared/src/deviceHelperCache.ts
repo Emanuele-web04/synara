@@ -15,7 +15,6 @@
  * @module deviceHelperCache
  */
 
-/** `~/Library/Caches/synara/device-helper` — callers pass their own home dir. */
 export const DEVICE_HELPER_CACHE_SEGMENTS = [
   "Library",
   "Caches",
@@ -25,7 +24,6 @@ export const DEVICE_HELPER_CACHE_SEGMENTS = [
 
 export const DEVICE_HELPER_BINARY_NAME = "synara-device-helper";
 
-/** Physical helper source directory passed from packaged desktop to its backend child. */
 export const DEVICE_HELPER_SOURCE_DIR_ENV = "SYNARA_DEVICE_HELPER_SOURCE_DIR";
 
 /**
@@ -74,8 +72,6 @@ export function deviceHelperSourceRevision(files: readonly DeviceHelperSourceFil
     .map((file) => `${file.name}\0${file.contents}`)
     .join("\0");
 
-  // FNV-1a, 32-bit: no crypto import in a package shared with the browser, and
-  // collisions only cost a missed rebuild between two specific source trees.
   let hash = 0x811c9dc5;
   for (let i = 0; i < canonical.length; i += 1) {
     hash ^= canonical.charCodeAt(i);
@@ -113,7 +109,6 @@ export async function readDeviceHelperSourceRevision(
       contents: await io.readFile(io.join(sourcesDir, name)).catch(() => ""),
     })),
   );
-  // build.sh drives the compile, so a change to it changes the binary too.
   const script = await io.readFile(io.join(helperSourceDir, "build.sh")).catch(() => "");
   return deviceHelperSourceRevision([...files, { name: "build.sh", contents: script }]);
 }

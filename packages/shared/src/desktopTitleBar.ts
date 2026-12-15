@@ -1,12 +1,3 @@
-// FILE: desktopTitleBar.ts
-// Purpose: Resolve whether Electron should use a frameless custom title bar on
-//          Windows/Linux. Shared by the desktop main process and the web renderer.
-// Layer: Shared runtime utilities (no deps; safe to import from main + renderer)
-
-/**
- * Custom (frameless) title bars are supported on Windows and Linux. macOS keeps
- * native traffic lights via `titleBarStyle: "hiddenInset"` and is not toggled.
- */
 export function supportsCustomTitleBar(platform: string): boolean {
   return platform === "win32" || platform === "linux";
 }

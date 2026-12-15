@@ -2,13 +2,9 @@ import { Schema } from "effect";
 
 import { IsoDateTime, TrimmedNonEmptyString } from "./baseSchemas";
 
-// Connectors: remote and local MCP servers approved in Settings or chat.
-// Synara owns credentials, process configuration, and provider-session proxies.
-
 export const McpConnectorId = TrimmedNonEmptyString;
 export type McpConnectorId = typeof McpConnectorId.Type;
 
-/** "oauth" servers carry Synara-held tokens; "none" servers answer anonymously. */
 export const McpConnectorAuthKind = Schema.Literals(["oauth", "none"]);
 export type McpConnectorAuthKind = typeof McpConnectorAuthKind.Type;
 
@@ -18,10 +14,8 @@ export type McpConnectorStatus = typeof McpConnectorStatus.Type;
 
 const McpConnectorFields = {
   connectorId: McpConnectorId,
-  /** Catalog key, or null for a custom URL. */
   presetId: Schema.NullOr(TrimmedNonEmptyString),
   name: TrimmedNonEmptyString,
-  /** MCP server name provider sessions see, e.g. `supabase_connector`. */
   serverName: TrimmedNonEmptyString,
   authKind: McpConnectorAuthKind,
   /** Non-secret setup hint so reconnect can display the current redirect URL. */
@@ -98,19 +92,11 @@ export const McpConnectorConnectInput = Schema.Union([
 ]);
 export type McpConnectorConnectInput = typeof McpConnectorConnectInput.Type;
 
-/**
- * Signs in again to a saved remote connector, the way Settings does: a catalog
- * connector by its preset, any other by the URL this computer saved for it.
- */
 export const McpConnectorReconnectInput = Schema.Struct({
   connectorId: McpConnectorId,
 }).annotate({ parseOptions: { onExcessProperty: "error" } });
 export type McpConnectorReconnectInput = typeof McpConnectorReconnectInput.Type;
 
-/**
- * What `server.connectMcpConnector` takes. A paired device reconnects by id,
- * since it sees each connector's URL cut to its origin.
- */
 export const McpConnectorConnectRequest = Schema.Union([
   McpConnectorConnectInput,
   McpConnectorReconnectInput,
@@ -126,11 +112,6 @@ export const McpConnectorSetup = Schema.Struct({
 });
 export type McpConnectorSetup = typeof McpConnectorSetup.Type;
 
-/**
- * `authorizationUrl` is set when the user must sign in: open it in the
- * browser; the connector appears in the list once the callback completes.
- * `connector` is set when the server needed no sign-in and is connected.
- */
 export const McpConnectorConnectResult = Schema.Struct({
   authorizationUrl: Schema.NullOr(TrimmedNonEmptyString),
   connector: Schema.NullOr(McpConnector),
@@ -147,10 +128,6 @@ export const McpConnectorDisconnectResult = Schema.Struct({
 });
 export type McpConnectorDisconnectResult = typeof McpConnectorDisconnectResult.Type;
 
-/**
- * Pending proposals are inert until someone resolves them: the owner UI, or a
- * paired device for every proposal except accepting a stdio connector.
- */
 export const McpConnectorProposal = Schema.Struct({
   proposalId: TrimmedNonEmptyString,
   threadId: TrimmedNonEmptyString,
@@ -173,14 +150,9 @@ export const McpConnectorResolveProposalResult = Schema.Struct({
 });
 export type McpConnectorResolveProposalResult = typeof McpConnectorResolveProposalResult.Type;
 
-/** A paired device tried to approve a connector that runs a command on this computer. */
 export const MCP_CONNECTOR_OWNER_APPROVAL_REQUIRED_ERROR_CODE =
   "mcp-connector-owner-approval-required";
 
-/**
- * A proposal as a paired device may see it: enough for an approval card, never
- * a URL path, query, process command, arguments, environment keys or source.
- */
 export const McpConnectorPairedProposal = Schema.Struct({
   proposalId: TrimmedNonEmptyString,
   threadId: TrimmedNonEmptyString,
@@ -189,7 +161,6 @@ export const McpConnectorPairedProposal = Schema.Struct({
   name: TrimmedNonEmptyString,
   presetId: Schema.NullOr(TrimmedNonEmptyString),
   transport: Schema.Literals(["remote-http", "local-http", "stdio"]),
-  /** URL origin of an HTTP connector; null for stdio. */
   origin: Schema.NullOr(TrimmedNonEmptyString),
   authKind: McpConnectorAuthKind,
   /** False only for adding a stdio connector, which the owner approves on this computer. */
@@ -202,10 +173,6 @@ export const McpConnectorGetProposalInput = Schema.Struct({
 });
 export type McpConnectorGetProposalInput = typeof McpConnectorGetProposalInput.Type;
 
-/**
- * The OAuth redirect a paired device caught on its own loopback, relayed to the
- * same single-use `state` check the browser callback uses.
- */
 export const McpConnectorCompleteAuthorizationInput = Schema.Struct({
   state: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(512)),
   code: Schema.optional(Schema.String.check(Schema.isMaxLength(4096))),

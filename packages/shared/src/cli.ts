@@ -13,7 +13,6 @@ export interface BooleanFlagInput {
   readonly negative: boolean | undefined;
 }
 
-/** Preserves missing values while still rejecting malformed boolean text. */
 export const optionalBooleanEnvironmentConfig = (
   name: string,
 ): Config.Config<boolean | undefined> => Config.schema(Schema.optional(Config.Boolean), name);

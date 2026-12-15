@@ -260,11 +260,9 @@ describe("session helpers", () => {
     expect(
       threadHasInFlightTurn({ ...idle, session: { status: "ready", activeTurnId: "turn-1" } }),
     ).toBe(true);
-    // An errored session keeps its failed turn id for attribution only.
     expect(
       threadHasInFlightTurn({ ...idle, session: { status: "error", activeTurnId: "turn-1" } }),
     ).toBe(false);
-    // The web's display phase defers to the orchestration status it carries.
     expect(
       threadHasInFlightTurn({
         ...idle,

@@ -55,7 +55,6 @@ const integer = (value: unknown, min: number, max: number): number | undefined =
     ? value
     : undefined;
 
-/** Read the diagnostics envelope of a driver's structuredContent. */
 export function parseCuaActionDiagnostics(value: unknown): CuaActionDiagnostics | undefined {
   const source = record(record(value)?.diagnostics);
   if (!source) return undefined;

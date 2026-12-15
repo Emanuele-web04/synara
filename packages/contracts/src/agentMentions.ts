@@ -1,9 +1,3 @@
-/**
- * Agent Mentions - @alias(task) syntax for subagent delegation.
- *
- * Provides provider-aware alias metadata used by the composer UI and provider runtimes.
- */
-
 import type { ProviderKind } from "./orchestration";
 import type { ModelSlug } from "./model";
 
@@ -248,10 +242,6 @@ function mapAgentEntries(input: Record<string, AgentAliasDefinition>): ResolvedA
     .toSorted((a, b) => a.alias.localeCompare(b.alias));
 }
 
-/**
- * Get all available agent aliases for a provider. When no provider is passed,
- * returns the global union for parsing and validation helpers.
- */
 export function getAgentMentionAliases(provider?: ProviderKind): ResolvedAgentAlias[] {
   if (provider) {
     return mapAgentEntries(AGENT_MENTION_ALIASES_BY_PROVIDER[provider]);
@@ -262,9 +252,6 @@ export function getAgentMentionAliases(provider?: ProviderKind): ResolvedAgentAl
   );
 }
 
-/**
- * Get the preferred aliases shown in autocomplete for a provider.
- */
 export function getAgentMentionAutocompleteAliases(provider: ProviderKind): ResolvedAgentAlias[] {
   return AGENT_MENTION_AUTOCOMPLETE_ALIASES_BY_PROVIDER[provider].map((alias) => {
     const definition = AGENT_MENTION_ALIASES_BY_PROVIDER[provider][alias];
@@ -276,9 +263,6 @@ export function getAgentMentionAutocompleteAliases(provider: ProviderKind): Reso
   });
 }
 
-/**
- * Resolve an agent alias. When a provider is passed, only provider-specific aliases are considered.
- */
 export function resolveAgentAlias(
   alias: string,
   provider?: ProviderKind,

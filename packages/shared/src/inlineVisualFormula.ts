@@ -1,10 +1,3 @@
-// FILE: inlineVisualFormula.ts
-// Purpose: Parses and evaluates the arithmetic formulas of an inline visual calculator
-//          block. Agent text, so no eval: a small recursive-descent parser over numbers,
-//          input ids, + - * / % ^, parentheses, and a fixed set of functions.
-// Layer: Shared runtime utility (gateway validation, web rendering)
-// Exports: compileInlineVisualFormula, InlineVisualFormula
-
 type Node =
   | { readonly kind: "number"; readonly value: number }
   | { readonly kind: "variable"; readonly name: string }
@@ -40,7 +33,6 @@ type FunctionName = keyof typeof FUNCTIONS;
 const isFunctionName = (name: string): name is FunctionName => Object.hasOwn(FUNCTIONS, name);
 
 export interface InlineVisualFormula {
-  /** NaN when the result is not a finite number (division by zero, sqrt of a negative). */
   readonly evaluate: (values: Readonly<Record<string, number>>) => number;
 }
 

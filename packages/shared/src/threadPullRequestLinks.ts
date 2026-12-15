@@ -1,9 +1,3 @@
-// FILE: threadPullRequestLinks.ts
-// Purpose: Pure rules for the pull requests linked to a thread: identity, provenance precedence,
-//          tombstones, and which link is the thread's current PR (`lastKnownPr`).
-// Layer: Shared domain logic (server decider/projections, web rendering)
-// Exports: link/unlink/sync transforms, current-PR resolution, legacy replay helpers
-
 import type {
   OrchestrationThreadPullRequest,
   OrchestrationThreadPullRequestExplicitLinkSource,
@@ -15,7 +9,6 @@ import { normalizeGitHubPullRequestUrl } from "./githubRepository";
 
 type PullRequestLinks = ReadonlyArray<OrchestrationThreadPullRequestLink>;
 
-/** Bounds the stored list; tombstones are dropped first, then the oldest settled links. */
 export const THREAD_PULL_REQUEST_LINK_LIMIT = 50;
 
 const EXPLICIT_LINK_SOURCES: ReadonlySet<OrchestrationThreadPullRequestLinkSource> = new Set([
@@ -25,7 +18,6 @@ const EXPLICIT_LINK_SOURCES: ReadonlySet<OrchestrationThreadPullRequestLinkSourc
   "checkout",
 ]);
 
-/** Canonical PR identity (host/owner/repo/number), stable across URL casing and suffixes. */
 export function pullRequestLinkKey(url: string): string {
   return (
     normalizeGitHubPullRequestUrl(url) ??
@@ -61,7 +53,6 @@ export function findPullRequestLink(
   return (links ?? []).find((link) => pullRequestLinkKey(link.pullRequest.url) === key) ?? null;
 }
 
-/** Git status can keep reporting an unlinked PR while its branch is still checked out. */
 export function isPullRequestDismissed(
   links: PullRequestLinks | null | undefined,
   url: string,
@@ -74,7 +65,6 @@ function linkedAtMs(link: OrchestrationThreadPullRequestLink): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
-/** Display order for a thread's linked PRs: open ones first, then the most recently linked. */
 export function compareLinkedPullRequests(
   left: OrchestrationThreadPullRequestLink,
   right: OrchestrationThreadPullRequestLink,
@@ -125,7 +115,6 @@ export function resolveBranchManagedPullRequest(
   );
 }
 
-/** The pre-link single `lastKnownPr` slot expressed as links (used by replay and backfill). */
 export function legacyPullRequestLinks(
   pullRequest: OrchestrationThreadPullRequest | null | undefined,
   linkedAt: string,
@@ -133,11 +122,6 @@ export function legacyPullRequestLinks(
   return pullRequest ? [{ pullRequest, source: "legacy", linkedAt }] : [];
 }
 
-/**
- * Link list carried by a `thread.created` / `thread.meta-updated` payload. Events written before
- * links existed only carry `lastKnownPr`, which then replaced the thread's single PR slot.
- * Returns `undefined` when the event does not touch PRs.
- */
 export function pullRequestLinksFromEventPayload(
   payload: {
     readonly pullRequests?: PullRequestLinks | undefined;
@@ -157,7 +141,6 @@ function capPullRequestLinks(
 ): OrchestrationThreadPullRequestLink[] {
   if (links.length <= THREAD_PULL_REQUEST_LINK_LIMIT) return links;
   const current = resolveCurrentPullRequestLink(links);
-  // Removal order: tombstones, then settled links, then open links; oldest first within each.
   const removalRank = (link: OrchestrationThreadPullRequestLink) =>
     !isPullRequestLinkVisible(link) ? 0 : link.pullRequest.state !== "open" ? 1 : 2;
   const removable = links
@@ -183,10 +166,6 @@ function indexOfPullRequestLink(links: PullRequestLinks, url: string): number {
   return links.findIndex((link) => pullRequestLinkKey(link.pullRequest.url) === key);
 }
 
-/**
- * Adds an explicit link, or refreshes the stored state of an existing one. An explicit source
- * upgrades a branch-managed link (keeping its original `linkedAt`) and revives a tombstone.
- */
 export function linkPullRequest(
   links: PullRequestLinks | null | undefined,
   input: {
@@ -212,7 +191,6 @@ export function linkPullRequest(
   });
 }
 
-/** Tombstones a visible link. Returns `null` when the PR is not currently linked. */
 export function unlinkPullRequest(
   links: PullRequestLinks | null | undefined,
   url: string,

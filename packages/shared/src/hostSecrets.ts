@@ -1,15 +1,3 @@
-// FILE: hostSecrets.ts
-// Purpose: The client-side cryptographic core of Host Secrets sync (ADR 0004,
-// ADR 0015). Per-host configuration — SSH destination, launcher config,
-// host-key verification policy — syncs across the owner's devices through the
-// account service, which stores opaque bytes and can never read them.
-//
-// Everything here runs on WebCrypto through `globalThis.crypto.subtle` and
-// nothing else. The same code has to execute in a browser tab, an Electron
-// renderer, and Node/bun under vitest; reaching for `node:crypto` would fork
-// the implementation and, worse, let the two forks disagree about a byte
-// layout that ciphertext already in the database depends on.
-
 import { DEVICE_USER_CODE_ALPHABET } from "@synara/contracts";
 
 /**
@@ -23,7 +11,6 @@ export const HOST_SECRET_INITIAL_VERSION = 1;
 /** AES-GCM's standard IV width. Fresh random bytes per write, never a counter. */
 export const HOST_SECRET_IV_BYTES = 12;
 
-/** Bits of the SHA-256 pairing transcript a user is asked to compare. */
 export const PAIRING_VERIFICATION_CODE_LENGTH = 6;
 
 const SYNC_KEY_BITS = 256;
@@ -42,14 +29,6 @@ const PAIRING_CODE_DOMAIN = "synara.hostSecrets.pairing.code.v1";
 const TEXT_ENCODER = new TextEncoder();
 const TEXT_DECODER = new TextDecoder();
 
-/**
- * Why every failure funnels through one class with a coarse `reason`: an
- * attacker who can feed this module candidate envelopes must learn nothing
- * from the error beyond "it did not open". Wrong host, wrong owner, wrong
- * version, flipped byte, and wrong key are all `open-failed` with the same
- * message — distinguishing them would turn a rejection into an oracle for
- * which field was wrong.
- */
 export class HostSecretsError extends Error {
   readonly reason: "invalid-input" | "open-failed" | "unwrap-failed";
 
@@ -68,11 +47,8 @@ export class HostSecretsError extends Error {
  * layer.
  */
 export interface HostSecretEnvelope {
-  /** base64url, AES-GCM output with its 16-byte tag appended. */
   readonly ciphertext: string;
-  /** base64url, exactly {@link HOST_SECRET_IV_BYTES} random bytes. */
   readonly iv: string;
-  /** Monotonic per host; also bound into the AEAD's additional data. */
   readonly version: number;
 }
 
@@ -96,7 +72,6 @@ export interface PairingPublicJwk {
   readonly y: string;
 }
 
-/** The ephemeral receiving keypair a device generates when it starts pairing. */
 export interface PairingKeyPair {
   /** Non-extractable: it only ever needs to derive, never to be copied out. */
   readonly privateKey: CryptoKey;
@@ -110,27 +85,16 @@ export interface PairingKeyPair {
  * leave the two devices.
  */
 export interface WrappedSyncKey {
-  /** The sender's single-use ECDH public key; half of the KDF transcript. */
   readonly ephemeralPublicJwk: PairingPublicJwk;
-  /** Echoed back so the recipient can rebuild the exact transcript. */
   readonly recipientPublicJwk: PairingPublicJwk;
-  /** base64url AES-KW output over the 32-byte Sync Key. */
   readonly wrapped: string;
 }
 
-/**
- * Bytes backed by a plain `ArrayBuffer`, which is what every `BufferSource`
- * parameter in WebCrypto requires. A bare `Uint8Array` may sit on a
- * `SharedArrayBuffer`, and `subtle` will not touch one — so the narrowing lives
- * in these signatures rather than in a cast at each of the dozen call sites.
- */
 type Bytes = Uint8Array<ArrayBuffer>;
 
 function subtle(): SubtleCrypto {
   const webcrypto = globalThis.crypto;
   if (webcrypto?.subtle === undefined) {
-    // Reachable in practice: a renderer loaded over plain http is not a secure
-    // context and has no `subtle`. Say so, rather than dying on a property read.
     throw new HostSecretsError(
       "invalid-input",
       "WebCrypto is unavailable — Host Secrets require a secure context (https, file, or app scheme).",
@@ -143,7 +107,6 @@ function randomBytes(length: number): Bytes {
   return globalThis.crypto.getRandomValues(new Uint8Array(length));
 }
 
-/** Encodes to a fresh `ArrayBuffer`-backed view; see {@link Bytes}. */
 function utf8(text: string): Bytes {
   return TEXT_ENCODER.encode(text) as Bytes;
 }
@@ -162,12 +125,6 @@ export function encodeBase64Url(bytes: Uint8Array): string {
   return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 }
 
-/**
- * Strict inverse of {@link encodeBase64Url}. Rejects non-alphabet characters
- * and impossible lengths instead of leaning on `atob`, which quietly accepts
- * some malformed inputs — a decoder that guesses would let two devices
- * disagree about the bytes behind the same string.
- */
 export function decodeBase64Url(text: string): Bytes {
   if (!/^[A-Za-z0-9_-]*$/.test(text)) {
     throw new HostSecretsError("invalid-input", "Value is not base64url");
@@ -249,9 +206,6 @@ export async function sealHostSecret(input: {
   const version = requireVersion(input.version);
 
   const plaintext = utf8(JSON.stringify(input.secret));
-  // Fresh per write. AES-GCM catastrophically loses confidentiality if an IV
-  // repeats under one key, and the same host config is rewritten often enough
-  // (and identically enough) that a derived or counter IV would be a real risk.
   const iv = randomBytes(HOST_SECRET_IV_BYTES);
 
   const ciphertext = await subtle().encrypt(
@@ -321,29 +275,16 @@ export async function openHostSecret(input: {
       ciphertext,
     );
   } catch {
-    // Uniform message: see HostSecretsError. Also swallows the underlying
-    // DOMException so no call site starts branching on `OperationError`.
     throw new HostSecretsError("open-failed", "Host secret could not be decrypted");
   }
 
   try {
     return JSON.parse(TEXT_DECODER.decode(plaintext));
   } catch {
-    // Authenticated but unparseable means our own writer produced it wrong (or
-    // a future format). Not an attack — but not openable either.
     throw new HostSecretsError("open-failed", "Host secret payload is not valid JSON");
   }
 }
 
-/**
- * Normalizes a public JWK to the exact bytes both devices must agree on.
- *
- * Re-encoding through a decode is not busywork: base64url coordinates can
- * differ in padding, and a 3-character group's trailing bits are ignored on
- * decode, so two byte-identical keys can arrive as two different strings. Left
- * as-is, that produces a verification-code mismatch (users learn to ignore the
- * check) or a KDF transcript mismatch (pairing fails for no visible reason).
- */
 function canonicalPairingJwk(jwk: PairingPublicJwk, field: string): string {
   if (jwk === null || typeof jwk !== "object") {
     throw new HostSecretsError("invalid-input", `${field} must be a public JWK`);
@@ -368,9 +309,6 @@ function toPairingPublicJwk(jwk: {
   if (jwk.kty !== "EC" || jwk.crv !== "P-256" || jwk.x === undefined || jwk.y === undefined) {
     throw new HostSecretsError("invalid-input", "Generated pairing key is not EC P-256");
   }
-  // Drop `ext`, `key_ops`, and anything else the platform attached: only the
-  // curve point is part of the transcript, and extra fields would vary by
-  // engine.
   return { kty: "EC", crv: "P-256", x: jwk.x, y: jwk.y };
 }
 
@@ -381,8 +319,6 @@ async function importPairingPublicKey(jwk: PairingPublicJwk, field: string): Pro
     { kty: "EC", crv: "P-256", x: jwk.x, y: jwk.y },
     { name: "ECDH", namedCurve: "P-256" },
     false,
-    // A public ECDH key carries no usages of its own; it is an argument to the
-    // private key's derivation.
     [],
   );
 }
@@ -567,14 +503,11 @@ export async function pairingVerificationCode(input: {
 }): Promise<string> {
   const sender = canonicalPairingJwk(input.senderPublicJwk, "senderPublicJwk");
   const recipient = canonicalPairingJwk(input.recipientPublicJwk, "recipientPublicJwk");
-  // Default sort compares UTF-16 code units, which is engine-independent here
-  // (both operands are ASCII base64url).
   const ordered = [sender, recipient].toSorted();
 
   const digest = new Uint8Array(
     await subtle().digest("SHA-256", utf8(JSON.stringify([PAIRING_CODE_DOMAIN, ...ordered]))),
   );
-  // Top 30 bits of the digest, unsigned: 6 characters x 5 bits.
   let remaining = new DataView(digest.buffer, digest.byteOffset, 4).getUint32(0) >>> 2;
 
   const characters: string[] = [];
@@ -628,16 +561,11 @@ export async function rotateHostSecrets(input: {
     requireIdentifier(entry.ownerUserId, "ownerUserId");
     requireVersion(entry.envelope.version);
     if (seen.has(hostId)) {
-      // Two rows for one host would make the upload's compare-and-swap
-      // order-dependent, and the loser silently disappears.
       throw new HostSecretsError("invalid-input", `Duplicate hostId in rotation: ${hostId}`);
     }
     seen.add(hostId);
   }
 
-  // Rotating onto the same key is a no-op that looks like a successful
-  // rotation, which is the one failure mode that matters here: the whole point
-  // is that the removed device's copy of the key stops working.
   const oldBytes = await exportSyncKeyBytes(input.oldSyncKey, "oldSyncKey");
   const newBytes = await exportSyncKeyBytes(input.newSyncKey, "newSyncKey");
   if (bytesEqual(oldBytes, newBytes)) {

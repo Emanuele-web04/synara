@@ -1,8 +1,3 @@
-// FILE: releaseDownloads.ts
-// Purpose: Maps a GitHub release's assets to the per-platform installer URLs used
-//          by the marketing download page and its release snapshot.
-// Layer: Pure shared module (no React, no server-only imports)
-
 export interface ReleaseAsset {
   readonly name?: string;
   readonly browser_download_url?: string;
@@ -15,9 +10,7 @@ export interface GitHubReleaseAssets {
 }
 
 export interface ReleaseDownloads {
-  /** Tag for the latest release (for example "v1.5.1"), or null when unknown. */
   readonly version: string | null;
-  /** Release page; used as the per-asset fallback target. */
   readonly releasesUrl: string;
   readonly mac: { readonly arm64: string; readonly x64: string };
   readonly windows: string;
@@ -48,7 +41,6 @@ export function isInstallerAssetName(name: string): boolean {
   return RELEASE_ASSET_PATTERN_LIST.some((pattern) => pattern.test(name));
 }
 
-/** Download targets are rendered as hrefs, so only absolute HTTPS URLs pass. */
 function isSafeDownloadUrl(value: string | undefined): value is string {
   if (!value) return false;
   try {
@@ -137,7 +129,6 @@ export function mapReleaseAssets(
 ): ReleaseDownloads {
   const assets = release.assets ?? [];
   const releasesUrl = isSafeDownloadUrl(release.html_url) ? release.html_url : fallbackUrl;
-  // First asset whose name matches wins; the release page is the fallback.
   const urlFor = (pattern: RegExp): string => {
     const match = assets.find(
       (asset) =>

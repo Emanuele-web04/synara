@@ -12,8 +12,6 @@ import { deepMerge, type DeepPartial } from "./Struct";
 import { defaultInstanceIdForProvider, deriveProviderInstances } from "./providerInstances";
 
 function defaultModelForProvider(provider: ProviderKind): string | undefined {
-  // OMP resolves its model through role config, so a provider switch keeps the
-  // current model rather than inventing a default.
   if (provider === "omp") return undefined;
   return provider === "pi" ? "openai/gpt-5.5" : DEFAULT_MODEL_BY_PROVIDER[provider];
 }
@@ -38,8 +36,6 @@ export function applyServerSettingsPatch(
       ? { ...merged, providerInstances: patch.providerInstances }
       : merged;
   const newThreadSelections = patch.newThreadDefaults?.modelSelectionByProvider;
-  // A deep merge would keep options the client just cleared (fast mode off, an
-  // effort reset), so each patched provider's selection replaces the stored one.
   const next: ServerSettings =
     newThreadSelections !== undefined
       ? {
@@ -91,11 +87,6 @@ export function applyServerSettingsPatch(
   };
 }
 
-/**
- * Whether a change touched more than the shared new-chat defaults. Those change
- * with every composer pick on any client and matter only to clients, so work
- * that follows settings (provider probes, refetches) can skip them.
- */
 export function settingsChangedBeyondNewThreadDefaults<
   Settings extends { readonly newThreadDefaults: unknown },
 >(previous: Settings, next: Settings): boolean {

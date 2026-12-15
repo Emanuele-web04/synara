@@ -3,8 +3,6 @@ import { TrimmedNonEmptyString } from "./baseSchemas";
 
 export const FILESYSTEM_PATH_MAX_LENGTH = 512;
 
-// Directory names may legally start or end with whitespace ("Photos "). A trimming
-// schema rejects them when encoding a listing or using a listed folder as cwd.
 const FilesystemPathString = Schema.String.check(Schema.isNonEmpty());
 
 export const FilesystemBrowseInput = Schema.Struct({

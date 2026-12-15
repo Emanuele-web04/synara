@@ -1,6 +1,3 @@
-// FILE: appSnapShortcut.ts
-// Purpose: Normalize AppSnap's portable two-key shortcut model for desktop and web clients.
-
 import type {
   DesktopAppSnapKeyChord,
   DesktopAppSnapShortcut,
@@ -73,8 +70,6 @@ const ELECTRON_KEY_NAMES: Readonly<Record<string, string>> = {
   ArrowRight: "Right",
 };
 
-// Chords Electron's globalShortcut probe reports as free even though reserving
-// them would hijack typing or a universal action in every foreground app.
 const SYSTEM_CONTROL_CHORD_ACTIONS: Readonly<Record<string, string>> = {
   KeyC: "interrupts the running program",
   KeyD: "ends input",

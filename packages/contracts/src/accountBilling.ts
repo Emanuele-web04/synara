@@ -1,7 +1,6 @@
 import { Schema } from "effect";
 import { OtpAuthenticateRequest } from "./account";
 
-/** Admission failures for subscriptions to host features that require Alto. */
 export const ALTO_ACCESS_ERROR_CODES = {
   "subscription-required": "SUBSCRIPTION_REQUIRED",
   "sign-in-required": "SIGN_IN_REQUIRED",
@@ -9,7 +8,6 @@ export const ALTO_ACCESS_ERROR_CODES = {
   "billing-unavailable": "BILLING_UNAVAILABLE",
 } as const;
 
-/** Billing is separate from account ownership and device authorization. */
 export const AccountBillingEnvironment = Schema.Literals(["sandbox", "production"]);
 export type AccountBillingEnvironment = typeof AccountBillingEnvironment.Type;
 export const AccountBillingInterval = Schema.Literals(["month", "year"]);

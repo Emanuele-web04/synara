@@ -19,10 +19,6 @@ export class ByteAccumulator {
     return this.length;
   }
 
-  /**
-   * Appends a copy of `chunk`. Callers may hand over views into buffers they
-   * keep writing to, and the bytes have to survive until the record completes.
-   */
   append(chunk: Uint8Array): void {
     if (chunk.byteLength === 0) return;
     this.appendOwned(Buffer.from(chunk));
@@ -38,7 +34,6 @@ export class ByteAccumulator {
     this.length += chunk.byteLength;
   }
 
-  /** A little-endian u32 read in place, without joining the pending chunks. */
   readUInt32LE(offset: number): number {
     if (offset < 0 || offset + 4 > this.length) {
       throw new RangeError("Byte accumulator u32 read is out of range");
@@ -71,7 +66,6 @@ export class ByteAccumulator {
     return taken;
   }
 
-  /** Removes the first `byteLength` bytes without joining them. */
   skip(byteLength: number): void {
     this.checkRange(byteLength);
     let remaining = byteLength;

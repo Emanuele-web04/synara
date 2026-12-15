@@ -1,7 +1,3 @@
-// FILE: codexStderr.ts
-// Purpose: Classify Codex text/JSON diagnostics consistently at ingestion and historical rendering.
-// Layer: Shared runtime utility; no logging or process ownership.
-
 import { MCP_CONNECTOR_SERVER_NAME_SUFFIX, SYNARA_MCP_SERVER_NAME } from "./mcpConnectors";
 import { stripTerminalControlSequences } from "./text";
 
@@ -24,7 +20,6 @@ export function isIgnorableCodexProcessLine(line: string): boolean {
   return !line || /^(?:\^C)?Token usage:/i.test(line);
 }
 
-// This startup notice describes opt-in configuration, not a failure of the task.
 export function isCodexUnstableFeaturesWarning(message: string): boolean {
   return (
     message.trimStart().startsWith("Under-development features enabled:") &&
@@ -76,7 +71,6 @@ export function readCodexMcpSubscriptionError(message: string): string | undefin
   }
 }
 
-// Require a complete log envelope; arbitrary JSON and malformed output remain visible.
 function readLog(line: string): { level: string; target: string; message: string } | undefined {
   const match = LOG_LINE.exec(line);
   if (match) return { level: match[2]!, target: match[3]!, message: match[4]! };
@@ -99,7 +93,6 @@ function readLog(line: string): { level: string; target: string; message: string
 
 export function normalizeCodexUserVisibleErrorMessage(rawMessage: string): string {
   const line = normalizeCodexProcessLine(rawMessage);
-  // Extract complete JSON log messages; preserve unrecognized output for inspection.
   const message = line.startsWith("{") ? (readLog(line)?.message ?? line) : line;
   const duplicate = /failed to parse function arguments: duplicate field `([^`]+)`/i.exec(message);
   return duplicate

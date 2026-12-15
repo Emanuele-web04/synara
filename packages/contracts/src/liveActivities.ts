@@ -6,7 +6,6 @@ const PushWatchId = Schema.String.check(Schema.isUUID(4));
 const DeviceJkt = boundedTrimmedNonEmptyString(100);
 const DisplayId = boundedTrimmedNonEmptyString(500);
 
-// Uncompressed X9.63 P-256 public key, encoded as unpadded base64url.
 const CompletionPreviewKey = Schema.String.check(Schema.isPattern(/^B[A-Za-z0-9_-]{86}$/));
 export const CompletionPreviewRecipient = Schema.Struct({
   key: CompletionPreviewKey,
@@ -91,7 +90,6 @@ export const LiveActivityHostSnapshot = Schema.Struct({
       usageLimitResetAt: Schema.optional(
         Schema.Number.check(Schema.isFinite(), Schema.isGreaterThanOrEqualTo(0)),
       ),
-      // The original subscription remains exact; this is its recorded recovery descendant only.
       effectiveTurnId: Schema.optional(Id),
     }),
   ).check(Schema.isMaxLength(256)),
@@ -101,8 +99,6 @@ export const LiveActivityHostSnapshot = Schema.Struct({
 });
 export type LiveActivityHostSnapshot = typeof LiveActivityHostSnapshot.Type;
 
-// Ordinary alert tokens are distinct from ActivityKit tokens. A subscription
-// owns one exact turn and survives phone suspension until delivery or expiry.
 export const RegisterTurnNotification = Schema.Struct({
   notificationId: PushWatchId,
   deviceJkt: DeviceJkt,

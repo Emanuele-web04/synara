@@ -1,6 +1,3 @@
-// Historical notes published verbatim on both surfaces. Each surface owns
-// its release list, ordering and any platform-specific copy.
-/** A single highlight inside a release. */
 export interface ChangelogFeature {
   readonly id: string;
   readonly title: string;
@@ -10,7 +7,6 @@ export interface ChangelogFeature {
   readonly details?: string;
 }
 
-/** One released version, with its date label and feature highlights. */
 export interface ChangelogEntry {
   readonly version: string;
   readonly date: string;

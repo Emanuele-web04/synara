@@ -1,7 +1,3 @@
-// FILE: providerCliProfiles.ts
-// Purpose: Derives stable, shell-neutral command names for provider instances.
-// Layer: Shared provider presentation/runtime utility
-
 import type { ProviderInstanceId, ProviderKind } from "@synara/contracts";
 
 export const PROVIDER_CLI_COMMAND_BY_KIND = {
@@ -88,8 +84,6 @@ export const PROVIDER_AUTHENTICATION = {
     instructions:
       "Choose your Devin or Windsurf login and follow the browser or enterprise sign-in prompts.",
   },
-  // The server falls back to the interactive start screen when `agy --help` does not list
-  // `login`, which Antigravity added in 1.5.17.
   antigravity: {
     flow: "interactive",
     args: ["login"],

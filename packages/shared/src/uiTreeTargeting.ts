@@ -37,7 +37,6 @@ export interface UiTreePoint {
   readonly y: number;
 }
 
-/** Depth-first, parents before children — the order candidate lists are capped in. */
 export function flattenUiTree<TNode>(
   root: TNode,
   childrenOf: (node: TNode) => readonly TNode[],
@@ -51,14 +50,6 @@ export function flattenUiTree<TNode>(
   return nodes;
 }
 
-/**
- * Where an interaction with this node lands: its own control point when it has
- * one, else the centre of its frame.
- *
- * The control point is not a refinement. UIKit merges a settings row and the
- * switch inside it into a single element whose frame spans the row, so the frame
- * centre of a switch row is dead space that swallows the tap.
- */
 export function uiTreeActivationPoint(node: {
   readonly frame: UiTreeRect;
   readonly activationPoint?: UiTreePoint | null | undefined;
@@ -71,28 +62,19 @@ export function uiTreeActivationPoint(node: {
   );
 }
 
-/** What the caller asked for. Both parts are optional; a family may require either. */
 export interface UiTreeQuery {
   readonly label?: string | undefined;
   readonly role?: string | undefined;
 }
 
 export interface UiTreeTargetMatch<TNode> {
-  /** False when the match is real but outside the usable area of the display. */
   readonly onScreen: boolean;
   readonly node: TNode;
 }
 
-/** Everything the two families disagree about, and nothing they agree on. */
 export interface UiTreeTargetSpec<TNode> {
-  /** The text this node answers to; the empty string for a node with none. */
   readonly labelOf: (node: TNode) => string;
-  /** Whether the node answers to a requested role. */
   readonly matchesRole: (node: TNode, role: string) => boolean;
-  /**
-   * Both sides of the "did this label match at all" test pass through this, so
-   * each family decides for itself whether case and surrounding space matter.
-   */
   readonly matchKey: (label: string) => string;
   /**
    * Both sides of the "is this the label, exactly" test. Kept separate from
@@ -111,9 +93,7 @@ export interface UiTreeTargetSpec<TNode> {
    * on-screen or not.
    */
   readonly preferOnScreen: boolean;
-  /** The refusal for a query nothing matched. `pool` is everything considered. */
   readonly noMatch: (pool: readonly TNode[]) => Error;
-  /** The refusal for a query more than one node matched, after ranking. */
   readonly ambiguous: (matches: readonly TNode[]) => Error;
 }
 
@@ -139,9 +119,6 @@ export function resolveUiTreeTarget<TNode>(input: {
   const ranked = spec.preferOnScreen ? preferOnScreenMatches(matches, spec) : matches;
   if (ranked.length > 1) throw spec.ambiguous(ranked);
 
-  // `ranked` is non-empty: it is either `matches`, which was just checked, or the
-  // on-screen subset, which `preferOnScreenMatches` only returns when it has
-  // entries of its own.
   const node = ranked[0] as TNode;
   return { onScreen: spec.isOnScreen(node), node };
 }

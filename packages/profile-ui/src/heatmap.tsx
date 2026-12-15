@@ -1,19 +1,7 @@
-// FILE: heatmap.tsx
-// Purpose: GitHub-style contribution heatmap shared by the Profile page, the
-// shareable card, and the public profile page. Renders columns of week × weekday
-// cells with pre-bucketed intensity. Sizing uses inline px so html-to-image
-// reproduces it exactly. Hover tooltips are pluggable: consumers pass
-// `renderTooltip` to wrap cells in their own tooltip primitive (the web app uses
-// Base UI); the default is a native `title` attribute.
-// Layer: profile-ui shared component.
-
 import { Fragment, type CSSProperties, type ReactElement, type ReactNode } from "react";
 import { cn } from "./cn";
 import { formatCompact, formatShortDate } from "./formatting";
 
-// Structural mirror of `ProfileHeatmapCell` from @synara/contracts. Declared locally so
-// this package stays free of Effect/contracts dependencies; the contracts type is
-// assignable to it at every call site.
 export interface HeatmapCell {
   readonly day: string;
   readonly count: number;
@@ -21,8 +9,6 @@ export interface HeatmapCell {
   readonly intensity: number;
 }
 
-// Single-hue ramp built from the theme accent (`--info`, defaults to blue-500) for the
-// in-app page (level 0 → 4). Mixes toward transparent so it sits well on light/dark.
 export const APP_HEATMAP_INTENSITY_CLASSES: readonly string[] = [
   "bg-muted/70 dark:bg-white/[0.06]",
   "bg-[color-mix(in_srgb,var(--info)_24%,transparent)]",
@@ -31,10 +17,6 @@ export const APP_HEATMAP_INTENSITY_CLASSES: readonly string[] = [
   "bg-[var(--info)]",
 ];
 
-// Accent ramp for the exported card. Mixes toward white so the steps stay opaque on the
-// card's white background and reproduce identically via html-to-image. Level 0 mirrors the
-// in-app heatmap's empty cell (`bg-muted/70`, i.e. black ~2.8%) flattened to an opaque color
-// on white, so the exported image matches the empty-box color shown in the app.
 export const CARD_HEATMAP_INTENSITY_CLASSES: readonly string[] = [
   "bg-[color-mix(in_srgb,black_2.8%,white)]",
   "bg-[color-mix(in_srgb,var(--info)_22%,white)]",
@@ -43,7 +25,6 @@ export const CARD_HEATMAP_INTENSITY_CLASSES: readonly string[] = [
   "bg-[var(--info)]",
 ];
 
-/** Columns a short month name ("Feb") needs before the next label starts. */
 const MIN_MONTH_LABEL_COLUMNS = 4;
 const MONTH_LABEL_FORMAT = new Intl.DateTimeFormat("en", { month: "short", timeZone: "UTC" });
 
@@ -68,19 +49,11 @@ interface ActivityHeatmapProps {
    * grid never overflows horizontally.
    */
   readonly maxCellSize?: number;
-  /**
-   * Wrap each day cell in a styled tooltip. Receives the cell data and the ready-made
-   * cell element (classes + inline sizing applied); return it wrapped in your tooltip
-   * primitive. Leave unset for a native `title` attribute — the right choice for the
-   * exported card (html-to-image) and static pages.
-   */
   readonly renderTooltip?: (cell: HeatmapCell, cellNode: ReactElement) => ReactNode;
-  /** Locale supplied by the embedding app; public pages keep their own default. */
   readonly formatLocale?: string;
   readonly className?: string;
 }
 
-/** Human tooltip label for a heatmap day, e.g. "1.2k prompts on Apr 3". */
 export function heatmapTooltipText(cell: HeatmapCell, unit: string, formatLocale?: string): string {
   const date = formatShortDate(cell.day, formatLocale) ?? cell.day;
   if (cell.count <= 0) {
@@ -161,8 +134,6 @@ export function ActivityHeatmap({
       : null;
   });
 
-  // A month that spans fewer columns than its label needs (the partial first month of
-  // the range) would print over the next month's label, so it goes unlabelled.
   const labelledColumns = monthByColumn.flatMap((label, index) => (label ? [index] : []));
   labelledColumns.forEach((column, position) => {
     const next = labelledColumns[position + 1];
