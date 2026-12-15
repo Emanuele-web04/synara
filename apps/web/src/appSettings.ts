@@ -455,6 +455,9 @@ export const AppSettingsSchema = Schema.Struct({
     withDefaults(() => DEFAULT_EMPTY_CHAT_BACKDROP_INTENSITY),
   ),
   confirmThreadDelete: Schema.Boolean.pipe(withDefaults(() => true)),
+  // New worktrees fetch their base branch and start from its newest remote commit. Off means
+  // they start from the local branch as it is, without using the network.
+  fetchBeforeCreatingWorktree: Schema.Boolean.pipe(withDefaults(() => true)),
   // Opt-in: archiving a task also releases its worktree when nothing else uses it.
   archiveDeletesOrphanedWorktree: Schema.Boolean.pipe(withDefaults(() => false)),
   // Desktop quit dialog: remember interrupted chats and continue them on the next launch.

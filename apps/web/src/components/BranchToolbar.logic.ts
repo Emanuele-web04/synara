@@ -64,16 +64,34 @@ export function resolveFixedLocalWorkspacePatch(input: {
   };
 }
 
+/**
+ * The branch a new worktree starts from until the user picks one: the project's last
+ * pick while it still exists, otherwise `fallbackBranch` (usually the current checkout).
+ * Until the branch list loads (`undefined`) the last pick is trusted as is.
+ */
+export function resolveDefaultWorktreeBaseBranch(input: {
+  rememberedBranch: string | undefined;
+  branches: ReadonlyArray<Pick<GitBranch, "name">> | undefined;
+  fallbackBranch: string | null;
+}): string | null {
+  const { rememberedBranch, branches, fallbackBranch } = input;
+  return rememberedBranch !== undefined &&
+    (branches?.some((branch) => branch.name === rememberedBranch) ?? true)
+    ? rememberedBranch
+    : fallbackBranch;
+}
+
 export function resolveBranchToolbarValue(input: {
   envMode: EnvMode;
   activeWorktreePath: string | null;
   activeThreadBranch: string | null;
   currentGitBranch: string | null;
+  defaultWorktreeBaseBranch: string | null;
   gitStatusResolved: boolean;
 }): string | null {
   const { envMode, activeWorktreePath, activeThreadBranch, currentGitBranch } = input;
   if (envMode === "worktree" && !activeWorktreePath) {
-    return activeThreadBranch ?? currentGitBranch;
+    return activeThreadBranch ?? input.defaultWorktreeBaseBranch;
   }
   // A resolved null branch must not fall back to stale thread metadata.
   if (input.gitStatusResolved) {

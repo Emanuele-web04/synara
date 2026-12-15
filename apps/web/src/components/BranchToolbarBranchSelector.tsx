@@ -3,7 +3,13 @@
 // Depends on: git React Query helpers, native API mutations, and toolbar selection rules.
 // Note: the "Create branch" footer row uses raw <button> because it is a
 // menu-item-style affordance inside a ComboboxPopup, not a generic action.
-import type { GitBranch, GitStashInfoResult, GitStatusResult, NativeApi } from "@synara/contracts";
+import type {
+  GitBranch,
+  GitStashInfoResult,
+  GitStatusResult,
+  NativeApi,
+  ProjectId,
+} from "@synara/contracts";
 import { pluralize } from "~/i18n/pluralize";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
@@ -27,6 +33,7 @@ import {
   refreshGitQueriesScoped,
 } from "../lib/gitReactQuery";
 import { readNativeApi } from "../nativeApi";
+import { useProjectEnvironmentStore } from "../projectEnvironmentStore";
 import { parsePullRequestReference } from "../pullRequestReference";
 import {
   dedupeRemoteBranchesWithLocalMatches,
@@ -34,6 +41,7 @@ import {
   EnvMode,
   resolveBranchSelectionTarget,
   resolveBranchToolbarValue,
+  resolveDefaultWorktreeBaseBranch,
   shouldSyncLocalThreadBranch,
 } from "./BranchToolbar.logic";
 import { Button } from "./ui/button";
@@ -77,6 +85,7 @@ import { t, useTranslation } from "~/i18n";
 export type BranchSelectorVariant = "toolbar" | "panel";
 
 interface BranchToolbarBranchSelectorProps {
+  projectId: ProjectId;
   activeProjectCwd: string;
   activeThreadBranch: string | null;
   activeWorktreePath: string | null;
@@ -379,6 +388,7 @@ function getCurrentBranchChangeSummary(
 }
 
 export function BranchToolbarBranchSelector({
+  projectId,
   activeProjectCwd,
   activeThreadBranch,
   activeWorktreePath,
@@ -414,11 +424,23 @@ export function BranchToolbarBranchSelector({
     branchStatusQuery.data !== undefined
       ? branchStatusQuery.data.branch
       : (branches.find((branch) => branch.current)?.name ?? null);
+  const rememberedWorktreeBaseBranch = useProjectEnvironmentStore(
+    (state) => state.worktreeBaseBranchByProjectId[projectId],
+  );
+  const defaultWorktreeBaseBranch = resolveDefaultWorktreeBaseBranch({
+    rememberedBranch: rememberedWorktreeBaseBranch,
+    branches: branchesQuery.data?.branches,
+    fallbackBranch: currentGitBranch,
+  });
+  // Save the remembered base on the draft only once the branch list confirms it exists.
+  const isDefaultWorktreeBaseConfirmed =
+    rememberedWorktreeBaseBranch === undefined || branchesQuery.data !== undefined;
   const canonicalActiveBranch = resolveBranchToolbarValue({
     envMode: effectiveEnvMode,
     activeWorktreePath,
     activeThreadBranch,
     currentGitBranch,
+    defaultWorktreeBaseBranch,
     gitStatusResolved: branchStatusQuery.data !== undefined,
   });
   const branchNames = useMemo(() => branches.map((branch) => branch.name), [branches]);
@@ -567,6 +589,7 @@ export function BranchToolbarBranchSelector({
 
     // In new-worktree mode, selecting a branch sets the base branch.
     if (isSelectingWorktreeBase) {
+      useProjectEnvironmentStore.getState().setProjectWorktreeBaseBranch(projectId, branch.name);
       onSetThreadWorkspace({ branch: branch.name, worktreePath: null });
       setIsBranchMenuOpen(false);
       onComposerFocusRequest?.();
@@ -698,16 +721,18 @@ export function BranchToolbarBranchSelector({
       effectiveEnvMode !== "worktree" ||
       activeWorktreePath ||
       activeThreadBranch ||
-      !currentGitBranch
+      !isDefaultWorktreeBaseConfirmed ||
+      !defaultWorktreeBaseBranch
     ) {
       return;
     }
-    onSetThreadWorkspace({ branch: currentGitBranch, worktreePath: null });
+    onSetThreadWorkspace({ branch: defaultWorktreeBaseBranch, worktreePath: null });
   }, [
     activeThreadBranch,
     activeWorktreePath,
-    currentGitBranch,
+    defaultWorktreeBaseBranch,
     effectiveEnvMode,
+    isDefaultWorktreeBaseConfirmed,
     onSetThreadWorkspace,
   ]);
 

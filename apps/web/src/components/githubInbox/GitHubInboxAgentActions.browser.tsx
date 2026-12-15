@@ -424,7 +424,7 @@ function shownSidechat(): string | null {
 
 beforeEach(async () => {
   localStorage.clear();
-  useProjectEnvironmentStore.setState({ envModeByProjectId: {} });
+  useProjectEnvironmentStore.setState(useProjectEnvironmentStore.getInitialState(), true);
   createdSidechats.length = 0;
   expiredSidechatIds.clear();
   dispatchCommand.mockClear();

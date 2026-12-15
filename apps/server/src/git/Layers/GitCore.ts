@@ -88,6 +88,8 @@ const STATUS_UPSTREAM_REFRESH_FAILURE_INTERVAL_MAX = Duration.seconds(300);
 // latency). Align with the success refresh interval.
 const STATUS_UPSTREAM_REFRESH_TIMEOUT = Duration.seconds(15);
 const STATUS_UPSTREAM_REFRESH_CACHE_CAPACITY = 2_048;
+// A new chat waits for this fetch, so a slow remote must fall back quickly.
+const WORKTREE_BASE_REFRESH_TIMEOUT = Duration.seconds(5);
 type StatusUpstreamRefreshResult = "refreshed" | "failed" | "skipped" | "missing-remote";
 
 interface StatusUpstreamRefreshCacheKeyFields {
@@ -456,6 +458,23 @@ function parseRemoteRefWithRemoteNames(
   }
 
   return null;
+}
+
+// Explicit remote-tracking refs are sufficient for background refreshes. FETCH_HEAD
+// belongs to user fetch workflows that may still be resolving its commit.
+function upstreamFetchArgs(upstream: {
+  upstreamRef: string;
+  remoteName: string;
+  upstreamBranch: string;
+}): string[] {
+  return [
+    "fetch",
+    "--quiet",
+    "--no-tags",
+    "--no-write-fetch-head",
+    upstream.remoteName,
+    `+refs/heads/${upstream.upstreamBranch}:refs/remotes/${upstream.upstreamRef}`,
+  ];
 }
 
 function parseTrackingBranchByUpstreamRef(stdout: string, upstreamRef: string): string | null {
@@ -1297,6 +1316,54 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
         },
       ).pipe(Effect.map((result) => result.code === 0));
 
+    /**
+     * The remote-tracking ref a local branch follows, or null when the branch does not exist.
+     * `onlyBehind` means the branch has no commits of its own, so its upstream is the same
+     * history further along and is the better base to start from or compare with.
+     */
+    const readBranchTracking = (cwd: string, branch: string) =>
+      executeGit(
+        "GitCore.readBranchTracking",
+        cwd,
+        [
+          "for-each-ref",
+          "--count=1",
+          "--format=%(refname)%09%(upstream)%09%(upstream:remotename)%09%(upstream:remoteref)%09%(upstream:track,nobracket)",
+          `refs/heads/${branch}`,
+        ],
+        { allowNonZeroExit: true, timeoutMs: 5_000 },
+      ).pipe(
+        Effect.map((result) => {
+          const [refName, upstream = "", remoteName = "", remoteRef = "", track = ""] =
+            result.stdout.trimEnd().split("\t");
+          if (result.code !== 0 || refName !== `refs/heads/${branch}`) return null;
+          const followsRemote =
+            upstream.startsWith("refs/remotes/") && remoteRef.startsWith("refs/heads/");
+          return {
+            upstream: followsRemote
+              ? {
+                  upstreamRef: upstream.slice("refs/remotes/".length),
+                  remoteName,
+                  upstreamBranch: remoteRef.slice("refs/heads/".length),
+                }
+              : null,
+            onlyBehind: followsRemote && /^behind \d+$/u.test(track),
+          };
+        }),
+      );
+
+    /** The newest ref of a branch's own history: its upstream when the local copy is stale. */
+    const resolveNewestBranchRef = (cwd: string, branch: string) =>
+      readBranchTracking(cwd, branch).pipe(
+        Effect.map((tracking) =>
+          tracking === null
+            ? null
+            : tracking.onlyBehind && tracking.upstream
+              ? tracking.upstream.upstreamRef
+              : branch,
+        ),
+      );
+
     const resolveAvailableBranchName = (
       cwd: string,
       desiredBranch: string,
@@ -1402,17 +1469,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
       cwd: string,
       upstream: { upstreamRef: string; remoteName: string; upstreamBranch: string },
     ): Effect.Effect<StatusUpstreamRefreshResult, GitCommandError> => {
-      const refspec = `+refs/heads/${upstream.upstreamBranch}:refs/remotes/${upstream.upstreamRef}`;
-      // Explicit remote-tracking refs are sufficient for status. FETCH_HEAD
-      // belongs to user fetch workflows that may still be resolving its commit.
-      const args = [
-        "fetch",
-        "--quiet",
-        "--no-tags",
-        "--no-write-fetch-head",
-        upstream.remoteName,
-        refspec,
-      ];
+      const args = upstreamFetchArgs(upstream);
       return tryExecute({
         operation: "GitCore.fetchUpstreamRefForStatus",
         cwd,
@@ -1665,8 +1722,9 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
             continue;
           }
 
-          if (yield* branchExists(cwd, normalizedCandidate)) {
-            return normalizedCandidate;
+          const localCandidate = yield* resolveNewestBranchRef(cwd, normalizedCandidate);
+          if (localCandidate) {
+            return localCandidate;
           }
 
           if (
@@ -3301,15 +3359,25 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
 
     const readRangeContext: GitCoreShape["readRangeContext"] = (cwd, baseBranch) =>
       Effect.gen(function* () {
-        const range = `${baseBranch}..HEAD`;
+        const base = (yield* resolveNewestBranchRef(cwd, baseBranch)) ?? baseBranch;
+        const range = `${base}..HEAD`;
+        // The base can hold newer commits than this branch started from; comparing with
+        // the merge base keeps them out of the diff. Unrelated histories have none.
+        const mergeBase = yield* runGitStdout(
+          "GitCore.readRangeContext.mergeBase",
+          cwd,
+          ["merge-base", base, "HEAD"],
+          true,
+        ).pipe(Effect.map((stdout) => stdout.trim()));
+        const diffRange = `${mergeBase || base}..HEAD`;
         const [commitSummary, diffSummary, diffPatchResult] = yield* Effect.all(
           [
             runGitStdout("GitCore.readRangeContext.log", cwd, ["log", "--oneline", range]),
-            runGitStdout("GitCore.readRangeContext.diffStat", cwd, ["diff", "--stat", range]),
+            runGitStdout("GitCore.readRangeContext.diffStat", cwd, ["diff", "--stat", diffRange]),
             execute({
               operation: "GitCore.readRangeContext.diffPatch",
               cwd,
-              args: ["diff", "--patch", "--minimal", "--no-ext-diff", "--no-textconv", range],
+              args: ["diff", "--patch", "--minimal", "--no-ext-diff", "--no-textconv", diffRange],
               maxOutputBytes: 10_000_000,
             }),
           ],
@@ -4103,6 +4171,47 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
         return { verified: true, reason: null };
       });
 
+    const refreshWorktreeBase: GitCoreShape["refreshWorktreeBase"] = ({ cwd, ref }) =>
+      Effect.gen(function* () {
+        const tracking = yield* readBranchTracking(cwd, ref);
+        let upstream = tracking?.upstream ?? null;
+        if (tracking === null) {
+          // The picker also offers remote branches that have no local copy.
+          const remoteRef = parseRemoteRefWithRemoteNames(ref, yield* listRemoteNames(cwd));
+          upstream = remoteRef && {
+            upstreamRef: remoteRef.remoteRef,
+            remoteName: remoteRef.remoteName,
+            upstreamBranch: remoteRef.localBranch,
+          };
+        }
+        if (!upstream) return;
+        yield* executeGit("GitCore.refreshWorktreeBase", cwd, upstreamFetchArgs(upstream), {
+          timeoutMs: Duration.toMillis(WORKTREE_BASE_REFRESH_TIMEOUT),
+        });
+      }).pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("Could not refresh the worktree base; using cached Git state", {
+            cwd,
+            ref,
+            cause,
+          }),
+        ),
+      );
+
+    /** Whether copying this checkout would carry edits that belong to its current commit. */
+    const hasCheckoutEdits = (cwd: string) =>
+      executeGit(
+        "GitCore.hasCheckoutEdits",
+        cwd,
+        ["status", "--porcelain", "--untracked-files=all", "-z"],
+        { ...WORKTREE_TRANSFER_READ_OPTIONS, env: { GIT_OPTIONAL_LOCKS: "0" } },
+      ).pipe(
+        // As in copyCheckoutChanges, a trailing slash marks a nested repository or worktree.
+        Effect.map((result) =>
+          result.stdout.split("\0").some((entry) => entry.length > 0 && !entry.endsWith("/")),
+        ),
+      );
+
     const createDetachedWorktree: GitCoreShape["createDetachedWorktree"] = (input, options) =>
       Effect.gen(function* () {
         const onPhase = options?.onPhase ?? (() => Effect.void);
@@ -4126,7 +4235,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
           ],
           { concurrency: "unbounded" },
         );
-        const resolvedRef = refResult.stdout.trim();
+        let resolvedRef = refResult.stdout.trim();
         if (input.copyChangesFrom) {
           const sourceHead = yield* executeGit(
             "GitCore.createDetachedWorktree.resolveCopySource",
@@ -4140,6 +4249,26 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
               ["worktree", "add", "--detach", "<path>", input.ref],
               "Cannot copy checkout changes because the selected ref is not that checkout's HEAD.",
             );
+          }
+        }
+        if (input.startFromUpstream) {
+          const tracking = yield* readBranchTracking(input.cwd, input.ref);
+          // Uncommitted edits were made on the local commit and may not apply to a newer one.
+          if (
+            tracking?.onlyBehind &&
+            tracking.upstream &&
+            !(input.copyChangesFrom && (yield* hasCheckoutEdits(input.copyChangesFrom)))
+          ) {
+            resolvedRef = yield* executeGit(
+              "GitCore.createDetachedWorktree.resolveUpstream",
+              input.cwd,
+              [
+                "rev-parse",
+                "--verify",
+                "--end-of-options",
+                `refs/remotes/${tracking.upstream.upstreamRef}^{commit}`,
+              ],
+            ).pipe(Effect.map((result) => result.stdout.trim()));
           }
         }
         const worktreePath =
@@ -4845,6 +4974,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
       snapshotWorktree,
       createDetachedWorktree,
       seedWorktreeDependencies,
+      refreshWorktreeBase,
       fetchPullRequestBranch,
       fetchPullRequestCommit,
       ensureRemote,

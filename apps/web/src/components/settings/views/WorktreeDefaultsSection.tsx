@@ -13,6 +13,15 @@ export function WorktreeDefaultsSection(binding: AppSettingsBinding) {
     <SettingsSection title="settings:worktrees_defaults">
       <BooleanSettingRow
         {...binding}
+        id="setting-fetch-before-creating-worktree"
+        settingKey="fetchBeforeCreatingWorktree"
+        title="settings:worktrees_fetchBeforeCreating"
+        description="settings:worktrees_fetchBeforeCreatingDescription"
+        resetLabel="settings:worktrees_fetchBeforeCreatingReset"
+        ariaLabel="settings:worktrees_fetchBeforeCreating"
+      />
+      <BooleanSettingRow
+        {...binding}
         id="setting-delete-worktree-on-archive"
         settingKey="archiveDeletesOrphanedWorktree"
         title="settings:deleteWorktreeOnArchive"

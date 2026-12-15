@@ -292,6 +292,9 @@ export const GitCreateDetachedWorktreeInput = Schema.Struct({
   // Opt in to cloning the source checkout's dependency trees after creation.
   // Only clients that understand the "dependencies" setup phase send it.
   seedDependencies: Schema.optional(Schema.Boolean),
+  // Fetch the base branch first and start from its upstream when the local
+  // branch is only behind it. The local branch itself never moves.
+  startFromUpstream: Schema.optional(Schema.Boolean),
 });
 export type GitCreateDetachedWorktreeInput = typeof GitCreateDetachedWorktreeInput.Type;
 
