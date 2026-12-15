@@ -2803,6 +2803,28 @@ it.layer(NodeServices.layer)("ProviderHealth", (it) => {
   });
 
   describe("checkAntigravityProviderStatus", () => {
+    it.effect("probes separate tilde account homes with file-based credentials", () =>
+      Effect.gen(function* () {
+        for (const name of ["work", "personal"]) {
+          const status = yield* checkAntigravityProviderStatus(
+            "/custom/bin/agy",
+            { HOME: `~/accounts/${name}` },
+            `antigravity_${name}`,
+            { homeDir: OS.homedir(), isolationRootDir: OS.tmpdir() },
+          ).pipe(
+            Effect.provide(
+              mockSpawnerLayer((args, _command, env) => {
+                assert.strictEqual(env?.HOME, join(OS.homedir(), "accounts", name));
+                assert.strictEqual(env?.AGY_CLI_FORCE_FILE_TOKEN_STORAGE, "true");
+                return { stdout: args[0] === "--version" ? "1.5.31" : "Neon", stderr: "", code: 0 };
+              }),
+            ),
+          );
+          assert.strictEqual(status.status, "ready");
+        }
+      }),
+    );
+
     it.effect("passes configured instance environment to the Antigravity version probe", () =>
       Effect.gen(function* () {
         const status = yield* checkAntigravityProviderStatus("/custom/bin/agy", {

@@ -541,6 +541,138 @@ describe("Antigravity ACP adapter", () => {
     );
   });
 
+  it("syncs an advertised Plan, prompts once for reads, and restores Default when leaving it", async () => {
+    const fake = makeControllableRuntime({ configOptions: [modeConfig("default")] });
+    await runWithAdapter({ makeRuntime: fake.makeRuntime }, (adapter) =>
+      Effect.gen(function* () {
+        const threadId = ThreadId.makeUnsafe("thread-plan-read");
+        yield* adapter.startSession(startInput(threadId));
+        const requests =
+          yield* Queue.unbounded<Extract<ProviderRuntimeEvent, { type: "request.opened" }>>();
+        yield* adapter.streamEvents.pipe(
+          Stream.runForEach((event) =>
+            event.type === "request.opened" ? Queue.offer(requests, event) : Effect.void,
+          ),
+          Effect.forkChild,
+        );
+        const turn = yield* adapter.sendTurn({
+          threadId,
+          input: "Inspect",
+          attachments: [],
+          interactionMode: "plan",
+        });
+        expect(fake.requests).toContainEqual({
+          method: "session/set_config_option",
+          payload: { id: "execution_mode", value: "plan" },
+        });
+        const options = [
+          { optionId: "always", kind: "allow_always", name: "Always" },
+          { optionId: "once", kind: "allow_once", name: "Once" },
+          { optionId: "no", kind: "reject_once", name: "No" },
+        ] satisfies Acp.RequestPermissionRequest["options"];
+        for (const toolCall of [
+          { toolCallId: "r", kind: "read", title: "File README" },
+          {
+            toolCallId: "c",
+            kind: "execute",
+            title: "List files",
+            rawInput: { CommandLine: "ls -la" },
+          },
+        ] as const) {
+          const pending = yield* fake
+            .requestPermission({ sessionId: SESSION_ID, toolCall, options })
+            .pipe(Effect.forkChild);
+          const opened = yield* Queue.take(requests);
+          yield* adapter.respondToRequest(
+            threadId,
+            ApprovalRequestId.makeUnsafe(opened.requestId!),
+            "acceptForSession",
+          );
+          expect(yield* Fiber.join(pending)).toEqual({
+            outcome: { outcome: "selected", optionId: "once" },
+          });
+        }
+        expect(
+          yield* fake.requestPermission({
+            sessionId: SESSION_ID,
+            toolCall: { toolCallId: "e", kind: "edit", title: "exit_plan_mode" },
+            options,
+          }),
+        ).toEqual({ outcome: { outcome: "selected", optionId: "no" } });
+        yield* adapter.interruptTurn(threadId, turn.turnId);
+        const next = yield* adapter.sendTurn({
+          threadId,
+          input: "Proceed",
+          attachments: [],
+          interactionMode: "default",
+        });
+        expect(fake.requests).toContainEqual({
+          method: "session/set_config_option",
+          payload: { id: "execution_mode", value: "default" },
+        });
+        yield* adapter.interruptTurn(threadId, next.turnId);
+      }),
+    );
+  });
+
+  it("marks the active plan approved only for an explicit once-only exit", async () => {
+    const fake = makeControllableRuntime();
+    await runWithAdapter({ makeRuntime: fake.makeRuntime }, (adapter) =>
+      Effect.gen(function* () {
+        const threadId = ThreadId.makeUnsafe("thread-agy-exit");
+        yield* adapter.startSession(startInput(threadId));
+        const events =
+          yield* Queue.unbounded<
+            Extract<ProviderRuntimeEvent, { type: "user-input.requested" | "user-input.resolved" }>
+          >();
+        yield* adapter.streamEvents.pipe(
+          Stream.runForEach((event) =>
+            event.type === "user-input.requested" || event.type === "user-input.resolved"
+              ? Queue.offer(events, event)
+              : Effect.void,
+          ),
+          Effect.forkChild,
+        );
+        const turn = yield* adapter.sendTurn({
+          threadId,
+          input: "Plan",
+          attachments: [],
+          interactionMode: "plan",
+        });
+        for (const answer of ["no", "yes"]) {
+          const pending = yield* fake
+            .requestPermission({
+              sessionId: SESSION_ID,
+              toolCall: {
+                toolCallId: "exit",
+                rawInput: { _toolName: "exit_plan_mode" },
+                title: "Execute plan?",
+              },
+              options: [
+                { optionId: "yes", kind: "allow_once", name: "Execute" },
+                { optionId: "no", kind: "reject_once", name: "Refine" },
+              ],
+            })
+            .pipe(Effect.forkChild);
+          const event = yield* Queue.take(events);
+          yield* adapter.respondToUserInput(
+            threadId,
+            ApprovalRequestId.makeUnsafe(event.requestId!),
+            { exit: answer },
+          );
+          expect(yield* Fiber.join(pending)).toEqual({
+            outcome: { outcome: "selected", optionId: answer },
+          });
+          const resolved = yield* Queue.take(events);
+          expect(
+            resolved.type === "user-input.resolved" && resolved.payload.planApproved === true,
+          ).toBe(answer === "yes");
+        }
+        yield* adapter.interruptTurn(threadId, turn.turnId);
+      }),
+    );
+  });
+
   it("routes native permission requests to the active supervised turn and cancels them on Stop", async () => {
     const fake = makeControllableRuntime({ nativeMode: "auto" });
     await runWithAdapter({ makeRuntime: fake.makeRuntime }, (adapter) =>

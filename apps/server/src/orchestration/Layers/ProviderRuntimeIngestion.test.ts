@@ -3577,94 +3577,98 @@ describe("ProviderRuntimeIngestion", () => {
     expect(thread.session?.lastError).toBe("turn failed");
   });
 
-  it("switches a Plan thread to Default only for a plan approval in its active turn", async () => {
-    const harness = await createHarness();
-    const threadId = asThreadId("thread-1");
-    const now = new Date().toISOString();
-    const resolveUserInput = (
-      suffix: string,
-      turnId: string,
-      payload: Record<string, unknown>,
-      provider: "omp" | "codex" = "omp",
-    ) =>
-      harness.emit({
-        type: "user-input.resolved",
-        eventId: asEventId(`evt-plan-${suffix}`),
-        provider,
-        threadId,
-        createdAt: now,
-        turnId: asTurnId(turnId),
-        requestId: ApprovalRequestId.makeUnsafe(`req-plan-${suffix}`),
-        payload,
-      });
-    const interactionModeAfter = async (runtimeMode: "full-access" | "approval-required") => {
-      resolveUserInput(`marker-${runtimeMode}`, "turn-plan", {
-        answers: {
-          sandbox_mode: runtimeMode === "full-access" ? "danger-full-access" : "read-only",
-        },
-      });
-      const thread = await waitForThread(
-        harness.engine,
-        (entry) => entry.runtimeMode === runtimeMode,
+  it.each(["omp", "antigravity"] as const)(
+    "switches a %s Plan thread to Default only for a plan approval in its active turn",
+    async (driver) => {
+      const harness = await createHarness();
+      const threadId = asThreadId("thread-1");
+      const now = new Date().toISOString();
+      const resolveUserInput = (
+        suffix: string,
+        turnId: string,
+        payload: Record<string, unknown>,
+        provider: "omp" | "antigravity" | "codex" = driver,
+      ) =>
+        harness.emit({
+          type: "user-input.resolved",
+          eventId: asEventId(`evt-plan-${suffix}`),
+          provider,
+          threadId,
+          createdAt: now,
+          turnId: asTurnId(turnId),
+          requestId: ApprovalRequestId.makeUnsafe(`req-plan-${suffix}`),
+          payload,
+        });
+      const interactionModeAfter = async (runtimeMode: "full-access" | "approval-required") => {
+        resolveUserInput(`marker-${runtimeMode}`, "turn-plan", {
+          answers: {
+            sandbox_mode: runtimeMode === "full-access" ? "danger-full-access" : "read-only",
+          },
+        });
+        const thread = await waitForThread(
+          harness.engine,
+          (entry) => entry.runtimeMode === runtimeMode,
+        );
+        return thread.interactionMode;
+      };
+
+      await Effect.runPromise(
+        harness.engine.dispatch({
+          type: "thread.interaction-mode.set",
+          commandId: CommandId.makeUnsafe("cmd-plan-mode-on"),
+          threadId,
+          interactionMode: "plan",
+          createdAt: now,
+        }),
       );
-      return thread.interactionMode;
-    };
-
-    await Effect.runPromise(
-      harness.engine.dispatch({
-        type: "thread.interaction-mode.set",
-        commandId: CommandId.makeUnsafe("cmd-plan-mode-on"),
+      harness.emit({
+        type: "turn.started",
+        eventId: asEventId("evt-plan-turn-started"),
+        provider: driver,
         threadId,
-        interactionMode: "plan",
         createdAt: now,
-      }),
-    );
-    harness.emit({
-      type: "turn.started",
-      eventId: asEventId("evt-plan-turn-started"),
-      provider: "omp",
-      threadId,
-      createdAt: now,
-      turnId: asTurnId("turn-plan"),
-    });
-    await waitForThread(
-      harness.engine,
-      (thread) => thread.interactionMode === "plan" && thread.session?.activeTurnId === "turn-plan",
-    );
+        turnId: asTurnId("turn-plan"),
+      });
+      await waitForThread(
+        harness.engine,
+        (thread) =>
+          thread.interactionMode === "plan" && thread.session?.activeTurnId === "turn-plan",
+      );
 
-    resolveUserInput("refined", "turn-plan", { answers: { value: "Refine plan" } });
-    resolveUserInput("stale", "turn-earlier", {
-      answers: { value: "Approve and execute" },
-      planApproved: true,
-    });
-    resolveUserInput(
-      "other-provider",
-      "turn-plan",
-      { answers: { value: "Approve and execute" }, planApproved: true },
-      "codex",
-    );
-    expect(await interactionModeAfter("full-access")).toBe("plan");
+      resolveUserInput("refined", "turn-plan", { answers: { value: "Refine plan" } });
+      resolveUserInput("stale", "turn-earlier", {
+        answers: { value: "Approve and execute" },
+        planApproved: true,
+      });
+      resolveUserInput(
+        "other-provider",
+        "turn-plan",
+        { answers: { value: "Approve and execute" }, planApproved: true },
+        "codex",
+      );
+      expect(await interactionModeAfter("full-access")).toBe("plan");
 
-    resolveUserInput("approved", "turn-plan", {
-      answers: { value: "Approve and execute" },
-      planApproved: true,
-    });
-    const approved = await waitForThread(
-      harness.engine,
-      (thread) => thread.interactionMode === "default",
-    );
-    expect(approved.session?.activeTurnId).toBe("turn-plan");
+      resolveUserInput("approved", "turn-plan", {
+        answers: { value: "Approve and execute" },
+        planApproved: true,
+      });
+      const approved = await waitForThread(
+        harness.engine,
+        (thread) => thread.interactionMode === "default",
+      );
+      expect(approved.session?.activeTurnId).toBe("turn-plan");
 
-    const modeEvents = await Effect.runPromise(
-      Stream.runCollect(
-        harness.engine.readThreadEvents(threadId, 0, ["thread.interaction-mode-set"]),
-      ),
-    );
-    expect(Array.from(modeEvents, (event) => event.payload)).toMatchObject([
-      { interactionMode: "plan" },
-      { previousInteractionMode: "plan", interactionMode: "default", reason: "plan-approved" },
-    ]);
-  });
+      const modeEvents = await Effect.runPromise(
+        Stream.runCollect(
+          harness.engine.readThreadEvents(threadId, 0, ["thread.interaction-mode-set"]),
+        ),
+      );
+      expect(Array.from(modeEvents, (event) => event.payload)).toMatchObject([
+        { interactionMode: "plan" },
+        { previousInteractionMode: "plan", interactionMode: "default", reason: "plan-approved" },
+      ]);
+    },
+  );
 
   it("requests another goal turn after a clean active-goal completion", async () => {
     const harness = await createHarness();

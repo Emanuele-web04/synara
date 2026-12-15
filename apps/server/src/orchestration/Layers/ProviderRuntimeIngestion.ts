@@ -3141,7 +3141,7 @@ const make = Effect.gen(function* () {
           });
         }
         if (
-          event.provider === "omp" &&
+          (event.provider === "omp" || event.provider === "antigravity") &&
           event.payload.planApproved === true &&
           thread.interactionMode === "plan" &&
           activeTurnId !== null &&
