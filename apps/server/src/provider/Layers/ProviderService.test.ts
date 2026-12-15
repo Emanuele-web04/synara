@@ -4695,95 +4695,171 @@ routing.layer("ProviderServiceLive routing", (it) => {
       );
     }
 
-    it.effect(
-      "journals retired task completions without releasing a replacement task with the same ID",
-      () =>
-        Effect.gen(function* () {
-          const provider = yield* ProviderService;
-          const directory = yield* ProviderSessionDirectory;
-          const threadId = asThreadId("thread-stale-task-completed-after-rotation");
-          yield* staleSettlementRouting.codex.waitForRuntimeSubscribers();
+    const taskSession = (id: string, driver: "codex" | "claudeAgent" = "codex") =>
+      Effect.gen(function* () {
+        const provider = yield* ProviderService;
+        const directory = yield* ProviderSessionDirectory;
+        const threadId = asThreadId(id);
+        const adapter =
+          driver === "codex" ? staleSettlementRouting.codex : staleSettlementRouting.claude;
+        const start = provider.startSession(threadId, {
+          provider: driver,
+          threadId,
+          runtimeMode: "full-access",
+        });
+        yield* adapter.waitForRuntimeSubscribers();
+        yield* start;
+        const binding = directory.getBinding(threadId).pipe(Effect.map(Option.getOrThrow));
+        const initial = yield* binding;
+        assert.ok(initial.lifecycleGeneration);
+        const live = provider.hasLiveRuntimeTasks!({ threadId });
+        // Publish is the barrier after the journal, binding, and task updates.
+        const emit = (
+          name: string,
+          type: "task.started" | "task.completed" | "task.updated",
+          payload: Extract<ProviderRuntimeEvent, { type: typeof type }>["payload"],
+          route?: { lifecycleGeneration?: string | undefined; providerInstanceId?: string },
+        ) =>
+          Effect.gen(function* () {
+            const eventId = asEventId(name);
+            const published = yield* Stream.runHead(
+              provider.streamEvents.pipe(Stream.filter((event) => event.eventId === eventId)),
+            ).pipe(Effect.forkChild({ startImmediately: true }));
+            adapter.emit({
+              provider: driver,
+              threadId,
+              createdAt: "2026-07-14T14:00:00.000Z",
+              eventId,
+              type,
+              payload,
+              ...route,
+            });
+            assert.isTrue(Option.isSome(yield* Fiber.join(published)));
+          });
+        return { threadId, adapter, start, binding, initial, live, emit };
+      });
 
-          yield* provider.startSession(threadId, {
-            provider: "codex",
-            threadId,
-            cwd: "/tmp/project",
-            runtimeMode: "full-access",
-          });
-          const binding = Option.getOrUndefined(yield* directory.getBinding(threadId));
-          assert.ok(binding?.lifecycleGeneration);
-          const currentGeneration = binding.lifecycleGeneration;
-          const currentStatus = binding.status;
-          const taskId = RuntimeTaskId.makeUnsafe("reused-bg-task");
-          const live = () => provider.hasLiveRuntimeTasks!({ threadId });
-          staleSettlementRouting.codex.emit({
-            type: "task.started",
-            eventId: asEventId("replacement-task-start"),
-            provider: "codex",
-            threadId,
-            createdAt: "2026-07-14T14:00:00.000Z",
-            lifecycleGeneration: currentGeneration,
-            payload: { taskId },
-          });
-          yield* waitUntilEffect(live);
-
-          staleSettlementRouting.codex.emit({
-            type: "task.completed",
-            eventId: asEventId("stale-task-completed-after-rotation"),
-            provider: "codex",
-            threadId,
-            createdAt: "2026-07-14T14:00:01.000Z",
-            lifecycleGeneration: "retired-generation-before-rotation",
-            payload: {
-              taskId,
-              status: "stopped",
-            },
-          });
-          staleSettlementRouting.codex.emit({
-            type: "task.completed",
-            eventId: asEventId("other-instance-task-completion"),
-            provider: "codex",
+    it.effect("journals retired completions without releasing a reused task ID", () =>
+      Effect.gen(function* () {
+        const { initial, binding, live, emit } = yield* taskSession("task-reuse");
+        const taskId = RuntimeTaskId.makeUnsafe("shared");
+        const current = { lifecycleGeneration: initial.lifecycleGeneration };
+        yield* emit("replacement-start", "task.started", { taskId }, current);
+        assert.isTrue(yield* live);
+        yield* emit(
+          "retired-completion",
+          "task.completed",
+          { taskId, status: "stopped" },
+          {
+            lifecycleGeneration: "retired",
+          },
+        );
+        yield* emit(
+          "other-instance-completion",
+          "task.completed",
+          { taskId, status: "stopped" },
+          {
             providerInstanceId: "codex_work",
-            threadId,
-            createdAt: "2026-07-14T14:00:01.000Z",
-            payload: { taskId, status: "stopped" },
-          });
-          staleSettlementRouting.codex.emit({
-            type: "content.delta",
-            eventId: asEventId("current-marker-after-task-completed"),
-            provider: "codex",
-            threadId,
-            createdAt: "2026-07-14T14:00:02.000Z",
-            lifecycleGeneration: currentGeneration,
-            payload: { streamKind: "assistant_text", delta: "current" },
-          });
-          yield* waitUntil(
-            () => staleSettlementPersistedEvents.has("current-marker-after-task-completed"),
-            1_000,
-            10,
-            "current marker after stale task.completed",
-          );
+          },
+        );
+        assert.isTrue(staleSettlementPersistedEvents.has("retired-completion"));
+        assert.isTrue(staleSettlementPersistedEvents.has("other-instance-completion"));
+        assert.deepEqual(yield* binding, initial);
+        assert.isTrue(yield* live);
+        yield* emit(
+          "replacement-finish",
+          "task.completed",
+          { taskId, status: "completed" },
+          current,
+        );
+        assert.isFalse(yield* live);
+      }),
+    );
 
-          assert.equal(
-            staleSettlementPersistedEvents.get("stale-task-completed-after-rotation")?.type,
-            "task.completed",
-          );
-          assert.isTrue(staleSettlementPersistedEvents.has("other-instance-task-completion"));
-          const afterBinding = Option.getOrUndefined(yield* directory.getBinding(threadId));
-          assert.equal(afterBinding?.lifecycleGeneration, currentGeneration);
-          assert.equal(afterBinding?.status, currentStatus);
-          assert.isTrue(yield* live(), "the replacement still owns its task");
-          staleSettlementRouting.codex.emit({
-            type: "task.completed",
-            eventId: asEventId("replacement-task-finished"),
-            provider: "codex",
-            threadId,
-            createdAt: "2026-07-14T14:00:03.000Z",
-            lifecycleGeneration: currentGeneration,
-            payload: { taskId, status: "completed" },
-          });
-          yield* waitUntilEffect(() => live().pipe(Effect.map((active) => !active)));
-        }),
+    it.effect("drops unfinished predecessor tasks when a replacement commits", () =>
+      Effect.gen(function* () {
+        const { start, live, emit } = yield* taskSession("task-replacement-no-terminal");
+        yield* emit("unfinished-predecessor", "task.started", {
+          taskId: RuntimeTaskId.makeUnsafe("unfinished"),
+        });
+        assert.isTrue(yield* live);
+        yield* start;
+        assert.isFalse(yield* live);
+      }),
+    );
+
+    it.effect("a failed replacement cannot take the previous runtime's task ID", () =>
+      Effect.gen(function* () {
+        const { threadId, adapter, start, live, emit, initial } = yield* taskSession(
+          "task-replacement-rollback",
+        );
+        const taskId = RuntimeTaskId.makeUnsafe("shared");
+        yield* emit("original-task", "task.started", { taskId });
+        const failure = new ProviderAdapterProcessError({
+          provider: "codex",
+          threadId,
+          detail: "failed handshake",
+        });
+        adapter.startSession.mockImplementationOnce(({ lifecycleGeneration }) =>
+          emit("provisional-task", "task.started", { taskId }, { lifecycleGeneration }).pipe(
+            Effect.andThen(Effect.fail(failure)),
+          ),
+        );
+        assertFailure(yield* Effect.result(start), failure);
+        assert.isTrue(yield* live);
+        yield* emit(
+          "original-finished",
+          "task.completed",
+          { taskId, status: "completed" },
+          {
+            lifecycleGeneration: initial.lifecycleGeneration,
+          },
+        );
+        assert.isFalse(yield* live);
+      }),
+    );
+
+    it.effect("a task that pauses during a failed replacement stays settled", () =>
+      Effect.gen(function* () {
+        const { threadId, adapter, start, live, emit, initial } = yield* taskSession(
+          "task-paused-during-replacement",
+        );
+        const taskId = RuntimeTaskId.makeUnsafe("pausing");
+        yield* emit("before-pause", "task.started", { taskId });
+        const failure = new ProviderAdapterProcessError({
+          provider: "codex",
+          threadId,
+          detail: "failed handshake",
+        });
+        adapter.startSession.mockImplementationOnce(() =>
+          emit(
+            "paused-during-start",
+            "task.updated",
+            { taskId, status: "paused" },
+            {
+              lifecycleGeneration: initial.lifecycleGeneration,
+            },
+          ).pipe(Effect.andThen(Effect.fail(failure))),
+        );
+        assertFailure(yield* Effect.result(start), failure);
+        assert.isFalse(yield* live);
+        assert.isTrue(staleSettlementPersistedEvents.has("paused-during-start"));
+      }),
+    );
+
+    it.effect("late workflow metadata cannot reopen a finished task", () =>
+      Effect.gen(function* () {
+        const { live, emit } = yield* taskSession("task-late-workflow-details", "claudeAgent");
+        const taskId = RuntimeTaskId.makeUnsafe("workflow");
+        yield* emit("workflow-start", "task.started", { taskId });
+        yield* emit("workflow-end", "task.completed", { taskId, status: "completed" });
+        yield* emit("workflow-details", "task.updated", { taskId, workflowRunId: "run" });
+        assert.isFalse(yield* live);
+        yield* emit("workflow-resumed", "task.updated", { taskId, status: "running" });
+        assert.isTrue(yield* live);
+        yield* emit("workflow-paused", "task.updated", { taskId, status: "paused" });
+        assert.isFalse(yield* live);
+      }),
     );
 
     it.effect("ignores stale terminal events for a newer idle binding", () =>
@@ -9272,65 +9348,89 @@ restartRollbackRouting.layer("ProviderServiceLive restart-based rollback", (it) 
   );
 });
 
-for (const scenario of ["tagged", "untagged", "untagged retry"] as const) {
-  it.effect(`does not register a retired task after a delayed journal write (${scenario})`, () => {
-    const entered = Deferred.makeUnsafe<void>();
-    const release = Deferred.makeUnsafe<void>();
-    let attempts = 0;
-    const runtime = makeProviderServiceLayer({
-      persistRuntimeEvent: (event) =>
-        Effect.gen(function* () {
-          attempts += 1;
-          if (event.type === "task.started" && attempts === 1) {
-            yield* Deferred.succeed(entered, undefined);
-            yield* Deferred.await(release);
-            if (scenario === "untagged retry") return yield* Effect.fail(new Error("retry"));
-          }
-          return { sequence: attempts, event };
-        }),
-      runtimeEventRetryBaseDelayMs: 1,
-      runtimeEventRetryMaxDelayMs: 1,
-    });
+for (const [type, payload, tagged, retry] of [
+  ["task.started", { taskId: "retired-task" }, true, false],
+  ["task.started", { taskId: "retired-task" }, false, false],
+  ["task.started", { taskId: "retired-task" }, false, true],
+  ["session.exited", { reason: "stopped", recoverable: false }, false, false],
+  ["thread.state.changed", { state: "closed" }, false, false],
+  ["session.exited", { reason: "stopped", recoverable: false }, true, false],
+  ["turn.completed", { state: "completed" }, true, false],
+] as const) {
+  it.effect(
+    `protects replacement work during a delayed ${tagged ? "tagged" : "untagged"} ${type} write${retry ? " with retry" : ""}`,
+    () => {
+      const entered = Deferred.makeUnsafe<void>();
+      const release = Deferred.makeUnsafe<void>();
+      let attempts = 0;
+      const runtime = makeProviderServiceLayer({
+        persistRuntimeEvent: (event) =>
+          Effect.gen(function* () {
+            attempts += 1;
+            if (attempts === 1) {
+              yield* Deferred.succeed(entered, undefined);
+              yield* Deferred.await(release);
+              if (retry) return yield* Effect.fail(new Error("retry"));
+            }
+            return { sequence: attempts, event };
+          }),
+        runtimeEventRetryBaseDelayMs: 1,
+        runtimeEventRetryMaxDelayMs: 1,
+      });
 
-    return Effect.gen(function* () {
-      const provider = yield* ProviderService;
-      const directory = yield* ProviderSessionDirectory;
-      const threadId = asThreadId("task-journal-rotation");
-      const start = provider.startSession(threadId, {
-        provider: "codex",
-        threadId,
-        runtimeMode: "full-access",
-      });
-      yield* runtime.codex.waitForRuntimeSubscribers();
-      yield* start;
-      const binding = Option.getOrThrow(yield* directory.getBinding(threadId));
-      const published = yield* Stream.runHead(provider.streamEvents).pipe(
-        Effect.forkChild({ startImmediately: true }),
+      return Effect.gen(function* () {
+        const provider = yield* ProviderService;
+        const directory = yield* ProviderSessionDirectory;
+        const threadId = asThreadId("task-journal-rotation");
+        const start = provider.startSession(threadId, {
+          provider: "codex",
+          threadId,
+          runtimeMode: "full-access",
+        });
+        yield* runtime.codex.waitForRuntimeSubscribers();
+        yield* start;
+        const first = yield* provider.sendTurn({ threadId, input: "first", attachments: [] });
+        const binding = Option.getOrThrow(yield* directory.getBinding(threadId));
+        const published = yield* Stream.runHead(provider.streamEvents).pipe(
+          Effect.forkChild({ startImmediately: true }),
+        );
+        runtime.codex.emit({
+          eventId: asEventId("delayed-event"),
+          provider: "codex",
+          threadId,
+          createdAt: "2026-07-14T14:00:00.000Z",
+          ...(tagged ? { lifecycleGeneration: binding.lifecycleGeneration } : {}),
+          turnId: first.turnId,
+          type,
+          payload,
+        });
+        yield* Deferred.await(entered);
+        yield* provider.stopRuntimeSession!({ threadId });
+        yield* start;
+        const replacement = yield* provider.sendTurn({
+          threadId,
+          input: "new work",
+          attachments: [],
+        });
+        assert.equal(replacement.turnId, first.turnId, "the replacement reused the turn ID");
+        yield* Deferred.succeed(release, undefined);
+        if (retry) yield* TestClock.adjust("1 millis");
+        assert.equal(Option.getOrThrow(yield* Fiber.join(published)).eventId, "delayed-event");
+        assert.equal(attempts, retry ? 2 : 1);
+        const live = yield* provider.hasLiveRuntimeTasks!({ threadId });
+        const current = Option.getOrThrow(yield* directory.getBinding(threadId));
+        yield* provider.stopRuntimeSession!({ threadId });
+        assert.isFalse(live);
+        assert.equal(
+          asRuntimePayloadRecord(current.runtimePayload).activeTurnId,
+          replacement.turnId,
+        );
+      }).pipe(
+        Effect.ensuring(Deferred.succeed(release, undefined)),
+        Effect.provide(runtime.rawLayer),
       );
-      runtime.codex.emit({
-        type: "task.started",
-        eventId: asEventId("delayed-task"),
-        provider: "codex",
-        threadId,
-        createdAt: "2026-07-14T14:00:00.000Z",
-        ...(scenario === "tagged" ? { lifecycleGeneration: binding.lifecycleGeneration } : {}),
-        payload: { taskId: "retired-task" },
-      });
-      yield* Deferred.await(entered);
-      yield* provider.stopRuntimeSession!({ threadId });
-      yield* start;
-      yield* Deferred.succeed(release, undefined);
-      if (scenario === "untagged retry") yield* TestClock.adjust("1 millis");
-      assert.equal(Option.getOrThrow(yield* Fiber.join(published)).eventId, "delayed-task");
-      assert.equal(attempts, scenario === "untagged retry" ? 2 : 1);
-      const live = yield* provider.hasLiveRuntimeTasks!({ threadId });
-      yield* provider.stopRuntimeSession!({ threadId });
-      assert.isFalse(live);
-    }).pipe(
-      Effect.ensuring(Deferred.succeed(release, undefined)),
-      Effect.provide(runtime.rawLayer),
-    );
-  });
+    },
+  );
 }
 
 const idleCleanup = makeProviderServiceLayer({ runtimeIdleStopMs: 100 });

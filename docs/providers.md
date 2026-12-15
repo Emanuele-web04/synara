@@ -97,8 +97,10 @@ threads is not restarted while each waits for its first turn. When that grace
 ends, the limit applies again.
 
 Background tasks keep their provider process active after the parent turn ends.
-Synara records late completions from retired sessions, but a completion tagged
-with the old session cannot release a new session's task with the same ID.
+When Synara replaces a provider session, only tasks from the session it keeps
+count toward idle cleanup. A failed start leaves the previous session's tasks
+intact. Synara records late completions from retired sessions without releasing
+a replacement task that reused the same ID.
 
 ## Crash recovery
 

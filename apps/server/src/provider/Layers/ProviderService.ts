@@ -113,6 +113,7 @@ import {
   ProviderStartupLifecycle,
   startupPhaseDurations,
 } from "../providerStartupLifecycle.ts";
+import { isTerminalProviderRuntimeEvent } from "../providerRuntimeEventIngress.ts";
 import { settleConcurrentTeardowns } from "../settleConcurrentTeardowns.ts";
 import {
   makeProviderRuntimeEventPumpHealthRegistry,
@@ -932,6 +933,25 @@ function isStaleSettlingRuntimeEvent(event: ProviderRuntimeEvent): boolean {
   return isTerminalRuntimeEvent(event) || isInteractionResolutionRuntimeEvent(event);
 }
 
+function updatesSessionBinding(event: ProviderRuntimeEvent): boolean {
+  switch (event.type) {
+    case "session.started":
+    case "session.state.changed":
+    case "thread.started":
+    case "thread.state.changed":
+    case "turn.started":
+    case "turn.tasks.updated":
+    case "model.rerouted":
+    case "turn.completed":
+    case "turn.aborted":
+    case "session.exited":
+    case "runtime.error":
+      return true;
+    default:
+      return false;
+  }
+}
+
 type RuntimeTaskEvent = Extract<
   ProviderRuntimeEvent,
   { type: "task.started" | "task.progress" | "task.updated" | "task.completed" }
@@ -1164,7 +1184,19 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
     // promise in this server; any local ownership attempt revokes that lineage,
     // including attempts whose lifecycle generation later rewinds on failure.
     const inheritedRuntimeGenerations = new Map<ThreadId, string>();
-    const lifecycleCoordinator = makeProviderLifecycleCoordinator();
+    const lifecycleCoordinator = makeProviderLifecycleCoordinator((threadId, generation) => {
+      // A provisional launch and its predecessor can both emit tasks. Keep
+      // only the winner, including when a failed launch restores the old one.
+      const generations = liveRuntimeTasks.get(threadId);
+      if (!generations) return;
+      for (const owner of generations.keys()) {
+        if (owner !== generation) generations.delete(owner);
+      }
+      if (generations.size === 0) {
+        clearLiveRuntimeTasks(threadId);
+        if (generation !== undefined) scheduleRuntimeIdleStop(threadId, { startup: true });
+      }
+    });
     const lifecycle: typeof lifecycleCoordinator = {
       ...lifecycleCoordinator,
       // The existing prepare hook runs under the lifecycle lock while the old
@@ -1204,12 +1236,12 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
     type TaskOwner = {
       readonly provider: RuntimeTaskEvent["provider"];
       readonly instanceId: ProviderInstanceId;
-      readonly generation: string | undefined;
     };
-    const liveRuntimeTasks = new Map<ThreadId, Map<string, TaskOwner>>();
+    type TasksByGeneration = Map<string | undefined, Map<string, TaskOwner>>;
+    const liveRuntimeTasks = new Map<ThreadId, TasksByGeneration>();
     // The pump retries the same event object. Keep its original generation
     // across retries without changing the journal or retaining event payloads.
-    const untaggedTaskGenerations = new WeakMap<ProviderRuntimeEvent, string | undefined>();
+    const observedEventGenerations = new WeakMap<ProviderRuntimeEvent, string | undefined>();
     const runtimeTaskSettlementWaiters = new Map<ThreadId, Set<() => void>>();
     // Fired idle callbacks outlive their timer map entry, so use generations to
     // invalidate async stop work when new user work starts in that gap.
@@ -1362,7 +1394,15 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
       for (const resolve of waiters ?? []) resolve();
     };
 
-    const clearLiveRuntimeTasks = (threadId: ThreadId): void => {
+    const clearLiveRuntimeTasks = (
+      threadId: ThreadId,
+      owner?: { generation: string | undefined },
+    ): void => {
+      const generations = liveRuntimeTasks.get(threadId);
+      if (owner && generations) {
+        generations.delete(owner.generation);
+        if (generations.size > 0) return;
+      }
       liveRuntimeTasks.delete(threadId);
       resolveRuntimeTaskSettlementWaiters(threadId);
     };
@@ -1398,21 +1438,27 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
       const { threadId, provider } = event;
       const { taskId } = event.payload;
       const instanceId = event.providerInstanceId ?? defaultInstanceIdForDriver(provider);
-      const tasks = liveRuntimeTasks.get(threadId);
-      const settled =
-        event.type === "task.completed" ||
-        (event.type === "task.updated" &&
-          (event.payload.status === "completed" ||
-            event.payload.status === "failed" ||
-            event.payload.status === "killed" ||
-            event.payload.status === "paused"));
-
-      if (!settled) {
+      const generations = liveRuntimeTasks.get(threadId);
+      const tasks = generations?.get(generation);
+      if (!isTerminalProviderRuntimeEvent(event)) {
         // The runtime may have retired while this event waited on the journal.
         if (lifecycle.currentGeneration(threadId) !== generation) return;
+        // A delayed workflow launch result carries metadata, not evidence
+        // that a task is still running.
+        if (
+          event.type === "task.updated" &&
+          event.payload.status === undefined &&
+          event.payload.isBackgrounded === undefined
+        ) {
+          return;
+        }
         const owners = tasks ?? new Map<string, TaskOwner>();
-        owners.set(taskId, { provider, instanceId, generation });
-        if (!tasks) liveRuntimeTasks.set(threadId, owners);
+        owners.set(taskId, { provider, instanceId });
+        if (!tasks) {
+          const groups: TasksByGeneration = generations ?? new Map();
+          groups.set(generation, owners);
+          if (!generations) liveRuntimeTasks.set(threadId, groups);
+        }
         clearRuntimeIdleTimer(threadId);
         return;
       }
@@ -1421,18 +1467,18 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
       // tasks can release a waiting drain or arm the runtime idle timer.
       const owner = tasks?.get(taskId);
       if (
+        !generations ||
         !tasks ||
         !owner ||
         owner.provider !== provider ||
-        owner.instanceId !== instanceId ||
-        owner.generation !== generation
+        owner.instanceId !== instanceId
       ) {
         return;
       }
       tasks.delete(taskId);
       if (tasks.size > 0) return;
-      clearLiveRuntimeTasks(threadId);
-      scheduleRuntimeIdleStop(threadId);
+      clearLiveRuntimeTasks(threadId, { generation });
+      if (!liveRuntimeTasks.has(threadId)) scheduleRuntimeIdleStop(threadId);
     };
 
     const waitForRuntimeIdleStop = (threadId: ThreadId): Effect.Effect<void> =>
@@ -1644,7 +1690,12 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
         );
       });
 
-    const reconcileRuntimeIdleTimer = (event: ProviderRuntimeEvent) => {
+    const reconcileRuntimeIdleTimer = (
+      event: ProviderRuntimeEvent,
+      observedGeneration: string | undefined,
+    ) => {
+      const generation = event.lifecycleGeneration ?? observedGeneration;
+      if (generation !== lifecycle.currentGeneration(event.threadId)) return;
       switch (event.type) {
         case "turn.started":
           clearRuntimeIdleTimer(event.threadId);
@@ -1665,13 +1716,13 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
             event.payload.state === "closed"
           ) {
             if (event.payload.state === "archived" || event.payload.state === "closed") {
-              clearLiveRuntimeTasks(event.threadId);
+              clearLiveRuntimeTasks(event.threadId, { generation });
             }
             scheduleRuntimeIdleStop(event.threadId);
           }
           return;
         case "session.exited":
-          clearLiveRuntimeTasks(event.threadId);
+          clearLiveRuntimeTasks(event.threadId, { generation });
           // Adapters may emit this before descendant cleanup is verified.
           // An owned idle teardown must keep its retry until the barrier passes.
           if (runtimeIdleCleanupGenerations.has(event.threadId)) {
@@ -2254,35 +2305,31 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
 
     const updateSessionBindingFromRuntimeEvent = (
       event: ProviderRuntimeEvent,
-      taskGeneration: string | undefined,
+      observedGeneration: string | undefined,
     ): Effect.Effect<void> => {
       // Subagent tasks also keep the launching thread's runtime alive.
       if (isRuntimeTaskEvent(event)) {
-        return Effect.sync(() => reconcileRuntimeTask(event, taskGeneration));
+        return Effect.sync(() => reconcileRuntimeTask(event, observedGeneration));
       }
       if (event.providerRefs?.providerParentThreadId !== undefined) return Effect.void;
-      switch (event.type) {
-        case "session.started":
-        case "session.state.changed":
-        case "thread.started":
-        case "thread.state.changed":
-        case "turn.started":
-        case "turn.tasks.updated":
-        case "model.rerouted":
-        case "turn.completed":
-        case "turn.aborted":
-        case "session.exited":
-        case "runtime.error":
-          break;
-        default:
-          return Effect.sync(() => reconcileRuntimeIdleTimer(event));
-      }
+      if (!updatesSessionBinding(event)) return Effect.void;
 
       return Effect.gen(function* () {
         const liveResumeCursor = yield* captureResumeCursorFromActiveSession(event);
         yield* withBindingWriteLock(
           event.threadId,
           Effect.gen(function* () {
+            const binding = Option.getOrUndefined(yield* directory.getBinding(event.threadId));
+            // A replacement can reuse the same turn ID. A match is meaningful
+            // only while the generation observed before journaling still owns
+            // the runtime or its durable row. Check before changing dispatch state.
+            if (
+              observedGeneration !== lifecycle.currentGeneration(event.threadId) &&
+              (observedGeneration === undefined ||
+                binding?.lifecycleGeneration !== observedGeneration)
+            ) {
+              return;
+            }
             if (event.type === "turn.started" && event.turnId !== undefined) {
               getDispatchState(event.threadId).outstandingTurnIds.add(String(event.turnId));
             }
@@ -2293,9 +2340,8 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
             ) {
               recordRecentlyCompletedTurn(event.threadId, String(event.turnId));
             }
-            const binding = Option.getOrUndefined(yield* directory.getBinding(event.threadId));
             if (!binding) {
-              reconcileRuntimeIdleTimer(event);
+              reconcileRuntimeIdleTimer(event, observedGeneration);
               return;
             }
             if (binding.provider !== event.provider) {
@@ -2434,7 +2480,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
               recentlyCompletedTurnsByThread.delete(event.threadId);
               cleanupDispatchState(event.threadId);
             }
-            reconcileRuntimeIdleTimer(event);
+            reconcileRuntimeIdleTimer(event, observedGeneration);
           }),
         );
       }).pipe(
@@ -2459,12 +2505,15 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
     const processRuntimeEvent = (event: ProviderRuntimeEvent): Effect.Effect<void, unknown> =>
       Effect.uninterruptible(
         Effect.suspend(() => {
-          let taskGeneration = event.lifecycleGeneration;
-          if (taskGeneration === undefined && isRuntimeTaskEvent(event)) {
-            if (!untaggedTaskGenerations.has(event)) {
-              untaggedTaskGenerations.set(event, lifecycle.currentGeneration(event.threadId));
+          let observedGeneration = event.lifecycleGeneration;
+          if (
+            updatesSessionBinding(event) ||
+            (observedGeneration === undefined && isRuntimeTaskEvent(event))
+          ) {
+            if (!observedEventGenerations.has(event)) {
+              observedEventGenerations.set(event, lifecycle.currentGeneration(event.threadId));
             }
-            taskGeneration = untaggedTaskGenerations.get(event);
+            observedGeneration = observedEventGenerations.get(event);
           }
           const journalAndPublish = (acceptedEvent: ProviderRuntimeEvent) =>
             correlateRuntimeEvent(acceptedEvent).pipe(
@@ -2476,11 +2525,11 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                   Effect.flatMap((persisted) =>
                     Effect.sync(() => {
                       if (canonicalEvent.type === "turn.started") {
-                        reconcileRuntimeIdleTimer(canonicalEvent);
+                        reconcileRuntimeIdleTimer(canonicalEvent, observedGeneration);
                       }
                     }).pipe(
                       Effect.andThen(
-                        updateSessionBindingFromRuntimeEvent(canonicalEvent, taskGeneration),
+                        updateSessionBindingFromRuntimeEvent(canonicalEvent, observedGeneration),
                       ),
                       Effect.andThen(publishRuntimeEvent(canonicalEvent, persisted)),
                       Effect.andThen(recordShutdownSessionExit(canonicalEvent)),
@@ -2536,13 +2585,18 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
               (currentGeneration === undefined ||
                 event.turnId !== undefined ||
                 (isTerminalRuntimeEvent(event) && !isSubagentChildRuntimeEvent(event)));
-            if (event.type === "task.completed") {
-              // Background/foreground tasks retired when a session stops or rotates
-              // cannot outlive their process. Dropping task.completed after the
-              // lifecycle rotates leaves them open in the activity log and pins the
-              // sidebar to "In Background". updateSessionBindingFromRuntimeEvent
-              // ignores stale non-terminal events, so this cannot clobber the new
-              // session's binding.
+            // Always record completions for historical activity. During a
+            // provisional launch the previous runtime can also pause or finish
+            // a tracked task via a status patch. A rollback must keep that result.
+            if (
+              event.type === "task.completed" ||
+              (event.type === "task.updated" &&
+                isTerminalProviderRuntimeEvent(event) &&
+                liveRuntimeTasks
+                  .get(event.threadId)
+                  ?.get(event.lifecycleGeneration)
+                  ?.has(event.payload.taskId))
+            ) {
               return Effect.logInfo("provider.session.stale_generation_terminal_event_accepted", {
                 threadId: event.threadId,
                 provider: event.provider,
