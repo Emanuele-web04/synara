@@ -102,6 +102,10 @@ count toward idle cleanup. A failed start leaves the previous session's tasks
 intact. Synara records late completions from retired sessions without releasing
 a replacement task that reused the same ID.
 
+A delayed turn response cannot reopen a stopped session or replace a newer
+session's resume cursor. Compaction preserves the active turn, even when a
+new turn starts while the provider is compacting.
+
 ## Crash recovery
 
 Crash recovery distinguishes previous-process turns from work started by pending

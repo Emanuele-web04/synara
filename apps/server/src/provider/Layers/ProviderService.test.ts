@@ -336,6 +336,16 @@ function requireReleaseListSessions(release: ReleaseListSessions | undefined): R
   return release;
 }
 
+const holdAdapterCall = () => {
+  const entered = Deferred.makeUnsafe<void>();
+  const release = Deferred.makeUnsafe<void>();
+  return {
+    block: Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release))),
+    started: Deferred.await(entered),
+    resume: Deferred.succeed(release, undefined),
+  };
+};
+
 function withoutResumeCursor(session: ProviderSession): ProviderSession {
   const { resumeCursor: _omittedResumeCursor, ...rest } = session;
   return rest;
@@ -4695,7 +4705,7 @@ routing.layer("ProviderServiceLive routing", (it) => {
       );
     }
 
-    const taskSession = (id: string, driver: "codex" | "claudeAgent" = "codex") =>
+    const startTestSession = (id: string, driver: "codex" | "claudeAgent" = "codex") =>
       Effect.gen(function* () {
         const provider = yield* ProviderService;
         const directory = yield* ProviderSessionDirectory;
@@ -4714,11 +4724,15 @@ routing.layer("ProviderServiceLive routing", (it) => {
         assert.ok(initial.lifecycleGeneration);
         const live = provider.hasLiveRuntimeTasks!({ threadId });
         // Publish is the barrier after the journal, binding, and task updates.
-        const emit = (
+        const emit = <Type extends ProviderRuntimeEvent["type"]>(
           name: string,
-          type: "task.started" | "task.completed" | "task.updated",
-          payload: Extract<ProviderRuntimeEvent, { type: typeof type }>["payload"],
-          route?: { lifecycleGeneration?: string | undefined; providerInstanceId?: string },
+          type: Type,
+          payload: Extract<ProviderRuntimeEvent, { type: Type }>["payload"],
+          route?: {
+            lifecycleGeneration?: string | undefined;
+            providerInstanceId?: string;
+            turnId?: TurnId;
+          },
         ) =>
           Effect.gen(function* () {
             const eventId = asEventId(name);
@@ -4736,12 +4750,159 @@ routing.layer("ProviderServiceLive routing", (it) => {
             });
             assert.isTrue(Option.isSome(yield* Fiber.join(published)));
           });
-        return { threadId, adapter, start, binding, initial, live, emit };
+        return { provider, directory, threadId, adapter, start, binding, initial, live, emit };
       });
+
+    for (const action of ["stop", "remove", "replace", "exit", "error", "early exit"] as const) {
+      it.effect(`discards a late dispatch result after session ${action}`, () =>
+        Effect.gen(function* () {
+          const { provider, directory, threadId, adapter, start, emit } = yield* startTestSession(
+            `dispatch-${action}`,
+          );
+          // Model a live startup session whose first row has not been written.
+          if (action === "early exit") yield* directory.remove(threadId);
+          const call = holdAdapterCall();
+          const turnId = asTurnId("retired-turn");
+          adapter.sendTurn.mockReturnValueOnce(
+            call.block.pipe(Effect.as({ threadId, turnId, resumeCursor: { opaque: "retired" } })),
+          );
+          const send = yield* provider.sendTurn({ threadId, input: "old" }).pipe(Effect.forkChild);
+          yield* call.started;
+          if (action === "remove") yield* provider.stopSession({ threadId });
+          if (action === "stop") yield* provider.stopRuntimeSession!({ threadId });
+          if (action === "replace") yield* start;
+          if (action === "exit" || action === "early exit")
+            yield* emit(`dispatch-exit-${threadId}`, "session.exited", {
+              reason: "stopped",
+              recoverable: false,
+            });
+          if (action === "error")
+            yield* emit(
+              "dispatch-error",
+              "runtime.error",
+              { message: "failed", class: "provider_error" },
+              { turnId },
+            );
+          const before = Option.getOrUndefined(yield* directory.getBinding(threadId));
+          yield* call.resume;
+          yield* Fiber.join(send);
+          assert.deepEqual(Option.getOrUndefined(yield* directory.getBinding(threadId)), before);
+        }),
+      );
+    }
+
+    for (const pending of [false, true]) {
+      it.effect(
+        `accepts an unscoped completion after replacing a ${pending ? "pending" : "running"} turn`,
+        () =>
+          Effect.gen(function* () {
+            const { provider, threadId, adapter, start, emit, binding } = yield* startTestSession(
+              `replace-turn-${pending}`,
+            );
+            const call = holdAdapterCall();
+            adapter.sendTurn.mockReturnValueOnce(
+              call.block.pipe(Effect.as({ threadId, turnId: asTurnId("old-turn") })),
+            );
+            const old = yield* provider.sendTurn({ threadId, input: "old" }).pipe(Effect.forkChild);
+            yield* call.started;
+            if (!pending) {
+              yield* call.resume;
+              yield* Fiber.join(old);
+            }
+            yield* start;
+            yield* provider.sendTurn({ threadId, input: "new" });
+            yield* emit(`new-unscoped-${pending}`, "turn.completed", { state: "completed" });
+            if (pending) {
+              yield* call.resume;
+              yield* Fiber.join(old);
+            }
+            const current = yield* binding;
+            assert.isNull(asRuntimePayloadRecord(current.runtimePayload).activeTurnId);
+            assert.equal(current.status, "stopped");
+          }),
+      );
+    }
+
+    it.effect("keeps a dispatch still routing when a later call's session retires", () =>
+      Effect.gen(function* () {
+        const { provider, threadId, adapter, start, binding } = yield* startTestSession(
+          "dispatch-waiting-for-route",
+        );
+        const probe = holdAdapterCall();
+        adapter.listSessions.mockReturnValueOnce(
+          probe.block.pipe(Effect.andThen(() => adapter.listSessions())),
+        );
+        const waiting = yield* provider
+          .sendTurn({ threadId, input: "waiting" })
+          .pipe(Effect.forkChild);
+        yield* probe.started;
+        yield* provider.sendTurn({ threadId, input: "retired" });
+        yield* start;
+        const replacement = yield* binding;
+        yield* probe.resume;
+        const turn = yield* Fiber.join(waiting);
+        const current = yield* binding;
+        assert.equal(current.lifecycleGeneration, replacement.lifecycleGeneration);
+        assert.equal(asRuntimePayloadRecord(current.runtimePayload).activeTurnId, turn.turnId);
+      }),
+    );
+
+    for (const action of ["turn", "replacement", "stop"] as const) {
+      it.effect(`keeps binding changes made during compaction by a newer ${action}`, () =>
+        Effect.gen(function* () {
+          const { provider, threadId, adapter, start, binding } = yield* startTestSession(
+            `compact-race-${action}`,
+          );
+          const call = holdAdapterCall();
+          adapter.compactThread.mockReturnValueOnce(call.block);
+          const compact = yield* provider.compactThread({ threadId }).pipe(Effect.forkChild);
+          yield* call.started;
+          if (action === "replacement") yield* start;
+          if (action === "stop") yield* provider.stopRuntimeSession!({ threadId });
+          if (action === "turn") yield* provider.sendTurn({ threadId, input: "new" });
+          const before = yield* binding;
+          yield* call.resume;
+          yield* Fiber.join(compact);
+          assert.deepEqual(yield* binding, before);
+        }),
+      );
+    }
+
+    for (const event of [
+      "unscoped start",
+      "older compaction",
+      "older error",
+      "older ready",
+    ] as const) {
+      it.effect(`preserves the current turn after an ${event}`, () =>
+        Effect.gen(function* () {
+          const { provider, threadId, binding, emit } = yield* startTestSession(
+            `active-${event.replace(" ", "-")}`,
+          );
+          const current = yield* provider.sendTurn({ threadId, input: "new" });
+          const old = { turnId: asTurnId("previous") };
+          if (event === "unscoped start") yield* emit("unscoped", "turn.started", {});
+          if (event === "older compaction")
+            yield* emit("old-compact", "thread.state.changed", { state: "compacted" }, old);
+          if (event === "older error")
+            yield* emit(
+              "old-error",
+              "runtime.error",
+              { message: "failed", class: "provider_error" },
+              old,
+            );
+          if (event === "older ready")
+            yield* emit("old-ready", "session.state.changed", { state: "ready" }, old);
+          const after = yield* binding;
+          assert.equal(asRuntimePayloadRecord(after.runtimePayload).activeTurnId, current.turnId);
+          assert.equal(after.status, "running");
+        }),
+      );
+    }
 
     it.effect("journals retired completions without releasing a reused task ID", () =>
       Effect.gen(function* () {
-        const { initial, binding, live, emit } = yield* taskSession("task-reuse");
+        const { initial, binding, live, emit } = yield* startTestSession("task-reuse");
         const taskId = RuntimeTaskId.makeUnsafe("shared");
         const current = { lifecycleGeneration: initial.lifecycleGeneration };
         yield* emit("replacement-start", "task.started", { taskId }, current);
@@ -4778,7 +4939,7 @@ routing.layer("ProviderServiceLive routing", (it) => {
 
     it.effect("drops unfinished predecessor tasks when a replacement commits", () =>
       Effect.gen(function* () {
-        const { start, live, emit } = yield* taskSession("task-replacement-no-terminal");
+        const { start, live, emit } = yield* startTestSession("task-replacement-no-terminal");
         yield* emit("unfinished-predecessor", "task.started", {
           taskId: RuntimeTaskId.makeUnsafe("unfinished"),
         });
@@ -4790,7 +4951,7 @@ routing.layer("ProviderServiceLive routing", (it) => {
 
     it.effect("a failed replacement cannot take the previous runtime's task ID", () =>
       Effect.gen(function* () {
-        const { threadId, adapter, start, live, emit, initial } = yield* taskSession(
+        const { threadId, adapter, start, live, emit, initial } = yield* startTestSession(
           "task-replacement-rollback",
         );
         const taskId = RuntimeTaskId.makeUnsafe("shared");
@@ -4821,7 +4982,7 @@ routing.layer("ProviderServiceLive routing", (it) => {
 
     it.effect("a task that pauses during a failed replacement stays settled", () =>
       Effect.gen(function* () {
-        const { threadId, adapter, start, live, emit, initial } = yield* taskSession(
+        const { threadId, adapter, start, live, emit, initial } = yield* startTestSession(
           "task-paused-during-replacement",
         );
         const taskId = RuntimeTaskId.makeUnsafe("pausing");
@@ -4849,7 +5010,7 @@ routing.layer("ProviderServiceLive routing", (it) => {
 
     it.effect("late workflow metadata cannot reopen a finished task", () =>
       Effect.gen(function* () {
-        const { live, emit } = yield* taskSession("task-late-workflow-details", "claudeAgent");
+        const { live, emit } = yield* startTestSession("task-late-workflow-details", "claudeAgent");
         const taskId = RuntimeTaskId.makeUnsafe("workflow");
         yield* emit("workflow-start", "task.started", { taskId });
         yield* emit("workflow-end", "task.completed", { taskId, status: "completed" });
@@ -10789,6 +10950,62 @@ idleCleanup.layer("ProviderServiceLive idle cleanup", (it) => {
       assert.deepEqual(idleCleanup.codex.stopSession.mock.calls[0]?.[0], threadId);
     }),
   );
+
+  for (const failure of ["replacement", "retired dispatch"] as const) {
+    it.effect(`preserves the idle timer after a failed ${failure}`, () =>
+      Effect.gen(function* () {
+        const provider = yield* ProviderService;
+        const threadId = asThreadId(`idle-failed-${failure.replace(" ", "-")}`);
+        const start = provider.startSession(threadId, {
+          threadId,
+          provider: "codex",
+          runtimeMode: "full-access",
+        });
+        const error = new ProviderAdapterProcessError({
+          provider: "codex",
+          threadId,
+          detail: "failed",
+        });
+        yield* start;
+        yield* idleCleanup.codex.waitForRuntimeSubscribers();
+        const call = holdAdapterCall();
+        const beginDelayedSend = Effect.gen(function* () {
+          idleCleanup.codex.sendTurn.mockReturnValueOnce(
+            call.block.pipe(Effect.andThen(Effect.fail(error))),
+          );
+          const fiber = yield* provider
+            .sendTurn({ threadId, input: "old" })
+            .pipe(Effect.result, Effect.forkChild);
+          yield* call.started;
+          yield* start;
+          return fiber;
+        });
+        const old = failure === "retired dispatch" ? yield* beginDelayedSend : undefined;
+        const published = yield* Stream.runHead(provider.streamEvents).pipe(
+          Effect.forkChild({ startImmediately: true }),
+        );
+        idleCleanup.codex.emit({
+          type: "turn.completed",
+          eventId: asEventId(`idle-${threadId}`),
+          threadId,
+          provider: "codex",
+          createdAt: new Date().toISOString(),
+          payload: { state: "completed" },
+        });
+        yield* Fiber.join(published);
+        if (old) {
+          yield* call.resume;
+          assertFailure(yield* Fiber.join(old), error);
+        } else {
+          idleCleanup.codex.startSession.mockReturnValueOnce(Effect.fail(error));
+          assertFailure(yield* Effect.result(start), error);
+        }
+        yield* waitUntilEffect(() =>
+          idleCleanup.codex.hasSession(threadId).pipe(Effect.map((has) => !has)),
+        );
+      }),
+    );
+  }
 
   it.effect("restores idle cleanup when new turn dispatch fails before runtime events", () =>
     Effect.gen(function* () {
