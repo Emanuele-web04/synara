@@ -43,7 +43,7 @@ export const RemoteResource = Schema.Union([
   }),
   Schema.Struct({ kind: Schema.Literal("editor-icon"), editorId: ResourceId }),
   Schema.Struct({
-    kind: Schema.Literal("voice-upload"),
+    kind: Schema.Literals(["voice-upload", "on-device-voice-upload"]),
     provider: ResourceId,
     providerInstanceId: Schema.optional(ResourceText),
     cwd: ResourcePath,

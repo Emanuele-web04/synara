@@ -32,6 +32,8 @@ import {
   SourceControlCustomInstructions,
   type ProviderStartOptions,
   type ServerSettingsView,
+  VoiceSettings as VoiceSettingsSchema,
+  DEFAULT_SERVER_SETTINGS as DEFAULT_SERVER_SETTINGS_CONTRACT,
   type ServerSettingsPatch,
   type ServerUpdateSettingsInput,
 } from "@synara/contracts";
@@ -66,6 +68,7 @@ import {
   normalizeRailItemOrder,
   RAIL_ORDERABLE_ITEM_IDS,
 } from "./appRail.logic";
+import { LOCAL_VOICE_STATUS_QUERY_KEY, useLocalVoiceStatusStore } from "./localVoiceStatusStore";
 import { ensureNativeApi } from "./nativeApi";
 import { githubInboxQueryKeys } from "./lib/githubInboxQueryOptions";
 import { providerDiscoveryQueryKeys } from "./lib/providerDiscoveryReactQuery";
@@ -422,6 +425,7 @@ export const AppSettingsSchema = Schema.Struct({
     withDefaults(() => DEFAULT_CODEX_ACCOUNT_ID),
   ),
   providerInstances: ProviderInstanceConfigMap.pipe(withDefaults(() => ({}))),
+  voice: VoiceSettingsSchema.pipe(withDefaults(() => ({ ...DEFAULT_VOICE_SETTINGS }))),
   cursorBinaryPath: Schema.String.check(Schema.isMaxLength(4096)).pipe(withDefaults(() => "")),
   cursorApiEndpoint: Schema.String.check(Schema.isMaxLength(4096)).pipe(withDefaults(() => "")),
   devinBinaryPath: Schema.String.check(Schema.isMaxLength(4096)).pipe(withDefaults(() => "")),
@@ -732,6 +736,7 @@ export interface AppModelOption extends ProviderModelOption {
   isCustom: boolean;
 }
 
+const DEFAULT_VOICE_SETTINGS = DEFAULT_SERVER_SETTINGS_CONTRACT.voice;
 const DEFAULT_APP_SETTINGS = AppSettingsSchema.makeUnsafe({});
 let serverSettingsMigrationInFlight = false;
 
@@ -1776,6 +1781,7 @@ export function serverSettingsToAppSettings(settings: ServerSettingsView): Parti
     customOmpModels: settings.providers.omp.customModels,
     disabledProviders: getServerDisabledProviders(settings),
     providerInstances: settings.providerInstances,
+    voice: settings.voice,
     textGenerationProvider: settings.textGenerationModelSelection.provider,
     textGenerationProviderInstanceId: settings.textGenerationModelSelection.instanceId,
     textGenerationModel: settings.textGenerationModelSelection.model,
@@ -1879,10 +1885,22 @@ function pruneProviderPatchAgainstCurrentSettings(
 export function appSettingsPatchToServerSettingsPatch(
   patch: Partial<AppSettings>,
   currentSettings?: Pick<ServerSettingsView, "providers">,
+  voiceBeforeEdit?: AppSettings["voice"],
 ): ServerSettingsPatch {
   const providers: MutableServerSettingsProvidersPatch = {};
   const serverPatch: MutableServerSettingsPatch = {};
 
+  if (hasOwn(patch, "voice") && patch.voice) {
+    // A blur save and a model selection can be queued from the same render.
+    // Only send fields edited against that render, preserving the earlier save.
+    serverPatch.voice = voiceBeforeEdit
+      ? Object.fromEntries(
+          Object.entries(patch.voice).filter(
+            ([key, value]) => voiceBeforeEdit[key as keyof AppSettings["voice"]] !== value,
+          ),
+        )
+      : patch.voice;
+  }
   if (hasOwn(patch, "enableAssistantStreaming")) {
     serverPatch.enableAssistantStreaming = Boolean(patch.enableAssistantStreaming);
   }
@@ -2243,6 +2261,8 @@ export function normalizeStoredAppSettings(settings: AppSettings): AppSettings {
     // Provider enablement belongs to the connected server. Scrub legacy values
     // so a browser profile cannot project one server's shutdown state onto another.
     disabledProviders: [],
+    // Never reuse a different host's upload consent, executable or glossary.
+    voice: DEFAULT_VOICE_SETTINGS,
   });
 }
 
@@ -2269,7 +2289,11 @@ export function normalizeInitialStoredAppSettingsForServerMigration(
   const normalized = normalizeAppSettings(settings);
   return migrationCompleted
     ? normalizeStoredAppSettings(normalized)
-    : { ...normalized, openCodeServerPassword: settings.openCodeServerPassword };
+    : {
+        ...normalized,
+        voice: DEFAULT_VOICE_SETTINGS,
+        openCodeServerPassword: settings.openCodeServerPassword,
+      };
 }
 
 export function getCustomModelsForProvider(
@@ -2923,6 +2947,11 @@ const normalizingSettings = new WeakMap<
 // a throwaway promise on each render.
 const SETTLED_SERVER_SETTINGS_MUTATION: Promise<void> = Promise.resolve();
 
+// Desktop microphone consent belongs to this installation, never to a synced host.
+export function useGlobalDictationEnabled() {
+  return useLocalStorage<boolean, boolean>("synara:global-dictation:v1", false, Schema.Boolean);
+}
+
 export function useAppSettings() {
   const queryClient = useQueryClient();
   const serverSettingsQuery = useQuery(serverSettingsQueryOptions());
@@ -3079,7 +3108,11 @@ export function useAppSettings() {
       const currentServerSettings =
         queryClient.getQueryData<ServerSettingsView>(serverQueryKeys.settings()) ??
         serverSettingsQuery.data;
-      const serverPatch = appSettingsPatchToServerSettingsPatch(patch, currentServerSettings);
+      const serverPatch = appSettingsPatchToServerSettingsPatch(
+        patch,
+        currentServerSettings,
+        settings.voice,
+      );
       if (isServerSettingsPatchEmpty(serverPatch)) {
         return;
       }
@@ -3088,6 +3121,16 @@ export function useAppSettings() {
       try {
         const nextSettings = await api.server.updateSettings(serverPatch);
         queryClient.setQueryData(serverQueryKeys.settings(), nextSettings);
+        if (
+          serverPatch.voice &&
+          ("model" in serverPatch.voice ||
+            "language" in serverPatch.voice ||
+            "engine" in serverPatch.voice ||
+            "enginePath" in serverPatch.voice)
+        ) {
+          useLocalVoiceStatusStore.getState().clear();
+          void queryClient.invalidateQueries({ queryKey: LOCAL_VOICE_STATUS_QUERY_KEY });
+        }
         if (hasOwn(patch, "githubInboxIncludeUpstreams")) {
           // The repository set changed, so the inbox lists (and the review badge) are stale.
           await queryClient

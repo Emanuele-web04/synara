@@ -41,7 +41,9 @@ export function workspaceResourceRequestInit(
   const contentType =
     resource.kind === "attachment-cancel"
       ? "application/json"
-      : resource.kind === "attachment-upload" || resource.kind === "voice-upload"
+      : resource.kind === "attachment-upload" ||
+          resource.kind === "voice-upload" ||
+          resource.kind === "on-device-voice-upload"
         ? resource.mimeType
         : undefined;
   return {

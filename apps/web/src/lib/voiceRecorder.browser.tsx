@@ -47,6 +47,8 @@ describe("useVoiceRecorder", () => {
     await vi.waitFor(() => expect(resume).toHaveBeenCalledTimes(1));
 
     await hook.result.current.cancelRecording();
+    expect(stopTrack).toHaveBeenCalledTimes(1);
+    expect(close).toHaveBeenCalledTimes(1);
     resolveResume();
 
     await expect(starting).rejects.toSatisfy(isVoiceRecordingCancelledError);
@@ -58,15 +60,29 @@ describe("useVoiceRecorder", () => {
   });
 
   it.each([
-    { length: "short", firstFrameSamples: 2_048, expectedClipSamples: [4_096] },
+    {
+      length: "sub-PCM silence",
+      firstLevel: 0.000001,
+      tail: 0,
+      firstFrameSamples: 2048,
+      expectedClipSamples: [],
+    },
+    { length: "short", tail: 0, firstFrameSamples: 2_048, expectedClipSamples: [4_096] },
     {
       length: "long",
       firstFrameSamples: 2_878_976,
+      tail: 0.1,
       expectedClipSamples: [2_880_000, 1_024],
     },
+    {
+      length: "long with a silent final clip",
+      firstFrameSamples: 2_878_976,
+      tail: 0,
+      expectedClipSamples: [2_880_000],
+    },
   ])(
-    "keeps all $length recording samples after warm-up within the clip limit",
-    async ({ firstFrameSamples, expectedClipSamples }) => {
+    "keeps $length recording audio after warm-up within the clip limit",
+    async ({ firstLevel = 0.25, firstFrameSamples, expectedClipSamples, tail = 0 }) => {
       let processor!: { onaudioprocess: ((event: unknown) => void) | null };
 
       class FakeAudioContext {
@@ -111,11 +127,12 @@ describe("useVoiceRecorder", () => {
       expect(hook.result.current.hasAudioSignal).toBe(false);
       expect(hook.result.current.waveformLevels).toEqual([]);
 
-      frame(0.25, firstFrameSamples);
+      frame(firstLevel, firstFrameSamples);
       await vi.waitFor(() => expect(hook.result.current.hasAudioSignal).toBe(true));
-      frame(0);
+      frame(tail);
 
       const payload = await hook.result.current.stopRecording();
+      if (typeof payload === "string") throw new Error("Expected audio clips");
       const clips: VoiceRecordingPayload[] = [];
       for await (const clip of payload ?? []) {
         clips.push(clip);
@@ -131,6 +148,8 @@ describe("useVoiceRecorder", () => {
         expect(clip.durationMs).toBe(Math.round((expectedClipSamples[index]! * 1_000) / 24_000));
         expect(clip.durationMs).toBeLessThanOrEqual(120_000);
       }
+      // A silent clip skips FileReader, so Stop may settle before React commits.
+      await hook.rerender();
       expect(hook.result.current.hasAudioSignal).toBe(false);
 
       await hook.unmount();

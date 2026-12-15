@@ -7,6 +7,10 @@ import {
   ATTACHMENT_THUMBNAIL_MAX_BYTES,
 } from "@synara/contracts";
 import { Schema } from "effect";
+import {
+  ON_DEVICE_VOICE_UPLOAD_ROUTE_PATH,
+  VOICE_TRANSCRIPTION_UPLOAD_ROUTE_PATH,
+} from "./binaryTransfer";
 
 export const REMOTE_RESOURCE_PATH = "/v2/resource";
 export const REMOTE_RESOURCE_LOCAL_PREFIX = "/api/remote/resource/";
@@ -75,7 +79,11 @@ export function remoteResourceRoute(resource: RemoteResource): {
       params = { id: resource.editorId };
       break;
     case "voice-upload":
-      path = "/api/voice/transcribe";
+    case "on-device-voice-upload":
+      path =
+        resource.kind === "on-device-voice-upload"
+          ? ON_DEVICE_VOICE_UPLOAD_ROUTE_PATH
+          : VOICE_TRANSCRIPTION_UPLOAD_ROUTE_PATH;
       params = {
         provider: resource.provider,
         ...(resource.providerInstanceId ? { providerInstanceId: resource.providerInstanceId } : {}),

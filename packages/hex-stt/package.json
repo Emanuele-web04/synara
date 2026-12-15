@@ -1,0 +1,45 @@
+{
+  "name": "@synara/hex-stt",
+  "version": "0.0.0-alpha.1",
+  "private": true,
+  "description": "Vendored Hex on-device speech engine: model catalog, helper resolution, and local transcription.",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "import": "./src/index.ts"
+    },
+    "./engine": {
+      "types": "./src/engine.ts",
+      "import": "./src/engine.ts"
+    },
+    "./engineManifest": {
+      "types": "./src/engineManifest.ts",
+      "import": "./src/engineManifest.ts"
+    },
+    "./localTranscription": {
+      "types": "./src/localTranscription.ts",
+      "import": "./src/localTranscription.ts"
+    },
+    "./modelCatalog": {
+      "types": "./src/modelCatalog.ts",
+      "import": "./src/modelCatalog.ts"
+    },
+    "./vocabulary": {
+      "types": "./src/vocabulary.ts",
+      "import": "./src/vocabulary.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@synara/shared": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

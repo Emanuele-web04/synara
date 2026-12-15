@@ -3,7 +3,7 @@
 //          BrowserWindow, so the translucent shell can show the desktop at any blur amount.
 // Layer: Desktop native (macOS only, loaded in the Electron main process)
 // Exports: setBackgroundBlurRadius(nativeWindowHandle: Buffer, radius: number) => boolean,
-//          readScreenLocked() => boolean | null
+//          readScreenLocked() => boolean | null, beginDictation(), endDictation(text?)
 //
 // Electron only exposes vibrancy on/off. The adjustable blur behind a window comes from
 // the private CGSSetWindowBackgroundBlurRadius call (the one iTerm2 and Ghostty use).
@@ -13,6 +13,7 @@
 // falls back to plain vibrancy.
 
 #import <AppKit/AppKit.h>
+#import <ApplicationServices/ApplicationServices.h>
 #import <CoreGraphics/CGSession.h>
 #include <dlfcn.h>
 #include <stdbool.h>
@@ -32,6 +33,8 @@ extern napi_status napi_get_cb_info(napi_env env, napi_callback_info info, size_
 extern napi_status napi_get_buffer_info(napi_env env, napi_value value, void** data,
                                         size_t* length);
 extern napi_status napi_get_value_int32(napi_env env, napi_value value, int32_t* result);
+extern napi_status napi_get_value_string_utf8(napi_env env, napi_value value, char* buf,
+                                               size_t bufsize, size_t* result);
 extern napi_status napi_get_boolean(napi_env env, bool value, napi_value* result);
 extern napi_status napi_get_null(napi_env env, napi_value* result);
 extern napi_status napi_create_function(napi_env env, const char* utf8name, size_t length,
@@ -111,6 +114,80 @@ static napi_value ReadScreenLocked(napi_env env, __unused napi_callback_info inf
   return result;
 }
 
+// Keep a reference to the original field, never its contents. Only a direct
+// write to that same field is safe. A keystroke could land in another app.
+static id dictationField;
+static CFRange dictationRange;
+
+static id focusedTextField(CFRange* range) {
+  pid_t pid = NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
+  if (pid <= 0 || pid == NSRunningApplication.currentApplication.processIdentifier ||
+      !AXIsProcessTrusted()) return nil;
+
+  AXUIElementRef app = AXUIElementCreateApplication(pid);
+  AXUIElementSetMessagingTimeout(app, 0.2f);
+  CFTypeRef value = NULL;
+  AXError status = AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute, &value);
+  CFRelease(app);
+  id field = CFBridgingRelease(value);
+  if (status != kAXErrorSuccess || !field ||
+      CFGetTypeID((__bridge CFTypeRef)field) != AXUIElementGetTypeID()) return nil;
+
+  AXUIElementRef element = (__bridge AXUIElementRef)field;
+  AXUIElementSetMessagingTimeout(element, 0.2f);
+  NSArray* keys = @[(__bridge NSString*)kAXRoleAttribute, (__bridge NSString*)kAXSubroleAttribute,
+                    (__bridge NSString*)kAXSelectedTextRangeAttribute];
+  CFArrayRef attributes = NULL;
+  status = AXUIElementCopyMultipleAttributeValues(element, (__bridge CFArrayRef)keys, 0, &attributes);
+  NSArray* values = CFBridgingRelease(attributes);
+  if (status != kAXErrorSuccess || values.count != keys.count ||
+      (![values[0] isEqual:(__bridge NSString*)kAXTextFieldRole] &&
+       ![values[0] isEqual:(__bridge NSString*)kAXTextAreaRole]) ||
+      [values[1] isEqual:(__bridge NSString*)kAXSecureTextFieldSubrole]) return nil;
+  AXValueRef selection = (__bridge AXValueRef)values[2];
+  if (CFGetTypeID(selection) != AXValueGetTypeID() ||
+      !AXValueGetValue(selection, kAXValueCFRangeType, range) ||
+      range->location < 0 || range->length < 0) return nil;
+  if (pid != NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier) return nil;
+  return field;
+}
+
+static napi_value BeginDictation(napi_env env, __unused napi_callback_info info) {
+  // Only a known, non-secure text field can start a recording.
+  dictationField = focusedTextField(&dictationRange);
+  napi_value result = NULL;
+  napi_get_boolean(env, dictationField != nil, &result);
+  return result;
+}
+
+static napi_value EndDictation(napi_env env, napi_callback_info info) {
+  id original = dictationField;
+  dictationField = nil;
+  size_t argc = 1;
+  napi_value arg = NULL;
+  size_t length = 0;
+  bool inserted = false;
+  if (original && napi_get_cb_info(env, info, &argc, &arg, NULL, NULL) == 0 && argc == 1 &&
+      napi_get_value_string_utf8(env, arg, NULL, 0, &length) == 0 && length > 0 && length <= 65536) {
+    NSMutableData* bytes = [NSMutableData dataWithLength:length + 1];
+    if (napi_get_value_string_utf8(env, arg, bytes.mutableBytes, bytes.length, &length) == 0) {
+      NSString* text = [[NSString alloc] initWithBytes:bytes.bytes length:length
+                                              encoding:NSUTF8StringEncoding];
+      CFRange range;
+      id current = focusedTextField(&range);
+      if (text && current && CFEqual((__bridge CFTypeRef)original, (__bridge CFTypeRef)current) &&
+          range.location == dictationRange.location && range.length == dictationRange.length) {
+        inserted = AXUIElementSetAttributeValue((__bridge AXUIElementRef)original,
+                                                kAXSelectedTextAttribute,
+                                                (__bridge CFStringRef)text) == kAXErrorSuccess;
+      }
+    }
+  }
+  napi_value result = NULL;
+  napi_get_boolean(env, inserted, &result);
+  return result;
+}
+
 __attribute__((visibility("default"))) napi_value napi_register_module_v1(napi_env env,
                                                                          napi_value exports) {
   napi_value fn = NULL;
@@ -120,6 +197,12 @@ __attribute__((visibility("default"))) napi_value napi_register_module_v1(napi_e
   }
   if (napi_create_function(env, "readScreenLocked", (size_t)-1, ReadScreenLocked, NULL, &fn) == 0) {
     napi_set_named_property(env, exports, "readScreenLocked", fn);
+  }
+  if (napi_create_function(env, "beginDictation", (size_t)-1, BeginDictation, NULL, &fn) == 0) {
+    napi_set_named_property(env, exports, "beginDictation", fn);
+  }
+  if (napi_create_function(env, "endDictation", (size_t)-1, EndDictation, NULL, &fn) == 0) {
+    napi_set_named_property(env, exports, "endDictation", fn);
   }
   return exports;
 }

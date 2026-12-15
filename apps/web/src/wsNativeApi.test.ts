@@ -985,6 +985,47 @@ describe("wsNativeApi", () => {
     );
   });
 
+  it.each([404, 405, 200])(
+    "never accepts cloud or retries a local-only upload via legacy RPC (%i)",
+    async (status) => {
+      Object.defineProperty(getWindowForTest(), "desktopBridge", {
+        configurable: true,
+        writable: true,
+        value: { getWsUrl: () => "ws://127.0.0.1:3773/ws" },
+      });
+      const fetchMock = vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(Response.json({ text: "wrong engine", engine: "cloud" }, { status }));
+      vi.stubGlobal("fetch", fetchMock);
+      const { createWsNativeApi } = await import("./wsNativeApi");
+      const api = createWsNativeApi();
+      const controller = new AbortController();
+      await expect(
+        api.server.transcribeVoice(
+          {
+            provider: "codex",
+            cwd: ".",
+            audioBase64: "AQID",
+            mimeType: "audio/wav",
+            sampleRateHz: 24000,
+            durationMs: 1000,
+            onDeviceOnly: true,
+          },
+          { signal: controller.signal },
+        ),
+      ).rejects.toThrow(
+        status === 200 ? "Unexpected transcription engine" : "does not support on-device",
+      );
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.stringContaining("/api/voice/transcribe-on-device?"),
+        expect.objectContaining({ signal: controller.signal }),
+      );
+      expect(
+        requestMock.mock.calls.some(([method]) => method === WS_METHODS.serverTranscribeVoice),
+      ).toBe(false);
+    },
+  );
+
   it("uses the bounded HTTP upload instead of WebSocket RPC for browser voice", async () => {
     Object.defineProperty(getWindowForTest(), "desktopBridge", {
       configurable: true,

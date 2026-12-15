@@ -60,6 +60,38 @@ describe("ComposerVoiceRecorderBar", () => {
     await screen.unmount();
   });
 
+  it("keeps the newest words visible without moving controls or announcing every revision", async () => {
+    const view = (liveText: string) => (
+      <div style={{ width: 340 }}>
+        <ComposerVoiceRecorderBar
+          durationLabel="0:13"
+          isRecording
+          isTranscribing={false}
+          liveText={liveText}
+          waveformLevels={[0.08]}
+          onDiscard={vi.fn()}
+          onStop={vi.fn()}
+        />
+      </div>
+    );
+    const screen = await render(view("Hello"));
+    const stop = page.getByRole("button", { name: "Stop voice recording" }).element();
+    const left = stop.getBoundingClientRect().left;
+    const words =
+      "Here is the latest change for Synara. Please send the patch to OpenCode for review.";
+    await screen.rerender(view(words));
+    const latest = page.getByText(words).element();
+    expect(latest.closest('[role="status"]')).toBeNull();
+    expect(latest.getBoundingClientRect().right).toBeCloseTo(
+      latest.parentElement!.getBoundingClientRect().right,
+      0,
+    );
+    expect(stop.getBoundingClientRect().left).toBe(left);
+    await screen.rerender(view("تم تحديث الملف"));
+    expect(getComputedStyle(page.getByText("تم تحديث الملف").element()).direction).toBe("rtl");
+    await screen.unmount();
+  });
+
   it("stops and cancels through separate controls", async () => {
     const onDiscard = vi.fn();
     const onStop = vi.fn();

@@ -28,6 +28,7 @@ import {
   type ComposerLocalDirectoryMenuHandle,
 } from "~/components/chat/ComposerLocalDirectoryMenu";
 import { ComposerReferenceAttachments } from "~/components/chat/ComposerReferenceAttachments";
+import { ComposerVoiceSetupDialog } from "~/components/chat/ComposerVoiceSetupDialog";
 import { ComposerVoiceButton } from "~/components/chat/ComposerVoiceButton";
 import { ComposerVoiceRecorderBar } from "~/components/chat/ComposerVoiceRecorderBar";
 import { useComposerVoiceController } from "~/components/chat/useComposerVoiceController";
@@ -306,6 +307,7 @@ export function KanbanNewTaskDialog({
     selectedProviderInstanceId,
     voiceProviderInstanceId: voiceProviderTarget?.instanceId ?? "codex",
     activeProviderStatus: voiceProviderStatus,
+    voice: settings.voice,
     pendingUserInputCount: 0,
     onTranscriptReady: handleTranscriptReady,
     refreshVoiceStatus: refreshProviderStatuses,
@@ -490,6 +492,7 @@ export function KanbanNewTaskDialog({
                 isRecording={voice.isVoiceRecording}
                 isWaitingForAudio={voice.isVoiceWaitingForAudio}
                 isTranscribing={voice.isVoiceTranscribing}
+                liveText={voice.voiceLiveText}
                 waveformLevels={voice.voiceWaveformLevels}
                 onDiscard={voice.cancelComposerVoiceRecording}
                 onStop={() => void voice.submitComposerVoiceRecording()}
@@ -580,6 +583,7 @@ export function KanbanNewTaskDialog({
             </div>
           </div>
         </div>
+        {voice.voiceSetup ? <ComposerVoiceSetupDialog {...voice.voiceSetup} /> : null}
         <ExpandedImageOverlay
           expandedImage={expandedImage}
           onClose={closeExpandedImage}

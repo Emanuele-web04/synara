@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { Schema, SchemaTransformation } from "effect";
 import { IsoDateTime, NonNegativeInt, TrimmedString } from "./baseSchemas";
 import { DEFAULT_GIT_TEXT_GENERATION_MODEL } from "./model";
 import { ModelSelection, ProviderKind, RuntimeMode, ThreadEnvironmentMode } from "./orchestration";
@@ -145,7 +145,6 @@ export type DevinServerProviderSettings = typeof DevinServerProviderSettings.Typ
 const DisabledSkillNames = Schema.Array(Schema.String.check(Schema.isMaxLength(256))).pipe(
   Schema.withDecodingDefault(() => []),
 );
-
 // User-level skill toggles. Skills are keyed by lowercased name because the
 // unified catalog dedupes provider copies of the same skill by name.
 export const SkillsServerSettings = Schema.Struct({
@@ -174,6 +173,52 @@ export const NewThreadDefaults = Schema.Struct({
   runtimeMode: Schema.NullOr(RuntimeMode).pipe(Schema.withDecodingDefault(() => null)),
 });
 export type NewThreadDefaults = typeof NewThreadDefaults.Type;
+
+// The connected Synara host transcribes locally unless the user chooses a
+// mode that allows sending audio to ChatGPT.
+export const VOICE_ENGINE_MODES = ["on-device", "auto-with-cloud-fallback", "cloud"] as const;
+export const VoiceEngineMode = Schema.Literals(VOICE_ENGINE_MODES);
+export type VoiceEngineMode = typeof VoiceEngineMode.Type;
+export const DEFAULT_VOICE_ENGINE_MODE: VoiceEngineMode = "on-device";
+// The draft used "auto" as a default, so a stored value cannot prove consent.
+const StoredVoiceEngineMode = Schema.Literals([...VOICE_ENGINE_MODES, "auto"]).pipe(
+  Schema.decodeTo(
+    VoiceEngineMode,
+    SchemaTransformation.transform({
+      decode: (value): VoiceEngineMode => (value === "auto" ? DEFAULT_VOICE_ENGINE_MODE : value),
+      encode: (value) => value,
+    }),
+  ),
+);
+
+export const VoiceVocabularyBoost = Schema.Literals(["off", "light", "normal", "strong"]);
+export type VoiceVocabularyBoost = typeof VoiceVocabularyBoost.Type;
+export const DEFAULT_VOICE_VOCABULARY_BOOST: VoiceVocabularyBoost = "normal";
+
+// One term the dictation engine biases toward: a plain name, or the name plus
+// spellings a transcript may show instead ("sounds like").
+export const VoiceVocabularyEntry = Schema.Struct({
+  term: TrimmedString.check(Schema.isMaxLength(64)),
+  soundsLike: Schema.Array(Schema.String.check(Schema.isMaxLength(64))).pipe(
+    Schema.withDecodingDefault(() => []),
+  ),
+});
+export type VoiceVocabularyEntry = typeof VoiceVocabularyEntry.Type;
+
+export const VoiceSettings = Schema.Struct({
+  engine: StoredVoiceEngineMode.pipe(Schema.withDecodingDefault(() => DEFAULT_VOICE_ENGINE_MODE)),
+  // Empty means the catalog default for the chosen language.
+  model: StringSetting.pipe(Schema.withDecodingDefault(() => "")),
+  // BCP-47 primary subtag ("en", "de", "zh", "yue"); empty means auto.
+  language: StringSetting.pipe(Schema.withDecodingDefault(() => "")),
+  vocabulary: Schema.Array(VoiceVocabularyEntry).pipe(Schema.withDecodingDefault(() => [])),
+  vocabularyBoost: VoiceVocabularyBoost.pipe(
+    Schema.withDecodingDefault(() => DEFAULT_VOICE_VOCABULARY_BOOST),
+  ),
+  // Explicit path to the Hex helper; empty searches the bundled copy and PATH.
+  enginePath: StringSetting.pipe(Schema.withDecodingDefault(() => "")),
+});
+export type VoiceSettings = typeof VoiceSettings.Type;
 
 export const ServerSettings = Schema.Struct({
   autoResumeAfterUsageLimits: Schema.Boolean.pipe(Schema.withDecodingDefault(() => false)),
@@ -223,6 +268,7 @@ export const ServerSettings = Schema.Struct({
     omp: OmpServerProviderSettings.pipe(Schema.withDecodingDefault(() => ({}))),
   }).pipe(Schema.withDecodingDefault(() => ({}))),
   providerInstances: ProviderInstanceConfigMap.pipe(Schema.withDecodingDefault(() => ({}))),
+  voice: VoiceSettings.pipe(Schema.withDecodingDefault(() => ({}))),
   skills: SkillsServerSettings.pipe(Schema.withDecodingDefault(() => ({}))),
   newThreadDefaults: NewThreadDefaults.pipe(Schema.withDecodingDefault(() => ({}))),
   // When the first-run welcome tour was completed or skipped. Server-backed so a
@@ -326,6 +372,16 @@ export const ServerSettingsPatch = Schema.Struct({
     }),
   ),
   providerInstances: Schema.optionalKey(ProviderInstanceConfigMap),
+  voice: Schema.optionalKey(
+    Schema.Struct({
+      engine: Schema.optionalKey(StoredVoiceEngineMode),
+      model: Schema.optionalKey(StringSetting),
+      language: Schema.optionalKey(StringSetting),
+      vocabulary: Schema.optionalKey(Schema.Array(VoiceVocabularyEntry)),
+      vocabularyBoost: Schema.optionalKey(VoiceVocabularyBoost),
+      enginePath: Schema.optionalKey(StringSetting),
+    }),
+  ),
   skills: Schema.optionalKey(
     Schema.Struct({
       disabled: Schema.optionalKey(Schema.Array(Schema.String.check(Schema.isMaxLength(256)))),

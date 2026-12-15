@@ -20,6 +20,7 @@
     "@effect/language-service": "catalog:",
     "@effect/vitest": "catalog:",
     "@electron/asar": "3.4.1",
+    "@synara/hex-stt": "workspace:*",
     "@types/bun": "catalog:",
     "electron-builder": "26.15.3",
     "typescript": "catalog:",

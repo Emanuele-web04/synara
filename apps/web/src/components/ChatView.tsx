@@ -402,6 +402,7 @@ import { ComposerTipRow } from "./chat/ComposerTipRow";
 import { COMPOSER_STACKED_PANEL_ICON_CLASS_NAME } from "./chat/composerStackedPanelStyles";
 import { ComposerPullRequestAutoFixHint } from "./chat/ComposerPullRequestAutoFixHint";
 import { ComposerReferenceAttachments } from "./chat/ComposerReferenceAttachments";
+import { ComposerVoiceSetupDialog } from "./chat/ComposerVoiceSetupDialog";
 import { ComposerSlashStatusDialog } from "./chat/ComposerSlashStatusDialog";
 import {
   scanSubagentRunCards,
@@ -3374,9 +3375,11 @@ export default function ChatView({
     isVoiceStarting,
     isVoiceWaitingForAudio,
     isVoiceTranscribing,
+    voiceLiveText,
     voiceWaveformLevels,
     voiceRecordingDurationLabel,
     showVoiceNotesControl,
+    voiceSetup,
     startComposerVoiceRecording,
     submitComposerVoiceRecording,
     cancelComposerVoiceRecording,
@@ -3388,6 +3391,7 @@ export default function ChatView({
     selectedProviderInstanceId,
     voiceProviderInstanceId: voiceProviderTarget?.instanceId ?? "codex",
     activeProviderStatus: voiceProviderStatus,
+    voice: settings.voice,
     pendingUserInputCount: pendingUserInputs.length,
     onTranscriptReady: appendVoiceTranscriptToComposer,
     refreshVoiceStatus: refreshProviderStatuses,
@@ -4497,8 +4501,7 @@ export default function ChatView({
     activeThread,
   });
 
-  // Preserve the original "single mic button" contract:
-  // first click starts recording, the next click submits/transcribes.
+  // Once set up, the same mic starts and submits a recording.
   const toggleComposerVoiceRecording = useCallback(() => {
     if (isVoiceTranscribing) {
       return;
@@ -4514,6 +4517,28 @@ export default function ChatView({
     startComposerVoiceRecording,
     submitComposerVoiceRecording,
   ]);
+
+  useEffect(
+    () =>
+      window.desktopBridge?.onGlobalDictationCommand?.(({ action }) => {
+        if (
+          action !== "composer" ||
+          !isFocusedPane ||
+          !shouldRenderChatPaneContent ||
+          settings.voice?.engine !== "on-device" ||
+          !document.hasFocus() ||
+          document.querySelector('[role="dialog"], [role="alertdialog"]')
+        )
+          return;
+        toggleComposerVoiceRecording();
+      }),
+    [
+      isFocusedPane,
+      shouldRenderChatPaneContent,
+      settings.voice?.engine,
+      toggleComposerVoiceRecording,
+    ],
+  );
 
   // --- Composer attachment entry points -------------------------------------
   const addComposerImages = useCallback(
@@ -7201,6 +7226,7 @@ export default function ChatView({
                     waitingForAudio: isVoiceWaitingForAudio,
                     transcribing: isVoiceTranscribing,
                     durationLabel: voiceRecordingDurationLabel,
+                    liveText: voiceLiveText,
                     waveformLevels: voiceWaveformLevels,
                     onCancel: cancelComposerVoiceRecording,
                     onSubmit: submitComposerVoiceRecording,
@@ -7910,6 +7936,7 @@ export default function ChatView({
       </div>
       {/* end horizontal flex container */}
 
+      {voiceSetup ? <ComposerVoiceSetupDialog {...voiceSetup} /> : null}
       <ComposerSlashStatusDialog
         open={isSlashStatusDialogOpen}
         onOpenChange={setIsSlashStatusDialogOpen}

@@ -1,7 +1,7 @@
 // FILE: voiceTranscription.ts
 // Purpose: Validates Remodex-style WAV payloads and proxies them to ChatGPT transcription.
 // Layer: Server utility
-// Exports: transcribeVoiceWithChatGptSession
+// Exports: transcribeVoiceWithChatGptSession, decodeVoiceAudio
 // Depends on: ChatGPT session auth supplied by Codex app-server callers.
 
 import { Buffer } from "node:buffer";
@@ -71,40 +71,58 @@ export async function transcribeVoiceWithChatGptSession(input: {
 }
 
 // Keep the server-side contract strict so the private backend only sees normalized clips.
-function decodeVoiceAudio(input: ServerVoiceTranscriptionInput): Buffer {
-  if (input.mimeType !== "audio/wav") {
-    throw new Error("Only WAV audio is supported for voice transcription.");
-  }
-  if (input.sampleRateHz !== 24_000) {
-    throw new Error("Voice transcription requires 24 kHz mono WAV audio.");
-  }
-  if (input.durationMs <= 0) {
-    throw new Error("Voice messages must include a positive duration.");
-  }
-  if (input.durationMs > SERVER_VOICE_TRANSCRIPTION_MAX_CLIP_DURATION_MS) {
-    throw new Error("Voice messages are limited to 120 seconds.");
-  }
-
+export function decodeVoiceAudio(input: ServerVoiceTranscriptionInput): Buffer {
+  validateVoiceAudioMetadata(input);
   const normalizedBase64 = normalizeBase64(input.audioBase64);
   if (!normalizedBase64 || !isLikelyBase64(normalizedBase64)) {
     throw new Error("The recorded audio could not be decoded.");
   }
 
   const audioBuffer = Buffer.from(normalizedBase64, "base64");
-  // `isLikelyBase64` already pins the alphabet and padding shape, so comparing
-  // the decoded length against what the base64 length implies catches a
-  // truncated or mis-padded payload without re-encoding ~13 MB just to compare.
+  // The alphabet and padding are already checked. Verify decoded length
+  // without re-encoding a potentially large clip.
   if (!audioBuffer.length || audioBuffer.length !== expectedBase64DecodedLength(normalizedBase64)) {
     throw new Error("The recorded audio could not be decoded.");
   }
+  validateVoiceAudioBytes(audioBuffer, input.durationMs);
+  return audioBuffer;
+}
+
+type VoiceAudioMetadata = Pick<
+  ServerVoiceTranscriptionInput,
+  "mimeType" | "sampleRateHz" | "durationMs"
+>;
+
+export function validateBinaryVoiceAudio(audio: Uint8Array, metadata: VoiceAudioMetadata): void {
+  validateVoiceAudioMetadata(metadata);
+  validateVoiceAudioBytes(
+    Buffer.from(audio.buffer, audio.byteOffset, audio.byteLength),
+    metadata.durationMs,
+  );
+}
+
+function validateVoiceAudioMetadata(input: VoiceAudioMetadata): void {
+  if (input.mimeType !== "audio/wav") {
+    throw new Error("Only WAV audio is supported for voice transcription.");
+  }
+  if (input.sampleRateHz !== 24_000) {
+    throw new Error("Voice transcription requires 24 kHz mono WAV audio.");
+  }
+  if (!Number.isSafeInteger(input.durationMs) || input.durationMs <= 0) {
+    throw new Error("Voice messages must include a positive duration.");
+  }
+  if (input.durationMs > SERVER_VOICE_TRANSCRIPTION_MAX_CLIP_DURATION_MS) {
+    throw new Error("Voice messages are limited to 120 seconds.");
+  }
+}
+
+function validateVoiceAudioBytes(audioBuffer: Buffer, durationMs: number): void {
   if (audioBuffer.length > SERVER_VOICE_TRANSCRIPTION_MAX_AUDIO_BYTES) {
     throw new Error("Voice messages are limited to 10 MB.");
   }
-  if (!isLikelyWavBuffer(audioBuffer)) {
+  if (!isVoiceWav(audioBuffer, durationMs)) {
     throw new Error("The recorded audio is not a valid WAV file.");
   }
-
-  return audioBuffer;
 }
 
 async function requestTranscription(input: {
@@ -160,11 +178,47 @@ function expectedBase64DecodedLength(value: string): number {
   return (value.length / 4) * 3 - padding;
 }
 
-function isLikelyWavBuffer(buffer: Buffer): boolean {
+// Both transports carry the recorder's mono 24 kHz PCM. Check actual sample
+// counts before native decoding. RIFF can also contain padded metadata chunks.
+function isVoiceWav(buffer: Buffer, durationMs: number): boolean {
+  if (
+    buffer.length < 44 ||
+    buffer.toString("latin1", 0, 4) !== "RIFF" ||
+    buffer.readUInt32LE(4) !== buffer.length - 8 ||
+    buffer.toString("latin1", 8, 12) !== "WAVE"
+  )
+    return false;
+  let format = false;
+  let samples = 0;
+  for (let offset = 12; offset < buffer.length; ) {
+    if (offset + 8 > buffer.length) return false;
+    const id = buffer.toString("latin1", offset, offset + 4);
+    const size = buffer.readUInt32LE(offset + 4);
+    const start = offset + 8;
+    offset = start + size + (size % 2);
+    if (offset > buffer.length) return false;
+    if (id === "fmt ") {
+      if (
+        format ||
+        size < 16 ||
+        buffer.readUInt16LE(start) !== 1 ||
+        buffer.readUInt16LE(start + 2) !== 1 ||
+        buffer.readUInt32LE(start + 4) !== 24000 ||
+        buffer.readUInt32LE(start + 8) !== 48000 ||
+        buffer.readUInt16LE(start + 12) !== 2 ||
+        buffer.readUInt16LE(start + 14) !== 16
+      )
+        return false;
+      format = true;
+    } else if (id === "data") {
+      if (!format || samples || !size || size % 2 !== 0) return false;
+      samples = size / 2;
+    }
+  }
   return (
-    buffer.length >= 12 &&
-    buffer.toString("ascii", 0, 4) === "RIFF" &&
-    buffer.toString("ascii", 8, 12) === "WAVE"
+    samples > 0 &&
+    samples <= SERVER_VOICE_TRANSCRIPTION_MAX_CLIP_DURATION_MS * 24 &&
+    Math.max(1, Math.round(samples / 24)) === durationMs
   );
 }
 

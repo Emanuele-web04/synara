@@ -2,8 +2,8 @@
 // Purpose: Covers voice transcription request identity and recorder action guards.
 // Layer: Chat composer hook tests
 
-import { ProjectId, ThreadId, type ProviderKind } from "@synara/contracts";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { DEFAULT_SERVER_SETTINGS, ProjectId, ThreadId, type ProviderKind } from "@synara/contracts";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const reactHarness = vi.hoisted(() => {
   interface HookSlot {
@@ -76,7 +76,7 @@ const reactHarness = vi.hoisted(() => {
 
 const recorder = vi.hoisted(() => ({
   isRecording: true,
-  startRecording: vi.fn<() => Promise<void>>(),
+  startRecording: vi.fn<(options?: { canDecode: () => boolean }) => Promise<void>>(),
   stopRecording: vi.fn(),
   cancelRecording: vi.fn<() => Promise<void>>(),
 }));
@@ -98,6 +98,10 @@ vi.mock("react", () => ({
   useLayoutEffect: reactHarness.useLayoutEffect,
   useRef: reactHarness.useRef,
   useState: reactHarness.useState,
+}));
+
+vi.mock("../../hooks/useDictationPreferences", () => ({
+  useDictationPreferences: () => [{ showWords: true }],
 }));
 
 vi.mock("../../lib/voiceRecorder", () => ({
@@ -126,6 +130,13 @@ vi.mock("../../nativeApi", () => ({
           },
         }
       : null,
+}));
+
+const localVoice = vi.hoisted(() => ({ ready: false }));
+
+vi.mock("../../localVoiceStatusStore", () => ({
+  useLocalVoiceStatusSync: () => {},
+  useOnDeviceDictationReady: () => localVoice.ready,
 }));
 
 vi.mock("../ui/toast", () => ({ toastManager: toast, reportToastIssue: toast.reportIssue }));
@@ -184,6 +195,10 @@ describe("useComposerVoiceController", () => {
     return result;
   };
 
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   beforeEach(async () => {
     reactHarness.reset();
     recorder.isRecording = true;
@@ -195,6 +210,7 @@ describe("useComposerVoiceController", () => {
     nativeApi.available = true;
     voiceAvailability.canStartVoiceNotes = true;
     voiceAvailability.showVoiceNotesControl = true;
+    localVoice.ready = false;
     toast.add.mockReset();
     toast.reportIssue.mockReset();
     options = {
@@ -205,6 +221,7 @@ describe("useComposerVoiceController", () => {
       selectedProviderInstanceId: "codex",
       voiceProviderInstanceId: "codex",
       activeProviderStatus: null,
+      voice: { ...DEFAULT_SERVER_SETTINGS.voice, engine: "auto-with-cloud-fallback" },
       pendingUserInputCount: 0,
       onTranscriptReady: vi.fn(),
       refreshVoiceStatus: vi.fn(),
@@ -229,6 +246,76 @@ describe("useComposerVoiceController", () => {
     expect(options.onTranscriptReady).toHaveBeenCalledWith("First clip. Second clip.");
   });
 
+  it.each([null, "   ", [], [AUDIO_PAYLOAD]].map((clips) => ({ clips })))(
+    "does not submit a draft for an empty result from $clips",
+    async ({ clips }) => {
+      recorder.stopRecording.mockResolvedValueOnce(clips);
+      nativeApi.transcribeVoice.mockResolvedValueOnce({ text: "  " });
+      await expect(result.submitComposerVoiceRecording()).resolves.toBe(false);
+      expect(options.onTranscriptReady).not.toHaveBeenCalled();
+      expect(toast.add).toHaveBeenCalledWith({ type: "warning", title: "No audio was captured." });
+    },
+  );
+
+  it("ignores duplicate starts and a stale microphone grant after navigation", async () => {
+    recorder.isRecording = false;
+    render();
+    const startup = deferred<void>();
+    recorder.startRecording.mockReturnValueOnce(startup.promise);
+    const first = result.startComposerVoiceRecording();
+    const duplicate = result.startComposerVoiceRecording();
+    render({ threadId: THREAD_B });
+    startup.resolve();
+    await Promise.all([first, duplicate]);
+    expect(recorder.startRecording).toHaveBeenCalledOnce();
+    expect(nativeApi.prewarmVoice).not.toHaveBeenCalled();
+    expect(toast.add).not.toHaveBeenCalled();
+  });
+
+  it("keeps local audio across refreshes and drops stale previews after a language change", async () => {
+    recorder.isRecording = false;
+    localVoice.ready = true;
+    render({ voice: DEFAULT_SERVER_SETTINGS.voice });
+    await result.startComposerVoiceRecording();
+    const { canDecode } = recorder.startRecording.mock.calls[0]![0]!;
+    recorder.isRecording = true;
+    localVoice.ready = false;
+    voiceAvailability.canStartVoiceNotes = false;
+    render({ voice: { ...DEFAULT_SERVER_SETTINGS.voice } });
+    expect(canDecode()).toBe(true);
+    render({ voice: { ...DEFAULT_SERVER_SETTINGS.voice, language: "ja" } });
+    expect(canDecode()).toBe(false);
+    render({ voice: { ...DEFAULT_SERVER_SETTINGS.voice, engine: "cloud" } });
+    expect(recorder.cancelRecording).not.toHaveBeenCalled();
+    await expect(result.submitComposerVoiceRecording()).resolves.toBe(true);
+    expect(nativeApi.transcribeVoice.mock.calls[0]![0].onDeviceOnly).toBe(true);
+  });
+
+  it("only drains a recording once for two simultaneous stops", async () => {
+    const first = result.submitComposerVoiceRecording();
+    const duplicate = result.submitComposerVoiceRecording();
+    expect(await Promise.all([first, duplicate])).toEqual([true, false]);
+    expect(recorder.stopRecording).toHaveBeenCalledOnce();
+    expect(options.onTranscriptReady).toHaveBeenCalledOnce();
+  });
+
+  it("announces when a recording fell back to cloud transcription", async () => {
+    nativeApi.transcribeVoice.mockResolvedValueOnce({
+      text: "cloud transcript",
+      engine: "cloud",
+      fallbackReason: "on-device-model-missing",
+    });
+
+    await expect(result.submitComposerVoiceRecording()).resolves.toBe(true);
+
+    expect(toast.add).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "warning",
+        title: "Transcribed with ChatGPT",
+      }),
+    );
+  });
+
   it("discards the active recording without stopping or transcribing it", () => {
     result.cancelComposerVoiceRecording();
 
@@ -236,6 +323,26 @@ describe("useComposerVoiceController", () => {
     expect(recorder.stopRecording).not.toHaveBeenCalled();
     expect(nativeApi.transcribeVoice).not.toHaveBeenCalled();
     expect(options.onTranscriptReady).not.toHaveBeenCalled();
+  });
+
+  it("starts a local-only voice note without contacting the cloud adapter", async () => {
+    recorder.isRecording = false;
+    localVoice.ready = true;
+    render({ voice: DEFAULT_SERVER_SETTINGS.voice });
+
+    await result.startComposerVoiceRecording();
+
+    expect(recorder.startRecording).toHaveBeenCalledWith({
+      showWords: true,
+      model: "",
+      canDecode: expect.any(Function),
+      warmup: expect.any(Promise),
+    });
+    expect(nativeApi.prewarmVoice).toHaveBeenCalledWith({
+      onDeviceOnly: true,
+      provider: "codex",
+      cwd: ".",
+    });
   });
 
   it.each(["thread", "provider", "instance", "cancel"] as const)(
@@ -261,6 +368,7 @@ describe("useComposerVoiceController", () => {
         result.cancelComposerVoiceRecording();
       }
 
+      expect(nativeApi.transcribeVoice.mock.calls[0]![1].signal.aborted).toBe(true);
       transcription.resolve({ text: "stale" });
       await expect(submission).resolves.toBe(false);
       expect(nativeApi.transcribeVoice).toHaveBeenCalledTimes(1);

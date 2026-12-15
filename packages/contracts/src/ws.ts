@@ -280,6 +280,8 @@ import {
   ServerStopLocalServerInput,
   ServerVoicePrewarmInput,
   ServerVoiceTranscriptionInput,
+  ServerLocalVoiceStatusInput,
+  ServerPrepareLocalVoiceModelInput,
 } from "./server";
 import {
   StatsGetProfileStatsInput,
@@ -480,6 +482,9 @@ export const WS_METHODS = {
   serverReadThreadDiagnostics: "server.readThreadDiagnostics",
   serverPrewarmVoice: "server.prewarmVoice",
   serverTranscribeVoice: "server.transcribeVoice",
+  serverLocalVoiceStatus: "server.localVoiceStatus",
+  serverPrepareLocalVoiceModel: "server.prepareLocalVoiceModel",
+  serverCancelLocalVoiceDownload: "server.cancelLocalVoiceDownload",
   serverGenerateThreadRecap: "server.generateThreadRecap",
   serverGenerateComposerPrediction: "server.generateComposerPrediction",
   serverGenerateAutomationIntent: "server.generateAutomationIntent",
@@ -895,6 +900,9 @@ const WebSocketRequestBody = Schema.Union([
   tagRequestBody(WS_METHODS.serverReadThreadDiagnostics, ServerReadThreadDiagnosticsInput),
   tagRequestBody(WS_METHODS.serverPrewarmVoice, ServerVoicePrewarmInput),
   tagRequestBody(WS_METHODS.serverTranscribeVoice, ServerVoiceTranscriptionInput),
+  tagRequestBody(WS_METHODS.serverLocalVoiceStatus, ServerLocalVoiceStatusInput),
+  tagRequestBody(WS_METHODS.serverPrepareLocalVoiceModel, ServerPrepareLocalVoiceModelInput),
+  tagRequestBody(WS_METHODS.serverCancelLocalVoiceDownload, ServerLocalVoiceStatusInput),
   tagRequestBody(WS_METHODS.serverGenerateThreadRecap, ServerGenerateThreadRecapInput),
   tagRequestBody(
     WS_METHODS.serverGenerateComposerPrediction,
