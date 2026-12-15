@@ -82,8 +82,9 @@ export default function MermaidDiagram({
         maxEdges: MAX_DIAGRAM_EDGES,
         suppressErrorRendering: true,
         // Diagram directives and frontmatter cannot override application-owned
-        // settings: themes, layout, sanitizer options or resource limits.
-        secure: Object.keys(mermaid.mermaidAPI.defaultConfig),
+        // settings: themes, layout, sanitizer options or resource limits. The root
+        // htmlLabels key is not part of defaultConfig, so it is named explicitly.
+        secure: [...Object.keys(mermaid.mermaidAPI.defaultConfig), "htmlLabels"],
       });
       const parsed = await mermaid.mermaidAPI.getDiagramFromText(code);
       if (cancelled || hasImageBackedNode(parsed.type, parsed.db)) {

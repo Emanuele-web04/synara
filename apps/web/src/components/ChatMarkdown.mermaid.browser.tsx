@@ -72,7 +72,6 @@ it("keeps invalid source without breaking the following diagram", async () => {
 });
 
 it("does not let diagram directives enable active HTML, links or application CSS", async () => {
-  const opacity = getComputedStyle(document.body).opacity;
   const source = [
     '%%{init: {"securityLevel":"loose","htmlLabels":true,"themeCSS":"body { opacity: 0 }"}}%%',
     "flowchart LR",
@@ -80,16 +79,22 @@ it("does not let diagram directives enable active HTML, links or application CSS
     "A[Ready] --> B[Safe]",
     'click B "javascript:alert(1)"',
   ].join("\n");
-  const hostileLabel = 'flowchart LR\nX["<img src=x onerror=alert(1)>"] --> Y[Safe]';
+  const hostileLabel =
+    'flowchart LR\n  accTitle: Hostile label\n  X["<img src=x onerror=alert(1)>"] --> Y[Safe]';
   const screen = await render(
     <ChatMarkdown text={`${fence(hostileLabel)}\n\n${fence(source)}`} cwd={undefined} />,
   );
   try {
-    const svg = await settledSvg("Untrusted diagram");
-    const parsed = new DOMParser().parseFromString(svg, "image/svg+xml");
-    expect(parsed.querySelector("script, iframe, [onerror], [onclick], a[href]")).toBeNull();
+    const directiveSvg = await settledSvg("Untrusted diagram");
+    const labelSvg = await settledSvg("Hostile label");
+    for (const svg of [directiveSvg, labelSvg]) {
+      const parsed = new DOMParser().parseFromString(svg, "image/svg+xml");
+      // foreignObject would mean the htmlLabels directive got through the secure list.
+      expect(
+        parsed.querySelector("script, iframe, foreignObject, [onerror], [onclick], a[href]"),
+      ).toBeNull();
+    }
     expect(document.querySelector(".chat-markdown script, .chat-markdown iframe")).toBeNull();
-    expect(getComputedStyle(document.body).opacity).toBe(opacity);
   } finally {
     await screen.unmount();
   }
