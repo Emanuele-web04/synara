@@ -97,6 +97,7 @@ function ChatIndexRouteView() {
       draftProjectIdByThreadId: collectRestorableChatDraftProjects(draftThreadsByThreadId, {
         shellSequence: state.shellSnapshotSequence ?? 0,
         deletedThreadIds: state.deletedThreadIdsById,
+        deletedProjectIds: state.deletedProjectIdsById,
       }),
       rememberedSplitViewThreadIds: rememberedSplitView
         ? resolveSplitViewThreadIds(rememberedSplitView)

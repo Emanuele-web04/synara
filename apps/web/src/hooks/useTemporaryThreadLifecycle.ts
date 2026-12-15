@@ -37,7 +37,7 @@ export function useTemporaryThreadLifecycle(activeThreadId: ThreadId | null): vo
       (activeThreadId ? temporaryThreadIds[activeThreadId] === true : false) ||
       initialDraftIsTemporary,
   });
-  const disposingThreadIdsRef = useRef<Set<ThreadId>>(new Set());
+  const cleanupRef = useRef({ lifetime: getThreadCreateLifetime(), ids: new Set<ThreadId>() });
 
   useEffect(() => {
     const previousThreadState = previousThreadStateRef.current;
@@ -56,15 +56,19 @@ export function useTemporaryThreadLifecycle(activeThreadId: ThreadId | null): vo
       previousThreadWasTemporary: previousThreadState.wasTemporary,
       draftThreadsByThreadId,
     });
-    if (!temporaryThreadId || disposingThreadIdsRef.current.has(temporaryThreadId)) {
-      return;
+    if (!temporaryThreadId) return;
+    // A closing terminal on the old connection must neither block cleanup on
+    // the new one nor release its lock when the old operation finally settles.
+    if (cleanupRef.current.lifetime.aborted) {
+      cleanupRef.current = { lifetime: getThreadCreateLifetime(), ids: new Set() };
     }
-
-    disposingThreadIdsRef.current.add(temporaryThreadId);
+    const disposingThreadIds = cleanupRef.current.ids;
+    if (disposingThreadIds.has(temporaryThreadId)) return;
+    disposingThreadIds.add(temporaryThreadId);
     void disposeTemporaryThread({
       temporaryThreadId,
       isThreadActive: () => previousThreadStateRef.current.threadId === temporaryThreadId,
-      disposingThreadIds: disposingThreadIdsRef.current,
+      disposingThreadIds,
       clearDraftThread,
       clearTerminalState,
       removeThreadFromSplitViews,
@@ -142,7 +146,6 @@ async function disposeTemporaryThread(input: TemporaryThreadDisposalInput): Prom
         projectId,
         useStore.getState().shellSnapshotSequence ?? 0,
       );
-    let confirmed = false;
 
     // The terminal can finish closing during a replacement send. Follow each
     // create to its own acknowledgement, even before the shell lists the chat.
@@ -150,19 +153,17 @@ async function disposeTemporaryThread(input: TemporaryThreadDisposalInput): Prom
       let pending = readPendingThreadCreate(threadId);
       while (pending) {
         const outcome = pending.catch(() => "unavailable" as const);
-        let result = await settleWithin(outcome, null);
-        if (result === null) {
+        if ((await settleWithin(outcome, null)) === null) {
           // Release the lock so a later visit can own cleanup. The original
           // promise is removed from the promotion map as soon as it settles.
           disposingThreadIds.delete(threadId);
           ownsCleanup = false;
-          result = await outcome;
+          await outcome;
           if (disposingThreadIds.has(threadId) || !canDispose()) return false;
           disposingThreadIds.add(threadId);
           ownsCleanup = true;
         }
         if (!canDispose()) return false;
-        confirmed ||= result !== "unavailable";
         pending = readPendingThreadCreate(threadId);
       }
       return true;
@@ -171,7 +172,7 @@ async function disposeTemporaryThread(input: TemporaryThreadDisposalInput): Prom
     if (readPendingThreadCreate(threadId) && !(await waitForCreates())) return;
     if (!canDispose()) return;
     const serverThread = readServerThread();
-    if (!api && (serverThread || confirmed || hasReceipt())) return;
+    if (!api && (serverThread || hasReceipt())) return;
     if (api) {
       if (serverThread?.session && serverThread.session.status !== "closed") {
         await api.orchestration
@@ -188,7 +189,8 @@ async function disposeTemporaryThread(input: TemporaryThreadDisposalInput): Prom
       if (readPendingThreadCreate(threadId) && !(await waitForCreates())) return;
       if (!canDispose()) return;
 
-      if (confirmed || hasReceipt() || readServerThread()) {
+      // A removal can supersede a successful create while the terminal is closing.
+      if (hasReceipt() || readServerThread()) {
         const deleted = await settleWithin(
           api.orchestration
             .dispatchCommand({

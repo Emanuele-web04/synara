@@ -214,6 +214,40 @@ describe("useTemporaryThreadLifecycle", () => {
     },
   );
 
+  it("does not delete again when a removal overtakes terminal cleanup", async () => {
+    const finishClose = gateTerminalClose();
+    renderThread(threadId);
+    const create = startPromotion();
+    renderThread(nextThreadId);
+    create.acknowledge();
+    await create.promotion;
+    await vi.waitFor(() => expect(api.terminal.close).toHaveBeenCalledOnce());
+    useStore.getState().applyShellEvent({ kind: "thread-removed", threadId, sequence: 2 });
+    await finishClose();
+    await vi.waitFor(() =>
+      expect(useComposerDraftStore.getState().getDraftThread(threadId)).toBeNull(),
+    );
+    expect(api.orchestration.dispatchCommand).toHaveBeenCalledOnce();
+  });
+
+  it("allows cleanup on the current server while an old terminal close is pending", async () => {
+    restorePersistedTemporaryThread();
+    const finishClose = gateTerminalClose();
+    renderThread(threadId);
+    renderThread(nextThreadId);
+    resetThreadCreateReceipts();
+    api.terminal.close.mockResolvedValue(undefined);
+    renderThread(threadId);
+    renderThread(nextThreadId);
+    await finishClose();
+    expect(api.terminal.close).toHaveBeenCalledTimes(2);
+    await vi.waitFor(() =>
+      expect(api.orchestration.dispatchCommand).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ type: "thread.delete", threadId }),
+      ),
+    );
+  });
+
   it("deletes a persisted temporary thread that remains inactive", async () => {
     restorePersistedTemporaryThread();
     renderThread(threadId);

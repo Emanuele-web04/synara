@@ -36,6 +36,7 @@ import {
 } from "~/projectInstructionsStore";
 import { dispatchThreadGoal } from "~/threadGoal";
 import { collapseExpandedComposerCursor, detectComposerTrigger } from "../../composer-logic";
+import { composerDraftHasUnsentContent } from "../../composerDraftDomain";
 import {
   useComposerDraftStore,
   type ComposerDraftContent,
@@ -793,7 +794,7 @@ export function useChatTurnExecution(input: ChatTurnExecutionInput) {
           }
         }
         const isFocusedSend = activeThreadIdRef.current === threadIdForSend;
-        if (queuedChatTurn !== null && !turnStartSucceeded && isFocusedSend) {
+        if (!turnStartSucceeded && isFocusedSend) {
           setOptimisticUserMessages((existing) => {
             for (const message of existing) {
               if (message.id === messageIdForSend) revokeUserMessagePreviewUrls(message);
@@ -808,24 +809,11 @@ export function useChatTurnExecution(input: ChatTurnExecutionInput) {
           !turnStartSucceeded &&
           (!retryDraft ||
             (retryDraft.prompt.length === 0 &&
-              retryDraft.images.length === 0 &&
-              retryDraft.files.length === 0 &&
-              retryDraft.assistantSelections.length === 0 &&
-              retryDraft.browserAnnotations.length === 0 &&
-              retryDraft.fileComments.length === 0 &&
+              retryDraft.skills.length === 0 &&
+              retryDraft.mentions.length === 0 &&
               retryDraft.terminalContexts.length === 0 &&
-              retryDraft.pastedTexts.length === 0 &&
-              retryDraft.pullRequestContexts.length === 0))
+              !composerDraftHasUnsentContent(retryDraft)))
         ) {
-          if (isFocusedSend)
-            setOptimisticUserMessages((existing) => {
-              const removed = existing.filter((message) => message.id === messageIdForSend);
-              for (const message of removed) {
-                revokeUserMessagePreviewUrls(message);
-              }
-              const next = existing.filter((message) => message.id !== messageIdForSend);
-              return next.length === existing.length ? existing : next;
-            });
           const draft = useComposerDraftStore.getState();
           const { prompt } = content;
           if (isFocusedSend) promptRef.current = prompt;

@@ -13,7 +13,12 @@ import {
 } from "@synara/contracts";
 import { deriveThreadSummaryMetadata } from "@synara/shared/threadSummary";
 
-import { retireThreadCreateReceipt, retireThreadCreateReceipts } from "./threadCreateReceipts";
+import {
+  removeThreadCreate,
+  removeProjectThreadCreates,
+  retireThreadCreateReceipt,
+  retireThreadCreateReceipts,
+} from "./threadCreateReceipts";
 import {
   clearThreadDetailResumeCursor,
   getThreadDetailResumeCursor,
@@ -1210,6 +1215,8 @@ export function removeDeletedThreadFromClientState(
     state,
     deletedAtSequence,
   );
+  // Local deletions have no server sequence. Their synthetic tombstone can lag the create.
+  removeThreadCreate(threadId, deletedAtSequence ?? Infinity);
   const deletedThreadIdsById =
     state.deletedThreadIdsById?.[threadId] === sequence
       ? state.deletedThreadIdsById
@@ -1269,6 +1276,7 @@ export function removeDeletedProjectFromClientState(
     state,
     deletedAtSequence,
   );
+  removeProjectThreadCreates(projectId, deletedAtSequence ?? Infinity);
   const deletedProjectIdsById =
     state.deletedProjectIdsById?.[projectId] === sequence
       ? state.deletedProjectIdsById
@@ -1620,8 +1628,8 @@ export function applyShellEvent(state: AppState, event: OrchestrationShellStream
       return commitThreadProjection(nextState, event.thread.id);
     }
     case "thread-removed":
-      retireThreadCreateReceipt(event.threadId, event.sequence);
       if (hasNewerSyncedThreadDetail(state, event.threadId, event.sequence)) return state;
+      removeThreadCreate(event.threadId, event.sequence);
       // Shell removals can be retryable draft rollbacks; explicit delete reconciliation owns tombstones.
       return removeThreadState(state, event.threadId);
   }

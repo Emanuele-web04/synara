@@ -14341,6 +14341,45 @@ describe("ChatView transcript geometry (full app)", () => {
     }
   });
 
+  it("removes a rejected first send without overwriting a newer prompt", async () => {
+    const started = deferred<void>();
+    const release = deferred<void>();
+    const restoreNativeApi = installDeterministicSendNativeApi({
+      beforeTurnStart: async () => {
+        started.resolve();
+        await release.promise;
+        throw new Error("Turn start failed for test.");
+      },
+    });
+    useComposerDraftStore.getState().setProjectDraftThreadId(PROJECT_ID, THREAD_ID);
+    const mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createDraftOnlySnapshot(),
+    });
+    try {
+      const editor = page.getByTestId("composer-editor");
+      await editor.fill("Rejected first send");
+      await page.getByRole("button", { name: "Send message", exact: true }).click();
+      await started.promise;
+      await vi.waitFor(() =>
+        expect(document.querySelector('[data-message-role="user"]')?.textContent).toContain(
+          "Rejected first send",
+        ),
+      );
+      await editor.fill("My newer draft");
+      release.resolve();
+      await vi.waitFor(() => {
+        expect(hasActiveComposerSend(THREAD_ID)).toBe(false);
+        expect(document.querySelector('[data-message-role="user"]')).toBeNull();
+      });
+      await expect.element(editor).toHaveTextContent("My newer draft");
+    } finally {
+      release.resolve();
+      restoreNativeApi();
+      await mounted.cleanup();
+    }
+  });
+
   it("retries a rejected first send in the same newly created chat", async () => {
     const firstStart = deferred<void>();
     const retryStart = deferred<void>();
@@ -14396,8 +14435,10 @@ describe("ChatView transcript geometry (full app)", () => {
   });
 
   it("preserves an existing chat after a rejected first send recovers a duplicate create", async () => {
+    const started = deferred<void>();
     const restoreNativeApi = installDeterministicSendNativeApi({
       duplicateThreadCreate: true,
+      beforeTurnStart: async () => started.resolve(),
       rejectTurnStart: true,
     });
     useComposerDraftStore.getState().setProjectDraftThreadId(PROJECT_ID, THREAD_ID);
@@ -14408,12 +14449,11 @@ describe("ChatView transcript geometry (full app)", () => {
     try {
       const prompt = "Keep the chat promoted by another client";
       await page.getByTestId("composer-editor").fill(prompt);
-      const sendButton = await waitForSendButton();
-      await vi.waitFor(() => expect(sendButton.disabled).toBe(false));
-      sendButton.click();
+      await page.getByRole("button", { name: "Send message", exact: true }).click();
+      await started.promise;
+      expect(hasDispatchedCommandType("thread.create")).toBe(true);
+      expect(hasDispatchedCommandType("thread.turn.start")).toBe(true);
       await vi.waitFor(() => {
-        expect(hasDispatchedCommandType("thread.create")).toBe(true);
-        expect(hasDispatchedCommandType("thread.turn.start")).toBe(true);
         expect(hasActiveComposerSend(THREAD_ID)).toBe(false);
         expect(useComposerDraftStore.getState().draftsByThreadId[THREAD_ID]?.prompt).toBe(prompt);
       });

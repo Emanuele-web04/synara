@@ -8,6 +8,8 @@ import { markPromotedDraftThreads, useComposerDraftStore } from "../composerDraf
 import { readNativeApi } from "../nativeApi";
 import { useStore } from "../store";
 import {
+  type PromoteThreadCreateResult,
+  inFlightThreadCreateById,
   getThreadCreateLifetime,
   hasThreadCreateReceiptAfter,
   recordThreadCreateReceipt,
@@ -16,20 +18,10 @@ import { getThreadFromState } from "../threadDerivation";
 
 type ThreadCreateCommand = Extract<ClientOrchestrationCommand, { type: "thread.create" }>;
 
-type PromoteThreadCreateResult = "created" | "exists" | "unavailable";
 interface PromoteThreadCreateOptions {
   // Draft-aware callers use this when React knows the route is still local.
   readonly force?: boolean;
 }
-
-const inFlightThreadCreateById = new Map<
-  ThreadId,
-  {
-    lifetime: AbortSignal;
-    projectId: ThreadCreateCommand["projectId"];
-    promise: Promise<PromoteThreadCreateResult>;
-  }
->();
 
 export function readPendingThreadCreate(
   threadId: ThreadId,
@@ -53,13 +45,32 @@ function isDuplicateThreadCreateError(error: unknown, threadId: ThreadId): boole
   );
 }
 
+function checkCreateTarget({ threadId, projectId }: ThreadCreateCommand, sequence?: number) {
+  const state = useStore.getState();
+  const draft = useComposerDraftStore.getState().draftThreadsByThreadId[threadId];
+  const shell = state.threadShellById?.[threadId];
+  const removedThrough = inFlightThreadCreateById.get(threadId)?.removedThrough;
+  if (
+    (draft && draft.projectId !== projectId) ||
+    (shell && shell.projectId !== projectId) ||
+    state.deletedThreadIdsById?.[threadId] !== undefined ||
+    state.deletedProjectIdsById?.[projectId] !== undefined ||
+    (removedThrough !== undefined && (sequence === undefined || sequence <= removedThrough))
+  ) {
+    throw new DOMException("The operation was aborted.", "AbortError");
+  }
+  return { state, draft, shell };
+}
+
 async function recoverPromotedThreadFromShellSnapshot(
   api: NativeApi,
-  { threadId, projectId }: ThreadCreateCommand,
+  command: ThreadCreateCommand,
   lifetime: AbortSignal,
 ): Promise<boolean> {
   const snapshot = await api.orchestration.getShellSnapshot();
   lifetime.throwIfAborted();
+  const { threadId, projectId } = command;
+  checkCreateTarget(command, snapshot.snapshotSequence);
   useStore.getState().syncServerShellSnapshot(snapshot);
   // The store may reject a stale snapshot or filter a deleted thread.
   if (getThreadFromState(useStore.getState(), threadId)?.projectId !== projectId) return false;
@@ -73,16 +84,11 @@ async function dispatchPromoteThreadCreate(
   options: PromoteThreadCreateOptions,
   lifetime: AbortSignal,
 ): Promise<PromoteThreadCreateResult> {
-  const stateBeforeCreate = useStore.getState();
-  const existing = getThreadFromState(stateBeforeCreate, command.threadId);
-  const draft = useComposerDraftStore.getState().draftThreadsByThreadId[command.threadId];
+  const { state: stateBeforeCreate, shell: existing, draft } = checkCreateTarget(command);
   if (
     !options.force &&
-    (existing?.projectId === command.projectId ||
-      (!existing &&
-        draft?.projectId === command.projectId &&
-        draft.promotedTo === command.threadId &&
-        stateBeforeCreate.deletedThreadIdsById?.[command.threadId] === undefined &&
+    (existing ||
+      (draft?.promotedTo === command.threadId &&
         hasThreadCreateReceiptAfter(
           command.threadId,
           command.projectId,
@@ -96,14 +102,15 @@ async function dispatchPromoteThreadCreate(
   try {
     const receipt = await api.orchestration.dispatchCommand(command);
     lifetime.throwIfAborted();
-    const state = useStore.getState();
+    const { state, draft: currentDraft, shell } = checkCreateTarget(command, receipt?.sequence);
     if (
+      !shell &&
       receipt?.sequence !== undefined &&
-      receipt.sequence > (state.shellSnapshotSequence ?? 0) &&
-      useComposerDraftStore.getState().draftThreadsByThreadId[command.threadId] &&
-      !state.threadShellById?.[command.threadId] &&
-      state.deletedThreadIdsById?.[command.threadId] === undefined
+      receipt.sequence <= (state.shellSnapshotSequence ?? 0)
     ) {
+      throw new DOMException("The operation was aborted.", "AbortError");
+    }
+    if (!shell && currentDraft && receipt?.sequence !== undefined) {
       recordThreadCreateReceipt(command.threadId, command.projectId, receipt.sequence);
     }
     markPromotedDraftThreads(new Set([command.threadId]));

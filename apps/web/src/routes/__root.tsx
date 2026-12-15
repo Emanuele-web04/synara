@@ -2799,6 +2799,7 @@ function EventRouter() {
               {
                 shellSequence: storeState.shellSnapshotSequence ?? 0,
                 deletedThreadIds: storeState.deletedThreadIdsById,
+                deletedProjectIds: storeState.deletedProjectIdsById,
               },
             );
             const availableSplitViewIds = new Set(

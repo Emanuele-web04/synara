@@ -129,6 +129,44 @@ describe("threadCreatePromotion", () => {
     ).toBe(false);
   });
 
+  it("excludes deleted drafts and retires acknowledgements with their project", async () => {
+    const command = makeThreadCreateCommand();
+    const { threadId, projectId } = command;
+    useComposerDraftStore.getState().setProjectDraftThreadId(projectId, threadId);
+    const drafts = useComposerDraftStore.getState().draftThreadsByThreadId;
+    expect(
+      collectRestorableChatDraftProjects(drafts, {
+        shellSequence: 0,
+        deletedThreadIds: { [threadId]: 3 },
+      }).has(threadId),
+    ).toBe(false);
+    expect(
+      collectRestorableChatDraftProjects(drafts, {
+        shellSequence: 0,
+        deletedThreadIds: undefined,
+        deletedProjectIds: { [projectId]: 3 },
+      }).has(threadId),
+    ).toBe(false);
+    await promoteThreadCreate(
+      command,
+      makeApi({ dispatchCommand: vi.fn().mockResolvedValue({ sequence: 4 }) }),
+    );
+    useStore.getState().applyShellEvent({ kind: "project-removed", projectId, sequence: 5 });
+    expect(hasThreadCreateReceiptAfter(threadId, projectId, 0)).toBe(false);
+  });
+
+  it("forgets an acknowledged create on local deletion even if the sidebar lags", async () => {
+    const command = makeThreadCreateCommand();
+    const { threadId, projectId } = command;
+    useComposerDraftStore.getState().setProjectDraftThreadId(projectId, threadId);
+    await promoteThreadCreate(
+      command,
+      makeApi({ dispatchCommand: vi.fn().mockResolvedValue({ sequence: 12 }) }),
+    );
+    useStore.getState().removeDeletedThreadFromClientState(threadId);
+    expect(hasThreadCreateReceiptAfter(threadId, projectId, 0)).toBe(false);
+  });
+
   it("retires a create acknowledgement when the shell catches up through events", async () => {
     const command = makeThreadCreateCommand("promoted-before-removal");
     const { threadId, projectId } = command;
@@ -143,6 +181,94 @@ describe("threadCreatePromotion", () => {
     expect(hasThreadCreateReceiptAfter(threadId, projectId, 1)).toBe(true);
     remove(5);
     expect(hasThreadCreateReceiptAfter(threadId, projectId, 1)).toBe(false);
+  });
+
+  it.each(["move", "thread removal", "project removal", "newer snapshot"])(
+    "ignores a late acknowledgement after a %s",
+    async (change) => {
+      const command = makeThreadCreateCommand();
+      const { threadId, projectId } = command;
+      const drafts = useComposerDraftStore.getState();
+      drafts.setProjectDraftThreadId(projectId, threadId);
+      const reply = deferred<{ sequence: number }>();
+      const create = promoteThreadCreate(
+        command,
+        makeApi({ dispatchCommand: vi.fn(() => reply.promise) }),
+      );
+      const state = useStore.getState();
+      switch (change) {
+        case "move":
+          drafts.setDraftThreadContext(threadId, {
+            projectId: ProjectId.makeUnsafe("another-project"),
+          });
+          break;
+        case "thread removal":
+          state.applyShellEvent({ kind: "thread-removed", threadId, sequence: 6 });
+          break;
+        case "project removal":
+          state.applyShellEvent({ kind: "project-removed", projectId, sequence: 6 });
+          break;
+        case "newer snapshot":
+          state.syncServerShellSnapshot({
+            snapshotSequence: 6,
+            spaces: [],
+            projects: [],
+            threads: [],
+            updatedAt: command.createdAt,
+          });
+      }
+      reply.resolve({ sequence: 5 });
+      await expect(create).rejects.toMatchObject({ name: "AbortError" });
+      expect(useComposerDraftStore.getState().getDraftThread(threadId)?.promotedTo).toBeUndefined();
+      expect(hasThreadCreateReceiptAfter(threadId, projectId, 0)).toBe(false);
+    },
+  );
+
+  it("accepts a newer create that overtakes an older removal", async () => {
+    const command = makeThreadCreateCommand();
+    const { threadId, projectId } = command;
+    useComposerDraftStore.getState().setProjectDraftThreadId(projectId, threadId);
+    const reply = deferred<{ sequence: number }>();
+    const create = promoteThreadCreate(
+      command,
+      makeApi({ dispatchCommand: vi.fn(() => reply.promise) }),
+    );
+    useStore.getState().applyShellEvent({ kind: "thread-removed", threadId, sequence: 3 });
+    reply.resolve({ sequence: 4 });
+    await expect(create).resolves.toBe("created");
+    expect(hasThreadCreateReceiptAfter(threadId, projectId, 0)).toBe(true);
+  });
+
+  it("does not dispatch a create for an explicitly deleted draft", async () => {
+    const command = makeThreadCreateCommand();
+    useStore.getState().removeDeletedThreadFromClientState(command.threadId);
+    const dispatchCommand = vi.fn();
+    await expect(promoteThreadCreate(command, makeApi({ dispatchCommand }))).rejects.toMatchObject({
+      name: "AbortError",
+    });
+    expect(dispatchCommand).not.toHaveBeenCalled();
+  });
+
+  it("does not restore a removed thread from an older duplicate lookup", async () => {
+    const command = makeThreadCreateCommand();
+    const { threadId, projectId } = command;
+    const snapshot = makeShellSnapshot(makeReadModelThread({ id: threadId, projectId }));
+    const error = new Error(
+      `Orchestration command invariant failed (thread.create): Thread '${threadId}' already exists and cannot be created twice.`,
+    );
+    const api = makeApi({
+      dispatchCommand: vi.fn().mockRejectedValue(error),
+      getShellSnapshot: vi.fn(async () => {
+        useStore.getState().applyShellEvent({
+          kind: "thread-removed",
+          threadId,
+          sequence: snapshot.snapshotSequence + 1,
+        });
+        return snapshot;
+      }),
+    });
+    await expect(promoteThreadCreate(command, api)).rejects.toBe(error);
+    expect(getThreadFromState(useStore.getState(), threadId)).toBeUndefined();
   });
 
   it("joins concurrent promotions for the same thread id", async () => {
@@ -375,16 +501,16 @@ describe("threadCreatePromotion", () => {
         `Orchestration command invariant failed (thread.create): Thread '${threadId}' already exists and cannot be created twice.`,
       );
       useComposerDraftStore.getState().setProjectDraftThreadId(projectId, threadId);
-      useStore.setState(
-        reason === "stale"
-          ? { shellSnapshotSequence: snapshot.snapshotSequence + 1 }
-          : reason === "deleted"
-            ? { deletedThreadIdsById: { [threadId]: snapshot.snapshotSequence } }
-            : {},
-      );
+      if (reason === "stale") {
+        useStore.setState({ shellSnapshotSequence: snapshot.snapshotSequence + 1 });
+      }
       const api = makeApi({
         dispatchCommand: vi.fn().mockRejectedValue(error),
-        getShellSnapshot: vi.fn().mockResolvedValue(snapshot),
+        getShellSnapshot: vi.fn(async () => {
+          if (reason === "deleted")
+            useStore.getState().removeDeletedThreadFromClientState(threadId);
+          return snapshot;
+        }),
       });
 
       await expect(promoteThreadCreate(command, api)).rejects.toBe(error);
