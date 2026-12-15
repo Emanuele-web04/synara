@@ -44,6 +44,7 @@ import { canvasShortcutLabelFor } from "../editor/canvasShortcuts";
 import { selectionName, type InspectorModel } from "./useInspectorModel";
 import { ComposerPickerMenuPopup } from "../../chat/ComposerPickerMenuPopup";
 import { settleAfter } from "~/lib/settle";
+import { isImeComposingKeyEvent } from "~/lib/keyboardEvents";
 
 const FORMAT_LABELS: Record<CanvasExportFormat, string> = {
   png: "PNG",
@@ -378,9 +379,7 @@ function ExportRowSettings({
                   if (suffix !== null) commitSuffix(event.target.value);
                 }}
                 onKeyDown={(event) => {
-                  // An IME composing text owns its keys, Enter included.
-                  if (event.nativeEvent.isComposing) return;
-                  if (event.key === "Enter" && event.keyCode !== 229)
+                  if (event.key === "Enter" && !isImeComposingKeyEvent(event.nativeEvent))
                     commitSuffix(event.currentTarget.value);
                 }}
               />

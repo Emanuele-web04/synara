@@ -26,6 +26,7 @@ import {
 } from "./SpaceIcon";
 import { cn } from "~/lib/utils";
 import { useTranslation } from "~/i18n";
+import { isImeComposingKeyEvent } from "~/lib/keyboardEvents";
 
 const FIELD_LABEL_CLASS_NAME = dialogFieldLabelClassName;
 
@@ -200,9 +201,7 @@ export function SpaceEditorDialog(props: {
                 if (!iconPinned) setIcon(suggestSpaceIcon(event.target.value));
               }}
               onKeyDown={(event) => {
-                // keyCode 229: Safari reports the composition-ending Enter after `isComposing` clears.
-                if (event.nativeEvent.isComposing) return;
-                if (event.keyCode === 229) return;
+                if (isImeComposingKeyEvent(event.nativeEvent)) return;
                 if (event.key === "Enter") {
                   event.preventDefault();
                   void submit();

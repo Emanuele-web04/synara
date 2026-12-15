@@ -27,6 +27,7 @@ import {
 } from "./pullRequestStatePresentation";
 import { PR_BODY_TEXT_CLASS_NAME, PR_QUIET_INK_CLASS_NAME } from "./pullRequestText";
 import { useTranslation } from "~/i18n";
+import { isImeComposingKeyEvent } from "~/lib/keyboardEvents";
 
 type HeaderFields =
   | "number"
@@ -113,8 +114,7 @@ function GitHubItemTitleField({
         onDone();
       }}
       onKeyDown={(event) => {
-        // Enter that confirms an IME composition must not save the title.
-        if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+        if (isImeComposingKeyEvent(event.nativeEvent)) return;
         if (event.key === "Enter") {
           event.preventDefault();
           event.currentTarget.blur();

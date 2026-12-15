@@ -10,6 +10,7 @@ import {
 } from "~/sidebarRowStyles";
 import { DisclosureChevron } from "./DisclosureChevron";
 import { Input } from "./input";
+import { isImeComposingKeyEvent } from "~/lib/keyboardEvents";
 
 const TREE_ROW_BASE_INDENT_PX = 4;
 const TREE_ROW_DEPTH_INDENT_PX = 14;
@@ -254,10 +255,8 @@ export function TreeRowRenameInput({
       onDoubleClick={(event) => event.stopPropagation()}
       onKeyDown={(event) => {
         event.stopPropagation();
-        // Enter that confirms an IME composition must not commit the rename.
-        const composing = event.nativeEvent.isComposing || event.keyCode === 229;
         if (event.key === "Enter") {
-          if (composing) return;
+          if (isImeComposingKeyEvent(event.nativeEvent)) return;
           event.currentTarget.blur();
           onDone?.();
         } else if (event.key === "Tab" && onTab) {

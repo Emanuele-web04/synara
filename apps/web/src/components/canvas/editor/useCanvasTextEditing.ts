@@ -14,6 +14,7 @@ import {
   type LayerIndex,
   type LayerItem,
 } from "./canvasSelection";
+import { isImeComposingKeyEvent } from "~/lib/keyboardEvents";
 
 /**
  * What saving `text` into a text layer sends: nothing when it did not change, a delete when it
@@ -312,8 +313,7 @@ export function useCanvasTextEditing(): CanvasTextEditing {
     canvasTextSession.set(edit.session);
     const onKey = (event: KeyboardEvent) => {
       event.stopPropagation();
-      // An IME composing text owns its keys, Enter included.
-      if (event.isComposing || event.keyCode === 229) return;
+      if (isImeComposingKeyEvent(event)) return;
       const mod = isMac ? event.metaKey : event.ctrlKey;
       if (mod && !event.altKey) {
         const format = formatChord(event);

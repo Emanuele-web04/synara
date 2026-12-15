@@ -42,6 +42,7 @@ import {
 import { Menu, MenuGroup, MenuItem } from "./ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 import { useTranslation } from "~/i18n";
+import { isImeComposingKeyEvent } from "~/lib/keyboardEvents";
 
 export type SpaceActivityTone = "attention" | "running" | "completed";
 
@@ -366,9 +367,7 @@ function SpaceNameLabel(props: {
       onChange={(event) => setDraft(event.target.value)}
       onBlur={commit}
       onKeyDown={(event) => {
-        // keyCode 229: Safari reports the composition-ending Enter after `isComposing` clears.
-        if (event.nativeEvent.isComposing) return;
-        if (event.keyCode === 229) return;
+        if (isImeComposingKeyEvent(event.nativeEvent)) return;
         if (event.key === "Enter") {
           event.preventDefault();
           commit();

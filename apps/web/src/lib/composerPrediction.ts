@@ -7,6 +7,7 @@ import type {
 } from "@synara/contracts";
 import { resolveModelSelectionInstanceId } from "@synara/shared/providerInstances";
 import { createStore } from "zustand/vanilla";
+import { isImeComposingKeyEvent } from "~/lib/keyboardEvents";
 
 export interface ComposerPredictionTarget {
   readonly key: string;
@@ -161,7 +162,7 @@ export function shouldAcceptComposerPrediction(input: {
 }): boolean {
   const { event, prediction, snapshot } = input;
   if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return false;
-  if (event.isComposing || event.keyCode === 229) return false;
+  if (isImeComposingKeyEvent(event)) return false;
   if (!input.editorFocused || !snapshot || !prediction) return false;
   if (snapshot.value.length > 0 || snapshot.terminalContextIds.length > 0) return false;
   return input.entry?.status === "ready" && input.entry.suggestion === prediction.suggestion;

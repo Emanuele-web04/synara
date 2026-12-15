@@ -4,6 +4,7 @@ import { IconButton } from "~/components/ui/icon-button";
 import { ChevronDownIcon, ChevronUpIcon, XIcon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
 import { useTranslation } from "~/i18n";
+import { isImeComposingKeyEvent } from "~/lib/keyboardEvents";
 
 interface TerminalSearchProps {
   searchAddon: SearchAddon | null;
@@ -116,9 +117,7 @@ export function TerminalSearch({ searchAddon, isOpen, onClose }: TerminalSearchP
   useEffect(() => () => clearSearchTimer(searchTimerRef), []);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    // keyCode 229: Safari reports the composition-ending Enter after `isComposing` clears.
-    if (e.nativeEvent.isComposing) return;
-    if (e.keyCode === 229) return;
+    if (isImeComposingKeyEvent(e.nativeEvent)) return;
     if (e.key === "Escape") {
       e.preventDefault();
       onClose();
