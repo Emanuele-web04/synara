@@ -29,7 +29,7 @@ import { makeFrameSink, type FrameByteStream, type FrameSink } from "@synara/sha
 import { Effect, Layer } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/unstable/http";
 
-import { frameSocketByteStream } from "../frameSocketByteStream.ts";
+import { upgradeFrameSocket } from "../frameSocketByteStream.ts";
 
 import { DeviceService } from "./Services/DeviceService.ts";
 import type { DeviceFrameSink } from "./deviceFrameTransport.ts";
@@ -243,9 +243,7 @@ export function makeDeviceFrameRouteLayer<R = never, E = never>(options: {
           }
 
           const connection = Effect.gen(function* () {
-            // Read before the upgrade hands the socket to the WebSocket layer.
-            const byteStream = frameSocketByteStream(request);
-            const socket = yield* request.upgrade;
+            const { byteStream, socket } = yield* upgradeFrameSocket(request);
             const writer = yield* socket.writer;
             const { manager } = deviceService.value;
             const deviceKey = udid.toLowerCase();

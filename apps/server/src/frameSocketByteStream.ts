@@ -17,9 +17,10 @@ import type { Socket } from "node:net";
 
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import type { FrameByteStream } from "@synara/shared/frameTransport";
+import { Effect } from "effect";
 import type { HttpServerRequest } from "effect/unstable/http";
 
-export function frameSocketByteStream(
+function frameSocketByteStream(
   request: HttpServerRequest.HttpServerRequest,
 ): FrameByteStream | undefined {
   let socket: Socket | undefined;
@@ -47,3 +48,10 @@ export function frameSocketByteStream(
     },
   };
 }
+
+/** Reads the byte stream first: the upgrade hands the TCP socket to the WebSocket layer. */
+export const upgradeFrameSocket = (request: HttpServerRequest.HttpServerRequest) =>
+  Effect.suspend(() => {
+    const byteStream = frameSocketByteStream(request);
+    return Effect.map(request.upgrade, (socket) => ({ byteStream, socket }));
+  });

@@ -12,7 +12,7 @@ import {
 import { Effect, Layer } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/unstable/http";
 
-import { frameSocketByteStream } from "../frameSocketByteStream.ts";
+import { upgradeFrameSocket } from "../frameSocketByteStream.ts";
 
 import { ComputerService } from "./Services/ComputerService.ts";
 
@@ -66,9 +66,7 @@ export function makeComputerFrameRouteLayer<R = never, E = never>(options: {
           }
 
           const connection = Effect.gen(function* () {
-            // Read before the upgrade hands the socket to the WebSocket layer.
-            const byteStream = frameSocketByteStream(request);
-            const socket = yield* request.upgrade;
+            const { byteStream, socket } = yield* upgradeFrameSocket(request);
             const writer = yield* socket.writer;
             let open = true;
             const sink = makeComputerFrameSink({
