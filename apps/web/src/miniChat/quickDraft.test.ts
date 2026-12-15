@@ -3,11 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import type { Project } from "~/types";
 
-import {
-  quickChatSendOutcome,
-  resolveQuickChatProjectId,
-  shouldHideQuickChatOnEscape,
-} from "./quickChat.logic";
+import { resolveQuickChatProjectId, shouldCloseQuickChatOnEscape } from "./quickDraft";
 
 const ALPHA = "project-alpha" as ProjectId;
 const BETA = "project-beta" as ProjectId;
@@ -70,30 +66,7 @@ describe("resolveQuickChatProjectId", () => {
   });
 });
 
-describe("quickChatSendOutcome", () => {
-  it("opens the chat once it exists on the server", () => {
-    expect(quickChatSendOutcome({ kind: "dispatched" })).toEqual({ kind: "open" });
-    expect(quickChatSendOutcome({ kind: "open-thread", reason: "worktree-pending" })).toEqual({
-      kind: "open",
-    });
-  });
-
-  it("opens the chat instead of resending when the connection dropped mid-send", () => {
-    expect(
-      quickChatSendOutcome({ kind: "error", message: "timed out", outcomeUnknown: true }),
-    ).toEqual({ kind: "open" });
-  });
-
-  it("keeps the prompt when nothing started", () => {
-    expect(quickChatSendOutcome({ kind: "error", message: "Provider is signed out" })).toEqual({
-      kind: "keep",
-      message: "Provider is signed out",
-    });
-    expect(quickChatSendOutcome({ kind: "unavailable" })).toEqual({ kind: "keep", message: null });
-  });
-});
-
-describe("shouldHideQuickChatOnEscape", () => {
+describe("shouldCloseQuickChatOnEscape", () => {
   const escape = {
     key: "Escape",
     modifiers: false,
@@ -102,8 +75,8 @@ describe("shouldHideQuickChatOnEscape", () => {
     overlayOpen: false,
   };
 
-  it("hides on a plain Escape", () => {
-    expect(shouldHideQuickChatOnEscape(escape)).toBe(true);
+  it("closes on a plain Escape", () => {
+    expect(shouldCloseQuickChatOnEscape(escape)).toBe(true);
   });
 
   it.each([
@@ -113,6 +86,6 @@ describe("shouldHideQuickChatOnEscape", () => {
     ["an Escape that ends IME composition", { isComposing: true }],
     ["an Escape that closes an open menu", { overlayOpen: true }],
   ])("stays open for %s", (_label, override) => {
-    expect(shouldHideQuickChatOnEscape({ ...escape, ...override })).toBe(false);
+    expect(shouldCloseQuickChatOnEscape({ ...escape, ...override })).toBe(false);
   });
 });

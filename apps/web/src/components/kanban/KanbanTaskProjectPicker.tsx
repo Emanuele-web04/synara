@@ -1,33 +1,32 @@
-// FILE: ProjectChipPicker.tsx
-// Purpose: A compact project chip that opens the shared ProjectMenuPicker: the target project
-//          of a surface that starts a chat outside one (the kanban new-task dialog, the quick
-//          chat window). Trigger chrome only.
-// Layer: Shared UI component
-// Exports: ProjectChipPicker
+// FILE: KanbanTaskProjectPicker.tsx
+// Purpose: Header project picker for the kanban new-task dialog. Trigger chrome
+//          only — the menu itself is the shared ProjectMenuPicker.
+// Layer: Kanban UI component
+// Exports: KanbanTaskProjectPicker
 
 import type { ProjectId } from "@synara/contracts";
 
-import { ProjectMenuPicker, type ProjectMenuPickerOption } from "~/components/ProjectMenuPicker";
+import { ProjectMenuPicker } from "~/components/ProjectMenuPicker";
 import { Button } from "~/components/ui/button";
 import { ChevronDownIcon } from "~/lib/icons";
 import { useTranslation } from "~/i18n";
 
-interface ProjectChipPickerProps {
-  readonly projectOptions: ReadonlyArray<ProjectMenuPickerOption>;
-  readonly selectedProjectId: ProjectId | null;
-  readonly onProjectIdChange: (projectId: ProjectId) => void;
-  /** Names what the project is chosen for. */
-  readonly ariaLabel: string;
-  readonly align?: "start" | "center" | "end";
+interface KanbanTaskProjectOption {
+  readonly id: ProjectId;
+  readonly name: string;
 }
 
-export function ProjectChipPicker({
+interface KanbanTaskProjectPickerProps {
+  readonly projectOptions: ReadonlyArray<KanbanTaskProjectOption>;
+  readonly selectedProjectId: ProjectId | null;
+  readonly onProjectIdChange: (projectId: ProjectId) => void;
+}
+
+export function KanbanTaskProjectPicker({
   projectOptions,
   selectedProjectId,
   onProjectIdChange,
-  ariaLabel,
-  align,
-}: ProjectChipPickerProps) {
+}: KanbanTaskProjectPickerProps) {
   const { t } = useTranslation();
 
   const selectedProjectOption =
@@ -38,13 +37,12 @@ export function ProjectChipPicker({
       projectOptions={projectOptions}
       selectedProjectId={selectedProjectId}
       onProjectIdChange={onProjectIdChange}
-      {...(align ? { align } : {})}
       trigger={
         <Button
           size="xs"
           variant="chrome-outline"
           disabled={projectOptions.length === 0}
-          aria-label={ariaLabel}
+          aria-label={t("workspace:chooseTheProjectForThisTask")}
           // Override the xs size variant's sm:10px so the project name matches
           // the 12px "New task" title instead of reading smaller.
           className="max-w-56 gap-1.5 font-medium text-ui text-[var(--color-text-foreground)] sm:text-ui"

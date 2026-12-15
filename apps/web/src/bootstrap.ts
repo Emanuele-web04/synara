@@ -19,7 +19,6 @@ import {
   prefetchLocalStartupStreams,
 } from "./lib/hosts/connectionClients";
 import { readSidebarUiState } from "./components/Sidebar.uiState";
-import { IS_QUICK_CHAT_SURFACE } from "./quickChatSurface";
 import { deactivateHost } from "./lib/hosts/activeHost";
 import { bootstrapSignedOutScreen } from "./authSignedOut";
 import { bootstrapPairingSession } from "./pairingBootstrap";
@@ -65,8 +64,6 @@ function preloadBootAssets(): void {
 // Start the direct chat subscription with the shell, even if the previously
 // visited chat differs. Never speculate across execution scopes or on a Space landing.
 function readStartupThreadId(): string | null {
-  // The quick chat window opens no thread.
-  if (IS_QUICK_CHAT_SURFACE) return null;
   const scope = window.history.state?.synaraExecution;
   if (scope && scope !== executionNamespace()) return null;
   const { hash, pathname, search } = window.location;

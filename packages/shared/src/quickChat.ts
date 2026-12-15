@@ -1,7 +1,6 @@
 // FILE: quickChat.ts
-// Purpose: What the desktop main process and the web app agree on for the quick chat window:
-//          how the window's page is addressed, where it runs, and which chords it may take
-//          system-wide.
+// Purpose: What the desktop main process and the web app agree on for the quick chat
+//          shortcut: where it runs, and which chords it may take system-wide.
 // Layer: Shared runtime utility (desktop main + web)
 
 import type { KeybindingShortcut } from "@synara/contracts";
@@ -10,23 +9,10 @@ import { appSnapShortcutSystemConflict } from "./appSnapShortcut";
 import { isBetaFeatureEnabled, QUICK_CHAT_BETA_FEATURE } from "./betaFeatures";
 import type { SynaraDesktopFlavor } from "./desktopIdentity";
 
-/** Search parameter the desktop adds to the app URL it loads in the quick chat window. */
-export const QUICK_CHAT_SURFACE_SEARCH_PARAM = "surface";
-export const QUICK_CHAT_SURFACE_SEARCH_VALUE = "quick-chat";
-
-/** Whether a page URL's search string names the quick chat surface. */
-export function isQuickChatSurfaceSearch(search: string | undefined): boolean {
-  if (!search) return false;
-  return (
-    new URLSearchParams(search).get(QUICK_CHAT_SURFACE_SEARCH_PARAM) ===
-    QUICK_CHAT_SURFACE_SEARCH_VALUE
-  );
-}
-
 /**
- * Where the quick chat window runs. macOS only: Wayland compositors do not deliver
+ * Where the quick chat shortcut runs. macOS only: Wayland compositors do not deliver
  * Electron's global shortcuts (portal registration reports success without a binding),
- * and the floating window is unverified on Windows. Available in every flavor.
+ * and the mini chat window it opens is a macOS window. Available in every flavor.
  */
 export function isQuickChatAvailable(input: {
   readonly platform: string;
@@ -65,7 +51,7 @@ const MAC_SYSTEM_CHORDS: Readonly<Record<string, string>> = {
 };
 
 /**
- * Why `shortcut` must not be reserved system-wide for the quick chat window, or null
+ * Why `shortcut` must not be reserved system-wide for the quick chat, or null
  * when it can be. A global shortcut fires in every app, so a chord that types a
  * character or runs a universal action would stop working everywhere else.
  */

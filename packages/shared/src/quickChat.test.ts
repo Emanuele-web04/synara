@@ -1,11 +1,7 @@
 import type { KeybindingShortcut } from "@synara/contracts";
 import { describe, expect, it } from "vitest";
 
-import {
-  isQuickChatAvailable,
-  isQuickChatSurfaceSearch,
-  quickChatShortcutConflict,
-} from "./quickChat";
+import { isQuickChatAvailable, quickChatShortcutConflict } from "./quickChat";
 
 function chord(key: string, modifiers: Partial<KeybindingShortcut> = {}): KeybindingShortcut {
   return {
@@ -26,16 +22,6 @@ describe("isQuickChatAvailable", () => {
     expect(isQuickChatAvailable({ platform: "darwin", flavor: "production" })).toBe(true);
     expect(isQuickChatAvailable({ platform: "win32", flavor: "remote" })).toBe(false);
     expect(isQuickChatAvailable({ platform: "linux", flavor: "remote" })).toBe(false);
-  });
-});
-
-describe("isQuickChatSurfaceSearch", () => {
-  it("matches only the quick chat surface parameter", () => {
-    expect(isQuickChatSurfaceSearch("?surface=quick-chat")).toBe(true);
-    expect(isQuickChatSurfaceSearch("?foo=1&surface=quick-chat")).toBe(true);
-    expect(isQuickChatSurfaceSearch("?surface=main")).toBe(false);
-    expect(isQuickChatSurfaceSearch("")).toBe(false);
-    expect(isQuickChatSurfaceSearch(undefined)).toBe(false);
   });
 });
 

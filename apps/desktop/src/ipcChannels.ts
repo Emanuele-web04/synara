@@ -44,6 +44,7 @@ export const DESKTOP_IPC_CHANNELS = {
   },
   miniChat: {
     open: "desktop:mini-chat-open",
+    setCompact: "desktop:mini-chat-set-compact",
     dockChat: "desktop:mini-chat-dock-chat",
     openThreadInApp: "desktop:mini-chat-open-thread-in-app",
   },
@@ -52,9 +53,6 @@ export const DESKTOP_IPC_CHANNELS = {
   setAttentionBadgeCount: "desktop:set-attention-badge-count",
   quickChat: {
     setShortcuts: "desktop:quick-chat-set-shortcuts",
-    hide: "desktop:quick-chat-hide",
-    openThread: "desktop:quick-chat-open-thread",
-    shown: "desktop:quick-chat-shown",
   },
   quitConfirmationRequest: "desktop:quit-confirmation-request",
   quitConfirmationResponse: "desktop:quit-confirmation-response",

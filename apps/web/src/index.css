@@ -1167,12 +1167,6 @@ body {
   font-family: var(--font-chat-code-family);
 }
 
-/* The quick chat window paints only its card; the rest of the window stays see-through. */
-:root[data-quick-chat="true"],
-:root[data-quick-chat="true"] body {
-  background: transparent;
-}
-
 html,
 body,
 #root {
@@ -3600,6 +3594,14 @@ diffs-container {
   padding-bottom: 0;
   /* Its ghost controls are taller than their glyphs; pull the row into that slack. */
   margin-block: -0.25rem;
+}
+
+/* The quick chat: a new chat in the mini chat window is the app's own new-chat screen with
+   only its composer showing, since the window is the size of the composer until the
+   first message. */
+[data-mini-chat][data-mini-chat-compact] [data-empty-chat-backdrop],
+[data-mini-chat][data-mini-chat-compact] [data-empty-chat-backdrop-quiet] {
+  display: none;
 }
 
 /* Electron: leading inset for sidebar toggle + route nav past the window controls at the

@@ -79,7 +79,7 @@ export const INLINE_VISUALS_ON = isBetaFeatureOn(INLINE_VISUALS_BETA_FEATURE);
 export const MCP_CONNECTORS_ON = isBetaFeatureOn(MCP_CONNECTORS_BETA_FEATURE);
 
 /**
- * The global quick chat window is in every flavor (macOS). The desktop main process is
+ * The global quick chat shortcut is in every flavor (macOS). The desktop main process is
  * the authoritative gate: off macOS it registers no shortcut and opens no window.
  */
 export const QUICK_CHAT_ON = isBetaFeatureOn(QUICK_CHAT_BETA_FEATURE);

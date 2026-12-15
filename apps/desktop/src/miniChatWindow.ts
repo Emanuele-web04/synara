@@ -1,11 +1,12 @@
 // FILE: miniChatWindow.ts
 // Purpose: The mini chat window: a small native macOS window (traffic lights, always on
 //          top) that the app's own page fills with one chat, so it shows the same chat
-//          the main window would. The quick chat window turns into it once a chat has
-//          started, and the notch island pops a chat out into it.
+//          the main window would. The quick chat shortcut opens it on a new chat, the size
+//          of the composer until the first message; the notch island pops a chat out
+//          into it.
 // Layer: Desktop main helpers
-// Exports: resolveMiniChatWindowOptions, attachMiniChatWindow, miniChatPositionOver,
-//          MINI_CHAT_WINDOW_SIZE
+// Exports: resolveMiniChatWindowOptions, attachMiniChatWindow, setMiniChatCompact,
+//          miniChatBoundsOver, MINI_CHAT_WINDOW_SIZE, MINI_CHAT_COMPACT_SIZE
 //
 // The window is a blank child of the main window, opened by the page itself. It runs no
 // page of its own and gets no second connection to the server: the main page renders into
@@ -16,23 +17,29 @@ import type { BrowserWindow, BrowserWindowConstructorOptions, Rectangle } from "
 
 export const MINI_CHAT_WINDOW_SIZE = { width: 440, height: 640 } as const;
 const MINI_CHAT_WINDOW_MIN_SIZE = { width: 360, height: 420 } as const;
+/** A new chat with no message yet: the title row and the composer, nothing else. */
+export const MINI_CHAT_COMPACT_SIZE = { width: 620, height: 232 } as const;
+const MINI_CHAT_COMPACT_MIN_SIZE = { width: 360, height: 200 } as const;
 /** Centers the lights in the mini chat's 40px title row. */
 const MINI_CHAT_TRAFFIC_LIGHT_POSITION = { x: 14, y: 13 } as const;
 
 /**
- * Where the mini chat goes when it takes over from another window (the quick chat): the
- * same top edge and centre, kept inside the display's work area.
+ * The mini chat's frame at `size`, over the frame it has now: the same top edge and
+ * centre, kept inside the display's work area.
  */
-export function miniChatPositionOver(
+export function miniChatBoundsOver(
   source: Rectangle,
   workArea: Rectangle,
-): { readonly x: number; readonly y: number } {
-  const width = Math.min(MINI_CHAT_WINDOW_SIZE.width, workArea.width);
-  const height = Math.min(MINI_CHAT_WINDOW_SIZE.height, workArea.height);
+  size: { readonly width: number; readonly height: number } = MINI_CHAT_WINDOW_SIZE,
+): Rectangle {
+  const width = Math.min(size.width, workArea.width);
+  const height = Math.min(size.height, workArea.height);
   const x = source.x + Math.round((source.width - width) / 2);
   return {
     x: Math.max(workArea.x, Math.min(x, workArea.x + workArea.width - width)),
     y: Math.max(workArea.y, Math.min(source.y, workArea.y + workArea.height - height)),
+    width,
+    height,
   };
 }
 
@@ -47,8 +54,11 @@ export function resolveMiniChatWindowOptions(input: {
   readonly platform: NodeJS.Platform;
   readonly available: boolean;
   readonly alreadyOpen: boolean;
-  /** Where to open it; the system places it when absent. */
-  readonly position?: { readonly x: number; readonly y: number } | null;
+  /**
+   * The frame to open in (the quick chat's compact one); the system places a window of
+   * the usual size when absent.
+   */
+  readonly openAt?: Rectangle | null;
 }): BrowserWindowConstructorOptions | null {
   if (
     input.platform !== "darwin" ||
@@ -60,10 +70,10 @@ export function resolveMiniChatWindowOptions(input: {
     return null;
   }
   return {
-    ...MINI_CHAT_WINDOW_SIZE,
-    ...(input.position ? { x: input.position.x, y: input.position.y } : {}),
-    minWidth: MINI_CHAT_WINDOW_MIN_SIZE.width,
-    minHeight: MINI_CHAT_WINDOW_MIN_SIZE.height,
+    ...(input.openAt ?? MINI_CHAT_WINDOW_SIZE),
+    // A panel takes the keyboard over another app without bringing the app's other
+    // windows forward, so the quick chat can be typed into from anywhere.
+    type: "panel",
     titleBarStyle: "hiddenInset",
     trafficLightPosition: MINI_CHAT_TRAFFIC_LIGHT_POSITION,
     alwaysOnTop: true,
@@ -84,8 +94,12 @@ export function attachMiniChatWindow(input: {
   readonly opener: BrowserWindow;
   readonly child: BrowserWindow;
   readonly onClosed: () => void;
+  /** Whether it opened compact, on a new chat with no message yet. */
+  readonly compact: boolean;
 }): void {
   const { opener, child } = input;
+  const minSize = input.compact ? MINI_CHAT_COMPACT_MIN_SIZE : MINI_CHAT_WINDOW_MIN_SIZE;
+  child.setMinimumSize(minSize.width, minSize.height);
   child.setAlwaysOnTop(true, "floating");
   // It follows the user like the island does: every Space, and over full-screen apps.
   // The app keeps its Dock icon and activation policy (no process-type change).
@@ -127,4 +141,32 @@ export function attachMiniChatWindow(input: {
     }
     input.onClosed();
   });
+}
+
+/**
+ * Resizes the mini chat between its two shapes: compact for a new chat with no message
+ * yet, full once the chat has started. It grows and shrinks in place, from its top edge,
+ * unless `at` names the frame to take (the quick chat's spot on the display).
+ */
+export function setMiniChatCompact(input: {
+  readonly child: Pick<BrowserWindow, "getBounds" | "setBounds" | "setMinimumSize">;
+  readonly compact: boolean;
+  readonly workArea: Rectangle;
+  readonly animate: boolean;
+  readonly at?: Rectangle | null;
+}): void {
+  const { child, compact } = input;
+  const minSize = compact ? MINI_CHAT_COMPACT_MIN_SIZE : MINI_CHAT_WINDOW_MIN_SIZE;
+  const bounds =
+    input.at ??
+    miniChatBoundsOver(
+      child.getBounds(),
+      input.workArea,
+      compact ? MINI_CHAT_COMPACT_SIZE : MINI_CHAT_WINDOW_SIZE,
+    );
+  // The smaller minimum has to be in place before the window can shrink to it, and the
+  // larger one only once the window has grown past it.
+  if (compact) child.setMinimumSize(minSize.width, minSize.height);
+  child.setBounds(bounds, input.animate);
+  if (!compact) child.setMinimumSize(minSize.width, minSize.height);
 }

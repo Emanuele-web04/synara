@@ -6,7 +6,7 @@
 //             PortalContainerProvider (so its menus open in that window).
 
 import type { ThreadId } from "@synara/contracts";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { APP_DISPLAY_NAME } from "../branding";
@@ -17,18 +17,30 @@ import { IconButton } from "../components/ui/icon-button";
 import { PortalContainerProvider } from "../components/ui/portalContainer";
 import { useTranslation } from "../i18n";
 import { ArrowUpRightIcon, WindowIcon } from "../lib/icons";
+import { hasOpenDismissibleOverlay } from "../lib/editableEventTarget";
 import { resolveThreadDisplayProvider } from "../lib/threadDisplayProvider";
 import { useDesktopNotchIsland } from "../hooks/useDesktopNotchIsland";
+import { useComposerDraftStore } from "../composerDraftStore";
 import { useStore } from "../store";
 import { acquireMiniChatWindow, type MiniChatWindowHost } from "./miniChatWindow";
+import { shouldCloseQuickChatOnEscape } from "./quickDraft";
 
 // The chat is the app's heaviest surface; it loads with the chat route, not the root.
 const ChatView = lazy(() => import("../components/ChatView"));
 
 export function MiniChat({ threadId, onClosed }: { threadId: ThreadId; onClosed: () => void }) {
   const [host, setHost] = useState<MiniChatWindowHost | null>(null);
-  // A chat another window just started reaches this page a moment later.
-  const known = useStore((store) => store.threadShellById?.[threadId] !== undefined);
+  const started = useStore((store) => store.threadShellById?.[threadId] !== undefined);
+  // A new chat (the quick chat shortcut) is a draft until its first message is sent.
+  const isDraft = useComposerDraftStore(
+    (store) => store.draftThreadsByThreadId[threadId] !== undefined,
+  );
+  // Once drawn, a chat stays drawn while its draft turns into a started chat.
+  const drawnRef = useRef<ThreadId | null>(null);
+  if (started || isDraft) drawnRef.current = threadId;
+  const known = drawnRef.current === threadId;
+  // A new chat with no message yet is only its composer; the window is sized to match.
+  const compact = known && !started;
 
   useEffect(() => {
     const acquired = acquireMiniChatWindow(APP_DISPLAY_NAME);
@@ -47,11 +59,41 @@ export function MiniChat({ threadId, onClosed }: { threadId: ThreadId; onClosed:
     };
   }, [onClosed]);
 
+  useEffect(() => {
+    if (host && known) window.desktopBridge?.miniChat?.setCompact(compact);
+  }, [host, known, compact]);
+
+  useEffect(() => {
+    if (!host || !compact) return;
+    const child = host.window;
+    // Capture phase: the editor can consume Escape before it bubbles. Menus and pickers
+    // open inside the window take it first.
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        !shouldCloseQuickChatOnEscape({
+          key: event.key,
+          modifiers: event.metaKey || event.ctrlKey || event.altKey || event.shiftKey,
+          defaultPrevented: event.defaultPrevented,
+          isComposing: event.isComposing,
+          overlayOpen: hasOpenDismissibleOverlay(null, child.document),
+        })
+      ) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      onClosed();
+    };
+    child.addEventListener("keydown", onKeyDown, true);
+    return () => child.removeEventListener("keydown", onKeyDown, true);
+  }, [host, compact, onClosed]);
+
   if (!host) return null;
   return createPortal(
     <PortalContainerProvider container={host.body}>
       <div
         data-mini-chat=""
+        data-mini-chat-compact={compact ? "" : undefined}
         className="flex h-screen min-h-0 flex-col bg-background text-foreground"
       >
         <MiniChatTitleBar threadId={threadId} onClosed={onClosed} />
@@ -95,7 +137,7 @@ function MiniChatTitleBar({ threadId, onClosed }: { threadId: ThreadId; onClosed
         }
         actions={
           <>
-            {canDock ? (
+            {shell && canDock ? (
               <IconButton
                 size="icon-xs"
                 variant="chrome"
@@ -109,15 +151,17 @@ function MiniChatTitleBar({ threadId, onClosed }: { threadId: ThreadId; onClosed
                 <WindowIcon className="size-3.5" />
               </IconButton>
             ) : null}
-            <IconButton
-              size="icon-xs"
-              variant="chrome"
-              label={t("chat:miniChatOpenInApp", { app: APP_DISPLAY_NAME })}
-              className={DOCK_HEADER_ICON_BUTTON_CLASS}
-              onClick={() => bridge?.openThreadInApp(threadId)}
-            >
-              <ArrowUpRightIcon className="size-3.5" />
-            </IconButton>
+            {shell ? (
+              <IconButton
+                size="icon-xs"
+                variant="chrome"
+                label={t("chat:miniChatOpenInApp", { app: APP_DISPLAY_NAME })}
+                className={DOCK_HEADER_ICON_BUTTON_CLASS}
+                onClick={() => bridge?.openThreadInApp(threadId)}
+              >
+                <ArrowUpRightIcon className="size-3.5" />
+              </IconButton>
+            ) : null}
           </>
         }
       />

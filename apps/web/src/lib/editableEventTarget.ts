@@ -17,9 +17,12 @@ export function isEditableEventTarget(event: globalThis.KeyboardEvent): boolean 
 }
 
 /** Whether a visible overlay owns keyboard interaction instead of the supplied surface. */
-export function hasOpenDismissibleOverlay(surface?: Element | null): boolean {
+export function hasOpenDismissibleOverlay(
+  surface?: Element | null,
+  root: ParentNode = document,
+): boolean {
   return Array.from(
-    document.querySelectorAll<HTMLElement>(
+    root.querySelectorAll<HTMLElement>(
       '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-slot="context-menu-popup"], [data-slot="preview-card-popup"], [data-testid="composer-extras-panel"]',
     ),
   ).some(

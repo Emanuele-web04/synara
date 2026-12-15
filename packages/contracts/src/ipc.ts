@@ -1025,6 +1025,13 @@ export type DesktopNotchIslandChatCommand =
  */
 export const DESKTOP_MINI_CHAT_WINDOW_NAME = "synara-mini-chat";
 
+/** What desktop main asks the page to draw in the mini chat window. */
+export type DesktopMiniChatOpenRequest =
+  /** An existing chat (the notch island's "Pop out"). */
+  | { readonly kind: "thread"; readonly threadId: string }
+  /** A new chat (the quick chat shortcut): the app's own new-chat composer. */
+  | { readonly kind: "new" };
+
 /**
  * "beta" is retired: no build offers it, and readers fall back to the default
  * icon. It stays decodable so saved settings that still hold it keep loading.
@@ -1075,7 +1082,7 @@ export interface DesktopQuickChatShortcutStatus {
 }
 
 export interface DesktopQuickChatState {
-  /** False where the quick chat window cannot run (off macOS, or Stable). */
+  /** False where the quick chat shortcut cannot run (off macOS). */
   readonly available: boolean;
   readonly shortcuts: readonly DesktopQuickChatShortcutStatus[];
 }
@@ -1343,12 +1350,20 @@ export interface DesktopBridge {
   };
   /**
    * The mini chat window (macOS): one chat in a small native window that floats above
-   * other apps. The quick chat window turns into it, and the notch island pops a chat out
-   * into it. Older desktops lack it.
+   * other apps. The quick chat shortcut opens a new chat in it, and the notch island pops
+   * a chat out into it. Older desktops lack it.
    */
   miniChat?: {
-    /** Main → renderer: draw this chat in the mini chat window, opening it if needed. */
-    onOpen: (listener: (threadId: string) => void) => () => void;
+    /**
+     * Main → renderer: draw a chat in the mini chat window, opening it if needed: an
+     * existing chat, or (the quick chat shortcut) a new one.
+     */
+    onOpen: (listener: (request: DesktopMiniChatOpenRequest) => void) => () => void;
+    /**
+     * Fire-and-forget; tells main whether the window shows a new chat that has no
+     * message yet. It stays the size of the composer until the chat starts.
+     */
+    setCompact: (compact: boolean) => void;
     /** Fire-and-forget; opens this chat inside the notch island ("Dock in notch"). */
     dockChat: (threadId: string) => void;
     /** Fire-and-forget; brings the app forward on this chat ("Open in app"). */
@@ -1400,19 +1415,13 @@ export interface DesktopBridge {
    * builds that predate it.
    */
   setAttentionBadgeCount?: (count: number) => void;
-  /** The floating quick chat window (macOS). Older desktops lack it. */
+  /**
+   * The quick chat shortcut (macOS): a system-wide chord that opens a new chat in the
+   * mini chat window. Older desktops lack it.
+   */
   quickChat?: {
     /** Main window: reports the `quickChat.toggle` shortcuts to register system-wide. */
     setShortcuts: (shortcuts: DesktopQuickChatShortcuts) => Promise<DesktopQuickChatState>;
-    /** Quick chat window: hides it. */
-    hide: () => Promise<void>;
-    /**
-     * Quick chat window: hides it and shows the chat it just started in the mini chat
-     * window, in its place. Without a main window to draw it, the chat opens there instead.
-     */
-    openThread: (threadId: string) => Promise<void>;
-    /** Quick chat window: called each time the shortcut shows it. */
-    onShown: (listener: () => void) => () => void;
   };
   /** Main → renderer: ask whether quit should proceed while chats are running. */
   onQuitConfirmationRequest: (

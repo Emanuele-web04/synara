@@ -442,28 +442,25 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   setAttentionBadgeCount: (count) => ipcRenderer.send(IPC.setAttentionBadgeCount, count),
   miniChat: {
     onOpen: (listener) => {
-      const wrappedListener = (_event: Electron.IpcRendererEvent, threadId: unknown) => {
-        if (typeof threadId === "string" && threadId.length > 0) listener(threadId);
+      const wrappedListener = (_event: Electron.IpcRendererEvent, request: unknown) => {
+        if (!request || typeof request !== "object") return;
+        const { kind, threadId } = request as { kind?: unknown; threadId?: unknown };
+        if (kind === "new") listener({ kind });
+        else if (kind === "thread" && typeof threadId === "string" && threadId.length > 0) {
+          listener({ kind, threadId });
+        }
       };
       ipcRenderer.on(IPC.miniChat.open, wrappedListener);
       return () => {
         ipcRenderer.removeListener(IPC.miniChat.open, wrappedListener);
       };
     },
+    setCompact: (compact) => ipcRenderer.send(IPC.miniChat.setCompact, compact),
     dockChat: (threadId) => ipcRenderer.send(IPC.miniChat.dockChat, threadId),
     openThreadInApp: (threadId) => ipcRenderer.send(IPC.miniChat.openThreadInApp, threadId),
   },
   quickChat: {
     setShortcuts: (shortcuts) => ipcRenderer.invoke(IPC.quickChat.setShortcuts, shortcuts),
-    hide: () => ipcRenderer.invoke(IPC.quickChat.hide),
-    openThread: (threadId) => ipcRenderer.invoke(IPC.quickChat.openThread, threadId),
-    onShown: (listener) => {
-      const wrappedListener = () => listener();
-      ipcRenderer.on(IPC.quickChat.shown, wrappedListener);
-      return () => {
-        ipcRenderer.removeListener(IPC.quickChat.shown, wrappedListener);
-      };
-    },
   },
   onQuitConfirmationRequest: (listener) =>
     subscribeQuitConfirmation(IPC.quitConfirmationRequest, listener),

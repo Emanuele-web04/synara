@@ -394,20 +394,17 @@ import {
 } from "./notchIsland";
 import {
   attachMiniChatWindow,
-  miniChatPositionOver,
+  MINI_CHAT_COMPACT_SIZE,
   resolveMiniChatWindowOptions,
+  setMiniChatCompact,
 } from "./miniChatWindow";
 import {
   EMPTY_NOTCH_ISLAND_SNAPSHOT,
   sanitizeNotchIslandChat,
   sanitizeNotchIslandSnapshot,
 } from "./notchIslandSnapshot";
-import {
-  isQuickChatAvailable,
-  QUICK_CHAT_SURFACE_SEARCH_PARAM,
-  QUICK_CHAT_SURFACE_SEARCH_VALUE,
-} from "@synara/shared/quickChat";
-import { QuickChatController, quickChatWindowBounds } from "./quickChatWindow";
+import { isQuickChatAvailable } from "@synara/shared/quickChat";
+import { QuickChatController, quickChatWindowBounds } from "./quickChatShortcut";
 import { hardenBrowserAnnotationWebviewPreferences } from "./browserAnnotations/webviewSecurity";
 import { LOCAL_HTML_PREVIEW_SCHEME } from "./localHtmlPreviewProtocol";
 import {
@@ -2040,7 +2037,7 @@ function dispatchMenuAction(action: string): void {
   send();
 }
 
-// Menu actions belong to the app window: the quick chat window has no menu handlers.
+// Menu actions belong to the app window: the mini chat has no page of its own.
 function resolveMenuTargetWindow(): BrowserWindow | null {
   const focused = BrowserWindow.getFocusedWindow();
   const focusedAppWindow = focused && isAppWindow(focused) ? focused : null;
@@ -2583,7 +2580,7 @@ function focusMainWindow(options: { stealAppFocus?: boolean } = {}): void {
   }
   if (process.platform === "darwin" && options.stealAppFocus === true) {
     // BrowserWindow.focus() alone does not activate an app while another macOS
-    // application owns focus. Only AppSnap and sending from the quick chat window are
+    // application owns focus. Only AppSnap, the notch island and the mini chat are
     // explicit global user gestures; notification clicks and ordinary activation keep
     // their existing focus policy.
     app.show();
@@ -5933,36 +5930,12 @@ function registerIpcHandlers(waitForBrowserSessionReady?: () => Promise<void>): 
     syncUnreadNotificationBadge();
   });
 
-  // Only the main window reports shortcuts; only the quick chat window drives itself.
+  // Only the main window reports shortcuts.
   ipcMain.removeHandler(IPC.quickChat.setShortcuts);
   ipcMain.handle(IPC.quickChat.setShortcuts, (event, rawShortcuts: unknown) => {
     const controller = getQuickChatController();
     if (event.sender !== mainWindow?.webContents) return controller.state;
     return controller.setShortcuts(rawShortcuts);
-  });
-
-  ipcMain.removeHandler(IPC.quickChat.hide);
-  ipcMain.handle(IPC.quickChat.hide, (event) => {
-    const controller = getQuickChatController();
-    if (controller.owns(BrowserWindow.fromWebContents(event.sender))) controller.hide();
-  });
-
-  ipcMain.removeHandler(IPC.quickChat.openThread);
-  ipcMain.handle(IPC.quickChat.openThread, (event, rawThreadId: unknown) => {
-    const controller = getQuickChatController();
-    if (!controller.owns(BrowserWindow.fromWebContents(event.sender))) return;
-    const threadId = typeof rawThreadId === "string" ? rawThreadId.trim() : "";
-    if (threadId.length === 0 || threadId.length > 256) return;
-    // The mini chat takes the quick chat's place on screen: read it before it hides.
-    const quickWindow = BrowserWindow.fromWebContents(event.sender);
-    const position = quickWindow
-      ? miniChatPositionOver(
-          quickWindow.getBounds(),
-          screen.getDisplayMatching(quickWindow.getBounds()).workArea,
-        )
-      : null;
-    controller.hide();
-    if (!openThreadInMiniChat(threadId, position)) openQuickChatThreadInMainWindow(threadId);
   });
   app.once("will-quit", () => quickChatController?.dispose());
 
@@ -6235,6 +6208,27 @@ function registerIpcHandlers(waitForBrowserSessionReady?: () => Promise<void>): 
     }
     const chat = sanitizeNotchIslandChat(rawChat);
     if (chat) getNotchIslandController().setChat(chat);
+  });
+
+  // The page draws the mini chat, so it knows when a new chat got its first message:
+  // the window then grows from the composer to the full chat, where it is.
+  ipcMain.removeAllListeners(IPC.miniChat.setCompact);
+  ipcMain.on(IPC.miniChat.setCompact, (event: IpcMainEvent, rawCompact: unknown) => {
+    if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame) {
+      return;
+    }
+    const child = liveMiniChatWindow();
+    if (!child || typeof rawCompact !== "boolean" || rawCompact === miniChatCompact) return;
+    miniChatCompact = rawCompact;
+    const at = rawCompact ? pendingQuickChatBounds : null;
+    pendingQuickChatBounds = null;
+    setMiniChatCompact({
+      child,
+      compact: rawCompact,
+      workArea: screen.getDisplayMatching(at ?? child.getBounds()).workArea,
+      animate: !systemPreferences.getAnimationSettings().prefersReducedMotion,
+      at,
+    });
   });
 
   // The mini chat's "Dock in notch": the island opens that chat itself.
@@ -6673,7 +6667,7 @@ function getNotchIslandController(): NotchIslandController {
         if (!mainWindow || mainWindow.isDestroyed()) return;
         mainWindow.webContents.send(IPC.notchIsland.chatCommand, command);
         // "Pop out": the island lets go of the chat and the mini chat window takes it.
-        if (command.type === "popout") openThreadInMiniChat(command.threadId, null);
+        if (command.type === "popout") openThreadInMiniChat(command.threadId);
       },
       // A click on the island is an explicit gesture in another process, so
       // Synara has to take focus itself, as it does for AppSnap.
@@ -6766,27 +6760,6 @@ function attachAppPageHandlers(
   });
 }
 
-/** Static per-window config `preload.ts` reads at startup instead of a sync IPC round trip. */
-function preloadBootConfigArgument(config: {
-  readonly windowTranslucency: DesktopWindowTranslucency | null;
-  readonly betaDiagnosticsEnabled: boolean;
-  readonly hasStorageMigrationSnapshot: boolean;
-  readonly rendererIdleMemoryReclamationEnabled: boolean;
-}): string {
-  return `--synara-boot-config=${Buffer.from(JSON.stringify(config), "utf8").toString("base64url")}`;
-}
-
-/** The app's page URL, optionally addressing one of its surfaces. */
-function appPageUrl(search?: Readonly<Record<string, string>>): string {
-  const base = isDevelopment
-    ? (process.env.VITE_DEV_SERVER_URL as string)
-    : desktopIdentity.entryUrl;
-  if (!search) return base;
-  const url = new URL(base);
-  for (const [name, value] of Object.entries(search)) url.searchParams.set(name, value);
-  return url.toString();
-}
-
 let quickChatController: QuickChatController | null = null;
 
 function getQuickChatController(): QuickChatController {
@@ -6794,21 +6767,18 @@ function getQuickChatController(): QuickChatController {
     available: isQuickChatAvailable({ platform: process.platform, flavor: desktopFlavor }),
     platform: process.platform,
     shortcutRegistry: globalShortcut,
-    createWindow: createQuickChatWindow,
-    displayWorkArea: () => screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea,
-    shownChannel: IPC.quickChat.shown,
+    onToggle: toggleQuickChat,
     onError: (message) => safeConsoleError(`[desktop] quick chat ${message}`),
   });
   return quickChatController;
 }
 
 /**
- * Windows that show the app itself. The quick chat is a prompt over other apps, and the
- * mini chat has no page of its own to receive menu commands: while either is focused,
- * commands go to the app window behind it.
+ * Windows that show the app itself. The mini chat has no page of its own to receive menu
+ * commands: while it is focused, commands go to the app window behind it.
  */
 function isAppWindow(window: BrowserWindow): boolean {
-  return !quickChatController?.owns(window) && window !== miniChatWindow;
+  return window !== miniChatWindow;
 }
 
 function appWindows(): BrowserWindow[] {
@@ -6827,17 +6797,17 @@ function isMiniChatAvailable(): boolean {
   );
 }
 
-/** Where the next mini chat opens; read once by the window-open handler. */
-let pendingMiniChatPosition: { readonly x: number; readonly y: number } | null = null;
+/** Where the next mini chat opens compact; read once when the page opens the window. */
+let pendingQuickChatBounds: Electron.Rectangle | null = null;
+/** Whether the open mini chat is compact: a new chat with no message yet. */
+let miniChatCompact = false;
 
-/**
- * Asks the main window's page to draw this chat in the mini chat window. False when
- * there is no loaded page to draw it, so the caller can open the chat another way.
- */
-function openThreadInMiniChat(
-  threadId: string,
-  position: { readonly x: number; readonly y: number } | null,
-): boolean {
+function liveMiniChatWindow(): BrowserWindow | null {
+  return miniChatWindow && !miniChatWindow.isDestroyed() ? miniChatWindow : null;
+}
+
+/** The main window's page, when it is there to draw the mini chat. */
+function miniChatPage(): Electron.WebContents | null {
   const window = mainWindow;
   if (
     !isMiniChatAvailable() ||
@@ -6846,91 +6816,53 @@ function openThreadInMiniChat(
     window.webContents.isDestroyed() ||
     window.webContents.isLoadingMainFrame()
   ) {
-    return false;
+    return null;
   }
-  pendingMiniChatPosition = position;
-  window.webContents.send(IPC.miniChat.open, threadId);
+  return window.webContents;
+}
+
+/**
+ * Asks the main window's page to draw this chat in the mini chat window. False when
+ * there is no loaded page to draw it, so the caller can open the chat another way.
+ */
+function openThreadInMiniChat(threadId: string): boolean {
+  const page = miniChatPage();
+  if (!page) return false;
+  pendingQuickChatBounds = null;
+  page.send(IPC.miniChat.open, { kind: "thread", threadId });
   // An open mini chat only swaps its chat; it comes forward where it already is.
-  if (miniChatWindow && !miniChatWindow.isDestroyed()) {
-    pendingMiniChatPosition = null;
-    miniChatWindow.show();
-  }
+  liveMiniChatWindow()?.show();
   return true;
 }
 
 /**
- * The floating quick chat window. On macOS a `panel` floats above other apps and their
- * full-screen spaces without bringing Synara's other windows forward. It hides instead
- * of closing, and hides when it loses focus, like Spotlight.
+ * The quick chat shortcut: a new chat in the mini chat window, on the display the pointer
+ * is on, drawn by the app's own new-chat composer. Pressed again on that window while the
+ * chat is still unsent, it puts the window away. Without a page to draw it, the app
+ * comes forward instead.
  */
-function createQuickChatWindow(): BrowserWindow {
-  const window = new BrowserWindow({
-    ...quickChatWindowBounds(screen.getPrimaryDisplay().workArea),
-    show: false,
-    frame: false,
-    transparent: true,
-    backgroundColor: "#00000000",
-    hasShadow: false,
-    resizable: false,
-    minimizable: false,
-    maximizable: false,
-    fullscreenable: false,
-    skipTaskbar: true,
-    alwaysOnTop: true,
-    ...(process.platform === "darwin" ? { type: "panel" } : {}),
-    title: APP_DISPLAY_NAME,
-    webPreferences: {
-      preload: Path.join(__dirname, "preload.js"),
-      // An opaque page with no diagnostics of its own and no storage import: the main
-      // window owns those, and the quick chat must not replay them.
-      additionalArguments: [
-        preloadBootConfigArgument({
-          windowTranslucency: null,
-          betaDiagnosticsEnabled: false,
-          hasStorageMigrationSnapshot: false,
-          rendererIdleMemoryReclamationEnabled: false,
-        }),
-      ],
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-      backgroundThrottling: true,
-    },
-  });
-  window.setAlwaysOnTop(true, "floating");
-  attachAppPageHandlers(window);
-  attachDesktopZoomFactorSync(window);
-  window.on("blur", () => {
-    if (!window.webContents.isDevToolsFocused()) quickChatController?.hide();
-  });
-  // Closing (⌘W) only hides it; a quit or an update install closes it for real.
-  window.on("close", (event) => {
-    if (isQuitting || desktopShutdownComplete || isUpdaterQuitAndInstallInFlight) return;
-    event.preventDefault();
-    quickChatController?.hide();
-  });
-  void window.loadURL(
-    appPageUrl({ [QUICK_CHAT_SURFACE_SEARCH_PARAM]: QUICK_CHAT_SURFACE_SEARCH_VALUE }),
-  );
-  return window;
-}
-
-/**
- * Opens a chat the quick chat window just started, in the main window, in front: the
- * fallback when there is no page to draw the mini chat.
- */
-function openQuickChatThreadInMainWindow(threadId: string): void {
-  const window = ensureFocusedMainWindow();
-  if (!window) return;
-  const send = () => {
-    if (window.isDestroyed() || window.webContents.isDestroyed()) return;
-    window.webContents.send(IPC.menuAction, `notification-open-thread:${threadId}`);
-  };
-  if (window.webContents.isLoadingMainFrame()) {
-    window.webContents.once("did-finish-load", send);
+function toggleQuickChat(): void {
+  const open = liveMiniChatWindow();
+  if (open && miniChatCompact && open.isFocused()) {
+    open.close();
     return;
   }
-  send();
+  const page = miniChatPage();
+  if (!page) {
+    ensureFocusedMainWindow();
+    return;
+  }
+  pendingQuickChatBounds = quickChatWindowBounds(
+    screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea,
+    MINI_CHAT_COMPACT_SIZE,
+  );
+  page.send(IPC.miniChat.open, { kind: "new" });
+  if (open) {
+    // Already compact: it stays where the user left it.
+    if (miniChatCompact) pendingQuickChatBounds = null;
+    open.show();
+    open.focus();
+  }
 }
 
 function createWindow(): BrowserWindow {
@@ -6958,10 +6890,8 @@ function createWindow(): BrowserWindow {
   // arguments are readable by other local processes (e.g. `ps`, /proc).
   const rendererIdleMemoryReclamationEnabled =
     process.env.SYNARA_RENDERER_IDLE_MEMORY_RECLAMATION !== "off";
-  // Scope V8 idle GC and precise heap metrics strictly to the trusted main app
-  // window via additionalArguments so guest <webview> processes never inherit them.
-  const mainWindowAdditionalArguments = [
-    preloadBootConfigArgument({
+  const preloadBootConfig = Buffer.from(
+    JSON.stringify({
       windowTranslucency: desktopWindowTranslucency ?? null,
       betaDiagnosticsEnabled: betaDiagnostics !== null,
       hasStorageMigrationSnapshot: FS.existsSync(
@@ -6969,6 +6899,12 @@ function createWindow(): BrowserWindow {
       ),
       rendererIdleMemoryReclamationEnabled,
     }),
+    "utf8",
+  ).toString("base64url");
+  // Scope V8 idle GC and precise heap metrics strictly to the trusted main app
+  // window via additionalArguments so guest <webview> processes never inherit them.
+  const mainWindowAdditionalArguments = [
+    `--synara-boot-config=${preloadBootConfig}`,
     ...(rendererIdleMemoryReclamationEnabled
       ? ["--js-flags=--expose-gc", "--enable-precise-memory-info"]
       : []),
@@ -7025,7 +6961,7 @@ function createWindow(): BrowserWindow {
       platform: process.platform,
       available: isMiniChatAvailable(),
       alreadyOpen: miniChatWindow !== null,
-      position: pendingMiniChatPosition,
+      openAt: pendingQuickChatBounds,
     });
   });
   window.webContents.on("did-create-window", (child, details) => {
@@ -7035,14 +6971,20 @@ function createWindow(): BrowserWindow {
       return;
     }
     miniChatWindow = child;
-    pendingMiniChatPosition = null;
+    miniChatCompact = pendingQuickChatBounds !== null;
+    pendingQuickChatBounds = null;
     attachMiniChatWindow({
       opener: window,
       child,
+      compact: miniChatCompact,
       onClosed: () => {
-        if (miniChatWindow === child) miniChatWindow = null;
+        if (miniChatWindow !== child) return;
+        miniChatWindow = null;
+        miniChatCompact = false;
       },
     });
+    // The quick chat is for typing straight away.
+    if (miniChatCompact) child.focus();
   });
   window.webContents.on("did-finish-load", () => {
     window.setTitle(APP_DISPLAY_NAME);
@@ -7129,9 +7071,11 @@ function createWindow(): BrowserWindow {
     }
   });
 
-  void window.loadURL(appPageUrl());
   if (isDevelopment) {
+    void window.loadURL(process.env.VITE_DEV_SERVER_URL as string);
     window.webContents.openDevTools({ mode: "detach" });
+  } else {
+    void window.loadURL(desktopIdentity.entryUrl);
   }
 
   if (process.platform === "linux" || process.platform === "win32") {

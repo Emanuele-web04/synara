@@ -249,7 +249,7 @@ The command identifiers are defined by [`STATIC_KEYBINDING_COMMANDS`](packages/c
 | `sidechat.toggle`                                        | Open or hide the active main thread's side chat.                                                     |
 | `rightDock.toggle`                                       | Show or hide the right dock, like the chat header's dock button; no default binding.                 |
 | `rightDock.terminal`                                     | Show a terminal in the right dock beside the chat, or hide the dock when that terminal shows.        |
-| `quickChat.toggle`                                       | Open or hide the floating quick chat window from any app (macOS).                                    |
+| `quickChat.toggle`                                       | Start a new chat in the floating mini chat window from any app (macOS).                              |
 | `view.recent.next`, `view.recent.previous`               | Cycle recent primary views in an installed Electron or standalone PWA window.                        |
 | `thread.jump.1` … `thread.jump.9`                        | Select a visible sidebar thread by its numbered position.                                            |
 | `thread.copyId`                                          | Copy the active thread's ID.                                                                         |
@@ -295,7 +295,7 @@ All three can be changed or unassigned in Settings → Keyboard shortcuts.
 
 ### Quick Chat
 
-`quickChat.toggle` defaults to ⇧⌘Space. Unlike every other command, the desktop app registers it with macOS, so it works while Synara is in the background, minimized, or has no window focused. It opens a small floating window over the current app with a prompt, a project chip, the runtime controls and the model picker. Enter sends: Synara starts a new chat in the chosen project, and the quick window turns into the mini chat: a small window with that chat, floating over the current app where the prompt was. Its title bar opens the chat in the main window. With no main window open, the new chat opens there instead. Escape, a click outside the prompt or in another app, or the shortcut again hides the window. An unsent prompt is still there when you reopen it; an empty window starts over with fresh defaults.
+`quickChat.toggle` defaults to ⇧⌘Space. Unlike every other command, the desktop app registers it with macOS, so it works while Synara is in the background, minimized, or has no window focused. It opens the mini chat window over the current app on a new chat: the same new-chat composer as the app, with its project, access, model and attachment controls, in a window the size of the composer. The chat starts in the project you last worked in. Enter sends, and the window grows in place into that chat; its title bar opens the chat in the main window. Escape or the shortcut again puts an unsent chat away, and what you typed is still there the next time. With no main window open, the shortcut brings Synara forward instead.
 
 The project starts as the one you last worked in, the same target as `chat.newLatestProject` (⇧⌘N), across Spaces; with no project yet, the chat goes to Chats.
 
