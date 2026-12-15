@@ -40,7 +40,7 @@ import { abortReason, observePage, sendCdpCommand, throwIfAborted } from "./cdpR
 import { BrowserAutomationHostError, browserHostError } from "./hostErrors";
 import { BrowserDiagnosticsStore } from "./browserDiagnostics";
 import { navigateBrowserHistory, type BrowserHistoryDirection } from "./navigationHistory";
-import { captureBrowserScreenshot } from "./screenshotCapture";
+import { captureBrowserScreenshot, flushBrowserViewport } from "./screenshotCapture";
 import { withDialogHandling } from "./dialogHandling";
 import { uploadBrowserFiles } from "./workspaceUpload";
 import { browserEvaluationOutput, waitForLoadMilestone } from "./waitAndEvaluate";
@@ -1092,7 +1092,7 @@ export class DesktopBrowserAutomationHost {
     const output = await this.withDialogs(runtime, signal, async () => {
       switch (request.name) {
         case "browser_resize":
-          return this.resize(runtime, input as BrowserResizeInput, request.sessionId, signal);
+          return this.resize(runtime, input as BrowserResizeInput, signal);
         case "browser_screenshot":
           return captureBrowserScreenshot(runtime, input as BrowserScreenshotInput, signal);
         case "browser_logs":
@@ -1435,17 +1435,23 @@ export class DesktopBrowserAutomationHost {
   private async resize(
     runtime: BrowserAutomationVisibleRuntime,
     input: BrowserResizeInput,
-    sessionId: string,
     signal: AbortSignal,
   ): Promise<BrowserResizeOutput> {
-    const page = await observePage(runtime, signal);
+    // Check the renderer before changing zoom. Chromium can restore origin zoom
+    // on navigation, even in a fresh guest. It affects both CSS size and DPR.
+    await sendCdpCommand(runtime, "Page.getLayoutMetrics", {}, signal);
+    throwIfAborted(signal);
+    const resetZoom = runtime.webContents.getZoomFactor() !== 1;
+    if (resetZoom) runtime.webContents.setZoomFactor(1);
     await sendCdpCommand(
       runtime,
       "Emulation.setDeviceMetricsOverride",
       {
         width: input.width,
         height: input.height,
-        deviceScaleFactor: page.viewport.deviceScaleFactor,
+        // Zero leaves the display scale native. Feeding window.devicePixelRatio
+        // back here would bake page zoom into every subsequent resize.
+        deviceScaleFactor: 0,
         mobile: false,
         screenWidth: input.width,
         screenHeight: input.height,
@@ -1453,7 +1459,15 @@ export class DesktopBrowserAutomationHost {
       signal,
       { effectMayHaveCommitted: true },
     );
-    const observed = await observePage(runtime, signal);
+    // A zoom change can reach the renderer after the metrics acknowledgement.
+    let observed = await observePage(runtime, signal);
+    if (
+      resetZoom &&
+      (observed.viewport.width !== input.width || observed.viewport.height !== input.height)
+    ) {
+      await flushBrowserViewport(runtime, signal);
+      observed = await observePage(runtime, signal);
+    }
     return {
       tabId: runtime.tabId as BrowserTabId,
       requested: { width: input.width, height: input.height },
