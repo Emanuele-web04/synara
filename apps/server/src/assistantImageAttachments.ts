@@ -12,7 +12,7 @@ import {
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
 } from "@synara/contracts";
 import { isSupportedLocalImagePath } from "@synara/shared/localPreviewFiles";
-import { isWindowsAbsolutePath } from "@synara/shared/path";
+import { isWindowsAbsolutePath, stripFileUrlDriveSlash } from "@synara/shared/path";
 import { Cause, Effect, Option } from "effect";
 
 import { loadFromMarkdown } from "./lazyMarkdown.ts";
@@ -42,9 +42,7 @@ function localImageReference(value: string): string | null {
     try {
       const url = new URL(source);
       if (url.hostname && url.hostname !== "localhost") return null;
-      source = decodeURIComponent(url.pathname);
-      // `file:///C:/dir` parses to `/C:/dir`; drop the slash so the drive path stays native.
-      if (/^\/[A-Za-z]:[\\/]/.test(source)) source = source.slice(1);
+      source = stripFileUrlDriveSlash(decodeURIComponent(url.pathname));
     } catch {
       return null;
     }

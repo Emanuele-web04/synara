@@ -2,7 +2,7 @@ import {
   SUPPORTED_LOCAL_IMAGE_EXTENSION_REGEX,
   SUPPORTED_LOCAL_VIDEO_EXTENSION_REGEX,
 } from "@synara/shared/localPreviewFiles";
-import { isWindowsAbsolutePath } from "@synara/shared/path";
+import { isWindowsAbsolutePath, stripFileUrlDriveSlash } from "@synara/shared/path";
 
 import { resolveExecutionResource } from "./wsHttpUrl";
 
@@ -10,9 +10,7 @@ export function normalizeMarkdownImagePath(src: string): string {
   const trimmed = src.trim();
   if (trimmed.startsWith("file://")) {
     try {
-      const pathname = decodeURIComponent(new URL(trimmed).pathname);
-      // `file:///C:/dir` parses to `/C:/dir`; drop the slash so the drive path stays native.
-      return /^\/[A-Za-z]:[\\/]/.test(pathname) ? pathname.slice(1) : pathname;
+      return stripFileUrlDriveSlash(decodeURIComponent(new URL(trimmed).pathname));
     } catch {
       return trimmed;
     }

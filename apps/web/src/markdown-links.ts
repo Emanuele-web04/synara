@@ -2,6 +2,7 @@ import {
   isLocalAbsolutePath,
   isWorkspaceRelativePathSafe,
   localPathsEqual,
+  stripFileUrlDriveSlash,
   workspaceRelativePathOf,
 } from "@synara/shared/path";
 
@@ -57,8 +58,7 @@ function parseFileUrlHref(
     const rawPath = parsed.hostname ? `//${parsed.hostname}${parsed.pathname}` : parsed.pathname;
     if (rawPath.length === 0) return null;
 
-    const normalizedPath = /^\/[A-Za-z]:[\\/]/.test(rawPath) ? rawPath.slice(1) : rawPath;
-
+    const normalizedPath = stripFileUrlDriveSlash(rawPath);
     return {
       path: options?.decodePath === false ? normalizedPath : safeDecode(normalizedPath),
       hash: parsed.hash,

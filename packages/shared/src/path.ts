@@ -2,6 +2,13 @@ export function isWindowsDrivePath(value: string): boolean {
   return /^[a-zA-Z]:[/\\]/.test(value);
 }
 
+/** `file:///C:/dir` parses to pathname `/C:/dir`; returns the native `C:/dir`. */
+export function stripFileUrlDriveSlash(pathname: string): string {
+  return pathname.startsWith("/") && isWindowsDrivePath(pathname.slice(1))
+    ? pathname.slice(1)
+    : pathname;
+}
+
 export function isUncPath(value: string): boolean {
   return value.startsWith("\\\\");
 }
