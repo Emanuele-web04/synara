@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { providerProcessPriorityEnabled } from "../../providerProcessPriority";
 import { claudeTurnResultUsage, type ClaudeResultUsageBaseline } from "../claudeResultUsage.ts";
 import {
@@ -20,6 +21,9 @@ import {
   usageLimitResetAt,
   type UsageLimitWindows,
 } from "../usageLimit.ts";
+import { makeClaudeBackgroundCompaction } from "../claudeBackgroundCompaction.ts";
+import { compactClaudeCopy } from "../claudeCompactCopy.ts";
+import { makeClaudeCompactionCopyStore } from "../claudeCompactionCopyStore.ts";
 import { claudeImportCopy } from "../claudeImportCopy.ts";
 import {
   claudeAccountSessionStore,
@@ -294,6 +298,8 @@ interface ClaudeTurnState {
   readonly startedAt: string;
   readonly interactionMode: ProviderInteractionMode;
   readonly synthetic?: true;
+  readonly canPrepareCompaction?: boolean;
+  nativeCompactionObserved?: boolean;
   readonly explicitCompaction?: { readonly nativeSessionId: string; boundaryObserved: boolean };
   compactionInProgress?: boolean;
   readonly assistantTextBlocks: Map<number, AssistantTextBlockState>;
@@ -420,6 +426,11 @@ interface ClaudeSubagentRun {
 type ClaudeTokenUsageState = "current" | "skip-compaction-call" | "awaiting-fresh-assistant";
 
 interface ClaudeSessionContext {
+  backgroundCompaction?: {
+    readonly job: ReturnType<typeof makeClaudeBackgroundCompaction>;
+    readonly owner: ClaudeProcessOwner;
+    readonly launch: Parameters<ClaudeAdapterShape["startSession"]>[0];
+  };
   resultUsageBaseline?: ClaudeResultUsageBaseline;
   // Claude Code restores saved usage totals into the first result of a resumed process, so it is not one turn until a baseline exists.
   resultUsageMayIncludeResumedTotals?: boolean;
@@ -453,6 +464,7 @@ interface ClaudeSessionContext {
   readonly pendingApprovals: Map<ApprovalRequestId, PendingApproval>;
   approvalsAlwaysAllowedForSession: boolean;
   readonly pendingUserInputs: Map<ApprovalRequestId, PendingUserInput>;
+  readonly resumedTurnCount?: number;
   // SDK message bodies are not retained: nothing reads them back and keeping them grew memory with every turn.
   readonly turns: Array<{ readonly id: TurnId }>;
   readonly inFlightTools: Map<number, ToolInFlight>;
@@ -688,6 +700,7 @@ async function readInstalledClaudeCliVersion(input: {
 }
 
 export interface ClaudeAdapterLiveOptions {
+  readonly makeCompactionStore?: typeof makeClaudeCompactionCopyStore;
   readonly hasResumeTranscript?: typeof hasClaudeResumeTranscript;
   readonly createQuery?: (input: {
     readonly prompt: AsyncIterable<SDKUserMessage>;
@@ -1352,6 +1365,15 @@ function hasActiveClaudeRuntimeWork(context: ClaudeSessionContext): boolean {
 // Persistent TODOs block compaction but survive restart through the resume cursor.
 function hasActiveClaudeCompactionWork(context: ClaudeSessionContext): boolean {
   return hasActiveClaudeRuntimeWork(context) || hasUnfinishedClaudeTasks(context.trackedTasks);
+}
+
+function canCompactInBackground(context: ClaudeSessionContext): boolean {
+  return (
+    !context.stopped &&
+    !context.pendingDispatches &&
+    context.pendingCompactionPreparations.size === 0 &&
+    !hasActiveClaudeCompactionWork(context)
+  );
 }
 
 // Claude Code stopped offering its task-list tools to current models; the plan arrives through Synara's gateway tool under the SDK's MCP name.
@@ -2743,7 +2765,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           ...(context.turnBoundaries.length > 0
             ? { turnBoundaries: [...context.turnBoundaries] }
             : {}),
-          turnCount: context.turns.length,
+          turnCount: (context.resumedTurnCount ?? 0) + context.turns.length,
           ...(context.trackedTasks.size > 0
             ? { trackedTasks: Array.from(context.trackedTasks.values()) }
             : {}),
@@ -3920,6 +3942,27 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           ].slice(-CLAUDE_TURN_BOUNDARY_LIMIT);
         }
         yield* updateResumeCursor(context, stamp.createdAt);
+
+        if (
+          context.backgroundCompaction &&
+          status === "completed" &&
+          turnState.canPrepareCompaction &&
+          !turnState.nativeCompactionObserved &&
+          canCompactInBackground(context) &&
+          liveContextUsage?.isAutoCompactEnabled &&
+          liveAutoCompactThreshold &&
+          turnState.lastAssistantUuid &&
+          context.resumeSessionId &&
+          result?.session_id === context.resumeSessionId &&
+          context.lastAssistantUuid === turnState.lastAssistantUuid
+        ) {
+          context.backgroundCompaction.job.observe({
+            sourceId: context.resumeSessionId,
+            assistantUuid: turnState.lastAssistantUuid,
+            used: liveContextUsage.totalTokens,
+            threshold: liveAutoCompactThreshold,
+          });
+        }
 
         yield* offerRuntimeEvent(context, {
           type: "turn.completed",
@@ -5911,7 +5954,13 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             if (context.turnState?.explicitCompaction?.nativeSessionId === message.session_id) {
               context.turnState.explicitCompaction.boundaryObserved = true;
             }
-            if (context.turnState) context.turnState.compactionInProgress = false;
+            if (context.turnState) {
+              context.turnState.compactionInProgress = false;
+              context.turnState.nativeCompactionObserved = true;
+            }
+            context.backgroundCompaction?.job.reset(
+              positiveFiniteNumber(message.compact_metadata.post_tokens),
+            );
             invalidateClaudeCache(context);
             context.lastKnownTokenUsage = undefined;
             context.tokenUsageState = "skip-compaction-call";
@@ -6664,6 +6713,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
     ): Effect.Effect<void, ProviderAdapterProcessError> =>
       Effect.gen(function* () {
         context.stopped = true;
+        context.backgroundCompaction?.job.cancel();
         yield* Deferred.succeed(context.stoppedSignal, undefined);
         yield* cancelPendingTurnRetry(context);
         yield* cancelAgentGatewayTurn(context.gatewaySessionLease, context.turnState?.turnId);
@@ -6736,6 +6786,11 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           yield* emitRuntimeError(context, "Failed to close Claude runtime query.", cause);
         }
         yield* teardownClaudeProcess(context.session.threadId, context.processOwner);
+        const background = context.backgroundCompaction;
+        if (background) {
+          yield* Effect.promise(() => background.job.stop());
+          yield* teardownClaudeProcess(context.session.threadId, background.owner);
+        }
 
         // Publish terminal evidence only after the process exited so a replacement session cannot resurrect retired tasks.
         for (const taskId of new Set([
@@ -6958,6 +7013,116 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         );
         return { preflight: checked, synaraChatIdentity };
       });
+
+    const prepareClaudeCompactionSwap: NonNullable<
+      ClaudeAdapterShape["prepareClaudeCompactionSwap"]
+    > = (input, expectedGeneration) =>
+      withSessionLifecycleLock(
+        input.threadId,
+        Effect.gen(function* () {
+          const context = sessions.get(input.threadId);
+          const background = context?.backgroundCompaction;
+          const sourceId = context?.resumeSessionId;
+          const cut = context?.lastAssistantUuid;
+          const selection = input.modelSelection;
+          if (
+            !context ||
+            !background ||
+            !sourceId ||
+            !cut ||
+            !selection ||
+            context.lifecycleGeneration !== expectedGeneration ||
+            input.input?.trimStart().startsWith("/") ||
+            !isDeepStrictEqual(selection, background.launch.modelSelection)
+          ) {
+            return;
+          }
+          const idle = () =>
+            sessions.get(input.threadId) === context &&
+            canCompactInBackground(context) &&
+            !context.pendingCompactionPublication &&
+            context.session.status === "ready" &&
+            context.resumeSessionId === sourceId &&
+            context.lastAssistantUuid === cut &&
+            context.currentApiModelId === resolveApiModelId(selection);
+          if (!idle()) return;
+          const copy = yield* Effect.tryPromise(() =>
+            background.job.claim(sourceId, cut, idle),
+          ).pipe(Effect.orElseSucceed(() => undefined));
+          if (!copy) return;
+          const original = context.session.resumeCursor;
+          const originalState = readClaudeResumeState(original);
+          const discard = Effect.promise(copy.discard);
+          if (!idle() || originalState?.resume !== sourceId) {
+            yield* discard;
+            return;
+          }
+          yield* stopSessionInternal(context, { emitExitEvent: false }).pipe(
+            Effect.onError(() => discard),
+          );
+          // The fork has new message UUIDs. Only the turn count carries over.
+          const cursor = {
+            threadId: input.threadId,
+            resume: copy.copyId,
+            turnCount: originalState.turnCount ?? context.turns.length,
+            processedTokenTotal: 0,
+            tokenAccountingVersion: 1,
+          };
+          return (generation: string) =>
+            withSessionLifecycleLock(
+              input.threadId,
+              Effect.gen(function* () {
+                const resume = (resumeCursor: unknown) =>
+                  Effect.gen(function* () {
+                    const launch = {
+                      ...background.launch,
+                      lifecycleGeneration: generation,
+                      resumeCursor,
+                    };
+                    const session = yield* startSessionUnlocked(launch);
+                    if (!didResumeSession(launch, session)) {
+                      return yield* new ProviderAdapterValidationError({
+                        provider: PROVIDER,
+                        operation: "session/reconfigure",
+                        issue: "Claude did not resume the requested conversation.",
+                      });
+                    }
+                    return session;
+                  });
+                const started = yield* Effect.result(resume(cursor));
+                if (started._tag === "Failure") {
+                  const failed = sessions.get(input.threadId);
+                  if (failed) yield* stopSessionInternal(failed, { emitExitEvent: false });
+                  yield* discard;
+                  return yield* resume(original).pipe(
+                    Effect.onError(() => {
+                      const failedRestore = sessions.get(input.threadId);
+                      return failedRestore
+                        ? stopSessionInternal(failedRestore, { emitExitEvent: false }).pipe(
+                            Effect.ignore,
+                          )
+                        : Effect.void;
+                    }),
+                  );
+                }
+                const current = sessions.get(input.threadId);
+                current?.backgroundCompaction?.job.reset(copy.after);
+                if (current) {
+                  const stamp = yield* makeEventStamp();
+                  yield* offerRuntimeEvent(current, {
+                    ...stamp,
+                    type: "thread.state.changed",
+                    provider: PROVIDER,
+                    threadId: input.threadId,
+                    payload: { state: "compacted" },
+                    providerRefs: nativeProviderRefs(current),
+                  });
+                }
+                return started.success;
+              }),
+            );
+        }),
+      );
 
     const prepareSessionReplacement: NonNullable<
       ClaudeAdapterShape["prepareSessionReplacement"]
@@ -7919,6 +8084,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           const session: ProviderSession = {
             threadId,
             provider: PROVIDER,
+            ...(input.backgroundCompactionEnabled ? { backgroundCompactionEnabled: true } : {}),
             ...(providerInstanceId ? { providerInstanceId } : {}),
             status: "ready",
             runtimeMode: input.runtimeMode,
@@ -7947,7 +8113,12 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
 
           const context: ClaudeSessionContext = {
             ...(initialCacheObservation ? { cacheObservation: initialCacheObservation } : {}),
-            ...(existingResumeSessionId ? { resultUsageMayIncludeResumedTotals: true } : {}),
+            ...(existingResumeSessionId
+              ? {
+                  resultUsageMayIncludeResumedTotals: true,
+                  resumedTurnCount: resumeState?.turnCount ?? 0,
+                }
+              : {}),
             ...(gatewaySessionLease ? { gatewaySessionLease } : {}),
             session,
             artifactsEnabled: providerOptions?.enableArtifacts === true,
@@ -8035,6 +8206,42 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             },
             monitorEventCursor: makeClaudeMonitorEventCursor(),
           };
+          if (input.backgroundCompactionEnabled && input.cwd && modelSelection && apiModelId) {
+            const cwd = input.cwd;
+            const owner: ClaudeProcessOwner = {};
+            const store = (options?.makeCompactionStore ?? makeClaudeCompactionCopyStore)({
+              cwd,
+              env: claudeSdkEnv,
+            });
+            const job = makeClaudeBackgroundCompaction({
+              cwd,
+              env: claudeSdkEnv,
+              store,
+              query: queryRuntime,
+              canDiscard: () => !owner.process,
+              reportFailure: (stage) => {
+                Effect.runFork(Effect.logWarning("claude.compaction.copy_failed", { stage }));
+              },
+              compact: async (id, abort) => {
+                if (owner.process) throw new Error("Previous Claude copy is still retiring.");
+                try {
+                  return await compactClaudeCopy({
+                    sessionId: id,
+                    cwd,
+                    model: apiModelId,
+                    env: claudeSdkEnv,
+                    binaryPath: claudeExecutable(providerOptions?.binaryPath),
+                    controller: abort,
+                    spawnClaudeCodeProcess: bindClaudeProcessOwner(owner, true, abort.signal),
+                    createQuery,
+                  });
+                } finally {
+                  await Effect.runPromise(teardownClaudeProcess(threadId, owner));
+                }
+              },
+            });
+            context.backgroundCompaction = { job, owner, launch: input };
+          }
           installationContext = context;
           yield* Effect.gen(function* () {
             yield* Ref.set(contextRef, context);
@@ -8215,6 +8422,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
       input: ProviderSendTurnInput,
       compactionTurnId?: TurnId,
       cancelled?: Deferred.Deferred<void>,
+      ordinaryChat = false,
     ): ReturnType<ClaudeAdapterShape["sendTurn"]> =>
       Effect.gen(function* () {
         const context = yield* requireSession(input.threadId);
@@ -8493,6 +8701,12 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           turnId,
           startedAt: yield* nowIso,
           interactionMode: effectiveInteractionMode,
+          canPrepareCompaction:
+            ordinaryChat &&
+            !isCompaction &&
+            !!context.backgroundCompaction &&
+            isDeepStrictEqual(context.backgroundCompaction.launch.modelSelection, modelSelection) &&
+            !input.input?.trimStart().startsWith("/"),
           ...(isCompaction
             ? {
                 explicitCompaction: {
@@ -8672,6 +8886,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             issue: "Claude compaction preparation was cancelled. Try again.",
           });
         }
+        context.backgroundCompaction?.job.cancel();
         if (cancelled) context.pendingCompactionPreparations.add(cancelled);
         context.pendingDispatches = (context.pendingDispatches ?? 0) + 1;
         return yield* dispatch(cancelled).pipe(
@@ -8687,7 +8902,8 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
     const sendTurn: ClaudeAdapterShape["sendTurn"] = (input, options) =>
       withPendingDispatch(
         input,
-        (cancelled) => sendTurnCore(input, undefined, cancelled),
+        (cancelled) =>
+          sendTurnCore(input, undefined, cancelled, options?.usePreparedClaudeCompaction),
         options?.claudeCompactionCancellation,
       );
 
@@ -9609,6 +9825,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
       releasePrewarmedSession: discardWarmLaunch,
       didResumeSession,
       prepareSessionReplacement,
+      prepareClaudeCompactionSwap,
       getClaudeCacheObservation,
       startClaudeCompaction,
       cancelClaudeCompactionDiscovery,

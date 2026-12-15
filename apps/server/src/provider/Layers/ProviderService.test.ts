@@ -1967,7 +1967,7 @@ adapterConfirmedFreshRouting.layer("ProviderServiceLive resume confirmation", (i
 const deletedRouting = makeProviderServiceLayer();
 
 const makeRegistrySwitchLayer = (
-  driver: "pi" | "antigravity",
+  driver: "pi" | "antigravity" | "claudeAgent",
   source: ProviderAdapterShape<ProviderAdapterError>,
   replacement: ProviderAdapterShape<ProviderAdapterError>,
   settingsLayer: ReturnType<typeof ServerSettingsService.layerTest>,
@@ -2018,6 +2018,63 @@ const makeRegistrySwitchLayer = (
   );
   return Layer.mergeAll(serviceLayer, directoryLayer, settingsLayer);
 };
+
+it.effect(
+  "rotates the Claude generation and binds a prepared summary before dispatching once",
+  () => {
+    const source = makeFakeCodexAdapter("claudeAgent");
+    const threadId = asThreadId("prepared-claude");
+    const instanceId = asProviderInstanceId("claude_work");
+    const modelSelection = {
+      provider: "claudeAgent" as const,
+      model: "claude-sonnet-4-6",
+      instanceId,
+    };
+    const launch = {
+      threadId,
+      modelSelection,
+      provider: "claudeAgent" as const,
+      providerInstanceId: instanceId,
+      runtimeMode: "full-access" as const,
+    };
+    const settingsLayer = ServerSettingsService.layerTest({
+      backgroundCompactionEnabled: true,
+      providerInstances: { [instanceId]: { driver: "claudeAgent", enabled: true } },
+    });
+    const prepareClaudeCompactionSwap = vi.fn((_input: ProviderSendTurnInput, _expected: string) =>
+      Effect.succeed((generation: string) =>
+        source.startSession({
+          ...launch,
+          lifecycleGeneration: generation,
+          resumeCursor: { resume: "summary" },
+        }),
+      ),
+    );
+    return Effect.gen(function* () {
+      const provider = yield* ProviderService;
+      const directory = yield* ProviderSessionDirectory;
+      yield* provider.startSession(threadId, launch);
+      const binding = () => directory.getBinding(threadId).pipe(Effect.map(Option.getOrThrow));
+      const first = yield* binding();
+      const input = { threadId, input: "continue", modelSelection, attachments: [] };
+      yield* provider.sendTurn(input, { usePreparedClaudeCompaction: true });
+      const resumed = yield* binding();
+      assert.equal(prepareClaudeCompactionSwap.mock.calls[0]?.[1], first.lifecycleGeneration);
+      assert.notEqual(resumed.lifecycleGeneration, first.lifecycleGeneration);
+      assert.deepEqual(resumed.resumeCursor, { resume: "summary" });
+      assert.equal(source.sendTurn.mock.calls.length, 1);
+    }).pipe(
+      Effect.provide(
+        makeRegistrySwitchLayer(
+          "claudeAgent",
+          { ...source.adapter, prepareClaudeCompactionSwap },
+          makeFakeCodexAdapter("droid").adapter,
+          settingsLayer,
+        ),
+      ),
+    );
+  },
+);
 
 for (const driver of ["pi", "antigravity"] as const) {
   for (const sourceState of ["enabled", "disabled", "deleted"] as const) {

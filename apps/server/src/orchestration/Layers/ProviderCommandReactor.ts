@@ -4297,13 +4297,21 @@ const make = Effect.gen(function* () {
             providerWorkspaceCwd,
           )
         : effect;
+    const claudeChat = selectedProvider === "claudeAgent" ? interactiveChat : undefined;
+    const usePreparedClaudeCompaction =
+      claudeChat &&
+      input.dispatchMode !== "steer" &&
+      !input.acceptedCacheReview &&
+      !input.claudeCompactionCancellation &&
+      !input.messageText.trimStart().startsWith("/");
     const claudeDispatchOptions =
-      input.claudeCompactionCancellation || (interactiveChat && selectedProvider === "claudeAgent")
+      input.claudeCompactionCancellation || claudeChat
         ? {
             ...(input.claudeCompactionCancellation
               ? { claudeCompactionCancellation: input.claudeCompactionCancellation }
               : {}),
-            ...(interactiveChat && selectedProvider === "claudeAgent" ? { interactiveChat } : {}),
+            ...(claudeChat ? { interactiveChat: claudeChat } : {}),
+            ...(usePreparedClaudeCompaction ? { usePreparedClaudeCompaction: true as const } : {}),
           }
         : undefined;
     const sendQueuedProviderTurn = (messageText: string | undefined) =>

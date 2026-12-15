@@ -62,6 +62,8 @@ export interface ProviderInteractiveChat {
 
 export interface ProviderTurnDispatchOptions {
   readonly interactiveChat?: ProviderInteractiveChat;
+  /** Only an ordinary chat send that passed the cache review gate. */
+  readonly usePreparedClaudeCompaction?: true;
   readonly claudeCompactionCancellation?: Deferred.Deferred<void>;
   readonly expectedTurnId?: TurnId;
   readonly onSteerDeliveryFailure?: (detail: string) => Effect.Effect<void>;
@@ -197,6 +199,15 @@ export interface ProviderAdapterShape<TError> {
   readonly renewAgentGatewayCredential?: (threadId: ThreadId) => Effect.Effect<boolean, TError>;
 
   readonly agentGatewayCredentialRetired?: (threadId: ThreadId) => Effect.Effect<boolean, TError>;
+
+  /** Claim a verified idle copy before rotating the generation. Never sends the user's prompt. */
+  readonly prepareClaudeCompactionSwap?: (
+    input: ProviderSendTurnInput,
+    expectedGeneration: string,
+  ) => Effect.Effect<
+    ((generation: string) => Effect.Effect<ProviderSession, TError>) | undefined,
+    TError
+  >;
 
   readonly prepareSessionReplacement?: (input: ProviderSessionStartInput) => Effect.Effect<
     | {
