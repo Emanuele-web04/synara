@@ -6,13 +6,12 @@
 //             and the same reply / approval / stop helpers the app's other surfaces use.
 
 import type {
-  ApprovalRequestId,
   DesktopNotchIslandChat,
   DesktopNotchIslandChatApproval,
   DesktopNotchIslandRow,
   ThreadId,
 } from "@synara/contracts";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { replyToChat } from "../chatRecaps/chatRecapsStore";
 import {
@@ -25,15 +24,10 @@ import { workEntryDisplayParts, workEntryLeftIcon } from "../components/chat/Tim
 import { useComposerDraftStore } from "../composerDraftStore";
 import { useTranslation } from "../i18n";
 import { interruptThreadTurn } from "../lib/threadTurnInterrupt";
-import {
-  deriveTimelineEntries,
-  deriveWorkLogEntries,
-  hasLiveLatestTurn,
-  type PendingApproval,
-} from "../session-logic";
+import { deriveTimelineEntries, deriveWorkLogEntries, hasLiveLatestTurn } from "../session-logic";
 import { useStore } from "../store";
 import type { Thread } from "../types";
-import { buildNotchIslandChat } from "./buildNotchIslandChat";
+import { bindIslandApproval, buildNotchIslandChat } from "./buildNotchIslandChat";
 import { subscribeWorkIcons, workIconMarkup, workIconsVersion } from "./workIconMarkup";
 
 /** Streamed text changes many times a second; the island needs only a few frames. */
@@ -42,7 +36,7 @@ const PUBLISH_INTERVAL_MS = 150;
 export function NotchIslandChatBridge({ rows }: { rows: ReadonlyArray<DesktopNotchIslandRow> }) {
   const [openThreadId, setOpenThreadId] = useState<ThreadId | null>(null);
   // What the island may act on, read when a command arrives.
-  const approvalsRef = useRef<ReadonlyArray<PendingApproval>>([]);
+  const approvalRef = useRef<ReturnType<typeof bindIslandApproval>>(null);
 
   useEffect(() => {
     const subscribe = window.desktopBridge?.notchIsland?.onChatCommand;
@@ -67,15 +61,13 @@ export function NotchIslandChatBridge({ rows }: { rows: ReadonlyArray<DesktopNot
           return;
         case "approval": {
           const threadId = command.threadId as ThreadId;
-          const approval = approvalsRef.current.find(
-            (candidate) => candidate.requestId === command.requestId,
-          );
+          const approval = approvalRef.current?.resolve(command);
           const thread = useStore.getState().threadShellById?.[threadId];
           // Only a request the island was shown, and that is still pending, is answered.
           if (!approval || !thread) return;
           void respondToThreadApproval({
             threadId,
-            requestId: command.requestId as ApprovalRequestId,
+            requestId: approval.requestId,
             decision: command.decision,
             lifecycleGeneration: approval.lifecycleGeneration,
             requestKind: approval.requestKind,
@@ -96,7 +88,7 @@ export function NotchIslandChatBridge({ rows }: { rows: ReadonlyArray<DesktopNot
           key={openThreadId}
           threadId={openThreadId}
           row={rows.find((candidate) => candidate.threadId === openThreadId) ?? null}
-          approvalsRef={approvalsRef}
+          approvalRef={approvalRef}
         />
       ) : null}
     </>
@@ -144,37 +136,54 @@ function useNotchIslandTimeline(thread: Thread | null) {
 function OpenNotchIslandChat({
   threadId,
   row,
-  approvalsRef,
+  approvalRef,
 }: {
   threadId: ThreadId;
   row: DesktopNotchIslandRow | null;
-  approvalsRef: { current: ReadonlyArray<PendingApproval> };
+  approvalRef: { current: ReturnType<typeof bindIslandApproval> };
 }) {
   const { t } = useTranslation();
   // Also keeps the chat's detail subscribed while the island shows it.
   const { thread, approvals } = useThreadPendingApprovals(threadId);
   const { timelineEntries, working } = useNotchIslandTimeline(thread);
 
-  useEffect(() => {
-    approvalsRef.current = approvals ?? [];
-    return () => {
-      approvalsRef.current = [];
-    };
-  }, [approvals, approvalsRef]);
-
   const pending = approvals?.[0] ?? null;
+  const binding = useMemo(
+    () =>
+      bindIslandApproval(
+        threadId,
+        pending?.requestId,
+        pending?.lifecycleGeneration,
+        pending?.requestKind,
+        pending?.responseAttemptKey,
+      ),
+    [
+      threadId,
+      pending?.requestId,
+      pending?.lifecycleGeneration,
+      pending?.requestKind,
+      pending?.responseAttemptKey,
+    ],
+  );
+  useLayoutEffect(() => {
+    approvalRef.current = binding;
+    return () => {
+      approvalRef.current = null;
+    };
+  }, [binding, approvalRef]);
+
   const approval = useMemo<DesktopNotchIslandChatApproval | null>(() => {
-    if (!pending) return null;
+    if (!pending || !binding) return null;
     const parsed = parseApprovalDetail(pending.detail);
     const file = parsed.fileName
       ? [parsed.fileDir, parsed.fileName].filter(Boolean).join("/")
       : null;
     return {
-      requestId: pending.requestId,
+      requestId: binding.token,
       summary: t(approvalPromptKey(pending)),
       detail: parsed.command ?? file ?? parsed.fallback ?? pending.detail ?? null,
     };
-  }, [pending, t]);
+  }, [pending, binding, t]);
 
   // A glyph that had to be loaded rebuilds the transcript once it is there.
   const workIcons = useSyncExternalStore(subscribeWorkIcons, workIconsVersion);

@@ -1,16 +1,39 @@
 // FILE: buildNotchIslandChat.ts
 // Purpose: Turn one chat's timeline into the short transcript the notch island shows.
-// Layer: Web runtime helper (pure)
-// Exports: buildNotchIslandChat, NotchIslandChatIcon, NOTCH_ISLAND_CHAT_ITEM_LIMIT
+// Layer: Web runtime helper
+// Exports: bindIslandApproval, buildNotchIslandChat, NotchIslandChatIcon, NOTCH_ISLAND_CHAT_ITEM_LIMIT
 
 import type {
   DesktopNotchIslandChat,
+  DesktopNotchIslandChatCommand,
   DesktopNotchIslandChatApproval,
   DesktopNotchIslandChatItem,
   DesktopNotchIslandRow,
 } from "@synara/contracts";
 
-import type { TimelineEntry, WorkLogEntry } from "../session-logic";
+import { randomUUID } from "../lib/utils";
+import type { PendingApproval, TimelineEntry, WorkLogEntry } from "../session-logic";
+
+// The helper can still show the previous card while an update is throttled.
+// Never resolve its click against a newer generation of the same provider ID.
+export function bindIslandApproval(
+  threadId: string,
+  requestId: PendingApproval["requestId"] | undefined,
+  lifecycleGeneration: string | undefined,
+  requestKind: PendingApproval["requestKind"] | undefined,
+  responseAttemptKey: string | undefined,
+) {
+  if (!requestId || !requestKind) return null;
+  const token = randomUUID();
+  return {
+    token,
+    resolve(command: Extract<DesktopNotchIslandChatCommand, { type: "approval" }>) {
+      return command.threadId === threadId && command.requestId === token
+        ? { requestId, lifecycleGeneration, requestKind, responseAttemptKey }
+        : null;
+    },
+  };
+}
 
 /** The newest lines the island keeps; desktop main enforces the same cap. */
 export const NOTCH_ISLAND_CHAT_ITEM_LIMIT = 40;

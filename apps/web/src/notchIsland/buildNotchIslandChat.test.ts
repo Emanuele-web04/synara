@@ -1,9 +1,13 @@
-import { MessageId } from "@synara/contracts";
+import { ApprovalRequestId, MessageId } from "@synara/contracts";
 import { describe, expect, it } from "vitest";
 
 import type { TimelineEntry, WorkLogEntry } from "../session-logic";
 import type { ChatMessage } from "../types";
-import { buildNotchIslandChat, NOTCH_ISLAND_CHAT_ITEM_LIMIT } from "./buildNotchIslandChat";
+import {
+  bindIslandApproval,
+  buildNotchIslandChat,
+  NOTCH_ISLAND_CHAT_ITEM_LIMIT,
+} from "./buildNotchIslandChat";
 
 const AT = "2026-12-15T08:00:00.000Z";
 
@@ -30,6 +34,24 @@ const base = {
   describeWork,
   approval: null,
 };
+
+it("rejects a stale island click when the provider reuses a request ID during the publish delay", () => {
+  const requestId = ApprovalRequestId.makeUnsafe("reused");
+  const old = bindIslandApproval("a", requestId, "first", "command", undefined)!;
+  const current = bindIslandApproval("a", requestId, "second", "command", undefined)!;
+  const click = {
+    type: "approval",
+    decision: "accept",
+    threadId: "a",
+    requestId: old.token,
+  } as const;
+  expect(current.resolve(click)).toBeNull();
+  expect(current.resolve({ ...click, threadId: "b", requestId: current.token })).toBeNull();
+  expect(current.resolve({ ...click, requestId: current.token })).toMatchObject({
+    requestId,
+    lifecycleGeneration: "second",
+  });
+});
 
 describe("buildNotchIslandChat", () => {
   it("lists messages and work in order and leaves system and empty lines out", () => {
