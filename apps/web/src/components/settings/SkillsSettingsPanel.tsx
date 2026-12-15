@@ -8,7 +8,13 @@ import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 
-import { PROVIDER_DISPLAY_NAMES, type ServerSettings, ThreadId } from "@synara/contracts";
+import {
+  PROVIDER_DISPLAY_NAMES,
+  type ProjectId,
+  type ServerSettings,
+  type SkillScope,
+  ThreadId,
+} from "@synara/contracts";
 import { disabledSkillNameSets, setSkillNamesDisabled } from "@synara/shared/skills";
 
 import { ensureNativeApi } from "~/nativeApi";
@@ -77,26 +83,111 @@ import { SkillImportDialog } from "./skills/SkillImportDialog";
 import { relativeSkillPath } from "./skills/skillEditor";
 import { useTranslation } from "~/i18n";
 
+function SkillCreatorActions({
+  scope,
+  selectedId,
+}: {
+  scope: SkillScope;
+  selectedId: ProjectId | undefined;
+}) {
+  const { t } = useTranslation();
+  const { handleNewThread } = useHandleNewThread();
+  const [starting, setStarting] = useState(false);
+  const allProjects = useStore((state) => state.projects);
+  const drafts = useComposerDraftStore((state) => state.draftsByThreadId);
+  const draftThreads = useComposerDraftStore((state) => state.draftThreadsByThreadId);
+  const goal =
+    scope === "global"
+      ? t("settings:skillsManager_creatorGlobal")
+      : t("settings:skillsManager_creatorProject");
+  const creatorPrompt = goal + " " + t("settings:skillsManager_creatorPrompt");
+  const creatorDrafts = Object.entries(draftThreads).flatMap(([threadId, thread]) => {
+    if (thread.promotedTo || thread.entryPoint !== "chat") return [];
+    if (scope === "project" && thread.projectId !== selectedId) return [];
+    if (thread.skillCreatorScope && thread.skillCreatorScope !== scope) return [];
+    const prompt = drafts[ThreadId.makeUnsafe(threadId)]?.prompt;
+    if (!prompt?.trim()) return [];
+    // Earlier builds seeded the same prompt without tagging the draft.
+    const seeded = prompt.startsWith(creatorPrompt);
+    if (!thread.skillCreatorScope && !seeded) return [];
+    if (
+      scope === "global" &&
+      !allProjects.some((item) => item.id === thread.projectId && item.kind === "chat")
+    )
+      return [];
+    const label = (seeded ? prompt.slice(creatorPrompt.length) : prompt).trim();
+    return [{ threadId, label: label || new Date(thread.createdAt).toLocaleString() }];
+  });
+
+  const startCreator = async () => {
+    if (starting) return;
+    setStarting(true);
+    await settleAttempt(
+      async () => {
+        const projectId =
+          scope === "global"
+            ? await ensureHomeChatProject(useWorkspacePathsStore.getState())
+            : selectedId;
+        if (!projectId) throw new Error(t("chat:unableToPrepareANewChat"));
+        const threadId = await handleNewThread(
+          projectId,
+          scope === "global" ? { envMode: "local", branch: null, worktreePath: null } : undefined,
+          { skillCreatorScope: scope },
+        );
+        if (!threadId) return;
+        const store = useComposerDraftStore.getState();
+        if (store.draftsByThreadId[threadId]?.prompt) return;
+        store.setPrompt(threadId, creatorPrompt);
+        requestComposerFocus(threadId);
+      },
+      () => toastManager.add({ type: "error", title: t("chat:unableToPrepareANewChat") }),
+      () => setStarting(false),
+    );
+  };
+  return (
+    <>
+      <Button
+        size="sm"
+        disabled={starting || (scope === "project" && !selectedId)}
+        onClick={startCreator}
+      >
+        <SparklesIcon className="size-4" />
+        {t("settings:skillsManager_createWithAgent")}
+      </Button>
+      {creatorDrafts.length > 0 && (
+        <Menu>
+          <MenuTrigger render={<Button size="sm" variant="outline" />}>
+            {t("settings:skillsManager_resumeDraft")}
+          </MenuTrigger>
+          <MenuPopupBase align="start">
+            {creatorDrafts.map(({ threadId, label }) => (
+              <MenuItem key={threadId} render={<Link to="/$threadId" params={{ threadId }} />}>
+                <span className="max-w-64 truncate">{label}</span>
+              </MenuItem>
+            ))}
+          </MenuPopupBase>
+        </Menu>
+      )}
+    </>
+  );
+}
+
 export function SkillsSettingsPanel() {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const allProjects = useStore((store) => store.projects);
   const projects = allProjects.filter((project) => project.kind === "project");
-  const { handleNewThread } = useHandleNewThread();
-  const [starting, setStarting] = useState(false);
   // Settings has no thread parameter. Resolve the chat that was open before navigation.
   const [route] = useState(() => readSidebarUiState().lastThreadRoute);
   const focused = useChatContextForRoute(
     route ? ThreadId.makeUnsafe(route.threadId) : null,
     route?.splitViewId ?? null,
   );
-  const drafts = useComposerDraftStore((state) => state.draftsByThreadId);
-  const draftThreads = useComposerDraftStore((state) => state.draftThreadsByThreadId);
-  const draft = focused.focusedThreadId && drafts[focused.focusedThreadId];
-  const draftSelection = draft?.activeProvider
-    ? draft.modelSelectionByProvider[draft.activeProvider]
-    : null;
-  const [scope, setScope] = useState<"global" | "project">("global");
+  const draftSelection = useComposerDraftStore((state) => {
+    const draft = focused.focusedThreadId && state.draftsByThreadId[focused.focusedThreadId];
+    return draft?.activeProvider ? draft.modelSelectionByProvider[draft.activeProvider] : null;
+  });
+  const [scope, setScope] = useState<SkillScope>("global");
   const [selectedProjectCwd, setSelectedProjectCwd] = useState<string | null>(null);
   const [issuesOpen, setIssuesOpen] = useState(false);
   const [preview, setPreview] = useState("auto");
@@ -228,55 +319,6 @@ export function SkillsSettingsPanel() {
       });
   };
 
-  const goal =
-    scope === "global"
-      ? t("settings:skillsManager_creatorGlobal")
-      : t("settings:skillsManager_creatorProject");
-  const creatorPrompt = goal + " " + t("settings:skillsManager_creatorPrompt");
-  const creatorDrafts = Object.entries(draftThreads).flatMap(([threadId, thread]) => {
-    if (thread.promotedTo || thread.entryPoint !== "chat") return [];
-    if (scope === "project" && thread.projectId !== selectedProject?.id) return [];
-    if (thread.skillCreatorScope && thread.skillCreatorScope !== scope) return [];
-    const prompt = drafts[ThreadId.makeUnsafe(threadId)]?.prompt;
-    if (!prompt?.trim()) return [];
-    // Earlier builds seeded the same prompt without tagging the draft.
-    const seeded = prompt.startsWith(creatorPrompt);
-    if (!thread.skillCreatorScope && !seeded) return [];
-    if (
-      scope === "global" &&
-      !allProjects.some((item) => item.id === thread.projectId && item.kind === "chat")
-    )
-      return [];
-    const label = (seeded ? prompt.slice(creatorPrompt.length) : prompt).trim();
-    return [{ threadId, label: label || new Date(thread.createdAt).toLocaleString() }];
-  });
-
-  const startCreator = async () => {
-    if (starting) return;
-    setStarting(true);
-    await settleAttempt(
-      async () => {
-        const projectId =
-          scope === "global"
-            ? await ensureHomeChatProject(useWorkspacePathsStore.getState())
-            : selectedProject?.id;
-        if (!projectId) throw new Error(t("chat:unableToPrepareANewChat"));
-        const threadId = await handleNewThread(
-          projectId,
-          scope === "global" ? { envMode: "local", branch: null, worktreePath: null } : undefined,
-          { skillCreatorScope: scope },
-        );
-        if (!threadId) return;
-        const store = useComposerDraftStore.getState();
-        if (store.draftsByThreadId[threadId]?.prompt) return;
-        store.setPrompt(threadId, creatorPrompt);
-        requestComposerFocus(threadId);
-      },
-      () => toastManager.add({ type: "error", title: t("chat:unableToPrepareANewChat") }),
-      () => setStarting(false),
-    );
-  };
-
   const handleSave = async (input: { contents: string; expectedVersion: string }) => {
     if (!editor?.entry) throw new Error(t("settings:skillsManager_targetMissing"));
     await writeSkill(queryClient, { target: targetForEntry(editor.entry), ...input });
@@ -364,6 +406,7 @@ export function SkillsSettingsPanel() {
         ) ?? [])
       : [];
   const selected = selectable.filter((entry) => selection?.has(entry.key));
+  const allSelected = selected.length > 0 && selected.length === selectable.length;
   const resetSelection = () => setSelection((current) => (current ? new Set<string>() : null));
   const folder =
     scope === "global"
@@ -379,6 +422,12 @@ export function SkillsSettingsPanel() {
       ? [{ value: "project", label: "settings:skillsManager_scopeProject" }]
       : []),
   ] as const;
+  const addSkill = (
+    <Button size="sm" variant="outline" onClick={() => setEditor({ mode: "create", entry: null })}>
+      <PlusIcon className="size-4" />
+      {t("settings:skillsManager_add")}
+    </Button>
+  );
 
   return (
     <div className="space-y-5">
@@ -431,36 +480,8 @@ export function SkillsSettingsPanel() {
           </IconButton>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Button
-            size="sm"
-            disabled={starting || (scope === "project" && !selectedProject)}
-            onClick={startCreator}
-          >
-            <SparklesIcon className="size-4" />
-            {t("settings:skillsManager_createWithAgent")}
-          </Button>
-          {creatorDrafts.length > 0 && (
-            <Menu>
-              <MenuTrigger render={<Button size="sm" variant="outline" />}>
-                {t("settings:skillsManager_resumeDraft")}
-              </MenuTrigger>
-              <MenuPopupBase align="start">
-                {creatorDrafts.map(({ threadId, label }) => (
-                  <MenuItem key={threadId} render={<Link to="/$threadId" params={{ threadId }} />}>
-                    <span className="max-w-64 truncate">{label}</span>
-                  </MenuItem>
-                ))}
-              </MenuPopupBase>
-            </Menu>
-          )}
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => setEditor({ mode: "create", entry: null })}
-          >
-            <PlusIcon className="size-4" />
-            {t("settings:skillsManager_add")}
-          </Button>
+          <SkillCreatorActions scope={scope} selectedId={selectedProject?.id} />
+          {addSkill}
           <Button size="sm" variant="outline" onClick={() => setImportOpen(true)}>
             <DownloadIcon className="size-4" />
             {t("settings:skillsManager_import")}
@@ -559,35 +580,22 @@ export function SkillsSettingsPanel() {
                 variant="ghost"
                 disabled={updatingVisibility || !selectable.length}
                 onClick={() =>
-                  setSelection(
-                    new Set(
-                      selected.length === selectable.length
-                        ? []
-                        : selectable.map((entry) => entry.key),
-                    ),
-                  )
+                  setSelection(new Set(allSelected ? [] : selectable.map((entry) => entry.key)))
                 }
               >
-                {selected.length && selected.length === selectable.length
-                  ? t("settings:skillsManager_none")
-                  : t("settings:skillsManager_every")}
+                {allSelected ? t("settings:skillsManager_none") : t("settings:skillsManager_every")}
               </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={!selected.length || updatingVisibility}
-                onClick={() => void toggleSkills(selected, true)}
-              >
-                {t("settings:skillsManager_show")}
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={!selected.length || updatingVisibility}
-                onClick={() => void toggleSkills(selected, false)}
-              >
-                {t("settings:skillsManager_hide")}
-              </Button>
+              {[true, false].map((visible) => (
+                <Button
+                  key={String(visible)}
+                  size="sm"
+                  variant="outline"
+                  disabled={!selected.length || updatingVisibility}
+                  onClick={() => void toggleSkills(selected, visible)}
+                >
+                  {visible ? t("settings:skillsManager_show") : t("settings:skillsManager_hide")}
+                </Button>
+              ))}
             </div>
           )}
           <div className="flex items-center gap-1">
@@ -765,14 +773,7 @@ export function SkillsSettingsPanel() {
             {!filtering && (
               <>
                 <p>{t("settings:skillsManager_emptyHint")}</p>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => setEditor({ mode: "create", entry: null })}
-                >
-                  <PlusIcon className="size-4" />
-                  {t("settings:skillsManager_add")}
-                </Button>
+                {addSkill}
               </>
             )}
           </div>
