@@ -172,8 +172,13 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
     const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "synara-browser-e2e-"));
     const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), "synara-chrome-profile-"));
     let connections = 0;
+    const prompts: string[] = [];
     const host = new BrowserExtensionHost({
       dataDir,
+      prompt: async (request) => {
+        prompts.push(request.action);
+        return "site";
+      },
       port: 0,
       log: (event) => {
         if (event === "extension.connected") connections++;
@@ -196,23 +201,25 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
         }),
       )
       .digest("base64");
-    const context: BrowserContext = await chromium.launchPersistentContext(profileDir, {
-      // The headless shell cannot load extensions; `chromium` runs the full
-      // browser in new headless mode, which can.
-      channel: "chromium",
-      headless: true,
-      downloadsPath: path.join(dataDir, "downloads"),
-      args: [
-        `--disable-extensions-except=${EXTENSION_DIR}`,
-        `--load-extension=${EXTENSION_DIR}`,
-        `--host-resolver-rules=MAP ${hostname} 127.0.0.1`,
-        `--ignore-certificate-errors-spki-list=${keyHash}`,
-        "--no-proxy-server",
-        "--no-first-run",
-        "--no-default-browser-check",
-      ],
-    });
+    const launchProfile = (directory: string): Promise<BrowserContext> =>
+      chromium.launchPersistentContext(directory, {
+        // The headless shell cannot load extensions; `chromium` runs the full
+        // browser in new headless mode, which can.
+        channel: "chromium",
+        headless: true,
+        downloadsPath: path.join(dataDir, "downloads"),
+        args: [
+          `--disable-extensions-except=${EXTENSION_DIR}`,
+          `--load-extension=${EXTENSION_DIR}`,
+          `--host-resolver-rules=MAP ${hostname} 127.0.0.1`,
+          `--ignore-certificate-errors-spki-list=${keyHash}`,
+          "--no-proxy-server",
+          "--no-first-run",
+          "--no-default-browser-check",
+        ],
+      });
 
+    const context = await launchProfile(profileDir);
     try {
       expect(host.getPairingStatus()).toEqual({
         pairingPending: false,
@@ -317,7 +324,175 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
           timings.sort((a, b) => a - b);
           process.stdout.write(`Gateway read p50 / p95 (ms): ${timings[24]} / ${timings[47]}\n`);
         }
+        const fixture = context.pages().find((page) => page.url() === url)!;
+        if (process.env.SYNARA_BROWSE_BENCH === "1") {
+          await fixture.evaluate(`{
+            const counter=document.createElement("button");
+            counter.id="counter";
+            counter.innerText="0";
+            counter.onclick=()=>{counter.innerText=String(Number(counter.innerText)+1)};
+            document.body.prepend(counter);
+          }`);
+          const click = paired.find((tool) => tool.definition.name === "synara_browser_click")!;
+          const timings = [];
+          for (let index = 0; index < 16; index++) {
+            const start = performance.now();
+            const result = await Effect.runPromise(
+              click.handler({ tabId, selector: "#counter" }, caller),
+            );
+            timings.push(performance.now() - start);
+            expect(result.isError).not.toBe(true);
+            expect(await fixture.locator("#counter").innerText()).toBe(String(index + 1));
+          }
+          process.stdout.write(
+            `Gateway click p50 (ms), all 16 verified: ${timings.slice(1).toSorted((a, b) => a - b)[7]}\n`,
+          );
+          await fixture.locator("#counter").evaluate((node) => node.remove());
+        }
+        const advanced = (name: string, args: Record<string, unknown> = {}) =>
+          host.execute({
+            threadId: THREAD,
+            workspaceRoot: dataDir,
+            timeoutMs: 15000,
+            name: "synara_browser_" + name,
+            arguments: { tabId, ...args },
+          }) as Promise<Record<string, unknown>>;
+        expect(await advanced("eval", { expression: "document.title" })).toEqual({
+          result: "Synara fixture",
+        });
+        expect(await advanced("eval", { expression: "1+1" })).toEqual({ result: 2 });
+        expect(prompts).toHaveLength(1);
+        expect(await advanced("webmcp")).toMatchObject({ result: { tools: [] } });
+        await fixture.evaluate(`Object.defineProperty(document,"modelContext",{value:{
+           getTools:()=>[{name:"echo",window}],executeTool:(tool,input)=>tool.name+" "+input.message
+        }})`);
+        expect(await advanced("webmcp", { name: "echo", input: { message: "ok" } })).toEqual({
+          result: "echo ok",
+        });
+        expect(prompts).toHaveLength(2);
+        host.clearPermissions();
+        expect(await advanced("eval", { expression: "3" })).toEqual({ result: 3 });
+        expect(prompts).toHaveLength(3);
+        expect(await advanced("screenshot", { labels: true })).toMatchObject({
+          labels: expect.arrayContaining([
+            expect.objectContaining({ ref: expect.any(String), index: 1 }),
+          ]),
+        });
+        expect(await advanced("screenshot_diff")).toMatchObject({ baseline: true });
+        await fixture.evaluate('document.body.style.backgroundColor="cyan"');
+        expect((await advanced("screenshot_diff")).changedPixels).toBeGreaterThan(10);
+        const pdf = await advanced("pdf");
+        expect(fs.readFileSync(path.join(dataDir, String(pdf.path))).toString("ascii", 0, 4)).toBe(
+          "%PDF",
+        );
+        const video = await advanced("recording", { seconds: 1 });
+        expect(fs.readFileSync(path.join(dataDir, String(video.path))).toString("hex", 0, 4)).toBe(
+          "1a45dfa3",
+        );
+        expect(video.frames).toBeGreaterThan(0);
+        await advanced("emulate", { width: 480, height: 640, theme: "dark" });
+        expect(await fixture.evaluate("innerWidth")).toBe(480);
+        await advanced("emulate", { reset: true });
+        const logs = advanced("console", { seconds: 1 });
+        await fixture.waitForTimeout(350);
+        await fixture.evaluate(() => {
+          console.log("fixture event");
+          console.log("token=private");
+        });
+        expect(await logs).toMatchObject({ messages: ["fixture event", "[redacted]"] });
+        const demo = advanced("demonstrate", { seconds: 1 });
+        await fixture.waitForTimeout(350);
+        await fixture.evaluate(
+          'document.querySelector("#next").addEventListener("click",event=>event.preventDefault(),{once:true})',
+        );
+        await fixture.locator("#next").click();
+        expect(await demo).toMatchObject({ clicks: [expect.stringContaining("a:nth-child")] });
+        await fixture.evaluate(`{
+          const frame=document.createElement("iframe");
+          frame.srcdoc='<button onclick="this.innerText=123">embedded</button>';
+          const host=document.createElement("div");
+          host.attachShadow({mode:"open"}).innerHTML='<button onclick="this.innerText=456">shadow</button>';
+          document.body.prepend(host,frame);
+        }`);
+        await fixture.frameLocator("iframe").getByRole("button").waitFor();
+        await expect(advanced("eval", { expression: "document.title" })).rejects.toThrow(
+          "Protected field",
+        );
+        const nested = await call({ name: "synara_browser_read", arguments: { tabId } });
+        for (const name of ["embedded", "shadow"]) {
+          const ref = (nested.elements as { name: string; ref: string }[]).find(
+            (item) => item.name === name,
+          )?.ref;
+          expect(ref).toBeTruthy();
+          await call({ name: "synara_browser_click", arguments: { tabId, ref } });
+        }
+        const delta = await call({ name: "synara_browser_read", arguments: { tabId, diff: true } });
+        expect(delta.elements).toMatchObject([{ name: "456" }, { name: "123" }]);
+        await fixture.evaluate(`{
+          document.querySelector("iframe").remove();
+          const button=document.createElement("button");
+          button.id="later";
+          button.innerText="fetch later";
+          button.onclick=()=>setTimeout(()=>{void fetch("/info").then(()=>{button.innerText="completed"})},140);
+          document.body.prepend(button);
+        }`);
+        const box = await fixture.locator("#later").boundingBox();
+        await call({
+          name: "synara_browser_click",
+          arguments: { tabId, x: Math.floor(box!.x + 5), y: Math.floor(box!.y + 5) },
+        });
+        expect(
+          await call({ name: "synara_browser_read", arguments: { tabId, find: "COMPLETE" } }),
+        ).toMatchObject({ elements: [{ name: "completed" }] });
         await call({ name: "synara_browser_close", arguments: { tabId } });
+        const second = await launchProfile(path.join(dataDir, "second"));
+        try {
+          const pairing = await host.pair();
+          const secondWorker =
+            second.serviceWorkers()[0] ?? (await second.waitForEvent("serviceworker"));
+          const secondOptions = await second.newPage();
+          await secondOptions.goto(new URL("options.html", secondWorker.url()).href);
+          await secondOptions.fill("#relayPort", String(pairing.port));
+          await secondOptions.fill("#code", pairing.formatted);
+          await secondOptions.click("#pair");
+          await expect
+            .poll(() => host.getPairingStatus().browsers.filter((b) => b.connected).length, {
+              timeout: 15_000,
+            })
+            .toBe(2);
+          const profiles = host.getPairingStatus().browsers;
+          const secondId = profiles.find(
+            (b) => b.profileId !== result.structuredContent?.profileId,
+          )!.profileId;
+          expect(new Set(profiles.map((b) => b.name)).size).toBe(2);
+          const pinned = await Effect.runPromise(browse.handler({ url }, caller));
+          expect(pinned.structuredContent?.text).toContain("Synara fixture home");
+          const other = await Effect.runPromise(
+            browse.handler({ url, profileId: secondId }, caller),
+          );
+          expect(other.structuredContent?.text).toContain("Sign in");
+          for (const opened of [pinned, other])
+            await call({
+              name: "synara_browser_close",
+              arguments: { tabId: opened.structuredContent?.tabId },
+            });
+          await second.close();
+          await expect
+            .poll(() => host.getPairingStatus().browsers.filter((b) => b.connected).length)
+            .toBe(1);
+          expect((await Effect.runPromise(browse.handler({ url }, caller))).isError).toBe(true);
+          host.revoke(secondId);
+          const back = await Effect.runPromise(
+            browse.handler({ url, profileId: result.structuredContent?.profileId }, caller),
+          );
+          expect(back.structuredContent?.text).toContain("Synara fixture home");
+          await call({
+            name: "synara_browser_close",
+            arguments: { tabId: back.structuredContent?.tabId },
+          });
+        } finally {
+          await second.close();
+        }
       } finally {
         await pipe.dispose();
         accountServer.closeAllConnections();
@@ -611,6 +786,25 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
       expect(await controlsPage.locator("#switcher").inputValue()).toBe("");
       await controlsPage.locator("#switcher").evaluate((field) => field.remove());
       const search = refFor("Search");
+      expect(await act("synara_browser_fill", { fields: { [search]: "batch" } })).toMatchObject({
+        completed: 1,
+      });
+      expect(
+        await act("synara_browser_execute", {
+          steps: [
+            { action: "press", arguments: { ref: search, key: "Shift+Home" } },
+            { action: "type", arguments: { ref: search, text: "new", clear: true } },
+          ],
+        }),
+      ).toMatchObject({ completed: 2 });
+      await controlsPage.evaluate('document.querySelector("#color").multiple=true');
+      const multi = (await act("synara_browser_read")).elements as Controls;
+      await act("synara_browser_select", {
+        ref: multi.find((item) => item.name === "Color")!.ref,
+        values: ["blue", "red"],
+      });
+      expect(await controlsPage.locator("#color option:checked").count()).toBe(2);
+      await controlsPage.evaluate('document.querySelector("#color").multiple=false');
       await expect(act("synara_browser_press", { ref: search, key: "Control+L" })).rejects.toThrow(
         /key|shortcut/i,
       );
@@ -641,6 +835,29 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
         timeoutMs: 30000,
       });
       expect(uploaded).toMatchObject({ files: ["brief.txt"] });
+      await controlsPage.evaluate(`{
+        const input=document.getElementById("file");
+        input.value="";
+        const button=document.createElement("button");
+        button.id="attach-button";
+        button.onclick=()=>input.click();
+        button.innerText="Pick file";
+        input.after(button);
+      }`);
+      expect(
+        await host.execute({
+          name: "synara_browser_upload_file",
+          arguments: {
+            tabId: controlTab.tabId,
+            selector: "#attach-button",
+            chooser: true,
+            paths: ["brief.txt"],
+          },
+          threadId: THREAD,
+          workspaceRoot: dataDir,
+          timeoutMs: 10000,
+        }),
+      ).toMatchObject({ files: ["brief.txt"] });
       const [file, downloadResult] = await Promise.all([
         controlsPage.waitForEvent("download"),
         act("synara_browser_click", { ref: refFor("Receipt") }),
@@ -650,7 +867,7 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
         { name: "receipt.txt", state: "completed", bytes: 7 },
       ]);
       expect(await controlsPage.locator("#events").textContent()).toBe(
-        "input change-blue query-Enter up start drop ",
+        "input change-blue query-Home up input change-red query-Enter up start drop ",
       );
       await expect(act("synara_browser_wait", { text: "Missing", timeoutMs: 500 })).rejects.toThrow(
         /timed out|timeout/i,
@@ -687,6 +904,9 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
       expect(click.popup).toEqual({ owned: false, note: expect.stringContaining("toolbar") });
       expect(host.list(THREAD).map((tab) => tab.tabId)).toEqual([tabId]);
 
+      const adopted = await call({ name: "synara_browser_popup", arguments: { tabId } });
+      expect(adopted.url).toBe(popup.url());
+      await call({ name: "synara_browser_close", arguments: { tabId: adopted.tabId } });
       // 5. A login wall is handed to the person, who signs in and presses Continue.
       const loginOpened = await call({
         name: "synara_browser_open",
@@ -844,6 +1064,10 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
         /blocked in Synara Browser settings/,
       );
 
+      const saved = await call({
+        name: "synara_browser_open",
+        arguments: { id: "recovery", keepOpen: true },
+      });
       const [browser] = host.getPairingStatus().browsers;
       expect(browser?.connected).toBe(true);
       await host.stop();
@@ -859,7 +1083,16 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
       });
       expect(reopened).toMatchObject({ profileId: browser!.profileId, existed: false });
       expect(restarted.port).toBe(minted.port);
-      expect(restarted.list(THREAD)).toHaveLength(1);
+      expect(restarted.list(THREAD)).toHaveLength(2);
+      expect(restarted.list("another")).toHaveLength(0);
+      expect(
+        await restarted.execute({
+          threadId: THREAD,
+          name: "synara_browser_open",
+          arguments: { id: "recovery" },
+          timeoutMs: 5000,
+        }),
+      ).toMatchObject({ tabId: saved.tabId, existed: true });
       await options.click("#unpair");
       await expect.poll(() => restarted?.getPairingStatus().browsers).toEqual([]);
       await expect.poll(() => options.locator("#state").textContent()).toBe("Not paired");
@@ -889,4 +1122,63 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
     }
   },
   180_000,
+);
+
+const firefoxPort = Number(process.env.SYNARA_FIREFOX_E2E_PORT);
+it.skipIf(!firefoxPort)(
+  "drives only a newly opened Firefox BiDi tab",
+  async () => {
+    const site = await serve();
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "synara-bidi-"));
+    const host = new BrowserExtensionHost({ dataDir, port: 0 });
+    const call = (action: string, args: Record<string, unknown>) =>
+      host.execute({
+        threadId: THREAD,
+        name: "synara_browser_" + action,
+        arguments: args,
+        timeoutMs: 10000,
+      }) as Promise<Record<string, unknown>>;
+    try {
+      const profileId = await host.connectFirefox(firefoxPort);
+      expect(host.list(THREAD)).toHaveLength(0);
+      const { tabId } = await call("open", {
+        profileId,
+        url: site.origin + "/account",
+        read: true,
+      });
+      expect(tabId).toBeTypeOf("number");
+      expect(await call("read", { tabId })).toMatchObject({
+        text: expect.stringContaining("Not signed in"),
+      });
+      await expect(
+        host.execute({
+          threadId: "other",
+          name: "synara_browser_read",
+          arguments: { tabId },
+          timeoutMs: 3000,
+        }),
+      ).rejects.toThrow("not an agent tab");
+      await call("type", { tabId, selector: "#email", text: "fixture" });
+      await call("click", { tabId, selector: "#signin" });
+      expect(await call("read", { tabId })).toMatchObject({
+        text: expect.stringContaining("Signed in as fixture"),
+      });
+      expect((await call("screenshot", { tabId })).data).toMatch(/^iVBOR/);
+      await call("reload", { tabId });
+      expect(await call("read", { tabId })).toMatchObject({
+        text: expect.stringContaining("Not signed in"),
+      });
+      await call("navigate", { tabId, url: site.origin + "/login" });
+      expect(await call("handoff", { tabId, wait: false })).toMatchObject({ stopped: "pending" });
+      await expect(call("read", { tabId })).rejects.toThrow("with the person");
+      await call("close", { tabId });
+      expect(host.revoke(profileId)).toBe(true);
+      expect(host.getPairingStatus().browsers).toHaveLength(0);
+    } finally {
+      await host.stop();
+      await site.close();
+      fs.rmSync(dataDir, { recursive: true, force: true });
+    }
+  },
+  60000,
 );

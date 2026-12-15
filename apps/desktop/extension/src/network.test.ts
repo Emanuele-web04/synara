@@ -46,6 +46,32 @@ describe("NetworkLog", () => {
       request: { method, url },
     });
 
+  it("reports size and response metadata without headers or request bodies", () => {
+    const log = new NetworkLog();
+    const requestId = "api";
+    log.record(1, "Network.requestWillBeSent", {
+      requestId,
+      type: "Fetch",
+      request: { url: "https://example.test", method: "POST", postData: "private" },
+    });
+    expect(log.quiet(1)).toBe(false);
+    log.record(1, "Network.responseReceived", {
+      requestId,
+      response: {
+        headers: { authorization: "private" },
+        mimeType: "application/json",
+        fromDiskCache: false,
+      },
+    });
+    log.record(1, "Network.loadingFinished", { requestId, encodedDataLength: 15 });
+    const records = log.summarize(1, 10, false);
+    expect(records).toMatchObject([
+      { resourceType: "Fetch", mimeType: "application/json", bytes: 15, fromCache: false },
+    ]);
+    expect(JSON.stringify(records)).not.toContain("private");
+    log.forget(1);
+    expect(log.quiet(1)).toBe(true);
+  });
   it("summarises a request with its status, failure and duration", () => {
     const log = new NetworkLog();
     begin(log, "1", "GET", "https://example.test/ok");

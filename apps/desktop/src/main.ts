@@ -41,6 +41,7 @@ import * as Http from "node:http";
 import * as Net from "node:net";
 import * as OS from "node:os";
 import * as Path from "node:path";
+import { installExtension } from "./browserExtension/install";
 // Electron-only builtin that sees app.asar as a real file instead of a virtual
 // directory — required to stat the archive itself for swap detection.
 import * as OriginalFS from "original-fs";
@@ -693,6 +694,24 @@ const browserVault = new BrowserVault(Path.join(BASE_DIR, "browser-vault"), brow
  * starts lazily on pairing or the first paired browser tool call.
  */
 const browserExtensionHost = new BrowserExtensionHost({
+  prompt: async ({ action, profile, origin, signal }) => {
+    const { response } = await dialog.showMessageBox({
+      type: "warning",
+      title: "Synara Browser",
+      message: action + "?",
+      detail:
+        origin +
+        "\n" +
+        profile +
+        "\n\nRemembering this permission allows future agents to do this on the same site or on every permitted site in this profile.",
+      buttons: ["Deny", "Allow once", "Always for this site", "Always for this profile"],
+      cancelId: 0,
+      defaultId: 0,
+      noLink: true,
+      signal,
+    });
+    return (["deny", "once", "site", "profile"] as const)[response] ?? "deny";
+  },
   dataDir: BASE_DIR,
   port: defaultRelayPort(desktopFlavor),
   // Peer metadata includes user-defined profile names and arbitrary close reasons.
@@ -6358,11 +6377,20 @@ function registerIpcHandlers(waitForBrowserSessionReady?: () => Promise<void>): 
   registerBrowserIpcHandlers(ipcMain, browserManager, {
     ...(waitForBrowserSessionReady ? { waitForBrowserSessionReady } : {}),
   });
+  const bundle = Path.join(app.isPackaged ? process.resourcesPath : __dirname, "browser-extension");
+  const refreshed = installExtension(bundle, browserExtensionHost.dataDir, true).catch(() => {
+    console.warn("Synara Browser extension refresh failed.");
+  });
   registerBrowserExtensionIpc(
     ipcMain,
     browserManager,
     browserExtensionHost,
     isDevelopment ? process.env.VITE_DEV_SERVER_URL! : desktopIdentity.entryUrl,
+    async () => {
+      await refreshed;
+      const folder = await installExtension(bundle, browserExtensionHost.dataDir);
+      await showInFileManager(folder, true, process.platform, shell);
+    },
   );
   registerBrowserVaultIpc(
     ipcMain,

@@ -27,11 +27,15 @@ afterEach(() => setBridge(undefined));
 
 it("mints a code only on request and revokes a paired browser", async () => {
   let status: DesktopBrowserExtensionStatus = {
+    permissionCount: 2,
     pairingPending: false,
     settings: DEFAULT_SETTINGS,
     browsers: [{ profileId: "test-profile", name: "Work Chrome", connected: false }],
   };
   const bridge = {
+    openFolder: vi.fn(async () => {}),
+    clearPermissions: vi.fn(async () => {}),
+    connectFirefox: vi.fn(async () => "firefox"),
     getStatus: vi.fn(async () => status),
     pair: vi.fn(async () => {
       status = { ...status, pairingPending: true };
@@ -56,6 +60,15 @@ it("mints a code only on request and revokes a paired browser", async () => {
   );
 
   await expect.element(screen.getByText("Work Chrome")).toBeVisible();
+  await screen.getByRole("button", { name: "Open extension folder" }).click();
+  expect(bridge.openFolder).toHaveBeenCalledOnce();
+  await screen.getByRole("button", { name: "Clear saved permissions" }).click();
+  expect(bridge.clearPermissions).toHaveBeenCalledOnce();
+  await screen.getByRole("button", { name: "Set default" }).click();
+  expect(bridge.updateSettings).toHaveBeenCalledWith({ preferredProfileId: "test-profile" });
+  await screen.getByText("Firefox and remote browsers").click();
+  await screen.getByRole("button", { name: "Connect Firefox" }).click();
+  expect(bridge.connectFirefox).toHaveBeenCalledWith(9222);
   expect(bridge.pair).not.toHaveBeenCalled();
   await screen.getByRole("button", { name: "Pair Extension" }).click();
   await expect.element(screen.getByText("ABCD-EFGH")).toBeVisible();

@@ -8,8 +8,17 @@ import { BROWSER_IPC_CHANNELS } from "./ipcChannels";
 export function registerBrowserExtensionIpc(
   ipcMain: Pick<IpcMain, "handle" | "removeHandler">,
   manager: Pick<DesktopBrowserManager, "isTrustedRenderer">,
-  host: Pick<BrowserExtensionHost, "getPairingStatus" | "pair" | "revoke" | "updateSettings">,
+  host: Pick<
+    BrowserExtensionHost,
+    | "getPairingStatus"
+    | "pair"
+    | "revoke"
+    | "updateSettings"
+    | "clearPermissions"
+    | "connectFirefox"
+  >,
   trustedRendererUrl: string,
+  openFolder?: () => Promise<void>,
 ): void {
   const channels = BROWSER_IPC_CHANNELS.extension;
   // The scheme and host distinguish packaged Synara origins as well as dev-server origins.
@@ -32,6 +41,13 @@ export function registerBrowserExtensionIpc(
     });
   };
 
+  handle(channels.connectFirefox, (port) => {
+    if (typeof port !== "number" || !Number.isInteger(port) || port < 1024 || port > 65535)
+      throw new Error("Choose a Firefox port between 1024 and 65535.");
+    return host.connectFirefox(port);
+  });
+  handle(channels.openFolder, () => openFolder?.());
+  handle(channels.clearPermissions, () => host.clearPermissions());
   handle(channels.getStatus, () => host.getPairingStatus());
   handle(channels.pair, () => host.pair());
   handle(channels.revoke, (profileId) => {

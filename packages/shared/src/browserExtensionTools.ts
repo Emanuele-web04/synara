@@ -23,6 +23,19 @@ export const BROWSER_EXTENSION_TOOL_NAMES = [
   "synara_browser_upload_file",
   "synara_browser_screenshot",
   "synara_browser_handoff",
+  "synara_browser_recording",
+  "synara_browser_pdf",
+  "synara_browser_eval",
+  "synara_browser_webmcp",
+  "synara_browser_console",
+  "synara_browser_demonstrate",
+  "synara_browser_emulate",
+  "synara_browser_dialog",
+  "synara_browser_popup",
+  "synara_browser_screenshot_diff",
+  "synara_browser_close_group",
+  "synara_browser_fill",
+  "synara_browser_execute",
   "synara_browser_close",
 ] as const;
 
@@ -38,7 +51,37 @@ export const BROWSER_EXTENSION_KEYS = {
   ArrowUp: 38,
   ArrowRight: 39,
   ArrowDown: 40,
+  Backspace: 8,
+  Delete: 46,
+  Tab: 9,
+  PageUp: 33,
+  PageDown: 34,
 } as const;
+
+export const BROWSER_BATCH_ACTIONS: readonly string[] = [
+  "read",
+  "wait",
+  "click",
+  "type",
+  "scroll",
+  "select",
+  "hover",
+  "press",
+  "drag",
+];
+
+export const BROWSER_EXTENSION_CHORDS = [
+  "Shift+Enter",
+  "Control+Enter",
+  "Meta+Enter",
+  "Shift+Tab",
+  "Shift+ArrowLeft",
+  "Shift+ArrowRight",
+  "Shift+ArrowUp",
+  "Shift+ArrowDown",
+  "Shift+Home",
+  "Shift+End",
+] as const;
 
 export function isBrowserExtensionToolName(value: unknown): value is BrowserExtensionToolName {
   return (

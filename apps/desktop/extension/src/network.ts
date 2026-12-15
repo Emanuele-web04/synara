@@ -11,7 +11,13 @@ export const NETWORK_LIMIT = 200;
 
 const MAX_URL_LENGTH = 300;
 
-export interface NetworkRequestSummary {
+interface NetworkDetails {
+  resourceType?: string;
+  mimeType?: string;
+  bytes?: number;
+  fromCache?: boolean;
+}
+export interface NetworkRequestSummary extends NetworkDetails {
   readonly method: string;
   readonly url: string;
   readonly status?: number;
@@ -19,7 +25,7 @@ export interface NetworkRequestSummary {
   readonly durationMs: number;
 }
 
-interface NetworkRecord {
+interface NetworkRecord extends NetworkDetails {
   method: string;
   url: string;
   status?: number;
@@ -64,6 +70,7 @@ export class NetworkLog {
       records.set(requestId, {
         method: typeof request.method === "string" ? request.method : "GET",
         url: redactUrl(typeof request.url === "string" ? request.url : ""),
+        ...(typeof params.type === "string" ? { resourceType: params.type.slice(0, 50) } : {}),
         startedAt: Date.now(),
       });
       return;
@@ -72,15 +79,33 @@ export class NetworkLog {
     if (!record) return;
     if (method === "Network.responseReceived") {
       const response = asRecord(params.response);
+      if (typeof response.mimeType === "string")
+        record.mimeType = response.mimeType.split(";")[0]!.slice(0, 100);
+      if (typeof response.fromDiskCache === "boolean") record.fromCache = response.fromDiskCache;
       if (typeof response.status === "number") record.status = response.status;
       // A redirect answers under its final URL: report where it landed.
       if (typeof response.url === "string") record.url = redactUrl(response.url);
     } else if (method === "Network.loadingFailed") {
+      record.finishedAt = Date.now();
       record.failure =
         typeof params.errorText === "string" ? params.errorText.slice(0, 120) : "failed";
     } else if (method === "Network.loadingFinished") {
+      if (typeof params.encodedDataLength === "number") record.bytes = params.encodedDataLength;
       record.finishedAt = Date.now();
     }
+  }
+
+  quiet(tabId: number) {
+    const now = Date.now();
+    for (const request of this.byTab.get(tabId)?.values() ?? []) {
+      if (
+        request.finishedAt === undefined
+          ? now - request.startedAt < 1000
+          : now - request.finishedAt < 65
+      )
+        return false;
+    }
+    return true;
   }
 
   summarize(tabId: number, limit: unknown, failedOnly: unknown): NetworkRequestSummary[] {
@@ -103,6 +128,10 @@ export class NetworkLog {
         url: record.url,
         ...(record.status === undefined ? {} : { status: record.status }),
         ...(record.failure === undefined ? {} : { failure: record.failure }),
+        ...(record.resourceType === undefined ? {} : { resourceType: record.resourceType }),
+        ...(record.mimeType === undefined ? {} : { mimeType: record.mimeType }),
+        ...(record.bytes === undefined ? {} : { bytes: record.bytes }),
+        ...(record.fromCache === undefined ? {} : { fromCache: record.fromCache }),
         durationMs: Math.max(0, (record.finishedAt ?? now) - record.startedAt),
       }));
   }

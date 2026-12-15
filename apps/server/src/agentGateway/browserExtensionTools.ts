@@ -18,7 +18,9 @@ import type { ToolContext, ToolEntry } from "./toolRuntime.ts";
 import type { GatewayToolError } from "./toolRuntime.ts";
 
 import {
+  BROWSER_BATCH_ACTIONS,
   BROWSER_EXTENSION_KEYS,
+  BROWSER_EXTENSION_CHORDS,
   BROWSER_EXTENSION_TOOL_NAMES,
   type BrowserExtensionToolName,
 } from "@synara/shared/browserExtensionTools";
@@ -90,7 +92,137 @@ function elementTool(title: string, description: string, extra: Record<string, u
   };
 }
 
+function action(
+  title: string,
+  description: string,
+  properties: Record<string, unknown> = {},
+  required: string[] = [],
+): ToolDoc {
+  return {
+    title,
+    description: description + " " + SHARED_GUIDANCE,
+    inputSchema: {
+      type: "object",
+      properties: { tabId: ACTION_TAB, ...properties },
+      required: ["tabId", ...required],
+      additionalProperties: false,
+    },
+    openWorldHint: true,
+    defaultTimeoutMs: 120_000,
+  };
+}
+const seconds = { type: "integer", minimum: 1, maximum: 30, default: 5 };
+const textField = { type: "string" };
+const flag = { type: "boolean" };
+const dimension = { type: "integer", minimum: 100, maximum: 4096 };
 const DOCS: Record<BrowserExtensionToolName, ToolDoc> = {
+  synara_browser_recording: action(
+    "Record tab video",
+    "Save a short WebM of the viewport in the workspace with permission. Refuses protected fields and frames.",
+    { seconds },
+  ),
+  synara_browser_pdf: action(
+    "Save page PDF",
+    "With permission, print the current page to a fresh PDF in the workspace.",
+    { landscape: flag },
+  ),
+  synara_browser_eval: action(
+    "Evaluate a page expression",
+    "With permission, evaluate a single JavaScript expression in an isolated page world. No desktop APIs or access to Synara control refs. Return JSON.",
+    { expression: textField },
+    ["expression"],
+  ),
+  synara_browser_webmcp: action(
+    "Use website tools",
+    "With permission, list the page's WebMCP tools. Supply a name and input object to invoke a tool the user requested.",
+    { name: textField, input: { type: "object" } },
+  ),
+  synara_browser_console: action(
+    "Watch page console",
+    "With permission, collect new console messages during a short interval. Objects and detected secrets are omitted.",
+    { seconds },
+  ),
+  synara_browser_demonstrate: action(
+    "Observe a demonstration",
+    "With permission, observe the user's clicks on this document for a short interval. No typed values. Navigation ends observation.",
+    { seconds },
+  ),
+  synara_browser_emulate: action(
+    "Emulate a device",
+    "With permission, override tab settings until reset or detach. Supply both dimensions for a viewport, both coordinates for location. Reset clears all overrides.",
+    {
+      width: dimension,
+      height: dimension,
+      mobile: flag,
+      scale: { type: "integer", minimum: 1, maximum: 3 },
+      theme: { type: "string", enum: ["light", "dark"] },
+      timezone: textField,
+      locale: textField,
+      latitude: { type: "number", minimum: -90, maximum: 90 },
+      longitude: { type: "number", minimum: -180, maximum: 180 },
+      network: { type: "string", enum: ["offline", "slow", "online"] },
+      reset: flag,
+    },
+  ),
+  synara_browser_popup: action(
+    "Follow a site popup",
+    "With permission, take control of the single recent same-origin popup opened by this agent tab. A popup from another site needs explicit toolbar lending.",
+  ),
+  synara_browser_dialog: action(
+    "Answer JavaScript dialog",
+    "Accept or dismiss an alert, confirm or prompt in this tab. Never supply sensitive data.",
+    { accept: flag, promptText: textField },
+    ["accept"],
+  ),
+  synara_browser_screenshot_diff: action(
+    "Compare viewport screenshots",
+    "First call sets the baseline for this tab and thread. Later calls highlight changed pixels. Use reset for a new baseline.",
+    { reset: flag },
+  ),
+  synara_browser_close_group: {
+    title: "Close a browser group",
+    description:
+      "Close this thread's tabs in the named group on one profile. Skips lent tabs and handoffs.",
+    inputSchema: {
+      type: "object",
+      properties: { group: textField, profileId: textField },
+      required: ["group", "profileId"],
+      additionalProperties: false,
+    },
+    destructiveHint: true,
+    openWorldHint: true,
+    defaultTimeoutMs: 60_000,
+  },
+  synara_browser_fill: action(
+    "Fill fields",
+    "Replace up to ten non-sensitive text fields. Supply a map of control refs to text. Stops at the first error.",
+    { fields: { type: "object", additionalProperties: { type: "string" } } },
+    ["fields"],
+  ),
+  synara_browser_execute: action(
+    "Run tab actions",
+    "Execute up to ten steps on one tab in order. Each has an action and arguments without tabId. Stops on first failure. Set intervalMs for slower interactions.",
+    {
+      steps: {
+        type: "array",
+        maxItems: 10,
+        items: {
+          type: "object",
+          properties: {
+            action: {
+              type: "string",
+              enum: BROWSER_BATCH_ACTIONS,
+            },
+            arguments: { type: "object" },
+          },
+          required: ["action", "arguments"],
+          additionalProperties: false,
+        },
+      },
+      intervalMs: { type: "integer", minimum: 0, maximum: 2000 },
+    },
+    ["steps"],
+  ),
   synara_browser_status: {
     title: "Browser extension status",
     description: `Pairing and accessible tabs. synara_browser_* — ${ACTIONS}. ${SHARED_GUIDANCE}`,
@@ -140,6 +272,16 @@ const DOCS: Record<BrowserExtensionToolName, ToolDoc> = {
       type: "object",
       properties: {
         tabId: TAB,
+        find: {
+          type: "string",
+          description:
+            "Only text lines and control names containing this substring, ignoring case.",
+        },
+        diff: {
+          type: "boolean",
+          description:
+            "Return changed controls, removed refs and updated text relative to the last matching read, or a full first read.",
+        },
         textLimit: { type: "integer", minimum: 500, maximum: 60_000 },
         textOffset: { type: "integer", minimum: 0, default: 0 },
         elementOffset: { type: "integer", minimum: 0, default: 0 },
@@ -151,8 +293,8 @@ const DOCS: Record<BrowserExtensionToolName, ToolDoc> = {
     defaultTimeoutMs: 30_000,
   },
   synara_browser_network: {
-    title: "See the tab's failing requests",
-    description: `The tab's recent requests: method, URL, status, failure reason and duration, newest last. Only what failed is useful when a page looks broken. Values that look like credentials are redacted, and there are no headers, bodies or cookies. ${SHARED_GUIDANCE}`,
+    title: "Inspect tab requests",
+    description: `The tab's recent requests: method, URL, status, failure, duration, resource and MIME types, transferred bytes and cache status when available. Newest last. Values that look like credentials are redacted, and there are no headers, bodies or cookies. ${SHARED_GUIDANCE}`,
     inputSchema: {
       type: "object",
       properties: {
@@ -195,21 +337,24 @@ const DOCS: Record<BrowserExtensionToolName, ToolDoc> = {
     openWorldHint: true,
     defaultTimeoutMs: 30000,
   },
-  synara_browser_select: elementTool(
-    "Choose an option",
-    "Select one enabled option from a native dropdown.",
+  synara_browser_select: action(
+    "Choose options",
+    "Use value for one option or values for a multi-select. Exact option values or unique labels only.",
     {
-      value: {
-        type: "string",
-        description: "Exact option value or label. The match must be unique.",
-      },
+      ref: REF,
+      value: textField,
+      values: { type: "array", items: textField, minItems: 1, maxItems: 10 },
     },
+    ["ref"],
   ),
   synara_browser_press: elementTool(
     "Press a key",
-    "Focus the referenced control and press one key. No shortcuts.",
+    "Focus the referenced control and send one listed key or key combination.",
     {
-      key: { type: "string", enum: Object.keys(BROWSER_EXTENSION_KEYS) },
+      key: {
+        type: "string",
+        enum: [...Object.keys(BROWSER_EXTENSION_KEYS), ...BROWSER_EXTENSION_CHORDS],
+      },
     },
   ),
   synara_browser_wait: {
@@ -250,6 +395,12 @@ const DOCS: Record<BrowserExtensionToolName, ToolDoc> = {
         ref: { type: "string", description: "An element ref from synara_browser_read." },
         selector: { type: "string", description: "A CSS selector, when no ref fits." },
         text: { type: "string", description: "Visible label text, when no ref or selector fits." },
+        x: {
+          type: "integer",
+          minimum: 0,
+          description: "Viewport CSS pixels. Supply both x and y instead of another target.",
+        },
+        y: { type: "integer", minimum: 0 },
       },
       additionalProperties: false,
     },
@@ -290,6 +441,10 @@ const DOCS: Record<BrowserExtensionToolName, ToolDoc> = {
           type: "string",
           description: "A CSS selector for the file input, when no ref fits.",
         },
+        chooser: {
+          type: "boolean",
+          description: "Set true when the target is a button opening a main-frame file chooser.",
+        },
         paths: {
           type: "array",
           items: { type: "string", minLength: 1 },
@@ -311,6 +466,11 @@ const DOCS: Record<BrowserExtensionToolName, ToolDoc> = {
       type: "object",
       properties: {
         tabId: TAB,
+        labels: {
+          type: "boolean",
+          description:
+            "Viewport only. Mark visible controls with numbers and return their refs and click coordinates.",
+        },
         fullPage: { type: "boolean", description: "Capture the whole document." },
         ref: { type: "string", minLength: 1, description: "Element ref from synara_browser_read." },
         selector: { type: "string", minLength: 1, description: "Unique CSS selector." },
@@ -370,7 +530,7 @@ function success(
   value: unknown,
   context: ToolContext,
 ): McpToolCallResult {
-  if (name === "synara_browser_screenshot") {
+  if (name === "synara_browser_screenshot" || name === "synara_browser_screenshot_diff") {
     const record =
       typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
     const data = typeof record.data === "string" ? record.data : "";
@@ -426,12 +586,26 @@ function validArguments(
   args: Record<string, unknown>,
   schema: ToolDoc["inputSchema"],
 ): boolean {
+  if (
+    name === "synara_browser_select" &&
+    (args.value === undefined) === (args.values === undefined)
+  )
+    return false;
   if (Array.isArray(schema.required) && !schema.required.every((key) => Object.hasOwn(args, key)))
     return false;
   for (const [key, value] of Object.entries(args)) {
     const field = schema.properties[key];
     if (!Predicate.isObject(field)) return false;
     switch (field.type) {
+      case "number":
+        if (
+          typeof value !== "number" ||
+          !Number.isFinite(value) ||
+          (typeof field.minimum === "number" && value < field.minimum) ||
+          (typeof field.maximum === "number" && value > field.maximum)
+        )
+          return false;
+        break;
       case "integer":
         if (
           typeof value !== "number" ||
@@ -457,12 +631,37 @@ function validArguments(
           !Array.isArray(value) ||
           !value.length ||
           value.length > 10 ||
-          !value.every((item) => typeof item === "string" && item.trim())
+          !(key === "steps"
+            ? value.every(
+                (item) =>
+                  Predicate.isObject(item) &&
+                  typeof item.action === "string" &&
+                  BROWSER_BATCH_ACTIONS.includes(item.action) &&
+                  Object.keys(item).every((key) => key === "action" || key === "arguments") &&
+                  Predicate.isObject(item.arguments) &&
+                  !Array.isArray(item.arguments) &&
+                  !Object.hasOwn(item.arguments, "tabId") &&
+                  validArguments(
+                    ("synara_browser_" + item.action) as BrowserExtensionToolName,
+                    { ...item.arguments, tabId: args.tabId },
+                    DOCS[("synara_browser_" + item.action) as BrowserExtensionToolName].inputSchema,
+                  ),
+              )
+            : value.every((item) => typeof item === "string" && item.trim()))
         )
           return false;
         break;
       case "object":
-        if (!Predicate.isObject(value)) return false;
+        if (!Predicate.isObject(value) || Array.isArray(value)) return false;
+        if (
+          key === "fields" &&
+          (!Object.keys(value).length ||
+            Object.keys(value).length > 10 ||
+            Object.entries(value).some(
+              ([ref, text]) => !ref.trim() || typeof text !== "string" || !text.length,
+            ))
+        )
+          return false;
         break;
       default:
         return false;
@@ -474,7 +673,15 @@ function validArguments(
     name === "synara_browser_upload_file"
   ) {
     const targets = [args.ref, args.selector];
-    if (name === "synara_browser_click") targets.push(args.text);
+    if (name === "synara_browser_click") {
+      targets.push(args.text);
+      if (args.x !== undefined || args.y !== undefined)
+        return (
+          args.x !== undefined &&
+          args.y !== undefined &&
+          targets.every((item) => item === undefined)
+        );
+    }
     return targets.filter((item) => typeof item === "string" && item.trim()).length === 1;
   }
   return true;
@@ -498,7 +705,7 @@ export function makeBrowserExtensionTools(
       unavailable: refusal,
       definition: {
         name,
-        description: `Chrome extension. ${doc.description}`,
+        description: `Synara Browser. ${doc.description}`,
         inputSchema: doc.inputSchema,
         annotations: {
           title: doc.title,
@@ -529,7 +736,11 @@ export function makeBrowserExtensionTools(
             );
           }
           const workspaceRoot =
-            name === "synara_browser_upload_file" && options.resolveWorkspaceRoot
+            [
+              "synara_browser_upload_file",
+              "synara_browser_pdf",
+              "synara_browser_recording",
+            ].includes(name) && options.resolveWorkspaceRoot
               ? yield* options.resolveWorkspaceRoot(context)
               : null;
           const call: BrowserExtensionHostCall = {

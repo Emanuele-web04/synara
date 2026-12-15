@@ -117,6 +117,30 @@ describe("tab ownership", () => {
         controller.open({ ...input, profileId: "profile-work" }, context),
       ).rejects.toThrow(/different profile/);
       expect(browser.commands.some((command) => command.method === "tabs.create")).toBe(false);
+      const first = controller.list(context)[0]!;
+      const other = await controller.open(
+        { profileId: "profile-work", url: "https://example.test/work" },
+        context,
+      );
+      expect(other.tabId).not.toBe(first.tabId);
+      expect((await controller.read({ tabId: other.tabId }, context)).profileId).toBe(
+        "profile-work",
+      );
+      await controller.close({ tabId: other.tabId }, context);
+      expect(second.attached.has(first.tabId)).toBe(true);
+      relay.updateSettings({
+        preferredProfileId: "personal",
+        profileNames: { personal: "Private" },
+      });
+      expect(relay.status().browsers.find((b) => b.profileId === "personal")?.name).toBe("Private");
+      browser.close();
+      await waitFor(() => !relay.link("profile-work"));
+      await expect(controller.open({}, context)).rejects.toMatchObject({
+        code: "ExtensionNotConnected",
+      });
+      expect((await controller.open({}, { threadId: "new" })).profileId).toBe("personal");
+      relay.revoke("personal");
+      expect(relay.settings.get().preferredProfileId).toBeUndefined();
     },
     TEST_TIMEOUT_MS,
   );

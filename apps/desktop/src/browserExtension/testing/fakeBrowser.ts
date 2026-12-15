@@ -11,7 +11,7 @@ import { WebSocket } from "ws";
 
 import { PAIRING_CONTEXT } from "../wire.ts";
 
-export const EXTENSION_ORIGIN = "chrome-extension://dichgmallcnchpjknlpgeeffljhkbbeo";
+export const EXTENSION_ORIGIN = "chrome-extension://hlmfgfaenledagjikgcghigklabkcohh";
 
 export interface FakeBrowserOptions {
   readonly profileId: string;

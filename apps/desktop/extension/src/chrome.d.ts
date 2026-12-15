@@ -102,6 +102,11 @@ declare interface ChromeApi {
     ): Promise<{ id: number; title?: string; color: string }>;
     readonly onRemoved: ChromeEvent<(group: { id: number; title?: string; color: string }) => void>;
   };
+  readonly webNavigation: {
+    readonly onCreatedNavigationTarget: ChromeEvent<
+      (event: { sourceTabId: number; sourceFrameId: number; tabId: number }) => void
+    >;
+  };
   readonly debugger: {
     attach(target: ChromeDebuggee, requiredVersion: string): Promise<void>;
     detach(target: ChromeDebuggee): Promise<void>;

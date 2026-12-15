@@ -1,3 +1,4 @@
+import { showHandoffCard, hideHandoffCard } from "./handoff.js";
 // FILE: extension/src/background.ts
 // Purpose: The Synara Browser service worker: keeps one authenticated socket to the
 //          desktop relay, answers its commands against the user's real tabs, lends a
@@ -15,6 +16,7 @@ import {
   type JsonObject,
 } from "./protocol";
 import { NetworkLog } from "./network";
+import { consoleText, observeClicks } from "./observe";
 import {
   ecdhKeyPair,
   normalizePairingCode,
@@ -55,6 +57,7 @@ interface Handshake {
 }
 
 let socket: WebSocket | undefined;
+let connectionAttempt = 0;
 let trusted = false;
 /** This worker proved itself on the open socket and is waiting for the relay's welcome. */
 let confirming = false;
@@ -69,9 +72,38 @@ function transition(task: () => Promise<void>): void {
     console.warn("Synara Browser connection failed:", text(error));
   });
 }
+const grants = new Map<number, string>();
 const agentTabs = new Set<number>();
-// Only track the relationship locally. No popup content or tab ID crosses the relay.
-const popupOpeners = new Map<number, number>();
+interface Observation {
+  id: string;
+  origin: string;
+  demo: boolean;
+  timer: ReturnType<typeof setTimeout>;
+  started: number;
+  messages: string[];
+  frameId?: string;
+  contextId?: number;
+}
+const observations = new Map<number, Observation>();
+async function stopObservation(tabId: number, id?: string) {
+  const entry = observations.get(tabId);
+  if (!entry || (id && entry.id !== id)) return;
+  clearTimeout(entry.timer);
+  observations.delete(tabId);
+  if (entry.demo)
+    await chrome.scripting
+      .executeScript({
+        target: { tabId },
+        func: observeClicks,
+        args: ["stop", entry.id, entry.origin, 0],
+      })
+      .catch(() => undefined);
+  else await chrome.debugger.sendCommand({ tabId }, "Runtime.disable").catch(() => undefined);
+}
+
+// onCreated can attribute a new tab to the active tab instead of its
+// background opener. Use only the browser's navigation-source relationship.
+const popupOpeners = new Map<number, { opener: number; created: number }>();
 /** Agent-controlled tabs the person lent from the toolbar rather than an agent opening. */
 const lentTabs = new Set<number>();
 const keepOpenTabs = new Set<number>();
@@ -92,7 +124,7 @@ async function stored<T>(key: string): Promise<T | undefined> {
 async function profile(): Promise<ProfileRecord> {
   const existing = await stored<ProfileRecord>(PROFILE_KEY);
   if (existing?.id) return existing;
-  const created: ProfileRecord = { id: crypto.randomUUID(), name: "Chrome" };
+  const created: ProfileRecord = { id: crypto.randomUUID(), name: browserName() };
   await chrome.storage.local.set({ [PROFILE_KEY]: created });
   return created;
 }
@@ -133,7 +165,7 @@ async function hello(current: WebSocket): Promise<void> {
   }
   if (socket !== current || current.readyState !== WebSocket.OPEN) return;
   const record = await profile();
-  const port = await relayPort();
+  const port = Number(new URL(current.url).port);
   const nonce = randomNonce();
   const ecdh = using.code ? await ecdhKeyPair() : undefined;
   handshake = {
@@ -155,7 +187,10 @@ async function hello(current: WebSocket): Promise<void> {
         protocolVersion: PROTOCOL_VERSION,
         version: chrome.runtime.getManifest().version,
         profileId: record.id,
-        profileName: record.name ?? "Chrome",
+        profileName:
+          (record.name === "Chrome" || !record.name ? browserName() : record.name) +
+          " · " +
+          record.id.slice(-6),
         browser: browserName(),
         capabilities: [
           "tab-release",
@@ -163,7 +198,11 @@ async function hello(current: WebSocket): Promise<void> {
           "keep-open",
           "tab-pages",
           "tab-inventory",
+          "tab-recovery",
           "read-page",
+          "network-quiet",
+          "observe",
+          "chooser",
         ],
         pairing: {
           nonce,
@@ -268,22 +307,38 @@ async function finishPairing(
 }
 
 async function onWelcome(current: WebSocket): Promise<void> {
+  connectionAttempt = 0;
   trusted = true;
-  announceTabs();
+  await announceTabs(current);
+  if (socket !== current || !trusted) return;
   send({ method: "ready" });
+  await chrome.storage.local.set({ [PORT_KEY]: Number(new URL(current.url).port) });
   await chrome.storage.local.remove(PAIRING_ERROR_KEY);
   if (socket === current) await setBadge(true);
 }
 
-function announceTabs(): void {
-  for (const tabId of agentTabs) {
-    // A disconnected handoff must not silently lend the person's tab again.
-    if (handedOffTabs.has(tabId) && lentTabs.has(tabId)) {
-      forgetTab(tabId);
-      continue;
-    }
-    send({ method: "debugger.attached", params: { tabId, agent: !lentTabs.has(tabId) } });
-  }
+async function announceTabs(current: WebSocket) {
+  await Promise.all(
+    [...agentTabs].map(async (tabId) => {
+      // A disconnected handoff must not silently lend the person's tab again.
+      if (handedOffTabs.has(tabId) && lentTabs.has(tabId)) {
+        forgetTab(tabId);
+        return;
+      }
+      const tab = await chrome.tabs.get(tabId).catch(() => undefined);
+      if (!tab || socket !== current || !trusted || !agentTabs.has(tabId)) return;
+      const grant =
+        !handedOffTabs.has(tabId) && !lentTabs.has(tabId) ? grants.get(tabId) : undefined;
+      send({
+        method: "debugger.attached",
+        params: {
+          tabId,
+          agent: !lentTabs.has(tabId),
+          ...(grant ? { grant, url: tab.url ?? "", keepOpen: keepOpenTabs.has(tabId) } : {}),
+        },
+      });
+    }),
+  );
 }
 
 // Session storage ends with this browser session. A saved id alone never grants
@@ -292,7 +347,12 @@ function saveTabs(): void {
   transition(async () => {
     const tabs = [...agentTabs]
       .filter((tabId) => !handedOffTabs.has(tabId))
-      .map((tabId) => ({ tabId, lent: lentTabs.has(tabId), keepOpen: keepOpenTabs.has(tabId) }));
+      .map((tabId) => ({
+        tabId,
+        grant: grants.get(tabId),
+        lent: lentTabs.has(tabId),
+        keepOpen: keepOpenTabs.has(tabId),
+      }));
     if (tabs.length) await chrome.storage.session.set({ [TABS_KEY]: tabs });
     else await chrome.storage.session.remove(TABS_KEY);
   });
@@ -300,9 +360,11 @@ function saveTabs(): void {
 
 function forgetTab(tabId: number): void {
   for (const [popup, opener] of popupOpeners) {
-    if (opener === tabId) popupOpeners.delete(popup);
+    if (opener.opener === tabId) popupOpeners.delete(popup);
   }
+  void stopObservation(tabId);
   network.forget(tabId);
+  grants.delete(tabId);
   agentTabs.delete(tabId);
   lentTabs.delete(tabId);
   keepOpenTabs.delete(tabId);
@@ -334,6 +396,7 @@ async function restoreTabs(): Promise<void> {
       }
       agentTabs.add(tabId);
       if (entry.lent === true) lentTabs.add(tabId);
+      else if (typeof entry.grant === "string") grants.set(tabId, entry.grant);
       if (entry.keepOpen === true) keepOpenTabs.add(tabId);
     }),
   );
@@ -397,6 +460,7 @@ async function run(
       // Detachment can clear the lending record before badge cleanup completes.
       const lent = lentTabs.has(tabId);
       if (keep) {
+        void stopObservation(tabId);
         handedOffTabs.add(tabId);
         saveTabs();
       }
@@ -467,6 +531,39 @@ async function run(
       const cdpParams = isJsonObject(params?.params) ? params.params : {};
       return await chrome.debugger.sendCommand({ tabId }, cdpMethod, cdpParams);
     }
+    case "tabs.adopt": {
+      const opener = numberParam(params, "tabId");
+      const origin = stringParam(params, "origin");
+
+      const candidates = [...popupOpeners].filter(
+        ([, entry]) => entry.opener === opener && Date.now() - entry.created < 60000,
+      );
+      const candidate = candidates.length === 1 ? candidates[0] : undefined;
+      if (!candidate)
+        throw new Error("Expected one recent popup. Ask the person to lend it from the toolbar.");
+      const [id, entry] = candidate;
+      const [source, popup] = await Promise.all([chrome.tabs.get(opener), chrome.tabs.get(id)]);
+      if (
+        socket !== current ||
+        !trusted ||
+        !agentTabs.has(opener) ||
+        handedOffTabs.has(opener) ||
+        lentTabs.has(opener) ||
+        agentTabs.has(id) ||
+        popupOpeners.get(id) !== entry ||
+        [source, popup].some(
+          (tab) =>
+            !tab.url ||
+            new URL(tab.url).origin !== origin ||
+            (tab.pendingUrl && tab.pendingUrl !== tab.url),
+        )
+      )
+        throw new Error("Popup unavailable. Ask the person to lend it from the toolbar.");
+
+      popupOpeners.delete(id);
+      agentTabs.add(id);
+      return { tabId: id };
+    }
     case "tabs.create": {
       const url = typeof params?.url === "string" && params.url !== "" ? params.url : "about:blank";
       const tab = await chrome.tabs.create({ url, active: false });
@@ -481,16 +578,107 @@ async function run(
     case "tabs.remove": {
       const tabId = numberParam(params, "tabId");
       if (lentTabs.has(tabId)) throw new Error("A lent tab belongs to the person.");
+      await ungroupTab(tabId);
+      if (!agentTabs.has(tabId) || lentTabs.has(tabId) || socket !== current)
+        throw new Error("Tab was released.");
       await chrome.tabs.remove(tabId);
       forgetTab(tabId);
       return {};
     }
     case "tabs.keepOpen": {
       const tabId = numberParam(params, "tabId");
+      if (typeof params?.grant === "string" && !lentTabs.has(tabId))
+        grants.set(tabId, params.grant);
       if (params?.keepOpen === false) keepOpenTabs.delete(tabId);
       else keepOpenTabs.add(tabId);
       saveTabs();
       return { keepOpen: keepOpenTabs.has(tabId) };
+    }
+    case "observe.start": {
+      const tabId = numberParam(params, "tabId");
+      const origin = stringParam(params, "origin");
+      const ms = numberParam(params, "seconds") * 1000;
+      const demo = params?.capability === "demonstrate";
+      const tab = await chrome.tabs.get(tabId);
+      if (
+        !tab.url ||
+        new URL(tab.url).origin !== origin ||
+        handedOffTabs.has(tabId) ||
+        observations.has(tabId) ||
+        ms < 1000 ||
+        ms > 30000 ||
+        socket !== current ||
+        !agentTabs.has(tabId)
+      )
+        throw new Error("Observation unavailable.");
+      const id = crypto.randomUUID();
+      const entry: Observation = {
+        id,
+        origin,
+        demo,
+        started: Date.now(),
+        messages: [],
+        timer: setTimeout(() => void stopObservation(tabId, id), ms + 3000),
+      };
+      observations.set(tabId, entry);
+      try {
+        if (demo) {
+          const result = await chrome.scripting.executeScript({
+            target: { tabId },
+            func: observeClicks,
+            args: ["start", id, origin, ms],
+          });
+          if (!result[0]?.result) throw new Error("Could not start demonstration.");
+        } else {
+          const tree = await chrome.debugger.sendCommand({ tabId }, "Page.getFrameTree");
+          if (
+            !isJsonObject(tree) ||
+            !isJsonObject(tree.frameTree) ||
+            !isJsonObject(tree.frameTree.frame) ||
+            typeof tree.frameTree.frame.id !== "string"
+          )
+            throw new Error("Page unavailable.");
+          entry.frameId = tree.frameTree.frame.id;
+          entry.started = Date.now();
+          await chrome.debugger.sendCommand({ tabId }, "Runtime.enable");
+        }
+        return { id };
+      } catch (error) {
+        await stopObservation(tabId, id);
+        throw error;
+      }
+    }
+    case "observe.read": {
+      const tabId = numberParam(params, "tabId");
+      const id = stringParam(params, "id");
+      const entry = observations.get(tabId);
+      const tab = await chrome.tabs.get(tabId);
+      if (
+        !entry ||
+        entry.id !== id ||
+        !tab.url ||
+        new URL(tab.url).origin !== entry.origin ||
+        handedOffTabs.has(tabId) ||
+        observations.get(tabId) !== entry
+      )
+        throw new Error("Observation ended.");
+      if (!entry.demo) return { messages: entry.messages };
+      const result = await chrome.scripting.executeScript({
+        target: { tabId },
+        func: observeClicks,
+        args: ["read", id, entry.origin, 0],
+      });
+      if (!Array.isArray(result[0]?.result)) throw new Error("Document changed.");
+      return { clicks: result[0].result };
+    }
+    case "observe.stop": {
+      await stopObservation(numberParam(params, "tabId"), stringParam(params, "id"));
+      return {};
+    }
+    case "network.quiet": {
+      const tabId = numberParam(params, "tabId");
+      if (!agentTabs.has(tabId) || handedOffTabs.has(tabId)) throw new Error("Tab unavailable.");
+      return { quiet: network.quiet(tabId) };
     }
     case "network.list": {
       const tabId = numberParam(params, "tabId");
@@ -503,7 +691,7 @@ async function run(
       return {
         url: tab.url,
         pendingUrl: tab.pendingUrl,
-        hasUnownedPopup: [...popupOpeners.values()].includes(tabId),
+        hasUnownedPopup: [...popupOpeners.values()].some((item) => item.opener === tabId),
       };
     }
     case "tabs.list": {
@@ -609,64 +797,6 @@ async function ungroupTab(tabId: number): Promise<void> {
   await chrome.tabs.ungroup(tabId).catch(() => undefined);
 }
 
-// ---- in-page handoff card ---------------------------------------------------------
-
-/**
- * Injected into the page: a card in its own shadow root, so page CSS cannot reach it.
- * `waiting` is the only state with a live button; `continued`, `cancelled` and
- * `expired` are terminal notices that remove themselves, so a finished handoff never
- * leaves a button that does nothing.
- */
-function showHandoffCard(message: string, handoffId: string, state: string, url: string): void {
-  if (location.href !== url) return;
-  const existing = document.getElementById("synara-handoff-host");
-  existing?.remove();
-  const host = document.createElement("div");
-  host.id = "synara-handoff-host";
-  host.style.cssText = "position:fixed;inset:0;z-index:2147483647;pointer-events:none;";
-  const shadow = host.attachShadow({ mode: "open" });
-  const card = document.createElement("div");
-  card.style.cssText =
-    "pointer-events:auto;position:fixed;right:20px;bottom:20px;max-width:360px;background:#0f1115;color:#f1f3f5;font:14px/1.45 system-ui,sans-serif;border-radius:14px;padding:16px 18px;box-shadow:0 12px 40px rgba(0,0,0,.45);border:1px solid #2b2f36;";
-  const title = document.createElement("div");
-  title.textContent = "Synara Browser needs you";
-  title.style.cssText = "font-weight:600;margin-bottom:6px;";
-  const body = document.createElement("div");
-  body.textContent = message;
-  body.style.cssText = "color:#c9ced6;margin-bottom:12px;white-space:pre-wrap;";
-  const terminal: Record<string, string> = {
-    continued: "Handed back to Synara.",
-    cancelled: "This page was handed back.",
-    expired: "This request expired — ask Synara to start the handoff again.",
-  };
-  const wait = document.createElement("div");
-  if (state === "waiting") {
-    body.textContent = message;
-    const button = document.createElement("button");
-    button.textContent = "Continue";
-    button.style.cssText =
-      "pointer-events:auto;background:#1971c2;color:#fff;border:0;border-radius:9px;padding:8px 14px;font:inherit;font-weight:600;cursor:pointer;";
-    button.addEventListener("click", (event) => {
-      if (!event.isTrusted) return;
-      void chrome.runtime.sendMessage({ type: "synara.continue", handoffId });
-      host.remove();
-    });
-    wait.append(button);
-  } else {
-    title.textContent = "Synara Browser";
-    body.textContent = terminal[state] ?? terminal.expired ?? "";
-    body.style.color = "#8d95a1";
-    setTimeout(() => host.remove(), 8_000);
-  }
-  card.append(title, body, wait);
-  shadow.append(card);
-  document.documentElement.append(host);
-}
-
-function hideHandoffCard(): void {
-  document.getElementById("synara-handoff-host")?.remove();
-}
-
 // ---- connection -------------------------------------------------------------------
 
 function schedule(): void {
@@ -685,7 +815,13 @@ async function connect(): Promise<void> {
     await setBadge(false);
     return;
   }
-  const port = await relayPort();
+  const configured = await relayPort();
+  const base = 19990 + (configured % 10);
+  const pool =
+    using.token && base >= 19995 && configured >= base && configured <= base + 30
+      ? [base, base + 10, base + 20, base + 30]
+      : [configured];
+  const port = pool[(pool.indexOf(configured) + connectionAttempt++) % pool.length]!;
   const current = new WebSocket(`ws://127.0.0.1:${port}${EXTENSION_PATH}`);
   // A listener can accept TCP without completing the WebSocket upgrade.
   const opening = setTimeout(() => {
@@ -729,12 +865,14 @@ async function connect(): Promise<void> {
     clearTimeout(opening);
     transition(async () => {
       if (socket !== current) return;
+      const wasTrusted = trusted;
       socket = undefined;
       trusted = false;
+      for (const tabId of observations.keys()) void stopObservation(tabId);
       confirming = false;
       handshake = undefined;
       await setBadge(false);
-      if (event.code === 4001) {
+      if (event.code === 4001 && wasTrusted) {
         if (/revoked/i.test(event.reason)) {
           await releaseTabs();
           await chrome.storage.local.set({
@@ -764,12 +902,13 @@ async function connect(): Promise<void> {
         });
         await chrome.storage.local.remove(PAIRING_CODE_KEY);
         if (!token) return;
-        if (!retryableToken) {
+        if (!retryableToken && pool.length === 1) {
           await releaseTabs();
           await chrome.storage.local.remove(TOKEN_KEY);
           return;
         }
       }
+      if (pool.length > 1 && connectionAttempt % pool.length) retryDelay = RETRY_MIN_MS;
       schedule();
     });
   });
@@ -778,6 +917,7 @@ async function connect(): Promise<void> {
 // Pairing belongs to one desktop flavor. Never announce the old relay's tabs to another.
 async function releaseTabs(): Promise<void> {
   const current = socket;
+  connectionAttempt = 0;
   socket = undefined;
   trusted = false;
   handshake = undefined;
@@ -830,6 +970,7 @@ chrome.action.onClicked.addListener(async (tab) => {
     await chrome.debugger.detach({ tabId }).catch(() => undefined);
     return;
   }
+
   popupOpeners.delete(tabId);
   agentTabs.add(tabId);
   lentTabs.add(tabId);
@@ -857,8 +998,41 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
   }
   // Never relay a download URL, local path, or other raw debugger payload.
   const fields = isJsonObject(params) ? params : {};
+  const observer = observations.get(source.tabId);
+  if (observer && !observer.demo) {
+    const context = fields.context;
+    if (
+      method === "Runtime.executionContextCreated" &&
+      isJsonObject(context) &&
+      isJsonObject(context.auxData) &&
+      context.auxData.frameId === observer.frameId &&
+      context.auxData.isDefault === true &&
+      context.origin === observer.origin &&
+      typeof context.id === "number"
+    )
+      observer.contextId = context.id;
+    if (
+      method === "Runtime.consoleAPICalled" &&
+      observer.contextId !== undefined &&
+      fields.executionContextId === observer.contextId &&
+      typeof fields.timestamp === "number" &&
+      fields.timestamp >= observer.started &&
+      observer.messages.length < 100
+    )
+      observer.messages.push(consoleText(fields.args));
+  }
   let summary: JsonObject;
-  if (method === "Page.windowOpen") summary = {};
+  if (
+    method === "Page.fileChooserOpened" &&
+    typeof fields.backendNodeId === "number" &&
+    typeof fields.frameId === "string"
+  ) {
+    summary = {
+      frameId: fields.frameId,
+      backendNodeId: fields.backendNodeId,
+      mode: fields.mode === "selectMultiple" ? "selectMultiple" : "selectSingle",
+    };
+  } else if (method === "Page.windowOpen") summary = {};
   else if (method === "Page.downloadWillBegin" && typeof fields.guid === "string") {
     summary = {
       guid: fields.guid,
@@ -887,14 +1061,22 @@ chrome.debugger.onDetach.addListener(async (source, reason) => {
   send({ method: "debugger.detached", params: { tabId, reason, ...(keep ? { keep: true } : {}) } });
 });
 
-chrome.tabs.onCreated.addListener(({ id, openerTabId }) => {
-  if (!trusted || id === undefined || openerTabId === undefined) return;
-  if (agentTabs.has(openerTabId) && !handedOffTabs.has(openerTabId)) {
-    popupOpeners.set(id, openerTabId);
-  }
-});
+chrome.webNavigation.onCreatedNavigationTarget.addListener(
+  ({ sourceTabId, sourceFrameId, tabId }) => {
+    if (
+      !trusted ||
+      sourceFrameId !== 0 ||
+      !agentTabs.has(sourceTabId) ||
+      handedOffTabs.has(sourceTabId) ||
+      lentTabs.has(sourceTabId)
+    )
+      return;
+    popupOpeners.set(tabId, { opener: sourceTabId, created: Date.now() });
+  },
+);
 
 chrome.tabs.onUpdated.addListener((tabId, change) => {
+  if (change.status === "loading") void stopObservation(tabId);
   const handoffId = handoffCards.get(tabId);
   if (change.status === "complete" && handoffId && handedOffTabs.has(tabId))
     send({ method: "pageStatus", params: { tabId, handoffId, state: "navigated" } });
@@ -910,6 +1092,7 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
 
 chrome.tabs.onActivated.addListener(async ({ tabId }) => {
   await restored;
+  if (observations.get(tabId)?.demo) return;
   // Clicking into an agent-opened tab returns it to the person. Handed-off tabs are
   // the exception: the person must be able to use the page and press Continue.
   if (!agentTabs.has(tabId) || lentTabs.has(tabId) || handedOffTabs.has(tabId)) return;

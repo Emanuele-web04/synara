@@ -1112,6 +1112,8 @@ export type DesktopDiagnosticIssue = typeof DesktopDiagnosticIssue.Type;
 export type DesktopDiagnosticReportStatus = "queued" | "sent" | "unavailable";
 
 export interface DesktopBrowserExtensionSettings {
+  readonly preferredProfileId?: string | null;
+  readonly profileNames?: Readonly<Record<string, string>>;
   /** Minutes an agent tab may sit unused before the relay closes it; 0 never closes. */
   readonly idleMinutes: number;
   /** Hosts no agent may drive. A blocked host always wins over an allowed one. */
@@ -1121,6 +1123,7 @@ export interface DesktopBrowserExtensionSettings {
 }
 
 export interface DesktopBrowserExtensionStatus {
+  readonly permissionCount?: number;
   readonly pairingPending: boolean;
   /** The settings the relay enforces right now, already normalized. */
   readonly settings: DesktopBrowserExtensionSettings;
@@ -1141,6 +1144,9 @@ export interface DesktopBridge {
   productAnalytics?: DesktopProductAnalyticsBridge;
   browserExtension?: {
     getStatus: () => Promise<DesktopBrowserExtensionStatus>;
+    connectFirefox?: (port: number) => Promise<string>;
+    openFolder?: () => Promise<void>;
+    clearPermissions?: () => Promise<void>;
     pair: () => Promise<DesktopBrowserExtensionPairing>;
     revoke: (profileId: string) => Promise<boolean>;
     /** Omitted fields keep their current value; the reply is the normalized result. */

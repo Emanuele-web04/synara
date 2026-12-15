@@ -116,7 +116,7 @@ describe("pairing boundary", () => {
     // No hello at all: the very first frame is a command, as a hostile local
     // program would send it.
     const socket = new WebSocket(`ws://127.0.0.1:${port}/extension`, {
-      origin: "chrome-extension://dichgmallcnchpjknlpgeeffljhkbbeo",
+      origin: "chrome-extension://hlmfgfaenledagjikgcghigklabkcohh",
     });
     const replies: string[] = [];
     socket.on("message", (data) => replies.push(String(data)));
@@ -152,7 +152,7 @@ describe("pairing boundary", () => {
   it("stops without waiting for an unfinished pairing handshake", async () => {
     const { relay, port } = await startRelay();
     const socket = new WebSocket(`ws://127.0.0.1:${port}/extension`, {
-      origin: "chrome-extension://dichgmallcnchpjknlpgeeffljhkbbeo",
+      origin: "chrome-extension://hlmfgfaenledagjikgcghigklabkcohh",
     });
     await new Promise<void>((resolve, reject) => {
       socket.once("open", () => resolve());
@@ -175,19 +175,22 @@ describe("pairing boundary", () => {
     expect(relay.link("profile-work")).toBeUndefined();
   });
 
-  it("refuses a web page origin before any pairing", async () => {
-    const { relay, port } = await startRelay();
-    const page = browser({
-      profileId: "profile-work",
-      port,
-      code: "ABCDEFGH",
-      origin: "https://evil.example",
-    });
-    await page.start().catch(() => undefined);
-    await page.waitForClose().catch(() => undefined);
-    expect(page.authenticated).toBe(false);
-    expect(relay.linksSnapshot()).toHaveLength(0);
-  });
+  it.each(["https://evil.example", "chrome-extension://dichgmallcnchpjknlpgeeffljhkbbeo"])(
+    "refuses an unknown origin %s before pairing",
+    async (origin) => {
+      const { relay, port } = await startRelay();
+      const page = browser({
+        profileId: "profile-work",
+        port,
+        code: "ABCDEFGH",
+        origin,
+      });
+      await page.start().catch(() => undefined);
+      await page.waitForClose().catch(() => undefined);
+      expect(page.authenticated).toBe(false);
+      expect(relay.linksSnapshot()).toHaveLength(0);
+    },
+  );
 
   it("drops a browser whose pairing was revoked", async () => {
     const { relay, port } = await startRelay();

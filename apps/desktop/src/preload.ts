@@ -299,6 +299,9 @@ const memoryReclamationBridge: NonNullable<DesktopBridge["memoryReclamation"]> =
 contextBridge.exposeInMainWorld("desktopBridge", {
   productAnalytics: productAnalyticsBridge,
   browserExtension: {
+    connectFirefox: (port) => ipcRenderer.invoke(IPC.browser.extension.connectFirefox, port),
+    openFolder: () => ipcRenderer.invoke(IPC.browser.extension.openFolder),
+    clearPermissions: () => ipcRenderer.invoke(IPC.browser.extension.clearPermissions),
     getStatus: () => ipcRenderer.invoke(IPC.browser.extension.getStatus),
     pair: () => ipcRenderer.invoke(IPC.browser.extension.pair),
     revoke: (profileId) => ipcRenderer.invoke(IPC.browser.extension.revoke, profileId),

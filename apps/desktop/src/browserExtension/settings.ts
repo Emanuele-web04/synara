@@ -7,14 +7,10 @@
 import * as FS from "node:fs";
 import * as Path from "node:path";
 
-export interface BrowserExtensionSettings {
-  /** Minutes an agent tab may sit unused before the relay closes it; 0 never closes. */
-  readonly idleMinutes: number;
-  /** Hosts no agent may drive here. A blocked host always wins over an allowed one. */
-  readonly blockedHosts: readonly string[];
-  /** When non-empty, only these hosts may be driven. Empty allows every host. */
-  readonly allowedHosts: readonly string[];
-}
+import type { DesktopBrowserExtensionSettings as BrowserExtensionSettings } from "@synara/contracts";
+import { validProfileId } from "./wire.ts";
+
+export type { BrowserExtensionSettings };
 
 export const DEFAULT_SETTINGS: BrowserExtensionSettings = {
   idleMinutes: 30,
@@ -57,7 +53,18 @@ function hosts(value: unknown): string[] {
 export function normalizeSettings(raw: unknown): BrowserExtensionSettings {
   const value = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : {};
   const idle = value.idleMinutes;
+  const preferred = value.preferredProfileId;
+  if (preferred != null && !validProfileId(preferred)) throw new Error("Invalid profile.");
+  const names = value.profileNames;
+  if (names != null && (typeof names !== "object" || Array.isArray(names)))
+    throw new Error("Invalid profile labels.");
+  const labels = Object.entries(names ?? {})
+    .filter(([id, name]) => validProfileId(id) && typeof name === "string" && name.trim())
+    .map(([id, name]) => [id, String(name).trim().slice(0, 64)]);
+
   return {
+    ...(preferred ? { preferredProfileId: preferred } : {}),
+    ...(labels.length ? { profileNames: Object.fromEntries(labels) } : {}),
     idleMinutes:
       typeof idle === "number" && Number.isFinite(idle) && idle >= 0
         ? Math.min(24 * 60, Math.floor(idle))
@@ -138,6 +145,17 @@ export class SettingsStore {
       typeof patch === "object" && patch !== null ? (patch as Record<string, unknown>) : {};
     const next = normalizeSettings({
       ...this.current,
+      ...(value.preferredProfileId === undefined
+        ? {}
+        : { preferredProfileId: value.preferredProfileId }),
+      ...(value.profileNames === undefined
+        ? {}
+        : {
+            profileNames: {
+              ...this.current.profileNames,
+              ...(value.profileNames as Record<string, string>),
+            },
+          }),
       ...(value.idleMinutes === undefined ? {} : { idleMinutes: value.idleMinutes }),
       ...(value.blockedHosts === undefined ? {} : { blockedHosts: value.blockedHosts }),
       ...(value.allowedHosts === undefined ? {} : { allowedHosts: value.allowedHosts }),

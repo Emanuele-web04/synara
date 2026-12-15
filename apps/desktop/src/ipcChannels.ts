@@ -108,6 +108,9 @@ export const DESKTOP_IPC_CHANNELS = {
   browser: {
     extension: {
       getStatus: "desktop:browser-extension-status",
+      connectFirefox: "desktop:browser-extension-firefox",
+      openFolder: "desktop:browser-extension-folder",
+      clearPermissions: "desktop:browser-extension-clear-permissions",
       pair: "desktop:browser-extension-pair",
       revoke: "desktop:browser-extension-revoke",
       updateSettings: "desktop:browser-extension-update-settings",

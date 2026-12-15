@@ -4,6 +4,8 @@
 //          host server sends over its private pipe.
 // Layer: Desktop browser extension relay
 
+import { setTimeout as delay } from "node:timers/promises";
+import { BrowserPermissions, type PermissionPrompt } from "./permissions.ts";
 import * as Path from "node:path";
 import type {
   DesktopBrowserExtensionPairing,
@@ -20,11 +22,15 @@ import {
 import { BrowserExtensionRelay, relayPaths } from "./relay.ts";
 import { raceWithSignal } from "../browserAutomation/cdpRuntime.ts";
 import { isJsonObject } from "./wire.ts";
-import { redactBrowserExtensionUrl } from "@synara/shared/browserExtensionTools";
+import {
+  BROWSER_BATCH_ACTIONS,
+  redactBrowserExtensionUrl,
+} from "@synara/shared/browserExtensionTools";
 
 export interface BrowserExtensionHostOptions {
   /** The app's data directory; pairings live under `browser-extension/`. */
   readonly dataDir: string;
+  readonly prompt?: PermissionPrompt;
   readonly port?: number;
   readonly allowedOrigins?: readonly string[];
   readonly log?: (event: string, fields?: Record<string, unknown>) => void;
@@ -75,6 +81,7 @@ function browserResult(value: unknown): unknown {
 }
 
 export class BrowserExtensionHost {
+  private readonly permissions: BrowserPermissions;
   private readonly relay: BrowserExtensionRelay;
   private controller: BrowserExtensionController | null = null;
   private starting: Promise<void> | null = null;
@@ -82,6 +89,10 @@ export class BrowserExtensionHost {
   private stopping: Promise<void> | null = null;
 
   constructor(options: BrowserExtensionHostOptions) {
+    this.permissions = new BrowserPermissions(
+      Path.join(options.dataDir, "browser-extension", "grants.json"),
+      options.prompt,
+    );
     this.relay = new BrowserExtensionRelay({
       dataDir: Path.join(options.dataDir, "browser-extension"),
       ...(options.port === undefined ? {} : { port: options.port }),
@@ -112,7 +123,7 @@ export class BrowserExtensionHost {
     if (this.starting) return await this.starting;
     this.starting = (async () => {
       await this.relay.start();
-      this.controller = new BrowserExtensionController(this.relay);
+      this.controller = new BrowserExtensionController(this.relay, this.permissions);
     })().finally(() => {
       this.starting = null;
     });
@@ -142,15 +153,23 @@ export class BrowserExtensionHost {
     const { pairingPending, browsers, settings } = this.relay.status();
     return {
       pairingPending,
+      ...(this.permissions.count ? { permissionCount: this.permissions.count } : {}),
       settings,
-      browsers: browsers.map(({ profileId, name, profileName, connected }) => ({
+      browsers: browsers.map(({ profileId, name, connected }) => ({
         profileId,
-        name: profileName || name,
+        name,
         connected,
       })),
     };
   }
 
+  async connectFirefox(port: number) {
+    await this.start();
+    return await this.relay.connectFirefox(port);
+  }
+  clearPermissions() {
+    this.permissions.clear();
+  }
   async pair(): Promise<DesktopBrowserExtensionPairing> {
     await this.start();
     const { formatted, expiresAt } = await this.relay.mintPairingCode();
@@ -159,7 +178,10 @@ export class BrowserExtensionHost {
 
   revoke(profileId: string): boolean {
     const revoked = this.relay.revoke(profileId);
-    if (revoked) this.controller?.forgetRevokedProfile(profileId);
+    if (revoked) {
+      this.controller?.forgetRevokedProfile(profileId);
+      this.permissions.clear(profileId);
+    }
     return revoked;
   }
 
@@ -173,11 +195,22 @@ export class BrowserExtensionHost {
 
   // A paired extension backs off for up to 20 seconds while the app is down.
   // Wait only before dispatch. Replaying tabs.create after a timeout can duplicate tabs.
-  private async waitForBrowser(signal: AbortSignal, remainingMs: number): Promise<void> {
-    if (this.relay.link()?.isOpen || !this.relay.status().browsers.length) return;
+  private async waitForBrowser(
+    signal: AbortSignal,
+    remainingMs: number,
+    profileId?: string,
+  ): Promise<void> {
+    if (this.relay.link(profileId)?.isOpen) return;
+    const profiles = this.relay.status().browsers;
+    if (
+      !profiles.length ||
+      profiles.some((p) => p.connected) ||
+      (profileId && !profiles.some((p) => p.profileId === profileId))
+    )
+      return;
     await new Promise<void>((resolve, reject) => {
       const unsubscribe = this.relay.subscribe((link) => {
-        if (link?.isOpen) finish();
+        if (link?.isOpen && (!profileId || profileId === link.profileId)) finish();
       });
       const timer = setTimeout(
         () => finish("The paired browser did not reconnect in time."),
@@ -212,7 +245,12 @@ export class BrowserExtensionHost {
     signal.throwIfAborted();
     await this.start();
     if (input.name === "synara_browser_open") {
-      await this.waitForBrowser(signal, deadline - Date.now());
+      await this.waitForBrowser(
+        signal,
+        deadline - Date.now(),
+        stringArgument(input.arguments, "profileId")?.trim() ??
+          this.controller?.selectedProfile(input.threadId),
+      );
     }
     signal.throwIfAborted();
     const remainingMs = deadline - Date.now();
@@ -289,6 +327,8 @@ export class BrowserExtensionHost {
           return await controller.read(
             {
               tabId: numberArgument(args, "tabId"),
+              find: stringArgument(args, "find"),
+              diff: booleanArgument(args, "diff"),
               textLimit: numberArgument(args, "textLimit"),
               textOffset: numberArgument(args, "textOffset"),
               elementOffset: numberArgument(args, "elementOffset"),
@@ -365,7 +405,26 @@ export class BrowserExtensionHost {
             );
           if (input.name === "synara_browser_hover")
             return await controller.act(tabId, ref, { kind: "hover" }, context, actionSignal);
-          if (input.name === "synara_browser_select" && typeof args.value === "string") {
+          if (
+            input.name === "synara_browser_select" &&
+            args.value === undefined &&
+            Array.isArray(args.values) &&
+            args.values.length > 0 &&
+            args.values.length <= 10 &&
+            args.values.every((v) => typeof v === "string")
+          )
+            return await controller.act(
+              tabId,
+              ref,
+              { kind: "select", value: args.values },
+              context,
+              actionSignal,
+            );
+          if (
+            input.name === "synara_browser_select" &&
+            args.values === undefined &&
+            typeof args.value === "string"
+          ) {
             return await controller.act(
               tabId,
               ref,
@@ -413,6 +472,7 @@ export class BrowserExtensionHost {
               ref: stringArgument(args, "ref"),
               selector: stringArgument(args, "selector"),
               paths,
+              chooser: booleanArgument(args, "chooser"),
             },
             context,
           );
@@ -424,6 +484,8 @@ export class BrowserExtensionHost {
               ref: stringArgument(args, "ref"),
               selector: stringArgument(args, "selector"),
               text: stringArgument(args, "text"),
+              x: numberArgument(args, "x"),
+              y: numberArgument(args, "y"),
             },
             context,
           );
@@ -445,20 +507,29 @@ export class BrowserExtensionHost {
         }
         case "synara_browser_screenshot": {
           // An invalid target must never turn into a screenshot of the whole viewport.
-          const { tabId, fullPage, ref, selector, clip } = args;
+          const { tabId, fullPage, ref, selector, clip, labels } = args;
           if (
             Object.keys(args).some(
-              (key) => !["tabId", "fullPage", "ref", "selector", "clip"].includes(key),
+              (key) => !["tabId", "fullPage", "ref", "selector", "clip", "labels"].includes(key),
             ) ||
             (tabId !== undefined &&
               (typeof tabId !== "number" || !Number.isSafeInteger(tabId) || tabId < 1)) ||
+            (labels !== undefined && typeof labels !== "boolean") ||
+            (labels === true &&
+              (fullPage === true ||
+                ref !== undefined ||
+                selector !== undefined ||
+                clip !== undefined)) ||
             (fullPage !== undefined && typeof fullPage !== "boolean") ||
             (ref !== undefined && (typeof ref !== "string" || !ref.trim())) ||
             (selector !== undefined && (typeof selector !== "string" || !selector.trim()))
           ) {
             throw new BrowserExtensionError("BrowserActionFailed", "Invalid screenshot target.");
           }
-          return await controller.screenshot({ tabId, fullPage, ref, selector, clip }, context);
+          return await controller.screenshot(
+            { tabId, fullPage, ref, selector, clip, labels },
+            context,
+          );
         }
         case "synara_browser_handoff":
           return await controller.handoff(
@@ -470,6 +541,91 @@ export class BrowserExtensionHost {
             },
             context,
           );
+        case "synara_browser_close_group": {
+          const tabs = controller
+            .list(context)
+            .filter(
+              (tab) => tab.profileId === args.profileId && tab.group === args.group && !tab.lent,
+            );
+          return await controller.closeGroup(tabs, context);
+        }
+        case "synara_browser_execute":
+        case "synara_browser_fill": {
+          const interval = numberArgument(args, "intervalMs") ?? 0;
+          const steps =
+            input.name === "synara_browser_fill" && isJsonObject(args.fields)
+              ? Object.entries(args.fields).map(([ref, text]) => ({
+                  action: "type",
+                  arguments: { ref, text, clear: true },
+                }))
+              : input.name === "synara_browser_execute"
+                ? args.steps
+                : undefined;
+          if (
+            !Number.isSafeInteger(args.tabId) ||
+            interval < 0 ||
+            interval > 2000 ||
+            !Array.isArray(steps) ||
+            !steps.length ||
+            steps.length > 10
+          )
+            throw new BrowserExtensionError(
+              "BrowserActionFailed",
+              "Supply a tab and 1 to 10 actions.",
+            );
+          const results: unknown[] = [];
+          for (const step of steps) {
+            if (
+              !isJsonObject(step) ||
+              !isJsonObject(step.arguments) ||
+              typeof step.action !== "string" ||
+              !BROWSER_BATCH_ACTIONS.includes(step.action)
+            )
+              throw new BrowserExtensionError(
+                "BrowserActionFailed",
+                "Invalid step after " + results.length + " actions.",
+              );
+            if (results.length && interval)
+              await delay(interval, undefined, { signal: actionSignal });
+            try {
+              results.push(
+                await this.execute({
+                  ...input,
+                  name: "synara_browser_" + step.action,
+                  arguments: { ...step.arguments, tabId: args.tabId },
+                  signal: actionSignal,
+                  timeoutMs: deadline - Date.now(),
+                }),
+              );
+            } catch (error) {
+              if (actionSignal.aborted) throw error;
+              return {
+                completed: results.length,
+                results,
+                failedStep: results.length + 1,
+                error:
+                  error instanceof BrowserExtensionError
+                    ? error.message
+                    : "Step failed. Check the page before continuing.",
+              };
+            }
+          }
+          return { completed: results.length, results };
+        }
+        case "synara_browser_popup":
+        case "synara_browser_dialog":
+        case "synara_browser_screenshot_diff":
+        case "synara_browser_recording":
+        case "synara_browser_pdf":
+        case "synara_browser_console":
+        case "synara_browser_demonstrate":
+        case "synara_browser_emulate":
+        case "synara_browser_eval":
+        case "synara_browser_webmcp": {
+          const tabId = numberArgument(args, "tabId");
+          if (!tabId) throw new BrowserExtensionError("TabNotFound", "Choose the tab to act on.");
+          return await controller.advanced(tabId, input.name, args, context);
+        }
         case "synara_browser_close":
           return await controller.close({ tabId: numberArgument(args, "tabId") }, context);
         default:

@@ -5,9 +5,13 @@
 // Layer: Desktop browser extension relay
 
 import { setTimeout as delay } from "node:timers/promises";
-import { BROWSER_EXTENSION_KEYS } from "@synara/shared/browserExtensionTools";
+import {
+  BROWSER_EXTENSION_KEYS,
+  BROWSER_EXTENSION_CHORDS,
+} from "@synara/shared/browserExtensionTools";
 
 import { base64url, randomBytes } from "./crypto.ts";
+import { isJsonObject } from "./wire.ts";
 import { ExtensionRpcError, type ExtensionLink } from "./link.ts";
 
 export type CdpLink = Pick<ExtensionLink, "sendCdp"> & {
@@ -141,12 +145,85 @@ const ELEMENT_SCRIPT = `
     const style = window.getComputedStyle(element);
     return rect.width > 0 && rect.height > 0 && style.visibility === "visible";
   };
+  // Never request cross-origin frame access. Check the live document on
+  // every use, including after a same-URL frame navigation.
+  const childDocument = frame => {
+    try {
+      const doc = frame.contentDocument;
+      if (!doc || !visible(frame) || doc.defaultView.origin !== origin) return;
+      const url = new URL(doc.URL);
+      if (!url.username && !url.password &&
+          (url.origin === location.origin || ["about:blank","about:srcdoc"].includes(url.href))) return doc;
+    } catch { /* Opaque sandbox or inaccessible child. */ }
+  };
+  let trees;
+  const rootsForRead = () => {
+    if (trees) return trees;
+    trees = [document];
+    for (const root of trees) {
+      for (const node of root.querySelectorAll("*")) {
+        if (node.shadowRoot) trees.push(node.shadowRoot);
+        if (node.localName === "iframe" || node.localName === "frame") {
+          const child = childDocument(node);
+          if (child) trees.push(child);
+        }
+      }
+    }
+    return trees;
+  };
+  const query = selector => rootsForRead().flatMap(root=>Array.from(root.querySelectorAll(selector)));
+  const frameOf = node => node.ownerDocument.defaultView?.frameElement;
+  const live = node => {
+    while (node.ownerDocument !== document) {
+      const frame = frameOf(node);
+      if (!frame?.isConnected || childDocument(frame) !== node.ownerDocument) return false;
+      node = frame;
+    }
+    return true;
+  };
+  const focused = node => {
+    while(node){
+      const root=node.getRootNode();
+      if(root.activeElement!==node) return false;
+      node=root.host || frameOf(node);
+    }
+    return true;
+  };
+  const bounds = node => {
+    let {x,y,width,height}=node.getBoundingClientRect();
+    for(let frame=frameOf(node);frame;frame=frameOf(frame)){
+      const box=frame.getBoundingClientRect();
+      const sx=box.width/frame.offsetWidth, sy=box.height/frame.offsetHeight;
+      x=box.left+(frame.clientLeft+x)*sx; y=box.top+(frame.clientTop+y)*sy;
+      width*=sx; height*=sy;
+    }
+    return {x,y,width,height,left:x,top:y,right:x+width,bottom:y+height};
+  };
+  const hit = (node,x,y) => {
+    const frames=[];
+    for(let frame=frameOf(node);frame;frame=frameOf(frame))frames.unshift(frame);
+    for(const target of [...frames,node]){
+      let root=target.ownerDocument;
+      let found=root.elementFromPoint(x,y);
+      while(found && !target.contains(found) && found.shadowRoot){
+        const deeper=found.shadowRoot.elementFromPoint(x,y);
+        if(deeper===found) break;
+        found=deeper;
+      }
+      if(!target.contains(found))return false;
+      if(target===node)return true;
+      const box=target.getBoundingClientRect();
+      x=(x-box.left)*target.offsetWidth/box.width-target.clientLeft;
+      y=(y-box.top)*target.offsetHeight/box.height-target.clientTop;
+    }
+    return false;
+  };
   const disabled = (element) => element.matches(":disabled") || !!element.closest('[inert],[aria-disabled="true"]');
   const protectedField = (element) => element.type === "password" || element.type === "file" ||
     /(?:^|\\s)(?:one-time-code|current-password|new-password|cc-\\S+)(?:\\s|$)/i.test(element.autocomplete);
   const name = (element) => {
     const labelledBy = element.getAttribute("aria-labelledby")?.split(/\\s+/)
-      .map((id) => document.getElementById(id)?.textContent).join(" ").trim();
+      .map((id) => element.getRootNode().getElementById(id)?.textContent).join(" ").trim();
     return (labelledBy || element.getAttribute("aria-label") ||
       element.labels?.[0]?.innerText ||
       (element.matches("input[type=button],input[type=submit],input[type=reset]") ? element.value : "") ||
@@ -167,15 +244,18 @@ const READ_SCRIPT = (
   textOffset: number,
   elementOffset: number,
   waitFor?: PageCondition,
+  find?: string,
 ) => `(() => {
   ${ELEMENT_SCRIPT}
   const targetUrl = ${JSON.stringify(waitFor?.url ?? null)};
   if (targetUrl && location.href !== targetUrl) return null;
-  const text = document.body?.innerText || "";
+  const needle = ${JSON.stringify(find?.toLowerCase() ?? "")};
+  const allText = rootsForRead().map(root=>root.body?.innerText).filter(Boolean).join("\\n");
+  const text=needle?allText.split("\\n").filter(line=>line.toLowerCase().includes(needle)).join("\\n"):allText;
   const expected = ${JSON.stringify(waitFor?.text ?? null)};
   const required = ${JSON.stringify(waitFor?.selector ?? null)};
   if (expected && !text.includes(expected)) return null;
-  if (required && !Array.from(document.querySelectorAll(required)).some(visible)) return null;
+  if (required && !query(required).some(visible)) return null;
   // Refs outlive one read: a page-wide re-read keeps them, so an agent does not
   // have to read again between two steps of the same task. Navigation replaces the
   // document and with it this world, and dead or detached nodes are pruned here.
@@ -191,8 +271,9 @@ const READ_SCRIPT = (
   let remainingOptions = 100;
   let skip = ${elementOffset};
   let truncated = false;
-  for (const element of document.querySelectorAll(selector)) {
+  for (const element of query(selector)) {
     if (!visible(element)) continue;
+    if (needle && !name(element).toLowerCase().includes(needle))continue;
     if (skip > 0) { skip--; continue; }
     if (elements.length >= ${elementLimit}) { truncated = true; break; }
     const label = name(element);
@@ -245,6 +326,7 @@ export async function readPage(
     readonly elementOffset?: number | undefined;
     readonly elementLimit?: number | undefined;
     readonly waitFor?: PageCondition;
+    readonly find?: string | undefined;
   } = {},
 ): Promise<PageRead> {
   const { waitFor, textOffset = 0, elementOffset = 0 } = options;
@@ -263,6 +345,7 @@ export async function readPage(
     textOffset,
     elementOffset,
     waitFor,
+    options.find,
   );
   if (!waitFor && link.readSnapshot) {
     const snapshot = await link.readSnapshot(script);
@@ -307,6 +390,8 @@ export async function currentPage(
 }
 
 interface ElementTarget {
+  readonly x?: number | undefined;
+  readonly y?: number | undefined;
   readonly ref?: string | undefined;
   readonly selector?: string | undefined;
   readonly text?: string | undefined;
@@ -316,16 +401,24 @@ export const TARGET_SCRIPT = (target: ElementTarget) => `
   ${ELEMENT_SCRIPT}
   const target = ${JSON.stringify(target)};
   let element;
-  if (target.ref) {
+  if(target.x!==undefined){
+    element=document.elementFromPoint(target.x,target.y);
+    while(element?.shadowRoot){
+      const inner=element.shadowRoot.elementFromPoint(target.x,target.y);
+      if(!inner||element===inner)break;
+      element=inner;
+    }
+    if(!element||element.matches("iframe,frame,object,embed")||protectedField(element)||element.closest("label")?.control&&protectedField(element.closest("label").control))return {error:"Unavailable or protected coordinate target."};
+  }else if (target.ref) {
     const state = globalThis[key];
     element = state?.refs.get(target.ref)?.deref();
-    if (!element || !element.isConnected || element.ownerDocument !== document ||
+    if (!element || !element.isConnected || !live(element) ||
         state.ids.get(element)?.signature !== identity(element)) {
       return { error: "this ref is stale. The page changed since it was read: call synara_browser_read again and use the new ref." };
     }
   } else {
     const selector = target.selector || "a,button,[role=button],[role=link],input[type=submit]";
-    let matches = Array.from(document.querySelectorAll(selector)).filter(visible);
+    let matches = Array.from(query(selector)).filter(visible);
     if (!target.selector) {
       const wanted = target.text.trim().toLowerCase();
       const label = (item) => (item.innerText || name(item)).trim().toLowerCase();
@@ -342,18 +435,18 @@ export const TARGET_SCRIPT = (target: ElementTarget) => `
 
 const HIT_SCRIPT = (target: ElementTarget, scroll: boolean) => `
   ${TARGET_SCRIPT(target)}
-  if (${scroll}) element.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
-  const rect = element.getBoundingClientRect();
-  const x = (Math.max(0, rect.left) + Math.min(innerWidth, rect.right)) / 2;
-  const y = (Math.max(0, rect.top) + Math.min(innerHeight, rect.bottom)) / 2;
-  if (!element.contains(document.elementFromPoint(x, y))) return { error: "element is covered or outside the viewport" };
+  if (${scroll} && target.x===undefined) element.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+  const rect = bounds(element);
+  const x = target.x??(Math.max(0, rect.left) + Math.min(innerWidth, rect.right)) / 2;
+  const y = target.y??(Math.max(0, rect.top) + Math.min(innerHeight, rect.bottom)) / 2;
+  if (!hit(element,x,y)) return { error: "element is covered or outside the viewport" };
 `;
 
 export type ElementAction =
   | { kind: "hover" }
   | { kind: "scroll"; deltaY: number }
   | { kind: "press"; key: string }
-  | { kind: "select"; value: string }
+  | { kind: "select"; value: string | readonly string[] }
   | { kind: "drag"; toRef: string };
 
 async function dispatchKey(
@@ -361,14 +454,20 @@ async function dispatchKey(
   release: CdpLink,
   tabId: number,
   code: keyof typeof BROWSER_EXTENSION_KEYS,
+  modifiers = 0,
 ): Promise<void> {
   const key = code === "Space" ? " " : code;
   const text = code === "Enter" ? "\r" : code === "Space" ? " " : "";
-  const event = { key, code, windowsVirtualKeyCode: BROWSER_EXTENSION_KEYS[code] };
+  const event = {
+    key,
+    code,
+    ...(modifiers ? { modifiers } : {}),
+    windowsVirtualKeyCode: BROWSER_EXTENSION_KEYS[code],
+  };
   await link.sendCdp(tabId, "Input.dispatchKeyEvent", {
     ...event,
-    type: text ? "keyDown" : "rawKeyDown",
-    ...(text ? { text } : {}),
+    type: text && !modifiers ? "keyDown" : "rawKeyDown",
+    ...(text && !modifiers ? { text } : {}),
   });
   await release.sendCdp(tabId, "Input.dispatchKeyEvent", { ...event, type: "keyUp" });
 }
@@ -381,8 +480,12 @@ export async function actOnElement(
   ref: string,
   action: ElementAction,
 ): Promise<void> {
-  if (action.kind === "press" && !Object.hasOwn(BROWSER_EXTENSION_KEYS, action.key)) {
-    throw new Error("Unsupported key. Use a single listed key without modifiers.");
+  if (
+    action.kind === "press" &&
+    !Object.hasOwn(BROWSER_EXTENSION_KEYS, action.key) &&
+    !BROWSER_EXTENSION_CHORDS.some((key) => action.key === key)
+  ) {
+    throw new Error("Unsupported key. Use one of the listed keys or combinations.");
   }
   const contextId = await elementContext(link, tabId);
   const run = async <T>(target: string, body: string, scroll = true) => {
@@ -428,15 +531,19 @@ export async function actOnElement(
     await run(
       ref,
       `
-      if (element.localName !== "select" || element.multiple) return { error: "use a single-choice dropdown" };
-      const wanted = ${JSON.stringify(action.value)};
-      const choices = Array.from(element.options).filter((item) => item.value === wanted || item.label === wanted);
-      if (choices.length !== 1) return { error: "no unique option. Check synara_browser_read for the available choices." };
-      const option = choices[0];
-      if (disabled(option) || option.closest("[hidden]") || getComputedStyle(option).display === "none")
-        return { error: "option is disabled or hidden" };
-      if (!option.selected) {
-        element.selectedIndex = option.index;
+      const requested=${JSON.stringify(action.value)};
+      const wanted=Array.isArray(requested)?requested:[requested];
+      if(element.localName!=="select"||(!element.multiple&&Array.isArray(requested)))return {error:"Use values only for a multi-select."};
+      const chosen=new Set();
+      for(const value of wanted){
+        const matches=Array.from(element.options).filter(option=>option.value===value||option.label===value);
+        if(matches.length!==1)return {error:"no unique option. Check synara_browser_read for the available choices."};
+        const option=matches[0];
+        if(disabled(option)||option.closest("[hidden]")||getComputedStyle(option).display==="none")return {error:"option is disabled or hidden"};
+        chosen.add(option);
+      }
+      if(Array.from(element.options).some(option=>option.selected!==chosen.has(option))){
+        for(const option of element.options)option.selected=chosen.has(option);
         element.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
         element.dispatchEvent(new Event("change", { bubbles: true }));
       }
@@ -457,12 +564,20 @@ export async function actOnElement(
     await run(
       ref,
       `
-      if (element !== document.activeElement) return { error: "focus changed. Call synara_browser_read again." };
+      if (!focused(element)) return { error: "focus changed. Call synara_browser_read again." };
       return {};
     `,
       false,
     );
-    await dispatchKey(link, release, tabId, action.key as keyof typeof BROWSER_EXTENSION_KEYS);
+    const [first, second] = action.key.split("+");
+    const modifiers = second ? (first === "Shift" ? 8 : first === "Meta" ? 4 : 2) : 0;
+    await dispatchKey(
+      link,
+      release,
+      tabId,
+      (second ?? first) as keyof typeof BROWSER_EXTENSION_KEYS,
+      modifiers,
+    );
     return;
   }
 
@@ -528,21 +643,27 @@ export async function clickElement(
   signal?: AbortSignal,
 ): Promise<{ url: string; title: string }> {
   const contextId = await elementContext(link, tabId);
+  const clickKey = base64url(randomBytes(12));
   const box = await evaluate<{ x: number; y: number } | { error: string }>(
     link,
     tabId,
     `(() => {
       ${HIT_SCRIPT(target, true)}
+      globalThis[Symbol.for("synara.pendingClick")]={key:${JSON.stringify(clickKey)},node:new WeakRef(element)};
       return { x, y };
     })()`,
     { contextId },
   );
   if ("error" in box) throw new Error(`Cannot click: ${box.error}`);
-  await link.sendCdp(tabId, "Input.dispatchMouseEvent", {
+  const motion = link.sendCdp(tabId, "Input.dispatchMouseEvent", {
     type: "mouseMoved",
     x: box.x,
     y: box.y,
   });
+  // Chromium may withhold the move acknowledgement in a background tab
+  // until down flushes its event queue. Never skip the hit test or retry input.
+  // Promise.race also observes a late rejection after the bounded wait.
+  await Promise.race([motion, delay(32, undefined, { ref: false, signal })]);
   // Hover can reveal a menu or replace the control. Never press through it.
   const check = await evaluate<{ error?: string }>(
     link,
@@ -550,7 +671,8 @@ export async function clickElement(
     `(() => {
       ${TARGET_SCRIPT(target)}
       const { x, y } = ${JSON.stringify(box)};
-      return element.contains(document.elementFromPoint(x, y))
+      const pending=globalThis[Symbol.for("synara.pendingClick")];
+      return pending?.key===${JSON.stringify(clickKey)} && pending.node.deref()===element && hit(element,x,y)
         ? {} : { error: "element moved or is covered. Call synara_browser_read again." };
     })()`,
     { contextId },
@@ -601,9 +723,9 @@ export async function typeInto(
     `(() => {
       ${field}
       element.focus();
-      if (document.activeElement !== element) return { error: "field lost focus. Call synara_browser_read again." };
+      if (!focused(element)) return { error: "field lost focus. Call synara_browser_read again." };
       if (${options.clear === true ? "true" : "false"}) {
-        if (element.isContentEditable) window.getSelection().selectAllChildren(element);
+        if (element.isContentEditable) element.ownerDocument.getSelection().selectAllChildren(element);
         else element.select();
       }
       return {};
@@ -618,7 +740,7 @@ export async function typeInto(
     tabId,
     `(()=>{
     ${field}
-    if(document.activeElement!==element) return {error:"field lost focus"};
+    if(!focused(element)) return {error:"field lost focus"};
     return {};
   })()`,
     { contextId },
@@ -630,7 +752,7 @@ export async function typeInto(
     tabId,
     `(() => {
       ${field}
-      if (document.activeElement !== element) return { error: "field lost focus" };
+      if (!focused(element)) return { error: "field lost focus" };
       return { value: element.isContentEditable ? element.innerText : element.value };
     })()`,
     { contextId },
@@ -729,6 +851,82 @@ export async function uploadFiles(
   return { names: applied.names ?? [] };
 }
 
+export async function uploadFromChooser(
+  link: CdpLink,
+  release: CdpLink,
+  browser: ExtensionLink,
+  tabId: number,
+  target: ElementTarget,
+  files: readonly string[],
+  signal?: AbortSignal,
+) {
+  if (!browser.profile.capabilities.has("chooser"))
+    throw new Error("Reload the updated extension for file pickers.");
+  const contextId = await elementContext(link, tabId);
+  let node: number | undefined;
+  let multiple = false;
+  const unsubscribe = browser.subscribe((_, event) => {
+    if (
+      event.method !== "debugger.event" ||
+      event.params.tabId !== tabId ||
+      event.params.method !== "Page.fileChooserOpened"
+    )
+      return;
+    const params = event.params.params;
+    if (
+      !isJsonObject(params) ||
+      params.frameId !== link.frameCache?.mainFrameId ||
+      typeof params.backendNodeId !== "number"
+    )
+      return;
+    node = params.backendNodeId;
+    multiple = params.mode === "selectMultiple";
+  });
+  try {
+    await link.sendCdp(tabId, "Page.setInterceptFileChooserDialog", { enabled: true });
+    await clickElement(link, tabId, target, release, signal);
+    for (let attempt = 0; attempt < 40; attempt++) {
+      if (node) break;
+      await delay(50, undefined, { signal });
+    }
+    if (!node || (!multiple && files.length > 1))
+      throw new Error("No matching main-frame file picker opened.");
+    const { object } = await link.sendCdp<{ object: { objectId?: string } }>(
+      tabId,
+      "DOM.resolveNode",
+      { backendNodeId: node, executionContextId: contextId },
+    );
+    if (!object.objectId) throw new Error("The file input is unavailable.");
+    const { objectId } = object;
+    try {
+      const inspect = async () => {
+        const response = await link.sendCdp<{ result: { value?: string[] } }>(
+          tabId,
+          "Runtime.callFunctionOn",
+          {
+            objectId,
+            returnByValue: true,
+            functionDeclaration:
+              "function(){if(this.ownerDocument===document && this.isConnected && this.localName==='input' && this.type==='file' && !this.disabled)return Array.from(this.files,file=>file.name)}",
+          },
+        );
+        if (!Array.isArray(response.result.value)) throw new Error("The file picker changed.");
+        return response.result.value;
+      };
+      await inspect();
+      await link.sendCdp(tabId, "DOM.setFileInputFiles", { objectId, files });
+      return { names: await inspect() };
+    } finally {
+      await release.sendCdp(tabId, "Runtime.releaseObject", { objectId }).catch(() => undefined);
+    }
+  } finally {
+    unsubscribe();
+    await release
+      .sendCdp(tabId, "Page.setInterceptFileChooserDialog", { enabled: false })
+      .catch(() => undefined);
+  }
+}
+
 export interface ScreenshotOptions {
   readonly fullPage?: boolean | undefined;
   readonly ref?: string | undefined;
@@ -770,8 +968,8 @@ function screenshotRegion(options: ScreenshotOptions): string {
   return `
     ${TARGET_SCRIPT({ ref, selector })}
     if (scroll) element.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
-    const rect = element.getBoundingClientRect();
-    if (!element.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)))
+    const rect = bounds(element);
+    if (!hit(element, rect.x + rect.width / 2, rect.y + rect.height / 2))
       return { error: "element is covered" };
   `;
 }
@@ -832,11 +1030,13 @@ export async function captureScreenshot(
   link: CdpLink,
   tabId: number,
   options: ScreenshotOptions = {},
+  format: "png" | "webp" = "png",
 ): Promise<{ data: string; width?: number; height?: number }> {
   const capture = async (clip?: ScreenshotClip) => {
     const shot = await link
       .sendCdp<{ data?: string }>(tabId, "Page.captureScreenshot", {
-        format: "png",
+        format,
+        ...(format === "webp" ? { quality: 78 } : {}),
         fromSurface: true,
         ...(clip ? { clip, captureBeyondViewport: false } : {}),
         ...(options.fullPage ? { captureBeyondViewport: true } : {}),

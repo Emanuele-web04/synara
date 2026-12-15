@@ -13,6 +13,7 @@ import {
   MIN_EXTENSION_PROTOCOL_VERSION,
   PING_TIMEOUT_MS,
   parseReply,
+  isJsonObject,
   type ExtensionCommandMethod,
   type ExtensionEventMethod,
   type JsonObject,
@@ -58,7 +59,42 @@ interface PendingReply {
   readonly tabId?: number;
 }
 
+// Chrome tab IDs are local to a browser process. Reserve an alias only on
+// collision and keep it stable across socket reconnects in this desktop run.
+export class ProfileTabIds {
+  private readonly owners = new Map<number, string>();
+  private readonly aliases = new Map<string, number>();
+  private readonly locals = new Map<number, number>();
+  private next = 2 ** 31;
+  fromBrowser(profile: string, local: number) {
+    if (!Number.isSafeInteger(local) || local < 1 || local >= 2 ** 31)
+      throw new Error("Invalid browser tab ID.");
+    const owner = this.owners.get(local);
+    if (!owner || owner === profile) {
+      this.owners.set(local, profile);
+      return local;
+    }
+    const key = profile + ":" + local;
+    let alias = this.aliases.get(key);
+    if (alias === undefined) {
+      alias = this.next++;
+      this.aliases.set(key, alias);
+      this.owners.set(alias, profile);
+      this.locals.set(alias, local);
+    }
+    return alias;
+  }
+  toBrowser(profile: string, id: number) {
+    const owner = this.owners.get(id);
+    if ((owner && owner !== profile) || (!owner && id >= 2 ** 31))
+      throw new Error("Tab belongs to another profile.");
+    return this.locals.get(id) ?? id;
+  }
+}
+
 export class ExtensionLink {
+  tabIds = new ProfileTabIds();
+
   readonly profile: LinkProfile;
   readonly connectedAt = Date.now();
   private readonly socket: WebSocket;
@@ -113,6 +149,8 @@ export class ExtensionLink {
     if (!this.compatible) {
       throw new ExtensionRpcError("incompatible", "The Synara Browser extension needs an update.");
     }
+    if (typeof params?.tabId === "number")
+      params = { ...params, tabId: this.tabIds.toBrowser(this.profileId, params.tabId) };
     const id = this.nextId;
     this.nextId += 1;
     const message = params === undefined ? { id, method } : { id, method, params };
@@ -125,7 +163,21 @@ export class ExtensionLink {
         Math.max(1_000, timeoutMs),
       );
       this.pending.set(id, {
-        resolve: (value) => resolve(value as T),
+        resolve: (value) => {
+          if (
+            (method === "tabs.create" || method === "tabs.adopt") &&
+            isJsonObject(value) &&
+            typeof value.tabId === "number"
+          ) {
+            try {
+              value.tabId = this.tabIds.fromBrowser(this.profileId, value.tabId);
+            } catch {
+              reject(new Error("Invalid tab ID from browser."));
+              return;
+            }
+          }
+          resolve(value as T);
+        },
         reject,
         timer,
       });
@@ -186,6 +238,13 @@ export class ExtensionLink {
       !Array.isArray(candidate.params)
         ? (candidate.params as Record<string, unknown>)
         : {};
+    if (typeof params.tabId === "number") {
+      try {
+        params.tabId = this.tabIds.fromBrowser(this.profileId, params.tabId);
+      } catch {
+        return;
+      }
+    }
     for (const listener of this.listeners)
       listener(this, { method: candidate.method as ExtensionEventMethod, params });
   }

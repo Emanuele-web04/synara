@@ -14,7 +14,7 @@ import { WebSocketServer, type WebSocket } from "ws";
 import type { SynaraDesktopFlavor } from "@synara/shared/desktopIdentity";
 
 import { ExtensionConnection, type HandshakeHost, type RelayLog } from "./connection.ts";
-import { ExtensionLink, type LinkEventListener } from "./link.ts";
+import { ProfileTabIds, ExtensionLink, type LinkEventListener } from "./link.ts";
 import { PairingAuthority } from "./pairing.ts";
 import { PairingStore } from "./store.ts";
 import { DEFAULT_SETTINGS, SettingsStore, type BrowserExtensionSettings } from "./settings.ts";
@@ -26,7 +26,7 @@ import {
   VERSION_PATH,
 } from "./wire.ts";
 
-const CHROME_EXTENSION_ORIGIN = /^chrome-extension:\/\/[a-p]{32}$/;
+const CHROME_EXTENSION_ORIGIN = "chrome-extension://hlmfgfaenledagjikgcghigklabkcohh";
 const MAX_SOCKET_PAYLOAD_BYTES = 32 * 1024 * 1024;
 const AUDIT_LIMIT = 200;
 
@@ -96,6 +96,7 @@ export class BrowserExtensionRelay {
   readonly settings: SettingsStore;
   private readonly options: BrowserExtensionRelayOptions;
   private readonly log: RelayLog;
+  private readonly tabIds = new ProfileTabIds();
   private readonly links = new Map<string, ExtensionLink>();
   // A reconnecting worker sends its tab inventory before it can take new work.
   private readonly syncing = new WeakSet<ExtensionLink>();
@@ -152,15 +153,49 @@ export class BrowserExtensionRelay {
     });
 
     const desired = this.options.port ?? defaultRelayPort();
-    const port = await new Promise<number>((resolve, reject) => {
-      const onError = (error: Error) => reject(error);
-      server.once("error", onError);
-      server.listen(desired, "127.0.0.1", () => {
-        server.off("error", onError);
-        const address = server.address();
-        resolve(typeof address === "object" && address !== null ? address.port : desired);
-      });
-    });
+    // Each flavor has its own disjoint fallback ports. Operator and ephemeral
+    // ports stay pinned. A remembered fallback wins on a later restart.
+    const choices =
+      Object.values(FLAVOR_RELAY_PORTS).includes(desired) &&
+      !process.env.SYNARA_BROWSER_EXTENSION_PORT
+        ? [desired, desired + 10, desired + 20, desired + 30]
+        : [desired];
+    const hint = Path.join(this.options.dataDir, "relay-port");
+    if (choices.length > 1 && FS.existsSync(hint)) {
+      const previous = Number(FS.readFileSync(hint, "utf8"));
+      if (choices.includes(previous))
+        choices.unshift(...choices.splice(choices.indexOf(previous), 1));
+    }
+    let port = 0;
+    for (const candidate of choices) {
+      try {
+        port = await new Promise<number>((resolve, reject) => {
+          function stop(error: Error) {
+            server.off("listening", ready);
+            reject(error);
+          }
+          function ready() {
+            server.off("error", stop);
+            const address = server.address();
+            resolve(typeof address === "object" && address !== null ? address.port : candidate);
+          }
+          server.once("error", stop);
+          server.once("listening", ready);
+          server.listen(candidate, "127.0.0.1");
+        });
+        break;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EADDRINUSE" || candidate === choices.at(-1))
+          throw error;
+      }
+    }
+    if (choices.length > 1 && port !== choices[0]) {
+      try {
+        FS.writeFileSync(hint, String(port), { mode: 0o600 });
+      } catch {
+        this.log("relay.portHintFailed");
+      }
+    }
     this.server = server;
     this.sockets = sockets;
     this.boundPort = port;
@@ -249,12 +284,28 @@ export class BrowserExtensionRelay {
       link.close(4001, "Pairing revoked");
       this.emit(null);
     }
-    const revoked = this.pairing.revoke(profileId);
+    const revoked =
+      this.pairing.revoke(profileId) || link?.profile.capabilities.has("bidi") === true;
+    if (revoked) {
+      const current = this.settings.get();
+      this.settings.update({
+        ...(current.preferredProfileId === profileId ? { preferredProfileId: null } : {}),
+        profileNames: { [profileId]: "" },
+      });
+    }
     if (revoked) this.log("pairing.revoked", { profileId });
     return revoked;
   }
 
   updateSettings(patch: unknown): BrowserExtensionSettings {
+    if (
+      patch &&
+      typeof patch === "object" &&
+      "preferredProfileId" in patch &&
+      patch.preferredProfileId != null &&
+      !this.pairing.list().some((b) => b.profileId === patch.preferredProfileId)
+    )
+      throw new Error("Pair the browser before selecting it.");
     const next = this.settings.update(patch);
     this.log("settings.updated");
     return next;
@@ -287,7 +338,16 @@ export class BrowserExtensionRelay {
       port: this.running ? this.boundPort : null,
       protocolVersion: EXTENSION_PROTOCOL_VERSION,
       connected: browsers.some((browser) => browser.connected),
-      browsers,
+      browsers: browsers.map((browser) => {
+        const names = this.settings.get().profileNames;
+        const label =
+          names && Object.hasOwn(names, browser.profileId) ? names[browser.profileId] : undefined;
+        const name = label || browser.profileName || browser.name;
+        return {
+          ...browser,
+          name: name === "Chrome" ? name + " · " + browser.profileId.slice(-6) : name,
+        };
+      }),
       pairingPending: this.pairing.hasPendingCodes(),
       settings: this.settings.get(),
       audit: this.audit.slice(-50),
@@ -353,8 +413,7 @@ export class BrowserExtensionRelay {
     const origin = request.headers.origin;
     const allowed =
       origin !== undefined &&
-      (CHROME_EXTENSION_ORIGIN.test(origin) ||
-        (this.options.allowedOrigins ?? []).includes(origin));
+      (origin === CHROME_EXTENSION_ORIGIN || (this.options.allowedOrigins ?? []).includes(origin));
     if (!allowed) {
       this.log("extension.rejected", { reason: "origin", origin: origin ?? null });
       return refuse("403 Forbidden");
@@ -362,36 +421,50 @@ export class BrowserExtensionRelay {
     return false;
   }
 
+  async connectFirefox(port: number) {
+    const { connectFirefox } = await import("./firefox.ts");
+    const link = await connectFirefox(port, (closed) => this.removeLink(closed));
+    if (!this.running || !link.isOpen) {
+      link.close();
+      throw new Error("Browser disconnected.");
+    }
+    this.addLink(link);
+    return link.profileId;
+  }
+
+  private addLink(link: ExtensionLink) {
+    link.tabIds = this.tabIds;
+    const previous = this.links.get(link.profileId);
+    if (previous) {
+      this.links.delete(link.profileId);
+      previous.close(4001, "Extension replaced");
+      this.emit(null);
+    }
+    this.links.set(link.profileId, link);
+    if (link.profile.capabilities.has("tab-inventory")) this.syncing.add(link);
+    link.subscribe((source, event) => {
+      this.record("extension.event", { method: event.method });
+      if (this.links.get(source.profileId) !== source) return;
+      for (const listener of this.eventListeners) listener(source, event);
+      if (event.method === "ready" && this.syncing.delete(source)) this.emit(source);
+    });
+    if (!this.syncing.has(link)) this.emit(link);
+  }
+  private removeLink(link: ExtensionLink) {
+    link.close();
+    this.log("extension.link.closed", { profile: link.profileId });
+    if (this.links.get(link.profileId) === link) {
+      this.links.delete(link.profileId);
+      this.emit(null);
+    }
+  }
   private onSocket(socket: WebSocket, request: HTTP.IncomingMessage): void {
     const host: HandshakeHost = {
       port: this.boundPort,
       pairing: this.pairing,
       log: this.log,
-      onAuthenticated: (link) => {
-        const previous = this.links.get(link.profileId);
-        if (previous) {
-          this.links.delete(link.profileId);
-          previous.close(4001, "Extension replaced");
-          this.emit(null);
-        }
-        this.links.set(link.profileId, link);
-        if (link.profile.capabilities.has("tab-inventory")) this.syncing.add(link);
-        link.subscribe((source, event) => {
-          this.record("extension.event", { method: event.method });
-          if (this.links.get(source.profileId) !== source) return;
-          for (const listener of this.eventListeners) listener(source, event);
-          if (event.method === "ready" && this.syncing.delete(source)) this.emit(source);
-        });
-        if (!this.syncing.has(link)) this.emit(link);
-      },
-      onClosed: (link) => {
-        link.close();
-        this.log("extension.link.closed", { profile: link.profileId });
-        if (this.links.get(link.profileId) === link) {
-          this.links.delete(link.profileId);
-          this.emit(null);
-        }
-      },
+      onAuthenticated: (link) => this.addLink(link),
+      onClosed: (link) => this.removeLink(link),
     };
     void request;
     new ExtensionConnection(socket, host);

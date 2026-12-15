@@ -36,6 +36,8 @@ it("allows only the Synara app's trusted main frame to manage extension pairings
       browsers: [],
     })),
     pair: vi.fn(async () => ({ formatted: "ABCD-EFGH", expiresAt: "2030-01-01", port: 51002 })),
+    clearPermissions: vi.fn(),
+    connectFirefox: vi.fn(),
     revoke: vi.fn(() => true),
     updateSettings: vi.fn(() => ({ idleMinutes: 30, blockedHosts: [], allowedHosts: [] })),
   };

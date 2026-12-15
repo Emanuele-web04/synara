@@ -148,6 +148,14 @@ describe("Synara Browser entitlement", () => {
 
 describe("paired argument validation", () => {
   it.each([
+    ["click", { tabId: 1, x: 12 }],
+    ["click", { tabId: 1, x: 12, y: 1, ref: "button" }],
+    ["fill", { tabId: 1, fields: { email: 4 } }],
+    ["select", { tabId: 1, ref: "c", value: "red", values: ["blue"] }],
+    ["execute", { tabId: 1, steps: [{ action: "read", arguments: { tabId: 3 } }] }],
+    ["execute", { tabId: 1, steps: [{ action: "eval", arguments: { expression: "1" } }] }],
+    ["emulate", { tabId: 1, latitude: 91 }],
+    ["recording", { tabId: 1, seconds: 31 }],
     ["click", { tabId: 1, ref: "e1", selector: "button" }],
     ["click", { tabId: 1, ref: 123, text: "Send" }],
     ["type", { text: "x", selector: "input", submit: "true" }],
@@ -254,6 +262,16 @@ describe("synara_browse", () => {
     );
     expect(execute).not.toHaveBeenCalled();
     expect(resolveWorkspaceRoot).not.toHaveBeenCalled();
+  });
+  it("routes a chosen profile only to the paired tool", async () => {
+    const { browse, executeExtension, execute } = setup();
+    const url = "https://example.org/";
+    await browse({ url, profileId: "work" });
+    expect(executeExtension).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ arguments: { url, read: true, profileId: "work" } }),
+    );
+    expect((await browse({ url: "http://localhost/", profileId: "work" })).isError).toBe(true);
+    expect(execute).not.toHaveBeenCalled();
   });
   it("honors both explicit choices", async () => {
     const { browse } = setup();
