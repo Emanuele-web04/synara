@@ -461,6 +461,7 @@
   "newChat": "New chat ({{value0}})",
   "noMatchingProjects2": "No matching projects.",
   "openPathInTerminal": "Open Path in Terminal",
+  "popOutInNewWindow": "Pop Out in New Window",
   "pressEnterToCreate": "Press Enter to create",
   "resumeHub2": "Resume hub {{value0}}",
   "switchToInlineDiff": "Switch to inline diff",

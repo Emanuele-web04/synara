@@ -19,6 +19,7 @@ import {
   GitBranchIcon,
   HandoffIcon,
   PENCIL_ICON_NAME,
+  PICTURE_IN_PICTURE_ICON_NAME,
   PIN_ICON_NAME,
   TerminalIcon,
   Trash2,
@@ -76,6 +77,7 @@ export const THREAD_CONTEXT_MENU_ICONS = {
   get openInTerminal(): string {
     return getOpenInTerminalIcon();
   },
+  popOut: PICTURE_IN_PICTURE_ICON_NAME,
   // Same glyph as the thread row's hover archive button.
   get archive(): string {
     return getArchiveIcon();

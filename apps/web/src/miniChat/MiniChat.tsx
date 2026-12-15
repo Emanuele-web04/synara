@@ -68,6 +68,11 @@ export function MiniChat({ threadId, onClosed }: { threadId: ThreadId; onClosed:
     if (host && known) window.desktopBridge?.miniChat?.setCompact(compact);
   }, [host, known, compact]);
 
+  // Asked for again, or for another chat, while it is already open: come forward.
+  useEffect(() => {
+    host?.window.focus();
+  }, [host, threadId]);
+
   // A compact window is exactly as tall as its composer: main is told the height the
   // title row and the composer need, with the same gap above the composer as below it.
   useEffect(() => {

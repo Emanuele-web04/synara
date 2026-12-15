@@ -1,6 +1,7 @@
 // FILE: MiniChatHost.tsx
-// Purpose: Draws the chat desktop main asks for in the mini chat window: the one the
-//          notch island popped out, or the new chat the quick chat shortcut starts.
+// Purpose: Draws the chat asked for in the mini chat window: the one the notch island or
+//          a chat's context menu popped out, or the new chat the quick chat shortcut
+//          starts.
 // Layer: Global runtime component (renders null until a chat is asked for)
 // Depends on: desktopBridge.miniChat (absent in browsers and older desktops).
 
@@ -10,6 +11,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { useStore } from "../store";
 import { MiniChat } from "./MiniChat";
+import { onMiniChatPopOutRequest } from "./miniChatRequests";
 import { startQuickDraftThread } from "./quickDraft";
 
 /** Whether a quick chat draft is still waiting for its first message. */
@@ -49,6 +51,9 @@ export function MiniChatHost() {
       unsubscribe?.();
     };
   }, []);
+
+  // "Pop out in new window" on a chat in the app.
+  useEffect(() => onMiniChatPopOutRequest(setThreadId), []);
 
   return threadId ? <MiniChat threadId={threadId} onClosed={close} /> : null;
 }

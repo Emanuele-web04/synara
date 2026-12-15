@@ -261,6 +261,8 @@ import {
 import { canForkThread, dispatchThreadFork, FORK_THREAD_TARGET_LABELS } from "../lib/threadFork";
 import { contextMenuGroup } from "../lib/contextMenuGroup";
 import { registerThreadContextMenu, type ThreadContextMenuOptions } from "../lib/threadContextMenu";
+import { popOutThreadInMiniChat } from "../miniChat/miniChatRequests";
+import { isMiniChatAvailable } from "../miniChat/miniChatWindow";
 import { gitBranchesQueryOptions } from "../lib/gitReactQuery";
 import { resolveComposerSlashRootBranch } from "../composerSlashCommands";
 import { dispatchThreadRename } from "../lib/threadRename";
@@ -4135,6 +4137,16 @@ export default function Sidebar() {
                 },
               ]
             : []),
+          // The mini chat window (macOS desktop): this chat on its own, over other apps.
+          ...(isMiniChatAvailable()
+            ? [
+                {
+                  id: "pop-out-mini-chat",
+                  label: t("workspace:popOutInNewWindow"),
+                  icon: THREAD_CONTEXT_MENU_ICONS.popOut,
+                },
+              ]
+            : []),
           ...extraItems,
           ...hubItems,
           // Subagent threads are archived and restored through their parent
@@ -4246,6 +4258,10 @@ export default function Sidebar() {
           return;
         }
         copyPathToClipboard(threadWorkspacePath);
+        return;
+      }
+      if (clicked === "pop-out-mini-chat") {
+        popOutThreadInMiniChat(threadId);
         return;
       }
       if (clicked === "open-path-in-terminal") {
