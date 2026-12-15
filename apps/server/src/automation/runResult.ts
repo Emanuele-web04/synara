@@ -39,6 +39,26 @@ export function automationRunResultSummaryWithNotice(
   return automationRunResultSummary(`${truncatedBase}${separator}${notice}`);
 }
 
+export function failedRunResult(
+  error: string | null | undefined,
+  stoppedAfter?: number,
+): AutomationRunResult {
+  const summary = automationRunResultSummary(error, "Automation run needs attention.");
+  return {
+    outcome: "needs-attention",
+    summary:
+      stoppedAfter === undefined
+        ? summary
+        : automationRunResultSummaryWithNotice(
+            summary,
+            `Automation was stopped after ${stoppedAfter} consecutive failed runs.`,
+          ),
+    severity: "error",
+    unread: true,
+    archivedAt: null,
+  };
+}
+
 export function normalizeAutomationCompletionReason(value: string | null | undefined): string {
   const trimmed = value?.trim();
   return trimmed ? trimmed.slice(0, AUTOMATION_COMPLETION_REASON_MAX_CHARS) : "No reason given.";

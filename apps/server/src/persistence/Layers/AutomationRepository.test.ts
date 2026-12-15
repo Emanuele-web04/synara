@@ -787,6 +787,61 @@ layer("AutomationRepository", (it) => {
     }),
   );
 
+  it.effect("commits the stop notice with the failure and rejects late run results", () =>
+    Effect.gen(function* () {
+      const repository = yield* AutomationRepository;
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations();
+      const automationId = AutomationId.makeUnsafe("atomic-stop");
+      const id = AutomationRunId.makeUnsafe("atomic-stop-run");
+      const now = "2026-06-16T10:00:00.000Z";
+      const finishedAt = "2026-06-16T10:01:00.000Z";
+      yield* repository.createDefinition({
+        id: automationId,
+        input: { ...createInput, stopAfterConsecutiveFailures: 1 },
+        now,
+      });
+      const run = yield* repository.createRun({
+        id,
+        automationId,
+        projectId: createInput.projectId,
+        threadId: null,
+        trigger: { type: "manual" },
+        scheduledFor: now,
+        permissionSnapshot,
+        now,
+      });
+      const failure = { id, error: "offline", finishedAt };
+      // Simulate storage refusing the notice. Neither the run nor its threshold may advance.
+      yield* sql`CREATE TRIGGER reject_notice BEFORE UPDATE OF result_json ON automation_runs
+        WHEN NEW.run_id = 'atomic-stop-run' AND NEW.status = 'failed'
+        BEGIN SELECT RAISE(ABORT, 'notice rejected'); END`;
+      const rejected = yield* repository
+        .markRunFailed(failure)
+        .pipe(Effect.result, Effect.ensuring(sql`DROP TRIGGER reject_notice`.pipe(Effect.orDie)));
+      assert.strictEqual(rejected._tag, "Failure");
+      const stillEnabled = Option.getOrThrow(
+        yield* repository.getDefinitionById({ id: automationId }),
+      );
+      assert.isTrue(stillEnabled.enabled);
+      assert.strictEqual(stillEnabled.consecutiveFailureCount, 0);
+      const stopped = yield* repository.markRunFailed(failure);
+      assert.isTrue(stopped.transitioned);
+      assert.match(stopped.run.result?.summary ?? "", /^offline\n\nAutomation was stopped/);
+      const stale = { id, expectedStatus: run.status, result: null, updatedAt: now };
+      const late = yield* repository.markRunResult(stale);
+      const delayed = yield* repository.markRunResultPreservingTriage({
+        ...stale,
+        result: { outcome: "unknown" as const, summary: "late", unread: true, archivedAt: null },
+      });
+      assert.deepStrictEqual(late, stopped.run);
+      assert.deepStrictEqual(delayed, stopped.run);
+      const archived = yield* repository.archiveRun({ runId: id, archived: true, now: finishedAt });
+      assert.strictEqual(archived.result?.summary, stopped.run.result?.summary);
+      assert.strictEqual(archived.result?.unread, false);
+    }),
+  );
+
   it.effect("transitions a run through the terminal mark helpers", () =>
     Effect.gen(function* () {
       const repository = yield* AutomationRepository;
@@ -1551,6 +1606,7 @@ layer("AutomationRepository", (it) => {
       );
 
       yield* repository.markRunResult({
+        expectedStatus: "succeeded",
         id: currentRun.id,
         result: {
           outcome: "unknown",
@@ -1595,6 +1651,7 @@ layer("AutomationRepository", (it) => {
       });
 
       const withResult = yield* repository.markRunResult({
+        expectedStatus: run.status,
         id: run.id,
         result: {
           outcome: "needs-attention",
@@ -1672,6 +1729,7 @@ layer("AutomationRepository", (it) => {
       // A background completion evaluation lands afterwards, carrying stale triage
       // fields (unarchived / unread) in its result payload.
       const merged = yield* repository.markRunResultPreservingTriage({
+        expectedStatus: "succeeded",
         id: AutomationRunId.makeUnsafe("run-completion-merge"),
         result: {
           outcome: "no-findings",
@@ -1818,6 +1876,7 @@ layer("AutomationRepository", (it) => {
       assert.strictEqual(pendingEarliest, "2020-01-01T10:00:30.000Z");
 
       yield* repository.markRunResult({
+        expectedStatus: "succeeded",
         id: runId,
         result: {
           outcome: "no-findings",
