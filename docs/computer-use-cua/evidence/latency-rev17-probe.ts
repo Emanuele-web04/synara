@@ -1,26 +1,3 @@
-/**
- * Warm-path latency probe for the macOS computer-use stack (native rev 17).
- *
- * Spawns a real CuaDriverHost under this shell (inheriting the terminal's TCC
- * trust), opens a scratch TextEdit instance, and times the operations in the
- * workstream-C speed-spec budget table through the host's unix-socket
- * transport — the same path the server takes.
- *
- * Method: one fresh socket connection per request (the host handles exactly
- * one request per connection and replies `{...result, desktopEpoch}` then
- * closes). `performance.now()` brackets the whole round trip. A host-only
- * `probe` request and a trivial `get_screen_size` driver call provide the
- * transport-vs-driver-work split, since driver replies carry no internal
- * timing fields.
- *
- * Safety: input goes only to the TextEdit instance this script launched
- * (matched by pid + window_id). Calculator launches are killed between
- * samples; only pids this script observed spawning are killed. The host is
- * disposed (driver retired, socket dir removed) in `finally`.
- *
- * Run: `bun docs/computer-use-cua/evidence/latency-rev17-probe.ts`
- * Output: `latency-rev17-<date>.json` next to this file.
- */
 import { Socket } from "node:net";
 import { execSync } from "node:child_process";
 import { writeFileSync } from "node:fs";

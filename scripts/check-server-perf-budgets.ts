@@ -1,7 +1,3 @@
-// Enforce deterministic and runtime performance budgets on the built
-// Synara server bundle so startup, bundle size, and lazy-import gains
-// cannot silently regress in CI.
-
 import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import * as net from "node:net";
@@ -17,10 +13,7 @@ const entryPath = join(distDir, "index.mjs");
 const MULTIPLIER = Math.max(1, Number(process.env.SYNARA_PERF_BUDGET_MULTIPLIER ?? "1") || 1);
 
 const BUDGETS = {
-  // Minified dist/index.mjs was ~9.00 MB pre-optimization, ~4.60-4.90 MB after.
   entryBytes: Math.round(5.5 * 1024 * 1024),
-  // Total dist/*.mjs includes lazy bundled pure-JS feature chunks (MCP, ACP,
-  // @peculiar/x509, @xterm/headless, mdast, jose) kept out of node_modules.
   totalMjsBytes: Math.round(7.5 * 1024 * 1024),
   coldModuleLoadP50Ms: Math.round(1_500 * MULTIPLIER),
   existingDbStartupReadyMs: Math.round(3_000 * MULTIPLIER),
@@ -133,9 +126,7 @@ async function measureServerBoot(homeDir: string): Promise<{ startupReadyMs: num
             return { startupReadyMs: performance.now() - t0 };
           }
         }
-      } catch {
-        // Not listening yet.
-      }
+      } catch {}
       await new Promise((r) => setTimeout(r, 15));
     }
     throw new Error(`Timed out waiting for server /health startupReady:\n${stderr}`);
@@ -225,7 +216,6 @@ async function main(): Promise<void> {
   const tempHome = mkdtempSync(join(tmpdir(), "synara-perf-budget-"));
   let existingDbStartupReadyMs = 0;
   try {
-    // First boot creates & migrates the DB; second boot measures normal existing-DB cold start.
     await measureServerBoot(tempHome);
     const secondBoot = await measureServerBoot(tempHome);
     existingDbStartupReadyMs = secondBoot.startupReadyMs;

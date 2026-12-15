@@ -1,18 +1,3 @@
-/**
- * Supplementary latency probe (native rev 17) — fills two gaps in
- * `latency-rev17-probe.ts`:
- *
- *  1. Cold start: 20 fresh CuaDriverHost instances (spec asks for >=20 runs
- *     per budget row). Each sample = listen() -> first `get_screen_size`
- *     call, which pays spawn + metadata handshake + start_session + cursor
- *     setup before the call itself.
- *  2. Interleaved get_window_state: AX-only and +screenshot reads alternate
- *     A/B so a transient contention burst cannot be attributed to one arm.
- *     Also records elements count + image presence per reply to detect any
- *     payload-shape difference between the two request shapes.
- *
- * Output: `latency-rev17-<date>-supplement.json` next to this file.
- */
 import { Socket } from "node:net";
 import { execSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
@@ -186,7 +171,6 @@ async function main() {
       max_depth: 25,
     };
     const shotArgs = { ...treeArgs, include_screenshot: true, max_dimension: 1536 };
-    // seed modest text so the tree is non-trivial
     const st = await call(warm.endpoint, "get_window_state", treeArgs);
     const ta = (st.reply.result?.structuredContent?.elements ?? []).find(
       (e: any) => e.role === "AXTextArea",

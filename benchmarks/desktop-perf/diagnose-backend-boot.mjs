@@ -1,9 +1,4 @@
 #!/usr/bin/env node
-// Headless diagnostic: starts only the backend (the same Electron-as-Node runtime and
-// bundle the desktop app spawns) on a copy of the seeded home, times spawn -> first
-// healthy /health answer, and summarizes a CPU profile of that boot by source file.
-// No window is opened. Web mode is used because desktop mode needs the parent's pipes.
-//   node benchmarks/desktop-perf/diagnose-backend-boot.mjs --build main [--runs 5]
 import { spawn } from "node:child_process";
 import { cpSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -89,7 +84,6 @@ async function boot({ profileDir, extraEnv = {}, settleSeconds = 0 }) {
   }
   await sleep(300);
   if (settleSeconds > 0) {
-    // Memory of the backend alone, with no window connected to it.
     await sleep(settleSeconds * 1000);
     marks.footprintMbNoClient =
       Math.round((footprintMb([child.pid]).get(child.pid) ?? 0) * 10) / 10;

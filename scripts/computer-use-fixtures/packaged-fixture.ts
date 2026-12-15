@@ -17,8 +17,6 @@ export async function waitUntil<T>(
   throw new Error(`${label} timed out.`);
 }
 
-/** The child is a test target only. It reports its own AppKit state, providing
- * proof independent of the agent's prose and of Computer audit records. */
 export async function startNativeTarget(binary: string) {
   const child = spawn(binary, [], { stdio: ["pipe", "pipe", "ignore"] });
   const states = new Map<string, FixtureState>();

@@ -31,10 +31,6 @@ function git(root: string, args: readonly string[]) {
   return { ok: !result.error && result.status === 0, stdout: result.stdout?.trim() ?? "" };
 }
 
-/**
- * Adds only the pre-push hook in Git's default directory. The launcher uses
- * the current worktree's tracked hook, which may be absent on older branches.
- */
 export function installGitHooks(
   root: string,
   env: Readonly<Record<string, string | undefined>> = process.env,
@@ -45,7 +41,6 @@ export function installGitHooks(
   }
   const topLevel = git(root, ["rev-parse", "--show-toplevel"]);
   if (!topLevel.ok) return { action: "skipped", reason: "not a Git checkout" };
-  // A staged or vendored copy inside another repository must not rewire it.
   if (relative(realpathSync(topLevel.stdout), realpathSync(root)) !== "") {
     return { action: "skipped", reason: "not the repository root" };
   }
@@ -76,7 +71,6 @@ if (import.meta.main) {
       console.log(`Git hooks: not installed (${result.reason}).`);
     }
   } catch (error) {
-    // A hook convenience must never fail dependency installation.
     console.warn(`Git hooks: not installed (${String(error)}).`);
   }
 }

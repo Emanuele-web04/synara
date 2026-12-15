@@ -1,5 +1,3 @@
-// Drives the app window through the DevTools protocol: real mouse, wheel and key
-// events enter Chromium's input pipeline, the same path as hardware input.
 import { sleep, waitFor } from "./cdp.mjs";
 
 export const SELECTORS = {
@@ -75,7 +73,6 @@ export async function clickLabel(session, labels) {
   return point.label;
 }
 
-/** Dismisses first-run and announcement dialogs until none appears for `quietMs`. */
 export async function dismissAnnouncements(
   session,
   {

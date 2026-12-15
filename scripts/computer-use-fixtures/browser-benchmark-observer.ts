@@ -1,5 +1,3 @@
-/** Read-only observation of one explicitly described, freshly-created Cua
- * Chrome profile. Never scans profiles or navigates/clicks the observed page. */
 import { execFileSync } from "node:child_process";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { join } from "node:path";
@@ -182,8 +180,6 @@ export function readNeweggPageDom(): NeweggPageEvidence {
     const explicitPrice = row.querySelector(
       '[data-testid="unit-price"], [data-price-type="unit"], .item-unit-price',
     );
-    // An unlabeled cart price is ambiguous for multiple units; never treat a
-    // line total as a unit price in that case.
     const priceNode =
       explicitPrice ?? (quantity === 1 ? row.querySelector(".price-current") : null);
     const price = parseNeweggPrice(text(priceNode), currencyHint);
@@ -403,7 +399,6 @@ async function verifyDescriptor(
     throw new Error("Observer listener ownership was not verified");
 }
 
-/** Public GitHub data only; no auth header, account cookie, or private-repo fallback. */
 export async function readGitHubReference(repo: string) {
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) return null;
   const pages = [];

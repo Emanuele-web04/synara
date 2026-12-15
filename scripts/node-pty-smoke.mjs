@@ -45,9 +45,7 @@ try {
 
 try {
   if (isWindows) {
-    // Bun's ConPTY input/output wrappers are asynchronous and can miss a
-    // one-shot command's data. The native spawn itself is synchronous: a real
-    // child PID proves the binding loaded and created the Windows PTY process.
+    // Bun's ConPTY wrappers are asynchronous and can miss one-shot output; a real child PID from the synchronous spawn proves the binding loaded.
     if (!Number.isInteger(terminal.pid) || terminal.pid <= 0) {
       throw new Error("node-pty did not return a valid Windows process ID.");
     }
@@ -60,10 +58,7 @@ try {
     });
   }
   console.log("[node-pty-smoke] node-pty loaded and spawned successfully.");
-  // node-pty's Windows ConPTY reader owns a worker thread that may remain
-  // referenced after the child has naturally exited. This is a standalone
-  // smoke process, so terminate explicitly once output and exit status have
-  // both been verified instead of leaving CI waiting on that native handle.
+  // node-pty's Windows ConPTY reader keeps a worker thread referenced after the child exits, so exit explicitly once verified.
   process.exit(0);
 } catch (error) {
   fail(error instanceof Error ? error.message : String(error));

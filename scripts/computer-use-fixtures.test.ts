@@ -11,8 +11,7 @@ describe("belief-canary launch", () => {
     const printed = execFileSync(process.execPath, [scriptPath, "--print"], {
       encoding: "utf8",
     }).trim();
-    // -g is the load-bearing flag: without it `open` makes the app frontmost
-    // and can pull the operator onto the fixture's Space.
+    // -g is the load-bearing flag: without it `open` makes the app frontmost and can pull the operator onto the fixture's Space.
     expect(printed).toMatch(/^open -g -n -W -a /u);
     expect(printed).toContain("--env SYNARA_CUA_CANARY_DIR=");
     expect(printed).not.toMatch(/^open -n/u);

@@ -82,18 +82,12 @@ export function resolveCanaryRef(input: ParsedCanaryArgs, trackedRef: string | n
 }
 
 export function canaryCloneArgs(originUrl: string, source: string): ReadonlyArray<string> {
-  // The cleanliness guard runs immediately after cloning. A --no-checkout clone
-  // reports every tracked file as deleted, so it is indistinguishable from a
-  // user-modified managed checkout at that point.
+  // The cleanliness guard runs right after cloning, and a --no-checkout clone looks like a user-modified checkout.
   return ["clone", "--", originUrl, source];
 }
 
 function canaryStartArgs(): ReadonlyArray<string> {
-  // Invoke the desktop launcher directly. `bun run --cwd apps/desktop start`
-  // adds a short-lived package-script process in front of the launcher, so the
-  // PID persisted by Canary goes stale while Electron is still running. The
-  // direct launcher remains alive for Electron's lifetime and also preserves
-  // Canary's flavor, home, updater policy, and commit identity.
+  // Run the launcher directly: `bun run` adds a short-lived wrapper process, so the PID Canary persists goes stale.
   return ["apps/desktop/scripts/start-electron.mjs"];
 }
 
@@ -179,12 +173,7 @@ function escapeExtendedRegex(value: string): string {
   return value.replace(/[\\^$.*+?()[\]{}|]/gu, "\\$&");
 }
 
-/**
- * On macOS the launcher opens the app through LaunchServices, which parents it
- * to launchd in its own process group, so signalling the launcher's group leaves
- * Canary and its backend running. This matches the app's main process by its
- * executable and entry point inside the managed checkout.
- */
+/** macOS LaunchServices parents the app to launchd in its own process group, so match its main process by executable path. */
 export function canaryAppCommandPattern(source: string): string {
   const desktop = Path.join(source, "apps/desktop");
   const runtime = escapeExtendedRegex(Path.join(desktop, ".electron-runtime"));
@@ -269,12 +258,6 @@ const CURL_HTTPS_ARGS = [
   "--tlsv1.2",
 ] as const;
 
-/**
- * A Rust toolchain owned by Canary, beside its managed source. Canary builds
- * the Computer driver from source, so it brings its own pinned compiler rather
- * than asking for one: nothing is added to the shell profile or to a Rust the
- * user already has, and deleting this directory removes it entirely.
- */
 function canaryRustEnvironment(paths: CanaryPaths): NodeJS.ProcessEnv {
   const rustDirectory = Path.join(Path.dirname(paths.source), "rust");
   const cargoHome = Path.join(rustDirectory, "cargo");
@@ -282,8 +265,6 @@ function canaryRustEnvironment(paths: CanaryPaths): NodeJS.ProcessEnv {
     ...process.env,
     RUSTUP_HOME: Path.join(rustDirectory, "rustup"),
     CARGO_HOME: cargoHome,
-    // Provisioning otherwise compiles into a directory it deletes; keeping the
-    // target makes the next driver revision an incremental build.
     CARGO_TARGET_DIR: Path.join(rustDirectory, "target"),
     PATH: `${Path.join(cargoHome, "bin")}${Path.delimiter}${process.env.PATH ?? ""}`,
   };
@@ -295,8 +276,7 @@ function ensureCanaryRustToolchain(rustVersion: string, env: NodeJS.ProcessEnv):
   const cargoBin = Path.join(String(env.CARGO_HOME), "bin");
   if (!FS.existsSync(Path.join(cargoBin, "rustup"))) {
     const target = process.arch === "arm64" ? "aarch64-apple-darwin" : "x86_64-apple-darwin";
-    // rustup-init is a multicall binary that dispatches on its own file name,
-    // so it must keep that exact name; isolate it in a private directory.
+    // rustup-init is a multicall binary that dispatches on its own file name, so keep that exact name in a private directory.
     const installerDirectory = FS.mkdtempSync(Path.join(OS.tmpdir(), "synara-canary-rustup-"));
     const installer = Path.join(installerDirectory, "rustup-init");
     try {
@@ -329,12 +309,6 @@ function ensureCanaryRustToolchain(rustVersion: string, env: NodeJS.ProcessEnv):
   run("rustup", ["default", rustVersion], OS.tmpdir(), env);
 }
 
-/**
- * The Computer driver is a gitignored build artifact, so a fresh checkout has
- * none and Computer use fails at its first action. Stage the pinned driver when
- * it is missing or predates the pinned release, compiling it with Canary's own
- * toolchain. A failure leaves a working Canary, only without Computer use.
- */
 function provisionComputerDriver(paths: CanaryPaths): void {
   if (process.platform !== "darwin") return;
   const driverDirectory = Path.join(paths.source, "apps/desktop/resources/cua-driver");

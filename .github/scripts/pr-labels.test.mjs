@@ -5,7 +5,6 @@ import { test } from "node:test";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const sizeWorkflow = read("../workflows/pr-size.yml");
-// Execute the actual github-script blocks; no second implementation of the classifier.
 const scripts = [...sizeWorkflow.matchAll(/          script: \|\n((?:            .*\n|\n)+)/g)].map(
   (match) => match[1].replace(/^            /gm, ""),
 );

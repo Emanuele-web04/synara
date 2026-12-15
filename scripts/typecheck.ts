@@ -1,7 +1,3 @@
-// Repository typecheck. `bun check` type-checks every project; the
-// Effect language-service diagnostics run separately, because only the
-// patched TypeScript 7 compiler reports them.
-
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -9,11 +5,6 @@ import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 
-/**
- * Every project the per-package `typecheck` scripts checked, as references of
- * the root tsconfig.check.json. scripts/typecheck.test.ts fails when a
- * workspace tsconfig.json is missing from it.
- */
 export const TYPECHECK_PROJECTS: readonly string[] = (
   JSON.parse(readFileSync(join(root, "tsconfig.check.json"), "utf8")) as {
     references: { path: string }[];

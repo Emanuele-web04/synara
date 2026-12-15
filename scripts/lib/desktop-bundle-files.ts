@@ -1,9 +1,6 @@
 const DIAGNOSTIC_FILES = [
   "!node_modules/**/*.{js,mjs,cjs,ts,mts,cts}.map",
   "!node_modules/**/*.{d.mts,d.cts,tsbuildinfo}",
-  // These packages execute their compiled JS exports. Keep arbitrary dependency
-  // sources: extension loaders and native helpers can legitimately need them.
-  // Remove only TypeScript, retaining vendored licenses and other source assets.
   "!node_modules/effect/src/**/*.ts",
   "!node_modules/@effect/{platform-node,platform-node-shared,sql-sqlite-bun}/src/**/*.ts",
   "!node_modules/openai/src/**/*.ts",
@@ -19,17 +16,6 @@ const DIAGNOSTIC_FILES = [
 ] as const;
 
 const UNUSED_DEPENDENCY_RUNTIME_FILES = [
-  // BetterWright optional/debug/CLI payloads unused by Synara:
-  // - patchright-core is only loaded for stealthRuntimeFix (unsupported on hostTarget).
-  // - playwright-core/lib/vite contains HTML report / trace viewer / recorder web UIs;
-  //   lib/serverRegistry.js, lib/tools, and lib/entry are standalone CLI/dashboard/MCP
-  //   entrypoints not required by playwright-core/index.js (coreBundle.js).
-  // - @ghostery/* and tldts-experimental are only used when adBlock: true;
-  //   Synara explicitly passes adBlock: false on every BetterWright instance.
-  // - tldts ships five redundant copies of the Public Suffix List trie; Node resolves
-  //   main -> dist/cjs/index.js which is self-contained (zero runtime imports).
-  // - betterwright's CLI, daemon, MCP server, Pi extension, docs, and skills are not
-  //   reachable from Synara's four entrypoints (., ./capture, ./electron, ./guard-proxy).
   "!node_modules/patchright-core/**",
   "!node_modules/playwright-core/lib/vite/**",
   "!node_modules/playwright-core/lib/serverRegistry.js",
@@ -45,35 +31,22 @@ const UNUSED_DEPENDENCY_RUNTIME_FILES = [
   "!node_modules/betterwright/skills/**",
   "!node_modules/betterwright/dist/bin/**",
   "!node_modules/betterwright/dist/src/{daemon,daemon-client,mcp-server,pi-extension,configure,vault-cli,onboard,cli-help,doctor,skill-install,chromium-fork-install,vault-type,boxes-cli,session-store,cli-io,cli-theme,cli-spinner,cli-flags,sdk,secret-prompt}.js",
-  // Compile-time C++ headers (node-pty build dep); never loaded at runtime.
   "!node_modules/node-addon-api/**",
   "!node_modules/rookie-cookies/{src,scripts}/**",
-  // js-yaml is only loaded via CJS require("js-yaml") by electron-updater (index.js + lib/);
-  // browser UMD/ESM bundles (dist/) and its CLI (bin/ + argparse) are unused at runtime.
   "!node_modules/js-yaml/{dist,bin}/**",
   "!node_modules/argparse/**",
   "!node_modules/yaml/browser/**",
-  // @earendil-works/pi-coding-agent ships a standalone CLI bundle (dist/bundle) and
-  // markdown docs + screenshots (docs/) that are not referenced by its library entrypoint.
   "!node_modules/@earendil-works/pi-coding-agent/dist/bundle/**",
   "!node_modules/@earendil-works/pi-coding-agent/docs/**",
   "!node_modules/typescript/bin/**",
   "!node_modules/typescript/lib/{tsc,_tsc,_tsserver,tsserver,tsserverlibrary,typingsInstaller,watchGuard}.js",
   "!node_modules/typescript/lib/typesMap.json",
   "!node_modules/typescript/lib/{cs,de,es,fr,it,ja,ko,pl,pt-br,ru,tr,zh-cn,zh-tw}/**",
-  // Effect bundles full Scalar and Swagger HTML/JS UIs that Synara never serves.
   "!node_modules/effect/dist/unstable/httpapi/internal/httpApiScalar.js",
   "!node_modules/effect/dist/unstable/httpapi/internal/httpApiSwagger.js",
-  // Synara only imports `@anthropic-ai/claude-agent-sdk` (sdk.mjs, which has zero
-  // local imports) and always supplies a non-empty `pathToClaudeCodeExecutable`
-  // pointing to the user's installed Claude Code CLI. Drop the unused browser,
-  // bridge, core, and bunfs entrypoints plus the ~230 MiB optional native CLI
-  // platform packages that sdk.mjs only consults when pathToClaudeCodeExecutable
-  // is omitted.
+  // Synara always passes pathToClaudeCodeExecutable, so the SDK's ~230 MiB optional native CLI packages and extra entrypoints are never used.
   "!node_modules/@anthropic-ai/claude-agent-sdk/{browser-sdk.js,bridge.mjs,core.mjs,core-*.mjs,extractFromBunfs.js,manifest.json,manifest.zst.json}",
   "!node_modules/@anthropic-ai/claude-agent-sdk-{darwin,linux,win32}-*/**",
-  // @google/genai resolves exports["."].node -> dist/node/index.{mjs,cjs} under Node;
-  // browser, non-node fallback, and vertex_internal bundles are never loaded.
   "!node_modules/@google/genai/dist/web/**",
   "!node_modules/@google/genai/dist/index.{cjs,mjs}",
   "!node_modules/@google/genai/dist/vertex_internal/**",
@@ -96,11 +69,7 @@ export function createDesktopBundleFilePatterns(
     "**/*",
     "!apps/desktop/resources/cloudflared/**",
     "!apps/desktop/prod-resources/cloudflared/**",
-    // Desktop Electron loads static assets over 127.0.0.1 loopback (and Synara Remote
-    // compresses at the Cloudflare Tunnel edge). Shipping precompressed .gz/.br sidecars
-    // inside app.asar adds ~14.7 MB of incompressible bytes directly to every DMG/ZIP
-    // and copies 1,700+ extra files into the static snapshot; apps/server/src/http.ts
-    // serves the uncompressed assets directly when sidecars are absent.
+    // Precompressed .gz/.br sidecars add ~14.7 MB to every DMG/ZIP and 1,700+ files; the server serves uncompressed assets when absent.
     "!apps/server/dist/client/**/*.{gz,br}",
     ...UNUSED_DEPENDENCY_RUNTIME_FILES,
   ];
@@ -109,18 +78,14 @@ export function createDesktopBundleFilePatterns(
     files.push("!**/node_modules/rookie-cookies/**", "!**/node_modules/rookie-cookies-*/**");
   }
 
-  // node-pty is rebuilt before packaging. Its platform prebuilds are not
-  // interchangeable; retain both same-platform architectures for universal Mac.
+  // node-pty is rebuilt before packaging and its platform prebuilds are not interchangeable; keep both architectures for universal Mac.
   if (platform !== "mac") files.push("!node_modules/node-pty/prebuilds/darwin-*/**");
   if (platform !== "win") files.push("!node_modules/node-pty/prebuilds/win32-*/**");
   files.push("!node_modules/node-pty/lib/*.test.js");
-  // MSVC leaves incremental-link inputs and build logs next to the rebuilt
-  // addon. These are build products, not DLLs, executables, or native addons.
   files.push(
     "!node_modules/node-pty/build/**/*.{iobj,ipdb,tlog,vcxproj,filters,recipe,lastbuildstate,exp,lib}",
   );
 
-  // All icon preferences for the target OS and the menu fallback remain intact.
   const resources = "!apps/desktop/prod-resources/";
   files.push(`${resources}entitlements.mac*.plist`, `${resources}icon.icns`);
   if (platform !== "mac") {

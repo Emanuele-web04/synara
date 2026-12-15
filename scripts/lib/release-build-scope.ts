@@ -10,7 +10,6 @@ export const releasePlatforms = [
   {
     id: "mac-x64",
     label: "macOS x64",
-    // Build natively when GitHub's Apple Silicon runners have capacity limits.
     runner: "macos-15-intel",
     platform: "mac",
     target: "dmg",
@@ -27,8 +26,7 @@ export const releasePlatforms = [
   {
     id: "linux-arm64",
     label: "Linux arm64",
-    // node-pty and the patched Cua driver compile natively, so an arm64
-    // package needs an arm64 host; GitHub hosts that runner for public repos.
+    // node-pty and the patched Cua driver compile natively, so an arm64 package needs an arm64 host.
     runner: "ubuntu-24.04-arm",
     platform: "linux",
     target: "AppImage",
@@ -62,8 +60,7 @@ export function resolveReleaseBuildScope(
     (entry) =>
       (platform === "all" || platform === entry.id) &&
       (flavor !== "remote" || (entry.id !== "mac-x64" && entry.id !== "linux-arm64")) &&
-      // The pinned compatibility release predates arm64 Linux support, so it
-      // must not publish an arm64 build that would read the x86_64 feed.
+      // The pinned compatibility release predates arm64 Linux, so it must not publish an arm64 build that would read the x86_64 feed.
       (lane !== "bridge" || entry.id !== "linux-arm64"),
   );
   const mac = selected.filter((entry) => entry.platform === "mac");
@@ -71,7 +68,6 @@ export function resolveReleaseBuildScope(
   return {
     mac_matrix: { include: mac },
     non_mac_matrix: { include: nonMac },
-    // The macOS legs and both icon jobs run only when a Mac is selected.
     package_mac: mac.length > 0,
     package_non_mac: nonMac.length > 0,
     build_server: platform === "all" && flavor !== "remote",

@@ -1,11 +1,7 @@
 export type DesktopArtifactPlatform = "linux" | "mac" | "win";
 export type DesktopArtifactArch = "arm64" | "x64" | "universal";
 
-/**
- * Architecture label electron-builder embeds in a payload file name. The
- * AppImage target uses the native x86_64 alias for Intel while every other
- * target keeps the matrix spelling.
- */
+/** electron-builder names AppImage payloads with the native x86_64 alias for Intel; other targets keep the matrix spelling. */
 export function payloadArchLabel(
   platform: DesktopArtifactPlatform,
   arch: DesktopArtifactArch,
@@ -20,17 +16,7 @@ export function stagedUpdaterManifestSource(platform: DesktopArtifactPlatform): 
   return "latest.yml";
 }
 
-/**
- * Updater manifest name the build for this architecture must produce.
- * electron-builder already appends the architecture to non-x64 Linux
- * manifests, so `retargetStagedEntry` only renames entries that still carry the
- * x64 source name; macOS writes `latest-mac.yml` for either architecture, so
- * Intel is retargeted there.
- *
- * - macOS: arm64 keeps `latest-mac.yml`, x64 becomes `latest-mac-x64.yml`.
- * - Linux: x64 keeps `latest-linux.yml`, arm64 is `latest-linux-arm64.yml`.
- * - Windows: one installer architecture, so `latest.yml` stays.
- */
+/** electron-builder already suffixes non-x64 Linux manifests, but macOS writes latest-mac.yml for any arch, so Intel is retargeted. */
 export function stagedUpdaterManifestName(
   platform: DesktopArtifactPlatform,
   arch: DesktopArtifactArch,

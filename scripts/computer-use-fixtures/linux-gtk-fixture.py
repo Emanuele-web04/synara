@@ -116,8 +116,6 @@ def main():
             return False
 
         def update_preview():
-            # A runner-owned visual change tests capture publication without
-            # pretending that native input produced an application effect.
             state["previewRevision"] = state.get("previewRevision", 0) + 1
             heading.set_text(f"{args.role.title()} fixture {label} - preview {state['previewRevision']}")
             emit("fixture-self-update", label)

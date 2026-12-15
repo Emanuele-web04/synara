@@ -1,11 +1,3 @@
-// Seeds the data home the web-boot measurements restore before every sample:
-// <data>/template (SYNARA_HOME) and <data>/workspaces (project folders, server cwd).
-//
-//   node benchmarks/web-boot/seed.mjs --data <dir> [--repo <checkout>] [--shape <json>]
-//
-// Uses benchmarks/desktop-perf/seed-home.ts, which writes through the server's own
-// orchestration engine and refuses real Synara data homes. It must run from inside a
-// checkout's apps/server, so it is copied to apps/server/.bench/ and removed afterwards.
 import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import path from "node:path";

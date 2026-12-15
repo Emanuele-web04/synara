@@ -4,12 +4,7 @@ import { pathToFileURL } from "node:url";
 
 const IMAGE = /\.(png|jpg|jpeg|gif|svg|webp|ico)$/;
 
-/**
- * Code-free paths: prose, doc images and marketing content. Directory rules
- * stay scoped to code-free trees: marketing ships .tsx under docs/ dirs and web
- * ships a .ts module under assets/, so only the root docs/ tree is excluded.
- * Runtime images stay on the code path because browser tests validate them.
- */
+/** Only the root docs/ tree is code-free: marketing ships .tsx under docs/ dirs and web ships a .ts under assets/. */
 export function isDocsPath(path) {
   return (
     path.endsWith(".md") ||
@@ -20,7 +15,6 @@ export function isDocsPath(path) {
   );
 }
 
-/** True unless every changed path is code-free. An empty list proves nothing. */
 export function hasCodeChanges(paths) {
   return paths.length === 0 || paths.some((path) => !isDocsPath(path));
 }
@@ -35,14 +29,12 @@ export function changedPaths({ eventName, event, cwd }) {
   const [commit, parent, second, extra] = git("log", "-1", "--format=%H %P", "HEAD")
     .trim()
     .split(" ");
-  // A stale merge, missing history or multi-commit push proves nothing.
   if (parent !== base) return null;
   if (pr) {
     if (!second || second !== event.pull_request.head.sha || extra) return null;
   } else if (commit !== event.after) return null;
 
-  // Deletion and addition expose both sides of a rename. NUL separates paths
-  // even when a filename contains a newline. A Git error runs the full suite.
+  // --no-renames exposes both sides of a rename; -z keeps filenames with newlines intact.
   return git(
     "diff",
     "--no-renames",
@@ -68,7 +60,6 @@ function main() {
     if (paths === null) console.log("Exact parent diff unavailable: running every lane.");
     else code = hasCodeChanges(paths);
   } catch (error) {
-    // Never skip validation because the file list could not be read.
     console.log(`::warning::Change detection failed (${error.message}): running every lane.`);
   }
   console.log(`code=${code}`);

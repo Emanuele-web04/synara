@@ -34,8 +34,6 @@ async function main(): Promise<void> {
     );
   }
   let requestId = 0;
-  // The gateway's existing transport is stateless JSON-RPC over HTTP, also
-  // used by agent-gateway-mcp-proxy.mjs. No SDK, bootstrap or credential scan.
   const call: DiagnosticToolCaller = async (name, args) => {
     const id = ++requestId;
     const response = await fetch(url, {

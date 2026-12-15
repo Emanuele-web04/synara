@@ -1,14 +1,9 @@
-// Lets a packaging job run its setup while another job of the same run
-// produces an input (portable-build, mac-icon-catalog), then resolve the
-// one artifact of that name this run attempt must import. The artifact
-// is the signal, never a job name: GitHub's job listing once showed two
-// queued jobs with one name (.github/CI.md).
+// The artifact is the signal, never a job name: GitHub's job listing once showed two queued jobs with one name (.github/CI.md).
 
 export interface RunArtifact {
   readonly id: number;
   readonly name: string;
   readonly expired: boolean;
-  /** Epoch milliseconds. */
   readonly createdAt: number;
 }
 
@@ -16,7 +11,6 @@ export interface ReleaseJob {
   readonly name: string;
   readonly status: string;
   readonly conclusion: string | null;
-  /** Epoch milliseconds, or null while the job has not completed. */
   readonly completedAt: number | null;
 }
 
@@ -33,16 +27,9 @@ export type RunArtifactDecision =
 export interface RunArtifactState {
   readonly artifactName: string;
   readonly runAttempt: number;
-  /** When this attempt started (epoch ms). Required from the second attempt on. */
   readonly attemptStartedAt?: number | undefined;
-  /**
-   * Every job that can upload the artifact, read only to fail fast and to
-   * classify reruns. With several, a producer that ends `skipped` (the icon
-   * compile after an exact restore) is not a failure while another can upload.
-   */
   readonly producerJobs: readonly string[];
   readonly artifacts: readonly RunArtifact[];
-  /** This attempt's job list; omitted until a decision asks for it. */
   readonly jobs?: ApiResult<readonly ReleaseJob[]> | undefined;
 }
 
@@ -60,34 +47,12 @@ function use(artifact: RunArtifact, source: string): RunArtifactDecision {
   return { kind: "use", artifactId: artifact.id, reason: `artifact ${artifact.id} (${source})` };
 }
 
-/**
- * How one producer's entries ended. Pending while any entry may still upload
- * (not completed, or succeeded with its upload not listed yet); skipped when
- * every entry was skipped; failed otherwise. Duplicate names therefore never
- * fail while one of them is still running or succeeded.
- */
 function outcome(entries: readonly ReleaseJob[]): "pending" | "skipped" | "failed" {
   if (entries.some((job) => job.status !== "completed" || job.conclusion === "success"))
     return "pending";
   return entries.every((job) => job.conclusion === "skipped") ? "skipped" : "failed";
 }
 
-/**
- * Decides from one snapshot of the run whether to import an artifact, keep
- * waiting or fail. It never returns an artifact it cannot attribute:
- *
- * - First attempt: the only artifact that can exist. Two fail closed, so two
- *   producers can never both supply it.
- * - Rerun: an artifact created after this attempt started can only come from
- *   this attempt's producers, so it wins whenever it exists. Otherwise the job
- *   list says whether a producer runs again (wait for its upload, so a full
- *   rerun never mixes attempts) or every producer was carried over by a partial
- *   rerun (import the newest earlier artifact, which one of them uploaded).
- *
- * Job entries only ever fail fast or classify a rerun. Duplicate names make a
- * first attempt wait, never fail; a rerun whose entries for one name disagree
- * fails closed.
- */
 export function decideRunArtifact(state: RunArtifactState): RunArtifactDecision {
   if (state.producerJobs.length === 0) throw new Error("A run artifact needs a producer job.");
   const firstAttempt = state.runAttempt === 1;
@@ -158,7 +123,6 @@ export function decideRunArtifact(state: RunArtifactState): RunArtifactDecision 
     return fail(
       `${quoted(state.producerJobs)} skipped in this attempt; there is no ${name} to import.`,
     );
-  // A partial rerun did not repeat the producers; one of them uploaded the input.
   const carried = earlier.flatMap((producer) => producer.earlier);
   if (
     carried.some((job) => job.conclusion !== "success" && job.conclusion !== "skipped") ||
@@ -190,21 +154,13 @@ export interface WaitForRunArtifactOptions {
   readonly log: (message: string) => void;
 }
 
-// A wrong token or a missing run does not heal; three in a row is not a blip.
 const PERMANENT_FAILURE_LIMIT = 3;
 const MAX_BACKOFF_MS = 60_000;
 
-/**
- * Polls until decideRunArtifact resolves an artifact ID, and rejects when it
- * fails, when a required API keeps answering with a permanent error, or at the
- * deadline. A failed request is retried with backoff; it never counts as an
- * artifact.
- */
 export async function waitForRunArtifact(options: WaitForRunArtifactOptions): Promise<number> {
   const deadline = options.now() + options.timeoutMs;
   const firstAttempt = options.runAttempt === 1;
   let attemptStartedAt: number | undefined;
-  // Consecutive polls with a failed request, and permanent errors per endpoint.
   let failedPolls = 0;
   let pollFailed = false;
   const permanentFailures = new Map<string, number>();
@@ -247,7 +203,6 @@ export async function waitForRunArtifact(options: WaitForRunArtifactOptions): Pr
         decision = decideRunArtifact(state);
         if (decision.kind === "need-jobs") {
           const jobs = await options.listJobs();
-          // A first attempt reads jobs only to fail fast; a rerun needs them.
           if (jobs.kind === "unavailable") unavailable("this attempt's jobs", jobs, !firstAttempt);
           else permanentFailures.set("this attempt's jobs", 0);
           decision = decideRunArtifact({ ...state, jobs });
@@ -306,11 +261,6 @@ function parseJob(value: unknown): ReleaseJob | undefined {
   return { name, status, conclusion, completedAt };
 }
 
-/**
- * Reads this run's artifacts with one name, this attempt's jobs and this
- * attempt's start through the GitHub REST API. Any response that is not
- * complete and well formed is reported as unavailable.
- */
 export function githubRunArtifactApi(config: {
   readonly apiUrl: string;
   readonly repository: string;

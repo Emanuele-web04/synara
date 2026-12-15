@@ -1,10 +1,4 @@
 #!/usr/bin/env node
-// One command -> one results file.
-//   node benchmarks/desktop-perf/run.mjs --build main [--build <other>] [--label baseline]
-//        [--suites startup,window,idle,switch,load,longchat] [--runs 5] [--max-attempts 10] [--template-set default]
-//        [--allow-locked-screen]
-// Builds are prepared first with prepare.mjs. With several --build flags the samples
-// alternate (A, B, B, A, ...) so both builds see the same machine state over time.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -76,9 +70,6 @@ function save() {
   writeFileSync(outFile, `${JSON.stringify(report(), null, 1)}\n`);
 }
 
-// Each suite samples until `runs` valid samples exist or `maxAttempts` were made. An
-// invalid or failed sample stays in the results with its cause; extra samples are added,
-// none is replaced.
 async function sampleSuite(name, key, measure, describe) {
   if (!suites.includes(name)) return;
   const valid = Object.fromEntries(builds.map((build) => [build.name, 0]));
@@ -160,7 +151,6 @@ await sampleSuite(
     `first open 1400 ${Math.round(record.cold["large-1400"].bottomMs)} ms, switch back ${Math.round(record.warm["large-1400"].bottomMs)} ms, scroll gaps ${record.scroll.framesOver33ms}`,
 );
 
-// Opt-in (not in the default list): needs a template set made with --realistic.
 await sampleSuite(
   "longchat",
   "longchat",

@@ -34,7 +34,6 @@ const setupStep = (name) => {
   return step;
 };
 const main = "github.event_name == 'push' && github.ref == 'refs/heads/main'";
-// The actual aggregate shell is executed, not a separate approximation.
 const code = jobs.quality.steps.find((step) => step.name === "Aggregate lane results").run;
 const lanes = ["TYPECHECK", "UNIT", "BROWSER", "BUILD", "WINDOWS_PROCESS"];
 const heavyJobs = ["static-typecheck", "unit", "browser", "build", "windows_process"];
@@ -132,8 +131,6 @@ test("every job starts a clock after checkout and ends by enforcing a budget ins
         : [Number(budget)];
     for (const seconds of budgets)
       assert.ok(Number.isInteger(seconds) && seconds > 0, `${name}: ${seconds}`);
-    // The timeout only catches a hang: the budget step must be reachable first,
-    // and the timeout must not drift far above the slowest lane's budget.
     const slowest = Math.max(...budgets);
     assert.ok(job["timeout-minutes"] * 60 >= slowest + 60, name);
     assert.ok(job["timeout-minutes"] * 60 <= slowest + 240, name);
@@ -264,7 +261,6 @@ test("the required Typecheck lane also fails on missing release tags or broken m
   assert.ok(!jobs.migration_lineage);
   const lineage = checks.find((step) => step.name === "Verify released migration lineage");
   assert.ok(lineage);
-  // Skipped only by the lane's own docs-only decision, never by another condition.
   assert.equal(lineage.if, "steps.changes.outputs.code == 'true'");
   assert.ok(lineage.run.includes("git tag --list 'v[0-9]*'"));
   assert.ok(lineage.run.includes("node scripts/check-migration-lineage.ts"));
@@ -385,7 +381,6 @@ test("caches restore in every consumer and save from one owner per key", () => {
     main,
   ])
     assert.ok(save.if.includes(condition), condition);
-  // The shared archive excludes the Electron runtime, which has its own cache.
   assert.equal(setupStep("Install dependencies").env.ELECTRON_SKIP_BINARY_DOWNLOAD, "1");
   assert.ok(
     setupSteps.indexOf(save) < setupSteps.indexOf(setupStep("Install Electron test runtime")),
@@ -458,7 +453,6 @@ test("only pushes to main write the large shared archives", () => {
       setupSteps.findIndex((step) => step.name === "Install Electron test runtime"),
     "the runtime is saved after install.js has downloaded it",
   );
-  // A designated saver outside ci.yml would never run on a push to main.
   for (const file of readdirSync(new URL("../workflows/", import.meta.url))) {
     if (file === "ci.yml") continue;
     assert.ok(!read(`../workflows/${file}`).includes("save-modules"), file);
@@ -718,9 +712,6 @@ test("browser tests and Desktop CI use separate compiler cache namespaces", () =
   assert.equal(saveDelta.if, "${{ steps.stage.outputs.save == 'delta' }}");
   assert.equal(saveDelta.with.path, restoreDelta.with.path);
   assert.equal(fromEnv(saveDelta.with.key), restoreDelta.with.key);
-  // No lane borrows another lane's archive: entries are salted by the full
-  // fingerprint, so a donor could only help when the lane's own archive alone
-  // was evicted, and it never hit.
   assert.ok(!setup.includes("web-transform-fallback"));
   const viteConfig = read("../../apps/web/vite.config.ts");
   assert.ok(viteConfig.includes("createViteReactCompilerPlugin(buildSourcemap)"));
@@ -988,8 +979,6 @@ test("every lane with a compiler cache ends by saving it", () => {
     const setupStep = job.steps.find((step) => step.with?.["web-transform-cache"]);
     const save = job.steps.at(-2);
     assert.equal(save.uses, "./.github/actions/save-web-transform-cache", name);
-    // Saved only by a lane that passed; skipped by its own docs-only decision
-    // and, in the unit matrix, by the entries without a cache.
     assert.equal(
       save.if,
       setupStep.if + (name === "unit" ? " && matrix.web-transform-cache != ''" : ""),
@@ -1071,8 +1060,6 @@ test("measured critical-path distribution stays three-way and skips redundant ap
   assert.ok(unitSteps);
   assert.ok(unitSteps.some(({ run }) => run.startsWith("bunx turbo run test ")));
   const compiler = unitSteps.find(({ name }) => name === "Verify chat hot-path compiler");
-  // Web Unit selects the two other projects. A missing compiler file must
-  // therefore fail the Core lane instead of silently passing the required gate.
   assert.equal(compiler?.if, "steps.changes.outputs.code == 'true' && matrix.pkg == 'core'");
   assert.ok(compiler.run.includes("--project=web-compiler --no-passWithNoTests --maxWorkers=2"));
   const unitConfig = read("../../apps/web/vitest.unit.ci.config.ts");
@@ -1102,7 +1089,6 @@ test("measured critical-path distribution stays three-way and skips redundant ap
     { project: lane.projectB, slice: lane.sliceB, shard: lane.shardB },
   ]);
   const owned = (project) => processes.filter((process) => process.project === project);
-  // Duplicating a shard or slice would leave its sibling's tests out of a green gate.
   assert.deepEqual(
     owned("components").map(({ shard, slice }) => [shard, slice ?? ""]),
     Array.from({ length: 10 }, (_, index) => [`${index + 1}/10`, ""]),
@@ -1182,8 +1168,6 @@ test("only checks independent of the desktop build overlap it; its readers wait"
     assert.ok(check >= 0, String(check));
   assert.ok(sandbox >= 0 && sandbox < build && build < lifecycle);
   assert.ok(lifecycle < focus && focus < analytics && analytics < wait);
-  // Everything that reads the build's output runs after the wait, and the
-  // timing-sensitive server budgets last, with nothing else running.
   assert.ok(wait < bundleSize && wait < preload && Math.max(bundleSize, preload) < perf);
   assert.deepEqual(
     steps.filter((step) => step.background).map((step) => step.id),

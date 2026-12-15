@@ -1,7 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
-/** Steps that prepare a runner rather than check the change. */
 const SETUP_STEP =
   /^(Set up job|Checkout|Detect code changes|Setup workspace|Setup Node|Setup Bun|Restore |Cache |Save |Fingerprint |Wait for Chromium cache|Install browser test runtime|Configure Electron sandbox helper|Post |Complete job)/;
 const DAY = 86_400;
@@ -17,11 +16,6 @@ export function percentile(values, p) {
   return sorted[low] + (sorted[high] - sorted[low]) * (rank - low);
 }
 
-/**
- * One job's buckets in seconds. Waiting is created to started (runner queue).
- * Setup is the sum of preparation steps. Running is the rest of the job, taken
- * from the job's own clock so overlapping `parallel` members are not counted twice.
- */
 export function splitJob(job) {
   const created = seconds(job.created_at);
   const started = seconds(job.started_at);
@@ -77,9 +71,7 @@ export function audit(runs) {
       };
       for (const bucket of ["waiting", "setup", "running", "total"])
         entry[bucket].push(split[bucket]);
-      // Blocked is run created to job created: time spent behind `needs` or
-      // scheduling. A rerun keeps the run's original creation time, so only
-      // first attempts count.
+      // A rerun keeps the run's original creation time, so only first attempts count toward blocked time.
       if (first) entry.blocked.push(Math.max(0, seconds(job.created_at) - runCreated));
       jobs.set(name, entry);
       spent += split.total;

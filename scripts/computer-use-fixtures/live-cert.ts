@@ -1,57 +1,3 @@
-/**
- * live-cert: the single-command live gate for Synara computer use.
- *
- * Boots a trusted CuaDriverHost + the packaged driver on the current tree,
- * spawns real TextEdit targets without stealing focus (`open -g` / `open -j`
- * / minimized), samples the focus-theft probe at ~50 Hz for the whole run,
- * executes a named-assertion matrix through the same `cuaRequest` wire the
- * server uses, and emits one JSON report plus a markdown note under
- * `--out`. Exit 0 = every non-skipped row passed; exit 2 = a failure; exit 1
- * = environment/usage error (missing grants, missing binary).
- *
- * Rows (each reports pass|fail|skipped with evidence):
- *   launch-isolation        `open -g` target appears; frontmost unchanged
- *   visible-nonkey-write    set_value into visible non-key TextEdit + readback
- *   hidden-write            set_value into `open -j` hidden app + readback
- *   minimized-write         set_value into minimized window + readback
- *   concurrent-writes       three windows, Promise.all set_value, all confirmed
- *   operator-typing         keystrokes into the front app while agent writes a
- *                           hidden doc — no cross-contamination either way
- *   hidden-launch-default   ComputerManager.launchApp with no options lands
- *                           the window off-screen (invisible-workspace seam)
- *   chromium-semantic       real Chrome: hidden launch + re-hide + driver-
- *                           enabled AX tree + omnibox set_value + readback
- *   grant-lifecycle         per-app always-allow: prompt→mint→silent cover
- *                           →revoke→re-prompt through manager.admitDrivenApp
- *   locked-use-reauth       host.pauseDesktop→resume through the real
- *                           desktop-interrupted chain: standing task consent
- *                           revoked (re-prompt), declines held, pending
- *                           prompts survive, input paused→observation→resumed
- *   space-roundtrip         SLSManagedDisplaySetCurrentSpace switch→act→back
- *                           (skipped with `skipped-single-desktop` when only
- *                           one managed desktop space exists)
- *   off-space-refusal       element ops on an off-Space window refuse cleanly
- *   screenshot-fresh        get_window_state include_screenshot returns fresh
- *                           geometry+PNG bytes
- *   hidden-screenshot       hidden-window backing store tracks live content
- *                           (shot-A != shot-B across a semantic write)
- *   stale-token             forged element_token refuses `stale_element_token`
- *   verify-state            verify_state tri-state on a known value
- *   masked-activation       shield panel verified via all-layer CGWindowList
- *                           through a real activation + semantic write
- *   escape-kill-switch      synthetic-Escape immunity + host latch + refusal
- *                           + explicit rearm (physical key unverified on VM)
- *   cancellation            long type_text cancelled mid-flight; honest effect
- *   focus-invariant         probe: zero theft fields off baseline across run
- *
- * Requirements: the runner's terminal (or bun) needs Accessibility + Screen
- * Recording for the probe's keyWin/focused fields; the packaged driver needs
- * its own grants (the canary bundle id). Missing grants narrow coverage —
- * rows dependent on them report `skipped`, never `pass`.
- *
- * Usage: bun scripts/computer-use-fixtures/live-cert.ts [--out DIR] [--json]
- *        [--skip row,row] [--keep-targets] [--quiet]
- */
 import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -133,9 +79,6 @@ const probeLines: FocusProbeLine[] = [];
 let probe: ChildProcessWithoutNullStreams | undefined;
 let probeMetaHz = 0;
 let probeStartWall = 0;
-/** Spans (probe-relative tMs) where the harness itself moves the operator's
- * Space/focus deliberately — theft analysis drops these samples, while the
- * row asserts the end-state returned to baseline. */
 const exemptSpans: Array<{ start: number; end: number }> = [];
 function exemptStart(): number {
   return Date.now() - probeStartWall;
@@ -185,9 +128,7 @@ async function stopProbe(): Promise<ReturnType<typeof analyzeFocusSamples> | und
   });
   try {
     probe.kill("SIGKILL");
-  } catch {
-    /* already gone */
-  }
+  } catch {}
   const all = probeLines
     .filter((l): l is { kind: "sample"; sample: FocusProbeSample } => l.kind === "sample")
     .map((l) => l.sample);
@@ -363,8 +304,7 @@ interface ShieldPanel {
   bounds: { x: number; y: number; width: number; height: number };
 }
 
-/** Shield panels via CGWindowList (all layers) — the driver's list_windows
- * only reports layer-0 windows, so the statusBar-level mask needs space-ctl. */
+/** The driver's list_windows reports only layer-0 windows, so the statusBar-level shield mask needs space-ctl. */
 async function shieldPanels(): Promise<ShieldPanel[]> {
   if (!existsSync(SPACE_CTL)) return [];
   const out = spawnSync("pgrep", ["-f", "appsnap-helper --shield"], {
@@ -760,10 +700,6 @@ end repeat`,
       );
   }
 
-  // hidden-launch-default (manager seam: absent hidden → invisible)
-  // Drives the real product path — ComputerManager.launchApp with no
-  // options → CuaComputerBackend → driver launch_app — and asserts the
-  // produced window is off-screen with the operator front unchanged.
   if (wanted("hidden-launch-default")) {
     const t = Date.now();
     let backend: CuaComputerBackend | undefined;
@@ -772,9 +708,6 @@ end repeat`,
       backend = new CuaComputerBackend({ endpoint, capability });
       manager = new ComputerManager({ backend });
       const frontBefore = frontmostPid();
-      // A running instance gets reused by `open` semantics — no new window.
-      // Calculator launches are guaranteed-fresh here because the harness
-      // only spawns them through this row; quit any strays first.
       for (const stray of (
         spawnSync("pgrep", ["-x", "Calculator"], { encoding: "utf8" }).stdout ?? ""
       )
@@ -841,13 +774,6 @@ end repeat`,
     }
   }
 
-  // chromium-semantic (Electron-class real app)
-  // Real Google Chrome: hidden launch → Chromium self-unhides on startup →
-  // set_app_visibility re-asserts hidden → get_window_state must return a
-  // populated AX tree with NO external enablement (the driver flips
-  // AXManualAccessibility/AXEnhancedUserInterface itself, once per process
-  // lifetime) → set_value on the omnibox with value readback → operator
-  // front unchanged throughout.
   if (wanted("chromium-semantic")) {
     const t = Date.now();
     try {
@@ -860,14 +786,7 @@ end repeat`,
         .filter(Boolean))
         spawnSync("kill", [String(stray)]);
       await new Promise((r) => setTimeout(r, 800));
-      // Chromium claims AX-focus on its default-focused element (the
-      // omnibox on a new tab) as soon as the driver materializes the AX
-      // tree — which can begin inside launch_app's window-readiness wait —
-      // and again on the written element during set_value. These are
-      // deliberate focusedPid excursions inside the background app while
-      // frontmost/keyWin stay the operator's. Exempt the whole row's
-      // interaction span; the row asserts the real invariants (front
-      // unchanged + exact readback) and records the span as evidence.
+      // Chromium claims AX-focus on its default element during launch and set_value, a deliberate focusedPid excursion, so exempt the row's span.
       const span = exemptStart();
       const launch = await callReply("launch_app", {
         name: "Google Chrome",
@@ -875,7 +794,6 @@ end repeat`,
       });
       const chromePid = (launch.result?.structuredContent as { pid?: number })?.pid;
       if (chromePid) spawnedPids.push(chromePid);
-      // Chrome needs real startup time before its window + AX tree exist.
       let win: WinInfo | undefined;
       for (let i = 0; i < 24 && !win; i++) {
         await new Promise((r) => setTimeout(r, 500));
@@ -890,13 +808,7 @@ end repeat`,
           Date.now() - t,
         );
       } else {
-        // Chromium posts unhide when startup completes — re-assert hidden.
-        // A single shot is racy: Chrome can unhide again after it (delayed
-        // session restore, second startup beat), which is exactly what the
-        // 2026-09-18 flake showed — the window stayed on screen and the
-        // omnibox write opened a real frontmost window. Re-assert until the
-        // window reports off-screen, bounded so a genuine hide failure
-        // still surfaces.
+        // A single re-hide is racy: Chrome can unhide again after delayed session restore (2026-09-18 flake), so re-assert until off-screen, bounded.
         let rehidden: WinInfo | undefined;
         for (let i = 0; i < 8; i++) {
           await callReply("set_app_visibility", {
@@ -907,8 +819,6 @@ end repeat`,
           rehidden = (await listWindows(chromePid)).find((w) => w.window_id === win.window_id);
           if (rehidden && !rehidden.is_on_screen) break;
         }
-        // Elements must appear via the driver's own enablement — nothing
-        // outside the driver touches AXManualAccessibility here.
         let elements: Array<{
           role?: string;
           element_token?: string;
@@ -989,14 +899,6 @@ end repeat`,
     }
   }
 
-  // grant-lifecycle (durable per-app always-allow)
-  // The real product seam: manager.admitDrivenApp — the same call
-  // computerTools.ts:1881 makes — hits the second-app boundary. First app
-  // records free; the second fires the wired approval handler, which mints
-  // a durable grant via grantIdentityForAppKey → computerGrantOfferFor →
-  // createComputerGrants (the same path the approval card's respond uses).
-  // A fresh thread then drives the granted app silently; revoke re-arms
-  // the prompt. Grant store is isolated in a temp dir — never the user's.
   if (wanted("grant-lifecycle")) {
     const t = Date.now();
     let backend: CuaComputerBackend | undefined;
@@ -1125,10 +1027,7 @@ end repeat`,
       const win = pid ? await windowOfPid(pid) : undefined;
       const target = win ? await textAreaToken(win.pid, win.window_id) : undefined;
 
-      // The first reply only sets the backend's interruption baseline — an
-      // advance is the proof a lock/resume cycle ran, so observe pre-pause.
-      // listApps hits call()→host() unconditionally; availability/listWindows
-      // cache their snapshot for a second and would not observe the counter.
+      // The first reply only sets the interruption baseline; listApps hits the host every time, unlike the cached availability/listWindows.
       await backend.listApps().catch(() => undefined);
 
       const prompts: string[] = [];
@@ -1138,9 +1037,7 @@ end repeat`,
           turnId: "turn-1",
           signal: AbortSignal.timeout(15_000),
           publish: async (requestId, dismissal) => {
-            // request() publishes a second time with the settled decision as
-            // a best-effort dismissal — only the undefined-decision call is
-            // the prompt.
+            // request() publishes a second time with the settled decision as a best-effort dismissal; only the undefined-decision call is the prompt.
             if (dismissal !== undefined) return;
             prompts.push(`${threadId}:${decision}`);
             if (pendingId) pendingId.id = requestId;
@@ -1154,8 +1051,6 @@ end repeat`,
 
       const bDeclined = (await ask("live-cert-lock-b", "decline")) === false;
 
-      // Thread C: a prompt left pending across the interruption — the answer
-      // that arrives afterward already postdates it, so it IS the re-auth.
       const pendingId: { id?: string } = {};
       const cPending = ask("live-cert-lock-c", "accept", pendingId);
       for (let i = 0; i < 40 && pendingId.id === undefined; i++)
@@ -1196,8 +1091,6 @@ end repeat`,
         computerApprovalGate.respond("live-cert-lock-c", pendingId.id, "accept");
       const cGranted = (await cPending) === true;
 
-      // And the resume half: after a fresh model observation the desktop
-      // takes input again — the full unlock path end to end.
       let resumedOk = false;
       if (win && target) {
         for (let i = 0; i < 10 && !resumedOk; i++) {
@@ -1380,9 +1273,6 @@ end repeat`,
       if (other === undefined) {
         row("off-space-refusal", "skipped", "skipped-single-desktop", { desktops }, Date.now() - t);
       } else {
-        // Launch on the other space, return, then ops must report honestly:
-        // either refused (stale/off-space) or verifiably delivered — never
-        // a silent success claim that read-back contradicts.
         const span = exemptStart();
         switchSpace(other);
         const pid = await launchTextEdit(["-g"]);
@@ -1478,10 +1368,6 @@ end repeat`,
     } else row("screenshot-fresh", "skipped", "no visible window", undefined, Date.now() - t);
   }
 
-  // A never-rendered (hidden) window has a live backing store: screenshots
-  // must track content. Assert shot-A ≠ shot-B across a large semantic
-  // write — byte-level change detection, no decoder needed — plus
-  // frame_valid and dims matching the reported bounds.
   if (wanted("hidden-screenshot")) {
     const t = Date.now();
     const pid = await launchTextEdit(["-j"]);
@@ -1649,8 +1535,6 @@ end repeat`,
         await new Promise((r) => setTimeout(r, 500));
         const panels = (await shieldPanels()).filter((p) => boundsNear(p.bounds, win.bounds));
 
-        // 2. Activate the real window under the mask. Deliberate excursion —
-        //    exempt the probe span; the row asserts the end-state itself.
         exemptStartMark = exemptStart();
         const raise = await callReply("bring_to_front", {
           pid: win.pid,
@@ -1743,12 +1627,6 @@ end repeat`,
     }
   }
 
-  // escape-kill-switch (synthetic immunity + latch/refuse/rearm)
-  // Physical hardware Escape cannot be produced from user space on this VM —
-  // the monitor's pid==0 filter rejects every postable event by design. What
-  // IS certifiable live: (a) synthetic Escape does NOT latch (anti-self-kill),
-  // (b) the same emergencyStopInput() entry point onEscape invokes latches,
-  //    refuses mutations with escape_emergency_stop, and clears on rearm.
   if (wanted("escape-kill-switch")) {
     const t = Date.now();
     if (!escMonitor) {
@@ -1778,8 +1656,6 @@ end repeat`,
         });
         const armedByHost = escArmEvents.includes(true);
 
-        // (a) Synthetic immunity: an osascript Escape carries the posting pid
-        //     and must be ignored — the very next mutation still lands.
         osa('tell application "System Events" to key code 53');
         await new Promise((r) => setTimeout(r, 900));
         const afterSynthetic = await callReply("set_value", {
@@ -1806,16 +1682,11 @@ end repeat`,
           { method: "rearm", capability },
           { timeoutMs: 10_000 },
         ).catch((e) => ({ ok: false, error: String(e) }) as CuaReply);
-        // Rearm requires a fresh desktop observation before the next action;
-        // poll it — the generation killed by the stop needs a moment to
-        // respawn, and a successful get_window_state clears the gate.
         let token2: { token: string; elements: number } | undefined;
         let afterRearm: CuaReply | undefined;
         let value: string | undefined;
         for (let i = 0; i < 20; i++) {
           await new Promise((r) => setTimeout(r, 500));
-          // The gate only clears on a *model* observation — the flag the
-          // server sets when the agent (not the host) reads the desktop.
           const obs = await cuaRequest<CuaReply>(
             endpoint,
             {
@@ -1916,8 +1787,6 @@ end repeat`,
     const t = Date.now();
     if (opWin) {
       const ac = new AbortController();
-      // 2578 chars at ~38ms/char ≈ 98s of real keystrokes — a 2s abort
-      // lands ~50 chars in: an unambiguous mid-flight interruption.
       const longText = `${SENTINEL}-` + "cancel-me ".repeat(250);
       const promise = cuaRequest<CuaReply>(
         endpoint,
@@ -1953,9 +1822,6 @@ end repeat`,
         !replyOk(res) ||
         effect === "dispatched-unknown" ||
         /cancel|abort|partial|interrupt|stop|refused/i.test(JSON.stringify(res));
-      // Honest outcomes: mid-flight stop with strictly-partial delivery, or a
-      // clean not-dispatched cancel (0 chars). Fail = full delivery after
-      // abort, or cancellation that couldn't stop the transport.
       const ok = cancelled && typeof typedChars === "number" && typedChars < longText.length;
       row(
         "cancellation",
@@ -1988,9 +1854,6 @@ end repeat`,
         0,
       );
     } else {
-      // `topWin`-only blips under 2s are transient OS overlays (banners,
-      // tooltips) — recorded as warnings, not agent theft. Hard theft =
-      // frontmost pid, key window, active space, or focused pid changed.
       const HARD = new Set(["pid", "keyWin", "space", "focusedPid"]);
       const theft = report.offBaseline.filter((v) => v.changedFields.some((f) => HARD.has(f)));
       const warnings = report.offBaseline.filter(
@@ -2029,9 +1892,7 @@ end repeat`,
     await cuaRequest(endpoint, { method: "stop", capability }, { timeoutMs: 10_000 }).catch(
       () => undefined,
     );
-  } catch {
-    /* host already down */
-  }
+  } catch {}
   await shieldHost?.dispose().catch(() => undefined);
   escMonitor?.dispose();
 

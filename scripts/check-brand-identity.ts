@@ -50,7 +50,6 @@ interface ApprovedIdentityLine {
 }
 
 const approvedIdentityLines: readonly ApprovedIdentityLine[] = [
-  // Exact upstream/license provenance only; surrounding product copy still fails.
   {
     path: "docs/implementation/cloudflare-remote/UPSTREAM-COMPATIBILITY.md",
     markdownSection: "# Upstream managed-connection compatibility",
@@ -79,8 +78,6 @@ const approvedIdentityLines: readonly ApprovedIdentityLine[] = [
     line: `"A review of the Synara codebase found an analytics configuration that came from the original ${retiredFirstDisplayName.slice(0, 2)} Code codebase when Synara was created as a clone in March.",`,
   },
   {
-    // A real user's words, quoted verbatim on the homepage. The retired name
-    // here refers to someone else's product, not to Synara's own identity.
     path: "apps/marketing/src/data/testimonials.ts",
     line: `"I've been using @trySynara for a few hours now. I'm really impressed. I'd already tried ${retiredFirstDisplayName.slice(0, 2)} Chat, Orca, and Terax, but none of them managed to grab my attention quite like Synara did.",`,
   },
@@ -89,8 +86,6 @@ const approvedIdentityLines: readonly ApprovedIdentityLine[] = [
     `// (github.com/pingdotgg/${retiredFirstName}, MIT License, Copyright (c) ${retiredCompanyDisplayName} Inc.), checked against`,
     `// From ${retiredFirstName}, which cross-checked them against ccusage and agent-cost-dashboard.`,
   ].map((line) => ({ path: "apps/server/src/antigravityConversationUsage.ts", line })),
-  // Preserve the recorded license provenance; these are exact attribution
-  // lines, not permission to reintroduce retired product names in these docs.
   {
     path: "docs/computer-use-cua/extraction-plan.md",
     markdownSection: "## Upstream license and PR-back feasibility",
@@ -116,10 +111,7 @@ const approvedIdentityLines: readonly ApprovedIdentityLine[] = [
   })),
 ];
 
-// These are existing macOS TCC fixture identities, including identities in
-// recorded evidence. Renaming them would change permission ownership or falsify
-// the evidence. Only the complete reviewed ID is allowed at each exact path;
-// the rest of every line still goes through the ordinary branding checks.
+// Existing macOS TCC fixture identities (including recorded evidence); renaming them would change permission ownership or falsify evidence.
 const approvedFixtureBundleIdentityPatterns = new Map<string, RegExp>(
   [
     {
@@ -202,9 +194,6 @@ const approvedFixtureBundleIdentityPatterns = new Map<string, RegExp>(
   ),
 );
 
-// Raster images cannot be searched for embedded text. Keep the user-facing
-// screenshots behind reviewed digests so changing either one requires another
-// explicit visual identity audit instead of silently bypassing this guard.
 const approvedVisualAssetDigests = new Map<string, string>([
   [
     "apps/marketing/public/screenshot.jpeg",

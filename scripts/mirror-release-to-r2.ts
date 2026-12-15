@@ -175,10 +175,6 @@ export function compareReleaseTagsDesc(a: string, b: string): number {
   return b.localeCompare(a);
 }
 
-/**
- * Selects keys under `releases/<tag>/...` that belong to releases beyond the
- * retention budget. Always keeps `currentTag` and never deletes `releases/latest.json`.
- */
 export function selectKeysToPrune(
   objects: ReadonlyArray<ListedR2Object>,
   currentTag: string,

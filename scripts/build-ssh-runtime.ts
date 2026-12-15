@@ -25,10 +25,7 @@ import {
   sshRuntimeAssetName,
 } from "@synara/shared/sshRuntime";
 
-// Debian 11 ships glibc 2.31, so node-pty compiled there loads on Ubuntu 20.04+, Debian 11+,
-// RHEL 9 and current Fedora/Arch. The image only compiles: its own Node is never shipped,
-// because the bullseye tags stopped receiving Node updates when Debian 11 reached end of life.
-// Native addons need only the same Node major (ABI), which the image tag pins.
+// Debian 11 (glibc 2.31) keeps node-pty loadable on Ubuntu 20.04+, Debian 11+, RHEL 9; only the Node major (ABI) matters.
 const BUILD_IMAGE_DISTRO = "bullseye";
 const NODE_DIST = "https://nodejs.org/dist";
 
@@ -194,7 +191,6 @@ if (import.meta.main) {
     version: values.version,
     arch,
     platform,
-    // The runner's Node comes from package.json via setup-node, so releases track its patches.
     nodeVersion: process.versions.node,
     outDir: values.out!,
   });

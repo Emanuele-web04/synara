@@ -24,7 +24,6 @@ export function parseVariant(spec) {
   return variant;
 }
 
-// Round r starts at variant r mod n, so every variant takes every position equally often.
 export function rotation(variants, round) {
   const start = round % variants.length;
   return [...variants.slice(start), ...variants.slice(0, start)];
@@ -42,15 +41,9 @@ export function assertPortFree(port) {
 
 export const NETWORK_PROFILES = {
   none: null,
-  // R6 remote-host case: 40 ms round trip, 20 Mbit/s down, 10 Mbit/s up.
   slow: { offline: false, latency: 40, downloadThroughput: 20e6 / 8, uploadThroughput: 10e6 / 8 },
 };
 
-// Data directory layout (seed.mjs creates it): template/ is the seeded SYNARA_HOME,
-// workspaces/ the project folders it points at. Each sample restores template/ into
-// home-active/ and starts the variant's own server on it. fake-home/ is HOME for the
-// server, with provider config and secure-store roots inside it, so no provider can
-// find the operator's credentials (no usage fetches, no model calls).
 export async function startServer({ variant, data, port, homeKind = "seeded" }) {
   const home = path.join(data, "home-active");
   const fakeHome = path.join(data, "fake-home");
@@ -116,16 +109,13 @@ export async function startServer({ variant, data, port, homeKind = "seeded" }) 
         await res.arrayBuffer();
         readyMs = performance.now() - startedAt;
       }
-    } catch {
-      // not listening yet
-    }
+    } catch {}
     if (readyMs === null) await sleep(10);
   }
   if (readyMs === null) {
     await stop();
     throw new Error(`${variant.name}: server did not start on ${port}`);
   }
-  // Let server start-up work settle so it does not compete with the page load.
   await sleep(1500);
   return { readyMs, stop, url: `http://127.0.0.1:${port}/` };
 }

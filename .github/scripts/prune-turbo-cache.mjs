@@ -1,9 +1,3 @@
-// Keep only the Turbo cache entries of the run that just finished. Main saves a
-// Turbo archive per commit after restoring the previous one, so without this
-// every build since the last lockfile change stayed in the archive (55 MB per
-// build, 218 MB after four commits). Pull requests can only hit the entries of
-// main's newest build, so nothing they could use is removed.
-// See .github/CI.md, "December 11 cache audit".
 import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -43,7 +37,6 @@ export function pruneTurboCache(root) {
       result.removedBytes += bytes;
     }
   }
-  // The summary describes this run only; it never belongs in the archive.
   rmSync(runs, { recursive: true, force: true });
   return result;
 }

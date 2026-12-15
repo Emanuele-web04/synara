@@ -1,4 +1,3 @@
-/** Read-only macOS sampler. Run alongside the sequential packaged workload. */
 import { open, realpath, stat } from "node:fs/promises";
 import { basename, isAbsolute, join, relative, sep } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
@@ -247,8 +246,7 @@ async function main(): Promise<void> {
 }
 
 void main().catch((error: unknown) => {
-  // Argument-parser/system errors may embed arbitrary argument values. Keep
-  // only our own fixed messages; never print the raw discovery command/output.
+  // Argument-parser and system errors may embed argument values, so print only our own fixed messages.
   console.error(
     error instanceof Error && !("code" in error)
       ? error.message

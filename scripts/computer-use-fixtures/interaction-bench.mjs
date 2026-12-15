@@ -143,7 +143,6 @@ if (prepare) {
     assert.equal(pids().length, 0, "Fixture did not stop.");
   } else if (command === "start") {
     assert.equal(pids().length, 0, "Stop the previous fixture before setting up a new task.");
-    // Fixture setup never drives a control. Behind the lock it enables refusal trials.
     execute("/usr/bin/open", ["-g", "-a", bundle]);
     for (let n = 0; n < 100 && !pids().length; n++) await delay(50);
   }

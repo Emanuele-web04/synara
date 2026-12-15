@@ -1,6 +1,3 @@
-// The release splits one artifact build into a --prepare-only run and a
-// packaging run that continues from its stage. Every way the handoff can go
-// wrong must stop before anything is staged or packaged.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";

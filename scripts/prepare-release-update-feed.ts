@@ -15,8 +15,7 @@ if (channelIndex !== -1 && (channelOverride === undefined || channelOverride.sta
   throw new Error("Missing value for --channel.");
 }
 if (channelOverride !== undefined) {
-  // Without this, `--channel release-assets` silently swallows the positional
-  // and emits release-assets-mac.yml etc. instead of failing.
+  // Without this check, `--channel release-assets` silently swallows the positional and emits release-assets-mac.yml.
   const knownChannels = new Set([policyConfig.channel, "remote"]);
   if (!knownChannels.has(channelOverride)) {
     throw new Error(

@@ -1,15 +1,3 @@
-// Long threads whose SHAPE mirrors real long agent threads: message and activity counts
-// and payload byte sizes follow aggregate statistics of real data homes, while every word
-// of content is synthetic. Used by seed-home.ts (shape `realisticThreads`, or
-// `BENCH_SEED_MODE=append-realistic` to add them to an already seeded home).
-//
-// Unlike the generic seeded threads, assistant messages carry a turn id (they are written
-// through thread.message.assistant.delta/complete, as a live turn writes them), tool
-// payloads range from 0.2 to ~16 KB, and roughly one context-window.updated follows each
-// tool call. That is what makes finished turns collapse and the detail snapshot heavy.
-//
-// The generator is deterministic and isolated from seed-home.ts's own random sequence,
-// so adding these threads never changes the generic threads.
 import {
   CommandId,
   DEFAULT_PROVIDER_INTERACTION_MODE,
@@ -82,7 +70,6 @@ function textOfLength(target: number, lines: ReadonlyArray<string>): string {
   return out.join("\n");
 }
 
-/** Long-tailed sizes: most payloads are below the average, a few approach the stored cap. */
 function sizeAround(avg: number, max = 15_500): number {
   const r = random();
   const value =
@@ -417,7 +404,6 @@ export async function seedRealisticThreads(
       title: "Bench real-shape agent mid",
       ops: buildAgentThread("agent-mid", 12, [10, 40], baseTime + 3_600_000),
     },
-    // Prose and code heavy, no tools: 150 exchanges of long markdown answers.
     {
       key: "prose",
       title: "Bench real-shape prose",

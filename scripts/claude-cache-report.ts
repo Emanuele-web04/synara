@@ -84,7 +84,6 @@ function summarize(requests: readonly Request[]) {
   return { requests: requests.length, tokens, missingCounters };
 }
 
-/** Reads metadata only; never retains or exports transcript text or tool payloads. */
 export async function analyzeClaudeCache(lines: Iterable<string> | AsyncIterable<string>) {
   const requests = new Map<string, Request>();
   const streams = new Map<string, { id: number; comparable: boolean; prompts: Prompt[] }>();
@@ -181,7 +180,6 @@ export async function analyzeClaudeCache(lines: Iterable<string> | AsyncIterable
       };
       requests.set(key, request);
     }
-    // Mirrored blocks can reveal child ownership after the first appearance.
     if (scope === "subagent" || request.scope === "unknown") {
       request.scope = scope;
       request.stream = stream.id;

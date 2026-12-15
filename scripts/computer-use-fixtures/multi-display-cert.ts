@@ -1,39 +1,3 @@
-/**
- * multi-display-cert: second-display certification harness for Computer use.
- *
- * Runs the display matrix described in docs/computer-use-cua/multi-display-cert.md
- * against the real backend path (CuaComputerBackend over a CuaDriverHost socket)
- * on a Mac with two or more displays. On a single-display machine it refuses
- * gracefully — prints exactly what the matrix needs and exits 3 — so the script
- * is safe to ship and run anywhere.
- *
- * Usage:
- *   bun scripts/computer-use-fixtures/multi-display-cert.ts \
- *       [--driver <cua-driver path>] \
- *       [--endpoint <host.sock> --capability <token>] \
- *       [--targets fixture|textedit] [--interactive] \
- *       [--report <path>] [--keep-targets] \
- *       [--display-ctl <path>] [--focus-probe <path>|--no-focus-probe]
- *
- * Exit codes: 0 every applicable rung passed; 1 harness/environment error;
- * 2 one or more rungs failed or the environment refused; 3 refused — the
- * machine does not have the displays this certification measures.
- *
- * Driver host: either attach to an already-trusted external host
- * (--endpoint/--capability, or SYNARA_CUA_CERT_ENDPOINT /
- * SYNARA_CUA_CERT_CAPABILITY — the same pattern the canary uses), or pass
- * --driver and this script spawns CuaDriverHost itself. Run it from a terminal
- * whose process ancestry already holds the TCC grants (the external trusted
- * host pattern in belief-canary-runbook.md); the spawned driver inherits that
- * trust, which is the point of the exercise.
- *
- * Targets: `fixture` builds and spawns scripts/computer-use-fixtures/
- * NativeFixture.swift — one process per display, each contributing one window
- * with a counter button (click landing is independently observable in-process)
- * and a labelled text field (set_value read-back). `textedit` drives real
- * TextEdit instances instead: same placement and write path, weaker landing
- * evidence (no in-process counter), recorded honestly.
- */
 import {
   spawn,
   spawnSync,
@@ -273,8 +237,6 @@ function displayForBounds(
   return {
     index: best,
     share: bestArea / area,
-    // A meaningful second-display overlap makes bounds-inference ambiguous —
-    // recorded rather than hidden, since the WindowServer answer is authoritative.
     straddling: secondArea / area > 0.1,
   };
 }
@@ -329,8 +291,6 @@ async function spawnFixture(binary: string): Promise<FixtureProc> {
       proc.error = failure;
     }
   });
-  // The fixture reports both windows before `ready`; once ready is seen both
-  // states are already in the map (the wait covers event ordering anyway).
   const deadline = Date.now() + 15_000;
   while (!proc.ready || !proc.states.has("A") || !proc.states.has("B")) {
     if (proc.error) throw proc.error;
@@ -374,8 +334,6 @@ function quitFixture(proc: FixtureProc): Promise<void> {
 function buildFixture(binary: string): void {
   if (existsSync(binary)) return;
   const source = join(root, "scripts/computer-use-fixtures/NativeFixture.swift");
-  // Same toolchain spelling build-electron.mjs uses, with xcrun fallbacks so
-  // the operator's Mac only needs one of them present.
   const candidates = [
     "/Library/Developer/CommandLineTools/usr/bin/swiftc",
     spawnSync("xcrun", ["-f", "swiftc"], { encoding: "utf8" }).stdout?.trim() ?? "",
@@ -503,9 +461,7 @@ async function main(): Promise<number> {
     return exitCode;
   };
 
-  // Helpers and reports live under implementationDir; on a fresh cert machine
-  // nothing has created it yet, and clang/swiftc will not create the output
-  // directory for their -o path either.
+  // clang and swiftc will not create the output directory for their -o path, and a fresh cert machine has none.
   await mkdir(implementationDir, { recursive: true });
   ensureBinary(options.displayCtl, join(root, "scripts/computer-use-fixtures/display_ctl.m"), [
     "AppKit",
@@ -556,9 +512,6 @@ async function main(): Promise<number> {
     host = new CuaDriverHost({
       binaryPath: driver,
       capability,
-      // Describes the responsible process for permission reporting only; it
-      // cannot impersonate a bundle. The real TCC attribution is the spawning
-      // terminal's ancestry.
       bundleId: "com.synara.cua-display-cert",
       setup: async () => {
         throw new Error("the cert harness never requests permissions");
@@ -579,9 +532,7 @@ async function main(): Promise<number> {
     for (const pid of textEditPids) {
       try {
         process.kill(pid);
-      } catch {
-        /* already gone */
-      }
+      } catch {}
     }
     await backend.dispose().catch(() => undefined);
     await host?.dispose().catch(() => undefined);
@@ -607,9 +558,6 @@ async function main(): Promise<number> {
     if (!screenRecording)
       console.log("note: no Screen Recording grant — screenshot/pixel rungs will skip honestly.");
 
-    // The focus probe is a plain clang build like display-ctl; build it only
-    // when it is the default path (a custom --focus-probe location is the
-    // operator's to provide). --no-focus-probe skips this entirely.
     if (options.focusProbe === defaultFocusProbe && !existsSync(options.focusProbe))
       ensureBinary(options.focusProbe, join(root, "scripts/computer-use-fixtures/focus_probe.m"), [
         "AppKit",
@@ -643,8 +591,6 @@ async function main(): Promise<number> {
         });
       }
     } else {
-      // Snapshot existing TextEdit windows first so the operator's own
-      // documents are never adopted as cert targets.
       const existing = new Set(
         (await backend.listWindows()).filter((w) => w.appName === "TextEdit").map((w) => w.id),
       );
@@ -783,14 +729,9 @@ async function main(): Promise<number> {
         push(rung, "backend-observation", "failed", String(error));
       }
 
-      // (c) Scale cross-check — the window PNG's px/point ratio against both
-      // independent display-ctl readings of THIS display's backing factor.
       if (observation?.screenshot?.scale) {
         const scale = observation.screenshot.scale;
         const expected = display.backingScaleFactor ?? display.modeScale;
-        // No independent scale reading for this display means the rung is
-        // unmeasurable, not failed — record that honestly like every other
-        // unprovable comparison in this matrix.
         if (expected === null) {
           push(rung, "scale-match", "skipped", {
             reason: "display-ctl reported no scale for this display",
@@ -1046,10 +987,6 @@ async function main(): Promise<number> {
       protocolReadiness: displays.map((display) => ({
         index: display.index,
         uuid: display.uuid,
-        // The shield needs: the target frame in global points (list_windows
-        // bounds), the display rect it must cover (CGDisplayBounds), and the
-        // display's menu-bar state. All derivable today; the native
-        // excursion itself is unimplemented and unexercised.
         dataAvailable: true,
         bounds: display.bounds,
         main: display.main,
@@ -1070,8 +1007,6 @@ async function main(): Promise<number> {
       const goneUuids = before.displays
         .map((d) => d.uuid)
         .filter((uuid) => !during.displays.some((d) => d.uuid === uuid));
-      // The disconnected display's target should migrate or vanish; the
-      // driver must still answer for every surviving window.
       const survivors = await backend.listWindows();
       const migrated = targets.map((t) => {
         const row = survivors.find((w) => w.id === t.windowId);
@@ -1103,9 +1038,6 @@ async function main(): Promise<number> {
         console.log("  [passed] disconnect/reconnect — display UUID stable across replug");
       }
 
-      // Per-display Spaces: on a chosen secondary display the operator makes
-      // a second Space (fullscreen an app or swipe), which must flip the
-      // target's on_current_space while leaving semantic writes testable.
       const secondary = displays.find((d) => !d.main) ?? displays[1]!;
       const target = targets.find((t) => t.displayUuid === secondary.uuid);
       if (!target) {
@@ -1131,8 +1063,6 @@ async function main(): Promise<number> {
           return result;
         });
         const state = offSpace.structuredContent ?? {};
-        // Pointer input must refuse; an exact semantic write is measured
-        // either way — admission or refusal is the certification data.
         const offBounds = (state.window_bounds as ComputerRect | undefined) ?? undefined;
         let pointerRefusal: unknown = null;
         try {

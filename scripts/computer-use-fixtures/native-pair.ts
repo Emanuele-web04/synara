@@ -169,7 +169,6 @@ try {
         ...blindNativeTrace(trace, adapterElapsedMs),
         ...observedNativeToolCalls(trace, system),
       };
-      // Preserve completed arms if the other one cannot start.
       await save(join(dir, "judging.json"), packets[label]);
     } finally {
       runFixture("stop");

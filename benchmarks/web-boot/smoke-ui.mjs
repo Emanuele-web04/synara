@@ -1,10 +1,3 @@
-// Boots one production build on a copy of the seeded home and drives the boot path plus
-// lazy surfaces, to prove a chunking change still evaluates and resolves at runtime (a
-// chunk-import cycle or a missing chunk can build cleanly and fail here). No provider
-// session is started; the composer text is typed, never sent.
-//
-//   node benchmarks/web-boot/smoke-ui.mjs --data <dir> --variant name=<checkout>[@<dist>] \
-//     [--port 3932] [--screenshots <dir>]
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";

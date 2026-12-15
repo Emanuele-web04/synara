@@ -62,7 +62,6 @@ describe("decideRunArtifact with one producer (portable-build)", () => {
       kind: "wait",
     });
     expect(decideRunArtifact(first([], ok([])))).toMatchObject({ kind: "wait" });
-    // The producer succeeded but its upload is not listed yet.
     expect(
       decideRunArtifact(first([], ok([job("completed", "success", minute(3))]))),
     ).toMatchObject({ kind: "wait" });
@@ -143,7 +142,6 @@ describe("decideRunArtifact with one producer (portable-build)", () => {
           rerun([artifact(7, minute(3))], ok([job("completed", conclusion, minute(63))])),
         ),
       ).toMatchObject({ kind: "fail" });
-      // A carried-over producer that did not succeed cannot vouch for an old upload.
       expect(
         decideRunArtifact(
           rerun([artifact(7, minute(3))], ok([job("completed", conclusion, minute(4))])),
@@ -177,7 +175,6 @@ describe("decideRunArtifact with one producer (portable-build)", () => {
         ),
       ),
     ).toMatchObject({ kind: "use", artifactId: 7 });
-    // One old, one current: ambiguous, so fail closed instead of guessing.
     expect(
       decideRunArtifact(rerun(old, ok([job("completed", "success", minute(4)), job("queued")]))),
     ).toMatchObject({ kind: "fail", reason: expect.stringContaining("re-run all jobs") });
@@ -226,8 +223,6 @@ describe("decideRunArtifact with one producer (portable-build)", () => {
   });
 });
 
-// The macOS icon catalog has two producers: the Linux restore uploads it on an
-// exact hit (the compile is then skipped), the compile uploads it after a miss.
 const RESTORE = "Restore macOS icon";
 const COMPILE = "Compile macOS icon";
 const icon = (id: number, createdAt: number, expired = false): RunArtifact => ({
@@ -263,7 +258,6 @@ describe("decideRunArtifact with two producers (mac-icon-catalog)", () => {
       kind: "use",
       artifactId: 5,
     });
-    // A portable-build artifact never stands in for the catalog.
     expect(decideRunArtifact(iconFirst([artifact(7, minute(3))]))).toEqual({
       kind: "need-jobs",
     });
@@ -308,7 +302,6 @@ describe("decideRunArtifact with two producers (mac-icon-catalog)", () => {
           ),
         ),
       ).toMatchObject({ kind: "fail", reason: expect.stringContaining(RESTORE) });
-      // A miss whose compile failed or never got a runner.
       expect(
         decideRunArtifact(
           iconFirst(

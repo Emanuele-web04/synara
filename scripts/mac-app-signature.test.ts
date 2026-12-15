@@ -18,8 +18,6 @@ function withTemporaryMacApp(
     mkdirSync(join(appPath, "Contents", "MacOS"), { recursive: true });
     mkdirSync(join(appPath, "Contents", "Resources"));
     const executable = join(appPath, "Contents", "MacOS", "probe");
-    // This copied executable is never launched. A real signature on a tiny
-    // fixture exercises macOS validation without rebuilding/signing Synara.
     copyFileSync("/usr/bin/true", executable);
     chmodSync(executable, 0o755);
     writeFileSync(

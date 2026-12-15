@@ -7,9 +7,7 @@ export function createDesktopArtifactIdentity(input: {
   readonly platform: "mac" | "linux" | "win";
   readonly flavor: SynaraPackagedDesktopFlavor;
 }) {
-  // Stable's NSIS GUID deliberately survives public bundle ID changes. An
-  // experimental installer must not register itself as that same product;
-  // Remote has its own installer GUID.
+  // Stable's NSIS GUID survives bundle ID changes, so an experimental installer must not reuse it; Remote has its own.
   if (input.platform === "win" && !["production", "remote"].includes(input.flavor)) {
     throw new Error("Isolated desktop flavors are currently supported on macOS and Linux only.");
   }
@@ -21,9 +19,7 @@ export function createDesktopArtifactIdentity(input: {
       name: `synara-desktop${suffix}`,
       productName: identity.displayName,
       synaraDesktopFlavor: input.flavor,
-      // Electron takes the Wayland app_id and X11 WM_CLASS from desktopName. Pin it to the
-      // Linux executable/desktop-entry/StartupWMClass name instead of the slug Electron
-      // derives from productName, so GNOME can match the window to this flavor's entry.
+      // Electron takes Wayland app_id and X11 WM_CLASS from desktopName; pin it to the desktop-entry name so GNOME matches the window.
       ...(input.platform === "linux"
         ? { desktopName: `${identity.userDataDirectoryName}.desktop` }
         : {}),

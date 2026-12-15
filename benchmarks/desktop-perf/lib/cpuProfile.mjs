@@ -1,6 +1,3 @@
-// Summarizes a V8 CPU profile (DevTools `Profiler.stop`) by function, package and forced
-// layout reader. Frames of the production web bundle are resolved through its hidden
-// sourcemaps when the build was made with SYNARA_WEB_SOURCEMAP=hidden.
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { basename, join } from "node:path";
@@ -107,7 +104,6 @@ export function createProfileSummarizer(buildDir) {
       byBucket.set(bucket, (byBucket.get(bucket) ?? 0) + self);
     }
 
-    // Inclusive time per function, outermost occurrence only (recursion is not double counted).
     const nodeById = new Map(profile.nodes.map((node) => [node.id, node]));
     const totalByNode = new Map();
     const totalOf = (node) => {

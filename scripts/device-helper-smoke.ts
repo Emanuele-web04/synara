@@ -25,9 +25,7 @@ const execFileAsync = promisify(execFile);
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const helperDir = join(repoRoot, "apps/server/native/device-helper");
 
-/** Minimum frames the stream must deliver before the run is considered healthy. */
 const REQUIRED_FRAMES = 30;
-/** Preferred simulator device types, most modern first. */
 const PREFERRED_DEVICE_TYPES = ["iPhone 17 Pro", "iPhone 16 Pro", "iPhone 15 Pro", "iPhone"];
 
 let stepIndex = 0;
@@ -61,11 +59,6 @@ interface SimctlDevice {
   readonly runtime: string;
 }
 
-/**
- * The Xcode this run targets. `DEVELOPER_DIR` wins over the machine-wide
- * selection, matching how `xcrun` and the helper resolve it, so a sweep can
- * point successive runs at different toolchains without `sudo xcode-select`.
- */
 function resolveDeveloperDirectory(): string {
   const override = process.env.DEVELOPER_DIR?.trim();
   if (override) return override;
@@ -92,7 +85,6 @@ function listDevices(env: NodeJS.ProcessEnv): SimctlDevice[] {
   return devices;
 }
 
-/** Prefers an already-booted device so a developer's session is reused. */
 function chooseDevice(devices: SimctlDevice[]): { device: SimctlDevice; wasBooted: boolean } {
   const booted = devices.find((device) => device.state === "Booted");
   if (booted) {
@@ -268,11 +260,6 @@ async function main(): Promise<void> {
   const probeOnly = process.argv.includes("--probe-only");
 
   step("Checking Xcode");
-  // DEVELOPER_DIR is how the whole toolchain is redirected: xcode-select,
-  // xcodebuild, xcrun and the helper itself all honour it, so pointing it at
-  // another Xcode.app is enough to build and probe against that toolchain
-  // without touching the machine-wide selection. This is what lets the sweep
-  // and the CI matrix cover several Xcodes in one run.
   const developerDir = resolveDeveloperDirectory();
   if (!developerDir.endsWith("/Contents/Developer")) {
     fail(
@@ -280,16 +267,12 @@ async function main(): Promise<void> {
         "run 'sudo xcode-select -s /Applications/Xcode.app' or set DEVELOPER_DIR",
     );
   }
-  // Every toolchain invocation from here inherits the same override, so the
-  // build, the probe and the simulator all agree on which Xcode is in play.
   const toolchainEnv = { ...process.env, DEVELOPER_DIR: developerDir };
   const xcodeVersion = execFileSync("xcodebuild", ["-version"], {
     encoding: "utf8",
     env: toolchainEnv,
   }).trim();
-  // Same key the server derives: toolchain plus a digest of the helper sources.
-  // Deriving it from the toolchain alone here would build into a directory the
-  // server never reads, so a passing smoke run would prove nothing about it.
+  // Same key the server derives (toolchain plus helper source digest); otherwise the smoke build lands where the server never reads.
   const sourceRevision = await readDeviceHelperSourceRevision(helperDir, {
     listSources: (dir) => readdir(dir),
     readFile: (file) => readFile(file, "utf8"),
@@ -324,10 +307,7 @@ async function main(): Promise<void> {
   info(`${helperPath} (${Date.now() - buildStarted}ms)`);
 
   step("Preflighting the helper");
-  // A probe that finds a missing symbol exits non-zero, and its JSON body names
-  // which capability broke — exactly the signal this check exists to surface.
-  // Reading stdout off the thrown error keeps that detail instead of letting it
-  // die inside a child_process stack trace.
+  // A failed probe exits non-zero with its JSON on stdout; read it off the thrown error to keep the broken-capability detail.
   let probeRaw: string;
   try {
     probeRaw = execFileSync(helperPath, ["--probe"], {
@@ -339,8 +319,6 @@ async function main(): Promise<void> {
     if (!stdout) fail("helper preflight produced no output", error);
     probeRaw = stdout;
   }
-  // Written before the assertion so a failing probe is still uploaded as the
-  // CI artifact; that JSON is the whole diagnostic for a broken toolchain.
   const probeJsonPath = process.env.DEVICE_HELPER_PROBE_JSON;
   if (probeJsonPath) {
     writeFileSync(probeJsonPath, `${probeRaw}\n`);
@@ -354,9 +332,6 @@ async function main(): Promise<void> {
     toolchain?: { xcodeVersion?: string; xcodeBuild?: string; macOS?: string };
   };
 
-  // Every capability is printed, passing or not: a green run is the record of
-  // which symbols still resolve on this toolchain, which is what makes the next
-  // Xcode's regression obvious by comparison.
   const capabilities = Object.entries(probe.capabilities ?? {});
   if (capabilities.length === 0) {
     info("helper reported no per-capability detail (older helper)");
@@ -371,9 +346,6 @@ async function main(): Promise<void> {
     info(`toolchain: Xcode ${xcodeVersion ?? "?"} (${xcodeBuild ?? "?"}), macOS ${macOS ?? "?"}`);
   }
 
-  // The smoke run is strict where the app is forgiving: the app degrades around
-  // a broken capability, but a release check that tolerated one would let the
-  // regression ship.
   const broken = capabilities.filter(([, status]) => status !== "ok").map(([name]) => name);
   if (broken.length > 0) {
     fail(`helper capabilities unavailable: ${broken.join(", ")}`);
@@ -383,10 +355,6 @@ async function main(): Promise<void> {
   }
   info(`CoreSimulator reachable, ${probe.deviceCount} devices`);
 
-  // Compile + probe is the symbol tripwire: it catches a private API that moved
-  // under a new Xcode, which is the failure this whole matrix exists to find,
-  // and it needs no simulator runtime. CI runs this first and on every runner;
-  // the booted-simulator run below is the expensive part.
   if (probeOnly) {
     console.log("\n[device-smoke] PASS (probe only; no simulator was booted)");
     return;
@@ -419,9 +387,6 @@ async function main(): Promise<void> {
     }
 
     step("Starting the helper");
-    // Through the same wrapper the server uses: a smoke run that spawned the
-    // helper directly would exercise none of the confinement it is meant to
-    // validate, and the sandbox is exactly the thing that fails as a hang.
     const launch = await sandboxedHelperCommand([helperPath], {
       binaryPath: helperPath,
       helperSourceDir: helperDir,
@@ -457,8 +422,7 @@ async function main(): Promise<void> {
     const stream = await client.call("stream.start", { socketPath });
     info(`codec=${stream["codec"]} ${stream["pixelWidth"]}x${stream["pixelHeight"]}`);
 
-    // The display only posts damage callbacks when something changes, so the
-    // stream is driven with swipes rather than waiting on an idle home screen.
+    // The display only posts damage callbacks when something changes, so drive the stream with swipes instead of waiting on an idle screen.
     const deadline = Date.now() + 60_000;
     while (collector.frames.length < REQUIRED_FRAMES && Date.now() < deadline) {
       await client.call("swipe", {
@@ -504,8 +468,7 @@ async function main(): Promise<void> {
     }
     const sps = codecConfigs.find((frame) => naluTypes(frame.payload).includes(7));
     assert(Boolean(sps), "no codec-config message carried an SPS NAL unit");
-    // A keyframe usually leads with SEI, so every NAL unit is scanned rather
-    // than only the first.
+    // A keyframe usually leads with SEI, so scan every NAL unit rather than only the first.
     const idr = keyframes.find((frame) => naluTypes(frame.payload).includes(5));
     assert(Boolean(idr), "no keyframe carried an IDR NAL unit");
     info("NAL structure verified (Annex B start codes, SPS present, IDR present)");
@@ -555,7 +518,6 @@ async function main(): Promise<void> {
     for (const path of cleanupPaths) {
       rmSync(path, { recursive: true, force: true });
     }
-    // Only shut down what this script started; a developer's own simulator stays up.
     if (bootedByUs) {
       console.log("[device-smoke] shutting down the simulator this run booted");
       try {

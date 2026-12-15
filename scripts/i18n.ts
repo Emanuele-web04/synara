@@ -22,7 +22,6 @@ export interface SourceInspection {
   literals: LocalizationDiagnostic[];
 }
 
-// These are product/protocol identifiers, not untranslated application copy.
 export const PROTECTED_TOKENS = [
   "Synara",
   "Codex",
@@ -178,7 +177,6 @@ function protectedTokens(value: string): string[] {
   ];
 }
 
-/** Catalog parity is exact; the English catalog owns message identities, not UI source text. */
 export function validateCatalogs(
   catalogs: Catalogs,
   locales: readonly string[],
@@ -406,8 +404,6 @@ function isKnownUiMetadataValue(node: ts.Node): boolean {
   return false;
 }
 
-// These helpers return display copy. Adjacent serialization/parsing helpers still
-// own user content and protocol strings, so do not scan every string in the file.
 const UI_PRESENTATION_HELPERS: Readonly<Record<string, readonly string[]>> = {
   "apps/web/src/lib/composerPastedText.ts": ["formatPastedTextCountLabel", "pastedTextTitle"],
   "apps/web/src/components/chat/ComposerSlashStatusDialog.tsx": [
@@ -422,8 +418,7 @@ const UI_PRESENTATION_HELPERS: Readonly<Record<string, readonly string[]>> = {
 };
 
 function isKnownUiPresentationValue(node: ts.Node, file: string): boolean {
-  // This default also becomes persisted draft titles and parsed prompt metadata.
-  // Display consumers supply their own translated fallback; never translate data.
+  // This default becomes persisted draft titles and parsed prompt metadata, so display consumers supply their own translated fallback.
   if (
     file === "apps/web/src/lib/composerPastedText.ts" &&
     stringValue(node) === "Pasted text" &&
@@ -461,7 +456,6 @@ function isKnownUiPresentationValue(node: ts.Node, file: string): boolean {
         parent.expression.text === "renderListSectionHeader"
       )
         return parent.arguments[0] === child;
-      // The first argument is clipboard data; only the second is a displayed title.
       return (
         file === "apps/web/src/components/settings/ExternalMcpSettingsPanel.tsx" &&
         ts.isIdentifier(parent.expression) &&
@@ -496,7 +490,6 @@ function implicitPlatformFormatter(node: ts.CallExpression): string | undefined 
     : undefined;
 }
 
-/** AST-based and deliberately conservative: report literal UI copy without translating data. */
 export function inspectUiSource(
   file: string,
   contents: string,
@@ -582,11 +575,8 @@ export function inspectUiSource(
     ) {
       if (!ts.isVariableDeclaration(ancestor) || !ts.isIdentifier(ancestor.name)) continue;
       let translatedKey: string | undefined;
-      // Project colors export legacy English aliases beside a complete key dictionary.
       if (ancestor.name.text === "PROJECT_COLOR_LABELS")
         translatedKey = dictionaries.get("PROJECT_COLOR_LABEL_KEYS")?.get(name);
-      // Device actions retain source labels for metadata consumers; require their keyed
-      // dictionary AND an actual translator call using that dictionary in this module.
       if (
         ancestor.name.text === "DEVICE_RAIL_GROUPS" &&
         name === "label" &&

@@ -1,7 +1,3 @@
-// Live regression runner: real native transport, owned two-window Chromium
-// target, independent DOM and passive focus evidence. An owned AppKit sentinel
-// is optional; normal runs leave the user's foreground application alone.
-// Does not unlock macOS or send input to any non-fixture window.
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
 import { createConnection } from "node:net";
@@ -250,8 +246,6 @@ try {
   report.targetPid = ready.pid;
   ownedTarget = ready.pid;
   assert.equal(target.pid, ready.pid);
-  // Passive setup never calls BrowserWindow.focus or activates an application.
-  // An explicitly requested sentinel replaces the passive user-focus baseline.
   if (ownedSentinel) {
     await targetCommand("controlled-focus-a");
     sentinel = launch(sentinelPath, []);

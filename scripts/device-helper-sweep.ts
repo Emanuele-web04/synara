@@ -10,7 +10,6 @@ const smokeScript = join(repoRoot, "scripts/device-helper-smoke.ts");
 
 interface Toolchain {
   readonly developerDir: string;
-  /** `26.2-17C52`, or the developer dir when the version cannot be read. */
   readonly label: string;
 }
 
@@ -26,14 +25,6 @@ function log(message: string): void {
   console.log(`[device-sweep] ${message}`);
 }
 
-/**
- * Every Xcode this machine can build against.
- *
- * `/Applications/Xcode*.app` is the conventional install location and covers
- * the common case of several versions side by side. `xcodes installed` is
- * consulted when present because it is the usual way people keep more than one
- * Xcode around, and it can report installs outside /Applications.
- */
 function discoverToolchains(): Toolchain[] {
   const developerDirs = new Set<string>();
 
@@ -54,10 +45,7 @@ function discoverToolchains(): Toolchain[] {
       const developerDir = join(match[1]!, "Contents/Developer");
       if (existsSync(developerDir)) developerDirs.add(developerDir);
     }
-  } catch {
-    // No xcodes CLI, or it failed: the /Applications scan already covers the
-    // standard layout, so this is not worth reporting as an error.
-  }
+  } catch {}
 
   return [...developerDirs].sort().map((developerDir) => ({
     developerDir,
@@ -85,8 +73,6 @@ function runSmoke(toolchain: Toolchain, probeOnly: boolean): SweepResult {
     cwd: repoRoot,
     encoding: "utf8",
     env: { ...process.env, DEVELOPER_DIR: toolchain.developerDir },
-    // Inherited so a long full run shows progress instead of going silent; the
-    // per-toolchain verdict comes from the exit status rather than the output.
     stdio: ["ignore", "inherit", "inherit"],
     timeout: probeOnly ? 10 * 60_000 : 30 * 60_000,
   });

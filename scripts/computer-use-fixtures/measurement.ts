@@ -1,6 +1,3 @@
-/** Bounded, read-only measurement through Synara's existing diagnostic tools.
- * No live SQLite access and no transcript or tool-argument payloads in reports.
- */
 import { isToolLifecycleItemType } from "@synara/contracts";
 
 export type DiagnosticToolCaller = (
@@ -22,7 +19,6 @@ export interface ComputerRunScope {
   turnId: string;
   runStartedAt: string;
   maxPages?: number;
-  /** Optional already-read mutation audit; never a source for total calls. */
   auditEntries?: readonly unknown[];
 }
 
@@ -37,8 +33,7 @@ function measurementRow(row: Row, runtime: boolean): Row {
   if (!runtime) return { ...base, occurredAt: row.occurredAt };
   const payload = runtimePayload(row);
   const envelope = record(payload.data);
-  // Codex keeps the native item under data.item; other adapters project its
-  // tool fields directly onto data. Both retain canonical itemId on the row.
+  // Codex keeps the native item under data.item; other adapters project tool fields directly onto data.
   const data = record(envelope.item ?? envelope);
   const totals = record(record(payload.usage).cumulativeUsage);
   return {
@@ -101,8 +96,6 @@ async function collectPages(
     }
     firstCoverage ??= coverage;
     for (const raw of page.events) {
-      // Drop content, screenshots, raw provider metadata and arguments before
-      // retaining a page; the collector only needs identities and counters.
       const row = measurementRow(record(raw), runtime);
       if (
         !integer(row.sequence) ||
@@ -177,9 +170,6 @@ function collectCalls(rows: Row[], issues: string[]): MeasuredCall[] {
       if (explicitName) issues.push("tool-call-unsupported-item-type");
       continue;
     }
-    // Native commands, searches and file changes often carry no tool name.
-    // Count their canonical identities without retaining command/query text.
-    // MCP/dynamic calls require a name to distinguish Computer from other tools.
     const needsName = itemType === "mcp_tool_call" || itemType === "dynamic_tool_call";
     const name = needsName ? explicitName : itemType;
     const itemId = text(row.itemId);
@@ -204,8 +194,6 @@ function collectCalls(rows: Row[], issues: string[]): MeasuredCall[] {
   return [...calls.values()];
 }
 
-/** Session totals are explicit in this contract. Latest-request counters are
- * deliberately not summed or treated as totals when a provider omits it. */
 function cumulativeUsage(row: Row): Row | undefined {
   const usage = record(runtimePayload(row).usage);
   const totals = record(usage.cumulativeUsage);
@@ -239,8 +227,6 @@ function measureUsage(rows: Row[], firstStartSequence: number, issues: string[])
     ]) {
       if (!integer(next[key])) continue;
       if (integer(previous[key]) && next[key] < previous[key]) issues.push("usage-counter-reset");
-      // Retain an optional counter across a snapshot that omits it, so a
-      // later decrease cannot disappear behind an unknown intermediate value.
       previous[key] = next[key];
     }
   }
@@ -312,9 +298,6 @@ function summarizeAudit(scope: ComputerRunScope, calls: MeasuredCall[]) {
   };
 }
 
-/** Verify the actual diagnostic route before dispatching a paid turn. Runtime
- * retention is always on; optional NDJSON logging is not required or enabled.
- * Empty runtime coverage is expected only here, on a newly created idle thread. */
 export async function prepareComputerRunDiagnostics(
   call: DiagnosticToolCaller,
   scope: Pick<ComputerRunScope, "threadId" | "runStartedAt">,
@@ -388,8 +371,6 @@ export async function collectComputerRun(call: DiagnosticToolCaller, scope: Comp
     },
     maxPages,
   );
-  // Fetch the whole fresh thread, including pre-turn cumulative usage. Runtime
-  // usage events may legitimately omit turnId; never drop their baseline.
   const runtime = await collectPages(
     call,
     "synara_read_thread_runtime_events",
@@ -483,8 +464,6 @@ export async function collectComputerRun(call: DiagnosticToolCaller, scope: Comp
       journalPages: journal.pages,
       runtimePages: runtime.pages,
     },
-    // The audit is a mutation-only source with no call IDs. Do not turn its
-    // length into a tool count or infer focus/Escape proof from missing rows.
     acceptance: {
       taskOutcome: "unverified",
       focus: "unverified",

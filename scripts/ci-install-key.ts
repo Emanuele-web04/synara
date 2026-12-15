@@ -1,5 +1,3 @@
-// Fingerprint exact node_modules archives before installing workspace dependencies.
-
 import { createHash } from "node:crypto";
 import { globSync, readFileSync } from "node:fs";
 import { join } from "node:path";

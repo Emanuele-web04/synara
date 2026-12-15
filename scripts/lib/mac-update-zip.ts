@@ -125,8 +125,7 @@ export function updateMacUpdateManifestZipEntry(
       return [`    size: ${metadata.size}`];
     }
 
-    // Drop the repacked zip's stale blockMapSize: finalize removes the matching
-    // .zip.blockmap after repack, so the manifest must not keep advertising it.
+    // Drop the stale blockMapSize: finalize removes the .zip.blockmap after repack, so the manifest must not advertise it.
     if (inTargetFile && line.match(/^    blockMapSize:\s*\d+$/)) {
       return [];
     }

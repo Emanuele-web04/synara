@@ -49,9 +49,7 @@ const artifactId = await waitForRunArtifact({
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   log: console.log,
 });
-// GitHub's artifact listing is eventually consistent: a download issued in the
-// second after the first sighting once listed the run without this artifact and
-// failed its leg. The ID is handed on only once a later listing still shows it.
+// GitHub's artifact listing is eventually consistent; hand on the ID only once a later listing still shows it.
 for (let attempt = 1; ; attempt += 1) {
   await new Promise((resolve) => setTimeout(resolve, 3_000));
   const listed = await api.listArtifacts();
