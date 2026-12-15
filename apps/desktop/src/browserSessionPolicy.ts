@@ -188,10 +188,7 @@ export class BrowserSessionPolicy {
       }
       partitionSession.webRequest.onHeadersReceived(null);
       partitionSession.protocol.unhandle(LOCAL_HTML_PREVIEW_SCHEME);
-    } catch {
-      // Electron may already be tearing the session down during app quit.
-      // The manager reference is cleared above, so no retained callback remains here.
-    }
+    } catch {}
   }
 
   applyUserAgent(webContents: Pick<WebContents, "setUserAgent">): void {
@@ -223,7 +220,6 @@ export class BrowserSessionPolicy {
       title: "Sign in",
       ...(parent ? { parent } : {}),
       webPreferences: {
-        // Apply before Electron creates the child that the browser manager adopts.
         focusOnNavigation: false,
         partition: BROWSER_SESSION_PARTITION,
         contextIsolation: true,

@@ -1,4 +1,3 @@
-// Exercises a fresh desktop launch and supervised backend recovery without user data.
 import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -48,8 +47,6 @@ child.stderr.on("data", (chunk) => {
 const timeout = setTimeout(() => {
   recoveryFailure = "Backend recovery did not finish before the smoke deadline";
   child.kill();
-  // This fresh, empty profile never starts a provider turn or desktop input.
-  // A modal startup error must not leave the unattended smoke run hanging.
   forceExit = setTimeout(() => child.kill("SIGKILL"), 5_000);
 }, 45_000);
 

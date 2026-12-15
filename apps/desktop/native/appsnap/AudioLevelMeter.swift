@@ -3,23 +3,15 @@ import CoreAudio
 import Darwin
 import Foundation
 
-/// How often the parent hears the current level. ~30 Hz is enough for the
-/// message trail's per-frame smoothing and keeps the NDJSON stream tiny.
 private let levelEmitInterval: DispatchTimeInterval = .milliseconds(33)
-/// Below these the sound counts as silence; dB-mapped levels start here. The
-/// microphone's floor sits higher so room noise does not move the trail.
 private let systemSilenceFloorDecibels: Float = -60
 private let microphoneSilenceFloorDecibels: Float = -50
 
-/// Where the `--audio-level` helper listens.
 enum AudioLevelSource: String {
-    /// Everything the Mac plays (videos, meetings), via a Core Audio process tap.
     case system
-    /// The default input device.
     case microphone
 }
 
-/// Running energy of one source's samples since the last report.
 final class AudioLevelAccumulator {
     private let silenceFloorDecibels: Float
     private let lock = NSLock()
@@ -42,7 +34,6 @@ final class AudioLevelAccumulator {
         lock.unlock()
     }
 
-    /// RMS since the last call mapped onto 0...1 (dB scale), then reset.
     func drainLevel() -> Float {
         lock.lock()
         let squares = sumOfSquares
@@ -56,12 +47,6 @@ final class AudioLevelAccumulator {
     }
 }
 
-/// Reports how loud the chosen sources are, never the audio itself.
-///
-/// Each reader only feeds sample energy into its accumulator; a timer turns
-/// that into one level in 0...1 per source and emits the loudest as
-/// `audio-level`. No buffer is copied, stored, or sent. Silence is reported
-/// once, then the stream goes quiet until sound returns.
 final class AudioLevelMeter {
     private let emitter: NDJSONEmitter
     private let sources: Set<AudioLevelSource>
@@ -129,12 +114,7 @@ final class AudioLevelMeter {
     }
 }
 
-/// The Mac's audio output, via a Core Audio process tap (macOS 14.2+).
-///
-/// The tap mixes everything the system plays into a private aggregate device
-/// whose IO proc feeds the accumulator. macOS asks for "System Audio Recording
-/// Only" access the first time a tap starts; without it the tap stays silent,
-/// so a denied grant reads as level 0.
+/// Core Audio process tap needs macOS 14.2+ and "System Audio Recording Only" access; a denied grant reads as level 0.
 final class SystemAudioLevelTap {
     let accumulator = AudioLevelAccumulator(silenceFloorDecibels: systemSilenceFloorDecibels)
     private let queue: DispatchQueue
@@ -202,7 +182,6 @@ final class SystemAudioLevelTap {
         let accumulator = accumulator
         try check(
             AudioDeviceCreateIOProcIDWithBlock(&ioProcID, aggregateDeviceID, queue) { _, input, _, _, _ in
-                // Taps deliver 32-bit float PCM.
                 for buffer in UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input)) {
                     guard let data = buffer.mData else { continue }
                     let count = Int(buffer.mDataByteSize) / MemoryLayout<Float>.size
@@ -225,11 +204,7 @@ final class SystemAudioLevelTap {
     }
 }
 
-/// The chosen input device (or the default one), via an AVAudioEngine input tap.
-///
-/// Microphone access belongs to the Synara app that spawned this helper, the
-/// same grant voice notes use. The first opt-in can request access; a denied
-/// grant is reported without prompting again.
+/// Microphone access belongs to the Synara app that spawned this helper, the same grant voice notes use.
 final class MicrophoneLevelReader {
     let accumulator = AudioLevelAccumulator(silenceFloorDecibels: microphoneSilenceFloorDecibels)
     private let engine = AVAudioEngine()
@@ -251,9 +226,7 @@ final class MicrophoneLevelReader {
                 allowed = result
                 granted.signal()
             }
-            // Consent can stay open indefinitely. Keep the main run loop
-            // servicing SIGTERM and the parent monitor while waiting, so
-            // switching the source off or quitting still releases this helper.
+            // Consent can stay open indefinitely, so keep the run loop servicing SIGTERM and the parent monitor while waiting.
             while granted.wait(timeout: .now()) != .success {
                 RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
             }
@@ -300,11 +273,7 @@ final class MicrophoneLevelReader {
         engine.stop()
     }
 
-    /// Reads one device straight from Core Audio. AVAudioEngine shares one
-    /// unit between input and output on macOS, so pointing its input at a
-    /// device other than the current output fails to start. A missing device
-    /// fails instead of falling back to the default input, which may be a
-    /// Bluetooth headset whose playback quality drops once its microphone opens.
+    /// AVAudioEngine shares one unit for input and output, so a non-output device fails to start; read the device from Core Audio directly.
     private func startDeviceReader(uid: String) throws {
         guard let device = audioInputDeviceID(uid: uid) else {
             throw AppSnapFailure(code: "microphone_unavailable", message: "The chosen microphone is not connected.")
@@ -312,7 +281,6 @@ final class MicrophoneLevelReader {
         let accumulator = accumulator
         var procID: AudioDeviceIOProcID?
         var status = AudioDeviceCreateIOProcIDWithBlock(&procID, device, queue) { _, input, _, _, _ in
-            // HAL IO procs deliver 32-bit float PCM.
             for buffer in UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input)) {
                 guard let data = buffer.mData else { continue }
                 let count = Int(buffer.mDataByteSize) / MemoryLayout<Float>.size
@@ -342,8 +310,6 @@ final class MicrophoneLevelReader {
     }
 }
 
-/// Every device that can record, for the microphone picker. Only names and
-/// identifiers are read; no device is opened.
 func listAudioInputDevices() -> [[String: Any]] {
     let defaultInput: AudioDeviceID? = readAudioProperty(
         AudioObjectID(kAudioObjectSystemObject),

@@ -29,7 +29,6 @@ export class HostUsageRelay {
     this.root = join(homeDir, "product-analytics");
   }
 
-  /** Restarts preserve the cutoff; a new opt-in begins a new consent generation. */
   enable(): void {
     const saved = this.read(HOST_USAGE_POLICY_FILE);
     this.policy =
@@ -44,14 +43,12 @@ export class HostUsageRelay {
     this.write(HOST_USAGE_POLICY_FILE, this.policy);
   }
 
-  /** Consent/identity reset invalidates both frozen snapshots and local delivery receipts. */
   clear(): void {
     this.policy = null;
     for (const name of [HOST_USAGE_POLICY_FILE, HOST_USAGE_RECEIPTS_FILE, HOST_USAGE_DIRECTORY])
       rmSync(join(this.root, name), { force: true, recursive: name === HOST_USAGE_DIRECTORY });
   }
 
-  /** Reconstruct a pending window with a day-scoped hash, never an account or installation key. */
   peek(installId: string): HostUsageWindow | null {
     const policy = this.policy;
     if (!policy) return null;
@@ -90,7 +87,6 @@ export class HostUsageRelay {
     return null;
   }
 
-  /** Persist the receipt before removing the spool, so retry/restart cannot change its window. */
   acknowledge(window: HostUsageWindow): void {
     const policy = this.policy;
     if (!policy) return;
@@ -134,9 +130,7 @@ export class HostUsageRelay {
     } finally {
       try {
         rmSync(staging, { force: true });
-      } catch {
-        /* best effort */
-      }
+      } catch {}
     }
   }
 }

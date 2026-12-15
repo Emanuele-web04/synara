@@ -85,7 +85,6 @@ class FakeWebContents extends EventEmitter {
 }
 
 describe("DesktopBrowserManager tab switching", () => {
-  // Unused queued views would otherwise leak into the next describe's tests.
   afterEach(() => webContentsViewConstructor.mockReset());
 
   function makeView(id: number, url = "") {
@@ -222,8 +221,6 @@ describe("DesktopBrowserManager tab switching", () => {
         await vi.advanceTimersByTimeAsync(10);
       }
 
-      // The oldest page has a live tool lease. The next oldest hidden page is
-      // evicted instead, leaving the shown page and eleven warm pages intact.
       expect(pages[0]!.contents.close).not.toHaveBeenCalled();
       expect(pages[1]!.contents.close).toHaveBeenCalledOnce();
       expect(pages.slice(2, 13).every((page) => page.contents.close.mock.calls.length === 0)).toBe(
@@ -545,8 +542,6 @@ describe("DesktopBrowserManager automation runtime boundary", () => {
       openPopup(source, child);
       if (delayed) release();
       if (nested) openPopup(child, grandchild);
-      // Downloads can begin before the deferred tab publication, or long
-      // after the original host observer has finished.
       if (delayed) await new Promise<void>((resolve) => setImmediate(resolve));
       const target = nested ? grandchild : child;
       const download = { preventDefault: vi.fn() };
@@ -567,8 +562,6 @@ describe("DesktopBrowserManager automation runtime boundary", () => {
       const manualDownload = { preventDefault: vi.fn() };
       willDownloadListener.current!(manualDownload, {}, target);
       expect(manualDownload.preventDefault).not.toHaveBeenCalled();
-      // A popup opened after genuine human input must not inherit a spent
-      // automation epoch either.
       if (!nested) {
         webContentsViewConstructor.mockReturnValueOnce({
           webContents: grandchild,
@@ -1237,8 +1230,6 @@ describe("DesktopBrowserManager automation runtime boundary", () => {
       guest,
     );
 
-    // Overlay occlusion used to send bounds:null; the adopted <webview> must
-    // stay the visible automation surface so resize/drag does not drop CDP.
     manager.setPanelBounds({ threadId: THREAD_ID, surface: "renderer", bounds: null });
     expect(manager.getVisibleAutomationRuntime({ threadId: THREAD_ID, tabId }).webContents).toBe(
       guest,
@@ -1393,8 +1384,6 @@ describe("DesktopBrowserManager automation runtime boundary", () => {
     });
     expect(manager.getAutomationHumanControlEpoch(THREAD_ID)).toBe(0);
 
-    // Mounting BrowserPanel hydrates the state already projected by the agent;
-    // it is not a physical/manual browser action.
     manager.open({ threadId: THREAD_ID });
     expect(manager.getAutomationHumanControlEpoch(THREAD_ID)).toBe(0);
 
@@ -1546,8 +1535,6 @@ describe("DesktopBrowserManager automation runtime boundary", () => {
     expect(manager.getAutomationHumanControlEpoch(THREAD_ID)).toBe(0);
     releasePointer();
 
-    // A different key and a click outside the coordinate tolerance remain
-    // unambiguously human, even while another expected input is pending.
     const releaseUnmatched = visible.expectAgentInput!({
       kind: "key",
       key: "x",
@@ -1751,8 +1738,6 @@ describe("DesktopBrowserManager automation runtime boundary", () => {
 
       expect(manager.getAutomationHumanControlEpoch(THREAD_ID)).toBe(0);
 
-      // The expected native signal is one-shot. A second otherwise identical
-      // click is genuine human input and must still interrupt automation.
       webContents.emit(
         "before-mouse-event",
         {},
@@ -1857,8 +1842,6 @@ describe("DesktopBrowserManager automation runtime boundary", () => {
         windowOpenEvents.push(event);
       },
     );
-    // CDP can acknowledge mouseReleased before Electron delivers its
-    // setWindowOpenHandler callback. The correlation lease must bridge that gap.
     releaseGesture();
 
     let windowOpenHandlerReturned = false;

@@ -1,9 +1,5 @@
 #!/usr/bin/env node
 
-// Builds the macOS window-material Node-API addon (native/window-material) that lets the
-// translucent shell set an adjustable desktop blur. Mirrors the AppSnap helper build:
-// cached by source fingerprint, ad-hoc signed for dev, re-signed by electron-builder.
-
 import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

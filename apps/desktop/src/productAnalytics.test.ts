@@ -321,8 +321,6 @@ it("sends a turn failure category and HTTP status only for turns that ended badl
     fetcher,
   });
   analytics.setEnabled(true);
-  // Unknown categories, out-of-range statuses, a status without a category, and a
-  // category on a successful turn never enter the queue.
   analytics.track({ event: "turn.completed", outcome: "failed", failure: "invented" } as never);
   analytics.track({
     event: "turn.completed",
@@ -757,7 +755,6 @@ it("rotates legacy account-linked identity and discards unsent legacy telemetry"
 
 it("keeps an unreadable recorded choice off instead of falling back to the default", () => {
   const homeDir = makeRoot();
-  // A directory in place of the consent file makes the read fail without ENOENT.
   mkdirSync(join(homeDir, "product-analytics", "consent.json"), { recursive: true });
   const analytics = createPrimaryAnalytics({
     homeDir,
@@ -966,7 +963,6 @@ it("prefers a durable replacement entry over valid stale cohort state after rest
     expect(entries.some((event) => event.cohortDay === "2026-07-09")).toBe(true),
   );
   replacement.dispose();
-  // Crash snapshot: the real replacement queue survived, but the previous state bytes remained.
   writeFileSync(cohortPath, priorState);
   expect(JSON.parse(readFileSync(cohortPath, "utf8")).day).toBe("2026-07-01");
   expect(

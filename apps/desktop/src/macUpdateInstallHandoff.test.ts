@@ -1,4 +1,3 @@
-// Verifies explicit native install ownership without invoking Electron or an OS installer.
 import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
 

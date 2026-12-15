@@ -3,23 +3,8 @@ import { createInterface, type Interface } from "node:readline";
 import { cuaComputerTaskKey, type CuaComputerTask } from "@synara/shared/cuaDriverProtocol";
 import { stopNativeHelper } from "./stopNativeHelper";
 
-/**
- * Masked activation shield host: owns the AppSnap `--shield` helper process
- * the way {@link ComputerFrameTap} owns its frame helper — lazily spawned on
- * the first engage, terminated on stop/dispose, and every live shield is
- * tracked so a task end or host teardown can drop it.
- *
- * The helper keeps the deeper guarantees: it watches its parent pid, stdin
- * EOF, a per-shield TTL, and Space/display notifications, and WindowServer
- * tears its windows down outright if the process dies. This class adds the
- * host-side half: command writes, engage confirmation, and attribution so
- * `end_task` and `stop` can release what a generation still has up.
- */
-
 export interface ComputerShieldEngagement {
-  /** Caller-minted id — survives a lost engage reply as the cleanup handle. */
   readonly shieldId: string;
-  /** Screen rect to cover, top-left-origin points (CGWindowList space). */
   readonly frame: {
     readonly x: number;
     readonly y: number;
@@ -28,19 +13,11 @@ export interface ComputerShieldEngagement {
   };
   readonly windowId: number;
   readonly pid: number;
-  /** Painted on the shield; already sanitized by the protocol parser. */
   readonly label?: string;
 }
 
 export interface ComputerShieldHost {
-  /**
-   * Present `request`'s shield and resolve once the helper confirms it is on
-   * screen. Rejects when the helper cannot engage — the caller treats that
-   * as `mask_unavailable` and refuses the activation rather than degrading
-   * to an unmasked excursion.
-   */
   engage(request: ComputerShieldEngagement, task?: CuaComputerTask): Promise<void>;
-  /** Idempotent; resolves after the command is written. */
   release(shieldId: string): Promise<void>;
   releaseAll(): Promise<number>;
   endTask(task: CuaComputerTask): Promise<void>;
@@ -59,7 +36,6 @@ interface ActiveHelper {
   exited: boolean;
 }
 
-/** An engage that never hears back is a wedged helper, not a slow one. */
 const SHIELD_ENGAGE_TIMEOUT_MS = 5_000;
 
 const log = (message: string) => console.info(`[desktop-cua] ${message}`);
@@ -113,8 +89,6 @@ export class ComputerShield implements ComputerShieldHost {
         timer,
       });
     });
-    // The pending entry exists before the write so a helper that answers
-    // within the same tick still finds it.
     if (!this.write(helper, line)) {
       const pending = this.pending.get(request.shieldId);
       if (pending) {
@@ -126,9 +100,6 @@ export class ComputerShield implements ComputerShieldHost {
     try {
       await confirmation;
     } catch (error) {
-      // The task may have ended mid-engage: nothing to clean — a confirmed
-      // shield would already be live, an unconfirmed one is the helper's
-      // TTL/EOF problem.
       if (taskKey !== undefined && this.endedTasks.has(taskKey)) {
         await this.release(request.shieldId).catch(() => undefined);
       }
@@ -138,8 +109,6 @@ export class ComputerShield implements ComputerShieldHost {
       taskKey,
       threadId: task?.threadId,
     });
-    // A shield confirmed after its task ended must not linger: release it
-    // now rather than waiting out the helper's TTL.
     if (taskKey !== undefined && this.endedTasks.has(taskKey)) {
       await this.release(request.shieldId).catch(() => undefined);
     }
@@ -168,8 +137,6 @@ export class ComputerShield implements ComputerShieldHost {
       if (task.turnId !== undefined && shield.taskKey !== cuaComputerTaskKey(task)) continue;
       releases.push(this.release(shieldId));
     }
-    // A shield still mid-engage when its task ends is released on
-    // confirmation by the endedTasks check in engage() above.
     await Promise.all(releases);
   }
 
@@ -261,9 +228,6 @@ export class ComputerShield implements ComputerShieldHost {
       exited: false,
     };
     child.on("error", (error) => this.helperDied(state, error));
-    // Helper exit is terminal for every shield it owned: WindowServer has
-    // already torn the windows down, so what remains is bookkeeping — fail
-    // the pending engages and drop the live set.
     child.once("exit", () => this.helperDied(state, undefined));
     child.once("close", () => state.lines.close());
     child.stderr?.resume();

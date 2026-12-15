@@ -229,8 +229,6 @@ describe("desktop AppSnap platform state", () => {
 
     const check = manager.refreshState();
     await flushPromises();
-    // A legacy request sends no --permission selectors: the helper's built-in
-    // default is already the AppSnap pair.
     expect(spawn).toHaveBeenNthCalledWith(
       1,
       process.execPath,
@@ -408,8 +406,6 @@ describe("AppSnap shortcut availability", () => {
       available: false,
       reason: "macOS or another app is already using this shortcut.",
     });
-    // Universal in-app chords never reach the registry probe: reserving them
-    // would hijack the action (Copy, Spotlight, …) in every foreground app.
     expect(manager.checkShortcut({ kind: "key-chord", modifier: "command", key: "Space" })).toEqual(
       {
         available: false,
@@ -852,8 +848,6 @@ describe("AppSnap helper protocol", () => {
 
       const refresh = manager.refreshState();
       await flushPromises();
-      // The successful enable check already covers the legacy AppSnap pair.
-      // A concurrent refresh reuses it while listener creation is in flight.
       expect(spawn).toHaveBeenCalledTimes(1);
       releaseMkdir();
       await Promise.all([enable, refresh]);
@@ -1480,8 +1474,6 @@ describe("AppSnap window picker requests", () => {
       await vi.advanceTimersByTimeAsync(20_000);
       await assertion;
       releaseRename();
-      // Wait for durable cleanup, not a fixed number of event-loop turns:
-      // filesystem completion can lag behind setImmediate under CI load.
       await cleanupFinished;
 
       expect(onCaptured).not.toHaveBeenCalled();
@@ -1715,7 +1707,6 @@ describe("AppSnap permission guide", () => {
       await flushPromises();
       expect(guideChild.stdin.read()?.toString().trimEnd()).toBe("close");
       expect(guideChild.kill).not.toHaveBeenCalled();
-      // Wait for the 500 ms SIGTERM delay to elapse.
       await new Promise<void>((resolve) => setTimeout(resolve, 600));
       expect(guideChild.kill).toHaveBeenCalledWith("SIGTERM");
     } finally {
@@ -1740,10 +1731,6 @@ describe("AppSnap permission guide", () => {
   });
 
   it("never raises an OS prompt when a guide opens", async () => {
-    // No macOS prompt is ever raised by a guide: the inline steps plus the
-    // coach are the whole flow. A denied prompt cannot be re-raised, while the
-    // Settings page (toggle, or drag-and-drop where the list accepts it)
-    // always works.
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
     const captureDirectory = mkdtempSync(join(tmpdir(), "synara-appsnap-guide-ax-"));
     const guideChild = createFakeChildProcess();
@@ -1785,8 +1772,6 @@ describe("AppSnap permission guide", () => {
         expect.arrayContaining(["--permission-guide", "--pane", "accessibility"]),
         expect.any(Object),
       );
-      // Renderer parity: the OS request never fires. Later watch ticks
-      // re-check via --check-permissions (deduped while in flight).
       const requestCalls = () =>
         spawn.mock.calls.filter(([, args]) =>
           (args as readonly string[]).includes("--request-permissions"),
@@ -1805,11 +1790,6 @@ describe("AppSnap permission guide", () => {
   });
 
   it("closes the guide when a fresh check sees the grant the coach cannot", async () => {
-    // Accessibility grants never reach an already-running process, so the
-    // coach's own poll stays false; the manager's fresh-helper watch must
-    // detect the grant and retire the coach instead. Mock timers drive the
-    // 800ms tick deterministically; in-flight dedup keeps overlapping ticks
-    // from queueing a second check while the first is still pending.
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
     const captureDirectory = mkdtempSync(join(tmpdir(), "synara-appsnap-guide-watch-"));
     const guideChild = createFakeChildProcess();
@@ -1856,9 +1836,6 @@ describe("AppSnap permission guide", () => {
   });
 
   it("skips overlapping watch ticks while a grant check is in flight", async () => {
-    // In-flight dedup: the second 800ms tick must not spawn a second helper
-    // while the first check has not answered yet; once it resolves, the next
-    // tick may poll again.
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
     const captureDirectory = mkdtempSync(join(tmpdir(), "synara-appsnap-guide-dedup-"));
     const guideChild = createFakeChildProcess();
@@ -1927,9 +1904,6 @@ describe("AppSnap permission guide", () => {
   });
 
   it("closes an ungranted guide after the 10-minute watch bound", async () => {
-    // The grant watch must not poll forever: after 10 minutes without a grant
-    // it stops, emits closed honestly via the existing guide-state plumbing,
-    // and pushes the current snapshot via the existing onState path. No new IPC.
     vi.useFakeTimers({
       toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"],
     });
@@ -2200,13 +2174,8 @@ describe("AppSnap permission setup sessions", () => {
     const { manager, guideChildren, requests, openSettingsPane, closeSettingsApp, dispose } =
       createSessionManager(state);
     try {
-      // Callers may pass kinds out of order with dupes: the queue build sorts
-      // into [accessibility, inputMonitoring, screenRecording] and dedupes, so
-      // a single queue with its shift-only consumer still walks each pane once.
       await manager.startPermissionSetup(["screenRecording", "accessibility", "screenRecording"]);
       await flushPromises();
-      // Only the first missing pane is up: its settings page and its coach.
-      // No macOS prompt ever fires.
       expect(openSettingsPane).toHaveBeenLastCalledWith("accessibility");
       expect(requests).toEqual([]);
       expect(guideChildren).toHaveLength(1);
@@ -2223,8 +2192,6 @@ describe("AppSnap permission setup sessions", () => {
         { timeout: 4000 },
       );
       await flushPromises();
-      // The session is done: two panes opened, two coaches, no OS prompts, and
-      // the Settings the session opened is closed again.
       expect(openSettingsPane).toHaveBeenCalledTimes(2);
       expect(guideChildren).toHaveLength(2);
       expect(closeSettingsApp).toHaveBeenCalledTimes(1);
@@ -2286,9 +2253,6 @@ describe("AppSnap permission setup sessions", () => {
       await manager.startPermissionSetup(["accessibility", "screenRecording"]);
       await flushPromises();
       expect(guideChildren).toHaveLength(1);
-      // The user dismisses the first coach: the exit is not a grant, so the
-      // session must stop rather than open the next pane over their dismissal.
-      // A dismissed session never closes the user's Settings either.
       guideChildren[0]!.emit("exit", 0, null);
       guideChildren[0]!.stdout.end();
       guideChildren[0]!.stderr.end();
@@ -2312,7 +2276,6 @@ describe("AppSnap permission setup sessions", () => {
       await manager.startPermissionSetup(["accessibility", "screenRecording"]);
       await flushPromises();
       expect(guideChildren).toHaveLength(1);
-      // A spawn-level failure (EACCES/ENOENT) emits `error` without `exit`.
       guideChildren[0]!.emit("error", new Error("spawn EACCES"));
       await flushPromises();
       await new Promise<void>((resolve) => setTimeout(resolve, 900));

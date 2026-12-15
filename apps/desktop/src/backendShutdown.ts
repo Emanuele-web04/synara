@@ -76,7 +76,6 @@ export async function runAfterDesktopShutdown(
   }
 }
 
-/** Run the bounded desktop stages around the existing backend exit protocol. */
 export async function shutdownDesktopServices(input: {
   readonly suspendNativeInput: () => void | Promise<void>;
   readonly stopBackend: () => Promise<void>;
@@ -103,8 +102,6 @@ export async function shutdownDesktopServices(input: {
     }
   };
 
-  // Native input must stop accepting work before backend teardown. A stuck
-  // helper still has to let the backend run its own exit protocol.
   const backend = runAfterDesktopShutdown(
     runAuxiliaryStage("native input", input.suspendNativeInput),
     input.stopBackend,
@@ -117,11 +114,6 @@ export async function shutdownDesktopServices(input: {
   );
 }
 
-/**
- * macOS hides an ordinary close instead: the app, its renderer and its running
- * chats stay alive, and the Dock brings the window back. A quit, a completed
- * shutdown or an updater-owned close must go through.
- */
 export function shouldHideMainWindowOnClose(input: {
   readonly platform: NodeJS.Platform;
   readonly quitting: boolean;
@@ -171,11 +163,6 @@ function resolveDesktopBackendShutdownUrl(backendHttpUrl: string): URL {
   return url;
 }
 
-/**
- * Begins the desktop-only shutdown POST without placing its credential in a URL.
- * The caller owns the request lifetime and must cancel it when the child exits or
- * the overall shutdown deadline is reached.
- */
 export function startDesktopBackendShutdownRequest(input: {
   readonly backendHttpUrl: string;
   readonly shutdownToken: string;
@@ -284,9 +271,7 @@ function runPosixBackendShutdown(input: {
       if (deadlineTimer) clearTimeout(deadlineTimer);
       try {
         pendingRequest?.cancel();
-      } catch {
-        // Request cleanup must not delay or invalidate process-exit proof.
-      }
+      } catch {}
     };
     const settle = (error?: Error): void => {
       if (settled) return;
@@ -318,9 +303,7 @@ function runPosixBackendShutdown(input: {
       }
       try {
         input.child.kill(signal);
-      } catch {
-        // Later escalation and the absolute deadline still bound shutdown.
-      }
+      } catch {}
       if (hasExited(input.child)) {
         onExit();
       }
@@ -391,11 +374,6 @@ function runPosixBackendShutdown(input: {
   });
 }
 
-/**
- * Requests scoped macOS/Linux backend shutdown, then escalates to TERM and KILL.
- * Resolves only after the OS reports child exit: a response or sent signal is not
- * proof that provider descendants were finalized before updater handoff.
- */
 export function stopPosixBackendAndWait(input: {
   readonly child: BackendShutdownProcess;
   readonly backendHttpUrl: string;
@@ -469,9 +447,7 @@ function runWindowsBackendShutdown(input: {
       if (deadlineTimer) clearTimeout(deadlineTimer);
       try {
         pendingRequest?.cancel();
-      } catch {
-        // Request cleanup must not delay or invalidate process-exit proof.
-      }
+      } catch {}
       resolve(result);
     };
 
@@ -492,9 +468,7 @@ function runWindowsBackendShutdown(input: {
         pendingRequest.cancel();
         return;
       }
-      void pendingRequest.outcome.catch(() => {
-        // A custom request implementation cannot shorten or reset the deadline.
-      });
+      void pendingRequest.outcome.catch(() => {});
     } catch {
       pendingRequest = null;
     }
@@ -512,9 +486,7 @@ function runWindowsBackendShutdown(input: {
       forced = true;
       try {
         input.forceTerminate(input.child);
-      } catch {
-        // The absolute deadline still bounds shutdown if force termination fails.
-      }
+      } catch {}
       if (hasExited(input.child)) {
         onExit();
       }
@@ -532,8 +504,6 @@ function runWindowsBackendShutdown(input: {
     if (settled) return;
 
     deadlineTimer = setTimeout(() => {
-      // Process state wins at the boundary even if an exit event is queued for
-      // the same turn; an HTTP response alone is never treated as success.
       if (hasExited(input.child)) {
         onExit();
         return;
@@ -544,11 +514,6 @@ function runWindowsBackendShutdown(input: {
   });
 }
 
-/**
- * Requests graceful Windows backend shutdown, waits for actual child exit, and
- * performs at most one forceful fallback at the original absolute threshold.
- * Repeated calls for the same live process share one operation.
- */
 export function stopWindowsBackendAndWait(input: {
   readonly child: BackendShutdownProcess;
   readonly backendHttpUrl: string;

@@ -1,5 +1,3 @@
-// Owns desktop updater transitions, including staged updates retained across later checks.
-// main.ts owns transfers and artifact verification before publishing download completion.
 import type { DesktopRuntimeInfo, DesktopUpdateState } from "@synara/contracts";
 
 import {
@@ -70,7 +68,6 @@ export function reduceDesktopUpdateStateOnUpdateAvailable(
   version: string,
   checkedAt: string,
 ): DesktopUpdateState {
-  // The feed compares against the running app, so it may offer the already-staged release.
   if (state.downloadedVersion !== null && !isUpdateVersionNewer(state.downloadedVersion, version)) {
     return {
       ...state,
@@ -99,7 +96,6 @@ export function reduceDesktopUpdateStateOnNoUpdate(
   state: DesktopUpdateState,
   checkedAt: string,
 ): DesktopUpdateState {
-  // A withdrawn or temporarily stale feed does not invalidate a verified pending payload.
   if (
     state.downloadedVersion !== null &&
     isUpdateVersionNewer(state.currentVersion, state.downloadedVersion) &&
@@ -175,7 +171,6 @@ export function reduceDesktopUpdateStateOnDownloadComplete(
   state: DesktopUpdateState,
   version: string,
 ): DesktopUpdateState {
-  // A cancelled transfer can finish fingerprinting after a newer target has been selected.
   if (state.status !== "downloading" || state.availableVersion !== version) return state;
   return {
     ...state,

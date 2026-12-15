@@ -6,17 +6,9 @@ import {
 } from "@synara/contracts";
 import type { BrowserWindow } from "electron";
 
-/**
- * Linux has no vibrancy, and a see-through window only reads as glass when the compositor
- * blurs what is behind it. Hyprland blurs every transparent surface (native Wayland and
- * XWayland) with the user's `decoration:blur` settings, so only that session gets one, and
- * only once that blur is confirmed on. Elsewhere — and whenever the option cannot be read —
- * the window stays opaque rather than showing the sharp desktop behind the app.
- */
 export function resolveDesktopWindowTranslucency(input: {
   readonly platform: NodeJS.Platform;
   readonly env: NodeJS.ProcessEnv;
-  /** Hyprland's `decoration:blur:enabled`, or null when it could not be read. */
   readonly readHyprlandBlurEnabled: () => boolean | null;
 }): DesktopWindowTranslucency | null {
   if (input.platform === "darwin") return "native";
@@ -66,11 +58,6 @@ export function parseDesktopWindowMaterial(raw: unknown): DesktopWindowMaterial 
   };
 }
 
-/**
- * Returns an applier that reports whether the adjustable blur took effect. The addon is
- * loaded on first translucent use; when it is missing or the private call is refused, the
- * window keeps plain vibrancy, which still reads as frosted glass.
- */
 export function createWindowMaterialApplier(loadAddon: () => WindowMaterialAddon | null) {
   let addon: WindowMaterialAddon | null | undefined;
   return (window: MaterialWindow, input: DesktopWindowMaterial): boolean => {

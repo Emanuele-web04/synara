@@ -20,12 +20,6 @@ function normalizeChannel(value: unknown): string | undefined {
   return AGENT_CURSOR_COLOR_PATTERN.test(candidate) ? candidate : undefined;
 }
 
-/**
- * The preference's normalized form: only usable lowercase `#rrggbb` channels
- * survive, and a style with no usable channel collapses to null (stock). This
- * is the boundary the renderer payload crosses, so nothing half-typed or
- * malformed ever reaches the driver.
- */
 export function normalizeAgentCursorStylePreference(
   value: unknown,
 ): AgentCursorStylePreference | null {
@@ -58,10 +52,6 @@ export function readAgentCursorPreference(filePath: string): AgentCursorStylePre
   }
 }
 
-/**
- * Persist the preference. Stock (null) removes the file, so "no overrides
- * stored" is literal — the default install never leaves a colors file behind.
- */
 export function writeAgentCursorPreference(
   filePath: string,
   style: AgentCursorStylePreference | null | undefined,

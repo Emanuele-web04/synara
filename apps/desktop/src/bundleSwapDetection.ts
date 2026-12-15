@@ -4,7 +4,6 @@ export interface BundleSignature {
   readonly inode: number;
 }
 
-/** Subset of fs.Stats the signature needs (keeps tests free of real files). */
 export interface BundleStatLike {
   readonly size: number;
   readonly mtimeMs: number;
@@ -15,20 +14,11 @@ export function bundleSignatureFromStats(stats: BundleStatLike): BundleSignature
   return { size: stats.size, mtimeMs: stats.mtimeMs, inode: stats.ino };
 }
 
-/**
- * Only packaged builds read through an archive; dev runs load plain files that
- * tolerate on-disk edits, so the watcher is pointless (and noisy) there.
- */
 export function isWatchableBundlePath(appPath: string): boolean {
   return appPath.endsWith(".asar");
 }
 
-/**
- * A null current signature means the archive is momentarily unreadable — mid-swap
- * or a transient stat failure — which is not yet a confirmed replacement; the next
- * poll observes whatever landed. Only a readable archive with a different identity
- * counts as swapped.
- */
+/** A null signature means the archive is momentarily unreadable (mid-swap or transient stat failure), not a confirmed replacement. */
 export function isBundleSwapped(
   baseline: BundleSignature,
   current: BundleSignature | null,

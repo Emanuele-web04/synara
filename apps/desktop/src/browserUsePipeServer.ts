@@ -14,12 +14,9 @@ import { BrowserAutomationHostError } from "./browserAutomation/hostErrors";
 import type { DesktopBrowserManager } from "./browserManager";
 
 const FRAME_HEADER_BYTES = 4;
-// 8 MiB PNG sidecars expand to about 10.7 MiB in base64; 12 MiB keeps the
-// contract maximum plus bounded structured content inside one correlated frame.
+// 8 MiB PNG sidecars become about 10.7 MiB in base64; 12 MiB fits that plus bounded structured content.
 const MAX_MESSAGE_BYTES = 12 * 1024 * 1024;
-// The gateway accepts JSON-RPC batches of up to 50 messages and currently
-// opens one short-lived pipe connection per browser call. Keep enough room for
-// a full batch plus control traffic while retaining a finite local bound.
+// The gateway accepts batches of up to 50 messages and opens one pipe per browser call; keep room for a full batch.
 const MAX_CLIENTS = 64;
 const MAX_IN_FLIGHT_REQUESTS = 16;
 const MAX_QUEUED_OUTPUT_BYTES = 1024 * 1024;
@@ -63,10 +60,6 @@ export interface BrowserHostPipeServerOptions {
   readonly automationHost?: Pick<DesktopBrowserAutomationHost, "executeTool">;
   readonly maxInFlightRequests?: number;
   readonly maxQueuedOutputBytes?: number;
-  /**
-   * Browser tools wait for this before they run, so the server can accept the backend
-   * while the browser session is still being prepared. It must not reject.
-   */
   readonly browserSessionReady?: Promise<void>;
 }
 
@@ -111,9 +104,7 @@ export function resolveDefaultBrowserHostPipePath(
   if (platform === "win32") {
     return `\\\\.\\pipe\\${PIPE_NAME_PREFIX}-${suffix}`;
   }
-  // Darwin limits sockaddr_un paths to roughly 104 bytes, while OS.tmpdir()
-  // normally expands to a long /var/folders/... path. /tmp keeps the address
-  // bounded; the per-user directory is still created and verified as 0700.
+  // Darwin limits sockaddr_un paths to about 104 bytes and OS.tmpdir() is long, so the socket lives under /tmp.
   const uid = process.getuid?.();
   const privateDirectory = uid === undefined ? PIPE_DIR : `${PIPE_DIR}-${uid}`;
   return Path.join("/tmp", privateDirectory, `${suffix}.sock`);
@@ -160,11 +151,6 @@ function encodeFrame(message: unknown): Buffer {
   return Buffer.concat([header, payload]);
 }
 
-/**
- * Bytes needed before the first pending frame can be decoded: the header
- * alone while it is still incomplete, then header + payload. `null` when the
- * header already announces an oversized frame, mirroring `decodeFrames`.
- */
 function expectedFrameLength(chunks: ReadonlyArray<Buffer>): number | null {
   const header = Buffer.alloc(FRAME_HEADER_BYTES);
   let copied = 0;
@@ -350,10 +336,7 @@ export class BrowserHostPipeServer {
   }
 
   private handleData(client: PipeClient, chunk: Buffer): void {
-    // Accumulate chunks and only concatenate once the pending bytes can hold a
-    // complete frame. Re-concatenating the whole pending buffer on every socket
-    // chunk made reassembling a multi-megabyte screenshot frame quadratic
-    // (~1 GiB of memmove for one 10 MiB frame) on the main-process event loop.
+    // Re-concatenating on every chunk made reassembling a 10 MiB frame quadratic (~1 GiB of memmove) on the main process loop.
     client.pendingChunks.push(chunk);
     client.pendingBytes += chunk.length;
     const expectedFrameBytes = expectedFrameLength(client.pendingChunks);

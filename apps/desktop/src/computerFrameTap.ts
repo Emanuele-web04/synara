@@ -49,16 +49,6 @@ function tapTargetKey(target: CuaPreviewTarget): string {
   return `${cuaComputerTaskKey(target.task)}:${target.pid}:${target.windowId}`;
 }
 
-/**
- * One task, one target, one helper process. Frames travel helper -> unix
- * socket -> renderer; they never enter the driver request path or its
- * operation queue. A dead tap stays dead for its target: update() for the
- * same key never respawns it.
- *
- * The renderer preview is the only frame consumer, so the helper runs only
- * while a preview is subscribed. Without a subscriber the desired target is
- * still tracked and the helper starts as soon as a preview subscribes.
- */
 export class ComputerFrameTap implements ComputerFrameTapHost {
   private desired: CuaPreviewTarget | undefined;
   private subscribed = false;
@@ -101,8 +91,6 @@ export class ComputerFrameTap implements ComputerFrameTapHost {
       (task.turnId === undefined || candidate.turnId === task.turnId);
     if (this.desired && !matches(this.desired.task)) return;
     if (!this.desired && this.active && !matches(this.active.task)) return;
-    // The task formally ended; its failure memory ends with it. Without a
-    // turnId the end covers every turn of the thread.
     const deadPrefix =
       task.turnId === undefined
         ? `[${JSON.stringify(task.threadId)},`
@@ -302,7 +290,6 @@ export class ComputerFrameTap implements ComputerFrameTapHost {
         if (offset < chunk.length) pending.appendOwned(chunk.subarray(offset));
         return;
       }
-      // Node socket buffers remain stable. Join a fragmented frame only when complete.
       pending.appendOwned(chunk);
       for (;;) {
         if (pending.byteLength < 4) return;
@@ -338,19 +325,15 @@ export class ComputerFrameTap implements ComputerFrameTapHost {
   }
 
   private helperLine(state: ActiveTap, line: string): void {
-    // The retired child's final diagnostic is still useful. fail fences state changes.
     if (line.length > 4096 || (this.active !== state && !state.exited)) return;
     try {
       const message = JSON.parse(line) as { type?: string; code?: string };
       if (message.type === "error") {
         this.fail(state, new Error(`Computer frame tap: ${message.code ?? "capture failed"}`));
       }
-    } catch {
-      /* Only protocol lines emitted by the owned helper are consumed. */
-    }
+    } catch {}
   }
 
-  /** Fence the failed target immediately. Only process exit makes retirement complete. */
   private fail(state: ActiveTap, error: unknown): void {
     if (error !== undefined) this.options.onError(error);
     if (this.active !== state || state.retiring || state.failed) return;
@@ -372,8 +355,7 @@ export class ComputerFrameTap implements ComputerFrameTapHost {
   private async retire(state: ActiveTap): Promise<void> {
     state.retiring = true;
     try {
-      // The helper allows six seconds for ScreenCaptureKit's stop callback.
-      // Its own timeout can report an unconfirmed stop before the host escalates.
+      // The helper allows six seconds for ScreenCaptureKit's stop callback; its own timeout can report an unconfirmed stop first.
       await stopNativeHelper(state.child, () => state.exited, 8_000);
     } finally {
       state.connection?.destroy();

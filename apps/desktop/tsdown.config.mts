@@ -50,10 +50,7 @@ const migrationRuntimeSourceDigest = createHash("sha256")
   .update(migrationRuntimeSource, "utf8")
   .digest("hex");
 
-// Only package.json `dependencies` stay external and ship in app.asar (betterwright,
-// electron-updater, undici, ws: none imports Effect or i18next). Everything else,
-// including Effect and i18next, is bundled, which also removes ~150 module loads
-// from Electron main startup.
+// Only package.json `dependencies` stay external; bundling the rest removes ~150 module loads from Electron main startup.
 const shared = {
   format: "cjs" as const,
   outDir: "dist-electron",
@@ -70,8 +67,6 @@ export default defineConfig([
     // Electron exposes this builtin only at runtime; keeping it external avoids
     // asking Rolldown to resolve a package that intentionally does not exist.
     external: ["original-fs"],
-    // The contracts index only re-exports symbols. Skip unrelated schema
-    // initialization before Electron can start the backend and open a window.
     treeshake: {
       moduleSideEffects: [
         { test: /[/\\]packages[/\\]contracts[/\\]src[/\\]index\.ts$/u, sideEffects: false },
@@ -101,9 +96,6 @@ export default defineConfig([
   },
   {
     ...shared,
-    // The cross-platform driver host, deployable to a Windows/Linux target:
-    // `node dist-electron/cuaDriverHostStandalone.js --driver <path>`. It
-    // must bundle the shared protocol (no node_modules on the target).
     entry: ["src/cuaDriverHostStandalone.ts"],
     noExternal: (id) => id.startsWith("@synara/"),
     inlineOnly: false,

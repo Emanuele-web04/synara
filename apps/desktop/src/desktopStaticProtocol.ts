@@ -5,7 +5,6 @@ export type DesktopStaticProtocolResponse = { path: string } | { error: -6 };
 
 type PathExists = (path: string) => boolean;
 
-// Backend resources belong to the HTTP bridge, never the packaged SPA fallback.
 function isBackendResourcePath(pathname: string): boolean {
   const normalized = Path.posix.normalize(pathname.replaceAll("\\", "/"));
   return ["/api", "/attachments", "/ws", "/v2"].some(

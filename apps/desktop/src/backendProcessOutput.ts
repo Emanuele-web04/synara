@@ -13,10 +13,6 @@ export interface CaptureBackendProcessOutputInput {
 }
 
 export interface BackendProcessOutputCapture {
-  /**
-   * Resolves after both child streams have closed, so detectors have consumed
-   * every buffered chunk before callers classify a process exit.
-   */
   readonly drained: Promise<void>;
 }
 
@@ -54,8 +50,6 @@ export function captureBackendProcessOutput(
       };
       stream.once("end", resolveOnce);
       stream.once("close", resolveOnce);
-      // Child stdio closes after an error; consume the error without treating
-      // it as proof that all buffered data events have already been delivered.
       stream.once("error", () => undefined);
     });
   };

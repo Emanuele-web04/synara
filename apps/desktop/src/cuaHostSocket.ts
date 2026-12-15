@@ -27,8 +27,6 @@ export async function clearStaleCuaHostSocket(
     );
   });
 
-  // A different host may have replaced the path while the probe was in
-  // flight. Never unlink that host's listener based on the earlier result.
   const current = await socketIdentity(endpoint);
   if (!current) return;
   if (probe === "missing" || candidate.dev !== current.dev || candidate.ino !== current.ino)

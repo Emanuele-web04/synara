@@ -16,9 +16,7 @@ interface SafariAccessOptions {
   fileSystem?: SafariAccessFileSystem;
 }
 
-/** Only the calls the probe needs, so tests never touch real Safari data. */
 export interface SafariAccessFileSystem {
-  /** Opens read-only and closes at once; contents are never read. */
   openAndClose: (path: string) => Promise<void>;
   listDirectory: (path: string) => Promise<void>;
 }
@@ -39,13 +37,7 @@ function errorCode(error: unknown): unknown {
   return typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
 }
 
-/**
- * Probes Safari's TCC-protected data from the process that performs the cookie
- * read. A plain stat succeeds without Full Disk Access, so files are opened.
- * The cookie stores come first because the import reads them; the Safari folder
- * covers users without a cookie file, since listing it is also refused without
- * Full Disk Access.
- */
+/** A plain stat succeeds without Full Disk Access, so open files; the Safari folder listing covers users without a cookie file. */
 export async function probeSafariFullDiskAccess(
   homeDir: string,
   fileSystem: SafariAccessFileSystem = nodeFileSystem,
@@ -64,8 +56,6 @@ export async function probeSafariFullDiskAccess(
   let expired = false;
   const run = async (): Promise<DesktopSafariFullDiskAccess> => {
     for (const probe of probes) {
-      // An in-flight filesystem call cannot be cancelled; do not start a new
-      // protected-path access after the startup probe has already timed out.
       if (expired) return "unknown";
       try {
         await probe();
@@ -73,13 +63,10 @@ export async function probeSafariFullDiskAccess(
       } catch (error) {
         const code = errorCode(error);
         if (code === "EPERM" || code === "EACCES") return "denied";
-        // Missing data, or any other failure, proves nothing; try the next source.
       }
     }
     return "unknown";
   };
-  // The renderer waits for this answer before startup surfaces, so a stuck
-  // filesystem must not hold them back.
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<DesktopSafariFullDiskAccess>((resolve) => {
     timer = setTimeout(() => {
@@ -119,7 +106,6 @@ export function registerSafariAccessIpc(ipcMain: IpcMain, options: SafariAccessO
     });
   };
   const info = getSafariAccessInfo(options);
-  // Probed per request, never cached: macOS applies a new grant after a relaunch.
   handle(DESKTOP_IPC_CHANNELS.safariAccess.getInfo, async () =>
     info.supported
       ? {

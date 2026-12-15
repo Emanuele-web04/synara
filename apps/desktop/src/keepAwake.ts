@@ -6,7 +6,6 @@ import type { DesktopKeepAwakeState } from "@synara/contracts";
 export interface PersistedKeepAwakePreference {
   readonly version: 1;
   readonly enabled: boolean;
-  /** Last "Allow connections" value the renderer reported, so launch needs no renderer. */
   readonly remoteAccessAllowed: boolean;
 }
 
@@ -50,14 +49,12 @@ export function writeKeepAwakePreference(
   FS.writeFileSync(filePath, `${JSON.stringify(preference, null, 2)}\n`, "utf8");
 }
 
-/** The slice of Electron's `powerMonitor` the controller needs. */
 export interface KeepAwakePowerMonitor {
   on(event: "on-ac" | "on-battery", listener: () => void): unknown;
   removeListener(event: "on-ac" | "on-battery", listener: () => void): unknown;
   isOnBatteryPower(): boolean;
 }
 
-/** The slice of Electron's `powerSaveBlocker` the controller needs. */
 export interface KeepAwakeSleepBlocker {
   start(type: "prevent-app-suspension"): number;
   stop(id: number): void;
@@ -84,7 +81,6 @@ export function createKeepAwakeController(input: {
     try {
       return input.monitor.isOnBatteryPower();
     } catch {
-      // A platform that cannot report power never claims to be on battery.
       return false;
     }
   };
@@ -115,7 +111,6 @@ export function createKeepAwakeController(input: {
       try {
         input.save(preference);
       } catch (error) {
-        // The live blocker still follows the new value; only persistence failed.
         input.onError?.(error);
       }
     }

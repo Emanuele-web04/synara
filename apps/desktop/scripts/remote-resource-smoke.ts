@@ -6,7 +6,6 @@ import os from "node:os";
 import assert from "node:assert/strict";
 import { registerRemoteResourceBroker, REMOTE_RESOURCE_SCHEME } from "../src/remoteResourceBroker";
 
-// Real Electron, isolated profile and loopback fixtures; no personal account.
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), "synara-resource-broker-"));
 const preload = path.join(directory, "preload.cjs");
 fs.writeFileSync(
@@ -117,7 +116,6 @@ app
       `fetch(window.fixtureResource.url('fixture-host',${JSON.stringify(uploadRef)}),{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:new Uint8Array(524288)}).then(r=>r.text())`,
     );
     assert.equal(uploaded, "524288");
-    // Same-origin subframes cannot use a handle bound to the application's main frame.
     const iframeResult = await trusted.webContents.executeJavaScript(
       `new Promise(resolve=>{ const f=document.createElement('iframe'); f.src='synara-fixture-app://app/frame'; f.onload=async()=>{resolve(await f.contentWindow.fetch(${JSON.stringify(handle)}).then(r=>r.text(),e=>'refused')); f.remove();};document.body.appendChild(f);})`,
     );

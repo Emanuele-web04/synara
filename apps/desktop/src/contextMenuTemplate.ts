@@ -3,7 +3,6 @@ import { Schema } from "effect";
 import type { MenuItemConstructorOptions, NativeImage } from "electron";
 import { keybindingShortcutToAccelerator } from "./menuShortcuts";
 
-/** Renderer input is untrusted; deeper nesting than this is dropped rather than built. */
 export const CONTEXT_MENU_MAX_DEPTH = 3;
 
 export interface ContextMenuTemplateOptions {
@@ -21,11 +20,6 @@ function isContextMenuItem(item: unknown): item is DesktopContextMenuItem {
   return typeof candidate.id === "string" && typeof candidate.label === "string";
 }
 
-/**
- * Builds one menu level. A row with usable `children` becomes a native submenu and never
- * resolves itself; a parent whose children are all invalid is dropped so it cannot read as
- * an action that does nothing.
- */
 export function buildContextMenuTemplate(
   items: unknown,
   options: ContextMenuTemplateOptions,

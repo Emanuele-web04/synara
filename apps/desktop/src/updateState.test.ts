@@ -193,8 +193,6 @@ describe("isUpdateVersionAllowedForFlavor", () => {
     expect(isUpdateVersionAllowedForFlavor("0.8.4-remote.2", "remote")).toBe(true);
     expect(isUpdateVersionAllowedForFlavor("0.8.4-remote", "remote")).toBe(true);
     expect(isUpdateVersionAllowedForFlavor("0.8.4-beta.1", "remote")).toBe(false);
-    // The GitHub feed falls back to latest-mac.yml when remote-mac.yml is
-    // absent; a stable build must never be offered to a Remote install.
     expect(isUpdateVersionAllowedForFlavor("0.8.4", "remote")).toBe(false);
     expect(isUpdateVersionAllowedForFlavor("0.9.0", "remote")).toBe(false);
     expect(isUpdateVersionAllowedForFlavor("0.8.4-alpha.1", "remote")).toBe(false);

@@ -17,8 +17,6 @@ interface ResourceHandle {
   readonly expiresAt: number;
 }
 
-/** Handles identify resources, but Electron's trusted caller identity authorizes
- * them. A copied URL cannot be used by another window or embedded web page. */
 export function registerRemoteResourceBroker(options: {
   readonly trustedRenderer: () => WebContents | null;
   readonly trustedOrigin: () => string;

@@ -8,10 +8,8 @@ const FULLSCREEN_MODE_MAXIMIZED = 1;
 export type HyprctlExec = (args: ReadonlyArray<string>) => Promise<string>;
 
 export interface HyprlandWindowControls {
-  /** Resolves `false` when Hyprland did not take the request, so callers can fall back. */
   readonly minimize: () => Promise<boolean>;
   readonly toggleMaximize: () => Promise<boolean>;
-  /** `null` when Hyprland has no window for this app or cannot be asked. */
   readonly readIsMaximized: () => Promise<boolean | null>;
 }
 
@@ -86,7 +84,6 @@ function makeHyprlandWindowControls(pid: number, exec: HyprctlExec): HyprlandWin
         [`movetoworkspacesilent ${MINIMIZED_WORKSPACE},address:${window.address}`],
       );
       if (!moved) return false;
-      // Keep focus off the hidden window so the next window opens where the user is.
       await dispatch(`hl.dsp.focus({ workspace = "${window.workspace}" })`, [
         `workspace ${window.workspace}`,
       ]);
@@ -112,11 +109,7 @@ function makeHyprlandWindowControls(pid: number, exec: HyprctlExec): HyprlandWin
   };
 }
 
-/**
- * Hyprland window controls for this app's window, or `null` outside a Hyprland session.
- * Hyprland reports every tiled window as maximized and ignores app minimize and
- * maximize requests, so the window's own state and methods are wrong there.
- */
+/** Hyprland reports every tiled window as maximized and ignores app minimize/maximize requests, so the window's own state is wrong. */
 export function resolveHyprlandWindowControls(input: {
   readonly platform: NodeJS.Platform;
   readonly env: NodeJS.ProcessEnv;

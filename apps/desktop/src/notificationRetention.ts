@@ -29,8 +29,7 @@ export function createDesktopNotificationRetainer<T extends RetainableNotificati
       notification.once("click", () => release(notification));
       notification.once("failed", () => release(notification));
       notification.on("close", (details) => {
-        // A Windows toast that times out moves to the notification center and
-        // stays clickable there, so only an explicit dismissal ends its life.
+        // A timed-out Windows toast moves to the notification center and stays clickable, so only an explicit dismissal ends its life.
         if (details?.reason !== "timedOut") {
           release(notification);
         }

@@ -9,8 +9,6 @@ import { VaultKeyProtection } from "./vaultKeyProtection";
 
 const homes: string[] = [];
 const master = "synthetic-master-password-only";
-// These tests intentionally exercise the production-strength password KDF, often
-// more than once, so they need headroom while the workspace suite competes for CPU.
 const VAULT_TEST_TIMEOUT_MS = 30_000;
 afterEach(async () => {
   for (const home of homes.splice(0)) await rm(home, { recursive: true, force: true });
@@ -101,9 +99,6 @@ describe("browser vault", { timeout: VAULT_TEST_TIMEOUT_MS }, () => {
         if (update) expect(id).toBe(originalId);
         expect((await vault.reveal({ id, password: master })).password).toBe("new-synthetic");
 
-        // Restore the last successfully written preferences, as after a
-        // transient filesystem failure. The encrypted record survives restart
-        // even if its first provenance write never reached disk.
         await rm(preferencesPath, { recursive: true });
         await writeFile(preferencesPath, preferences);
         restored = new BrowserVault(home);

@@ -1,5 +1,3 @@
-// Installation-only product sender; legacy account linkage is scrubbed before replay.
-// Consent owns the queue, identity, and cancellation of active requests.
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -27,7 +25,6 @@ type QueuedEvent =
       cohortStage?: never;
     });
 
-// Stable retries identify only a stage of this random installation, never an account.
 function cohortEventId(installId: string, day: string, stage: ProductAnalyticsCohortStage): string {
   const bytes = createHash("sha256")
     .update(`synara-cohort-v1:${installId.toLowerCase()}:${day}:${stage}`)
@@ -64,10 +61,6 @@ function platform(value: string): ProductAnalyticsEnvelope["platform"] {
   return isPlatform(value) ? value : "other";
 }
 
-/**
- * Consent-gated, bounded sender. It stores only reconstructed allowlisted envelopes.
- * `defaultEnabled` applies until the user makes a choice; an explicit opt-out persists.
- */
 export class ProductAnalytics {
   private readonly hostUsage: HostUsageRelay;
   private readonly reliability: ReliabilityReporter;
@@ -125,21 +118,16 @@ export class ProductAnalytics {
     this.defaultEnabled = input.defaultEnabled === true;
   }
 
-  /** The primary desktop process owns consent, identity, and the durable queues. */
   initialize(): void {
     if (this.initialized || this.disposed) return;
     this.initialized = true;
     this.enabled = this.readConsent();
-    // Older clients kept an account-derived hash independently of consent.
     try {
       rmSync(this.legacyAccountHashPath, { force: true });
-    } catch {
-      /* best effort */
-    }
+    } catch {}
     if (this.enabled) {
       try {
         this.clearTemporaryData();
-        // A legacy UUID could still join older account-linked rows on an old receiver.
         if (!this.hasCurrentIdentity()) {
           this.clearPersistentDataStrict();
           this.writeAtomic(this.identityVersionPath, `${IDENTITY_VERSION}\n`, true);
@@ -195,7 +183,6 @@ export class ProductAnalytics {
     this.timer.unref?.();
   }
 
-  /** One app.active per UTC day while the app runs, so long sessions count every day. */
   private trackActiveDay(): void {
     if (!this.enabled) return;
     this.queueCohortStage();
@@ -209,7 +196,6 @@ export class ProductAnalytics {
     return { enabled: this.enabled };
   }
 
-  /** Follows the user's choice, so companion diagnostics share one switch. */
   onChange(listener: (enabled: boolean) => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
@@ -219,9 +205,7 @@ export class ProductAnalytics {
     for (const listener of this.listeners) {
       try {
         listener(this.enabled);
-      } catch {
-        // A listener never changes the user's choice.
-      }
+      } catch {}
     }
   }
 
@@ -236,8 +220,6 @@ export class ProductAnalytics {
     )
       return this.getState();
     if (value && this.enabled && !this.hasExplicitConsent) {
-      // Confirming the default choice must not rotate the existing product
-      // identity or discard pending usage. Only reliability begins a new epoch.
       try {
         this.reliability.setEnabled(true);
         this.persistConsent();
@@ -265,7 +247,6 @@ export class ProductAnalytics {
         this.activeDay = null;
       }
       this.syncFlushTimer();
-      // Companion collection must stop even if disk cleanup or consent persistence fails.
       this.notify();
       let cleanupError: unknown;
       try {
@@ -328,21 +309,17 @@ export class ProductAnalytics {
       this.persistQueue();
       this.syncFlushTimer();
       if (this.started && !this.retryTimer) void this.flush();
-    } catch {
-      // Analytics never affects the observed product action.
-    }
+    } catch {}
   }
 
   async flush(): Promise<void> {
     if (this.disposed || !this.enabled || this.flushing || this.retryTimer || !this.installId)
       return;
     this.pruneExpired();
-    // Existing activity events keep progressing even if a host-specific payload is rejected.
     const batch: QueuedEvent[] = [];
     for (const event of this.queue) {
       if (event.cohortStage && !this.cohortSupported) continue;
       if (batch.length >= MAX_BATCH_EVENTS) break;
-      // Never put an anonymous receipt in the same request as an installation ID.
       if (batch[0] && "installId" in batch[0] !== "installId" in event) break;
       const candidate = [...batch, event];
       if (Buffer.byteLength(JSON.stringify({ events: candidate }), "utf8") > MAX_BATCH_BYTES) break;
@@ -350,7 +327,6 @@ export class ProductAnalytics {
     }
     const anonymousEvents = batch[0] !== undefined && !("installId" in batch[0]);
     const hostWindow = batch.length === 0 ? this.hostUsage.peek(this.installId) : null;
-    // A capability probe holds unsupported cohorts; host windows use their own receipt.
     if (batch.length === 0 && !hostWindow && (this.queue.length === 0 || this.cohortSupported)) {
       this.syncFlushTimer();
       return;
@@ -409,7 +385,6 @@ export class ProductAnalytics {
         }
       }
       if (epoch !== this.epoch || !this.enabled) return;
-      // Save completion before removing the durable envelope; a crash can only replay its UUID.
       if (this.cohort) {
         const completed = new Set(this.cohort.completed);
         for (const event of batch)
@@ -470,7 +445,6 @@ export class ProductAnalytics {
     this.flushing = false;
   }
 
-  /** Uses the same consent, with no installation identity in the technical receipt. */
   trackReliability(input: unknown): void {
     this.reliability.track(input);
   }
@@ -514,7 +488,6 @@ export class ProductAnalytics {
       allowed.add("inputTokens");
       allowed.add("outputTokens");
       allowed.add("cachedInputTokens");
-      // Only a turn that ended badly has a failure category; the status needs one.
       if (outcome === "failed" || outcome === "cancelled") allowed.add("failure");
       if (fields.failure !== undefined) allowed.add("httpStatus");
     }
@@ -540,7 +513,6 @@ export class ProductAnalytics {
     };
   }
 
-  // Receiver support is re-established each process; old receivers never consume stage envelopes.
   private queueCohortStage(): void {
     if (!this.cohortSupported || !this.enabled || !this.installId) return;
     try {
@@ -581,9 +553,7 @@ export class ProductAnalytics {
       this.queue = queue;
       this.cohort = state;
       this.persistCohort(state);
-    } catch {
-      /* A storage failure must not affect the workspace. */
-    }
+    } catch {}
   }
 
   private persistCohort(state: CohortState): void {
@@ -594,7 +564,6 @@ export class ProductAnalytics {
     );
   }
 
-  // A queue commit can be newer than an otherwise valid state file after a crash.
   private readCohort(): CohortState | null {
     let state: CohortState | null = null;
     try {
@@ -618,9 +587,7 @@ export class ProductAnalytics {
           entryTs: raw.entryTs,
           completed: raw.completed as ProductAnalyticsCohortStage[],
         };
-    } catch {
-      /* Reconcile below with any entry whose durable queue write survived. */
-    }
+    } catch {}
     let entry: ProductAnalyticsEnvelope | undefined;
     for (const event of this.queue) {
       if (
@@ -640,7 +607,6 @@ export class ProductAnalytics {
     try {
       raw = readFileSync(this.consentPath, "utf8");
     } catch (error) {
-      // Only a choice never made falls back to the default; an unreadable one stays off.
       return (error as NodeJS.ErrnoException).code === "ENOENT" ? this.defaultEnabled : false;
     }
     try {
@@ -648,7 +614,6 @@ export class ProductAnalytics {
       this.hasExplicitConsent = value.enabled === true;
       return value.enabled === true;
     } catch {
-      // A recorded but unreadable choice never re-enables collection.
       return false;
     }
   }
@@ -665,9 +630,7 @@ export class ProductAnalytics {
     try {
       const existing = readFileSync(this.installIdPath, "utf8").trim();
       if (UUID_PATTERN.test(existing)) return existing;
-    } catch {
-      // Created below once collection is enabled.
-    }
+    } catch {}
     const id = randomUUID();
     this.writeAtomic(this.installIdPath, `${id}\n`, true);
     return id;
@@ -740,7 +703,6 @@ export class ProductAnalytics {
         return null;
       cohort = { cohortDay: row.cohortDay, cohortStage: stage };
     }
-    // Rebuilding also discards legacy account hashes from the durable queue.
     return {
       ...built,
       ...cohort,
@@ -760,7 +722,6 @@ export class ProductAnalytics {
       .slice(0, 10);
     const today = new Date(now).toISOString().slice(0, 10);
     this.queue = this.queue.filter((event) => {
-      // The receiver accepts the entire oldest UTC day in its retry window.
       if (!("installId" in event)) return event.ts >= oldestAnonymousDay && event.ts <= today;
       const time = Date.parse(event.ts);
       return Number.isFinite(time) && time >= cutoff && time <= now + 5 * 60_000;
@@ -804,9 +765,7 @@ export class ProductAnalytics {
   private clearPersistentData(): void {
     try {
       this.hostUsage.clear();
-    } catch {
-      /* best effort */
-    }
+    } catch {}
     for (const path of [
       this.installIdPath,
       this.identityVersionPath,
@@ -816,15 +775,11 @@ export class ProductAnalytics {
     ]) {
       try {
         rmSync(path, { force: true });
-      } catch {
-        /* best effort */
-      }
+      } catch {}
     }
     try {
       this.clearTemporaryData();
-    } catch {
-      /* best effort */
-    }
+    } catch {}
   }
 
   private clearPersistentDataStrict(): void {
@@ -844,9 +799,7 @@ export class ProductAnalytics {
   private removeConsentOnFailure(): void {
     try {
       rmSync(this.consentPath, { force: true });
-    } catch {
-      // IPC rejects if durable opt-out cannot be recorded.
-    }
+    } catch {}
   }
 
   private writeAtomic(path: string, content: string, required = false): void {
@@ -857,13 +810,10 @@ export class ProductAnalytics {
       renameSync(temp, path);
     } catch {
       if (required) throw new Error("Unable to persist product analytics consent");
-      // Local analytics persistence must never affect the app.
     } finally {
       try {
         rmSync(temp, { force: true });
-      } catch {
-        /* best effort */
-      }
+      } catch {}
     }
   }
 

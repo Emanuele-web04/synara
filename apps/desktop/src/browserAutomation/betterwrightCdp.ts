@@ -109,8 +109,6 @@ export class BetterwrightCdpTarget {
 
   private readonly onDetach = () => {
     this.disposed = true;
-    // Electron detached the debugger outside this lease's teardown. Settle the
-    // lease so pending sends reject instead of hanging on the lease promise.
     this.endLease();
     this.emit({ method: "Target.detachedFromTarget", params: { sessionId: this.pageSession } });
   };
@@ -229,15 +227,10 @@ export class BetterwrightCdpTarget {
         this.pageSessions.delete(params.sessionId);
         return {};
       }
-      // Cookie reads are bounded to the leased page, never the partition's complete jar.
       if (method === "Storage.getCookies") {
         return this.send("Network.getCookies", { urls: [this.contents.getURL()] });
       }
-      // The worker installs its download guard on every host-owned target by
-      // sending Browser.setDownloadBehavior { behavior: "deny" }. Downloads are
-      // already denied host-side, so deny is a no-op — matching upstream's
-      // Electron transport. Anything else stays denied: the lease must never
-      // open the browser-wide download gate.
+      // The worker sends Browser.setDownloadBehavior deny on every host target; downloads are already denied, so accept it as a no-op.
       if (method === "Browser.setDownloadBehavior" && params.behavior === "deny") return {};
       throw new Error("Browser-wide command denied.");
     }
@@ -255,7 +248,6 @@ export class BetterwrightCdpTarget {
         this.childSessions.has(sessionId!) ? sessionId : undefined,
       );
     }
-    // Only a host-created import worker gets this grant. It never runs model code.
     if (this.cookieImport && ["Network.getAllCookies", "Network.setCookies"].includes(method)) {
       return this.send(method, params, this.childSessions.has(sessionId!) ? sessionId : undefined);
     }
@@ -263,8 +255,6 @@ export class BetterwrightCdpTarget {
       throw new Error("Command outside target scope.");
     }
     if (method === "DOM.setFileInputFiles") {
-      // Only private staged files authorized by the host may cross this lease.
-      // An empty list clears a file input without granting filesystem access.
       if (
         !Array.isArray(params.files) ||
         params.files.length > 512 ||
@@ -294,9 +284,7 @@ export class BetterwrightCdpTarget {
         typeof params.y === "number" &&
         Number.isFinite(params.y)
       ) {
-        // Chromium can leave a hidden view's CDP hover acknowledgement pending.
-        // Dispatch directly without borrowing keyboard focus for every pointer
-        // step. Clicks, drags, keys and renderer guests retain their focus lease.
+        // Chromium can leave a hidden view's CDP hover acknowledgement pending, so dispatch directly without borrowing keyboard focus.
         const zoom = this.contents.getZoomFactor();
         const modifiers = typeof params.modifiers === "number" ? params.modifiers : 0;
         this.contents.sendInputEvent({
@@ -312,15 +300,8 @@ export class BetterwrightCdpTarget {
       const releases = betterwrightExpectedInputs(method, params).map((input) =>
         this.expectAgentInput?.(input),
       );
-      // This transport already binds one page. Chromium activation would only
-      // take the user's window focus; reveal/selection belongs to BrowserManager.
       if (method === "Page.bringToFront" && !this.childSessions.has(sessionId!)) return {};
-      // Never take native focus for agent input. CDP delivers input to a native
-      // page's own widget without it, and on macOS/Linux webContents.focus()
-      // also raises Synara's window. Whatever the user was typing elsewhere
-      // then lands in the agent page and reads as a human takeover. Guests
-      // still need DOM focus, scoped below. Restore only focus owned by a
-      // still-active dispatch; teardown must never undo a later human takeover.
+      // Never take native focus for agent input: webContents.focus() raises Synara's window on macOS/Linux and user typing lands in the agent page.
       const previousFocus = nativeInput ? webContents.getFocusedWebContents() : null;
       try {
         const send = async () => {

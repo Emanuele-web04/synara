@@ -48,7 +48,6 @@ describe("desktopEntryIconName", () => {
   });
 
   it("gives up when the entry has no theme name to cover", () => {
-    // An absolute path is a private file, and a relative one is not a theme lookup name.
     expect(desktopEntryIconName(desktopEntry("Icon=/home/gabriel/.icons/synara.png"))).toBeNull();
     expect(desktopEntryIconName(desktopEntry("Icon=./synara.png"))).toBeNull();
     expect(desktopEntryIconName(desktopEntry("Icon=icons/synara"))).toBeNull();

@@ -78,7 +78,6 @@ function readNonEmptyString(value: unknown): string | null {
 const VOICE_DISCOVERY_FORCE_KILL_MS = 1_000;
 const VOICE_DISCOVERY_EXIT_DEADLINE_MS = 2_000;
 
-/** The part of a spawned discovery child that teardown needs. */
 export interface VoiceDiscoveryChild {
   readonly pid?: number | undefined;
   readonly exitCode: number | null;
@@ -87,12 +86,7 @@ export interface VoiceDiscoveryChild {
   once(event: "exit" | "close", listener: () => void): unknown;
 }
 
-/**
- * Stops one auth-discovery child and waits for it to exit. An npm-installed
- * Codex is a `.cmd` shim on Windows, so only the owned-tree signal reaches the
- * node process behind cmd.exe; signalling the wrapper would leave it running
- * once per voice message.
- */
+/** An npm-installed Codex is a `.cmd` shim on Windows; only the owned-tree signal reaches the node process behind cmd.exe. */
 export async function stopVoiceDiscoveryChild(
   child: VoiceDiscoveryChild,
   platform: NodeJS.Platform = process.platform,
@@ -112,7 +106,6 @@ export async function stopVoiceDiscoveryChild(
   }, VOICE_DISCOVERY_FORCE_KILL_MS);
   forceKill.unref();
 
-  // A discovery child that never reports exit must not hold the voice message open.
   const deadline = new Promise<void>((resolve) => {
     setTimeout(resolve, VOICE_DISCOVERY_EXIT_DEADLINE_MS).unref();
   });
@@ -134,8 +127,6 @@ async function resolveDesktopVoiceAuth(
     let settled = false;
     let stdoutBuffer = "";
     let stopping: Promise<void> | null = null;
-    // The handshake result waits for the child's exit, so a stopped voice
-    // message leaves no app-server process behind.
     const stopDiscovery = (): Promise<void> => (stopping ??= stopVoiceDiscoveryChild(child));
     const rejectOnce = (error: Error) => {
       if (settled) {
@@ -169,9 +160,7 @@ async function resolveDesktopVoiceAuth(
         );
       }
     });
-    child.stderr.on("data", () => {
-      // Ignore stderr noise from the discovery process; the JSON-RPC result is authoritative.
-    });
+    child.stderr.on("data", () => {});
     child.stdout.on("data", (chunk) => {
       stdoutBuffer += chunk.toString();
       const lines = stdoutBuffer.split(/\n/);
@@ -270,9 +259,7 @@ function readVoiceResponseErrorMessage(statusCode: number, body: string): string
     if (providerMessage) {
       return providerMessage;
     }
-  } catch {
-    // Fall back to a status-based message when the upstream body is not JSON.
-  }
+  } catch {}
 
   if (statusCode === 401) {
     return "Your ChatGPT login has expired. Sign in again.";

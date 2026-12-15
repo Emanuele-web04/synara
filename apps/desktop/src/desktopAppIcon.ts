@@ -6,10 +6,6 @@ import { Schema } from "effect";
 
 type DesktopPlatform = "darwin" | "linux" | "win32";
 
-/**
- * The icons a build can apply. "beta" only stays in the DesktopAppIcon schema so
- * preferences saved by the retired Synara Beta still decode; it reads as "default".
- */
 export type SelectableDesktopAppIcon = Exclude<DesktopAppIcon, "beta">;
 
 interface DesktopAppIconResourceInput {
@@ -24,8 +20,6 @@ const APP_ICON_RESOURCE_NAMES = {
     icon: "app-icon-macos.png",
     dark: "dock-icon-dark.png",
   },
-  // Windows and Linux have no dark artwork yet, so the dark preference falls
-  // back to the same default icon those platforms always used.
   linux: {
     default: "icon.png",
     icon: "app-icon-linux.png",
@@ -52,9 +46,6 @@ export function writeDesktopAppIconPreference(
   FS.writeFileSync(filePath, icon, "utf8");
 }
 
-// Missing or blank files use the caller's fallback without writing. Unknown
-// values reset on disk. A "beta" choice saved by the retired Synara Beta reads as
-// the fallback and stays on disk until the user picks another icon.
 export function readDesktopAppIconPreference(
   filePath: string,
   options: {
@@ -85,10 +76,7 @@ interface MacBundleAppIconInput {
   readonly usesLegacyDockIcon: boolean;
 }
 
-// macOS 26 renders the bundled Icon Composer asset with the Liquid Glass
-// material, which reacts to appearance and pointer on its own. Any runtime dock
-// image replaces that live icon with a flat bitmap, so the Dark choice keeps
-// the bundled artwork.
+// macOS 26 renders the bundled Icon Composer asset with Liquid Glass; any runtime dock image replaces it with a flat bitmap.
 export function usesMacBundleAppIcon(input: MacBundleAppIconInput): boolean {
   if (input.platform !== "darwin" || input.usesLegacyDockIcon) return false;
   return input.icon === "dark";

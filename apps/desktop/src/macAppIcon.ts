@@ -41,8 +41,6 @@ async function readBundleSignature(bundlePath: string): Promise<BundleSignature 
   }
 }
 
-// Call through the desktop icon apply queue: NSWorkspace icon writes must not
-// overlap. PNG bytes come from Electron because native tools cannot read ASAR.
 export async function persistMacAppIcon(input: {
   readonly bundlePath: string;
   readonly cacheDirectory: string;
@@ -75,8 +73,6 @@ export async function persistMacAppIcon(input: {
     );
   });
 
-  // NSWorkspace can change directory metadata itself. Remember the result only
-  // after success on the same bundle; a concurrent replacement must retry.
   const persistedSignature = await readBundleSignature(input.bundlePath);
   lastPersistedIcon =
     signature === null ||

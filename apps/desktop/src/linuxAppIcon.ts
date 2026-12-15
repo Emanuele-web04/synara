@@ -8,11 +8,6 @@ export const LINUX_APP_ICON_SIZES = [16, 24, 32, 48, 64, 96, 128, 256, 512] as c
 
 const ICON_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
-/**
- * Icon name of the `[Desktop Entry]` group, the only group that carries the app's own icon.
- * Null when the entry has no usable name: an absolute path belongs to whoever wrote the
- * entry and there is no theme name to cover.
- */
 export function desktopEntryIconName(contents: string): string | null {
   const value = desktopEntryValue(contents, "Icon");
   return value !== null && ICON_NAME_PATTERN.test(value) ? value : null;
@@ -32,11 +27,6 @@ function desktopEntryValue(contents: string, key: string): string | null {
   return null;
 }
 
-/**
- * Icon name of the first desktop entry found for this app, searched in XDG precedence
- * (data home, then each data dir). Null when no entry exists or its icon was customized;
- * a customized higher-priority entry must not fall through to a system entry.
- */
 export function resolveLinuxDesktopIconName(input: {
   readonly env: NodeJS.ProcessEnv;
   readonly homeDir: string;
@@ -44,8 +34,6 @@ export function resolveLinuxDesktopIconName(input: {
 }): string | null {
   const dataHome = linuxDataHome(input.env, input.homeDir);
   const dataDirs = linuxDataDirs(input.env);
-  // Packaging uses this identity for both the executable/desktop filename and Icon= name.
-  // Never repaint another flavor or an unrelated icon named by a user-customized entry.
   const iconName = synaraDesktopIdentity(input.flavor).userDataDirectoryName;
   const fileName = `${iconName}.desktop`;
   for (const directory of [dataHome, ...dataDirs]) {
@@ -73,11 +61,6 @@ export function linuxDataHome(env: NodeJS.ProcessEnv, homeDir: string): string {
     : Path.join(homeDir, ".local", "share");
 }
 
-/**
- * Writes `renderPng(size)` as `<dataHome>/icons/hicolor/<size>x<size>/apps/<iconName>.png`.
- * Unchanged files are left alone so restarts do not invalidate icon caches. Returns
- * whether any file changed.
- */
 export function persistLinuxAppIcon(input: {
   readonly dataHome: string;
   readonly iconName: string;
@@ -93,9 +76,7 @@ export function persistLinuxAppIcon(input: {
     const png = input.renderPng(size);
     try {
       if (FS.readFileSync(target).equals(png)) continue;
-    } catch {
-      // Missing or unreadable: write it.
-    }
+    } catch {}
     FS.mkdirSync(directory, { recursive: true });
     // Rename over the old file so a dock reading mid-update never sees a truncated PNG.
     const temporary = `${target}.${process.pid}.tmp`;
@@ -115,15 +96,7 @@ export type LinuxAppImageDesktopEntryResult =
       readonly reason: "not-appimage" | "opted-out" | "foreign-entry" | "unsafe-path";
     };
 
-/**
- * A directly launched AppImage installs nothing, so GNOME finds no desktop entry for the
- * window's app_id and draws a generic icon. Write a hidden entry for this flavor into the
- * data home: same file name, `Icon=` and `StartupWMClass` as the packaged entry, `NoDisplay`
- * so no menu launcher appears. `resolveLinuxDesktopIconName` then finds it and the icon is
- * installed under that name. An entry Synara did not write, a user entry claiming the same
- * window class (Gear Lever, AppImageLauncher) or the AppImageKit opt-out file always wins;
- * Synara then removes only its own entry.
- */
+/** A directly launched AppImage installs no desktop entry, so GNOME shows a generic icon; write a hidden entry that user entries override. */
 export function syncLinuxAppImageDesktopEntry(input: {
   readonly env: NodeJS.ProcessEnv;
   readonly homeDir: string;
@@ -221,10 +194,6 @@ function userEntryClaimsWindowClass(
   });
 }
 
-/**
- * Quotes one Exec argument: the Exec quoting rule first, then the string escape every
- * desktop entry value gets, and `%%` so a literal percent is not read as a field code.
- */
 export function desktopExecArgument(argument: string): string {
   const quoted = `"${argument.replace(/["`$\\]/g, (character) => `\\${character}`)}"`;
   return quoted.replaceAll("\\", "\\\\").replaceAll("%", "%%");

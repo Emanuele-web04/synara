@@ -67,44 +67,20 @@ export function invalidMigrationStartupRecoveryChoices(input: {
   return choices;
 }
 
-/**
- * Which recovery action failed, so the prompt can say what actually went wrong
- * instead of blaming the restore for an update that could not be installed.
- */
 export interface DesktopMigrationRecoveryFailure {
   readonly attempt: "restore" | "update";
   readonly message: string;
 }
 
 export async function recoverDesktopMigrationIfRequired(input: {
-  /**
-   * Whether startup must stop and prompt. Broader than "a marker exists": a
-   * marker the backend can still retry by itself must not open this dialog.
-   */
   readonly requiresRecovery: () => boolean;
-  /**
-   * Whether the marker is still on disk, which is the only proof a restore did
-   * what it claimed. Deliberately not `requiresRecovery`: that one answers false
-   * for a marker with retries left, which would pass this verification for
-   * exactly the database it was written to catch.
-   */
+  /** Only a marker still on disk proves the restore worked; `requiresRecovery` answers false for a marker with retries left. */
   readonly markerRemains: () => boolean;
   readonly choose: (state: {
     readonly previousFailure: DesktopMigrationRecoveryFailure | null;
   }) => Promise<DesktopMigrationRecoveryDecision>;
   readonly restore: () => Promise<unknown>;
-  /**
-   * Repairs the install rather than the database: when a newer build already
-   * carries the fix, updating in place is the only option here that needs
-   * nothing from the user afterwards. Resolves to a failure message to show in
-   * the next prompt, or to null once the updater owns the quit.
-   */
   readonly installUpdate: () => Promise<string | null>;
-  /**
-   * Escape hatch for a database this build cannot repair. The blocked user has
-   * no working UI to reach the in-app updater from, so recovery has to hand
-   * them the download itself.
-   */
   readonly openReleasePage: () => void;
   readonly openLogs?: (() => Promise<void>) | undefined;
   readonly requestRestart: () => void;
@@ -133,8 +109,6 @@ export async function recoverDesktopMigrationIfRequired(input: {
       input.log("migration recovery: installing the newest release in place");
       const failure = await input.installUpdate();
       if (failure === null) {
-        // The updater owns the quit from here; startup must not continue, and
-        // must not race it with a quit of its own.
         input.log("migration recovery: update install handoff started");
         return "update-requested";
       }
@@ -211,21 +185,11 @@ export function resolveDesktopMigrationRestoreCandidate(
     : null;
 }
 
-/**
- * Whether startup must stop and ask the user to restore.
- *
- * A marker alone is not enough: the backend re-runs an interrupted migration a
- * bounded number of times, and blocking here on the first marker would hide
- * that self-heal behind a dialog the user cannot answer usefully. Only a spent
- * budget — or a marker too damaged to read — earns the prompt.
- */
 export function requiresDesktopMigrationRecovery(paths: DesktopMigrationRecoveryPaths): boolean {
   let markerText: string;
   try {
     markerText = FS.readFileSync(paths.markerPath, "utf8");
   } catch (cause) {
-    // A marker that vanished between checks is not a recovery condition; any
-    // other read failure is, because it means the marker cannot be trusted.
     return (cause as NodeJS.ErrnoException).code !== "ENOENT";
   }
   return parseMigrationRecoveryResumeState(markerText)?.exhausted ?? true;
@@ -273,8 +237,6 @@ export async function restoreDesktopMigrationBackup(input: {
     },
   );
 
-  // Exit zero is not sufficient: the server-owned command must have cleared
-  // the durable marker before desktop startup is allowed to continue.
   const restoreVerified = input.verifyRestore
     ? input.verifyRestore()
     : !hasPendingDesktopMigrationRecovery(input.paths);

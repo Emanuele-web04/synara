@@ -42,9 +42,7 @@ static bool setBlurRadius(NSWindow* window, int32_t radius) {
   }
   if (mainConnectionID == NULL || setWindowBlurRadius == NULL) return false;
 
-  // The blur only shows through a non-opaque window with a clear background. A fully clear
-  // background (alpha 0) with a native shadow makes macOS draw a gap between the window
-  // border and its contents, so keep a sliver of alpha and have the shadow recomputed.
+  // A fully clear background with a native shadow leaves a gap at the border, so keep alpha at 0.01 and recompute the shadow.
   [window setOpaque:NO];
   [window setBackgroundColor:[[NSColor clearColor] colorWithAlphaComponent:0.01]];
   bool ok = setWindowBlurRadius(mainConnectionID(), (int32_t)[window windowNumber], radius) == 0;

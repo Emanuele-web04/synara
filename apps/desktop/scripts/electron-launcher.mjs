@@ -1,5 +1,3 @@
-// This file mostly exists because we want dev mode to say "Synara (Dev)" instead of "electron"
-
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -61,8 +59,7 @@ export function configureMacLauncher(electronPath, environment = process.env) {
       sourceEnvironment[name] === undefined ? [] : [[name, sourceEnvironment[name]]],
     ),
   );
-  // Keep mutable launch settings outside the signed bundle: changing a renderer
-  // port or home directory must not invalidate previously granted permissions.
+  // Mutable launch settings stay outside the signed bundle so changing a port or home does not invalidate granted permissions.
   const temporaryPath = `${configurationPath}.${process.pid}.tmp`;
   writeFileSync(temporaryPath, JSON.stringify(configuration), { mode: 0o600 });
   renameSync(temporaryPath, configurationPath);
@@ -87,15 +84,10 @@ function setPlistString(plistPath, key, value, runCommand) {
   throw new Error(`Failed to update plist key "${key}" at ${plistPath}: ${details}`.trim());
 }
 
-// Same path as LSREGISTER_PATH in src/macIconCacheRefresh.ts; this launcher is
-// a standalone module and cannot import from the bundled sources.
 const LSREGISTER_PATH =
   "/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/LaunchServices.framework/Versions/A/Support/lsregister";
 
-// macOS caches bundle icons by identifier, so a rebuilt runtime keeps painting
-// the previous icon until Launch Services re-reads the bundle — re-registering
-// alone is not enough once an entry has gone stale. Best effort: a stale icon
-// is a better outcome than refusing to launch.
+// macOS caches bundle icons by identifier, so a rebuilt runtime keeps the old icon until Launch Services re-reads it; best effort.
 function refreshLaunchServicesRegistration(appBundlePath, runCommand) {
   if (!existsSync(LSREGISTER_PATH)) {
     return;
@@ -106,9 +98,7 @@ function refreshLaunchServicesRegistration(appBundlePath, runCommand) {
   try {
     const now = new Date();
     utimesSync(appBundlePath, now, now);
-  } catch {
-    // A failed timestamp bump only costs a stale icon, so carry on.
-  }
+  } catch {}
   const result = runCommand(LSREGISTER_PATH, ["-f", "-R", appBundlePath], { encoding: "utf8" });
   if (result.status !== 0) {
     const details = [result.error?.message, result.stderr].filter(Boolean).join("\n").trim();
@@ -132,9 +122,7 @@ function latestMtimeMs(entryPath) {
   return latest;
 }
 
-// macOS 26 renders the Liquid Glass material only from a compiled Icon Composer
-// asset, never from an ICNS. actool ships with Xcode, so this stays optional: a
-// machine without it keeps the flat icon instead of failing to launch.
+// macOS 26 renders Liquid Glass only from a compiled Icon Composer asset; actool is optional so a machine without it keeps the flat icon.
 function compileGlassAppIcon(appBundlePath, iconComposerPath, scratchDir, runCommand) {
   const resourcesDir = join(appBundlePath, "Contents", "Resources");
   const partialPlistPath = join(scratchDir, "icon-partial.plist");
@@ -299,10 +287,7 @@ function readCdhash(appBundlePath, runCommand) {
   );
 }
 
-// macOS pins an ad-hoc bundle's privacy grants to its cdhash. Re-signing a
-// changed bundle leaves rows that System Settings still shows switched on but
-// that never match again, and neither the toggle nor a re-drop replaces them.
-// Clear only this flavor's dead rows so the permission guide adds a valid one.
+// macOS pins ad-hoc privacy grants to the cdhash; re-signing leaves dead rows that never match, so clear this flavor's rows.
 function resetStalePrivacyGrants(runCommand) {
   for (const service of Object.values(TCC_SERVICE_NAMES)) {
     const result = runCommand("/usr/bin/tccutil", ["reset", service, APP_BUNDLE_ID], {
@@ -343,7 +328,6 @@ export function buildMacLauncher(
     iconMtimeMs: statSync(iconPath).mtimeMs,
     bootstrapHash: createHash("sha256").update(readFileSync(bootstrapPath)).digest("hex"),
     appVersion: desktopPackage.version,
-    // Layered artwork lives in several files, so track the newest of them.
     iconComposerMtimeMs: hasIconComposerSource ? latestMtimeMs(iconComposerPath) : null,
   };
 
@@ -359,7 +343,6 @@ export function buildMacLauncher(
   const previousCdhash = existsSync(targetBinaryPath)
     ? readCdhash(targetAppBundlePath, runCommand)
     : null;
-  // A failed rebuild must not retain metadata that could accept its partial bundle.
   rmSync(metadataPath, { force: true });
   rmSync(targetAppBundlePath, { recursive: true, force: true });
   copyMacAppBundle(sourceAppBundlePath, targetAppBundlePath, runCommand);
@@ -375,8 +358,7 @@ export function buildMacLauncher(
     JSON.stringify({ name: APP_DISPLAY_NAME, version: desktopPackage.version, main: "main.cjs" }),
   );
   copyFileSync(bootstrapPath, join(applicationDirectory, "main.cjs"));
-  // Plist/icon changes invalidate Electron's signature. Sign only our generated
-  // copy, once per rebuild, so ordinary launches retain a stable TCC identity.
+  // Plist/icon changes invalidate Electron's signature; sign once per rebuild so launches keep a stable TCC identity.
   signMacLauncherBundle(targetAppBundlePath, runCommand);
   if (previousCdhash && readCdhash(targetAppBundlePath, runCommand) !== previousCdhash) {
     resetStalePrivacyGrants(runCommand);

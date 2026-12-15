@@ -52,11 +52,6 @@ export function isUsableCachedBuild(outputPath, metadataPath, fingerprint) {
   }
 }
 
-/**
- * Ad-hoc signs `builtPath` and moves it to `outputPath` with its fingerprint metadata.
- * electron-builder replaces the ad-hoc signature with the release identity because the
- * packaged paths are listed in mac.binaries.
- */
 export function installSignedBuild({ builtPath, outputPath, metadataPath, fingerprint, mode }) {
   run("codesign", ["--force", "--sign", "-", "--timestamp=none", builtPath]);
 

@@ -946,8 +946,6 @@ describe("resolveBetaDiagnosticsEndpoint", () => {
         SYNARA_BETA_DIAGNOSTICS_URL: "https://staging.example.workers.dev",
       }),
     ).toBe("https://staging.example.workers.dev");
-    // Loopback http targets are allowed for local worker development; other
-    // plain-http overrides are ignored.
     expect(
       resolveBetaDiagnosticsEndpoint({ SYNARA_BETA_DIAGNOSTICS_URL: "http://127.0.0.1:8787" }),
     ).toBe("http://127.0.0.1:8787");
@@ -965,7 +963,6 @@ describe("resolveBetaDiagnosticsEndpoint", () => {
   });
 
   it("rejects loopback lookalikes and unparseable overrides", () => {
-    // A prefix match would let these through; the hostname must be exact.
     for (const override of [
       "http://localhost.evil.com",
       "http://localhost@evil.com",

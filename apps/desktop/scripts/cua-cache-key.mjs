@@ -1,5 +1,3 @@
-// The Actions cache is only a transport. The key binds the build environment;
-// provisioning still checks every executable and Linux sidecar on import.
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync, appendFileSync } from "node:fs";
@@ -46,8 +44,6 @@ export function collectCuaFileFingerprints(root, platform = process.platform) {
 }
 
 export function collectCuaCacheInputs(root, env = process.env) {
-  // Compiler paths/wrappers may change bytes at an unchanged path. The release
-  // cache supports the selected runner toolchain, not arbitrary wrappers.
   for (const key of Object.keys(env)) {
     if (
       /^(RUSTC($|_)|RUSTDOC$|CC($|_)|CXX($|_)|AR($|_)|CARGO_BUILD_(RUSTC|RUSTC_WRAPPER|RUSTC_WORKSPACE_WRAPPER)$|CARGO_TARGET_.*_LINKER$)/.test(
@@ -62,11 +58,7 @@ export function collectCuaCacheInputs(root, env = process.env) {
     platform: process.platform,
     arch: process.arch,
     targetArch: env.SYNARA_CUA_TARGET_ARCH || process.arch,
-    // macOS: the major version only. Hosted runners serve several images of one
-    // label at once (macos-15 from August and December 2026 in one evening), and
-    // a patch-level key made every leg on the other image compile the driver
-    // from source (453 s arm64, 752 s Intel). The pinned Xcode, SDK, compiler
-    // and Rust toolchain below still decide the bytes.
+    // Hosted runners serve several images of one label at once; a patch-level key made legs on the other image rebuild from source.
     os:
       process.platform === "darwin"
         ? output("sw_vers", ["-productVersion"]).split(".")[0]
