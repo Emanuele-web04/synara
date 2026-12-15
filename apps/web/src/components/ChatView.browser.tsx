@@ -14341,6 +14341,60 @@ describe("ChatView transcript geometry (full app)", () => {
     }
   });
 
+  it("retries a rejected first send in the same newly created chat", async () => {
+    const firstStart = deferred<void>();
+    const retryStart = deferred<void>();
+    const restoreNativeApi = installDeterministicSendNativeApi({
+      beforeTurnStart: vi
+        .fn()
+        .mockImplementationOnce(async () => {
+          firstStart.resolve();
+          throw new Error("Turn start failed for test.");
+        })
+        .mockImplementationOnce(async () => retryStart.resolve()),
+    });
+    useComposerDraftStore.getState().setProjectDraftThreadId(PROJECT_ID, THREAD_ID);
+    const mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createDraftOnlySnapshot(),
+    });
+    try {
+      const prompt = "Retry in this chat";
+      await page.getByTestId("composer-editor").fill(prompt);
+      const send = page.getByRole("button", { name: "Send message", exact: true });
+      await send.click();
+      await firstStart.promise;
+      await vi.waitFor(() => {
+        expect(hasActiveComposerSend(THREAD_ID)).toBe(false);
+        expect(useComposerDraftStore.getState().draftsByThreadId[THREAD_ID]?.prompt).toBe(prompt);
+      });
+      expect(hasDispatchedCommandType("thread.delete")).toBe(false);
+      fixture.snapshot = addThreadToSnapshot(fixture.snapshot, THREAD_ID);
+      useStore
+        .getState()
+        .syncServerShellSnapshot(createShellSnapshotFromReadModel(fixture.snapshot));
+      expect(useStore.getState().sidebarThreadSummaryById[THREAD_ID]).toBeDefined();
+      await waitForLayout();
+      await expect.element(page.getByTestId("composer-editor")).toHaveTextContent(prompt);
+      await send.click();
+      await retryStart.promise;
+      await vi.waitFor(() => {
+        expect(hasActiveComposerSend(THREAD_ID)).toBe(false);
+        const commands = wsRequests.map(readDispatchedCommand);
+        expect(commands.filter((command) => command?.type === "thread.create")).toHaveLength(1);
+        expect(
+          commands
+            .filter((command) => command?.type === "thread.turn.start")
+            .map((command) => command?.threadId),
+        ).toEqual([THREAD_ID, THREAD_ID]);
+        expect(useComposerDraftStore.getState().draftsByThreadId[THREAD_ID]?.prompt ?? "").toBe("");
+      });
+    } finally {
+      restoreNativeApi();
+      await mounted.cleanup();
+    }
+  });
+
   it("preserves an existing chat after a rejected first send recovers a duplicate create", async () => {
     const restoreNativeApi = installDeterministicSendNativeApi({
       duplicateThreadCreate: true,

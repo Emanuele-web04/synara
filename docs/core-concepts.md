@@ -26,8 +26,9 @@ is cancelled, the task and its prompt remain available for retry. Pressing Send 
 message for the same task is still being sent shows a notice and keeps the new text in the
 composer; it is not sent twice.
 
-If another client already created the chat, a rejected first send keeps the chat and restores
-the prompt. Leaving a temporary chat starts cleanup. Returning to it or making it permanent
+If the server creates a chat but rejects its first message, the chat stays in the sidebar
+and the composer restores the prompt for retry. This also applies when another client created
+the chat first. Leaving a temporary chat starts cleanup. Returning to it or making it permanent
 before deletion is requested cancels that deletion.
 
 Empty chats show an animated ASCII background by default. Turn it off in **Settings →
