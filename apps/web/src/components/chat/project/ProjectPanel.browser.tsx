@@ -1,11 +1,3 @@
-// FILE: ProjectPanel.browser.tsx
-// Purpose: Covers the Group panel's configured state end to end — configuring
-//          through the settings dialog while the panel is open flips the panel
-//          into the configured layout, loads tasks/threads, and later opens the
-//          dialog in edit mode.
-// Layer: Chat UI browser tests
-// Depends on: ProjectPanel plus GroupSettingsDialog with a stubbed nativeApi.
-
 import "~/index.css";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -183,8 +175,6 @@ describe("ProjectPanel configured state", () => {
   it("shows the configured state after the dialog saves while the panel is open", async () => {
     const saved = overview();
     harness.api.projectAgent.configure.mockImplementation(async () => {
-      // The server pushes config-upserted alongside the mutation response; once
-      // it accepts the write, getOverview reports the configured overview.
       harness.api.projectAgent.getOverview.mockResolvedValue(saved);
       emitProjectAgentEvent({ type: "config-upserted", config: saved.config! });
       return saved;
@@ -201,21 +191,15 @@ describe("ProjectPanel configured state", () => {
     await page.getByRole("button", { name: "Create hub" }).click();
     await vi.waitFor(() => expect(harness.api.projectAgent.configure).toHaveBeenCalledOnce());
 
-    // The panel flips into the configured layout and loads the lists behind it.
     await vi.waitFor(() => {
       expect(harness.api.projectAgent.listTasks).toHaveBeenCalled();
       expect(harness.api.projectAgent.listThreadIndex).toHaveBeenCalled();
     });
     await expect.element(page.getByText("alpha", { exact: true })).toBeInTheDocument();
-    // The coordinator row is a single model line: the group name (default
-    // coordinator name resolves to it) opens the coordinator thread.
     await expect.element(page.getByRole("button", { name: "Open alpha" })).toBeInTheDocument();
-    // The settings dialog closed on save; the edit-mode affordance is up.
     await expect.element(page.getByText("Set up your hub")).not.toBeInTheDocument();
     await expect.element(page.getByRole("button", { name: "Hub settings" })).toBeInTheDocument();
 
-    // The panel's stream outlives the dialog's subscription — a later task
-    // upsert still reaches it and re-lists the thread index.
     const threadIndexCalls = harness.api.projectAgent.listThreadIndex.mock.calls.length;
     emitProjectAgentEvent({
       type: "task-upserted",
@@ -240,7 +224,6 @@ describe("ProjectPanel configured state", () => {
       expect(harness.api.projectAgent.listThreadIndex).toHaveBeenCalledTimes(threadIndexCalls + 1),
     );
 
-    // Reopening settings is edit mode — the title is the group name, not onboarding.
     await page.getByRole("button", { name: "Hub settings" }).click();
     await vi.waitFor(() => expect(document.body.textContent).toContain("General"));
     expect(document.body.textContent).toContain("alpha");
@@ -362,7 +345,6 @@ describe("ProjectPanel polished sections", () => {
     setSidebarSummaries([idleOne, idleTwo, waiting]);
     await renderPanel();
 
-    // Threads is always shown: the list needs no click.
     await expect.element(page.getByText("Idle", { exact: true })).toBeInTheDocument();
     await vi.waitFor(() => {
       expect(document.body.textContent).toContain("Draft the release guide");

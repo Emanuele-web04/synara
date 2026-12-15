@@ -1,8 +1,3 @@
-// FILE: initialBackendWindowOpen.ts
-// Purpose: Coordinates first desktop window reveal without waiting on backend readiness.
-// Layer: Desktop startup utility
-// Exports: openInitialBackendWindow
-
 export type BackendWindowReadySource = "listening" | "http";
 
 export interface InitialBackendWindowOpenOptions {

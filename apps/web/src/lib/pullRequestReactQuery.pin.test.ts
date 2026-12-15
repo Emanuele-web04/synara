@@ -64,7 +64,6 @@ describe("pullRequestSetPinnedMutationOptions", () => {
       const queryClient = new QueryClient();
       const projectId = "project-a" as ProjectId;
       const listKey = githubInboxQueryKeys.list("open");
-      // The other inbox list stands in for a second cache holding the same row.
       const exactKey = githubInboxQueryKeys.list("closed");
       const identity = { projectId, repository: "acme/widgets", number: 42 } as const;
       queryClient.setQueryData(listKey, { items: [] });
@@ -192,7 +191,6 @@ describe("pullRequestSetPinnedMutationOptions", () => {
     const queryClient = new QueryClient();
     const projectId = "project-a" as ProjectId;
     const listKey = githubInboxQueryKeys.list("open");
-    // The other inbox list stands in for a second cache holding the same row.
     const exactKey = githubInboxQueryKeys.list("closed");
     const identity = { projectId, repository: "acme/widgets", number: 42 } as const;
     queryClient.setQueryData(listKey, {
@@ -249,7 +247,6 @@ describe("pullRequestSetPinnedMutationOptions", () => {
     const queryClient = new QueryClient();
     const projectId = "project-a" as ProjectId;
     const listKey = githubInboxQueryKeys.list("open");
-    // The other inbox list stands in for a second cache holding the same row.
     const exactKey = githubInboxQueryKeys.list("closed");
     const identity = { projectId, repository: "acme/widgets", number: 42 } as const;
     queryClient.setQueryData(listKey, {
@@ -268,8 +265,6 @@ describe("pullRequestSetPinnedMutationOptions", () => {
     const pinContext = await Reflect.apply(options.onMutate, undefined, [pin, undefined]);
     const unpinContext = await Reflect.apply(options.onMutate, undefined, [unpin, undefined]);
     await Reflect.apply(options.onSuccess, undefined, [pin, pin, pinContext, undefined]);
-    // The earlier acknowledgement advances server truth without repainting over the newer
-    // optimistic unpin.
     expect(queryClient.getQueryData(listKey)).toEqual({
       items: [{ ...identity, isPinned: false }],
     });
@@ -309,8 +304,6 @@ describe("pullRequestSetPinnedMutationOptions", () => {
     }
 
     const context = await Reflect.apply(options.onMutate, undefined, [input, undefined]);
-    // Simulate a cache source replacing the owned field before this mutation fails. Because
-    // the current value is no longer this mutation's optimistic value, it must be left alone.
     queryClient.setQueryData(listKey, {
       items: [{ ...identity, isPinned: false }],
     });

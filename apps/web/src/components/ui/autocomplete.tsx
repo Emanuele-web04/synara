@@ -7,6 +7,10 @@ import { ChevronsUpDownIcon, XIcon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
 import { Input } from "~/components/ui/input";
 import { ScrollArea } from "~/components/ui/scroll-area";
+import { inPortalContainer } from "./portalContainer";
+
+/** Opens in the trigger's own window (see portalContainer.tsx). */
+const AutocompleteContainedPortal = inPortalContainer(AutocompletePrimitive.Portal);
 
 const Autocomplete = AutocompletePrimitive.Root;
 
@@ -104,7 +108,7 @@ function AutocompletePopup({
   const sideOffset = sideOffsetProp ?? 4;
   const align = alignProp ?? "start";
   return (
-    <AutocompletePrimitive.Portal>
+    <AutocompleteContainedPortal>
       <AutocompletePrimitive.Positioner
         align={align}
         alignOffset={alignOffset}
@@ -129,11 +133,10 @@ function AutocompletePopup({
           </AutocompletePrimitive.Popup>
         </span>
       </AutocompletePrimitive.Positioner>
-    </AutocompletePrimitive.Portal>
+    </AutocompleteContainedPortal>
   );
 }
 
-// Match Input and Select sizing, including changes to the app typography setting.
 function AutocompleteItem({ className, children, ...props }: AutocompletePrimitive.Item.Props) {
   return (
     <AutocompletePrimitive.Item

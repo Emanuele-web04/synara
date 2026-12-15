@@ -12,7 +12,6 @@ import { ServerSettingsService } from "../serverSettings";
 import { resolveProviderAuthenticationLaunch } from "../terminal/providerAuthentication";
 import { __resetProviderUsageCacheForTests, listProviderUsage } from "./index";
 
-// A local CLI fixture models sign-in, refresh and quota. No Google account or system keyring is used.
 it.skipIf(process.platform === "win32")(
   "refreshes two AGY accounts in their respective login directories during concurrent usage polls",
   async () => {

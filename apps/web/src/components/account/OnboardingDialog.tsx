@@ -1,11 +1,3 @@
-// FILE: OnboardingDialog.tsx
-// Purpose: Required onboarding modal shown after the first sign-in — picks the
-// public @handle, display name, avatar color, and workspace name, then writes
-// the profile through account.updateProfile. Not dismissable: a signed-in user
-// without a profile has nowhere else to go. `ProfileSetupForm` is the same form
-// without the dialog, embedded by the first-run onboarding right after sign-in.
-// Layer: Web account feature.
-
 import type { AccountMe } from "@synara/contracts";
 import { useId, useState } from "react";
 import { Button } from "~/components/ui/button";
@@ -36,14 +28,12 @@ import { cn } from "~/lib/utils";
 interface OnboardingDialogProps {
   readonly open: boolean;
   readonly me: AccountMe;
-  /** Called after the profile is saved; the dialog cannot close any other way. */
   readonly onFinished: () => void;
 }
 
 export function OnboardingDialog({ open, me, onFinished }: OnboardingDialogProps) {
   return (
-    // Required: no open/close control is handed to the dialog, so Esc and
-    // backdrop presses have nothing to call, and the close X is hidden.
+    // No open/close control is handed to the dialog, so Esc and backdrop presses have nothing to call, and the close X is hidden.
     <Dialog open={open}>
       <DialogPopup showCloseButton={false} className="sm:max-w-[380px]">
         <ProfileSetupForm me={me} onFinished={onFinished} />
@@ -65,8 +55,6 @@ export function ProfileSetupForm({
   const [handleTouched, setHandleTouched] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [takenHandle, setTakenHandle] = useState<string | null>(null);
-  // Stable ids linking the handle input to its help/error text and the save
-  // failure to the form, for assistive tech.
   const handleHelpId = useId();
   const saveErrorId = useId();
 
@@ -87,8 +75,7 @@ export function ProfileSetupForm({
         handle,
         displayName: name.trim(),
         avatarColor,
-        // Stored so the public profile buckets days/hours in the owner's
-        // timezone from the very first save.
+        // Stored so the public profile buckets days and hours in the owner's timezone from the very first save.
         utcOffsetMinutes: -new Date().getTimezoneOffset(),
         ...(workspaceName.trim().length > 0 && workspaceName.trim() !== me.organization.name
           ? { workspaceName: workspaceName.trim() }
@@ -181,9 +168,7 @@ export function ProfileSetupForm({
               }}
             />
           </InputGroup>
-          {/* One stable region, always described-by the input: help text
-              normally, role="alert" when it flips to a format error so the
-              change is announced. */}
+          {/* One stable region described by the input: help text normally, role="alert" when it flips to a format error so the change is announced. */}
           {formatError ? (
             <span
               id={handleHelpId}
@@ -208,7 +193,6 @@ export function ProfileSetupForm({
           />
         </label>
 
-        {/* Announces a save failure (handle conflict, network) on arrival. */}
         {error ? (
           <p id={saveErrorId} role="alert" className="text-ui-sm leading-snug text-destructive">
             {error}

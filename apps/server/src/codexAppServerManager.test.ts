@@ -283,8 +283,6 @@ function createSyntheticCodexAppServer(options?: {
   };
 }
 
-// Synthetic managers stub process-env construction, so a pinned generation is
-// accepted without the overlay files a real launch would verify.
 const SYNTHETIC_CONTINUATION_GENERATION = "00000000-0000-4000-8000-000000000001";
 
 it("reads recent and older Codex summaries through bounded JSONL frames without full-history reads", async () => {
@@ -1375,8 +1373,6 @@ describe("Codex app-server teardown", () => {
     await Promise.resolve();
     expect(revokeSessionToken).toHaveBeenCalledOnce();
     expect(teardownProcessTree).toHaveBeenCalledTimes(1);
-    // Unroutable immediately: follow-ups must fall through to thread/resume
-    // instead of writing into the dying process's stdin.
     expect(manager.hasSession(threadId)).toBe(false);
     expect(exitProven).toBe(false);
 
@@ -1621,18 +1617,15 @@ describe("codex CLI version gate", () => {
     const f = makeVersionGateFixture("synara-codex-version-", "9.9.9");
     const { dir, homePath, binaryPath, probeCount, assertSupportedCodexCliVersion } = f;
     try {
-      // Concurrent session starts must share one in-flight probe.
       await Promise.all([
         assertSupportedCodexCliVersion({ binaryPath, cwd: dir, homePath }),
         assertSupportedCodexCliVersion({ binaryPath, cwd: dir, homePath }),
       ]);
       expect(probeCount()).toBe(1);
 
-      // A later start/resume reuses the cached verdict instead of spawning again.
       await assertSupportedCodexCliVersion({ binaryPath, cwd: dir, homePath });
       expect(probeCount()).toBe(1);
 
-      // The per-call working-directory precondition is never served from the cache.
       await expect(
         assertSupportedCodexCliVersion({
           binaryPath,
@@ -1642,7 +1635,6 @@ describe("codex CLI version gate", () => {
       ).rejects.toThrow(formatMissingCodexWorkingDirectoryError(path.join(dir, "missing")));
       expect(probeCount()).toBe(1);
 
-      // An expired verdict re-probes.
       __codexCliVersionGateTesting.reset();
       await assertSupportedCodexCliVersion({ binaryPath, cwd: dir, homePath });
       expect(probeCount()).toBe(2);
@@ -1702,17 +1694,12 @@ describe("codex CLI version gate", () => {
   });
 
   it("re-probes when a PATH-resolved codex is replaced behind the same bare name", async () => {
-    // The production default is the bare name `codex`, so the fingerprint is only useful if it
-    // survives PATH resolution. It is taken from the same env object handed to the spawn a few
-    // lines later, which is what keeps it pointed at the binary actually being probed even when
-    // that env carries a login-shell PATH the process itself never had.
     const f = makeVersionGateFixture(
       "synara-codex-version-path-",
       "9.9.9",
       process.platform === "win32" ? "codex.cmd" : "codex",
     );
     const { dir, homePath, writeBinary, assertSupportedCodexCliVersion } = f;
-    // Prepended, so this copy wins over any real codex on the machine.
     vi.stubEnv("PATH", `${dir}${path.delimiter}${process.env.PATH ?? ""}`);
     try {
       await assertSupportedCodexCliVersion({ binaryPath: "codex", cwd: dir, homePath });
@@ -1736,7 +1723,6 @@ describe("codex CLI version gate", () => {
       await expect(
         assertSupportedCodexCliVersion({ binaryPath, cwd: dir, homePath }),
       ).rejects.toThrow(/too old for Synara/);
-      // Failures are re-probed so installing or upgrading Codex takes effect at once.
       expect(probeCount()).toBe(2);
     } finally {
       f.cleanup();
@@ -2049,8 +2035,6 @@ describe("buildCodexProcessEnv", () => {
 
       const overlayHome = path.join(runtimeHome, "codex-home-overlay");
       mkdirSync(overlayHome, { recursive: true });
-      // Links left behind by releases that mirrored SQLite state per file,
-      // including a WAL sidecar whose source Codex has since checkpointed away.
       const legacyLinks = ["state_5.sqlite", "thread_history_1.sqlite-wal"];
       for (const entry of legacyLinks) {
         symlinkSync(path.join(tempDir, entry), path.join(overlayHome, entry), "file");
@@ -2070,7 +2054,6 @@ describe("buildCodexProcessEnv", () => {
         if (entry === "memories_1.sqlite") continue;
         expect(lstatOrUndefined(path.join(overlayHome, entry))).toBeUndefined();
       }
-      // A regular database file in the overlay is not Synara's to destroy.
       expect(lstatSync(staleOverlayDbPath).isSymbolicLink()).toBe(false);
       expect(readFileSync(staleOverlayDbPath, "utf8")).toBe("stale-overlay-db");
       const overlayHistoryPath = path.join(overlayHome, "history.jsonl");
@@ -2954,7 +2937,6 @@ describe("startSession", () => {
           provider: "codex",
           runtimeMode: "full-access",
           resumeCursor: { threadId: "provider-thread" },
-          // The version gate runs before the pinned generation is verified.
           expectedCodexContinuationGeneration: "00000000-0000-4000-8000-000000000000",
           agentGatewayCapabilityInput: AGENT_GATEWAY_NO_CAPABILITIES,
         }),
@@ -2998,7 +2980,6 @@ describe("startSession", () => {
           sourceResumeCursor: { threadId: "provider-source-thread" },
           threadId: asThreadId("thread-fork-version"),
           runtimeMode: "full-access",
-          // The version gate runs before the pinned generation is verified.
           expectedCodexContinuationGeneration: "00000000-0000-4000-8000-000000000000",
         }),
       ).rejects.toThrow("Codex fork excludeTurns version gate");
@@ -3028,8 +3009,6 @@ describe("sendTurn", () => {
 
   it("does not reopen a turn that settled before its start response", async () => {
     const { manager, context, updateSession } = createSendTurnHarness();
-    // One stdout read can deliver turn/started and turn/completed before the
-    // turn/start response resumes this call.
     context.recentParentTurns.set("turn_1", "completion-digest");
 
     await manager.sendTurn({ threadId: asThreadId("thread_1"), input: "Ship it" });
@@ -3317,6 +3296,22 @@ describe("steerTurn", () => {
     expect(context.collabReceiverTurns.get("child_provider_1")).toBe("turn_active");
   });
 
+  it.each([null, "turn_replacement"])(
+    "refuses a guarded steer when Codex has moved to %s",
+    async (liveTurnId) => {
+      const { manager, context, sendRequest } = createSendTurnHarness();
+      context.session.status = liveTurnId ? "running" : "ready";
+      context.session.activeTurnId = liveTurnId ?? undefined;
+      await expect(
+        manager.steerTurn(
+          { threadId: asThreadId("thread_1"), input: "Keep going" },
+          TurnId.makeUnsafe("turn_original"),
+        ),
+      ).rejects.toThrow("The requested steering turn has already ended or changed.");
+      expect(sendRequest).not.toHaveBeenCalled();
+    },
+  );
+
   it("requires turn/steer to return the active turn id", async () => {
     const { manager, context, sendRequest } = createSendTurnHarness();
     context.session.status = "running";
@@ -3405,8 +3400,6 @@ describe("CodexAppServerManager discovery", () => {
         };
         expect(internals.discoverySessions.size).toBe(0);
 
-        // Catalog caching lives in ProviderDiscoveryService; the manager only
-        // reuses a discovery session launched under the current auth.
         const fresh = await manager.listModels(input);
         expect(fresh.cached).toBe(false);
         expect(internals.discoverySessions.size).toBe(1);
@@ -4306,7 +4299,6 @@ describe("thread checkpoint control", () => {
         sourceResumeCursor: { threadId: "source" },
         cwd: os.tmpdir(),
         runtimeMode: "full-access",
-        // The version gate runs before the pinned generation is verified.
         expectedCodexContinuationGeneration: "00000000-0000-4000-8000-000000000000",
       },
       controller.signal,
@@ -4817,7 +4809,6 @@ describe("thread checkpoint control", () => {
           ),
         );
       } else {
-        // An acknowledgement alone does not supply the missing terminal event.
         sendRequest.mockResolvedValue({});
       }
 
@@ -5270,7 +5261,6 @@ describe("respondToRequest", () => {
       "acceptForSession",
     );
 
-    // The command grant is not a tool grant: the tool approval still waits for its own answer.
     expect(context.pendingApprovals.has(mcpRequest.requestId)).toBe(true);
     expect(writeMessage).not.toHaveBeenCalledWith(context, expect.objectContaining({ id: 100 }));
   });
@@ -6236,7 +6226,6 @@ describe("collab child conversation routing", () => {
     handleServerNotificationForTest(manager, context, started);
     handleServerNotificationForTest(manager, context, started);
     handleServerNotificationForTest(manager, context, completed);
-    // A warm resume can replay the same lines on this transport.
     handleServerNotificationForTest(manager, context, completed);
     handleServerNotificationForTest(manager, context, started);
 
@@ -6311,10 +6300,6 @@ describe("collab child conversation routing", () => {
   });
 
   it("forwards child plan notifications so the active plan card can advance", () => {
-    // Plan events (`turn/plan/updated`, `item/plan/delta`) are intentionally NOT
-    // suppressed for child conversations. Suppressing them freezes the plan UI at
-    // its initial all-pending snapshot and prevents the card from ticking off steps
-    // as work progresses.
     const { manager, context, emitEvent } = createCollabNotificationHarness();
 
     handleServerNotificationForTest(manager, context, {
@@ -6424,7 +6409,6 @@ describe("handleServerNotification error normalization", () => {
       vi.useFakeTimers();
       try {
         const { manager, context, updateSession, emitEvent } = createCollabNotificationHarness();
-        // Exercise the real lifecycle mutations; only native event delivery is observed.
         updateSession.mockRestore();
         handleServerNotificationForTest(manager, context, {
           method: "codex/event/task_complete",
@@ -6433,7 +6417,6 @@ describe("handleServerNotification error normalization", () => {
             msg: { type: "task_complete", turn_id: "turn_parent" },
           },
         });
-        // A stalled loop can expire this fallback before delivering native completion.
         vi.advanceTimersByTime(750);
         expect(context.session).toMatchObject({ status: "ready", activeTurnId: undefined });
         handleServerNotificationForTest(manager, context, {
@@ -6441,7 +6424,6 @@ describe("handleServerNotification error normalization", () => {
           params: { threadId: "provider_parent", turn: { id: "turn_next" } },
         });
         const retireTurn = vi.fn().mockResolvedValue(undefined);
-        // The next turn owns the newly acquired gateway lease too.
         const liveContext = Object.assign(context, {
           gatewaySessionLease: { retireTurn },
           gatewayCredentialRetired: false,
@@ -6477,7 +6459,6 @@ describe("handleServerNotification error normalization", () => {
       try {
         const { manager, context, updateSession } = createCollabNotificationHarness();
         updateSession.mockRestore();
-        // Codex can extend one native review across multiple turn IDs.
         context.reviewTurnIds.add("turn_parent");
         handleServerNotificationForTest(manager, context, {
           method: "turn/started",
@@ -6992,8 +6973,6 @@ describe("CodexAppServerManager process teardown", () => {
     const concurrentStop = manager.stopSession(threadId);
 
     expect(teardownProcessTree).toHaveBeenCalledTimes(1);
-    // Closed publishes eagerly: the session must become unroutable the moment
-    // stop begins, with teardown proof continuing behind the returned promise.
     expect(closedEvents).toEqual(["session/closed"]);
     expect(manager.hasSession(threadId)).toBe(false);
     expect(manager.listSessions()).toHaveLength(0);

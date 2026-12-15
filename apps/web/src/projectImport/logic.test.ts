@@ -51,7 +51,6 @@ const project: ProjectImportProject = {
   existingProjectId: ProjectId.makeUnsafe("existing"),
   providers: ["codex", "claudeAgent"],
   lastActiveAt: "2026-09-01T00:00:00.000Z",
-  // Three inline, two more on later pages.
   threadCount: 5,
   archivedCount: 1,
   importedCount: 1,
@@ -134,7 +133,6 @@ describe("project import selection", () => {
   it("keeps a hand-picked selection to the checked conversations and drops it when empty", () => {
     let picks = setProjectImportThreadPicked(new Map(), project.key, "claude:two", true);
     expect(picks.get(project.key)).toEqual({ all: false, keys: new Set(["claude:two"]) });
-    // Archived conversations wait for the archived view.
     expect(
       projectImportPickItems(project, project.threads, picks.get(project.key), everyAccount),
     ).toEqual([]);

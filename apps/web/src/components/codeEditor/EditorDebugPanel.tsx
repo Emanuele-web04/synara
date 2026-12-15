@@ -1,11 +1,4 @@
 import { useTranslation } from "~/i18n";
-// FILE: EditorDebugPanel.tsx
-// Purpose: The debugger's launch dialog and the contextual debug section under
-//          the editor (controls, call stack, variables, watches, console).
-// Layer: Web editor UI
-// Exports: EditorDebugLaunchDialog, EditorDebugPanel
-// Depends on: editorDebugStore and the shared dialog, row, disclosure and
-//             header-control primitives.
 
 import { useEffect, useId, useState } from "react";
 import type { EditorDebugActionResult, EditorDebugFrame } from "@synara/contracts";
@@ -55,7 +48,6 @@ const DEBUG_VIEWS: ReadonlyArray<{ value: DebugView; labelKey: string }> = [
 const CONSOLE_CLASS_NAME =
   "whitespace-pre-wrap break-words px-1 font-chat-code text-chat-code leading-relaxed text-foreground";
 
-/** A scope, variable or watch value: an explorer-style row that lazily expands its children. */
 function VariableRow({
   store,
   variable,
@@ -332,7 +324,6 @@ export function EditorDebugPanel({
   onReveal,
 }: {
   store: EditorDebugStore;
-  /** The configured chord for a surface command (`debugNext`, …), for tooltips. */
   shortcut: (command: string) => string | undefined;
   onReveal: (frame: EditorDebugFrame) => void;
 }) {
@@ -346,7 +337,6 @@ export function EditorDebugPanel({
   const handleListKeyDown = useExplorerListNavigation();
   const paused = state.phase === "paused";
   const ended = state.phase === "ended";
-  // A session that ends shows its console, switched during render so the stale view never paints.
   const [seenEnded, setSeenEnded] = useState(false);
   if (ended !== seenEnded) {
     setSeenEnded(ended);

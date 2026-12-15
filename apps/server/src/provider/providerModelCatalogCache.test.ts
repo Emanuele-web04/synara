@@ -1,9 +1,3 @@
-// FILE: providerModelCatalogCache.test.ts
-// Purpose: Locks the durable catalog snapshot contract: atomic round trips,
-//          path resolution under stateDir, and resilience to missing or
-//          malformed files so a corrupt cache can never block server boot.
-// Layer: Server provider tests
-
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";

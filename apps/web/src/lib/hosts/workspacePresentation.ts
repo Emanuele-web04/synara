@@ -1,7 +1,6 @@
 import { isElectron } from "../../env";
 import { readWorkspaceFrame } from "./workspaceFrame";
 
-/** Presentation belongs to the controller; this never grants its native API to a remote task. */
 export const isDesktopPresentation =
   isElectron || readWorkspaceFrame()?.controller.desktop === true;
 

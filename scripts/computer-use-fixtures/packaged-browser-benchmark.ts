@@ -1,5 +1,3 @@
-/** Bounded, explicitly comparable browser tasks in an already running
- * isolated package. Observation never navigates or performs the model's task. */
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
@@ -444,8 +442,6 @@ async function main() {
         }
         if (terminal) {
           if (task === "newegg" && terminal.state === "completed" && !stopReason) {
-            // The owner snapshot already proves the provider turn is idle.
-            // Observe before revocation can close the owned browser binding.
             finalObservationStartedAtMs = Date.now();
             await observer.capture();
             await delay(250);

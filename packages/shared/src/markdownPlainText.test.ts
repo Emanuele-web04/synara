@@ -1,8 +1,3 @@
-// FILE: markdownPlainText.test.ts
-// Purpose: Verifies the Markdown-to-one-line reduction and grapheme-safe cap shared by
-//          notification bodies and thread reply previews.
-// Layer: Shared runtime utility tests
-
 import { describe, expect, it } from "vitest";
 import {
   markdownFirstLine,

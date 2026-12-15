@@ -12,7 +12,6 @@ import {
   parseAudioLevelMessage,
 } from "./audioLevelMonitor";
 
-/** A stand-in for the `--audio-level` helper's NDJSON stdout. */
 class FakeHelper extends EventEmitter {
   readonly stdout = new PassThrough();
   readonly stderr = new PassThrough();
@@ -131,7 +130,6 @@ describe("AudioLevelMonitor", () => {
     expect(helpers[0]!.kill).toHaveBeenCalledWith("SIGTERM");
     expect(spawnArgs[1]?.[1]).toEqual(["--audio-level", "--source", "microphone"]);
 
-    // Mac audio alone ignores the microphone choice.
     monitor.setSubscription(1, "system", "BuiltInMicrophoneDevice");
     monitor.setSubscription(1, "system", "other");
     expect(helpers).toHaveLength(3);
@@ -169,7 +167,6 @@ describe("AudioLevelMonitor", () => {
       "microphone",
     ]);
 
-    // Re-sending the same source keeps the running helper.
     monitor.setSubscription(1, "both");
     expect(helpers).toHaveLength(2);
     monitor.dispose();
@@ -192,7 +189,6 @@ describe("AudioLevelMonitor", () => {
     expect(levels).toEqual([0.5, 0]);
     expect(errors).toEqual(["microphone_denied: off"]);
 
-    // The next subscription change retries with a fresh helper.
     monitor.setSubscription(2, "microphone");
     expect(helpers).toHaveLength(2);
     monitor.dispose();
@@ -210,7 +206,6 @@ describe("AudioLevelMonitor", () => {
       "WH-1000XM5",
     ]);
 
-    // Subscriber 1 already held a slot: its new device is still the newest choice.
     monitor.setSubscription(1, "microphone", "USB Microphone");
     expect(helpers).toHaveLength(3);
     expect(spawnArgs[2]?.[1]).toEqual([

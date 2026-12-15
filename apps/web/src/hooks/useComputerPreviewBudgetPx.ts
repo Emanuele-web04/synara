@@ -1,9 +1,3 @@
-// FILE: useComputerPreviewBudgetPx.ts
-// Purpose: Track the computer preview rail's width budget from the chat column's width,
-//          re-rendering only when the budget itself changes.
-// Layer: Web hook
-// Exports: useComputerPreviewBudgetPx
-
 import { useLayoutEffect, useState } from "react";
 
 import {
@@ -12,15 +6,9 @@ import {
   type ComputerPreviewCardSize,
 } from "~/components/chat/ComputerPreviewPopover.logic";
 
-/** Column width assumed until the column is measured. */
 const UNMEASURED_COLUMN_WIDTH_PX = 1600;
 
-/**
- * The preview rail budget for a chat column. The column's width changes on every frame of a
- * sidebar slide or window resize; keeping that width in state re-rendered the whole chat on
- * each frame and stalled the slide. Only the derived budget is state, and it settles at the
- * card's cap, so a wide column does not re-render while it resizes.
- */
+/** Keeping the column width in state re-rendered the whole chat on each frame of a sidebar slide; only the derived budget is state. */
 export function useComputerPreviewBudgetPx(input: {
   column: HTMLElement | null;
   environmentInsetPx: number;
@@ -35,7 +23,6 @@ export function useComputerPreviewBudgetPx(input: {
     }),
   );
 
-  // A layout effect, so a changed inset or card size is applied before the frame paints.
   useLayoutEffect(() => {
     if (!column) return;
     const caps = computerPreviewCardCaps(size);

@@ -1,7 +1,3 @@
-// The trailing N owner-local days of tokens and prompts, zero-filled, for the page's
-// Tokens and Prompts charts. Same anchor as the heatmap: the owner's local today (or the
-// newest bucket when later), so both read the same days.
-
 import type { PublicProfileHeatmapDay } from "./publicProfile";
 
 const DAY_MS = 86_400_000;
@@ -35,7 +31,6 @@ export function buildDailySeries(
   return points;
 }
 
-/** Tokens over the heatmap days that fall in `year` (owner-local), for "2.7T tokens in 2026". */
 export function tokensInYear(days: readonly PublicProfileHeatmapDay[], year: string): number {
   return days.reduce(
     (sum, entry) => (entry.day.startsWith(`${year}-`) ? sum + entry.tokens : sum),
@@ -43,7 +38,6 @@ export function tokensInYear(days: readonly PublicProfileHeatmapDay[], year: str
   );
 }
 
-/** Active days in the window: the denominator behind "active N of the last 30 days". */
 export function activeDayCount(points: readonly DailyPoint[]): number {
   return points.filter((point) => point.tokens > 0 || point.prompts > 0).length;
 }

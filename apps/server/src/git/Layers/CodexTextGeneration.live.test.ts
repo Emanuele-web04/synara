@@ -1,11 +1,3 @@
-// Live contract check for isolated Codex text generation against a real `codex` binary.
-// Skipped unless SYNARA_LIVE_CODEX_TEXT_GENERATION=1 is set; CI never runs it. Run locally
-// after a Codex CLI update:
-//   SYNARA_LIVE_CODEX_TEXT_GENERATION=1 bunx vitest run src/git/Layers/CodexTextGeneration.live.test.ts
-// Uses `codex` on PATH, or CODEX_LIVE_BINARY. No model request leaves the machine: the CLI
-// talks to a local Responses endpoint with a placeholder API key, and every other host is
-// sent to a local proxy that refuses it.
-
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -91,7 +83,6 @@ function startMockCodexBackend(): Promise<MockCodexBackend> {
   const server = createServer(async (request, response) => {
     const url = request.url ?? "";
     if (/^[a-z]+:\/\//iu.test(url)) {
-      // Plain-HTTP proxy request for another host.
       refusedHosts.push(new URL(url).host);
       response.writeHead(403).end();
       return;
@@ -105,7 +96,6 @@ function startMockCodexBackend(): Promise<MockCodexBackend> {
     }
     response.writeHead(404, { "content-type": "application/json" }).end("{}");
   });
-  // HTTPS proxy tunnel for another host: record and refuse it.
   server.on("connect", (request, socket) => {
     refusedHosts.push(request.url ?? "");
     socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
@@ -120,9 +110,6 @@ function startMockCodexBackend(): Promise<MockCodexBackend> {
 
 const API_KEY_ENV_NAME = "CODEX_LIVE_CONTRACT_API_KEY";
 
-// An API-key provider keeps the run local: since 0.177 the ChatGPT sign-in path
-// requires an HTTPS backend for workspace routing. Apps, connectors and plugins,
-// which need ChatGPT sign-in, stay switched off by the same overrides either way.
 function writeSourceCodexHome(directory: string, port: number) {
   writeFileSync(
     nodePath.join(directory, "config.toml"),
@@ -166,7 +153,6 @@ describe.skipIf(!LIVE)("Codex text generation live contract", () => {
   afterEach(async () => {
     const capturePath = process.env.CODEX_LIVE_CAPTURE_PATH;
     if (capturePath) {
-      // Debugging aid: what the CLI asked the local backend for, and which hosts it tried.
       writeFileSync(
         capturePath,
         JSON.stringify({ requests: backend.requests, refusedHosts: backend.refusedHosts }, null, 2),
@@ -204,7 +190,5 @@ describe.skipIf(!LIVE)("Codex text generation live contract", () => {
       const tools = (request.body as { tools?: unknown } | undefined)?.tools;
       expect(tools ?? []).toEqual([]);
     }
-    // Codex's own feature-flag fetch (ab.chatgpt.com) still goes to the refusing proxy;
-    // it is not a model tool, so it is captured above but not asserted here.
   });
 });

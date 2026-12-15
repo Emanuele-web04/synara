@@ -77,13 +77,11 @@ type Row = DropRow & {
   expandable: boolean;
   hidden: boolean;
   locked: boolean;
-  /** Under a hidden or locked ancestor (the one is dimmed, the other marked with a dot). */
   hiddenByParent: boolean;
   lockedByParent: boolean;
 };
 type PickModifiers = { shiftKey: boolean; metaKey: boolean; ctrlKey: boolean };
 
-/** An inline SVG's row: one leaf with the vector glyph the page icons also use. */
 export const SvgLayerIcon = VectorIcon;
 
 const ROW_ICONS = {
@@ -93,13 +91,10 @@ const ROW_ICONS = {
   text: TextToolIcon,
   svg: SvgLayerIcon,
 } as const;
-/** Locked rows, and rows under a locked parent, cannot be selected. */
 const pickable = (row: Pick<Row, "locked" | "lockedByParent">) =>
   !row.locked && !row.lockedByParent;
-/** The row's own indent (16 px per level). */
 const indentOf = (depth: number) => treeRowIndent(depth, LAYER_INDENT);
 
-/** Hands each new panel request to `handle` once, while rendering (no effect, no extra pass). */
 function useHandledPanelRequest(
   request: CanvasPanelRequest | null,
   handle: (request: CanvasPanelRequest) => void,
@@ -113,7 +108,6 @@ function useHandledPanelRequest(
 
 type DragMotion = { x: number; y: number; time: number; speed: number };
 
-/** The pointer's smoothed speed over the rows, from its previous sample. */
 function nextDragMotion(last: DragMotion | null, x: number, y: number): DragMotion {
   const now = performance.now();
   const distance = last ? Math.hypot(x - last.x, y - last.y) : 0;
@@ -122,15 +116,6 @@ function nextDragMotion(last: DragMotion | null, x: number, y: number): DragMoti
   return { x, y, time: now, speed };
 }
 
-/**
- * The layers panel: frames and element layers in
- * paint order (front first), synced with the canvas. Shift selects a range, Cmd/Ctrl toggles,
- * double-click or ⌘R renames inline, double-clicking the icon centres the camera on it. Rows
- * drag to reorder or nest, several at once and across frames: the top or bottom 24% drops beside
- * a row, its middle inside it only while the pointer moves slowly, and sideways 15 px steps pick
- * the depth. Frames rename, reorder, hide and lock too. Locked rows cannot be selected; a lock
- * inherited from a parent shows a dot, and everything under a hidden layer is dimmed.
- */
 export function CanvasLayersPanel({ className }: { className?: string }) {
   const { t } = useTranslation();
   const editor = useCanvasEditor();
@@ -148,7 +133,6 @@ export function CanvasLayersPanel({ className }: { className?: string }) {
   const motion = useRef<DragMotion | null>(null);
   const navigate = useExplorerListNavigation();
 
-  /** The canvas this panel belongs to, for centring the camera on a row. */
   const viewportOf = () => {
     const frame = editor.page.frames[0];
     const root = frame ? editor.elementFor({ kind: "frame", frameId: frame.id }) : null;
@@ -158,7 +142,6 @@ export function CanvasLayersPanel({ className }: { className?: string }) {
   };
   const camera = useCanvasCameraCommands(viewportOf);
 
-  // Selected layers open their ancestors so they are visible in the tree.
   const forcedOpen = useMemo(() => {
     const open = new Set<string>();
     for (const item of selection) {
@@ -198,7 +181,6 @@ export function CanvasLayersPanel({ className }: { className?: string }) {
         key,
         depth,
         parent,
-        // Nothing drops into an inline SVG: its shapes are part of it.
         container: !textOnly && node.tag !== "img" && node.tag !== "svg",
         open: open && children.length > 0,
         label: layerLabel(index, id),
@@ -218,7 +200,6 @@ export function CanvasLayersPanel({ className }: { className?: string }) {
         lockedByParent:
           frame.locked === true || (parentId !== null && isLayerLocked(index, parentId)),
       });
-      // Later children paint on top, so the panel lists them first.
       if (open)
         for (const child of children.toReversed()) visit(frame, index, child, depth + 1, key);
     };
@@ -250,7 +231,6 @@ export function CanvasLayersPanel({ className }: { className?: string }) {
   const isOpen = (key: string) =>
     collapsed[key] === false || (collapsed[key] !== true && forcedOpen.has(key));
 
-  // Reveal the canvas selection in the list.
   useEffect(() => {
     const first = selection[0];
     if (!first) return;
@@ -259,7 +239,6 @@ export function CanvasLayersPanel({ className }: { className?: string }) {
       ?.scrollIntoView({ block: "nearest" });
   }, [selection]);
 
-  /** Closes every frame and layer row (⌥L, and the panel's own menu). */
   function collapseAll() {
     const all: Record<string, boolean> = {};
     for (const frame of editor.page.frames) {
@@ -270,13 +249,11 @@ export function CanvasLayersPanel({ className }: { className?: string }) {
     setCollapsed(all);
   }
 
-  // ⌥L collapses every row; ⌘R renames the selected row in place.
   useHandledPanelRequest(panelRequest, (request) => {
     if (request.kind === "collapse") collapseAll();
     else if (request.kind === "rename" && request.key) setRenaming(request.key);
   });
 
-  /** The row's key and the keys of every element layer under it, open rows or not. */
   const subtreeKeys = (row: Row): string[] => {
     const { frameId } = row.item;
     const index = editor.layers(frameId);
@@ -297,7 +274,6 @@ export function CanvasLayersPanel({ className }: { className?: string }) {
   };
 
   const pick = (row: Row, event: PickModifiers) => {
-    // Locked layers are not selectable.
     if (!pickable(row)) return;
     if (event.shiftKey && anchor.current) {
       const from = rows.findIndex((entry) => entry.key === anchor.current);
@@ -323,7 +299,6 @@ export function CanvasLayersPanel({ className }: { className?: string }) {
     else select([row.item]);
   };
 
-  /** The rows a drag moves: the whole selection when the dragged row is part of it. */
   const draggedRows = (key: string) => {
     const row = rows.find((entry) => entry.key === key);
     if (!row) return [];
@@ -334,7 +309,6 @@ export function CanvasLayersPanel({ className }: { className?: string }) {
   const commitDrop = async (sources: readonly Row[], target: LayerDrop) => {
     const byKey = new Map(rows.map((entry) => [entry.key, entry]));
     if (sources[0]?.item.kind === "frame") {
-      // The list is front-most first; a frame dropped below another paints behind it.
       const moving = sources.map((source) => source.item.frameId).toReversed();
       const movingIds = new Set(moving);
       const kept = editor.page.frames.map((frame) => frame.id).filter((id) => !movingIds.has(id));
@@ -350,8 +324,6 @@ export function CanvasLayersPanel({ className }: { className?: string }) {
     const frameId = parent.item.frameId;
     const parentId = parent.item.kind === "frame" ? null : parent.item.layerId;
     const keys = new Set(sources.map((source) => source.key));
-    // Back to front, so the moved layers keep their paint order; a row moved with its parent
-    // goes with it.
     const layers = sources
       .filter((source) => {
         for (let up = source.parent; up; up = byKey.get(up)?.parent ?? null)
@@ -361,7 +333,6 @@ export function CanvasLayersPanel({ className }: { className?: string }) {
       .map((source) => source.item)
       .filter(isLayerItem)
       .toReversed();
-    // Visually below a row means just behind it; past a moving row, behind the next one.
     let beforeId: string | undefined;
     const belowRow = target.below ? byKey.get(target.below) : undefined;
     if (belowRow && isLayerItem(belowRow.item)) {
@@ -389,7 +360,6 @@ export function CanvasLayersPanel({ className }: { className?: string }) {
     });
   };
 
-  /** Opens or closes a row; `deep` (Alt-click) takes the whole subtree the same way. */
   const toggle = (row: Row, deep = false) => {
     const close = isOpen(row.key);
     const keys = deep ? subtreeKeys(row) : [row.key];
@@ -399,7 +369,6 @@ export function CanvasLayersPanel({ className }: { className?: string }) {
     }));
   };
 
-  /** Tab while renaming: the rename moves on to the next (or previous) row that can take it. */
   const renameNext = (from: string, backward: boolean) => {
     const at = rows.findIndex((entry) => entry.key === from);
     const step = backward ? -1 : 1;
@@ -414,7 +383,6 @@ export function CanvasLayersPanel({ className }: { className?: string }) {
   const focusRow = (key: string) =>
     list.current?.querySelector<HTMLElement>(`[data-layer-row="${CSS.escape(key)}"]`)?.focus();
 
-  /** Double-clicking a row's icon centres the camera on it. */
   const centre = (row: Row) => {
     const viewport = viewportOf();
     if (!viewport) return;
@@ -423,7 +391,6 @@ export function CanvasLayersPanel({ className }: { className?: string }) {
   };
 
   const onTreeKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    // Keys typed in the rename field or on a row's buttons stay with them.
     const key = (event.target as HTMLElement).getAttribute("data-layer-row");
     const at = key ? rows.findIndex((entry) => entry.key === key) : -1;
     const row = rows[at];
@@ -449,17 +416,14 @@ export function CanvasLayersPanel({ className }: { className?: string }) {
     event.preventDefault();
     const element = list.current;
     const box = event.currentTarget.getBoundingClientRect();
-    // How fast the pointer moves: "inside" needs it slow.
     const sample = nextDragMotion(motion.current, event.clientX, event.clientY);
     motion.current = sample;
     const { speed } = sample;
-    // The tree scrolls within 20 px of its edges.
     if (element) {
       const edges = element.getBoundingClientRect();
       if (event.clientY < edges.top + LAYER_AUTOSCROLL_EDGE) element.scrollTop -= 6;
       else if (event.clientY > edges.bottom - LAYER_AUTOSCROLL_EDGE) element.scrollTop += 6;
     }
-    // Depth is read from the row's own edge (rows are inset from the panel's).
     const left = box.left;
     const sources = draggedRows(dragging);
     const next = resolveLayerDrop({
@@ -484,7 +448,6 @@ export function CanvasLayersPanel({ className }: { className?: string }) {
     );
   };
 
-  // Rows inside a selected frame or layer take the row hover tone.
   const tinted = new Set<string>();
   let selectedDepth: number | null = null;
   for (const row of rows) {
@@ -492,7 +455,6 @@ export function CanvasLayersPanel({ className }: { className?: string }) {
     if (selected.has(row.key)) selectedDepth = selectedDepth ?? row.depth;
     else if (selectedDepth !== null) tinted.add(row.key);
   }
-  // Consecutive filled rows (selected or tinted) read as one block: square corners between them.
   const runs = new Map<string, TreeRowRun>();
   const filled = (row: Row | undefined) =>
     row !== undefined && (selected.has(row.key) || tinted.has(row.key));
@@ -504,7 +466,6 @@ export function CanvasLayersPanel({ className }: { className?: string }) {
     else if (after) runs.set(row.key, "start");
     else if (before) runs.set(row.key, "end");
   });
-  // One tab stop for the tree: the first selected row, else the first row.
   const tabStop = rows.find((row) => selected.has(row.key))?.key ?? rows[0]?.key;
 
   return (
@@ -518,7 +479,6 @@ export function CanvasLayersPanel({ className }: { className?: string }) {
         onMouseLeave={() => setPanelHover(null)}
         onKeyDown={onTreeKeyDown}
         onContextMenu={(event) => {
-          // The panel's empty area (below the rows) has its own menu.
           if ((event.target as HTMLElement).closest("[data-layer-row]")) return;
           event.preventDefault();
           void ensureNativeApi()
@@ -538,7 +498,6 @@ export function CanvasLayersPanel({ className }: { className?: string }) {
             .then((clicked) => {
               if (clicked === "collapse-all") collapseAll();
             })
-            // A menu that fails to open leaves the panel as it was.
             .catch(() => undefined);
         }}
       >
@@ -582,7 +541,6 @@ export function CanvasLayersPanel({ className }: { className?: string }) {
                     ? { open: isOpen(row.key), onToggle: (deep) => toggle(row, deep) }
                     : null
                 }
-                // A frame an agent is working on shows the activity indicator instead of its icon.
                 icon={
                   row.kind === "frame" ? (
                     <CanvasAgentIconSlot
@@ -622,7 +580,6 @@ export function CanvasLayersPanel({ className }: { className?: string }) {
                 }
                 actions={
                   !writable ? (
-                    // Read only: the flags that are on stay as markers, in the buttons' places.
                     row.locked || row.lockedByParent || row.hidden ? (
                       <>
                         {row.locked ? (
@@ -690,8 +647,6 @@ export function CanvasLayersPanel({ className }: { className?: string }) {
                 onContextMenu={(event) => {
                   event.preventDefault();
                   if (!pickable(row)) return;
-                  // Right-click selects the row unless it is already selected; the
-                  // menu opens on the editor that selection renders.
                   if (!isSelected) select([row.item]);
                   const position = { x: event.clientX, y: event.clientY };
                   requestAnimationFrame(() => {
@@ -744,10 +699,6 @@ export function CanvasLayersPanel({ className }: { className?: string }) {
   );
 }
 
-/**
- * A row that takes the row hover while the canvas pointer is over its layer. Each row subscribes
- * to whether it is the hovered one, so a hover change renders the last and the new row only.
- */
 function LayerTreeRow({ rowKey, ...props }: ComponentProps<typeof TreeRow> & { rowKey: string }) {
   const hovered = useCanvasEditorStore(
     (state) => state.canvasHover !== null && selectionKey(state.canvasHover) === rowKey,
@@ -755,7 +706,6 @@ function LayerTreeRow({ rowKey, ...props }: ComponentProps<typeof TreeRow> & { r
   return <TreeRow {...props} hovered={hovered} />;
 }
 
-/** A lock inherited from a parent: a dot in the lock's place. */
 function InheritedLockDot({ label }: { label: string }) {
   return (
     <span
@@ -769,10 +719,6 @@ function InheritedLockDot({ label }: { label: string }) {
   );
 }
 
-/**
- * A lock or hidden flag on a read-only work: the glyph its button shows while on, in the button's
- * place and tone, with nothing to press.
- */
 function LayerFlagMarker({
   label,
   flag,
@@ -794,7 +740,6 @@ function LayerFlagMarker({
   );
 }
 
-/** Lock or eye toggle: shown while the row is hovered or focused, and always while it is on. */
 function LayerFlagButton({
   label,
   active,
@@ -804,7 +749,6 @@ function LayerFlagButton({
 }: {
   label: string;
   active: boolean;
-  /** The key that flags the selection the same way, shown in the tooltip. */
   shortcut: string | null;
   onClick: () => void;
   children: ReactNode;
@@ -814,7 +758,6 @@ function LayerFlagButton({
       label={label}
       tooltip={<ShortcutTooltip label={label} shortcut={shortcut} />}
       aria-pressed={active}
-      // Set flags stay visible; the others show while the row is hovered or focused.
       className={active ? undefined : TREE_ROW_REVEAL_CLASS_NAME}
       onClick={(event) => {
         event.stopPropagation();

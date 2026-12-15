@@ -3,16 +3,6 @@ import * as SqlClient from "effect/unstable/sql/SqlClient";
 
 import { columnExists, tableExists } from "./schemaHelpers.ts";
 
-// Worker-monitoring liveness signals. `projection_thread_sessions.last_activity_at`
-// is the durable last-runtime-activity timestamp fed (throttled) by provider
-// ingestion so silence is measured from real work, not session lifecycle rows;
-// `last_progress_at` stamps only work-producing events (agent output, tool
-// lifecycle, turn boundaries) so a steer/nudge echo cannot pass as progress.
-// `projection_thread_active_tools` tracks tool calls still in flight (started,
-// not completed): idempotent INSERT OR IGNORE / DELETE writes keep it correct
-// across the startup open-turn event replay. Managed workers gain the active
-// turn's origin/command for turn-ownership checks plus the worker's latest
-// structured report for settle rows.
 export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
 
@@ -43,8 +33,6 @@ export default Effect.gen(function* () {
     `;
   }
 
-  // Managed-worker columns land in the migration that creates the table on
-  // fresh installs; the guards also cover replays against pre-115 schemas.
   if (yield* tableExists(sql, "project_agent_managed_workers")) {
     if (!(yield* columnExists(sql, "project_agent_managed_workers", "active_turn_origin"))) {
       yield* sql`

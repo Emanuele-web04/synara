@@ -2,7 +2,6 @@ import { Effect } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 import { columnExists } from "./schemaHelpers";
 
-/** Existing credentials keep unknown provenance; only new issuance records an origin. */
 export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   if (!(yield* columnExists(sql, "auth_pairing_links", "access_origin"))) {

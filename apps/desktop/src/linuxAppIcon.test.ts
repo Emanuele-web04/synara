@@ -1,7 +1,3 @@
-// FILE: linuxAppIcon.test.ts
-// Purpose: Guards the Linux icon-theme writer: desktop-entry icon resolution across XDG
-//          directories, the declared size set, and leaving unchanged artwork alone.
-
 import * as FS from "node:fs";
 import * as OS from "node:os";
 import * as Path from "node:path";
@@ -33,8 +29,6 @@ function temporaryDirectory(): string {
 }
 
 function desktopEntry(iconLine: string): string {
-  // Mirrors the installed Remote entry: the icon belongs to the desktop entry group, while the
-  // trailing Uninstall action carries the trash icon.
   return `[Desktop Entry]\nType=Application\nName=Synara Remote\n${iconLine}\n[Desktop Action Uninstall]\nName=Move to Trash\nIcon=user-trash\n`;
 }
 
@@ -54,7 +48,6 @@ describe("desktopEntryIconName", () => {
   });
 
   it("gives up when the entry has no theme name to cover", () => {
-    // An absolute path is a private file, and a relative one is not a theme lookup name.
     expect(desktopEntryIconName(desktopEntry("Icon=/home/gabriel/.icons/synara.png"))).toBeNull();
     expect(desktopEntryIconName(desktopEntry("Icon=./synara.png"))).toBeNull();
     expect(desktopEntryIconName(desktopEntry("Icon=icons/synara"))).toBeNull();
@@ -313,7 +306,6 @@ describe("syncLinuxAppImageDesktopEntry", () => {
       { ...launch, env: { ...launch.env, APPIMAGE: undefined } },
       { ...launch, env: { ...launch.env, APPDIR: undefined } },
       { ...launch, env: { ...launch.env, APPIMAGE: "relative/Synara.AppImage" } },
-      // An APPIMAGE inherited from another AppImage while Synara runs from elsewhere.
       { ...launch, execPath: "/opt/Synara/synara" },
       { ...launch, env: { ...launch.env, APPIMAGE: `${launch.appImage}.missing` } },
     ];
@@ -341,7 +333,6 @@ describe("syncLinuxAppImageDesktopEntry", () => {
   it("steps aside, removing only its own entry, for an integrated or system entry", () => {
     const integrated = launchedAppImage();
     syncLinuxAppImageDesktopEntry({ ...integrated, flavor: "production" });
-    // AppImage integrators rename the entry but keep the packaged StartupWMClass.
     const integratorEntry = `[Desktop Entry]\nType=Application\nName=Synara\nIcon=/home/u/.local/share/icons/synara.png\nStartupWMClass=synara\n`;
     writeDesktopEntry(integrated.dataHome, "gearlever_synara_8f3a1c.desktop", integratorEntry);
     writeDesktopEntry(
@@ -405,7 +396,6 @@ describe("desktopExecArgument", () => {
     expect(desktopExecArgument("/home/u/My Apps/Synara.AppImage")).toBe(
       '"/home/u/My Apps/Synara.AppImage"',
     );
-    // Exec quoting escapes `"`, backquote, `$` and `\`; the value escape then doubles each `\`.
     expect(desktopExecArgument('/a"b`c$d\\e')).toBe('"/a\\\\"b\\\\`c\\\\$d\\\\\\\\e"');
     expect(desktopExecArgument("/apps/100%/Synara.AppImage")).toBe('"/apps/100%%/Synara.AppImage"');
   });

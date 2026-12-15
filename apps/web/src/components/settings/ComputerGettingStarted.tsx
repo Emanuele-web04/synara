@@ -10,7 +10,6 @@ import { useTranslation } from "~/i18n";
 
 const STORAGE_KEY = "synara:computer-getting-started:v1";
 
-/** Introduce Computer where it is enabled, without opening another startup dialog. */
 export function ComputerGettingStarted({
   appSnapAvailable,
 }: {

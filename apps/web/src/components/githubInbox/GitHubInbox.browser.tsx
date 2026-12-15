@@ -1,10 +1,3 @@
-// FILE: GitHubInbox.browser.tsx
-// Purpose: Browser coverage for the GitHub inbox page body: filter combinations (kind, several
-//          projects, involvement, labels), persistence across remount and URL overrides,
-//          selection and deep links, the loading / empty / unavailable / rate-limited states,
-//          and focus returning to the row after the narrow layout's back control.
-// Layer: GitHub inbox test
-
 import "../../index.css";
 
 import {
@@ -276,7 +269,6 @@ let latestSearch: GitHubInboxSearch = {};
 
 function Harness({ initialSearch }: { initialSearch: GitHubInboxSearch }) {
   const [search, setSearch] = useState(initialSearch);
-  // Reports the committed search to the test.
   useLayoutEffect(() => {
     latestSearch = search;
   }, [search]);
@@ -299,7 +291,6 @@ function mount(initialSearch: GitHubInboxSearch = {}) {
   );
 }
 
-// Rows inside a folded section stay mounted but inert; only open sections count as visible.
 function visibleRowNumbers(): number[] {
   return Array.from(document.querySelectorAll<HTMLElement>("button[data-pull-request-row]"))
     .filter((row) => row.closest("[inert]") === null)
@@ -311,7 +302,6 @@ async function expectRows(numbers: number[]) {
 }
 
 async function closeMenu() {
-  // An open submenu takes its own Escape before the menu's.
   await expect
     .poll(async () => {
       if (document.querySelector('[role="menu"]')) await userEvent.keyboard("{Escape}");
@@ -326,7 +316,6 @@ const ALL_SECTIONS_OPEN = JSON.stringify({
 
 beforeEach(async () => {
   localStorage.clear();
-  // Sections past the first two start folded; most tests want every row in view.
   localStorage.setItem("synara:app-settings:v1", ALL_SECTIONS_OPEN);
   latestSearch = {};
   api.list
@@ -402,16 +391,13 @@ describe("GitHubInbox list", () => {
   it("combines kind, project, involvement, and label filters, then clears them", async () => {
     await mount();
     await expectRows([44, 43, 42, 41]);
-    // Each kind segment counts what it would show under the other filters.
     await expect.element(page.getByRole("radio", { name: "All, 4" })).toBeChecked();
     await expect.element(page.getByRole("radio", { name: "Pull requests, 2" })).toBeVisible();
-    // No filter is away from its default, so no chips and nothing to clear.
     expect(document.querySelector('[aria-label="Active filters"]')).toBeNull();
 
     await page.getByRole("radio", { name: "Issues, 2" }).click();
     await expectRows([43, 42]);
 
-    // One Filter menu holds every filter; projects and labels are submenus.
     await page.getByRole("button", { name: /^Filter/ }).click();
     await expect.element(page.getByText("Status", { exact: true })).toBeVisible();
     await page.getByRole("menuitem", { name: /^Projects/ }).click();
@@ -421,7 +407,6 @@ describe("GitHubInbox list", () => {
     await page.getByRole("menuitemcheckbox", { name: "Alpha" }).click();
     await expectRows([43, 42]);
     await closeMenu();
-    // Each active filter is a removable chip; two projects in view means rows name theirs.
     await expect.element(page.getByRole("button", { name: "Remove filter: Alpha" })).toBeVisible();
     await expect.element(page.getByRole("button", { name: "Remove filter: Beta" })).toBeVisible();
     expect(document.querySelector('[data-pull-request-number="43"]')?.textContent).toContain(
@@ -434,7 +419,6 @@ describe("GitHubInbox list", () => {
     await closeMenu();
     await expect.element(page.getByRole("button", { name: "Filter (2 active)" })).toBeVisible();
 
-    // A chip removes just its own filter.
     await page.getByRole("button", { name: "Remove filter: Assigned to me" }).click();
     await expectRows([43, 42]);
     await page.getByRole("button", { name: "Clear", exact: true }).click();
@@ -469,7 +453,6 @@ describe("GitHubInbox list", () => {
     await expect.element(page.getByRole("radio", { name: /^Issues/ })).toBeChecked();
     await second.unmount();
 
-    // The sidebar's per-project button: one project for this visit, saved filters untouched.
     await mount({ type: "pullRequest", projectId: projectB });
     await expectRows([44]);
     await expect.element(page.getByRole("button", { name: "Remove filter: Beta" })).toBeVisible();
@@ -591,7 +574,6 @@ describe("GitHubInbox selection", () => {
     await page.getByRole("button", { name: "Open on GitHub" }).click();
     expect(api.openExternal).toHaveBeenCalledWith("https://github.com/acme/widgets/issues/42");
 
-    // The same tab row as a pull request: Summary, then the issue's Timeline.
     await page.getByRole("radio", { name: "Timeline" }).click();
     await expect.element(page.getByText(/opened this issue/)).toBeVisible();
   });
@@ -663,7 +645,6 @@ describe("GitHubInbox selection", () => {
       .first()
       .click();
     await expect.element(page.getByRole("heading", { name: "Crash on launch" })).toBeVisible();
-    // The detail takes the list's place.
     expect(visibleRowNumbers()).toEqual([]);
 
     await page.getByRole("button", { name: "Back to code review" }).first().click();
@@ -719,7 +700,6 @@ describe("GitHubInbox states", () => {
 describe("GitHubInbox sections", () => {
   it("lists every row by latest activity in one open list, own rows included", async () => {
     localStorage.setItem("synara:app-settings:v1", JSON.stringify({ githubInboxSort: "updated" }));
-    // The viewer's own pull request is the oldest; it sits last, not in a section above the rest.
     api.list.mockResolvedValue(
       listResult({
         items: [
@@ -774,7 +754,6 @@ describe("GitHubInbox sections", () => {
     await page.getByRole("button", { name: "Show more" }).click();
     await expect.poll(() => visibleRowNumbers().length).toBe(25);
     expect(document.body.textContent).not.toContain("Show more");
-    // Paged like the sidebar's lists: Show less takes a page back.
     await page.getByRole("button", { name: "Show less" }).click();
     await expect.poll(() => visibleRowNumbers().length).toBe(20);
   });
@@ -876,7 +855,6 @@ describe("GitHubInbox detail layout", () => {
   });
 
   it("renames the pull request from the pencil beside the title", async () => {
-    // GitHub keeps the new title, so the detail refetched after the rename carries it.
     api.editTitle.mockImplementation(async (input: { title: string }) => {
       api.pullRequestDetail.mockResolvedValue({ ...PULL_REQUEST_41_DETAIL, title: input.title });
       return {
@@ -1006,7 +984,6 @@ describe("GitHubInbox GitLab issues", () => {
       .element(page.getByRole("heading", { name: "Upload stalls on large files" }))
       .toBeVisible();
     await expect.element(page.getByText("2 GB")).toBeVisible();
-    // The description is markdown, never raw HTML.
     expect(document.querySelector('img[src="x"]')).toBeNull();
     await expect.element(page.getByText(/Comments are not shown for GitLab issues/)).toBeVisible();
     expect(document.body.textContent).not.toContain("Leave a comment");

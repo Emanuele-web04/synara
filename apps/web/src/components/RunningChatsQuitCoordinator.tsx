@@ -1,9 +1,3 @@
-// FILE: RunningChatsQuitCoordinator.tsx
-// Purpose: Answers Electron quit requests with the running-chats confirmation, and
-//          quits straight away when nothing is running and the question is off.
-// Layer: Root web coordinator
-// Depends on: Desktop bridge quit IPC, the orchestration store, and the quit-resume RPC.
-
 import {
   ORCHESTRATION_WS_METHODS,
   ThreadId,
@@ -74,8 +68,6 @@ export function RunningChatsQuitCoordinator() {
   }, [settings]);
 
   const [chats, setChats] = useState<ReadonlyArray<RunningChatQuitSummary> | null>(null);
-  // True while the resume record is being written: the dialog stays up (inert) so the
-  // user does not see a bare window for the bounded wait before the desktop hides it.
   const [quitting, setQuitting] = useState(false);
   const [quietQuit, setQuietQuit] = useState(false);
   const pendingRequestIdRef = useRef<string | null>(null);
@@ -88,9 +80,7 @@ export function RunningChatsQuitCoordinator() {
     setQuitting(false);
   }, []);
 
-  // Stops the running chats and, when asked, writes the resume record the desktop
-  // waits for. False means main had already closed the question — it expired or
-  // was withdrawn — so nothing was stopped and the caller must not reply.
+  // False means main had already closed the question (expired or withdrawn): nothing was stopped and the caller must not reply.
   const commitAndStopChats = useCallback(
     async (
       chatsToStop: ReadonlyArray<RunningChatQuitSummary>,
@@ -101,15 +91,13 @@ export function RunningChatsQuitCoordinator() {
       if (!requestId) {
         return false;
       }
-      // Stopping chats is not withdrawable, so the desktop accepts the quit
-      // first. A build without the channel keeps the old behavior.
+      // Stopping chats is not withdrawable, so the desktop accepts the quit first; a build without the channel keeps the old behavior.
       const beginCommit = window.desktopBridge?.beginQuitConfirmation;
       if (beginCommit) {
         try {
           if (!(await beginCommit({ requestId }))) return false;
         } catch {
-          // Do not stop chats without an acknowledgement. Main ignores a denial
-          // if it did receive the commit and will finish by its own deadline.
+          // Do not stop chats without an acknowledgement; main ignores a denial if it received the commit and finishes by its deadline.
           window.desktopBridge?.replyQuitConfirmation({
             requestId,
             phase: "decision",
@@ -168,15 +156,11 @@ export function RunningChatsQuitCoordinator() {
     setQuitting(true);
     const current = await resolveLocalQuitState();
 
-    // A newer question may have replaced this one while the current desktop
-    // state was being read; leave it alone.
     if (pendingRequestIdRef.current !== requestId) {
       return;
     }
     if (!current.known) {
-      // The person confirmed quitting and the backend cannot answer: refusing
-      // would leave only Force Quit. Nothing is stopped or recorded, so startup
-      // crash recovery picks up any turn that was still in flight.
+      // Confirmed quit with an unanswering backend: refusing would leave only Force Quit; startup crash recovery handles in-flight turns.
       clearQuestion();
       reply(true);
       return;
@@ -187,12 +171,10 @@ export function RunningChatsQuitCoordinator() {
         (chat) => !displayed.has(chat.id) || displayed.get(chat.id) !== chat.backgroundOnly,
       )
     ) {
-      // Don't stop newly discovered work that the user hasn't seen in the dialog.
       settlingRequestIdRef.current = null;
       setChats(current.chats);
       setQuitting(false);
-      // A repeated quit may have armed a force-quit deadline. This is a new
-      // question, not a stalled answer to the previous one.
+      // A repeated quit may have armed a force-quit deadline; this is a new question, not a stalled answer.
       window.desktopBridge?.replyQuitConfirmation({ requestId, phase: "ready" });
       return;
     }
@@ -202,13 +184,10 @@ export function RunningChatsQuitCoordinator() {
       current.orchestration,
     );
 
-    // A newer question may have replaced this one while the resume record was
-    // being written; leave it alone.
     if (pendingRequestIdRef.current !== requestId) {
       return;
     }
     if (committed && quietQuit) {
-      // The renderer can close as soon as main receives the allow reply.
       flushSync(() => updateSettings({ askBeforeQuitting: false }));
     }
     clearQuestion();
@@ -233,9 +212,7 @@ export function RunningChatsQuitCoordinator() {
       const running = current.chats;
       const localStateKnown = current.known;
 
-      // The question appears when work is in flight, and only while the person
-      // still wants to be asked. A backend that cannot answer cannot prove
-      // nothing is running, so it always asks, even with questions turned off.
+      // A backend that cannot answer cannot prove nothing is running, so it always asks, even with questions turned off.
       const ask = !localStateKnown || (settingsRef.current.askBeforeQuitting && running.length > 0);
       if (!ask) {
         if (running.length === 0) {
@@ -243,8 +220,7 @@ export function RunningChatsQuitCoordinator() {
           reply({ requestId: request.requestId, phase: "decision", allow: true });
           return;
         }
-        // No question, but the person turned it off while expecting their chats
-        // back: the resume record still has to be written before the desktop goes.
+        // The person turned the question off expecting chats back: the resume record must still be written before the desktop goes.
         settlingRequestIdRef.current = request.requestId;
         void commitAndStopChats(
           running,
@@ -266,8 +242,6 @@ export function RunningChatsQuitCoordinator() {
     });
   }, [clearQuestion, commitAndStopChats]);
 
-  // A repeated ⌘Q confirms the same open question, including the choices
-  // currently set in it.
   const confirmRepeat = useEffectEvent((reference: DesktopQuitConfirmationReference) => {
     if (pendingRequestIdRef.current !== reference.requestId) return;
     void settle({ resume: settings.resumeChatsAfterQuit });
@@ -276,8 +250,6 @@ export function RunningChatsQuitCoordinator() {
     return window.desktopBridge?.onQuitConfirmationRepeat?.(confirmRepeat);
   }, []);
 
-  // The app withdrew a question it stopped waiting on, such as one left open
-  // when the window closes. Take it down without quitting.
   useEffect(() => {
     const subscribe = window.desktopBridge?.onQuitConfirmationWithdrawn;
     if (typeof subscribe !== "function") return;

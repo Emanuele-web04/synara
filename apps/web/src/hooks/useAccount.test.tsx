@@ -1,8 +1,3 @@
-// FILE: useAccount.test.tsx
-// Purpose: Verifies the account hook's cache behavior — status projection, and
-// that each mutation settles the status cache without a refetch round trip.
-// Layer: Web account feature tests.
-
 import type { AccountMe, AccountStatus, NativeApi } from "@synara/contracts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
@@ -54,7 +49,6 @@ function makeMe(profile: AccountMe["profile"] = null): AccountMe {
 }
 
 function renderUseAccount(queryClient: QueryClient) {
-  // Held in an object so TypeScript doesn't narrow the closure write away.
   const holder: { current: ReturnType<typeof useAccount> | null } = { current: null };
   function Probe() {
     holder.current = useAccount();
@@ -110,8 +104,6 @@ describe("useAccount", () => {
   });
 
   it("reports an unanswered status read as unknown rather than signed out", () => {
-    // A fresh client has no status yet: the read is pending, which is not a
-    // sign-out. Only an authoritative { state: "signed-out" } is.
     const account = renderUseAccount(new QueryClient());
 
     expect(account.me).toBeNull();
@@ -262,9 +254,6 @@ describe("useAccount", () => {
     });
   });
 
-  // An identity change (sign-out, or a fresh sign-in) must REMOVE the cached
-  // usage summary — not merely invalidate — so the departed identity's data
-  // (which includes private skill names) leaves memory instead of lingering.
   it("removes cached account usage after signOut", async () => {
     const queryClient = new QueryClient();
     queryClient.setQueryData<AccountStatus>(accountQueryKeys.status(), {
@@ -283,7 +272,6 @@ describe("useAccount", () => {
   it("removes cached account usage before a fresh OTP sign-in renders", async () => {
     const queryClient = new QueryClient();
     queryClient.setQueryData<AccountStatus>(accountQueryKeys.status(), { state: "signed-out" });
-    // Left behind by a previous identity (sign-out via another client, say).
     queryClient.setQueryData(accountQueryKeys.usageSummary("user_0", 120), { lifetimeTokens: 42 });
     const me = makeMe();
     accountApiMock.authenticateOtp.mockResolvedValue({ state: "signed-in", me });
@@ -332,10 +320,6 @@ describe("useAccount", () => {
     });
   });
 
-  // M7: an `account.status` fetch in flight when a mutation runs must not
-  // resolve afterwards and overwrite the mutation's newer cache state. The
-  // mutations cancel the in-flight query up front and invalidate after
-  // settlement, so the stale answer is discarded in both orderings.
   describe("status-query vs mutation races", () => {
     it("a slow signed-out status resolving after sign-in does not overwrite it", async () => {
       const queryClient = new QueryClient();
@@ -344,7 +328,6 @@ describe("useAccount", () => {
       accountApiMock.status.mockReturnValue(slowStatus.promise);
       accountApiMock.authenticateOtp.mockResolvedValue({ state: "signed-in", me });
 
-      // A status fetch starts while signed out and hangs.
       const statusFetch = queryClient
         .fetchQuery(accountStatusQueryOptions())
         .catch(() => undefined);
@@ -352,7 +335,6 @@ describe("useAccount", () => {
       const account = renderUseAccount(queryClient);
       await account.authenticateOtp.mutateAsync({ email: "ada@example.com", code: "654321" });
 
-      // The pre-mutation fetch resolves late, with the pre-mutation answer.
       slowStatus.resolve({ state: "signed-out" });
       await statusFetch;
       await new Promise((res) => setTimeout(res, 0));
@@ -391,11 +373,6 @@ describe("useAccount", () => {
     });
   });
 
-  // The sign-in dialog keys an unmount-cleanup effect on cancelSso whose
-  // cleanup cancels the live SSO attempt server-side. If the hook handed out
-  // a fresh function each render, every ordinary rerender (a mutation
-  // settling, the waiting spinner appearing) would abort the user's in-flight
-  // browser sign-in.
   it("returns a referentially stable cancelSso across rerenders", () => {
     const queryClient = new QueryClient();
     queryClient.setQueryData<AccountStatus>(accountQueryKeys.status(), { state: "signed-out" });
@@ -404,8 +381,6 @@ describe("useAccount", () => {
     function Probe() {
       const [renderIndex, setRenderIndex] = useState(0);
       captured.push(useAccount().cancelSso);
-      // Setting state during render forces a synchronous second pass, giving
-      // two renders to compare without a client-side test harness.
       if (renderIndex === 0) setRenderIndex(1);
       return null;
     }
@@ -415,7 +390,6 @@ describe("useAccount", () => {
 
     expect(captured).toHaveLength(2);
     expect(captured[1]).toBe(captured[0]);
-    // Stability must not mean a no-op: the function still cancels.
     accountApiMock.cancelSso.mockResolvedValue(undefined);
     void captured[1]?.("sso_1");
     expect(accountApiMock.cancelSso).toHaveBeenCalledWith({ ssoId: "sso_1" });
@@ -440,8 +414,6 @@ describe("useAccount", () => {
   });
 });
 
-// An account refetch can observe another renderer signing in while a mutation
-// from this renderer is still waiting for its response.
 it.each(["updateProfile", "signOut"] as const)(
   "discards a late %s response after identity B is observed",
   async (operation) => {

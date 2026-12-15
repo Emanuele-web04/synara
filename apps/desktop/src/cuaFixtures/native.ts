@@ -20,8 +20,6 @@ interface FixtureState {
   text: string;
 }
 
-/** The child reports its own controls. Native input is admitted only after
- * its PID, exact title and WindowServer id agree with that independent state. */
 export async function runNativeFixture(
   backend: CuaComputerBackend,
   directory: string,
@@ -107,8 +105,6 @@ export async function runNativeFixture(
     if (!target) throw new Error("Native fixture identity was not verified; no input sent.");
     const windowId = target.id;
     approveCapture(windowId);
-    // Observe only after WindowServer has settled the owned window's opening
-    // animation. An input is never retried after a stale-frame refusal.
     await pause(300);
     const observe = () =>
       backend.getState({ windowId, includeScreenshot: true, includeTree: true });

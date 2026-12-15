@@ -9,7 +9,6 @@ import {
 } from "../providerChildEnvironment.ts";
 import { createProtocolProcessTeardown } from "./protocolProcessTeardown.ts";
 
-/** MCP SDK transport using Synara's executable resolution and owned-tree teardown. */
 export class McpStdioTransport implements Transport {
   onclose?: () => void;
   onerror?: (error: Error) => void;

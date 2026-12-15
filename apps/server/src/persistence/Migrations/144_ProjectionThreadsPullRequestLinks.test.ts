@@ -53,13 +53,11 @@ it.effect("backfills one legacy link per valid PR, skips malformed rows, and rep
         ["e-string", null],
       ],
     );
-    // Every PR slot is left exactly as it was.
     assert.deepStrictEqual(
       rows.map((row) => row.pr),
       [JSON.stringify(pullRequest), null, "{not json", "[1,2]", '"text"'],
     );
 
-    // A lineage reconcile can replay the migration: links written since are kept.
     const linked = JSON.stringify([
       { pullRequest, source: "agent", linkedAt: "2026-11-13T11:00:00.000Z" },
     ]);
@@ -84,7 +82,6 @@ it.effect("keeps links this build cannot decode through a whole-row upsert", () 
     const row = Option.getOrThrow(
       yield* repository.getById({ threadId: ThreadId.makeUnsafe("future") }),
     );
-    // Undecodable lists read as "unknown" so callers fall back to the legacy slot.
     assert.isNull(row.pullRequests ?? null);
     yield* repository.upsert({ ...row, title: "Renamed" });
 

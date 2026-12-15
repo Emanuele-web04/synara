@@ -106,7 +106,6 @@ describe("server runtime pipeline shutdown", () => {
       ),
     );
     expect(order).toEqual(["drain", "provider", "drain", "engine"]);
-    // Independent per-pass timers would exceed this even without scheduling jitter.
     expect(performance.now() - startedAt).toBeLessThan(3_000);
   }, 10_000);
 

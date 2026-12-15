@@ -5,8 +5,6 @@ import type { HostConnectionRegistry } from "./registry";
 
 const ACCOUNT_SAFETY_NET_POLL_MS = 5_000;
 
-/** A local account change immediately invalidates every stream in the old
- * account scope, including idle HTTP transports owned by that relationship. */
 export function observeControllerAccount(
   registry: HostConnectionRegistry,
   baseDir: string,
@@ -49,11 +47,8 @@ export function observeControllerAccount(
       watcher?.close();
       watcher = undefined;
     });
-  } catch {
-    /* Atomic writes are still observed by the bounded poll. */
-  }
-  // A live watcher can still miss a credential change. Bound stale authorization
-  // even when it reports no errors.
+  } catch {}
+  // A live watcher can still miss a credential change; bound stale authorization even when it reports no errors.
   const poll = setInterval(() => void check(), ACCOUNT_SAFETY_NET_POLL_MS);
   poll.unref();
   void check();

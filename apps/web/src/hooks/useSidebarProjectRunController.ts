@@ -1,8 +1,3 @@
-// FILE: useSidebarProjectRunController.ts
-// Purpose: Owns Sidebar project-run discovery, server attribution, dialog state, and lifecycle actions.
-// Layer: Web Sidebar controller hook
-// Exports: useSidebarProjectRunController
-
 import {
   type ProjectDiscoveredScriptTarget,
   type ProjectId,
@@ -27,6 +22,7 @@ import {
 import { projectScriptRuntimeEnv } from "../projectScripts";
 import type { Project } from "../types";
 import { useTranslation } from "~/i18n";
+import { settleAfter } from "~/lib/settle";
 
 export function firstLocalServerUrl(server: ServerLocalServerProcess): string | null {
   return server.addresses.find((address) => address.url)?.url ?? null;
@@ -47,7 +43,6 @@ export function useSidebarProjectRunController(input: {
   readonly projectById: ReadonlyMap<ProjectId, Project>;
   readonly homeDir: string | null;
   readonly chatWorkspaceRoot: string | null;
-  /** Defers background project-script discovery and local-server polling during initial boot. */
   readonly deferDiscovery?: boolean;
 }) {
   const { t } = useTranslation();
@@ -204,27 +199,27 @@ export function useSidebarProjectRunController(input: {
         return;
       }
       storeRemoveProjectRun(projectId);
-      // `.finally` instead of try/finally: React Compiler skips hooks and components that use it.
-      await (async () => {
-        try {
-          await api.projects.stopDevServer({ projectId });
-        } catch (error) {
+      await settleAfter(
+        async () => {
           try {
-            const { servers } = await api.projects.listDevServers();
-            useProjectRunStore.getState().replaceAll(servers);
-          } catch {
-            // The dev-server event stream remains the final reconciliation path.
+            await api.projects.stopDevServer({ projectId });
+          } catch (error) {
+            try {
+              const { servers } = await api.projects.listDevServers();
+              useProjectRunStore.getState().replaceAll(servers);
+            } catch {}
+            toastManager.add({
+              type: "error",
+              title: t("workspace:toast_failedToStopRun"),
+              description:
+                error instanceof Error ? error.message : t("workspace:unableToStopTheDevServer"),
+            });
           }
-          toastManager.add({
-            type: "error",
-            title: t("workspace:toast_failedToStopRun"),
-            description:
-              error instanceof Error ? error.message : t("workspace:unableToStopTheDevServer"),
-          });
-        }
-      })().finally(() => {
-        void queryClient.invalidateQueries({ queryKey: serverQueryKeys.localServers() });
-      });
+        },
+        () => {
+          void queryClient.invalidateQueries({ queryKey: serverQueryKeys.localServers() });
+        },
+      );
     },
     [queryClient, storeRemoveProjectRun, t],
   );

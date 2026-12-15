@@ -1,5 +1,3 @@
-// A paired browser may read the development listener for its chat. It never
-// supplies a host, headers, request body or credentials to a general proxy.
 import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";

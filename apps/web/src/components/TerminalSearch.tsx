@@ -1,14 +1,10 @@
-// FILE: TerminalSearch.tsx
-// Purpose: Provides the in-terminal find bar and navigation controls.
-// Layer: Terminal presentation component
-// Exports: TerminalSearch
-
 import type { SearchAddon, ISearchOptions } from "@xterm/addon-search";
 import { useEffect, useRef, useState } from "react";
 import { IconButton } from "~/components/ui/icon-button";
 import { ChevronDownIcon, ChevronUpIcon, XIcon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
 import { useTranslation } from "~/i18n";
+import { isImeComposingKeyEvent } from "~/lib/keyboardEvents";
 
 interface TerminalSearchProps {
   searchAddon: SearchAddon | null;
@@ -97,8 +93,6 @@ export function TerminalSearch({ searchAddon, isOpen, onClose }: TerminalSearchP
     scheduleSearch(newQuery);
   };
 
-  // Re-run search when case sensitivity or search addon changes
-  // (but not on query change — handleInputChange handles that).
   const prevCaseSensitiveRef = useRef(caseSensitive);
   const prevSearchAddonRef = useRef<SearchAddon | null>(searchAddon);
   useEffect(() => {
@@ -109,8 +103,7 @@ export function TerminalSearch({ searchAddon, isOpen, onClose }: TerminalSearchP
     prevCaseSensitiveRef.current = caseSensitive;
     prevSearchAddonRef.current = searchAddon;
     if (searchAddon && query) {
-      // Inline debounce (rather than scheduleSearch) so every state write in
-      // this effect happens inside the timer, keeping it compiler-eligible.
+      // Inline debounce so every state write happens inside the timer, keeping this effect compiler-eligible.
       clearSearchTimer(searchTimerRef);
       const options = buildSearchOptions(caseSensitive);
       searchTimerRef.current = window.setTimeout(() => {
@@ -123,9 +116,7 @@ export function TerminalSearch({ searchAddon, isOpen, onClose }: TerminalSearchP
   useEffect(() => () => clearSearchTimer(searchTimerRef), []);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    // keyCode 229: Safari reports the composition-ending Enter after `isComposing` clears.
-    if (e.nativeEvent.isComposing) return;
-    if (e.keyCode === 229) return;
+    if (isImeComposingKeyEvent(e.nativeEvent)) return;
     if (e.key === "Escape") {
       e.preventDefault();
       onClose();

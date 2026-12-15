@@ -56,8 +56,6 @@ function Harness(props: { showEffortBars?: boolean }) {
   });
   return (
     <div>
-      {/* Like the composer footer's actions cluster: end-anchored, one gap between controls,
-          so a longer effort name grows the trigger toward the start. */}
       <div
         data-testid="composer-scroll-region"
         className="flex w-96 items-center justify-end gap-2"
@@ -107,7 +105,6 @@ function bars(): HTMLElement[] {
   );
 }
 
-// The ladder popover, top to bottom, with the current level marked "*".
 function ladderRows(): string[] | null {
   const ladder = document.querySelector('[data-slot="composer-effort-ladder"]');
   if (!ladder) return null;
@@ -120,7 +117,6 @@ function filledBars(): boolean[] {
   return bars().map((bar) => bar.hasAttribute("data-filled"));
 }
 
-// The ladder row lit like a hovered menu item, or null when none is.
 function highlightedLadderRow(): string | null {
   const row = document.querySelector('[data-slot="composer-effort-ladder"] > [data-highlighted]');
   return row?.textContent ?? null;
@@ -132,7 +128,6 @@ function storedReasoningEffort(): string | undefined {
   return options?.reasoningEffort;
 }
 
-// Returns whether the bars cancelled the event, i.e. kept the page from scrolling.
 function wheelOver(element: Element, deltaY: number): boolean {
   const event = new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY });
   element.dispatchEvent(event);
@@ -165,7 +160,6 @@ describe("ComposerEffortBars", () => {
         true,
         false,
       ]);
-      // Every bar is a comfortable click target: the full trigger height, 6px wide.
       for (const bar of bars()) {
         const rect = bar.getBoundingClientRect();
         expect(rect.height).toBeGreaterThanOrEqual(28);
@@ -219,14 +213,12 @@ describe("ComposerEffortBars", () => {
 
       await userEvent.hover(bars()[3]!);
       await expect.poll(filledBars).toEqual([true, true, true, true]);
-      // The 4th row from the bottom lights up; the check stays on the committed level.
       await expect.poll(ladderRows).toEqual(["Extra High", "High", "*Medium", "Low"]);
       await expect.poll(highlightedLadderRow).toBe("Extra High");
       const highlighted = document.querySelector<HTMLElement>(
         '[data-slot="composer-effort-ladder"] > [data-highlighted]',
       )!;
       expect(getComputedStyle(highlighted).backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
-      // Visual only: assistive tech and the store keep the committed level.
       await expect.element(effortSlider()).toHaveAttribute("aria-valuenow", "2");
       expect(storedReasoningEffort()).toBe("medium");
 
@@ -308,7 +300,6 @@ describe("ComposerEffortBars", () => {
       const bounds = bars()[0]!.getBoundingClientRect();
       const x = bounds.left + bounds.width / 2;
       const y = bounds.top + bounds.height / 2;
-      // Hit-test the original point again after each label change.
       for (const [deltaY, expected] of [
         [-100, "Medium"],
         [-100, "High"],
@@ -352,7 +343,6 @@ describe("ComposerEffortBars", () => {
       await expect.element(effortSlider()).toHaveAttribute("aria-valuetext", "Extra High");
       expect(storedReasoningEffort()).toBe("xhigh");
 
-      // Already at the top: the wheel is still captured, but effort stays put.
       expect(wheelOver(slider(), -100)).toBe(true);
       await expect.element(effortSlider()).toHaveAttribute("aria-valuetext", "Extra High");
       expect(storedReasoningEffort()).toBe("xhigh");

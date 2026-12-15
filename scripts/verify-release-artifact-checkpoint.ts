@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-// Verifies a same-run packaged artifact before retryable platform qualification.
 import { verifyReleaseArtifactCheckpoint } from "./lib/release-artifact-checkpoint.ts";
 
 const values = new Map<string, string>();

@@ -9,7 +9,6 @@ import {
 } from "./mascotEyes";
 import { MASCOT_FACES, type MascotEye } from "./mascotFaces.generated";
 
-/** The path's points, taken from `eye`'s frame (scaled by `scale`) into the face frame. */
 function facePoints(eye: MascotEye, data: string, scale = 1): Array<[number, number]> {
   const numbers = (data.match(/-?\d*\.?\d+/g) ?? []).map((value) => Number(value) * scale);
   const angle = (eye.turn * Math.PI) / 180;
@@ -25,7 +24,6 @@ function facePoints(eye: MascotEye, data: string, scale = 1): Array<[number, num
   return points;
 }
 
-/** The path's commands, without its numbers. */
 function commands(data: string): string {
   return data.replace(/[-\d. ]+/g, "");
 }
@@ -55,7 +53,6 @@ describe("mascotEyePath", () => {
       const [near, far] = MASCOT_FACES[shape].eyes;
       const ahead = mascotEyePath(far, 1);
       const aside = mascotEyePath(far, 1, IDLE_GLANCE);
-      // CSS moves between the two poses, so both must have the same commands.
       expect(aside.replace(/[-\d. ]+/g, "")).toBe(ahead.replace(/[-\d. ]+/g, ""));
       const farBefore = horizontalExtent(facePoints(far, ahead));
       const farAfter = horizontalExtent(facePoints(far, aside));
@@ -90,11 +87,9 @@ describe("mascotWorkingEyePath", () => {
         return { x: x - eye.x, y: y - eye.y };
       });
       const [near, far] = shifts as [{ x: number; y: number }, { x: number; y: number }];
-      // Down and to the left, about as far as the flat slide it replaces (8 across, 7 down)…
       expect(near.x).toBeLessThan(-6);
       expect(near.y).toBeGreaterThan(5);
       expect(Math.hypot(near.x, near.y)).toBeLessThan(12);
-      // …but on a round head: the eye nearer its middle moves further than the one by the rim.
       expect(far.x).toBeLessThan(0);
       expect(near.x).toBeLessThan(far.x - 0.1);
     }

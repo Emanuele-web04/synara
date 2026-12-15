@@ -123,8 +123,6 @@ describe("parseClaudeUsage", () => {
   });
 
   it("maps per-model weekly windows from the scoped limits array, falling back to legacy keys", () => {
-    // Anthropic moved per-model weekly windows into `limits[]` (`weekly_scoped`, named by
-    // `scope.model.display_name`); the legacy `seven_day_<model>` keys now come back null.
     const snapshot = parseClaudeUsage({
       json: {
         seven_day: { utilization: 40, resets_at: "2026-02-01T00:00:00Z" },
@@ -188,9 +186,7 @@ describe("parseCursorUsage", () => {
     expect(snapshot.status).toBe("ok");
     expect(snapshot.planName).toBe("Pro");
     expect(limit(snapshot, "Current")?.usedPercent).toBeCloseTo(15.48);
-    // used = (10000 - 4000) / 100 = $60.00 of $100.00
     expect(usageLine(snapshot, "On-demand")?.value).toContain("60.00");
-    // remaining = (5000 - 1200) / 100 = $38.00 of $50.00
     expect(usageLine(snapshot, "Credits")?.value).toContain("38.00");
   });
 });

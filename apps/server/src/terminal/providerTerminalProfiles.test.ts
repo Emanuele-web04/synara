@@ -1,6 +1,3 @@
-// FILE: providerTerminalProfiles.test.ts
-// Purpose: Verify provider settings become isolated, shell-neutral terminal profiles.
-
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";

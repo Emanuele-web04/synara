@@ -1,7 +1,3 @@
-// FILE: codexImportRollout.ts
-// Purpose: Stage a verified local Codex rollout for the app-server import protocol.
-// Layer: Provider storage boundary.
-
 import { constants, createWriteStream } from "node:fs";
 import fs from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -13,7 +9,6 @@ export interface CodexImportSource {
   readonly rolloutPath: string;
 }
 
-// Only the selected account's managed rollout roots can supply import data.
 export async function stageCodexImportRollout(
   source: CodexImportSource,
   threadId: string,

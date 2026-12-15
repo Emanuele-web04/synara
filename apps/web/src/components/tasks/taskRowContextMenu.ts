@@ -1,9 +1,3 @@
-// FILE: taskRowContextMenu.ts
-// Purpose: The native right-click menu of a task row — which actions it offers for a plain,
-//          delegated, or finished to-do. The row wires each action id to its handler.
-// Layer: Tasks UI logic
-// Exports: buildTaskRowContextMenu, TaskRowMenuAction
-
 import type { ContextMenuItem } from "@synara/contracts";
 import { t } from "~/i18n";
 
@@ -19,12 +13,9 @@ export type TaskRowMenuAction =
 
 export function buildTaskRowContextMenu(
   input: {
-    /** Linked to a chat that still exists. */
     isDelegated: boolean;
     isDone: boolean;
-    /** False while a delegation is still starting, before its link has settled. */
     canUnlink: boolean;
-    /** Has a chat link at all, even to a chat that was deleted. */
     hasLink: boolean;
   },
   translate: typeof t = t,
@@ -49,7 +40,6 @@ export function buildTaskRowContextMenu(
                   separatorBefore: true,
                 },
               ]),
-          // A link to a chat that was deleted can still be cleared.
           ...(hasLink && canUnlink
             ? [
                 {

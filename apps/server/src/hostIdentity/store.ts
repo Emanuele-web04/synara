@@ -88,7 +88,6 @@ function generateHostIdentity(): HostIdentity {
   };
 }
 
-/** Generates a fresh identity and atomically makes it the persisted keypair. */
 export async function generateAndPersistHostIdentity(filePath: string): Promise<HostIdentity> {
   const identity = generateHostIdentity();
   const persisted: PersistedHostIdentity = {

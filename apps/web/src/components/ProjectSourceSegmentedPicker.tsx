@@ -5,10 +5,6 @@ import { useTranslation } from "~/i18n";
 
 export type ProjectSource = "local" | "github";
 
-/**
- * The compact raised-thumb picker previously used for the Synara/Groups switch,
- * adapted to choose how a project is added.
- */
 export function ProjectSourceSegmentedPicker(props: {
   readonly value: ProjectSource;
   readonly disabled: boolean;

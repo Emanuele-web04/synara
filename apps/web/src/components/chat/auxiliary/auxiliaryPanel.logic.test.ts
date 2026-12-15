@@ -44,7 +44,6 @@ describe("resolveAuxiliarySurface", () => {
         choice: { projectId: "project-1", surface: "environment" },
       }),
     ).toBe("environment");
-    // An explicit "closed" beats the group default too.
     expect(
       resolveAuxiliarySurface({ ...base, choice: { projectId: "project-1", surface: null } }),
     ).toBeNull();

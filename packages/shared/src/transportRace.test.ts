@@ -15,27 +15,15 @@ const tailscale: TransportCandidate = { kind: "tailscale", url: "http://mac.tail
 const ssh: TransportCandidate = { kind: "ssh", url: "http://127.0.0.1:41234" };
 const relay: TransportCandidate = { kind: "relay", url: "wss://relay.synara.dev/client/session" };
 
-/**
- * Flushes the microtask queue to quiescence. A settled probe hops through
- * several `.then` links before the race records it, so the clock must let
- * those run before deciding which timer is next — otherwise it advances past
- * a probe that had, in real time, already answered.
- */
 async function flushMicrotasks(): Promise<void> {
   for (let i = 0; i < 50; i += 1) await Promise.resolve();
 }
 
-/** Throws synchronously on one candidate and rejects on the others. */
 const throwingProbe: TransportProbe = (candidate) => {
   if (candidate.kind === "loopback") throw new Error("ECONNREFUSED");
   return Promise.reject(new Error("dns"));
 };
 
-/**
- * A virtual clock: probes resolve at declared millisecond marks and timers fire
- * at theirs, so preference-vs-latency behavior is exact and the suite never
- * waits on a real timer.
- */
 function createClock() {
   interface Task {
     readonly at: number;
@@ -57,7 +45,6 @@ function createClock() {
 
   const schedule: ScheduleTimeout = (callback, ms) => at(ms, callback);
 
-  /** Drains due tasks in time order, settling microtasks between each. */
   const run = async (): Promise<void> => {
     for (;;) {
       await flushMicrotasks();
@@ -74,10 +61,6 @@ function createClock() {
   return { at, schedule, run, elapsed: () => now };
 }
 
-/**
- * Builds a probe from a per-kind script and records what actually ran, which is
- * how "did the race short-circuit" is asserted without inspecting internals.
- */
 function scriptedProbe(
   clock: ReturnType<typeof createClock>,
   script: Partial<Record<TransportCandidate["kind"], { after: number; reachable: boolean }>>,
@@ -88,7 +71,7 @@ function scriptedProbe(
     started.push(candidate.kind);
     signal.addEventListener("abort", () => aborted.push(candidate.kind));
     const step = script[candidate.kind];
-    if (!step) return new Promise<boolean>(() => {}); // hangs forever
+    if (!step) return new Promise<boolean>(() => {});
     return new Promise<boolean>((resolve) => {
       clock.at(step.after, () => resolve(step.reachable));
     });
@@ -157,8 +140,6 @@ describe("raceTransports preference vs latency", () => {
 describe("raceTransports short-circuiting", () => {
   it("resolves the moment the top preference answers, without burning the deadline", async () => {
     const clock = createClock();
-    // LAN and relay never settle; only the loopback answer can end this race
-    // early, and it must, or every couch session pays the full 3s.
     const { probe, aborted } = scriptedProbe(clock, {
       loopback: { after: 50, reachable: true },
     });
@@ -170,7 +151,6 @@ describe("raceTransports short-circuiting", () => {
     expect(result.outcome === "reachable" && result.candidate.kind).toBe("loopback");
     expect(clock.elapsed()).toBe(50);
     expect(clock.elapsed()).toBeLessThan(DEFAULT_RACE_DEADLINE_MS);
-    // The losers are cancelled rather than left holding sockets.
     expect(aborted).toContain("lan");
     expect(aborted).toContain("relay");
     expect(result.attempts.map((attempt) => attempt.status)).toEqual([
@@ -214,8 +194,6 @@ describe("raceTransports short-circuiting", () => {
 describe("raceTransports timeouts", () => {
   it("isolates one hanging candidate behind the per-probe timeout", async () => {
     const clock = createClock();
-    // Loopback hangs (no script entry). The relay must still win, at the probe
-    // timeout rather than the race deadline.
     const { probe, aborted } = scriptedProbe(clock, {
       relay: { after: 100, reachable: true },
     });
@@ -326,7 +304,6 @@ describe("raceTransports candidate list", () => {
     await desktopClock.run();
     const result = await desktopRace;
 
-    // Present and preferred over the relay, despite answering later.
     expect(result.outcome === "reachable" && result.candidate.kind).toBe("ssh");
     expect(desktop.started.toSorted()).toEqual(["relay", "ssh"]);
   });
@@ -348,7 +325,6 @@ describe("raceTransports candidate list", () => {
 
     expect(started).toEqual(["loopback", "lan", "tailscale", "relay"]);
     expect(result.outcome === "reachable" && result.candidate.kind).toBe("tailscale");
-    // Concurrent: four 500ms probes finish at 500ms, not 2000ms.
     expect(clock.elapsed()).toBe(500);
   });
 

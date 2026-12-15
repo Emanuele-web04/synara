@@ -105,7 +105,6 @@ describe("resolveRuntimeModelDescriptor", () => {
 });
 
 describe("Claude runtime effort default", () => {
-  // Hosts before the adapter fix published CLI effort ladders without a default.
   const runtimeModel: ProviderModelDescriptor = {
     slug: "claude-fable-5-1",
     name: "Claude Fable 5.1",

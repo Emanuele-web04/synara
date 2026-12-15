@@ -11,32 +11,15 @@ export type ThreadPullRequestLookup =
 
 export interface ThreadGitMetadataPatch {
   readonly branch?: string | null;
-  /** The branch-managed (`discovered`) PR; explicit links are never part of this patch. */
   readonly discoveredPullRequest?: OrchestrationThreadPullRequest | null;
   readonly associatedWorktreePath?: string | null;
   readonly associatedWorktreeBranch?: string | null;
   readonly associatedWorktreeRef?: string | null;
 }
 
-/**
- * Derives the durable thread metadata observed at a provider-turn boundary.
- *
- * The PR rules below only govern the branch-managed link. PRs the user, the agent, or the app's
- * own create/checkout flows linked explicitly are separate links that branch movement never
- * removes.
- *
- * Dedicated worktree: a successful lookup may intentionally clear a prior PR when the current
- * branch has none. A transient lookup failure preserves a PR on an unchanged branch, but clears
- * it when the branch itself changed so the sidebar never labels the new branch with the previous
- * branch's PR.
- *
- * Shared checkout (no `dedicatedWorktree`): the checkout's branch can move for reasons unrelated
- * to the thread, so a branch without a PR is not evidence that the thread lost its PR. The stored
- * PR is only replaced when a PR is actually found on the observed branch, never cleared.
- */
+/** Dedicated worktree: a failed lookup keeps the PR only on an unchanged branch; shared checkout: replace the PR only when one is found. */
 export function deriveThreadGitMetadataPatch(input: {
   readonly currentBranch: string | null;
-  /** The thread's current branch-managed PR (not the overall current PR). */
   readonly currentPullRequest: OrchestrationThreadPullRequest | null;
   readonly observedBranch: string | null;
   readonly pullRequestLookup: ThreadPullRequestLookup;

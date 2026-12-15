@@ -58,7 +58,6 @@ describe("resolveDelegatedThreadStatus", () => {
         }),
       ),
     ).toBe("needsYou");
-    // A closed session cannot take the answer: the request no longer blocks anything.
     expect(
       resolveDelegatedThreadStatus(
         summary("b", {

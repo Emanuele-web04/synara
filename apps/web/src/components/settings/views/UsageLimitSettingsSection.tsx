@@ -1,8 +1,3 @@
-// FILE: UsageLimitSettingsSection.tsx
-// Purpose: Settings › Usage › "When you hit a limit": warnings near a limit and resuming after it resets.
-// Layer: Settings view
-// Exports: UsageLimitSettingsSection
-
 import { type AppSettingsBinding } from "~/appSettings";
 import { BooleanSettingRow } from "~/components/settings/BooleanSettingRow";
 import { SettingsSection } from "~/components/settings/SettingsPanelPrimitives";

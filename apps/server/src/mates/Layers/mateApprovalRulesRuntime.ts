@@ -1,10 +1,3 @@
-// FILE: mateApprovalRulesRuntime.ts (MateService helper)
-// Purpose: "Always allow for <mate>" runtime matcher and rule persistence, extracted from
-//          MateService.ts: joins provider `request.opened` events with thread `approval.requested`
-//          activities and auto-approves exact command matches.
-// Layer: Server service helper (built inside MateServiceLive)
-// Exports: makeMateApprovalRulesRuntime, MateApprovalRulesRuntimeDeps
-
 import {
   ApprovalRequestId,
   CommandId,
@@ -26,25 +19,16 @@ import { ruleCommandOf } from "../mateApprovalRules.ts";
 import { isServerMatesEnabled } from "../matesGate.ts";
 import { MateServiceError, type MateServiceShape } from "../Services/MateService.ts";
 
-/**
- * How many approval requests the rule matcher remembers at once (mate command requests waiting
- * for the user, and command requests whose provider event has not arrived yet); the oldest go.
- */
 const PENDING_RULE_REQUESTS_MAX = 512;
 
-/** One approval request's key in the rule matcher: its thread and its request id. */
 const ruleRequestKey = (threadId: string, requestId: string) => `${threadId}\u0000${requestId}`;
 
 interface PendingRuleRequest {
-  /** The mate whose thread asked, once the provider event said it is a rule's kind. */
   mateId: ProjectId | null;
-  /** The exact (trimmed) command, from the provider event. */
   command: string | null;
-  /** The request is in the thread (its pending interaction exists), so it can be answered. */
   requested: boolean;
   turnId: TurnId | null;
   lifecycleGeneration: string | undefined;
-  /** A rule answered it, or the user made it a rule: never answered here again. */
   claimed: boolean;
 }
 
@@ -136,7 +120,6 @@ export function makeMateApprovalRulesRuntime(deps: MateApprovalRulesRuntimeDeps)
     }
   };
 
-  /** The mate whose chat, or whose task's worker thread, `threadId` is; null otherwise. */
   const ruleMateForThread = (threadId: ThreadId) =>
     Effect.gen(function* () {
       if (!isServerMatesEnabled()) return null;
@@ -152,7 +135,6 @@ export function makeMateApprovalRulesRuntime(deps: MateApprovalRulesRuntimeDeps)
       return profile ? profile.projectId : null;
     });
 
-  /** Answers the request once when both halves arrived and the mate has a rule for its command. */
   const applyRule = (threadId: ThreadId, requestId: string) =>
     Effect.gen(function* () {
       const key = ruleRequestKey(threadId, requestId);
@@ -160,7 +142,6 @@ export function makeMateApprovalRulesRuntime(deps: MateApprovalRulesRuntimeDeps)
       if (!entry || entry.claimed || !entry.requested) return;
       const { mateId, command } = entry;
       if (mateId === null || command === null) return;
-      // Claimed before anything waits, so the other half arriving meanwhile does not answer too.
       entry.claimed = true;
       if (!isServerMatesEnabled() || !(yield* hasMatesAccess)) {
         entry.claimed = false;
@@ -170,7 +151,6 @@ export function makeMateApprovalRulesRuntime(deps: MateApprovalRulesRuntimeDeps)
         .hasRule({ projectId: mateId, kind: "command", command })
         .pipe(Effect.orElseSucceed(() => false));
       if (!allowed) {
-        // Asks the user. "Always allow" on this card still finds the request.
         entry.claimed = false;
         return;
       }
@@ -189,7 +169,6 @@ export function makeMateApprovalRulesRuntime(deps: MateApprovalRulesRuntimeDeps)
         })
         .pipe(
           Effect.as(true),
-          // Already answered (the user was faster) or gone: nothing to say in the thread.
           Effect.catch(() => Effect.succeed(false)),
         );
       if (!answered) return;
@@ -257,7 +236,6 @@ export function makeMateApprovalRulesRuntime(deps: MateApprovalRulesRuntimeDeps)
           ),
         );
       }
-      // The thread must still be that mate's (a removed mate leaves nothing to allow).
       const mateId = yield* ruleMateForThread(input.threadId);
       if (mateId !== entry.mateId) {
         return yield* Effect.fail(fail("This thread no longer belongs to the mate.", "conflict"));
@@ -272,7 +250,6 @@ export function makeMateApprovalRulesRuntime(deps: MateApprovalRulesRuntimeDeps)
           fail(`A mate can hold ${MATE_RULES_MAX} rules. Remove one first.`, "limit"),
         );
       }
-      // The user answers this request themselves now; a rule never answers it as well.
       entry.claimed = true;
       return yield* writeThenPublishMate(
         mateId,
@@ -289,7 +266,6 @@ export function makeMateApprovalRulesRuntime(deps: MateApprovalRulesRuntimeDeps)
 
   const removeRule: MateServiceShape["removeRule"] = (input) =>
     Effect.gen(function* () {
-      // Taking a permission back never needs an entitlement.
       yield* requireAvailable;
       yield* requireMate(input.mateId);
       return yield* writeThenPublishMate(

@@ -122,7 +122,6 @@ describe("SynMate confirmation", () => {
   });
 });
 
-/** A host that keeps reactions and read marks (its snapshot carried `reactions`). */
 function withMessageState(on: boolean) {
   useMatesStore.setState({ data: { ...useMatesStore.getState().data, messageState: on } });
 }

@@ -1,5 +1,3 @@
-// Source Git capture, resumable peer staging, and destination worktree
-// ownership for cross-computer conversation handoff.
 import { createHash } from "node:crypto";
 import * as fs from "node:fs/promises";
 import path from "node:path";
@@ -44,7 +42,6 @@ export interface HandoffWorktree {
   readonly commit: string;
 }
 
-// Keep directory routing portable even for a chat started inside a monorepo.
 const portableDirectory = (value: string) =>
   value === "" ||
   value
@@ -243,8 +240,6 @@ export function makeRemoteHandoffWorkspace<E, R>(input: {
 
       const commandId = input.getCommandId(handoff, owner);
       const threadId = input.getThreadId(handoff, owner);
-      // One worktree and lock for the receipt's operation ID, including
-      // concurrent requests that supply different destination arguments.
       const destination = stage.paths("destination", signature(commandId));
       return yield* stage.locked(
         destination,

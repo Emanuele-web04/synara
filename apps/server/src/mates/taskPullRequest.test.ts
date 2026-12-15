@@ -46,7 +46,6 @@ describe("shipCandidate", () => {
       ship: false,
       retry: true,
     });
-    // Stopped by the user (or failed) mid-task: its commits are unfinished work.
     expect(shipCandidate({ ...base, lastTurnCompleted: false })).toEqual({
       ship: false,
       reason: "its last turn did not complete",
@@ -275,7 +274,6 @@ describe("decideDirectMerge", () => {
     expect(reason({ cardHeadSha: null, cardBaseBranch: "main", detail })).toMatch(
       /changed since this question/u,
     );
-    // Retargeted after the question, same head: the card asked about merging into main.
     expect(
       reason({
         cardHeadSha: "abc123",

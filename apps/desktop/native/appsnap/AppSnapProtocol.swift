@@ -22,20 +22,14 @@ enum AppSnapMode {
         ownerPID: pid_t?,
         socketPath: String
     )
-    /// Long-running listener that reports physical Escape keypresses while the
-    /// parent marks computer control armed. Emits `escape`,
-    /// `escape-monitor-state`, `error`, and `ready`.
     case escapeMonitor
-    /// Masked-activation shield host: reads engage/release commands on stdin
-    /// and owns the Synara-side overlay panels for their lease's lifetime.
     case shield
-    /// Long-running reader of how loud the Mac's audio output and/or the
-    /// microphone are. Emits `ready`, `audio-level`, and `error`; the parent
-    /// stops it by terminating it. `inputDeviceUID` picks the microphone;
-    /// `nil` follows the Mac's default input.
     case audioLevel(sources: Set<AudioLevelSource>, inputDeviceUID: String?)
-    /// One-shot list of the Mac's audio input devices (`audio-inputs`).
     case listAudioInputs
+    /// Long-running notch island host: reads JSON-per-line snapshots on stdin
+    /// and draws them at the notch (or a top-center pill). Emits `ready`,
+    /// `island-placement`, `island-open-thread`, `island-open-app`, `error`.
+    case island
 }
 
 struct AppSnapOptions {
@@ -57,8 +51,6 @@ struct AppSnapOptions {
         var inputDeviceUID: String?
         var index = 0
 
-        // Consumes the value token after a flag, keeping the "--flag requires
-        // …" usage errors identical across flags.
         func readValue(_ flag: String, _ what: String) throws -> String {
             index += 1
             guard index < arguments.count else {
@@ -70,7 +62,6 @@ struct AppSnapOptions {
             return arguments[index]
         }
 
-        // Watch-only flags are invalid in every non-watch mode.
         func rejectWatchArguments(_ message: String) throws {
             guard outputDirectory == nil, excludedBundleIdentifier == nil, !externalTrigger else {
                 throw AppSnapFailure(
@@ -83,7 +74,7 @@ struct AppSnapOptions {
         while index < arguments.count {
             let argument = arguments[index]
             switch argument {
-            case "--check-permissions", "--request-permissions", "--prepare-permission-setup", "--release-held-input", "--watch", "--permission-guide", "--computer-frames", "--escape-monitor", "--shield", "--audio-level", "--list-audio-inputs":
+            case "--check-permissions", "--request-permissions", "--prepare-permission-setup", "--release-held-input", "--watch", "--permission-guide", "--computer-frames", "--escape-monitor", "--shield", "--audio-level", "--list-audio-inputs", "--island":
                 guard requestedMode == nil else {
                     throw AppSnapFailure(
                         code: "invalid_arguments",
@@ -310,10 +301,19 @@ struct AppSnapOptions {
                 )
             }
             return AppSnapOptions(mode: .listAudioInputs)
+        case "--island":
+            try rejectWatchArguments("The notch island does not accept watch arguments.")
+            guard permissions.isEmpty else {
+                throw AppSnapFailure(
+                    code: "invalid_arguments",
+                    message: "--island does not accept permission selectors."
+                )
+            }
+            return AppSnapOptions(mode: .island)
         default:
             throw AppSnapFailure(
                 code: "invalid_arguments",
-                message: "Expected --check-permissions, --request-permissions, --prepare-permission-setup, --release-held-input, --watch, --permission-guide, --computer-frames, --escape-monitor, --shield, --audio-level, or --list-audio-inputs."
+                message: "Expected --check-permissions, --request-permissions, --prepare-permission-setup, --release-held-input, --watch, --permission-guide, --computer-frames, --escape-monitor, --shield, --audio-level, --list-audio-inputs, or --island."
             )
         }
     }

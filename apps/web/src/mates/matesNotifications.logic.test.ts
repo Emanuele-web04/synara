@@ -140,7 +140,6 @@ describe("turnStartedOpenWork", () => {
   it("holds the turn that sent a hand-off still open, then lets its recap through", () => {
     const sent = delegation({ fromTurnId: turnA });
     expect(turnStartedOpenWork(data({ delegations: [sent] }), main, turnA)).toBe(true);
-    // The receiving mate is not held by work handed to it.
     expect(turnStartedOpenWork(data({ delegations: [sent] }), qa, turnA)).toBe(false);
     const settled = delegation({
       fromTurnId: turnA,
@@ -163,7 +162,6 @@ describe("turnStartedOpenWork", () => {
       tasks: [task("working", { delegationTurnId: turnA })],
       delegations: [delegation({ fromTurnId: turnA })],
     });
-    // Turn B (task A's recap, or an answer to "status?") started nothing still open.
     expect(turnStartedOpenWork(world, qa, turnB)).toBe(false);
     expect(turnStartedOpenWork(world, main, turnB)).toBe(false);
   });
@@ -220,7 +218,6 @@ describe("matesSpokeWithoutTurn", () => {
 
   it("ignores a turn's own reply, a running turn, an unchanged word and a mate first seen now", () => {
     const previous = new Map<string, string | null>([[qa.id, at(1)]]);
-    // A turn's reply is written before that turn completes: its completion notifies.
     expect(
       matesSpokeWithoutTurn(previous, [{ ...qa, lastSpokeAt: at(4) } as Mate], () =>
         turn("completed", 5),
@@ -241,7 +238,6 @@ describe("matesSpokeWithoutTurn", () => {
         turn("completed", 5),
       ),
     ).toEqual([]);
-    // Unknown chat turn: never guessed.
     expect(
       matesSpokeWithoutTurn(previous, [{ ...qa, lastSpokeAt: at(9) } as Mate], () => null),
     ).toEqual([]);

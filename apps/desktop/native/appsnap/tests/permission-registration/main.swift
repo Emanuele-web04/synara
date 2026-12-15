@@ -1,8 +1,5 @@
 import Foundation
 
-// Compile with PermissionSetupRegistration.swift and AppKit/CoreServices.
-// The production error type lives in AppSnapProtocol.swift; this small fixture
-// avoids bringing unrelated capture and input modes into a pure lookup test.
 struct AppSnapFailure: Error {
     let code: String
     let message: String

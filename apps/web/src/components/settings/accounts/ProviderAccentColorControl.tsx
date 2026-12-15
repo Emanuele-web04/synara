@@ -1,8 +1,3 @@
-// FILE: ProviderAccentColorControl.tsx
-// Purpose: Swatch row for an account's optional accent color, shown as a dot on its icon.
-// Layer: Settings UI components
-// Depends on: account presentation helpers.
-
 import {
   normalizeProviderAccentColor,
   PROVIDER_ACCENT_COLOR_SWATCHES,
@@ -12,9 +7,7 @@ import { useTranslation } from "~/i18n";
 
 export function ProviderAccentColorControl(props: {
   value: string | undefined;
-  /** `undefined` clears the accent. */
   onChange: (accentColor: string | undefined) => void;
-  /** Names the account in each swatch's accessible label. */
   accountLabel: string;
 }) {
   const { t } = useTranslation();
@@ -38,7 +31,6 @@ export function ProviderAccentColorControl(props: {
               isSelected && "ring-2 ring-foreground/70",
             )}
             style={{ backgroundColor: color }}
-            // Picking the selected swatch again clears it.
             onClick={() => props.onChange(isSelected ? undefined : color)}
           />
         );

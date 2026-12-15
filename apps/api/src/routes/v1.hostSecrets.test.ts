@@ -32,18 +32,10 @@ const authHeaders = (token: string) => ({
   "content-type": "application/json",
 });
 
-/**
- * A stand-in for real ciphertext. Deliberately NOT produced by
- * `sealHostSecret`: these tests assert that the API stores and returns
- * whatever bytes it is handed, so using a value the service could not
- * possibly interpret is the point — if a round trip ever mangled it, no
- * amount of correct crypto elsewhere would save the stored config.
- */
 function opaqueCiphertext(seed: string): string {
   return Buffer.from(`ciphertext:${seed}:${randomUUID()}`).toString("base64url");
 }
 
-/** Base64url of exactly 12 bytes, the width sealHostSecret emits. */
 function opaqueIv(): string {
   return Buffer.from(randomUUID().replaceAll("-", "").slice(0, 24), "hex").toString("base64url");
 }
@@ -71,7 +63,6 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice E host secrets API", () => {
     };
   }
 
-  /** A second member of the SAME workspace — the org-mate opacity case. */
   async function teammate(owner: Session): Promise<Session> {
     const user = workos.addUser({});
     workos.addMembership(owner.orgId, user.id);
@@ -200,7 +191,6 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice E host secrets API", () => {
     return app.request(`/api/v1/hosts/${hostId}/secrets`, { headers: authHeaders(session.token) });
   }
 
-  /** A structurally valid wrap. The API never opens it; only shape matters. */
   function syncKeyWrap(): SyncKeyWrap {
     const point = () => Buffer.from(randomUUID().replaceAll("-", ""), "hex").toString("base64url");
     const jwk = { kty: "EC" as const, crv: "P-256" as const, x: point(), y: point() };
@@ -238,8 +228,6 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice E host secrets API", () => {
 
       const empty = await getSecret(app, owner, host.id);
       expect(empty.status).toBe(200);
-      // A linked host with nothing stored is `{ secret: null }`, NOT a 404 —
-      // the caller owns it, and "no secrets yet" is its ordinary state.
       expect(await empty.json()).toEqual({ secret: null });
 
       const written = envelope(1);
@@ -260,9 +248,6 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice E host secrets API", () => {
       const host = await linkHost(app, owner);
       await expect(putSecret(app, owner, host.id, 0)).resolves.toMatchObject({ status: 200 });
 
-      // Same workspace, and the host is discoverable — so host METADATA
-      // routes would answer this caller 403. Secrets never cross a user
-      // boundary at all, so existence itself must not leak.
       const read = await getSecret(app, member, host.id);
       expect(read.status).toBe(404);
       expect(await read.json()).toMatchObject({ error: "host_not_found" });
@@ -295,7 +280,6 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice E host secrets API", () => {
       const { app } = buildApp();
       const owner = await signIn();
       expect((await getSecret(app, owner, randomUUID())).status).toBe(404);
-      // Not a 400: a well-formed-id hint would tell a prober which ids to try.
       expect((await getSecret(app, owner, "not-a-uuid")).status).toBe(404);
     });
 
@@ -317,13 +301,10 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice E host secrets API", () => {
       const second = envelope(2, "second");
       expect((await putSecret(app, owner, host.id, 1, second)).status).toBe(200);
 
-      // A writer still holding version 1 — the rotation-vs-edit race.
       const stale = await putSecret(app, owner, host.id, 1, envelope(2, "stale"));
       expect(stale.status).toBe(409);
       expect(await stale.json()).toMatchObject({
         error: "host_secret_version_conflict",
-        // The current version is disclosed so the loser can re-read rather
-        // than poll blindly.
         currentVersion: 2,
       });
 
@@ -359,8 +340,6 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice E host secrets API", () => {
 
       const [row] = await db.select().from(hostSecrets).where(eq(hostSecrets.hostId, host.id));
       expect(row?.version).toBe(2);
-      // Whichever won, the stored bytes are exactly one of the two payloads —
-      // never a blend, and never the loser's.
       expect([winner.ciphertext, loser.ciphertext]).toContain(row?.ciphertext);
     });
 
@@ -368,17 +347,12 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice E host secrets API", () => {
       const { app } = buildApp();
       const owner = await signIn();
       const host = await linkHost(app, owner);
-      // No row exists, so there is nothing to lock FOR UPDATE — the unique
-      // primary key is what has to break the tie.
       const responses = await Promise.all([
         putSecret(app, owner, host.id, 0, envelope(1, "a")),
         putSecret(app, owner, host.id, 0, envelope(1, "b")),
       ]);
       expect(responses.map((response) => response.status).toSorted()).toEqual([200, 409]);
 
-      // The loser must learn the version that actually won. Echoing its own
-      // stale expectedVersion (0) back would send it straight into a retry
-      // loop against a row that will never be at 0 again.
       const conflict = responses.find((response) => response.status === 409);
       expect(await conflict?.json()).toMatchObject({ currentVersion: 1 });
     });
@@ -387,9 +361,6 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice E host secrets API", () => {
       const { app } = buildApp();
       const owner = await signIn();
       const host = await linkHost(app, owner);
-      // The client seals under the version it is writing, and that version is
-      // bound into the AEAD's additional data. A mismatch would store a blob
-      // nothing could ever open at the version it lands on.
       for (const bad of [envelope(1), envelope(3)]) {
         const response = await putSecret(app, owner, host.id, 1, bad);
         expect(response.status).toBe(400);
@@ -406,7 +377,6 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice E host secrets API", () => {
           expectedVersion: 0,
           envelope: { ciphertext: "not base64!!", iv: opaqueIv(), version: 1 },
         },
-        // An IV that is not 12 bytes did not come from sealHostSecret.
         {
           expectedVersion: 0,
           envelope: { ciphertext: opaqueCiphertext("x"), iv: "short", version: 1 },
@@ -430,7 +400,6 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice E host secrets API", () => {
       const owner = await signIn();
       const host = await linkHost(app, owner);
 
-      // Two writes past the limit, so eviction has to have happened twice.
       const total = HOST_SECRET_HISTORY_LIMIT + 3;
       for (let version = 1; version <= total; version += 1) {
         const response = await putSecret(app, owner, host.id, version - 1, envelope(version));
@@ -442,14 +411,11 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice E host secrets API", () => {
         .from(hostSecretVersions)
         .where(eq(hostSecretVersions.hostId, host.id));
       expect(rows).toHaveLength(HOST_SECRET_HISTORY_LIMIT);
-      // The archived set is versions 1..total-1 trimmed to the newest N: the
-      // current version is never in history, and 1 and 2 were evicted.
       expect(rows.map((row) => row.version).toSorted((a, b) => a - b)).toEqual(
         Array.from({ length: HOST_SECRET_HISTORY_LIMIT }, (_, index) => total - 1 - index).toSorted(
           (a, b) => a - b,
         ),
       );
-      // The live row is the newest write and is NOT duplicated into history.
       const [current] = await db.select().from(hostSecrets).where(eq(hostSecrets.hostId, host.id));
       expect(current?.version).toBe(total);
     });
@@ -484,13 +450,10 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice E host secrets API", () => {
         await putSecret(app, owner, host.id, index, value);
       }
 
-      // The recovery reader behind a bad write. Version 3 is current, so
-      // history holds 1 and 2, newest first.
       const store = createHostSecretStore(db);
       const recovered = await store.history(host.id, owner.userId);
       expect(recovered.map((entry) => entry.version)).toEqual([2, 1]);
       expect(recovered[0]?.ciphertext).toBe(written[1]?.ciphertext);
-      // Scoped by owner, so it cannot become a back door around the route.
       expect(await store.history(host.id, stranger.userId)).toEqual([]);
     });
 
@@ -505,7 +468,6 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice E host secrets API", () => {
         .select()
         .from(hostSecretVersions)
         .where(eq(hostSecretVersions.hostId, host.id));
-      // The first write superseded nothing, and the second never landed.
       expect(rows).toHaveLength(0);
     });
   });
@@ -516,8 +478,6 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice E host secrets API", () => {
       const owner = await signIn();
       const host = await linkHost(app, owner);
 
-      // Deliberately not real ciphertext, and deliberately full-width
-      // base64url: whatever the client seals, the service is a pipe.
       const ciphertext = Buffer.from(
         Uint8Array.from({ length: 512 }, (_, index) => (index * 37 + 11) % 256),
       ).toString("base64url");
@@ -534,7 +494,6 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice E host secrets API", () => {
       const body = (await read.json()) as { secret: { ciphertext: string; iv: string } };
       expect(body.secret.ciphertext).toBe(ciphertext);
       expect(body.secret.iv).toBe(iv);
-      // And byte-identical at rest, not merely equal after some normalization.
       const [row] = await db.select().from(hostSecrets).where(eq(hostSecrets.hostId, host.id));
       expect(row?.ciphertext).toBe(ciphertext);
       expect(row?.iv).toBe(iv);
@@ -560,11 +519,8 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice E host secrets API", () => {
         headers: authHeaders(owner.token),
       });
       expect(first.status).toBe(200);
-      // Relayed verbatim: the service cannot open it and must not reshape it.
       expect(await first.json()).toMatchObject({ wrap });
 
-      // Single delivery — a replay against a device that watched the exchange
-      // gets nothing.
       const second = await app.request(`/api/v1/sync-key-wraps/${device.id}`, {
         headers: authHeaders(owner.token),
       });
@@ -585,7 +541,6 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice E host secrets API", () => {
       });
       expect(response.status).toBe(404);
       expect(await response.json()).toMatchObject({ error: "sync_key_wrap_not_found" });
-      // Nothing was stored, so the refusal is not merely a hidden success.
       const rows = await db
         .select()
         .from(syncKeyWraps)
@@ -605,8 +560,6 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice E host secrets API", () => {
       });
       expect(unknown.status).toBe(404);
 
-      // Handing the Sync Key to a device that was just removed is the exact
-      // inverse of the rotation ADR 0015 requires.
       const revoke = await app.request(`/api/v1/devices/${device.id}`, {
         method: "DELETE",
         headers: authHeaders(owner.token),
@@ -635,8 +588,6 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice E host secrets API", () => {
         headers: authHeaders(stranger.token),
       });
       expect(stolen.status).toBe(404);
-      // And the refusal must not have consumed it — the rightful recipient
-      // still gets its wrap.
       const rightful = await app.request(`/api/v1/sync-key-wraps/${device.id}`, {
         headers: authHeaders(owner.token),
       });
@@ -662,7 +613,6 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice E host secrets API", () => {
         .from(syncKeyWraps)
         .where(eq(syncKeyWraps.recipientDeviceId, device.id));
       expect(rows).toHaveLength(1);
-      // A retried pairing delivers the newest attempt, not the first.
       const delivered = await app.request(`/api/v1/sync-key-wraps/${device.id}`, {
         headers: authHeaders(owner.token),
       });
@@ -708,7 +658,6 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice E host secrets API", () => {
       const statuses = (await Promise.all([collect(), collect()])).map(
         (response) => response.status,
       );
-      // DELETE ... RETURNING is one statement, so only one caller sees a row.
       expect(statuses.toSorted()).toEqual([200, 404]);
     });
 
@@ -727,13 +676,6 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice E host secrets API", () => {
   });
 
   describe("6. host deletion", () => {
-    /**
-     * The tables carry NO foreign key to `hosts` (mirroring
-     * `revocation_events`), so deletion ORDER can never destroy the
-     * ciphertext by cascade. This implementation therefore removes the rows
-     * DELIBERATELY, in the host-delete transaction — the owner asking for the
-     * host to go is the one event that should take its secrets with it.
-     */
     it("removes secrets and history in the owner's host delete, atomically", async () => {
       const { app, db } = buildApp();
       const owner = await signIn();
@@ -755,12 +697,6 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice E host secrets API", () => {
       ).toHaveLength(0);
     });
 
-    /**
-     * The property the missing foreign key buys: a host row disappearing for
-     * any reason OTHER than the owner's delete — a future cleanup job, a
-     * manual fix, a repair script — leaves the ciphertext intact and
-     * recoverable rather than silently cascaded away.
-     */
     it("keeps secrets when the host row is removed out from under them", async () => {
       const { app, db } = buildApp();
       const owner = await signIn();
@@ -772,8 +708,6 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice E host secrets API", () => {
 
       const [row] = await db.select().from(hostSecrets).where(eq(hostSecrets.hostId, host.id));
       expect(row).toMatchObject({ ciphertext: written.ciphertext, ownerUserId: owner.userId });
-      // The route still refuses to serve them: authorization reads the host
-      // row, which is gone, so the data survives without becoming readable.
       expect((await getSecret(app, owner, host.id)).status).toBe(404);
     });
   });

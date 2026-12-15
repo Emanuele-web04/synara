@@ -1,4 +1,3 @@
-// Usage: node perf/concurrent-runner.mjs <artifact-directory> [baseline|paired|final]
 import { createServer } from "node:http";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join, extname, resolve } from "node:path";

@@ -1,10 +1,3 @@
-// FILE: EnvironmentEditorSection.tsx
-// Purpose: "Editor" section of the Environment panel — the in-app Editor view as the
-//          default first row, followed by the "Open in <editor>" external-launcher picker
-//          (same skin as Commit and Push / env pickers). The menu lists every installed
-//          editor (same entries as the header OpenInPicker).
-// Layer: Environment panel section
-
 import type { EditorId, ResolvedKeybindingsConfig } from "@synara/contracts";
 
 import { useEditorLaunchers } from "~/hooks/useEditorLaunchers";
@@ -31,7 +24,6 @@ export function EnvironmentEditorSection({
   keybindings: ResolvedKeybindingsConfig;
   availableEditors: ReadonlyArray<EditorId>;
   openInTarget: string | null;
-  /** Open the in-app editor workspace view; omitted on surfaces that can't host it. */
   onOpenEditorView?: () => void;
 }) {
   const { t } = useTranslation();
@@ -43,8 +35,6 @@ export function EnvironmentEditorSection({
       openInTarget,
     });
 
-  // Render the section whenever there is at least one entry to show — the in-app
-  // editor view, an external editor, or both.
   if (options.length === 0 && !onOpenEditorView) {
     return null;
   }

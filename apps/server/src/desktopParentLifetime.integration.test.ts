@@ -42,7 +42,6 @@ async function killOwner(owner: ChildProcess): Promise<void> {
   await exited;
 }
 
-// SIGKILL of the owning process reproduces the confirmed POSIX orphan condition.
 const describePosix = process.platform === "win32" ? describe.skip : describe;
 describePosix("desktop parent loss subprocess integration", () => {
   let fixtureDirectory: string;
@@ -96,8 +95,6 @@ describePosix("desktop parent loss subprocess integration", () => {
         await waitFor(() => (isAlive(state.pid) ? undefined : true), "orphan backend exit");
         if (mode === "stubborn") {
           expect(fs.existsSync(`${statePath}.stopped`)).toBe(false);
-          // A timed-out finalizer leaves a dead-owner lock for the existing safe
-          // stale-owner recovery path; no live lock is ever bypassed.
           expect(fs.existsSync(`${dbPath}.lifecycle-lock`)).toBe(true);
         } else {
           expect(fs.readFileSync(`${statePath}.stopped`, "utf8")).toBe("cleaned up");

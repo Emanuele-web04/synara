@@ -235,7 +235,6 @@ describe("thread pull request links", () => {
     expect(thread.lastKnownPr).toBeNull();
     expect(thread.pullRequests?.[0]?.dismissedAt).toEqual(expect.any(String));
 
-    // A command can finish resolving its PR after the user has unlinked it.
     ({ readModel } = await dispatch(readModel, {
       type: "thread.pull-request.link",
       commandId: commandId(),

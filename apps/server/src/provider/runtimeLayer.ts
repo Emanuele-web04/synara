@@ -66,9 +66,6 @@ export function makeServerProviderLayer(
     const providerSessionDirectoryLayer = ProviderSessionDirectoryLive.pipe(
       Layer.provide(ProviderSessionRuntimeRepositoryLive),
     );
-    // Gives gateway-capable sessions their thread-scoped synara_* credentials.
-    // OpenCode isolates managed servers before installing MCP; Pi projects
-    // the same MCP catalog/dispatcher through its native custom-tool API.
     const agentGatewayCredentialsLayer =
       options.agentGatewayCredentialsLayer ?? AgentGatewayCredentialsWithSecretsLive;
     const settingsLayer = Layer.succeed(ServerSettingsService, serverSettings);
@@ -107,7 +104,6 @@ export function makeServerProviderLayer(
           adapterRegistryLayer,
           providerSessionDirectoryLayer,
           ProviderRuntimeEventRepositoryLive,
-          // Provider sessions resolve persisted provider-instance settings before launch.
           settingsLayer,
           ServerSecretStoreLive,
         ),

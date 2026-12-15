@@ -51,8 +51,6 @@ describe("resolveDesktopMenuShortcuts", () => {
   });
 
   it("reports no accelerator for the shipped sidebar bindings", () => {
-    // End to end from the web side: the defaults the renderer actually ships produce a
-    // null report, which is what leaves the desktop Toggle Sidebar item accelerator-free.
     expect(
       resolveDesktopMenuShortcuts(DEFAULT_SHORTCUT_FALLBACKS, MAC)["sidebar.toggle"],
     ).toBeNull();
@@ -62,8 +60,7 @@ describe("resolveDesktopMenuShortcuts", () => {
   });
 
   it("never hands the save chord to the native menu", () => {
-    // Mod+S toggles the sidebar outside the editor, but the editor keeps it as save.
-    // A native accelerator runs regardless of focus, so it must stay in the renderer.
+    // Mod+S toggles the sidebar outside the editor but is save inside it; a native accelerator ignores focus, so it stays in the renderer.
     const editorFocus: KeybindingWhenNode = { type: "identifier", name: "editorFocus" };
     const keybindings = [
       rule("sidebar.toggle", mod("b"), notTerminalFocus),

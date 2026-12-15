@@ -1,7 +1,3 @@
-// FILE: managedTerminalWrappers.ts
-// Purpose: Create Superset-style managed command wrappers so terminal agent identity is canonical
-// and survives zsh startup that rewrites PATH.
-
 import fs from "node:fs";
 import path from "node:path";
 
@@ -335,9 +331,7 @@ function writeFileIfChanged(filePath: string, content: string, mode: number): vo
   }
   try {
     fs.chmodSync(filePath, mode);
-  } catch {
-    // Best effort.
-  }
+  } catch {}
 }
 
 function readProviderProfileManifest(rootDir: string): string[] {
@@ -383,7 +377,6 @@ function synchronizeProviderProfileWrappers(
   );
 }
 
-// Restore the user's parameter, including the unset state that makes zsh use HOME.
 function restoreZshDotDir(variable: "SYNARA_ORIGINAL_ZDOTDIR" | "_synara_user_zdotdir"): string {
   return `if [[ -v ${variable} ]]; then
   ZDOTDIR="\${${variable}}"
@@ -438,8 +431,6 @@ fi
 
 function ensureManagedZshWrappers(zshDir: string): void {
   ensurePrivateDirectorySync(zshDir);
-  // Only the interactive startup stages still need Synara's wrapper directory.
-  // Carry any change made by user code forward, and let zsh use it after .zshrc.
   const continueToManagedRc = `if [[ -o interactive && -o rcs ]]; then
   if [[ -v ZDOTDIR ]]; then
     _synara_user_zdotdir="$ZDOTDIR"

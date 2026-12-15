@@ -8,7 +8,6 @@ export function stripEmbeddedAssistantSelections(prompt: string): string {
   return prompt.replace(EMBEDDED_ASSISTANT_SELECTIONS_PATTERN, "");
 }
 
-// Live page targets are scoped to the source thread. Quoted replies travel as attachments.
 export function importedUserMessageText(text: string, id: MessageId): string {
   return stripEmbeddedAssistantSelections(extractTrailingBrowserAnnotations(text, id).promptText);
 }

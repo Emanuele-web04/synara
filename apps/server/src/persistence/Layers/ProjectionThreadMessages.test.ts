@@ -334,7 +334,6 @@ layer("ProjectionThreadMessageRepository", (it) => {
         updatedAt: "2026-02-28T19:31:01.000Z",
       });
 
-      // A later streaming update omits the origin; it must not be cleared.
       yield* repository.upsert({
         messageId,
         threadId,
@@ -375,8 +374,6 @@ layer("ProjectionThreadMessageRepository", (it) => {
           updatedAt: "2026-02-28T19:32:01.000Z",
         });
 
-        // A human edit-and-resend replays through the decider, which stamps an
-        // explicit "user" origin; the row must stop being labeled automation.
         yield* repository.upsert({
           messageId,
           threadId,
@@ -421,8 +418,6 @@ layer("ProjectionThreadMessageRepository", (it) => {
           updatedAt: input.createdAt,
         });
 
-      // Same ordering as the thread detail's message window: unsequenced rows
-      // first, then sequence, created_at and message id.
       yield* write({
         messageId: "user",
         role: "user",
@@ -534,7 +529,6 @@ layer("ProjectionThreadMessageRepository", (it) => {
           "2026-12-01T10:00:00.000Z",
         );
 
-        // A reply that merely mentions the sentinel is still the mate speaking.
         yield* write({
           messageId: "speaks",
           role: "assistant",

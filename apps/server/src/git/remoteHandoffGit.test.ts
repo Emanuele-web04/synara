@@ -1,5 +1,3 @@
-// Exercises portable handoff on independent on-disk Git clones.
-// Tests cover Git state, destination ownership and refusal before writes.
 import * as fs from "node:fs/promises";
 import path from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";

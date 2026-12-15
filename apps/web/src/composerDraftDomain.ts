@@ -1,8 +1,5 @@
 import type { PendingUserInputRecoveryDraft } from "./pendingUserInputRecovery";
 import type { ComposerComputerControlMode } from "./computerControlMode";
-// FILE: composerDraftDomain.ts
-// Purpose: Defines composer draft state, stable defaults, and content/project normalization.
-// Exports: Internal domain primitives plus public facade types.
 
 import {
   type ModelSelection,
@@ -100,8 +97,6 @@ export interface ComposerImageAttachment extends Omit<ChatImageAttachment, "prev
   previewUrl: string;
   file: File;
   source?: ComposerImageSource | undefined;
-  // IndexedDB key holding this image's bytes. Owners that persist images by
-  // reference (queued turns) store this key instead of inlining the bytes.
   blobKey?: string | undefined;
 }
 
@@ -132,7 +127,6 @@ export type ComposerAssistantSelectionAttachment = ChatAssistantSelectionAttachm
 
 export type ModelSelectionByProviderInstance = Partial<Record<ProviderInstanceId, ModelSelection>>;
 
-/** The sticky new-chat choices, as the server shares them between clients. */
 export interface SharedNewThreadDefaults {
   modelSelectionByProvider: ModelSelectionByProviderInstance;
   activeProvider: ProviderInstanceId | null;
@@ -144,9 +138,7 @@ export interface QueuedComposerChatTurn extends ComposerDraftContent {
   kind: "chat";
   createdAt: string;
   previewText: string;
-  // Blob-backed images still unavailable in memory. The queue must wait for them.
   pendingBlobImages?: PersistedComposerImageAttachment[] | undefined;
-  // Runtime-only confirms which images can no longer be recovered for Edit.
   missingBlobImageKeys?: string[] | undefined;
   selectedProvider: ProviderKind;
   selectedModel: string | null;
@@ -188,30 +180,21 @@ export interface QueuedComposerPlanFollowUp {
 
 export type QueuedComposerTurn = QueuedComposerChatTurn | QueuedComposerPlanFollowUp;
 
-/** A restored queued turn must not dispatch until every intended image is available. */
 export function queuedComposerTurnHasPendingImages(turn: QueuedComposerTurn): boolean {
   return turn.kind === "chat" && (turn.pendingBlobImages?.length ?? 0) > 0;
 }
 
 export interface ComposerThreadDraftState extends ComposerDraftContent {
   pendingUserInputDrafts?: Record<string, PendingUserInputRecoveryDraft>;
-  // Non-null only while composer prompt-history browsing is active: the user's
-  // real draft, kept safe while `prompt` temporarily holds a recalled history
-  // entry. Restored (and cleared) when a browse is interrupted by a thread
-  // switch or reload.
   promptHistorySavedDraft: ComposerPromptHistorySavedDraft | null;
   nonPersistedImageIds: string[];
   persistedAttachments: PersistedComposerImageAttachment[];
   queuedTurns: QueuedComposerTurn[];
-  // Turn the user stopped while this queue was waiting, and the turn whose stop or
-  // failure the user acknowledged with Resume (see lib/queuedComposerPause.ts).
   queueStoppedTurnId?: string | null;
   queueResumedTurnId?: string | null;
   restoredSourceProposedPlan?: RestoredComposerSourceProposedPlan | null;
   modelSelectionByProvider: ModelSelectionByProviderInstance;
   activeProvider: ProviderInstanceId | null;
-  // Per-thread provider start options staged for dispatch (e.g. a group's worker
-  // routing defaults). Unset means the global settings-derived options apply.
   providerOptionsForDispatch?: ProviderStartOptions | undefined;
   runtimeMode: RuntimeMode | null;
   interactionMode: ProviderInteractionMode | null;
@@ -231,8 +214,6 @@ export interface DraftThreadState {
   workingDirectory?: string | null;
   lastKnownPr?: OrchestrationThreadPullRequest | null;
   envMode: DraftThreadEnvMode;
-  // Goal staged before the thread exists server-side; persisted via
-  // `thread.meta.update` when the first send promotes the draft.
   goal?: string;
   isTemporary?: boolean;
   promotedTo?: ThreadId;
@@ -244,15 +225,12 @@ export interface DraftThreadMutationOptions {
   workingDirectory?: string | null;
   lastKnownPr?: OrchestrationThreadPullRequest | null;
   createdAt?: string;
-  // Explicitly `| undefined`: callers forward a `ThreadWorkspacePatch`, whose `envMode` is
-  // optional in the same way, and under `exactOptionalPropertyTypes` a bare `?:` would reject
-  // that spread even though the value sets are identical ("local" | "worktree").
+  // Explicit | undefined: under exactOptionalPropertyTypes a bare ?: would reject callers spreading a ThreadWorkspacePatch.
   envMode?: DraftThreadEnvMode | undefined;
   runtimeMode?: RuntimeMode;
   interactionMode?: ProviderInteractionMode;
   entryPoint?: ThreadPrimarySurface;
   isTemporary?: boolean;
-  // Empty string clears the staged goal; undefined leaves it unchanged.
   goal?: string;
 }
 
@@ -272,7 +250,6 @@ export interface ComposerDraftStoreState {
   projectDraftThreadIdByProjectId: Record<string, ThreadId>;
   stickyModelSelectionByProvider: ModelSelectionByProviderInstance;
   stickyActiveProvider: ProviderInstanceId | null;
-  // The access mode new chats start in; null until the user picks one.
   stickyRuntimeMode: RuntimeMode | null;
   getDraftThreadByProjectId: (
     projectId: ProjectId,
@@ -284,13 +261,6 @@ export interface ComposerDraftStoreState {
     threadId: ThreadId,
     options?: DraftThreadMutationOptions,
   ) => void;
-  /**
-   * Registers a standalone draft thread without claiming the project's
-   * composer-draft mapping. Unlike setProjectDraftThreadId this never replaces
-   * (and therefore never deletes) the mapped draft, so any number of standalone
-   * drafts — e.g. kanban tasks — can coexist per project. Create-only: an
-   * existing draft thread is left untouched.
-   */
   registerDraftThread: (
     threadId: ThreadId,
     options: {
@@ -310,10 +280,6 @@ export interface ComposerDraftStoreState {
     threadId: ThreadId,
     options: DraftThreadMutationOptions & { projectId?: ProjectId },
   ) => void;
-  /**
-   * Moves an existing draft into a project's primary draft slot while deleting
-   * the draft that used to occupy that slot, if no other project still maps it.
-   */
   moveDraftThreadToProject: (
     threadId: ThreadId,
     projectId: ProjectId,
@@ -327,15 +293,7 @@ export interface ComposerDraftStoreState {
   clearDraftThread: (threadId: ThreadId) => void;
   setStickyModelSelection: (modelSelection: ModelSelection | null | undefined) => void;
   setStickyRuntimeMode: (runtimeMode: RuntimeMode) => void;
-  /**
-   * Adopts the new-chat defaults another client changed. Open new-chat drafts
-   * follow the fields that changed, so their composers update live.
-   */
   applySharedNewThreadDefaults: (defaults: SharedNewThreadDefaults) => void;
-  /**
-   * Shows a started chat's stored selection in its composer when it changed
-   * elsewhere. A pending pick of another provider (a handoff) is left alone.
-   */
   syncDraftWithThreadModelSelection: (threadId: ThreadId, modelSelection: ModelSelection) => void;
   setPrompt: (threadId: ThreadId, prompt: string) => void;
   setPromptHistorySavedDraft: (
@@ -355,11 +313,6 @@ export interface ComposerDraftStoreState {
     threadId: ThreadId,
     modelSelection: ModelSelection | null | undefined,
   ) => void;
-  /**
-   * Records a per-provider default model without switching the draft's active
-   * provider — used for seeds (group worker routing) that must not steal the
-   * composer's provider pick.
-   */
   seedModelSelection: (
     threadId: ThreadId,
     modelSelection: ModelSelection | null | undefined,
@@ -399,7 +352,6 @@ export interface ComposerDraftStoreState {
   enqueueQueuedTurn: (threadId: ThreadId, queuedTurn: QueuedComposerTurn) => void;
   insertQueuedTurn: (threadId: ThreadId, queuedTurn: QueuedComposerTurn, index: number) => void;
   removeQueuedTurn: (threadId: ThreadId, queuedTurnId: string) => void;
-  // Adopts recovered image bytes while retaining any missing image references.
   resolveQueuedTurnPendingImages: (
     threadId: ThreadId,
     queuedTurnId: string,
@@ -426,6 +378,7 @@ export interface ComposerDraftStoreState {
   addBrowserAnnotations: (
     threadId: ThreadId,
     annotations: ReadonlyArray<Omit<BrowserAnnotationDraft, "ordinal"> & { ordinal?: number }>,
+    options?: { atomic: boolean },
   ) => number;
   removeBrowserAnnotation: (threadId: ThreadId, annotationId: string) => void;
   clearBrowserAnnotations: (threadId: ThreadId) => void;
@@ -618,11 +571,6 @@ export function createEmptyThreadDraft(): ComposerThreadDraftState {
     activeProvider: null,
     runtimeMode: null,
     interactionMode: null,
-    // Tri-state: undefined means "no explicit choice". A chat that has not
-    // started yet then follows the machine-wide computerControlEnabled
-    // setting (off by default), including while permission setup is needed; its
-    // first send records the resolved value here so later setting changes leave
-    // the chat alone. A chat with turns and no recorded choice is off.
     enableComputerControl: undefined,
   };
 }
@@ -813,7 +761,6 @@ export function captureComposerPromptHistorySavedDraft(input: {
   const { threadId, draft, prompt } = input;
   return {
     prompt,
-    // Keep the same image objects here: ownership moves from visible composer to saved snapshot.
     images: [...draft.images],
     files: [...draft.files],
     nonPersistedImageIds: [...draft.nonPersistedImageIds],
@@ -860,7 +807,6 @@ export function buildTransferredComposerDraft(input: {
     mentions: [...sourceDraft.mentions],
     enableComputerControl: sourceDraft.enableComputerControl,
     computerControlMode: sourceDraft.computerControlMode,
-    // Revocation generations belong to the target thread, never the copied prompt.
     computerControlGeneration: base.computerControlGeneration ?? 0,
     restoredSourceProposedPlan: null,
   };
@@ -909,7 +855,6 @@ function clonePromptHistorySavedDraft(
   };
 }
 
-/** Publish one draft update without leaving empty drafts in persisted state. */
 export function withThreadDraft(
   state: Pick<ComposerDraftStoreState, "draftsByThreadId">,
   threadId: ThreadId,
@@ -944,14 +889,11 @@ export function shouldRemoveDraft(draft: ComposerThreadDraftState): boolean {
     draft.providerOptionsForDispatch == null &&
     draft.runtimeMode === null &&
     draft.interactionMode === null &&
-    // An explicit false is still content: it records the user's choice to keep
-    // computer control off in this chat when the new-chat default is on.
     draft.enableComputerControl === undefined &&
     draft.computerControlMode === undefined
   );
 }
 
-/** Compare cleanup ownership without treating image persistence bookkeeping as an edit. */
 export function composerDraftsMatchForCleanup(
   current: ComposerThreadDraftState | null | undefined,
   captured: ComposerThreadDraftState | null | undefined,
@@ -968,11 +910,7 @@ export function composerDraftsMatchForCleanup(
     nonPersistedImageIds: _capturedIds,
     ...capturedState
   } = captured;
-  // Keep identities for every actual content field, including File objects, and for
-  // model/runtime/queue changes: failed-create rollback removes the whole draft.
   if (!shallow(currentState, capturedState)) return false;
-  // Persisted-only images are still recoverable content before hydration. Ignore
-  // metadata churn only for images already represented by the identical live array.
   const liveImageIds = new Set(captured.images.map((image) => image.id));
   return shallow(
     currentPersisted.filter((attachment) => !liveImageIds.has(attachment.id)),
@@ -980,7 +918,6 @@ export function composerDraftsMatchForCleanup(
   );
 }
 
-/** Whether a draft carries anything besides its prompt text that a turn would send. */
 export function composerDraftHasAttachments(
   draft: Pick<
     ComposerThreadDraftState,
@@ -1004,11 +941,6 @@ export function composerDraftHasAttachments(
   );
 }
 
-/**
- * Whether a draft holds anything the user has not sent: text, attachments, collapsed
- * pasted text, or pull-request context cards. The draft dispatch path does not carry the
- * last two, so a surface that sends into an existing chat must refuse while they exist.
- */
 export function composerDraftHasUnsentContent(
   draft: Parameters<typeof composerDraftHasAttachments>[0] &
     Pick<ComposerThreadDraftState, "prompt" | "pastedTexts" | "pullRequestContexts">,
@@ -1021,22 +953,12 @@ export function composerDraftHasUnsentContent(
   );
 }
 
-/**
- * Whether a chat's composer holds a message the user started and left unsent. While
- * prompt history is being browsed, `prompt` holds a recalled entry, so the saved real
- * draft decides instead.
- */
 export function composerThreadDraftIsPending(draft: ComposerThreadDraftState): boolean {
   return composerDraftHasUnsentContent(draft.promptHistorySavedDraft ?? draft);
 }
 
-/** Longest draft excerpt a hover preview shows; the card also clamps it to a few lines. */
 export const COMPOSER_DRAFT_PREVIEW_MAX_CHARS = 280;
 
-/**
- * Single-line excerpt of a chat's unsent prompt for compact previews, or null when the
- * draft holds no text. Inline context placeholders are dropped and whitespace collapsed.
- */
 export function composerThreadDraftPreviewText(
   draft: ComposerThreadDraftState | undefined,
 ): string | null {
@@ -1051,7 +973,6 @@ export function composerThreadDraftPreviewText(
     : text;
 }
 
-/** Thread ids with a pending draft, sorted so shallow selectors stay stable while typing. */
 export function selectThreadIdsWithPendingDraft(
   state: Pick<ComposerDraftStoreState, "draftsByThreadId">,
 ): ThreadId[] {

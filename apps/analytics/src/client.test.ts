@@ -1,7 +1,3 @@
-// FILE: src/client.test.ts
-// Purpose: Unit coverage for DOM-free client helpers — debounce timing,
-// filter picking, login error copy, and hash parsing. Runs in plain vitest.
-
 import { describe, expect, it, vi } from "vitest";
 
 import { createDebounced } from "./debounce";

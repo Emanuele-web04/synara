@@ -1,7 +1,3 @@
-// FILE: windowsProcessSnapshot.ts
-// Purpose: Maintains one bounded Windows process-table observer shared by runtime owners.
-// Layer: Server Windows platform runtime
-
 import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import path from "node:path";
 
@@ -21,13 +17,8 @@ const SNAPSHOT_START_MARKER = "@snapshot";
 const SNAPSHOT_END_MARKER = "@end";
 const SNAPSHOT_ERROR_MARKER = "@error";
 
-// EncodedCommand leaves stdin available for the request loop. CreationDate is
-// included so delayed teardown never mistakes a reused Windows PID for the
-// provider child that was originally captured.
-// This owned child needs only the system CIM module. Avoid inherited module
-// roots that can stall command discovery before the bounded query starts.
-// Import the known manifest directly so a cold worker need not discover the
-// CIM command by scanning every system module before its first request.
+// Import the CIM manifest directly and reset PSModulePath so a cold worker skips module-discovery stalls.
+// CreationDate keeps a reused Windows PID from being mistaken for the captured child.
 const WINDOWS_PROCESS_SNAPSHOT_SCRIPT = `
 $ErrorActionPreference = 'Stop'
 $env:PSModulePath = [System.IO.Path]::Combine($PSHOME, 'Modules')
@@ -62,7 +53,6 @@ export interface ProcessChildrenSnapshotObserver {
 
 export interface TeardownProcessChildrenSnapshotObserver extends ProcessChildrenSnapshotObserver {
   captureWithin(timeoutMs: number): Promise<ProcessChildrenMap | null>;
-  /** Prepared observers report a successful initial query, never process-exit evidence. */
   waitUntilReady?(): Promise<boolean>;
 }
 
@@ -138,7 +128,6 @@ function decodeSnapshotCommand(encodedCommand: string): string | null {
   }
 }
 
-/** Parses one base64-delimited worker row without trusting command-line contents as separators. */
 export function parseWindowsProcessSnapshotLine(
   line: string,
 ): { pid: number; ppid: number; command: string; startedAt?: string } | null {
@@ -150,8 +139,7 @@ export function parseWindowsProcessSnapshotLine(
   if (!encodedCommand) return null;
   const pid = Number(pidRaw);
   const ppid = Number(ppidRaw);
-  // Win32_Process includes the System Idle Process as PID 0. Root process-tree
-  // APIs still require a positive PID, but rejecting this row invalidates every snapshot.
+  // Win32_Process includes the System Idle Process as PID 0; rejecting that row would invalidate every snapshot.
   if (!Number.isInteger(pid) || pid < 0 || !Number.isInteger(ppid) || ppid < 0) return null;
   const command = decodeSnapshotCommand(encodedCommand);
   if (command === null) return null;
@@ -347,12 +335,10 @@ function createWindowsProcessSnapshotObserverWithInitialTimeout(
 
       const attempt = Promise.resolve()
         .then(() => {
-          // A queued capture must not create a worker after its owner disposes.
           if (disposed) return null;
           worker ??= createWorker();
           const timeoutMs = nextProbeTimeoutMs;
-          // Only the discarded initialization query can use the startup budget.
-          // Every subsequent query retains the ordinary three-second policy.
+          // Only the discarded initialization query may use the startup budget; later queries keep the three-second policy.
           nextProbeTimeoutMs = probeTimeoutMs;
           return captureWithTimeout(worker, timeoutMs);
         })
@@ -387,7 +373,6 @@ function createWindowsProcessSnapshotObserverWithInitialTimeout(
   };
 }
 
-/** Keeps teardown recovery inside its short proof windows without spawning fallback probes. */
 export function createWindowsTeardownProcessSnapshotObserver(
   options: WindowsTeardownProcessSnapshotObserverOptions = {},
 ): TeardownProcessChildrenSnapshotObserver {
@@ -451,10 +436,8 @@ function createWindowsTeardownProcessSnapshotObserverWithInitialTimeout(
   };
 }
 
-/** Prepares the owned worker before provider admission; preparation is never exit evidence. */
 export function createPreparedWindowsTeardownProcessSnapshotObserver(
   options: WindowsTeardownProcessSnapshotObserverOptions & {
-    /** Charged to startup before provider creation, separate from all teardown proof windows. */
     readonly preparationTimeoutMs?: number;
   } = {},
 ): PreparedTeardownProcessChildrenSnapshotObserver {
@@ -470,8 +453,7 @@ export function createPreparedWindowsTeardownProcessSnapshotObserver(
   const readiness = new Promise<boolean>((resolve) => {
     resolveReadiness = resolve;
   });
-  // Discard this process table. Descendants may start after preparation begins,
-  // so teardown must wait for it to drain before requesting a fresh snapshot.
+  // Descendants may start after preparation begins, so teardown must wait for it to drain before requesting a fresh snapshot.
   const finishPreparation = (snapshot: ProcessChildrenMap | null) => {
     preparationSettled = true;
     resolveReadiness(!disposed && snapshot !== null);
@@ -493,8 +475,7 @@ export function createPreparedWindowsTeardownProcessSnapshotObserver(
         const timeout = setTimeout(() => finish(false), timeoutMs);
         preparationWaiters.add(finish);
       }));
-    // Waiting for preparation consumes the original proof budget. Never add a
-    // second full window, or coalesce teardown with the older preparation map.
+    // Waiting for preparation consumes the original proof budget; never add a second window or coalesce with the older map.
     if (!prepared || disposed) return null;
     return observer.captureWithin(deadline - now());
   };
@@ -514,7 +495,6 @@ export function createPreparedWindowsTeardownProcessSnapshotObserver(
   };
 }
 
-/** One-shot fallback for callers that do not own a shared observer. */
 export async function captureWindowsProcessChildrenMap(): Promise<ProcessChildrenMap | null> {
   const observer = createWindowsProcessSnapshotObserver();
   try {

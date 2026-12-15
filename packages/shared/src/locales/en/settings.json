@@ -1285,6 +1285,9 @@
   "appearance_effects": "Effects",
   "usage_whenYouHitALimit": "When you hit a limit",
   "worktrees_defaults": "Defaults",
+  "worktrees_fetchBeforeCreating": "Fetch before creating worktrees",
+  "worktrees_fetchBeforeCreatingDescription": "Start new worktrees from the latest remote commit of their base branch. Your local branch doesn't move. When off, they start from the local branch as it is.",
+  "worktrees_fetchBeforeCreatingReset": "fetch before creating worktrees",
   "shortcuts_keybindingsFile": "Keybindings file",
   "accounts_needSignIn_one": "{{count}} account needs sign-in",
   "accounts_needSignIn_other": "{{count}} accounts need sign-in",
@@ -1367,5 +1370,11 @@
   "inboxChatRecapsAria": "Write chat recaps in the Inbox",
   "quit_askBeforeQuitting": "Ask before quitting",
   "quit_askBeforeQuittingDescription": "Show the quit question while chats are running. When this is off, quitting never asks.",
-  "quit_askBeforeQuittingReset": "ask before quitting"
+  "quit_askBeforeQuittingReset": "ask before quitting",
+  "notchIsland": "Notch island",
+  "notchIslandAltoDescription": "Show chat activity in the notch. Included with Synara Alto.",
+  "notchIslandDescription": "Show chat activity at the top of the screen, in the notch or as a small pill on displays without one. Hover it to see your chats.",
+  "notchIslandKeywords": "Show chat activity at the top of the screen, in the notch or as a small pill on displays without one. dynamic island notch status working approval",
+  "viewAltoPlans": "View Alto plans",
+  "couldNotUpdateNotchIsland": "Could not update the notch island"
 }

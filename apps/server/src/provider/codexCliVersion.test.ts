@@ -1,8 +1,3 @@
-// FILE: codexCliVersion.test.ts
-// Purpose: Guards the Codex CLI compatibility boundary required by Synara runtime features.
-// Layer: Server provider unit tests
-// Exports: Vitest coverage for provider/codexCliVersion.ts.
-
 import assert from "node:assert/strict";
 
 import { describe, it } from "vitest";

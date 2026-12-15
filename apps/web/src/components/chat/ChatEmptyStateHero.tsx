@@ -1,8 +1,3 @@
-// FILE: ChatEmptyStateHero.tsx
-// Purpose: Render the centered empty-state hero for blank transcripts.
-// Layer: Chat presentation
-// Depends on: the caller-supplied project display name.
-
 import { SynaraLogo } from "@synara/profile-ui/logo";
 import { useTranslation } from "~/i18n";
 

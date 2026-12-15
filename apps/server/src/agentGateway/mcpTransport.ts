@@ -66,18 +66,6 @@ function invalidRequestResponse(
   };
 }
 
-/**
- * Authority 401s: the credential itself is unusable, so there is no tool call
- * to deny and `onCapabilityDenied` must never fire from these paths. Each body
- * carries a machine-readable `data.code` plus the retry rule in prose:
- *
- * - `revoked-token`: missing, revoked, or invalid credential. Do not retry
- *   with the same token; revoke the lease and re-lease a fresh session.
- * - `thread-gone`: the bearer names a thread that no longer exists. Do not
- *   retry; the thread is gone for good.
- * - `provider-mismatch`: a live thread owned by another provider session. Do
- *   not retry with this token; re-lease ownership before calling again.
- */
 type AgentGatewayAuthorityFailureCode = "revoked-token" | "thread-gone" | "provider-mismatch";
 
 function invalidSessionResponse(
@@ -89,8 +77,6 @@ function invalidSessionResponse(
     status: 401,
     body: {
       ...jsonRpcError(null, JSON_RPC_INVALID_REQUEST, message),
-      // jsonRpcError shapes only code/message; the structured detail rides in
-      // `data` beside them rather than in a second error convention.
       data: { code, retry },
     },
   };
@@ -108,38 +94,20 @@ export function makeAgentGatewayMcpTransport(input: {
   readonly requireThreadShell: (
     threadId: string,
   ) => Effect.Effect<OrchestrationThreadShell, unknown>;
-  // Lets the gateway surface a capability denial to the user (e.g. as a thread
-  // activity). Must not fail; the denial response is returned regardless.
-  // Fires only for tool-call denials — never for authority 401s, which carry
-  // their own structured retry detail instead.
   readonly onCapabilityDenied?: (denial: {
     readonly toolName: string;
     readonly requiredCapability: string;
     readonly callerThreadId: string;
     readonly callerTurnId: string | null;
   }) => Effect.Effect<void>;
-  /**
-   * Names the computer tool family from the unfiltered input.tools catalog so
-   * a caller whose session was never granted computer control still gets a
-   * capability_denied (plus the denial hook) when it calls one by name —
-   * instead of an Unknown-tool error — even when that tool is absent from the
-   * served catalog. Entirely-unknown names still stay INVALID_PARAMS.
-   * Mirrors onCapabilityDenied: the call site owns the family (and its
-   * capability value); the transport stays generic.
-   */
   readonly isComputerToolName?: (toolName: string) => boolean;
   readonly computerControlCapability?: AgentGatewayCapability;
 }): AgentGatewayShape["handleMcpPost"] {
   const toolsByName = new Map(input.tools.map((tool) => [tool.definition.name, tool]));
-  // The catalog is immutable after construction, so the sanitized `tools/list`
-  // definitions (a recursive schema walk plus JSON clone per tool) are computed
-  // once here instead of on every request.
   const servedDefinitionByToolName = new Map<string, ToolEntry["definition"]>();
   for (const tool of input.tools) {
     servedDefinitionByToolName.set(tool.definition.name, {
       ...tool.definition,
-      // SAFETY: ToolEntry.inputSchema is typed Record<string, unknown>; the sanitizer
-      // returns a fresh object for object input, so this restores the static type.
       inputSchema: sanitizeToolInputSchema(tool.definition.inputSchema) as Record<string, unknown>,
     });
   }
@@ -148,7 +116,6 @@ export function makeAgentGatewayMcpTransport(input: {
       ...tool.definition,
       inputSchema: sanitizeToolInputSchema(tool.definition.inputSchema) as Record<string, unknown>,
     };
-  // Both discovery methods honor caller visibility and current host entitlements.
   const listableDefinitions = (context: Omit<ToolContext, "jsonRpcRequestId">) =>
     Effect.filter(
       filterToolsByCapability(input.tools, context.callerCapabilities).filter(
@@ -206,11 +173,8 @@ export function makeAgentGatewayMcpTransport(input: {
             threadId: context.callerThreadId,
           });
           return jsonRpcResult(request.id, {
-            // Discovery-only tools stay callable by exact name — toolsByName
-            // is built from the unfiltered catalog — but do not advertise.
             tools: [
               ...(yield* listableDefinitions(context)),
-              // Clients that drop large tools get the find-and-call fallback.
               ...(advertisesToolFallback(context.callerProvider) ? TOOL_FALLBACK_DEFINITIONS : []),
             ],
           });
@@ -238,8 +202,6 @@ export function makeAgentGatewayMcpTransport(input: {
                 ),
               ),
             );
-          // The fallback is callable by every provider; it is only advertised
-          // to the ones that need it (toolFallback.ts).
           if (toolName === FIND_TOOLS_TOOL_NAME) {
             return jsonRpcResult(
               request.id,
@@ -261,8 +223,6 @@ export function makeAgentGatewayMcpTransport(input: {
                 mcpToolResultError(`${CALL_TOOL_TOOL_NAME} cannot call ${targetName}.`),
               );
             }
-            // Re-enter tools/call with the real name so every gate, hook and
-            // audit record sees the target tool, never the fallback.
             const dispatched = yield* handleRequest(
               {
                 ...request,
@@ -271,8 +231,6 @@ export function makeAgentGatewayMcpTransport(input: {
               context,
             );
             const dispatchError = asRecord(dispatched.error);
-            // An unknown name is a JSON-RPC error on direct calls; through the
-            // fallback the model gets it as a tool result it can act on.
             return dispatchError
               ? jsonRpcResult(
                   request.id,
@@ -284,9 +242,6 @@ export function makeAgentGatewayMcpTransport(input: {
           }
           const tool = toolsByName.get(toolName);
           if (!tool) {
-            // Entirely-unknown names stay INVALID_PARAMS — except a computer
-            // tool the caller's session was never granted: that is a
-            // capability truth, not a typo, so it denies like a known one.
             const computerControlCapability = input.computerControlCapability;
             if (
               computerControlCapability === undefined ||
@@ -299,8 +254,6 @@ export function makeAgentGatewayMcpTransport(input: {
                 `Unknown tool "${toolName}".`,
               );
             }
-            // Computer tools need an active turn: an inactive turn reports the
-            // authority error and never fires the denial hook.
             const authorityError = yield* readCallerAuthorityError();
             if (authorityError !== null) {
               return jsonRpcResult(request.id, gatewayToolErrorResult(authorityError));
@@ -321,9 +274,6 @@ export function makeAgentGatewayMcpTransport(input: {
           }
           const rawArgs = request.params.arguments;
           const args = asRecord(rawArgs) ?? {};
-          // Turn-active first: an inactive turn reports the authority error
-          // and never fires the denial hook, even for a tool whose capability
-          // the caller also lacks.
           if (tool.requiresActiveTurn) {
             const authorityError = yield* readCallerAuthorityError();
             if (authorityError !== null) {
@@ -456,8 +406,6 @@ export function makeAgentGatewayMcpTransport(input: {
           turnId: callerWriteAuthority?.turnId ?? null,
         },
         callerThreadId,
-        // The nickname first: a subagent that has one is known by it, and its
-        // title describes the work rather than who is doing it.
         callerThreadLabel: callerThread.value.subagentNickname ?? callerThread.value.title ?? null,
         callerSessionKey: callerSession.sessionKey,
         callerProvider: callerSession.provider,
@@ -495,10 +443,7 @@ export function makeAgentGatewayMcpTransport(input: {
       const responseSlots: McpResponseSlot[] = [];
       const cancellationRequestIds: Array<string | number> = [];
 
-      // Start every request before awaiting any of them. Apart from avoiding
-      // head-of-line blocking for ordinary batches, this guarantees that a
-      // cancellation notification in the same batch can see its target even
-      // when the notification appears first.
+      // Start every request before awaiting any, so a cancellation in the same batch finds its target even when it comes first.
       for (const parsed of parsedMessages) {
         switch (parsed.kind) {
           case "request": {
@@ -528,9 +473,7 @@ export function makeAgentGatewayMcpTransport(input: {
                 cancellationRequested = true;
                 if (!requestStarted) return Promise.resolve();
                 return new Promise<void>((resolve) => {
-                  // Avoid interrupting re-entrantly while an async Effect is
-                  // still installing its AbortController finalizer. The fiber
-                  // observer is the cleanup barrier returned to Stop.
+                  // Avoid interrupting re-entrantly while an async Effect is still installing its AbortController finalizer.
                   queueMicrotask(() => {
                     if (fiber.pollUnsafe() !== undefined) {
                       resolve();
@@ -543,9 +486,6 @@ export function makeAgentGatewayMcpTransport(input: {
               },
             });
             if (cancellationRequested) {
-              // A terminal-turn tombstone cancelled this request during
-              // registration. The handler is still fenced behind `registered`,
-              // so a direct interruption is safe and no browser work can start.
               fiber.interruptUnsafe();
             } else {
               requestStarted = true;

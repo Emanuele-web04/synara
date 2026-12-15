@@ -1,27 +1,12 @@
-// FILE: mascotEyes.ts
-// Purpose: The mascots' eyes in SynMate's logo shape, as SynaraIOS draws them
-//          (MatesMascotFace.eyeOutlines): the logo's two rounded pills, the far one bent along
-//          the head, taken into each face's eye frame and scaled to its length, so every mascot
-//          has SynMate's eyes in the same proportions. Laid on a round head, a look to the side
-//          turns it, so the eyes narrow and lean toward its rim. Outputs SVG path data in the
-//          eye's own frame (Mascot.tsx's `translate(x y) rotate(turn)`), computed once per pose.
-//          Working's stroked eye reads around on the same head, so it bends along it too.
-// Layer: SynMate kit
-// Exports: mascotEyePath, mascotWorkingEyePath, MascotGaze, IDLE_GLANCE, WORKING_EYE_PATH,
-//          WORKING_LOOKS
-
 import { MASCOT_FACES, type MascotEye } from "./mascotFaces.generated";
 
 type Point = readonly [number, number];
 
 interface Outline {
   readonly start: Point;
-  /** (control 1, control 2, end) per segment. */
   readonly cubics: ReadonlyArray<readonly [Point, Point, Point]>;
 }
 
-/** The logo's own two eye pills, leaning and a little bent, in its 100 x 100 box: SynMate's
- * face frame, where MASCOT_FACES.synara places its eyes. */
 const LOGO_EYES: readonly [Outline, Outline] = [
   {
     start: [62.1, 51.25],
@@ -135,25 +120,19 @@ const LOGO_EYES: readonly [Outline, Outline] = [
   },
 ];
 
-/** A look, in SynaraIOS's units (MatesMascotMotion.eyesOffset): right and down are positive. */
 export interface MascotGaze {
   readonly x: number;
   readonly y: number;
 }
 
-/** Idle's glance aside (holobot.css `hb-mate-turn`): to the right and a little up, as far as
- * SynaraIOS's idle look reaches. */
 export const IDLE_GLANCE: MascotGaze = { x: 2.6, y: -0.6 };
 
-/** The head the eyes sit on, in the face's box: a sphere this wide about the body's middle. */
 const HEAD_CENTER: Point = [50, 50];
 const HEAD_RADIUS = 46;
-/** How far the head turns per unit of gaze, in degrees. */
 const GAZE_DEGREES = 2.6;
 
 const RADIANS = Math.PI / 180;
 
-/** `point` (face frame) in `eye`'s own frame: undoes `translate(x y) rotate(turn)`. */
 function toEye(eye: MascotEye, [x, y]: Point): Point {
   const angle = -eye.turn * RADIANS;
   const dx = x - eye.x;
@@ -161,7 +140,6 @@ function toEye(eye: MascotEye, [x, y]: Point): Point {
   return [dx * Math.cos(angle) - dy * Math.sin(angle), dx * Math.sin(angle) + dy * Math.cos(angle)];
 }
 
-/** `point` (`eye`'s frame) in the face frame. */
 function toFace(eye: MascotEye, [x, y]: Point): Point {
   const angle = eye.turn * RADIANS;
   return [
@@ -170,8 +148,6 @@ function toFace(eye: MascotEye, [x, y]: Point): Point {
   ];
 }
 
-/** `point` laid on the head and turned with it: around the vertical axis (a look to the side),
- * then the horizontal one (up or down), seen from the front. */
 function onHead([px, py]: Point, gaze: MascotGaze): Point {
   const yaw = gaze.x * GAZE_DEGREES * RADIANS;
   const pitch = gaze.y * GAZE_DEGREES * RADIANS;
@@ -191,7 +167,6 @@ function mapOutline(outline: Outline, map: (point: Point) => Point): Outline {
   };
 }
 
-/** The logo's eyes in the frame of SynMate's placed eyes, in units of their length. */
 const UNIT_EYES = LOGO_EYES.map((outline, index) => {
   const eye = MASCOT_FACES.synara.eyes[index as 0 | 1];
   return mapOutline(outline, (point) => {
@@ -217,12 +192,6 @@ function quadraticData([start, control, end]: readonly [Point, Point, Point]): s
 
 const cache = new Map<string, string>();
 
-/**
- * The eye at `index` (0 the near, 1 the far) as SVG path data in `eye`'s frame: SynMate's eye at
- * its place, scaled to its length; with `gaze`, laid on the head (in the face's frame, where the
- * eyes are placed) and turned, so it narrows and leans as it nears the rim. Its curves are the
- * same in every pose, so CSS can move between them.
- */
 export function mascotEyePath(eye: MascotEye, index: 0 | 1, gaze?: MascotGaze): string {
   const key = `${eye.x}/${eye.y}/${eye.turn}/${eye.cx}/${eye.cy}/${eye.ry}/${index}/${gaze?.x ?? 0}/${gaze?.y ?? 0}`;
   const cached = cache.get(key);
@@ -236,23 +205,17 @@ export function mascotEyePath(eye: MascotEye, index: 0 | 1, gaze?: MascotGaze): 
   return data;
 }
 
-/** Working's eye looking ahead: a round-ended stroke, slightly bowed, in its own frame (Mascot.tsx
- * scales it by the eye's length over 10). */
 const WORKING_EYE: readonly [Point, Point, Point] = [
   [-0.6, -5],
   [1.8, 0],
   [-0.6, 5],
 ];
 
-/** One of working's looks while it reads: where it looks, and the stroke its eye becomes there. */
 export interface WorkingLook {
   readonly gaze: MascotGaze;
   readonly stroke: readonly [Point, Point, Point];
 }
 
-/** Working's three looks, in the order holobot.css `hb-mate-work` holds them: down and to the
- * left narrowed to a dot, nearly ahead and lower as a shorter bow, then left and a little up as a
- * straight line. The gazes reach as far as its earlier flat slide did (8, 5 and 6 units). */
 export const WORKING_LOOKS: readonly [WorkingLook, WorkingLook, WorkingLook] = [
   {
     gaze: { x: -3.8, y: 3.4 },
@@ -280,12 +243,6 @@ export const WORKING_LOOKS: readonly [WorkingLook, WorkingLook, WorkingLook] = [
   },
 ];
 
-/**
- * Working's eye at `eye` in `look` as SVG path data in the stroke's own frame (`eye`'s frame
- * scaled by its length over 10): the look's stroke laid on the head and turned with its gaze, so
- * it bends and narrows toward the rim instead of sliding flat. Every look has WORKING_EYE's
- * commands, so CSS can move between them.
- */
 export function mascotWorkingEyePath(eye: MascotEye, look: WorkingLook): string {
   const scale = eye.ry / 10;
   const key = `work/${eye.x}/${eye.y}/${eye.turn}/${eye.ry}/${look.gaze.x}/${look.gaze.y}/${look.stroke.join("/")}`;
@@ -300,5 +257,4 @@ export function mascotWorkingEyePath(eye: MascotEye, look: WorkingLook): string 
   return data;
 }
 
-/** WORKING_EYE as SVG path data, in the same commands as mascotWorkingEyePath. */
 export const WORKING_EYE_PATH = quadraticData(WORKING_EYE);

@@ -140,7 +140,6 @@ layer("ProjectPullRequestPins", (it) => {
         });
       }
 
-      // Establishing an already-present pin remains idempotent at the cap.
       yield* pins.setPinned({
         projectId: cappedProject,
         repositoryKey: "acme/capped",

@@ -1,4 +1,3 @@
-// Oversized fenced blocks retain their source without synchronous highlighting.
 import { render } from "vitest-browser-react";
 import { describe, expect, it, vi } from "vitest";
 

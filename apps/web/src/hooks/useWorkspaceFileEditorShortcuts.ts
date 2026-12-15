@@ -25,11 +25,7 @@ export function useWorkspaceFileEditorSaveShortcut({
   onSave,
 }: {
   enabled: boolean;
-  /**
-   * The editor pane the shortcut belongs to. The browser save chord is
-   * suppressed everywhere while the editor is mounted, but the save command
-   * only fires for keystrokes that originate inside this pane.
-   */
+  /** The browser save chord is suppressed everywhere while the editor is mounted, but save fires only for keystrokes inside this pane. */
   surfaceRef: RefObject<HTMLElement | null>;
   onSave: () => void;
 }): void {
@@ -62,9 +58,7 @@ export function useWorkspaceFileEditorSaveShortcut({
     return () => window.removeEventListener("keydown", handler);
   }, [enabled, keybindings, surfaceRef]);
 
-  // The whole pane answers the save chord, not only the text surface: with focus
-  // on its header or conflict-bar buttons the global dispatcher must still see
-  // the editor, or it claims the chord for the sidebar and the file stays unsaved.
+  // The whole pane answers the save chord: with focus on its header buttons the global dispatcher would claim it for the sidebar.
   useEffect(() => {
     const surface = surfaceRef.current;
     if (!enabled || !surface || surface.hasAttribute(CODE_EDITOR_ATTRIBUTE)) {

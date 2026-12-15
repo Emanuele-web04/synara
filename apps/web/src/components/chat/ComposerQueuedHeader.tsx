@@ -1,12 +1,3 @@
-// FILE: ComposerQueuedHeader.tsx
-// Purpose: Queued follow-up rows shown as a panel that merges into the top of the
-// composer input (each with Steer / Delete / Edit actions), led by a "Queue paused"
-// notice with Resume / Edit when a stop, failure, or usage limit holds the queue. Rounded only on top with
-// a flat, borderless bottom that fuses flush onto the composer; spans the full composer
-// width while the composer below keeps its own full rounding.
-// Layer: Chat composer UI
-// Exports: ComposerQueuedHeader
-
 import type { QueuedComposerTurn } from "../../composerDraftStore";
 import type { QueuedComposerPause, QueuedComposerPauseReason } from "~/lib/queuedComposerPause";
 import { PauseIcon, SteerIcon } from "~/lib/icons";
@@ -53,7 +44,6 @@ function QueuedComposerPausedNotice({
     <ComposerStackedPanelRow
       role="status"
       data-testid="queued-follow-up-paused-notice"
-      // A user stop is expected and stays neutral; failures and limits get the warning tint.
       className={pause.reason === "stopped" ? undefined : "bg-warning/8"}
     >
       <ComposerStackedPanelRowMain>
@@ -98,9 +88,6 @@ function firstNonEmptyLine(value: string): string {
   );
 }
 
-// Queue previews use the shared markdown renderer for inline chips/emphasis, but
-// must stay a single composer row even when the queued prompt is a heading, list,
-// or fenced code block.
 export function compactQueuedComposerPreviewMarkdown(value: string): string {
   const firstLine = firstNonEmptyLine(value);
   if (firstLine.length === 0) {
@@ -124,14 +111,10 @@ interface ComposerQueuedHeaderProps {
   onSteer: (queuedTurn: QueuedComposerTurn) => void;
   onRemove: (queuedTurnId: string) => void;
   onEdit: (queuedTurn: QueuedComposerTurn) => void;
-  /** Set while a stop, failure, or usage limit holds the queue. */
   pause?: QueuedComposerPause | null;
   onResume?: () => void;
-  /** The computer owns this wait; queue Resume must not bypass its reset deadline. */
   resumeDisabled?: boolean | undefined;
-  /** Takes the next queued message back into the composer. */
   onEditPaused?: () => void;
-  /** Workspace root used to resolve local file links/mentions inside the parsed preview. */
   cwd?: string | undefined;
 }
 

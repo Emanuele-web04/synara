@@ -1,9 +1,3 @@
-// FILE: EnvironmentDelegatedThreadsSection.tsx
-// Purpose: Environment panel list of the threads this chat created with
-//          synara_create_threads: provider logo, title, live status mark and elapsed time,
-//          the ones still at work first. A row opens its thread.
-// Layer: Environment panel UI
-
 import type { ThreadId } from "@synara/contracts";
 import { useMemo } from "react";
 
@@ -46,11 +40,9 @@ export function EnvironmentDelegatedThreadsSection({
   );
   const threads = summaries
     .map((summary) => ({ summary, status: resolveDelegatedThreadStatus(summary) }))
-    // Stable sort: within a status, the oldest thread first.
     .toSorted((a, b) => statusRank(a.status) - statusRank(b.status));
   const nowMs = useNowMs(threads.some((thread) => isDelegatedThreadActive(thread.status)));
 
-  // No created threads: hide the whole section instead of an empty header row.
   if (threads.length === 0) {
     return null;
   }

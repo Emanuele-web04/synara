@@ -1,10 +1,3 @@
-// FILE: providerUpdateLabels.ts
-// Purpose: Text for an agent CLI's version and update state: the version shown beside it,
-//          the update outcome, the failure to report, and the name to report it under.
-// Layer: Settings model
-// Exports: formatProviderVersion, providerUpdateStatusLabel, providerUpdateFailureMessage,
-//          providerStatusDisplayName
-
 import { PROVIDER_DISPLAY_NAMES, type ServerProviderStatus } from "@synara/contracts";
 
 import { t } from "~/i18n";

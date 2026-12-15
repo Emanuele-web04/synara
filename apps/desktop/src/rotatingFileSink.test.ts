@@ -81,13 +81,11 @@ describe("RotatingFileSink", () => {
       sink.close();
 
       expect(appendSpy).not.toHaveBeenCalled();
-      // One open per active file: the initial one plus one after each rotation.
       expect(openSpy).toHaveBeenCalledTimes(3);
       expect(fs.readFileSync(logPath, "utf8")).toBe("ghijklmnop");
       expect(fs.readFileSync(path.join(dir, "server-child.log.1"), "utf8")).toBe("abcdef");
       expect(fs.readFileSync(path.join(dir, "server-child.log.2"), "utf8")).toBe("1234567890");
 
-      // A write after close() reopens the file; this one also rotates.
       sink.write("x");
       sink.close();
       expect(fs.readFileSync(logPath, "utf8")).toBe("x");

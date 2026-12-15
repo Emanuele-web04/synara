@@ -1,11 +1,7 @@
-// FILE: accountUsageAdapter.test.ts
-// Purpose: Unit tests for the pure UsageSummary → panel-shapes adapter:
-// streak derivation, hour histogram, model row mapping, heatmap, empty summary.
-
 import { describe, expect, it } from "vitest";
 import type { UsageSummary } from "@synara/contracts";
+import { HEATMAP_WINDOW_DAYS } from "@synara/shared/profileHeatmap";
 import {
-  ACCOUNT_HEATMAP_WINDOW_DAYS,
   computeAccountStreaks,
   localDayKey,
   selectAccountHeatmap,
@@ -32,7 +28,6 @@ function day(dayKey: string, values: Partial<{ tokens: number; prompts: number; 
 
 describe("localDayKey", () => {
   it("formats the timezone-local calendar day, not the UTC day", () => {
-    // 2026-08-12T00:30 local — the UTC day may differ, but the local key must not.
     const date = new Date(2026, 7, 12, 0, 30);
     expect(localDayKey(date)).toBe("2026-08-12");
   });
@@ -49,7 +44,6 @@ describe("computeAccountStreaks", () => {
         day("2026-08-12", { prompts: 3 }),
         day("2026-08-11", { prompts: 1 }),
         day("2026-08-10", { prompts: 2 }),
-        // gap on 2026-08-09
         day("2026-08-08", { prompts: 4 }),
         day("2026-08-07", { prompts: 4 }),
         day("2026-08-06", { prompts: 4 }),
@@ -168,9 +162,9 @@ describe("selectAccountModelUsage", () => {
 describe("selectAccountHeatmap", () => {
   it("covers the full rolling window ending today, with correct weekdays", () => {
     const { cells, unit } = selectAccountHeatmap(EMPTY_SUMMARY, "2026-08-12");
-    expect(cells).toHaveLength(ACCOUNT_HEATMAP_WINDOW_DAYS);
+    expect(cells).toHaveLength(HEATMAP_WINDOW_DAYS);
     expect(cells.at(-1)?.day).toBe("2026-08-12");
-    expect(cells.at(-1)?.weekday).toBe(3); // 2026-08-12 is a Wednesday.
+    expect(cells.at(-1)?.weekday).toBe(3);
     expect(cells.every((cell) => cell.count === 0 && cell.intensity === 0)).toBe(true);
     expect(unit).toBe("prompts");
   });
@@ -189,7 +183,6 @@ describe("selectAccountHeatmap", () => {
     expect(today.count).toBe(4_000_000);
     expect(today.intensity).toBe(4);
     expect(yesterday.count).toBe(1_000);
-    // Rank-based bucketing: the small day still gets a visible level, not 0.
     expect(yesterday.intensity).toBeGreaterThanOrEqual(1);
   });
 
@@ -229,7 +222,7 @@ describe("selectAccountUsageView", () => {
     expect(view.skills).toEqual([]);
     expect(view.skillsExplored).toBe(0);
     expect(view.totalSkillsUsed).toBe(0);
-    expect(view.heatmap.cells).toHaveLength(ACCOUNT_HEATMAP_WINDOW_DAYS);
+    expect(view.heatmap.cells).toHaveLength(HEATMAP_WINDOW_DAYS);
   });
 
   it("aggregates a populated summary into panel shapes", () => {
@@ -263,8 +256,6 @@ describe("selectAccountUsageView", () => {
     expect(view.peakDayTokens).toBe(900);
     expect(view.currentStreakDays).toBe(2);
     expect(view.topProvider).toEqual({ provider: "claudeAgent", percent: 75 });
-    // Reasoning is turn-weighted among rows that carry one (null rows excluded
-    // from the ranking, counted in the total).
     expect(view.topReasoning).toEqual({ reasoning: "high", percent: 75 });
     expect(view.peakHour).toBe(10);
     expect(view.totalSkillsUsed).toBe(3);

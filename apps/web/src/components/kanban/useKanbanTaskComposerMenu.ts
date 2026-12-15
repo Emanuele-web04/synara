@@ -1,8 +1,3 @@
-// FILE: useKanbanTaskComposerMenu.ts
-// Purpose: Wires kanban composer menu discovery to editor insertion/key handling.
-// Layer: Kanban UI hook
-// Exports: useKanbanTaskComposerMenu
-
 import type {
   ModelSlug,
   ProviderInteractionMode,
@@ -75,7 +70,6 @@ export function useKanbanTaskComposerMenu(input: UseKanbanTaskComposerMenuInput)
   const [composerCursorState, setComposerCursor] = useState(() =>
     collapseExpandedComposerCursor(prompt, prompt.length),
   );
-  // Clamped at read time so a prompt change never needs a state-syncing effect.
   const composerCursor = clampCollapsedComposerCursor(prompt, composerCursorState);
   const [composerTrigger, setComposerTrigger] = useState<ComposerTrigger | null>(() =>
     detectComposerTrigger(prompt, prompt.length),

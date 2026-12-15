@@ -493,9 +493,6 @@ it.effect("decodes thread.created runtime mode for historical events", () =>
 
 it.effect("strips client-sent dispatchOrigin from thread.turn.start commands", () =>
   Effect.gen(function* () {
-    // dispatchOrigin is server-assigned (automation engine only). The client command
-    // schema deliberately omits it, so a spoofed value must not survive decoding —
-    // otherwise any WS client could fake the "Sent via Automation" label.
     const command = yield* decodeClientOrchestrationCommand({
       type: "thread.turn.start",
       commandId: "cmd-turn-start-origin",
@@ -519,23 +516,21 @@ it.effect("strips client-sent dispatchOrigin from thread.turn.start commands", (
   }),
 );
 
-it.effect(
-  "accepts a thread.interaction-mode.set reason from the server and strips it for clients",
-  () =>
-    Effect.gen(function* () {
-      const input = {
-        type: "thread.interaction-mode.set",
-        commandId: "cmd-interaction-mode-reason",
-        threadId: "thread-1",
-        interactionMode: "default",
-        reason: "plan-approved",
-        createdAt: "2026-01-01T00:00:00.000Z",
-      };
-      assert.deepStrictEqual(yield* decodeOrchestrationCommand(input), input);
-      const clientCommand = yield* decodeClientOrchestrationCommand(input);
-      assert.strictEqual(clientCommand.type, "thread.interaction-mode.set");
-      assert.strictEqual("reason" in clientCommand, false);
-    }),
+it.effect("keeps the approved Plan turn ID internal to the server", () =>
+  Effect.gen(function* () {
+    const input = {
+      type: "thread.interaction-mode.set",
+      commandId: "cmd-interaction-mode-reason",
+      threadId: "thread-1",
+      interactionMode: "default",
+      planApprovalTurnId: "turn-1",
+      createdAt: "2026-01-01T00:00:00.000Z",
+    };
+    assert.deepStrictEqual(yield* decodeOrchestrationCommand(input), input);
+    const clientCommand = yield* decodeClientOrchestrationCommand(input);
+    assert.strictEqual(clientCommand.type, "thread.interaction-mode.set");
+    assert.strictEqual("planApprovalTurnId" in clientCommand, false);
+  }),
 );
 
 it.effect("rejects oversized thread notes payloads", () =>

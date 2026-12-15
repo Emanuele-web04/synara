@@ -1,8 +1,3 @@
-// FILE: SecretRequestCard.tsx
-// Purpose: Lets the user send a one-time credential directly to the host.
-// Layer: Chat transcript card
-// Exports: SecretRequestCard
-
 import { ThreadId } from "@synara/contracts";
 import { useState } from "react";
 
@@ -29,9 +24,7 @@ export function SecretRequestCard(props: {
   const [revealed, setRevealed] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // Hides the form as soon as the server accepts, before the resolution activity arrives.
   const [answered, setAnswered] = useState(false);
-  // The server no longer holds this request (it restarted, or the agent stopped).
   const [gone, setGone] = useState(false);
 
   const submit = async (answer: { type: "save"; secret: string } | { type: "decline" }) => {

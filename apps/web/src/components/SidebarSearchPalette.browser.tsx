@@ -192,8 +192,6 @@ it.each(["control-panel", "Client work"])(
     const result = page.getByRole("option", { name: /Fix login flow/ });
     await expect.element(result).toBeVisible();
     await expect.element(result).toHaveTextContent("Project match");
-    // These matches have no message snippet. The matching metadata must still
-    // be shown and highlighted instead of returning an unexplained chat title.
     await expect.element(result).toHaveTextContent(query);
     const highlighted = result.element().querySelectorAll("mark");
     expect(Array.from(highlighted, (mark) => mark.textContent).join(" ")).toContain(query);
@@ -244,7 +242,6 @@ it("shows only unique matching metadata so a space match is not buried behind pr
   await input.fill("Dashboard");
   const result = page.getByRole("option", { name: /Fix login flow/ });
   await expect.element(result).toHaveTextContent("Project match");
-  // One occurrence in the compact header, one highlighted match explanation.
   expect(result.element().textContent?.match(/Dashboard/g)).toHaveLength(2);
   await expect.element(result).not.toHaveTextContent(thread.spaceName);
   await input.fill("  cLiEnT   work  ");
@@ -295,7 +292,6 @@ it("opens a source page for importing projects and hands the chosen source to th
   await render(<StatefulPalette />);
 
   await page.getByRole("option", { name: "Import projects from…" }).click();
-  // Entering the page must not close the palette or start an import yet.
   expect(onOpenChange).not.toHaveBeenCalled();
   await expect.element(page.getByPlaceholder("Import projects from…")).toBeVisible();
   await expect.element(page.getByRole("option", { name: "From Codex", exact: true })).toBeVisible();
@@ -308,9 +304,6 @@ it("opens a source page for importing projects and hands the chosen source to th
   expect(onOpenChange).toHaveBeenCalledWith(false);
 });
 
-// Import targets of the other agents must stay readable when several provider
-// accounts share a narrow command palette. Codex and Claude Code accounts are
-// not listed: their chats are found by the project-import lookup.
 const MANY_IMPORT_TARGETS = [
   { provider: "codex", instanceId: "codex", label: "Personal Codex" },
   { provider: "claudeAgent", instanceId: "claude_work", label: "Work Claude" },
@@ -492,7 +485,6 @@ describe("SidebarSearchPalette chat import", () => {
     await expect.element(page.getByText("/code/synara/apps/web")).toBeVisible();
     await expect.element(page.getByText("subfolder")).toBeVisible();
     await expect.element(page.getByText("synara (new project)")).toBeVisible();
-    // A single possible account offers no choice.
     expect(page.getByRole("button", { name: /^Continues with/ }).elements()).toHaveLength(0);
     await userEvent.keyboard("{Enter}");
 
@@ -559,7 +551,6 @@ describe("SidebarSearchPalette chat import", () => {
     await page.getByRole("button", { name: "Continues with Claude Code", exact: true }).click();
     await page.getByRole("menuitemradio", { name: "Claude Code · Work" }).click();
     await expect.element(page.getByRole("button", { name: "Continues with Work" })).toBeVisible();
-    // The account it was found in, and its store, stay shown.
     await expect.element(page.getByText("~/.claude", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: /Import chat/ }).click();
 

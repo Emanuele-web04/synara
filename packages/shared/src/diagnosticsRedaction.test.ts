@@ -1,6 +1,3 @@
-// FILE: diagnosticsRedaction.test.ts
-// Purpose: Table-driven coverage of every diagnostics redaction rule.
-
 import { describe, expect, it } from "vitest";
 
 import {
@@ -60,7 +57,6 @@ describe("updater failure reasons", () => {
     ["net::ERR_CERT_AUTHORITY_INVALID", "network"],
     ['403 Forbidden\n"private request detail"\nHeaders: {}', "http-client"],
     ["502 Bad Gateway\nHeaders: {}", "http-server"],
-    // Captured from the installed runtime's createHttpError with an object description.
     ['403 Forbidden\n{\n  "message": "synthetic object detail"\n}\nHeaders: {}', "http-client"],
     [
       '503 Service Unavailable\n{\n  "message": "synthetic object detail"\n}\nHeaders: {}',
@@ -399,8 +395,6 @@ describe("redactDiagnosticText", () => {
   });
 
   it("redacts a 64 KiB adversarial string in bounded time", () => {
-    // Long alphanumeric runs used to drive the sensitive-key pattern into
-    // quadratic backtracking.
     const input = `password: hunter2 ${"a".repeat(64 * 1024)}`;
     // Warm the regex JIT first: a cold first call on a slow CI runner measures
     // compilation, not the linear-vs-quadratic behavior this test guards.
@@ -408,8 +402,6 @@ describe("redactDiagnosticText", () => {
     const started = performance.now();
     const out = redact(input);
     const elapsed = performance.now() - started;
-    // Quadratic backtracking on 64 KiB takes seconds; the linear path takes a
-    // few milliseconds. The loose bound keeps shared CI runners from flaking.
     expect(elapsed).toBeLessThan(500);
     expect(out).toContain("password: [redacted]");
     expect(out).not.toContain("hunter2");

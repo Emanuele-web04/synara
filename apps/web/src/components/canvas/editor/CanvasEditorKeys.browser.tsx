@@ -78,7 +78,6 @@ const f1 = frameOf(
 const f2 = frameOf("f2", [], [], { x: 450, y: 0, width: 100, height: 100 });
 const work = () => workOf([f1, f2]);
 const lastEdit = () => native.canvas.editLayers.mock.calls.at(-1)![0].edit;
-/** An agent's activity on f1 (and, with `layerIds`, on its layers), live for 40 s. */
 const recordAgentActivity = (kind: "read" | "edit", layerIds?: Record<string, string[]>) =>
   useCanvasActivityStore.getState().record({
     type: "activity",
@@ -90,7 +89,6 @@ const recordAgentActivity = (kind: "read" | "edit", layerIds?: Record<string, st
     kind,
     ...(layerIds ? { layerIds } : {}),
   });
-/** The mounted canvas's live zoom. */
 const liveZoom = () => mounted.editor!.camera.get().zoom;
 
 describe("canvas shortcuts", () => {
@@ -272,8 +270,6 @@ describe("canvas shortcuts", () => {
       await vi.waitFor(() => expect(selection()).toEqual(["frame:f1"]));
       key(root, { key: "C", code: "KeyC", shiftKey: true });
       expect(useCanvasEditorStore.getState().commentsHidden).toBe(true);
-      // `.` hides the panels and tools (the strip and inspector live beside the canvas); the
-      // canvas's own corner zoom goes with them.
       expect(root.querySelector("[data-canvas-zoom-corner]")).toBeTruthy();
       key(root, { key: ".", code: "Period" });
       await vi.waitFor(() => expect(useCanvasEditorStore.getState().uiHidden).toBe(true));
@@ -299,7 +295,6 @@ describe("canvas shortcuts", () => {
       key(root, { key: ">", code: "Period", shiftKey: true, ...mod });
       await vi.waitFor(() => expect(native.canvas.editLayers).toHaveBeenCalledTimes(2));
       expect(lastEdit().operations[0].styles).toEqual({ "font-size": "17px" });
-      // A frame applies typography keys to every text layer inside it.
       select([{ kind: "frame", frameId: "f1" }]);
       await nextFrame();
       key(root, { key: "†", code: "KeyT", altKey: true, ...mod });
@@ -373,7 +368,6 @@ describe("canvas clipboard", () => {
       const item = (write.mock.calls[0] as unknown as [ClipboardItem[]])[0][0]!;
       const html = await (await item.getType("text/html")).text();
       expect(html).toContain("<!--synara-canvas:v1:");
-      // Another window: the plain text differs from this window's last copy.
       select([{ kind: "frame", frameId: "f2" }]);
       await nextFrame();
       pasteEvent({ "text/html": html, "text/plain": "from elsewhere" });
@@ -522,7 +516,6 @@ describe("canvas clipboard", () => {
       await nextFrame();
       key(root, { key: "V", code: "KeyV", shiftKey: true, ...mod });
       await vi.waitFor(() => expect(native.canvas.editLayers).toHaveBeenCalledTimes(1));
-      // On top: right after the badge in paint order, at the badge's position.
       expect(lastEdit().operations).toEqual([
         {
           type: "insert_html",
@@ -542,7 +535,6 @@ describe("canvas clipboard", () => {
       await vi.waitFor(() =>
         expect(server.frame("f1").layers.nodes.some((node) => node.id === "badge")).toBe(false),
       );
-      // One undo step brings the badge back.
       await mounted.editor!.undo();
       await vi.waitFor(() =>
         expect(server.frame("f1").layers.nodes.some((node) => node.id === "badge")).toBe(true),
@@ -566,7 +558,6 @@ describe("layers panel", () => {
     vi.restoreAllMocks();
   });
 
-  /** An HTML drag from one row to a point on another (the same point twice: moving slowly). */
   const dragRow = async (from: string, to: string, ratio: number, dx = 30) => {
     const source = row(from)!;
     const data = new DataTransfer();
@@ -600,7 +591,6 @@ describe("layers panel", () => {
     try {
       select([{ kind: "layer", frameId: "f1", layerId: "one" }]);
       await vi.waitFor(() => expect(row("layer:f1:one")).toBeTruthy());
-      // The row lanes: the chevron in the indent, 16 px more per level.
       expect(row("layer:f1:card")!.style.paddingInlineStart).toBe("20px");
       expect(row("layer:f1:one")!.style.paddingInlineStart).toBe("36px");
       const finish = await dragRow("layer:f1:badge", "layer:f1:card", 0.5);
@@ -677,7 +667,6 @@ describe("layers panel", () => {
       expect(server.frame("f2").hidden).toBe(true);
       button("frame:f2", "Lock").click();
       await vi.waitFor(() => expect(server.frame("f2").locked).toBe(true));
-      // A frame row renames inline.
       row("frame:f1")!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
       const input = await vi.waitFor(() => {
         const found = row("frame:f1")!.querySelector("input");
@@ -687,7 +676,6 @@ describe("layers panel", () => {
       input.value = "Home";
       input.blur();
       await vi.waitFor(() => expect(server.frame("f1").title).toBe("Home"));
-      // f2 (listed first, in front) dropped below f1 goes behind it.
       (await dragRow("frame:f2", "frame:f1", 0.9))();
       await vi.waitFor(() =>
         expect(server.work.pages[0]!.frames.map((frame) => frame.id)).toEqual(["f2", "f1"]),
@@ -730,10 +718,8 @@ describe("layers panel", () => {
       expect(marker("layer:shown:gone", "hidden")!.getAttribute("aria-label")).toBe("Hidden");
       expect(marker("frame:locked", "locked")).toBeTruthy();
       expect(marker("frame:hidden", "hidden")).toBeTruthy();
-      // A row with no flag on shows nothing, and no flag can be toggled.
       expect(row("layer:shown:plain")!.querySelector("[data-layer-flag-marker]")).toBeNull();
       expect(document.querySelector("[data-layer-row] button[aria-pressed]")).toBeNull();
-      // A lock from the frame still shows as the dot on its layers.
       row("frame:locked")!.querySelector("button")!.click();
       await vi.waitFor(() =>
         expect(row("layer:locked:inner")!.querySelector("[data-inherited-lock]")).toBeTruthy(),
@@ -759,7 +745,6 @@ describe("layers panel", () => {
       root.focus();
       key(root, { key: "¬", code: "KeyL", altKey: true });
       await vi.waitFor(() => expect(row("layer:f1:badge")).toBeNull());
-      // The icon of the f1 row: f1 (400×300) comes to the middle of the 600×400 canvas.
       row("frame:f1")!
         .querySelector("[data-tree-row-icon]")!
         .dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
@@ -831,8 +816,6 @@ describe("comments tool, agent activity, camera and live inspector", () => {
         expect(found).toBeTruthy();
         return found!;
       });
-      // The overlay reads the frame's radius on its next measurement pass, which can land a
-      // frame after the outline first renders.
       await vi.waitFor(() =>
         expect((outline.firstElementChild as HTMLElement).style.borderRadius).toContain("16px"),
       );
@@ -840,17 +823,13 @@ describe("comments tool, agent activity, camera and live inspector", () => {
       expect(
         root.querySelector('[data-canvas-frame-label="f1"] [data-canvas-agent-rain]'),
       ).toBeTruthy();
-      // The frame's row in the layers panel shows the same indicator in place of its icon;
-      // the other frame keeps its icon.
       await vi.waitFor(() =>
         expect(row("frame:f1")?.querySelector("[data-canvas-page-activity]")).toBeTruthy(),
       );
       expect(row("frame:f2")?.querySelector("[data-canvas-page-activity]")).toBeNull();
-      // The edit flashes over the badge, inside the frame.
       await vi.waitFor(() =>
         expect(root.querySelector('[data-canvas-reveal="edit"]')).toBeTruthy(),
       );
-      // The turn ends: both fade out over 400 ms, then go.
       useCanvasActivityStore.getState().record({
         type: "activity",
         workId: "work1",
@@ -874,7 +853,6 @@ describe("comments tool, agent activity, camera and live inspector", () => {
     const { screen, root, client } = await mountCanvas(work());
     try {
       await nextFrame();
-      // The agent deletes the badge: the change lands first, then the activity names it.
       const next = {
         ...server.work,
         updatedAt: at(9),
@@ -941,7 +919,6 @@ describe("comments tool, agent activity, camera and live inspector", () => {
       // The synthetic shortcut does not release Ctrl on Windows/Linux the way a user does.
       window.dispatchEvent(new KeyboardEvent("keyup", { key: isMac ? "Meta" : "Control" }));
       await nextFrame();
-      // Mid-animation: the world moves, nothing renders, nothing is saved yet.
       const world = root.firstElementChild as HTMLElement;
       expect(world.style.transform).not.toBe("translate(0px, 0px) scale(1)");
       expect(mounted.commits).toBe(0);
@@ -951,11 +928,9 @@ describe("comments tool, agent activity, camera and live inspector", () => {
       await nextFrame();
       const wheel = (init: WheelEventInit) =>
         root.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, ...init }));
-      // A pinch (ctrlKey without the key held) zooms 0.01 per pixel of delta…
       let before = liveZoom();
       wheel({ deltaY: -10, ctrlKey: true });
       expect(liveZoom() / before).toBeCloseTo(Math.exp(0.1), 5);
-      // …a mouse wheel with Ctrl held 0.002, so one 100px notch is a step, not a jump.
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Control", ctrlKey: true }));
       before = liveZoom();
       wheel({ deltaY: -100, ctrlKey: true });

@@ -1,26 +1,3 @@
-/**
- * Warm-path latency probe for the macOS computer-use stack (native rev 17).
- *
- * Spawns a real CuaDriverHost under this shell (inheriting the terminal's TCC
- * trust), opens a scratch TextEdit instance, and times the operations in the
- * workstream-C speed-spec budget table through the host's unix-socket
- * transport — the same path the server takes.
- *
- * Method: one fresh socket connection per request (the host handles exactly
- * one request per connection and replies `{...result, desktopEpoch}` then
- * closes). `performance.now()` brackets the whole round trip. A host-only
- * `probe` request and a trivial `get_screen_size` driver call provide the
- * transport-vs-driver-work split, since driver replies carry no internal
- * timing fields.
- *
- * Safety: input goes only to the TextEdit instance this script launched
- * (matched by pid + window_id). Calculator launches are killed between
- * samples; only pids this script observed spawning are killed. The host is
- * disposed (driver retired, socket dir removed) in `finally`.
- *
- * Run: `bun docs/computer-use-cua/evidence/latency-rev17-probe.ts`
- * Output: `latency-rev17-<date>.json` next to this file.
- */
 import { Socket } from "node:net";
 import { execSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
@@ -143,7 +120,6 @@ async function makeHost(): Promise<HostHandle> {
   };
 }
 
-/** One request per connection; resolves on socket end with parsed reply. */
 function request(
   endpoint: string,
   payload: Record<string, unknown>,
@@ -235,7 +211,6 @@ async function main() {
   meta.nWarm = N_WARM;
   console.log("meta:", JSON.stringify(meta, null, 1));
 
-  // ---- Cold starts: fresh host per sample; first call pays spawn+handshake+session.
   for (let i = 0; i < N_COLD; i++) {
     const h = await makeHost();
     const t0 = performance.now();
@@ -267,7 +242,6 @@ async function main() {
     await sleep(300);
   }
 
-  // ---- Warm host for all remaining measurements.
   const warm = await makeHost();
   const w0 = performance.now();
   const warmFirst = await call(warm.endpoint, "get_screen_size", {}, 120_000);
@@ -281,7 +255,6 @@ async function main() {
 
   const endpoint = warm.endpoint;
   try {
-    // ---- Scratch TextEdit (own instance via -n, background via -g).
     const tePidsBefore = new Set(pgrep("TextEdit"));
     execSync("open -g -n -a TextEdit");
     await sleep(3000);
@@ -298,7 +271,6 @@ async function main() {
           /textedit/i.test(String(w.app_name ?? w.owner ?? "")),
       );
       if (candidates.length === 0) {
-        // Fall back to any TextEdit pid if -n reused the running instance.
         const any = (wins?.windows ?? []).filter((w) =>
           /textedit/i.test(String(w.app_name ?? w.owner ?? "")),
         );
@@ -334,7 +306,6 @@ async function main() {
     const shotArgs = { ...treeArgs, include_screenshot: true, max_dimension: 1536 };
     const center = { x: Math.round(bounds.width / 2), y: Math.round(bounds.height / 2) };
 
-    // ---- Seed the document (needed for scroll travel + set_value target).
     const st0 = await call(endpoint, "get_window_state", treeArgs);
     const ta0 = findTextArea(st0.reply);
     if (!ta0) throw new Error("no AXTextArea in TextEdit window");
@@ -355,7 +326,6 @@ async function main() {
     const phases: Array<[string, string]> = [];
     meta.frontmostAfterSetup = frontmost();
 
-    // ---- Baselines: host-only probe + trivial driver call.
     for (let i = 0; i < N_WARM; i++) {
       const t = await request(endpoint, { method: "probe" });
       sample("probe", { i, ...summarize(t) });
@@ -368,7 +338,6 @@ async function main() {
     }
     phases.push(["baselines", frontmost()]);
 
-    // ---- get_state AX-only.
     for (let i = 0; i < N_WARM; i++) {
       const t = await call(endpoint, "get_window_state", treeArgs);
       const el = Array.isArray(t.reply.result?.structuredContent?.elements)
@@ -379,7 +348,6 @@ async function main() {
     }
     phases.push(["get_state_ax", frontmost()]);
 
-    // ---- get_state with screenshot.
     for (let i = 0; i < N_WARM; i++) {
       const t = await call(endpoint, "get_window_state", shotArgs);
       const hasImage = (t.reply.result?.content ?? []).some((p) => p.type === "image" && !!p.data);
@@ -388,7 +356,6 @@ async function main() {
     }
     phases.push(["get_state_img", frontmost()]);
 
-    // ---- click, background, point at text-area centre.
     for (let i = 0; i < N_WARM; i++) {
       const t = await call(endpoint, "click", {
         pid: tePid,
@@ -406,7 +373,6 @@ async function main() {
     }
     phases.push(["click", frontmost()]);
 
-    // ---- type: focus-neutral AX insert = resolve + set_value + reread.
     for (let i = 0; i < N_WARM; i++) {
       const tResolve = await call(endpoint, "get_window_state", treeArgs);
       const el = findTextArea(tResolve.reply);
@@ -444,7 +410,6 @@ async function main() {
     }
     phases.push(["type", frontmost()]);
 
-    // ---- scroll, single leg, delta_y -3.
     for (let i = 0; i < N_WARM; i++) {
       const t = await call(endpoint, "scroll", {
         pid: tePid,
@@ -463,12 +428,11 @@ async function main() {
     }
     phases.push(["scroll", frontmost()]);
 
-    // ---- launch_app: Calculator; kill spawned instances between samples.
     const myCalcPids = new Set<number>();
     for (let i = 0; i < N_WARM; i++) {
       const before = new Set(pgrep("Calculator"));
       const t = await call(endpoint, "launch_app", { bundle_id: "com.apple.calculator" });
-      await sleep(150); // let LaunchServices publish the process
+      await sleep(150);
       const after = pgrep("Calculator");
       const spawned = after.filter((p) => !before.has(p));
       for (const p of spawned) myCalcPids.add(p);
@@ -491,7 +455,6 @@ async function main() {
     meta.frontmostAfter = frontmost();
     meta.frontmostByPhase = Object.fromEntries(phases);
 
-    // ---- Cleanup scratch apps (only what this script spawned).
     for (const p of myCalcPids) {
       try {
         process.kill(p, 0);
@@ -510,7 +473,6 @@ async function main() {
     await warm.host.dispose();
   }
 
-  // ---- Stats.
   for (const [op, list] of Object.entries(samples)) {
     (results.stats as Record<string, unknown>)[op] = statsOf(
       list as Array<Record<string, unknown>>,

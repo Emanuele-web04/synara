@@ -1,8 +1,3 @@
-// FILE: providerUsage/providers/codex.test.ts
-// Purpose: Covers Codex usage read through the Codex CLI app-server: Synara never redeems,
-// sends or rewrites the CLI's OAuth tokens, maps windows/credits/resets from
-// `account/rateLimits/read`, and keeps per-account isolation and durable recovery identity.
-
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import nodePath from "node:path";
@@ -78,7 +73,6 @@ beforeEach(() => {
     account: CHATGPT_ACCOUNT,
     rateLimits: rateLimits(),
   });
-  // Any direct HTTP call from the Codex fetcher is a regression: the CLI owns that traffic.
   vi.spyOn(outboundHttp, "request").mockRejectedValue(new Error("unexpected outbound request"));
 });
 

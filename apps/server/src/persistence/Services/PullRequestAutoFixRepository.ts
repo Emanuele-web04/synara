@@ -1,7 +1,3 @@
-/**
- * Durable "Auto-fix CI" state, one row per watched pull request of a chat. A row exists only
- * while auto-fix is on for that PR; turning it off deletes the row.
- */
 import { PullRequestAutoFixState, ThreadId, TrimmedNonEmptyString } from "@synara/contracts";
 import { Schema, ServiceMap } from "effect";
 import type { Effect } from "effect";
@@ -24,7 +20,6 @@ export interface PullRequestAutoFixRepositoryShape {
     input: PullRequestAutoFixThreadInput,
   ) => Effect.Effect<ReadonlyArray<PullRequestAutoFixState>, PullRequestAutoFixRepositoryError>;
 
-  /** Rows the watcher should poll: everything not paused. */
   readonly listActive: () => Effect.Effect<
     ReadonlyArray<PullRequestAutoFixState>,
     PullRequestAutoFixRepositoryError

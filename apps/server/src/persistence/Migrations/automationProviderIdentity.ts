@@ -75,14 +75,7 @@ export type AutomationProviderIdentityResolution =
   | { readonly safe: true; readonly modelSelection: Record<string, unknown> }
   | { readonly safe: false };
 
-/**
- * Resolves the account identity carried by a pre-instance automation snapshot.
- *
- * Migrations cannot read settings.json, so arbitrary home/env/server overrides
- * are intentionally not guessed. An explicit legacy Codex account id is also
- * tombstoned: its deterministic `codex_*` key cannot prove ownership if the
- * legacy account row was removed and an unrelated explicit instance reused it.
- */
+/** Migrations cannot read settings.json, so overrides are not guessed; legacy Codex ids are tombstoned as codex_* cannot prove ownership. */
 export function resolveAutomationProviderIdentity(
   modelSelectionValue: unknown,
   providerOptionsValue: unknown,
@@ -159,18 +152,12 @@ export function resolveAutomationProviderIdentity(
         return { safe: false };
       }
 
-      // Even a well-formed account id is not enough to keep an enabled row safe:
-      // settings may have removed that legacy account and reused its derived id
-      // for a different explicit account. Keep a reserved tombstone until the
-      // user selects a currently configured provider instance.
+      // A legacy account may have been removed and its derived id reused by another; keep a tombstone until a configured instance is chosen.
       return { safe: false };
     }
   }
 
-  // Environment presence is identity-bearing even when the object is empty:
-  // providers use `{}` as an isolation boundary that suppresses ambient
-  // credentials. Clearing it could silently retarget the automation. Empty or
-  // mistyped scalar fields are likewise not evidence of a default identity.
+  // An empty env object is identity-bearing: providers use {} to suppress ambient credentials, so clearing it could retarget the automation.
   const carriesAmbiguousIdentity = IDENTITY_KEYS[provider].some((key) => {
     const state = identityFieldState(selectedOptions, key);
     return state === "present" || state === "invalid";

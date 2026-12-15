@@ -432,7 +432,6 @@ describe("resolveComposerPredictionRouting", () => {
         model: "claude-sonnet-5-5",
       },
     });
-    // The chat's fast mode belongs to its own model and is not carried over.
     expect(routing?.modelSelection.options).toEqual({ effort: "low" });
   });
 

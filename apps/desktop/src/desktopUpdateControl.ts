@@ -1,5 +1,3 @@
-// Purpose: Gives only the currently owned backend a narrow updater control channel.
-// Layer: Desktop lifecycle; installation continues through main.ts's verified updater.
 import { randomUUID } from "node:crypto";
 import type { ChildProcess } from "node:child_process";
 
@@ -19,7 +17,6 @@ export function supportsDesktopUpdateControl(
   return isPackaged && platform === "darwin";
 }
 
-// The token acknowledges a delivered prepare response; it is never an installer URL or version selector.
 export function attachDesktopUpdateControl(
   child: ChildProcess,
   input: {
@@ -64,7 +61,6 @@ export function attachDesktopUpdateControl(
         afterSend?.(!error && input.isCurrentChild());
       });
     } catch {
-      // A retiring child cannot cause installation or revive a backend generation.
       afterSend?.(false);
     }
   };
@@ -92,7 +88,7 @@ export function attachDesktopUpdateControl(
         ticket = null;
       }
       const operation = request.action === "check" ? input.check() : input.download();
-      void operation.catch(() => {}); // The canonical updater publishes the failure state.
+      void operation.catch(() => {});
       send(request.id, { accepted: true, status: status() });
       return;
     }
@@ -141,7 +137,6 @@ export function attachDesktopUpdateControl(
     }
     ticket = null;
     committed = true;
-    // Receipt of this token proves that the remote client received the prepare response.
     send(
       request.id,
       { accepted: true, status: status("Restarting to install the update.") },

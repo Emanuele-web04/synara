@@ -1,12 +1,3 @@
-// Per-(repository, state, sort) inbox snapshots with the request budget rules from the inbox plan:
-// a short freshness window shared by every caller, a free conditional probe before refetching,
-// a rate-limit gate, and exponential backoff for failing repositories. The last good snapshot is
-// kept so a rate-limited or failing repository still shows its rows with a warning.
-//
-// A full read is two GraphQL documents sent at the same time: the repository lists and the
-// viewer's `involves:@me` search. Each takes its own read slot and releases it on completion, so
-// a read never holds one slot while waiting for another.
-
 import type { GitHubInboxRateLimit, GitHubInboxSort, GitHubInboxState } from "@synara/contracts";
 import { Effect, type Scope } from "effect";
 
@@ -36,14 +27,9 @@ const MAX_STORED_SNAPSHOTS = 512;
 
 export interface GitHubInboxSnapshotEntry {
   readonly snapshot: GitHubRepositoryInboxSnapshot;
-  /** ETag of the change probe taken just before `snapshot` was read; null if unavailable. */
   readonly etag: string | null;
-  /** Last full GraphQL read. */
   readonly fetchedAt: number;
-  /** Last time a read or a 304 probe confirmed the snapshot current. */
   readonly validatedAt: number;
-  /** The involvement search failed, so `snapshot` holds the lists alone. Such an entry is served
-   * as `stale` and read in full again after the failure backoff. */
   readonly involvementError: GitHubCliError | null;
 }
 
@@ -51,16 +37,12 @@ export type GitHubInboxSnapshotLoad =
   | { readonly _tag: "fresh"; readonly entry: GitHubInboxSnapshotEntry }
   | {
       readonly _tag: "stale";
-      /** Last good snapshot, if any, served in place of a fresh one. */
       readonly entry: GitHubInboxSnapshotEntry | null;
       readonly error: GitHubCliError;
-      /** Epoch milliseconds after which the repository will be read again. */
       readonly retryAt: number | null;
     };
 
 export interface GitHubInboxSnapshotStore {
-  /** Fails on gh setup errors unless another provider already has rows to show. Local repository
-   * failures return a `stale` result. */
   readonly load: (input: {
     readonly cwd: string;
     readonly repository: string;
@@ -69,8 +51,6 @@ export interface GitHubInboxSnapshotStore {
     readonly forceRefresh: boolean;
     readonly allowSetupFailure?: boolean;
   }) => Effect.Effect<GitHubInboxSnapshotLoad, GitHubCliError>;
-  /** After a mutation: drop in-flight reads and force a full read next time, keeping the old
-   * snapshot only as a fallback. */
   readonly invalidateRepository: (repository: string) => Effect.Effect<void>;
   readonly rateLimit: () => GitHubInboxRateLimit | null;
 }
@@ -87,8 +67,6 @@ function lowerRemaining(
   return right.remaining < left.remaining ? right : left;
 }
 
-/** Merge the involvement search into the lists by number (GitHub numbers pull requests and
- * issues from one sequence per repository). Without it, only the lists are kept. */
 export function mergeRepositoryInbox(
   lists: GitHubRepositoryInboxLists,
   involvement: GitHubRepositoryInboxInvolvement | null,
@@ -117,7 +95,6 @@ export function mergeRepositoryInbox(
 export const makeGitHubInboxSnapshotStore = (dependencies: {
   readonly github: GitHubCliShape;
   readonly withGitHubRead: GitHubCliShape["withRead"];
-  /** Injectable for tests; defaults to `Date.now`. */
   readonly now?: () => number;
 }): Effect.Effect<GitHubInboxSnapshotStore, never, Scope.Scope> =>
   Effect.gen(function* () {
@@ -133,8 +110,6 @@ export const makeGitHubInboxSnapshotStore = (dependencies: {
     let latestRateLimit: { readonly remaining: number; readonly resetAt: number } | null = null;
     let pausedUntil = 0;
 
-    // Single flight only: freshness is decided above with the injectable clock, so the cache
-    // never holds a value past the call that produced it.
     const inFlight = yield* makeKeyedSingleFlightCache<GitHubInboxSnapshotEntry, GitHubCliError>({
       maxEntries: MAX_STORED_SNAPSHOTS,
       ttlMs: 0,
@@ -166,8 +141,6 @@ export const makeGitHubInboxSnapshotStore = (dependencies: {
     };
 
     const pauseAfterRateLimitError = (at: number) => {
-      // A known, near reset with an exhausted budget is exact; otherwise (secondary limits,
-      // abuse detection) GitHub gives the CLI no reset time and a short pause is the safe guess.
       const knownReset =
         latestRateLimit &&
         latestRateLimit.resetAt > at &&
@@ -181,8 +154,6 @@ export const makeGitHubInboxSnapshotStore = (dependencies: {
       return pausedUntil;
     };
 
-    // Only a gh setup error from the involvement search fails the read; anything else keeps the
-    // list rows and is reported with them.
     const readInvolvement = (input: {
       readonly cwd: string;
       readonly repository: string;
@@ -241,8 +212,6 @@ export const makeGitHubInboxSnapshotStore = (dependencies: {
             }),
           )
           .pipe(
-            // The probe only saves work. If it fails for any reason other than the budget
-            // (for example a repository with issues disabled), read the repository in full.
             Effect.catch((error) =>
               error.reason === "rate-limited" || isGlobalGitHubCliError(error)
                 ? Effect.fail(error)
@@ -255,8 +224,6 @@ export const makeGitHubInboxSnapshotStore = (dependencies: {
           return extended;
         }
 
-        // A lists failure fails the read and interrupts the search; the reverse only when the
-        // search hit a gh setup error.
         const [lists, involved] = yield* Effect.all(
           [
             dependencies.withGitHubRead(
@@ -276,7 +243,6 @@ export const makeGitHubInboxSnapshotStore = (dependencies: {
         const readAt = now();
         const entry: GitHubInboxSnapshotEntry = {
           snapshot,
-          // Without an ETag the next read is a full one, which retries the search.
           etag: probe.changed && involved.error === null ? probe.etag : null,
           fetchedAt: readAt,
           validatedAt: readAt,
@@ -296,8 +262,7 @@ export const makeGitHubInboxSnapshotStore = (dependencies: {
       if (error.reason === "rate-limited") {
         return { _tag: "stale", entry, error, retryAt: pauseAfterRateLimitError(failedAt) };
       }
-      // Existing waiters may finish after invalidation, but their failure must not
-      // replace the newer generation's backoff. Rate limits above remain global.
+      // Existing waiters may finish after invalidation, but their failure must not replace the newer generation's backoff.
       if (!isCurrentGeneration(key, generation)) {
         return { _tag: "stale", entry, error, retryAt: null };
       }
@@ -312,8 +277,6 @@ export const makeGitHubInboxSnapshotStore = (dependencies: {
         const key = snapshotKey(input.repository, input.state, input.sort);
         const startedAt = now();
         const existing = entries.get(key) ?? null;
-        // Repeated clicks on refresh share the full read the first one made. A mutation in
-        // between sets `fullReadRequired`, so the click after an action still reads GitHub.
         const forceRefresh =
           input.forceRefresh &&
           !(
@@ -348,7 +311,6 @@ export const makeGitHubInboxSnapshotStore = (dependencies: {
             retryAt: failure.retryAt,
           } as const;
         }
-        // A manual refresh clears repository backoff but never overrides GitHub's budget.
         if (pausedUntil > startedAt) {
           return {
             _tag: "stale",
@@ -377,8 +339,6 @@ export const makeGitHubInboxSnapshotStore = (dependencies: {
           )
           .pipe(
             Effect.map((entry): GitHubInboxSnapshotLoad => {
-              // The list rows arrived but the involvement search did not: show them with the
-              // failure, under the same backoff as a failed read.
               if (entry.involvementError) {
                 return staleAfterFailure(key, generation, entry, entry.involvementError);
               }
@@ -388,7 +348,6 @@ export const makeGitHubInboxSnapshotStore = (dependencies: {
             Effect.catch((error): Effect.Effect<GitHubInboxSnapshotLoad, GitHubCliError> => {
               if (isGlobalGitHubCliError(error)) {
                 if (!input.allowSetupFailure) return Effect.fail(error);
-                // Keep snapshots and retry immediately after the user fixes the CLI setup.
                 return Effect.succeed({
                   _tag: "stale",
                   entry: entries.get(key) ?? null,

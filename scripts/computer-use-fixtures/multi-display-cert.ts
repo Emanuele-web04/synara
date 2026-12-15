@@ -1,39 +1,3 @@
-/**
- * multi-display-cert: second-display certification harness for Computer use.
- *
- * Runs the display matrix described in docs/computer-use-cua/multi-display-cert.md
- * against the real backend path (CuaComputerBackend over a CuaDriverHost socket)
- * on a Mac with two or more displays. On a single-display machine it refuses
- * gracefully — prints exactly what the matrix needs and exits 3 — so the script
- * is safe to ship and run anywhere.
- *
- * Usage:
- *   bun scripts/computer-use-fixtures/multi-display-cert.ts \
- *       [--driver <cua-driver path>] \
- *       [--endpoint <host.sock> --capability <token>] \
- *       [--targets fixture|textedit] [--interactive] \
- *       [--report <path>] [--keep-targets] \
- *       [--display-ctl <path>] [--focus-probe <path>|--no-focus-probe]
- *
- * Exit codes: 0 every applicable rung passed; 1 harness/environment error;
- * 2 one or more rungs failed or the environment refused; 3 refused — the
- * machine does not have the displays this certification measures.
- *
- * Driver host: either attach to an already-trusted external host
- * (--endpoint/--capability, or SYNARA_CUA_CERT_ENDPOINT /
- * SYNARA_CUA_CERT_CAPABILITY — the same pattern the canary uses), or pass
- * --driver and this script spawns CuaDriverHost itself. Run it from a terminal
- * whose process ancestry already holds the TCC grants (the external trusted
- * host pattern in belief-canary-runbook.md); the spawned driver inherits that
- * trust, which is the point of the exercise.
- *
- * Targets: `fixture` builds and spawns scripts/computer-use-fixtures/
- * NativeFixture.swift — one process per display, each contributing one window
- * with a counter button (click landing is independently observable in-process)
- * and a labelled text field (set_value read-back). `textedit` drives real
- * TextEdit instances instead: same placement and write path, weaker landing
- * evidence (no in-process counter), recorded honestly.
- */
 import {
   spawn,
   spawnSync,
@@ -64,8 +28,6 @@ const defaultDisplayCtl = join(implementationDir, "display-ctl");
 const defaultFocusProbe = join(implementationDir, "focus-probe");
 const defaultFixture = join(implementationDir, "native-fixture");
 const defaultDriver = join(root, "apps/desktop/resources/cua-driver/cua-driver");
-
-// ── CLI ──────────────────────────────────────────────────────────────
 
 interface Options {
   driver: string | null;
@@ -176,13 +138,9 @@ function parseArgs(argv: string[]): Options {
   if (options.endpoint && !options.capability)
     throw new Error("--endpoint requires --capability (or SYNARA_CUA_CERT_CAPABILITY).");
   if (!options.endpoint && !options.driver) options.driver = defaultDriver;
-  if (options.endpoint && options.driver)
-    // Endpoint wins: an external host was explicitly supplied.
-    options.driver = null;
+  if (options.endpoint && options.driver) options.driver = null;
   return options;
 }
-
-// ── display-ctl ──────────────────────────────────────────────────────
 
 interface CertDisplay {
   index: number;
@@ -212,8 +170,6 @@ function ensureBinary(path: string, source: string, frameworks: string[]): void 
   );
   if (built.status !== 0 || !existsSync(path))
     throw new Error(`helper build failed for ${path} (status ${built.status ?? "spawn error"})`);
-  // Fresh binaries can be Gatekeeper-killed on first exec on this machine;
-  // rewriting the inode clears it (documented in space-management-findings.md).
   const probe = spawnSync(path, ["count"], { encoding: "utf8" });
   if (probe.error || probe.status === null || probe.status === 137) {
     const tmp = `${path}.tmp-${process.pid}`;
@@ -254,8 +210,6 @@ function windowDisplayAuth(path: string, wids: number[]): Record<number, string 
   return result;
 }
 
-// ── window → display mapping ─────────────────────────────────────────
-
 function rectIntersectionArea(a: ComputerRect, b: ComputerRect): number {
   const w = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
   const h = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
@@ -283,13 +237,9 @@ function displayForBounds(
   return {
     index: best,
     share: bestArea / area,
-    // A meaningful second-display overlap makes bounds-inference ambiguous —
-    // recorded rather than hidden, since the WindowServer answer is authoritative.
     straddling: secondArea / area > 0.1,
   };
 }
-
-// ── targets ──────────────────────────────────────────────────────────
 
 interface FixtureState {
   label: string;
@@ -341,8 +291,6 @@ async function spawnFixture(binary: string): Promise<FixtureProc> {
       proc.error = failure;
     }
   });
-  // The fixture reports both windows before `ready`; once ready is seen both
-  // states are already in the map (the wait covers event ordering anyway).
   const deadline = Date.now() + 15_000;
   while (!proc.ready || !proc.states.has("A") || !proc.states.has("B")) {
     if (proc.error) throw proc.error;
@@ -386,8 +334,6 @@ function quitFixture(proc: FixtureProc): Promise<void> {
 function buildFixture(binary: string): void {
   if (existsSync(binary)) return;
   const source = join(root, "scripts/computer-use-fixtures/NativeFixture.swift");
-  // Same toolchain spelling build-electron.mjs uses, with xcrun fallbacks so
-  // the operator's Mac only needs one of them present.
   const candidates = [
     "/Library/Developer/CommandLineTools/usr/bin/swiftc",
     spawnSync("xcrun", ["-f", "swiftc"], { encoding: "utf8" }).stdout?.trim() ?? "",
@@ -420,16 +366,13 @@ function buildFixture(binary: string): void {
 }
 
 interface Target {
-  /** Display index this window was placed on. */
   displayIndex: number;
   displayUuid: string;
-  windowId: string; // backend id cua:pid:wid
+  windowId: string;
   pid: number;
   nativeWid: number;
   kind: "fixture" | "textedit";
-  /** Fixture process + label when kind === "fixture". */
   fixture?: { proc: FixtureProc; label: string };
-  /** TextEdit cleanup pid when kind === "textedit". */
   textEditPid?: number;
 }
 
@@ -460,8 +403,6 @@ function findButtonNode(root: ComputerUiNode | undefined): ComputerUiNode | unde
   return undefined;
 }
 
-// ── host plumbing ────────────────────────────────────────────────────
-
 async function rawCall(
   endpoint: string,
   capability: string,
@@ -480,8 +421,6 @@ async function rawCall(
 async function promptLine(rl: Interface, text: string): Promise<void> {
   await new Promise<void>((resolve) => rl.question(text, () => resolve()));
 }
-
-// ── main ─────────────────────────────────────────────────────────────
 
 async function main(): Promise<number> {
   const options = parseArgs(process.argv.slice(2));
@@ -522,10 +461,7 @@ async function main(): Promise<number> {
     return exitCode;
   };
 
-  // ── Phase 0: display enumeration + graceful refusal ────────────────
-  // Helpers and reports live under implementationDir; on a fresh cert machine
-  // nothing has created it yet, and clang/swiftc will not create the output
-  // directory for their -o path either.
+  // clang and swiftc will not create the output directory for their -o path, and a fresh cert machine has none.
   await mkdir(implementationDir, { recursive: true });
   ensureBinary(options.displayCtl, join(root, "scripts/computer-use-fixtures/display_ctl.m"), [
     "AppKit",
@@ -555,7 +491,6 @@ async function main(): Promise<number> {
         .join(""),
   );
 
-  // ── Phase 1: trusted host ──────────────────────────────────────────
   let host: CuaDriverHost | undefined;
   let endpoint: string;
   let capability: string;
@@ -577,9 +512,6 @@ async function main(): Promise<number> {
     host = new CuaDriverHost({
       binaryPath: driver,
       capability,
-      // Describes the responsible process for permission reporting only; it
-      // cannot impersonate a bundle. The real TCC attribution is the spawning
-      // terminal's ancestry.
       bundleId: "com.synara.cua-display-cert",
       setup: async () => {
         throw new Error("the cert harness never requests permissions");
@@ -600,9 +532,7 @@ async function main(): Promise<number> {
     for (const pid of textEditPids) {
       try {
         process.kill(pid);
-      } catch {
-        /* already gone */
-      }
+      } catch {}
     }
     await backend.dispose().catch(() => undefined);
     await host?.dispose().catch(() => undefined);
@@ -628,10 +558,6 @@ async function main(): Promise<number> {
     if (!screenRecording)
       console.log("note: no Screen Recording grant — screenshot/pixel rungs will skip honestly.");
 
-    // ── Phase 2: targets, one per display ────────────────────────────
-    // The focus probe is a plain clang build like display-ctl; build it only
-    // when it is the default path (a custom --focus-probe location is the
-    // operator's to provide). --no-focus-probe skips this entirely.
     if (options.focusProbe === defaultFocusProbe && !existsSync(options.focusProbe))
       ensureBinary(options.focusProbe, join(root, "scripts/computer-use-fixtures/focus_probe.m"), [
         "AppKit",
@@ -650,7 +576,6 @@ async function main(): Promise<number> {
 
     if (options.targets === "fixture") {
       buildFixture(options.fixture);
-      // One fixture process per display: window A of instance i serves display i.
       for (let i = 0; i < displays.length; i++) {
         const proc = await spawnFixture(options.fixture);
         fixtureProcs.push(proc);
@@ -666,8 +591,6 @@ async function main(): Promise<number> {
         });
       }
     } else {
-      // Snapshot existing TextEdit windows first so the operator's own
-      // documents are never adopted as cert targets.
       const existing = new Set(
         (await backend.listWindows()).filter((w) => w.appName === "TextEdit").map((w) => w.id),
       );
@@ -703,8 +626,6 @@ async function main(): Promise<number> {
       }
     }
 
-    // Place each target on its display and verify by read-back, twice:
-    // bounds∩display inference and the WindowServer's own answer.
     const placement: Array<Record<string, unknown>> = [];
     for (const target of targets) {
       const display = displays[target.displayIndex]!;
@@ -741,7 +662,6 @@ async function main(): Promise<number> {
         `warning: ${misplaced.length} target(s) did not verify on their assigned display; rungs record what the driver actually saw.`,
       );
 
-    // ── Phase 3: per-display rungs ───────────────────────────────────
     const rungs: Array<Record<string, unknown>> = [];
     const push = (rung: Record<string, unknown>, name: string, status: string, detail: unknown) => {
       if (status === "passed") counts.passed += 1;
@@ -763,7 +683,6 @@ async function main(): Promise<number> {
       rungs.push(rung);
       console.log(`display ${target.displayIndex} (${target.displayUuid}) — ${target.windowId}`);
 
-      // (a) Raw observation — the display/Space fields the backend drops.
       let rawState: Record<string, unknown> = {};
       try {
         const result = await rawCall(endpoint, capability, "get_window_state", {
@@ -792,7 +711,6 @@ async function main(): Promise<number> {
         push(rung, "raw-observation", "failed", String(error));
       }
 
-      // (b) Backend observation — element tokens for semantic rungs.
       let observation: Awaited<ReturnType<typeof backend.getState>> | null = null;
       try {
         observation = await backend.getState({
@@ -811,14 +729,9 @@ async function main(): Promise<number> {
         push(rung, "backend-observation", "failed", String(error));
       }
 
-      // (c) Scale cross-check — the window PNG's px/point ratio against both
-      // independent display-ctl readings of THIS display's backing factor.
       if (observation?.screenshot?.scale) {
         const scale = observation.screenshot.scale;
         const expected = display.backingScaleFactor ?? display.modeScale;
-        // No independent scale reading for this display means the rung is
-        // unmeasurable, not failed — record that honestly like every other
-        // unprovable comparison in this matrix.
         if (expected === null) {
           push(rung, "scale-match", "skipped", {
             reason: "display-ctl reported no scale for this display",
@@ -841,8 +754,6 @@ async function main(): Promise<number> {
         );
       }
 
-      // (d) Background click at a display-local point — the backend converts
-      // the global point to window_points and validates the expected bounds.
       const frontBefore = displayCtlFront(options.displayCtl);
       const button = observation?.root ? findButtonNode(observation.root) : undefined;
       if (!screenRecording) {
@@ -901,7 +812,6 @@ async function main(): Promise<number> {
         }
       }
 
-      // (e) set_value write + independent read-back.
       const field = observation?.root ? findTextNode(observation.root, target.kind) : undefined;
       if (!field) {
         push(rung, "set-value", "skipped", "no text element in AX tree");
@@ -918,7 +828,6 @@ async function main(): Promise<number> {
             marker,
           );
           await pause(300);
-          // Read-back 1: the target's own state (fixture in-process).
           let appReadback: unknown = null;
           let appMatch: boolean | null = null;
           if (target.fixture) {
@@ -926,7 +835,6 @@ async function main(): Promise<number> {
             appReadback = state.text;
             appMatch = state.text === marker;
           }
-          // Read-back 2: fresh driver AX read of the same element.
           let axReadback: string | null = null;
           try {
             const fresh = await backend.getState({ windowId: target.windowId, includeTree: true });
@@ -964,12 +872,8 @@ async function main(): Promise<number> {
     }
     report.rungs = rungs;
 
-    // ── Phase 4: cross-display checks ────────────────────────────────
     const cross: Record<string, unknown> = {};
 
-    // Concurrent writes, one per display — the semantic-lane story across
-    // display boundaries (host serializes dispatch; the driver admits
-    // concurrent exact targets).
     {
       const markers = targets.map((t) => `MDC-x${t.displayIndex}-${Date.now().toString(36)}`);
       const fields = await Promise.all(
@@ -1001,7 +905,6 @@ async function main(): Promise<number> {
       );
       const settled = await Promise.all(writes);
       const elapsedMs = Date.now() - started;
-      // Independent read-back per window.
       const readbacks = await Promise.all(
         targets.map(async (t, i) => {
           try {
@@ -1025,7 +928,6 @@ async function main(): Promise<number> {
       );
     }
 
-    // Desktop-state overview coverage: which displays the capture covers.
     try {
       const desktop = await rawCall(endpoint, capability, "get_desktop_state", {});
       const data = desktop.structuredContent ?? {};
@@ -1058,7 +960,6 @@ async function main(): Promise<number> {
       cross.desktopState = { error: String(error) };
     }
 
-    // get_screen_size vs the main display's display-ctl bounds.
     try {
       const size =
         (await rawCall(endpoint, capability, "get_screen_size", {})).structuredContent ?? {};
@@ -1074,34 +975,24 @@ async function main(): Promise<number> {
       cross.screenSize = { error: String(error) };
     }
 
-    // Authoritative window→display mapping for every target (WindowServer's
-    // own answer, not bounds inference).
     cross.windowDisplayAuth = windowDisplayAuth(
       options.displayCtl,
       targets.map((t) => t.nativeWid),
     );
     report.crossDisplay = cross;
 
-    // ── Phase 5: masked-shield protocol readiness (the native shield is
-    // unbuilt — cert records whether the protocol carries everything its
-    // placement math needs per display; see masked-activation-findings.md).
     report.maskedShield = {
       status: "not-implemented",
       reference: "docs/computer-use-cua/masked-activation-findings.md",
       protocolReadiness: displays.map((display) => ({
         index: display.index,
         uuid: display.uuid,
-        // The shield needs: the target frame in global points (list_windows
-        // bounds), the display rect it must cover (CGDisplayBounds), and the
-        // display's menu-bar state. All derivable today; the native
-        // excursion itself is unimplemented and unexercised.
         dataAvailable: true,
         bounds: display.bounds,
         main: display.main,
       })),
     };
 
-    // ── Phase 6: interactive phases (manual, gated) ──────────────────
     const manual: Record<string, unknown> = {};
     if (!options.interactive) {
       manual.disconnectReconnect = "skipped: pass --interactive to run the unplug/replug phase";
@@ -1109,7 +1000,6 @@ async function main(): Promise<number> {
     } else {
       rl = createInterface({ input: process.stdin, output: process.stdout });
 
-      // Display disconnect/reconnect — inherently manual.
       const before = displayCtlJson(options.displayCtl);
       await promptLine(rl, "\n>>> Unplug the external display now, then press Enter.\n");
       await pause(1_500);
@@ -1117,8 +1007,6 @@ async function main(): Promise<number> {
       const goneUuids = before.displays
         .map((d) => d.uuid)
         .filter((uuid) => !during.displays.some((d) => d.uuid === uuid));
-      // The disconnected display's target should migrate or vanish; the
-      // driver must still answer for every surviving window.
       const survivors = await backend.listWindows();
       const migrated = targets.map((t) => {
         const row = survivors.find((w) => w.id === t.windowId);
@@ -1150,9 +1038,6 @@ async function main(): Promise<number> {
         console.log("  [passed] disconnect/reconnect — display UUID stable across replug");
       }
 
-      // Per-display Spaces: on a chosen secondary display the operator makes
-      // a second Space (fullscreen an app or swipe), which must flip the
-      // target's on_current_space while leaving semantic writes testable.
       const secondary = displays.find((d) => !d.main) ?? displays[1]!;
       const target = targets.find((t) => t.displayUuid === secondary.uuid);
       if (!target) {
@@ -1178,8 +1063,6 @@ async function main(): Promise<number> {
           return result;
         });
         const state = offSpace.structuredContent ?? {};
-        // Pointer input must refuse; an exact semantic write is measured
-        // either way — admission or refusal is the certification data.
         const offBounds = (state.window_bounds as ComputerRect | undefined) ?? undefined;
         let pointerRefusal: unknown = null;
         try {
@@ -1238,7 +1121,6 @@ async function main(): Promise<number> {
     }
     report.manualPhases = manual;
 
-    // Focus-theft analysis for the whole run.
     if (focus) {
       const finished = await focus.finish();
       report.focusProbe = {
@@ -1257,7 +1139,6 @@ async function main(): Promise<number> {
       }
     }
 
-    // Teardown of targets.
     if (!options.keepTargets) {
       for (const proc of fixtureProcs) await quitFixture(proc);
       for (const pid of textEditPids) {

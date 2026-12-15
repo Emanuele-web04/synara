@@ -1,8 +1,3 @@
-// FILE: importedThreadMessages.ts
-// Purpose: Normalizes provider-native transcript snapshots into Synara import messages.
-// Layer: Orchestration import mapping
-// Exports: Codex, Claude, OpenCode, and Factory Droid transcript mappers.
-
 import type { SessionMessage as ClaudeSessionMessage } from "@anthropic-ai/claude-agent-sdk";
 import { MessageId, type ThreadHandoffImportedMessage, type ThreadId } from "@synara/contracts";
 
@@ -79,8 +74,6 @@ function finalizeImportedMessages(
       : Date.parse(importedAt) - 1;
 
   return messages.map((message) => {
-    // Projections sort by timestamp and ID. Distinct milliseconds preserve source order
-    // when native records have absent/equal times, without depending on UUID ordering.
     const createdAt = Math.max(message.createdAt ?? previousTimestamp + 1, previousTimestamp + 1);
     previousTimestamp = createdAt;
     return {

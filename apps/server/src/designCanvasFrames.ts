@@ -33,7 +33,6 @@ function assertSourceSize(frame: Pick<DesignFrame, "layers" | "style">) {
     );
 }
 
-/** Explicit frame declarations win over html/body/:root rules found in the stylesheet. */
 function mergeFrameStyle(fromRules: string, explicit: string | undefined): string {
   return patchStyles("", {
     ...Object.fromEntries(declarations(fromRules)),
@@ -53,7 +52,6 @@ export function validateDesignFrame(frame: DesignFrame): DesignFrame {
   return frame;
 }
 
-/** HTML is parsed once; its stylesheets are resolved into inline element styles. */
 export function importDesignFrameSource(input: {
   html: string;
   css?: string | undefined;
@@ -62,8 +60,6 @@ export function importDesignFrameSource(input: {
   height: number;
 }) {
   const sheets = input.css ? [input.css] : [];
-  // Frames are put by agents only, so SVG parts outside the subset are reported, not refused,
-  // and every change the import makes to the HTML is reported too.
   const svgDropped: string[] = [];
   const sourceTags = new Map<string, string>();
   const parsed = importDesignLayers(
@@ -135,7 +131,6 @@ export function putDesignFrame(
   return { frame, dropped: imported.dropped };
 }
 
-/** `applied` is null for a retried mutation ID, which returns the stored result unchanged. */
 export function editDesignFrame(
   frame: DesignFrame,
   input: DesignLayersEditInput,

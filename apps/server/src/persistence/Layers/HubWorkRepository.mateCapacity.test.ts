@@ -1,9 +1,3 @@
-/**
- * Mate admission capacity: a mate runs as many tasks at once as Settings → Mates → Parallel
- * tasks allows (8 by default, up to 12), shared across every mate. The rest stay queued and
- * start, in order, when a slot frees. Ordinary Hubs keep their own ceiling of 8. Each test
- * gets its own in-memory database because the mate cap counts every mate's held slots.
- */
 import {
   MATE_MAX_CONCURRENT_WORKERS,
   ProjectId,
@@ -125,7 +119,6 @@ const setParallelTasks = (maxParallelTasks: number) =>
     `;
   });
 
-/** Many schedulers race for every slot at once, as concurrent queue scans would. */
 const claimRace = (hubs: readonly ProjectId[], attempts: number) =>
   Effect.gen(function* () {
     const repository = yield* HubWorkRepository;
@@ -170,7 +163,6 @@ it.effect("starts 8 mate tasks at once by default and queues the rest without du
     );
     assert.deepEqual(yield* states(hub), { held: 8, queued: 3 });
 
-    // A freed slot admits the next task in order, and only one.
     yield* finish(claimed[0]!);
     const next = yield* claimRace([hub], 10);
     assert.deepEqual(

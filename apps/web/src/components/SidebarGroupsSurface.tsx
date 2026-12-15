@@ -1,10 +1,3 @@
-// FILE: SidebarGroupsSurface.tsx
-// Purpose: Groups sidebar surface — a "New group" action plus one expandable row per
-//          group container (coordinator row first, then the group's chats). Threads in a
-//          group are started by its coordinator. Replaces the old flat Studio list.
-// Layer: Web component
-// Exports: SidebarGroupsSurface
-
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Textarea } from "./ui/textarea";
 import {
@@ -72,20 +65,14 @@ import {
 } from "../sidebarRowStyles";
 import { useTranslation } from "~/i18n";
 
-// The hub row's hover toolbar holds two actions (pin, settings); only the truncating
-// name yields to it, so the trailing status fades in place instead of sliding.
 const HUB_ROW_TOOLBAR_RESERVE_CLASS_NAME =
   "group-hover/project-header:pr-[3.25rem] project-header-focus:pr-[3.25rem]";
 
-// Rename fires once per project per session; the effect re-runs on every snapshot
-// while the server has not yet echoed the new title. `inFlight` only dedupes the
-// outstanding call — an id moves into the done set once the dispatch resolves, so a
-// transient failure retries on the next snapshot instead of being swallowed.
+// Rename fires once per project per session; inFlight only dedupes the outstanding call, so a failure retries on the next snapshot.
 const studioAdoptionDispatchedIds = new Set<string>();
 const studioAdoptionInFlightIds = new Set<string>();
 
-// Browser tests remount the surface inside one test and must start from a clean
-// slate — the module-level set otherwise leaks "already dispatched" across mounts.
+// Browser tests remount the surface inside one test; the module-level set otherwise leaks "already dispatched" across mounts.
 export function resetStudioAdoptionDispatchedIdsForTests(): void {
   studioAdoptionDispatchedIds.clear();
   studioAdoptionInFlightIds.clear();
@@ -159,8 +146,6 @@ export function SidebarGroupsSurface({
     }
     return map;
   }, [projects]);
-  // One shared selector answers "which groups have a thread Waiting on you" for
-  // every row — the chat-header Group toggle reads the same result.
   const attentionGroups = useMemo(() => {
     const groups = new Map<ProjectId, GroupNeedsAttentionGroup>();
     for (const project of groupProjects) {
@@ -194,11 +179,7 @@ export function SidebarGroupsSurface({
     (project) => summariesByProjectId.get(project.id)?.archivedAt != null,
   );
 
-  // Adopt the legacy Studio container in place: retitle it "Hubs" once so its
-  // existing chats stay under it. Idempotent — the row stops matching once renamed.
-  // threadsHydrated doubles as the connected-api signal: the hydrated snapshot only
-  // lands after the API negotiated, so gating on it retries adoption once the
-  // transport is live instead of silently returning on a null api.
+  // threadsHydrated doubles as the connected-api signal, so adoption retries once the transport is live instead of returning on a null api.
   useEffect(() => {
     if (!threadsHydrated) {
       return;
@@ -256,7 +237,6 @@ export function SidebarGroupsSurface({
     requestId: string;
     fingerprint: string;
     created: boolean;
-    // The title the created project carries on the server, null until it exists.
     projectTitle: string | null;
   } | null>(null);
   const createGroup = async (title: string) => {
@@ -327,7 +307,6 @@ export function SidebarGroupsSurface({
       );
       if (api !== readNativeApi()?.projectAgent) return;
       useProjectAgentSummariesStore.getState().applyOverview(overview);
-      // Setup is done: the next Hub starts from a fresh project.
       if (attempt.current === currentAttempt) attempt.current = null;
       if (overview.config) (onCreated ?? onOpenThread)(overview.config.coordinatorThreadId);
       else onOpenGroupSettings(projectId, "onboarding");
@@ -360,8 +339,7 @@ export function SidebarGroupsSurface({
             icon={NewThreadIcon}
             iconClassName="size-3.5"
             label={t("workspace:newHub")}
-            // The /hubs route gates on the same root: without it
-            // createGroupProject can only fail, so hold the action off.
+            // The /hubs route gates on the same root; without it createGroupProject can only fail, so hold the action off.
             disabled={!groupsWorkspaceRoot}
             onClick={() => {
               setNewGroupDialogOpen(true);
@@ -414,9 +392,6 @@ export function SidebarGroupsSurface({
               return (
                 <SidebarMenuItem key={project.id} className="rounded-md">
                   <div className="group/collapsible">
-                    {/* The coordinator IS the hub's row, laid out like a project row: clicking
-                        opens its chat, and on hover the leading glyph gives its slot to the
-                        thread disclosure while the toolbar replaces the trailing status. */}
                     <div className="group/project-header relative">
                       <SidebarMenuButton
                         size="sm"

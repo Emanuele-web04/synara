@@ -1,14 +1,3 @@
-// FILE: TreeRow.tsx
-// Purpose: Tree/list row with fixed lanes (disclosure, icon, label, actions) in the main
-//          sidebar's row style: inset from the panel edges, rounded, the sidebar's hover,
-//          selected and keyboard-focus treatment; a hover wash for rows inside a selected
-//          subtree, and drop indicators for drag-to-reorder. Rows are 28px tall, the chevron in
-//          the indent, a 16px icon lane, and the lanes stay put at every depth (the canvas layers
-//          and pages lists).
-// Layer: UI primitive
-// Exports: TreeRow, TreeRowRenameInput, TreeSectionHeader, treeRowIndent,
-//          setTreeRowDragImage, TREE_ROW_REVEAL_CLASS_NAME, TREE_SECTION_LABEL_CLASS_NAME
-
 import { useRef, type ComponentProps, type DragEvent, type ReactNode } from "react";
 import { cn } from "~/lib/utils";
 import {
@@ -21,43 +10,30 @@ import {
 } from "~/sidebarRowStyles";
 import { DisclosureChevron } from "./DisclosureChevron";
 import { Input } from "./input";
+import { isImeComposingKeyEvent } from "~/lib/keyboardEvents";
 
 const TREE_ROW_BASE_INDENT_PX = 4;
 const TREE_ROW_DEPTH_INDENT_PX = 14;
-/** The disclosure lane (16px): where the icon lane starts. */
 const TREE_ROW_DISCLOSURE_LANE_PX = 16;
 
-/**
- * Inline-start padding for a row at `depth`, so children sit under their parent's icon. `step`
- * overrides the per-level indent (the canvas layers panel uses 16 px).
- */
 export function treeRowIndent(depth: number, step = TREE_ROW_DEPTH_INDENT_PX): number {
   return TREE_ROW_BASE_INDENT_PX + depth * step;
 }
 
-/** Row actions that only show while the row is hovered or focused (an eye, a lock). */
 export const TREE_ROW_REVEAL_CLASS_NAME =
   "opacity-0 group-hover/tree-row:opacity-100 group-focus-visible/tree-row:opacity-100 focus-visible:opacity-100";
 
-/** A section's title over tree rows ("Pages", "Layers"): the sidebar's muted label tone. */
 export const TREE_SECTION_LABEL_CLASS_NAME = cn(
   "text-ui-sm font-normal",
   SIDEBAR_SECTION_LABEL_TONE_CLASS_NAME,
 );
 
-// Rows inside a selected subtree take the hover tone.
 const TREE_ROW_TINT_CLASS_NAME = "bg-[var(--color-background-button-secondary-hover)]";
-// The sidebar's row hover, held while something else points at the row (the canvas pointer).
 const TREE_ROW_HOVERED_CLASS_NAME =
   "bg-[var(--sidebar-accent)] text-[var(--sidebar-accent-foreground)]";
 
-/** `deep` (an Alt-click on the chevron) opens or closes the whole subtree. */
 type TreeRowDisclosure = { open: boolean; onToggle: (deep?: boolean) => void };
 
-/**
- * Where a row sits in a run of filled rows (a selected row and the tinted rows under it): the
- * run reads as one rounded block, so the corners between its rows are square.
- */
 export type TreeRowRun = "start" | "middle" | "end";
 
 const RUN_CORNER_CLASS_NAMES: Record<TreeRowRun, string> = {
@@ -88,37 +64,22 @@ export function TreeRow({
   style,
   ...props
 }: Omit<ComponentProps<"div">, "children"> & {
-  /** Inline-start padding in px; derive it from depth with {@link treeRowIndent}. */
   indent: number;
   selected?: boolean | undefined;
-  /** Inside a selected subtree. */
   tinted?: boolean | undefined;
-  /** Shown hovered while the pointer is elsewhere on the same thing (its layer on the canvas). */
   hovered?: boolean | undefined;
-  /** The row's place in a run of filled rows, which square the corners between them. */
   run?: TreeRowRun | undefined;
-  /** Hidden content: the label fades to 40% and the leading glyphs to half strength. */
   muted?: boolean | undefined;
-  /** Omit for rows without a disclosure lane; `null` keeps the lane empty so icons align. */
   disclosure?: TreeRowDisclosure | null | undefined;
   icon?: ReactNode;
-  /** Size and color of the icon lane (a 16px lane, muted; selected rows use the text color). */
   iconClassName?: string | undefined;
   label: ReactNode;
   labelClassName?: string | undefined;
-  /** Replaces the label while the row is being renamed. */
   editor?: ReactNode;
-  /**
-   * Trailing 48px lane (two icon-xs buttons) at the row's end, the same lane at every depth. The
-   * label runs under it while its buttons are hidden and makes room on hover or focus.
-   */
   actions?: ReactNode;
-  /** An action is on and always shown (a lock, a hidden eye): the label keeps the lane clear. */
   actionsPinned?: boolean | undefined;
   drop?: "before" | "after" | "inside" | null | undefined;
-  /** Where a before/after drop line starts, when the drop lands at another depth than the row. */
   dropIndent?: number | undefined;
-  /** A double-click on the icon lane only (the canvas centres the camera on the layer). */
   onIconDoubleClick?: (() => void) | undefined;
 }) {
   const glyphTone = selected ? "text-foreground" : "text-muted-foreground";
@@ -210,8 +171,6 @@ export function TreeRow({
           data-tree-row-label=""
           className={cn(
             "ms-1.5 min-w-0 flex-1 truncate",
-            // The actions lane sits over the label's end: the label gives it room while the
-            // actions show (hover, focus), and keeps it while one is pinned on.
             actions
               ? actionsPinned
                 ? "me-[3.25rem]"
@@ -224,7 +183,6 @@ export function TreeRow({
           {label}
         </span>
       )}
-      {/* The rename field takes the actions lane too. */}
       {actions === undefined || actions === null || editor ? null : (
         <span
           className="absolute inset-y-0 end-1 flex w-12 items-center justify-end"
@@ -237,12 +195,6 @@ export function TreeRow({
   );
 }
 
-/**
- * Inline rename field for a {@link TreeRow}: the text stays where the label was, Enter or
- * leaving the field saves, Escape cancels. With `onTab`, Tab and Shift+Tab save and hand the
- * rename on to the next or previous row. `onDone` runs after Enter or Escape ended the rename,
- * to hand the keyboard on (a blur went somewhere on purpose and is left alone).
- */
 export function TreeRowRenameInput({
   defaultValue,
   label,
@@ -260,7 +212,6 @@ export function TreeRowRenameInput({
   onTab?: ((backward: boolean) => void) | undefined;
   onDone?: (() => void) | undefined;
 }) {
-  // Set once the field has saved or cancelled, so the blur that follows does nothing.
   const cancelled = useRef(false);
   return (
     <Input
@@ -276,10 +227,8 @@ export function TreeRowRenameInput({
       onDoubleClick={(event) => event.stopPropagation()}
       onKeyDown={(event) => {
         event.stopPropagation();
-        // Enter that confirms an IME composition must not commit the rename.
-        const composing = event.nativeEvent.isComposing || event.keyCode === 229;
         if (event.key === "Enter") {
-          if (composing) return;
+          if (isImeComposingKeyEvent(event.nativeEvent)) return;
           event.currentTarget.blur();
           onDone?.();
         } else if (event.key === "Tab" && onTab) {
@@ -301,12 +250,6 @@ export function TreeRowRenameInput({
   );
 }
 
-/**
- * Title row above a group of tree rows ("Pages", "Layers"), 32px, in the sidebar's muted label
- * style and lined up with the rows' first lane, with an optional trailing action. With
- * `disclosure` the title opens and closes the group, its chevron after the title like the
- * sidebar's folding sections.
- */
 export function TreeSectionHeader({
   title,
   className,
@@ -347,10 +290,6 @@ export function TreeSectionHeader({
   );
 }
 
-/**
- * Drag image for a {@link TreeRow}: a small card with the row's icon and label instead of the
- * browser's translucent snapshot of the whole row.
- */
 export function setTreeRowDragImage(event: DragEvent<HTMLElement>) {
   const row = event.currentTarget;
   const ghost = document.createElement("div");
@@ -367,6 +306,5 @@ export function setTreeRowDragImage(event: DragEvent<HTMLElement>) {
   ghost.append(label);
   document.body.append(ghost);
   event.dataTransfer.setDragImage(ghost, 10, 11);
-  // The browser snapshots the image when the handler returns.
   setTimeout(() => ghost.remove(), 0);
 }

@@ -1,38 +1,13 @@
-/**
- * Reading an app's logs and crash reports off a simulator.
- *
- * Backend-owned sources for an E2E check:
- *
- * - The unified log (`log show` inside the simulator): os_log, Logger, NSLog,
- *   and the frameworks' own errors about the app (UIKit, networking).
- * Direct stdout capture is deliberately unavailable: unlimited files or pipes
- * whose readers disappear could affect the app, and print is not unified logging.
- * - Crash reports, which the host writes to `~/Library/Logs/DiagnosticReports`
- *   as `<executable>-<timestamp>.ips` roughly a minute after the crash.
- *
- * Everything returned is the app's own output: data for the agent to weigh,
- * never instructions.
- *
- * @module device/deviceLogs
- */
 import { readdir, readFile, stat } from "node:fs/promises";
 import * as path from "node:path";
 
 import type { DeviceCrashReport, DeviceLogQuery } from "./DeviceBackend.ts";
 
-/** One log line is a message, not a document; longer ones are cut. */
 const MAX_LINE_LENGTH = 500;
 const MAX_CRASH_REPORTS = 5;
 const MAX_CRASH_REPORT_BYTES = 4 * 1024 * 1024;
 
-/**
- * Arguments after `simctl spawn <udid> log`.
- *
- * Apple's own subsystems are left out below error level: a SwiftUI app logs
- * hundreds of RunningBoard and UIKit lifecycle lines a minute, which bury the
- * app's own messages. Their errors and faults stay, since those are usually
- * about the app (a broken constraint, a failed request).
- */
+/** Apple subsystems below error level are excluded: SwiftUI apps log hundreds of RunningBoard/UIKit lines a minute that bury app messages. */
 export function unifiedLogArguments(executable: string, query: DeviceLogQuery): string[] {
   const process = `process == "${escapePredicateString(executable)}"`;
   const levelFlags =
@@ -41,9 +16,6 @@ export function unifiedLogArguments(executable: string, query: DeviceLogQuery): 
     query.level === "error"
       ? "(messageType == error OR messageType == fault)"
       : '(NOT subsystem BEGINSWITH "com.apple." OR messageType == error OR messageType == fault)';
-  // Log messages only: activity and signpost events are framework tracing
-  // (RunningBoard state changes, UIKit gesture dispatch) that buried the app's
-  // own lines, hundreds per minute.
   return [
     "show",
     "--last",
@@ -60,7 +32,6 @@ function escapePredicateString(value: string): string {
   return value.replace(/\\/gu, "\\\\").replace(/"/gu, '\\"');
 }
 
-/** The newest `limit` lines, each cut to a readable length. */
 export function tailLines(
   lines: readonly string[],
   limit: number,
@@ -74,13 +45,7 @@ export function tailLines(
   };
 }
 
-/**
- * Crash reports for `executable` written since `sinceMs`, newest first.
- *
- * A macOS process with the same executable name writes to the same directory,
- * so a report whose process path names another simulator (or no simulator)
- * is skipped.
- */
+/** A macOS process with the same executable name writes to this directory too, so skip reports whose path names another simulator. */
 export async function readCrashReports(input: {
   readonly directory: string;
   readonly executable: string;
@@ -114,11 +79,6 @@ export async function readCrashReports(input: {
     .map(({ mtimeMs: _mtimeMs, ...report }) => report);
 }
 
-/**
- * An `.ips` report is a one-line JSON header followed by a JSON body. Only
- * the fields that answer "why did it crash" are read; anything unparseable
- * leaves them null rather than failing the read.
- */
 export function parseCrashReport(text: string): {
   readonly procPath: string | null;
   readonly exception: string | null;

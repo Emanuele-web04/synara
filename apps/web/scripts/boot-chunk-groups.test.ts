@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 
 import { assignBootBands, bootChunkGroups } from "./boot-chunk-groups";
 
-// id -> [static imports, source length]
 type Graph = Record<string, readonly [ReadonlyArray<string>, number]>;
 
 function moduleGraph(graph: Graph) {
@@ -86,7 +85,6 @@ describe("bootChunkGroups", () => {
     expect(groups.map((group) => group.priority)).toEqual([100, 99, 98, 97]);
     expect(nameOf("/app/c.ts")).toEqual(["main-0"]);
     expect(nameOf("/app/a.ts")).toEqual(["main-1"]);
-    // main.ts is band 2 of main; with two bands per step it joins main-1.
     expect(nameOf("/app/main.ts")).toEqual(["main-1"]);
     expect(nameOf("/app/entry.ts")).toEqual([]);
   });

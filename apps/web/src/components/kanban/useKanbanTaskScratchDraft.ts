@@ -1,9 +1,3 @@
-// FILE: useKanbanTaskScratchDraft.ts
-// Purpose: The kanban new-task dialog's scratch composer draft — the shared scratch
-//          draft plus image intake and skill/mention upkeep.
-// Layer: Kanban UI hook
-// Exports: useKanbanTaskScratchDraft
-
 import type { ProviderKind } from "@synara/contracts";
 import type { AppSettings, NewChatDefault } from "../../appSettings";
 import { useCallback, useEffect, useRef } from "react";
@@ -27,8 +21,6 @@ export function useKanbanTaskScratchDraft(input: {
     "codexAccounts" | "codexHomePath" | "providerInstances" | "selectedCodexAccountId"
   >;
 }) {
-  // Scratch composer draft backing the dialog: model/effort/speed state lives in
-  // the composer draft store under this throwaway thread id, exactly like chat.
   const {
     scratchThreadId,
     scratchDraft,

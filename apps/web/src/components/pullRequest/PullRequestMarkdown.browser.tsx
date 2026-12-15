@@ -1,7 +1,3 @@
-// FILE: PullRequestMarkdown.browser.tsx
-// Purpose: Browser-level coverage for opening PR body images in the fullscreen preview.
-// Layer: Pull request presentation test
-
 import "../../index.css";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -11,7 +7,6 @@ import { render } from "vitest-browser-react";
 
 import { PullRequestMarkdown } from "./PullRequestMarkdown";
 
-// Absolute http(s) URL, like GitHub's user-attachment links.
 const IMAGE = `${window.location.origin}/synara.png`;
 const BODY = [
   `![Before](${IMAGE}#before)`,
@@ -61,7 +56,6 @@ describe("PullRequestMarkdown images", () => {
       await page.getByRole("button", { name: "After" }).click();
       const dialog = page.getByRole("dialog", { name: "Expanded image preview" });
       await expect.element(dialog).toBeInTheDocument();
-      // The linked badge stays a link and is left out of the gallery.
       await expect.element(page.getByText("After (2/2)")).toBeInTheDocument();
 
       await userEvent.keyboard("{ArrowLeft}");

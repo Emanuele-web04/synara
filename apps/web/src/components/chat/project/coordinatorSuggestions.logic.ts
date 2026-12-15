@@ -18,9 +18,6 @@ export function coordinatorSuggestionSection(label: string): GroupSettingsSectio
   return COORDINATOR_SUGGESTION_SECTIONS[label as CoordinatorSuggestionChip] ?? "general";
 }
 
-// A chip is an invitation to fill a setting — once the setting is filled the
-// chip is noise. Fields the summary has not reported yet stay undefined and
-// keep their chip visible.
 export function visibleCoordinatorSuggestionChips(input: {
   readonly hasGoal: boolean | undefined;
   readonly instructionsConfigured: boolean | undefined;

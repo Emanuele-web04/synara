@@ -97,7 +97,6 @@ it.each(["pending", "completed"] as const)(
       const project = (await preview()).projects[0]!;
       const input = { projectKey: project.key, threadKey: project.threads[0]!.key };
       if (status === "pending") {
-        // Fail after durable message and archive commands have already been accepted.
         const complete = repository.complete;
         repository.complete = vi
           .fn(complete)
@@ -117,7 +116,6 @@ it.each(["pending", "completed"] as const)(
           threadId: original.threadId,
         }),
       );
-      // Reload the command model from SQLite, as happens when the server restarts.
       await runtime.runPromise(engine.refreshCommandReadModel());
       expect((await preview()).projects[0]!.threads[0]!.alreadyImported).toBe(false);
 
@@ -203,7 +201,6 @@ it("hides the native copy an import created once its history is durable", async 
     );
     sessions.push({ ...session, id: "source-thread-copy", title: "Source conversation (fork)" });
 
-    // A restarted server reads the copy's identity from SQLite alone.
     const restarted = makeProjectImportHandlers(options);
     const preview = await runtime.runPromise(
       restarted.listProjectImports({ providers: ["codex"] }),
@@ -300,7 +297,6 @@ it.each(["codex", "claudeAgent"] as const)(
         runtime.runPromise(handlers.loadProjectImportHistory({ threadId, cursor: "1" })),
       ).rejects.toThrow("interrupted page boundary");
       repository.saveHistory = save;
-      // Recreate handlers and rehydrate the model, preserving only durable state.
       await runtime.runPromise(engine.refreshCommandReadModel());
       const restarted = makeProjectImportHandlers(options);
       const older = await runtime.runPromise(
@@ -312,7 +308,6 @@ it.each(["codex", "claudeAgent"] as const)(
         restarted.loadProjectImportHistory({ threadId, cursor: "2" }),
       );
       expect(oldest).toMatchObject({ nextCursor: null, messages: [{ text: "oldest" }] });
-      // Reloading an earlier cached page cannot erase a later cached page.
       expect(
         await runtime.runPromise(restarted.loadProjectImportHistory({ threadId, cursor: "1" })),
       ).toEqual(older);
@@ -351,7 +346,6 @@ it.each([
           messageId: MessageId.makeUnsafe(`import:${threadId}:${provider}:${start + index}`),
           role: "assistant" as const,
           text: `Original message ${start + index}`,
-          // Undated native records get page-local fallback dates.
           createdAt: new Date(Date.parse(createdAt) + index).toISOString(),
           updatedAt: new Date(Date.parse(createdAt) + index).toISOString(),
         }));
@@ -405,8 +399,6 @@ it.each([
         "old server interrupted",
       );
       const origin = (await runtime.runPromise(repository.find(input.threadKey)))!;
-      // The old importer committed its first 100 messages before interruption.
-      // Use the real engine so SQLite owns the receipt and projected message rows.
       for (let offset = 0; offset < persisted; offset += 100) {
         await runtime.runPromise(
           engine.dispatch({

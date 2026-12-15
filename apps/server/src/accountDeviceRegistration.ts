@@ -30,10 +30,8 @@ export interface EnsureAccountDeviceRegistrationOptions {
   readonly displayName: string;
   readonly platform: AccountDevicePlatform;
   readonly devUrl?: URL;
-  /** Supplied by a fresh `/me` read when upgrading a file that predates userId. */
   readonly userId?: string;
   readonly expectedAccount?: AccountDeviceRegistrationScope;
-  /** A legacy account file may only be identified by the credential that produced its /me. */
   readonly legacyRefreshToken?: string;
 }
 
@@ -62,13 +60,7 @@ function isRevokedDeviceKey(error: unknown): error is AccountApiError {
 const runWithPath = <A, E>(effect: Effect.Effect<A, E, EffectPath.Path>): Promise<A> =>
   Effect.runPromise(effect.pipe(Effect.provide(EffectPath.layer)));
 
-/**
- * Registers the durable shell key with the active user session.
- *
- * POST /devices is intentionally called on every cold-launch enrollment:
- * the account service upserts an active (user,jkt) row, while a revoked row
- * refuses re-enrollment of that same machine-retained key.
- */
+/** POST /devices runs on every cold-launch enrollment; the account upserts an active row and refuses revoked keys. */
 export async function ensureAccountDeviceRegistration(
   options: EnsureAccountDeviceRegistrationOptions,
 ): Promise<RegisteredAccountDeviceIdentity> {
@@ -146,8 +138,6 @@ async function registerAccountDevice(
     let identity = await file.read();
     if (revokedJkt !== undefined) {
       if (identity?.jkt !== revokedJkt) throw new Error("The shell's device key changed");
-      // Re-check the revocation with the account service using proof of the
-      // retained key. Network errors and expired sessions cannot authorize rotation.
       const revoked = await register(identity).then(
         () => false,
         (error: unknown) => {
@@ -157,9 +147,7 @@ async function registerAccountDevice(
       );
       if (!revoked) throw new Error("The shell's device key is still registered");
 
-      // This lock is nested only inside the device lock. No remote call runs
-      // under it. Persist the new key before enrollment so an interrupted
-      // recovery can retry that same key without restoring the revoked key.
+      // Persist the new key before enrollment so an interrupted recovery retries the same key, not the revoked one.
       identity = await withLockedAccountFile(credentialDir, async () => {
         const current = await readCurrentAccount();
         const { deviceId, deviceJkt, ...account } = current;

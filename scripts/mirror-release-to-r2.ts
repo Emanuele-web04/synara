@@ -1,10 +1,4 @@
 #!/usr/bin/env node
-// FILE: mirror-release-to-r2.ts
-// Purpose: Mirrors published stable desktop installers to Cloudflare R2 via S3 multipart upload,
-//          writes an atomic releases/latest.json manifest, and prunes older mirrored releases so
-//          account storage stays permanently within the R2 Free Tier.
-// Layer: Release/distribution script
-// Depends on: Node built-ins (crypto, fs, path) and @synara/shared/releaseDownloads.
 
 import { createHash, createHmac } from "node:crypto";
 import { openSync, readSync, closeSync, readdirSync, statSync } from "node:fs";
@@ -181,10 +175,6 @@ export function compareReleaseTagsDesc(a: string, b: string): number {
   return b.localeCompare(a);
 }
 
-/**
- * Selects keys under `releases/<tag>/...` that belong to releases beyond the
- * retention budget. Always keeps `currentTag` and never deletes `releases/latest.json`.
- */
 export function selectKeysToPrune(
   objects: ReadonlyArray<ListedR2Object>,
   currentTag: string,
@@ -197,7 +187,7 @@ export function selectKeysToPrune(
     if (!obj.key.startsWith("releases/")) continue;
     const rest = obj.key.slice("releases/".length);
     const slashIdx = rest.indexOf("/");
-    if (slashIdx <= 0) continue; // top-level file like releases/latest.json
+    if (slashIdx <= 0) continue;
     const tag = rest.slice(0, slashIdx);
     const prev = tagLastModified.get(tag) ?? 0;
     if (obj.lastModifiedMs >= prev) {

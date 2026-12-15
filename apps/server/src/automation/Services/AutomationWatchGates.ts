@@ -1,7 +1,5 @@
-// FILE: AutomationWatchGates.ts
-// Purpose: The heartbeat watch gate checker the scheduler hands to each due pass. It is its own
-//          service because the pull request service it reads starts after AutomationService.
-// Layer: Automation service tag
+// The heartbeat watch gate checker the scheduler hands to each due pass. It is its own
+// service because the pull request service it reads starts after AutomationService.
 
 import { ServiceMap } from "effect";
 

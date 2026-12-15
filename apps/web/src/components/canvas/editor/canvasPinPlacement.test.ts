@@ -8,7 +8,6 @@ const box = (left: number, top: number, width: number, height: number): ScreenBo
   bottom: top + height,
 });
 
-// A 100 × 16 badge under a selection, and 26px pins.
 const badge = box(200, 300, 100, 16);
 const pin = (left: number, top: number) => box(left, top, 26, 26);
 const moved = (from: ScreenBox, shift: { x: number; y: number }) => ({
@@ -29,7 +28,6 @@ describe("pinShiftClearOfBadge", () => {
   });
 
   it("moves a pin over the badge's right end out to the right", () => {
-    // The seeded case: the pin's left edge sits 14px inside the badge.
     const start = pin(286, 296);
     const shift = pinShiftClearOfBadge(start, badge);
     expect(shift).toEqual({ x: 300 + PIN_BADGE_GAP - 286, y: 0 });
@@ -47,7 +45,6 @@ describe("pinShiftClearOfBadge", () => {
     const start = pin(237, 312);
     const shift = pinShiftClearOfBadge(start, badge);
     expect(shift).toEqual({ x: 0, y: 316 + PIN_BADGE_GAP - 312 });
-    // A pin resting on the badge's top edge also goes down or sideways, not up.
     const above = pinShiftClearOfBadge(pin(237, 280), badge);
     expect(above.y).toBeGreaterThanOrEqual(0);
   });
@@ -59,7 +56,6 @@ describe("pinShiftClearOfBadge", () => {
   });
 
   it("breaks a tie left, then right, then down", () => {
-    // Centred on a 26px-wide badge: left and right are equally far, and down is farther.
     const narrow = box(100, 100, 26, 16);
     const centred = pin(100, 80);
     expect(pinShiftClearOfBadge(centred, narrow)).toEqual({ x: -(26 + PIN_BADGE_GAP), y: 0 });

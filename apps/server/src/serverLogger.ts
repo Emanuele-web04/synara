@@ -6,10 +6,6 @@ import { ensurePrivateDirectorySync, ensurePrivateFileSync } from "./privatePath
 
 const DEFAULT_SERVER_LOG_BATCH_WINDOW_MS = 1_000;
 
-/**
- * File logger that matches `Logger.toFile` formatting and batching semantics
- * without keeping a perpetual timer/fiber awake while no logs are arriving.
- */
 export const makeOnDemandFileLogger = (
   filePath: string,
   options?: {

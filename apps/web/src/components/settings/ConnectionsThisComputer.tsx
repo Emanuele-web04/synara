@@ -1,10 +1,3 @@
-// FILE: ConnectionsThisComputer.tsx
-// Purpose: "Control this Mac" — the owner's allow switch, the devices trusted to
-//          control this computer, and an Advanced disclosure with the
-//          account's devices, live sessions, and this machine's account link.
-// Layer: Settings UI components
-// Exports: ConnectionsThisComputer
-
 import type {
   AccountDevice,
   HostSession,
@@ -44,6 +37,7 @@ import {
   SettingsSection,
   SettingsSectionShell,
 } from "./SettingsPanelPrimitives";
+import { settleAfter } from "~/lib/settle";
 
 function confirmAction(message: string): Promise<boolean> {
   return (readNativeApi() ?? ensureNativeApi()).dialogs.confirm(message);
@@ -57,8 +51,7 @@ function showAccountActionError(title: string, cause: unknown) {
   });
 }
 
-// Kept at module scope: a `throw` inside a component's try/catch makes React
-// Compiler skip the whole component.
+// A throw inside a component's try/catch makes React Compiler skip the whole component, so keep it at module scope.
 async function revokeAccountSessions(deviceId: AccountDevice["id"]) {
   const result = await readHostsApi()?.remoteAccess?.({
     operation: "revoke-account-sessions",
@@ -69,19 +62,16 @@ async function revokeAccountSessions(deviceId: AccountDevice["id"]) {
   return result;
 }
 
-/** Rendered only when signed in with remote connections available. */
 export function ConnectionsThisComputer({
   computerNoun,
   onRefreshBilling,
   onViewProPlans,
 }: {
-  /** "Mac" on macOS, "computer" elsewhere. */
   computerNoun: string;
   onRefreshBilling?: (() => void) | undefined;
   onViewProPlans?: (() => void) | undefined;
 }) {
   const { state, loadError, refresh } = useRemoteHostState();
-  // Re-checks invitation expiry between polls; Date.now() in render is impure.
   const nowMs = useNowMs(true, 30_000);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -99,17 +89,19 @@ export function ConnectionsThisComputer({
     if (busy) return;
     setBusy(true);
     setError(null);
-    // `.finally` instead of try/finally: React Compiler skips components that use it.
-    await (async () => {
-      try {
-        await callRemoteAccess(request);
-        await refresh();
-      } catch (cause) {
-        setError(remoteAccessErrorMessage(cause, failure));
-      }
-    })().finally(() => {
-      setBusy(false);
-    });
+    await settleAfter(
+      async () => {
+        try {
+          await callRemoteAccess(request);
+          await refresh();
+        } catch (cause) {
+          setError(remoteAccessErrorMessage(cause, failure));
+        }
+      },
+      () => {
+        setBusy(false);
+      },
+    );
   };
 
   const setAllow = async (enabled: boolean) => {
@@ -292,7 +284,6 @@ export function ConnectionsThisComputer({
   );
 }
 
-/** The account-level view: this machine's link, signed-in devices, and live sessions. */
 function AccountAdvanced() {
   const account = useAccount();
   const remote = useHosts({ enabled: true });

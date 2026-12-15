@@ -30,13 +30,8 @@ interface RegisteredRequest extends AgentGatewayInFlightRequestRegistration {
 }
 
 /**
- * Process-local cancellation ownership for MCP calls.
- *
- * MCP clients are allowed to omit `notifications/cancelled` when their parent
- * operation is interrupted. The provider adapter therefore cancels the turn
- * directly through this registry. Interrupted turn ids are retained for the
- * lifetime of the provider session so a request racing with Stop is cancelled
- * at registration instead of escaping the first cancellation sweep.
+ * MCP clients may omit notifications/cancelled, so the adapter cancels turns here.
+ * Interrupted turn ids are kept per session so a request racing Stop is cancelled at registration.
  */
 export function makeAgentGatewayInFlightRequestRegistry(): AgentGatewayInFlightRequestRegistry {
   const requests = new Map<symbol, RegisteredRequest>();
@@ -54,9 +49,6 @@ export function makeAgentGatewayInFlightRequestRegistry(): AgentGatewayInFlightR
       try {
         return request.cancel();
       } catch {
-        // Cancellation is best-effort at this synchronous boundary. Each
-        // request still owns its cleanup/finalizers and the caller must never
-        // be prevented from interrupting the provider turn itself.
         return Promise.resolve();
       }
     });

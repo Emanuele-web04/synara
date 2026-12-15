@@ -66,10 +66,28 @@ const boundedUrl = (value: string): string => {
 const captureViewport = async (
   runtime: BrowserAutomationVisibleRuntime,
   signal?: AbortSignal,
+  rect?: Electron.Rectangle,
 ): Promise<{ readonly png: Buffer; readonly width: number; readonly height: number }> => {
   for (let attempt = 0; attempt < 2; attempt += 1) {
+    // Immediately after load/resize the compositor can reject a capture or
+    // return an empty image before the first frame of the new surface arrives.
+    if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 32));
     throwIfAborted(signal);
-    let image = await drainOnAbort(runtime.webContents.capturePage(), signal);
+    let image;
+    try {
+      image = await drainOnAbort(runtime.webContents.capturePage(rect), signal);
+    } catch {
+      throwIfAborted(signal);
+      if (runtime.webContents.isDestroyed()) {
+        browserHostError({
+          code: "BrowserRuntimeDisconnected",
+          retryable: true,
+          phase: "runtime",
+          effectMayHaveCommitted: false,
+        });
+      }
+      continue;
+    }
     const initialSize = image.getSize();
     if (initialSize.width > MAX_SCREENSHOT_WIDTH || initialSize.height > MAX_FULL_PAGE_HEIGHT) {
       const scale = Math.min(
@@ -94,7 +112,24 @@ const captureViewport = async (
       return { png, ...dimensions };
     }
   }
-  screenshotTooLarge(runtime);
+  browserHostError({
+    code: "BrowserMalformedResponse",
+    tabId: runtime.tabId as BrowserTabId,
+    retryable: true,
+    phase: "snapshot",
+    effectMayHaveCommitted: false,
+  });
+};
+
+// A parked guest may not apply a pending zoom until Viz has a consumer.
+// Request only one pixel, using the same serialized capture and drain as proof.
+export const flushBrowserViewport = async (
+  runtime: BrowserAutomationVisibleRuntime,
+  signal: AbortSignal,
+): Promise<void> => {
+  await withScreenshotLock(() =>
+    captureViewport(runtime, signal, { x: 0, y: 0, width: 1, height: 1 }),
+  );
 };
 
 const captureFullPage = async (
@@ -145,7 +180,6 @@ const captureFullPage = async (
   screenshotTooLarge(runtime);
 };
 
-/** Capture pixels from the same visible guest, serialized across Chromium. */
 export const captureBrowserScreenshot = async (
   runtime: BrowserAutomationVisibleRuntime,
   input: Pick<BrowserScreenshotInput, "fullPage">,

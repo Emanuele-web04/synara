@@ -163,7 +163,6 @@ describe("composerDraftStore project draft thread mapping", () => {
       "ship the snake game",
     );
 
-    // Unrelated context updates keep the staged goal.
     store.setDraftThreadContext(threadId, { branch: "feature/goal" });
     expect(useComposerDraftStore.getState().getDraftThread(threadId)?.goal).toBe(
       "ship the snake game",
@@ -368,7 +367,6 @@ describe("composerDraftStore project draft thread mapping", () => {
       "keep me while server thread hydrates",
     );
 
-    // The send owner consumes the captured prompt; subsequent edits belong to the server task.
     store.clearComposerContent(threadId);
     store.setPrompt(threadId, "newer unsent edit");
     store.addImage(threadId, makeImage({ id: "newer-image", previewUrl: "blob:newer" }));

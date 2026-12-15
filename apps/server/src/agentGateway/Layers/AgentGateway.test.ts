@@ -7,7 +7,6 @@ import { EnvironmentId, type HostConnection, type RemoteAgentCall } from "@synar
 import { assert, describe, it } from "@effect/vitest";
 import { afterEach, vi } from "vitest";
 
-/** Watch gates are a Mates feature: this host grants Mates unless a test withholds Alto. */
 const matesHost = vi.hoisted(() => ({ altoGranted: true }));
 vi.mock("../../mates/matesGate.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../mates/matesGate.ts")>();
@@ -440,7 +439,6 @@ function makeHarnessLayer(
     readonly failDispatch?: (command: OrchestrationCommand) => boolean;
     readonly dispatchDelayMs?: number;
     readonly interruptedOperations?: ReadonlyArray<AgentGatewayOperationRecord>;
-    /** The message that started each listed turn, as the turn projection records it. */
     readonly turnStarters?: ReadonlyArray<{
       readonly threadId: string;
       readonly turnId: string;
@@ -492,13 +490,11 @@ function makeHarnessLayer(
       readonly id: string;
       readonly automationId: AutomationDefinition["id"];
     }>;
-    /** The automation run that dispatched the caller's active turn, if any. */
     readonly callerAutomationRun?: {
       readonly callerThreadId: string;
       readonly id: string;
       readonly automationId: AutomationDefinition["id"];
     };
-    /** Serves the computer_* family in the tool catalog (denial paths only need the names). */
     readonly computerService?: Layer.Layer<ComputerService>;
     readonly retiredWriteAuthorities?: ReadonlyArray<{
       readonly threadId: string;
@@ -956,7 +952,6 @@ function makeHarnessLayer(
     backfillSummaries: () => Effect.fail(new Error("not configured")),
   } as unknown as (typeof ProjectAgentService)["Service"]);
 
-  // To-do tool behavior is covered in todoTools.test.ts; the gateway only needs the service.
   const todoLayer = Layer.succeed(TodoService, {
     list: () => Effect.succeed({ todos: [] }),
   } as unknown as (typeof TodoService)["Service"]);
@@ -1441,7 +1436,6 @@ function makeHarnessLayer(
     });
   const mockProjectionTurns = {
     getByTurnId: ({ threadId, turnId }) => {
-      // Only the field that says which message started a turn is read for these.
       const starter = options.turnStarters?.find(
         (turn) => turn.threadId === threadId && turn.turnId === turnId,
       );
@@ -1655,8 +1649,6 @@ function makeClaudeGatewayRuntime(models: ModelInfo[]) {
     },
   }).pipe(
     Layer.provideMerge(
-      // Isolated state dir: provider model catalogs now persist under stateDir,
-      // so a fixed path would leak one test's catalog into the next.
       ServerConfig.layerTest("/tmp/claude-gateway-test", {
         prefix: "claude-gateway-test-",
       }),
@@ -1746,7 +1738,6 @@ function makeWorktreeOwnership(
 const dispatchedCount = (harness: GatewayHarness, type: string) =>
   harness.dispatched.filter((command) => command.type === type).length;
 
-/** Interrupts `request` once it parks on `pause.entered`, releases it, and expects an interrupt-only exit. */
 function interruptWhilePaused<A, E, R>(
   request: Effect.Effect<A, E, R>,
   pause: { readonly entered: Deferred.Deferred<void>; readonly release: Deferred.Deferred<void> },
@@ -1774,8 +1765,6 @@ describe("AgentGateway", () => {
   ];
 
   for (const model of [
-    // One row per resolution branch: bare alias, full id, [1m] id, [1m] alias,
-    // dated resolution, and an alias resolving to a [1m] id.
     { value: "sonnet" },
     { value: "claude-sonnet-5" },
     { value: "claude-fable-5-1[1m]" },
@@ -1832,7 +1821,6 @@ describe("AgentGateway", () => {
               ["auto", "200k", "400k", "1m"],
             );
 
-            // A rejected window must fail before creating a thread or starting a turn.
             const invalid = yield* harness.callTool({
               token: "token-parent",
               name: "synara_create_thread",
@@ -1918,7 +1906,6 @@ describe("AgentGateway", () => {
               });
               const query = runtime.queries.at(-1)!;
               const window = options?.autoCompactWindow ?? options?.contextWindow;
-              // A resolved alias is stored as its concrete id with or without options.
               const expectedModel = model.resolvedModel
                 ? `${model.resolvedModel}${model.value.endsWith("[1m]") ? "[1m]" : ""}`
                 : model.value;
@@ -2032,9 +2019,7 @@ describe("AgentGateway", () => {
       for (const authorizationHeader of [
         undefined,
         "Bearer nope",
-        // Provider-scoped token whose provider no longer owns the thread.
         "Bearer token-parent-claude",
-        // Valid token whose caller thread no longer exists.
         "Bearer token-ghost",
       ]) {
         const response = yield* harness.postRaw({
@@ -2197,8 +2182,6 @@ describe("AgentGateway", () => {
         height: 240,
       });
 
-      // A retried call is the same visual and the same command, so the engine
-      // treats it as a replay instead of adding a second row.
       const retry = yield* harness.callTool({
         token: "token-parent",
         name: INLINE_VISUAL_TOOL_NAME,
@@ -2234,7 +2217,6 @@ describe("AgentGateway", () => {
         JSON.parse(
           (body as { result: { content: Array<{ text: string }> } }).result.content[0]!.text,
         ) as { error: { code: string; details: { requiredCapability: string } } };
-      // token-parent was never granted computer control: every computer tool denies.
       for (const [id, name] of [
         [11, "computer_click"],
         [12, "computer_type_text"],
@@ -2245,9 +2227,7 @@ describe("AgentGateway", () => {
         assert.equal(error.code, "capability_denied");
         assert.equal(error.details.requiredCapability, "computer:control");
       }
-      // Two different tools denied in one turn earn two cards, not one.
       assert.equal(denialCards().length, 2);
-      // Retrying the first tool in the same turn earns no third card.
       const repeat = yield* callComputerTool(13, "computer_click");
       assert.equal(repeat.status, 200);
       assert.equal(deniedErrorOf(repeat.body).error.code, "capability_denied");
@@ -2279,8 +2259,6 @@ describe("AgentGateway", () => {
         JSON.parse(
           (body as { result: { content: Array<{ text: string }> } }).result.content[0]!.text,
         ) as { error: { code: string; details: { requiredCapability: string } } };
-      // token-parent was never granted computer control: prefixed spellings of a
-      // known family name deny with the card instead of dying as Unknown-tool.
       for (const [id, name] of [
         [21, "synara_computer_click"],
         [22, "mcp__synara__computer_click"],
@@ -2292,7 +2270,6 @@ describe("AgentGateway", () => {
         assert.equal(error.details.requiredCapability, "computer:control");
       }
       assert.equal(denialCards().length, 2);
-      // An entirely-unknown name still stays INVALID_PARAMS with no card.
       const unknown = yield* callComputerTool(23, "foo_bar");
       assert.equal(unknown.status, 200);
       assert.equal((unknown.body as { error?: { code: number } }).error?.code, -32602);
@@ -2356,10 +2333,6 @@ describe("AgentGateway", () => {
   });
 
   it.effect("drives a second app on a full-access thread without a second-app card", () => {
-    // The packaged E2E was full-access and stalled behind "Allow the agent to
-    // drive Google Chrome?" for the driver-owned isolated Chromium it had
-    // launched itself. Full access is the broader consent; the wiring must
-    // not publish an approval card for the second app.
     const { gatewayLayer, makeHarness } = makeHarnessLayer(
       baseThreads.map((thread) =>
         thread.id === "thread-parent"
@@ -2510,8 +2483,6 @@ describe("AgentGateway", () => {
         "synara_create_todo",
         "synara_list_todos",
         "synara_update_todo",
-        // Group tools the coordinator delegates through — the playbook names
-        // these, so a capability regression would silently gut delegation.
         "synara_project_get_overview",
         "synara_project_list_tasks",
         "synara_project_read_document",
@@ -2614,8 +2585,6 @@ describe("AgentGateway", () => {
   });
 
   it.effect("lists only ordinary projects, excluding system-managed containers", () => {
-    // ServerConfig.layerTest canonicalizes the home dir via realpath, so the legacy
-    // Home row must use the same canonical form for the workspace-root match to hold.
     const homeDir = realpathSync(homedir());
     const { gatewayLayer, makeHarness } = makeHarnessLayer(baseThreads, [], {
       extraProjects: [
@@ -3412,8 +3381,6 @@ describe("AgentGateway", () => {
     return Effect.gen(function* () {
       const harness = yield* makeHarness;
       const gateway = yield* AgentGateway;
-      // The caller's thread lives on the other computer, so "your own thread" has
-      // no meaning here even though a local thread shares its id.
       const call: RemoteAgentCall = {
         environmentId: EnvironmentId.makeUnsafe("mini"),
         caller: {
@@ -3476,7 +3443,6 @@ describe("AgentGateway", () => {
         ["provider_lifecycle_stale"],
       );
 
-      // The same combination is normal while a new queued turn is starting.
       const now = new Date().toISOString();
       harness.setThreadDetail(
         makeThreadDetail({
@@ -3511,16 +3477,12 @@ describe("AgentGateway", () => {
       const create = harness.dispatched[0]!;
       assert.equal(create.type, "thread.create");
       if (create.type === "thread.create") {
-        // Gateway-created threads are ordinary top-level threads, not subagents.
         assert.strictEqual("parentThreadId" in create, false);
         assert.strictEqual("subagentNickname" in create, false);
         assert.equal(create.modelSelection.provider, "grok");
         assert.equal(create.modelSelection.model, DEFAULT_MODEL_BY_PROVIDER.grok);
-        // Project and runtime mode default from the calling thread.
         assert.equal(create.projectId, PROJECT_ID);
         assert.equal(create.runtimeMode, "approval-required");
-        // Same placeholder title flow as UI threads so the first-turn reactor
-        // replaces it with a model-generated title.
         assert.equal(create.title, "analyze the feature");
       }
       const turn = harness.dispatched[1]!;
@@ -3595,8 +3557,6 @@ describe("AgentGateway", () => {
       assert.isFalse(isToolError(response.result), toolErrorText(response.result));
 
       const created = toolResultJson(response.result).threads as Array<Record<string, unknown>>;
-      // The result carries a ready-to-use thread link so callers can write
-      // `[title](thread://<id>)` markdown instead of title-with-spaces links.
       assert.equal(created[0]?.link, `thread://${String(created[0]?.threadId)}`);
 
       const creates = harness.dispatched.filter((command) => command.type === "thread.create");
@@ -3695,8 +3655,6 @@ describe("AgentGateway", () => {
       assert.deepEqual(harness.fetchedPullRequests, [425]);
       assert.deepEqual(harness.fetchedPullRequestRepositories, ["example/repo"]);
       assert.equal(harness.worktreeCreates[0]?.ref, "fedcba9876543210fedcba9876543210fedcba98");
-      // The worktree is born on a temporary synara/* branch, but no branch is
-      // ever created for the pull request itself.
       assert.isTrue(isTemporaryWorktreeBranch(harness.worktreeCreates[0]?.newBranch ?? ""));
     }).pipe(Effect.provide(gatewayLayer));
   });
@@ -3810,8 +3768,6 @@ describe("AgentGateway", () => {
     }).pipe(Effect.provide(gatewayLayer));
   });
 
-  // Recovery must keep the operation pending and delete nothing when ownership of the
-  // worktree or branch cannot be proven.
   const plannedPath = process.cwd();
   for (const { name, slug, plan, options } of [
     {
@@ -4615,9 +4571,6 @@ describe("AgentGateway", () => {
     }).pipe(Effect.provide(gatewayLayer));
   });
 
-  // Regression guard: with the setup script inside the uninterruptible creation
-  // section, the interrupt below would stall for the script's full 30s runtime
-  // and trip the test timeout instead of compensating promptly.
   it.effect("interrupts a long worktree setup script instead of waiting it out", () => {
     const worktreeCreated = Deferred.makeUnsafe<void>();
     const releaseWorktreeCreate = Deferred.makeUnsafe<void>();
@@ -4963,7 +4916,6 @@ describe("AgentGateway", () => {
         detailReads: 2,
         batchTurnReads: 1,
       });
-      // The creator now holds both results, so they must not be delivered or resumed for again.
       assert.deepEqual(harness.resultsRead, [
         {
           creatorThreadId: "thread-parent",
@@ -5006,7 +4958,6 @@ describe("AgentGateway", () => {
         terminal: true,
         summary: null,
       });
-      // The creator saw that the run ended, not what it said: delivery still owes the result.
       assert.deepEqual(harness.resultsRead, []);
     }).pipe(Effect.provide(gatewayLayer));
   });
@@ -5101,7 +5052,6 @@ describe("AgentGateway", () => {
           detailReads: 0,
           batchTurnReads: 1,
         });
-        // Progress is not a read result: a still-running wave stays armed.
         assert.deepEqual(harness.resultsRead, []);
       }).pipe(Effect.provide(gatewayLayer));
     },
@@ -5660,7 +5610,6 @@ describe("AgentGateway", () => {
           hubCoordinator: true,
           dispatch: engine.dispatch,
           commandReceipts: receipts,
-          // Hold the gateway's read snapshot behind the real engine's committed projection.
           threadDetails: new Map([[caller.id, { ...caller, messages: [source] }]]),
         });
         yield* Effect.gen(function* () {
@@ -5682,7 +5631,6 @@ describe("AgentGateway", () => {
           assert.isAtLeast(Date.parse(turn.createdAt), before);
           assert.isAtMost(Date.parse(turn.createdAt), Date.now());
           assert.include(turn.message.text, NOW);
-          // Cross a real timestamp tick before replaying against the stale read snapshot.
           yield* Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 5)));
           const replay = yield* harness.callTool(input);
           assert.isFalse(isToolError(replay.result), toolErrorText(replay.result));
@@ -5691,7 +5639,6 @@ describe("AgentGateway", () => {
           if (Option.isNone(accepted)) throw new Error("Missing accepted thread");
           assert.lengthOf(accepted.value.messages, 1);
           assert.equal(accepted.value.messages[0]?.createdAt, turn.createdAt);
-          // A changed target interaction mode must still fail the complete command fingerprint.
           harness.setThreadDetail({ ...target, interactionMode: "plan" });
           const collision = yield* harness.callTool(input);
           assert.isTrue(isToolError(collision.result));
@@ -5796,8 +5743,6 @@ describe("AgentGateway", () => {
           assert.equal(turn.threadId, "thread-child");
           assert.equal(turn.dispatchMode, expected);
           assert.equal(turn.dispatchOrigin, "agent");
-          // A retry after the task's turn ended resolves to a queued turn, but keeps the
-          // delivery id, so the first delivery is found instead of being sent twice.
           harness.setThreadDetail(makeThreadDetail(makeThreadShell("thread-child")));
           const retry = yield* harness.callTool({
             token: "token-parent",
@@ -5832,8 +5777,6 @@ describe("AgentGateway", () => {
         },
       });
       assert.isFalse(isToolError(response.result), toolErrorText(response.result));
-      // The projection snapshot can lag the runtime in both directions, so
-      // the gateway must not downgrade; the reactor rechecks live state.
       assert.equal(toolResultJson(response.result).dispatched, "steer");
       const turn = harness.dispatched[0]!;
       assert.equal(turn.type, "thread.turn.start");
@@ -5958,7 +5901,6 @@ describe("AgentGateway", () => {
       assert.include(toolErrorText(rejected.result), "isolated worktree");
       assert.equal(harness.dispatched.length, 0);
 
-      // Omitting environment defaults to an isolated worktree, not local.
       const defaulted = yield* harness.callTool({
         token: "token-parent",
         name: "synara_create_thread",
@@ -6037,11 +5979,8 @@ describe("AgentGateway", () => {
     { humanStarted: true, resumesBehind: 0, requested: undefined, resumesCreator: true },
     { humanStarted: true, resumesBehind: 0, requested: true, resumesCreator: true },
     { humanStarted: true, resumesBehind: 0, requested: false, resumesCreator: false },
-    // Asking only for passive delivery keeps the result for the creator's next turn.
     { humanStarted: true, resumesBehind: 0, requested: "passive", resumesCreator: false },
-    // A creator with an active goal is restarted after every turn; it waits in-turn.
     { humanStarted: true, resumesBehind: 0, requested: "goal", resumesCreator: false },
-    // A turn that a resume started may arm the next one, up to the chain limit.
     { humanStarted: false, resumesBehind: 1, requested: undefined, resumesCreator: true },
     {
       humanStarted: false,
@@ -6049,15 +5988,12 @@ describe("AgentGateway", () => {
       requested: undefined,
       resumesCreator: false,
     },
-    // Any other turn, such as an automation run, falls back to waiting by
-    // default; only an explicit request is refused.
     { humanStarted: false, resumesBehind: 0, requested: undefined, resumesCreator: false },
     { humanStarted: false, resumesBehind: 0, requested: true, resumesCreator: null },
   ] as const) {
     it.effect(
       `resumes the creator by default within the chain limit (human ${humanStarted}, resumes behind ${resumesBehind}, requested ${requested})`,
       () => {
-        // Each earlier wave resumed the creator into the turn that created the next one.
         const chain = Array.from({ length: resumesBehind }, (_, index) => ({
           operationId: `wave-${index}`,
           resumedTurnId: index === 0 ? "turn-parent-active" : `turn-resumed-${index}`,
@@ -6125,7 +6061,6 @@ describe("AgentGateway", () => {
             next: string;
           };
           assert.equal(completion.resumesCreator, resumesCreator);
-          // The creator is told which of the two it must do, since it varies per turn.
           assert.include(
             completion.next,
             resumesCreator ? "end your turn" : "synara_wait_for_threads until allTerminal",
@@ -6159,12 +6094,8 @@ describe("AgentGateway", () => {
       });
       assert.equal(created.maxIterations, 50);
       assert.equal(created.stopAfterConsecutiveFailures, 3);
-      // Omitting target keeps the legacy behavior: the heartbeat inherits the
-      // continued thread's exact provider session.
       assert.deepEqual(created.modelSelection, { provider: "codex", model: "gpt-5.5" });
       assert.isTrue(created.enabled);
-      // Local-checkout targets must carry the matching environment + risk
-      // acknowledgement so AutomationService policy checks stay enforced.
       assert.equal(created.worktreeMode, "local");
       assert.deepEqual(created.acknowledgedRisks, ["local-checkout"]);
       const payload = toolResultJson(response.result);
@@ -6301,7 +6232,6 @@ describe("AgentGateway", () => {
       assert.isFalse(isToolError(response.result), toolErrorText(response.result));
       const created = harness.automationCreates[0]!;
       assert.equal(created.mode, "dedicated");
-      // The server assigns the thread on the first run, so creation carries none.
       assert.isNull(created.targetThreadId);
       assert.equal(created.worktreeMode, "worktree");
       assert.equal(created.completionPolicy?.type, "ai-evaluated");
@@ -6382,8 +6312,6 @@ describe("AgentGateway", () => {
         const created = harness.automationCreates[0]!;
         assert.equal(created.maxIterations, 10);
         assert.include(created.acknowledgedRisks ?? [], "fast-interval");
-        // The default cooldown must not exceed the schedule spacing, or the
-        // acknowledged fast interval would silently degrade to cooldown cadence.
         assert.equal(created.heartbeatCooldownSeconds, 15);
       }).pipe(Effect.provide(gatewayLayer));
     },
@@ -6506,8 +6434,6 @@ describe("AgentGateway", () => {
   });
 
   it.effect("lets a standalone run cancel the automation that dispatched it", () => {
-    // A standalone run executes in a per-run thread: it owns neither the source nor a
-    // target thread, so run context is the only authority it can present.
     const { gatewayLayer, makeHarness } = makeHarnessLayer(
       baseThreads,
       [
@@ -6706,7 +6632,6 @@ describe("AgentGateway", () => {
         { provider: "codex", model: "gpt-5.6-sol", options: { reasoningEffort: "high" } },
         { provider: "opencode", model: "deepseek/deepseek-flash", options: { variant: "high" } },
         { provider: "antigravity", model: "Gemini 3.8 Flash", options: { reasoningEffort: "low" } },
-        // The discovered alias resolves to the concrete model before persistence.
         { provider: "claudeAgent", model: "sonnet", options: { autoCompactWindow: "200k" } },
       ] as const;
 
@@ -6734,7 +6659,6 @@ describe("AgentGateway", () => {
         assert.deepEqual(payload.modelSelection, harness.automationCreates[index]?.modelSelection);
         assert.isTrue(payload.enabled as boolean);
       }
-      // Resolution ran against the automation project's workspace root, like threads.
       assert.deepEqual([...new Set(discoveryCalls.map((call) => call.cwd))], ["/tmp/demo"]);
     }).pipe(Effect.provide(gatewayLayer));
   });
@@ -6855,7 +6779,6 @@ describe("AgentGateway", () => {
         (toolResultJson(invalidOption.result).error as { code: string }).code,
         "model_option_unavailable",
       );
-      // Unknown option keys must reach the resolver instead of being silently stripped.
       const inventedOption = yield* create({
         provider: "codex",
         model: "gpt-5.6-sol",
@@ -6941,7 +6864,6 @@ describe("AgentGateway", () => {
       const payload = toolResultJson(disabled.result);
       assert.isFalse(payload.enabled as boolean);
       assert.isNull(payload.proposalState);
-      // A plain disabled definition is not a proposal, so no card is surfaced.
       assert.equal(harness.dispatched.length, 0);
 
       const conflicting = yield* harness.callTool({
@@ -7102,7 +7024,6 @@ describe("AgentGateway", () => {
         worktreePath: null,
         createdAt: NOW,
       });
-      // What the git metadata reactor does when a command run by the agent creates the PR.
       yield* engine.dispatch({
         type: "thread.pull-request.link",
         commandId: CommandId.makeUnsafe("server:command-pr"),
@@ -7122,7 +7043,6 @@ describe("AgentGateway", () => {
           args: { reference: pullRequest.url },
         });
 
-        // The engine has nothing to change; the tool reports the existing link.
         assert.isFalse(isToolError(response.result), toolErrorText(response.result));
         assert.equal(toolResultJson(response.result).wasLinked, true);
       }).pipe(Effect.provide(gatewayLayer));
@@ -7257,7 +7177,6 @@ describe("AgentGateway", () => {
         args: { threadId: shell.id },
       });
       assert.isFalse(isToolError(summaryResponse.result), toolErrorText(summaryResponse.result));
-      // A thread read counts as the creator holding a result only once one is stored.
       assert.deepEqual(harness.resultsRead, [
         { creatorThreadId: "thread-parent", childThreadIds: [shell.id], requireStoredResult: true },
       ]);
@@ -7301,7 +7220,6 @@ describe("AgentGateway", () => {
       }
 
       assert.equal(slices.join(""), longText);
-      // Slices of one message are not the final response; only the default read counted.
       assert.equal(harness.resultsRead.length, 1);
       harness.setThreadDetail({
         ...detail,

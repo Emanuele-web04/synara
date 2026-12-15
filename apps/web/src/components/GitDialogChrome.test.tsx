@@ -6,7 +6,6 @@ import type { GitDialogContext } from "./GitActionsControl.logic";
 import { GitCommitDialog } from "./GitCommitDialog";
 import { GitCreatePrDialog } from "./GitCreatePrDialog";
 
-// Render the dialog contents inline: server rendering omits portals.
 vi.mock("./ui/dialog", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./ui/dialog")>()),
   DialogPopup: ({ children }: { children: ReactNode }) => <div>{children}</div>,

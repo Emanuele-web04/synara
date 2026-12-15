@@ -1,7 +1,3 @@
-// FILE: processTreeController.ts
-// Purpose: Captures, inspects, and signals owned process trees across platforms.
-// Layer: Server platform runtime
-
 import type { ExecFileException } from "node:child_process";
 import { resolveWindowsTaskkillExecutable } from "@synara/shared/platformEnvironment";
 import {
@@ -16,11 +12,7 @@ import { captureWindowsProcessChildrenMap } from "./windowsProcessSnapshot.ts";
 
 const PROCESS_TREE_SCAN_TIMEOUT_MS = 1_000;
 const PROCESS_TREE_CAPTURE_ATTEMPTS = 2;
-// The async scan runs off the event loop, so it can afford more time than the
-// synchronous one. A failed capture makes teardown unprovable and quarantines
-// the thread, so one slow `ps` on a loaded machine (or a transient fork failure)
-// gets a longer timeout and spaced retries. The whole budget stays well inside
-// the 10 s provider stop deadline that wraps teardown.
+// A failed capture quarantines the thread, so the async scan gets a longer timeout and retries, inside the 10 s provider stop deadline.
 const ASYNC_PROCESS_TREE_SCAN_TIMEOUT_MS = 2_000;
 const ASYNC_PROCESS_TREE_CAPTURE_BUDGET_MS = 4_000;
 const ASYNC_PROCESS_TREE_CAPTURE_RETRY_DELAYS_MS = [100, 250] as const;
@@ -33,26 +25,22 @@ export type ProcessIdentityMap = Map<number, CapturedProcess>;
 export interface CapturedProcess {
   readonly pid: number;
   readonly command: string;
-  /** POSIX lstart or Windows CIM CreationDate; rejects observed PID reuse. */
   readonly startedAt?: string;
 }
 
 export interface CapturedProcessTree {
   readonly descendants: CapturedProcess[];
-  /** False when the platform process snapshot failed and descendant absence is unproven. */
   readonly captureComplete?: boolean;
   readonly captureError?: string;
 }
 
 export interface CapturedProcessTreeInspection {
-  /** False when the process table could not be read, so exit cannot be proven. */
   readonly verified: boolean;
   readonly survivors: CapturedProcess[];
 }
 
 export type { TerminalKillSignal };
 
-// One owned-child signal boundary for every layer; the desktop imports the same one.
 export { signalOwnedChildProcess };
 
 export interface ProcessTreeKiller {
@@ -62,11 +50,7 @@ export interface ProcessTreeKiller {
     readonly rootPid: number;
     readonly signal: TerminalKillSignal;
     readonly tree: CapturedProcessTree;
-    /**
-     * True only when `tree.descendants` were identity-verified immediately
-     * before this signal. This lets Windows use CIM CreationDate verification
-     * without falling back to POSIX `ps` before forced descendant cleanup.
-     */
+    /** True only when descendants were identity-verified just before the signal, so Windows can use CIM without falling back to POSIX ps. */
     readonly verifiedDescendants?: boolean | undefined;
     readonly includeRootTree?: boolean | undefined;
     readonly onError: (
@@ -147,7 +131,6 @@ const PROCESS_TABLE_SCAN_ARGS = ["-eo", PROCESS_IDENTITY_FIELDS] as const;
 
 function processTableScanOptions(timeoutMs: number) {
   return {
-    // lstart uses locale-dependent %c; the parser expects the C locale's five tokens.
     env: { ...process.env, LC_ALL: "C" },
     encoding: "utf8" as const,
     maxBuffer: PROCESS_TREE_SCAN_MAX_BUFFER_BYTES,
@@ -203,7 +186,6 @@ async function captureProcessChildrenMapWithRetries(): Promise<ProcessChildrenMa
     if (typeof snapshot !== "string") break;
     if (deadline - performance.now() < delayMs + ASYNC_PROCESS_TREE_MIN_SCAN_MS) break;
     await new Promise<void>((resolve) => setTimeout(resolve, delayMs));
-    // Backoff can wake late if the event loop is busy. Charge the real elapsed time.
     const scanBudgetMs = Math.floor(deadline - performance.now());
     if (scanBudgetMs < ASYNC_PROCESS_TREE_MIN_SCAN_MS) break;
     snapshot = await captureProcessChildrenMap(
@@ -216,9 +198,6 @@ async function captureProcessChildrenMapWithRetries(): Promise<ProcessChildrenMa
 let queuedPosixCapture: Promise<ProcessChildrenMap | string> | undefined;
 
 function captureFreshPosixProcessTable(): Promise<ProcessChildrenMap | string> {
-  // Concurrent stops can share one observation if each requested it before
-  // `ps` starts. The original callers share its retries too, but a later
-  // caller gets a fresh batch even while this one is scanning or retrying.
   queuedPosixCapture ??= Promise.resolve().then(() => {
     queuedPosixCapture = undefined;
     return captureProcessChildrenMapWithRetries();
@@ -287,14 +266,7 @@ function signalPid(pid: number, signal: TerminalKillSignal): Error | null {
   }
 }
 
-/**
- * Signals an owned Windows process tree with `taskkill /T /F`, which is the
- * only tree-wide signal Windows provides, so `signal` is intentionally unused.
- *
- * This runs through the shared process boundary instead of a shell `exec`:
- * a shell-wrapped `taskkill` launches a visible `cmd.exe` under a GUI parent,
- * which flashes a console window on every teardown.
- */
+/** taskkill /T /F is Windows' only tree-wide signal; run it via the process boundary since a shell wrapper flashes a visible cmd.exe. */
 function signalWindowsProcessTree(
   rootPid: number,
   _signal: TerminalKillSignal,
@@ -327,12 +299,7 @@ function capturedProcessesForSignal(
   });
 }
 
-/**
- * Roots a teardown must never collect or signal: pid <= 1 (launchd/init),
- * out-of-range values, and this process itself. A fake or stale pid reaching
- * teardown (a test handle claiming pid 1 walked launchd's whole descendant
- * tree and SIGTERM'd the user session) must fail closed, not kill.
- */
+/** Roots with pid <= 1, out of range or self fail closed: a fake pid 1 once walked launchd's tree and SIGTERM'd the user session. */
 function isUnsafeProcessTreeRoot(rootPid: number): boolean {
   return !isSignalablePid(rootPid) || rootPid === globalThis.process.pid;
 }
@@ -355,8 +322,7 @@ export function createProcessTreeKiller(
         return { descendants: [], captureComplete: false };
       }
       if (deps.platform === "win32") {
-        // The synchronous terminal compatibility API cannot query CIM safely.
-        // Windows teardown owners must use captureProcessTree below.
+        // The sync API cannot query CIM safely; Windows teardown owners must use captureProcessTree.
         return { descendants: [], captureComplete: false };
       }
       let childrenByParentPid: ProcessChildrenMap | null = null;
@@ -389,9 +355,7 @@ export function createProcessTreeKiller(
       includeRootTree = true,
       onError,
     }) => {
-      // Refuse even when a caller supplies its own tree: signalTree runs
-      // `taskkill /T` across the live process tree itself, so an unsafe rootPid
-      // would kill far more than `tree.descendants`.
+      // Refuse even with a caller-supplied tree: signalTree runs taskkill /T on the live tree, so an unsafe rootPid kills far more.
       if (isUnsafeProcessTreeRoot(rootPid)) return;
       const capturedProcesses = capturedProcessesForSignal(
         tree.descendants,
@@ -409,9 +373,7 @@ export function createProcessTreeKiller(
             if (error) onError(error, { pid: rootPid, source: "root-tree" });
           });
         } else {
-          // The captured descendants were already signalled above. Signal the
-          // POSIX root directly: `kill` needs no process-table walk, so teardown
-          // cannot leak an unhandled error when PATH is sparse.
+          // Signal the POSIX root directly: kill needs no process-table walk, so teardown cannot leak an error when PATH is sparse.
           const error = deps.signalPid(rootPid, signal);
           if (error) onError(error, { pid: rootPid, source: "root-tree" });
         }
@@ -429,8 +391,7 @@ function processesByPid(childrenByParentPid: ProcessChildrenMap): Map<number, Ca
 }
 
 function sameCapturedIdentity(expected: CapturedProcess, current: CapturedProcess): boolean {
-  // Start time adds evidence to the existing command check. POSIX lstart has
-  // second resolution: it must not authorize a different command on its own.
+  // POSIX lstart has second resolution, so start time only adds to the command check and never authorizes alone.
   if (expected.command !== current.command) return false;
   return expected.startedAt === undefined || current.startedAt === expected.startedAt;
 }
@@ -449,7 +410,6 @@ function inspectCapturedProcesses(
   };
 }
 
-/** Capture descendants using the native platform observer. */
 export async function captureProcessTree(
   rootPid: number,
   options: PlatformProcessTreeOptions = {},
@@ -476,7 +436,6 @@ export async function captureProcessTree(
   };
 }
 
-/** A fresh OS observation, independent of Node's potentially delayed exit notification. */
 export async function isProcessRunning(
   rootPid: number,
   options: PlatformProcessTreeOptions = {},
@@ -502,7 +461,6 @@ export async function isProcessRunning(
   }
 }
 
-/** Inspect the exact captured identities; snapshot failure is never interpreted as exit. */
 export async function inspectProcessTree(
   tree: CapturedProcessTree,
   options: PlatformProcessTreeOptions = {},
@@ -544,7 +502,6 @@ export async function inspectProcessTree(
   );
 }
 
-/** Signal an owned tree through one platform boundary (`taskkill /T` on Windows). */
 export function signalProcessTree(input: {
   readonly rootPid: number;
   readonly signal: TerminalKillSignal;

@@ -88,8 +88,6 @@ it.effect(
     }),
 );
 
-// ── synara_mate_delegate ──
-
 const turnContext = {
   principal: {
     kind: "provider-session",
@@ -127,7 +125,6 @@ const delegation = {
   settledAt: null,
 };
 
-/** The delegate tool over a service that records what it was asked. */
 function delegateTool(outcome: Partial<MateDelegation> = {}) {
   const calls: Array<Parameters<MateServiceShape["delegate"]>[0]> = [];
   const mates = {

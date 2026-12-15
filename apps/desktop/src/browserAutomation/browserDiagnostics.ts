@@ -13,14 +13,9 @@ import { sendCdpCommand, throwIfAborted } from "./cdpRuntime";
 
 const MAX_CAPTURED_ENTRIES = 1_000;
 const MAX_TRACKED_REQUESTS = 2_048;
-// Reserve room under the 512 KiB wire contract for the host to append bounded
-// dialog events without turning a successful diagnostics read into an invalid
-// response.
+// Reserve room under the 512 KiB wire contract so the host can append bounded dialog events.
 const MAX_LOG_OUTPUT_BYTES = 320 * 1_024;
-// Browser tools have a published 30 second deadline. Once a tab has gone this
-// long without an automation acquisition, stop console/log capture so idle warm
-// tabs no longer stream every console call to the main process. The next
-// acquisition re-enables capture; V8 replays console messages logged meanwhile.
+// Tool deadline is 30 s; a tab idle this long stops console/log capture, and V8 replays missed console messages on re-enable.
 export const BROWSER_DIAGNOSTICS_IDLE_QUIESCE_MS = 60_000;
 
 interface TrackedRequest {
@@ -39,9 +34,7 @@ interface DiagnosticsState {
   initialized: Promise<void>;
   readonly onMessage: (_event: unknown, method: string, params: unknown) => void;
   readonly dispose: () => void;
-  /** Re-enables capture after quiescing; a no-op while capture is active. */
   readonly activate: (signal?: AbortSignal) => Promise<void>;
-  /** Disables console/log capture until the next activation. Idempotent. */
   readonly quiesce: () => Promise<void>;
   readonly armIdleQuiesce: () => void;
 }
@@ -116,9 +109,7 @@ const remoteObjectText = (raw: unknown): string => {
   if (object.value !== undefined) {
     try {
       return boundedUtf8(JSON.stringify(object.value), 1_024);
-    } catch {
-      // Fall through to the CDP preview description.
-    }
+    } catch {}
   }
   return boundedUtf8(object.description ?? object.unserializableValue, 1_024);
 };
@@ -133,12 +124,7 @@ const optionalStatus = (value: unknown): number | undefined =>
     ? value
     : undefined;
 
-/**
- * Bounded, per-WebContents diagnostics recorder. It deliberately stores no
- * headers, cookies, post data, response bodies, initiator stacks or raw CDP
- * payloads, so browser_logs cannot become an accidental secret-exfiltration
- * channel.
- */
+/** Stores no headers, cookies, post data, bodies or raw CDP payloads, so browser_logs cannot leak secrets. */
 export class BrowserDiagnosticsStore {
   private readonly stateByWebContents = new WeakMap<WebContents, DiagnosticsState>();
 
@@ -346,8 +332,7 @@ export class BrowserDiagnosticsStore {
       });
     const disableCapture = async (): Promise<void> => {
       if (disposed || active || runtime.webContents.isDestroyed()) return;
-      // Network has no replay buffer. Keep its listener and in-flight metadata
-      // live while the console domains sleep, including across the idle timer.
+      // Network has no replay buffer, so its listener and in-flight metadata stay live while console domains sleep.
       const send = (method: string): Promise<void> =>
         runtime.webContents.isDestroyed() || !debuggerSession.isAttached()
           ? Promise.resolve()
@@ -355,11 +340,7 @@ export class BrowserDiagnosticsStore {
               () => undefined,
               () => undefined,
             );
-      // Captured entries stay readable. Dropping the page-side buffers keeps
-      // the next Runtime.enable/Log.enable from replaying them as duplicates,
-      // while messages logged after this point are replayed on re-enable.
-      // Network stays enabled: the navigation tracker shares this debugger
-      // session and depends on the domain for in-flight request tracking.
+      // Dropping page-side buffers avoids duplicate replay on re-enable; Network stays on because the navigation tracker shares this session.
       await send("Runtime.disable");
       await send("Log.disable");
       await send("Runtime.discardConsoleEntries");
@@ -386,7 +367,6 @@ export class BrowserDiagnosticsStore {
           listen();
           await enableDomains(activateSignal);
         })().catch((error: unknown) => {
-          // Keep the captured history; the next acquisition retries enabling.
           active = false;
           quiescing = disableCapture();
           throw error;
@@ -426,10 +406,6 @@ export class BrowserDiagnosticsStore {
     armIdleQuiesce();
   }
 
-  /**
-   * Stops console/log capture for a tab no longer driven by automation. Already
-   * captured entries remain readable; the next `observe` re-enables capture.
-   */
   quiesce(runtime: BrowserAutomationVisibleRuntime): Promise<void> {
     return this.stateByWebContents.get(runtime.webContents)?.quiesce() ?? Promise.resolve();
   }
@@ -470,11 +446,7 @@ export class BrowserDiagnosticsStore {
       truncated = true;
       let bytes = Buffer.byteLength(JSON.stringify({ ...base, entries: [], truncated }), "utf8");
       let firstEntry = entries.length;
-      // JSON arrays add only commas between their independently serialized
-      // entries. Count the newest suffix once instead of repeatedly encoding
-      // the shrinking response on the Electron main thread. An oversized
-      // response always dropped at least one entry, even when changing
-      // truncated from false to true would save the one byte needed to fit.
+      // Count the newest suffix once instead of re-encoding the shrinking response on the Electron main thread.
       for (let index = entries.length - 1; index > 0; index -= 1) {
         const entryBytes = Buffer.byteLength(JSON.stringify(entries[index]), "utf8");
         const nextBytes = bytes + entryBytes + (firstEntry < entries.length ? 1 : 0);

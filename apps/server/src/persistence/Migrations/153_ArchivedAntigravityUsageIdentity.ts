@@ -1,4 +1,3 @@
-// Persists only the local deduplication digest when an Antigravity chat is purged.
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 import { columnExists } from "./schemaHelpers.ts";

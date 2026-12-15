@@ -66,18 +66,7 @@ export function readStringArg(
   return value.trim();
 }
 
-/**
- * A string argument taken exactly as written, with no trimming.
- *
- * `readStringArg` trims, which is right for an identifier and wrong for an
- * accessibility label: the desktop targeters match labels verbatim on purpose
- * (`uiTreeTargeting.ts` — "labels keep their surrounding space because nothing
- * trims a label arriving over MCP"), so trimming here silently retargeted a
- * caller that named `"Save "` at a different control called `"Save"`.
- *
- * Still refuses a blank string: a label made only of spaces names nothing, and
- * passing it on would match everything in scope.
- */
+/** Verbatim: targeters match labels exactly, so trimming would retarget "Save " at "Save"; a blank string is still refused. */
 export function readVerbatimStringArg(
   args: Record<string, unknown>,
   name: string,
@@ -157,11 +146,7 @@ export function parseProviderKind(raw: string): ProviderKind {
   );
 }
 
-/**
- * Read an exact `{ provider, instanceId?, model, options? }` target argument. Unknown option
- * keys are preserved so `resolveAgentGatewayTarget` rejects them instead of the
- * decoder silently dropping a typo.
- */
+/** Unknown option keys are preserved so resolveAgentGatewayTarget rejects them instead of the decoder silently dropping a typo. */
 export function readModelSelectionArg(
   args: Record<string, unknown>,
   name: string,
@@ -185,9 +170,6 @@ export function buildModelSelection(
   model: string | undefined,
   fallbackSelection?: ModelSelection,
 ): ModelSelection {
-  // Explicit argument wins, then the caller's own thread model, and only then
-  // the provider default — an agent on a non-default model must not silently
-  // spawn work on that provider's default model.
   const inherited = fallbackSelection?.provider === provider ? fallbackSelection : undefined;
   const effectiveModel =
     model ??

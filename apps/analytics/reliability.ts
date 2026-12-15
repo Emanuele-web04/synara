@@ -36,7 +36,6 @@ export async function storeReliabilityRecords(
         ),
     ),
   );
-  // A duplicate is acknowledged only after the transaction confirms the original receipt.
   return [...new Set(records.map((record) => record.id))];
 }
 

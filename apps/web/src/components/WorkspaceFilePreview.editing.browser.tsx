@@ -1,7 +1,3 @@
-// FILE: WorkspaceFilePreview.editing.browser.tsx
-// Purpose: Browser regressions for guarded Explorer editing and save-state UX.
-// Layer: Focused component integration tests
-
 import "../index.css";
 
 import type {
@@ -21,7 +17,6 @@ import { WorkspaceFilePreview } from "./WorkspaceFilePreview";
 import { monaco } from "./codeEditor/editorRuntime";
 import { editorEntry } from "./codeEditor/editorModels";
 
-/** Mirrors the Source control pane: a mounted observer of the unstaged patch. */
 function UnstagedChangesObserver(props: { cwd: string }) {
   useQuery(gitWorkingTreeDiffQueryOptions({ cwd: props.cwd, scope: "unstaged" }));
   return null;
@@ -92,7 +87,6 @@ async function replaceEditorContents(
 ): Promise<void> {
   editor.focus();
   await userEvent.keyboard(shortcut("a"));
-  // Native keyboard input exercises the real editor and its document session.
   await userEvent.keyboard(
     contents ? contents.replace(/[{[]/g, "$&$&").replace(/\n/g, "{Enter}") : "{Backspace}",
   );
@@ -112,8 +106,7 @@ function pressKeyboardSave(element: Element): void {
 
 afterEach(async () => {
   await cleanup();
-  // Warm workspace models retain their native writer after React unmounts.
-  // Stop them before the next test installs a different nativeApi mock.
+  // Warm workspace models keep their native writer after unmount; stop them before the next test installs a different nativeApi mock.
   for (const model of monaco.editor.getModels()) {
     const entry = editorEntry(model);
     entry?.session?.pause();
@@ -220,7 +213,6 @@ it("refreshes mounted unstaged changes after a save and after watched file event
     await expect.poll(contentsOf(editor)).toContain("export const value = 1;");
     await vi.waitFor(() => expect(unstagedCalls()).toBe(1));
     await vi.waitFor(() => expect(onFileChange).toHaveBeenCalledTimes(1));
-    // Editable files never request the read-only change gutter.
     expect(readWorkingTreeDiff).not.toHaveBeenCalledWith(
       expect.objectContaining({ scope: "workingTree" }),
     );
@@ -234,8 +226,6 @@ it("refreshes mounted unstaged changes after a save and after watched file event
       scope: "unstaged",
     });
 
-    // An external write to the open file must refresh the pane as well, not
-    // merely mark it stale until the window regains focus.
     subscription.listener?.({ type: "changed", relativePath: FILE_PATH, mtimeMs: Date.now() });
     await vi.waitFor(() => expect(unstagedCalls()).toBe(3));
   } finally {

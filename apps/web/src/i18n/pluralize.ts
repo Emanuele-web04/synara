@@ -2,8 +2,6 @@ import { pluralize as sourcePluralize } from "@synara/shared/text";
 
 import { t } from ".";
 
-// Only authored UI noun tokens are translated. Unknown data stays source text.
-// Prefer complete count messages for new UI sentences so every locale owns word order.
 const UI_COUNT_UNIT_KEYS: Readonly<Record<string, string>> = {
   task: "common:countUnitTask",
   agent: "common:countUnitAgent",
@@ -34,7 +32,6 @@ const UI_COUNT_UNIT_KEYS: Readonly<Record<string, string>> = {
   it: "common:countUnitIt",
 };
 
-/** UI-only nouns. Protocols and agent context keep using the shared source utility. */
 export function pluralize(count: number, singular: string, plural = `${singular}s`): string {
   const key = Object.hasOwn(UI_COUNT_UNIT_KEYS, singular)
     ? UI_COUNT_UNIT_KEYS[singular]

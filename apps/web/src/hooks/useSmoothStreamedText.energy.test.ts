@@ -30,7 +30,6 @@ describe("smooth reveal lifecycle", () => {
       emitCount: null,
       done: true,
     });
-    // A sleeping loop must still wake for the next append-only burst.
     expect(stepSmoothReveal(state, now + 60_001, 200, emitted).done).toBe(false);
   });
 

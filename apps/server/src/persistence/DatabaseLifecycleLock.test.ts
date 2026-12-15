@@ -25,7 +25,6 @@ vi.mock("node:fs/promises", async () => {
 const tempDirectories: Array<string> = [];
 
 async function makeDbPath(): Promise<string> {
-  // Rename hooks compare against the canonical path used by the lock.
   const tempRoot = await fs.realpath(os.tmpdir());
   const directory = await fs.mkdtemp(path.join(tempRoot, "synara-db-lock-"));
   tempDirectories.push(directory);
@@ -109,8 +108,6 @@ describe("database lifecycle lock", () => {
           await actual.rename(source, destination);
         } catch (cause) {
           collisionCode = (cause as NodeJS.ErrnoException).code;
-          // The actual owner releases after the OS rejects the rename, before
-          // publication can inspect the destination. No filesystem error is fabricated.
           await Effect.runPromise(releaseDatabaseLifecycleLock(competitor));
           competitor = undefined;
           throw cause;

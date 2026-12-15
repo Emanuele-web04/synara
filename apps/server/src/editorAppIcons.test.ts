@@ -156,7 +156,6 @@ describe("resolveCachedEditorIcon", () => {
       const systemDataDir = makeTempDir("synara-editor-icon-linux-zed-delta-system-");
       const cacheDir = makeTempDir("synara-editor-icon-linux-zed-delta-cache-");
       const zedBytes = new Uint8Array([137, 80, 78, 71, 33, 34, 35]);
-      // The user data dir is scanned before XDG_DATA_DIRS, which pins the order.
       const userDataDir = path.join(homeDir, ".local", "share");
       writeFakeLinuxDesktopIcon({
         homeDir,

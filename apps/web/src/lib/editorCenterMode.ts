@@ -15,7 +15,6 @@ export interface EditorActivityBarSelection {
   centerFamily: EditorCenterModeFamily;
 }
 
-/** True when the item already owns the visible sidebar, so selecting it hides the sidebar. */
 export function isEditorActivityBarItemActive(selection: EditorActivityBarSelection): boolean {
   return (
     selection.sidebarVisible &&
@@ -25,11 +24,7 @@ export function isEditorActivityBarItemActive(selection: EditorActivityBarSelect
   );
 }
 
-/**
- * Only a center-pane switch leaves an open editor. Hiding the sidebar or
- * opening search keeps the editor mounted, so those must not run the
- * discard flow that clears its dirty tracking.
- */
+/** Hiding the sidebar or opening search keeps the editor mounted, so only a center-pane switch may run the discard flow. */
 export function editorActivityBarSelectionLeavesEditor(
   selection: EditorActivityBarSelection,
 ): boolean {

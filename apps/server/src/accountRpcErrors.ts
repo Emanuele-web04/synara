@@ -1,10 +1,4 @@
-// FILE: accountRpcErrors.ts
-// Purpose: Map account-session failures to WsRpcError for the account RPC handlers.
-// Layer: server RPC error mapping
-// Why: `Effect.tryPromise` wraps every rejection in `Cause.UnknownError`, so without
-// unwrapping the AccountApiError underneath, the client would only ever see the
-// generic fallback message — and never the `AccountErrorCode` the UI branches on
-// (`invalid_verification_code`, `handle_taken`, ...).
+// `Effect.tryPromise` wraps rejections in `Cause.UnknownError`; unwrap so the UI gets the AccountErrorCode.
 
 import { WsRpcError } from "@synara/contracts";
 import { AccountApiError } from "@synara/shared/account";
@@ -12,16 +6,10 @@ import { Cause, Schema } from "effect";
 
 import { PairingVerificationError } from "./hostSecrets/coordinator";
 
-/** The original rejection from an `Effect.tryPromise`d account-session call. */
 export function unwrapTryPromiseError(cause: unknown): unknown {
   return Cause.isUnknownError(cause) && cause.cause !== undefined ? cause.cause : cause;
 }
 
-/**
- * The mapping for ordinary account RPCs. An `AccountApiError` keeps its message
- * and carries its `AccountErrorCode` on `code`; anything else keeps the
- * pre-existing `toWsRpcError` shape via the caller's fallback.
- */
 export function toAccountWsRpcError(rawCause: unknown, fallbackMessage: string): WsRpcError {
   const cause = unwrapTryPromiseError(rawCause);
   if (Schema.is(WsRpcError)(cause)) return cause;
@@ -37,15 +25,7 @@ export function toAccountWsRpcError(rawCause: unknown, fallbackMessage: string):
   });
 }
 
-/**
- * The mapping for RPCs whose *request* carried a credential (the emailed OTP
- * code). Same classification as {@link toAccountWsRpcError}, but nothing
- * derived from the request may ride along: no `cause` is ever attached (a
- * fetch error can quote the request body, and anything attached here is
- * serialized to the client and may be logged on the way), and an unrecognized
- * failure is reduced to the fallback message rather than its own — the
- * account service has already worded every failure that is safe to show.
- */
+/** The request carried a credential: never attach the cause or request-derived text, since a fetch error can quote the request body. */
 export function toSensitiveWsRpcError(rawCause: unknown, fallbackMessage: string): WsRpcError {
   const cause = unwrapTryPromiseError(rawCause);
   if (Schema.is(WsRpcError)(cause)) {
@@ -60,11 +40,7 @@ export function toSensitiveWsRpcError(rawCause: unknown, fallbackMessage: string
   return new WsRpcError({ message: fallbackMessage });
 }
 
-/**
- * The Sync-Key confirmation request contains a short credential, so it keeps
- * the sensitive mapper's no-cause rule. Its coordinator error has one extra
- * safe field the UI needs: the server-owned number of attempts still allowed.
- */
+/** The Sync-Key request carries a short credential, so no cause is attached; only attempts remaining is exposed. */
 export function toPairingVerificationWsRpcError(
   rawCause: unknown,
   fallbackMessage: string,

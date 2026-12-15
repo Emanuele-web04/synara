@@ -1,7 +1,3 @@
-// FILE: ConversationStorageSettingsPanels.browser.tsx
-// Purpose: Browser characterization for worktree association and archived-thread grouping and search.
-// Layer: Browser UI test
-
 import "../../index.css";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -76,7 +72,6 @@ function thread(overrides: Record<string, unknown>) {
   };
 }
 
-// Linkage of a thread an agent created through Synara tools.
 function createdBy(sourceThreadId: string) {
   return { creationSource: "synara_mcp", sourceThreadId };
 }
@@ -224,7 +219,6 @@ describe("ConversationStorageSettingsPanels", () => {
     expect(document.body.textContent).not.toContain("Worker archived with it");
     expect(document.body.textContent).toContain("Worker archived alone");
 
-    // A child's title finds the row that carries it.
     await screen.getByRole("searchbox").fill("archived with it");
     await expect.element(screen.getByText("Worker archived alone")).not.toBeInTheDocument();
     await expect.element(screen.getByText("Coordinator")).toBeVisible();

@@ -1,12 +1,3 @@
-// FILE: composerImageBlobHydration.ts
-// Purpose: Restores composer images whose bytes are persisted as IndexedDB blobs.
-// Layer: Web composer persistence
-// Depends on: composer draft store and the composer image blob store.
-//
-// Persisted drafts keep only image metadata in localStorage; the bytes live in
-// IndexedDB under a blob key. After a reload these routines read the bytes back
-// and turn each entry into a live composer image again.
-
 import { type ThreadId } from "@synara/contracts";
 
 import { didAppSnapHydrationInputsChange } from "./appSnap.logic";
@@ -28,7 +19,6 @@ interface ComposerImageBlobHydrationTarget {
   addImage: (image: ComposerImageAttachment) => void;
 }
 
-/** The live draft and, while prompt history is browsed, its saved snapshot. */
 function hydrationTargetsForDraft(
   threadId: ThreadId,
   draft: ComposerThreadDraftState,
@@ -63,11 +53,6 @@ function hydrationTargetsForDraft(
   return targets;
 }
 
-/**
- * Restores blob-backed draft images (live draft and prompt-history snapshot)
- * that `include` selects. Keep unavailable references so the existing remove
- * control can let the user decide what to send.
- */
 export async function hydratePersistedComposerImageBlobs(input: {
   include: (attachment: PersistedComposerImageAttachment) => boolean;
   resolveSource: (
@@ -76,9 +61,7 @@ export async function hydratePersistedComposerImageBlobs(input: {
   isDisposed: () => boolean;
   label: string;
 }): Promise<void> {
-  // Claim every entry of this pass up front: images are restored one at a time,
-  // and each restored image triggers an attachment sync that must keep the
-  // entries still waiting their turn.
+  // Claim every entry up front: images restore one at a time and each triggers an attachment sync that must keep entries still waiting.
   const work: Array<{
     target: ComposerImageBlobHydrationTarget;
     attachment: PersistedComposerImageAttachment;
@@ -133,10 +116,6 @@ export async function hydratePersistedComposerImageBlobs(input: {
   }
 }
 
-/**
- * Reads queued images back into memory. Missing or temporarily unreadable
- * images remain pending so a restored turn cannot dispatch incomplete.
- */
 export async function hydrateQueuedTurnPendingImages(input: {
   isDisposed: () => boolean;
 }): Promise<boolean> {
@@ -182,7 +161,6 @@ export async function hydrateQueuedTurnPendingImages(input: {
       }
       const disposed = input.isDisposed();
       if (disposed || retryNeeded) {
-        // Retry the whole turn on the next hydration pass to preserve attachment order.
         for (const image of images) URL.revokeObjectURL(image.previewUrl);
         if (disposed) return false;
         shouldRetry = true;
@@ -196,7 +174,6 @@ export async function hydrateQueuedTurnPendingImages(input: {
   return shouldRetry;
 }
 
-/** True when a store change can add work for the hydrators above. */
 export function didComposerImageBlobInputsChange(
   current: Readonly<Record<string, ComposerThreadDraftState | undefined>>,
   previous: Readonly<Record<string, ComposerThreadDraftState | undefined>>,

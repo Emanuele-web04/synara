@@ -25,7 +25,6 @@ export interface WorkspaceFileDiffEditorPaneProps {
   workspaceRoot: string | null;
   filePath: string;
   onReferenceInChat?: ((reference: ChatFileReference) => void) | undefined;
-  /** Pre-change path for renamed files: the base revision read uses it. */
   basePath?: string | null | undefined;
   baseRev: DiffEditBaseRev;
   resolvedTheme: "light" | "dark";

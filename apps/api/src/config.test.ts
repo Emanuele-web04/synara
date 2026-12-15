@@ -2,7 +2,6 @@ import { generateKeyPairSync, randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { ApiConfigError, loadApiConfig, type WorkosApiConfig } from "./config";
 
-/** The default (WorkOS) shape, narrowed so field assertions typecheck. */
 function loadWorkosConfig(env: Record<string, string | undefined>): WorkosApiConfig {
   const config = loadApiConfig(env);
   if (config.identityProvider !== "workos") throw new Error("expected the workos provider");
@@ -159,7 +158,6 @@ describe("loadApiConfig", () => {
       POLAR_CHECKOUT_SUCCESS_URL: "http://127.0.0.1:8788/billing/return",
       POLAR_PORTAL_RETURN_URL: "http://127.0.0.1:8788/settings",
     });
-    // Independent of the remote switch: either can roll out alone.
     expect(config).toMatchObject({ profileBillingEnforced: true, remoteBillingEnforced: false });
   });
 
@@ -296,17 +294,12 @@ describe("loadApiConfig", () => {
     }
   });
 
-  // Both are resolved from WorkOS's OIDC metadata at verification time, not
-  // guessed here. A hand-derived issuer was wrong for every real token: WorkOS
-  // scopes `iss` to the environment's client id, which is not WORKOS_CLIENT_ID.
   it("leaves the issuer and JWKS url unset so they are discovered", () => {
     const config = loadWorkosConfig(base);
     expect(config.workosIssuer).toBeUndefined();
     expect(config.workosJwksUrl).toBeUndefined();
   });
 
-  // The no-proxy default: a direct/Docker self-host must not trust a header
-  // any caller can forge. Proxied deployments (Railway) opt in with 1.
   it("defaults trusted proxy hops to zero and honours an explicit value", () => {
     expect(loadApiConfig(base).trustedProxyHops).toBe(0);
     expect(loadApiConfig({ ...base, TRUSTED_PROXY_HOPS: "1" }).trustedProxyHops).toBe(1);

@@ -1,9 +1,3 @@
-// FILE: providerUsage/sqlite.ts
-// Purpose: Read-only access to provider SQLite databases: key/value lookups from VS Code-style
-// `ItemTable` databases (e.g. Cursor's state.vscdb), and a read-only connection for other
-// stores (e.g. agy's conversations). Mirrors the bun:sqlite / node:sqlite runtime branching used
-// in homeMigration.ts so it works under both runtimes. Lookups return {} on any failure.
-
 import { pathToFileURL } from "node:url";
 
 // Loaded dynamically so bundlers don't try to resolve the runtime-only "bun:sqlite" specifier.
@@ -16,23 +10,18 @@ interface ReadonlyStatement {
 }
 
 export interface ReadonlyDatabase {
-  query?: (sql: string) => ReadonlyStatement; // bun:sqlite
-  prepare?: (sql: string) => ReadonlyStatement; // node:sqlite
+  query?: (sql: string) => ReadonlyStatement;
+  prepare?: (sql: string) => ReadonlyStatement;
   close: () => unknown;
 }
 
-/** A prepared statement on either runtime. */
 export function readonlyStatement(database: ReadonlyDatabase, sql: string): ReadonlyStatement {
   const statement = database.query?.(sql) ?? database.prepare?.(sql);
   if (!statement) throw new Error("SQLite statement could not be prepared.");
   return statement;
 }
 
-/**
- * Opens a database read-only. `immutable` reads the file as it is, with no locks and no
- * `-wal`/`-shm` files: a read-only connection cannot always create those for a WAL database
- * its writer closed, and it must not leave them behind in another program's folder.
- */
+/** immutable avoids -wal/-shm files, which a read-only connection cannot always create and must not leave in another program's folder. */
 export async function openReadOnlyDatabase(
   dbPath: string,
   options: { readonly immutable?: boolean } = {},
@@ -59,10 +48,6 @@ function coerceCell(value: unknown): string | undefined {
   return undefined;
 }
 
-/**
- * Look up several keys from an `ItemTable(key, value)` SQLite DB in one open. Returns a map of
- * the keys that were found. Never throws; missing DB / locked DB / missing table -> {}.
- */
 export async function readItemTableValues(input: {
   dbPath: string;
   keys: ReadonlyArray<string>;
@@ -88,9 +73,7 @@ export async function readItemTableValues(input: {
   } finally {
     try {
       database?.close();
-    } catch {
-      // ignore close failures
-    }
+    } catch {}
   }
   return result;
 }

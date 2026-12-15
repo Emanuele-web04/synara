@@ -9,9 +9,7 @@
 /// The translator requires *some* response object; nil wedges the read.
 id SynaraEmptyTranslatorResponse(void);
 
-// Attribute reads go through objc_msgSend casts rather than declared headers:
-// every one of these classes is private, and a wrong @interface would be a
-// silent ABI mismatch instead of a nil.
+// These classes are private; going through objc_msgSend casts avoids a wrong @interface causing a silent ABI mismatch instead of nil.
 static id SynaraMsgSend0(id target, NSString *selectorName) {
   SEL selector = NSSelectorFromString(selectorName);
   if (![target respondsToSelector:selector]) {
@@ -38,14 +36,11 @@ static BOOL SynaraRectIsFinite(NSRect rect) {
          isfinite(rect.size.height);
 }
 
-// `accessibilityValue` is genuinely `id`; anything not JSON-representable is
-// rendered with -description so the tree never fails to serialize.
 static id SynaraJSONValue(id value) {
   if (value == nil) {
     return NSNull.null;
   }
   if ([value isKindOfClass:NSNumber.class]) {
-    // A NaN or infinite slider value would make the whole tree invalid JSON.
     return isfinite([value doubleValue]) ? value : [value description];
   }
   if ([value isKindOfClass:NSString.class]) {
@@ -62,10 +57,7 @@ static id SynaraJSONValue(id value) {
 - (instancetype)init {
   self = [super init];
   if (self) {
-    // Concurrent, not serial: the translator issues nested accessibility
-    // requests from inside a completion handler, and each one blocks waiting for
-    // its own completion. On a serial queue that nesting deadlocks the moment a
-    // tree needs more than one round-trip.
+    // Use a concurrent queue: the translator issues nested requests inside a completion handler, and a serial queue deadlocks on them.
     _callbackQueue = dispatch_queue_create("dev.synara.device-helper.ax", DISPATCH_QUEUE_CONCURRENT);
     _requestTimeout = 5.0;
   }
@@ -103,7 +95,6 @@ static id SynaraJSONValue(id value) {
 
 - (CGRect)accessibilityTranslationConvertPlatformFrameToSystem:(CGRect)rect
                                                     withToken:(NSString *)token {
-  // Simulator frames are already in the display's coordinate space.
   return rect;
 }
 
@@ -134,8 +125,6 @@ static id SynaraJSONValue(id value) {
 
     dispatch_time_t deadline = dispatch_time(DISPATCH_TIME_NOW, (int64_t)(timeout * NSEC_PER_SEC));
     if (dispatch_group_wait(group, deadline) != 0) {
-      // A wedged accessibility service must not hang the caller: an empty
-      // response ends the read with a partial tree instead of blocking forever.
       return SynaraEmptyTranslatorResponse();
     }
     return response ?: SynaraEmptyTranslatorResponse();
@@ -181,8 +170,6 @@ static id SynaraJSONValue(id value) {
   return @{@"role": role ?: @"Unknown"};
 }
 
-/// Depth-first search for the element holding keyboard focus. Bounded like the
-/// serializer so a pathological tree cannot run away.
 - (nullable id)focusedElementUnder:(id)element depth:(NSInteger)depth {
   if (SynaraBoolAttribute(element, @"isAccessibilityFocused")) {
     return element;
@@ -215,9 +202,7 @@ static id SynaraJSONValue(id value) {
 
   NSString *token = NSUUID.UUID.UUIDString;
   SEL frontmostSelector = NSSelectorFromString(@"frontmostApplicationWithDisplayId:bridgeDelegateToken:");
-  // Resolved on a dedicated thread rather than the caller's queue: the
-  // translator blocks on nested XPC round-trips, and running that on a
-  // dispatch-queue worker thread deadlocks against libdispatch's thread pool.
+  // Resolve on a dedicated thread: the translator blocks on nested XPC round-trips and a dispatch worker deadlocks against libdispatch's pool.
   __block id translation = nil;
   id translator = _translator;
   dispatch_semaphore_t resolved = dispatch_semaphore_create(0);
@@ -228,7 +213,6 @@ static id SynaraJSONValue(id value) {
   }];
   worker.stackSize = 1024 * 1024;
   [worker start];
-  // Bounded: a translator that never answers must not wedge the RPC loop.
   dispatch_semaphore_wait(resolved, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(30 * NSEC_PER_SEC)));
   if (translation == nil) {
     if (error) {
@@ -262,7 +246,6 @@ static id SynaraJSONValue(id value) {
   NSMutableDictionary *node = [NSMutableDictionary new];
 
   NSString *role = SynaraStringAttribute(element, @"accessibilityRole");
-  // Roles come back AX-prefixed ("AXButton"); the contract wants the bare role.
   if ([role hasPrefix:@"AX"] && role.length > 2) {
     node[@"role"] = [role substringFromIndex:2];
   } else if (role != nil) {
@@ -289,9 +272,7 @@ static id SynaraJSONValue(id value) {
   SEL frameSelector = NSSelectorFromString(@"accessibilityFrame");
   if ([element respondsToSelector:frameSelector]) {
     NSRect frame = ((NSRect (*)(id, SEL))objc_msgSend)(element, frameSelector);
-    // Off-screen and lazily laid-out elements (SwiftUI especially) report NaN
-    // or infinite frames. Those are not JSON, and they are not a place to tap
-    // either, so the frame is omitted and the node is marked unframed.
+    // Off-screen and lazily laid-out elements report NaN or infinite frames, which are not JSON, so omit the frame and mark the node unframed.
     if (SynaraRectIsFinite(frame)) {
       node[@"frame"] = @{
         @"x": @(frame.origin.x),
@@ -304,10 +285,7 @@ static id SynaraJSONValue(id value) {
     }
   }
 
-  // UIKit merges a settings row and the control it contains into ONE element
-  // whose frame spans the whole row, so the frame centre of a switch row is
-  // dead space that swallows taps. The activation point is the control's own
-  // hit point, and is the only coordinate that actually toggles it.
+  // UIKit merges a row and its control into one element, so the frame centre is dead space; only the activation point toggles it.
   SEL activationSelector = NSSelectorFromString(@"accessibilityActivationPoint");
   if ([element respondsToSelector:activationSelector]) {
     NSPoint point = ((NSPoint (*)(id, SEL))objc_msgSend)(element, activationSelector);
@@ -317,8 +295,6 @@ static id SynaraJSONValue(id value) {
     }
   }
 
-  // AXCheckBox covers both checkboxes and switches on iOS; the subrole is what
-  // distinguishes them, and an agent needs it to know "0"/"1" means off/on.
   NSString *subrole = SynaraStringAttribute(element, @"accessibilitySubrole");
   if ([subrole hasPrefix:@"AX"] && subrole.length > 2) {
     node[@"subrole"] = [subrole substringFromIndex:2];
@@ -327,8 +303,6 @@ static id SynaraJSONValue(id value) {
   }
 
   node[@"enabled"] = @(SynaraBoolAttribute(element, @"isAccessibilityEnabled"));
-  // Sent only when set, to keep the tree small: a focused field is where typed
-  // text lands, and a selected tab or segment is state an agent must verify.
   if (SynaraBoolAttribute(element, @"isAccessibilityFocused")) {
     node[@"focused"] = @YES;
   }
@@ -341,7 +315,6 @@ static id SynaraJSONValue(id value) {
   }
 
   if (depth >= maxDepth) {
-    // Depth-capped rather than dropped, so a pathological tree still returns.
     node[@"truncated"] = @YES;
     return node;
   }

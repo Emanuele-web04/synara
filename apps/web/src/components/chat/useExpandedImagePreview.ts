@@ -1,8 +1,3 @@
-// FILE: useExpandedImagePreview.ts
-// Purpose: Shared state and keyboard handling for the fullscreen image preview overlay.
-// Layer: Chat and composer UI hook
-// Exports: useExpandedImagePreview
-
 import { useCallback, useEffect, useState } from "react";
 
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";

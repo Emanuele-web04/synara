@@ -153,7 +153,6 @@ describe("LibraryPanel", () => {
     harness.rootEntries = [dirEntry("Reports")];
     const { container } = await renderPanel();
     await expect.element(page.getByText("Reports", { exact: true })).toBeVisible();
-    // Files are renamed on disk before the refresh, so refreshed rows are told apart.
     let name = "Guide";
     harness.api.projectAgent.library.list.mockImplementation(
       async (input: { query?: string; cursor?: number }) => {
@@ -172,7 +171,6 @@ describe("LibraryPanel", () => {
     await expect.element(page.getByText("Guide.txt", { exact: true })).toBeVisible();
 
     name = "Guide v2";
-    // The window regaining focus reloads the listing, which re-runs the search.
     window.dispatchEvent(new Event("focus"));
     await expect.element(page.getByText("Guide v2.md", { exact: true })).toBeVisible();
     await expect.element(page.getByText("Guide v2.txt", { exact: true })).toBeVisible();
@@ -210,7 +208,6 @@ describe("LibraryPanel", () => {
     };
     await renderPanel();
 
-    // Artifacts is seeded expanded; deepen the tree once its children render.
     await expect.element(page.getByRole("button", { name: "deep" })).toBeVisible();
     await page.getByRole("button", { name: "deep" }).click();
     await expect.element(page.getByText("inner.md", { exact: true })).toBeVisible();
@@ -221,8 +218,6 @@ describe("LibraryPanel", () => {
       expect(harness.listCalls.length).toBeGreaterThanOrEqual(callsBeforeFocus + 3),
     );
 
-    // The root plus every already-loaded directory is re-listed — the deep
-    // listing is replaced in place, never cleared first.
     const refreshCalls = harness.listCalls.slice(callsBeforeFocus);
     expect(refreshCalls).toContain(undefined);
     expect(refreshCalls).toContain("Artifacts");
@@ -264,7 +259,6 @@ describe("LibraryPanel", () => {
     await page.getByRole("button", { name: "note.md" }).click();
     const back = page.getByRole("button", { name: "Back to library from note.md" });
     await expect.element(back).toBeVisible();
-    // The file name itself is part of the single back button.
     await expect.element(back).toHaveTextContent("note.md");
 
     await back.click();

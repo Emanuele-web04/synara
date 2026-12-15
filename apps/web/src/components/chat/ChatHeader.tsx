@@ -1,8 +1,4 @@
 import { ChatComputerLabel } from "../hosts/ComputerPicker";
-// FILE: ChatHeader.tsx
-// Purpose: Renders the chat top bar with project actions and panel toggles.
-// Layer: Chat shell header
-// Depends on: project action controls, git actions, and panel toggle callbacks
 
 import {
   type EditorId,
@@ -74,11 +70,6 @@ import type { ProjectAppearance } from "~/lib/projectAppearance";
 import { useTranslation } from "~/i18n";
 import { ProjectSidebarIcon } from "../ProjectSidebarIcon";
 
-/**
- * Width (px) below which collapsible header controls drop their text labels and
- * fold into icon-only buttons. Measured on the header element itself, so it fires
- * for any layout that narrows the chat column (split chat, right dock, small window).
- */
 const HEADER_COMPACT_BREAKPOINT = 700;
 
 interface ChatHeaderProps {
@@ -87,8 +78,6 @@ interface ChatHeaderProps {
   activeThreadEntryPoint: ThreadPrimarySurface;
   activeProvider: ProviderKind;
   activeProjectName: string | undefined;
-  // The project the chat belongs to, shown ahead of the title ("project / chat") when the
-  // row has no tabs. Null for chats outside a project (home chats, groups).
   projectCrumb?: {
     name: string;
     cwd: string;
@@ -99,14 +88,9 @@ interface ChatHeaderProps {
     title: string;
   }>;
   className?: string;
-  // Open-thread tabs rendered in place of the thread title (the rail shell's single chat).
-  // They stay visible on the empty-draft landing so switching threads never loses the row.
   threadTabs?: React.ReactNode;
   hideSidebarControls?: boolean;
   hideHandoffControls?: boolean;
-  // Empty-draft landings hide all thread-scoped chrome (title, Hand off, project
-  // scripts, git/open-in) — the chat hasn't started yet — keeping only the sidebar
-  // cluster plus the Environment and right-panel toggles.
   minimalChrome?: boolean;
   isGitRepo: boolean;
   openInTarget: string | null;
@@ -118,11 +102,7 @@ interface ChatHeaderProps {
   handoffActionLabel: string;
   handoffDisabled: boolean;
   handoffActionTargets: ReadonlyArray<ThreadHandoffTarget>;
-  // Coordinator threads pass false — a hand-off copy would read as a second
-  // coordinator, so the action itself is hidden rather than disabled.
   showHandoffAction?: boolean;
-  // Whether the selected project's actions render in the top bar. Off keeps them reachable
-  // from keybindings and the Environment panel's Actions section.
   showHeaderActions?: boolean;
   gitCwd: string | null;
   diffTotals: RepoDiffTotals;
@@ -134,14 +114,9 @@ interface ChatHeaderProps {
   onToggleRightDock?: () => void;
   surfaceMode?: "single" | "split";
   isSidechat?: boolean;
-  // When provided, the header collapses the
-  // Open-in-editor + git-actions + diff-toggle cluster into one Environment button that
-  // drives the Environment panel; otherwise the legacy cluster is rendered.
   environment?: EnvironmentToggleState | null;
   projectPanel?: SurfacePanelToggleState | null;
   libraryPanel?: SurfacePanelToggleState | null;
-  // Editor-rail chat controls rendered beside the title: a "new chat" button and
-  // a project chat-history menu. Provided only by the editor workspace chat pane.
   editorChatControls?: {
     projectId: ProjectId;
     activeSurface: "chat" | "terminal";
@@ -149,7 +124,6 @@ interface ChatHeaderProps {
     terminalHasRunningActivity: boolean;
     onNewChat: () => void;
     onNewTerminal: () => void;
-    // Resolves once the navigation settles, so a closed tab can wait for it.
     onOpenChat: (threadId: ThreadId) => Promise<unknown>;
     onOpenTerminal: () => void;
     onCloseTerminal: () => void;
@@ -169,8 +143,6 @@ interface ChatHeaderProps {
 
 const EDITOR_CHAT_HISTORY_LIMIT = 30;
 
-// Compact recent-chats picker for the editor rail; selecting a thread keeps the
-// editor view because the caller's navigation preserves the `view` search param.
 function EditorChatHistoryMenu(props: {
   projectId: ProjectId;
   activeThreadId: ThreadId;
@@ -256,8 +228,6 @@ function EditorRailTabs(props: {
 }) {
   const { t } = useTranslation();
 
-  // The rail's chat tabs are this project's slice of the app-wide open threads, so a chat
-  // opened or closed here is opened or closed in the chat header strip too.
   useRecordOpenThreadTab(props.activeSurface === "chat" ? props.activeThreadId : null);
   const chatTabs = useOpenThreadTabs({
     activeThreadId: props.activeThreadId,
@@ -266,9 +236,6 @@ function EditorRailTabs(props: {
   const closeThreadTab = useOpenThreadTabsStore((state) => state.closeThreadTab);
   const readRouteThreadId = useReadRouteThreadId();
   const [enqueueClose] = useState(createOpenThreadTabCloseQueue);
-  // Same click feedback as the chat header strip: the clicked chat tab highlights at once
-  // and its thread opens after that frame. The terminal tab only flips a surface, so it
-  // stays a direct switch.
   const activeTabKey = props.activeSurface === "chat" ? props.activeThreadId : "terminal";
   const {
     shownKey: shownTabKey,
@@ -280,8 +247,7 @@ function EditorRailTabs(props: {
     activate: (key) => props.onOpenChat(key as ThreadId),
   });
   const [terminalTabOpen, setTerminalTabOpen] = useState(props.terminalAvailable);
-  // Timeout-0 keeps the state write asynchronous (no wasted pre-paint render), which also
-  // keeps this component eligible for React Compiler; the reveal is invisible at a tick.
+  // Timeout-0 keeps the state write asynchronous (no pre-paint render), which keeps this component eligible for React Compiler.
   useEffect(() => {
     if (!props.terminalAvailable) {
       return;
@@ -314,8 +280,6 @@ function EditorRailTabs(props: {
   };
   const closeChatTab = (threadId: ThreadId) => {
     cancelChatTabSelection();
-    // Same close flow as the chat header strip: the active chat's tab goes only once the
-    // route has left it, so a guarded navigation keeps it in both places.
     void enqueueClose(() => {
       const openThreadIds = new Set(useOpenThreadTabsStore.getState().threadIds);
       return closeOpenThreadTab({
@@ -324,7 +288,6 @@ function EditorRailTabs(props: {
         activeThreadId: props.activeSurface === "chat" ? readRouteThreadId() : null,
         closeTab: closeThreadTab,
         openTab: props.onOpenChat,
-        // The last chat tab gives way to the terminal tab, which keeps the thread's route.
         replaceLastTab: terminalTabVisible
           ? async () => {
               openTerminalTab();
@@ -376,9 +339,6 @@ function EditorRailTabs(props: {
         />
       </div>
       {shouldShowTabs ? (
-        // Same chip tabs as the right dock's pane strip so every tab row in the
-        // app reads identically. Pushed to the header's right edge (ml-auto) so the
-        // title and new/history controls stay grouped on the left.
         <SurfaceTabStrip className="ml-auto" activeKey={shownTabKey}>
           {chatTabs.map((thread, index) => (
             <SurfaceTabChip
@@ -516,9 +476,6 @@ export function ChatHeader({
   const [compact, setCompact] = useState(false);
   const { additions: diffAdditions, deletions: diffDeletions, hasChanges } = diffTotals;
 
-  // Own the open-favorite editor shortcut here so it survives regardless of which editor UI
-  // is mounted (the legacy Open-in button, the Environment panel's Editor section, or
-  // neither while the panel is closed). The header is always present for a project thread.
   useOpenFavoriteEditorShortcut({
     keybindings,
     availableEditors,
@@ -541,9 +498,6 @@ export function ChatHeader({
     return () => observer.disconnect();
   }, [isSplitPane]);
 
-  // Single-chat surfaces use this as a true right-dock visibility toggle. Hosts
-  // without a multi-pane dock (split/editor surfaces) keep the legacy diff-only
-  // behavior until they gain their own launcher surface.
   const togglesRightDock = onToggleRightDock !== undefined;
   const hasActionControls =
     !minimalChrome && (!hideHandoffControls || activeProjectScripts !== undefined);
@@ -603,8 +557,6 @@ export function ChatHeader({
     </Tooltip>
   ) : null;
 
-  // Beside the tabs, an ancestor that already has its own tab would show twice (once as
-  // "Parent /" and once as the tab), so the inline lineage keeps only the closed ones.
   const openTabThreadIds = useOpenThreadTabsStore((state) => state.threadIds);
   const openTabThreadIdSet = new Set(openTabThreadIds);
   const inlineThreadBreadcrumbs = threadBreadcrumbs.filter(
@@ -630,18 +582,13 @@ export function ChatHeader({
     <div ref={headerRef} className={cn("flex min-w-0 flex-1 items-center gap-2", className)}>
       <div
         className={cn(
-          // Keep the whole leading/header surface draggable when the chat pane
-          // is mounted inside the frameless Electron window. Interactive
-          // descendants are excluded by the shared `.drag-region` rules and
-          // their explicit no-drag controls, while the empty space between
-          // them remains a reliable caption target.
+          // Draggable on the frameless Electron window; interactive descendants are excluded by `.drag-region` and explicit no-drag controls.
           "drag-region flex min-w-0 flex-1 items-center",
           editorChatControls ? "h-full overflow-visible" : "overflow-hidden",
           "gap-2 sm:gap-3",
         )}
       >
         {hideSidebarControls ? null : (
-          // The extra end padding keeps the wider gap the collapsed header had (gap-4).
           <SidebarHeaderNavigationControls
             className="md:pe-1"
             collapsedGapClassName="-me-2 sm:-me-3"
@@ -650,8 +597,6 @@ export function ChatHeader({
         {threadTabs ? (
           <div className="flex min-w-0 flex-1 items-center gap-2">
             {!minimalChrome && inlineThreadBreadcrumbs.length > 0 ? (
-              // Inline lineage for a subagent thread: the tabs own the row, so its
-              // parents sit ahead of them instead of stacked above the title.
               <div className="flex min-w-0 max-w-[30%] shrink-0 items-center gap-1 overflow-hidden text-ui-sm text-[var(--color-text-foreground-tertiary)]">
                 {renderBreadcrumbLinks(inlineThreadBreadcrumbs)}
                 <span className="shrink-0 text-[var(--color-text-foreground-tertiary)]">/</span>
@@ -807,7 +752,6 @@ export function ChatHeader({
                     data-handoff-destination="this-thread"
                     onClick={() => onContinueHandoff(target)}
                   >
-                    {/* opacity-100 opts brand icons out of the option row's 80% icon dim. */}
                     {renderProviderIcon(target.provider, "size-3.5 shrink-0 opacity-100")}
                     <span>{target.label}</span>
                   </MenuItem>
@@ -854,14 +798,8 @@ export function ChatHeader({
           />
         ) : null}
 
-        {/* Environment: one button consolidating Open-in-editor and most git actions into
-            the Environment panel. Pull still appears in this action cluster when the
-            branch is behind. The right-side panel control stays beside it, acting as the
-            multi-pane dock toggle on single chats and the legacy diff toggle in split hosts.
-            Falls back to the legacy controls when no environment is resolved. */}
         {environment ? (
           <>
-            {/* Actions on the left, panel toggles on the right. */}
             {hasActionControls ? <ChatHeaderGroupDivider /> : null}
             <EnvironmentToggle environment={environment} />
             {projectPanel ? (
@@ -884,8 +822,6 @@ export function ChatHeader({
           </>
         ) : (
           <>
-            {/* Open in editor: dedicated split-button with an editor switcher; the project
-                action control sits beside it as its own project command surface. */}
             {!minimalChrome && activeProjectName ? (
               <OpenInPicker
                 keybindings={keybindings}

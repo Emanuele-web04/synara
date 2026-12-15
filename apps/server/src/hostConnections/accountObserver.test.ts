@@ -43,7 +43,6 @@ describe("observeControllerAccount", () => {
         refreshToken: "fixture-refresh",
       }),
     );
-    // A watcher can lose an event without failing or closing.
     const fakeWatcher = Object.assign(new EventEmitter(), {
       close: vi.fn(),
     }) as unknown as fs.FSWatcher & EventEmitter;

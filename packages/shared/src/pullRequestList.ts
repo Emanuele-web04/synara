@@ -9,15 +9,12 @@ type ProjectAwarePullRequestEntry = Pick<
   readonly projectContexts?: ReadonlyArray<PullRequestProjectContext> | undefined;
 };
 
-/** Remote identity for a pull request. A PR belongs to a GitHub repository, not to each local
- * project or worktree that happens to have that repository checked out. */
 export function pullRequestListRepositoryIdentity(
   entry: Pick<PullRequestListEntry, "repository" | "number">,
 ): string {
   return `${entry.repository.trim().toLowerCase()}#${entry.number}`;
 }
 
-/** Project associations for a repository-level row, with a legacy fallback for older payloads. */
 export function pullRequestListProjectContexts(
   entry: ProjectAwarePullRequestEntry,
 ): PullRequestProjectContext[] {
@@ -80,8 +77,6 @@ function preferredProjectContext(
     : undefined;
   if (explicitlyPreferred) return explicitlyPreferred;
 
-  // A worktree project named after the PR branch is the natural place to open it. Issues have no
-  // head branch and fall back to the first project in title order.
   const normalizedHeadBranch = entry.headBranch?.trim().toLowerCase();
   return (
     (normalizedHeadBranch
@@ -97,9 +92,6 @@ type CoalescibleListEntry = ProjectAwarePullRequestEntry & {
   readonly viewerReviewRequested?: boolean;
 };
 
-/** Collapse project/worktree fan-out into one visible row per GitHub PR or issue while retaining
- * every local project association. The chosen top-level project is only the context used to open
- * the detail panel; remote identity and aggregate pin state remain repository-level. */
 export function coalescePullRequestListEntries<T extends CoalescibleListEntry>(
   entries: readonly T[],
   options: { readonly preferredProjectId?: ProjectId | undefined } = {},
@@ -129,7 +121,6 @@ export function coalescePullRequestListEntries<T extends CoalescibleListEntry>(
   });
 }
 
-/** Update one project-owned pin inside an aggregate row without changing its selected context. */
 export function updatePullRequestListEntryProjectPin<T extends ProjectAwarePullRequestEntry>(
   entry: T,
   projectId: ProjectId,

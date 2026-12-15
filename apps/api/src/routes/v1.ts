@@ -133,109 +133,40 @@ import packageJson from "../../package.json" with { type: "json" };
 
 const API_VERSION: string = packageJson.version;
 
-/** Authorize-URL requests (SSO starts) allowed per client per minute. */
 export const AUTHORIZE_RATE_LIMIT_PER_MINUTE = 10;
 
-/**
- * Code-redemption attempts allowed per client per minute. Deliberately far
- * below the authorize limit: building an authorize URL is a harmless
- * request, while these carry credentials and are the endpoints worth
- * guessing against. Low enough to make online guessing pointless, high
- * enough to survive a user mistyping a code a few times.
- */
 export const OTP_AUTHENTICATE_RATE_LIMIT_PER_MINUTE = 5;
 
-/**
- * Code-sending requests allowed per client per minute. Deliberately the
- * tightest: every request makes the identity provider send somebody an
- * email, and one user legitimately needs at most one retry a minute — the
- * UI enforces a 60s countdown of its own.
- */
 export const OTP_SEND_RATE_LIMIT_PER_MINUTE = 2;
 
-/**
- * Email sends allowed per recipient address per hour, across all sender IPs.
- * The per-IP budgets bound a single caller; this bounds the *target*: even a
- * caller who defeats IP keying (a botnet, or a header trick against a
- * misconfigured proxy) cannot flood one mailbox past this. Generous enough
- * that a real user retrying across devices never hits it.
- */
 export const PER_EMAIL_SEND_RATE_LIMIT_PER_HOUR = 10;
 
-/**
- * Refresh grants allowed per client per minute. Stricter than polling — a
- * healthy client refreshes once per token lifetime (~5 min), so even a burst
- * of parallel CLI commands stays far under this — but above the redemption
- * budgets, because a refresh storm from one machine is a bug to absorb, not
- * an attack to starve.
- */
 export const REFRESH_RATE_LIMIT_PER_MINUTE = 10;
 
-/**
- * Usage pushes allowed per client per minute. Pushes are event-driven with a
- * client-side debounce, so a healthy machine sends a few per minute even
- * under heavy parallel work; the budget only needs to stop pathological
- * hammering — the route is authenticated, so this is belt-and-braces.
- */
 export const USAGE_PUSH_RATE_LIMIT_PER_MINUTE = 30;
 
-/**
- * Public profile reads allowed per client per minute. Unauthenticated and
- * cheap (indexed aggregates), but unauthenticated is exactly what needs a
- * budget; generous enough for a page render plus retries.
- */
 export const PUBLIC_PROFILE_RATE_LIMIT_PER_MINUTE = 60;
 export const LINK_DEVICE_RATE_LIMIT_PER_MINUTE = 10;
 export const LINK_APPROVE_RATE_LIMIT_PER_MINUTE = 10;
 export const GRANT_RATE_LIMIT_PER_MINUTE = 60;
 export const DEVICE_MUTATION_RATE_LIMIT_PER_MINUTE = 10;
-/**
- * Ceiling on revoked thumbprints carried in an authorization snapshot. The
- * list is a recovery aid for missed push events, not the primary channel, so
- * a bound keeps a burst of revocations from bloating every host's poll.
- */
+/** A recovery aid for missed push events, not the primary channel; the bound keeps revocation bursts from bloating every host's poll. */
 const REVOKED_DEVICE_SNAPSHOT_LIMIT = 100;
 
-/**
- * Host Secret writes and pairing-wrap uploads allowed per user per minute.
- * Config edits are rare and single-user by design (ADR 0004), and a pairing
- * involves one wrap; the budget only bounds a client stuck in a
- * write-conflict-retry loop, where each attempt costs a history insert and a
- * trim. The routes are authenticated and owner-only, so this is
- * belt-and-braces rather than a defence.
- */
 export const HOST_SECRET_WRITE_RATE_LIMIT_PER_MINUTE = 30;
 
-/**
- * Byte cap on an uploaded avatar. Avatars render at most ~128px in every
- * surface Synara has, and a well-encoded 512×512 WebP — already 4× the
- * largest display size — lands well under 100KB; 300KB is triple that
- * headroom while keeping the write amplification of a hostile client's
- * repeated uploads bounded.
- */
+/** Avatars render at most ~128px and a 512x512 WebP is well under 100KB; 300KB keeps a hostile client's repeated uploads bounded. */
 export const AVATAR_MAX_BYTES = 300 * 1024;
 
-/** The image types an avatar upload may carry, mapped to the stored extension. */
 const AVATAR_CONTENT_TYPES: Record<string, string> = {
   "image/webp": "webp",
   "image/jpeg": "jpg",
   "image/png": "png",
 };
 
-/**
- * How long a replaced avatar object outlives its replacement. The profiles
- * app caches public-profile responses — old avatarUrl included — for 15s, so
- * an immediate delete breaks images and social cards rendered from that
- * cache; 60s is comfortably past the window.
- */
+/** The profiles app caches public-profile responses (old avatarUrl included) for 15s, so an immediate delete breaks images; 60s is past that. */
 export const AVATAR_DELETE_DELAY_MS = 60_000;
 
-/**
- * Constant-time comparison for the profile-proxy secret. A length mismatch
- * returns early — the length is not the confidential part — and equal
- * lengths go through `timingSafeEqual` so the comparison cannot leak how
- * many leading bytes matched.
- */
 function secretHeaderMatches(expected: string, presented: string | undefined): boolean {
   if (!presented) return false;
   const expectedBytes = Buffer.from(expected);
@@ -278,20 +209,17 @@ async function readRequestBody<T>(
   }
 }
 
-/** Return a complete accent pair, or no published theme. */
 function profileThemeAccent(row: ProfileRow): AccountProfile["themeAccent"] {
   return row.themeAccentLight !== null && row.themeAccentDark !== null
     ? { light: row.themeAccentLight, dark: row.themeAccentDark }
     : null;
 }
 
-/** Valid usernames only, or null when none: what the column stores and every read returns. */
 function storedSocialLinks(value: unknown): SocialLinks | null {
   const links = sanitizeSocialLinks(value);
   return Object.keys(links).length > 0 ? links : null;
 }
 
-/** Normalize pasted profile URLs before the username-only wire contract validates them. */
 function normalizeProfileSocialLinks(json: unknown): unknown {
   if (typeof json !== "object" || json === null || !("socialLinks" in json)) return json;
   const value = json.socialLinks;
@@ -307,12 +235,6 @@ function normalizeProfileSocialLinks(json: unknown): unknown {
   return { ...json, socialLinks: links };
 }
 
-/**
- * Widens a stored row to the contract. The two branded strings are asserted
- * rather than re-validated: the route validates on the way in, so a row that
- * failed the check here would be a schema drift no read path can repair, and
- * refusing to serve someone their own profile is the worse answer.
- */
 function toAccountProfile(row: ProfileRow, avatarUrl: string | null): AccountProfile {
   return {
     handle: row.handle as AccountProfileHandle,
@@ -327,12 +249,7 @@ function toAccountProfile(row: ProfileRow, avatarUrl: string | null): AccountPro
   };
 }
 
-/**
- * Whether a path parameter can be a uuid at all. Postgres raises on a
- * malformed uuid comparison, which surfaces as a 500 — so routes that look a
- * row up by id check first and answer their own not-found instead, keeping a
- * typo'd id indistinguishable from an id that simply is not the caller's.
- */
+/** Postgres raises on a malformed uuid comparison (a 500), so routes check first and answer their own not-found. */
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function isUuid(value: string): boolean {
@@ -356,20 +273,11 @@ function toOrganizationSummary(organization: OrganizationRef): OrganizationSumma
   return { id: organization.orgId, name: organization.orgName };
 }
 
-/** The response body every successful authentication grant answers with. */
-/** One rate-limit key per mailbox: case-folded, trimmed. */
 function emailRateKey(email: string): string {
   return `email:${email.trim().toLowerCase()}`;
 }
 
-/**
- * Whether `redirectUri` is an http loopback URL — the only redirect shape
- * the PKCE authorize route accepts. The authorize URL embeds whatever the
- * caller sends, so without this the route would happily build a provider
- * sign-in link that delivers a real user's authorization code to an
- * attacker-chosen origin. Loopback (any port, any path) is exactly what the
- * desktop flow needs and nothing more.
- */
+/** Loopback only: otherwise the authorize URL could deliver a user's authorization code to an attacker-chosen origin. */
 export function isLoopbackRedirectUri(redirectUri: string): boolean {
   let url: URL;
   try {
@@ -406,7 +314,6 @@ export function createV1Routes(deps: {
   remoteTestUserIds?: readonly string[];
   remoteBetaAccessEnabled?: boolean;
   remoteBillingEnforced?: boolean;
-  /** Paid public profiles: only Alto subscribers can publish or be viewed. */
   profileBillingEnforced?: boolean;
   verifier: AccountIdentityVerifier;
   grants: EnvironmentGrantIssuer;
@@ -414,41 +321,12 @@ export function createV1Routes(deps: {
   hostKeys: HostKeyRegistry;
   devices: DeviceRegistry;
   hostGrants: HostGrantIssuer;
-  /**
-   * Opaque storage for E2E-encrypted Host Secrets and pairing wraps. Injected
-   * like the other adapters; the routes below never look inside what it
-   * holds, which is the point of the workstream (ADR 0004).
-   */
   hostSecrets: HostSecretStore;
-  /** Browser/app approval surface, distinct from the API JWT issuer. */
   accountBaseUrl: string;
   db: NodePgDatabase<typeof schema>;
-  /**
-   * Object storage for uploaded avatars, injected like the identity adapters
-   * so tests can pass a fake. Undefined when the deployment has no
-   * S3-compatible storage configured — the avatar upload routes answer 503
-   * and every other route is unaffected.
-   */
   avatarStorage?: AvatarStorage;
-  /**
-   * How many proxies in front of this service append to `x-forwarded-for`;
-   * see clientIp.ts. Defaults to 0 (no proxy — trust only the socket);
-   * proxied deployments set TRUSTED_PROXY_HOPS explicitly.
-   */
   trustedProxyHops?: number;
-  /**
-   * Shared secret authenticating the profiles SSR deployment, from
-   * PROFILE_PROXY_SECRET. When set, a public-profile read carrying a
-   * matching `x-synara-proxy-secret` header has its rate limit keyed on the
-   * viewer IP it forwards. Undefined disables the channel entirely.
-   */
   profileProxySecret?: string;
-  /**
-   * Test seam over `setTimeout` for the deferred avatar-object deletes;
-   * production uses the real timer (unref'd, so it never holds the process
-   * open). The task returns its completion so a test scheduler can await the
-   * delete instead of guessing how long the DB round trip takes.
-   */
   scheduleDeferred?: (task: () => Promise<void>, delayMs: number) => void;
 }): Hono {
   const {
@@ -480,11 +358,6 @@ export function createV1Routes(deps: {
       setTimeout(() => void task(), delayMs).unref?.();
     });
   const v1 = new Hono();
-  /**
-   * A fresh Alto check for a signed-in action: 403 without a subscription, 503
-   * when Polar cannot be verified. An outage only refuses the action; it never
-   * changes ownership or anything stored.
-   */
   async function requireFreshAltoAccess(
     c: Context,
     userId: string,
@@ -493,9 +366,7 @@ export function createV1Routes(deps: {
     let status: Awaited<ReturnType<BillingService["access"]>> | undefined;
     try {
       status = await deps.billing?.access(userId);
-    } catch {
-      // Fall through: a missing status is refused as unavailable below.
-    }
+    } catch {}
     const decision = decideRemoteBillingAccess({ enforcementEnabled: true, status });
     if (decision.allowed) return null;
     return decision.reason === "subscription_required"
@@ -503,7 +374,6 @@ export function createV1Routes(deps: {
       : errorResponse(c, 503, "billing_unavailable", messages.unavailable);
   }
 
-  // Enrollment is separate from authentication, host ownership and pairing consent.
   async function requireRemoteAccess(c: Context, userId: string): Promise<Response | null> {
     if (deps.remoteBillingEnforced === true) {
       return requireFreshAltoAccess(c, userId, {
@@ -521,16 +391,12 @@ export function createV1Routes(deps: {
     );
   }
 
-  // Paid public profiles. Viewing reads only the stored entitlement, so anonymous
-  // page traffic can never drive Polar round trips; publishing is a signed-in
-  // action and gets the same fresh check as remote admission.
   async function profileOwnerEntitled(userId: string): Promise<boolean> {
     if (deps.profileBillingEnforced !== true) return true;
     try {
       const stored = (await deps.billing?.storedAccess(userId)) ?? null;
       return isProfileBillingEntitled({ enforcementEnabled: true, stored });
     } catch {
-      // An unreadable ledger hides the page rather than showing it unpaid.
       return false;
     }
   }
@@ -544,14 +410,8 @@ export function createV1Routes(deps: {
   }
 
   /**
-   * Deletes a replaced avatar object AFTER the profiles app's response cache
-   * has expired: pages rendered from that cache still reference the old URL
-   * for up to 15s, and an immediate delete breaks their images and social
-   * cards. Fire-and-forget by design — a process restart during the window
-   * leaks one orphaned object, harmless under content-hashed capability keys
-   * and preferable to a broken render. At fire time the row's CURRENT key is
-   * re-read: keys are content-hashed, so re-uploading the same image within
-   * the window makes the "old" key current again and it must survive.
+   * Delete after the profiles app's 15s response cache expires; fire-and-forget (a restart leaks one object).
+   * At fire time re-read the current key: keys are content-hashed, so a re-upload makes the old key current again.
    */
   function scheduleAvatarObjectDelete(userId: string, key: string): void {
     const storage = avatarStorage;
@@ -571,14 +431,8 @@ export function createV1Routes(deps: {
     }, AVATAR_DELETE_DELAY_MS);
   }
 
-  /** The rate-limiting caller identity for this deployment's proxy shape. */
   const callerIp = (c: Context): string => clientIp(c, trustedProxyHops);
 
-  /**
-   * Sanitized caller facts forwarded to the identity provider on the grant
-   * calls, so upstream risk controls see the actual caller rather than this
-   * proxy. Advisory: absent or unusable values are simply omitted.
-   */
   const authContext = (c: Context) => {
     const ipAddress = sanitizeForwardableIp(callerIp(c));
     const userAgent = sanitizeForwardableUserAgent(c.req.header("user-agent"));
@@ -588,23 +442,16 @@ export function createV1Routes(deps: {
     };
   };
 
-  // Per router instance, not module-global: two routers in one process (tests,
-  // or a future multi-tenant mount) must not share a budget.
   const authorizeRateLimiter = createRateLimiter({
     limit: AUTHORIZE_RATE_LIMIT_PER_MINUTE,
     windowMs: 60_000,
   });
 
-  // Separate budget from the authorize route, so exhausting one cannot lock
-  // a user out of the other.
   const otpAuthenticateRateLimiter = createRateLimiter({
     limit: OTP_AUTHENTICATE_RATE_LIMIT_PER_MINUTE,
     windowMs: 60_000,
   });
 
-  // Its own budget: sends trigger outbound email, and exhausting the
-  // redemption budget must not stop a user from asking for a fresh code (or
-  // vice versa).
   const otpSendRateLimiter = createRateLimiter({
     limit: OTP_SEND_RATE_LIMIT_PER_MINUTE,
     windowMs: 60_000,
@@ -637,10 +484,7 @@ export function createV1Routes(deps: {
     limit: GRANT_RATE_LIMIT_PER_MINUTE,
     windowMs: 60_000,
   });
-  // Device churn is the write amplifier on the shared revocation feed: each
-  // revoke fans out to many hosts. Real devices register once and are revoked
-  // rarely, so a tight per-user budget costs nothing and stops one org member
-  // from saturating the feed every other member depends on.
+  // Each revoke fans out to many hosts; a tight per-user budget stops one org member saturating the shared revocation feed.
   const deviceMutationRateLimiter = createRateLimiter({
     limit: DEVICE_MUTATION_RATE_LIMIT_PER_MINUTE,
     windowMs: 60_000,
@@ -650,22 +494,11 @@ export function createV1Routes(deps: {
     windowMs: 60_000,
   });
 
-  // The per-recipient budget behind the email-sending route, keyed by
-  // normalized address. Bounds the *target*: even a caller who defeats IP
-  // keying cannot flood one mailbox past this. BOTH the per-IP budget and
-  // this must pass.
   const perEmailSendRateLimiter = createRateLimiter({
     limit: PER_EMAIL_SEND_RATE_LIMIT_PER_HOUR,
     windowMs: 60 * 60_000,
   });
 
-  /**
-   * Resolves the caller from an access token. Verification is stateless
-   * (JWKS signature + expiry), followed by our durable tombstones — the
-   * revoked account session and the account-erasure fence, read together in
-   * one database round trip. Provider revocation independently prevents
-   * subsequent token refresh.
-   */
   async function verifyDeviceSession(
     token: string,
   ): Promise<{ userId: string; sessionId: string; orgId?: string } | null> {
@@ -676,8 +509,7 @@ export function createV1Routes(deps: {
       if (error instanceof IdentityProviderError) throw error;
       return null;
     }
-    // A database outage must fail closed as a server failure, without telling
-    // clients to discard a valid sign-in session.
+    // A database outage must fail closed as a server failure, without telling clients to discard a valid sign-in session.
     return (await accountDeletion.isSessionFenced(verified.userId, verified.sessionId))
       ? null
       : verified;
@@ -689,21 +521,11 @@ export function createV1Routes(deps: {
     return token ? verifyDeviceSession(token) : null;
   }
 
-  // Late-bound so a test spying on `verifier.getUser` still sees every lookup.
   const userLookup: UserCacheDeps = { getUser: (userId) => verifier.getUser(userId) };
 
-  /**
-   * The provider user `requireOrgSession` read, kept for the rest of the same
-   * request. Request-scoped on purpose rather than a field on `OrgSession`:
-   * routes spread the session into service calls, and the email must not ride
-   * along into them.
-   */
+  /** Request-scoped rather than a field on OrgSession: routes spread the session into service calls and the email must not ride along. */
   const requestUsers = new WeakMap<Context, { userId: string; user: IdentityUser }>();
 
-  /**
-   * An authenticated caller acting inside an organization. Host routes use
-   * both values: `userId` for ownership and `orgId` for discoverable sharing.
-   */
   type OrgSession = {
     userId: string;
     orgId: string;
@@ -723,33 +545,6 @@ export function createV1Routes(deps: {
     return c.json(body, 403);
   }
 
-  /**
-   * The authorization gate for every device-token route: turns a verified
-   * token into the organization it may act inside, or the 403 that tells the
-   * client how to obtain one.
-   *
-   * A device-grant token has no organization claim at all — the provider only
-   * mints one when the client authenticates *into* an organization — so the
-   * first call after `synara auth` always lands here, provisions the user's
-   * personal workspace if they have none, and answers 403 with the list to
-   * pick from. The client re-runs the refresh grant with `organization_id`
-   * and retries. A token naming an organization the caller has since left
-   * takes the same path — on reads within the membership cache's ≤60s TTL,
-   * and immediately on mutating routes, which resolve membership live.
-   *
-   * Returns the session, or a Response that the caller must return as-is.
-   *
-   * Freshness: plain reads (`/me`, host listing, usage, member count) accept
-   * the per-process caches for both the provider user and the membership — a
-   * revoked member, or an account deleted at the provider, can retain READ
-   * access for up to the cache TTL (≤60s), the documented read-path SLA.
-   * PRIVILEGED/MUTATING routes (host register, owner host delete, profile and
-   * organization writes, account deletion) pass `{ freshMembership: true }`,
-   * which reads the user AND the membership live, so revocation and deletion
-   * take effect immediately on anything that changes state. Either way the
-   * user read here is remembered for the rest of this request, so
-   * `loadSessionUser` does not ask the provider a second time.
-   */
   async function requireOrgSession(
     c: Context,
     options?: { freshMembership?: boolean },
@@ -761,10 +556,6 @@ export function createV1Routes(deps: {
     let scope: Awaited<ReturnType<EnvironmentGrantIssuer["resolveEnvironmentScope"]>>;
     try {
       if (options?.freshMembership === true) {
-        // Both reads are live and independent; only provisioning a first
-        // workspace needs the email, and it waits for the user read. The
-        // user read keeps precedence: its failure answers even if the
-        // membership read also failed.
         const userRead = getCachedUser(userLookup, session.userId, { fresh: true });
         const scopeRead = grants.resolveEnvironmentScope(
           session,
@@ -805,7 +596,6 @@ export function createV1Routes(deps: {
     };
   }
 
-  /** Per-user session gate for account entities that are not org-scoped. */
   async function requireUserSession(
     c: Context,
   ): Promise<{ userId: string; sessionId: string } | Response> {
@@ -831,8 +621,7 @@ export function createV1Routes(deps: {
     const [host] = await db.select().from(hostRows).where(eq(hostRows.id, hostId)).limit(1);
     if (!host) return errorResponse(c, 404, "host_not_found", "Host not found");
     if (host.ownerUserId !== session.userId) {
-      // A host the caller cannot see must be indistinguishable from a missing
-      // one; only visible-but-not-owned hosts get the honest 403.
+      // A host the caller cannot see must look missing; only visible-but-not-owned hosts get the honest 403.
       const visible = host.ownerOrgId === session.orgId && host.discoverable;
       if (!visible) return errorResponse(c, 404, "host_not_found", "Host not found");
       return errorResponse(c, 403, "not_host_owner", "Only the host owner may do that");
@@ -840,24 +629,28 @@ export function createV1Routes(deps: {
     return { session, host };
   }
 
-  /** The caller's profile row, or null when they have not onboarded. */
   async function readProfileRow(userId: string): Promise<ProfileRow | null> {
     const [row] = await db.select().from(profiles).where(eq(profiles.userId, userId)).limit(1);
     return row ?? null;
   }
 
-  /**
-   * The one avatar resolution both the owner's `/me` and the public profile
-   * use, so the two reads can never disagree about whose face is on a
-   * profile. `ssoUrl` is whatever sso-sourced URL the caller has — the live
-   * identity-provider value on `/me`, the cached `avatar_sso_url` column on
-   * the public route, which must stay provider-free.
-   */
+  /** Lock the profile row: from an unlocked snapshot two racing writes schedule the same old key and orphan the other object. */
+  async function lockProfileAvatar(
+    tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
+    userId: string,
+  ) {
+    const [locked] = await tx
+      .select({ avatarSource: profiles.avatarSource, avatarKey: profiles.avatarKey })
+      .from(profiles)
+      .where(eq(profiles.userId, userId))
+      .limit(1)
+      .for("update");
+    return locked;
+  }
+
   function resolvedAvatarUrl(row: ProfileRow, ssoUrl: string | null | undefined): string | null {
     switch (row.avatarSource) {
       case "uploaded":
-        // A missing key or unconfigured storage cannot serve an image; null
-        // (placeholder rendering) beats a URL that 404s.
         return row.avatarKey && avatarStorage ? avatarStorage.publicUrl(row.avatarKey) : null;
       case "sso":
         return ssoUrl ?? null;
@@ -866,24 +659,11 @@ export function createV1Routes(deps: {
     }
   }
 
-  /**
-   * The `/me` body. Built in one place because several routes answer with it
-   * — `/me`, the profile and avatar writes, and the workspace rename — and a
-   * client that saw a different shape from any of them would have to
-   * special-case it.
-   *
-   * Also where the identity provider's avatar URL is cached write-behind
-   * into `avatar_sso_url`: `/me` is the only read that sees both the profile
-   * row and the live provider user, and the public route serves sso avatars
-   * from that cache precisely so it never has to call the provider itself.
-   */
   async function accountMe(
     user: IdentityUser,
     organization: OrganizationSummary,
   ): Promise<AccountMe> {
     const row = await readProfileRow(user.id);
-    // Imported/email-only identities may not have their SSO picture yet.
-    // Absence is not an avatar deletion; the explicit placeholder choice hides it.
     const ssoAvatarUrl = user.avatarUrl ?? row?.avatarSsoUrl ?? undefined;
     if (
       row &&
@@ -891,8 +671,6 @@ export function createV1Routes(deps: {
       user.avatarUrl &&
       row.avatarSsoUrl !== user.avatarUrl
     ) {
-      // Cheap and best-effort by design: the response already carries the
-      // live URL, so a failed cache write only delays the public route.
       await db
         .update(profiles)
         .set({ avatarSsoUrl: user.avatarUrl })
@@ -912,32 +690,16 @@ export function createV1Routes(deps: {
     };
   }
 
-  /**
-   * The user behind a session, mapping the two failures that matter: a deleted
-   * account is the caller's authentication problem, anything else is ours.
-   * Returns the user, or the Response to return as-is.
-   *
-   * Reuses the user `requireOrgSession` already read for this request, at the
-   * freshness that route chose. Without one (routes gated by
-   * `requireUserSession`) it is a live provider read.
-   */
   async function loadSessionUser(c: Context, userId: string): Promise<IdentityUser | Response> {
     const known = requestUsers.get(c);
     if (known?.userId === userId) return known.user;
     try {
       return await getCachedUser(userLookup, userId, { fresh: true });
     } catch (error) {
-      // The token verified, so the caller held a valid session — but the
-      // provider will not describe the user. A 404 means the account was
-      // deleted while the token was still live, which is an authentication
-      // failure from the client's point of view; anything else is an upstream
-      // fault and must not be reported as the caller's error.
       if (error instanceof IdentityProviderError && error.status === 404) {
         return errorResponse(c, 401, "unauthorized", "This account no longer exists");
       }
-      // Logged because the response deliberately says nothing: a rejected API
-      // key, a provider outage, and a mapping bug are one opaque 502 to the
-      // caller and would otherwise be indistinguishable in production too.
+      // Logged because the response says nothing: a rejected API key, an outage and a mapping bug are one opaque 502.
       console.error("[api] user lookup failed:", error);
       return errorResponse(c, 502, "internal_error", "Identity provider is unavailable");
     }
@@ -1025,7 +787,6 @@ export function createV1Routes(deps: {
       return deps.billing.portal(userId);
     }),
   );
-  // The only unauthenticated billing route authenticates Polar's raw payload signature.
   v1.post("/billing/webhook", async (c) => {
     if (!deps.billing) return errorResponse(c, 503, "internal_error", "Billing is not configured");
     try {
@@ -1064,8 +825,6 @@ export function createV1Routes(deps: {
     }
   });
 
-  // The target is derived solely from the verified session. Erasure is
-  // acknowledged only after durable intent; retries survive service restarts.
   v1.delete("/me", async (c) => {
     const session = await requireOrgSession(c, { freshMembership: true });
     if (session instanceof Response) return session;
@@ -1079,14 +838,11 @@ export function createV1Routes(deps: {
     if (!accountDeletion.supported)
       return errorResponse(c, 503, "internal_error", "Account deletion is not configured");
     await accountDeletion.request(session.userId);
-    // The durable deletion fence already refuses this account; this only keeps
-    // the process from describing a user it has just asked to erase.
     invalidateUserCache(session.userId);
     c.header("Cache-Control", "private, no-store");
     return c.json({ status: "pending" }, 202);
   });
 
-  // Private account history has no relationship to public profile publication.
   v1.use("/inbox/recaps", async (c, next) => {
     c.header("Cache-Control", "private, no-store");
     await next();
@@ -1107,12 +863,10 @@ export function createV1Routes(deps: {
     try {
       parsed = Schema.decodeUnknownSync(SaveInboxRecapRequest)(await c.req.json());
     } catch {
-      // Schema issues can include project titles. Keep private payloads out of errors.
       return errorResponse(c, 400, "validation_failed", "Invalid saved recap");
     }
     const stored = await db.transaction(async (tx) => {
-      // Lock the source while saving so a concurrent removal or visibility
-      // change cannot race the authorization check. Historical rows have no FK.
+      // Lock the source while saving so a concurrent removal or visibility change cannot race the check. Historical rows have no FK.
       const [host] = await tx
         .select({ id: hostRows.id, name: hostRows.name })
         .from(hostRows)
@@ -1153,11 +907,8 @@ export function createV1Routes(deps: {
             savedAt: new Date(),
             deletedAt: null,
           },
-          // A manual Save may restore a deleted day; automatic retries never do.
           ...(automatic ? { setWhere: isNull(inboxRecaps.deletedAt) } : {}),
         });
-      // Sync acknowledges both a saved snapshot and a skipped tombstone with
-      // 204. Only an explicit Save needs the private payload back from Postgres.
       if (automatic) {
         await upsert;
         return null;
@@ -1275,10 +1026,7 @@ export function createV1Routes(deps: {
     return c.body(null, 204);
   });
 
-  // Renames compare the previous handle under the upsert lock. The unique
-  // index owns availability; old clients cannot silently undo a rename.
   v1.put("/profile", async (c) => {
-    // Mutating and user-visible: membership resolved live, never off the cache.
     const session = await requireOrgSession(c, { freshMembership: true });
     if (session instanceof Response) return session;
 
@@ -1313,15 +1061,11 @@ export function createV1Routes(deps: {
       );
     }
 
-    // Going public is the paid step. Private saves (onboarding's handle setup)
-    // and edits to an already-public profile stay free; a lapsed owner's page
-    // is hidden at read time by GET /profiles/:handle instead.
     if (parsed.public === true && existing?.public !== true) {
       const denied = await requireProfilePublishAccess(c, session.userId);
       if (denied) return denied;
     }
 
-    // Omission preserves the stored pair; explicit null clears both columns.
     const themeAccentColumns =
       parsed.themeAccent !== undefined
         ? {
@@ -1331,7 +1075,6 @@ export function createV1Routes(deps: {
         : {};
     const accentColumns =
       parsed.accentColor !== undefined ? { accentColor: parsed.accentColor } : {};
-    // An object replaces the entire set; empty or null clears the column.
     const socialLinksColumns =
       parsed.socialLinks !== undefined
         ? { socialLinks: storedSocialLinks(parsed.socialLinks) }
@@ -1344,22 +1087,9 @@ export function createV1Routes(deps: {
           ? Math.max(-720, Math.min(840, parsed.utcOffsetMinutes))
           : undefined;
 
-      // The upsert runs in a transaction behind a SELECT ... FOR UPDATE so
-      // the avatar key it displaces is read under the row lock: a snapshot
-      // read (like `existing` above) can race a concurrent avatar write and
-      // schedule cleanup of a key that write already displaced — orphaning
-      // the key THIS write displaced forever.
       displacedAvatarKey = await db.transaction(async (tx) => {
-        const [locked] = await tx
-          .select({ avatarSource: profiles.avatarSource, avatarKey: profiles.avatarKey })
-          .from(profiles)
-          .where(eq(profiles.userId, session.userId))
-          .limit(1)
-          .for("update");
+        const locked = await lockProfileAvatar(tx, session.userId);
 
-        // When switching from "uploaded" to "sso" or "placeholder", clean up
-        // the old avatarKey and delete the stored object — same as DELETE
-        // /profile/avatar.
         const shouldClearAvatar =
           parsed.avatarSource !== undefined &&
           locked !== undefined &&
@@ -1376,12 +1106,8 @@ export function createV1Routes(deps: {
             ...themeAccentColumns,
             ...accentColumns,
             ...socialLinksColumns,
-            // Absent means "leave visibility alone" on update and "private" on
-            // first write — the safe default either way.
             ...(parsed.public !== undefined ? { public: parsed.public } : {}),
             ...(clampedOffset !== undefined ? { utcOffsetMinutes: clampedOffset } : {}),
-            // Only 'sso'/'placeholder' can arrive here (the contract excludes
-            // 'uploaded'); the upload route is the sole writer of that state.
             ...(parsed.avatarSource !== undefined ? { avatarSource: parsed.avatarSource } : {}),
           })
           .onConflictDoUpdate({
@@ -1396,12 +1122,10 @@ export function createV1Routes(deps: {
               ...(parsed.public !== undefined ? { public: parsed.public } : {}),
               ...(clampedOffset !== undefined ? { utcOffsetMinutes: clampedOffset } : {}),
               ...(parsed.avatarSource !== undefined ? { avatarSource: parsed.avatarSource } : {}),
-              // Clear avatarKey when switching away from "uploaded".
               ...(shouldClearAvatar ? { avatarKey: null } : {}),
               updatedAt: new Date(),
             },
-            // Guard both stale renames and racing first-time inserts: a
-            // rejected write must not change name, visibility or avatar.
+            // Guards stale renames and racing first-time inserts: a rejected write must not change name, visibility or avatar.
             setWhere: sql`${profiles.handle} = ${parsed.previousHandle ?? parsed.handle}`,
           })
           .returning({ userId: profiles.userId });
@@ -1410,16 +1134,13 @@ export function createV1Routes(deps: {
         return profileWritten && shouldClearAvatar ? locked.avatarKey : null;
       });
     } catch (error) {
-      // The unique index on `handle` is the reservation; a violation here means
-      // somebody else holds it, including when two first-time writes race.
       if (isUniqueViolation(error)) {
         return errorResponse(c, 409, "handle_taken", "That handle is already taken");
       }
       throw error;
     }
 
-    // RETURNING distinguishes a committed edit from a compare-and-set no-op,
-    // even when another writer chose the very same new handle.
+    // RETURNING tells a committed edit from a compare-and-set no-op, even if another writer chose the same new handle.
     if (!profileWritten) {
       return errorResponse(
         c,
@@ -1436,16 +1157,6 @@ export function createV1Routes(deps: {
     return c.json(await accountMe(user, session.organization));
   });
 
-  /**
-   * Uploads a profile avatar: the raw image bytes as the request body, typed
-   * by Content-Type. The key is content-addressed (a hash of the bytes), so
-   * the object is immutable, a re-upload of the same image is a no-op write,
-   * and a changed image is a new key — which is what lets the stored object
-   * carry a year-long immutable cache lifetime.
-   *
-   * The route is the ONLY writer of `avatar_source = 'uploaded'`: it is the
-   * one path that guarantees a stored object backs the claim.
-   */
   v1.put("/profile/avatar", async (c) => {
     const session = await requireOrgSession(c, { freshMembership: true });
     if (session instanceof Response) return session;
@@ -1486,8 +1197,6 @@ export function createV1Routes(deps: {
     const user = await loadSessionUser(c, session.userId);
     if (user instanceof Response) return user;
 
-    // The avatar hangs off the profile row; without one there is nothing to
-    // attach it to, and onboarding (PUT /profile) is the cure.
     const existing = await readProfileRow(session.userId);
     if (!existing) {
       return errorResponse(
@@ -1498,8 +1207,7 @@ export function createV1Routes(deps: {
       );
     }
 
-    // 16 hex chars ≈ 64 bits of the digest: enough that a collision within
-    // one user's uploads is not a real event, short enough to keep keys tidy.
+    // 16 hex chars are 64 bits of the digest: a collision within one user's uploads is not a real event.
     const digest = createHash("sha256").update(body).digest("hex").slice(0, 16);
     const key = `avatars/${session.userId}/${digest}.${extension}`;
 
@@ -1510,18 +1218,8 @@ export function createV1Routes(deps: {
       return errorResponse(c, 502, "internal_error", "Storing the avatar failed — try again");
     }
 
-    // The displaced key is read under a row lock in the same transaction as
-    // the write: two concurrent uploads (or an upload racing the delete
-    // route) serialized on the lock each see the key THEIR write displaced.
-    // Off a snapshot read (`existing`) both racers would see the same old
-    // key and the loser's interim object would be orphaned forever.
     const saved = await db.transaction(async (tx) => {
-      const [locked] = await tx
-        .select({ avatarKey: profiles.avatarKey })
-        .from(profiles)
-        .where(eq(profiles.userId, session.userId))
-        .limit(1)
-        .for("update");
+      const locked = await lockProfileAvatar(tx, session.userId);
       if (!locked) return { kind: "missing" } as const;
       await tx
         .update(profiles)
@@ -1547,10 +1245,6 @@ export function createV1Routes(deps: {
     }
 
     const { displacedKey } = saved;
-    // Deferred cleanup of the replaced object, after the new state is
-    // durable: a failed delete costs cents of storage, a failed upload must
-    // never have cost the user their previous avatar. Deferred rather than
-    // immediate — see scheduleAvatarObjectDelete.
     if (displacedKey && displacedKey !== key) {
       scheduleAvatarObjectDelete(session.userId, displacedKey);
     }
@@ -1558,11 +1252,6 @@ export function createV1Routes(deps: {
     return c.json(await accountMe(user, session.organization));
   });
 
-  /**
-   * Removes the uploaded avatar (best-effort in storage, authoritative in the
-   * database) and falls back to the identity provider's picture — the same
-   * default a brand-new profile has.
-   */
   v1.delete("/profile/avatar", async (c) => {
     const session = await requireOrgSession(c, { freshMembership: true });
     if (session instanceof Response) return session;
@@ -1575,15 +1264,8 @@ export function createV1Routes(deps: {
       return errorResponse(c, 404, "profile_not_found", "You have no profile yet");
     }
 
-    // Same locked read-then-write as the upload route: the key scheduled for
-    // cleanup must be the one THIS write displaced, not a stale snapshot.
     const displacedKey = await db.transaction(async (tx) => {
-      const [locked] = await tx
-        .select({ avatarKey: profiles.avatarKey })
-        .from(profiles)
-        .where(eq(profiles.userId, session.userId))
-        .limit(1)
-        .for("update");
+      const locked = await lockProfileAvatar(tx, session.userId);
       await tx
         .update(profiles)
         .set({ avatarSource: "sso", avatarKey: null, updatedAt: new Date() })
@@ -1591,8 +1273,6 @@ export function createV1Routes(deps: {
       return locked?.avatarKey ?? null;
     });
 
-    // Deferred, not immediate — cached pages still reference the old URL for
-    // up to 15s; see scheduleAvatarObjectDelete.
     if (displacedKey) {
       scheduleAvatarObjectDelete(session.userId, displacedKey);
     }
@@ -1600,18 +1280,7 @@ export function createV1Routes(deps: {
     return c.json(await accountMe(user, session.organization));
   });
 
-  /**
-   * Renames the workspace. The name lives on the identity provider's
-   * organization rather than here, so this is a write-through — gated on
-   * membership by `requireOrgSession` (which stops a caller renaming an
-   * organization they merely know the id of) AND on the organization being
-   * single-member. V1 is personal-org-only: membership alone must not let
-   * one member of a shared team rename the workspace for everyone, and with
-   * multi-org sign-in failing closed this is defense-in-depth, not the
-   * primary control.
-   */
   v1.patch("/organization", async (c) => {
-    // Mutating and privileged: membership resolved live, never off the cache.
     const session = await requireOrgSession(c, { freshMembership: true });
     if (session instanceof Response) return session;
 
@@ -1622,12 +1291,7 @@ export function createV1Routes(deps: {
     if (user instanceof Response) return user;
 
     try {
-      // Asking for up to 2 answers "single-member or not" in one bounded
-      // request; an unanswerable count fails the request (authorization
-      // input), it does not degrade to a guess. Exactly 1 is required: >1 is
-      // a shared team, and 0 means the caller's membership was revoked
-      // between requireOrgSession's check and this count — fail closed
-      // rather than rename with server credentials on behalf of nobody.
+      // Exactly 1 required: more is a shared team; 0 means membership was revoked after requireOrgSession's check, so fail closed.
       const members = await grants.countOrganizationMembers(session.orgId, 2);
       if (members !== 1) {
         return errorResponse(
@@ -1658,9 +1322,6 @@ export function createV1Routes(deps: {
     if (session instanceof Response) return session;
 
     try {
-      // Enrollment only asks whether this is a personal workspace. Capping at
-      // two keeps a large team to one bounded provider request while still
-      // returning every value the consent decision can distinguish.
       const organizationMemberCount = await grants.countOrganizationMembers(session.orgId, 2);
       return c.json({ organizationMemberCount });
     } catch (error) {
@@ -1757,10 +1418,7 @@ export function createV1Routes(deps: {
     if (!deviceMutationRateLimiter.tryConsume(`user:${session.userId}`)) {
       return errorResponse(c, 429, "rate_limited", "Too many device changes — slow down");
     }
-    // Killing a stolen device key must never depend on the identity provider
-    // being reachable: the org list only addresses the over-notification
-    // fan-out (hosts re-verify anyway), so a provider outage degrades the
-    // notification, not the revocation.
+    // Revocation must not depend on the provider: the org list only feeds over-notification, so an outage degrades the notification only.
     let organizations: OrganizationRef[] = [];
     try {
       organizations = await grants.listUserOrganizations(session.userId, {
@@ -1780,8 +1438,6 @@ export function createV1Routes(deps: {
     return c.body(null, 204);
   });
 
-  // Explicitly separate from revoking the Synara device key. A failed provider
-  // delivery stays durable and can be retried by another signed-in device.
   v1.delete("/devices/:id/account-sessions", async (c) => {
     const session = await requireUserSession(c);
     if (session instanceof Response) return session;
@@ -1801,12 +1457,8 @@ export function createV1Routes(deps: {
     const session = await requireOrgSession(c);
     if (session instanceof Response) return session;
 
-    // The owner clause is deliberately org-independent: a user's fleet
-    // follows them across workspace switches (ADR 0002 — org is tenancy,
-    // not ownership). Org members only ever see discoverable rows of the
-    // active org. environmentId disclosure here is safe: link/complete's
-    // sweep and start's 409 are owner-scoped, so knowing an environmentId
-    // grants nothing.
+    // Org-independent owner clause: a user's fleet follows them across workspaces (ADR 0002);
+    // org members only see discoverable rows of the active org.
     const rows = await db
       .select()
       .from(hostRows)
@@ -1905,14 +1557,6 @@ export function createV1Routes(deps: {
     }
   });
 
-  /**
-   * Refuses a host whose owner has left its workspace. Freshness is the
-   * caller's explicit choice: admission and publication pass
-   * `freshMembership: true` so removal stops them immediately; the read-only
-   * watch poll passes false and accepts the ≤60s membership cache, the
-   * documented read-path SLA. The authorization snapshot does its own live
-   * read, because the host acts on its `ownerInOrg` answer.
-   */
   async function requireRemoteHostMembership(
     host: { ownerUserId: string; ownerOrgId: string },
     freshness: { freshMembership: boolean },
@@ -1931,9 +1575,7 @@ export function createV1Routes(deps: {
       );
   }
 
-  // Desktop-managed SSH hosts never contact this API, so the controlling desktop asks here
-  // before each SSH dial and every lease while connected (ADR 0017). Same policy as host
-  // authorization: Alto when enforced, otherwise the remote beta allowlist.
+  // Desktop-managed SSH hosts never contact this API, so the desktop asks here before each SSH dial and lease (ADR 0017).
   v1.get("/remote/entitlement", async (c) => {
     const session = await requireOrgSession(c, { freshMembership: true });
     if (session instanceof Response) return session;
@@ -1975,8 +1617,6 @@ export function createV1Routes(deps: {
     await deps.liveActivities?.remove({ ...session, orgId: session.orgId }, c.req.param("id"));
     return c.json({ ok: true });
   });
-  // Ordinary alert destinations use the same current-device and host-owner
-  // admission as ActivityKit, with their own device-token delivery kind.
   v1.put("/notification-subscriptions", async (c) => {
     if (!deps.liveActivities)
       return errorResponse(c, 503, "internal_error", "Completion push is not configured");
@@ -2029,9 +1669,6 @@ export function createV1Routes(deps: {
     c.header("Cache-Control", "no-store");
     if (!deps.liveActivities) return c.json({ turns: [] });
     try {
-      // A read-only poll: the watch list it returns changes nothing, so it
-      // verifies the host without a row lock and takes the cached membership
-      // like every other read.
       const host = await hostKeys.readAuthenticatedHost(
         c.req.header("authorization"),
         c.req.param("id"),
@@ -2244,34 +1881,19 @@ export function createV1Routes(deps: {
 
   v1.get("/hosts/:id/authorization", async (c) => {
     try {
-      // No host row lock: a WorkOS round trip can take up to its 15s timeout,
-      // and holding an exclusive lock across it would stall every
-      // grant/patch/unlink for that host — and, with a small pool, the whole
-      // API. The snapshot is advisory (the host re-verifies on signal), so a
-      // lock-free verified read is correct.
+      // No host row lock: a WorkOS round trip can take its 15s timeout and a lock would stall every grant, patch and unlink;
+      // the snapshot is advisory.
       const host = await hostKeys.readAuthenticatedHost(
         c.req.header("authorization"),
         c.req.param("id"),
       );
-      // The live membership read and the revocation snapshot are independent,
-      // so they run together. Their results are applied in the old order: a
-      // provider failure answers 502 before a database failure surfaces.
-      // Billing still waits for ownership: a lost owner must never cause a
-      // commercial provider call.
       const membershipRead = grants.listUserOrganizations(host.ownerUserId, {
         freshMembership: true,
       });
-      // Device thumbprints revoked within the session-credential lifetime:
-      // any older revocation cannot still have a live session to kill, and a
-      // host that missed the push event recovers from this list on reconnect.
+      // Only revocations within the session-credential lifetime matter; older ones cannot have a live session,
+      // and hosts recover missed events from this list.
       const revokedSince = new Date(Date.now() - SESSION_CREDENTIAL_MAX_AGE_SECONDS * 1_000);
-      // The owner can always have reached their own host, including when an
-      // identity-provider outage prevented revocation fan-out. For org members,
-      // the host-scoped event is the safe evidence that this device could have
-      // reached THIS host. Combining only those two sources prevents unrelated
-      // tenants' churn from leaking or consuming the bounded snapshot.
-      // One fresh database snapshot and one result description per poll, including
-      // empty feeds. Keep each source's tenant scope, retention and bound intact.
+      // Only owner and host-scoped org events are combined, so unrelated tenants' churn cannot leak into or consume the bounded snapshot.
       const revocationsQuery = unionAll(
         db
           .select({
@@ -2339,8 +1961,7 @@ export function createV1Routes(deps: {
       const revocations = await revocationsRead;
       const revokedDeviceJkts: string[] = [];
       const seenRevokedDevices = new Set<string>();
-      // Raw timestamp/aggregate expressions can arrive as strings, unlike
-      // Drizzle column reads. Normalize before comparing either driver shape.
+      // Raw timestamp/aggregate expressions can arrive as strings, unlike Drizzle column reads; normalize before comparing.
       const revokedAtMs = (value: unknown): number => {
         if (value instanceof Date) return value.getTime();
         if (typeof value === "string" || typeof value === "number") {
@@ -2349,8 +1970,7 @@ export function createV1Routes(deps: {
         }
         return 0;
       };
-      // UNION ALL does not promise branch order. Preserve pending -> owner ->
-      // member precedence on equal timestamps before applying the shared cap.
+      // UNION ALL does not promise branch order; keep pending -> owner -> member precedence on equal timestamps before the cap.
       const orderedRevocations = revocations.toSorted(
         (left, right) =>
           revokedAtMs(right.revokedAt) - revokedAtMs(left.revokedAt) || left.source - right.source,
@@ -2373,7 +1993,6 @@ export function createV1Routes(deps: {
         orgId: host.ownerOrgId,
         ownerInOrg: organizations.some((organization) => organization.orgId === host.ownerOrgId),
       };
-      // Ownership loss must stay observable even while commercial access is unavailable.
       if (body.ownerInOrg) {
         const accessDenied = await requireRemoteAccess(c, host.ownerUserId);
         if (accessDenied) return accessDenied;
@@ -2384,7 +2003,8 @@ export function createV1Routes(deps: {
     }
   });
 
-  v1.post("/hosts/grants", async (c) => {
+  async function requireGrantSession(c: Context): Promise<OrgSession | Response> {
+    // Limited by IP before the session gate, which makes two live WorkOS calls: one caller could otherwise burn the provider quota for everyone.
     if (!grantRateLimiter.tryConsume(`ip:${callerIp(c)}`)) {
       return errorResponse(c, 429, "rate_limited", "Too many grant requests — slow down");
     }
@@ -2395,13 +2015,18 @@ export function createV1Routes(deps: {
     if (!grantRateLimiter.tryConsume(`user:${session.userId}`)) {
       return errorResponse(c, 429, "rate_limited", "Too many grant requests — slow down");
     }
+    return session;
+  }
+
+  v1.post("/hosts/grants", async (c) => {
+    const session = await requireGrantSession(c);
+    if (session instanceof Response) return session;
     const parsed = await readRequestBody(c, BatchGrantRequest);
     if (parsed instanceof Response) return parsed;
     const uniqueHostIds = [...new Set(parsed.hostIds)];
     const validUuidHostIds = uniqueHostIds.filter(isUuid).toSorted();
     try {
       const { results, grantedHostIds } = await db.transaction(async (tx) => {
-        // Device first, then hosts in deterministic id order to match global lock ordering.
         const [device] = await tx
           .select()
           .from(deviceRows)
@@ -2497,38 +2122,18 @@ export function createV1Routes(deps: {
   });
 
   v1.post("/hosts/:id/grant", async (c) => {
-    // Rate limit BEFORE the session gate: requireOrgSession with
-    // freshMembership makes two live WorkOS calls, so limiting afterwards
-    // would let one caller burn provider quota without bound and take the
-    // whole deployment's authorization down with 502s. Keyed on IP here and
-    // on the user below, so neither a single address nor a single account
-    // can outrun the limit.
-    if (!grantRateLimiter.tryConsume(`ip:${callerIp(c)}`)) {
-      return errorResponse(c, 429, "rate_limited", "Too many grant requests — slow down");
-    }
-    const session = await requireOrgSession(c, { freshMembership: true });
+    const session = await requireGrantSession(c);
     if (session instanceof Response) return session;
-    const accessDenied = await requireRemoteAccess(c, session.userId);
-    if (accessDenied) return accessDenied;
-    if (!grantRateLimiter.tryConsume(`user:${session.userId}`)) {
-      return errorResponse(c, 429, "rate_limited", "Too many grant requests — slow down");
-    }
     const parsed = await readRequestBody(c, GrantRequest);
     if (parsed instanceof Response) return parsed;
     const hostId = c.req.param("id");
     if (!isUuid(hostId)) return errorResponse(c, 404, "host_not_found", "Host not found");
-    // The owner-membership decision needs a WorkOS round trip, which must not
-    // run while holding row locks — so the host is read once here, the
-    // provider consulted, and everything is re-verified under FOR UPDATE
-    // below before signing.
+    // A WorkOS round trip must not run under row locks: read once, ask the provider, then re-verify under FOR UPDATE below.
     const [candidateHost] = await db
       .select()
       .from(hostRows)
       .where(eq(hostRows.id, hostId))
       .limit(1);
-    // A host the caller cannot see is indistinguishable from one that does
-    // not exist — same rule as requireHostOwner, applied BEFORE the linked
-    // check so 409 never doubles as an existence oracle.
     const visible =
       candidateHost &&
       (candidateHost.ownerUserId === session.userId ||
@@ -2549,10 +2154,6 @@ export function createV1Routes(deps: {
     }
     try {
       const grant = await db.transaction(async (tx) => {
-        // Device first, then host, is the global lock order shared with
-        // device revocation. Holding both through signing makes issuance
-        // linearizable with revoke, unlink/relink, and discoverability
-        // changes.
         const [device] = await tx
           .select()
           .from(deviceRows)
@@ -2629,9 +2230,7 @@ export function createV1Routes(deps: {
     const owned = await requireHostOwner(c, id);
     if (owned instanceof Response) return owned;
     await db.transaction(async (tx) => {
-      // Keep the global mutation lock order host -> revocation event. The
-      // event insert still precedes the DELETE statement as required, while
-      // concurrent unlink/PATCH cannot deadlock in the opposite order.
+      // Keep the lock order host then revocation event so concurrent unlink and PATCH cannot deadlock in the opposite order.
       const [locked] = await tx
         .select({ id: hostRows.id })
         .from(hostRows)
@@ -2646,11 +2245,6 @@ export function createV1Routes(deps: {
           subject: owned.session.userId,
         },
       ]);
-      // Explicit, because there is no foreign key doing it: the host_secrets
-      // tables mirror revocation_events precisely so deletion ORDER cannot
-      // destroy them by cascade. Same transaction as the host row, so the
-      // owner's delete either removes both or neither — the one case where
-      // the ciphertext SHOULD go is the owner saying so.
       await deleteHostSecretRows(tx, id);
       await tx.delete(hostRows).where(eq(hostRows.id, id));
     });
@@ -2659,16 +2253,8 @@ export function createV1Routes(deps: {
   });
 
   /**
-   * The owner-only gate for Host Secrets. Deliberately NOT `requireHostOwner`:
-   * that helper answers an honest 403 for a host an org-mate can SEE (a
-   * discoverable host in their workspace), which is right for host metadata
-   * and wrong here. Host Secrets never cross user boundaries at all (ADR
-   * 0004/0013), so an org-mate must not even learn that a host has any — every
-   * non-owner gets the same 404 a stranger gets.
-   *
-   * Membership is resolved fresh on both the read and the write: these rows
-   * are the most sensitive thing the service holds, and the read-path cache's
-   * ≤60s staleness SLA is not a window worth granting over them.
+   * Not requireHostOwner: that gives an org-mate an honest 403 for a visible host,
+   * but secrets never cross users, so non-owners get the same 404.
    */
   async function requireHostSecretsOwner(
     c: Context,
@@ -2691,34 +2277,16 @@ export function createV1Routes(deps: {
   v1.get("/hosts/:id/secrets", async (c) => {
     const owned = await requireHostSecretsOwner(c, c.req.param("id"));
     if (owned instanceof Response) return owned;
-    // A host with no secrets yet answers `{ secret: null }`, not 404: the
-    // caller just proved it owns the host, and "nothing stored" is the
-    // ordinary state of a freshly linked one. Collapsing the two would make a
-    // first write indistinguishable from a host that vanished.
     const body: GetHostSecretResponse = {
       secret: await hostSecrets.read(owned.hostId, owned.session.userId),
     };
     return c.json(body);
   });
 
-  /**
-   * Compare-and-swap write of one host's sealed configuration.
-   *
-   * The service cannot read the envelope and does not try: it checks that the
-   * caller owns the host, that `expectedVersion` still matches what is
-   * stored, and that the new envelope's version is exactly one higher — then
-   * stores the bytes verbatim. A stale write is refused with 409 and the
-   * current version, so a rotation racing a config edit produces a visible
-   * loss the client can resolve rather than a silent clobber (spec §3).
-   */
   v1.put("/hosts/:id/secrets", async (c) => {
     const parsed = await readRequestBody(c, PutHostSecretRequest);
     if (parsed instanceof Response) return parsed;
-    // The version the client sealed under is bound into the ciphertext's AAD,
-    // so a write whose envelope version does not follow expectedVersion would
-    // store a blob that can never be opened at the version it lands on.
-    // Rejecting here is the only chance to catch it — the service cannot
-    // verify the binding itself.
+    // The sealed version is bound into the ciphertext AAD and the service cannot verify it, so reject a mismatched envelope version here.
     if (parsed.envelope.version !== parsed.expectedVersion + 1) {
       return errorResponse(
         c,
@@ -2741,8 +2309,6 @@ export function createV1Routes(deps: {
       envelope: parsed.envelope,
     });
     if (!result.ok) {
-      // The current version is disclosed on purpose: the caller owns the row,
-      // and without it the only recovery would be a blind re-read loop.
       const body: HostSecretConflictBody = {
         error: "host_secret_version_conflict",
         message: "Host secrets changed since the version you read — re-read and retry",
@@ -2754,15 +2320,6 @@ export function createV1Routes(deps: {
     return c.json(body);
   });
 
-  /**
-   * Publishes a wrapped Sync Key to another of the caller's OWN devices — the
-   * pairing hand-off (ADR 0004). The service relays an envelope it cannot
-   * open; its only job is refusing to carry one across a user boundary.
-   *
-   * A recipient device the caller does not own is a 404, not a 403: the same
-   * opacity rule hosts follow, so the endpoint cannot be walked to discover
-   * which device ids exist.
-   */
   v1.put("/sync-key-wraps", async (c) => {
     const session = await requireUserSession(c);
     if (session instanceof Response) return session;
@@ -2772,10 +2329,6 @@ export function createV1Routes(deps: {
     const parsed = await readRequestBody(c, PutSyncKeyWrapRequest);
     if (parsed instanceof Response) return parsed;
 
-    // Scoped to the caller's own devices, and revoked ones are excluded: a
-    // wrap addressed to a device that was just removed would hand the Sync
-    // Key to exactly the credential the removal was meant to cut off — the
-    // inverse of the rotation ADR 0015 requires.
     const [recipient] = await db
       .select({ id: deviceRows.id })
       .from(deviceRows)
@@ -2804,23 +2357,12 @@ export function createV1Routes(deps: {
     return c.json(body, 201);
   });
 
-  /**
-   * Collects the wrapped Sync Key waiting for one of the caller's devices.
-   *
-   * SINGLE DELIVERY: the fetch consumes the wrap, so a second call is a 404 —
-   * and so is a wrap addressed to a device the caller does not own, one that
-   * expired, and one that never existed. One answer for every case, because
-   * distinguishing them would turn the endpoint into an oracle for which
-   * pairings are in flight.
-   */
   v1.get("/sync-key-wraps/:deviceId", async (c) => {
     const session = await requireUserSession(c);
     if (session instanceof Response) return session;
     const deviceId = c.req.param("deviceId");
-    // A malformed id would otherwise reach Postgres as a uuid comparison and
-    // fail the request as a 500. It takes the SAME 404 as every other miss:
-    // answering 400 here would tell a prober that well-formed ids are the
-    // ones worth trying.
+    // A malformed id would hit Postgres as a uuid comparison (a 500); it takes the same 404 as every miss
+    // so a 400 does not hint at well-formed ids.
     if (!isUuid(deviceId)) {
       return errorResponse(
         c,
@@ -2842,59 +2384,25 @@ export function createV1Routes(deps: {
     return c.json(body);
   });
 
-  /**
-   * Ingests a batch of per-minute usage buckets — the account-side mirror of
-   * the local profile stats, at the same depth and with NO content. Buckets
-   * carry ABSOLUTE values and a push is MINUTE-REPLACEMENT, not row-upsert:
-   * the client always emits every bucket for any minute it includes (absolute
-   * per-minute snapshots), so for each pushed (environment, minute) pair the
-   * stored rows are deleted and the payload's rows inserted in one
-   * transaction. Row-level upserts would strand stale rows when a minute's
-   * KEYS change — a full backfill re-attributing a synced-then-deleted
-   * thread's usage to 'unknown'/'unknown' would insert new rows beside the
-   * old attributed ones and permanently double-count. Replacement keeps
-   * retries and mid-minute re-pushes idempotent AND absolute under re-keying.
-   *
-   * Authenticated with the user access token: usage accrues to the person,
-   * and a machine whose session expired stops accruing to them. The
-   * environment id is self-reported and scoped per user in the unique key,
-   * so one user cannot write into another's buckets whatever they claim.
-   */
+  /** Minute replacement, not row upsert: a re-keyed minute (backfill re-attributing a deleted thread to unknown) would otherwise double-count. */
   v1.post("/usage", async (c) => {
     if (!usagePushRateLimiter.tryConsume(callerIp(c))) {
       return errorResponse(c, 429, "rate_limited", "Too many usage pushes — slow down");
     }
 
-    // DELIBERATE cache acceptance, unlike the other mutating routes: pushes
-    // are event-driven and frequent (a busy machine sends several per
-    // minute), so a live provider round trip per push would put WorkOS on
-    // the hot path for no security gain. Without `freshMembership` both the
-    // provider user and the membership come from the ≤60s caches, so a warm
-    // push makes no provider call at all. The worst a just-revoked member
-    // can do inside the TTL is attribute more usage counters to themselves
-    // under the stale workspace, which leaks nothing and grants nothing.
+    // Deliberately cached membership: pushes are frequent, so a live provider call would put WorkOS on the hot path for no security gain.
     const session = await requireOrgSession(c);
     if (session instanceof Response) return session;
 
     const parsed = await readRequestBody(c, PushUsageRequest);
     if (parsed instanceof Response) return parsed;
 
-    // Each table replaces exactly the minutes its own payload names: model
-    // and skill buckets travel in one request but need not cover the same
-    // minutes, and deleting a minute one table's payload never mentioned
-    // would drop real data.
     const uniqueMinutes = (minutes: readonly string[]): Date[] => [
       ...new Map(minutes.map((minute) => [new Date(minute).getTime(), new Date(minute)])).values(),
     ];
     const modelMinutes = uniqueMinutes(parsed.models.map((bucket) => bucket.minute));
     const skillMinutes = uniqueMinutes(parsed.skills.map((bucket) => bucket.minute));
 
-    // One transaction for the whole batch: a push either lands entirely or
-    // not at all, so the client's dirty-set bookkeeping stays truthful.
-    // Delete-then-insert (minute replacement, see the route comment): a
-    // pushed minute afterwards holds exactly the payload's rows, so a
-    // re-push under different keys replaces instead of accumulating, and an
-    // identical re-push is idempotent.
     await db.transaction(async (tx) => {
       if (modelMinutes.length > 0) {
         await tx
@@ -2907,9 +2415,6 @@ export function createV1Routes(deps: {
             ),
           );
       }
-      // One multi-row INSERT per table (at most USAGE_PUSH_MAX_BUCKETS rows,
-      // well under PostgreSQL's bind-parameter limit). A duplicate key in
-      // the payload still fails the whole push, as the per-row inserts did.
       if (parsed.models.length > 0) {
         await tx.insert(usageModelStats).values(
           parsed.models.map((bucket) => ({
@@ -2919,9 +2424,7 @@ export function createV1Routes(deps: {
             minute: new Date(bucket.minute),
             provider: bucket.provider,
             model: bucket.model,
-            // '' is the stored spelling of "no reasoning setting": NULL would
-            // be distinct-per-row under the unique index and duplicate the
-            // bucket on every push.
+            // '' not NULL: NULLs are distinct under the unique index and would duplicate the bucket on every push.
             reasoning: bucket.reasoning ?? "",
             tokens: bucket.tokens,
             turns: bucket.turns,
@@ -2959,21 +2462,11 @@ export function createV1Routes(deps: {
     return c.json(body, 202);
   });
 
-  /**
-   * The signed-in owner's account-wide usage — the "Account" side of the
-   * usage tab's device/account toggle. Same buckets as the public profile,
-   * plus the owner-only extras a public payload must never carry: skill
-   * runs, per-environment shares, and days/hours localized to the caller's
-   * UTC offset so the account view buckets time exactly the way the local
-   * dashboard does.
-   */
   v1.get("/usage/summary", async (c) => {
     const session = await requireOrgSession(c);
     if (session instanceof Response) return session;
 
-    // Clamped to real-world offsets (UTC-12 … UTC+14) rather than refused:
-    // an out-of-range value is a client bug, and answering UTC beats a 400
-    // that hides the whole dashboard.
+    // Clamped to real UTC offsets (UTC-12 to UTC+14) rather than refused: a 400 would hide the whole dashboard.
     const rawOffset = Number.parseInt(c.req.query("utcOffsetMinutes") ?? "0", 10);
     const offsetMinutes = Number.isFinite(rawOffset) ? Math.max(-720, Math.min(840, rawOffset)) : 0;
     const {
@@ -3012,31 +2505,8 @@ export function createV1Routes(deps: {
     return c.json(body);
   });
 
-  /**
-   * The public profile behind a handle. Unauthenticated by design — it is
-   * the page at trysynara.com/@handle — and served ONLY when the owner made
-   * the profile public. An unknown handle and a private profile answer the
-   * same 404, so the route reveals nothing the owner did not publish.
-   *
-   * The payload is identity plus usage aggregated across every environment,
-   * at the SAME depth the owner's own view has: model/reasoning splits, a
-   * daily heatmap, peak day, hour histogram, and streaks — all bucketed in
-   * the OWNER's stored UTC offset, so the page shows the rhythm their app
-   * shows them. The deliberate exclusions are skill stats and environment
-   * ids — which skills someone runs reveals what they work on, and which
-   * machines they own is nobody's business.
-   */
   v1.get("/profiles/:handle", async (c) => {
-    // Rate-limit by caller IP (trusted, derived from proxy headers) — with
-    // one authenticated exception. The profiles web app fetches server-side,
-    // so every visitor arrives from the SSR deployment's one egress IP and
-    // would share one budget; it forwards the actual visitor as
-    // x-synara-viewer-ip. That header alone is client-controlled and must
-    // not influence keying (rotating forged values would bypass the limit
-    // entirely), so it is honoured ONLY when the request also carries the
-    // PROFILE_PROXY_SECRET shared secret — which authenticates that the
-    // request came from our own SSR proxy. Rate-limit keying only, never
-    // authentication; anything else falls back to the caller IP.
+    // x-synara-viewer-ip is client-controlled: it may only influence keying for the authenticated profiles app, or forged values bypass the limit.
     const rateKey = (() => {
       if (
         profileProxySecret !== undefined &&
@@ -3052,14 +2522,9 @@ export function createV1Routes(deps: {
       return errorResponse(c, 429, "rate_limited", "Too many requests — slow down");
     }
 
-    // Handles are stored lowercase; fold the lookup so /profiles/@Dylan and
-    // a bare /profiles/dylan both resolve. A leading @ is tolerated because
-    // the public URL spells it that way.
+    // Handles are stored lowercase, and a leading @ is tolerated because the public URL spells it that way.
     const handle = c.req.param("handle").replace(/^@/, "").toLowerCase();
     const [row] = await db.select().from(profiles).where(eq(profiles.handle, handle)).limit(1);
-    // An unpaid owner's page answers exactly like a private one, so the
-    // response never reveals whether a handle exists or why it is hidden.
-    // The two owner checks are independent reads, so they run together.
     let visible = false;
     if (row?.public) {
       const [deleting, entitled] = await Promise.all([
@@ -3077,12 +2542,8 @@ export function createV1Routes(deps: {
       days,
       hours: hourRows,
     } = await readUsageStats(db, row.userId, row.utcOffsetMinutes, "public");
-    // Only the owner summary includes day-level turn counts.
     const heatmapRows = days.map(({ day, tokens, prompts }) => ({ day, tokens, prompts }));
 
-    // Peak day and streaks derive from the (owner-local) heatmap days. The
-    // current streak is anchored on the owner's local today; an active
-    // yesterday keeps it alive, matching the in-app derivation.
     const peak = await publicPeakDay(db, row.userId, row.utcOffsetMinutes, days);
     const activeDays = heatmapRows
       .filter((entry) => entry.tokens > 0 || entry.prompts > 0)
@@ -3115,8 +2576,6 @@ export function createV1Routes(deps: {
       themeAccent: profileThemeAccent(row),
       accentColor: row.accentColor,
       socialLinks: storedSocialLinks(row.socialLinks),
-      // Provider-free by construction: an sso avatar is served from the URL
-      // cached at the owner's /me reads, never from a live provider call.
       avatarUrl: resolvedAvatarUrl(row, row.avatarSsoUrl),
       createdAt: row.createdAt.toISOString(),
       lifetimeTokens: modelRows.reduce((total, entry) => total + entry.tokens, 0),
@@ -3124,8 +2583,6 @@ export function createV1Routes(deps: {
       lifetimeTurns: modelRows.reduce((total, entry) => total + entry.turns, 0),
       models: modelRows,
       heatmap: heatmapRows,
-      // The owner-local window anchor: consumers must not substitute their
-      // own clock — see the contract's localToday doc.
       localToday: ownerToday,
       peakDay: peak,
       hours: hourRows,
@@ -3145,41 +2602,21 @@ export function createV1Routes(deps: {
     return c.json(body);
   });
 
-  /**
-   * The in-app email OTP routes.
-   *
-   * These exist because the one-time-code grant is a confidential-client
-   * grant: it requires the client secret, so the app cannot make the call
-   * itself and something holding the secret has to proxy it. The emailed code
-   * is a credential and is pass-through at every step here — it is read off
-   * the request, handed to the identity provider, and never written to the
-   * database, a log line, or an error message. Nothing below may start doing
-   * so.
-   *
-   * SSO (Google/Apple/GitHub) does not come through here; it takes the PKCE
-   * authorize routes below.
-   */
+  /** The OTP grant needs the client secret so this service proxies it; the emailed code is never written to a database, log or error. */
   const authFailureResponses: Record<
     AuthFailureReason,
     { status: ContentfulStatusCode; code: AccountErrorCode; message: string }
   > = {
-    // Should not arrive on the OTP grant — redeeming the code proves email
-    // ownership. Kept as a classified terse dead-end (no in-app challenge
-    // flow): the emailed-code sign-in is itself the verification path.
     email_verification_required: {
       status: 403,
       code: "email_verification_required",
       message: "This account's email isn't verified — sign in with an emailed code instead",
     },
-    // Domain policy: the address belongs to a domain with an SSO connection,
-    // so the identity provider refuses email-code auth for it categorically.
     sso_required: {
       status: 403,
       code: "sso_required",
       message: "That email's domain uses single sign-on — continue with your provider instead",
     },
-    // The next two share one contract code: the recovery the client offers is
-    // what differs, and the message is what tells the user which they hit.
     invalid_verification_code: {
       status: 401,
       code: "invalid_verification_code",
@@ -3190,9 +2627,6 @@ export function createV1Routes(deps: {
       code: "invalid_verification_code",
       message: "That code has expired — request a new one and try again",
     },
-    // The personal-org-only decision, fail closed: an account that resolves
-    // to several organizations is refused with a clear answer, never
-    // silently scoped to the provider's first listing and never a 502.
     organization_selection_required: {
       status: 403,
       code: "multiple_organizations_unsupported",
@@ -3200,28 +2634,16 @@ export function createV1Routes(deps: {
     },
   };
 
-  /** Turns an authentication outcome into the error contract. */
   function authErrorResponse(c: Context, error: unknown): Response {
     if (error instanceof IdentityAuthError) {
       const mapped = authFailureResponses[error.reason];
       return errorResponse(c, mapped.status, mapped.code, mapped.message);
     }
-    // No body, no cause: whatever went wrong upstream, the log line must not
-    // become the place a credential ends up.
+    // No body, no cause: the log line must not become the place a credential ends up.
     console.error("[api] authentication failed upstream");
     return errorResponse(c, 502, "internal_error", "Identity provider is unavailable");
   }
 
-  /**
-   * Asks the identity provider to mint and email a 6-digit sign-in code.
-   * Answers 202 with the address echo and expiry whether or not the address
-   * maps to an existing account: sign-up happens on redemption, so a send
-   * that said "unknown email" would be an account-existence oracle for no
-   * benefit.
-   *
-   * The provider's response contains the code itself; the implementation
-   * parses it allowlist-style and the code never reaches this function.
-   */
   async function sendOtp(c: Context) {
     if (!otpSendRateLimiter.tryConsume(callerIp(c))) {
       return errorResponse(c, 429, "rate_limited", "Too many code requests — wait a minute");
@@ -3230,8 +2652,6 @@ export function createV1Routes(deps: {
     const parsed = await readRequestBody(c, OtpSendRequest, "An email address is required");
     if (parsed instanceof Response) return parsed;
 
-    // Second gate, keyed on the recipient rather than the caller: bounds
-    // mail into one mailbox even when the per-IP key is defeated.
     if (!perEmailSendRateLimiter.tryConsume(emailRateKey(parsed.email))) {
       return errorResponse(c, 429, "rate_limited", "Too many code requests — wait a minute");
     }
@@ -3246,12 +2666,6 @@ export function createV1Routes(deps: {
   }
   v1.post("/auth/otp/send", sendOtp);
 
-  /**
-   * Redeems the emailed 6-digit code for a token pair — the one sign-in AND
-   * sign-up route: the provider provisions the user on first successful
-   * redemption when sign-up is allowed. The code is a credential, so the
-   * no-echo validation message and the no-leak error mapping both apply.
-   */
   v1.post("/auth/otp/authenticate", async (c) => {
     if (!otpAuthenticateRateLimiter.tryConsume(callerIp(c))) {
       return errorResponse(c, 429, "rate_limited", "Too many attempts — wait a minute and retry");
@@ -3309,20 +2723,11 @@ export function createV1Routes(deps: {
     if (!session || session.userId !== auth.user.id)
       return errorResponse(c, 401, "unauthorized", "Not authenticated");
 
-    // The site receives only a checkout redirect. Account credentials stay in this process.
     return billingAction(c, session.userId, (userId) =>
       billing.checkout(userId, auth.user.email, body.interval, sanitizeForwardableIp(callerIp(c))),
     );
   });
 
-  /**
-   * Builds the provider's authorize URL for the desktop PKCE flow — how
-   * "Continue with Google/Apple/GitHub" deep-links to the chosen provider.
-   * Unauthenticated by nature; nothing is consumed by building a URL. The
-   * redirect URI must be loopback: this route otherwise mints provider
-   * sign-in links that hand a user's authorization code to whatever origin
-   * the caller named.
-   */
   v1.post("/auth/authorize", async (c) => {
     if (!authorizeRateLimiter.tryConsume(callerIp(c))) {
       return errorResponse(c, 429, "rate_limited", "Too many sign-in requests");
@@ -3348,12 +2753,6 @@ export function createV1Routes(deps: {
     return c.json(body);
   });
 
-  /**
-   * Redeems the authorization code from the loopback callback, proving
-   * possession with the PKCE verifier. Both fields are single-use
-   * credentials: redemption budget, no-echo validation message, no-leak
-   * error mapping — the same posture as the OTP redemption.
-   */
   v1.post("/auth/authorize/token", async (c) => {
     if (!otpAuthenticateRateLimiter.tryConsume(callerIp(c))) {
       return errorResponse(c, 429, "rate_limited", "Too many attempts — wait a minute and retry");
@@ -3377,18 +2776,9 @@ export function createV1Routes(deps: {
     }
   });
 
-  /**
-   * Redeems a refresh token for a rotated pair, optionally authenticating
-   * into a workspace. A terminal refusal answers 401 `unauthorized` — the
-   * stored session is dead and only a fresh sign-in recovers — while a
-   * provider fault stays a 502, so a client never burns a possibly-valid
-   * session over an outage. The refresh token is a credential: no-echo
-   * validation message, no-leak error mapping.
-   */
   v1.post("/auth/refresh", async (c) => {
     if (!refreshRateLimiter.tryConsume(callerIp(c))) {
-      // This token never reached the identity provider. Distinguish this from
-      // an upstream 429, whose rotation outcome the client cannot infer.
+      // This token never reached the identity provider, unlike an upstream 429 whose rotation outcome the client cannot infer.
       c.header("Retry-After", "60");
       return errorResponse(
         c,
@@ -3407,8 +2797,7 @@ export function createV1Routes(deps: {
         ...(parsed.organizationId ? { organizationId: parsed.organizationId } : {}),
         context: authContext(c),
       });
-      // The provider can still rotate a session while sign-out delivery is pending.
-      // Check the verified session identity before returning either credential.
+      // The provider can still rotate a session while sign-out delivery is pending; check the verified session identity first.
       const session = await verifier.verifyAccessToken(refreshed.accessToken);
       if (session.userId !== refreshed.user.id)
         throw new IdentityProviderError(502, "Refreshed account identity did not match");
@@ -3423,9 +2812,7 @@ export function createV1Routes(deps: {
       if (error instanceof RefreshRejectedError) {
         return errorResponse(c, 401, "unauthorized", "The session has expired — sign in again");
       }
-      // Preserve upstream contention/timeouts without implying the refresh
-      // was rejected or never attempted. Only the terminal mapping above
-      // authorizes a client to discard its session.
+      // Upstream 408/429 must not imply the refresh was rejected; only the terminal mapping lets a client discard its session.
       if (
         error instanceof IdentityProviderError &&
         (error.status === 408 || error.status === 429)

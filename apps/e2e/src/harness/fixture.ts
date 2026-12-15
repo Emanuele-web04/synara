@@ -163,9 +163,7 @@ export async function createE2eFixture(databaseUrl: string): Promise<E2eFixture>
     for (const host of hosts) {
       try {
         await host[Symbol.asyncDispose]();
-      } catch {
-        // Continue releasing the rest of the fixture after a partial host shutdown.
-      }
+      } catch {}
     }
     hosts.clear();
     await edge?.close().catch(() => undefined);
@@ -336,9 +334,6 @@ export async function createE2eFixture(databaseUrl: string): Promise<E2eFixture>
       await account.provisionRemoteTunnel(proof, hostId, 12345);
     },
     async linkHostWithDeviceCode() {
-      // The headless flow must prove it needs no pre-existing app session.
-      // The owner token remains only in this fixture so the separate approval
-      // request can stand in for the user acting from another signed-in device.
       await fs.rm(accountCredentialsPath(baseDir), { force: true });
       let resolveUserCode!: (code: string) => void;
       const userCode = new Promise<string>((resolve) => {
@@ -400,7 +395,6 @@ export async function createE2eFixture(databaseUrl: string): Promise<E2eFixture>
         const device = await client.register();
         const invitation = await host.createInvitation();
         const pairing = client.pair(invitation, host.directUrl);
-        // Owner approval is a separate action, after the exact key is pending.
         await Promise.all([pairing, host.approveInvitation(invitation.inviteId, device.jkt)]);
       }
       return client;

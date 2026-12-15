@@ -1,7 +1,3 @@
-// FILE: composerImagePreparation.worker.ts
-// Purpose: Decode, resize, and encode oversized composer images away from the renderer UI thread.
-// Layer: Web worker
-
 interface OptimizeRequest {
   readonly file: File;
   readonly width: number;
@@ -89,8 +85,7 @@ async function decode(request: OptimizeRequest): Promise<ImageBitmap> {
     return createImageBitmap(file, { ...options, resizeWidth: width, resizeHeight: height });
   }
 
-  // Bound the first decode by the header's short axis. If EXIF swaps the axes,
-  // that axis is actually the long edge and the result will be undersized.
+  // Bound the first decode by the header's short axis; if EXIF swaps the axes that is really the long edge and the result is undersized.
   const bitmap = await createImageBitmap(file, {
     ...options,
     ...(width < height ? { resizeWidth: width } : { resizeHeight: height }),

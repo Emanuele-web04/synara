@@ -160,8 +160,7 @@ it("keeps a healthy session when an event-loop stall outlasts the revalidation t
   });
   const inspection = manager.inspectSessionAsync(threadId);
   await reading;
-  // Block the loop well past the timeout while the read is in flight. Expired
-  // timers run before the I/O that finished meanwhile is delivered.
+  // Block the loop well past the timeout while the read is in flight; expired timers run before already-finished I/O is delivered.
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 400);
   await expect(inspection).resolves.toBeDefined();
   expect(stop).not.toHaveBeenCalled();
@@ -247,7 +246,6 @@ it("retries failed stale-auth teardown during later lifecycle listing", () => {
   fs.writeFileSync(authPath, auth("changed-account", "new-token"));
   manager.listSessions();
   expect(stop).toHaveBeenCalledOnce();
-  // A failed process-tree exit proof retains the closed context as a barrier.
   context.teardownFailed = true;
   manager.listSessions();
   expect(stop).toHaveBeenCalledTimes(2);

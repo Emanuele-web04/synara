@@ -31,7 +31,6 @@ const element = (
 const text = (id: string, value: string): DesignLayer => ({ id, type: "text", text: value });
 const mapOf = (nodes: readonly DesignLayer[]) => new Map(nodes.map((node) => [node.id, node]));
 
-/** "Build faster today", with "faster" bold. */
 const block = (): DesignLayerTree => ({
   roots: ["p"],
   nodes: [
@@ -48,7 +47,6 @@ function idSource() {
   return () => `new${++next}`;
 }
 
-/** Applies the commit to the tree, as every client replays it, and checks the result. */
 function commit(tree: DesignLayerTree, runs: DesignTextRun[], id = "p") {
   const operations = designTextEditOperations(mapOf(tree.nodes), id, runs, idSource());
   if (!operations) return { operations, tree };
@@ -87,13 +85,11 @@ describe("text block predicate", () => {
       element("s7", "span", ["h"], { style: "color:red" }),
       text("h", "o"),
       element("image", "img", []),
-      // A button's label: one span holding all of the text is a layer.
       element("button", "button", ["w1", "s8", "w2"]),
       text("w1", "\n  "),
       element("s8", "span", ["i"], { style: "font-weight:600" }),
       text("i", "Get started"),
       text("w2", "\n"),
-      // Two ranges and no text of the block's own still make a mixed text.
       element("pair", "p", ["s9", "s10"]),
       element("s9", "span", ["j"], { style: "color:red" }),
       text("j", "Red "),
@@ -104,8 +100,6 @@ describe("text block predicate", () => {
     expect(designTextBlockKind(nodes, "plain")).toBe("plain");
     expect(designTextBlockKind(nodes, "empty")).toBe("plain");
     expect(designTextBlockKind(nodes, "box")).toBeNull();
-    // Flex makes each span a box of its own; a span with other attributes, layout styles or a
-    // nested element is a layer; text next to a block child is mixed content.
     for (const id of ["flex", "named", "boxed", "mixed", "nested", "option", "image", "button"])
       expect(designTextBlockKind(nodes, id), id).toBeNull();
     expect(designTextBlockKind(nodes, "pair")).toBe("rich");
@@ -138,7 +132,6 @@ describe("normalization", () => {
     expect(normal).toEqual([
       { text: "AB", style: "color:red", source: "s1" },
       { text: "CD", style: "" },
-      // Only range declarations stay on a span.
       { text: "E", style: "color:red" },
     ]);
     expect(normalizeDesignTextRuns(normal)).toEqual(normal);
@@ -146,7 +139,6 @@ describe("normalization", () => {
 
   it("splits a range, keeps the source on every piece, and never nests", () => {
     const runs = designTextRuns(mapOf(block().nodes), "p");
-    // Italic over "ld fa": the bold span splits in two, plain text gets its own italic piece.
     const styled = styleDesignTextRange(runs, 3, 8, { "font-style": "italic" });
     expect(styled).toEqual([
       { text: "Bui", style: "" },
@@ -155,11 +147,9 @@ describe("normalization", () => {
       { text: "ster", style: "font-weight:700", source: "s1" },
       { text: " today", style: "" },
     ]);
-    // Removing the bold from all of "faster" unwraps it into the plain text around it.
     expect(styleDesignTextRange(runs, 6, 12, { "font-weight": null })).toEqual([
       { text: "Build faster today", style: "" },
     ]);
-    // Properties a range may not carry are ignored.
     expect(styleDesignTextRange(runs, 0, 5, { padding: "4px" })).toEqual(
       normalizeDesignTextRuns(runs),
     );
@@ -235,7 +225,6 @@ describe("commit operations", () => {
       },
     ]);
     expect(designTextBlockKind(mapOf(next.nodes), "p")).toBe("rich");
-    // Toggling it off again merges back to plain text with no span left.
     const off = commit(
       next,
       styleDesignTextRange(designTextRuns(mapOf(next.nodes), "p"), 6, 11, { "font-weight": null }),
@@ -250,10 +239,8 @@ describe("commit operations", () => {
   it("keeps the IDs of ranges the edit leaves alone and of spans that only changed text", () => {
     const tree = block();
     const runs = designTextRuns(mapOf(tree.nodes), "p");
-    // Typing inside the bold range keeps the span and only retexts it.
     const typed = commit(tree, [runs[0]!, { ...runs[1]!, text: "fastest" }, runs[2]!]);
     expect(typed.operations).toEqual([{ type: "set_text", nodeId: "text-three", text: "fastest" }]);
-    // Bolding "today" too keeps "faster" (s1) as it is and adds one span after it.
     const more = commit(tree, styleDesignTextRange(runs, 13, 18, { "font-weight": "700" }));
     expect(more.operations).toEqual([
       { type: "set_text", nodeId: "t2", text: " " },
@@ -261,7 +248,6 @@ describe("commit operations", () => {
     ]);
     expect(designTextRangeSpans(mapOf(more.tree.nodes), "p")[0]).toBe("s1");
     expect(designTextBlockText(mapOf(more.tree.nodes), "p")).toBe("Build faster today");
-    // Unbolding the head of the span keeps its ID on the part that stays bold.
     const head = commit(tree, styleDesignTextRange(runs, 6, 8, { "font-weight": null }));
     expect(head.operations).toEqual([
       { type: "set_text", nodeId: "t1", text: "Build fa" },
@@ -280,7 +266,6 @@ describe("commit operations", () => {
         attributes: { style: "font-weight:700;color:#ff0000" },
       },
     ]);
-    // Two spans with the same style become one, keeping the first.
     const twins: DesignLayerTree = {
       roots: ["p"],
       nodes: [
@@ -292,7 +277,6 @@ describe("commit operations", () => {
       ],
     };
     const twinRuns = designTextRuns(mapOf(twins.nodes), "p");
-    // Nothing typed: the grouping alone is not a change.
     expect(designTextEditOperations(mapOf(twins.nodes), "p", twinRuns, idSource())).toBeNull();
     const merged = commit(twins, [twinRuns[0]!, { ...twinRuns[1]!, text: "lo!" }]);
     expect(merged.operations).toEqual([
@@ -319,7 +303,6 @@ describe("commit operations", () => {
       { type: "set_text", nodeId: "a", text: "only" },
     ]);
     expect(next.nodes).toEqual([element("p", "p", ["a"]), text("a", "only")]);
-    // An empty block gets its text inserted.
     const empty: DesignLayerTree = { roots: ["p"], nodes: [element("p", "p", [])] };
     const filled = commit(empty, [
       { text: "Hi ", style: "" },
@@ -346,7 +329,6 @@ describe("commit operations", () => {
 });
 
 it("names only tags a layer can have as text holders", () => {
-  // The importer stores abbr, cite, q, time and the other phrasing tags as span, legend as div.
   for (const tag of DESIGN_TEXT_TAGS) expect(DESIGN_HTML_TAGS.has(tag), tag).toBe(true);
   for (const tag of ["abbr", "cite", "legend", "q", "time"])
     expect(DESIGN_TEXT_TAGS.has(tag), tag).toBe(false);

@@ -136,7 +136,6 @@ describe("decidePullRequestAutoFix", () => {
       lastHandledHeadSha: "sha-1",
       updatedAt: T1,
     });
-    // The fix turn has not started yet: the latest turn predates the dispatch.
     expect(decide({ state: fixing, thread: thread({ latestTurn: finishedTurn(T0) }) })).toEqual({
       type: "wait",
     });

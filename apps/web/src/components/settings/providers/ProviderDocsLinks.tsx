@@ -1,9 +1,3 @@
-// FILE: ProviderDocsLinks.tsx
-// Purpose: Links out of Settings for one agent: its setup guide button, and the CLI docs
-//          strip that leads with that guide in an expanded Agents row.
-// Layer: Settings UI
-// Exports: ProviderSetupGuideButton, ProviderDocsLinks
-
 import { useTranslation } from "~/i18n";
 import { ExternalLinkIcon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
@@ -12,7 +6,6 @@ import { SETTINGS_OUTLINED_SURFACE_CLASS_NAME } from "~/settingsPanelStyles";
 import { Button } from "../../ui/button";
 import type { ProviderInstallSettings } from "./providerInstallSettings";
 
-/** Opens an agent's setup guide; the link's name says which agent it is for. */
 export function ProviderSetupGuideButton(props: {
   title: string;
   href: string;
@@ -38,7 +31,6 @@ export function ProviderDocsLinks({
   setupGuide,
 }: {
   docs: ProviderInstallSettings["docs"];
-  /** The provider's setup guide, shown first beside the CLI docs. */
   setupGuide?: { readonly title: string; readonly href: string };
 }) {
   const { t } = useTranslation();

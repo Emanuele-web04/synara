@@ -166,8 +166,6 @@ describe("useThreadPullRequests requireLiveStatus", () => {
         queryClient.setQueryData(["git", "status", WORKTREE], liveStatusOnBranch);
       },
     });
-    // Status resolved without a live PR and the stored-PR query has not
-    // returned: the raw lastKnownPr must not badge the thread.
     expect(map.get(THREAD)).toBeNull();
   });
 

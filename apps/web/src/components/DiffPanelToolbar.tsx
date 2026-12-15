@@ -1,9 +1,3 @@
-// FILE: DiffPanelToolbar.tsx
-// Purpose: Unified review toolbar for the diff panel — scope picker, stats, file jump,
-//          view options, git actions, and turn selection. Picker chrome matches the
-//          Environment panel (EnvironmentRow triggers + ComposerPickerMenuPopup menus).
-// Layer: Diff panel UI
-
 import type { FileDiffMetadata } from "@pierre/diffs/react";
 import type { ThreadId, TurnId } from "@synara/contracts";
 import { FaPlusMinus } from "react-icons/fa6";
@@ -73,7 +67,6 @@ import { useTranslation } from "~/i18n";
 
 const DIFF_PANEL_PICKER_ICON_CLASS_NAME = "size-3.5 shrink-0 text-[var(--color-text-foreground)]";
 
-/** Tighter than EnvironmentRow — dock header has no 16px icon gutter column. */
 const DIFF_PANEL_PICKER_TRIGGER_CLASS_NAME = cn(
   "flex h-8 min-w-0 max-w-[min(38%,11rem)] cursor-pointer items-center gap-1.5 py-1 pl-2.5 pr-2.5 text-left",
   "text-ui font-normal text-[var(--color-text-foreground)]",
@@ -86,7 +79,6 @@ const DIFF_PANEL_MENU_ICON_CLASS_NAME = "size-3.5 shrink-0 text-muted-foreground
 const INITIAL_VISIBLE_TURN_COUNT = 5;
 const TURN_SHOW_MORE_INCREMENT = 20;
 
-/** The panel's close action, as its own capsule; shared by the toolbar and the bare file view. */
 export function DiffPanelCloseButton({ onClose }: { onClose: () => void }) {
   const { t } = useTranslation();
 
@@ -338,7 +330,6 @@ export const DiffPanelToolbar = function DiffPanelToolbar(props: DiffPanelToolba
         </ComposerPickerMenuPopup>
       </Menu>
 
-      {/* Keep actions visible and leave an icon-sized source picker when the dock is narrow. */}
       <div className="ml-auto flex min-w-0 max-w-[calc(100%-2.5rem)] shrink-0 items-center gap-1.5">
         <ButtonGroup label={t("common:diffTools")}>
           <IconButton

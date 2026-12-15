@@ -1,5 +1,3 @@
-// A single terminal panel with an independent, chat-owned dock session.
-
 import { type ProjectId, type ThreadId } from "@synara/contracts";
 import { resolveThreadWorkspaceCwd } from "@synara/shared/threadEnvironment";
 import {
@@ -31,8 +29,7 @@ export function DockTerminalPane(props: {
   paneId: string;
   projectId: ProjectId | null;
   paneScopeId?: string;
-  // When false the pane stays mounted but hidden (another dock tab is active),
-  // so the xterm runtime sleeps its visual work without detaching its DOM.
+  // When false the pane stays mounted but hidden, so xterm sleeps its visual work without detaching its DOM.
   isActive?: boolean;
   onClosePanel: () => void;
 }) {
@@ -79,8 +76,7 @@ export function DockTerminalPane(props: {
     readComposerTarget,
   );
 
-  // Ensure a session only on first mount of this scope. Explicit close and shell
-  // exit must not race an effect that creates a replacement behind the panel.
+  // Ensure a session only on first mount of this scope, so explicit close and shell exit cannot race a replacement-creating effect.
   useEffect(() => {
     const paneKey = `${scopeId}:${props.paneId}`;
     if (initializedPaneRef.current === paneKey) return;

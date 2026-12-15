@@ -1,7 +1,3 @@
-// FILE: profileFormatting.ts
-// Purpose: Apply the web app's active locale to the shared, public-profile-safe formatters.
-// Layer: web profile presentation; shared numeric/date behavior stays in profile-ui.
-
 import {
   formatCompact as compact,
   formatHourLabel as hourLabel,
@@ -36,7 +32,6 @@ export function formatHourLabel(hour: number): string {
   return hourLabel(hour);
 }
 
-// Day words follow the UI language while callers may choose a regional number format.
 export function formatDays(value: number, locale = getFormatLocale()): string {
   return t(value === 1 ? "common:day" : "common:days", {
     amount: number(value, locale),

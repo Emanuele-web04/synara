@@ -22,7 +22,6 @@ import {
   type InboxDayRange,
 } from "./inbox.logic";
 
-// Local wall-clock instants, so the expectations hold in any test timezone.
 const local = (month: number, day: number, hour: number, minute = 0) =>
   new Date(2026, month - 1, day, hour, minute).getTime();
 
@@ -71,8 +70,6 @@ describe("resolveInboxDay", () => {
     );
 
     it("gives the fall-back night 25 one-hour bars and the spring-forward night 23", () => {
-      // Clocks go back at 03:00 on Oct 25 and forward at 02:00 on Mar 29, both inside the
-      // working day that started at 04:00 the day before.
       const fallBack = resolveInboxDay(local(10, 24, 20));
       const springForward = resolveInboxDay(local(3, 28, 20));
 
@@ -132,7 +129,6 @@ describe("summarizeInboxSlots", () => {
   it("shows only started slots and drops an idle past one", () => {
     const now = local(9, 30, 13, 30);
     const day = resolveInboxDay(now);
-    // Nothing in the morning, one prompt per hour from noon.
     const recap = recapWithHours(day, (index) =>
       index >= 8 && index <= 9 ? { prompts: 1, tokens: 1000 } : { prompts: 0, tokens: 0 },
     );
@@ -193,7 +189,6 @@ describe("sumRecapBefore", () => {
     const day = resolveInboxDay(local(9, 30, 13)).previousDay;
     const recap = recapWithHours(day, () => ({ prompts: 2, tokens: 100 }));
 
-    // 06:30 is two and a half hours into the day.
     const totals = sumRecapBefore(recap, day, local(9, 29, 6, 30));
 
     expect(totals.prompts).toBe(5);
@@ -307,8 +302,6 @@ describe("collectNeedsYouItems", () => {
       ["failed", "failed"],
       ["unread", "unread"],
     ]);
-    // The badge counts what the "Needs you" group lists: not failures or plain unread
-    // completions, and not the thread the user has open.
     expect(countNeedsYouActions(threads, ThreadId.makeUnsafe("input"))).toBe(1);
   });
 });

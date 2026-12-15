@@ -1,8 +1,3 @@
-// FILE: focusedChatContext.ts
-// Purpose: Resolves the currently focused chat context across single and split chat surfaces.
-// Layer: Route-aware UI helpers
-// Exports: hook used by shortcut, discovery, and thread creation flows
-
 import { ThreadId, type ThreadId as ThreadIdType } from "@synara/contracts";
 import { useMemo } from "react";
 import { useParams } from "@tanstack/react-router";
@@ -26,8 +21,7 @@ export interface FocusedChatContext {
   routeThreadId: ThreadIdType | null;
   splitView: SplitView | null;
   focusedThreadId: ThreadIdType | null;
-  // Settings only, never the transcript: this context is read all over the shell (sidebar,
-  // tabs, global shortcuts), which must not re-render for every streamed token.
+  // Settings only, never the transcript: shell-wide readers must not re-render for every streamed token.
   activeThread: ThreadShellSettings | null;
   activeDraftThread: DraftThreadState | null;
   activeProject: Project | null;

@@ -1,11 +1,3 @@
-/**
- * boundedCallbackIngress - A synchronous admission bridge for callback APIs.
- *
- * Callback-style providers cannot await Effect Queue backpressure. Starting one
- * Promise per Queue.offer only moves an unbounded backlog outside the queue.
- * This bridge admits synchronously into a fixed count/byte budget and runs one
- * serial Effect consumer. Reserved capacity protects terminal lifecycle events.
- */
 import { Cause, Effect, Fiber, Option, Scope } from "effect";
 
 export type BoundedCallbackIngressOfferResult =
@@ -26,11 +18,8 @@ export interface BoundedCallbackIngressStatus {
 }
 
 export interface BoundedCallbackIngress<A> {
-  /** Synchronous and allocation-bounded; safe to call from EventEmitter/SDK callbacks. */
   readonly offer: (item: A) => BoundedCallbackIngressOfferResult;
-  /** Stop admission and wait until every accepted item has been processed. */
   readonly stop: Effect.Effect<void>;
-  /** Release queued work when the owning scope and downstream consumer are closing. */
   readonly abort: Effect.Effect<void>;
   readonly status: () => BoundedCallbackIngressStatus;
 }
@@ -41,10 +30,8 @@ export interface BoundedCallbackIngressOptions<A, P = never> {
   readonly terminalReserve: number;
   readonly isTerminal: (item: A) => boolean;
   readonly sizeOf: (item: A) => number;
-  /** Prepare small metadata only. Do not retain payloads after eviction; publication stays serial. */
   readonly prepare?: (item: A) => Promise<P>;
   readonly prepareConcurrency?: number;
-  /** Coalesce pending metadata checks by origin. A running check never validates later arrivals. */
   readonly prepareKey?: (item: A) => object | undefined;
 }
 
@@ -102,8 +89,6 @@ export const makeBoundedCallbackIngress = <A, E, R, P = never>(
         if (group.key) activeKeys.add(group.key);
         void Promise.resolve()
           .then(async () => {
-            // Keep this group joinable until the check actually starts. All its
-            // events were admitted before this point; later arrivals need a new check.
             if (group.key && pendingByKey.get(group.key) === group) pendingByKey.delete(group.key);
             const buffered = group.items.values().next().value;
             if (phase === "aborted" || !buffered || buffered.discarded) return;
@@ -191,9 +176,7 @@ export const makeBoundedCallbackIngress = <A, E, R, P = never>(
               ).pipe(
                 Effect.catchCause((cause) =>
                   Cause.hasInterruptsOnly(cause)
-                    ? // An interrupts-only cause carries no E failures, so it is safe to
-                      // repropagate from a never-error consumer.
-                      Effect.failCause(cause as Cause.Cause<never>)
+                    ? Effect.failCause(cause as Cause.Cause<never>)
                     : Effect.logError("bounded callback ingress item failed", {
                         cause: Cause.pretty(cause),
                       }),
@@ -277,8 +260,7 @@ export const makeBoundedCallbackIngress = <A, E, R, P = never>(
           resume(Effect.succeed(Option.none()));
         }
       }
-      // Deliver the exit as a value before propagating interruption. Joining directly
-      // can unregister a waiter during abort and skip the next stop observer.
+      // Deliver the exit as a value before propagating interruption; joining directly can unregister a waiter and skip the next stop observer.
       return Fiber.await(worker).pipe(Effect.flatten);
     });
 

@@ -64,12 +64,7 @@ import type { Effect, Stream } from "effect";
 import type { ProjectAgentServiceError } from "../Errors.ts";
 import type { ProjectAgentPrincipal } from "../principal.ts";
 
-/** Server-side choices a caller makes for one configure call; never sent over the wire. */
 export interface ProjectAgentConfigureOptions {
-  /**
-   * A coordinator model change waits for the coordinator's next turn instead of running a
-   * check-in now (a mate's engine picked in its chat: each pick would otherwise spend a turn).
-   */
   readonly rebindOnNextTurn?: boolean;
 }
 
@@ -237,13 +232,9 @@ export interface ProjectAgentServiceShape {
   readonly recordManagedWorkerThreads: (input: {
     readonly callerThreadId: ThreadId;
     readonly requestId: string;
-    /** Creation-batch key used by the all-workers-settled roll-up; the caller
-     * passes its per-turn operation id so each creation call is one batch. */
     readonly batchId?: string;
     readonly threadIds: ReadonlyArray<ThreadId>;
     readonly titles: ReadonlyArray<string>;
-    /** The task prompt each thread was created with — stored durably so the
-     * stall-recovery ladder can re-dispatch it after a restart. */
     readonly prompts?: ReadonlyArray<string | null>;
   }) => Effect.Effect<void, ProjectAgentServiceError>;
   readonly reconcilePendingWakes: (
@@ -262,33 +253,23 @@ export interface ProjectAgentServiceShape {
     readonly threadId: ThreadId;
     readonly sourceEventId: string;
     readonly eventType: string;
-    /** A final Git checkpoint can have no usable baseline. */
     readonly checkpointStatus?: string;
     readonly checkpointRef?: string;
     readonly providerTurnSucceeded?: true;
     readonly providerTurnFailedAt?: string;
     readonly providerTurnInterruptedAt?: string;
     readonly expectedWorkerCommandId?: string | null;
-    /** Confirmed status from the event, even if the projection has already advanced. */
     readonly confirmedInterruption?: {
       readonly sequence: number;
       readonly updatedAt: string;
       readonly lastError: string | null;
     };
-    /** Turn the event belongs to — used to classify coordinator check-in
-     * turns for the group activity log. */
     readonly turnId?: string;
     readonly createdAt: string;
   }) => Effect.Effect<void, ProjectAgentServiceError>;
   readonly processPendingWakes: (
     projectId: ProjectId,
   ) => Effect.Effect<void, ProjectAgentServiceError>;
-  /**
-   * Turn-ownership signal from the reactor: classifies the originating
-   * command (coordinator / ladder / user), clears a latched needs-you on any
-   * new turn, and re-arms monitoring on a terminally settled worker when the
-   * new turn is coordinator- or ladder-originated or an explicit Retry.
-   */
   readonly recordWorkerTurnRequest: (input: {
     readonly threadId: ThreadId;
     readonly commandId: string | null;
@@ -300,17 +281,9 @@ export interface ProjectAgentServiceShape {
     };
     readonly dispatchOrigin: string | null;
     readonly turnId: string | null;
-    /** Orchestration event type that carried the request
-     * (`thread.turn-start-requested` starts the turn; `thread.turn-queued`
-     * only enqueues it behind a running turn and must not take ownership). */
     readonly eventType?: string;
     readonly createdAt: string;
   }) => Effect.Effect<void, ProjectAgentServiceError>;
-  /**
-   * User decision on a "Waiting on you" worker: `stop` interrupts its turn
-   * and settles it; `retry` clears the latch and re-dispatches the recorded
-   * task prompt under the ladder's ownership.
-   */
   readonly resolveWorkerAlert: (
     input: ProjectAgentResolveWorkerInput,
     principal: ProjectAgentPrincipal,
@@ -328,7 +301,6 @@ export interface ProjectAgentServiceShape {
   readonly streamEvents: (
     input: ProjectAgentSubscribeInput,
   ) => Stream.Stream<ProjectAgentStreamEvent, ProjectAgentServiceError>;
-  /** Work-item updates of every Hub, for in-process consumers such as SynMate. */
   readonly streamWorkItemEvents: () => Stream.Stream<
     Extract<ProjectAgentStreamEvent, { readonly type: "work-item-upserted" }>
   >;

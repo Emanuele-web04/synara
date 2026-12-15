@@ -1,9 +1,3 @@
-// FILE: toolCallDetails.ts
-// Purpose: Extract bounded command/edit details from provider tool lifecycle payloads.
-// Layer: Web transcript data utility
-// Exports: deriveWorkLogToolDetails, mergeWorkLogToolDetails, deriveToolFailureSummary
-// Depends on: provider runtime item metadata already truncated by server ingestion
-
 import type { ToolLifecycleItemType } from "@synara/contracts";
 import { stripTrailingToolExitCode as stripTrailingExitCode } from "@synara/shared/toolOutputSummary";
 
@@ -29,7 +23,6 @@ export interface WorkLogToolDetails {
   command?: string;
   output?: WorkLogToolOutputDetails;
   diff?: string;
-  /** The provider reported an edit whose position could not be proven. */
   diffUnavailable?: boolean;
   content?: string;
   edits?: ReadonlyArray<WorkLogToolEditDetails>;
@@ -127,7 +120,6 @@ function commandEqualsDetail(command: string | undefined, detail: string | undef
   return command.trim() === stripTrailingExitCode(detail).output;
 }
 
-// Collects command output without stringifying the full payload; ingestion already bounds each field.
 function extractToolOutputDetails(input: {
   payload: Record<string, unknown> | null;
   detail?: string | undefined;
@@ -433,7 +425,6 @@ export function mergeWorkLogToolDetails(
   if (left.kind !== right.kind) return right;
   const output = mergeOutputs(left.output, right.output);
   const files = mergeStringArrays(left.files, right.files);
-  // A later "unavailable" verdict replaces an earlier diff rather than keeping it.
   const diff = right.diffUnavailable ? undefined : (right.diff ?? left.diff);
   const diffUnavailable =
     !diff && (right.diffUnavailable === true || left.diffUnavailable === true);
@@ -452,7 +443,6 @@ export function mergeWorkLogToolDetails(
 
 export interface ToolFailureSummary {
   exitCode: number | null;
-  // First line that explains the failure, stderr first.
   excerpt: string | null;
 }
 
@@ -471,9 +461,7 @@ function firstExplanatoryLine(value: string | undefined): string | null {
   return null;
 }
 
-// The exit code and one-line reason a failed tool row shows under its command.
-// Claude prefixes failed Bash output with "Exit code N" instead of reporting a
-// structured code, so that line supplies the code and is never the excerpt.
+// Claude prefixes failed Bash output with "Exit code N" instead of a structured code, so that line supplies the code, never the excerpt.
 export function deriveToolFailureSummary(
   details: WorkLogToolDetails | undefined,
 ): ToolFailureSummary {

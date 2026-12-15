@@ -1,6 +1,4 @@
-// FILE: measure.ts
-// Purpose: Measure real wire bytes (sent + received) across Synara's WS, Remote TLS, SSH, and Electron IPC channels.
-// Usage: bun benchmarks/wire-bytes/measure.ts [--out=benchmarks/wire-bytes/after.json] [--compare=benchmarks/wire-bytes/baseline.json]
+// Usage: bun benchmarks/wire-bytes/measure.ts [--out=<after.json>] [--compare=<baseline.json>]
 
 import { once } from "node:events";
 import fs from "node:fs/promises";
@@ -58,10 +56,6 @@ import {
   REMOTE_INNER_RPC_PATH,
   RemoteTlsServer,
 } from "../../apps/server/src/remoteTransport/tunnel.ts";
-
-// ---------------------------------------------------------------------------
-// Deterministic pseudo-random data generators for realistic Synara payloads
-// ---------------------------------------------------------------------------
 
 function makeRng(seed: number): () => number {
   let state = seed >>> 0;
@@ -217,7 +211,6 @@ function makeProse(rng: () => number, targetChars: number): string {
 }
 
 function makeFakeJpeg(rng: () => number, bytes: number): Buffer {
-  // JPEG SOI + APP0 header + incompressible pseudo-random DCT payload + EOI
   const buf = Buffer.allocUnsafe(bytes);
   buf[0] = 0xff;
   buf[1] = 0xd8;
@@ -252,10 +245,6 @@ function makeFakeWav(rng: () => number, audioBytes: number): Buffer {
   }
   return buf;
 }
-
-// ---------------------------------------------------------------------------
-// Realistic Synara domain fixtures (matching exact production wire shapes)
-// ---------------------------------------------------------------------------
 
 const BASE_ISO = "2026-12-15T12:00:00.000Z";
 
@@ -620,7 +609,6 @@ function buildClaudeTurnWorkload(
   const events: OrchestrationEvent[] = [];
   let seq = baseSeq;
 
-  // 1. 30 cumulative reasoning previews (every 250ms over 7.5s, growing up to 7,500 chars)
   let accumulatedReasoning = "";
   for (let i = 0; i < 30; i += 1) {
     seq += 1;
@@ -658,7 +646,6 @@ function buildClaudeTurnWorkload(
     } as unknown as OrchestrationEvent);
   }
 
-  // 2. 4 tool calls (started + updated + completed = 12 activity events)
   for (let t = 0; t < 4; t += 1) {
     const toolInput = {
       file_path: `/Users/dev/code/synara/apps/server/src/module-${t}.ts`,
@@ -703,7 +690,6 @@ function buildClaudeTurnWorkload(
     }
   }
 
-  // 3. 120 assistant text delta batches (40ms batches, ~85 chars each = ~10.2 KB reply)
   let fullReply = "";
   for (let d = 0; d < 120; d += 1) {
     seq += 1;
@@ -736,7 +722,6 @@ function buildClaudeTurnWorkload(
     } as unknown as OrchestrationEvent);
   }
 
-  // 4. Final assistant completion event (resends full text)
   seq += 1;
   const finishTs = isoOffset(18);
   const completeCmdId = "provider:claudeAgent:assistant-complete:0";
@@ -764,7 +749,6 @@ function buildClaudeTurnWorkload(
     },
   } as unknown as OrchestrationEvent);
 
-  // 5. 6 shell thread-upserted updates emitted across the turn
   const shellUpdates: OrchestrationShellStreamItem[] = Array.from({ length: 6 }, (_, i) => ({
     kind: "thread-upserted" as const,
     sequence: baseSeq + (i + 1) * 25,
@@ -792,10 +776,6 @@ function buildClaudeTurnWorkload(
 
   return { threadEvents: events, shellUpdates };
 }
-
-// ---------------------------------------------------------------------------
-// Wire byte-counting TCP proxy & transport runners
-// ---------------------------------------------------------------------------
 
 interface ByteCounts {
   readonly sentBytes: number;
@@ -955,8 +935,7 @@ async function measureOverRemoteTls(
         REMOTE_INNER_RPC_PATH,
       );
     } else {
-      // Match RemoteTLSSocket.swift’s inner SwiftNIO handshake. Neither peer
-      // reuses the compression dictionary across messages.
+      // Matches RemoteTLSSocket.swift: neither peer reuses the compression dictionary across messages.
       const secure = await connectRemoteTls(outer, remoteTlsAnchor(identity));
       innerClient = new WebSocket(
         `ws://host-wire-bench-host.synara.invalid${REMOTE_INNER_RPC_PATH}`,
@@ -969,7 +948,6 @@ async function measureOverRemoteTls(
       await once(innerClient, "open");
     }
     await innerReady;
-    // Wait a tick for handshake frames to drain before resetting counters
     await new Promise((r) => setTimeout(r, 15));
     proxy.reset();
 
@@ -1019,13 +997,8 @@ async function replayFrames(
       await sendAndAwait(server, client, frame.payload);
     }
   }
-  // Allow final TCP chunks to flush through the proxy
   await new Promise((r) => setTimeout(r, 10));
 }
-
-// ---------------------------------------------------------------------------
-// Effect RPC JSON frame helpers (matches RpcSerialization.layerJson wire format)
-// ---------------------------------------------------------------------------
 
 function rpcRequest(id: string, tag: string, payload: unknown): RpcFrameExchange {
   return {
@@ -1058,10 +1031,6 @@ function rpcExit(requestId: string, value: unknown): RpcFrameExchange {
 const RPC_PING: RpcFrameExchange = { direction: "c2s", payload: JSON.stringify({ _tag: "Ping" }) };
 const RPC_PONG: RpcFrameExchange = { direction: "s2c", payload: JSON.stringify({ _tag: "Pong" }) };
 
-// ---------------------------------------------------------------------------
-// Channel 1-4 frame builders (exercises real production codecs & policies)
-// ---------------------------------------------------------------------------
-
 function buildIdleFrames(
   config: ServerConfig,
   providers: ReadonlyArray<ServerProviderStatus>,
@@ -1071,8 +1040,7 @@ function buildIdleFrames(
 ): ReadonlyArray<RpcFrameExchange> {
   const frames: RpcFrameExchange[] = [];
   if (mode === "legacy-ios") {
-    // Legacy iOS/iPadOS clients do not send compact: true or includeInitialSettings,
-    // keeping 100% backwards-compatible payloads while benefiting from transport compression.
+    // Legacy iOS/iPadOS clients do not send `compact` or `includeInitialSettings`.
     frames.push(rpcRequest("1", "server.subscribeConfig", {}));
     frames.push(rpcChunk("1", [{ type: "snapshot", config }]));
     frames.push(rpcAck("1"));
@@ -1099,7 +1067,6 @@ function buildIdleFrames(
     frames.push(rpcChunk("3", [{ settings }]));
     frames.push(rpcAck("3"));
 
-    // Keep the recorded legacy workload, including its full shell snapshot.
     frames.push(rpcRequest("4", "orchestration.subscribeShell", {}));
     frames.push(rpcChunk("4", [{ kind: "snapshot", snapshot: shellSnapshot }]));
     frames.push(rpcAck("4"));
@@ -1115,8 +1082,6 @@ function buildIdleFrames(
     return frames;
   }
 
-  // Optimized WsTransport: single server.subscribeConfig({ includeInitialSettings: true })
-  // delivers config + providers + initial & live settings with zero duplicate streams.
   frames.push(rpcRequest("1", "server.subscribeConfig", { includeInitialSettings: true }));
   frames.push(
     rpcChunk("1", [
@@ -1126,21 +1091,16 @@ function buildIdleFrames(
   );
   frames.push(rpcAck("1"));
 
-  // 60s idle: 3 Ping/Pong cycles (every 20s)
   for (let i = 0; i < 3; i += 1) {
     frames.push(RPC_PING, RPC_PONG);
   }
 
-  // 1 provider status refresh (delivered once on server.config)
   frames.push(rpcChunk("1", [{ type: "providerStatuses", payload: { providers } }]));
   frames.push(rpcAck("1"));
 
-  // 1 settings update (delivered once on server.config)
   frames.push(rpcChunk("1", [{ type: "settingsUpdated", payload: { settings } }]));
   frames.push(rpcAck("1"));
 
-  // 1 reconnect: shell resumes from afterSequence with batchReplay + compact instead of full snapshot,
-  // and server.config re-opens as one stream (not three).
   const shellEncoder = createCompactShellStreamEncoder();
   const shellDecoder = createCompactShellStreamDecoder();
   const replayItem: OrchestrationShellStreamItem = {
@@ -1203,8 +1163,6 @@ function buildStreamingTurnFrames(
     return frames;
   }
 
-  // Compact thread stream: envelope compaction + prefix-delta reasoning + tool-input dedup +
-  // completion text elision. Verified 100% lossless via decoder.
   const threadEncoder = createCompactThreadStreamEncoder(midTurnDetailSnapshot.thread.id);
   const threadDecoder = createCompactThreadStreamDecoder(midTurnDetailSnapshot.thread.id);
   for (const event of threadEvents) {
@@ -1218,7 +1176,6 @@ function buildStreamingTurnFrames(
     frames.push(rpcAck("10"));
   }
 
-  // Compact shell stream: sparse field-level patches against baseline shell snapshot
   const shellEncoder = createCompactShellStreamEncoder();
   const shellDecoder = createCompactShellStreamDecoder();
   shellDecoder.decode(
@@ -1234,8 +1191,6 @@ function buildStreamingTurnFrames(
     frames.push(rpcAck("11"));
   }
 
-  // Verify live-streaming reconcile deferral policy suppresses mid-turn full snapshots
-  // while the live detail stream is actively delivering deltas.
   for (let r = 0; r < 3; r += 1) {
     const nowMs = (r + 1) * 4_500;
     const deferred = shouldDeferProjectionReconcileForActiveLiveStream({
@@ -1337,10 +1292,6 @@ function buildRemoteSnapshotFrames(
   return frames;
 }
 
-// ---------------------------------------------------------------------------
-// Channel 5: Electron IPC (v8.serialize = Electron Mojo IPC structured clone)
-// ---------------------------------------------------------------------------
-
 interface ElectronIpcBreakdown {
   readonly computerPreviewFrames30: number;
   readonly browserCapturePreview10Ticks: number;
@@ -1352,7 +1303,6 @@ interface ElectronIpcBreakdown {
 }
 
 function measureElectronIpc(rng: () => number): ElectronIpcBreakdown {
-  // 1. computerPreview.frame: 30 frames packed in 64 KiB socket chunks, sliced via sliceTightUint8Array
   let computerPreviewFrames30 = 0;
   for (let batch = 0; batch < 10; batch += 1) {
     const socketChunk = Buffer.allocUnsafe(65_536);
@@ -1374,8 +1324,6 @@ function measureElectronIpc(rng: () => number): ElectronIpcBreakdown {
     }
   }
 
-  // 2. desktop:browser-capture-preview: 10 ticks @ 2 Hz (8 identical static + 2 changed)
-  // Uses capturePreviewWire binary frame + hash unchanged-frame deduplication.
   const previewJpegA = makeFakeJpeg(rng, 140_000);
   const previewJpegB = makeFakeJpeg(rng, 142_000);
   const previewSequence = [
@@ -1410,7 +1358,6 @@ function measureElectronIpc(rng: () => number): ElectronIpcBreakdown {
     }
   }
 
-  // 3. desktop:server-transcribe-voice: 2 MB WAV sent as tight binary Uint8Array via preload codec
   const wav = makeFakeWav(rng, 2 * 1024 * 1024 - 44);
   const voiceWire = encodeVoiceTranscriptionForIpc({
     audioBase64: wav.toString("base64"),
@@ -1425,7 +1372,6 @@ function measureElectronIpc(rng: () => number): ElectronIpcBreakdown {
   }
   const voiceTranscription2MB = v8.serialize(voiceWire).byteLength;
 
-  // 4. desktop:clipboard-write-image: 400 KB PNG sent as tight binary Uint8Array via preload codec
   const clipPng = makeFakeJpeg(rng, 400_000);
   const clipWire = encodeClipboardPngForIpc(`data:image/png;base64,${clipPng.toString("base64")}`);
   if (!(clipWire instanceof Uint8Array) || !Buffer.from(clipWire).equals(clipPng)) {
@@ -1433,7 +1379,6 @@ function measureElectronIpc(rng: () => number): ElectronIpcBreakdown {
   }
   const clipboardWriteImage400KB = v8.serialize(clipWire).byteLength;
 
-  // 5. desktop:context-menu: 5 right-clicks on a 14-item menu with 8 icons via cached binary sender/receiver
   const menuRawIcons = Array.from({ length: 8 }, (_, i) => makeFakeJpeg(rng, 3_600 + i * 100));
   const menuIcons = menuRawIcons.map((buf) => `data:image/png;base64,${buf.toString("base64")}`);
   const menuSender = createContextMenuIconWireSender();
@@ -1455,7 +1400,6 @@ function measureElectronIpc(rng: () => number): ElectronIpcBreakdown {
     }
   }
 
-  // 6. desktop:notifications-show: 5 notifications reusing a 40 KB mascot icon via cached binary sender/receiver
   const mascotBytes = makeFakeJpeg(rng, 40_000);
   const mascotIcon = `data:image/png;base64,${mascotBytes.toString("base64")}`;
   const notifSender = createNotificationIconWireSender();
@@ -1491,10 +1435,6 @@ function measureElectronIpc(rng: () => number): ElectronIpcBreakdown {
       notifications5Pushes,
   };
 }
-
-// ---------------------------------------------------------------------------
-// Runner & formatting
-// ---------------------------------------------------------------------------
 
 interface ChannelMetrics {
   readonly localWs: ByteCounts;
@@ -1571,7 +1511,6 @@ async function main(): Promise<void> {
     shellSnapshot.threads[0]!,
   );
 
-  // Sanity-verify fixtures round-trip identically through JSON
   if (!isDeepStrictEqual(JSON.parse(JSON.stringify(shellSnapshot)), shellSnapshot)) {
     throw new Error("Shell snapshot fixture failed JSON round-trip check");
   }

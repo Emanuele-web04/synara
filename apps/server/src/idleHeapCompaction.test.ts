@@ -1,7 +1,3 @@
-// FILE: idleHeapCompaction.test.ts
-// Purpose: Verifies when the desktop backend hands idle heap pages back to the OS.
-// Layer: Server runtime memory tests
-
 import { performance } from "node:perf_hooks";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -151,7 +147,6 @@ describe("startIdleHeapCompaction", () => {
     expect(collect).not.toHaveBeenCalled();
     vi.advanceTimersByTime(5_000);
     expect(collect).toHaveBeenCalledTimes(1);
-    // A natural GC during a later stream frees objects within the same heap.
     active = true;
     memory.mockReturnValue({
       rss: 300 * MB,

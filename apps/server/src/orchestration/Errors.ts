@@ -2,9 +2,13 @@ import { SchemaIssue, Schema } from "effect";
 
 import type { ProjectionRepositoryError } from "../persistence/Errors.ts";
 
-// Admission and replay share the same refusal for target-only native reviews.
 export const NATIVE_REVIEW_ATTACHMENTS_UNSUPPORTED =
   "Native code reviews do not support attachments. Send the files as a normal message.";
+
+// A steer named the turn it meant to join and that turn is no longer the one running.
+// Nothing was accepted; clients match this detail to send the message as a follow-up.
+export const STEER_TARGET_TURN_NOT_RUNNING =
+  "The turn this message was steering is no longer running.";
 
 // The decider found nothing to change, e.g. a repeated idempotent command. Callers that
 // treat such a repeat as success match this detail.
@@ -116,7 +120,6 @@ export class OrchestrationProjectorDecodeError extends Schema.TaggedErrorClass<O
   }
 }
 
-// Recovery keeps delivery blocked while current-server ownership is unsettled.
 export class ProviderDeliveryRecoveryError extends Schema.TaggedErrorClass<ProviderDeliveryRecoveryError>()(
   "ProviderDeliveryRecoveryError",
   { reason: Schema.Literals(["stop-required", "stop-unconfirmed"]) },

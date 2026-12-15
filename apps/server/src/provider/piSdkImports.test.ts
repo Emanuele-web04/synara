@@ -1,7 +1,3 @@
-// FILE: piSdkImports.test.ts
-// Purpose: Verifies CLI identity and dependency resolution for user-installed Pi SDKs.
-// Layer: Provider unit tests
-
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";

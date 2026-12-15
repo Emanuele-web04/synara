@@ -1,8 +1,3 @@
-// FILE: AcpElicitationSupport.ts
-// Purpose: Bridges ACP form elicitation schemas to Synara's provider-neutral question UI.
-// Layer: Provider ACP protocol mapping
-// Exports: question extraction and typed ACP response construction.
-
 import type { ProviderUserInputAnswers, UserInputQuestion } from "@synara/contracts";
 import type * as Acp from "@agentclientprotocol/sdk";
 
@@ -110,7 +105,6 @@ function otherAnswerCompanions(
   return companions;
 }
 
-// Converts primitive ACP form fields into the question shape consumed by Synara's composer.
 export function elicitationQuestionsFromRequest(
   request: FormElicitationRequest,
   options: ElicitationMappingOptions = {},
@@ -182,7 +176,6 @@ function coerceElicitationAnswer(
   return value;
 }
 
-// Preserves the ACP property's primitive type instead of returning every UI answer as text.
 export function elicitationResponseFromAnswers(
   request: FormElicitationRequest,
   answers: ProviderUserInputAnswers,
@@ -207,8 +200,6 @@ export function elicitationResponseFromAnswers(
       const customValues = values.filter(
         (value) => !knownValues.has(value) && value.trim().length > 0,
       );
-      // Older clients may still show the companion as a separate input. Its text
-      // applies only when Other was selected, not to a stale hidden answer.
       const customText =
         customValues.join("\n") ||
         ((usesOtherSentinel && values.includes("other")) || values.length === 0

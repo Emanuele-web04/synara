@@ -20,7 +20,6 @@ const alertVariants = cva(
       },
       size: {
         default: "px-3.5 py-3 text-ui leading-snug",
-        // Dense inline callout for panel chrome (source control / diff errors).
         sm: "rounded-md px-2.5 py-1.5 text-ui leading-snug",
       },
     },

@@ -1,9 +1,3 @@
-// FILE: oauth.ts
-// Purpose: OAuth 2.1 for connectors through the MCP SDK (discovery, dynamic client
-//   registration, PKCE, token exchange and refresh), with every request sent through
-//   the origin-pinned outbound HTTP client.
-// Layer: Connectors runtime (promise-based; driven by the McpConnectors layer)
-
 import type {
   OAuthClientProvider,
   OAuthDiscoveryState,
@@ -23,7 +17,6 @@ const OAUTH_MAX_RESPONSE_BYTES = 1024 * 1024;
 type McpAuthModule = typeof import("@modelcontextprotocol/sdk/client/auth.js");
 let mcpAuthModule: Promise<McpAuthModule> | undefined;
 
-/** Loaded on first use so unused connectors do not load the OAuth client. */
 export function loadMcpAuth(): Promise<McpAuthModule> {
   mcpAuthModule ??= import("@modelcontextprotocol/sdk/client/auth.js");
   return mcpAuthModule;
@@ -39,10 +32,6 @@ function requestBodyText(body: RequestInit["body"]): string | undefined {
   throw new Error("Unsupported OAuth request body.");
 }
 
-/**
- * The SDK's `fetchFn`: each call may only reach the origin it names, must
- * resolve to a public address, and is bounded in time and size.
- */
 export async function connectorOAuthFetch(
   input: string | URL,
   init?: RequestInit,
@@ -87,7 +76,6 @@ export function connectorClientMetadata(redirectUrl: string): OAuthClientMetadat
   };
 }
 
-/** Mutable state of one sign-in, from the first redirect to the token exchange. */
 export interface ConnectorAuthorizationState {
   readonly redirectUrl: string;
   readonly state: string;
@@ -98,12 +86,7 @@ export interface ConnectorAuthorizationState {
   authorizationUrl?: URL;
 }
 
-/**
- * The SDK's provider interface over one sign-in. Each sign-in registers a
- * fresh client: the desktop picks a new port per launch (so the redirect URL
- * changes), and a stale cached registration would strand the user on the
- * vendor's error page with no way to recover from Synara.
- */
+/** Each sign-in registers a fresh client: the desktop picks a new port per launch, so a stale registration would strand the user. */
 export function makeConnectorOAuthProvider(
   authorization: ConnectorAuthorizationState,
 ): OAuthClientProvider {
@@ -146,16 +129,13 @@ export function makeConnectorOAuthProvider(
   };
 }
 
-// RFC 6749 §5.2 errors that mean the refresh token or client will never work
-// again. Everything else (rate limits, server errors, malformed requests)
-// may clear up, so it must not cost the user their sign-in.
+// RFC 6749 §5.2 errors mean the grant is gone for good; others may clear up and must not cost the user their sign-in.
 const LOST_GRANT_OAUTH_ERROR_CODES = new Set([
   "invalid_grant",
   "invalid_client",
   "unauthorized_client",
 ]);
 
-/** True when the token endpoint said the grant is gone for good. */
 export function isOAuthGrantFailure(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
   const errorCode = (error as { readonly errorCode?: unknown }).errorCode;
@@ -168,11 +148,7 @@ export function tokenExpiryMs(tokens: OAuthTokens, nowMs: number): number | null
     : null;
 }
 
-/**
- * Best-effort RFC 7009 revocation on disconnect. Failures are ignored: the
- * tokens are deleted locally either way, and the vendor's own settings can
- * still revoke the grant.
- */
+/** Best-effort RFC 7009 revocation; failures are ignored since tokens are deleted locally either way. */
 export async function revokeConnectorTokens(input: {
   readonly discovery: OAuthDiscoveryState;
   readonly clientInformation: OAuthClientInformationMixed;

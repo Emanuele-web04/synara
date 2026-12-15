@@ -1,5 +1,3 @@
-// Measurements taken inside one running app: memory and CPU at rest, GPU, thread
-// switching, scrolling, and load with real provider sessions.
 import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -116,10 +114,6 @@ async function restWindow(app, seconds) {
   return { cpu, wakeups, gpuSystemUtilizationPercent: { median: median(gpu), samples: gpu } };
 }
 
-/**
- * Idle: seeded home, last thread restored, nothing running. Settles, then reads memory
- * by process, then CPU / wake-ups / GPU with the window in front and fully covered.
- */
 export async function measureIdle({ build, home, settleSeconds = 45, windowSeconds = 60 }) {
   const gpuBeforeLaunch = await gpuSystemOverWindow(5);
   const { app, session } = await startApp({ build, home });
@@ -154,8 +148,6 @@ export async function measureIdle({ build, home, settleSeconds = 45, windowSecon
   return record;
 }
 
-// Runs in the page: waits for the next pointerdown, then samples every frame until the
-// newly opened thread's rows are visible and the transcript has stopped moving.
 const OPEN_PROBE = (scrollerSelector, rowSelector) =>
   new Promise((resolve) => {
     const previous = new Set(
@@ -236,15 +228,12 @@ async function measureOpen(session, threadId) {
   const result = await pending;
   const route = await session.evaluate("location.href");
   if (!route.includes(threadId)) return { failed: `route did not change to ${threadId}` };
-  // The probe gives up after 20 s. A transcript that never rendered must fail the
-  // sample, not leave a missing timing that the summary would silently skip.
   if (result.firstRowMs === null) {
     return { failed: `the transcript of ${threadId} did not render within 20 s` };
   }
   return result;
 }
 
-// Runs in the page: records every frame interval while the harness sends wheel input.
 const FRAME_RECORDER_START = () => {
   const state = (window.__benchFrames = { intervals: [], last: performance.now(), running: true });
   const tick = (now) => {
@@ -313,10 +302,6 @@ export const SWITCH_PLAN = {
   ],
 };
 
-/**
- * Thread switching: first opens (detail not loaded yet), switches back to loaded threads,
- * scrolling up through the 1,400-message thread, and memory after viewing more threads.
- */
 export async function measureSwitching({ build, home }) {
   const { app, session } = await startApp({ build, home });
   const record = { at: new Date().toISOString(), failed: null, cold: {}, warm: {} };
@@ -326,20 +311,14 @@ export async function measureSwitching({ build, home }) {
     requireFrontmost(app, "before thread switching");
     for (const [name, threadId] of SWITCH_PLAN.cold) {
       record.cold[name] = await measureOpen(session, threadId);
-      // One thread that did not open invalidates the whole sample: its other readings
-      // would otherwise enter the summaries while this timing went missing.
       if (record.cold[name].failed) throw new Error(`invalid sample: ${record.cold[name].failed}`);
       await sleep(600);
     }
     for (const [name, threadId] of SWITCH_PLAN.warm) {
       record.warm[name] = await measureOpen(session, threadId);
-      // One thread that did not open invalidates the whole sample: its other readings
-      // would otherwise enter the summaries while this timing went missing.
       if (record.warm[name].failed) throw new Error(`invalid sample: ${record.warm[name].failed}`);
       await sleep(600);
     }
-    // Memory per viewed thread: renderer + backend + main only. The GPU process is
-    // reported separately because its tile memory moves with what is on screen.
     await sleep(6000);
     record.memoryBefore = memorySnapshot(app);
     for (const threadId of SWITCH_PLAN.extra) {
@@ -382,11 +361,6 @@ export const LONGCHAT_PLAN = {
   park: "seed-thread-small-016",
 };
 
-/**
- * Long threads of real shape (template set created with `prepare.mjs --templates
- * --realistic`): first open, switch back, then wheel scrolling and a fast fling with
- * frame timing on the real GPU. The headless longchat.mjs suite covers main-thread cost.
- */
 export async function measureLongChat({ build, home }) {
   const { app, session } = await startApp({ build, home });
   const record = { at: new Date().toISOString(), failed: null, threads: {} };
@@ -423,7 +397,6 @@ export async function measureLongChat({ build, home }) {
   return record;
 }
 
-// Runs in the page: time from each keydown to the frame after its input event.
 const TYPING_RECORDER = (composerSelector) => {
   const composer = document.querySelector(composerSelector);
   const state = (window.__benchTyping = { latencies: [], pending: null });
@@ -455,11 +428,6 @@ async function isGenerating(session) {
   );
 }
 
-/**
- * Load with real provider sessions: three new threads, each streaming a long answer from
- * the provider at the same time. Reads peak memory, CPU and typing latency while they
- * stream, then memory once they have finished and their sessions are still alive.
- */
 export async function measureLoad({ build, home, threads = 3, timeoutSeconds = 240 }) {
   const { app, session } = await startApp({ build, home });
   const record = {
@@ -510,11 +478,7 @@ export async function measureLoad({ build, home, threads = 3, timeoutSeconds = 2
       });
       routes.push((await session.evaluate("location.href")).split("#/")[1]);
     }
-    // The CPU window opens only once every session has started, so slow provider
-    // start-up cannot be reported as streaming load. The check after the readings
-    // confirms they were all still answering when it closed.
     const cpuDuringStream = cpuOverWindow(app, 15);
-    // Typing while all sessions stream: 60 keys, 100 ms apart, in the visible thread.
     await waitFor(
       () =>
         session.evaluate(
@@ -546,9 +510,6 @@ export async function measureLoad({ build, home, threads = 3, timeoutSeconds = 2
     requireFrontmost(app, "after typing under load");
     record.cpuWhileStreaming = await cpuDuringStream;
     record.memoryWhileStreaming = memorySnapshot(app);
-    // The readings above only count as load if every session was still answering when
-    // they were taken. Check each thread now; one that already finished invalidates
-    // the sample instead of passing idle readings off as streaming ones.
     let stillStreaming = 0;
     for (const route of routes) {
       if (!(await session.evaluate(`location.href.includes(${JSON.stringify(route)})`))) {
@@ -567,7 +528,6 @@ export async function measureLoad({ build, home, threads = 3, timeoutSeconds = 2
         `invalid sample: only ${stillStreaming} of ${threads} sessions were still streaming after the load readings (typing started while streaming: ${record.typing.streamingWhenStarted}, finished while streaming: ${record.typing.streamingWhenFinished})`,
       );
     }
-    // Wait for every turn to finish, checking each thread in turn.
     const deadline = performance.now() + timeoutSeconds * 1000;
     for (const route of [...routes].reverse()) {
       if (!(await session.evaluate(`location.href.includes(${JSON.stringify(route)})`)))

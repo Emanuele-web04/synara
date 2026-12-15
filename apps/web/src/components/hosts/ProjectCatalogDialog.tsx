@@ -36,7 +36,6 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { settleAfter } from "~/lib/settle";
 
-/** Reads the catalog for the current key; a read failure leaves the dialog read-only. */
 function loadInitialCatalog(): {
   key: string | null;
   catalog: ProjectCatalog;
@@ -57,7 +56,6 @@ export function ProjectCatalogDialog({ onClose }: { onClose: () => void }) {
   const context = readExecutionContext();
   const projects = useStore((store) => store.projects);
   const hydrated = useStore((store) => store.threadsHydrated);
-  // The catalog is read once, with the key it belongs to, so the first render already shows it.
   const [initial] = useState(loadInitialCatalog);
   const key = initial.key;
   const [catalog, setCatalog] = useState<ProjectCatalog>(initial.catalog);
@@ -114,7 +112,6 @@ export function ProjectCatalogDialog({ onClose }: { onClose: () => void }) {
     await settleAfter(
       async () => {
         try {
-          // Only the selected execution host is queried, serially. No transcript subscriptions.
           const updated = new Map<string, string[]>();
           for (const checkout of catalog.checkouts.filter(
             (item) => !item.missing && item.environmentId === context.execution.environmentId,

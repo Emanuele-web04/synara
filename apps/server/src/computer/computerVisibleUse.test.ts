@@ -24,7 +24,6 @@ function message(overrides: Partial<OrchestrationMessage> = {}): OrchestrationMe
 
 describe("messageRequestsVisibleUse", () => {
   it("does not treat naming an app as asking to see it", () => {
-    // The incident's own task text: use Helium, never show Helium.
     expect(
       messageRequestsVisibleUse(
         "Go to newegg.com, and pick out parts to build a $3000 gaming pc for 1440p gaming and add them to cart. use only synara computer use and incognito helium browser using computer use",
@@ -47,7 +46,6 @@ describe("messageRequestsVisibleUse", () => {
       "drive my screen",
       "porta il browser in primo piano",
       "mostrami il browser sullo schermo",
-      // Real requests the old patterns missed.
       "Please use my default browser. Bring the window forward so we can all see what's going on, then open a new tab",
       "Yes, bring Dia to the front so I can watch.",
       "bring Dia to the front and show me.",
@@ -167,7 +165,6 @@ describe("computerForegroundAuthorizationForMessages", () => {
     expect(computerForegroundAuthorizationForMessages(messages, apps).userRequestedVisibleUse).toBe(
       true,
     );
-    // Consent reconstructs from the persisted transcript, not a prior resolver call or global state.
     expect(
       computerForegroundAuthorizationForMessages(structuredClone(messages), apps)
         .userRequestedVisibleUse,

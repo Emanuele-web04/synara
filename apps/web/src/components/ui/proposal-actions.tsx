@@ -1,7 +1,6 @@
 import { Button } from "./button";
 import { useTranslation } from "~/i18n";
 
-/** The shared accept/dismiss controls for inert proposals. */
 export function ProposalActions(props: {
   pending: boolean;
   onResolve: (resolution: "accepted" | "dismissed") => void;

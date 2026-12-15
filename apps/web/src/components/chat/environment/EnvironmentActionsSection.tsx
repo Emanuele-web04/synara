@@ -1,10 +1,4 @@
 import { useTranslation } from "~/i18n";
-// FILE: EnvironmentActionsSection.tsx
-// Purpose: Environment panel section that lists the active project's actions (scripts).
-//          This is where the first action gets created now that the chat top bar's
-//          "Add action" button became the New thread button: the header only runs actions,
-//          this section owns their full list plus add/edit/delete.
-// Layer: Environment panel section
 
 import type { ProjectScript, ResolvedKeybindingsConfig } from "@synara/contracts";
 import { useCallback, useMemo, useState } from "react";
@@ -73,7 +67,6 @@ export function EnvironmentActionsSection({
   return (
     <>
       <EnvironmentSectionDivider />
-      {/* Keep action management out of the panel until explicitly expanded. */}
       <EnvironmentCollapsibleSection label={t("workspace:actions")} defaultOpen={false}>
         <div className="flex justify-end pr-2">
           <IconButton

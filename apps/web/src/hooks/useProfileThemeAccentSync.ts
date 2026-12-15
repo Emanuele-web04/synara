@@ -1,5 +1,3 @@
-// Publishes theme edits once from GlobalAccountDialogs, through the regular profile mutation.
-// The debounce coalesces color-picker drags; account writes and onboarding take precedence.
 import type { AccountStatus } from "@synara/contracts";
 import { useIsMutating, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
@@ -31,7 +29,6 @@ export function useProfileThemeAccentSync(account: ReturnType<typeof useAccount>
       return;
     }
     const attempt = JSON.stringify([me.id, me.organization.id, light, dark]);
-    // Do not loop on failures or an older server that omits this optional field.
     if (writing > 0 || lastAttempt.current === attempt) return;
 
     const timer = setTimeout(() => {
@@ -54,8 +51,7 @@ export function useProfileThemeAccentSync(account: ReturnType<typeof useAccount>
         return;
 
       lastAttempt.current = attempt;
-      // Read the latest cached fields at dispatch, so a settings save during the
-      // debounce cannot be overwritten by the profile captured when it started.
+      // Read the latest cached fields at dispatch so a settings save during the debounce is not overwritten.
       mutate({
         handle: profile.handle,
         displayName: profile.displayName,

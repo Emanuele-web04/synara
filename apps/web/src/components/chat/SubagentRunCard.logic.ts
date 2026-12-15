@@ -1,12 +1,4 @@
 import { t } from "~/i18n";
-// FILE: SubagentRunCard.logic.ts
-// Purpose: Folds routed subagent work into entries for its invocations, and
-// derives each transcript card's rows (identity, live state, current action,
-// durations, result preview, nested subagents) and its
-// header counts.
-// Layer: Chat transcript logic
-// Exports: foldSubagentRunWorkEntries, deriveSubagentRunCard, scanSubagentRunCards,
-// summarizeRunningAgents, and the card model types
 
 import { ThreadId, type ModelSelection, type TurnId } from "@synara/contracts";
 import { storedModelDisplaySlug } from "@synara/shared/model";
@@ -66,7 +58,6 @@ function isTerminalStatus(status: string | null | undefined): boolean {
   return kind === "completed" || kind === "failed" || kind === "stopped";
 }
 
-// A launching call that itself failed carries the reason in its output.
 function launchFailure(entry: WorkLogEntry): string | null {
   if (normalizeSubagentStatusKind(entry.subagentAction?.status ?? null) !== "failed") {
     return null;
@@ -80,13 +71,6 @@ function progressStep(entry: WorkLogEntry): string | null {
   return text.length > 0 ? text : null;
 }
 
-/**
- * Each launching call retains its position; adjacent calls group after timeline ordering. A
- * repeat launch/resume of a child opens another invocation, even in that turn.
- * Later state-only calls (wait, close, settled) update its latest invocation,
- * and progress reports feed the matching invocation's current step. State-only
- * calls about unknown subagents are dropped, as before.
- */
 export function foldSubagentRunWorkEntries(
   entries: ReadonlyArray<WorkLogEntry>,
 ): ReadonlyArray<WorkLogEntry> {
@@ -102,8 +86,6 @@ export function foldSubagentRunWorkEntries(
     const stateOnly = isSubagentStateOnlyWorkEntry(entry);
     for (const subagent of entry.subagents ?? []) {
       const key = subagent.threadId;
-      // A resume starts another invocation in its launching turn. State-only
-      // reports may arrive in later parent turns and still settle the last run.
       let runKey = runKeyForEntry(entry);
       const previousRun = runs.get(runKeyBySubagentKey.get(key) ?? "");
       let knownRun =
@@ -115,9 +97,6 @@ export function foldSubagentRunWorkEntries(
         (/^(?:spawn|resume)[_-]?agent$/i.test(entry.subagentAction?.tool ?? "") ||
           isTerminalStatus(knownRun.subagentByKey.get(key)?.rawStatus))
       ) {
-        // A parent may finish and resume the same child more than once in a
-        // single turn. Keep each invocation's outcome and clock; an input to
-        // an already running child remains an update to its current run.
         runKey = `entry:${entry.id}`;
         knownRun = runs.get(runKey);
       }
@@ -185,7 +164,6 @@ export function foldSubagentRunWorkEntries(
     }
   }
 
-  // A subagent's progress reports become its row's current step.
   entries.forEach((entry, index) => {
     const progress = entry.subagentProgress;
     if (!progress) {
@@ -194,8 +172,6 @@ export function foldSubagentRunWorkEntries(
     const invocations = (invocationsBySubagentKey.get(progress.toolUseId) ?? []).filter(
       ({ run }) => !entry.turnId || run.anchor.turnId === entry.turnId,
     );
-    // Late reports retain their original invocation even when the parent
-    // turn is reused. A lone launch retains the existing timestamp fallback.
     const member = (
       invocations.findLast(
         ({ member }) => Date.parse(entry.createdAt) >= Date.parse(member.launchedAt),
@@ -232,8 +208,6 @@ function toSubagentRunEntry(run: RunDraft): WorkLogEntry {
     ...(anchor.sequence !== undefined ? { sequence: anchor.sequence } : {}),
     ...(anchor.turnId !== undefined ? { turnId: anchor.turnId } : {}),
     label: "Subagents",
-    // Not a tool call: it never folds into "Ran N tool calls" or the inline
-    // tool cap, and renders in the status block of its message.
     tone: "info",
     itemType: "collab_agent_tool_call",
     subagents: [...run.subagentByKey.values()],
@@ -247,8 +221,6 @@ export function isSubagentRunWorkEntry(
   return entry.subagentRun !== undefined;
 }
 
-// ── Card model ────────────────────────────────────────────────────────────────
-
 export type SubagentRunPhase =
   | "starting"
   | "running"
@@ -260,34 +232,25 @@ export type SubagentRunPhase =
   | "interrupted";
 
 export interface SubagentRunAction {
-  /** The shell command the subagent is (or was last) running. */
   command: string | null;
-  /** A plain description when the step is not a shell command. */
   label: string | null;
 }
 
-/** What a row's model label reads from. */
 export interface SubagentRunModel {
-  /** The child's selection, or the parent's until the child is known. */
   selection: ModelSelection;
-  /** The model and effort the launch asked for, over the selection's own. */
   requestedModel: string | null;
   requestedEffort: string | null;
 }
 
 export interface SubagentRunRow {
   key: string;
-  /** Identity, status, and the task-control handle Stop/background use. */
   item: ComposerSubagentStripItem;
-  /** The child thread, once it is known. */
   threadId: ThreadId | null;
-  /** Null when neither the child nor the parent thread is known. */
   model: SubagentRunModel | null;
   phase: SubagentRunPhase;
   startedAtMs: number | null;
   endedAtMs: number | null;
   action: SubagentRunAction | null;
-  /** One-line result preview (done) or cause (failed). */
   outcomeText: string | null;
   nested: SubagentRunRow[];
 }
@@ -302,12 +265,9 @@ export interface SubagentRunCounts {
 
 export interface SubagentRunCardModel {
   rows: SubagentRunRow[];
-  /** Subagents launched by the card's subagents, at any depth. */
   nestedCount: number;
-  /** Over every row, nested ones included. */
   counts: SubagentRunCounts;
   isLive: boolean;
-  /** Every subagent ended because it was stopped. */
   allStopped: boolean;
   startedAtMs: number | null;
   endedAtMs: number | null;
@@ -357,8 +317,7 @@ function withinInvocation(value: string | null | undefined, window: InvocationWi
 
 const invocationThreads = new WeakMap<SubagentRunThread, Map<string, SubagentRunThread>>();
 
-// Child threads are reusable; their current session/error/latest turn must not
-// overwrite an older invocation. Cache the bounded view as live clocks tick.
+// Child threads are reusable, so their current session/error/latest turn must not overwrite an older invocation.
 function threadForInvocation(
   thread: SubagentRunThread,
   window: InvocationWindow,
@@ -388,7 +347,6 @@ function threadForInvocation(
   return view;
 }
 
-/** A child's tool work so far: its latest step and how many tool calls it made. */
 export interface SubagentToolProgress {
   action: SubagentRunAction | null;
   steps: number;
@@ -399,9 +357,6 @@ const childProgressByActivities = new WeakMap<
   SubagentToolProgress
 >();
 
-// The child's latest tool step and tool-call count, cached per activity array:
-// rows re-derive every second while a subagent runs, but these only change
-// with new activity.
 export function deriveSubagentToolProgress(
   activities: SubagentRunThread["activities"],
 ): SubagentToolProgress {
@@ -412,8 +367,6 @@ export function deriveSubagentToolProgress(
   let action: SubagentRunAction | null = null;
   let steps = 0;
   if (activities.length > 0) {
-    // The activity array already belongs to this invocation, including tools
-    // without a provider turn ID and earlier child turns within the same run.
     const entries = deriveWorkLogEntries(activities, undefined);
     for (let index = entries.length - 1; index >= 0; index -= 1) {
       const entry = entries[index]!;
@@ -438,7 +391,6 @@ function latestChildAction(thread: SubagentRunThread): SubagentRunAction | null 
   return deriveSubagentToolProgress(thread.activities).action;
 }
 
-// Progress steps read "Running <what>"; the row already says the verb.
 function actionFromStep(step: string | null): SubagentRunAction | null {
   const label = step?.replace(/^running\s+/i, "").trim();
   return label ? { command: null, label } : null;
@@ -477,8 +429,6 @@ function phaseFromStatusKind(
   statusKind: SubagentStatusKind | null,
   outcome: WorkLogSubagentRunMember["outcome"],
 ): SubagentRunPhase | null {
-  // A task completion that says stopped/failed is more specific than a
-  // generic "finished" from the child's session.
   if (outcome === "stopped" && statusKind !== "running") return "stopped";
   if (outcome === "failed" && statusKind !== "running") return "failed";
   switch (statusKind) {
@@ -501,17 +451,11 @@ function isTerminalPhase(phase: SubagentRunPhase): boolean {
   return phase === "done" || phase === "failed" || phase === "stopped" || phase === "interrupted";
 }
 
-// Once the provider runtime has ended, nothing it launched is still at work,
-// whatever end the stream never got to report.
 function retireLivePhase(phase: SubagentRunPhase, runtimeRetired: boolean): SubagentRunPhase {
   return runtimeRetired && (phase === "running" || phase === "starting") ? "stopped" : phase;
 }
 
-// A direct subagent's state. The launching call's own "completed" is not used:
-// Codex spawn calls (and Claude background launches) complete as soon as the
-// subagent starts. What counts, in order: the subagent's own reported state,
-// its task completion, live work on its thread, a failed launch, its thread's
-// latest turn, and, while the launching turn runs, its thread existing.
+// Codex spawn calls and Claude background launches complete as soon as the subagent starts, so the call's own "completed" is ignored.
 function directRowPhase(input: {
   subagent: WorkLogSubagent;
   member: WorkLogSubagentRunMember | undefined;
@@ -558,9 +502,6 @@ function directRowPhase(input: {
   if (rawKind === "queued") {
     return "starting";
   }
-  // Codex children report no end of their own: once the launching turn is
-  // over with nothing else known, the launch call having completed is all
-  // there is to go on.
   return launchTurnLive ? null : "done";
 }
 
@@ -602,7 +543,6 @@ function rowTiming(
   };
 }
 
-// Every card on a thread looks its children up in the same threads array.
 const threadsByIdCache = new WeakMap<
   ReadonlyArray<SubagentRunThread>,
   ReadonlyMap<string, SubagentRunThread>
@@ -723,14 +663,10 @@ export function deriveSubagentRunCard(input: {
   subagents: ReadonlyArray<WorkLogSubagent>;
   run: WorkLogSubagentRun;
   threads: ReadonlyArray<SubagentRunThread>;
-  /** The thread whose transcript shows the card (the subagents' parent). */
   parentThreadId: ThreadId | null;
   backgroundedProviderThreadIds?: ReadonlySet<string>;
-  /** False once the turn that launched them is over (defaults to live). */
   launchTurnLive?: boolean;
-  /** Parent-side task completions, keyed by launching tool call id. */
   taskEndByToolUseId?: ReadonlyMap<string, SubagentTaskEnd>;
-  /** The thread's provider runtime has ended (see isSessionRuntimeRetired). */
   runtimeRetired?: boolean;
 }): SubagentRunCardModel {
   const translate = input.translate ?? t;
@@ -740,7 +676,6 @@ export function deriveSubagentRunCard(input: {
   const memberByKey = new Map(input.run.members.map((member) => [member.key, member]));
   const backgrounded = input.backgroundedProviderThreadIds ?? new Set<string>();
   const visited = new Set<string>();
-  // Before its child thread is known, a subagent runs on its parent's selection.
   const parentSelection = input.parentThreadId
     ? (threadById.get(input.parentThreadId)?.modelSelection ?? null)
     : null;
@@ -845,14 +780,6 @@ export function deriveSubagentRunCard(input: {
   };
 }
 
-// ── Presentation ─────────────────────────────────────────────────────────────
-
-/**
- * A row's model as the composer names it, without the "Claude" the provider
- * glyph already says: "Opus 5.5 · High". A bare Claude alias the launch asked
- * for ("opus") names its release. Effort is the launch's worker tier, else the
- * selection's: a subagent inherits the effort of the session that launched it.
- */
 export function formatSubagentRunModelLabel(
   model: SubagentRunModel,
   translate: typeof t = t,
@@ -903,7 +830,6 @@ export type SubagentRunRowDetail =
 
 export interface SubagentRunRowDescription {
   statusKind: SubagentStatusKind;
-  /** Present tense while live, past tense once it ended. */
   word: string;
   durationLabel: string | null;
   detail: SubagentRunRowDetail | null;
@@ -968,20 +894,13 @@ export function describeSubagentRunRow(
 }
 
 export interface SubagentRunHeaderDescription {
-  /** "Created subagent" / "Created 3 subagents". */
   title: string;
-  /** The one subagent's name when the card holds a single launch. */
   subject: string | null;
   nestedLabel: string | null;
   segments: ReadonlyArray<{ text: string; tone: "running" | "failed" | null }>;
   durationLabel: string | null;
 }
 
-// "Created 2 subagents · 1 running · 12s" while live; "Created 3 subagents ·
-// 1 done · 1 failed · 1 stopped · 21s" after, or "· stopped ·" when every one
-// was stopped. A single launch names its subagent and drops the counts:
-// "Created subagent Explore auth · running · 4s". Only the running and failed
-// segments take a hue.
 export function describeSubagentRunHeader(
   card: SubagentRunCardModel,
   nowMs: number,
@@ -1020,7 +939,6 @@ export function collectLiveSubagentRunItems(
     .map((row) => row.item);
 }
 
-/** Whether the turn that launched a card's subagents is still in progress. */
 export function isLaunchTurnLive(
   entry: Pick<WorkLogEntry, "turnId">,
   liveTurnId: TurnId | null | undefined,
@@ -1032,7 +950,6 @@ export interface SubagentRunScanInput {
   entries: ReadonlyArray<WorkLogEntry>;
   threads: ReadonlyArray<SubagentRunThread>;
   parentThreadId: ThreadId | null;
-  /** The parent turn still in progress, if any. */
   liveTurnId: TurnId | null;
   taskEndByToolUseId?: ReadonlyMap<string, SubagentTaskEnd>;
   backgroundedProviderThreadIds?: ReadonlySet<string>;
@@ -1040,15 +957,10 @@ export interface SubagentRunScanInput {
 }
 
 export interface SubagentRunCardScan {
-  /** The newest card with a subagent still at work: the floating chip's card. */
   latestRunningCard: { entryId: string; runningCount: number } | null;
-  /** Provider thread ids of the live rows across every card, nested ones included. */
   liveProviderThreadIds: ReadonlySet<string>;
-  /** Child thread ids of the live rows that have one. */
   liveThreadIds: ReadonlySet<string>;
-  /** Provider thread ids of every row, live or settled. */
   coveredProviderThreadIds: ReadonlySet<string>;
-  /** Work entry ids of the cards with a row still live; settled cards fold with their turn. */
   liveCardEntryIds: ReadonlySet<string>;
 }
 
@@ -1079,11 +991,6 @@ function deriveEntrySubagentRunCard(
   });
 }
 
-/**
- * Every transcript card's rows in one pass: which subagents are still at work
- * (a subagent resumed by a later card counts once) and the newest card among
- * them, so the composer capsule and the floating chip agree with the cards.
- */
 export function scanSubagentRunCards(input: SubagentRunScanInput): SubagentRunCardScan {
   let latestRunningCard: SubagentRunCardScan["latestRunningCard"] = null;
   const liveProviderThreadIds = new Set<string>();
@@ -1116,10 +1023,6 @@ export function scanSubagentRunCards(input: SubagentRunScanInput): SubagentRunCa
       };
 }
 
-/**
- * Adjacent cards from one turn render as one card: their members and subagents
- * join under the first entry's identity.
- */
 export function mergeSubagentRunEntries(entries: ReadonlyArray<WorkLogEntry>): WorkLogEntry {
   const first = entries[0]!;
   if (entries.length === 1) return first;
@@ -1135,7 +1038,6 @@ export function mergeSubagentRunEntries(entries: ReadonlyArray<WorkLogEntry>): W
 
 export interface RunningAgentsSummary {
   count: number;
-  /** Transcript entry to bring into view: the newest card or agent row still at work. */
   targetEntryId: string | null;
 }
 
@@ -1146,8 +1048,6 @@ export const NO_RUNNING_AGENTS: RunningAgentsSummary = Object.freeze({
 
 const AGENT_LAUNCH_TOOLS = new Set(["task", "subtask", "agent", "spawnagent"]);
 
-// An agent call still in flight that has no subagent of its own yet, or never
-// gets one (OpenCode's foreground `task`).
 function isInFlightAgentCall(entry: WorkLogEntry): entry is WorkLogEntry & { toolCallId: string } {
   if (entry.itemType !== "collab_agent_tool_call" || !entry.toolCallId) return false;
   if (entry.subagentRun || (entry.subagents?.length ?? 0) > 0) return false;
@@ -1158,13 +1058,6 @@ function isInFlightAgentCall(entry: WorkLogEntry): entry is WorkLogEntry & { too
   return normalizeSubagentStatusKind(action.status) === "running";
 }
 
-/**
- * Agents still at work anywhere in the thread: the cards' live rows, then the
- * subagent tasks no live row shows (OpenCode, Droid, Omp, or a resumed agent
- * whose card has settled), then running child threads nothing else accounts for
- * (Antigravity, or a card that fell out of the activity window), then agent
- * calls of the live turn that never got a card.
- */
 export function summarizeRunningAgents(input: {
   scan: SubagentRunCardScan;
   tasks: RunningSubagentTasks;
@@ -1179,8 +1072,6 @@ export function summarizeRunningAgents(input: {
   for (const task of tasks.running) {
     const key = task.toolUseId ?? task.taskId;
     if (scan.liveProviderThreadIds.has(key)) continue;
-    // A settled row stands for its task until the task's own end arrives; a
-    // task started again after an end is a resume the card does not show.
     if (scan.coveredProviderThreadIds.has(key) && !task.resumed) continue;
     countedKeys.add(key);
     countedTaskIds.add(task.taskId);
@@ -1188,7 +1079,6 @@ export function summarizeRunningAgents(input: {
   for (const threadId of input.runningChildThreadIds) {
     const key = providerThreadIdFromChildId(threadId, input.rootThreadId);
     if (scan.liveThreadIds.has(threadId) || scan.liveProviderThreadIds.has(key)) continue;
-    // An agent the task model tracks is counted, or settled, by its task.
     if (tasks.trackedKeys.has(key)) continue;
     countedKeys.add(key);
   }
@@ -1222,7 +1112,6 @@ export function summarizeRunningAgents(input: {
   return { count, targetEntryId };
 }
 
-/** A child's own view shares the outcome and clock its launching card reports. */
 export function findLatestSubagentThreadRun(
   input: SubagentRunScanInput & { childThreadId: ThreadId },
 ): SubagentRunRow | null {

@@ -7,12 +7,6 @@ import {
 } from "./orgProvisioning";
 import { IdentityProviderError, type OrganizationRef } from "./interfaces";
 
-/**
- * A WorkOS stand-in narrow enough to stage races and failures directly. The
- * HTTP-level double lives in testing/fakeWorkos.ts; what matters here is call
- * counts and ordering, which are easier to see than to reconstruct from
- * request logs.
- */
 function makeDeps(overrides: Partial<OrgProvisioningDeps> = {}): OrgProvisioningDeps & {
   calls: string[];
 } {
@@ -29,9 +23,6 @@ function makeDeps(overrides: Partial<OrgProvisioningDeps> = {}): OrgProvisioning
     createOrganizationMembership: () => Promise.resolve(),
   };
 
-  // Recording wraps the resolved implementation rather than the default, so an
-  // override still shows up in `calls`. Wrapping the other way round is the
-  // obvious mistake: every call-count assertion would then read zero.
   const resolved = { ...defaults, ...overrides };
   return {
     calls,
@@ -110,8 +101,6 @@ describe("ensurePersonalOrg", () => {
     const memberships = await ensurePersonalOrg(deps, "user_1", "ada@example.com");
 
     expect(memberships).toEqual([{ orgId: "org_1", orgName: personalOrgName("ada@example.com") }]);
-    // Create, then join, then re-read: the membership list is authoritative,
-    // so the result must come from WorkOS rather than be assembled locally.
     expect(deps.calls).toEqual([
       "list:user_1",
       `create:${personalOrgName("ada@example.com")}`,
@@ -120,19 +109,12 @@ describe("ensurePersonalOrg", () => {
     ]);
   });
 
-  /**
-   * Two requests from the same user can provision concurrently — a CLI login
-   * racing a status command, say. WorkOS refuses the second membership with a
-   * conflict; treating that as fatal would fail a request whose work is
-   * already done by the winner.
-   */
   it("recovers from a membership conflict by re-reading the list", async () => {
     const created: OrganizationRef[] = [];
     const deps = makeDeps({
       listUserOrganizationMemberships: () => Promise.resolve([...created]),
       createOrganization: (name: string) => Promise.resolve({ orgId: "org_race", orgName: name }),
       createOrganizationMembership: () => {
-        // The racing request won and already joined this user.
         created.push({ orgId: "org_winner", orgName: "Winner" });
         return Promise.reject(new IdentityProviderError(409, "Membership already exists"));
       },
@@ -143,9 +125,6 @@ describe("ensurePersonalOrg", () => {
     ]);
   });
 
-  // A conflict the re-read does not explain is a real failure. Returning an
-  // empty list would present it as "you belong to nothing", which reads to the
-  // user as a permissions problem rather than an outage.
   it("rethrows a conflict when the re-read still finds no membership", async () => {
     const deps = makeDeps({
       listUserOrganizationMemberships: () => Promise.resolve([]),
@@ -158,12 +137,6 @@ describe("ensurePersonalOrg", () => {
     });
   });
 
-  /**
-   * The conflict recovery above is the cross-process safety net; within one
-   * process the race must not happen at all. WorkOS only refuses a duplicate
-   * *membership*, so two concurrent creates would leave a stray empty
-   * organization behind and hand the loser a workspace nobody asked for.
-   */
   it("creates one organization when two requests for the same user race", async () => {
     const created: OrganizationRef[] = [];
     let release!: () => void;
@@ -173,8 +146,6 @@ describe("ensurePersonalOrg", () => {
     let listCount = 0;
 
     const deps = makeDeps({
-      // The first read is held open until both callers have arrived, which is
-      // the window a per-user single-flight has to close.
       listUserOrganizationMemberships: async () => {
         listCount += 1;
         if (listCount === 1) await listGate;
@@ -196,8 +167,6 @@ describe("ensurePersonalOrg", () => {
     expect(a).toEqual(b);
   });
 
-  // The single-flight entry must be evicted on rejection too, or one failed
-  // provisioning would keep answering every later request with the same error.
   it("retries provisioning after a failed attempt settles", async () => {
     let attempt = 0;
     const deps = makeDeps({
@@ -261,11 +230,6 @@ describe("membership cache", () => {
     expect(deps.calls.filter((call) => call.startsWith("list:"))).toHaveLength(2);
   });
 
-  /**
-   * Provisioning must invalidate: the pre-provision read cached "no
-   * organizations", and serving that afterwards would 403 the very request
-   * that just created the workspace.
-   */
   it("does not serve the pre-provision empty list from cache", async () => {
     const created: OrganizationRef[] = [];
     const deps = makeDeps({

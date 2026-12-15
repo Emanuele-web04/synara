@@ -1,9 +1,3 @@
-// FILE: ShareDialog.tsx
-// Purpose: "Share your activity" dialog — previews the virality card and exports it to
-// PNG fully on-device, then copies to clipboard + opens a social composer, or saves the
-// file. Mirrors the reference share sheet (Copy / X / LinkedIn / Reddit / Save).
-// Layer: web profile feature.
-
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { SiReddit, SiX } from "react-icons/si";
 import { FaLinkedinIn } from "react-icons/fa6";
@@ -32,14 +26,12 @@ const CARD_EXPORT_SIZE = { width: SHARE_CARD_WIDTH, height: SHARE_CARD_HEIGHT } 
 type CopyResult = "copied" | "render-failed" | "clipboard-unavailable";
 
 interface ShareDialogProps {
-  /** The selected scope's card numbers (device or account) — see profileSelectors. */
   readonly cardStats: ShareCardStats;
   readonly initials: string;
   readonly displayName: string;
   readonly handle: string;
   readonly avatarColor: string;
   readonly avatarImage: string | null;
-  /** Shares link to the account page only when publication and availability are confirmed. */
   readonly accountProfile: Pick<AccountProfile, "handle" | "public"> | null;
   readonly publicProfileAvailable: boolean | undefined;
   readonly open: boolean;
@@ -108,8 +100,6 @@ export function ShareDialog({
     return (await copyImageToClipboard(blob)) ? "copied" : "clipboard-unavailable";
   };
 
-  // Promise chains instead of async/try-finally in these handlers: React
-  // Compiler does not yet support try/finally and would skip this component.
   const handleCopy = () => {
     setBusy("copy");
     setStatus(null);

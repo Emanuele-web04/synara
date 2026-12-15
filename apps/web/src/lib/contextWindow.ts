@@ -1,4 +1,5 @@
 import {
+  PROVIDER_HANDOFF_ACTIVITY_KIND,
   ClaudeCacheObservation,
   type ProviderKind,
   type OrchestrationThreadActivity,
@@ -81,7 +82,6 @@ export function isCompletedContextCompaction(activity: OrchestrationThreadActivi
   return payload?.state === "compacted" || payload?.status === "completed";
 }
 
-// Read the latest token-usage snapshot emitted by the runtime.
 export function deriveLatestContextWindowState(
   activities: ReadonlyArray<OrchestrationThreadActivity>,
 ): ContextWindowState {
@@ -90,8 +90,6 @@ export function deriveLatestContextWindowState(
     if (!activity) {
       continue;
     }
-    // A new configuration starts a new reporting epoch. Old usage cannot
-    // establish the effective threshold of a resumed or switched session.
     if (activity.kind === "context-window.configured") {
       return { snapshot: null, invalidatedByCompaction: false };
     }
@@ -128,8 +126,7 @@ export function deriveLatestContextWindowState(
         claudeCache: readClaudeCacheObservation(payload?.claudeCache),
         usedTokens,
         usedPercent: payloadUsedPercent,
-        // Older Claude totals counted completed content blocks repeatedly.
-        // Keep the context meter, but withhold an unverifiable lifetime counter.
+        // Older Claude totals counted completed content blocks repeatedly, so withhold the unverifiable lifetime counter but keep the context meter.
         totalProcessedTokens:
           payload?.provider === "claudeAgent" && payload.tokenAccountingVersion !== 1
             ? null
@@ -165,39 +162,24 @@ export interface ObservedClaudeContextBudget {
   readonly maxTokens: number;
 }
 
-/** The context window a configuration activity applies: "auto" when cleared, else its size. */
 function configuredContextWindowKey(activity: OrchestrationThreadActivity): string {
   const payload = asRecord(activity.payload);
   if (payload?.cleared === true) return "auto";
   return String(asFiniteNumber(payload?.maxTokens) ?? "unknown");
 }
 
-/**
- * The context budget the runtime reported for the newest observed Claude model, held at
- * the largest value seen while the configured context window stays the same.
- *
- * Every session start reconfigures the window, and each turn first reports a provisional
- * budget from the model catalog (e.g. 200k) that the live session corrects at the end of
- * the turn (e.g. 1M); usage without a cache observation (task usage) carries no model.
- * Reading each snapshot on its own made the composer label flip between "(200k)", nothing,
- * and "(1M)" for the same model while a turn ran. The server only ever raises its
- * corrected window, so the largest report for one model under one configuration is the
- * stable answer. Compaction shrinks usage, not the window, so it does not reset this.
- */
+/** Each turn first reports a provisional budget (200k) the live session corrects (1M), flipping the label; hold the largest value seen. */
 export function deriveObservedClaudeContextBudget(
   activities: ReadonlyArray<OrchestrationThreadActivity>,
 ): ObservedClaudeContextBudget | null {
-  // Walking back, reports gather until the configuration they ran under is reached; they
-  // count only if that configuration matches the newest one.
   const counted: Array<{ model: string; maxTokens: number }> = [];
   let pending: Array<{ model: string; maxTokens: number }> = [];
   let newestConfiguredKey: string | null = null;
   for (let index = activities.length - 1; index >= 0; index -= 1) {
     const activity = activities[index];
     if (!activity) continue;
-    // A completed handoff can change accounts even with the same model and Auto
-    // configuration. Its previous runtime budget is no longer evidence.
-    if (activity.kind === "provider.handoff") break;
+    // A completed handoff can change accounts even with the same model and Auto configuration, so the previous budget is no longer evidence.
+    if (activity.kind === PROVIDER_HANDOFF_ACTIVITY_KIND) break;
     if (activity.kind === "context-window.configured") {
       const key = configuredContextWindowKey(activity);
       newestConfiguredKey ??= key;
@@ -213,7 +195,6 @@ export function deriveObservedClaudeContextBudget(
     if (!model || maxTokens === null || maxTokens <= 0) continue;
     pending.push({ model, maxTokens });
   }
-  // A history that never recorded its configuration still has one running session.
   if (newestConfiguredKey === null) counted.push(...pending);
   const newestModel = counted[0]?.model;
   if (newestModel === undefined) return null;
@@ -225,7 +206,6 @@ export function deriveObservedClaudeContextBudget(
   };
 }
 
-// Configuration identifies the applied target, never the runtime denominator.
 export function deriveAppliedContextWindowSelection(
   activities: ReadonlyArray<OrchestrationThreadActivity>,
 ): string | null {
@@ -401,13 +381,11 @@ export function deriveContextWindowSelectionStatus(input: {
   };
 }
 
-// Budget is runtime evidence; the configured mode remains a separate target.
 export function deriveComposerContextWindowLabel(input: {
   provider: ProviderKind;
   model: string;
   snapshot: ContextWindowSnapshot | null;
   status: ContextWindowSelectionStatus;
-  /** Stable budget from `deriveObservedClaudeContextBudget`; preferred over the snapshot's. */
   observedBudget?: ObservedClaudeContextBudget | null;
 }): string | null {
   if (input.provider !== "claudeAgent") return null;

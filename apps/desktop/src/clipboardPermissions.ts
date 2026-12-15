@@ -6,7 +6,6 @@ import {
   SYNARA_REMOTE_DESKTOP_SCHEME,
 } from "@synara/shared/desktopIdentity";
 
-/** Copy buttons share the OS clipboard; background reads remain denied. */
 export function isClipboardWritePermission(
   requester: Pick<WebContents, "isDestroyed" | "getURL"> | null,
   permission: string,

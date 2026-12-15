@@ -2,7 +2,6 @@ import * as fs from "node:fs/promises";
 import path from "node:path";
 import { isContainedPath } from "./realPathContainment";
 
-// Bound reads even when a file grows while the final message is being captured.
 export async function readAuthorizedFileBytes(
   sourcePath: string,
   cwd: string,
@@ -18,8 +17,6 @@ export async function readAuthorizedFileBytes(
   // Preserve lexical containment across an authorized cwd alias, e.g. /tmp -> /private/tmp.
   const canonicalCwdAlias = path.resolve(realCwd, path.relative(path.resolve(cwd), requested));
   const realSource = await fs.realpath(requested).catch(() => null);
-  // A lexical reference and its real target must belong to the same authorized root.
-  // Discovering one sibling must not allow an unrelated in-cwd symlink to jump into it.
   if (
     !realSource ||
     !roots.some(

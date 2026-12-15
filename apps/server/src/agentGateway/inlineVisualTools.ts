@@ -1,10 +1,3 @@
-// FILE: inlineVisualTools.ts
-// Purpose: The `synara_show_visual` gateway tool: an agent publishes a visual into its own
-//          running turn, shown inline above its final reply. Usually a component spec the
-//          app draws natively; a self-contained HTML document for anything the spec can't express.
-// Layer: Agent Gateway tool (provider-neutral; every provider with the thread-scoped gateway)
-// Exports: makeAgentGatewayInlineVisualTools, INLINE_VISUALS_PER_TURN_LIMIT
-
 import { createHash } from "node:crypto";
 import { rm } from "node:fs/promises";
 
@@ -33,7 +26,6 @@ import { mcpToolResultError, mcpToolResultJson } from "./protocol.ts";
 import { ToolInputError, errorText, readNumberArg } from "./toolInput.ts";
 import type { ToolEntry } from "./toolRuntime.ts";
 
-/** A turn that keeps publishing visuals is almost certainly looping; refuse past this. */
 export const INLINE_VISUALS_PER_TURN_LIMIT = 6;
 const TRACKED_TURNS_MAX = 512;
 
@@ -41,7 +33,6 @@ const DESCRIPTION = [
   "Show a finished visual - stats, a chart, a table, a comparison, a checklist, a small calculator, or follow-up choices - inside your reply, as part of the answer. Use it only when a visual reads faster than text. For a standalone local website, use html with website=local. For an explicit artifact or sharing request prefer synara_write_artifact when available, otherwise use html with website=share. Website cards use their own full-page styling and open beside the chat. Never include secrets. The following inline layout guidance applies only to ordinary visuals.",
   `Call it before writing the reply. The result gives a short \`\`\`${INLINE_VISUAL_EMBED_FENCE} fenced block: write that block in your reply on its own lines exactly where the visual belongs, like a paragraph, with your text before and after it. A visual you do not place shows above the reply.`,
   "The reader sees the visual, so keep the text around it brief: state the key finding in words and do not describe the visual or say where it is.",
-  // The component spec: the default.
   "Send blocks: a list of components the app draws with its own design system, in its font size. Use blocks for everything they can express. Data blocks share one panel headed by the title, with an optional subtitle line under it and an optional footnote (where the data comes from) at its foot; the reader can copy the data or expand the panel. Prose, callouts, and choices alone show without a panel.",
   "Block types (field? is optional): " +
     "markdown {text} short prose, lists, links, or a code fence. " +
@@ -56,7 +47,6 @@ const DESCRIPTION = [
     "choices {prompt?, options:[{label, description?, message?}]} 1-6 next steps; a click sends message (default label) as the reader's next message. " +
     "tabs {tabs:[{label, blocks:[...]}]} 2-6 views of the same subject; tabs hold any block except tabs.",
   "tone is neutral, accent, success, warning, or danger: accent marks the one thing that matters, the rest are statuses. Keep every label, value, detail, and table cell to a few words; sentences belong in your reply, not in the visual. Put units in unit instead of every value. Show the fewest blocks that answer the question, in the order the reader should read them: the answer first (a lead stat), then detail.",
-  // The HTML fallback.
   "Send html instead of blocks only for what blocks cannot draw, such as a diagram, a map, or a custom interactive view: one complete, self-contained HTML document with inline <style> and <script>.",
   "Network loads are blocked: fetch, remote URLs, external scripts, fonts, and images do not load. Draw with inline SVG, canvas, or HTML, and embed images as data: URIs.",
   "Link clicks open http(s) URLs in the reader's browser. Navigating the frame stops the visual; the page cannot open windows or show dialogs, and storage is in-memory only.",
@@ -71,7 +61,6 @@ const DESCRIPTION = [
 interface InlineVisualDraft {
   readonly title: string;
   readonly format: InlineVisualFormat;
-  /** What is stored: the normalized spec JSON, or the HTML document. */
   readonly source: string;
   readonly height: number;
   readonly byteLength: number;
@@ -84,7 +73,6 @@ function readInlineVisualDraft(args: Record<string, unknown>): InlineVisualDraft
   if (typeof rawTitle !== "string") {
     throw new ToolInputError('Argument "title" must be a non-empty string.');
   }
-  // Control characters would render as junk in the transcript label.
   const title = rawTitle
     .replace(/\p{Cc}+/gu, " ")
     .replace(/\s+/g, " ")
@@ -171,7 +159,6 @@ function clampHeight(height: number | undefined): number {
   );
 }
 
-/** An optional one-line text argument of a component spec, trimmed and bounded. */
 function readSpecLine(
   args: Record<string, unknown>,
   name: "subtitle" | "footnote",
@@ -191,10 +178,6 @@ function readSpecLine(
   return line;
 }
 
-/**
- * The schema checks shapes; this adds the rules that span fields, so a spec
- * that passes always renders as the agent meant. Errors name the block path.
- */
 function readSpecBlocks(raw: unknown): ReadonlyArray<InlineVisualBlock> {
   let blocks: ReadonlyArray<InlineVisualBlock>;
   try {
@@ -242,7 +225,6 @@ function readSpecBlocks(raw: unknown): ReadonlyArray<InlineVisualBlock> {
             fail(`input "${input.id}" has min above max`);
           }
         }
-        // Outputs read inputs and the outputs above them, in order.
         block.outputs.forEach((output) => {
           const compiled = compileInlineVisualFormula(output.formula, ids);
           if (!compiled.ok) fail(`formula of "${output.label}": ${compiled.error}`);
@@ -270,13 +252,11 @@ const UNFRAMED_BLOCK_TYPES: ReadonlySet<InlineVisualBlock["type"]> = new Set(
   INLINE_VISUAL_UNFRAMED_BLOCK_TYPES,
 );
 
-/** Space held while the spec loads, so the transcript grows once rather than jumping. */
 function estimateSpecHeight(
   blocks: ReadonlyArray<InlineVisualBlock>,
   hasSubtitle: boolean,
 ): number {
   const GAP = 16;
-  // A framed visual: its title row and footer, and padding around each inset section.
   const PANEL_HEADER = 52;
   const SUBTITLE = 20;
   const PANEL_FOOTER = 36;
@@ -330,7 +310,6 @@ function estimateSpecHeight(
   if (blocks.every((block) => UNFRAMED_BLOCK_TYPES.has(block.type))) {
     return clampHeight(blocks.reduce((sum, block) => sum + estimate(block) + GAP, -GAP));
   }
-  // Choices follow the panel; every other block is a section of it.
   const height = blocks.reduce(
     (sum, block) =>
       sum +
@@ -344,17 +323,12 @@ function estimateSpecHeight(
 export interface AppendInlineVisualActivityInput {
   readonly threadId: string;
   readonly turnId: string;
-  /** Stable for identical content in the same turn, so a retried call is the same command. */
   readonly digest: string;
   readonly payload: InlineVisualActivityPayload;
 }
 
 export interface InlineVisualToolsInput {
   readonly attachmentsDir: string;
-  /**
-   * Records the visual on the caller's thread. Succeeds when this exact visual
-   * was already recorded by an earlier attempt of the same call.
-   */
   readonly appendVisualActivity: (
     input: AppendInlineVisualActivityInput,
   ) => Effect.Effect<void, unknown>;
@@ -363,10 +337,7 @@ export interface InlineVisualToolsInput {
 export function makeAgentGatewayInlineVisualTools(
   input: InlineVisualToolsInput,
 ): ReadonlyArray<ToolEntry> {
-  // Visual ids published per running turn. In memory only: a restart resets
-  // the count, which is fine for a guard against a looping agent.
-  // Hold creation through activity append and rollback: overlapping retries must
-  // never delete a document referenced by a successful publication.
+  // Hold creation through append and rollback: overlapping retries must never delete a document a successful publication references.
   const publicationLock = Semaphore.makeUnsafe(1);
   const visualsByTurn = new Map<string, Set<string>>();
   const turnVisuals = (key: string) => {
@@ -491,14 +462,10 @@ export function makeAgentGatewayInlineVisualTools(
           catch: (cause) =>
             new ToolInputError(`The visual could not be saved: ${errorText(cause)}`),
         });
-        // Only a file this call created is removed on failure: an identical
-        // retry shares the id, and its earlier success must keep its page.
         const discardNewFile = Effect.promise(() =>
           stored.existed ? Promise.resolve() : rm(stored.filePath, { force: true }),
         );
 
-        // Stop may have ended the turn while the page was written; a stopped
-        // turn must not gain a row.
         yield* context.assertCallerTurnActive().pipe(Effect.tapError(() => discardNewFile));
         yield* input
           .appendVisualActivity({

@@ -199,7 +199,6 @@ describe("managed attachment thumbnails", () => {
             repository: racingRepository,
           }),
         );
-        // A post-write ownership read has started, but has yet to see deletion.
         yield* Deferred.await(rechecking);
         yield* repository.markCleanupByIds({
           attachmentIds: [uploaded.attachmentId],

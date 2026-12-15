@@ -1,8 +1,3 @@
-// FILE: TerminalViewport.tsx
-// Purpose: Shared interactive terminal viewport for chat and provider authentication.
-// Layer: Chat terminal workspace UI
-// Depends on: xterm addons, native terminal APIs, and terminal workspace state from ChatView.
-
 import "@xterm/xterm/css/xterm.css";
 import { SearchAddon } from "@xterm/addon-search";
 import { TriangleAlertIcon } from "~/lib/icons";
@@ -81,8 +76,7 @@ function TerminalRuntimeStatusOverlay({ status }: { status: TerminalRuntimeStatu
     <div
       className={cn(
         "pointer-events-none absolute left-1 top-1 z-10 inline-flex h-6 max-w-[calc(100%-0.5rem)] items-center gap-1.5 rounded border px-2 text-ui-sm leading-none shadow-sm",
-        // Dense fill: the pill floats over terminal text, and a blur cannot hide it on a
-        // translucent window.
+        // Dense fill: the pill floats over terminal text, and a blur cannot hide it on a translucent window.
         "border-destructive/30 bg-[color-mix(in_srgb,var(--destructive)_10%,var(--popover))] text-destructive",
       )}
     >
@@ -375,8 +369,6 @@ export default function TerminalViewport({
     if (!api) return;
     const requestId = ++selectionActionRequestIdRef.current;
     selectionActionOpenRef.current = true;
-    // Promise chain instead of async/try-finally: React Compiler does not yet
-    // support try/finally, and it would skip optimizing this whole component.
     void api.contextMenu
       .show(contextMenuItems, nextAction.position)
       .then((clicked) => {

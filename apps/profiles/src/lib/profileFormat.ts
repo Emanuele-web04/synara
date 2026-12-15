@@ -1,7 +1,3 @@
-// The few display helpers @synara/profile-ui/formatting doesn't cover, specific to the
-// public page's copy: the "joined" line and the compact streak.
-
-/** "Joined 30 days ago" from the account's creation instant and the owner's today. */
 export function joinedAgo(createdAt: string, localToday?: string): string | null {
   const created = new Date(createdAt);
   if (Number.isNaN(created.getTime())) return null;
@@ -18,7 +14,6 @@ export function joinedAgo(createdAt: string, localToday?: string): string | null
   return `Joined ${days.toLocaleString("en-US")} days ago`;
 }
 
-/** A streak as the compact "12d", or an em dash before any activity. */
 export function formatStreakShort(days: number): string {
   return days <= 0 ? "—" : `${days.toLocaleString("en-US")}d`;
 }

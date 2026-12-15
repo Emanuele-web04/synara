@@ -16,9 +16,6 @@ import { WS_METHODS } from "./ws";
 
 describe("WS RPC contracts", () => {
   it("exports every hosts namespace RPC", () => {
-    // The property is "every declared hosts method has a request schema", not
-    // a head count: a hardcoded number only fails later, when someone adds an
-    // RPC and edits the number rather than noticing the schema is missing.
     const hostsMethods = Object.values(WS_METHODS).filter((method) => method.startsWith("hosts."));
     expect(hostsMethods.length).toBeGreaterThan(0);
     const missing = hostsMethods.filter((method) => !WsFeatureRpcGroup.requests.has(method));
@@ -135,7 +132,6 @@ describe("WS RPC contracts", () => {
   it("rejects malformed live items during encoding", () => {
     const shellCodec = Schema.toCodecJson(WsOrchestrationSubscribeShellRpc.successSchema.success);
     const threadCodec = Schema.toCodecJson(WsOrchestrationSubscribeThreadRpc.successSchema.success);
-    // A malformed live item must fail on the server instead of reaching clients as-is.
     expect(() => Schema.encodeSync(shellCodec)({ kind: "bogus" } as never)).toThrow();
     expect(() => Schema.encodeSync(threadCodec)({ kind: "event", event: {} } as never)).toThrow();
   });

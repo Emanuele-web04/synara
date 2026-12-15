@@ -1,8 +1,3 @@
-// FILE: ProviderInstancePicker.tsx
-// Purpose: Keeps provider-account selection separate from model selection in the composer.
-// Layer: Chat composer presentation
-// Depends on: provider-instance settings, live provider status, and shared picker primitives.
-
 import {
   type ProviderInstanceId,
   type ProviderKind,

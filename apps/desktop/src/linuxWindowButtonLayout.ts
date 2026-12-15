@@ -1,9 +1,3 @@
-// FILE: linuxWindowButtonLayout.ts
-// Purpose: Read the GNOME window button layout so the frameless title bar shows the
-//          caption buttons the desktop asks for, on the side it asks for.
-// Layer: Desktop main process
-// Depends on: shared process runtime (gsettings), contracts window button layout type.
-
 import type { DesktopWindowButton, DesktopWindowButtonLayout } from "@synara/contracts";
 import { execProcessFile } from "@synara/shared/processRuntime";
 
@@ -16,14 +10,6 @@ const KNOWN_BUTTONS: ReadonlySet<string> = new Set<DesktopWindowButton>([
   "close",
 ]);
 
-/**
- * Parse a GNOME `button-layout` value (`left-buttons:right-buttons`, each side comma
- * separated), as printed by `gsettings get` (wrapped in single quotes) or bare.
- *
- * Tokens Synara does not draw (`appmenu`, `menu`, `icon`, `spacer`, ...) are skipped,
- * and a button listed twice keeps its first position. Returns `null` for anything that
- * is not exactly one `left:right` pair, so callers keep their default layout.
- */
 export function parseGnomeButtonLayout(raw: unknown): DesktopWindowButtonLayout | null {
   if (typeof raw !== "string") return null;
   let value = raw.trim();
@@ -51,7 +37,6 @@ export function parseGnomeButtonLayout(raw: unknown): DesktopWindowButtonLayout 
   return { left, right };
 }
 
-/** GNOME (including Ubuntu's `ubuntu:GNOME` and Pop's `pop:GNOME`) owns `button-layout`. */
 export function isGnomeDesktop(env: NodeJS.ProcessEnv): boolean {
   const desktops = env.XDG_CURRENT_DESKTOP;
   if (!desktops) return false;
@@ -77,11 +62,6 @@ function execGsettings(env: NodeJS.ProcessEnv): ExecGsettings {
     });
 }
 
-/**
- * The desktop's window button layout on GNOME, or `null` when it cannot be read
- * (another platform or desktop, `gsettings` missing or failing, unparseable value).
- * Never throws: every failure falls back to the renderer's default layout.
- */
 export async function readLinuxWindowButtonLayout(input: {
   readonly platform: NodeJS.Platform;
   readonly env: NodeJS.ProcessEnv;

@@ -1,10 +1,3 @@
-// FILE: EffectSections.tsx
-// Purpose: Inspector Shadow, Inner shadow and Filters sections: shadow lists
-//          (box shadows or drop-shadow filters; text shadows on text), inset shadows, and the
-//          Layer and Backdrop filter stacks.
-// Layer: Canvas editor UI
-// Depends on: inspectorValues shadow and filter rules, ColorField, dnd-kit list.
-
 import { useState, type ReactNode } from "react";
 import { useTranslation } from "~/i18n";
 import {
@@ -56,11 +49,9 @@ import { frameRootOf } from "./StyleSections";
 import { resolveCssColor, type InspectorModel, type InspectorTarget } from "./useInspectorModel";
 import { ComposerPickerMenuPopup } from "../../chat/ComposerPickerMenuPopup";
 
-/** Text-only layers take text shadows. */
 const isTextLayer = (target: InspectorTarget) =>
   !target.isFrame && target.hasText && !target.container;
 
-/** Shadow colours are written as hex, as the rest of the inspector writes colours. */
 function normalizeShadow(shadow: Shadow): Shadow {
   const rgba = resolveCssColor(shadow.color);
   return { ...shadow, color: rgba ? toCssColor(rgba) : shadow.color };
@@ -74,9 +65,6 @@ function shadowSummary(shadow: Shadow): string {
   return `${formatNumber(shadow.x)} ${formatNumber(shadow.y)} ${formatNumber(shadow.blur)} · ${Math.round(alpha * 100)}%`;
 }
 
-// ── Shadow ───────────────────────────────────────────────────────────────
-
-/** A shadow: a box shadow, a drop-shadow filter, or (on text) a text shadow. */
 type ShadowType = "box" | "drop" | "text";
 type ShadowEntry = { shadow: Shadow; type: ShadowType };
 
@@ -101,7 +89,6 @@ function shadowEntriesOf(target: InspectorTarget): ShadowEntry[] {
   ];
 }
 
-/** Writes `entries` to a target, as text shadows, box shadows or drop-shadow filters. */
 function shadowEntriesPatch(target: InspectorTarget, entries: readonly ShadowEntry[]): StylePatch {
   if (isTextLayer(target))
     return { "text-shadow": formatTextShadow(entries.map((entry) => entry.shadow)) };
@@ -213,7 +200,6 @@ export function ShadowSection({ model }: { model: InspectorModel }) {
         <div className="flex flex-col gap-1.5">
           {shared.map((entry, index) => (
             <ShadowRow
-              // Shadows are positional, like the CSS list they come from.
               // oxlint-disable-next-line no-array-index-key
               key={index}
               model={model}
@@ -231,9 +217,6 @@ export function ShadowSection({ model }: { model: InspectorModel }) {
   );
 }
 
-// ── Inner shadow ─────────────────────────────────────────────────────────
-
-/** Inner shadow is shown for everything but text-only layers. */
 const innerShadowTargets = (model: InspectorModel) =>
   model.targets.filter((target) => !isTextLayer(target));
 
@@ -308,7 +291,6 @@ export function InnerShadowSection({ model }: { model: InspectorModel }) {
   );
 }
 
-/** One shadow: a summary row that opens X, Y, blur, spread and colour. */
 function ShadowRow({
   model,
   shadow,
@@ -321,7 +303,6 @@ function ShadowRow({
   model: InspectorModel;
   shadow: Shadow;
   title: string;
-  /** Box shadows spread; drop-shadow filters and text shadows cannot. */
   spread: boolean;
   onPreview: (change: Partial<Shadow>) => void;
   onCommit: (change: Partial<Shadow>) => void;
@@ -416,8 +397,6 @@ function ShadowRow({
   );
 }
 
-// ── Filters ──────────────────────────────────────────────────────────────
-
 const FILTER_KEYS: Record<FilterType, string> = {
   blur: "workspace:canvasInspectorFilterBlur",
   brightness: "workspace:canvasInspectorFilterBrightness",
@@ -431,7 +410,6 @@ const FILTER_KEYS: Record<FilterType, string> = {
 
 type FilterGroup = "layer" | "backdrop";
 
-/** A group's entries: layer filters leave drop shadows to the Shadow section. */
 function filterGroupOf(target: InspectorTarget, group: FilterGroup): FilterEntry[] {
   return group === "layer"
     ? parseFilterList(target.computed.filter).filter((entry) => !isDropShadowFilter(entry))

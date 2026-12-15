@@ -95,7 +95,7 @@ describe("local connector approval and execution", () => {
       const connector = h.runtime.list()[0]!;
       expect(connector).toMatchObject({ status: "connected", transport: "stdio" });
       expect(JSON.stringify(h.runtime.list())).not.toContain("test-secret");
-      expect(h.saved()).toContain("test-secret"); // This document is written only through ServerSecretStore.
+      expect(h.saved()).toContain("test-secret");
       expect(h.registrations()).toEqual([
         { name: connector.serverName, connectorId: connector.connectorId },
       ]);

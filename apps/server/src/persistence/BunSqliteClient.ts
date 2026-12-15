@@ -1,10 +1,3 @@
-/**
- * Native `bun:sqlite` client built on the shared high-performance
- * `sqliteEngine`, eliminating the `@effect/sql-sqlite-bun` dependency patch
- * and matching `NodeSqliteClient` transaction safety and performance.
- *
- * @module BunSqliteClient
- */
 import { Database, type Statement as BunStatement } from "bun:sqlite";
 
 import * as Config from "effect/Config";

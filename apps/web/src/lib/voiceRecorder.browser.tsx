@@ -1,8 +1,3 @@
-// FILE: voiceRecorder.browser.tsx
-// Purpose: Verifies microphone startup cancellation against real React/browser scheduling.
-// Layer: Web browser test
-// Depends on: vitest browser hooks and mocked browser media/Web Audio primitives.
-
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderHook } from "vitest-browser-react";
 
@@ -122,7 +117,6 @@ describe("useVoiceRecorder", () => {
       }
       expect(clips).toHaveLength(expectedClipSamples.length);
       for (const [index, clip] of clips.entries()) {
-        // Read the data length from each WAV header so a truncated upload cannot pass on metadata alone.
         const audio = atob(clip.audioBase64);
         const header = Uint8Array.from(audio.slice(0, 44), (byte) => byte.charCodeAt(0));
         const dataBytes = expectedClipSamples[index]! * 2;

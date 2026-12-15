@@ -1,7 +1,3 @@
-// FILE: codexTextGenerationIsolation.test.ts
-// Purpose: Verifies config, environment, tool, credential, and resource isolation.
-// Layer: Server text-generation isolation tests.
-
 import { execFileSync } from "node:child_process";
 import {
   existsSync,
@@ -41,7 +37,6 @@ import {
   prepareCodexTextGenerationAuthSnapshot,
 } from "./codexTextGenerationIsolation.ts";
 
-// The first Codex CLI whose `[agents]` table holds settings instead of roles.
 const AGENTS_SETTINGS_CODEX_VERSION = "0.145.0";
 const STRICT_CONFIG_CODEX_VERSION = "0.177.1";
 
@@ -277,7 +272,6 @@ it.layer(NodeServices.layer)("Codex text-generation isolation", (it) => {
       ]) {
         expect(overrides).toContain(expected);
       }
-      // Codex 0.177 refuses these names through --config; they live only in config.toml.
       for (const configFileOnly of [
         "tools.view_image=false",
         "include_apply_patch_tool=false",
@@ -392,8 +386,6 @@ it.layer(NodeServices.layer)("Codex text-generation isolation", (it) => {
         ) as Record<string, unknown>,
       });
 
-      // Before 0.145, `[agents]` maps role names to role tables, so any
-      // `agents.enabled` value stops the CLI from loading its config.
       for (const codexVersion of ["0.105.0", "0.144.6", "0.145.0-alpha.1"]) {
         const { overrides, runtime } = channels(codexVersion);
         expect(
@@ -401,7 +393,6 @@ it.layer(NodeServices.layer)("Codex text-generation isolation", (it) => {
           codexVersion,
         ).toBe(false);
         expect(runtime.agents, codexVersion).toBeUndefined();
-        // The other switches load on every supported CLI and stay in place.
         expect(overrides).toContain("tools.update_plan.enabled=false");
         expect(overrides).toContain("cloud.skills.enabled=false");
         expect(runtime).toMatchObject({

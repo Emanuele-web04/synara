@@ -88,7 +88,6 @@ it("blocks unlink throughout an in-flight start and restores recovery when its r
           selectedProviderModelOptions: undefined,
           handleProviderModelChange: () => {},
         },
-        // The existing-chat path never uses the new-chat model picker/catalog.
         catalog: {
           modelOptionsByProvider: {},
           runtimeMode: "approval-required",
@@ -198,7 +197,6 @@ it.each(
       if (outcome === "persisted-start-failure")
         useComposerDraftStore.getState().clearPersistedAttachments(claimedThread!);
       if (outcome === "edited-start-failure") {
-        // A user types in the open chat while its dispatch request is pending.
         useComposerDraftStore.getState().setPrompt(claimedThread!, "My next message");
       }
       return failsStart ? { kind: "error", message: "Start refused" } : { kind: "dispatched" };
@@ -279,14 +277,11 @@ it.each(
       }
       await pending;
       await hook.rerender();
-      // A matching existing-chat link may belong to another window whose winning
-      // CAS reply was received. The losing window's interrupted reply proves nothing.
       const dispatched =
         outcome === "accepted" || (outcome === "confirmed" && destination === "new") || failsStart;
       expect(transport.dispatch).toHaveBeenCalledTimes(dispatched ? 1 : 0);
       expect(onLinkChat).toHaveBeenCalledTimes(failsStart || outcome === "edited-link" ? 2 : 1);
       if (outcome === "unlink-unconfirmed" || outcome === "unlink-retained") {
-        // Reconciliation may restore a link whose rollback reply was lost.
         todo = { ...todo, threadId: claimedThread };
         await hook.rerender();
       }

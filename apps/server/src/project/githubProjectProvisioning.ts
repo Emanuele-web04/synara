@@ -312,7 +312,6 @@ export const makeGitHubProjectProvisioner = Effect.fn(function* (
       allowNonZeroExit: true,
       timeoutMs: 15_000,
       maxOutputBytes: 64 * 1_024,
-      // Absence is recognised by Git's English messages below.
       env: GIT_ENGLISH_MESSAGES_ENV,
     });
     if (result.code !== 0) {
@@ -396,9 +395,7 @@ export const makeGitHubProjectProvisioner = Effect.fn(function* (
       return;
     }
 
-    // GitCore.execute owns the spawned process in an Effect Scope. Cancelling the
-    // WebSocket request interrupts this Effect, closes that Scope, and terminates
-    // the fallback `git clone` process just like runProcess does for the gh path.
+    // Cancelling the WebSocket request interrupts this Effect, closing GitCore's Scope and terminating the git clone process.
     yield* git.execute({
       operation: "clone public GitHub project",
       cwd: parent,

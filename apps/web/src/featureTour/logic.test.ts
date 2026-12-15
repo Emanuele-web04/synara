@@ -39,7 +39,6 @@ describe("placeTourCard", () => {
     });
     expect(placement.side).toBe("right");
     expect(placement.top).toBe(viewport.height - 12 - card.height);
-    // The caret still points at the anchor, clear of the rounded corner.
     expect(placement.caret).toBe(card.height - 22);
   });
 

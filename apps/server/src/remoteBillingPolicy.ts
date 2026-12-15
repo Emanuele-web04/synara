@@ -1,4 +1,3 @@
-/** Public deployment policy survives account logout; it never grants paid access. */
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -22,13 +21,11 @@ interface PolicyHint {
 }
 
 const pendingWrites = new Map<string, Promise<void>>();
-/** Running policies by hint file, so an authenticated snapshot can stand in for a public read. */
 const livePolicies = new Map<
   string,
   (hint: PolicyHint, requestedAt: number, persist: () => Promise<void>) => Promise<void>
 >();
 
-/** Monotonic time since an attempt started; never started counts as forever. */
 function elapsed(startedAt: number | undefined): number {
   return startedAt === undefined ? Number.POSITIVE_INFINITY : performance.now() - startedAt;
 }
@@ -49,11 +46,6 @@ async function withPolicyWrite(filePath: string, write: () => Promise<void>): Pr
   }
 }
 
-/**
- * Authenticated host snapshots also persist deployment policy independently of
- * login. With `requestedAt` (the monotonic start of that snapshot request) a
- * running policy also adopts it as its latest read.
- */
 export async function recordRemoteBillingPolicyHint(
   stateDir: string,
   accountUrl: string,
@@ -88,11 +80,6 @@ export interface RemoteBillingPolicyOptions {
   readonly fetch?: typeof fetch;
   readonly now?: () => number;
   readonly pollIntervalMs?: number;
-  /**
-   * Keep polling while no remote access is active. Hosts whose unauthenticated
-   * local access is itself decided by this policy need it; every other host
-   * polls only while remote access is active and refreshes before admitting.
-   */
   readonly pollWhileIdle?: boolean;
 }
 
@@ -101,7 +88,6 @@ export async function startRemoteBillingPolicy(options: RemoteBillingPolicyOptio
   refresh(): Promise<void>;
 }> {
   const apiIssuer = accountApiIssuer(options.accountUrl);
-  // Separate authorities retain their own hints across switching and signing out.
   const policyPath = policyFilePath(options.stateDir, options.accountUrl);
   const now = options.now ?? Date.now;
   let hint: PolicyHint | undefined;
@@ -120,9 +106,7 @@ export async function startRemoteBillingPolicy(options: RemoteBillingPolicyOptio
       value.checkedAt >= 0
     )
       hint = { apiIssuer, enforced: value.enforced, checkedAt: value.checkedAt };
-  } catch {
-    // Missing/corrupt state supplies no proof that enforcement is disabled.
-  }
+  } catch {}
 
   let falseDeadline = 0;
   let lastClock = now();
@@ -158,16 +142,11 @@ export async function startRemoteBillingPolicy(options: RemoteBillingPolicyOptio
   let inFlight: Promise<void> | undefined;
   let requestAbort: AbortController | undefined;
   let expiryTimer: ReturnType<typeof setTimeout> | undefined;
-  // Monotonic start of the newest attempt, and of the newest settled one.
   let attemptStartedAt: number | undefined;
   let settledAttemptStartedAt: number | undefined;
   let pollTimer: ReturnType<typeof setTimeout> | undefined;
-  // Jittered only downwards: the interval also bounds how old a decision's policy may be.
   let nextPollAfterMs = pollIntervalMs;
-  // A false answer requested before the newest true one is stale.
   let newestTrueRequestedAt = Number.NEGATIVE_INFINITY;
-  // Every read arms the next one an interval later. While remote connections
-  // are open this keeps the fixed cadence; an idle host stops polling here.
   const armPoll = () => {
     if (stopped || pollTimer) return;
     const due =
@@ -188,9 +167,6 @@ export async function startRemoteBillingPolicy(options: RemoteBillingPolicyOptio
     attemptStartedAt = Math.max(attemptStartedAt ?? startedAt, startedAt);
     armPoll();
   };
-  // A decision may use a policy no older than the polling cadence allows: one
-  // interval since the newest attempt, or one interval plus one bounded request
-  // while that attempt is still in flight.
   const ensureFresh = (): Promise<void> => {
     if (stopped) return Promise.resolve();
     if (inFlight)
@@ -204,7 +180,6 @@ export async function startRemoteBillingPolicy(options: RemoteBillingPolicyOptio
     enforced,
     ensureFresh,
   });
-  // Covers a connection admitted just as the idle timer lapsed.
   const stopWatchingConnections = options.remoteSessions.onRemoteConnectionOpened(armPoll);
   const enforceAdmission = () => {
     if (stopped) return;
@@ -267,7 +242,6 @@ export async function startRemoteBillingPolicy(options: RemoteBillingPolicyOptio
         if ((!Number.isFinite(clock) || clock < 0) && !instance.remoteBillingEnforced) return;
         const checkedAt = Number.isFinite(clock) && clock >= 0 ? clock : 0;
         const next: PolicyHint = { apiIssuer, enforced: instance.remoteBillingEnforced, checkedAt };
-        // A live true response closes unpaid sockets before waiting for disk I/O.
         if (next.enforced) {
           newestTrueRequestedAt = Math.max(newestTrueRequestedAt, startedAt);
           hint = next;
@@ -311,14 +285,11 @@ export async function startRemoteBillingPolicy(options: RemoteBillingPolicyOptio
     })().finally(() => {
       inFlight = undefined;
       settledAttemptStartedAt = Math.max(settledAttemptStartedAt ?? startedAt, startedAt);
-      // A timer that lapsed during a slow attempt found it in flight and started nothing.
       armPoll();
     });
     return inFlight;
   };
 
-  // An authenticated snapshot carries the same deployment flag. Adopting it as a
-  // read keeps the policy fresh without a public request while snapshots flow.
   const adopt = async (next: PolicyHint, requestedAt: number, persist: () => Promise<void>) => {
     if (stopped || next.apiIssuer !== apiIssuer) return;
     // Check while holding the write slot so a rejected snapshot cannot survive a restart.
@@ -340,7 +311,6 @@ export async function startRemoteBillingPolicy(options: RemoteBillingPolicyOptio
   };
   livePolicies.set(policyPath, adopt);
 
-  // Only disk restoration precedes startup; the first public read is asynchronous.
   void refresh();
   return {
     refresh,

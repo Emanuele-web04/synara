@@ -1,17 +1,10 @@
-// FILE: 053_BackfillThreadActivitySequence.ts
-// Purpose: Restores deterministic ordering for legacy thread activities.
-// Layer: SQLite migration
-// Depends on: orchestration_events as the authoritative append order.
-
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 
 export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
 
-  // A correlated lookup over a materialized CTE becomes quadratic on large
-  // histories. Build an indexed temporary lookup once, then backfill each
-  // projection row through its primary key.
+  // A correlated lookup over a materialized CTE is quadratic on large histories; use an indexed temp table and backfill by primary key.
   yield* sql`DROP TABLE IF EXISTS temp_synara_activity_sequences`;
 
   yield* sql`

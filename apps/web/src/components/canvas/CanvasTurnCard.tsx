@@ -24,10 +24,8 @@ import { useCanvasPreviewContext } from "./canvasAssets";
 import { openCanvasPane, useCanvasWork } from "./canvasPane";
 import { canvasQueryKey, canvasTurnActivityQueryKey, runCanvasWrite } from "./canvasWorkCache";
 
-/** Restore names the frames it puts back while the list stays readable. */
 const MAX_NAMED_FRAMES = 3;
 
-/** One conjunction list formatter per locale, built on first use and reused across renders. */
 const conjunctionListFormats = new Map<string, Intl.ListFormat>();
 function conjunctionListFormat(locale: string): Intl.ListFormat {
   let format = conjunctionListFormats.get(locale);
@@ -38,11 +36,6 @@ function conjunctionListFormat(locale: string): Intl.ListFormat {
   return format;
 }
 
-/**
- * One card per agent turn and canvas: the frames it touched on the canvas backdrop, Open
- * (beside this chat) and Restore (put the frames back as they were before this turn). While the
- * turn still runs, the agent indicator follows the title, as on the work's card in the library.
- */
 export function CanvasTurnCard({
   threadId,
   turnId,
@@ -59,7 +52,6 @@ export function CanvasTurnCard({
   const { t, formatLocale } = useTranslation();
   const client = useQueryClient();
   const { connection, query } = useCanvasWork(workId);
-  // The work's fonts and images, so the thumbnails draw text and fills as the canvas does.
   const previewContext = useCanvasPreviewContext(workId, query.data?.assets);
   const activityQuery = useQuery({
     queryKey: canvasTurnActivityQueryKey(threadId),
@@ -98,8 +90,6 @@ export function CanvasTurnCard({
         : updated
           ? t("workspace:canvasTurnUpdated", { count: updated })
           : null;
-  // Without Synara Pro nothing of the work is read: the card keeps its title, says why, and
-  // Open shows the locked view beside the chat.
   const summary = connection.locked
     ? t("workspace:canvasProRequired")
     : activity?.restoredAt
@@ -134,7 +124,7 @@ export function CanvasTurnCard({
         description: cause instanceof Error ? cause.message : undefined,
       });
     }
-    // Reached on success and failure alike (no `finally`: React Compiler cannot lower one).
+    // No `finally` here: React Compiler cannot lower it.
     setRestoring(false);
   };
   return (
@@ -154,7 +144,6 @@ export function CanvasTurnCard({
     >
       {activity?.restorable && !activity.restoredAt && turnId && (
         <Popover open={confirmOpen} onOpenChange={setConfirmOpen}>
-          {/* Named on hover; the app's spinner while the restore runs, as Export does. */}
           <PopoverTrigger
             disabled={restoring}
             render={

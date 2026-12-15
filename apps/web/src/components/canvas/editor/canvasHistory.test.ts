@@ -354,7 +354,6 @@ describe("history", () => {
       if (xOf(change) === 1) throw new Error("refused");
       applied.push(xOf(change));
     });
-    // Step 2 was undone (x 2), then put back by its redo (x 3); step 1 never applied.
     expect(result).toMatchObject({ status: "failed", reverted: true });
     expect(applied).toEqual([2, 3]);
     expect(history.canUndo).toBe(true);
@@ -386,7 +385,6 @@ describe("history lifetime (B17)", () => {
     expect(canvasHistoryFor("work-lifetime")).toBe(history);
     again();
     vi.advanceTimersByTime(CANVAS_HISTORY_GRACE_MS - 1);
-    // Reopened within the grace period (side pane → full layout): the same history.
     const reopened = holdCanvasHistory("work-lifetime");
     vi.advanceTimersByTime(CANVAS_HISTORY_GRACE_MS * 2);
     expect(canvasHistoryFor("work-lifetime")).toBe(history);
@@ -437,7 +435,6 @@ describe("canvasHistoryTargets", () => {
       },
     ];
     expect(canvasHistoryTargets({ pageId: "p", steps }, "undo")).toEqual([
-      // A deleted layer is gone after the change: an edit with nothing left names its frame.
       { kind: "layer", frameId: "f", layerId: "a" },
       { kind: "layer", frameId: "f", layerId: "back" },
       { kind: "frame", frameId: "g" },

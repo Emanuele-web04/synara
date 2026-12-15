@@ -109,10 +109,7 @@ export const makeSidechatExpiryReactor = <TimerHandle>(
             timer.recordActivity(threadId, persistedActivityAtMs);
             return;
           }
-          // The in-memory clock can advance before its activity command commits
-          // (for example during a transient database failure). Preserve that real
-          // activity, retry its durable write, and avoid a zero-delay expiry loop
-          // against the older projection timestamp.
+          // The in-memory clock can advance before its activity commits; retry the durable write and avoid a zero-delay expiry loop.
           yield* recordActivity(threadId, expectedLastActivityAtMs);
           timer.retryExpiry(threadId, EXPIRY_RETRY_DELAY_MS);
           return;
@@ -246,10 +243,7 @@ export const makeSidechatExpiryReactor = <TimerHandle>(
       });
 
     const start: SidechatExpiryReactorShape["start"] = Effect.gen(function* () {
-      // Follow setting changes first, then apply the current window before
-      // restoring timers so "never" cannot expire side chats that went idle
-      // while the server was down. Each change carries the full value, so a
-      // change racing the subscription is corrected by the read below.
+      // Apply the current window before restoring timers so "never" cannot expire side chats that went idle while the server was down.
       const settingsChanges = yield* serverSettings.subscribeChanges;
       const settings = yield* serverSettings.getSettings.pipe(
         Effect.catchCause((cause) =>
@@ -317,9 +311,7 @@ export const makeSidechatExpiryReactor = <TimerHandle>(
           !updated &&
           (!knownThreadIds.has(threadId) || knownSidechatIds.has(threadId))
         ) {
-          // Shell publication and this reactor consume the same committed event on
-          // separate streams. A client can subscribe in that narrow gap, so seed
-          // from the authoritative read model instead of losing the view lease.
+          // Shell publication and this reactor consume the event on separate streams; a client subscribing in the gap needs seeding from the read model.
           const readModel = yield* orchestrationEngine.getReadModel();
           const thread = readModel.threads.find((candidate) => candidate.id === threadId);
           knownThreadIds.add(threadId);

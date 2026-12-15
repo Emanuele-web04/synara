@@ -1,9 +1,3 @@
-// FILE: useThreadBackgroundTasks.ts
-// Purpose: Background tasks for the Environment summary and right-dock list,
-//          plus Stop dispatch shared by the list and chats without Environment.
-// Layer: Chat hooks
-// Exports: useThreadBackgroundTasks, useStopBackgroundTask
-
 import type { ThreadId } from "@synara/contracts";
 import { useCallback, useMemo } from "react";
 
@@ -28,7 +22,6 @@ export function useThreadBackgroundTasks(
   );
 }
 
-// A rejected stop leaves the task running, so the failure is reported instead of swallowed.
 export function useStopBackgroundTask(threadId: ThreadId | null): (taskId: string) => void {
   const { t } = useTranslation();
   return useCallback(

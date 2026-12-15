@@ -1,12 +1,3 @@
-// FILE: MateBubble.tsx
-// Purpose: A mate's words in a bubble: the chat's own bubble (the user's, in the mate's grey), with
-//          its padding and corners: a capsule on one line, squircle corners once it wraps. A mate's
-//          reply is never clamped. Where the thread can open images, the reply's pictures (image
-//          links, Markdown images, image attachments; replyImages.ts) leave the words and show as
-//          small previews under the bubble (ReplyImageRow).
-// Layer: SynMate thread UI
-// Exports: MateBubble, MateArtifactCard
-
 import type { InlineVisualActivityPayload, ThreadId } from "@synara/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { useCallback, useMemo } from "react";
@@ -28,7 +19,6 @@ import { splitReplyImages, type ReplyImage } from "./replyImages";
 const NO_TOGGLE = () => {};
 const NO_IMAGES: readonly ReplyImage[] = [];
 
-/** The same pictures in the same order: a streamed token that adds none keeps the row as is. */
 function sameImages(previous: readonly ReplyImage[], next: readonly ReplyImage[]): boolean {
   return (
     previous.length === next.length &&
@@ -46,7 +36,6 @@ function sameImages(previous: readonly ReplyImage[], next: readonly ReplyImage[]
   );
 }
 
-/** The Mates page has no dock. Only an explicit Open takes the user to the thread. */
 export function MateArtifactCard({
   threadId,
   visual,
@@ -78,9 +67,7 @@ export function MateBubble({
   readonly artifacts?: readonly InlineVisualActivityPayload[] | undefined;
   readonly threadId?: ThreadId | null;
   readonly streaming?: boolean;
-  /** The reply's own attachments (its images show with the written ones). */
   readonly attachments?: readonly ChatAttachment[] | undefined;
-  /** Opens the chat's image viewer; without it the pictures stay in the words as written. */
   readonly onExpandImage?: ((preview: ExpandedImagePreview) => void) | undefined;
 }) {
   const { settings } = useAppSettings();
@@ -90,9 +77,7 @@ export function MateBubble({
   );
   const words = split?.text ?? text;
   const images = useStableValue(split?.images ?? NO_IMAGES, sameImages);
-  // thread.css sets the bubble's text at the chat size on the bubbles' compact leading.
   const lineHeightPx = getAppTypographyScale(settings.chatFontSizePx).chatPx * 1.38;
-  // A reply of pictures alone draws no empty bubble above them.
   const bubble =
     images.length === 0 || words.trim() ? (
       <UserMessageCollapsibleText

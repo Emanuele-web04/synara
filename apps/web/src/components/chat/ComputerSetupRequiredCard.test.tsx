@@ -1,7 +1,3 @@
-// FILE: ComputerSetupRequiredCard.test.tsx
-// Purpose: Keeps the setup card aligned with live permission state and explicit setup.
-// Layer: Chat transcript UI regression test
-
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { ComputerStatusResult } from "@synara/contracts";
@@ -54,10 +50,6 @@ describe("ComputerSetupRequiredCard", () => {
   });
 
   it("explains a locally built copy's stale grant, and says nothing of it on a signed build", () => {
-    // The case that looks like a Synara bug: System Settings shows Synara
-    // switched on, because the grant it lists belongs to a binary a rebuild
-    // replaced. Without this the card tells the user to flip a switch that is
-    // already flipped.
     const adhoc = renderToStaticMarkup(
       <ComputerSetupRequiredCard
         missing={["accessibility"]}
@@ -75,16 +67,11 @@ describe("ComputerSetupRequiredCard", () => {
         onSetUp={() => undefined}
       />,
     );
-    // On a Developer ID build the switch means what it says, so this advice
-    // would send the user off resetting a database for nothing.
     expect(signed).not.toContain("locally built copy");
     expect(signed).not.toContain("tccutil");
   });
 
   it("names the responsible app in the tccutil fallback, and withholds it when unknown", () => {
-    // The command has to repair *this* Synara's TCC row. `.dev` and `.canary`
-    // are separate bundle identifiers, so a guessed production id would revoke a
-    // separately installed release build's working grants and fix nothing here.
     const known = renderToStaticMarkup(
       <ComputerSetupRequiredCard
         missing={["accessibility"]}
@@ -95,8 +82,6 @@ describe("ComputerSetupRequiredCard", () => {
     );
     expect(known).toContain("tccutil reset Accessibility com.emanueledipietro.synara.dev");
 
-    // A server with no desktop shell behind it has no responsible app, and the
-    // card must say nothing rather than guess.
     const unknown = renderToStaticMarkup(
       <ComputerSetupRequiredCard
         missing={["accessibility"]}

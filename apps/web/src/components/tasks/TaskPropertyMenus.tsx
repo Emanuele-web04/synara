@@ -1,9 +1,3 @@
-// FILE: TaskPropertyMenus.tsx
-// Purpose: The to-do property pickers (priority, project, due date) shared by the task
-//          row and the task inspector — each surface supplies its own trigger chrome.
-// Layer: Tasks UI component
-// Exports: TaskPriorityMenu, TaskProjectMenu, TaskDueMenu
-
 import type { ProjectId, TodoDueDate, TodoPriority } from "@synara/contracts";
 import type { ReactElement, ReactNode } from "react";
 
@@ -14,10 +8,8 @@ import { TaskPriorityGlyph } from "./TaskGlyphs";
 import { DUE_PRESET_OPTIONS, resolveDuePreset, TODO_PRIORITY_OPTIONS } from "./tasks.logic";
 import { useTranslation } from "~/i18n";
 
-/** What every property picker takes besides its own value: the trigger it opens from. */
 interface TaskPropertyMenuProps {
   trigger: ReactElement;
-  /** What the trigger shows — the property's current value. */
   children: ReactNode;
   align?: "start" | "end" | undefined;
 }

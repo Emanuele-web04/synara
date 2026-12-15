@@ -96,7 +96,6 @@ function makeFakeChild(): FakeChild {
     kills,
     kill(signal) {
       kills.push(signal ?? "SIGTERM");
-      // Mimic a cooperative caffeinate: SIGTERM exits on the next tick.
       queueMicrotask(() => child.emitExit(null, signal ?? "SIGTERM"));
       return true;
     },
@@ -168,8 +167,6 @@ function makeHarness(input: {
           return readModel;
         }),
     } as unknown as (typeof OrchestrationEngineService)["Service"];
-    // No ProjectionSnapshotQuery is provided: the seed must not read the
-    // whole-database projection snapshot.
     const keepAwakeLayer = Layer.effect(KeepAwakeService, makeKeepAwake(runtime)).pipe(
       Layer.provideMerge(ServerSettingsService.layerTest({ keepAwakeMode: input.mode })),
       Layer.provideMerge(Layer.succeed(OrchestrationEngineService, engine)),
@@ -193,7 +190,6 @@ const waitFor = <A, E, R>(
     return yield* Effect.die(new Error("waitFor timed out"));
   });
 
-// Forked stream consumers attach on their first scheduler turn; give them one.
 const letConsumersAttach = Effect.sleep(Duration.millis(20));
 
 function runScoped<A, E>(
@@ -292,8 +288,6 @@ describe("KeepAwakeService", () => {
       waitFor(keepAwake.getState, (state) => state.active),
     );
     expect(harness.spawned).toHaveLength(1);
-    // Subscribing first means no session transition can fall between the seed
-    // and the live stream.
     expect(harness.callOrder).toEqual(["subscribeDomainEvents", "getReadModel"]);
   });
 

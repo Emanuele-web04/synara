@@ -1,11 +1,3 @@
-// FILE: PageListPopover.tsx
-// Purpose: The page list: a "Page ⌄" trigger (with the agent indicator while an agent works on
-//          another page) opening the pages (with their icons and the list's dividers) with an add
-//          button in the heading, inline rename (double-click, F2 or the pencil), per-row actions
-//          and the shared page menu on right-click.
-// Layer: Canvas UI
-// Exports: PageListPopover, PageListEntry
-
 import { useId, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { useTranslation } from "~/i18n";
 import { ChevronDownIcon, DeleteIcon, PlusSignIcon, RenameIcon, Tick02Icon } from "~/lib/icons";
@@ -20,13 +12,11 @@ import { Menu, MenuGroup, MenuItem, MenuSeparator, MenuTrigger } from "../ui/men
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { TreeRowRenameInput } from "../ui/TreeRow";
 
-/** A row of the list: a page, or a divider line between groups of pages. */
 export type PageListEntry =
   | { kind: "page"; id: string; title: string; icon?: string | undefined }
   | { kind: "divider"; id: string };
 type PageListItem = Extract<PageListEntry, { kind: "page" }>;
 
-/** Row actions stay clickable without selecting the page or closing the list. */
 function rowAction(run: () => void) {
   return {
     tabIndex: -1,
@@ -54,7 +44,6 @@ export function PageListPopover({
   onEntryContextMenu,
   activePageIds,
 }: {
-  /** Pages an agent is working on (the activity indicator in place of the page icon). */
   activePageIds?: ReadonlySet<string> | undefined;
   entries: readonly PageListEntry[];
   currentId: string;
@@ -63,11 +52,9 @@ export function PageListPopover({
   canDelete: boolean;
   maxTitleLength: number;
   onSelect: (id: string) => void;
-  /** Creates a page and resolves with its id (null on failure); the new page opens for renaming. */
   onAdd: () => Promise<string | null>;
   onRename: (id: string, title: string) => void;
   onDelete: (id: string) => void;
-  /** Right-click on a page or divider; `rename` starts renaming a page in this list. */
   onEntryContextMenu?:
     | ((id: string, position: { x: number; y: number }, rename: (id: string) => void) => void)
     | undefined;
@@ -78,7 +65,6 @@ export function PageListPopover({
   const current = entries.find(
     (entry): entry is PageListItem => entry.kind === "page" && entry.id === currentId,
   );
-  // The open page shows an agent's work on the canvas; another page's shows on the trigger.
   const agentElsewhere = entries.some(
     (entry) => entry.kind === "page" && entry.id !== currentId && activePageIds?.has(entry.id),
   );
@@ -140,7 +126,6 @@ export function PageListPopover({
           {entries.map((page) => {
             if (page.kind === "divider")
               return (
-                // The padding gives the line a target for its menu.
                 <div
                   key={page.id}
                   data-page-divider=""
@@ -176,17 +161,13 @@ export function PageListPopover({
                 key={page.id}
                 aria-current={selected ? "page" : undefined}
                 aria-keyshortcuts={readOnly ? undefined : "F2 Delete"}
-                // The list stays open while switching, so a double-click can rename.
                 closeOnClick={false}
-                // The open page has a check after its name, as in the Pages list.
                 className="group/page-row pe-1"
                 onClick={() => onSelect(page.id)}
                 onDoubleClick={() => startRename(page.id)}
                 onKeyDown={(event) => onRowKeyDown(event, page)}
                 onContextMenu={readOnly ? undefined : contextMenu(page.id)}
               >
-                {/* A page an agent is working on shows the activity indicator instead of its
-                    icon, inset like the menu's icons so the title stays put. */}
                 <CanvasAgentIconSlot
                   active={activePageIds?.has(page.id) === true}
                   scope="page"

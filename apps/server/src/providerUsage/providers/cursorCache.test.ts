@@ -1,7 +1,3 @@
-// FILE: providerUsage/providers/cursorCache.test.ts
-// Purpose: Exercise Cursor credential reads through the public usage cache, with synthetic
-// encrypted cells and a mocked OS process boundary; never accesses a real keychain.
-
 import * as childProcess from "node:child_process";
 
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -23,7 +19,6 @@ vi.mock("../registry", async () => ({
   PROVIDER_USAGE_FETCHERS: { cursor: (await import("./cursor")).cursorUsageFetcher },
 }));
 
-// OpenSSL AES-CBC fixtures using Chromium's macOS v10 parameters, not the decryptor.
 const SEALED = "cursor-safe-storage:v1:djEwoQNoqjHiFmFD35qI68RBs/vxcCaCsYn57EBJrXoOTKs=";
 const ROTATED = "cursor-safe-storage:v1:djEwLDraZMSDmhOIL07ikXjTH7o7qTFxN0adkylMnjI4dgs=";
 const ctx = {

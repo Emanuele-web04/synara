@@ -3,6 +3,7 @@
 // Layer: Web orchestration helper
 // Exports: promoteThreadCreate, isDuplicateThreadCreateError
 
+import { observeThreadWrite } from "./temporaryThread";
 import type { ClientOrchestrationCommand, NativeApi, ThreadId } from "@synara/contracts";
 import { markPromotedDraftThreads } from "../composerDraftStore";
 import { readNativeApi } from "../nativeApi";
@@ -13,7 +14,6 @@ type ThreadCreateCommand = Extract<ClientOrchestrationCommand, { type: "thread.c
 
 type PromoteThreadCreateResult = "created" | "exists" | "unavailable";
 interface PromoteThreadCreateOptions {
-  // Draft-aware callers use this when React knows the route is still local.
   readonly force?: boolean;
 }
 
@@ -40,9 +40,10 @@ async function recoverPromotedThreadFromShellSnapshot(
 ): Promise<boolean> {
   const snapshot = await api.orchestration.getShellSnapshot();
   useStore.getState().syncServerShellSnapshot(snapshot);
-  markPromotedDraftThreads(new Set(snapshot.threads.map((thread) => thread.id)));
-  // getThreadFromState returns undefined for an unknown thread, never null.
-  return getThreadFromState(useStore.getState(), threadId) !== undefined;
+  // The store can reject a stale snapshot or filter out a deleted thread.
+  if (!getThreadFromState(useStore.getState(), threadId)) return false;
+  markPromotedDraftThreads(new Set([threadId]));
+  return true;
 }
 
 async function dispatchPromoteThreadCreate(
@@ -67,9 +68,7 @@ async function dispatchPromoteThreadCreate(
       if (await recoverPromotedThreadFromShellSnapshot(api, command.threadId)) {
         return "exists";
       }
-    } catch {
-      // Keep the original duplicate-create failure visible if recovery cannot confirm success.
-    }
+    } catch {}
     throw error;
   }
 }
@@ -92,5 +91,6 @@ export async function promoteThreadCreate(
     inFlightThreadCreateById.delete(command.threadId);
   });
   inFlightThreadCreateById.set(command.threadId, promise);
+  observeThreadWrite(command.threadId, promise, (result) => result !== "unavailable");
   return promise;
 }

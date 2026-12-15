@@ -1,6 +1,3 @@
-// FILE: providerUsage/providers/refreshLock.test.ts
-// Purpose: Covers per-key refresh serialization and eviction of settled entries.
-
 import { describe, expect, it } from "vitest";
 
 import { createRefreshLock } from "./refreshLock";
@@ -31,7 +28,6 @@ describe("createRefreshLock", () => {
 
     releaseFirst();
     await expect(Promise.all([first, second])).resolves.toEqual([1, 2]);
-    // Allow the microtask cleanup after settlement to run.
     await Promise.resolve();
     expect(events).toEqual(["first:start", "first:end", "second:start"]);
     expect(withRefreshLock.activeCount()).toBe(0);

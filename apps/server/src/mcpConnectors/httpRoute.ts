@@ -1,15 +1,4 @@
-/**
- * HTTP routes for Connectors.
- *
- * - `GET /oauth/mcp/callback`: the OAuth redirect target. The browser carries
- *   no Synara session, so the single-use `state` minted with the sign-in is
- *   the only authority here.
- * - `POST|DELETE /mcp/connectors/:connectorId`: the MCP endpoint provider
- *   sessions call, authenticated with the same per-session bearer as `/mcp`.
- *   `GET` answers 405: the gateway offers no standalone SSE stream.
- *
- * @module mcpConnectors/httpRoute
- */
+/** The OAuth callback carries no Synara session, so the single-use `state` is the only authority. */
 import { Effect, Layer } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/unstable/http";
 
@@ -128,7 +117,6 @@ function toHttpResponse(result: McpConnectorProxyResult) {
   }
 }
 
-/** Resolves the connector id when the feature is on and the bearer is a live session. */
 const authorizeConnectorRequest = Effect.gen(function* () {
   const connectors = yield* McpConnectors;
   if (!connectors.enabled) return { kind: "not-found" as const };
@@ -139,7 +127,6 @@ const authorizeConnectorRequest = Effect.gen(function* () {
     return { kind: "unauthorized" as const };
   }
   const { connectorId } = yield* HttpRouter.params;
-  // A live bearer only reaches the connectors its session was given.
   if (!connectorId || !(credentials.canUseConnector?.(token, connectorId) ?? false)) {
     return { kind: "not-found" as const };
   }

@@ -2,7 +2,6 @@ import { dialog, clipboard, type MessageBoxOptions, type MessageBoxReturnValue }
 import type { BetaDiagnostics } from "./betaDiagnostics";
 import { t } from "./i18n";
 
-/** Preserve every recovery choice while letting Remote users copy the queued report ID. */
 export async function showDiagnosticStartupDialog(
   options: MessageBoxOptions,
   id: string | null,
@@ -20,8 +19,6 @@ export async function showDiagnosticStartupDialog(
     if (result.response !== options.buttons.length) return result;
     try {
       clipboard.writeText(id);
-    } catch {
-      /* Copy failure must not prevent recovery choices. */
-    }
+    } catch {}
   }
 }

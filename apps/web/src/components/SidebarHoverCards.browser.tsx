@@ -88,7 +88,6 @@ describe.each(["thread", "project"] as const)("sidebar %s hover cards", (kind) =
           await page.getByRole("button", { name: `${name} row`, exact: true }).hover();
           const action = page.getByRole("button", { name: `${name} card action`, exact: true });
           await expect.element(action).toBeVisible();
-          // Cover the fade and scale transition, including intermediate root clips.
           await new Promise((resolve) => window.setTimeout(resolve, 400));
           await action.hover();
           await expect.element(action).toBeVisible();
@@ -119,7 +118,6 @@ it("anchors a remote chat's hover card although its id carries quotes and bracke
     </div>,
   );
   const rect = createThreadHoverCardAnchor(remoteId).getBoundingClientRect();
-  // Found the row: a real vertical position and height, not the empty fallback rect.
   expect(rect.height).toBe(36);
   expect(rect.top).toBeGreaterThan(0);
   await mounted.unmount();

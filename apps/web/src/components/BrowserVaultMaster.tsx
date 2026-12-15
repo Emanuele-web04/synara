@@ -7,7 +7,6 @@ import { settleAttempt } from "~/lib/settle";
 
 type MasterAction = { kind: "setup" | "unlock" } | { kind: "reveal"; id: string };
 
-/** Mounted only while the human is authenticating; secrets never enter the vault snapshot. */
 export function BrowserVaultMaster({
   api,
   action,

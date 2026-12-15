@@ -1,9 +1,3 @@
-// FILE: ComposerStopButton.tsx
-// Purpose: The composer's Stop: the prominent filled circle with a small square in the
-//          composer footer (stop generation); `render` lets a caller draw it inside its own button.
-// Layer: Chat composer UI
-// Exports: ComposerStopButton
-
 import type { ComponentProps } from "react";
 
 import { cn } from "~/lib/utils";

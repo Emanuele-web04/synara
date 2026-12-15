@@ -114,8 +114,6 @@ export const ORCHESTRATION_PROJECTOR_NAMES = {
   threadSessions: "projection.thread-sessions",
   threadTurns: "projection.thread-turns",
   checkpoints: "projection.checkpoints",
-  // Preserve the established cursor identity. Migration 062 resets it so the
-  // widened projector replays approval and user-input history exactly once.
   pendingInteractions: "projection.pending-approvals",
 } as const;
 
@@ -244,7 +242,6 @@ function shouldApplyPendingInteractionsProjection(event: OrchestrationEvent): bo
   );
 }
 
-// Destructive history edits are rare and rebuild from bounded/indexed summary queries.
 const withRebuiltThreadShellSummary = Effect.fn(function* (input: {
   readonly thread: ProjectionThread;
   readonly projectionThreadMessageRepository: ProjectionThreadMessageRepositoryShape;
@@ -466,7 +463,6 @@ const runAttachmentSideEffects = Effect.fn(function* (sideEffects: AttachmentSid
           ? fileSystem.remove(path.join(attachmentsRootDir, relativePath), { force: true })
           : Effect.void;
       });
-      // Inline visuals live in their own per-thread folder, outside the scan above.
       const visualsDirectory = inlineVisualThreadDirectory({
         attachmentsDir: attachmentsRootDir,
         threadId,
@@ -871,20 +867,12 @@ const makeOrchestrationProjectionPipeline = Effect.gen(function* () {
           });
           const hasLatestTurn = existingRow.value.latestTurnId !== null;
           const hasSession = Option.isSome(session);
-          // `canAdoptFirstTurnProvider` only consults the transcript on a brand-new
-          // thread (no turn, no session). This projector runs inside the hot
-          // turn-start commit, so an established thread must not pay a full
-          // transcript + text-segment load just to have it discarded.
           const messages =
             hasLatestTurn || hasSession
               ? []
               : yield* projectionThreadMessageRepository.listByThreadId({
                   threadId: event.payload.threadId,
                 });
-          // The provider reactor may still reject an instance switch for a
-          // bound thread after this event is projected. Only adopt a selection
-          // routed at another instance on a fresh thread, so a rejected switch
-          // cannot overwrite the thread's working selection.
           const canAdoptFirstTurnSelection = canAdoptFirstTurnProvider({
             hasLatestTurn,
             hasSession,
@@ -913,9 +901,6 @@ const makeOrchestrationProjectionPipeline = Effect.gen(function* () {
               : undefined,
             canAdoptRequestedProvider: canAdoptFirstTurnSelection,
           });
-          // Automation-dispatched turns run with the automation's modes but must not
-          // repaint the thread's persisted modes: on a heartbeat target thread the
-          // user's own composer selection has to survive the automation turn.
           const adoptTurnModes = event.payload.dispatchOrigin !== "automation";
           yield* projectionThreadRepository.upsert({
             ...existingRow.value,
@@ -936,9 +921,6 @@ const makeOrchestrationProjectionPipeline = Effect.gen(function* () {
           return;
         }
 
-        // Turn completion must advance updated_at here too, or projection repair
-        // replay regresses it to the turn start (re-marks read chats unread).
-        // Monotonic: stale events (retries, imports) carry earlier occurredAt.
         case "thread.session-set":
         case "thread.turn-diff-completed":
           return yield* updateThreadProjection(event.payload.threadId, (thread) => ({
@@ -985,8 +967,6 @@ const makeOrchestrationProjectionPipeline = Effect.gen(function* () {
       }
     });
 
-  // Shell notifications read these persisted fields at the published event's
-  // sequence. Commit their indexed summaries after the other hot projectors.
   const applyThreadShellSummariesProjection: ProjectorDefinition["apply"] = (event) =>
     Effect.gen(function* () {
       switch (event.type) {
@@ -1242,14 +1222,10 @@ const makeOrchestrationProjectionPipeline = Effect.gen(function* () {
             event.sequence,
           );
           yield* Effect.forEach(keptRows, projectionThreadMessageRepository.upsert);
-          // Reinserted retained messages must still reject deltas from before
-          // this rollback, even though their chunk rows have been compacted.
           yield* sql`UPDATE projection_thread_messages SET text_event_sequence = ${event.sequence}
             WHERE thread_id = ${event.payload.threadId}`.pipe(
             Effect.mapError(toPersistenceSqlError("ProjectionPipeline.retainMessageTextSequence")),
           );
-          // The rollback rewrites message history, so the repository deletion
-          // intentionally drops all derived segment boundaries for the thread.
           if (event.type === "thread.reverted" || event.payload.skipAttachmentPrune !== true) {
             attachmentSideEffects.prunedThreadRelativePaths.set(
               event.payload.threadId,
@@ -1356,11 +1332,6 @@ const makeOrchestrationProjectionPipeline = Effect.gen(function* () {
             kind: event.payload.activity.kind,
             summary: event.payload.activity.summary,
             payload: event.payload.activity.payload,
-            // The orchestration log is durable and monotonic across provider
-            // restarts, unlike provider-local counters that may reset to zero.
-            // A server-created activity has no provider sequence and falls back
-            // to its own append event's sequence; the snapshot query reports
-            // that source so clients never compare it with provider sequences.
             sequence: event.payload.activity.sequence ?? event.sequence,
             createdAt: event.payload.activity.createdAt,
           });
@@ -1515,7 +1486,6 @@ const makeOrchestrationProjectionPipeline = Effect.gen(function* () {
         case "thread.session-set": {
           const { threadId, session, pendingResumeMessageId } = event.payload;
           if (session.status === "starting" && pendingResumeMessageId !== undefined) {
-            // Link the prepared baseline to the next provider turn without projecting a chat message.
             yield* projectionTurnRepository.replacePendingTurnStart({
               threadId,
               messageId: pendingResumeMessageId,
@@ -1528,10 +1498,6 @@ const makeOrchestrationProjectionPipeline = Effect.gen(function* () {
           if (session.status !== "running" || turnId === null) {
             const settledState = settleTurnStateFromSession(event.payload.session, "running");
             if (settledState !== null) {
-              // Close the newest still-open turn when the runtime reports that
-              // the thread is no longer running. Error sessions may retain the
-              // failed turn id for attribution, so prefer that exact open turn
-              // before falling back to the newest open row.
               const openTurns = (yield* projectionTurnRepository.listByThreadId({
                 threadId: event.payload.threadId,
               }))
@@ -1581,8 +1547,6 @@ const makeOrchestrationProjectionPipeline = Effect.gen(function* () {
             yield* projectionTurnRepository.upsertByTurnId({
               ...existingTurn.value,
               state: nextState,
-              // Live reconciliation can restore an incorrectly interrupted
-              // turn. Its completion timestamp must be reopened with it.
               completedAt: nextState === "running" ? null : existingTurn.value.completedAt,
               pendingMessageId:
                 existingTurn.value.pendingMessageId ??
@@ -1630,7 +1594,6 @@ const makeOrchestrationProjectionPipeline = Effect.gen(function* () {
               requestedAt: Option.isSome(pendingTurnStart)
                 ? pendingTurnStart.value.requestedAt
                 : event.occurredAt,
-              // Keep `startedAt` tied to provider runtime start, not the earlier user dispatch.
               startedAt: event.payload.session.updatedAt ?? event.occurredAt,
               completedAt: null,
               checkpointTurnCount: null,
@@ -1669,9 +1632,6 @@ const makeOrchestrationProjectionPipeline = Effect.gen(function* () {
               startedAt: existing.startedAt ?? event.payload.createdAt,
               requestedAt: existing.requestedAt ?? event.payload.createdAt,
             } satisfies ProjectionTurn;
-            // Every streaming delta of an assistant message replays this event.
-            // After the first delta the row already carries these exact values,
-            // so skip the rewrite instead of issuing a full-row UPDATE per token.
             if (
               nextTurn.assistantMessageId === existing.assistantMessageId &&
               nextTurn.state === existing.state &&
@@ -1704,20 +1664,14 @@ const makeOrchestrationProjectionPipeline = Effect.gen(function* () {
         }
 
         case "thread.turn-interrupt-requested": {
-          // An interrupt request is only intent, not confirmation. The provider
-          // can still reject it or time out, so we keep the persisted turn state
-          // unchanged until a terminal runtime event arrives.
           return;
         }
 
         case "thread.task-stop-requested": {
-          // Same as interrupts: intent only. Task state settles via the
-          // provider's task lifecycle events.
           return;
         }
 
         case "thread.task-background-requested": {
-          // Intent only: the provider confirms via a task_updated backgrounded patch.
           return;
         }
 
@@ -1729,8 +1683,6 @@ const makeOrchestrationProjectionPipeline = Effect.gen(function* () {
           const isProviderDiffPlaceholder =
             event.payload.status === "missing" &&
             event.payload.checkpointRef.startsWith("provider-diff:");
-          // The session is the lifecycle authority: a checkpoint captured after
-          // an interrupt or failure describes files, not how the turn ended.
           const sessionSettledState = Option.match(existingTurn, {
             onNone: () => null,
             onSome: (turn) =>
@@ -1751,10 +1703,6 @@ const makeOrchestrationProjectionPipeline = Effect.gen(function* () {
           if (Option.isSome(existingTurn)) {
             yield* projectionTurnRepository.upsertByTurnId({
               ...existingTurn.value,
-              // Preserve the persisted assistantMessageId when the event payload
-              // is null. Placeholder turn-diff events can fire before the
-              // assistant message is finalized; they must not erase a real id
-              // recorded earlier by thread.message-sent.
               assistantMessageId:
                 event.payload.assistantMessageId ?? existingTurn.value.assistantMessageId,
               state: nextState,
@@ -1945,12 +1893,6 @@ const makeOrchestrationProjectionPipeline = Effect.gen(function* () {
               "responseCommandId",
             );
             if (responseCommandIdValue === null) {
-              // Reconciliation (server restart, provider session restart)
-              // reports stale requests without a claiming response command: no
-              // response was in flight, but the provider callback that could
-              // consume the interaction is gone. Settle the row anyway —
-              // leaving it `pending` kept threads answerable-looking forever
-              // while every actual response hit a dead provider.
               if (
                 existingRow.value.status === "confirmed" ||
                 !createStalePendingInteractionMatcher([activity])(existingRow.value)
@@ -2145,8 +2087,6 @@ const makeOrchestrationProjectionPipeline = Effect.gen(function* () {
     (projector) => projector.name === ORCHESTRATION_PROJECTOR_NAMES.projects,
   );
 
-  // Project metadata changes only touch the project projection, so keep them
-  // off the slower full-projector pass used by thread and runtime events.
   const selectProjectorsForEvent = (
     event: OrchestrationEvent,
   ): ReadonlyArray<ProjectorDefinition> => {
@@ -2191,8 +2131,6 @@ const makeOrchestrationProjectionPipeline = Effect.gen(function* () {
           updatedAt: event.occurredAt,
         });
       } else if (cursorProjectors.length > 1) {
-        // Same monotonic guard as ProjectionStateRepository.upsert: a re-applied
-        // older event must never move a cursor that is already ahead.
         const rows = cursorProjectors.map((projector) => ({
           projector,
           last_applied_sequence: event.sequence,
@@ -2300,13 +2238,6 @@ const makeOrchestrationProjectionPipeline = Effect.gen(function* () {
       hotProjectorNames.has(row.projector as ProjectorName),
     );
     if (sourceRows.length === 0) {
-      // A fully empty cursor table is a fresh database and needs no hot row:
-      // the empty table itself reads as sequence 0. A non-empty table with no
-      // hot-phase rows can only mean an empty journal (bootstrap just replayed
-      // every projector, and any journal with at least one event leaves a
-      // cursor row per projector via the boundary-event skip path), so a zero
-      // hot cursor is the exact fence. Without it the snapshot sequence would
-      // be underivable and the engine could not load its command read model.
       if (stateRows.length > 0) {
         yield* projectionStateRepository.upsert({
           projector: ORCHESTRATION_PROJECTOR_NAMES.hot,
@@ -2334,9 +2265,6 @@ const makeOrchestrationProjectionPipeline = Effect.gen(function* () {
     });
   });
 
-  // Mirrors what a replay would read: the same filter from the committed cursor, without the
-  // boundary event a replay always tacks onto its tail. A hit means the gap still holds an
-  // event this projector would apply.
   const hasPendingReplayEvents = (
     projector: ProjectorDefinition,
     cursor: number,
@@ -2355,8 +2283,6 @@ const makeOrchestrationProjectionPipeline = Effect.gen(function* () {
     }
 
     const laggingProjectors = projectors.filter((projector) => {
-      // This projector used to be deferred. Its older cursor can cover accepted
-      // user/plan events, so promotion must replay it rather than infer rejection.
       if (projector.name === ORCHESTRATION_PROJECTOR_NAMES.threadShellSummaries) {
         return false;
       }
@@ -2370,13 +2296,6 @@ const makeOrchestrationProjectionPipeline = Effect.gen(function* () {
       return;
     }
 
-    // The hot cursor commits in the same transaction as every selected hot projector, so a
-    // lagging per-projector cursor normally covers only events that its predicate rejected.
-    // An interrupted bootstrap replay commits its batches without the hot cursor and leaves the
-    // same shape, so the gap is checked rather than assumed: a projector that still has an event
-    // to replay keeps its committed cursor and resumes there. Instead of scanning the gap once per
-    // lagging projector, read the latest sequence per event type in one skinny PK pass (no
-    // payload_json) and only fall back to per-projector activity-kind filtering when needed.
     const minCursor = laggingProjectors.reduce(
       (min, projector) =>
         Math.min(min, stateByProjector.get(projector.name)?.lastAppliedSequence ?? 0),
@@ -2442,14 +2361,6 @@ const makeOrchestrationProjectionPipeline = Effect.gen(function* () {
     );
   });
 
-  // Replay batching amortizes SQLite commit fsyncs, which dominate a large
-  // catch-up: one transaction per event costs ~0.5ms of commit overhead each,
-  // so a multi-hundred-thousand-event backlog takes minutes on fsync alone.
-  // Committing the batch's applied rows and a single tail-cursor upsert
-  // together keeps the invariant that a committed cursor never runs ahead of
-  // its committed rows; a mid-batch crash merely re-applies up to one batch of
-  // idempotent events on the next start. Live projection is untouched — it
-  // stays one transaction per event, atomic with the journal append.
   const BOOTSTRAP_REPLAY_BATCH_SIZE = 500;
 
   const applyBootstrapReplayBatch = (
@@ -2472,15 +2383,11 @@ const makeOrchestrationProjectionPipeline = Effect.gen(function* () {
               yield* projector.apply(event, attachmentSideEffects);
             }
           }
-          // The tail event advances the cursor whether or not it matched the
-          // predicate, subsuming the old skipped-event cursor preservation.
           yield* projectionStateRepository.upsert({
             projector: projector.name,
             lastAppliedSequence: lastEvent.sequence,
             updatedAt: lastEvent.occurredAt,
           });
-          // Mirror runProjectorsForEventCore: cleanup markers commit with the
-          // rows that made the attachments unreferenced.
           for (const threadId of attachmentSideEffects.deletedThreadIds) {
             yield* managedAttachments.markCleanupByThread({
               ownerThreadId: threadId,
@@ -2572,10 +2479,6 @@ const makeOrchestrationProjectionPipeline = Effect.gen(function* () {
       Effect.asVoid,
     );
 
-  // The historical shell cursor is still part of snapshot/replay state. Move
-  // it in the same transaction as every live hot/metadata event. A legacy cursor
-  // behind the hot fence must replay accepted summaries at bootstrap; an empty
-  // event must not fast-forward that pending work.
   const settleShellCursorInCurrentTransaction = (event: OrchestrationEvent) =>
     sql`
       INSERT INTO projection_state (projector, last_applied_sequence, updated_at)
@@ -2634,10 +2537,6 @@ const makeOrchestrationProjectionPipeline = Effect.gen(function* () {
       ),
     );
 
-  // Surface per-projector lag instead of letting a stalled or missing cursor
-  // manifest as unrelated stream failures. `phase` distinguishes the report
-  // taken before replay (how far behind did we start?) from the one after
-  // (did replay actually converge? — it must, so any residual lag is an error).
   const readProjectorCursors = (
     phase: "before-replay" | "after-replay",
     highWaterSequence: number,
@@ -2670,9 +2569,6 @@ const makeOrchestrationProjectionPipeline = Effect.gen(function* () {
         lagByProjector,
         missingProjectors,
       };
-      // Missing rows before replay are normal on a fresh database; residual lag
-      // after a successful replay is not — it means a projector silently failed
-      // to reach the head this bootstrap claims to have replayed through.
       if (phase === "after-replay") {
         yield* Effect.logError("orchestration projectors lag the journal after bootstrap").pipe(
           Effect.annotateLogs(annotations),

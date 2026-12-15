@@ -1,7 +1,6 @@
 import { Schema } from "effect";
 import { NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas";
 
-/** UTF-16 offsets, relative paths, and immutable snapshots. Services never save files. */
 const EditorPath = TrimmedNonEmptyString.check(Schema.isMaxLength(4_096));
 const EditorText = Schema.String.check(Schema.isMaxLength(2_000_000));
 export const EditorDocument = Schema.Struct({
@@ -82,9 +81,7 @@ export const EditorSymbol = Schema.Struct({
   name: Schema.String,
   kind: Schema.String,
   containerName: Schema.String,
-  /** The symbol's name; what navigation selects. */
   location: EditorLocation,
-  /** The whole declaration (document symbols only); what outlines, sticky headers and diff breadcrumbs enclose. */
   extent: Schema.optional(EditorLocation),
 });
 export const EditorCodeAction = Schema.Struct({

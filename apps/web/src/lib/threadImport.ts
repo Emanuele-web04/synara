@@ -1,7 +1,3 @@
-// FILE: threadImport.ts
-// Purpose: Builds exact provider-instance targets for existing-thread imports.
-// Layer: Web orchestration helper
-
 import type {
   ProviderComposerCapabilities,
   ProviderInstanceId,

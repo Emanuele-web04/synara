@@ -34,7 +34,6 @@ const imageBytes = new Uint8Array(
 const imageResponse = () =>
   new Response(imageBytes.slice(), { headers: { "Content-Type": "image/png" } });
 
-/** Keep the real typed parent/child request path while substituting only host HTTP responses. */
 function remoteCapability(fetchResponse: typeof fetch) {
   const controller = {
     environmentId: EnvironmentId.makeUnsafe("controller"),

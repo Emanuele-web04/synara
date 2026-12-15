@@ -25,6 +25,7 @@ import { Deferred, Effect, Fiber, FileSystem, Layer, Option, Stream } from "effe
 
 import {
   CodexAppServerManager,
+  CodexSteerRejectedError,
   type CodexAppServerStartSessionInput,
   type CodexAppServerSendTurnInput,
 } from "../../codexAppServerManager.ts";
@@ -399,8 +400,6 @@ validationLayer("CodexAdapterLive validation", (it) => {
         serviceTier: "fast",
         expectedCodexContinuationGeneration: "123e4567-e89b-42d3-a456-426614174000",
         runtimeMode: "full-access",
-        // The manager owns Codex session restarts, so it carries the capability
-        // facts its gateway lease derives from.
         agentGatewayCapabilityInput: { enableComputerControl: false },
       });
     }),
@@ -694,6 +693,35 @@ turnPreparationLayer("CodexAdapterLive turn input preparation", (it) => {
       });
       assert.equal(turnPreparationManager.sendTurnImpl.mock.calls.length, 1);
       assert.equal(turnPreparationManager.steerTurnImpl.mock.calls.length, 1);
+    }),
+  );
+
+  it.effect("keeps a guarded steer RPC refusal distinct from a transport error", () =>
+    Effect.gen(function* () {
+      const adapter = yield* CodexAdapter;
+      const steerTurn = adapter.steerTurn;
+      assert.ok(steerTurn);
+      const input = {
+        threadId: asThreadId("thread-guarded"),
+        input: "Keep going",
+        attachments: [],
+      };
+      const options = { expectedTurnId: asTurnId("turn-original") };
+      turnPreparationManager.steerTurnImpl.mockRejectedValueOnce(
+        new CodexSteerRejectedError("turn/steer failed: no active turn"),
+      );
+      const rejected = yield* Effect.result(steerTurn(input, options));
+      assert.equal(
+        rejected._tag === "Failure" && rejected.failure._tag,
+        "ProviderAdapterValidationError",
+      );
+
+      turnPreparationManager.steerTurnImpl.mockRejectedValueOnce(new Error("RPC timed out"));
+      const uncertain = yield* Effect.result(steerTurn(input, options));
+      assert.equal(
+        uncertain._tag === "Failure" && uncertain.failure._tag,
+        "ProviderAdapterRequestError",
+      );
     }),
   );
 
@@ -2384,7 +2412,6 @@ lifecycleLayer("CodexAdapterLive lifecycle", (it) => {
             resetAt: new Date(weeklyReset * 1_000).toISOString(),
           });
         }
-        // A later turn cannot borrow the prior model/account scope's reset.
         const unknown = yield* adapter.streamEvents.pipe(
           Stream.take(2),
           Stream.runCollect,
@@ -3060,9 +3087,6 @@ lifecycleLayer("CodexAdapterLive lifecycle", (it) => {
         const adapter = yield* CodexAdapter;
         const firstEventFiber = yield* Stream.runHead(adapter.streamEvents).pipe(Effect.forkChild);
 
-        // `item/agentMessage/completed` has no explicit mapping (only the
-        // `item/agentMessage/delta` stream does); before the passthrough
-        // fallback this event produced no runtime event at all.
         lifecycleManager.emit("event", {
           id: asEventId("evt-unmapped-agent-message-completed"),
           kind: "notification",
@@ -3093,7 +3117,6 @@ lifecycleLayer("CodexAdapterLive lifecycle", (it) => {
         if (firstEvent.value.type !== "event.unmapped") {
           return;
         }
-        // Raw native type/label is carried as the title source.
         assert.equal(firstEvent.value.payload.nativeType, "item/agentMessage/completed");
         assert.equal(firstEvent.value.payload.detail, "Finished the refactor");
         const serialized = JSON.stringify(firstEvent.value);
@@ -3103,7 +3126,6 @@ lifecycleLayer("CodexAdapterLive lifecycle", (it) => {
         assert.deepEqual(firstEvent.value.raw?.payload, {
           synaraSanitized: true,
         });
-        // Provider refs still resolved from the raw event.
         assert.equal(firstEvent.value.itemId, "agent_message_9");
         assert.equal(firstEvent.value.providerRefs?.providerItemId, "agent_message_9");
       }),
@@ -3133,7 +3155,6 @@ lifecycleLayer("CodexAdapterLive lifecycle", (it) => {
       emit("session/threadOpenRequested", "session");
       emit("turn/moderationMetadata");
       emit("turn/moderationMetadata");
-      // Real errors and useful unknown events must survive the filter.
       emit("session/threadOpenRequested", "error");
       emit("turn/moderationMetadata", "error");
       emit("item/future/completed");

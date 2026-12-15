@@ -168,7 +168,6 @@ describe("wsCompactWire", () => {
       title: "Sparse",
       updatedAt: TS,
       createdAt: TS,
-      // Intentionally omit worktreePath/parentThreadId/etc.
     } as unknown as OrchestrationThreadShell;
     const item: OrchestrationShellStreamItem = {
       kind: "thread-upserted",
@@ -209,7 +208,6 @@ describe("wsCompactWire", () => {
             createdAt: TS,
             updatedAt: TS,
           },
-          // Mismatched text vs segments must still round-trip losslessly
           {
             id: MessageId.makeUnsafe("msg-mismatch"),
             role: "assistant",
@@ -276,7 +274,6 @@ describe("wsCompactWire", () => {
     let rawBytes = 0;
     let compactBytes = 0;
 
-    // 20 cumulative reasoning previews
     let reasoning = "";
     for (let i = 0; i < 20; i += 1) {
       reasoning += `Thinking step ${i}: analyzing transport protocol framing details. `;
@@ -312,7 +309,6 @@ describe("wsCompactWire", () => {
       expect(decoder.decode(JSON.parse(JSON.stringify(encoded)))).toStrictEqual(item);
     }
 
-    // 10 streaming assistant deltas + final completion resending full text
     let fullText = "";
     for (let i = 0; i < 10; i += 1) {
       const delta = `Assistant delta chunk #${i} with technical explanation. `;

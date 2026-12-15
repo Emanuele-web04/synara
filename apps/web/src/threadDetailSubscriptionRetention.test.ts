@@ -18,8 +18,6 @@ import {
   subscribeVisibleThreadDetailIds,
 } from "./threadDetailSubscriptionRetention";
 
-// Seeds the normalized detail a retained thread carries: `messageCount` rows of
-// `textLength` characters, which is what the retention byte budget is measured on.
 const seedThreadDetail = (threadId: ThreadId, messageCount: number, textLength: number) => {
   registerIdleSidebarThread(threadId);
   const messageIds = Array.from({ length: messageCount }, (_, index) =>
@@ -301,8 +299,6 @@ describe("threadDetailSubscriptionRetention", () => {
   });
 
   it("evicts the largest idle thread instead of short ones once the byte budget trips", () => {
-    // ~40 KB/thread below vs ~1 MB for the long one; the budget sits above the short
-    // threads' total and below the long thread's own size plus theirs.
     setRetainedThreadDetailByteBudgetForTests(400_000);
     const longThread = ThreadId.makeUnsafe("thread-long");
     const shortThreads = [
@@ -422,8 +418,6 @@ describe("threadDetailSubscriptionRetention", () => {
   });
 
   it("respects the shipped byte ceiling for twelve full threads", () => {
-    // The audit measured ~1.09 KB per message, so twelve 5,000-message threads retain
-    // ~65 MB — above the shipped ceiling. Nothing else changes for shorter threads.
     expect(MAX_CACHED_THREAD_DETAIL_BYTES).toBeLessThan(12 * 5_000 * 1_090);
   });
 
@@ -479,7 +473,6 @@ describe("threadDetailSubscriptionRetention", () => {
     releaseEvicted();
     expect(isThreadDetailRetained(evicted)).toBe(true);
 
-    // A larger, more recently retained thread pushes the idle one out of the budget.
     const larger = ThreadId.makeUnsafe("thread-larger");
     seedThreadDetail(larger, 400, 800);
     retainThreadDetailSubscription(larger)();
@@ -487,8 +480,6 @@ describe("threadDetailSubscriptionRetention", () => {
     expect(isThreadDetailRetained(evicted)).toBe(false);
     expect(useStore.getState().messageByThreadId?.[evicted]).toBeUndefined();
 
-    // Reopening re-leases the thread; nothing stale is served from the old detail, and
-    // the next snapshot lands into an empty slice.
     const releaseReopened = retainThreadDetailSubscription(evicted);
     expect(isThreadDetailRetained(evicted)).toBe(true);
     expect(useStore.getState().messageByThreadId?.[evicted]).toBeUndefined();
@@ -651,7 +642,6 @@ describe("threadDetailSubscriptionRetention", () => {
         [awaitingApproval]: { ...summaries[awaitingApproval]!, hasPendingApprovals: true },
       },
     });
-    // Insertion order would hand every remaining slot to idle threads first.
     const retained = [...idle, running, awaitingApproval];
 
     expect(
@@ -669,9 +659,7 @@ describe("threadDetailSubscriptionRetention", () => {
   });
 
   it("leases a mate chat on the Mates page only when it is named visible", () => {
-    // The Mates page shows a mate's chat without a $threadId route. Counted only as retained,
-    // it loses every slot to running threads, so its detail never loads: the chat shows only
-    // the task cards that come from the mates store.
+    // The Mates page shows a mate chat without a thread route; counted only as retained it loses every slot to running threads.
     const running = Array.from({ length: WS_STREAM_LIMITS.threadPerClient }, (_, index) =>
       ThreadId.makeUnsafe(`running-${index}`),
     );
@@ -701,7 +689,6 @@ describe("threadDetailSubscriptionRetention", () => {
         ),
       },
     });
-    // The mate chat is the one the user opened last.
     const retained = [mateChat, ...running];
     const serverThreadIds = new Set(retained);
 
@@ -722,9 +709,6 @@ describe("threadDetailSubscriptionRetention", () => {
   });
 
   it("leases background work ahead of sessions that are only alive", () => {
-    // Every live session reads as eviction-unsafe, so without a narrower tier a
-    // thread whose tasks still run competes with idle ready sessions on
-    // insertion order and freezes its "In Background" status.
     const ready = Array.from({ length: WS_STREAM_LIMITS.threadPerClient }, (_, index) =>
       ThreadId.makeUnsafe(`ready-${index}`),
     );
@@ -835,10 +819,6 @@ describe("threadDetailSubscriptionRetention", () => {
   });
 
   it("stops owning an evicted thread whose detail a raced snapshot restored", () => {
-    // Regression: eviction wipes detail and notifies lease owners, which refresh the
-    // thread. When that snapshot lands before the lease drops, the restored slices
-    // belong to no retention entry — and eviction only ever runs from a retention
-    // entry, so the lease owner must be able to see that nothing owns them.
     vi.useFakeTimers();
     const threadId = ThreadId.makeUnsafe("thread-raced-snapshot");
 
@@ -848,7 +828,6 @@ describe("threadDetailSubscriptionRetention", () => {
 
     expect(getRetainedThreadDetailIdsSnapshot()).toEqual([]);
 
-    // The refreshed snapshot lands and repopulates the store.
     useStore.setState({
       messageIdsByThreadId: { [threadId]: [] },
       messageByThreadId: { [threadId]: {} },
@@ -857,7 +836,6 @@ describe("threadDetailSubscriptionRetention", () => {
     expect(isThreadDetailRetained(threadId)).toBe(false);
     expect(useStore.getState().messageByThreadId?.[threadId]).toBeDefined();
 
-    // The lease owner evicts on lease drop precisely because retention disclaims it.
     useStore.getState().evictThreadDetail(threadId);
     expect(useStore.getState().messageByThreadId?.[threadId]).toBeUndefined();
   });
@@ -875,7 +853,6 @@ describe("threadDetailSubscriptionRetention", () => {
     release();
     expect(getRetainedThreadDetailIdsSnapshot()).toEqual([threadId]);
 
-    // Archiving the thread triggers immediate eviction on store reconciliation.
     const existingSummary = useStore.getState().sidebarThreadSummaryById[threadId]!;
     useStore.setState({
       sidebarThreadSummaryById: {
@@ -920,7 +897,6 @@ describe("threadDetailSubscriptionRetention", () => {
 
     expect(getRetainedThreadDetailIdsSnapshot()).toEqual([third, second, first]);
 
-    // Re-retaining the oldest entry promotes it back to the front of the MRU snapshot.
     const releaseFirstAgain = retainThreadDetailSubscription(first);
     expect(getRetainedThreadDetailIdsSnapshot()).toEqual([first, third, second]);
 

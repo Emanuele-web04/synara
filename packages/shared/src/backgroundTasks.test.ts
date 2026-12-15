@@ -51,7 +51,6 @@ describe("foldOutstandingBackgroundTaskIds", () => {
         taskUpdated("a", { isBackgrounded: false }),
       ]),
     ).toEqual([]);
-    // Order matters: a later backgrounding re-adds a task that had ended.
     expect(
       foldOutstandingBackgroundTaskIds([
         taskUpdated("a", { status: "paused" }),

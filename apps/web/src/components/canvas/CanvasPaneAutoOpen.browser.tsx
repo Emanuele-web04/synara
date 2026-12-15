@@ -19,14 +19,12 @@ const activity = (overrides: Partial<ActivityEvent> = {}): ActivityEvent => ({
   kind: "write",
   ...overrides,
 });
-/** What CanvasEventBridge does with every activity event from the server. */
 const receive = (event: ActivityEvent) => useCanvasPaneRequestStore.getState().noteActivity(event);
 const dock = (threadId: ThreadId) => selectRightDockState(threadId)(useRightDockStore.getState());
 const canvasPane = (threadId: ThreadId) => dock(threadId).panes.find((p) => p.kind === "canvas");
 
 const hydrated: string[] = [];
 
-/** A chat surface as SingleChatSurface wires it: the composer has focus. */
 function ChatSurface({ threadId }: { threadId: ThreadId }) {
   useCanvasPaneOpenRequests({
     onOpenPaneRequested: (request) =>
@@ -36,7 +34,6 @@ function ChatSurface({ threadId }: { threadId: ThreadId }) {
         requestImmediateHydration: () => hydrated.push(request.threadId),
       }),
   });
-  // The test focuses the composer itself before the pane opens.
   return <textarea data-testid="composer" aria-label="Composer" />;
 }
 
@@ -61,7 +58,6 @@ describe("canvas pane beside the chat on agent canvas work", () => {
       expect(document.activeElement).toBe(composer());
       receive(activity({ kind: "read" }));
       await new Promise((resolve) => setTimeout(resolve, 50));
-      // A read shows nothing.
       expect(canvasPane(chat)).toBeUndefined();
 
       receive(activity({ pageId: "page2" }));
@@ -87,7 +83,6 @@ describe("canvas pane beside the chat on agent canvas work", () => {
       await new Promise((resolve) => setTimeout(resolve, 50));
       expect(canvasPane(chat)).toBeUndefined();
 
-      // The next turn's first write brings it back.
       receive(activity({ ended: true }));
       receive(activity({ kind: "edit" }));
       await vi.waitFor(() => expect(canvasPane(chat)).toBeTruthy());
@@ -97,16 +92,13 @@ describe("canvas pane beside the chat on agent canvas work", () => {
   });
 
   it("remembers a background chat's pane on that chat, and waits for a surface to show it", async () => {
-    // Work that arrives while no chat is on screen waits for one.
     receive(activity({ threadId: background, workId: "work2", pageId: "p9" }));
     const screen = await render(<ChatSurface threadId={chat} />);
     try {
       await vi.waitFor(() => expect(canvasPane(background)).toBeTruthy());
       expect(canvasPane(background)).toMatchObject({ canvasWorkId: "work2", canvasPageId: "p9" });
-      // The chat on screen keeps its own dock, and only it is ever hydrated.
       expect(canvasPane(chat)).toBeUndefined();
       expect(hydrated).toEqual([]);
-      // Taken once: remounting a surface does not replay it.
       useRightDockStore.getState().closePane(background, canvasPane(background)!.id);
       await screen.rerender(<ChatSurface threadId={background} />);
       await new Promise((resolve) => setTimeout(resolve, 50));

@@ -56,6 +56,10 @@ The Mates page takes HoloBot's layout inside Synara's window:
   and **Remove** (asks first; owner sessions only, since it deletes the mate's Hub); the desktop
   app shows its native menu. **New mate** and **Stop
   all** sit at the bottom. On a narrow screen, open the sidebar from the button beside the mate name.
+  With another computer connected, a filter above the list (**This computer**, then each
+  computer, with an amber dot where a mate waits) picks whose mates are listed: one computer at a
+  time, so a mate never shows twice. A SynMate with no mate yet shows a **New mate** tile beside
+  it.
 - **Thread.** The selected mate's chat as a messaging thread: your words on the right (in the
   mate's color in a mate's chat), the mate's replies on the left, a date over each new stretch, and
   three dots with what the mate is doing while it answers. File, web and task links in a reply

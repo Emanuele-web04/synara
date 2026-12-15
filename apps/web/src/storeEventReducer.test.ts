@@ -1,6 +1,3 @@
-// FILE: storeEventReducer.test.ts
-// Purpose: Exercises orchestration domain-event reduction and batching.
-
 import {
   ApprovalRequestId,
   CheckpointRef,
@@ -722,7 +719,6 @@ describe("store event reducer", () => {
       }),
     );
 
-    // A session update for the turn that is already running does not bind it.
     const stillFirstTurn = applyOrchestrationEvents(initial, [
       turnStartRequested,
       runningSession(firstTurn, "2026-02-27T00:01:06.000Z"),
@@ -738,8 +734,6 @@ describe("store event reducer", () => {
     expect(threadsOf(started)[0]?.pendingTurnStartMessageId).toBeNull();
     expect(threadsOf(started)[0]?.latestTurn?.turnId).toBe(queuedTurn);
 
-    // The shell stream can advance latestTurn to the new turn before the
-    // detail stream's session update arrives; the request still binds.
     const shellFirst = applyOrchestrationEvents(
       makeState({
         ...threadsOf(stillFirstTurn)[0]!,
@@ -842,7 +836,6 @@ describe("store event reducer", () => {
           { threadId, review: pendingReview, decision: "continue", createdAt },
           { sequence: 16 },
         ),
-        // An update for the old compaction cannot consume the resumed claim.
         running(compactionTurnId, 17),
       ]);
       expect(threadsOf(state)[0]?.pendingTurnStartMessageId).toBe(messageId);
@@ -911,8 +904,6 @@ describe("store event reducer", () => {
               [cancellation],
             );
             const snapshot = makeReadModelThread({ messages: [message], claudeCacheReview: null });
-            // A new app store has no memory of the cancellation event. Hydration
-            // must not infer that this unanswered message owns a later turn.
             if (coldReload) state = makeState(makeThread({ messages: [] }));
             state = applyShellEvent(state, {
               kind: "thread-upserted",
@@ -974,7 +965,6 @@ describe("store event reducer", () => {
     );
     expect(threadsOf(linked)[0]?.messages[0]?.turnId).toBe(turnId);
 
-    // Two unanswered requests are ambiguous; the snapshot links them later.
     const ambiguous = applyOrchestrationEvents(
       makeState(
         makeThread({
@@ -1157,7 +1147,6 @@ describe("store event reducer", () => {
         ]);
         expect(message?.textSegments?.map((segment) => segment.sequence)).toEqual([10, 20, 40]);
         expect(message?.textSegments?.at(-1)?.endedAt).toBe("2026-02-27T00:01:33.000Z");
-        // Whatever renders the segments must render the whole final text.
         expect(message?.textSegments?.map((segment) => segment.text).join("")).toBe(message?.text);
       }
     });
@@ -1528,8 +1517,6 @@ describe("store event reducer", () => {
   it.each(["completed", "running"] as const)(
     "keeps a %s turn's lifecycle when its checkpoint capture is missing",
     (state) => {
-      // A turn a background task woke has no git baseline, so its checkpoint is
-      // "missing"; that must not repaint the answer as interrupted.
       const initialState = makeState(
         makeThread({
           latestTurn: {
@@ -1589,9 +1576,6 @@ describe("store event reducer", () => {
       }),
     ]);
 
-    // latestTurn is only replaced when turnIds match, so turn-1 stays intact
-    // and its real assistantMessageId is preserved (no bleed-through from the
-    // turn-2 null payload).
     expect(threadsOf(next)[0]?.latestTurn?.turnId).toBe(TurnId.makeUnsafe("turn-1"));
     expect(threadsOf(next)[0]?.latestTurn?.assistantMessageId).toBe(existingAssistantMessageId);
 
@@ -1940,7 +1924,6 @@ describe("store event reducer", () => {
     );
     expect(backgrounded.sidebarThreadSummaryById[threadId]?.pendingBackgroundWorkCount).toBe(1);
 
-    // The live stream path pins sidebar summaries unless the event can change them.
     const settled = applyOrchestrationEventsHotPath(backgrounded, [
       activityEvent(
         makeActivity({
@@ -2800,8 +2783,6 @@ describe("store event reducer", () => {
     ]);
 
     expect(threadsOf(next)[0]?.messages.at(-1)?.text).toBe("Hello world");
-    // Only the streamed message is rewritten; every untouched message keeps its identity so
-    // memoized message rows do not re-render on each delta.
     for (const id of olderIds) {
       expect(next.messageByThreadId?.[threadId]?.[id]).toBe(
         initialState.messageByThreadId?.[threadId]?.[id],
@@ -2810,7 +2791,6 @@ describe("store event reducer", () => {
     expect(next.messageByThreadId?.[threadId]?.[streamingId]).not.toBe(
       initialState.messageByThreadId?.[threadId]?.[streamingId],
     );
-    // The id order is unchanged by an in-place update, so the id list must not be rebuilt.
     expect(next.messageIdsByThreadId?.[threadId]).toBe(
       initialState.messageIdsByThreadId?.[threadId],
     );

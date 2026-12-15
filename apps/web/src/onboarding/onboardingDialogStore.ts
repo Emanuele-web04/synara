@@ -1,30 +1,14 @@
-// FILE: onboardingDialogStore.ts
-// Purpose: Open/close state for the welcome tour shared between the first-run gate, the
-//          Settings "replay" button, and the dialog itself.
-// Layer: Web UI store
-
 import { create } from "zustand";
 
 export type OnboardingOpenReason = "first-run" | "replay";
 
 interface OnboardingDialogStore {
   isOpen: boolean;
-  /**
-   * True once the first-run gate has produced a non-pending answer at least once. Other
-   * startup dialogs (AppSnap's announcement) wait for this so two modals never stack.
-   */
   startupGateSettled: boolean;
-  /** Why the dialog is open; null when closed. */
   openReason: OnboardingOpenReason | null;
-  /**
-   * True once the user reached a setup step. A first-run dialog opened from a
-   * provisional (possibly transient) empty snapshot may be auto-closed when later
-   * authoritative data proves the install is not new, but never once the user has
-   * started making choices in it.
-   */
+  /** A first-run dialog opened from a transient empty snapshot may auto-close later, but never once the user made choices. */
   engaged: boolean;
   open: (reason: OnboardingOpenReason) => void;
-  /** Settings → "Open welcome tour". */
   openDialog: () => void;
   close: () => void;
   markEngaged: () => void;

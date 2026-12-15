@@ -1,7 +1,3 @@
-// FILE: desktopProcessErrors.ts
-// Purpose: Handles closed terminal pipes without losing the desktop session.
-// Layer: Desktop main process helpers
-
 export function isBrokenPipeError(error: unknown): boolean {
   if (typeof error !== "object" || error === null) {
     return false;

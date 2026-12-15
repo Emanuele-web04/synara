@@ -18,8 +18,6 @@ function withTemporaryMacApp(
     mkdirSync(join(appPath, "Contents", "MacOS"), { recursive: true });
     mkdirSync(join(appPath, "Contents", "Resources"));
     const executable = join(appPath, "Contents", "MacOS", "probe");
-    // This copied executable is never launched. A real signature on a tiny
-    // fixture exercises macOS validation without rebuilding/signing Synara.
     copyFileSync("/usr/bin/true", executable);
     chmodSync(executable, 0o755);
     writeFileSync(
@@ -62,7 +60,6 @@ describe.skipIf(process.platform !== "darwin")("macOS packaged app identity", ()
         () => verifyMacAppSignature(appPath, false, CUA_BUNDLE_ID),
         /Expected a sealed macOS app signature/,
       );
-      // Production build-only artifacts retain their existing optional policy.
       verifyMacAppSignature(appPath, false);
     });
   });

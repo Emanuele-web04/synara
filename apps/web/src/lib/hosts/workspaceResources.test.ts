@@ -16,7 +16,6 @@ const image: RemoteResource = {
   mimeType: "image/png",
 };
 
-// Placeholder until the subscribed listener replaces it.
 function ignoreAvailabilityChange(): void {}
 
 function owner() {

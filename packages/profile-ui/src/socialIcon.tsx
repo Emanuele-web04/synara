@@ -1,7 +1,3 @@
-// Social brand marks from the bundled Central Icons fill assets in
-// apps/web/public/central-icons-fill. Inline SVG keeps the profile Worker and
-// desktop editor consistent without runtime asset URLs or another icon package.
-
 import type { FC, SVGProps } from "react";
 
 export type SocialGlyph = FC<SVGProps<SVGSVGElement>>;

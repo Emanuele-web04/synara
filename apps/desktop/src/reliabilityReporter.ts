@@ -26,7 +26,6 @@ const MAX_RECORDS = 500;
 const RETRY_WINDOW_MS = RELIABILITY_MAX_RECORD_AGE_DAYS * 24 * 60 * 60 * 1000;
 const decodeRecord = Schema.decodeUnknownSync(ReliabilityRecord);
 
-/** Anonymous technical receipts, owned by the existing product-sharing choice. */
 export class ReliabilityReporter {
   private readonly path: string;
   private readonly channel: ProductAnalyticsChannel;
@@ -90,19 +89,13 @@ export class ReliabilityReporter {
                 const record = decodeRecord(row);
                 if (record.channel === this.channel && this.isCurrent(record))
                   this.queue.push(record);
-              } catch {
-                // Persisted data has the same strict boundary as network input.
-              }
+              } catch {}
             }
           }
         }
-      } catch {
-        // A malformed or missing spool is replaced with a sanitized empty queue.
-      }
+      } catch {}
       this.persistBestEffort();
     } else {
-      // A new opt-in cannot resurrect a previous consent epoch, even if opt-out
-      // cleanup failed. The caller must persist consent only after this succeeds.
       this.persist();
     }
     this.enabled = true;
@@ -139,7 +132,6 @@ export class ReliabilityReporter {
     if (this.disposed || !this.enabled) return;
     try {
       if (!Schema.is(ReliabilityInput)(input)) return;
-      // Filter before spooling so codes reserved for the retired Beta channel are never retained.
       if (!isReliabilityCodeAllowedForChannel(input.code, this.channel)) return;
       const record: ReliabilityRecord = {
         v: 1,
@@ -156,13 +148,10 @@ export class ReliabilityReporter {
       try {
         this.persist();
       } finally {
-        // A report still needs a retry when the spool write fails.
         this.syncFlushTimer();
       }
       if (this.started) void this.flush();
-    } catch {
-      // Reporting must not change the action being observed.
-    }
+    } catch {}
   }
 
   async flush(): Promise<void> {
@@ -195,7 +184,6 @@ export class ReliabilityReporter {
         body: JSON.stringify({ events: batch }),
         signal: controller.signal,
       });
-      // An older Worker may return 404; no status alone acknowledges a receipt.
       if (!response.ok) throw new Error("Reliability report was not acknowledged");
       const body: unknown = await response.json();
       if (
@@ -271,9 +259,7 @@ export class ReliabilityReporter {
   private persistBestEffort(): void {
     try {
       this.persist();
-    } catch {
-      // Leave the write pending for a later flush if storage is unavailable.
-    }
+    } catch {}
   }
 
   private persist(): void {
@@ -293,9 +279,7 @@ export class ReliabilityReporter {
     try {
       const stat = lstatSync(path);
       if (stat.isFile() || stat.isSymbolicLink()) rmSync(path);
-    } catch {
-      // A missing file is already cleared; a failed removal cannot re-enable sharing.
-    }
+    } catch {}
   }
 
   private clearTemporaryFiles(): void {
@@ -304,8 +288,6 @@ export class ReliabilityReporter {
         if (/^reliability\.json\.tmp-(?:\d+|[0-9a-f-]{36})$/.test(name))
           this.removeRegularFile(join(dirname(this.path), name));
       }
-    } catch {
-      // Missing directories and cleanup errors cannot prevent opt-out.
-    }
+    } catch {}
   }
 }

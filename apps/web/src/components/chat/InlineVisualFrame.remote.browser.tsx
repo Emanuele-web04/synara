@@ -9,7 +9,6 @@ import { render } from "vitest-browser-react";
 import { InlineVisualFrame } from "./InlineVisualFrame";
 
 const remote = vi.hoisted(() => ({ getInlineVisual: vi.fn() }));
-// Remote workspace code has no preload bridge; only its controller is desktop.
 vi.mock("~/env", () => ({ isElectron: false }));
 vi.mock("~/lib/hosts/workspaceFrame", async (original) => ({
   ...(await original<typeof import("~/lib/hosts/workspaceFrame")>()),

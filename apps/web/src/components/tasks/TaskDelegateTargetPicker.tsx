@@ -1,9 +1,3 @@
-// FILE: TaskDelegateTargetPicker.tsx
-// Purpose: The delegate form's "Run in" control: a project menu plus a native folder
-//          picker, for chats that start in a project or in a bare folder.
-// Layer: Tasks UI component
-// Exports: TaskDelegateTargetPicker
-
 import { ProjectMenuPicker } from "~/components/ProjectMenuPicker";
 import { Button } from "~/components/ui/button";
 import { ChevronDownIcon, FolderIcon } from "~/lib/icons";

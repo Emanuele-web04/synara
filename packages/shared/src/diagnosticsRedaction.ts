@@ -1,9 +1,3 @@
-// FILE: diagnosticsRedaction.ts
-// Purpose: Technical-only diagnostics payloads and local free-text redaction.
-// Telemetry uses the fixed-category helpers; text redaction alone is not a content boundary.
-// Layer: Shared text processing — used by the Remote desktop diagnostics client
-// and re-run by the ingest worker as defense in depth.
-
 import {
   FeedbackLogEntry,
   DesktopDiagnosticIssue,
@@ -12,22 +6,18 @@ import {
 } from "@synara/contracts";
 import { Schema } from "effect";
 
-// Decode structured entries instead of running token heuristics over serialized JSON.
-// The latter masks legitimate long operation names and can change the log format.
+// Decode structured entries: token heuristics over serialized JSON mask long operation names and change the log format.
 export const sanitizeFeedbackLogEntry = Schema.decodeUnknownSync(FeedbackLogEntry);
 
-/** Accepts only fixed updater failure categories at queue and ingest boundaries. */
 export function sanitizeDesktopUpdateFailureReason(
   reason: unknown,
 ): DesktopUpdateFailureReason | undefined {
   return Schema.is(DesktopUpdateFailureReason)(reason) ? reason : undefined;
 }
 
-/** Recognizes bounded updater-generated messages locally; never returns any input text. */
 export function classifyDesktopUpdateFailure(message: unknown): DesktopUpdateFailureReason {
   if (typeof message !== "string") return "unknown";
   const text = message.slice(0, 1024);
-  // Recognize only the downloader's fixed transport reasons and bounded counters.
   const stalledReason =
     /^Update download stalled and could not resume \((idle-timeout|http-[45]\d{2}|request-error: net::ERR_[A-Z_]{1,64}|response-error|response-aborted|premature-end|request-abort); \d{1,20}\/(?:\d{1,20}|\?) bytes after \d{1,9} attempts\)\.$/.exec(
       text,
@@ -53,7 +43,6 @@ export function classifyDesktopUpdateFailure(message: unknown): DesktopUpdateFai
     /^(?:response-error|response-aborted|premature-end|request-abort)$/.test(stalledReason ?? "")
   )
     return "network";
-  // builder-util-runtime HttpError adds a status line followed by JSON detail or Headers.
   if (
     /^4\d{2} [^\r\n]+\n(?:"|\{|Headers:)/.test(text) ||
     /^Cannot download update: HTTP 4\d{2}\.$/.test(text) ||
@@ -96,7 +85,6 @@ export function classifyDesktopUpdateFailure(message: unknown): DesktopUpdateFai
 const DIAGNOSTIC_ERROR_TYPE =
   /^(?:Error|TypeError|RangeError|ReferenceError|SyntaxError|URIError|EvalError|AggregateError)\b/;
 
-/** Every diagnostics flavor keeps fixed issue categories, built-in types and numeric locations only. */
 export function sanitizeDiagnosticError(input: {
   readonly source: "main" | "renderer";
   readonly message: string;
@@ -112,7 +100,6 @@ export function sanitizeDiagnosticError(input: {
         : {}),
     };
   }
-  // Error messages can inject apparent frames; function/file names remain free text.
   const frames = (input.stack ?? "")
     .slice(0, DESKTOP_RENDERER_ERROR_STACK_MAX_LENGTH)
     .split("\n")
@@ -131,7 +118,6 @@ export function sanitizeDiagnosticError(input: {
   };
 }
 
-// Process labels and exit reasons are categories, never arbitrary diagnostic text.
 export const DIAGNOSTIC_PROCESSES: ReadonlySet<string> = new Set([
   "main",
   "renderer",
@@ -193,7 +179,6 @@ export const DIAGNOSTIC_SIGNALS: ReadonlySet<string> = new Set([
   "SIGXFSZ",
 ]);
 
-/** Used before queueing, at ingestion and on historical reads; log tails never survive. */
 export function sanitizeDiagnosticCrash(input: {
   readonly processType?: unknown;
   readonly reason?: unknown;
@@ -222,7 +207,6 @@ export function sanitizeDiagnosticCrash(input: {
   return { processType, reason: "unknown" };
 }
 
-/** Stable grouping hash of technical metadata only; this is not a security identifier. */
 export function diagnosticErrorFingerprint(input: {
   readonly source: "main" | "renderer";
   readonly message: string;
@@ -238,7 +222,6 @@ export function diagnosticErrorFingerprint(input: {
   return hash.toString(16).padStart(16, "0");
 }
 
-/** Event ownership fixes payload kinds, including for old or handcrafted envelopes. */
 export function diagnosticPayloadKind(event: string): string | undefined {
   if (event === "app.start" || event === "app.exit") return "lifecycle";
   if (event === "app.error") return "error";
@@ -259,14 +242,11 @@ export function diagnosticPayloadKind(event: string): string | undefined {
 }
 
 export interface DiagnosticsRedactionOptions {
-  /** Absolute home directory to collapse to `~` (callers pass os.homedir()). */
   readonly homeDir?: string | undefined;
-  /** Hard cap on the returned string length, applied after redaction. */
   readonly maxLength: number;
 }
 
 const REDACTED = "[redacted]";
-/** URL schemes that address this machine or the app bundle, never a remote org. */
 const LOCAL_URL_SCHEME =
   /^(?:file|synara(?:-[a-z]+)?|node|electron|devtools|chrome|chrome-extension)$/i;
 
@@ -275,19 +255,13 @@ interface Replacement {
   readonly replace: string | ((match: string, ...groups: unknown[]) => string);
 }
 
-/**
- * Ordered replacement rules. Order matters: PEM blocks and git remotes run
- * before the generic email/URL rules so their `@`s and blocks are not picked
- * apart first; the caller's home directory is collapsed before the generic
- * user-directory patterns. Handle structured secrets before standalone token shapes.
- */
+/** Order matters: PEM blocks and git remotes run before the email/URL rules, and the home directory collapses before user-dir patterns. */
 // PEM blocks are replaced before input truncation so a key split across the
 // maxLength boundary never leaks material.
 const PEM_BLOCK =
   /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/gi;
 
-// Match the key before consuming its value so "config: token=…" still masks the token.
-// Keep key scans bounded on long inputs. Authorization headers get their own rule.
+// Match the key before its value so "config: token=..." still masks the token; keep key scans bounded on long inputs.
 const SENSITIVE_ASSIGNMENT =
   /\b(?!(?:authorization|keyboard|sidebar)[\t\p{Zs}]*[:=])(?=[\w-]{0,63}(?:token|secret|pwd|pass(?:word|wd|phrase)|api[_-]?key|auth|cookie|session|credential|key|sess|sid))[\w-]{1,64}["']?[\t\p{Zs}]*[:=]\s*/u;
 const SENSITIVE_FLAG =
@@ -301,29 +275,20 @@ const SENSITIVE_VALUE = new RegExp(
 );
 
 const RULES: ReadonlyArray<Replacement> = [
-  // Git remotes carry org/repo names: ssh://git@host/org/repo and the
-  // scp-style git@host:org/repo(.git).
   { pattern: /\bssh:\/\/git@[^\s'"]+/g, replace: "<git-url>" },
   { pattern: /\bgit@[A-Za-z0-9.-]+:[^\s'"]+/g, replace: "<git-url>" },
-  // /Users/<name>, /home/<name>, C:\Users\<name>. The Windows form allows
-  // spaces in the username and stops at the next backslash.
   {
     pattern: /\/Users\/[^/\s:'"]+|\/home\/[^/\s:'"]+|[A-Za-z]:\\Users\\[^\\:'"]+/g,
     replace: "<user>",
   },
-  // URLs of any scheme: credentials in userinfo become <redacted>@ and the
-  // query string and fragment are dropped. Network URLs keep only scheme +
-  // host, since their paths carry org, repo, and ticket names; local schemes
-  // (file://, synara://, ...) keep the path so stack frames stay readable.
-  // Runs before the email rule so userinfo is not mistaken for an address.
+  // Network URLs keep only scheme+host since paths carry org, repo and ticket names; local schemes keep paths for readable stack frames.
   {
     pattern:
       /\b([a-z][a-z0-9+.-]{0,31}):\/\/([^\s/?#@]*@)?([^\s/?#]+)(\/[^\s?#]*)?(?:\?[^\s#]*)?(?:#[^\s]*)?/gi,
     replace: (_match, scheme, userinfo, host, path) => {
       const keepPath = typeof scheme === "string" && LOCAL_URL_SCHEME.test(scheme);
       const tail = typeof path === "string" && path !== "/" ? (keepPath ? path : "/…") : "";
-      // Keep loopback origins recognizable across renderer/main redaction
-      // passes so fingerprinting can still normalize their changing ports.
+      // Keep loopback origins recognizable across redaction passes so fingerprinting can still normalize their changing ports.
       const safeHost =
         typeof scheme === "string" && /^(?:https?|wss?)$/i.test(scheme) && typeof host === "string"
           ? host.replace(/^(?:127\.0\.0\.1|\[::1\])(?=:\d{1,5}$|$)/, "localhost")
@@ -331,33 +296,25 @@ const RULES: ReadonlyArray<Replacement> = [
       return `${scheme}://${typeof userinfo === "string" ? "<redacted>@" : ""}${safeHost}${tail}`;
     },
   },
-  // Email addresses.
   {
-    // Bounds keep this linear: a `+` before a required `@` rescans to end of
-    // input at every position otherwise.
+    // Bounds keep this linear: an unbounded `+` before a required `@` rescans to end of input at every position.
     pattern: /[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,255}\.[A-Za-z]{2,63}/g,
     replace: "<email>",
   },
-  // Paths under ~ or <user> collapse to the basename: folder and repo names
-  // are dropped entirely.
   {
     pattern: /(~|<user>)[\\/](?:[^\r\n'"()\\/]+[\\/])*([^\s'"()\\/]+)/g,
     replace: (_match, _prefix, basename) => `~/…/${basename}`,
   },
-  // Digest credentials contain several comma-separated, often quoted fields.
   {
     pattern:
       /\bAuthorization[\t\p{Zs}]*[:=][\t\p{Zs}]*Digest\b[^\r\n]*(?:\r?\n[\t\p{Zs}]+[^\r\n]*)*/giu,
     replace: "Authorization: [redacted]",
   },
-  // A Cookie/Set-Cookie header value is replaced whole — the individual
-  // name=value pairs inside it are never kept.
   {
     pattern: /\b(Set-Cookie|Cookie)\s*:\s*[^\r\n]*/gi,
     replace: (_match, header) => `${header}: ${REDACTED}`,
   },
-  // Match only sensitive assignments and flags, before replacing Bearer tokens.
-  // This keeps quotes and neighboring fields intact in pasted JSON.
+  // Match only sensitive assignments and flags, before Bearer replacement, to keep quotes and neighbouring fields intact in pasted JSON.
   {
     pattern: new RegExp(
       `(${SENSITIVE_FLAG.source}|${SENSITIVE_ASSIGNMENT.source})(${SENSITIVE_VALUE.source})`,
@@ -369,7 +326,6 @@ const RULES: ReadonlyArray<Replacement> = [
       return String(prefix) + redacted;
     },
   },
-  // A quoted credential can contain spaces after the authentication scheme.
   {
     pattern: new RegExp(
       String.raw`\bAuthorization[\t\p{Zs}]*[:=][\t\p{Zs}]*[\w-]+[\t\p{Zs}]+(?:${QUOTED_VALUE.source})`,
@@ -377,13 +333,11 @@ const RULES: ReadonlyArray<Replacement> = [
     ),
     replace: "Authorization: [redacted]",
   },
-  // A folded field can put the authentication scheme itself after the colon.
   {
     pattern:
       /\bAuthorization[\t\p{Zs}]*[:=][\t\p{Zs}]*\r?\n[\t\p{Zs}]+(?:Basic|Bearer|Digest|Negotiate)\b[^\r\n]*(?:\r?\n[\t\p{Zs}]+[^\r\n]*)*/giu,
     replace: "Authorization: [redacted]",
   },
-  // Obsolete folded HTTP headers may put the credential on an indented next line.
   {
     pattern: new RegExp(
       String.raw`\bAuthorization[\t\p{Zs}]*[:=][\t\p{Zs}]*(?:Basic|Bearer|Negotiate)[\t\p{Zs}]*\r?\n[\t\p{Zs}]+(?:${QUOTED_VALUE.source}|\S+)`,
@@ -404,7 +358,6 @@ const RULES: ReadonlyArray<Replacement> = [
     ),
     replace: "Bearer [redacted]",
   },
-  // Known token shapes.
   { pattern: /\bsk-ant-[A-Za-z0-9_-]+/g, replace: REDACTED },
   { pattern: /\bsk-[A-Za-z0-9_-]{16,}/g, replace: REDACTED },
   { pattern: /\b(?:ghp|gho|ghs|ghu|ghr)_[A-Za-z0-9]{20,}/g, replace: REDACTED },
@@ -412,26 +365,19 @@ const RULES: ReadonlyArray<Replacement> = [
   { pattern: /\bxox[abprs]-[A-Za-z0-9-]+/g, replace: REDACTED },
   { pattern: /\bAKIA[0-9A-Z]{16}\b/g, replace: REDACTED },
   { pattern: /\bAIza[0-9A-Za-z_-]{35}\b/g, replace: REDACTED },
-  // JSON Web Tokens: three base64url segments, the header always starts "eyJ".
   {
     pattern: /\beyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g,
     replace: REDACTED,
   },
-  // IPv4 addresses.
   { pattern: /\b(?:\d{1,3}\.){3}\d{1,3}\b/g, replace: "<ip>" },
-  // IPv6 addresses. HH:MM:SS timestamps are kept so
-  // log excerpts stay readable. Word boundaries prevent matching suffixes of
-  // net::ERR_* codes or Node stack locations such as writable:570:12.
+  // Word boundaries stop matches inside net::ERR_* codes and stack locations like writable:570:12; HH:MM:SS timestamps are kept.
   {
     pattern:
       /(?<![\w:])(?:(?:[0-9a-fA-F]{1,4}:){2,7}[0-9a-fA-F]{0,4}|[0-9a-fA-F:]*::[0-9a-fA-F:]*)(?![\w:])/g,
     replace: (match) => (/^(?:[01]?\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(match) ? match : "<ip>"),
   },
-  // Catch-all: any remaining long hex or base64url run is treated as a secret.
   { pattern: /\b[A-Za-z0-9_-]{32,}\b/g, replace: REDACTED },
-  // Standard base64 secrets (AWS secret keys and similar) use + and /, which
-  // the run above stops at. Mixed case plus a digit and a + or / separates
-  // them from ordinary relative paths.
+  // Standard base64 secrets (AWS keys) use plus and slash, which the run above stops at; mixed case plus a digit avoids ordinary paths.
   {
     pattern: /[A-Za-z0-9+/]{40,}={0,2}/g,
     replace: (match) =>
@@ -441,15 +387,9 @@ const RULES: ReadonlyArray<Replacement> = [
   },
 ];
 
-/**
- * Redacts credentials, paths, addresses and tokens from diagnostic free text.
- * Local text utility only; telemetry must use the technical allowlist helpers above.
- */
 export function redactDiagnosticText(text: string, opts: DiagnosticsRedactionOptions): string {
   let out = String(text).replace(PEM_BLOCK, "[redacted private key]");
-  // Bound the work first: rules only ever shrink or lightly rewrite, so
-  // redacting more than the output cap would be wasted effort — and an
-  // uncapped caller (renderer console text) would stall the main thread.
+  // Bound the work first: an uncapped caller (renderer console text) would stall the main thread.
   const inputTruncated = out.length > opts.maxLength;
   if (inputTruncated) {
     out = out.slice(0, opts.maxLength);

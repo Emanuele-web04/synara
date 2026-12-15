@@ -1,8 +1,3 @@
-// FILE: automationForm.ts
-// Purpose: Owns automation form state, schedule conversion, and API payload helpers.
-// Layer: Web lib (pure form/domain helpers)
-// Exports: form builders, schedule formatters, warning adapters, and payload mappers.
-
 import {
   AUTOMATION_NAME_MAX_LENGTH,
   AUTOMATION_PROMPT_MAX_LENGTH,
@@ -54,9 +49,6 @@ export const TIME_OF_DAY_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 const LEGACY_WALL_CLOCK_TIMEZONE = "UTC";
 
-// --- Schedule form shape ----------------------------------------------------
-
-/** UI-level cadence options shown in the schedule picker (each maps onto an AutomationSchedule). */
 export type ScheduleKind =
   | "manual"
   | "once"
@@ -124,9 +116,6 @@ function scheduleTimezone(schedule: AutomationSchedule, fallbackTimezone: string
   );
 }
 
-// --- Schedule conversion and labels ----------------------------------------
-
-/** Pick the schedule option that represents a stored schedule (interval 1h reads as "Hourly"). */
 export function scheduleKindFromSchedule(schedule: AutomationSchedule): ScheduleKind {
   switch (schedule.type) {
     case "daily":
@@ -147,7 +136,6 @@ export function scheduleKindFromSchedule(schedule: AutomationSchedule): Schedule
   }
 }
 
-/** Build a schedule for the chosen kind, reusing time/day/interval from `current` where it applies. */
 export function scheduleFromKind(
   kind: ScheduleKind,
   current: AutomationSchedule,
@@ -293,7 +281,6 @@ export function formatSchedule(schedule: AutomationSchedule, locale = getFormatL
   }
 }
 
-/** "09:00" -> "9:00": drops the leading zero on the hour for friendlier cadence labels. */
 export function formatClockTime(timeOfDay: string): string {
   const [hours, minutes] = timeOfDay.split(":");
   const hour = Number.parseInt(hours ?? "", 10);
@@ -341,7 +328,6 @@ function formatIntervalCadenceLong(seconds: number, locale: string | undefined):
     : t("automation:everySeconds", { amount: new Intl.NumberFormat(locale).format(seconds) });
 }
 
-/** Like {@link formatCadence} but with interval units spelled out ("Every 5 minutes"). */
 export function formatCadenceLong(
   schedule: AutomationSchedule,
   locale = getFormatLocale(),
@@ -351,11 +337,6 @@ export function formatCadenceLong(
     : formatCadence(schedule, locale);
 }
 
-/**
- * Countdown phrase for an upcoming run: "now", "in 5 minutes", "in 9 hours", "in 3 days".
- * A past-due `nextRunAt` (scheduler catching up) also reads "now". Null when unscheduled
- * or unparseable so callers can drop the segment entirely.
- */
 export function formatNextRun(
   nextRunAt: string | null,
   now: number = Date.now(),
@@ -389,7 +370,6 @@ const WEEKDAY_LABEL_FORMAT = new Intl.DateTimeFormat("en", { weekday: "short", t
 const PROMPT_LIMIT_NUMBER_FORMAT = new Intl.NumberFormat("en-US");
 const localeNumberFormats = new Map<string, Intl.NumberFormat>();
 
-/** Formats an integer for the given locale; formatters are cached per locale. */
 function formatLocaleNumber(locale: string, value: number): string {
   let format = localeNumberFormats.get(locale);
   if (!format) {
@@ -404,15 +384,9 @@ export function weekdayLabel(value: number): string {
   return WEEKDAY_LABEL_FORMAT.format(new Date(Date.UTC(2026, 9, 4 + day)));
 }
 
-// --- Thread automation lookups ---------------------------------------------
-// Automations that continue a thread are the only kind bound to one; both the
-// Environment panel and the sidebar surface them keyed by that thread, whether the
-// user chose it (heartbeat) or the automation created it for itself (dedicated).
-
 const byAutomationName = (left: AutomationDefinition, right: AutomationDefinition): number =>
   left.name.localeCompare(right.name);
 
-/** Automations continuing a single thread, sorted by name. */
 export function automationsForThread(
   definitions: readonly AutomationDefinition[],
   threadId: ThreadId,
@@ -422,7 +396,6 @@ export function automationsForThread(
     .toSorted(byAutomationName);
 }
 
-/** All thread-bound automations grouped by the thread they continue (each list sorted by name). */
 export function groupAutomationsByContinuedThread(
   definitions: readonly AutomationDefinition[],
 ): Map<ThreadId, AutomationDefinition[]> {
@@ -445,10 +418,6 @@ export function groupAutomationsByContinuedThread(
   return byThreadId;
 }
 
-// --- Interval presets --------------------------------------------------------
-// Single preset list for every interval picker (creation dialog and detail page)
-// so cadence options and labels never diverge between surfaces.
-
 export const AUTOMATION_INTERVAL_PRESET_SECONDS: readonly number[] = [
   900, 1800, 3600, 7200, 21600, 43200, 86400,
 ];
@@ -462,11 +431,6 @@ export function formatIntervalPresetLabel(seconds: number, translate: typeof t =
   return translate("automation:intervalEverySeconds", { count: seconds });
 }
 
-/**
- * Options for an interval cadence picker. A stored non-preset interval is prepended so the
- * current value always renders as itself. The dialog omits the hourly preset because
- * "Hourly" is its own ScheduleKind there; the detail page includes it.
- */
 export function automationIntervalPresetOptions({
   currentSeconds,
   includeHourly,
@@ -492,8 +456,6 @@ export function automationIntervalPresetOptions({
   ];
 }
 
-// --- Form state and API payloads -------------------------------------------
-
 export function intervalFormPartsFromSeconds(everySeconds: number): {
   readonly amount: string;
   readonly unit: IntervalUnit;
@@ -508,7 +470,6 @@ export function formFromDefinition(
   fallbackProjectId: string,
   fallbackModelSelection: ModelSelection = defaultModelSelection,
 ): AutomationFormState {
-  // New automations default to a daily schedule; existing definitions keep their saved cadence.
   const schedule = definition?.schedule ?? { type: "daily" as const, timeOfDay: "09:00" };
   const timezone = scheduleTimezone(
     schedule,
@@ -670,7 +631,6 @@ function modelIdentityMatches(left: ModelSelection, right: ModelSelection): bool
   );
 }
 
-// Automation edits keep saved provider start options unless the provider/model identity changes.
 export function providerOptionsForAutomationModelSelection(
   definition: Pick<AutomationDefinition, "modelSelection" | "providerOptions">,
   nextModelSelection: ModelSelection,
@@ -716,8 +676,6 @@ export function createInputFromForm(
     ...(providerOptions ? { providerOptions } : {}),
     mode: form.mode,
     notificationPolicy: form.notificationPolicy,
-    // Only heartbeat carries a thread the user picked; a dedicated automation is given
-    // its own thread by the server after its first run.
     targetThreadId: automationRequiresTargetThread(form.mode)
       ? (form.targetThreadId as ThreadId)
       : null,
@@ -750,9 +708,6 @@ export function acknowledgedRiskIdsForFormWarnings(
   return acknowledgedRiskIdsForDraft(warnings, acknowledgedWarningIds);
 }
 
-// --- Validation ---------------------------------------------------------------
-
-/** Error for an automation name draft, or null when saveable. */
 export function automationNameError(name: string): string | null {
   const trimmed = name.trim();
   if (!trimmed) return t("automation:addAName");
@@ -764,12 +719,9 @@ export function automationNameError(name: string): string | null {
   return null;
 }
 
-// One token per cron field: digits, `*`, lists, ranges, steps. Deliberately structural —
-// range semantics (minute 0-59, month 1-12, …) stay with the server's parser, so this can't
-// drift from it; it only stops obviously incomplete input from becoming a doomed request.
+// Deliberately structural: range semantics stay with the server's parser so this cannot drift; it only stops obviously incomplete input.
 const CRON_FIELD_PATTERN = /^[\d*,/-]+$/;
 
-/** Error for a cron expression draft, or null when it is worth sending to the server. */
 export function automationCronExpressionError(expression: string): string | null {
   const fields = expression.trim().split(/\s+/).filter(Boolean);
   if (fields.length !== 5 || !fields.every((field) => CRON_FIELD_PATTERN.test(field))) {
@@ -778,7 +730,6 @@ export function automationCronExpressionError(expression: string): string | null
   return null;
 }
 
-/** Error for a schedule timezone draft, or null when it names a real IANA timezone. */
 export function automationTimezoneError(timezone: string): string | null {
   const trimmed = timezone.trim();
   if (!trimmed) return t("automation:addATimezone");
@@ -790,7 +741,6 @@ export function automationTimezoneError(timezone: string): string | null {
   return null;
 }
 
-/** Error for an automation prompt draft, or null when saveable. */
 export function automationPromptError(prompt: string): string | null {
   const trimmed = prompt.trim();
   if (!trimmed) return t("automation:addAPrompt");
@@ -802,11 +752,6 @@ export function automationPromptError(prompt: string): string | null {
   return null;
 }
 
-/**
- * Why the form can't be submitted right now, as user-facing copy — or null when
- * submittable. Rendered beside the dialog's Save button so a disabled Save is never
- * a silent dead end.
- */
 export function automationFormSubmitBlockReason(
   form: AutomationFormState,
   warnings: readonly AutomationDraftWarning[],

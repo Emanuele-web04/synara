@@ -54,8 +54,6 @@ do {
         }
 
         withExtendedLifetime((coordinator, gestureSource, requestListener, parentProcessMonitor)) {
-            // Capture feedback owns AppKit windows. Pump WindowServer events
-            // for the lifetime of the watcher, including between captures.
             NSApplication.shared.run()
         }
     case .shield:
@@ -76,9 +74,6 @@ do {
             return (controller, requestListener, parentProcessMonitor)
         }
 
-        // NSApplication.run() pumps the run loop the shield's timers, the
-        // workspace/screen observers, and the best-effort Escape monitor all
-        // ride — the same reason the permission guide uses it.
         withExtendedLifetime((controller, requestListener, parentProcessMonitor)) {
             NSApplication.shared.run()
         }
@@ -94,8 +89,6 @@ do {
         let parentProcessMonitor = ParentProcessMonitor()
         parentProcessMonitor.start(onParentExit: tap.stop)
 
-        // The host sends SIGTERM for ordinary preview retirement. Keep the
-        // event loop alive until ScreenCaptureKit finishes stopping the stream.
         signal(SIGTERM, SIG_IGN)
         let terminationSource = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
         terminationSource.setEventHandler { tap.stop() }
@@ -116,8 +109,6 @@ do {
         }
         monitor.start()
 
-        // The parent arms the monitor only while a driver generation is live;
-        // EOF disarms as a fail-safe.
         let commandListener = EscapeCommandListener(emitter: emitter) { armed in
             monitor.setArmed(armed)
         }
@@ -126,6 +117,29 @@ do {
         withExtendedLifetime((monitor, commandListener, parentProcessMonitor)) {
             RunLoop.main.run()
         }
+    case .island:
+        guard #available(macOS 13.0, *) else {
+            throw AppSnapFailure(code: "unsupported_os", message: "The notch island needs macOS 13 or later.")
+        }
+        _ = NSApplication.shared.setActivationPolicy(.accessory)
+
+        let (controller, commandListener, parentProcessMonitor): (
+            NotchIslandController, NotchIslandCommandListener, ParentProcessMonitor
+        ) = MainActor.assumeIsolated {
+            let controller = NotchIslandController(emitter: emitter)
+            controller.start()
+            let commandListener = NotchIslandCommandListener(emitter: emitter, controller: controller)
+            let parentProcessMonitor = ParentProcessMonitor()
+            parentProcessMonitor.start()
+            commandListener.start()
+            return (controller, commandListener, parentProcessMonitor)
+        }
+
+        // NSApplication.run() dispatches the pointer events the island's
+        // buttons and hover need; a bare RunLoop never delivers them.
+        withExtendedLifetime((controller, commandListener, parentProcessMonitor)) {
+            NSApplication.shared.run()
+        }
     case .listAudioInputs:
         emitter.emit(["type": "audio-inputs", "devices": listAudioInputDevices()])
     case let .audioLevel(sources, inputDeviceUID):
@@ -133,8 +147,6 @@ do {
         let parentProcessMonitor = ParentProcessMonitor()
         parentProcessMonitor.start()
 
-        // The parent stops the reader with SIGTERM; tear the readers down first
-        // so the private aggregate device never outlives the helper.
         signal(SIGTERM, SIG_IGN)
         let terminationSource = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
         terminationSource.setEventHandler {
@@ -173,7 +185,6 @@ do {
             return (coach, parentProcessMonitor)
         }
 
-        // The parent closes the guide by writing a `close` line to stdin.
         FileHandle.standardInput.readabilityHandler = { handle in
             let data = handle.availableData
             if data.isEmpty {

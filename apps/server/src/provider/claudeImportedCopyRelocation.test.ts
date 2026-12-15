@@ -1,5 +1,3 @@
-// A Claude import copy that continues with another account moves into that
-// account's store under the same project folder name; the original never moves.
 import { createHash, randomUUID } from "node:crypto";
 import {
   existsSync,
@@ -88,7 +86,6 @@ describe("relocateClaudeImportedCopy", () => {
       existsSync(path.join(destinationStore, "projects", PROJECT_FOLDER, `${originalId}.jsonl`)),
     ).toBe(false);
 
-    // A retry after the move finished changes nothing.
     await expect(
       relocateClaudeImportedCopy({
         sessionId: copyId,
@@ -120,8 +117,6 @@ describe("relocateClaudeImportedCopy", () => {
     const copyId = randomUUID();
     const copy = writeSession(sourceStore, copyId, "copy");
     const copySum = checksum(copy);
-    // The verified sidecar reached the destination; removing it from the source
-    // deleted one of its two files before stopping.
     const movedSidecar = path.join(destinationStore, "projects", PROJECT_FOLDER, copyId);
     mkdirSync(path.join(movedSidecar, "subagents"), { recursive: true });
     writeFileSync(path.join(movedSidecar, "subagents", "a.jsonl"), "a\n");

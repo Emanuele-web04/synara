@@ -85,7 +85,6 @@ describe("makeAgentGatewayConnectorRegistry", () => {
     registry.set([supabase, linear]);
     expect(registry.grant("late", "claudeAgent")).toEqual([supabase, linear]);
 
-    // A session keeps the set it started with.
     expect(registry.canUse("early", "mcp_conn_1")).toBe(true);
     expect(registry.canUse("early", "mcp_conn_2")).toBe(false);
     expect(registry.canUse("late", "mcp_conn_2")).toBe(true);

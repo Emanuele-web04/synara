@@ -481,7 +481,6 @@ describe("Windows process snapshots", () => {
       const createWorker = vi.fn(() => worker);
       const observer = create({ createWorker });
       const capture = observer.capture();
-      // Dispose in the same turn, before the queued worker-creation callback runs.
       observer.dispose();
       await vi.advanceTimersByTimeAsync(0);
 

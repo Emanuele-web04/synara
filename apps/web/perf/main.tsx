@@ -149,9 +149,7 @@ function PerformanceHarness() {
     });
     try {
       observer.observe({ type: "longtask", buffered: true });
-    } catch {
-      // Long-task entries are unsupported here; the cleanup below still owns the observer.
-    }
+    } catch {}
     return () => observer.disconnect();
   }, []);
 

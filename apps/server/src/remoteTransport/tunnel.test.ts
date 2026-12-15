@@ -252,7 +252,6 @@ it("frees the slot of a peer that stops answering pings and keeps one that answe
     return { outer, inner };
   };
 
-  // A suspended phone: the socket stays open but nothing answers.
   const silent = await open(false);
   expect(tunnel.connectionCount).toBe(1);
   await vi.waitFor(
@@ -263,7 +262,6 @@ it("frees the slot of a peer that stops answering pings and keeps one that answe
     { timeout: 2_000 },
   );
 
-  // The freed slot admits the next dial, which stays up while it answers.
   const live = await open(true);
   let pings = 0;
   live.inner.on("ping", () => (pings += 1));

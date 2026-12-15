@@ -1,7 +1,3 @@
-// FILE: storeState.ts
-// Purpose: Defines the normalized web-store state shape and stable empty slice sentinels.
-// Exports: AppState, its initial value, and immutable empty normalized records.
-
 import type { MessageId, ThreadId, TurnId } from "@synara/contracts";
 
 import type {
@@ -15,14 +11,9 @@ import type {
   ThreadTurnState,
 } from "./types";
 
-/**
- * Per-thread detail hydration status. Absence means "idle": no detail snapshot
- * has been applied yet, so shell-only threads must not be treated as empty.
- */
 export type ThreadDetailSyncState = "synced" | "failed";
 
 export interface AppState {
-  /** Highest authoritative snapshot integrated by this store instance. */
   shellSnapshotSequence?: number;
   spaces: Space[];
   projects: Project[];
@@ -41,21 +32,12 @@ export interface AppState {
   turnDiffIdsByThreadId?: Record<ThreadId, TurnId[]>;
   turnDiffSummaryByThreadId?: Record<ThreadId, Record<TurnId, Thread["turnDiffSummaries"][number]>>;
   threadDetailSyncById?: Record<ThreadId, ThreadDetailSyncState>;
-  /** Last rollback/revert incorporated by a detail snapshot or live event. */
   threadDetailRevisionSequenceById?: Record<ThreadId, number>;
-  /**
-   * Deletion tombstones, keyed by id, valued by the snapshot sequence at (or after) which the
-   * deletion is guaranteed to be visible server-side. They stop a snapshot generated before the
-   * delete from resurrecting the row; `syncServerShellSnapshot` / `syncServerReadModel` retire an
-   * entry once an authoritative snapshot at or after that sequence no longer lists the id, so the
-   * maps cannot grow for the lifetime of the tab.
-   */
   deletedProjectIdsById?: Record<Project["id"], number>;
   deletedThreadIdsById?: Record<ThreadId, number>;
 }
 
-// These references are shared by selectors and projection writes. Keep them stable
-// so empty fallbacks cannot create render loops or needless outer-record churn.
+// Shared references: keep them stable so empty fallbacks cannot cause render loops or outer-record churn.
 export const EMPTY_THREAD_IDS: ThreadId[] = [];
 Object.freeze(EMPTY_THREAD_IDS);
 export const EMPTY_THREAD_SHELL_BY_ID: Record<ThreadId, ThreadShell> = {};

@@ -48,7 +48,6 @@ const h = (tag: string, props: Record<string, unknown> | null, ...children: Rend
   children,
 });
 
-/** Runs the exported component with a JSX factory that records the element tree. */
 function render(code: string): Rendered {
   const { outputText } = ts.transpileModule(code, {
     compilerOptions: {
@@ -64,7 +63,6 @@ function render(code: string): Rendered {
   return exports.default!();
 }
 
-/** The node at a path of child indexes. */
 const at = (node: Rendered, ...path: number[]): Rendered =>
   path.reduce<Rendered>(
     (current, index) => (typeof current === "string" ? current : current.children[index]!),
@@ -133,7 +131,6 @@ describe("canvasNodeToReact", () => {
       ),
       "box",
     );
-    // React applies keys in order, so `inset` must come before the `bottom` that overrides it.
     expect(code).toContain(
       "<div style={{ inset: '0', bottom: 'auto', boxSizing: 'border-box', padding: '8px' }} />",
     );
@@ -294,7 +291,6 @@ describe("canvasNodeToReact", () => {
     expect(at(rendered, 2)).toBe(" & ");
     expect(at(rendered, 3)).toMatchObject({ tag: "span", children: ["{safely}"] });
     expect(at(rendered, 4)).toBe(" today");
-    // Tailwind classes on the spans, on the same line.
     expect(exportCode(frame, "p", "tailwind")).toContain('Ship <span className="');
   });
 
@@ -367,7 +363,6 @@ describe("canvasNodeToReact", () => {
     if (typeof first === "string" || typeof second === "string") throw new Error("not elements");
     expect(first.tag).toBe("svg");
     expect(first.props).toMatchObject({ viewBox: "0 0 24 24", width: "24", strokeWidth: "2" });
-    // Whitespace inside the SVG is not text; the title is.
     expect(first.children.map((child) => (typeof child === "string" ? child : child.tag))).toEqual([
       "title",
       "linearGradient",
@@ -383,7 +378,6 @@ describe("canvasNodeToReact", () => {
     expect(at(second, 2)).toMatchObject({
       props: { d: "M0 0h24v24z", fill: `url(#${ids[1]})`, fillRule: "evenodd" },
     });
-    // A shape copied alone keeps its SVG's ID scope.
     expect(exportCode(frame, "apath")).toContain(`fill="url(#${ids[0]})"`);
   });
 });

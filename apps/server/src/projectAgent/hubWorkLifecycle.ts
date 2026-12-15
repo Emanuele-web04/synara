@@ -51,7 +51,6 @@ export function resolveHubWorkLifecycle(
     canSessionAnswerPendingRequests(shell.session);
   const busy =
     shell && shell.archivedAt === null && (hasPendingTurn || waiting || hasLiveWork(shell));
-  // Cancelling the delegated task does not prevent a person from reopening its thread.
   if (record.state === "cancelled") return { state: "cancelled", slotHeld: Boolean(busy) };
   if (!shell) return { state: "failed", slotHeld: false };
   if (shell.archivedAt !== null) return { state: "cancelled", slotHeld: false };

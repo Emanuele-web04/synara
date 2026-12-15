@@ -1,9 +1,3 @@
-// FILE: NewTaskButton.tsx
-// Purpose: The "New task" header button Tasks and Kanban share, with a tooltip that names
-//          the shortcut.
-// Layer: Tasks UI component
-// Exports: NewTaskButton
-
 import { Button } from "~/components/ui/button";
 import { ShortcutKbd } from "~/components/ui/kbd";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";

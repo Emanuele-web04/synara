@@ -73,7 +73,6 @@ function makeGitLab(input: { issues?: ReadonlyArray<GitLabIssueData>; failure?: 
   return { gitlab, calls };
 }
 
-/** Exercise both providers through the inbox service with scripted CLI responses. */
 function runInbox<A>(input: {
   projects: ReadonlyArray<OrchestrationProject>;
   gitlabRefs: ReadonlyMap<string, GitLabProjectRef>;

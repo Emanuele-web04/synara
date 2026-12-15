@@ -1,9 +1,3 @@
-// FILE: useTaskProjects.ts
-// Purpose: The project lookups the Tasks view hands its rows and inspector — names and
-//          folders by id, and the projects a to-do can be filed under.
-// Layer: Tasks UI hook
-// Exports: useTaskProjects
-
 import { useMemo } from "react";
 
 import { useStore } from "../../store";

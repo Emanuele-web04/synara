@@ -42,7 +42,6 @@ const temporary = (prefix: string) => {
 const developerDirs = (steps: Array<{ env?: Record<string, string> }>) =>
   steps.flatMap((step) => (step.env?.DEVELOPER_DIR ? [step.env.DEVELOPER_DIR] : []));
 
-// A repository copy holding only the key's inputs.
 function iconRepository() {
   const root = temporary("synara-icon-key-");
   for (const path of [

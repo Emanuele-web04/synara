@@ -1,12 +1,3 @@
-// FILE: GitHubItemFloatingComposer.tsx
-// Purpose: The composer that floats at the bottom of a GitHub item's detail page, on the chat
-//          composer's own shell and send control: a one-line question box with a "+" menu, the
-//          project and environment chips above it, and mic and send at its end. Submitting hands the question to the host (the inbox puts it into the
-//          item's side chat). Purely a text box: model, approvals, and context live in the side
-//          chat it opens.
-// Layer: Pull request presentation
-// Exports: GitHubItemFloatingComposer
-
 import type { ProjectId, ThreadId } from "@synara/contracts";
 import { useMemo, useRef, useState, type ReactNode } from "react";
 
@@ -39,8 +30,6 @@ import { newThreadId } from "~/lib/utils";
 import { useStore } from "~/store";
 import { useTranslation } from "~/i18n";
 
-// The context chips above the question: the composer toolbar's own picker trigger (project,
-// environment), on the secondary ink because here they frame the question rather than lead it.
 const CHIP_CLASS_NAME = cn(
   COMPOSER_TOOLBAR_PICKER_TRIGGER_CLASS_NAME,
   "max-w-full cursor-default text-muted-foreground hover:bg-transparent",
@@ -58,11 +47,9 @@ export function GitHubItemFloatingComposer({
   className,
 }: {
   placeholder: string;
-  /** Projects the question can be asked in; more than one makes the project chip a picker. */
   projects: ReadonlyArray<{ projectId: ProjectId; projectTitle: string }>;
   projectId: ProjectId;
   onProjectChange: (projectId: ProjectId) => void;
-  /** Entries of the "+" menu. */
   plusMenu: ReactNode;
   pending: boolean;
   onSubmit: (text: string) => void;
@@ -80,7 +67,6 @@ export function GitHubItemFloatingComposer({
   const providerInstances = useMemo(() => getProviderInstanceOptions(settings), [settings]);
   const providerStatuses = useProviderStatusesForLocalConfig();
   const refreshProviderStatuses = useRefreshProviderStatusesNow();
-  // Voice notes are transcribed on the Codex ChatGPT session whatever the side chat's provider.
   const voiceProviderTarget = useMemo(
     () =>
       resolveVoiceTranscriptionTarget({
@@ -202,7 +188,6 @@ export function GitHubItemFloatingComposer({
               }
             />
           ) : null}
-          {/* The send control every composer uses. */}
           <Button
             variant="prominent"
             size="icon-xs"

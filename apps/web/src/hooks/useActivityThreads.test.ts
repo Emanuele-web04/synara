@@ -11,7 +11,6 @@ const harness = vi.hoisted(() => ({
   mateIds: new Set<ProjectId>() as ReadonlySet<ProjectId> | null,
 }));
 
-// Exercise the hook's real selectors and derivation without mounting unrelated UI.
 vi.mock("react", async () => ({
   ...(await vi.importActual<typeof import("react")>("react")),
   useMemo: <T>(factory: () => T) => factory(),

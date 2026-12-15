@@ -15,8 +15,6 @@ import {
 
 describe("isBetaFeatureEnabled", () => {
   it("leaves unlisted features enabled everywhere", () => {
-    // The list is the whole gate: a feature not present is enabled everywhere,
-    // which is also the steady state once a feature is promoted to Stable.
     for (const flavor of [
       "development",
       "canary",

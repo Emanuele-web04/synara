@@ -1,9 +1,3 @@
-// FILE: PairStep.tsx
-// Purpose: "Connect your iPhone" screen of the onboarding: a live single-use pairing code
-//          (QR and short code) from the shared Connections flow, the approvals it may
-//          need, and the iPhone's real scanner screen beside it.
-// Layer: Web UI component
-
 import { useEffect } from "react";
 
 import {
@@ -39,7 +33,6 @@ export function PairStep(props: {
   readonly onPaired: (deviceName: string) => void;
 }) {
   const { t } = useTranslation();
-  // The approval card is shared with Settings › Connections, which is not localized yet.
   const computerNoun = props.onMac ? "Mac" : "computer";
   const { state, loadError, refresh } = useRemoteHostState();
   const pairing = useDevicePairing({ createCode: true, state, loadError, onChanged: refresh });

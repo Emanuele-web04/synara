@@ -1,8 +1,4 @@
 import { useTranslation } from "~/i18n";
-// FILE: useThreadHandoff.ts
-// Purpose: Hands a thread to another provider, in place or in a new thread.
-// Layer: Web hook
-// Exports: useThreadHandoff
 
 import { useNavigate } from "@tanstack/react-router";
 import {
@@ -31,8 +27,6 @@ import { useStore } from "../store";
 import { getThreadFromState } from "../threadDerivation";
 import { type Thread } from "../types";
 
-// Provider startup (CLI spawn, auth, MCP) can take a while; past this the
-// caller keeps the user's message and reports the handoff as still starting.
 const PROVIDER_HANDOFF_OUTCOME_TIMEOUT_MS = 120_000;
 
 function waitForProviderHandoffOutcome(
@@ -73,8 +67,6 @@ export function useThreadHandoff() {
   const providerStatuses = useProviderStatusesForLocalConfig();
   const refreshProviderStatuses = useRefreshProviderStatusesNow();
 
-  // Shared by both Hand off destinations: the same preconditions, target
-  // availability check, and target model selection.
   const prepareThreadHandoff = async (
     thread: Thread,
     targetProvider: ProviderKind,
@@ -129,25 +121,16 @@ export function useThreadHandoff() {
     return { api, modelSelection };
   };
 
-  // Keeps the thread (id, transcript, project, worktree) and switches who runs
-  // its next turn. The server starts the target session, records the handoff in
-  // the timeline, and restores the source selection if the target cannot start.
-  // Resolves once the target is up; throws when it failed or is still starting,
-  // so a caller holding a message keeps it.
   const continueThreadHandoff = async (
     thread: Thread,
     targetProvider: ProviderKind,
     targetProviderInstanceId?: ProviderInstanceId,
-    // The model picked in the composer; the header menu leaves it to the
-    // same default the new-thread handoff uses.
     explicitModelSelection?: ModelSelection,
-    // Set only from an explicit user choice: ends the source's background tasks.
     options?: { readonly stopBackgroundTasks?: boolean },
   ): Promise<void> => {
     const prepared = await prepareThreadHandoff(thread, targetProvider, targetProviderInstanceId);
     const modelSelection = explicitModelSelection ?? prepared.modelSelection;
     const commandId = newCommandId();
-    // The composer shows the provider the next message goes to.
     useComposerDraftStore.getState().setModelSelectionAndSticky(thread.id, modelSelection);
     await prepared.api.orchestration.dispatchCommand({
       type: "thread.meta.update",

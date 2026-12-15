@@ -179,7 +179,6 @@ describe("provider runtime progress coalescing", () => {
     expect(ids(coalesceProviderRuntimeProgress(input))).toEqual([
       "text",
       "item",
-      // The thread's turn.completed closes every turn-diff run of that thread.
       "other-turn-1",
       "other-thread",
       "diff-3",

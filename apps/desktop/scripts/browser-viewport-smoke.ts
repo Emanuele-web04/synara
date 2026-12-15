@@ -1,5 +1,3 @@
-// Exercises real Chromium viewport recovery after browser_resize emulation.
-// Uses an isolated Electron profile and a synthetic page through DesktopBrowserManager.
 import { strict as assert } from "node:assert";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -35,7 +33,6 @@ async function smoke(): Promise<void> {
     webContents.debugger.attach("1.3");
     const viewport = () => webContents.executeJavaScript("({width:innerWidth,height:innerHeight})");
     const waitForViewport = async (expected: { width: number; height: number }) => {
-      // View resizing crosses Chromium processes; poll the resulting layout, not a mock.
       for (let attempt = 0; attempt < 100; attempt++) {
         const actual = await viewport();
         if (actual.width === expected.width && actual.height === expected.height) return;
@@ -94,8 +91,6 @@ async function smoke(): Promise<void> {
     console.log(
       "Native overlay preview retained full-size page pixels and restored the same live document.",
     );
-    // The real window's closed handler calls setWindow(null) after Electron has
-    // destroyed its native contentView. Automation pages must still be released.
     await manager.getAutomationRuntime({ threadId, tabId: state.activeTabId! }, { restore: false });
     window.destroy();
     assert.doesNotThrow(() => manager.setWindow(null));

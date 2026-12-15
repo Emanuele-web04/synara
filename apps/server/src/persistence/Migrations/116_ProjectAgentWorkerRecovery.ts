@@ -3,11 +3,6 @@ import * as SqlClient from "effect/unstable/sql/SqlClient";
 
 import { columnExists } from "./schemaHelpers.ts";
 
-// Durable stall-recovery state for the worker ladder driven by
-// `inspectManagedWorkerHealth`: the recorded task prompt lets a restart still
-// re-dispatch, the episode/step fields dedupe each automatic action per silent
-// episode, `recoveries_used` enforces the per-thread cap, and `needs_you`
-// latches the terminal "Waiting on you" state.
 export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
 

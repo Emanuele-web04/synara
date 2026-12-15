@@ -1,14 +1,3 @@
-// FILE: useTimelineRowOverlapGuard.browser.tsx
-// Purpose: Direct browser regression for the pre-paint overlap guard. The
-//          timeline-level test can't discriminate the guard's effect when the
-//          virtualizer self-corrects before paint, so this harness recreates
-//          the failure state the guard exists for: absolutely positioned
-//          containers whose `top`s were computed from stale row heights (the
-//          virtualizer's write-back deferred past the paint). The guard must
-//          push the stale containers down within the same frame — and must
-//          never pull a container up when a row shrinks.
-// Layer: Vitest browser tests
-
 import { useLayoutEffect, useState } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { render } from "vitest-browser-react";
@@ -22,11 +11,6 @@ interface HarnessHandle {
   setContainerTops: (tops: number[]) => void;
 }
 
-/**
- * Three rows in absolutely positioned containers, tops laid out for the
- * initial heights. State can grow rows or commit stale container positions;
- * only the guard can restore non-overlapping geometry.
- */
 function StaleContainers({ handleRef }: { handleRef: { current: HarnessHandle | null } }) {
   const observeRow = useTimelineRowOverlapGuard();
   const [rowHeights, setRowHeights] = useState([
@@ -37,7 +21,6 @@ function StaleContainers({ handleRef }: { handleRef: { current: HarnessHandle | 
 
   const [containerTops, setContainerTops] = useState([0, 40, 80]);
 
-  // Published after commit: a test drives the harness only once it has rendered.
   useLayoutEffect(() => {
     handleRef.current = {
       setContainerTops,
@@ -90,17 +73,13 @@ describe("useTimelineRowOverlapGuard", () => {
 
     try {
       await expect.poll(() => handleRef.current != null).toBe(true);
-      // Let the observer's initial delivery settle before mutating.
       await nextFrame();
       await nextFrame();
 
       handleRef.current!.setRowHeight(0, 100);
-      // The ResizeObserver fires pre-paint in the frame the growth lays out;
-      // two frames later its corrections are unambiguously visible.
       await nextFrame();
       await nextFrame();
 
-      // Rows below the grown row cascade down to sit flush under it.
       expect(containerTop(1)).toBeCloseTo(100, 0);
       expect(containerTop(2)).toBeCloseTo(140, 0);
     } finally {
@@ -117,8 +96,6 @@ describe("useTimelineRowOverlapGuard", () => {
       handleRef.current!.setRowHeight(0, 100);
       await expect.poll(() => containerTop(1)).toBe(100);
 
-      // A deferred virtualizer commit can overwrite the guard's correction
-      // without resizing any content, so no ResizeObserver notification follows.
       handleRef.current!.setContainerTops([0, 60, 100]);
       await nextFrame();
       await nextFrame();
@@ -146,15 +123,11 @@ describe("useTimelineRowOverlapGuard", () => {
       await nextFrame();
       await nextFrame();
 
-      // Pulling rows up is the virtualizer's call (it defers shrink handling
-      // deliberately); the guard must not move anything.
       expect(containerTop(1)).toBe(INITIAL_ROW_HEIGHT_PX);
       expect(containerTop(2)).toBe(INITIAL_ROW_HEIGHT_PX * 2);
 
       handleRef.current!.setRowHeight(0, 100);
       await expect.poll(() => containerTop(1)).toBe(100);
-      // When the virtualizer commits a shrink and its new positions together,
-      // stale cached heights must not push the correctly placed rows back down.
       handleRef.current!.setRowHeight(0, 10);
       handleRef.current!.setContainerTops([0, 10, 50]);
       await nextFrame();

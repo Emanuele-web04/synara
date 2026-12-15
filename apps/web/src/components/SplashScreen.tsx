@@ -1,7 +1,3 @@
-// FILE: SplashScreen.tsx
-// Purpose: Render the branded startup face while the app is still booting a route or session.
-// Layer: Shared app loading presentation
-
 import { SynaraLogo } from "@synara/profile-ui/logo";
 import { useRef } from "react";
 import { RouteInsetSurface } from "~/components/RouteInsetSurface";
@@ -20,14 +16,11 @@ export function SplashScreen({
   const { t } = useTranslation();
   const threadsHydrated = useStore((state) => state.threadsHydrated);
   const progress = useRef<HTMLSpanElement>(null);
-  // Continue the HTML splash's delay across the first React mount.
   useTimelineSynchronizedAnimations(progress);
 
   const showRetry = Boolean(errorMessage && onRetry);
 
   return (
-    // The shared route surface, so the splash sits in the same block as every other route
-    // (under the rail layout's top band) and goes clear with whole-window glass.
     <RouteInsetSurface>
       <div className="flex min-h-0 min-w-0 flex-1 items-center justify-center">
         <div className="relative flex flex-col items-center gap-5 select-none">

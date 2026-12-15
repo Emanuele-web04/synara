@@ -14,10 +14,7 @@ export default Effect.gen(function* () {
     `;
   }
 
-  // Legacy payloads stored modelSelection as { provider, model, options }.
-  // Recovery decodes it with the current ModelSelection schema (which
-  // requires instanceId), so canonicalize the JSON in place — otherwise
-  // resumed/forked sessions silently lose their saved model/options.
+  // Recovery decodes with the current schema (needs instanceId); canonicalize legacy payloads or resumed sessions lose their model.
   yield* sql`
     UPDATE provider_session_runtime
     SET runtime_payload_json = json_remove(

@@ -25,8 +25,6 @@ if (import.meta.hot) import.meta.hot.dispose(() => disposeRendererDiagnostics?.(
 revealHubsRailItemOnce();
 
 const router = getRouter(appHistory);
-// Start loading the active chat route chunk immediately before the first React
-// commit so RestoreOrCreateChatRoute navigates without waiting on a post-mount effect.
 void Promise.resolve(router.loadRouteChunk(router.routesById["/_chat/$threadId"])).catch(
   () => undefined,
 );
@@ -41,10 +39,7 @@ if (readWorkspaceFrame()) document.documentElement.dataset.workspaceFrame = "tru
 
 if (isDesktopPresentation) {
   document.documentElement.dataset.runtime = "electron";
-  // Desktop windows backed by macOS vibrancy or the Hyprland compositor blur are transparent
-  // (see getWindowMaterialOptions in apps/desktop). A `backdrop-filter` cannot hide page
-  // content over a see-through region there, so floating overlays get the page cut out from
-  // under them instead.
+  // Vibrancy and Hyprland blur windows are transparent, so backdrop-filter cannot hide page content; cut the page out under overlays.
   if (readDesktopWindowTranslucency() !== null) {
     document.documentElement.dataset.windowTransparent = "true";
     const disposeGlassOverlayCutout = installGlassOverlayCutout(rootElement);

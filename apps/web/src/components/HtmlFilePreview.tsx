@@ -1,9 +1,3 @@
-// FILE: HtmlFilePreview.tsx
-// Purpose: Sandboxed rendered preview for standalone workspace HTML files inside
-//          WorkspaceFilePreview, reusing Synara's opaque-origin srcdoc + CSP model.
-// Layer: Web file-preview UI
-// Exports: HtmlFilePreview
-
 import {
   buildHtmlFilePreviewDocument,
   readInlineVisualFrameMessage,
@@ -26,7 +20,6 @@ export interface HtmlFilePreviewProps {
   readonly html: string;
   readonly title: string;
   readonly truncated: boolean;
-  /** Incremented by the parent header Reload action to remount the iframe. */
   readonly reloadNonce: number;
   readonly desktopPresentation?: boolean;
   readonly frameRef?: RefObject<HTMLIFrameElement | null> | undefined;
@@ -36,9 +29,7 @@ export function HtmlFilePreview(props: HtmlFilePreviewProps) {
   const { t } = useTranslation();
   const desktopPresentation = props.desktopPresentation ?? isDesktopPresentation;
 
-  // Browsers cannot intercept a document navigating its own iframe before the
-  // network request. Desktop workspace frames share the controller's native
-  // subframe navigation guard (attachAppSubframeNavigationGuard).
+  // Browsers cannot intercept a document navigating its own iframe; desktop frames use the native subframe navigation guard.
   if (!desktopPresentation) {
     return (
       <PanelStateMessage density="compact" fill="flex">
@@ -140,8 +131,6 @@ function SandboxedHtmlFileDocument(props: {
   }, []);
 
   const handleLoad = () => {
-    // A second load on the same frame window means the document navigated away
-    // from its initial srcdoc; stop showing it.
     const frameWindow = frameRef.current?.contentWindow ?? null;
     if (frameWindow !== loadedWindow.current) {
       loadedWindow.current = frameWindow;
@@ -158,9 +147,7 @@ function SandboxedHtmlFileDocument(props: {
       ref={frameRef}
       srcDoc={srcDoc}
       title={props.title}
-      // Never allow-same-origin: the opaque origin keeps the file isolated from
-      // the app's storage, cookies, and DOM. No popups, modals, downloads, or
-      // top navigation; forms only so submit handlers run (CSP blocks action).
+      // Never allow-same-origin: the opaque origin isolates the file from app storage, cookies and DOM; forms only so submit handlers run.
       sandbox="allow-scripts allow-forms"
       referrerPolicy="no-referrer"
       onLoad={handleLoad}

@@ -1,19 +1,9 @@
-// FILE: messageExtras.ts
-// Purpose: What a mate chat draws around its messages beyond their words, from the rows alone:
-//          a user's reply (its quote, who wrote the quoted message and where it is; replyQuote.ts)
-//          and the mate's reactions, HoloBot's "react instead of answering": a reply of one to three
-//          emoji alone is drawn on the user's message before it instead of as a bubble.
-// Layer: SynMate thread logic
-// Exports: loneEmoji, messageExtras, MessageExtras, ReplyView
-
 import { quotedMessageIndex, splitReply } from "~/lib/replyQuote";
 import type { MateThreadRow } from "~/mates/mateThread.logic";
 
-/** One to three emoji and nothing else (spaces aside). */
 const LONE_EMOJI =
   /^(?:\p{Extended_Pictographic}(?:️|\p{Emoji_Modifier}|‍\p{Extended_Pictographic}️?)*\s*){1,3}$/u;
 
-/** The emoji a reply is made of, or null when it says anything else. */
 export function loneEmoji(text: string): readonly string[] | null {
   const trimmed = text.trim();
   if (!trimmed || !LONE_EMOJI.test(trimmed)) return null;
@@ -21,8 +11,6 @@ export function loneEmoji(text: string): readonly string[] | null {
   return segments.map((part) => part.segment).filter((part) => part.trim());
 }
 
-/** A user message that replies: the quote, who wrote the quoted message (null: not found) and
- * its id, and the user's own words. */
 export interface ReplyView {
   readonly quote: string;
   readonly body: string;
@@ -31,11 +19,8 @@ export interface ReplyView {
 }
 
 export interface MessageExtras {
-  /** User messages that reply, by message id. */
   readonly replies: ReadonlyMap<string, ReplyView>;
-  /** The mate's emoji on the user's messages, by message id. */
   readonly mateReactions: ReadonlyMap<string, readonly string[]>;
-  /** The mate's emoji-only replies, drawn as reactions instead of rows (their row keys). */
   readonly reactionRowKeys: ReadonlySet<string>;
 }
 

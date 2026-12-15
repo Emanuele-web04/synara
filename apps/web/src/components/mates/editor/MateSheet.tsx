@@ -1,17 +1,3 @@
-// FILE: MateSheet.tsx
-// Purpose: The mate sheet (HoloBot's mates/MateSheet.tsx and MateSheetHost.tsx). The host shows a
-//          new mate in steps (NewMateDialog) and the coding team and every edit here. The coding
-//          team makes its missing mates at once; a mate's sheet has its mascot (shape and color),
-//          name and role, then the same rows as New mate (MateFields.tsx: where it works, its chat
-//          engine and its tasks' engine, what it does with new work), the folders it keeps to,
-//          its instructions, pinned skills and whether it is pinned. Create sends `mates.create`
-//          (a request id per submit, reused when the same submit is retried); edit sends only
-//          what changed with `mates.update` and the revision the sheet opened (Reload merges after
-//          a conflict); Remove asks first in SynMate's confirmation (matesActions.ts). SynMate
-//          keeps its name, role, scope and look.
-// Layer: SynMate editor UI
-// Exports: MateSheetHost
-
 import {
   MATE_INSTRUCTIONS_MAX_LENGTH,
   MATE_NAME_MAX_LENGTH,
@@ -78,9 +64,6 @@ type SaveError =
   | { readonly kind: "conflict" }
   | { readonly kind: "message"; readonly text: string };
 
-/** Mount once (the Mates page, Settings → Mates); open it with `useMateEditor`. Inside a
- * workspace frame, where the app root's MatesDesktopBridge is not mounted, it also shows
- * SynMate's confirmation. */
 export function MateSheetHost() {
   return (
     <>
@@ -102,13 +85,11 @@ function MateSheetSwitch() {
   const mateMissing = open && target?.mode === "edit" && status === "ready" && mate === null;
 
   useMatesLiveSync();
-  // The mate was removed elsewhere while its sheet was open.
   useEffect(() => {
     if (mateMissing && !useMateEditor.getState().busy) close();
   }, [mateMissing, close]);
 
   if (!open || !target || (target.mode === "edit" && !mate)) return null;
-  // A new mate is made in steps; the coding team and every edit use the whole sheet.
   if (
     target.mode === "create" &&
     target.template?.toLowerCase() !== MATE_EDITOR_CREW_TEMPLATE.toLowerCase()
@@ -152,13 +133,10 @@ function MateSheet({
   const [openedWith, setOpenedWith] = useState(opened);
   const [baseMate, setBaseMate] = useState(mate);
   const [paths, setPaths] = useState(opened.paths.join(", "));
-  /** A new mate follows the default engine until one is picked. */
   const [enginePicked, setEnginePicked] = useState(!creating);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<SaveError | null>(null);
-  // The last failed create: a retry of the same payload reuses its request id.
   const failedAttemptRef = useRef<{ requestId: string; fingerprint: string } | null>(null);
-  // A removal is running in SynMate's confirmation.
   const removing = useMatesConfirm((store) => store.busy);
   const busy = saving || removing;
   useEffect(() => {
@@ -229,7 +207,6 @@ function MateSheet({
     }
   };
 
-  // "Reload and retry": the user's edits onto the mate as it is now.
   const reload = () => {
     if (!mate) return;
     const latest = mateEditorFormFromMate(mate);
@@ -246,7 +223,6 @@ function MateSheet({
     setError(null);
   };
 
-  // Once removed, the mate leaves the store and the host closes its sheet (mateMissing).
   const remove = () => {
     if (baseMate && !busy) askToRemoveMate(baseMate);
   };

@@ -57,7 +57,6 @@ describe("ProviderUsagePanelContent details", () => {
     await mount();
     const toggle = page.getByRole("button", { name: "Details" });
     await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
-    // The collapsed region stays mounted but inert, so its contents are unreachable.
     expect(tokenTotalElement().closest("[inert]")).not.toBeNull();
 
     await toggle.click();

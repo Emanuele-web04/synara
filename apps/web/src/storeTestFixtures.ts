@@ -1,7 +1,3 @@
-// FILE: storeTestFixtures.ts
-// Purpose: Shared builders for store facade, projection, and event reducer tests.
-// Exports: Minimal normalized-state and orchestration payload fixtures.
-
 import {
   ProviderInstanceId,
   EventId,
@@ -296,7 +292,6 @@ export function makeFakeWindow(storage: Map<string, string>): {
   };
 }
 
-/** A host-owned retry episode with no real provider/account data. */
 export function makeUsageLimitRecovery(
   overrides: Partial<NonNullable<Thread["usageLimitRecovery"]>> = {},
 ): NonNullable<Thread["usageLimitRecovery"]> {

@@ -40,12 +40,6 @@ import {
 } from "./toolRuntime.ts";
 import { summarizeThreadShell } from "./threadSummary.ts";
 
-/**
- * Server-side adapter from a durable `OrchestrationThreadShell` into the shared
- * `KanbanThreadDerivationInput`, mirroring the web adapter so columns and flags
- * match the v2 board for the same thread (column parity). The durable shell's
- * `updatedAt` advances on every appended message (no frozen-summary caveat).
- */
 function toKanbanThreadDerivationInput(
   thread: OrchestrationThreadShell,
 ): KanbanThreadDerivationInput {
@@ -93,24 +87,11 @@ interface ReadKanbanCard {
   column: KanbanColumnV2Key;
 }
 
-/**
- * Hard cap on the cards `synara_read_kanban_board` will materialize and
- * serialize into one MCP response. The board read loads the durable shell
- * snapshot and derives a card for every non-archived thread in JS; without a
- * bound a single workspace with tens of thousands of threads would hydrate
- * them all into one multi-MB JSON blob (memory + latency). When the live card
- * count exceeds this cap the read stops and reports `truncated: true` so a
- * caller can fall back to scoped reads (synara_read_kanban_card) instead.
- */
+/** Cap cards per response: tens of thousands of threads would hydrate into one multi-MB JSON blob; the read reports truncated: true instead. */
 const MAX_CARDS_PER_BOARD = 500;
-/** Card titles stay one-liners; prompts/descriptions share the goal cap. */
 const MAX_KANBAN_TITLE_CHARS = 256;
 const MAX_KANBAN_TEXT_CHARS = THREAD_GOAL_MAX_CHARS;
-/**
- * A draft/update `description` persists as thread notes, so its real bound is
- * the notes schema cap — validating it against the larger prompt cap would
- * pass the arg check then fail inside the meta update (a partial draft).
- */
+/** description persists as thread notes, so validate against the notes cap, or the arg check passes and the meta update then fails partway. */
 const MAX_KANBAN_NOTES_CHARS = THREAD_NOTES_MAX_CHARS;
 
 function deriveCard(
@@ -145,12 +126,10 @@ export interface KanbanGatewayHelpers {
     caller: OrchestrationThreadShell,
     target: OrchestrationThreadShell,
   ) => Effect.Effect<void, unknown, never>;
-  /** Exactly-once creation saga for one or more threads (creationCoordinator). */
   readonly runCreateThreads: (
     input: typeof SynaraCreateThreadsInput.Type,
     context: GatewayCreationContext,
   ) => Effect.Effect<McpToolCallResult, never, never>;
-  /** Start (or restart) a turn on an existing thread — mirrors sendMessage. */
   readonly startTurn: (input: {
     threadId: string;
     message: string;
@@ -158,15 +137,9 @@ export interface KanbanGatewayHelpers {
     runtimeMode: OrchestrationThreadShell["runtimeMode"];
     interactionMode: OrchestrationThreadShell["interactionMode"];
   }) => Effect.Effect<unknown, unknown, never>;
-  /** Request interruption of a running turn — mirrors interruptThread. */
   readonly interruptTurn: (input: {
     threadId: string;
   }) => Effect.Effect<{ sequence: number }, unknown>;
-  /**
-   * Create a thread without starting a turn (a draft card). Optional so
-   * callers that only serve the original four tools keep typechecking;
-   * production wiring always provides it.
-   */
   readonly createDraftThread?: (input: {
     title: string;
     projectId: string;
@@ -176,17 +149,12 @@ export interface KanbanGatewayHelpers {
     sourceThreadId: string;
     sourceTurnId: string | null;
   }) => Effect.Effect<{ threadId: string }, unknown, never>;
-  /**
-   * Patch title and/or notes and/or goal on an existing thread — mirrors the
-   * thread.meta.update dispatches. Optional for the same reason as above.
-   */
   readonly updateThreadMeta?: (input: {
     threadId: string;
     title?: string | undefined;
     notes?: string | undefined;
     goal?: string | undefined;
   }) => Effect.Effect<void, unknown, never>;
-  /** Permanently delete a thread — mirrors thread.delete. Optional, see above. */
   readonly deleteThread?: (input: { threadId: string }) => Effect.Effect<void, unknown, never>;
 }
 
@@ -197,11 +165,6 @@ export interface KanbanToolsInput {
   readonly now?: () => number;
 }
 
-/**
- * Render a failed kanban tool effect as an MCP tool error result.
- * GatewayToolError keeps its machine-readable code and details; every other
- * failure degrades to its message text.
- */
 const catchToolError = (error: unknown): Effect.Effect<McpToolCallResult> =>
   Effect.succeed(
     error instanceof GatewayToolError
@@ -209,7 +172,6 @@ const catchToolError = (error: unknown): Effect.Effect<McpToolCallResult> =>
       : mcpToolResultError(errorText(error)),
   );
 
-/** Fail the tool call when a bounded text arg exceeds its cap. */
 function checkTextLength(name: string, value: string, maxLength: number) {
   if (value.length > maxLength) {
     return Effect.fail(
@@ -219,7 +181,6 @@ function checkTextLength(name: string, value: string, maxLength: number) {
   return Effect.void;
 }
 
-/** Trimmed string arg for the audit log; undefined when absent/non-string. */
 const auditArg = (args: Record<string, unknown>, key: string): string | undefined => {
   const value = args[key];
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
@@ -241,35 +202,20 @@ export function makeAgentGatewayKanbanTools(input: KanbanToolsInput): ReadonlyAr
 
   const MAX_CONCURRENT_KANBAN_WRITES_PER_CALLER = 4;
   const inFlightWriteCounts = new Map<string, number>();
-  // Thread-keyed writes guard the shared card globally — a card move is a
-  // mutation of one server-side thread, so two different caller sessions must
-  // not dispatch it concurrently either. Request-keyed creates stay per-caller:
-  // a requestId is that caller's idempotency scope, not a shared resource.
+  // Thread-keyed writes guard the shared card globally; request-keyed creates stay per-caller (requestId is its idempotency scope).
   const inFlightThreadWriteKeys = new Set<string>();
   const inFlightRequestWriteKeys = new Map<string, Set<string>>();
 
-  /** In-flight key from a raw threadId arg, null when the arg is absent. */
   const threadInFlightKey = (args: Record<string, unknown>): string | null => {
     const value = args.threadId;
     return typeof value === "string" && value.trim().length > 0 ? `thread:${value.trim()}` : null;
   };
 
-  /** In-flight key from a raw requestId arg, null when the arg is absent. */
   const requestInFlightKey = (args: Record<string, unknown>): string | null => {
     const value = args.requestId;
     return typeof value === "string" && value.trim().length > 0 ? `request:${value.trim()}` : null;
   };
 
-  /**
-   * Audit every kanban tool call: structured log with the tool name, the
-   * calling session, and the outcome (error vs. success). On success it also
-   * surfaces a couple of operationally-useful signals pulled from the MCP
-   * result text (board truncation, dispatched column) so board saturation and
-   * move patterns are observable without parsing JSON-RPC traffic by hand.
-   * Normalized non-secret arguments (threadId, target column, projectId,
-   * requestId) are logged alongside so the log answers "who moved what where"
-   * without the prompt bodies. The result is returned unchanged.
-   */
   function withKanbanToolAudit(
     toolName: string,
     run: (args: Record<string, unknown>, context: ToolContext) => Effect.Effect<McpToolCallResult>,
@@ -296,8 +242,6 @@ export function makeAgentGatewayKanbanTools(input: KanbanToolsInput): ReadonlyAr
             ...(requestId !== undefined ? { requestId } : {}),
           });
         }),
-        // Invalid args throw synchronously (defects), skipping the tap above:
-        // log those too so every call is audited.
         Effect.tapDefect((defect) =>
           Effect.logInfo("agent_gateway.kanban_tool", {
             tool: toolName,
@@ -310,14 +254,6 @@ export function makeAgentGatewayKanbanTools(input: KanbanToolsInput): ReadonlyAr
       );
   }
 
-  /**
-   * Bound concurrent kanban write dispatches per caller. Acquires a count slot
-   * plus a per-card key before the write runs and releases both on success,
-   * failure, or interrupt. Over the cap — or when another call for the same
-   * threadId (card tools) or requestId (creates) is already in flight — the
-   * call fails fast with a tool error instead of dispatching twice against
-   * the same card. Different keys stay fully parallel.
-   */
   function withKanbanWriteConcurrencyGuard(
     run: (args: Record<string, unknown>, context: ToolContext) => Effect.Effect<McpToolCallResult>,
     readInFlightKey: (args: Record<string, unknown>) => string | null,
@@ -378,11 +314,6 @@ export function makeAgentGatewayKanbanTools(input: KanbanToolsInput): ReadonlyAr
       });
   }
 
-  /**
-   * Handler-level write fence for the card-mutating tools. The transport also
-   * enforces thread:write + active-turn, but the handler rejects on its own
-   * so a miswired caller gets a tool error instead of a dispatch.
-   */
   const requireKanbanWriteAuthority = (context: ToolContext) =>
     Effect.gen(function* () {
       if (!context.callerCapabilities.has("thread:write")) {
@@ -393,10 +324,6 @@ export function makeAgentGatewayKanbanTools(input: KanbanToolsInput): ReadonlyAr
       yield* context.assertCallerTurnActive();
     });
 
-  /**
-   * Own-project + privilege + archived fence shared by the card-mutating
-   * tools. Column checks stay per-tool: goal allows any column live or not.
-   */
   const requireDrivableKanbanCard = (
     caller: OrchestrationThreadShell,
     threadId: string,
@@ -415,9 +342,6 @@ export function makeAgentGatewayKanbanTools(input: KanbanToolsInput): ReadonlyAr
       yield* assertCallerMayDriveThread(caller, card).pipe(
         Effect.mapError((error) => new ToolInputError(errorText(error))),
       );
-      // The board only renders ordinary projects — writes must honor the same
-      // membership or a container project (managed chat/Studio rows) ends up
-      // holding cards nothing can see or drive.
       yield* requireOrdinaryKanbanProject(
         card.projectId,
         `Thread "${threadId}" is in a container project with no Kanban board.`,
@@ -430,11 +354,6 @@ export function makeAgentGatewayKanbanTools(input: KanbanToolsInput): ReadonlyAr
       return card;
     });
 
-  /**
-   * Rejects when the project is not an ordinary (board-visible) project —
-   * managed chat, Studio, and legacy home-chat containers have no board cards.
-   * Callers pass the project they are about to write into.
-   */
   const requireOrdinaryKanbanProject = (
     projectId: OrchestrationThreadShell["projectId"],
     deniedMessage: string,
@@ -520,9 +439,6 @@ export function makeAgentGatewayKanbanTools(input: KanbanToolsInput): ReadonlyAr
         }> = [];
         for (const project of visibleProjects) {
           const cardsBeforeProject = emittedCardCount;
-          // Past the board-wide cap, stop emitting project rows entirely: an
-          // empty-column project would read as "no cards" — a lie the
-          // `truncated` flag exists to prevent.
           if (truncated) break;
           const columnBuckets: Record<KanbanColumnV2Key, ReadKanbanCard[]> = {
             draft: [],
@@ -540,8 +456,6 @@ export function makeAgentGatewayKanbanTools(input: KanbanToolsInput): ReadonlyAr
             columnBuckets[card.column].push(card);
             emittedCardCount += 1;
           }
-          // Truncation landed inside this project before it emitted anything:
-          // drop the would-be empty row instead of reporting ghost columns.
           if (truncated && emittedCardCount === cardsBeforeProject) break;
           for (const bucket of Object.values(columnBuckets)) {
             bucket.sort((a, b) => (a.summary.updatedAt < b.summary.updatedAt ? 1 : -1));
@@ -609,28 +523,10 @@ export function makeAgentGatewayKanbanTools(input: KanbanToolsInput): ReadonlyAr
             ),
           );
         }
-        // Mirror the board read's project filter: threads in managed chat or
-        // Studio containers (or the legacy home chat row) have no board card,
-        // so a scoped read must not materialize one either.
-        const snapshot = yield* snapshotQuery
-          .getShellSnapshot()
-          .pipe(Effect.mapError((error) => new ToolInputError(errorText(error))));
-        const project = snapshot.projects.find((candidate) => candidate.id === thread.projectId);
-        if (
-          !project ||
-          !isOrdinaryProjectRow({
-            projectKind: project.kind,
-            projectTitle: project.title,
-            projectWorkspaceRoot: project.workspaceRoot,
-            workspacePaths,
-          })
-        ) {
-          return yield* Effect.fail(
-            new ToolInputError(
-              `Thread "${threadId}" is not in an ordinary project and has no Kanban card.`,
-            ),
-          );
-        }
+        yield* requireOrdinaryKanbanProject(
+          thread.projectId,
+          `Thread "${threadId}" is not in an ordinary project and has no Kanban card.`,
+        );
         if ((thread.archivedAt ?? null) !== null) {
           return yield* Effect.fail(
             new ToolInputError(`Thread "${threadId}" is archived and has no board card.`),
@@ -713,7 +609,6 @@ export function makeAgentGatewayKanbanTools(input: KanbanToolsInput): ReadonlyAr
               const callerShell = yield* requireThreadShell(caller).pipe(
                 Effect.mapError((error) => new ToolInputError(errorText(error))),
               );
-              // Provider sessions may only create drafts in their own project.
               if (projectId !== undefined && projectId !== String(callerShell.projectId)) {
                 return yield* Effect.fail(
                   new ToolInputError(
@@ -721,16 +616,10 @@ export function makeAgentGatewayKanbanTools(input: KanbanToolsInput): ReadonlyAr
                   ),
                 );
               }
-              // The board only renders ordinary projects — a caller inside a
-              // managed chat/Studio container would create an invisible card.
               yield* requireOrdinaryKanbanProject(
                 callerShell.projectId,
                 `Cannot create a Kanban task from project "${callerShell.projectId}" — container projects have no board.`,
               );
-              // Default the provider to the caller's own and the model to the
-              // caller's own thread model, so an agent never spawns a task on a
-              // provider it cannot reason about — or silently on a different
-              // model than the one it runs itself.
               const spec: Record<string, unknown> = {
                 title,
                 prompt: description ?? title,
@@ -742,7 +631,6 @@ export function makeAgentGatewayKanbanTools(input: KanbanToolsInput): ReadonlyAr
                 projectId: String(callerShell.projectId),
               };
               const result = yield* runCreateThreads(
-                // A board task is tracked on the board; it never resumes its creator.
                 decodeCreateThreadsInput({
                   requestId,
                   resumeCreatorOnComplete: false,
@@ -765,10 +653,6 @@ export function makeAgentGatewayKanbanTools(input: KanbanToolsInput): ReadonlyAr
                   ),
                 );
               }
-              // The creation saga returns a SynaraCreateThreadsResult (`threadIds`
-              // / per-thread `threads`, never a top-level `threadId`). Decode it
-              // against the shared contract so shape drift fails loudly instead of
-              // degrading into an unparseable card view.
               const batch = yield* Effect.try({
                 try: () =>
                   Schema.decodeUnknownSync(SynaraCreateThreadsResult)(JSON.parse(content.text)),
@@ -779,10 +663,6 @@ export function makeAgentGatewayKanbanTools(input: KanbanToolsInput): ReadonlyAr
                     { reason: errorText(error) },
                   ),
               });
-              // Read the first created thread so the create → read → move loop
-              // works against the real contract shape. The card view is
-              // decoration: a projection that has not caught up yet must not turn
-              // an already-successful creation into a tool error.
               const createdThreadId = batch.threads[0]?.threadId ?? batch.threadIds[0];
               if (!createdThreadId) return result;
               const threadShell = yield* requireThreadShell(createdThreadId).pipe(Effect.option);
@@ -884,11 +764,6 @@ export function makeAgentGatewayKanbanTools(input: KanbanToolsInput): ReadonlyAr
               const caller = yield* requireThreadShell(context.callerThreadId).pipe(
                 Effect.mapError((error) => new ToolInputError(errorText(error))),
               );
-              // Same gate as update/delete: ordinary board-visible project,
-              // same-project membership, caller may drive, not archived. A
-              // container-project thread (managed chat / Studio / legacy) has
-              // no board card, so moving it must fail instead of writing into
-              // a column nothing renders.
               const card = yield* requireDrivableKanbanCard(caller, threadId);
               const at = now();
               const cardView = deriveCard(card, at, context.callerThreadId);
@@ -900,12 +775,6 @@ export function makeAgentGatewayKanbanTools(input: KanbanToolsInput): ReadonlyAr
               });
               if (target === "inProgress") {
                 if (currentColumn === "awaitingYou" && !cardView.attention.includes("failed")) {
-                  // Awaiting-you is human attention (pending approval/input, or
-                  // a stuck live turn): starting a turn here would stomp it, so
-                  // we report a no-op with the attention flag rather than
-                  // silently succeeding or failing. A failed card is different —
-                  // its work already settled in error, so it falls through to
-                  // the settled-thread restart path below.
                   return mcpToolResultJson({
                     threadId,
                     target,
@@ -915,8 +784,6 @@ export function makeAgentGatewayKanbanTools(input: KanbanToolsInput): ReadonlyAr
                   });
                 }
                 if (currentColumn === "inProgress") {
-                  // Already in the requested column: an idempotent no-op, not a
-                  // silent success for a refused move.
                   return mcpToolResultJson({
                     threadId,
                     target,
@@ -946,7 +813,6 @@ export function makeAgentGatewayKanbanTools(input: KanbanToolsInput): ReadonlyAr
                   card: cardPayload("inProgress"),
                 });
               }
-              // target === "done"
               if (currentColumn === "awaitingYou") {
                 return yield* Effect.fail(
                   new ToolInputError(
@@ -955,7 +821,6 @@ export function makeAgentGatewayKanbanTools(input: KanbanToolsInput): ReadonlyAr
                 );
               }
               if (currentColumn === "done") {
-                // Already in the requested column: an idempotent no-op.
                 return mcpToolResultJson({
                   threadId,
                   target,
@@ -964,9 +829,6 @@ export function makeAgentGatewayKanbanTools(input: KanbanToolsInput): ReadonlyAr
                 });
               }
               if (!threadHasInFlightTurn(card)) {
-                // "done" settles a running turn; a card with no in-flight turn
-                // (a draft, or a stale in-progress view) cannot be completed, so
-                // the impossible transition fails loudly instead of no-op'ing.
                 return yield* Effect.fail(
                   new GatewayToolError(
                     "operation_failed",
@@ -1063,8 +925,6 @@ export function makeAgentGatewayKanbanTools(input: KanbanToolsInput): ReadonlyAr
               const callerShell = yield* requireThreadShell(context.callerThreadId).pipe(
                 Effect.mapError((error) => new ToolInputError(errorText(error))),
               );
-              // Draft wiring creates local threads. Refuse an isolated caller
-              // before writing a card that its drive fence would reject.
               if (callerShell.envMode === "worktree") {
                 return yield* Effect.fail(
                   new ToolInputError(
@@ -1072,7 +932,6 @@ export function makeAgentGatewayKanbanTools(input: KanbanToolsInput): ReadonlyAr
                   ),
                 );
               }
-              // Provider sessions may only create drafts in their own project.
               if (projectId !== undefined && projectId !== String(callerShell.projectId)) {
                 return yield* Effect.fail(
                   new ToolInputError(
@@ -1108,8 +967,6 @@ export function makeAgentGatewayKanbanTools(input: KanbanToolsInput): ReadonlyAr
                   ),
                 );
               }
-              // The card view is decoration: a projection that has not caught up
-              // yet must not turn an already-successful creation into a tool error.
               const threadShell = yield* requireThreadShell(createdThreadId).pipe(Effect.option);
               let createdCard: {
                 threadId: string;

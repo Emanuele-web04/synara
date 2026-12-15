@@ -56,7 +56,6 @@ const requiredId = (value: number | undefined, name: string) => {
   return value;
 };
 
-/** Owns actual upstream DAP processes. No graphical workbench or replacement terminal. */
 export class EditorDebugService {
   private sessions = new Map<string, DebugSession>();
   private starting = new Map<string, Promise<unknown>>();
@@ -102,8 +101,6 @@ export class EditorDebugService {
       text: text.slice(0, 16_384),
       ...extra,
     });
-    // Pin the latest state of each tracked target, not every transition.
-    // At most eight such events fit below both history limits on their own.
     while (
       session.events.length > 500 ||
       session.events.reduce((sum, item) => sum + item.text.length, 0) > 512_000
@@ -135,7 +132,6 @@ export class EditorDebugService {
       throw new Error("Debug source escaped its workspace through a symlink.");
     return file;
   }
-  /** Like `workspaceFile`, but a since-deleted breakpoint source is `undefined`, not an error. */
   private async breakpointSource(root: string, relativePath: string) {
     try {
       return await this.workspaceFile(root, relativePath);
@@ -190,7 +186,6 @@ export class EditorDebugService {
       );
     const breakpoints = new Map<string, readonly EditorDebugBreakpoint[]>();
     for (const bp of input.breakpoints) {
-      // A deleted file's breakpoints are skipped; they must not block the launch.
       if (!(await this.breakpointSource(cwd, bp.relativePath))) continue;
       breakpoints.set(bp.relativePath, [...(breakpoints.get(bp.relativePath) ?? []), bp]);
     }
@@ -213,9 +208,7 @@ export class EditorDebugService {
       );
     });
     if (signal?.aborted || this.disposed) throw new Error("Debug launch was cancelled.");
-    // The adapter and debuggee get the user's environment, never Synara's authority or
-    // provider credentials. Packaged desktop reuses Electron's executable, so Node mode is
-    // set explicitly rather than inherited.
+    // Adapter and debuggee get the user's env without Synara authority or provider credentials; packaged desktop needs Node mode set explicitly.
     const env = withoutProviderCredentialEnvironment(
       stripSynaraControlPlaneEnvironment(process.env),
     );
@@ -283,7 +276,7 @@ export class EditorDebugService {
       child.stderr?.on("data", (chunk: Buffer) =>
         this.emit(session, "root", "output", chunk.toString("utf8")),
       );
-      child.stdout?.on("data", () => undefined); // Drain adapter infrastructure logs, not debuggee output.
+      child.stdout?.on("data", () => undefined);
       child.on("error", (error) => this.emit(session, "root", "error", error.message));
       child.once("exit", (code) => {
         if (!session.terminated) {
@@ -341,7 +334,6 @@ export class EditorDebugService {
     request: "launch" | "attach",
     configuration: DapObject,
   ) {
-    // Finished child targets do not count toward the cap; short-lived workers come and go.
     for (const [key, item] of session.connections)
       if (item.ended && key !== "root") {
         item.dap.dispose();
@@ -405,8 +397,6 @@ export class EditorDebugService {
         (args.request !== "launch" && args.request !== "attach")
       )
         throw new Error("Invalid child debugger configuration.");
-      // js-debug's standalone server hands actual Node targets to a new DAP connection.
-      // The adapter supplies this opaque ID; no arbitrary user launch configuration is accepted.
       await this.connect(
         session,
         randomUUID(),
@@ -435,7 +425,6 @@ export class EditorDebugService {
       supportsProgressReporting: false,
     });
     const launched = dap.request(request, configuration, 45_000);
-    // Handle a rejection immediately even while configuration requests are outstanding.
     void launched.catch(() => undefined);
     for (const [relativePath, breakpoints] of session.breakpoints)
       await this.setBreakpoints(session, connection, relativePath, breakpoints);
@@ -577,7 +566,6 @@ export class EditorDebugService {
           input.breakpoints.some((item) => item.relativePath !== input.relativePath)
         )
           throw new Error("Breakpoints must belong to the requested source file.");
-        // Rejects escapes before storing; a deleted file is reported unverified below.
         await this.breakpointSource(session.cwd, input.relativePath);
         session.breakpoints.set(input.relativePath, input.breakpoints);
         const results = await Promise.all(

@@ -1,11 +1,3 @@
-// FILE: matesStore.ts
-// Purpose: The SynMate client store: the live `mates.*` data for the whole window, kept current by
-//          the `mates.event` stream (its first event is a snapshot). Not persisted: the server is
-//          the source of truth and resends a snapshot on every (re)connect.
-// Layer: UI state store
-// Exports: useMatesStore, MatesStatus, startMatesLiveSync, useMatesLiveSync,
-//          restartMatesLiveSync, ensureMatesMain, retryMatesLoad, errorCodeOf, messageOf
-
 import type { MateStreamEvent } from "@synara/contracts";
 import { useEffect } from "react";
 import { create } from "zustand";
@@ -20,10 +12,6 @@ import {
   type MatesData,
 } from "./matesState.logic";
 
-/**
- * `unavailable`: the connected host has no SynMate.
- * `subscription_required`: Stable host requires an active Synara Alto (Pro) subscription.
- */
 export type MatesStatus =
   | "idle"
   | "loading"
@@ -60,7 +48,6 @@ const SUBSCRIPTION_PATTERN = /SUBSCRIPTION_REQUIRED|requires? (?:an active )?Syn
 
 export { errorCodeOf };
 
-/** The error's own message, as SynMate's toasts and states show it. */
 export const messageOf = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
 
@@ -89,7 +76,6 @@ function failLoad(error: unknown) {
     next.status === "loading" ||
     errorCodeOf(error) === "BILLING_UNAVAILABLE"
   ) {
-    // A subsequent check must not show the previous account's chat while loading.
     useMatesStore.setState({ data: EMPTY_MATES_DATA, status: next.status, error: next.message });
     return;
   }
@@ -98,10 +84,6 @@ function failLoad(error: unknown) {
 
 let stopLiveSync: (() => void) | null = null;
 
-/**
- * Listens to the SynMate stream for the lifetime of the window and loads a first snapshot.
- * Safe to call more than once; returns a stop function for tests.
- */
 export function startMatesLiveSync(): () => void {
   if (!MATES_ON) return () => undefined;
   if (stopLiveSync) return stopLiveSync;
@@ -125,15 +107,12 @@ export function startMatesLiveSync(): () => void {
   return stopLiveSync;
 }
 
-/** Starts the live sync when the component mounts: mates are followed across the app, not only on
- * the Mates page. */
 export function useMatesLiveSync(): void {
   useEffect(() => {
     startMatesLiveSync();
   }, []);
 }
 
-/** Re-subscribes and reloads SynMate after account sign-in or Alto plan activation. */
 export function restartMatesLiveSync(): () => void {
   stopLiveSync?.();
   useMatesStore.getState().setStatus("idle", null);
@@ -142,7 +121,6 @@ export function restartMatesLiveSync(): () => void {
 
 let ensuringMain: Promise<void> | null = null;
 
-/** Creates the main SynMate on first visit (idempotent on the server). */
 export function ensureMatesMain(): Promise<void> {
   if (!MATES_ON) return Promise.resolve();
   const api = readNativeApi();
@@ -176,7 +154,6 @@ export function ensureMatesMain(): Promise<void> {
   return request;
 }
 
-/** Reloads SynMate after a failed load. */
 export function retryMatesLoad(): void {
   restartMatesLiveSync();
 }

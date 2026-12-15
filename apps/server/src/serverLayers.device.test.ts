@@ -29,7 +29,6 @@ import { ProviderRuntimeIngestionService } from "./orchestration/Services/Provid
 
 const liveDevices = vi.hoisted(() => ({ created: [] as DeviceManager[] }));
 
-// Keep the production graph and memoization intact while isolating all simulator operations.
 vi.mock("./device/Layers/DeviceService", async () => {
   const { DeviceManager } = await import("./device/DeviceManager");
   const { FakeDeviceBackend } = await import("./device/FakeDeviceBackend");

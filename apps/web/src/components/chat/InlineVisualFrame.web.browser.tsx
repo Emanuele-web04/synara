@@ -1,5 +1,3 @@
-// Owns the HTTP-hosted client execution boundary for agent HTML.
-// Native component visuals remain separate from this refusal path.
 import "../../index.css";
 import { ThreadId, type NativeApi } from "@synara/contracts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";

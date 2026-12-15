@@ -267,7 +267,6 @@ it("streams encrypted resources with client authority, stable attachment ownersh
   const slowResponse = await fetchOwned(url(), { signal: slowAbort.signal });
   const reader = slowResponse.body!.getReader();
   expect((await reader.read()).value?.length).toBeGreaterThan(0);
-  // Leave the body unread: backpressure must prevent buffering the whole object.
   await new Promise((resolve) => setTimeout(resolve, 100));
   expect(slowBytes).toBeLessThan(128 * 1024 * 1024);
   slowAbort.abort();
@@ -317,7 +316,7 @@ it("streams encrypted resources with client authority, stable attachment ownersh
     ),
   );
   await vi.waitFor(() => expect(held.length).toBe(2));
-  expect(fixture.tunnel.connectionCount).toBeLessThanOrEqual(3); // One RPC and two HTTP TLS channels.
+  expect(fixture.tunnel.connectionCount).toBeLessThanOrEqual(3);
   fixture.authorize.mockRejectedValue(new Error("Revoked on host"));
   fixture.sessions.closeDevice(fixture.deviceJkt);
   expect(await Promise.all(transfers.slice(0, 2))).toEqual(["closed", "closed"]);
