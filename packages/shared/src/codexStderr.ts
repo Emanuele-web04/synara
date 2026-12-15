@@ -1,15 +1,9 @@
-// FILE: codexStderr.ts
-// Purpose: Classify Codex text/JSON diagnostics consistently at ingestion and historical rendering.
-// Layer: Shared runtime utility; no logging or process ownership.
-
 import { MCP_CONNECTOR_SERVER_NAME_SUFFIX, SYNARA_MCP_SERVER_NAME } from "./mcpConnectors";
 import { stripTerminalControlSequences } from "./text";
 
-// Stored on persisted warning rows that came from Codex stderr.
 export const CODEX_STDERR_NATIVE_EVENT_TYPE = "codex.process/stderr";
 
 const LOG_LINE = /^(\d{4}-\d{2}-\d{2}T\S+)\s+(TRACE|DEBUG|INFO|WARN|ERROR)\s+(\S+):\s+(.*)$/;
-// Plain (non-log) stderr is mostly progress chatter; only error-like lines are worth a row.
 const ERROR_LIKE_LINE = /error|failed|fatal|panic|exception|denied|refused/i;
 const BENIGN_ERRORS = [
   "state db missing rollout path for thread",
@@ -24,7 +18,6 @@ export function isIgnorableCodexProcessLine(line: string): boolean {
   return !line || /^(?:\^C)?Token usage:/i.test(line);
 }
 
-// This startup notice describes opt-in configuration, not a failure of the task.
 export function isCodexUnstableFeaturesWarning(message: string): boolean {
   return (
     message.trimStart().startsWith("Under-development features enabled:") &&
@@ -32,7 +25,6 @@ export function isCodexUnstableFeaturesWarning(message: string): boolean {
   );
 }
 
-// Keep the legacy opt-out intact; this diagnostic is also sent as configWarning and warning.
 export function isCodexMultiAgentDeprecationWarning(message: string): boolean {
   return (
     message ===
@@ -52,7 +44,6 @@ export function isCodexUserMcpOAuthStartupError(server: string, error: string): 
   );
 }
 
-// Read only the recognized refusal body, never infer a server from an anonymous worker log.
 export function readCodexMcpSubscriptionError(message: string): string | undefined {
   const quotedResponse = /UnexpectedServerResponse\(("(?:[^"\\]|\\.)*")\)$/.exec(message)?.[1];
   if (quotedResponse) {
@@ -76,7 +67,6 @@ export function readCodexMcpSubscriptionError(message: string): string | undefin
   }
 }
 
-// Require a complete log envelope; arbitrary JSON and malformed output remain visible.
 function readLog(line: string): { level: string; target: string; message: string } | undefined {
   const match = LOG_LINE.exec(line);
   if (match) return { level: match[2]!, target: match[3]!, message: match[4]! };
@@ -99,7 +89,6 @@ function readLog(line: string): { level: string; target: string; message: string
 
 export function normalizeCodexUserVisibleErrorMessage(rawMessage: string): string {
   const line = normalizeCodexProcessLine(rawMessage);
-  // Extract complete JSON log messages; preserve unrecognized output for inspection.
   const message = line.startsWith("{") ? (readLog(line)?.message ?? line) : line;
   const duplicate = /failed to parse function arguments: duplicate field `([^`]+)`/i.exec(message);
   return duplicate
@@ -107,9 +96,7 @@ export function normalizeCodexUserVisibleErrorMessage(rawMessage: string): strin
     : message;
 }
 
-// A user-configured MCP OAuth failure is reported to the host logger, not every chat.
-// `errorLikePlainLinesOnly` is opt-in and meant for raw Codex process stderr only: other
-// providers' warnings pass through this function too and must keep their plain text.
+// `errorLikePlainLinesOnly` is for raw Codex stderr only: other providers' warnings pass through here and keep their plain text.
 export function classifyCodexStderr(
   line: string,
   mirroredUserConfigPath?: string,
@@ -123,8 +110,7 @@ export function classifyCodexStderr(
   const log = readLog(line);
   if (isCodexUnstableFeaturesWarning(log?.message ?? line)) return null;
   if (log) {
-    // The overlay already loads these settings at user level. Codex can rediscover
-    // the source file as a project config; only that duplicate notice is harmless.
+    // The overlay already loads these settings at user level; Codex rediscovers the source file as project config, so that notice is harmless.
     if (
       mirroredUserConfigPath &&
       log.target === "codex_app_server" &&

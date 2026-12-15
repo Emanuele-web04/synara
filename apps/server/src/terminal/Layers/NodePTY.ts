@@ -1,8 +1,3 @@
-// FILE: NodePTY.ts
-// Purpose: Provides the Node.js-backed PTY adapter used by terminal sessions.
-// Layer: Terminal infrastructure
-// Depends on: node-pty native bindings, Effect layers, PTY service contract
-
 import { createRequire } from "node:module";
 
 import { Effect, FileSystem, Layer, Path } from "effect";
@@ -107,7 +102,6 @@ class NodePtyProcess implements PtyProcess {
   }
 }
 
-// Creates the adapter layer with an injectable loader so startup/lazy-load behavior is testable.
 export const makeNodePtyLayer = (loadNodePtyModule: NodePtyLoader = () => import("node-pty")) =>
   Layer.effect(
     PtyAdapter,

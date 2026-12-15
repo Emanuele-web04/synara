@@ -1,6 +1,3 @@
-// FILE: prepare-release-update-feed.ts
-// Purpose: Prepares updater metadata for historical bridge and current Latest releases.
-
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -18,8 +15,7 @@ if (channelIndex !== -1 && (channelOverride === undefined || channelOverride.sta
   throw new Error("Missing value for --channel.");
 }
 if (channelOverride !== undefined) {
-  // Without this, `--channel release-assets` silently swallows the positional
-  // and emits release-assets-mac.yml etc. instead of failing.
+  // Without this check, `--channel release-assets` silently swallows the positional and emits release-assets-mac.yml.
   const knownChannels = new Set([policyConfig.channel, "remote"]);
   if (!knownChannels.has(channelOverride)) {
     throw new Error(

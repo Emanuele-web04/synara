@@ -3,7 +3,6 @@ import { UI_LOCALES, type UiLocale } from "@synara/contracts/uiLocale";
 export { UI_LOCALES };
 export type { UiLocale };
 
-/** Only catalog identities may reach a namespace-aware translator; other strings are data. */
 export function isUiMessageKey(
   message: string,
   namespaces: Readonly<Record<string, unknown>>,

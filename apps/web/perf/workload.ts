@@ -1,8 +1,3 @@
-// FILE: perf/workload.ts
-// Purpose: Deterministic transcript workload builders shared by the perf harnesses,
-//          so paired runs replay identical bytes at identical cadence.
-// Exports: isoAt, assistantText, buildStreamCorpus
-
 const BASE_TIME_MS = Date.parse("2026-08-08T12:00:00.000Z");
 
 export function isoAt(index: number): string {
@@ -37,10 +32,6 @@ export function assistantText(index: number): string {
   return `Measured assistant response ${index}. The completed row should remain stable during unrelated updates.`;
 }
 
-/** Deterministic streamed-assistant corpus: prose with inline Markdown plus a growing
- *  TypeScript fence roughly every 1.2k characters, mirroring real agent output. The
- *  driver slices this fixed string into per-batch chunks, so every paired run streams
- *  the exact same bytes. */
 export function buildStreamCorpus(totalChars: number): string {
   const parts: string[] = [];
   let block = 0;

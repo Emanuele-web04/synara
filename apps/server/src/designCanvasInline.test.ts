@@ -26,7 +26,6 @@ function inline(html: string, css: string, size = { width: 1440, height: 1024 })
   return inlineDesignStyles({ layers, css, ...size });
 }
 
-/** Elements are addressed by a data-k attribute so selectors under test stay untouched. */
 function elementOf(layers: DesignLayerTree, key: string): Element {
   const node = layers.nodes.find(
     (item): item is Element => item.type === "element" && item.attributes["data-k"] === key,
@@ -36,7 +35,6 @@ function elementOf(layers: DesignLayerTree, key: string): Element {
 }
 const styleOf = (layers: DesignLayerTree, key: string) =>
   elementOf(layers, key).attributes.style ?? "";
-/** Effective declarations as a map, for assertions where serialization order is irrelevant. */
 const declarationsOf = (layers: DesignLayerTree, key: string) =>
   Object.fromEntries(
     styleOf(layers, key)
@@ -59,19 +57,14 @@ describe("inlineDesignStyles cascade", () => {
         "#hero{color:red}",
         ".card.big{color:blue}",
         "div{color:green}",
-        // (0,1,1) beats (0,0,2) even though it comes first.
         ".card > p{margin:2px}",
         "div p{margin:1px}",
-        // :first-child counts as a class: (0,1,1) beats p (0,0,1).
         "p:first-child{font-weight:700}",
         "p{font-weight:400}",
-        // :not() takes its argument's specificity: (0,1,1) beats (0,0,2).
         "p:not(.lead){text-align:right}",
         "div p{text-align:left}",
-        // :where() contributes nothing: (0,0,1) loses to (0,0,2) despite coming later.
         "div span{opacity:0.5}",
         ":where(.card) span{opacity:1}",
-        // Equal specificity: the later rule wins.
         ".lead{letter-spacing:1px}",
         ".lead{letter-spacing:2px}",
       ].join("\n"),
@@ -120,7 +113,6 @@ describe("inlineDesignStyles cascade", () => {
     expect(frameDeclarations).toBe(
       "color-scheme:light;--brand:#123456;background:var(--brand);margin:0",
     );
-    // The virtual body is the parent of root layers; nothing on it is copied down.
     expect(styleOf(layers, "main")).toBe("padding:8px");
     expect(styleOf(layers, "copy")).toBe("");
   });
@@ -214,7 +206,6 @@ describe("putDesignFrame", () => {
       style: "background:#fafafa;padding:24px",
       lastLayerEdit: { mutationId: "put_1", createdNodeIds: [] },
     });
-    // <style> blocks are inlined, never stored as layers.
     expect(frame.layers.nodes.some((node) => node.type === "element" && node.tag === "style")).toBe(
       false,
     );
@@ -379,8 +370,6 @@ describe("editDesignFrame", () => {
   });
 
   it("stores every declaration the inspector's sections write, unchanged", () => {
-    // One value per control: rotation, constraints, fill stacks, underline, outline, text
-    // stroke, shadows, filters, text formatting, flex and a wide-gamut colour.
     const styles: Record<string, string> = {
       rotate: "45deg",
       left: "calc(50% - 20px)",
@@ -423,7 +412,6 @@ describe("editDesignFrame", () => {
     };
     const base = created();
     const card = elementOf(base.layers, "card").id;
-    // Editor edits are strict: a value the sanitizer refused would refuse the whole batch.
     const edited = editDesignFrame(base, {
       frameId: "home",
       mutationId: "inspector-sections",
@@ -438,7 +426,6 @@ describe("editDesignFrame", () => {
     expect(edited.dropped).toEqual([]);
     expect(declarationsOf(edited.frame.layers, "card")).toEqual(styles);
     expect(edited.frame.style).toContain("filter:sepia(100%)");
-    // Prefixed names beyond the inspector's few stay refused, and app-region is never kept.
     for (const styles of [
       { "-webkit-app-region": "drag" },
       { "-webkit-user-modify": "read-write" },
@@ -455,7 +442,6 @@ describe("editDesignFrame", () => {
       "",
     );
     expect(declarationsOf(imported.layers, "drag")).toEqual({ color: "red" });
-    // The guard against external resources still holds inside a fill stack.
     expect(() =>
       editDesignFrame(base, {
         frameId: "home",
@@ -606,11 +592,8 @@ describe("styled text ranges", () => {
     expect(designTextRuns(nodesOf(agent.frame), pitch.id)).toEqual([
       { text: "Ship today", style: "" },
     ]);
-    // Clients replay the applied edits to exactly the stored layers.
     expect(applyDesignLayerEdits(frame.layers, agent.applied!)).toEqual(agent.frame.layers);
-    // The editor's strict path accepts it too, without a report.
     expect(editDesignFrame(frame, input).dropped).toEqual([]);
-    // An empty text block gets a text layer; an element holding other layers is refused.
     const empty = editDesignFrame(agent.frame, {
       frameId: "home",
       mutationId: "empty",
@@ -732,13 +715,11 @@ describe("inline SVG subset", () => {
       gradientTransform: "rotate(45)",
       spreadMethod: "pad",
     });
-    // Whitespace between shapes is not kept; the title's text is.
     expect(
       layers.nodes
         .filter((node) => node.type === "text")
         .map((node) => node.type === "text" && node.text),
     ).toEqual(["Search", " Find"]);
-    // The model round-trips through the HTML parser unchanged (the nesting check).
     const reparsed = strict(stored(layers));
     expect(stored(reparsed)).toBe(stored(layers));
     expect(stored(layers)).toContain("fill=\"url('#r')\"");
@@ -797,7 +778,6 @@ describe("inline SVG subset", () => {
       ],
     ];
     for (const [html, reason] of refused) expect(() => strict(html), html).toThrow(reason);
-    // The HTML parser ends the SVG at an <embed>; as HTML it is dropped like any unknown tag.
     expect(stored(strict('<svg><embed src="https://evil.example/x.swf"/></svg>'))).toBe(
       "<svg></svg>",
     );
@@ -838,7 +818,6 @@ describe("inline SVG subset", () => {
       "focusable",
     ])
       expect(html, forbidden).not.toContain(forbidden);
-    // The same-SVG references stay, xlink:href as plain href; the entity is never expanded.
     expect(html).toContain('<linearGradient id="g" href="#h">');
     expect(html).toContain('stroke="url(#g)"');
     expect(html).toContain("<title>&amp;ext;</title>");
@@ -900,7 +879,6 @@ describe("inline SVG subset", () => {
         { frameId: "home", mutationId: `m-${Math.random()}`, operations },
         { agent: agentEdit },
       );
-    // SVG elements never outside an svg layer; HTML never inside one; text only in title/desc.
     for (const [operation, reason] of [
       [
         {
@@ -958,7 +936,6 @@ describe("inline SVG subset", () => {
         expect(() =>
           edit([operation as DesignLayersEditInput["operations"][number]], agentEdit),
         ).toThrow(reason);
-    // Removing an SVG attribute is always allowed; valid values are set as written.
     const recolored = edit([
       {
         type: "set_attributes",
@@ -974,7 +951,6 @@ describe("inline SVG subset", () => {
     expect(serializeDesignLayers(recolored.layers, false)).toBe(
       '<div><svg viewBox="0 0 8 8"><g><path d="M0 0h4v4z" fill="currentColor" stroke-width="1.5"></path></g></svg></div>',
     );
-    // Inserting into an SVG parses the HTML as SVG, as a browser does there.
     const inserted = edit(
       [
         {
@@ -988,7 +964,6 @@ describe("inline SVG subset", () => {
     expect(serializeDesignLayers(inserted.frame.layers, false)).toContain(
       '<circle cx="2" cy="2" r="1"></circle><linearGradient id="q"></linearGradient>',
     );
-    // A duplicate is a whole SVG with its own layer IDs (scoped apart when rendered).
     const duplicated = edit([{ type: "duplicate", nodeId: find("svg").id }]);
     expect(
       duplicated.frame.layers.nodes.filter(
@@ -1007,7 +982,6 @@ describe("inline SVG subset", () => {
       `<svg>${'<rect width="1" height="1"/>'.repeat(DESIGN_CANVAS_MAX_SVG_LAYERS - 1)}</svg>`,
     );
     expect(fits.nodes).toHaveLength(DESIGN_CANVAS_MAX_SVG_LAYERS);
-    // The cap is enforced on stored trees too, whatever wrote them.
     const tree = {
       roots: ["root"],
       nodes: [
@@ -1059,9 +1033,7 @@ describe("HTML import: rewritten tags, removed tags, reports and whitespace", ()
   let next = 0;
   const ids = () => `h${next++}`;
   const stored = (layers: DesignLayerTree) => serializeDesignLayers(layers, false);
-  /** The editor's import: no notes, the strict SVG rule. */
   const editor = (html: string) => importDesignLayers(html, ids);
-  /** The agent's import: every change noted, as `dropped` receives it. */
   const agent = (html: string, options: { parentTag?: string | undefined } = {}) => {
     const notes: string[] = [];
     const sourceTags = new Map<string, string>();
@@ -1089,7 +1061,6 @@ describe("HTML import: rewritten tags, removed tags, reports and whitespace", ()
     const expected =
       '<div data-k="f"><div><div>Plan</div><p>Pay <span>today</span> or press <span>⌘K</span></p></div></div>' +
       "<ul><li>One</li></ul><div><p>Hi</p></div><pre>&lt;b&gt;raw&lt;/b&gt;</pre>";
-    // The same tree for the editor and for agents; nothing of the text is lost.
     expect(stored(editor(html))).toBe(expected);
     const { layers, notes, sourceTags } = agent(html);
     expect(stored(layers)).toBe(expected);
@@ -1107,7 +1078,6 @@ describe("HTML import: rewritten tags, removed tags, reports and whitespace", ()
       "Replaced tags the canvas has no layer for, keeping their content: <form> as <div>, <fieldset> as <div>, <legend> as <div>, <time> as <span>, <kbd> as <span>, <menu> as <ul>, <my-card> as <div>, <xmp> as <pre>",
       "Dropped attributes canvas layers do not keep: datetime on <time>",
     ]);
-    // The tag each layer was written with, for the stylesheet.
     expect([...sourceTags.values()]).toEqual([
       "form",
       "fieldset",
@@ -1118,7 +1088,6 @@ describe("HTML import: rewritten tags, removed tags, reports and whitespace", ()
       "my-card",
       "xmp",
     ]);
-    // Every rewrite survives the parser's nesting rules, so the stored tree reparses as itself.
     expect(stored(editor(stored(layers)))).toBe(expected);
     validateDesignLayers(layers);
   });
@@ -1130,7 +1099,6 @@ describe("HTML import: rewritten tags, removed tags, reports and whitespace", ()
     const table = agent("<table><form><tr><td>1</td></tr></form></table>");
     expect(stored(table.layers)).toBe("<table><tbody><tr><td>1</td></tr></tbody></table>");
     expect(table.notes[0]).toContain("<form> by its content (inside <table>)");
-    // Both land through the edit path, whose nesting check would refuse a div inside a p.
     const base = putDesignFrame([], putInput({ html: "<p>Start</p>" })).frame;
     const paragraph = base.layers.roots[0]!;
     for (const agentEdit of [false, true])
@@ -1142,9 +1110,7 @@ describe("HTML import: rewritten tags, removed tags, reports and whitespace", ()
             html: " <my-note>aside</my-note> <b>bold</b>",
           }).frame.layers,
         ),
-        // Spaces beside a block collapse in the browser, so they are not stored.
       ).toBe('<p>Start<span style="display:block">aside</span><b>bold</b></p>');
-    // Inserted after existing text, a leading space is a space between words.
     expect(
       stored(
         edit(base, true, { type: "insert_html", parentId: paragraph, html: " <b>now</b>" }).frame
@@ -1206,7 +1172,6 @@ describe("HTML import: rewritten tags, removed tags, reports and whitespace", ()
       "Dropped layer IDs written in the HTML (Synara gives new layers new IDs): data-synara-layer-id on <img>",
       `Dropped attributes canvas layers do not keep: target on <a>, ${Array.from({ length: 9 }, (_, index) => `x-${index} on <div>`).join(", ")}, and 3 more`,
     ]);
-    // Agent edits: the same lines under dropped, once per batch; editor edits: none, as before.
     const base = putDesignFrame([], putInput({ html: "" })).frame;
     const insert = { type: "insert_html" as const, parentId: null, html: '<a href="#top">Top</a>' };
     const agentEdit = edit(base, true, insert, insert);
@@ -1215,7 +1180,6 @@ describe("HTML import: rewritten tags, removed tags, reports and whitespace", ()
     ]);
     expect(agentEdit.frame.lastLayerEdit?.dropped).toEqual(agentEdit.dropped);
     expect(edit(base, false, insert).dropped).toEqual([]);
-    // Frame puts are agent writes.
     expect(putDesignFrame([], putInput({ html: '<a href="#top">Top</a>' })).dropped).toContain(
       "Dropped link targets (links never navigate on the canvas): href on <a>",
     );
@@ -1247,7 +1211,6 @@ describe("HTML import: rewritten tags, removed tags, reports and whitespace", ()
       }),
     );
     const nodes = new Map(frame.layers.nodes.map((node) => [node.id, node]));
-    /** The span that holds this text: stored without attributes but its style, as a range. */
     const span = (text: string) =>
       frame.layers.nodes.find(
         (node): node is Element =>
@@ -1259,35 +1222,28 @@ describe("HTML import: rewritten tags, removed tags, reports and whitespace", ()
       )!;
     expect(span("⌘K")).toMatchObject({
       tag: "span",
-      // The design's rule for kbd wins over kbd's own monospace look.
       attributes: { style: "font-family:'JetBrains Mono',monospace" },
     });
     expect(span("$12").attributes).toEqual({
       style: "text-decoration-line:line-through;color:#888",
     });
     expect(span("today").attributes).toEqual({ style: "color:#c00" });
-    // Spans with typography only: one rich text block the user edits in place.
     expect(designTextBlockKind(nodes, elementOf(frame.layers, "p").id)).toBe("rich");
   });
 
   it("stores whitespace only where it shows", () => {
     const cases: Array<[html: string, stored: string, parentTag?: string]> = [
-      // Indentation between blocks is not a layer.
       [
         "<section>\n  <h2>Title</h2>\n  <p>Body</p>\n</section>",
         "<section><h2>Title</h2><p>Body</p></section>",
       ],
-      // Between two inline elements it is a space; at a block's edges it is not.
       ["<p>\n  <b>Bold</b>\n  <i>it</i>\n</p>", "<p><b>Bold</b>\n  <i>it</i></p>"],
-      // Inside inline text it is kept as written.
       ["<p>a<span> </span>b</p>", "<p>a<span> </span>b</p>"],
-      // pre and preserved white space keep every character.
       ["<pre>\n  <code>x</code>\n</pre>", "<pre>  <code>x</code>\n</pre>"],
       [
         '<div style="white-space:pre-wrap">\n  <span>a</span>\n</div>',
         '<div style="white-space:pre-wrap">\n  <span>a</span>\n</div>',
       ],
-      // Flex, grid, table and select children never show it.
       [
         '<div style="display:flex">\n <span>a</span>\n <span>b</span>\n</div>',
         '<div style="display:flex"><span>a</span><span>b</span></div>',
@@ -1297,14 +1253,11 @@ describe("HTML import: rewritten tags, removed tags, reports and whitespace", ()
         "<table><tbody><tr><td>1</td></tr></tbody></table>",
       ],
       ["<select>\n <option>A</option>\n</select>", "<select><option>A</option></select>"],
-      // A button lays out its own line: the space between icon and label stays, its edges go.
       [
         '<button>\n  <svg viewBox="0 0 4 4"></svg>\n  <span>Go</span>\n</button>',
         '<button><svg viewBox="0 0 4 4"></svg>\n  <span>Go</span></button>',
       ],
-      // A no-break space is content.
       ["<div> </div>", "<div> </div>"],
-      // Inserted into a pre, or into inline text, whitespace stays; into a block, it is nothing.
       ["  ", "  ", "pre"],
       [" ", " ", "span"],
       ["\n  <p>x</p>\n", "<p>x</p>", "div"],
@@ -1313,7 +1266,6 @@ describe("HTML import: rewritten tags, removed tags, reports and whitespace", ()
       expect(stored(agent(html, { parentTag }).layers), JSON.stringify(html)).toBe(expected);
       expect(stored(importDesignLayers(html, ids, parentTag)), JSON.stringify(html)).toBe(expected);
     }
-    // The edit path knows the parent's style: a flex row takes no whitespace between items.
     const base = putDesignFrame(
       [],
       putInput({ html: '<div style="display:flex;gap:8px"></div><pre></pre>' }),
@@ -1325,7 +1277,6 @@ describe("HTML import: rewritten tags, removed tags, reports and whitespace", ()
       { type: "insert_html", parentId: row, html: "\n  <span>a</span>\n  <span>b</span>\n" },
       { type: "insert_html", parentId: pre, html: "\n  indented" },
     );
-    // (The serializer doubles a pre's leading newline, which the parser strips.)
     expect(stored(applied.frame.layers)).toBe(
       '<div style="display:flex;gap:8px"><span>a</span><span>b</span></div><pre>\n\n  indented</pre>',
     );
@@ -1338,10 +1289,8 @@ describe("HTML import: rewritten tags, removed tags, reports and whitespace", ()
       "Layer nesting exceeds 64 levels.",
     );
     expect(() => agent("<kbd>x</kbd>".repeat(1_501))).toThrow("3,000-layer limit");
-    // Indentation no longer counts: 1,400 indented blocks are 2,800 layers, not 4,200.
     const indented = agent("<div>x</div>\n  ".repeat(1_400)).layers;
     expect(indented.nodes).toHaveLength(2_800);
-    // Removed content is never parsed into layers, however large.
     expect(agent(`<template>${"<p>x</p>".repeat(5_000)}</template>`).layers.nodes).toEqual([]);
   });
 });

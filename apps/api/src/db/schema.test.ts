@@ -13,7 +13,6 @@ const url = process.env.TEST_DATABASE_URL;
 
 function hostRow(overrides: Partial<typeof hosts.$inferInsert> = {}) {
   return {
-    // WorkOS ids are opaque strings with no local row behind them.
     ownerOrgId: `org_${crypto.randomUUID()}`,
     ownerUserId: `user_${crypto.randomUUID()}`,
     environmentId: "env-1",
@@ -36,8 +35,6 @@ describe.skipIf(!url)("schema", () => {
     await client.connect();
     try {
       await client.query("BEGIN");
-      // A temporary schema cannot exercise a schema-qualified index change.
-      // Use the fixture database with a transaction and restore it on exit.
       const migration = await readFile(
         new URL("../../drizzle/0030_usage_bucket_index.sql", import.meta.url),
         "utf8",
@@ -87,8 +84,6 @@ describe.skipIf(!url)("schema", () => {
       );
       expect(flags.rows).toEqual(tables.map((name) => ({ name, enabled: true })));
 
-      // Mimic an exposed Data API role even when it has ordinary table grants.
-      // All setup is transactional: rollback removes roles, grants and data.
       await client.query(`CREATE ROLE "${reader}" NOLOGIN NOSUPERUSER NOBYPASSRLS`);
       await client.query(`CREATE ROLE "${owner}" NOLOGIN NOSUPERUSER NOBYPASSRLS`);
       await client.query(`GRANT USAGE, CREATE ON SCHEMA public TO "${owner}"`);
@@ -192,9 +187,6 @@ describe.skipIf(!url)("schema", () => {
     }
   });
 
-  // The key that changed in 0002. Two organizations describing the same
-  // machine is the ordinary case once a machine can be linked from more than
-  // one workspace, and the old (user, environment) index did not allow it.
   it("lets two organizations register the same environment id", async () => {
     const { db, pool } = createDb(url!);
     try {
@@ -271,8 +263,7 @@ describe.skipIf(!url)("schema", () => {
     let target: pg.Client | undefined;
     try {
       await admin.query(`CREATE DATABASE "${databaseName}"`);
-      // One connection owns this migration fixture; end() awaits its socket
-      // before DROP, unlike a pool whose idle removals can still be closing.
+      // Single client: end() awaits its socket before DROP, unlike a pool whose idle removals may still be closing.
       target = new pg.Client({ connectionString: targetUrl.toString() });
       await target.connect();
       const migrations = fileURLToPath(new URL("../../drizzle/", import.meta.url));

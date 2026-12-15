@@ -45,7 +45,6 @@ export interface HostMintServiceOptions extends HostGrantVerifierOptions {
   readonly identity: HostIdentity;
   readonly keyGeneration: number;
   readonly authorizeDevice: (userId: string, deviceJkt: string) => Promise<number>;
-  /** Shared with pairing so one grant jti cannot be spent twice across both paths. */
   readonly grants?: HostGrantVerifier;
 }
 
@@ -57,7 +56,6 @@ export interface MintedSessionCredential {
   readonly expiresAtSeconds: number;
 }
 
-/** Account verification can lapse without invalidating a paired device's trust. */
 export class HostAuthorizationUnavailableError extends Error {
   constructor() {
     super("Remote authorization unavailable; retry after account verification");

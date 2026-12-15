@@ -48,7 +48,6 @@ function makeContext(provider: ProviderKind = "claudeAgent", threadId = THREAD):
 async function setup(
   backend = new FakeComputerBackend(),
   authorizeAction?: AgentGatewayComputerToolsOptions["authorizeAction"],
-  /** Defaults to the user having asked to see the screen; the gate's own tests override it. */
   resolveForegroundAuthorization: AgentGatewayComputerToolsOptions["resolveForegroundAuthorization"] = async () => ({
     userRequestedVisibleUse: true,
   }),
@@ -73,7 +72,6 @@ async function setup(
   return { backend, manager, tools, byName, call };
 }
 
-/** A backend that never implemented the visibility lifecycle methods. */
 function withoutVisibility(backend: FakeComputerBackend): FakeComputerBackend {
   return new Proxy(backend, {
     get: (target, property, receiver) =>
@@ -109,15 +107,10 @@ describe("computer_set_window_minimized", () => {
     expect(payload.action).toBe("computer_set_window_minimized");
     expect(payload.windowId).toBe("fake-calculator");
     expect(payload.delivery).toMatchObject({ verified: "confirmed", effect: "verified" });
-    // Off screen but still listed — the semantic tools keep it addressable.
     const window = (await backend.listWindows()).find(
       (candidate) => candidate.id === "fake-calculator",
     );
     expect(window).toMatchObject({ minimized: true, visible: false });
-    // Nothing activated and nothing was aimed: the window-level visibility
-    // write never reaches the raise/focus actuators. (`focused` on the fake is
-    // the agent's input aim, which the lease claim itself clears — it is not
-    // frontmost state.)
     expect(
       (await backend.listWindows()).find((candidate) => candidate.id === "fake-terminal"),
     ).toMatchObject({ visible: true });
@@ -219,7 +212,6 @@ describe("computer_set_app_visibility", () => {
     };
     expect(payload.action).toBe("computer_set_app_visibility");
     expect(payload.delivery).toMatchObject({ verified: "confirmed", effect: "verified" });
-    // Every window of that pid leaves the screen; the other app's stays.
     const windows = await backend.listWindows();
     expect(windows.find((window) => window.id === "fake-calculator")).toMatchObject({
       visible: false,
@@ -268,9 +260,6 @@ describe("computer_set_app_visibility", () => {
     const approval = vi.fn(async () => true);
     const backend = new FakeComputerBackend();
     const { call } = await setup(backend, approval);
-    // A pid nothing resolves to still admits under the stable pid key — the
-    // boundary is never skipped for want of a name — then the backend's own
-    // "no such app" refusal is what surfaces.
     const result = await call("computer_set_app_visibility", { pid: 9_999, hidden: true });
     expect(result.isError).toBe(true);
     expect(resultText(result)).toContain("No running application has pid 9999");
@@ -308,13 +297,10 @@ describe("computer_launch_app hidden", () => {
       wait_for_window: false,
     });
     expect(result.isError).not.toBe(true);
-    // The option arrives as the third argument only when asked for.
     expect(backend.callsFor("launchApp").at(-1)?.args).toEqual(["TextEdit", [], { hidden: true }]);
     const windows = await backend.listWindows();
     const launched = windows.find((window) => window.appName === "TextEdit");
     expect(launched).toMatchObject({ focused: false, visible: false });
-    // The other windows' flags are untouched: a hidden launch takes no focus
-    // and renders nothing over them.
     expect(windows.find((window) => window.id === "fake-terminal")).toMatchObject({
       visible: true,
     });

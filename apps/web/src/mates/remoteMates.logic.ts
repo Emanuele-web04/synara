@@ -18,7 +18,6 @@ import type { WorkspaceSession } from "~/lib/hosts/workspaceSessions";
 import { matesPageSearch } from "./matesNotifications.logic";
 import { mateNeedsYou, orderedMates } from "./matesState.logic";
 
-/** Which remote mate the page shows: `/remote?environment=…&path=/mates?mate=…`. */
 export function remoteSelection(
   pathname: string,
   searchStr: string,
@@ -165,7 +164,6 @@ export function openRemoteMate(entry: {
   openWorkspacePath(entry.session, remoteMatePath(entry.mate));
 }
 
-/** Opens a listed mate: this computer's on its Mates page, another's on that computer. */
 export function openSidebarMate(
   entry: SidebarMateEntry,
   openHere: (mate: Pick<Mate, "id" | "kind">) => void,

@@ -14,7 +14,6 @@ function feedbackRequest(body: BodyInit | null, headers?: HeadersInit) {
   const requestHeaders = new Headers(headers);
   requestHeaders.set("content-type", "application/json");
   requestHeaders.set("x-synara-feedback", "1");
-  // Node requires duplex for a ReadableStream request body.
   const init = { method: "POST", headers: requestHeaders, body, duplex: "half" as const };
   return new Request("https://feedback.example.test/api/feedback", init);
 }

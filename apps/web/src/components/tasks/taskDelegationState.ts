@@ -4,8 +4,6 @@ import { create } from "zustand";
 import { isTaskLinkSettling, type TaskStatusKind } from "./tasks.logic";
 
 type DelegationState = { kind: "pending" } | { kind: "uncertain"; threadId: ThreadId };
-// Local RPC ownership must outlive a card closing. Nothing here is persisted: other
-// windows and reloads use the durable link's existing settle window instead.
 const useDelegations = create<Record<string, DelegationState>>(() => ({}));
 
 export function beginTaskDelegation(id: TodoId): boolean {

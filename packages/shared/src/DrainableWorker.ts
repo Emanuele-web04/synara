@@ -1,12 +1,3 @@
-/**
- * DrainableWorker - Bounded FIFO and keyed work admission with staged shutdown.
- *
- * The capacity covers both the item currently being processed and queued items.
- * `enqueue` applies backpressure, while `tryEnqueue` rejects overload immediately.
- * Scope closure quiesces admission, drains accepted work, and only then stops the queue.
- *
- * @module DrainableWorker
- */
 import { Cause, Data, Deferred, Effect, Exit, Fiber, Queue, Ref, Scope } from "effect";
 
 export const DEFAULT_DRAINABLE_WORKER_CAPACITY = 256;
@@ -22,7 +13,6 @@ export class DrainableWorkerAdmissionError extends Data.TaggedError(
 }> {}
 
 export interface DrainableWorkerOptions {
-  /** Maximum number of active plus queued items. */
   readonly capacity?: number;
 }
 
@@ -33,32 +23,19 @@ export interface DrainableWorkerStatus {
 }
 
 export interface DrainableWorker<A> {
-  /**
-   * Admit work, waiting for bounded capacity when the worker is full.
-   * Returns false when shutdown has already quiesced admission.
-   */
   readonly enqueue: (item: A) => Effect.Effect<boolean>;
 
-  /** Admit work immediately or fail with an explicit overload/lifecycle reason. */
   readonly tryEnqueue: (item: A) => Effect.Effect<void, DrainableWorkerAdmissionError>;
 
-  /** Stop accepting new work without interrupting already accepted items. */
   readonly quiesce: Effect.Effect<void>;
 
-  /** Resolve when the current accepted-work generation is settled. */
   readonly drain: Effect.Effect<void>;
 
-  /** Quiesce, drain accepted work, then stop the underlying worker queue. */
   readonly stop: Effect.Effect<void>;
 
-  /** Current lifecycle and admission counters. */
   readonly status: Effect.Effect<DrainableWorkerStatus>;
 }
 
-/**
- * Run producer subscriptions in a child scope owned by the worker lifecycle.
- * Closing the caller scope first stops producers, then drains and stops the worker.
- */
 export const startDrainableWorkerProducers = <A, E, R>(
   worker: DrainableWorker<A>,
   producers: Effect.Effect<void, E, Scope.Scope | R>,
@@ -74,9 +51,7 @@ export const startDrainableWorkerProducers = <A, E, R>(
 export interface KeyedDrainableWorkerOptions<A> extends DrainableWorkerOptions {
   readonly key: (item: A) => string;
   readonly concurrency: number;
-  /** Lower values run first; only ready heads participate in priority. */
   readonly priority?: (item: A) => number;
-  /** Continue a successful bounded quantum with its existing admission reservation. */
   readonly shouldContinue?: (item: A) => boolean;
 }
 
@@ -92,8 +67,6 @@ type AdmissionReservation =
   | { readonly _tag: "wait"; readonly signal: Deferred.Deferred<void> }
   | { readonly _tag: "rejected"; readonly phase: DrainableWorkerPhase };
 
-// Compute the scheduling key and priority once, before reserving a slot.
-// Only run the returned offer after admission, with interruption masked.
 function makeWorker<A, R>(
   capacity: number = DEFAULT_DRAINABLE_WORKER_CAPACITY,
   start: (
@@ -276,8 +249,7 @@ function makeWorker<A, R>(
       ),
     );
 
-    // Registered after the worker fiber so scope finalization drains before
-    // forkScoped interrupts the consumer.
+    // Registered after the worker fiber so scope finalization drains before forkScoped interrupts the consumer.
     yield* Effect.addFinalizer(() => stop);
 
     return {
@@ -339,11 +311,7 @@ export const makeKeyedDrainableWorker = <A, E, R>(
       type Lane = { readonly entries: Entry[]; active: boolean };
       const lanes = new Map<string, Lane>();
       let admissionOrder = 0;
-      // Only ready heads compete for a consumer. A busy key's followers never
-      // occupy a concurrency permit while waiting for their predecessor.
-      // Pulses have no item identity. Coalesce them to at most one per consumer:
-      // one token per item would accumulate forever while full producers refill
-      // every completed slot before consumers empty the notification queue.
+      // Coalesce wake pulses to one per consumer: one token per item would accumulate forever while full producers refill slots.
       const wake = yield* Queue.sliding<void>(options.concurrency);
       const takeReady = Effect.sync(() => {
         let selected: { key: string; lane: Lane; entry: Entry } | undefined;
@@ -387,9 +355,7 @@ export const makeKeyedDrainableWorker = <A, E, R>(
               : Effect.suspend(() => {
                   let continuation: { readonly priority: number } | undefined;
                   return Effect.gen(function* () {
-                    // Process and continuation callbacks share the isolated child:
-                    // self-interruption or a throwing predicate cannot kill the
-                    // persistent consumer or leak its admission reservation.
+                    // Callbacks run in the isolated child so self-interruption or a throwing predicate cannot kill the consumer or leak its reservation.
                     const itemFiber = yield* Effect.forkChild(
                       Effect.suspend(() => process(selected.entry.item)).pipe(
                         Effect.andThen(
@@ -414,8 +380,6 @@ export const makeKeyedDrainableWorker = <A, E, R>(
                       Effect.sync(() => {
                         selected.lane.active = false;
                         if (continuation !== undefined) {
-                          // Keep logical FIFO within this key, but reconsider it
-                          // after older ready peers without reserving another slot.
                           selected.lane.entries.unshift({
                             item: selected.entry.item,
                             priority: continuation.priority,

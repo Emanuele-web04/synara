@@ -20,7 +20,6 @@ export type FeedbackCategory = typeof FeedbackCategory.Type;
 export const FEEDBACK_LOG_LIMIT = 40;
 export const FeedbackLogEntry = Schema.Struct({
   second: NonNegativeInt,
-  // Only the fixed error class and first numeric location from sanitizeDiagnosticError.
   location: Schema.optional(
     Schema.String.check(
       Schema.isPattern(

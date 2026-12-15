@@ -1,4 +1,3 @@
-// Owns the encrypted browser-partition checkpoint and its clean-quit marker.
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { constants, openSync, closeSync, fsyncSync, unlinkSync, writeFileSync } from "node:fs";
 import { access, mkdir, open, rename, unlink, writeFile } from "node:fs/promises";
@@ -60,7 +59,6 @@ export function sessionCookieParameters(cookie: Cookie): Record<string, unknown>
     )
       return null;
   }
-  // URL-only preserves host-only cookies; domain cookies retain their leading dot.
   return {
     name: cookie.name,
     value: cookie.value,
@@ -77,7 +75,6 @@ export function sessionCookieParameters(cookie: Cookie): Record<string, unknown>
   };
 }
 
-/** No snapshot from an unclean run is replayed, including an interrupted logout. */
 export class BrowserSessionRestore {
   private keyProtection: VaultKeyProtection | undefined;
   private disposed = false;
@@ -146,8 +143,7 @@ export class BrowserSessionRestore {
     }
   }
 
-  // Startup invalidation runs on libuv's threadpool so APFS fsync does not block
-  // Electron's main thread while the initial window and backend start.
+  // Startup invalidation runs on the libuv threadpool so APFS fsync does not block Electron's main thread.
   private async invalidateAsync(): Promise<void> {
     const handle = await open(
       this.dirtyPath,
@@ -175,7 +171,6 @@ export class BrowserSessionRestore {
       this.revision++;
       if (this.clean) this.invalidate();
     });
-    // Defer OS key creation until there are session cookies to protect.
     if (!hasSnapshot) {
       this.available = true;
       return;
@@ -299,8 +294,6 @@ export class BrowserSessionRestore {
       if (!this.available) return;
       this.available = false;
       if (!this.keyProtection && this.revision === 0) return;
-      // Direct sign-ins can be the first use of secure storage. A desktop without an
-      // OS key store still has Chromium's normal cookie lifetime.
       if (!this.keyProtection && !(await this.store.available())) return;
       if (this.disposed) return;
       const revision = this.revision;
@@ -311,8 +304,7 @@ export class BrowserSessionRestore {
       this.syncDirectory();
       this.clean = true;
     } finally {
-      // A service worker can still sign out between the checkpoint and Electron quit.
-      // Keep the change listener alive until will-quit to invalidate that checkpoint.
+      // A service worker can still sign out between the checkpoint and quit; keep the listener until will-quit.
       if (this.clean) this.keyProtection?.dispose();
       else this.dispose();
     }

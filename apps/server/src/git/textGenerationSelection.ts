@@ -89,10 +89,6 @@ export function buildGitTextGenerationCallInput(input: {
   };
 }
 
-/**
- * The text model the user picked in Settings (`textGenerationModelSelection`) with its launch
- * options, or null when its provider is turned off or cannot generate text.
- */
 export function resolveSettingsTextGenerationInput(
   settings: ServerSettings,
 ): TextGenerationProviderInput | null {

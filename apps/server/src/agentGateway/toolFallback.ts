@@ -1,20 +1,4 @@
-/**
- * Find-and-call fallback for MCP clients that declare only part of the catalog.
- *
- * The Antigravity CLI sorts every attached MCP tool by size and declares the
- * smallest ones until a per-session budget is spent; the rest are reachable
- * only through its own `call_mcp_tool`, which models without deferred tool
- * loading never get. Large Synara schemas such as `synara_create_threads`
- * therefore never reach the model, however few connectors are attached.
- *
- * Two deliberately tiny tools close that gap: `synara_find_tools` returns the
- * schemas the client dropped, and `synara_call_tool` dispatches any catalog
- * tool by exact name through the ordinary `tools/call` path, so capability,
- * active-turn, availability, approval and audit rules apply unchanged.
- * Their definitions must stay small so they always sort into the budget.
- *
- * @module agentGateway/toolFallback
- */
+/** The Antigravity CLI declares only the smallest MCP tools until a per-session size budget is spent. */
 import type { ProviderKind } from "@synara/contracts";
 
 import type { McpToolDefinition } from "./protocol.ts";
@@ -22,7 +6,6 @@ import type { McpToolDefinition } from "./protocol.ts";
 export const FIND_TOOLS_TOOL_NAME = "synara_find_tools";
 export const CALL_TOOL_TOOL_NAME = "synara_call_tool";
 
-/** Providers verified to drop large MCP tools from what the model sees. */
 const TOOL_BUDGET_PROVIDERS: ReadonlySet<ProviderKind> = new Set<ProviderKind>(["antigravity"]);
 
 export const FIND_TOOLS_MAX_MATCHES = 5;
@@ -60,11 +43,6 @@ export const TOOL_FALLBACK_DEFINITIONS: ReadonlyArray<McpToolDefinition> = [
   },
 ];
 
-/**
- * Picks catalog tools for a query: an exact name wins alone; otherwise every
- * query word must appear in the tool's name or description, ranked by how
- * many words hit the name.
- */
 export function matchToolsForQuery<T extends McpToolDefinition>(
   definitions: ReadonlyArray<T>,
   query: string,

@@ -1,6 +1,3 @@
-// Pure helpers for the GitHub inbox: row building from repository snapshots, viewer involvement,
-// failure backoff, and error summaries. No Effect services here so each rule is unit-testable.
-
 import type {
   GitHubInboxItem,
   GitHubInboxState,
@@ -23,25 +20,17 @@ import {
   projectPullRequestIdentityKey,
 } from "../pullRequests.logic";
 
-/** A repository snapshot is served without asking GitHub for this long. Just under the 5 minute
- * client poll, so each poll refreshes while focus refetches and the sidebar badge share it. */
+/** Just under the 5 minute client poll, so each poll refreshes while focus refetches share the snapshot */
 export const GITHUB_INBOX_SNAPSHOT_TTL_MS = 4 * 60_000;
-/** A snapshot kept alive by 304 probes is still refetched in full after this long, because some
- * list fields (mergeability after a direct push to the base branch) change without GitHub
- * touching any item's `updated_at`. */
+/** A snapshot kept alive by 304 probes is refetched in full after this long: some fields change without touching any updated_at. */
 export const GITHUB_INBOX_MAX_PROBE_EXTENSION_MS = 30 * 60_000;
-/** Stop refetching while fewer GraphQL points than this remain, until the budget resets. */
 export const GITHUB_INBOX_RATE_LIMIT_FLOOR = 200;
-/** Pause after a rate-limit error when GitHub gave no usable reset time (secondary limits). */
 export const GITHUB_INBOX_RATE_LIMIT_FALLBACK_PAUSE_MS = 60_000;
-/** A manual refresh this soon after a full read reuses that read instead of repeating it. */
 export const GITHUB_INBOX_FORCE_REFRESH_COOLDOWN_MS = 10_000;
-/** Pull request and issue detail are cached this long on the server; mutations drop them. */
 export const GITHUB_ITEM_DETAIL_CACHE_TTL_MS = 60_000;
 export const GITHUB_INBOX_FAILURE_BACKOFF_BASE_MS = 30_000;
 export const GITHUB_INBOX_FAILURE_BACKOFF_MAX_MS = 10 * 60_000;
 
-/** 30s after the first failure, doubling per consecutive failure, capped at 10 minutes. */
 export function githubInboxFailureBackoffMs(consecutiveFailures: number): number {
   const exponent = Math.max(0, Math.floor(consecutiveFailures) - 1);
   return Math.min(
@@ -50,7 +39,6 @@ export function githubInboxFailureBackoffMs(consecutiveFailures: number): number
   );
 }
 
-/** The inbox has two lists: open, and closed (which holds merged pull requests too). */
 export function githubInboxRemoteItemState(item: GitHubInboxRemoteItem): GitHubInboxState {
   return item.item.state === "open" ? "open" : "closed";
 }
@@ -64,7 +52,6 @@ export function githubViewerInvolvement(input: {
   author: PullRequestActor | null;
   assignees: ReadonlyArray<PullRequestActor>;
   viewer: string;
-  /** Matched GitHub's `involves:@me` search. */
   matchedInvolvesSearch: boolean;
 }): GitHubViewerInvolvement {
   const authored = sameLogin(input.author, input.viewer);
@@ -119,7 +106,6 @@ function isPinnedFor(context: GitHubInboxRowContext, projectId: string, number: 
   );
 }
 
-/** One row per remote item, carrying every local project that owns the repository. */
 export function buildGitHubInboxItem(
   context: GitHubInboxRowContext,
   remote: GitHubInboxRemoteItem,
@@ -174,8 +160,6 @@ export function buildGitHubInboxItem(
   return { kind: "issue", ...entry! };
 }
 
-/** Server cache key for one pull request or issue; a `${repository}\u0000` prefix matches the
- * whole repository. */
 export function githubItemCacheKey(repository: string, number: number): string {
   return `${repository.trim().toLowerCase()}\u0000${number}`;
 }
@@ -188,10 +172,6 @@ export function githubInboxItemIdentityKey(item: {
   return `${item.repository.trim().toLowerCase()}#${item.number}`;
 }
 
-/**
- * Short, user-facing reason for a failed repository read. The raw error text starts with the full
- * `gh` command line (including the GraphQL document), which is noise in the UI.
- */
 export function summarizeGitHubInboxError(error: GitHubCliError): string {
   if (error.reason === "rate-limited") return "GitHub rate limit reached.";
   if (error.reason === "not-authenticated" || error.reason === "not-installed") {

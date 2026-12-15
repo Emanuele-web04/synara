@@ -6,8 +6,6 @@ import { render } from "vitest-browser-react";
 import { ProviderInstancePicker } from "./ProviderInstancePicker";
 import type { ProviderModelPickerInstance } from "./ProviderModelPicker";
 
-// Accounts are picked in the model picker. This menu only appears when the composer's
-// account no longer exists, so every case starts from a selection that is gone.
 const REMOVED_ACCOUNT_ID = "codex_removed";
 
 const INSTANCES: ReadonlyArray<ProviderModelPickerInstance> = [

@@ -18,19 +18,6 @@ private func escapeEventTapCallback(
     return Unmanaged.passUnretained(event)
 }
 
-/// The physical Escape kill switch for computer use.
-///
-/// A dedicated session event tap in `.listenOnly` mode observes physical input.
-/// It reports unmodified Escape globally and other input with target metadata.
-/// The tap never consumes or rewrites the event — the same Escape still reaches
-/// the focused application — and it fires only while the parent has armed the
-/// monitor, i.e. while a driver generation is live and computer input can
-/// actually be in flight.
-///
-/// Every observed event goes through `EscapePhysicalClassifier`, which keeps
-/// the signal honest: chords that belong to the application never stop input,
-/// and a synthetic Escape posted by any process — the computer-use driver's
-/// own included — is an ordinary keystroke that cannot stop the agent.
 final class EscapeKillSwitchMonitor {
     private let emitter: NDJSONEmitter
     private let onEscape: () -> Void
@@ -38,9 +25,6 @@ final class EscapeKillSwitchMonitor {
     private var runLoopSource: CFRunLoopSource?
     private var retryTimer: Timer?
     private var lastInstallErrorCode: String?
-    /// Whether the parent process marked computer control live. Nothing is
-    /// emitted while disarmed — an Escape on a desktop no agent can drive is
-    /// an ordinary key, not a stop request.
     private(set) var armed = false
 
     init(emitter: NDJSONEmitter, onEscape: @escaping () -> Void) {
@@ -55,8 +39,6 @@ final class EscapeKillSwitchMonitor {
         }
     }
 
-    /// Parent-driven arm/disarm. Idle computer use owns no event tap or polling
-    /// timer. The emit gate also rejects a callback racing the disarm.
     func setArmed(_ armed: Bool) {
         guard armed != self.armed else {
             return
@@ -121,16 +103,11 @@ final class EscapeKillSwitchMonitor {
             sourceProcessID: sourceProcessID,
             sourceStateID: sourceStateID,
             sourceTagged: sourceUserData != 0,
-            // Only a category leaves the helper, never a keycode. This range
-            // covers both sides of Command/Shift/Option/Control, Caps Lock and Fn.
             modifierKey: type == .flagsChanged ? (0x36...0x3F).contains(keyCode) : nil,
             capturedAt: appSnapTimestamp()
         )
     }
 
-    /// Keyboard input belongs to the frontmost application; pointer takeover
-    /// belongs to the first visible application window at the click/scroll.
-    /// Ignore overlay layers and omit unknown attribution rather than guessing.
     private func physicalTarget(event: CGEvent, keyboard: Bool) -> (pid: pid_t?, windowID: CGWindowID?) {
         if keyboard {
             return (NSWorkspace.shared.frontmostApplication?.processIdentifier, nil)
@@ -234,9 +211,6 @@ final class EscapeKillSwitchMonitor {
     }
 }
 
-/// Reads the parent's `arm` / `disarm` lines from stdin while the helper runs
-/// in `--escape-monitor` mode. EOF disarms the monitor as a fail-safe; the
-/// ParentProcessMonitor still owns process exit when the parent dies.
 final class EscapeCommandListener {
     private let emitter: NDJSONEmitter
     private let onArmChange: (Bool) -> Void

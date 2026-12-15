@@ -18,11 +18,9 @@ const METADATA_CONCURRENCY = 4;
 
 interface ClaudeProjectImportInput {
   readonly configDir?: string;
-  /** The injected reader must enumerate the same configDir; used by isolated fixtures. */
   readonly listSessions?: (options: {
     readonly limit?: number;
   }) => Promise<ReadonlyArray<SDKSessionInfo>>;
-  /** Read only the newest sessions; a larger store sets `truncated`. */
   readonly limit?: number;
 }
 
@@ -57,7 +55,6 @@ async function sessionFiles(configDir: string): Promise<Map<string, string>> {
     if (!project.isDirectory()) continue;
     const directory = path.join(projectsDir, project.name);
     for (const file of await directoryEntries(directory)) {
-      // Subagents and tool output live below session directories. Never recurse.
       if (!file.isFile() || !SESSION_FILE_NAME.test(file.name)) continue;
       const id = file.name.slice(0, -6);
       const filePath = path.join(directory, file.name);
@@ -116,7 +113,6 @@ async function* readTranscriptEntries(file: string, maxBytes?: number) {
       if (entry) yield entry;
     }
   } catch (error) {
-    // A source can disappear while the user is choosing projects.
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   } finally {
     stream.destroy();
@@ -151,7 +147,6 @@ export async function findClaudeSessionTranscriptPath(input: {
   return files.get(input.sessionId);
 }
 
-/** Read dates from a frozen native copy; the SDK supplies its selected message chain. */
 export async function readClaudeImportMessageDates(input: {
   readonly sessionId: string;
   readonly configDir?: string;
@@ -227,8 +222,6 @@ export async function discoverClaudeProjects(
     input.listSessions ??
     (async (options: { readonly limit?: number }) =>
       (await loadClaudeAgentSdk()).listSessions(options));
-  // The SDK returns the newest sessions first; ask for one more than the budget
-  // to learn whether older sessions were left out.
   const listed = await listSessions(input.limit !== undefined ? { limit: input.limit + 1 } : {});
   const truncated = input.limit !== undefined && listed.length > input.limit;
   const metadata = truncated ? listed.slice(0, input.limit) : listed;
@@ -249,10 +242,6 @@ export async function discoverClaudeProjects(
   return claudeCatalog(sourceHome, sessions, truncated);
 }
 
-/**
- * Finds one session in one account's store without scanning the others. The
- * metadata reader must read the same store (a child process for another account).
- */
 export async function lookupClaudeSession(input: {
   readonly sessionId: string;
   readonly configDir?: string;

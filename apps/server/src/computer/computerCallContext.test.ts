@@ -38,7 +38,6 @@ describe("computer call env flags", () => {
   it("defaults every flag to its shipped state", () => {
     for (const flag of FLAGS) delete process.env[flag];
     expect(cuaTimingLogEnabled()).toBe(false);
-    // Graduated flags ship on; the env var is now only a kill switch.
     expect(cuaConditionalSettleEnabled()).toBe(true);
     expect(cuaCaptureReuseEnabled()).toBe(true);
     expect(cuaActionSettleMsOverride()).toBeUndefined();

@@ -1,12 +1,3 @@
-// FILE: GroupOverview.tsx
-// Purpose: Section bodies for the Group panel — Threads grouped by live state,
-//          Pull requests opened by group threads, and group-scoped Automations.
-//          The panel hoists the derivation (thread rows, PR rows, automation
-//          scoping) so each row's count and its expanded body read the same data.
-// Layer: Group panel UI
-// Why: Claude Code's Projects Overview lists every thread by live state; this is
-//      Synara's version, derived from the same helpers the sidebar uses.
-
 import { canSessionAnswerPendingRequests } from "@synara/shared/groupThreadState";
 import type { AutomationDefinition, ThreadId } from "@synara/contracts";
 import type { MouseEvent as ReactMouseEvent } from "react";
@@ -45,8 +36,6 @@ import { useTranslation } from "~/i18n";
 type ProjectAgent = ReturnType<typeof useProjectAgent>;
 type Automations = ReturnType<typeof useAutomations>;
 
-// The native context menu renders icons from SVG markup; serialize lazily on
-// first menu open so module evaluation stays free during startup.
 let cachedResolveMenuIcon: string | undefined;
 let cachedSplitViewMenuIcon: string | undefined;
 let cachedReopenMenuIcon: string | undefined;
@@ -55,14 +44,9 @@ const getSplitViewMenuIcon = () =>
   (cachedSplitViewMenuIcon ??= renderStaticMarkup(<Columns2Icon />));
 const getReopenMenuIcon = () => (cachedReopenMenuIcon ??= renderStaticMarkup(<RotateCcwIcon />));
 
-// Row titles use the same size and weight as Environment panel rows, never the
-// panel's ambient font size.
 const GROUP_OVERVIEW_ROW_TITLE_CLASS_NAME = "min-w-0 truncate text-ui font-normal text-foreground";
 
-// Empty states line up with the panel's rows instead of centring in a narrow column.
 const GROUP_PANEL_EMPTY_STATE_CLASS_NAME = "justify-start px-2 py-1 text-left";
-
-// — Threads —
 
 export function GroupThreadsSection({
   sections,
@@ -74,7 +58,6 @@ export function GroupThreadsSection({
   onOpenThreadSplit,
 }: {
   readonly sections: ReadonlyMap<GroupThreadSectionId, readonly GroupThreadRowData[]>;
-  /** Limit the rendered state buckets; defaults to all five. */
   readonly sectionIds?: readonly GroupThreadSectionId[] | undefined;
   readonly emptyMessage?: string | undefined;
   readonly agent: ProjectAgent;
@@ -123,8 +106,6 @@ export function GroupThreadsSection({
             ))}
           </div>
         );
-        // Live states are plain labels; only the collapsed-by-default Resolved
-        // bucket needs a disclosure, so no chevron sits on every heading.
         return section.defaultOpen ? (
           <section key={section.id} className="flex flex-col">
             <EnvironmentSectionLabel>{label}</EnvironmentSectionLabel>
@@ -239,8 +220,6 @@ export function GroupThreadRow({
     undefined,
     formatLocale,
   );
-  // One line per thread: state dot, title, and a quiet trailing meta that gives
-  // way to the actions button on hover. The task line rides in the tooltip.
   const answerable = canSessionAnswerPendingRequests(row.thread.session);
   const action =
     row.state !== "waiting"
@@ -301,8 +280,6 @@ export function GroupThreadRow({
   );
 }
 
-// — Pull requests —
-
 export function GroupPullRequestsSection({
   rows,
   onOpenThread,
@@ -361,8 +338,6 @@ export function GroupPullRequestsSection({
     </div>
   );
 }
-
-// — Automations —
 
 export function GroupAutomationsSection({
   definitions,

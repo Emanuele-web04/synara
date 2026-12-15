@@ -1,12 +1,3 @@
-// FILE: PullRequestCommentComposer.tsx
-// Purpose: Inline "Leave a comment" pill at the bottom of a GitHub item's Comments section. Posts
-//          through the comment mutation its host passes in (pull request or issue), as the
-//          authenticated GitHub user (hence the GitHub glyph in the leading slot); the mutation
-//          owns revalidating the detail and the lists. Enter submits; Shift+Enter breaks a line
-//          (comments accept markdown).
-// Layer: Pull request presentation
-// Exports: PullRequestCommentComposer, GitHubCommentTarget, GitHubCommentMutation
-
 import { GLASS_RAISED_SURFACE_CLASS_NAME } from "~/surfaceStyles";
 import type { PullRequestDetailInput } from "@synara/contracts";
 import { useRef, useState } from "react";
@@ -17,13 +8,11 @@ import { PR_BODY_TEXT_CLASS_NAME } from "./pullRequestText";
 import { cn } from "~/lib/utils";
 import { useTranslation } from "~/i18n";
 
-/** The item a comment goes to. Pull requests and issues share one number space per repository. */
 export type GitHubCommentTarget = Pick<
   PullRequestDetailInput,
   "projectId" | "repository" | "number"
 >;
 
-/** The slice of a React Query comment mutation the composer drives. */
 export interface GitHubCommentMutation {
   mutateAsync: (input: GitHubCommentTarget & { body: string }) => Promise<unknown>;
   isPending: boolean;
@@ -39,14 +28,11 @@ export function PullRequestCommentComposer({
   const { t } = useTranslation();
 
   const [body, setBody] = useState("");
-  // Synchronous re-entrancy lock: mutation.isPending updates on React's schedule, which is
-  // too late to stop a rapid double Enter from posting the comment twice.
+  // mutation.isPending updates on React's schedule, too late to stop a rapid double Enter from posting the comment twice.
   const submittingRef = useRef(false);
   const trimmed = body.trim();
   const canSubmit = trimmed.length > 0 && !mutation.isPending;
 
-  // Promise chain instead of async/try-catch-finally: React Compiler does not
-  // yet support try/finally, and it would skip optimizing this whole component.
   const submit = () => {
     if (!canSubmit || submittingRef.current) return;
     submittingRef.current = true;
@@ -61,7 +47,6 @@ export function PullRequestCommentComposer({
         setBody("");
       })
       .catch((error: unknown) => {
-        // The draft stays in the field on failure — nothing to re-type.
         toastManager.add({
           type: "error",
           title: t("git:couldNotPostComment"),

@@ -1,8 +1,4 @@
 import { claimLegacyExecutionStorage } from "./lib/hosts/executionStorage";
-// FILE: appSettings.ts
-// Purpose: Normalizes persisted UI settings and maps them to server/provider options.
-// Layer: Web settings state
-// Exports: app setting schema, normalization helpers, provider option builders
 
 import { useCallback, useEffect, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -92,9 +88,7 @@ function hasCompletedServerSettingsMigration(): boolean {
   return globalThis.localStorage?.getItem(SERVER_SETTINGS_MIGRATION_STORAGE_KEY) === "1";
 }
 
-// Hubs ("studio") used to start hidden in the rail, and saved settings still carry that
-// default. The first launch after it became a default item shows it once; hiding it again
-// from Customize afterwards sticks.
+// Hubs used to start hidden and saved settings still carry that default; reveal once, and hiding again sticks.
 const HUBS_RAIL_DEFAULT_MIGRATION_STORAGE_KEY = "synara:hubs-rail-default:v1";
 
 /**
@@ -115,9 +109,7 @@ export function revealHubsRailItemOnce(storage: Storage | undefined = globalThis
       APP_SETTINGS_STORAGE_KEY,
       JSON.stringify({ ...stored, hiddenRailItems: hidden.filter((id) => id !== "studio") }),
     );
-  } catch {
-    // Unreadable storage keeps the saved rail as it is.
-  }
+  } catch {}
 }
 
 const MAX_CUSTOM_MODEL_COUNT = 32;
@@ -131,10 +123,6 @@ export const MIN_TERMINAL_FONT_SIZE_PX = 10;
 export const MAX_TERMINAL_FONT_SIZE_PX = 22;
 export const DEFAULT_TERMINAL_FONT_SIZE_PX = 12;
 
-// Terminal font is a free-form font-family value: the user can type any font
-// installed on their machine. An empty value keeps the bundled default stack
-// (defined in index.css). The list below is only autocomplete inspiration shown
-// in the settings input — it does NOT restrict what can be entered.
 export const DEFAULT_TERMINAL_FONT_FAMILY = "";
 
 export const TERMINAL_FONT_FAMILY_SUGGESTIONS: ReadonlyArray<string> = [
@@ -167,11 +155,7 @@ export const AgentCursorColorMode = Schema.Literals(["stock", "custom"]);
 export type AgentCursorColorMode = typeof AgentCursorColorMode.Type;
 export const DEFAULT_AGENT_CURSOR_COLOR_MODE: AgentCursorColorMode = "stock";
 
-/**
- * A persisted id list that keeps the entries this build can resolve (known ids, or a
- * renamed id's new name) and drops the rest, so an id written by a newer or older build
- * never fails the whole settings decode and resets every setting.
- */
+/** Keep resolvable ids and drop the rest so an id from a newer or older build never fails the whole settings decode. */
 function persistedIdList<Id extends string>(
   IdSchema: Schema.Codec<Id>,
   resolve: (value: string) => Id | undefined,
@@ -198,7 +182,6 @@ function persistedKnownIdList<const Ids extends ReadonlyArray<string>>(ids: Ids)
 }
 
 const RailOrderableItemIdList = persistedKnownIdList(RAIL_ORDERABLE_ITEM_IDS);
-/** Where the Tasks entry opens: the to-do list or the Kanban board of chats. */
 export const TasksViewMode = Schema.Literals(["list", "kanban"]);
 export type TasksViewMode = typeof TasksViewMode.Type;
 export const DEFAULT_TASKS_VIEW_MODE: TasksViewMode = "list";
@@ -206,14 +189,11 @@ export const DEFAULT_TASKS_VIEW_MODE: TasksViewMode = "list";
 export type SidebarThreadSortOrder = typeof SidebarThreadSortOrder.Type;
 export const DEFAULT_SIDEBAR_THREAD_SORT_ORDER: SidebarThreadSortOrder = "updated_at";
 export const FollowUpBehavior = Schema.Literals(["queue", "steer"]);
-/** The inbox status filter. Merged is the closed list narrowed to merged pull requests. */
 export const GitHubInboxStateFilter = Schema.Literals(["open", "closed", "merged"]);
 export type GitHubInboxStateFilter = typeof GitHubInboxStateFilter.Type;
 
-/** GitHub inbox kind filter: both kinds, or only pull requests or only issues. */
 export const GitHubInboxKindFilter = Schema.Literals(["all", "pullRequest", "issue"]);
 export type GitHubInboxKindFilter = typeof GitHubInboxKindFilter.Type;
-/** GitHub inbox involvement filter, applied on the client over the loaded superset. */
 export const GitHubInboxInvolvementFilter = Schema.Literals([
   "everything",
   "involved",
@@ -222,22 +202,16 @@ export const GitHubInboxInvolvementFilter = Schema.Literals([
   "assigned",
 ]);
 export type GitHubInboxInvolvementFilter = typeof GitHubInboxInvolvementFilter.Type;
-/** Where a plain click on a GitHub pull request or issue link opens: the built-in review view,
- *  the in-app browser, or the system browser. */
 export const GitHubLinkOpenTarget = Schema.Literals(["app", "browser", "external"]);
 export type GitHubLinkOpenTarget = typeof GitHubLinkOpenTarget.Type;
 export const DEFAULT_GITHUB_LINK_OPEN_TARGET: GitHubLinkOpenTarget = "app";
 export type FollowUpBehavior = typeof FollowUpBehavior.Type;
-// Sound the chat message trail moves with (desktop on macOS).
 export const MessageTrailAudioSource = Schema.Literals(["off", "system", "microphone", "both"]);
 export type MessageTrailAudioSource = typeof MessageTrailAudioSource.Type;
 export const DEFAULT_FOLLOW_UP_BEHAVIOR: FollowUpBehavior = "queue";
-/** Which account windows each app-rail usage ring draws: both, or only one of them. */
 export const RailUsageWindow = Schema.Literals(["both", "fiveHour", "weekly"]);
 export type RailUsageWindow = typeof RailUsageWindow.Type;
 export const DEFAULT_RAIL_USAGE_WINDOW: RailUsageWindow = "both";
-// What plain Enter does while a composer voice note is recording: "stop" only
-// transcribes into the draft, "send" also sends the draft once transcribed.
 export const VoiceEnterBehavior = Schema.Literals(["stop", "send"]);
 export type VoiceEnterBehavior = typeof VoiceEnterBehavior.Type;
 export const DEFAULT_VOICE_ENTER_BEHAVIOR: VoiceEnterBehavior = "stop";
@@ -335,10 +309,7 @@ const PersistedProviderKind = Schema.Literals([
   ),
 );
 
-// gemini was renamed to antigravity, so its list entries carry over. Removed
-// providers with no successor subscription (kilo) must not transfer prefs like
-// "hidden" onto another provider, so their list entries are dropped. Unknown
-// values are dropped too instead of failing the whole settings decode.
+// gemini was renamed to antigravity; removed providers (kilo) drop their list entries so prefs do not transfer to another provider.
 const RENAMED_PROVIDERS: Readonly<Record<string, ProviderKind>> = {
   gemini: "antigravity",
 };
@@ -378,14 +349,9 @@ const PersistedHiddenModels = Schema.Array(
   ),
 );
 
-/** App icons this renderer offers; every build starts on "default". */
 export type RendererDesktopAppIcon = Exclude<DesktopAppIcon, "beta">;
 
-/**
- * The retired Synara Beta app had its own "beta" icon. Settings saved there, or a
- * native shell still reporting it, resolve to the default icon so "beta" is never
- * sent back to the desktop.
- */
+/** The retired Beta app had its own "beta" icon; map it to the default so "beta" is never sent to the desktop. */
 export function toRendererDesktopAppIcon(icon: DesktopAppIcon): RendererDesktopAppIcon {
   return icon === "beta" ? "default" : icon;
 }
@@ -404,7 +370,6 @@ export const AppSettingsSchema = Schema.Struct({
   claudeBinaryPath: Schema.String.check(Schema.isMaxLength(4096)).pipe(withDefaults(() => "")),
   claudeEnableArtifacts: Schema.Boolean.pipe(withDefaults(() => false)),
   claudeConfirmColdCacheResume: Schema.Boolean.pipe(withDefaults(() => true)),
-  // Server-backed first-run marker; see ServerSettings.onboardingCompletedAt.
   onboardingCompletedAt: Schema.NullOr(Schema.String).pipe(withDefaults((): string | null => null)),
   claudeHomePath: Schema.String.check(Schema.isMaxLength(4096)).pipe(withDefaults(() => "")),
   uiDensity: UiDensity.pipe(withDefaults(() => DEFAULT_UI_DENSITY)),
@@ -443,11 +408,8 @@ export const AppSettingsSchema = Schema.Struct({
   openCodeExperimentalWebSockets: Schema.Boolean.pipe(withDefaults(() => false)),
   defaultThreadEnvMode: EnvMode.pipe(withDefaults(() => "local" as const satisfies EnvMode)),
   anchorSentMessagesToTop: Schema.Boolean.pipe(withDefaults(() => true)),
-  // When false, the desktop chat header shows the plain thread title instead of the
-  // open-thread tab strip.
   showOpenThreadTabs: Schema.Boolean.pipe(withDefaults(() => true)),
   showAsciiBackground: Schema.Boolean.pipe(withDefaults(() => true)),
-  // Which empty-chat backdrop shows while `showAsciiBackground` is on.
   emptyChatBackdropStyle: EmptyChatBackdropStyle.pipe(
     withDefaults(() => "temple" as const satisfies EmptyChatBackdropStyle),
   ),
@@ -460,10 +422,7 @@ export const AppSettingsSchema = Schema.Struct({
   fetchBeforeCreatingWorktree: Schema.Boolean.pipe(withDefaults(() => true)),
   // Opt-in: archiving a task also releases its worktree when nothing else uses it.
   archiveDeletesOrphanedWorktree: Schema.Boolean.pipe(withDefaults(() => false)),
-  // Desktop quit dialog: remember interrupted chats and continue them on the next launch.
   resumeChatsAfterQuit: Schema.Boolean.pipe(withDefaults(() => true)),
-  // Desktop quit dialog: ask before quitting while chats are running. Off means
-  // never ask, and the question itself can turn this off.
   askBeforeQuitting: Schema.Boolean.pipe(withDefaults(() => true)),
   confirmThreadArchive: Schema.Boolean.pipe(withDefaults(() => false)),
   confirmTerminalTabClose: Schema.Boolean.pipe(withDefaults(() => true)),
@@ -472,9 +431,6 @@ export const AppSettingsSchema = Schema.Struct({
   githubLinkOpenTarget: GitHubLinkOpenTarget.pipe(
     withDefaults(() => DEFAULT_GITHUB_LINK_OPEN_TARGET),
   ),
-  // Local-only GitHub inbox view state: the filters the page reopens with (URL parameters
-  // override them for one visit; search text lives only in the URL). The column widths are not
-  // stored: the page always opens at even fractions.
   githubInboxKind: GitHubInboxKindFilter.pipe(withDefaults(() => "all" as const)),
   githubInboxState: GitHubInboxStateFilter.pipe(withDefaults(() => "open" as const)),
   githubInboxSort: GitHubInboxSort.pipe(withDefaults(() => "created" as const)),
@@ -487,69 +443,36 @@ export const AppSettingsSchema = Schema.Struct({
   githubInboxLabels: Schema.Array(Schema.String.check(Schema.isMaxLength(256))).pipe(
     withDefaults(() => []),
   ),
-  // The list sections the user has expanded; the first two start open, the rest collapsed.
   githubInboxExpandedSections: Schema.Array(
     Schema.Literals(["authored", "reviewRequested", "involved", "others"]),
   ).pipe(withDefaults(() => ["authored", "reviewRequested"] as const)),
-  // Server-backed: the inbox also reads each project's other GitHub remotes (fork upstreams).
   githubInboxIncludeUpstreams: Schema.Boolean.pipe(withDefaults(() => false)),
-  // Inbox chat recaps (Beta): the server writes a short recap when a chat finishes.
   inboxChatRecapsEnabled: Schema.Boolean.pipe(withDefaults(() => true)),
-  // Server-backed: how long an idle side chat stays usable before it expires.
   sidechatExpiry: SidechatExpiry.pipe(withDefaults(() => "1h" as const satisfies SidechatExpiry)),
-  // Server-backed: the word cap for auto-generated thread titles.
   threadTitleMaxWords: ThreadTitleMaxWords.pipe(withDefaults(() => DEFAULT_THREAD_TITLE_MAX_WORDS)),
-  // Local-only UI preferences for hiding sidebar surfaces a user doesn't want.
-  // `showChatsSection` controls the standalone "Chats" list in the sidebar footer
-  // (rootless chats not tied to a project). `showGroupsSection` controls the
-  // optional Groups tab in the section switcher.
   showChatsSection: Schema.Boolean.pipe(withDefaults(() => true)),
   showGroupsSection: Schema.Boolean.pipe(withDefaults(() => true)),
   // Deprecated rename bridge from the Studio surface. Normalization migrates this
   // value onto `showGroupsSection` once and then omits the key.
   showStudioSection: Schema.optionalKey(Schema.Boolean),
-  // The view the Tasks entry opens, last picked in its List/Kanban switch.
-  // Stable never reads it (Kanban is its only view).
   tasksViewMode: TasksViewMode.pipe(withDefaults(() => DEFAULT_TASKS_VIEW_MODE)),
-  // Rail shortcuts the user added from the rail's "…" menu, in rail order:
-  // "space:<id>" (the Void key for unfiled) or "project:<id>" (see appRail.logic).
   railShortcuts: Schema.Array(Schema.String.check(Schema.isMaxLength(512))).pipe(
     withDefaults(() => []),
   ),
-  // The rail's Customize state: the order of the rail's top items and the ones the user hid. Home never hides, and an
-  // active hidden item stays visible (see appRail.logic).
   railItemOrder: RailOrderableItemIdList.pipe(withDefaults(() => [...RAIL_ORDERABLE_ITEM_IDS])),
   hiddenRailItems: RailOrderableItemIdList.pipe(withDefaults(() => [...DEFAULT_HIDDEN_RAIL_ITEMS])),
-  // Whether the per-run threads standalone automations create appear in the sidebar
-  // (and the surfaces derived from it: Kanban, Activity, project picker). Runs stay
-  // listed on the automation's page and findable via search either way.
   showAutomationRunThreads: Schema.Boolean.pipe(withDefaults(() => true)),
-  // Nest threads an agent created from another thread (synara_create_thread) under that
-  // creator thread in the project sidebar tree.
   nestAgentCreatedThreads: Schema.Boolean.pipe(withDefaults(() => false)),
-  // Local-only UI preferences: which optional sections of the chat Environment panel are
-  // shown. The git block (Changes/Worktree/branch/Commit and Push) is always visible; these
-  // toggle the sections beneath it via the panel header's gear menu.
-  // When false (default), normal chats start with the Environment panel closed. User toggles
-  // also write back here so the last explicit open/close survives reloads.
   environmentPanelDefaultOpen: Schema.Boolean.pipe(withDefaults(() => false)),
   showEnvironmentUsage: Schema.Boolean.pipe(withDefaults(() => true)),
-  // Legacy provider selection, retained to migrate existing sidebar preferences.
   railUsageProviders: PersistedProviderKindList.pipe(
     withDefaults((): ReadonlyArray<ProviderKind> => ["codex", "claudeAgent"]),
   ),
-  // Accounts whose usage rings sit at the bottom of the app rail. Null migrates the
-  // legacy provider ids to their default accounts; an empty list explicitly hides all rings.
   railUsageInstanceIds: Schema.NullOr(PersistedProviderInstanceIdList).pipe(
     withDefaults(() => null),
   ),
   railUsageWindow: RailUsageWindow.pipe(withDefaults(() => DEFAULT_RAIL_USAGE_WINDOW)),
-  // Usage popovers (rail rings, chat header, branch toolbar) open on the limit rows only;
-  // reset credits, credits, and token totals sit behind a "Details" toggle. The toggle
-  // writes back here, so the last choice sticks; Settings → Usage exposes it too.
   usageDetailsDefaultOpen: Schema.Boolean.pipe(withDefaults(() => false)),
-  // Which detail sections usage popovers offer at all. Ignored when a provider reports no
-  // limit rows, since the details are then the only usage there is to show.
   usagePopoverShowResetCredits: Schema.Boolean.pipe(withDefaults(() => true)),
   usagePopoverShowUsageLines: Schema.Boolean.pipe(withDefaults(() => true)),
   showEnvironmentRepository: Schema.Boolean.pipe(withDefaults(() => true)),
@@ -560,38 +483,20 @@ export const AppSettingsSchema = Schema.Struct({
   showEnvironmentSubagents: Schema.Boolean.pipe(withDefaults(() => true)),
   showEnvironmentInstructions: Schema.Boolean.pipe(withDefaults(() => false)),
   showEnvironmentNotepad: Schema.Boolean.pipe(withDefaults(() => false)),
-  // Project actions (scripts) section in the Environment panel. The chat top bar runs the
-  // selected project's actions; this section is where the first one gets created and edited.
   showEnvironmentActions: Schema.Boolean.pipe(withDefaults(() => true)),
-  // Chat top bar: which action controls sit before the divider. Hiding one keeps its
-  // command reachable elsewhere (keybinding, Environment panel, sidebar thread menu).
   showHeaderHandoff: Schema.Boolean.pipe(withDefaults(() => true)),
   showHeaderActions: Schema.Boolean.pipe(withDefaults(() => true)),
   followUpBehavior: FollowUpBehavior.pipe(withDefaults(() => DEFAULT_FOLLOW_UP_BEHAVIOR)),
   voiceEnterBehavior: VoiceEnterBehavior.pipe(withDefaults(() => DEFAULT_VOICE_ENTER_BEHAVIOR)),
   enableAssistantStreaming: Schema.Boolean.pipe(withDefaults(() => true)),
-  // Fold each finished turn's tool calls and intermediate messages behind one
-  // "Worked for…" line. Off keeps every step of finished turns visible.
   collapseFinishedTurns: Schema.Boolean.pipe(withDefaults(() => true)),
-  // Started threads: show reasoning effort as a stepped slider card in the composer's
-  // model menu instead of radio rows. New chats keep the split model/effort pickers.
   composerEffortSlider: Schema.Boolean.pipe(withDefaults(() => true)),
-  // Reasoning effort as rising bars beside the composer's model trigger; scrolling over
-  // them or clicking a bar changes it. Saved settings without the key read as on.
   composerEffortBars: Schema.Boolean.pipe(withDefaults(() => true)),
-  // The effort's name ("High") beside the model. Settings › Chats offers bars, name or
-  // both; off only applies while the bars are shown, so the effort never disappears.
   composerEffortLabel: Schema.Boolean.pipe(withDefaults(() => true)),
-  // After a turn settles, show one predicted next message as ghost text in the
-  // empty composer (Tab inserts it as a draft).
   showComposerSuggestions: Schema.Boolean.pipe(withDefaults(() => true)),
-  // Off hides the early "Approaching rate limit" banner. A reached limit still shows.
   showRateLimitWarnings: Schema.Boolean.pipe(withDefaults(() => true)),
-  // Desktop on macOS: the message trail moves with the Mac's audio output,
-  // the microphone, or both. Opt-in because the first use asks macOS for access.
+  // Opt-in because the first use asks macOS for access.
   messageTrailAudioSource: MessageTrailAudioSource.pipe(withDefaults(() => "off" as const)),
-  // Core Audio UID of the microphone the trail listens to; "" follows the Mac's
-  // default input (which may be a Bluetooth headset).
   messageTrailMicrophoneId: Schema.String.check(Schema.isMaxLength(512)).pipe(
     withDefaults(() => ""),
   ),
@@ -602,38 +507,21 @@ export const AppSettingsSchema = Schema.Struct({
   lowerProviderProcessPriority: Schema.Boolean.pipe(withDefaults(() => true)),
   enableNativeFontSmoothing: Schema.Boolean.pipe(withDefaults(getDefaultNativeFontSmoothing)),
   desktopAppIcon: PersistedDesktopAppIcon.pipe(withDefaults(() => "default" as const)),
-  // Local desktop preference: frameless custom title bar on Windows/Linux.
-  // Electron `frame` is fixed at window creation, so the desktop main process also
-  // persists this value and a relaunch is required for the live window to match.
+  // Electron `frame` is fixed at window creation, so desktop main also persists this and a relaunch is required.
   useCustomTitleBar: Schema.Boolean.pipe(withDefaults(() => true)),
-  // Electron's rounded corners on that frameless window. Also fixed at window creation.
   useRoundedWindowCorners: Schema.Boolean.pipe(withDefaults(() => true)),
   enableTaskCompletionToasts: Schema.Boolean.pipe(withDefaults(() => true)),
   enableSystemTaskCompletionNotifications: Schema.Boolean.pipe(withDefaults(() => true)),
-  // Finished-work alerts wait for the agent's background subagents too, and a
-  // subagent's own thread never alerts. Off alerts every time any of them stops.
   notifyAfterSubagentsFinish: Schema.Boolean.pipe(withDefaults(() => true)),
-  // Local desktop preference. Native capability/permission state remains owned by Electron.
-  // AppSnap is opt-in because enabling its Settings toggle requests macOS
-  // Input Monitoring and Screen Recording permissions.
+  // AppSnap is opt-in because enabling it requests macOS Input Monitoring and Screen Recording permissions.
   enableAppSnap: Schema.Boolean.pipe(withDefaults(() => false)),
   appSnapShortcut: AppSnapShortcut.pipe(withDefaults(() => DEFAULT_APP_SNAP_SHORTCUT)),
-  // Local desktop preference: play the shutter cue when an AppSnap lands in a composer.
   appSnapPlaySound: Schema.Boolean.pipe(withDefaults(() => true)),
   // Deprecated rename bridge. Normalization migrates this value and then omits the key.
   enableAppshots: Schema.optionalKey(Schema.Boolean),
-  // Show the in-chat Computer preview when an agent starts driving the desktop.
   autoOpenComputerPane: Schema.Boolean.pipe(withDefaults(() => true)),
-  // In-chat computer preview footprint. Compact is the default: a small
-  // glanceable card that reserves a narrow gutter. Large restores the
-  // previous wide card for users who want the detail inline.
   computerPreviewSize: ComputerPreviewSize.pipe(withDefaults(() => DEFAULT_COMPUTER_PREVIEW_SIZE)),
-  // Computer control is off by default. When on, the agent may use the desktop
-  // in any chat. Approval gates and Stop still apply.
   computerControlEnabled: Schema.Boolean.pipe(withDefaults(() => false)),
-  // The agent cursor's colors. Stock is the default monochrome treatment and
-  // stores no overrides; "custom" opts into a fill and rim, persisted as
-  // lowercase `#rrggbb` strings and pushed to the desktop cursor host.
   agentCursorColorMode: AgentCursorColorMode.pipe(
     withDefaults(() => DEFAULT_AGENT_CURSOR_COLOR_MODE),
   ),
@@ -641,11 +529,7 @@ export const AppSettingsSchema = Schema.Struct({
   agentCursorRimColor: Schema.String.check(Schema.isMaxLength(7)).pipe(withDefaults(() => "")),
   // Deprecated rename bridge. Normalization migrates this value and then omits the key.
   allowComputerControlInNewChats: Schema.optionalKey(Schema.Boolean),
-  // One-shot composer hint that suggests Medium effort for faster desktop actions.
-  // Set when the user applies or dismisses it, so the hint never asks twice.
   dismissedComputerControlEffortHint: Schema.Boolean.pipe(withDefaults(() => false)),
-  // One-shot composer hint offering Auto-fix CI on a chat's open PR. Set when the
-  // user dismisses it or turns Auto-fix CI on anywhere, so it never asks twice.
   dismissedPullRequestAutoFixHint: Schema.Boolean.pipe(withDefaults(() => false)),
   sidebarProjectSortOrder: SidebarProjectSortOrder.pipe(
     withDefaults(() => DEFAULT_SIDEBAR_PROJECT_SORT_ORDER),
@@ -653,7 +537,6 @@ export const AppSettingsSchema = Schema.Struct({
   sidebarThreadSortOrder: SidebarThreadSortOrder.pipe(
     withDefaults(() => DEFAULT_SIDEBAR_THREAD_SORT_ORDER),
   ),
-  // With "updated_at" order, float working and unread chats above the rest.
   sidebarThreadAttentionFirst: Schema.Boolean.pipe(withDefaults(() => true)),
   timestampFormat: TimestampFormat.pipe(withDefaults(() => DEFAULT_TIMESTAMP_FORMAT)),
   customCodexModels: Schema.Array(Schema.String).pipe(withDefaults(() => [])),
@@ -674,25 +557,14 @@ export const AppSettingsSchema = Schema.Struct({
     withDefaults(() => "repository" as const),
   ),
   sourceControlCustomInstructions: SourceControlCustomInstructions.pipe(withDefaults(() => "")),
-  // Server-backed: end the description of a pull request Synara creates with a
-  // "Created with Synara" link.
   gitAttributionEnabled: Schema.Boolean.pipe(withDefaults(() => true)),
   uiFontFamily: Schema.String.check(Schema.isMaxLength(256)).pipe(withDefaults(() => "")),
   defaultProvider: PersistedProviderKind.pipe(withDefaults(() => "codex" as const)),
-  // Local-only: the account (provider instance) of `defaultProvider` that new chats
-  // start on. Empty follows the agent's default, including a legacy Codex selection.
   defaultProviderInstanceId: Schema.String.pipe(withDefaults(() => "")),
-  // Local-only UI preference: providers explicitly hidden from the composer picker.
-  // The active/locked provider for a thread is always shown regardless, so users
-  // never get stuck on a thread whose provider they later chose to hide.
   hiddenProviders: PersistedProviderKindList.pipe(withDefaults(() => [])),
-  // Server-backed provider shutdown policy. Unlike `hiddenProviders`, entries here
-  // cannot run discovery, health checks, updates, or new turns until re-enabled.
   disabledProviders: PersistedProviderKindList.pipe(withDefaults(() => [])),
-  // Local-only UI preference: top-level provider order in Settings and the composer picker.
   providerOrder: PersistedProviderKindList.pipe(withDefaults(() => [...DEFAULT_PROVIDER_ORDER])),
-  // Deprecated local-only preference kept for backward-compatible decoding.
-  // Model-level hiding caused too many edge cases, so the app now normalizes it away.
+  // Deprecated; model-level hiding caused too many edge cases, so the app now normalizes it away.
   hiddenModels: PersistedHiddenModels.pipe(withDefaults(() => [])),
 });
 export type AppSettings = typeof AppSettingsSchema.Type;
@@ -704,9 +576,6 @@ export function defaultDesktopAppIconForFlavor(
   return flavor === "production" && isMacPlatform(platform) ? "dark" : "default";
 }
 
-/** The settings values and mutation used by a mounted settings panel.
- * The route owns the subscription so extracted workflow panels do not create
- * duplicate local-storage/server-settings subscriptions. */
 export type AppSettingsBinding = {
   readonly settings: AppSettings;
   readonly defaults: AppSettings;
@@ -833,8 +702,7 @@ const PROVIDER_CUSTOM_MODEL_CONFIG: Record<ProviderKind, ProviderCustomModelConf
 
 export const MODEL_PROVIDER_SETTINGS = Object.values(PROVIDER_CUSTOM_MODEL_CONFIG);
 
-// Droid's ACP catalog is authoritative and rejects unknown slugs. Preserve its
-// persisted config for compatibility, but do not offer an editor it cannot honor.
+// Droid's ACP catalog rejects unknown slugs, so its custom-model editor is not offered.
 export const CUSTOM_MODEL_EDITOR_PROVIDER_SETTINGS = MODEL_PROVIDER_SETTINGS.filter(
   (config) => config.provider !== "droid",
 );
@@ -887,20 +755,12 @@ export function normalizeTerminalFontSizePx(value: number | null | undefined): n
   );
 }
 
-/** Normalize a cursor color to lowercase `#rrggbb`, or "" for anything else. */
 export function normalizeCursorHexColor(value: string | null | undefined): string {
   const candidate = (value ?? "").trim().toLowerCase();
   return /^#[0-9a-f]{6}$/.test(candidate) ? candidate : "";
 }
 
-/**
- * The agent-cursor colors to push to the desktop cursor host. The theme accent
- * colors the body and the halo; custom mode can replace the body and the rim.
- * Stock mode ignores stored custom colors, so switching back to stock never
- * leaves a stale override in the pushed payload. A channel with no valid color
- * is omitted, not sent empty, because the driver treats an omitted channel as
- * stock; null is the driver's stock cursor.
- */
+/** A channel with no valid color is omitted, not sent empty, because the driver treats an omitted channel as stock. */
 export function resolveAgentCursorColors(
   settings: Pick<
     AppSettings,
@@ -921,20 +781,10 @@ export function resolveAgentCursorColors(
 }
 
 export function normalizeTerminalFontFamily(value: string | null | undefined): string {
-  // Free-form font-family text. Only strip characters that can't legitimately
-  // appear in a CSS font-family value so the typed name can't break out of the
-  // custom property (`;`, `{}`, angle brackets, newlines) or smuggle in other
-  // declarations. Whitespace is intentionally preserved here so multi-word names
-  // ("Fira Code") remain typable in a controlled input; the CSS resolver trims.
+  // Strip `;{}<>` and newlines so a typed name cannot break out of the CSS property; keep whitespace so multi-word names stay typable.
   return (value ?? "").replace(/[;{}<>\n\r]/g, "").slice(0, 256);
 }
 
-// Build the CSS font-family stack written to `--terminal-font-family`, or null
-// when the bundled default (defined in index.css) should stay in effect.
-//
-// Accepts either a single family name (`Fira Code`) or a full comma-separated
-// stack (`"Fira Code", Menlo, monospace`). Single names are quoted when needed,
-// and a `monospace` fallback is appended so an uninstalled font degrades.
 export function resolveTerminalFontFamilyStack(value: string | null | undefined): string | null {
   const normalized = normalizeTerminalFontFamily(value).replace(/\s+/g, " ").trim();
   if (!normalized) {
@@ -1039,7 +889,6 @@ export interface ProviderInstanceOption {
   readonly provider: ProviderKind;
   readonly driver: ProviderKind;
   readonly label: string;
-  /** User-picked `#rrggbb` marker shown on the account's initials badge. */
   readonly accentColor?: string;
   readonly enabled: boolean;
   readonly isDefault: boolean;
@@ -1135,7 +984,6 @@ export function getProviderInstanceOptions(
       instanceId,
       provider: "codex",
       driver: "codex",
-      // Like every provider's default account, and like the server names it.
       label: account.isDefault ? defaultProviderInstanceLabel("codex") : account.label,
       enabled: true,
       isDefault: account.isDefault,
@@ -1149,8 +997,7 @@ export function getProviderInstanceOptions(
     }
     const config = isRecord(raw.config) ? raw.config : {};
     const isDefault = instanceId === raw.driver;
-    // An explicit entry for a derived account (a default, a migrated Codex account) may
-    // only carry overrides such as an accent or a switch; it keeps the derived name.
+    // An explicit entry for a derived account may only carry overrides; it keeps the derived name.
     const derived = optionsById.get(instanceId);
     const label =
       raw.displayName?.trim() ||
@@ -1193,7 +1040,6 @@ export function getProviderInstanceOptions(
 
 export interface NewChatDefault {
   readonly defaultProvider: ProviderKind;
-  /** Null means the agent's default account. */
   readonly defaultProviderInstanceId: ProviderInstanceId | null;
 }
 
@@ -1208,8 +1054,7 @@ export type NewChatDefaultSettings = Pick<
 > &
   Partial<Pick<AppSettings, "disabledProviders">>;
 
-// One shared object per (agent, account) pair, so equal defaults are the same
-// reference and memo dependencies on them survive unrelated settings writes.
+// One shared object per (agent, account) so memo dependencies survive unrelated settings writes.
 const newChatDefaultByKey = new Map<string, NewChatDefault>();
 const newChatDefaultBySettings = new WeakMap<NewChatDefaultSettings, NewChatDefault>();
 
@@ -1226,11 +1071,6 @@ function internNewChatDefault(
   return newChatDefault;
 }
 
-/**
- * The agent and account new chats fall back to when nothing else picks one. The
- * stored account is dropped when it no longer exists, is switched off, belongs to
- * another agent, or its agent is disabled. Equal results are the same object.
- */
 export function resolveNewChatDefault(settings: NewChatDefaultSettings): NewChatDefault {
   const cached = newChatDefaultBySettings.get(settings);
   if (cached) return cached;
@@ -1256,16 +1096,10 @@ export function resolveNewChatDefault(settings: NewChatDefaultSettings): NewChat
   return resolved;
 }
 
-/** A new-chat default pinned to `provider` on its default account, for explicit provider picks. */
 export function newChatDefaultForProvider(provider: ProviderKind): NewChatDefault {
   return internNewChatDefault(provider, null);
 }
 
-/**
- * The settings default account for a new chat on `provider`. It applies only when
- * `provider` is the settings default agent and no project default chose the
- * provider; otherwise the caller keeps its own (or the agent's default) account.
- */
 export function newChatDefaultInstanceIdFor(
   newChatDefault: NewChatDefault | null | undefined,
   provider: ProviderKind | null | undefined,
@@ -1302,9 +1136,6 @@ export interface ManageableProviderInstance {
   readonly legacyCodexAccountId: string | null;
 }
 
-// Legacy Codex accounts are derived into provider instances by the server. Surface
-// those derived rows alongside explicit instances so settings can edit or remove
-// them without first requiring a destructive identity migration.
 export function getManageableProviderInstances(
   settings: Pick<
     AppSettings,
@@ -1371,15 +1202,12 @@ export function getManageableProviderInstances(
 
 export interface ProviderInstancePatch {
   readonly displayName?: string | undefined;
-  /** `null` clears the accent. */
   readonly accentColor?: string | null | undefined;
   readonly enabled?: boolean | undefined;
   readonly environment?: ProviderInstanceEnvironment | undefined;
   readonly config?: Record<string, unknown> | undefined;
 }
 
-// Settings change for an edit to one account, or null when the account is unknown.
-// `legacyCodexAccountId` marks a Codex account that still lives in codexAccounts.
 export function buildProviderInstanceSettingsPatch(
   settings: Pick<
     AppSettings,
@@ -1400,9 +1228,7 @@ export function buildProviderInstanceSettingsPatch(
       }
     : {};
   if (Object.keys(legacyAccountPatch).length > 0) {
-    // A migrated account keeps its name and homes in codexAccounts. An explicit copy
-    // that drifts from that entry makes the server drop the account's route, so the
-    // edit goes to the entry and any stale explicit copy is cleared.
+    // An explicit copy that drifts from the codexAccounts entry makes the server drop the account's route, so clear it.
     const { displayName: _displayName, ...explicitRest } = explicit ?? { driver: "codex" };
     const {
       homePath: _homePath,
@@ -1425,8 +1251,6 @@ export function buildProviderInstanceSettingsPatch(
         : {}),
     };
   }
-  // A derived account (a default, a migrated Codex account) gets its first explicit
-  // entry here; the server merges it over the derived one key by key.
   const derived = explicit
     ? undefined
     : getProviderInstanceOptions(settings).find((instance) => instance.instanceId === instanceId);
@@ -1461,8 +1285,7 @@ export function buildProviderInstanceSettingsPatch(
   };
 }
 
-// Removes every app setting keyed by an explicit instance id so a later
-// instance that reuses the id cannot inherit the deleted account's preferences.
+// Remove every setting keyed by the instance id so a reused id cannot inherit the deleted account's preferences.
 export function removeProviderInstancePreferences(
   settings: Pick<AppSettings, "providerInstances">,
   instanceId: string,
@@ -1594,9 +1417,7 @@ function resolveCodexLaunchSettingsForInstance(
   }
   return {
     binaryPath,
-    // A blank account home must stay blank: falling back to the shared default
-    // home would make downstream code treat it as the account's own dedicated
-    // home and mirror the default account's credentials into it.
+    // A blank account home must stay blank: the default home would make downstream code mirror default credentials into it.
     homePath: account.homePath,
     shadowHomePath: account.shadowHomePath,
     accountId: account.id !== DEFAULT_CODEX_ACCOUNT_ID ? account.id : "",
@@ -1639,13 +1460,11 @@ function normalizeAppSettings(settings: AppSettings): AppSettings {
     ...currentSettings,
     railUsageInstanceIds: settings.railUsageInstanceIds ?? settings.railUsageProviders,
     enableAppSnap: settings.enableAppSnap || legacyEnableAppshots === true,
-    // Read the legacy Studio key once: it defaults to true, so only an explicit
-    // `false` carries over onto the renamed Groups section.
+    // The legacy Studio key defaults to true, so only an explicit false carries over to Groups.
     showGroupsSection: settings.showGroupsSection && legacyShowStudioSection !== false,
     computerControlEnabled:
       settings.computerControlEnabled || legacyAllowComputerControlInNewChats === true,
-    // Password fields are accepted only as write-only update patches. Never retain
-    // reusable provider credentials in browser state or localStorage.
+    // Password fields are write-only update patches; never keep reusable credentials in browser state or localStorage.
     openCodeServerPassword: "",
     claudeBinaryPath: normalizeProviderBinaryPathOverride("claudeAgent", settings.claudeBinaryPath),
     claudeHomePath: settings.claudeHomePath.trim(),
@@ -1722,7 +1541,6 @@ export function didProviderEnablementChange(
   );
 }
 
-/** Server settings that change which native commands a provider reports. */
 export function didProviderCommandDiscoverySettingsChange(
   previous: Pick<ServerSettingsView, "providers"> | undefined,
   next: Pick<ServerSettingsView, "providers">,
@@ -2164,8 +1982,7 @@ export function buildInitialServerSettingsMigrationPatch(
     }
   }
 
-  // Migrate legacy browser-stored passwords once before normalizeAppSettings
-  // scrubs them from local state. All subsequent reads use redacted server views.
+  // Migrate legacy browser-stored passwords once, before normalizeAppSettings scrubs them.
   if (settings.openCodeServerPassword.trim()) {
     patch.openCodeServerPassword = settings.openCodeServerPassword;
   }
@@ -2198,9 +2015,7 @@ export function buildInitialServerSettingsMigrationPatch(
   };
 }
 
-// After the initial server migration, browser storage must never hold plaintext
-// secrets: the server materializes sensitive values from the update patch and
-// returns them redacted, so the locally persisted copy keeps only the markers.
+// After the server migration, browser storage must hold no plaintext secrets; the server returns them redacted.
 export function redactProviderInstanceSecretsForClient(
   providerInstances: ProviderInstanceConfigMap,
 ): ProviderInstanceConfigMap {
@@ -2243,8 +2058,7 @@ function redactAppSettingsSecretsForClient(settings: AppSettings): AppSettings {
 export function normalizeStoredAppSettings(settings: AppSettings): AppSettings {
   return redactAppSettingsSecretsForClient({
     ...normalizeAppSettings(settings),
-    // Provider enablement belongs to the connected server. Scrub legacy values
-    // so a browser profile cannot project one server's shutdown state onto another.
+    // Provider enablement belongs to the connected server; scrub legacy values so one server's state is not projected onto another.
     disabledProviders: [],
   });
 }
@@ -2312,16 +2126,12 @@ export function patchCustomModelsForProviderInstance(
         )
       : undefined;
 
-  // Store only the custom models here. Launch settings for derived instances
-  // (built-in defaults, legacy Codex accounts) are merged in key-by-key at
-  // derivation time, so copying them would freeze a snapshot that stops
-  // following later edits to the normal provider settings.
+  // Store only custom models; derived-instance launch settings merge at derivation time, so copies would go stale.
   return {
     providerInstances: {
       ...settings.providerInstances,
       [instance.instanceId]: {
-        // No enabled flag here: forcing it on would re-enable a disabled
-        // derived provider/account through the key-by-key derivation merge.
+        // No enabled flag: forcing it on would re-enable a disabled derived provider through the key-by-key merge.
         ...(existing ?? {
           driver: instance.provider,
           ...(codexAccount?.label.trim() ? { displayName: codexAccount.label.trim() } : {}),
@@ -2727,9 +2537,7 @@ export function getProviderStartOptions(
           providerInstance.config,
         )
       : undefined;
-  // An explicitly configured instance is a complete launch boundary for its
-  // driver. Do not inherit the legacy/default driver's paths, account, or
-  // connection settings into another instance that happens to use it.
+  // An explicit instance is a complete launch boundary; do not inherit the default driver's paths, account or connection settings.
   const providerOptionsBase =
     providerInstance &&
     Schema.is(ProviderKind)(providerInstance.driver) &&
@@ -2745,12 +2553,6 @@ export function getProviderStartOptions(
     : undefined;
 }
 
-/**
- * Layers `overlay` over `base` per provider and per option key: the overlay
- * wins only for the provider options it names, so a seeded routing overlay
- * (e.g. a group's worker routing) never wipes the user's own start options
- * for other providers — or the untouched keys of a provider it does name.
- */
 export function mergeProviderStartOptions(
   base: ProviderStartOptions | undefined,
   overlay: ProviderStartOptions | undefined,
@@ -2792,23 +2594,12 @@ export function mergeProviderStartOptions(
   };
 }
 
-/**
- * Single source of truth for mapping the streaming preference onto the orchestration
- * delivery mode used when dispatching turns (composer, chat, Kanban, and Tasks share this).
- */
 export function resolveAssistantDeliveryMode(
   settings: Pick<AppSettings, "enableAssistantStreaming">,
 ): AssistantDeliveryMode {
   return settings.enableAssistantStreaming ? "streaming" : "buffered";
 }
 
-/**
- * Resolves the dispatch mode for a composer submit. The preference applies only
- * while a turn is live or about to start; Ctrl/Cmd+Enter temporarily selects
- * the opposite mode. A turn this composer just sent counts as live: in the gap
- * before it starts (or while a steer restarts it) a message would otherwise
- * fall back to the queue and wait for the whole turn, even with steer chosen.
- */
 export function resolveFollowUpDispatchMode(input: {
   behavior: FollowUpBehavior;
   hasLiveTurn: boolean;
@@ -2893,10 +2684,7 @@ function getResolvedDefaultAppSettings(): AppSettings {
   return resolvedDefaultAppSettings;
 }
 
-// Every `useAppSettings` caller resolves the same two inputs (the stored settings and the
-// server's), and there are dozens of callers mounted at once, several inside the chat
-// alone. Resolving once per input pair saves those passes and hands every caller the same
-// `settings` object, so memos keyed on it agree across components.
+// Resolve once per input pair so dozens of callers share one settings object and memos keyed on it agree.
 let resolvedAppSettings:
   | { local: AppSettings; server: ServerSettingsView | undefined; settings: AppSettings }
   | undefined;
@@ -2916,14 +2704,11 @@ function resolveAppSettings(
   return settings;
 }
 
-// Subscribers share a decoded input, but normalization always creates a new object.
 // Coalesce only this mount batch so a later mount can retry a failed storage write.
 const normalizingSettings = new WeakMap<
   AppSettings,
   { migrated: boolean; patch: ServerUpdateSettingsInput | null }
 >();
-// Shared seed for every hook's mutation queue, so the ref initializer does not allocate
-// a throwaway promise on each render.
 const SETTLED_SERVER_SETTINGS_MUTATION: Promise<void> = Promise.resolve();
 
 export function useAppSettings() {
@@ -2963,7 +2748,6 @@ export function useAppSettings() {
     const migrationCompleted = hasCompletedServerSettingsMigration();
     const pending = normalizingSettings.get(localSettings);
     if (pending && pending.migrated === migrationCompleted) {
-      // Any subscriber can receive the server settings first.
       pendingServerSettingsMigrationPatchRef.current = pending.patch;
       return;
     }
@@ -2974,8 +2758,7 @@ export function useAppSettings() {
         pendingServerSettingsMigrationPatchRef.current =
           buildInitialServerSettingsMigrationPatch(previous);
       }
-      // Legacy localStorage may be the only remaining plaintext source until
-      // the server confirms migration; redact it immediately after that write.
+      // Legacy localStorage may be the only plaintext source until the server confirms migration; redact right after that write.
       const next = normalizeInitialStoredAppSettingsForServerMigration(
         previous,
         currentMigrationCompleted,
@@ -3017,8 +2800,7 @@ export function useAppSettings() {
       ensureNativeApi().server.updateSettings(migrationPatch),
     )
       .then((nextSettings) => {
-        // Older controllers can ignore the import fields. Only an authoritative
-        // receipt allows us to remove the only local copy of imported secrets.
+        // Older controllers can ignore the import fields; only an authoritative receipt lets us drop the local copy of secrets.
         if (
           (migrationPatch.legacyProviders !== undefined ||
             migrationPatch.legacyProviderInstances !== undefined) &&
@@ -3029,7 +2811,6 @@ export function useAppSettings() {
         queryClient.setQueryData(serverQueryKeys.settings(), nextSettings);
         globalThis.localStorage?.setItem(SERVER_SETTINGS_MIGRATION_STORAGE_KEY, "1");
         pendingServerSettingsMigrationPatchRef.current = null;
-        // The server now owns the migrated secrets; drop the local plaintext.
         setSettings((previous) => normalizeStoredAppSettings(previous));
       })
       .catch(() => {
@@ -3066,8 +2847,7 @@ export function useAppSettings() {
     setSettings((previous) => {
       const next = applyLocalAppSettingsPatch(previous, patch);
       if (hasCompletedServerSettingsMigration()) return next;
-      // Keep the existing import source through unrelated local edits until the
-      // server acknowledges it. Newly entered credentials still stay server-only.
+      // Keep the import source through unrelated local edits until the server acknowledges it.
       return {
         ...next,
         ...(patch.providerInstances === undefined
@@ -3092,7 +2872,6 @@ export function useAppSettings() {
         const nextSettings = await api.server.updateSettings(serverPatch);
         queryClient.setQueryData(serverQueryKeys.settings(), nextSettings);
         if (hasOwn(patch, "githubInboxIncludeUpstreams")) {
-          // The repository set changed, so the inbox lists (and the review badge) are stale.
           await queryClient
             .invalidateQueries({ queryKey: githubInboxQueryKeys.all })
             .catch(() => undefined);
@@ -3131,8 +2910,7 @@ export function useAppSettings() {
   };
 
   const resetSettings = async (): Promise<void> => {
-    // "Restore defaults" resets preferences, not lifecycle markers: clearing the
-    // onboarding completion timestamp would replay the first-run tour on the next launch.
+    // Restore defaults must keep onboardingCompletedAt, or the first-run tour replays on the next launch.
     const { onboardingCompletedAt: _keepOnboardingCompletedAt, ...resettableDefaults } = defaults;
     setSettings((prev) => ({
       ...DEFAULT_APP_SETTINGS,

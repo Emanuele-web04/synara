@@ -324,9 +324,6 @@ describe("OpenCode V2 client boundary", () => {
   });
 
   it("waits out the intermediate ambient provider wave before settling the catalog", async () => {
-    // Mirrors a real cold OpenCode 2.4.2 server: empty, then ambient built-ins,
-    // then the configured account providers. Reading the middle wave would drop
-    // the configured providers and their variants.
     const server = fixture({
       modelWaves: [
         [{ providerID: "cloud", variants: ["high"], id: "ambient" }],

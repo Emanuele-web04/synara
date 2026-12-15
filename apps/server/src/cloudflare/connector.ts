@@ -14,7 +14,6 @@ async function metricsPort(): Promise<number> {
   return port;
 }
 
-/** Owns one connector child at a time, including verified teardown before replacement. */
 export function startCloudflareConnector(options: {
   executable: (signal: AbortSignal) => Promise<string>;
   home: string;
@@ -59,7 +58,6 @@ export function startCloudflareConnector(options: {
           "run",
         ],
         {
-          // No inherited provider credentials. The per-tunnel credential never appears in argv or logs.
           env: {
             PATH: process.env.PATH,
             SystemRoot: process.env.SystemRoot,
@@ -81,7 +79,6 @@ export function startCloudflareConnector(options: {
         options.ready(false);
       });
       try {
-        // Exit/error callbacks update this fence while awaiting readiness.
         // eslint-disable-next-line no-unmodified-loop-condition
         while (!signal.aborted && !exited) {
           try {
@@ -98,9 +95,7 @@ export function startCloudflareConnector(options: {
         }
       } finally {
         options.ready(false);
-        // The child left on its own; a stop or replacement is not an exit.
         if (exited && !signal.aborted) reportReliabilityIssue("remote.connector_exited");
-        // A teardown failure rejects done and prevents spawning another child.
         await owned.stop();
       }
       if (Date.now() - started > 30_000) failures = 0;
@@ -109,7 +104,6 @@ export function startCloudflareConnector(options: {
       );
     }
   })();
-  // Keep an owned rejection boundary even when a caller stops much later.
   void done.catch(() => options.ready(false));
   return {
     done,

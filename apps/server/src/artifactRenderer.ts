@@ -1,8 +1,6 @@
 import { createHash } from "node:crypto";
 import { ARTIFACT_MAX_HTML_BYTES, type ArtifactSource } from "@synara/contracts";
 
-// In production this module is a lazy server chunk with the prebuilt React runtime.
-// Source builds and tests use the identical build helper on first JSX render.
 declare const __SYNARA_ARTIFACT_REACT__: string;
 let runtime: string | undefined;
 async function reactRuntime() {
@@ -30,8 +28,7 @@ export async function renderArtifact(draft: ArtifactSource): Promise<string> {
     rememberRenderedJsx(cacheKey, cached);
     return cached;
   }
-  // Transpile a single script as data. Never load, typecheck, resolve imports
-  // from, or execute a user project in the host process.
+  // Transpile a single script as data; never load, typecheck, resolve imports from, or execute a user project in the host process.
   const ts = await import("typescript");
   const result = ts.transpileModule(draft.source, {
     fileName: "artifact.jsx",

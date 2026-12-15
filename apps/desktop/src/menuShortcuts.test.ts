@@ -1,6 +1,3 @@
-// FILE: menuShortcuts.test.ts
-// Purpose: Verifies desktop menu accelerator choices that affect native keyboard behavior.
-
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -114,7 +111,6 @@ describe("resolveDesktopZoomShortcutAction", () => {
     expect(
       resolveDesktopZoomShortcutAction("linux", { ...linuxCtrlInput, key: "=", code: "Equal" }),
     ).toBe("zoomIn");
-    // Italian and other layouts type "+" with Shift held.
     expect(
       resolveDesktopZoomShortcutAction("linux", {
         ...linuxCtrlInput,
@@ -383,10 +379,6 @@ describe("resolveReportedMenuAccelerators", () => {
   });
 
   it("gives the Toggle Sidebar item no native accelerator for the save chord", () => {
-    // The renderer reports null for a conditional command, which is what the shipped
-    // sidebar bindings are (Mod+B and Mod+S, both focus-guarded). If Cmd+S were ever
-    // registered here it would run from the View menu before the editor's own save
-    // handler saw the key, so a focused editor would lose its save.
     const reported = resolveReportedMenuAccelerators(
       { "terminal.new": null, "sidebar.toggle": null, "browser.toggle": null },
       "darwin",

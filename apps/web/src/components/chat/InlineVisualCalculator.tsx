@@ -1,9 +1,3 @@
-// FILE: InlineVisualCalculator.tsx
-// Purpose: The calculator block of a native inline visual: labeled inputs (sliders when
-//          bounded) and outputs recomputed from the agent's formulas as the reader edits.
-// Layer: Chat transcript row content
-// Exports: InlineVisualCalculator
-
 import type { InlineVisualBlock } from "@synara/contracts";
 import { compileInlineVisualFormula } from "@synara/shared/inlineVisualFormula";
 import { useMemo } from "react";
@@ -30,8 +24,6 @@ export function InlineVisualCalculator({
   const [values, setValues] = useInlineVisualState<Record<string, number>>(stateKey, () =>
     Object.fromEntries(block.inputs.map((input) => [input.id, input.value])),
   );
-  // The gateway refused specs whose formulas do not compile; an output that
-  // still fails (an older spec) shows a dash rather than breaking the block.
   const formulas = useMemo(() => {
     const ids = new Set(block.inputs.map((input) => input.id));
     return block.outputs.map((output) => {
@@ -40,7 +32,6 @@ export function InlineVisualCalculator({
       return compiled.ok ? compiled.formula : null;
     });
   }, [block]);
-  // In order: an output with an id is visible to the formulas below it.
   const results: number[] = [];
   const scope: Record<string, number> = { ...values };
   block.outputs.forEach((output, index) => {
@@ -142,7 +133,6 @@ export function InlineVisualCalculator({
   );
 }
 
-/** About a hundred stops across the range, on a round number. */
 function defaultStep(min: number, max: number): number {
   const rough = (max - min) / 100;
   if (!(rough > 0)) return 1;

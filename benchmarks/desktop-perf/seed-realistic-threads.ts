@@ -1,15 +1,3 @@
-// Long threads whose SHAPE mirrors real long agent threads: message and activity counts
-// and payload byte sizes follow aggregate statistics of real data homes, while every word
-// of content is synthetic. Used by seed-home.ts (shape `realisticThreads`, or
-// `BENCH_SEED_MODE=append-realistic` to add them to an already seeded home).
-//
-// Unlike the generic seeded threads, assistant messages carry a turn id (they are written
-// through thread.message.assistant.delta/complete, as a live turn writes them), tool
-// payloads range from 0.2 to ~16 KB, and roughly one context-window.updated follows each
-// tool call. That is what makes finished turns collapse and the detail snapshot heavy.
-//
-// The generator is deterministic and isolated from seed-home.ts's own random sequence,
-// so adding these threads never changes the generic threads.
 import {
   CommandId,
   DEFAULT_PROVIDER_INTERACTION_MODE,
@@ -82,7 +70,6 @@ function textOfLength(target: number, lines: ReadonlyArray<string>): string {
   return out.join("\n");
 }
 
-/** Long-tailed sizes: most payloads are below the average, a few approach the stored cap. */
 function sizeAround(avg: number, max = 15_500): number {
   const r = random();
   const value =
@@ -159,7 +146,6 @@ function toolCall(threadKey: string, turnId: TurnId, callIndex: number, at: numb
     r < 0.62 ? "bash" : r < 0.78 ? "mcp" : r < 0.88 ? "edit" : r < 0.97 ? "read" : "search";
   const file = `/workspaces/proj-01/${pick(FILES)}`;
   const callId = `toolu_real_${threadKey}_${callIndex}`;
-  // Byte-size targets per tool family: updated / completed averages from real threads.
   const spec =
     family === "bash"
       ? {
@@ -274,7 +260,6 @@ function toolCall(threadKey: string, turnId: TurnId, callIndex: number, at: numb
       rawOutput: { output },
     },
   });
-  // Real threads carry roughly one context-window update per tool call.
   if (random() < 0.9) {
     push("info", "context-window.updated", "Context window updated", {
       usedTokens: between(20_000, 180_000),
@@ -403,27 +388,22 @@ export interface RealisticThreadManifest {
   readonly activityKb: number;
 }
 
-/** Writes the three realistic threads into `projectId` through the orchestration engine. */
 export async function seedRealisticThreads(
   dispatch: Dispatch,
   projectId: ProjectId,
 ): Promise<RealisticThreadManifest[]> {
   const baseTime = Date.parse("2026-11-16T08:00:00.000Z");
   const plans: Array<{ key: string; title: string; ops: Op[] }> = [
-    // ~36 turns x ~40 tool calls: about 1,400 tool calls, 5,000+ activity rows and ~190
-    // assistant messages. More activities than the 2,000-row detail window.
     {
       key: "agent-heavy",
       title: "Bench real-shape agent heavy",
       ops: buildAgentThread("agent-heavy", 36, [18, 60], baseTime),
     },
-    // A mid-size agent thread whose activities all fit the detail window.
     {
       key: "agent-mid",
       title: "Bench real-shape agent mid",
       ops: buildAgentThread("agent-mid", 12, [10, 40], baseTime + 3_600_000),
     },
-    // Prose and code heavy, no tools: 150 exchanges of long markdown answers.
     {
       key: "prose",
       title: "Bench real-shape prose",

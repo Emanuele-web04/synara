@@ -1,6 +1,3 @@
-// Exercises the real remote chat menu, chooser, and durable retry from the browser.
-// The controller RPC is intercepted so a committed response can be lost on demand.
-
 import "../../index.css";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {

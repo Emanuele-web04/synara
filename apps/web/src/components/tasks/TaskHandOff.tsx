@@ -1,13 +1,3 @@
-// FILE: TaskHandOff.tsx
-// Purpose: The task card's "Hand it to an agent" controls: which agent and model, where it
-//          runs, and Start. The agent gets the to-do's title and note, so there is no second
-//          prompt to fill in. The rest — reusing an existing chat, access — sits behind "More
-//          options". Model state rides on a scratch composer draft so the shared composer
-//          pickers work unchanged; the start logic lives in useTaskDelegation. The card can
-//          start it too (⌘↵ anywhere on it) through `startRef`.
-// Layer: Tasks UI component
-// Exports: TaskHandOff
-
 import type { Todo, TodoUpdateInput } from "@synara/contracts";
 import { applyClaudePromptEffortPrefix, isClaudeUltrathinkPrompt } from "@synara/shared/model";
 import { useQuery } from "@tanstack/react-query";
@@ -43,11 +33,8 @@ export function TaskHandOff({
   startRef,
 }: {
   todo: Todo;
-  /** The to-do with any title or note edit already saved, even one its render hasn't seen. */
   readTodo: () => Todo;
-  /** Records the chat on the to-do; runs before anything is sent, and throwing aborts. */
   onLinkChat: (input: TodoUpdateInput) => Promise<unknown>;
-  /** Set to this hand-off's Start while it is mounted. */
   startRef: RefObject<(() => void) | null>;
 }) {
   const { t } = useTranslation();
@@ -75,11 +62,8 @@ export function TaskHandOff({
       serverCwd: serverConfigQuery.data?.cwd ?? null,
     }),
   });
-  // An existing chat picked there changes what Start does, so its row stays visible.
   const [showsMore, setShowsMore] = useState(false);
 
-  // The agent gets the to-do's latest title and note. Picking Ultrathink writes its keyword
-  // into the draft's prompt, so that choice is read from there.
   const readPrompt = () => {
     const prompt = buildDelegationPrompt(readTodo());
     const draftPrompt = useComposerDraftStore.getState().draftsByThreadId[scratchThreadId]?.prompt;

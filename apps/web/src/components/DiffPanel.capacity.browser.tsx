@@ -1,7 +1,3 @@
-// FILE: DiffPanel.capacity.browser.tsx
-// Purpose: Browser regressions for checkpoint diff recovery after RPC backpressure.
-// Layer: Focused component integration tests
-
 import "../index.css";
 
 import { CheckpointRef, TurnId, type NativeApi } from "@synara/contracts";
@@ -198,7 +194,6 @@ it("refreshes a live turn patch for each snapshot and its final checkpoint witho
   const client = await mountPanel(getDiff, liveThread);
   await expect.element(page.getByText("export const value = 2;", { exact: true })).toBeVisible();
 
-  // Identical counts and timestamps must not reuse the previous revision forever.
   getDiff.mockResolvedValue({ diff: PATCH.replace("value = 2", "value = 3") });
   useStore.setState(
     makeState({
@@ -238,7 +233,6 @@ it("refreshes a live turn patch for each snapshot and its final checkpoint witho
   );
   await screen!.unmount();
   screen = undefined;
-  // Let zero-delay live-cache cleanup run; the final checkpoint keeps its normal cache lifetime.
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(client.getQueryCache().findAll({ queryKey: providerQueryKeys.all })).toHaveLength(1);
 });

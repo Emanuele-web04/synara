@@ -1,7 +1,3 @@
-// FILE: _chat.$threadId.tsx
-// Purpose: Resolve the active thread route into either a single chat surface or a persisted split view.
-// Layer: Route container
-
 import { type ProjectId, ThreadId } from "@synara/contracts";
 import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
@@ -28,16 +24,12 @@ import { ChatPaneKeepAliveProvider, KeptChatPanesHold } from "../components/chat
 import { SingleChatSurface } from "../components/chat/SingleChatSurface";
 import { resolveSingleProjectId } from "./-chatThreadRoute.logic";
 
-// Split views are opt-in; lazy-load the multi-pane surface so single-chat cold
-// starts do not parse split layout machinery on the boot path.
 const SplitChatSurface = lazy(() =>
   import("../components/chat/SplitChatSurface").then((module) => ({
     default: module.SplitChatSurface,
   })),
 );
 
-// The single and split surfaces swap below this provider, which keeps the chat they both
-// show mounted across the swap.
 function ChatThreadRouteView() {
   return (
     <ChatPaneKeepAliveProvider>
@@ -73,22 +65,16 @@ function ChatThreadRouteContent() {
   const navigate = useNavigate();
   const [missingThreadRecovery, setMissingThreadRecovery] =
     useState<ThreadRouteRecoveryState | null>(null);
-  // The raw record, not the derived state: a record left by another thread route reads as
-  // "idle" below but still has to be cleared, or returning to that thread would see it again.
+  // The raw record, not the derived state: a record left by another thread route reads as idle but must still be cleared.
   const missingThreadRecoveryRef = useRef(missingThreadRecovery);
   missingThreadRecoveryRef.current = missingThreadRecovery;
-  // Derived per thread id: a state recorded for the previous route reads as "idle" here,
-  // even in the commit before the deferred reset below lands.
   const missingThreadRecoveryState = resolveThreadRouteRecoveryState(
     missingThreadRecovery,
     threadId,
   );
   const mountedRef = useRef(true);
   const missingThreadRecoveryRunRef = useRef(0);
-  // Synchronous re-entry guard: the "pending" transition below is deferred (async
-  // setState), so this ref keeps the recovery from starting twice in the interim.
-  // It is cleared synchronously whenever an episode is invalidated (new thread
-  // route, or the thread appearing).
+  // The pending transition is deferred (async setState), so this ref stops recovery from starting twice in the meantime.
   const recoveryStartedRef = useRef(false);
 
   useEffect(() => {
@@ -99,11 +85,6 @@ function ChatThreadRouteContent() {
   }, []);
 
   useEffect(() => {
-    // Invalidate any in-flight recovery and start a fresh episode for the new
-    // thread route. The run bump + guard reset are synchronous (so a stale async
-    // completion cannot stamp "done"); the state reset is deferred async setState,
-    // and until it lands the state is already read as "idle" for the new thread.
-    // Skip scheduling a reset timer when no recovery record exists for any thread.
     const resetRun = (missingThreadRecoveryRunRef.current += 1);
     recoveryStartedRef.current = false;
     if (missingThreadRecoveryRef.current === null) {
@@ -147,9 +128,6 @@ function ChatThreadRouteContent() {
       ) {
         recoveryStartedRef.current = true;
         const recoveryRun = (missingThreadRecoveryRunRef.current += 1);
-        // Defer the "pending" mark (async setState); the ref guard above prevents a
-        // second start before it lands, and the run check skips it if the episode
-        // was invalidated in the meantime.
         const pendingTimer = window.setTimeout(() => {
           if (missingThreadRecoveryRunRef.current === recoveryRun) {
             setMissingThreadRecovery({ threadId, state: "pending" });

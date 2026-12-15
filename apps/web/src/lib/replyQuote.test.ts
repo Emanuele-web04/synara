@@ -15,7 +15,6 @@ describe("replyQuote", () => {
   it("leaves text without a quote as it is", () => {
     expect(withQuote("hi", null)).toBe("hi");
     expect(splitReply("hi")).toBeNull();
-    // A quote with no words after it is a quote, not a reply.
     expect(splitReply("> only a quote")).toBeNull();
     expect(splitReply("> quote\nno blank line")).toBeNull();
   });

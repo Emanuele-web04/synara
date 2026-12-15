@@ -1,7 +1,3 @@
-// FILE: AcpLoadReplayGate.test.ts
-// Purpose: Proves load-replay suppression waits for quiet, stays bounded, and releases waiters.
-// Layer: Provider ACP helper tests
-
 import { it } from "@effect/vitest";
 import { Effect, Fiber } from "effect";
 import { TestClock } from "effect/testing";
@@ -99,7 +95,6 @@ describe("AcpLoadReplayGate", () => {
       const settling = yield* gate.settle.pipe(Effect.forkChild);
       yield* gate.attachConsumer;
 
-      // ACP SDK callbacks run outside the session's fiber, on the system clock.
       expect(yield* Effect.promise(() => Effect.runPromise(gate.suppressUpdate))).toBe(true);
 
       yield* TestClock.adjust("100 millis");

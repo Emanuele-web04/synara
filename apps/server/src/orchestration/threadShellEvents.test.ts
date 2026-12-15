@@ -99,7 +99,6 @@ describe("thread shell event relevance", () => {
     const taskCompleted = activityEvent("task.completed", { taskId: "task-1" });
     for (const relevant of [backgroundNotice, taskUpdated, taskCompleted]) {
       expect(shouldPublishThreadShellForEvent(relevant)).toBe(true);
-      // The count is read from activity rows, not the deferred shell summary.
       expect(shouldApplyDeferredThreadShellSummary(relevant)).toBe(false);
     }
   });

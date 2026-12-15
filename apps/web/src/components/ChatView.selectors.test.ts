@@ -120,7 +120,6 @@ describe("createThreadLineageSelector", () => {
   it("stays stable when a lineage shell only rewrites a field the lineage does not read", () => {
     const selectLineage = createThreadLineageSelector(childThreadId);
     const before = selectLineage(makeState());
-    // What every streamed token does to the active thread's shell.
     const after = selectLineage(
       makeState({
         threadShellById: {

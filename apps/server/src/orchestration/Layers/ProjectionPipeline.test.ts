@@ -90,9 +90,6 @@ const makeObservedEventStoreLayer = (
     }),
   ).pipe(Layer.provide(OrchestrationEventStoreLive));
 
-// Fails the bootstrap replay of `eventType` once a whole batch has been consumed and committed,
-// which leaves exactly the state a quit mid-replay leaves: some rows plus a mid-journal cursor.
-// Probe reads pass no boundary event and replay reads do, so only replays are counted here.
 const makeReplayInterruptingEventStoreLayer = (
   eventType: OrchestrationEvent["type"],
   committedEventsInFirstBatch: number,
@@ -144,9 +141,6 @@ const makeAppendAndProject =
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 
-// Scenario event appender: generates the event envelope (ids, causation,
-// metadata) so tests only spell the meaningful fields. `prefix` keeps ids
-// unique across the shared per-file test database.
 const makeScenarioAppender = (
   appendAndProject: ReturnType<typeof makeAppendAndProject>,
   prefix: string,
@@ -175,8 +169,6 @@ const exists = (filePath: string) =>
     return fileInfo._tag === "Success";
   });
 
-// Event envelope and the project/thread creation events nearly every scenario
-// starts with; ids are spelled out by callers so replay and rebuild stay traceable.
 const envelope = (eventId: string, commandId: string) => ({
   eventId: EventId.makeUnsafe(eventId),
   commandId: CommandId.makeUnsafe(commandId),
@@ -475,7 +467,6 @@ it.layer(BaseTestLayer)("OrchestrationProjectionPipeline", (it) => {
           updatedAt: now,
         },
       });
-      // Written before links existed: only the single lastKnownPr slot.
       yield* eventStore.append({
         ...base("evt-pr-legacy"),
         type: "thread.meta-updated",
@@ -511,7 +502,6 @@ it.layer(BaseTestLayer)("OrchestrationProjectionPipeline", (it) => {
           updatedAt: "2026-11-13T10:03:00.000Z",
         },
       });
-      // A later event that does not touch PRs must keep the stored links.
       yield* eventStore.append({
         ...base("evt-pr-title"),
         type: "thread.meta-updated",
@@ -715,8 +705,6 @@ it.layer(BaseTestLayer)("OrchestrationProjectionPipeline", (it) => {
       });
       assert.equal(providerRows[0]!.providerName, "pi");
 
-      // Automation-dispatched turns run with the automation's modes but must not
-      // repaint the thread's persisted runtime/interaction modes.
       const automationRequestedAt = "2026-02-26T13:00:20.000Z";
       const automationEvent = yield* eventStore.append({
         type: "thread.turn-start-requested",
@@ -950,8 +938,6 @@ it.layer(BaseTestLayer)("OrchestrationProjectionPipeline", (it) => {
         occurredAt: completedAt,
         payload: { threadId, session: session("ready", null, completedAt) },
       });
-      // A late-arriving session event whose sequence follows completion but
-      // whose occurredAt precedes it (retry, import, reconciliation).
       yield* appendScenarioEvent({
         type: "thread.session-set",
         aggregateKind: "thread",
@@ -976,8 +962,6 @@ it.layer(BaseTestLayer)("OrchestrationProjectionPipeline", (it) => {
 
       assert.equal((yield* readThreadUpdatedAt)[0]!.updatedAt, completedAt);
 
-      // Projection repair resets projector cursors and replays from the journal;
-      // the stale event must not regress the thread row during the rebuild.
       yield* sql`
         DELETE FROM projection_state
         WHERE projector = ${ORCHESTRATION_PROJECTOR_NAMES.threads}
@@ -1324,7 +1308,6 @@ it.layer(Layer.fresh(makeProjectionPipelinePrefixedTestLayer("synara-text-segmen
               "2026-07-14T10:00:01.000Z",
             ),
           });
-          // Delta 1 starts the message and its first segment.
           yield* append({
             eventId: "evt-text-segments-delta-1",
             commandId: "cmd-text-segments-delta-1",
@@ -1333,7 +1316,6 @@ it.layer(Layer.fresh(makeProjectionPipelinePrefixedTestLayer("synara-text-segmen
             streaming: true,
             segmentStartedAt: "2026-07-14T10:00:02.000Z",
           });
-          // Delta 2 continues segment 1 (no row event in between).
           yield* append({
             eventId: "evt-text-segments-delta-2",
             commandId: "cmd-text-segments-delta-2",
@@ -1341,18 +1323,14 @@ it.layer(Layer.fresh(makeProjectionPipelinePrefixedTestLayer("synara-text-segmen
             text: "scan files.",
             streaming: true,
           });
-          // Delta 3 starts a new segment: a tool row ran in between.
           yield* append({
             eventId: "evt-text-segments-delta-3",
             commandId: "cmd-text-segments-delta-3",
-            // A causal boundary can share a millisecond with the first segment;
-            // its persisted identity must not overwrite the earlier segment.
             occurredAt: "2026-07-14T10:00:02.000Z",
             text: "Found the largest test file: ",
             streaming: true,
             segmentStartedAt: "2026-07-14T10:00:02.000Z",
           });
-          // Delta 4 continues segment 2.
           yield* append({
             eventId: "evt-text-segments-delta-4",
             commandId: "cmd-text-segments-delta-4",
@@ -1360,7 +1338,6 @@ it.layer(Layer.fresh(makeProjectionPipelinePrefixedTestLayer("synara-text-segmen
             text: "ClaudeAdapter.test.ts (~357KB).",
             streaming: true,
           });
-          // Completion collapses nothing: boundaries persist, tail endedAt advances.
           yield* append({
             eventId: "evt-text-segments-complete",
             commandId: "cmd-text-segments-complete",
@@ -1867,9 +1844,6 @@ it.effect("fast-forwards lagging hot projector cursors before restart replay", (
       `;
     }).pipe(Effect.provide(secondProjectionLayer));
 
-    // Only gaps that hold nothing to apply may be aligned, so bootstrap first checks each
-    // lagging cursor's gap (no boundary event) and then replays every projector from the aligned
-    // cursor. A replay read that did not start at the journal head would rescan the backlog.
     const replayReads = readCursors
       .map((cursor, index) => ({ cursor, filter: readFilters[index] }))
       .filter((read) => read.filter?.includeBoundaryEvent === true);
@@ -1909,11 +1883,6 @@ it.effect("fast-forwards lagging hot projector cursors before restart replay", (
 
 it.effect("resumes an interrupted bootstrap replay instead of skipping its remaining events", () =>
   Effect.gen(function* () {
-    // Migration 062 rebuilds projection_pending_interactions from the journal and deletes its
-    // cursor, so the next bootstrap replays every approval into the empty table. If that first
-    // replay is interrupted, the committed cursor sits mid-journal while projection.hot already
-    // covers the whole journal, which is indistinguishable from a cursor whose gap only holds
-    // rejected events. Treating it as one drops every interaction after the interruption.
     const { dbPath } = yield* ServerConfig;
     const persistenceLayer = makeSqlitePersistenceLive(dbPath);
     const livePipelineLayer = OrchestrationProjectionPipelineLive.pipe(
@@ -1996,8 +1965,6 @@ it.effect("resumes an interrupted bootstrap replay instead of skipping its remai
     const interruptedCursor = yield* Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       const projectionPipeline = yield* OrchestrationProjectionPipeline;
-      // Migration 062 in two statements: the rebuilt table starts empty and the cursor resets so
-      // the next bootstrap replays the journal for that projector alone.
       yield* sql`DELETE FROM projection_pending_interactions`;
       yield* sql`
         DELETE FROM projection_state
@@ -2043,11 +2010,6 @@ it.effect("resumes an interrupted bootstrap replay instead of skipping its remai
 
 it.effect("rebuilds a deleted hot cursor and advances a stalled projector on bootstrap", () =>
   Effect.gen(function* () {
-    // Field regression: an interrupted repair deletes projection.hot together
-    // with most per-projector cursors, and one surviving cursor can be stuck
-    // hundreds of thousands of events behind. Bootstrap must replay the
-    // stalled projector to the journal head and recreate projection.hot so the
-    // snapshot sequence becomes derivable again.
     const { dbPath } = yield* ServerConfig;
     const persistenceLayer = makeSqlitePersistenceLive(dbPath);
     const projectionLayer = OrchestrationProjectionPipelineLive.pipe(
@@ -2111,8 +2073,6 @@ it.effect("rebuilds a deleted hot cursor and advances a stalled projector on boo
         yield* projectionPipeline.projectEvent(savedEvent);
       }
 
-      // Reproduce the interrupted-repair shape: no hot cursor, and one
-      // projector stalled behind the journal head.
       yield* sql`
         DELETE FROM projection_state
         WHERE projector = ${ORCHESTRATION_PROJECTOR_NAMES.hot}
@@ -2152,7 +2112,6 @@ it.effect("rebuilds a deleted hot cursor and advances a stalled projector on boo
       cursorByProjector.get(ORCHESTRATION_PROJECTOR_NAMES.threadMessages),
       latestSequence,
     );
-    // The stalled projector actually replayed its backlog, not just its cursor.
     assert.equal(messageCount, 5);
   }).pipe(
     Effect.provide(
@@ -2168,11 +2127,6 @@ it.effect("rebuilds a deleted hot cursor and advances a stalled projector on boo
 
 it.effect("replays a backlog larger than one commit batch without losing rows or cursors", () =>
   Effect.gen(function* () {
-    // Bootstrap replay commits in batches (BOOTSTRAP_REPLAY_BATCH_SIZE = 500)
-    // to amortize fsync. A backlog spanning multiple batches, with the final
-    // batch partially filled, must still converge: every event applied, the
-    // cursor at the journal head, and — because rows and cursor share each
-    // batch transaction — never a committed cursor ahead of committed rows.
     const { dbPath } = yield* ServerConfig;
     const persistenceLayer = makeSqlitePersistenceLive(dbPath);
     const projectionLayer = OrchestrationProjectionPipelineLive.pipe(
@@ -2225,7 +2179,6 @@ it.effect("replays a backlog larger than one commit batch without losing rows or
           ),
         });
       }
-      // No cursors, no rows: the entire backlog replays through bootstrap.
       yield* sql`DELETE FROM projection_state`;
       yield* sql`DELETE FROM projection_thread_messages`;
     }).pipe(Effect.provide(projectionLayer));
@@ -2679,7 +2632,6 @@ it.layer(
         `;
       assert.deepEqual(rowsAfterRequest, [{ pendingApprovalCount: 0, pendingUserInputCount: 1 }]);
 
-      // Simulate rows written by older projectors that treated user-input requests as approvals.
       yield* sql`
             INSERT INTO projection_pending_interactions (
               interaction_kind,
@@ -2931,9 +2883,6 @@ it.layer(
         },
       });
 
-      // Restart/session reconciliation reports the request as stale without a
-      // responseCommandId: nothing ever claimed the row, but the provider
-      // callback that could consume it is gone. The row must not stay pending.
       yield* eventStore.append({
         type: "thread.activity-appended",
         ...envelope("evt-stale-reconcile-failed", "cmd-stale-reconcile-failed"),
@@ -3301,8 +3250,6 @@ it.layer(
         ),
       });
 
-      // Deltas deliberately include multi-byte characters, empty chunks and
-      // trailing whitespace: the appended text must match a plain JS join.
       const deltas = Array.from({ length: 64 }, (_, index) =>
         index % 8 === 3 ? "" : `δ${index}-${"x".repeat(index % 5)}${index % 4 === 0 ? "\n" : " "}`,
       );
@@ -3319,8 +3266,6 @@ it.layer(
             messageId,
             role: "assistant",
             text: delta,
-            // The first delta creates the row without a turn; the next one binds
-            // it, and a later conflicting turn must not steal the binding.
             turnId: index === 0 ? null : index === deltas.length - 1 ? otherTurnId : turnId,
             streaming: true,
             ...(index === 1 ? { dispatchOrigin: "agent" as const } : {}),
@@ -3372,9 +3317,6 @@ it.layer(
       `;
       assert.equal(streamed?.sequence, firstDeltaSequence[0]?.sequence);
 
-      // Every phase cursor must stay exactly at the last projected event: the
-      // client snapshot sequence is their minimum, and a lagging cursor makes
-      // clients replay deltas they already applied.
       const lastDeltaSequence = yield* sql<{ readonly sequence: number }>`
         SELECT sequence FROM orchestration_events
         WHERE event_id = ${`evt-stream-append-delta-${deltas.length - 1}`}
@@ -3388,7 +3330,6 @@ it.layer(
       `;
       assert.equal(shellCursor[0]?.lastAppliedSequence, lastDeltaSequence[0]?.sequence);
 
-      // Non-streaming writes replace the accumulated text instead of appending.
       yield* appendAndProject({
         type: "thread.message-sent",
         ...envelope("evt-stream-append-final", "cmd-stream-append-final"),
@@ -3407,7 +3348,6 @@ it.layer(
         },
       });
 
-      // An empty non-streaming write keeps the stored text.
       yield* appendAndProject({
         type: "thread.message-sent",
         ...envelope("evt-stream-append-complete", "cmd-stream-append-complete"),
@@ -3490,8 +3430,6 @@ it.layer(
         });
       }
 
-      // Replaying the journal from scratch must land on the same text: the
-      // append path is only correct if it is driven by the event log alone.
       yield* sql`DELETE FROM projection_thread_messages WHERE thread_id = ${threadId}`;
       yield* sql`DELETE FROM projection_state`;
       yield* projectionPipeline.bootstrap;
@@ -3881,7 +3819,6 @@ it.layer(
       yield* fileSystem.writeFileString(otherThreadAttachmentPath, "other-thread");
       assert.isTrue(yield* exists(threadAttachmentPath));
       assert.isTrue(yield* exists(otherThreadAttachmentPath));
-      // Inline visuals sit in a per-thread folder the root scan never visits.
       const threadVisualPath = inlineVisualFilePath({
         attachmentsDir,
         threadId,
@@ -4113,8 +4050,6 @@ it.layer(BaseTestLayer)("OrchestrationProjectionPipeline", (it) => {
       const cursorsBefore = yield* readCursors;
       assert.isAbove(cursorsBefore.length, 1);
 
-      // A journal retry or startup rebuild can hand an already-projected event
-      // back to the pipeline; cursors that are ahead of it must stay put.
       yield* projectionPipeline.projectEvent(olderEvent);
 
       assert.deepEqual(yield* readCursors, cursorsBefore);
@@ -5496,11 +5431,7 @@ it.layer(makeProjectionPipelinePrefixedTestLayer("synara-projection-interleaved-
             has_actionable_proposed_plan AS actionable FROM projection_threads WHERE thread_id = ${threadId}
         `;
           const expected = [{ userAt: at, humanAt: at, actionable: 1 }];
-          // This is the same stored summary the shell stream reads at event S.
-          // It must be truthful before publication, without awaiting a deferred worker.
           assert.deepStrictEqual(yield* summary(), expected);
-          // Model an upgrade with already committed hot rows and an older deferred
-          // summary cursor. Promotion must replay that cursor, not fast-forward it.
           yield* sql`UPDATE projection_threads SET latest_user_message_at = NULL,
           latest_human_message_at = NULL, has_actionable_proposed_plan = 0 WHERE thread_id = ${threadId}`;
           yield* sql`UPDATE projection_state SET last_applied_sequence = ${seedSequence}
@@ -5644,7 +5575,6 @@ it.layer(makeProjectionPipelinePrefixedTestLayer("synara-projection-pipeline-def
             });
 
           yield* projectionPipeline.bootstrap;
-          // A full pass brings both phase cursors to the same sequence.
           const first = yield* streamedDelta(1, "one ");
           yield* projectionPipeline.projectEvent(first);
           assert.strictEqual(yield* cursorOf(ORCHESTRATION_PROJECTOR_NAMES.hot), first.sequence);
@@ -5653,8 +5583,6 @@ it.layer(makeProjectionPipelinePrefixedTestLayer("synara-projection-pipeline-def
             first.sequence,
           );
 
-          // Caught up: a streamed delta moves the historical shell cursor
-          // inside the same transaction as the other hot projections.
           const second = yield* streamedDelta(2, "two ");
           yield* sql.withTransaction(
             projectionPipeline.projectHotEventInCurrentTransaction(second),
@@ -5665,8 +5593,6 @@ it.layer(makeProjectionPipelinePrefixedTestLayer("synara-projection-pipeline-def
             second.sequence,
           );
 
-          // An older accepted-summary cursor must remain behind on an empty
-          // streamed delta until bootstrap replays its pending history.
           yield* sql`
         UPDATE projection_state SET last_applied_sequence = ${first.sequence}
         WHERE projector = ${ORCHESTRATION_PROJECTOR_NAMES.threadShellSummaries}

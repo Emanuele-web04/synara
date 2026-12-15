@@ -1,8 +1,3 @@
-// FILE: browserIpc.ts
-// Purpose: Centralizes the desktop browser IPC contract and handler wiring.
-// Layer: Desktop IPC adapter
-// Depends on: Electron ipcMain/webContents and DesktopBrowserManager
-
 import type { IpcMain, WebContents } from "electron";
 
 import type {
@@ -26,7 +21,6 @@ import type {
 import type { DesktopBrowserManager } from "./browserManager";
 import { BROWSER_IPC_CHANNELS } from "./ipcChannels";
 
-// Pushes the latest browser state snapshot to the renderer shell.
 export function sendBrowserState(
   webContents: WebContents | null | undefined,
   state: ThreadBrowserState,
@@ -34,8 +28,6 @@ export function sendBrowserState(
   webContents?.send(BROWSER_IPC_CHANNELS.state, state);
 }
 
-// Notifies the renderer that the native browser page handled the copy-link chord so the
-// shell can surface the confirmation toast (the URL is already on the clipboard).
 export function sendBrowserCopyLink(
   webContents: WebContents | null | undefined,
   event: BrowserCopyLinkEvent,
@@ -51,12 +43,9 @@ export function sendBrowserAnnotationEvent(
 }
 
 export interface RegisterBrowserIpcOptions {
-  // Waits for the browser-partition network guard and session cookie restore before
-  // any renderer IPC can open, attach, or navigate a browser-partition page.
   readonly waitForBrowserSessionReady?: () => Promise<void>;
 }
 
-// Registers the desktop browser bridge in one place so main.ts stays focused on app boot.
 export function registerBrowserIpcHandlers(
   ipcMain: IpcMain,
   browserManager: DesktopBrowserManager,

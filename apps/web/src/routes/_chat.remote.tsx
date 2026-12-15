@@ -16,8 +16,7 @@ function RemoteWorkspaceRoute() {
     (item) => item.host.executionScope.environmentId === environment,
   );
   const redirecting = useRemoteSettingsComputerRoute(path, session?.host);
-  // The pane owns its loading/error UI once its router is ready. Do not leave
-  // an obscured loading status in the outer document’s accessibility tree.
+  // The pane owns its loading/error UI once ready; do not leave an obscured status in the outer accessibility tree.
   if (redirecting || session?.navigation) return null;
   return (
     <div

@@ -1,11 +1,3 @@
-// FILE: TaskCard.tsx
-// Purpose: The floating card for the selected to-do: its editable title and note, property
-//          pills, then either the hand-off controls (a plain to-do), what its agent is doing
-//          and needs (a delegated one), or the way back from done. ⌘↵ anywhere on the card
-//          hands a plain to-do off, note included.
-// Layer: Tasks UI component
-// Exports: TaskCard
-
 import { GLASS_RAISED_SURFACE_CLASS_NAME } from "~/surfaceStyles";
 import type { ProjectId, Todo, TodoUpdateInput } from "@synara/contracts";
 import { useEffect, useRef } from "react";
@@ -52,7 +44,6 @@ export function TaskCard({
   onUpdate: (input: TodoUpdateInput) => void;
   onUpdateAsync: (input: TodoUpdateInput) => Promise<unknown>;
   onClose: () => void;
-  /** Opens with the cursor in the note (a task just added with Tab). */
   autoFocusNotes?: boolean;
   className?: string;
 }) {
@@ -63,8 +54,6 @@ export function TaskCard({
   const canUnlink = useTaskCanUnlink(todo, status.kind, now);
   const startHandOffRef = useRef<(() => void) | null>(null);
 
-  // Title and note edits saved here that the to-do's copy doesn't show yet (see SavedTaskText).
-  // The card stays mounted across selections, so they are tied to the to-do they were for.
   const savedTextRef = useRef<SavedTaskText | null>(null);
   useEffect(() => {
     savedTextRef.current = pruneSavedTaskText(savedTextRef.current, todo);
@@ -87,12 +76,10 @@ export function TaskCard({
         const start = startHandOffRef.current;
         if (!start || !(event.metaKey || event.ctrlKey) || event.key !== "Enter") return;
         event.preventDefault();
-        // Blurring saves the title or note being typed, so the agent gets it.
         if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
         start();
       }}
     >
-      {/* Keyed by id so switching the selection never carries a half-typed edit over. */}
       <TaskTextFields
         key={todo.id}
         row={row}
@@ -119,7 +106,6 @@ export function TaskCard({
         onUpdate={onUpdate}
       />
 
-      {/* Done first: a finished delegated to-do still has its chat, and needs the way back. */}
       {status.kind === "done" ? (
         <TaskActionRow>
           {thread ? (
@@ -139,7 +125,6 @@ export function TaskCard({
           onUpdate={onUpdate}
         />
       ) : todo.threadId !== null && !status.chatMissing ? (
-        // Linked, but the chat has not reached this window yet: no second Start meanwhile.
         <>
           <TaskWell>
             <span className="shimmer text-ui-sm">

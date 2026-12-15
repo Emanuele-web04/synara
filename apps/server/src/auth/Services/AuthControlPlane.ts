@@ -60,7 +60,6 @@ export interface AuthControlPlaneShape {
       inviteId: string,
       exactDeviceJkt: string,
     ) => Effect.Effect<boolean, AuthControlPlaneError>;
-    /** Records and approves in one step; only for a device holding a verified owner grant. */
     readonly enroll: (
       scope: RemoteTrustScope,
       inviteId: string,

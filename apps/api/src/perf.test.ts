@@ -4,7 +4,6 @@ import type pg from "pg";
 import { afterEach, describe, expect, it } from "vitest";
 import { createPerfRecorder } from "./perf";
 
-/** The two pg surfaces the recorder touches: the `connect` event and `connect()`. */
 function fakePool(stream?: { bytesRead: number }) {
   const emitter = new EventEmitter();
   const client = {
@@ -84,10 +83,8 @@ describe("account API perf recorder", () => {
       externalCallsPerCall: 2,
     });
     expect(Object.keys(rows[0]!.externalPerMinute).toSorted()).toEqual(["other", "workos"]);
-    // `c.json()` sets no content-length; the body is still counted, and still readable.
     expect(rows[0]!.bytesOut).toBe(2 * JSON.stringify({ ok: true }).length);
     expect(await first.json()).toEqual({ ok: true });
-    // No identifier, URL or query string survives into the aggregate.
     expect(JSON.stringify(rows)).not.toMatch(/secret-id|user_id|example\.test/);
   });
 
@@ -97,7 +94,6 @@ describe("account API perf recorder", () => {
     perf.instrumentPool(pool);
     announce();
 
-    // Outside a request or job nothing is recorded and calls pass straight through.
     await client.query("SELECT 1");
     expect(perf.snapshot().rows).toEqual([]);
 

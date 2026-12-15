@@ -1,11 +1,3 @@
-// FILE: groupsBetaGate.ts
-// Purpose: Applies the shared Hubs feature policy. When disabled, group APIs
-//          and background work are refused and saved group threads stay readable.
-//          Hubs is currently enabled in all builds.
-// Layer: Runtime gate (wraps ProjectAgentService; read by wsRpc and the gateway)
-// Exports: GROUPS_BETA_ONLY_MESSAGE, isServerGroupsEnabled, isGroupProjectCommand,
-//          gateProjectAgentServiceForStable
-
 import { GROUPS_BETA_FEATURE } from "@synara/shared/betaFeatures";
 import { Effect, Stream } from "effect";
 
@@ -17,7 +9,6 @@ export const GROUPS_BETA_ONLY_MESSAGE = "Hubs are unavailable on this host.";
 
 export const isServerGroupsEnabled = (): boolean => isServerBetaFeatureEnabled(GROUPS_BETA_FEATURE);
 
-/** A client command that would create or re-kind a project as a group. */
 export function isGroupProjectCommand(command: {
   readonly type: string;
   readonly kind?: unknown;
@@ -33,13 +24,6 @@ const refuse = () =>
     new ProjectAgentServiceError({ message: GROUPS_BETA_ONLY_MESSAGE, code: "forbidden" }),
   );
 
-/**
- * The disabled face of the project-agent service. Group APIs fail; lists the web
- * reads everywhere come back empty instead of failing;
- * monitoring, wakes, and digests do nothing; and the per-turn hooks answer as
- * they do for a thread outside any group, so an existing group's threads keep
- * working as plain chats. Deleting a project still cleans up its group data.
- */
 export function gateProjectAgentServiceForStable(
   service: ProjectAgentServiceShape,
 ): ProjectAgentServiceShape {

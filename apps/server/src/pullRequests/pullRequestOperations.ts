@@ -28,12 +28,10 @@ export function makePullRequestOperations(dependencies: {
     repository: string,
   ) => Effect.Effect<PullRequestDetail["mergeCapabilities"], unknown>;
   withGitHubRead: GitHubCliShape["withRead"];
-  /** Short server cache around a validated detail read; honours `forceRefresh`. */
   cacheDetail: (
     input: { projectId: string; repository: string; number: number; forceRefresh: boolean },
     load: Effect.Effect<PullRequestDetail, unknown>,
   ) => Effect.Effect<PullRequestDetail, unknown>;
-  /** `wholeRepository` covers stacked merges, which change every PR below the merged one. */
   finalizeMutationCaches: (
     repository: string,
     number: number,
@@ -156,7 +154,6 @@ export function makePullRequestOperations(dependencies: {
       const repository = yield* dependencies.validateProjectRepository(project, input.repository);
       if (input.action === "merge") {
         const mergeMethod = input.mergeMethod ?? "merge";
-        // These reads authorize a user mutation, so they bypass the background pause.
         const capabilities = yield* dependencies.github.getRepositoryMergeCapabilities({
           cwd: project.workspaceRoot,
           repository,
@@ -253,7 +250,6 @@ export function makePullRequestOperations(dependencies: {
   const setPinned: PullRequestServiceShape["setPinned"] = (input) =>
     Effect.gen(function* () {
       const project = yield* dependencies.findProject(input.projectId);
-      // Clearing an orphaned pin intentionally requires only a valid canonical repository key.
       const repository = yield* input.isPinned
         ? dependencies.validateProjectRepository(project, input.repository)
         : dependencies.validateRepository(input.repository);

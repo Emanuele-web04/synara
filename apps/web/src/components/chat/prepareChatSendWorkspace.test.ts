@@ -28,7 +28,6 @@ const project: Project = {
   scripts: [],
 };
 
-/** A checkout without a listed current branch is detached or unborn. */
 function branchList(current: string | null): GitListBranchesResult {
   return {
     isRepo: true,

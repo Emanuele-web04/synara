@@ -6,9 +6,7 @@ import type { BrowserToolName, ProviderKind, ThreadId } from "@synara/contracts"
 import { ByteAccumulator } from "@synara/shared/byteAccumulator";
 
 const FRAME_HEADER_BYTES = 4;
-// A bounded 8 MiB PNG expands to roughly 10.7 MiB as base64 inside the
-// snapshot host envelope. Leave protocol overhead while keeping the private
-// transport capped well below arbitrary-memory framing.
+// An 8 MiB PNG becomes about 10.7 MiB as base64 in the host envelope; 12 MiB leaves overhead and still caps memory.
 const MAX_FRAME_BYTES = 12 * 1024 * 1024;
 const CONNECT_TIMEOUT_MS = 5_000;
 const INFO_TIMEOUT_MS = 5_000;
@@ -263,7 +261,6 @@ export interface BrowserHostToolCall {
   readonly threadId: ThreadId;
   readonly name: BrowserToolName;
   readonly arguments: Record<string, unknown>;
-  /** Server-resolved authenticated thread workspace. Never sourced from MCP arguments. */
   readonly workspaceRoot?: string;
   readonly timeoutMs: number;
   readonly signal?: AbortSignal;
@@ -304,9 +301,7 @@ export async function callBrowserHostTool(input: BrowserHostToolCall): Promise<u
     );
     assertCompatibleHostInfo(hostInfo, input.sessionKey);
     const executeBudget = Math.floor(remainingOrThrow(deadline, "executeTool"));
-    // The desktop validates the public timeout lower bound. If transport/auth
-    // overhead consumed all but a sub-action quantum, fail here instead of
-    // manufacturing a fresh desktop budget beyond the caller's deadline.
+    // The desktop validates the public timeout lower bound; fail here rather than invent a fresh budget past the caller's deadline.
     if (executeBudget < MIN_DESKTOP_TIMEOUT_MS) {
       throw new BrowserHostRpcError("timeout", "Browser host executeTool timed out.");
     }

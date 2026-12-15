@@ -1,9 +1,3 @@
-// FILE: ConnectionsSettingsPanel.tsx
-// Purpose: The Connections pane — three tabs: devices that control this computer,
-//          computers this one controls, and SSH.
-// Layer: Settings UI components
-// Exports: ConnectionsSettingsPanel
-
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
@@ -65,9 +59,6 @@ export function ConnectionsSettingsPanel({
       </SettingsSection>
     );
 
-  // Only an authoritative signed-out answer asks for a sign-in. An unanswered
-  // read (launch, wake from sleep, a network blip) keeps this section neutral,
-  // so a live session is never presented as a lost one.
   if (account.signedOut === true)
     return (
       <SettingsSection title="Connections">
@@ -153,7 +144,6 @@ export function ConnectionsSettingsPanel({
 function ConnectionsSsh() {
   const navigate = useNavigate();
   const flavor = desktopFlavorFromProtocol(window.location.protocol, import.meta.env.DEV);
-  // Remote releases publish no SSH runtime; the server refuses SSH setup there too.
   const showSshSetup =
     !!window.desktopBridge &&
     flavor !== "remote" &&

@@ -7,18 +7,6 @@ import type { Effect } from "effect";
 
 import type { PersistenceSqlError } from "../Errors.ts";
 
-// One managed attachment blob, from upload to tombstone.
-//
-//   reserve ─> uploading ─finalizeStaged─> staged ─claimForAcceptedTurn─> claimed
-//   uploading | staged ─cancelStaged, or expiry sweep─> deleting
-//   uploading | staged | claimed ─markCleanupByIds | markCleanupByThread─> deleting
-//   claimed ─markUnreferencedClaimedForCleanup─> deleting
-//   deleting ─completeCleanup (cleanup-job lease owner)─> deleted (terminal; compacted later)
-//
-// The database repeats this table as `trg_managed_attachment_blobs_state_transition`
-// (migration 055), which aborts an illegal write. The per-helper SQL guards decide which
-// legal edge each helper takes; the lifecycle matrix in `ManagedAttachments.test.ts`
-// fails when one of them drifts.
 export const MANAGED_ATTACHMENT_TRANSITIONS = {
   uploading: ["staged", "deleting"],
   staged: ["claimed", "deleting"],
@@ -85,8 +73,6 @@ export interface ManagedAttachmentLimits {
   readonly principalStagingCount: number;
 }
 
-// Staging must hold at least one full message of the largest allowed attachments,
-// and the count keeps headroom for a second message while the first is claimed.
 export const DEFAULT_MANAGED_ATTACHMENT_LIMITS: ManagedAttachmentLimits = {
   homeBytes: 5 * 1024 * 1024 * 1024,
   homeCount: 20_000,
@@ -160,7 +146,6 @@ export interface ManagedAttachmentRepositoryShape {
     readonly ownerId: string;
     readonly now: string;
   }) => Effect.Effect<Option.Option<ManagedAttachmentBlob>, PersistenceSqlError>;
-  /** Changes the thumbnail charge for an owned image while keeping both storage limits atomic. */
   readonly setThumbnailBytes: (input: {
     readonly attachmentId: string;
     readonly ownerThreadId: string;
@@ -191,20 +176,17 @@ export interface ManagedAttachmentRepositoryShape {
     readonly messageId: string;
     readonly now: string;
   }) => Effect.Effect<ClaimManagedAttachmentsResult, PersistenceSqlError>;
-  /** Compose this operation inside the transaction that removes the durable reference. */
   readonly markCleanupByIds: (input: {
     readonly attachmentIds: ReadonlyArray<string>;
     readonly ownerThreadId: string;
     readonly reason: string;
     readonly requestedAt: string;
   }) => Effect.Effect<ReadonlyArray<string>, PersistenceSqlError>;
-  /** Compose this operation inside the transaction that hard-deletes the thread. */
   readonly markCleanupByThread: (input: {
     readonly ownerThreadId: string;
     readonly reason: string;
     readonly requestedAt: string;
   }) => Effect.Effect<ReadonlyArray<string>, PersistenceSqlError>;
-  /** Compose inside the projection transaction after computing exact retained managed IDs. */
   readonly markUnreferencedClaimedForCleanup: (input: {
     readonly ownerThreadId: string;
     readonly retainedAttachmentIds: ReadonlyArray<string>;
@@ -222,11 +204,9 @@ export interface ManagedAttachmentRepositoryShape {
     readonly leaseExpiresAt: string;
     readonly limit: number;
   }) => Effect.Effect<ReadonlyArray<ManagedAttachmentCleanupJob>, PersistenceSqlError>;
-  /** Jobs at the retry ceiling remain durable and require operator intervention. */
   readonly listFailedCleanup: (input: {
     readonly limit: number;
   }) => Effect.Effect<ReadonlyArray<ManagedAttachmentCleanupJob>, PersistenceSqlError>;
-  /** Purge only completed tombstones older than the caller-owned retention cutoff. */
   readonly compactDeleted: (input: {
     readonly deletedBefore: string;
     readonly limit: number;
@@ -238,7 +218,6 @@ export interface ManagedAttachmentRepositoryShape {
     readonly nextAttemptAt: string;
     readonly updatedAt: string;
   }) => Effect.Effect<boolean, PersistenceSqlError>;
-  /** `already-missing` (ENOENT) and a physical delete have identical durable completion. */
   readonly completeCleanup: (input: {
     readonly attachmentId: string;
     readonly expectedLeaseOwner: string;

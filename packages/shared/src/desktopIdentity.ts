@@ -1,6 +1,3 @@
-// FILE: desktopIdentity.ts
-// Purpose: Defines the canonical desktop application identity across packaging and runtime.
-
 export const SYNARA_DESKTOP_SCHEME = "synara";
 export const SYNARA_DESKTOP_ORIGIN = `${SYNARA_DESKTOP_SCHEME}://app`;
 export const SYNARA_DESKTOP_ENTRY_URL = `${SYNARA_DESKTOP_ORIGIN}/index.html`;
@@ -8,7 +5,6 @@ export const SYNARA_DESKTOP_UPDATE_CHANNEL = "synara";
 export const SYNARA_PRODUCTION_BUNDLE_ID = "com.emanueledipietro.synara";
 export const SYNARA_DEVELOPMENT_BUNDLE_ID = `${SYNARA_PRODUCTION_BUNDLE_ID}.dev`;
 export const SYNARA_CANARY_BUNDLE_ID = `${SYNARA_PRODUCTION_BUNDLE_ID}.canary`;
-/** Display/setup identity of the GUI host; this value does not confer native authority. */
 export const SYNARA_DESKTOP_BUNDLE_ID_ENV = "SYNARA_DESKTOP_BUNDLE_ID";
 export const SYNARA_CANARY_DESKTOP_SCHEME = "synara-canary";
 export const SYNARA_CANARY_DESKTOP_ORIGIN = `${SYNARA_CANARY_DESKTOP_SCHEME}://app`;
@@ -28,16 +24,7 @@ export type SynaraDesktopFlavor = "production" | "development" | "canary" | "cua
 export const SYNARA_PACKAGED_DESKTOP_FLAVORS = ["production", "canary", "cua", "remote"] as const;
 export type SynaraPackagedDesktopFlavor = (typeof SYNARA_PACKAGED_DESKTOP_FLAVORS)[number];
 
-/**
- * electron-updater matches the update channel against the release tag's
- * prerelease identifier. Remote follows its own lane and may never fall
- * through to the Stable payload.
- *
- * The channel stays architecture-independent: electron-updater derives
- * `<channel>-linux[-arch]` (`synara-linux.yml` for x64, `synara-linux-arm64.yml`
- * for arm64), and the release pipeline publishes those names beside
- * electron-builder's `latest-linux[-arm64].yml`.
- */
+/** Remote follows its own update lane; the channel stays arch-independent since electron-updater derives `<channel>-linux[-arch]`. */
 export function desktopUpdateChannel(flavor: SynaraDesktopFlavor): string {
   return flavor === "remote" ? flavor : SYNARA_DESKTOP_UPDATE_CHANNEL;
 }
@@ -51,7 +38,6 @@ export interface SynaraDesktopIdentity {
   readonly entryUrl: string;
   readonly userDataDirectoryName: string;
   readonly defaultHomeDirectoryName: string;
-  /** Hosted account service for this flavor, unless the operator explicitly overrides it. */
   readonly defaultAccountUrl?: string;
   readonly usesScriptedUpdates: boolean;
 }
@@ -83,7 +69,6 @@ export function resolveSynaraDesktopFlavor(input: {
   return input.isDevelopment ? "development" : "production";
 }
 
-/** Packaged identity is fixed when the artifact is staged, before it is signed. */
 export function resolveSynaraDesktopRuntimeFlavor(input: {
   readonly isPackaged: boolean;
   readonly isDevelopment: boolean;
@@ -98,9 +83,6 @@ export function resolveSynaraDesktopRuntimeFlavor(input: {
     }
     throw new Error("The packaged Synara desktop flavor is invalid. Rebuild the application.");
   }
-  // Source launchers also use an app bundle on macOS. Their build marker keeps
-  // the existing environment-based routing, while legacy packaged apps remain
-  // Stable even when a developer shell happens to export a different flavor.
   if (input.isPackaged && input.allowDevelopmentOverride !== true) {
     return "production";
   }
@@ -186,12 +168,7 @@ export function synaraDesktopIdentity(flavor: SynaraDesktopFlavor): SynaraDeskto
   };
 }
 
-/**
- * Source launches run an ad-hoc signed Electron copy. Sharing an installed
- * release's identifier makes macOS check that release's privacy grants against
- * the wrong signature, and the launcher's re-sign reset clears them, so source
- * copies of the separately installed Remote app get their own.
- */
+/** Source launches are ad-hoc signed; sharing a release identifier mismatches its privacy grants and the re-sign reset clears them. */
 export function synaraSourceDesktopIdentity(
   identity: SynaraDesktopIdentity,
 ): SynaraDesktopIdentity {

@@ -1,11 +1,3 @@
-// FILE: AccountFooterControl.test.tsx
-// Purpose: Verifies the rail's account entry point never presents an
-// unanswered status read as a sign-out. The local-mode "Sign in" menu belongs
-// to an authoritative `{ state: "signed-out" }` only: a read that is still
-// pending, or one that failed at launch / on wake / after a network blip,
-// keeps the neutral entry point so a stored session is not shown as lost.
-// Layer: Web account feature unit tests (static markup, no browser).
-
 import type { AccountMe } from "@synara/contracts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";

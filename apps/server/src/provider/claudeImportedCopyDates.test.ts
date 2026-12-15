@@ -94,8 +94,6 @@ describe("restoreClaudeImportedCopyDates", () => {
     const copiedSessionId = randomUUID();
     const assistantUuid = randomUUID();
     const attachmentUuid = randomUUID();
-    // The SDK keys the materialized queued-command message by source_uuid,
-    // which names no transcript entry of its own.
     const queuedSourceUuid = randomUUID();
     const assistantTimestamp = "2026-09-01T10:00:02.000Z";
     const queuedTimestamp = "2026-09-01T10:05:00.000Z";

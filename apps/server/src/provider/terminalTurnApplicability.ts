@@ -10,9 +10,6 @@ export type TerminalTurnApplicability =
       readonly reason: "matches-active-turn" | "implicit-active-turn" | "no-active-turn";
     };
 
-// A started event may confirm the current turn, but it must never transfer
-// lifecycle ownership from one active turn to another. Missing identity stays
-// applicable for providers that do not expose a turn id on every event.
 export function isStartedTurnApplicable(input: {
   readonly activeTurnId: string | null | undefined;
   readonly eventTurnId: string | null | undefined;
@@ -22,9 +19,6 @@ export function isStartedTurnApplicable(input: {
   return activeTurnId === undefined || eventTurnId === undefined || activeTurnId === eventTurnId;
 }
 
-// Terminal events can arrive after a newer turn has become active. Keep the
-// event's own turn id for per-turn cleanup, but only let the current turn (or
-// an intentionally unscoped terminal event) mutate thread lifecycle state.
 export function classifyTerminalTurnApplicability(input: {
   readonly activeTurnId: string | null | undefined;
   readonly eventTurnId: string | null | undefined;

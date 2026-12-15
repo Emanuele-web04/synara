@@ -93,9 +93,6 @@ describe("detectOpenCodeBackgroundTaskStart", () => {
   });
 
   it("announces a background task from a part that is still running", () => {
-    // The launcher returns while the child keeps working, so the live part is
-    // already the background hand-off; waiting for its terminal state would
-    // keep the task invisible for as long as it runs.
     const part = makeToolPart({
       tool: "task",
       status: "running",

@@ -72,7 +72,6 @@ const initialWork = (): CanvasWork => ({
   dividers,
 });
 
-/** The store's page list operations, in memory (the real ones are covered on the server). */
 function servePages(initial: CanvasWork) {
   let saved = initial;
   let second = 2;
@@ -119,7 +118,6 @@ const rows = () =>
     (row) => row.dataset.pageRow,
   );
 const row = (id: string) => document.querySelector<HTMLElement>(`section [data-page-row="${id}"]`)!;
-/** Where a page's title starts in the open switcher list. */
 const switcherTitleLeft = (label: string) => {
   const item = [...document.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitem"]')].find(
     (candidate) => candidate.textContent?.includes(label),
@@ -127,9 +125,7 @@ const switcherTitleLeft = (label: string) => {
   if (!item) throw new Error(`No switcher item for "${label}"`);
   return item.querySelector("span.flex-1")!.getBoundingClientRect().left;
 };
-/** The header's page switcher (the first menu trigger). */
 const switcher = () => document.querySelector<HTMLElement>('button[aria-haspopup="menu"]')!;
-/** What CanvasEventBridge records for an agent's write on a page (or its turn's end). */
 const agentOnPage = (pageId: string, ended = false) =>
   useCanvasActivityStore.getState().record({
     type: "activity",
@@ -180,7 +176,6 @@ function drag(source: HTMLElement, target: HTMLElement, edge: "top" | "bottom") 
   const box = target.getBoundingClientRect();
   const point = { clientX: box.left + 20, clientY: edge === "top" ? box.top + 2 : box.bottom - 2 };
   return {
-    // The list renders the drag before it takes drag-overs, as between real events.
     over: async () => {
       await nextFrame();
       target.dispatchEvent(
@@ -231,18 +226,14 @@ describe("canvas page list", () => {
       expect(rows()).toEqual(["p1", "d1", "p2", "p3", "d2"]);
       expect(row("d1").getAttribute("aria-disabled")).toBe("true");
       expect(row("p1").querySelector('[data-canvas-page-icon="swatch"]')).toBeTruthy();
-      // The open page is the selected row (the sidebar's selected fill), not a check mark.
       expect(row("p1").hasAttribute("data-canvas-page-current")).toBe(true);
       expect(row("p1").getAttribute("aria-selected")).toBe("true");
       expect(row("p2").hasAttribute("data-canvas-page-current")).toBe(false);
       expect(row("p2").getAttribute("aria-selected")).toBe("false");
-      // A page an agent works on shows the activity indicator in place of its icon: the two
-      // cross-fade, and the icon comes back the same way when the turn ends.
       agentOnPage("p1");
       await vi.waitFor(() =>
         expect(row("p1").querySelector("[data-canvas-page-activity]")).toBeTruthy(),
       );
-      // The slot's first child holds the icon as it fades.
       const fading = row("p1").querySelector("[data-canvas-agent-slot] > span")!;
       expect(fading.querySelector("[data-canvas-page-icon]")).toBeTruthy();
       const rain = () => row("p1").querySelector<HTMLElement>("[data-canvas-agent-rain]")!;
@@ -250,7 +241,6 @@ describe("canvas page list", () => {
       await vi.waitFor(() => expect(getComputedStyle(rain()).opacity).toBe("1"));
       agentOnPage("p1", true);
       await nextFrame();
-      // Still there while it fades out, then the bare icon again.
       expect(row("p1").querySelector("[data-canvas-page-activity]")).toBeTruthy();
       await vi.waitFor(() =>
         expect(row("p1").querySelector("[data-canvas-agent-slot]")).toBeNull(),
@@ -268,18 +258,15 @@ describe("canvas page list", () => {
     const agent = agentOnPage;
     try {
       expect(trigger().textContent).toContain("P1");
-      // The open page: the canvas shows it, the switcher does not.
       agent("p1");
       await vi.waitFor(() =>
         expect(row("p1").querySelector("[data-canvas-page-activity]")).toBeTruthy(),
       );
       expect(marker()).toBeNull();
-      // Another page: the switcher shows the indicator before its chevron, and the list the page.
       agent("p3");
       await vi.waitFor(() => expect(marker()).toBeTruthy());
       expect(marker()!.getAttribute("aria-label")).toBe("An agent is working on another page");
       expect(marker()!.nextElementSibling?.tagName.toLowerCase()).toBe("svg");
-      // The open page's activity ends; another page's keeps it.
       agent("p1", true);
       await vi.waitFor(() =>
         expect(row("p1").querySelector("[data-canvas-page-activity]")).toBeNull(),
@@ -291,9 +278,7 @@ describe("canvas page list", () => {
         ...document.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitem"]'),
       ].find((item) => item.textContent?.includes("P3"))!;
       expect(menuRow.querySelector('[data-canvas-page-activity="page"]')).toBeTruthy();
-      // Its title stays in line with the other rows' (the indicator takes the icon's inset).
       expect(switcherTitleLeft("P3")).toBe(switcherTitleLeft("P2"));
-      // Opening that page: the activity is on the open page now, so the switcher clears.
       menuRow.click();
       await vi.waitFor(() => expect(trigger().textContent).toContain("P3"));
       await vi.waitFor(() => expect(marker()).toBeNull());
@@ -303,7 +288,6 @@ describe("canvas page list", () => {
   });
 
   it("sizes the pages list with the splitter under it, remembered; a double-click fits the pages", async () => {
-    // Twelve pages overflow the default height.
     const many = {
       ...initialWork(),
       pages: Array.from({ length: 12 }, (_, index) => page(`p${index + 1}`)),
@@ -336,7 +320,6 @@ describe("canvas page list", () => {
       await vi.waitFor(() => expect(list.getBoundingClientRect().height).toBe(124));
       expect(localStorage.getItem("synara:canvas-pages-height")).toBe("124");
 
-      // The keyboard steps it; a double-click shows every page and no more.
       splitter.focus();
       splitter.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "ArrowDown" }));
       await vi.waitFor(() => expect(list.getBoundingClientRect().height).toBe(140));
@@ -347,7 +330,6 @@ describe("canvas page list", () => {
     } finally {
       await screen.unmount();
     }
-    // A new editor opens the list at the remembered height.
     const again = await mountPages(many);
     try {
       const list = document.querySelector<HTMLElement>("[data-canvas-pages-list]")!;
@@ -366,7 +348,6 @@ describe("canvas page list", () => {
       first.drop();
       await vi.waitFor(() => expect(rows()).toEqual(["p1", "p3", "d1", "p2", "d2"]));
       expect(operations()).toEqual([{ type: "move", id: "p3", beforeId: "d1" }]);
-      // A divider dropped on a page's lower half lands right below it.
       const second = drag(row("d2"), row("p1"), "bottom");
       await second.over();
       await vi.waitFor(() => expect(row("p1").querySelector("[data-tree-row-drop]")).toBeTruthy());
@@ -374,7 +355,6 @@ describe("canvas page list", () => {
       await vi.waitFor(() => expect(rows()).toEqual(["p1", "d2", "p3", "d1", "p2"]));
       expect(operations().at(-1)).toEqual({ type: "move", id: "d2", beforeId: "p3" });
       expect(server.work.pages.map((item) => item.id)).toEqual(["p1", "p3", "p2"]);
-      // Dropping a row where it already is saves nothing.
       const still = drag(row("p3"), row("p3"), "top");
       await still.over();
       await vi.waitFor(() => expect(row("p3").querySelector("[data-tree-row-drop]")).toBeTruthy());
@@ -403,7 +383,6 @@ describe("canvas page list", () => {
         { type: "move", id: "p2", beforeId: "d1" },
         { type: "move", id: "d1", beforeId: "d2" },
       ]);
-      // Plain arrows still walk the rows, dividers included.
       row("p3").focus();
       row("p3").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
       expect(document.activeElement).toBe(row("d1"));
@@ -422,11 +401,9 @@ describe("canvas page list", () => {
       );
       expect(menuIds()).toEqual(["rename", "add-divider", "icon:none", "delete"]);
       const iconRow = (native.contextMenu.show.mock.calls[0]![0] as ContextMenuItem[])[2]!;
-      // One row with a submenu: every icon, each drawn with its Central icon.
       expect(iconRow.children?.map((item) => item.id)).toContain("icon:pie-chart");
       expect(iconRow.children?.every((item) => typeof item.icon === "string")).toBe(true);
 
-      // With an icon set, the submenu starts with the default.
       native.contextMenu.show.mockResolvedValueOnce("icon:none");
       rightClick(row("p2"));
       await vi.waitFor(() => expect(row("p2").querySelector("[data-canvas-page-icon]")).toBeNull());
@@ -435,7 +412,6 @@ describe("canvas page list", () => {
 
       native.contextMenu.show.mockResolvedValueOnce("add-divider");
       rightClick(row("p3"));
-      // Below the page: between it and the divider that followed it.
       await vi.waitFor(() => expect(rows()).toHaveLength(6));
       expect([rows()[3], rows()[5]]).toEqual(["p3", "d2"]);
       expect(row(rows()[4]!).hasAttribute("data-page-divider")).toBe(true);
@@ -452,7 +428,6 @@ describe("canvas page list", () => {
       input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
       await vi.waitFor(() => expect(row("p3").textContent).toContain("Review"));
 
-      // Deleting the open page opens the one after it, not the first one.
       native.dialogs.confirm.mockResolvedValueOnce(true);
       native.contextMenu.show.mockResolvedValueOnce("delete");
       rightClick(row("p1"));

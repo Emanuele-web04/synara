@@ -1,8 +1,3 @@
-// FILE: archiveThreadWorktreeCleanup.ts
-// Purpose: Releases a finished task's worktree after it was archived, when the user opted in.
-// Layer: Web orchestration helper
-// Exports: releaseOrphanedWorktreeAfterArchive
-
 import { t } from "~/i18n";
 import type { GitRemoveWorktreeInput, ThreadId } from "@synara/contracts";
 
@@ -13,17 +8,10 @@ import { formatWorktreePathForDisplay } from "../worktreeCleanup";
 
 export type ArchiveWorktreeCleanupOutcome = "removed" | "kept" | "skipped";
 
-/**
- * Call only after the archive command was accepted. Removes the archived thread's worktree
- * when the "Delete worktree on archive" setting is on and no other thread uses it. The
- * removal is never forced, so a worktree with uncommitted changes survives, and nothing
- * here throws: the archive already succeeded and must not be reported as failed.
- */
+/** Removal is never forced, so a worktree with uncommitted changes survives, and nothing throws: the archive already succeeded. */
 export async function releaseOrphanedWorktreeAfterArchive(input: {
   readonly threadId: ThreadId;
-  /** Receipt sequence of the archive event that scheduled this cleanup. */
   readonly archiveSequence: number;
-  /** The `archiveDeletesOrphanedWorktree` app setting. */
   readonly enabled: boolean;
   readonly removeWorktree: (input: GitRemoveWorktreeInput) => Promise<unknown>;
 }): Promise<ArchiveWorktreeCleanupOutcome> {
@@ -37,8 +25,6 @@ export async function releaseOrphanedWorktreeAfterArchive(input: {
   if (!worktreePath) return "skipped";
   const displayName = formatWorktreePathForDisplay(worktreePath);
   try {
-    // The server checks this exact archive event, session stop, and every
-    // canonical worktree association under the Git mutation lock.
     await input.removeWorktree({
       cwd: project.cwd,
       path: worktreePath,

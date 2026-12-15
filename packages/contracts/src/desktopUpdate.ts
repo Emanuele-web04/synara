@@ -1,5 +1,3 @@
-// Purpose: Bounds desktop updater commands shared by wsRpc and the owned backend IPC channel.
-// Layer: Cross-process contracts; updater policy and execution remain in Electron.
 import { Schema } from "effect";
 
 import { boundedTrimmedNonEmptyString, NonNegativeInt } from "./baseSchemas";
@@ -51,7 +49,6 @@ export const ServerDesktopUpdateInput = Schema.Struct({
   action: Schema.Literals(["check", "download", "install"]),
   confirmRestart: Schema.optional(Schema.Literal(true)),
   expectedVersion: Schema.optional(Version),
-  // A second request bearing this one-use token acknowledges receipt of the first response.
   restartToken: Schema.optional(boundedTrimmedNonEmptyString(128)),
 });
 export type ServerDesktopUpdateInput = typeof ServerDesktopUpdateInput.Type;

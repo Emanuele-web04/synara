@@ -21,7 +21,6 @@ describe("MCP_CONNECTOR_PRESETS", () => {
     for (const preset of MCP_CONNECTOR_PRESETS) {
       expect(normalizeMcpConnectorUrl(preset.url)).toEqual({ ok: true, url: preset.url });
       expect(preset.docsUrl.startsWith("https://")).toBe(true);
-      // The id doubles as the server-name slug, so it must already be one.
       expect(mcpConnectorSlug(preset.id)).toBe(preset.id);
     }
   });

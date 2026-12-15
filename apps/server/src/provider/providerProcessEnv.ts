@@ -1,8 +1,3 @@
-// FILE: providerProcessEnv.ts
-// Purpose: Builds account-isolated environments for provider runtimes and probes.
-// Layer: Provider runtime utility
-// Exports: provider environment driver types, key mappings, and buildProviderProcessEnv
-
 import { defaultInstanceIdForDriver, type ProviderInstanceId } from "@synara/contracts";
 import { expandProviderAccountHomePath } from "../providerAccountHomePath.ts";
 import { chmodSync, mkdirSync } from "node:fs";
@@ -56,7 +51,6 @@ export const MODEL_PROVIDER_API_KEY_ENV_MAPPINGS: ReadonlyArray<{
 
 const MODEL_PROVIDER_ACCOUNT_ENV_KEYS = new Set<string>([
   ...MODEL_PROVIDER_API_KEY_ENV_MAPPINGS.flatMap(({ envKeys }) => envKeys),
-  // Provider routing and alternate direct credentials used by Pi/OpenCode-compatible drivers.
   "ANTHROPIC_AUTH_TOKEN",
   "ANTHROPIC_BASE_URL",
   "OPENAI_API_BASE",
@@ -165,7 +159,6 @@ const GROK_ACCOUNT_ENV_KEYS = new Set<string>([
 
 const CURSOR_ACCOUNT_ENV_KEYS = new Set<string>(["CURSOR_API_KEY"]);
 
-/** Preserve the platform's environment-key semantics when copying a process environment. */
 export function normalizeProviderProcessEnvironment(
   environment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform = process.platform,
@@ -174,8 +167,7 @@ export function normalizeProviderProcessEnvironment(
     return { ...environment };
   }
 
-  // Spreading process.env loses Windows' case-insensitive lookup behavior.
-  // Collapse aliases so the selected instance overlay wins deterministically.
+  // Spreading process.env loses Windows' case-insensitive lookup; collapse aliases so the instance overlay wins.
   const normalized: NodeJS.ProcessEnv = {};
   for (const [name, value] of Object.entries(environment)) {
     normalized[name.toUpperCase()] = value;
@@ -287,11 +279,6 @@ export function providerIsolatedHomePath(input: {
   );
 }
 
-/**
- * Creates the private on-disk boundary used by an account-isolated child
- * provider. This is intentionally synchronous: it is called only while
- * constructing a launch environment, before a child can observe the path.
- */
 function privateProviderHomeDirectories(
   homePath: string,
   platform: NodeJS.Platform,
@@ -312,8 +299,7 @@ function privateProviderHomeDirectories(
 function ensurePrivateProviderHome(homePath: string, platform: NodeJS.Platform): void {
   const directories = privateProviderHomeDirectories(homePath, platform);
   for (const directory of directories) mkdirSync(directory, { recursive: true, mode: 0o700 });
-  // mkdir's mode is filtered by umask and an existing directory retains its
-  // previous mode, so tighten it explicitly on platforms that support it.
+  // mkdir mode is filtered by umask and kept on existing dirs, so chmod explicitly where supported.
   if (platform !== "win32") {
     for (const directory of directories) chmodSync(directory, 0o700);
   }
@@ -382,7 +368,6 @@ function isProviderAccountEnvKey(driver: ProviderProcessEnvDriver, rawKey: strin
     case "pi":
       return isModelProviderAccountEnvKey(key) || key.startsWith("PI_");
     case "omp":
-      // Oh My Pi is a Pi fork: PI_CODING_AGENT_DIR/PI_CONFIG_DIR select its profile.
       return isModelProviderAccountEnvKey(key) || key.startsWith("PI_") || key.startsWith("OMP_");
   }
 }
@@ -396,7 +381,6 @@ export function buildProviderProcessEnv(input: {
   readonly isolationRootDir?: string | undefined;
   readonly overlay?: Readonly<Record<string, string>> | undefined;
   readonly platform?: NodeJS.Platform | undefined;
-  /** Metadata-only probes can derive the child environment before launch. */
   readonly skipHomePreparation?: boolean | undefined;
 }): NodeJS.ProcessEnv {
   const baseEnv = input.env ?? process.env;
@@ -406,8 +390,6 @@ export function buildProviderProcessEnv(input: {
     instanceId !== undefined && instanceId !== defaultInstanceIdForDriver(input.driver);
   const isolatesAccount = input.environment !== undefined || hasNonDefaultInstance;
 
-  // Preserve the historical/default path exactly when no instance account
-  // boundary or mandatory child-process overlay is present.
   if (!isolatesAccount && input.overlay === undefined) {
     return baseEnv as NodeJS.ProcessEnv;
   }
@@ -449,9 +431,7 @@ export function buildProviderProcessEnv(input: {
       ensurePrivateProviderHome(homePath, platform);
     }
     Object.assign(env, providerHomeEnvironment(homePath, platform));
-    // Cursor's credential file store is configurable independently of HOME.
-    // Pin it into the synthetic root; an explicitly selected value still wins
-    // when the selected environment is overlaid below.
+    // Cursor's credential store is configured independently of HOME; pin it into the synthetic root unless explicitly selected.
     if (input.driver === "cursor") {
       const pathApi = platform === "win32" ? NodePath.win32 : NodePath.posix;
       env.CURSOR_CONFIG_DIR = pathApi.join(homePath, ".cursor");
@@ -465,8 +445,7 @@ export function buildProviderProcessEnv(input: {
     const pathApi = platform === "win32" ? NodePath.win32 : NodePath.posix;
     const effectiveHome = env.HOME ?? env.USERPROFILE;
     if (input.driver === "cursor") {
-      // Nondefault Cursor accounts must never fall back to the user's global
-      // Keychain credential entry, even if a selected environment requests it.
+      // Nondefault Cursor accounts must never fall back to the user's global Keychain credential entry.
       env.AGENT_CLI_CREDENTIAL_STORE = "file";
     } else if (input.driver === "antigravity") {
       // AGY uses its own switch; the Gemini CLI setting does not disable its OS keyring.

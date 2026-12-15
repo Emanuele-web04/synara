@@ -1,8 +1,3 @@
-// FILE: appSettings.test.ts
-// Purpose: Verifies app settings normalization, model options, and provider dispatch options.
-// Layer: Web settings tests
-// Exports: Vitest suites for appSettings.ts
-
 import { Schema } from "effect";
 import {
   DEFAULT_MODEL_BY_PROVIDER,
@@ -294,7 +289,6 @@ describe("server-backed provider enablement", () => {
       didProviderCommandDiscoverySettingsChange(DEFAULT_SERVER_SETTINGS_VIEW, artifactsOn),
     ).toBe(true);
     expect(didProviderCommandDiscoverySettingsChange(artifactsOn, artifactsOn)).toBe(false);
-    // The first snapshot is covered by didProviderEnablementChange.
     expect(didProviderCommandDiscoverySettingsChange(undefined, artifactsOn)).toBe(false);
   });
 });
@@ -316,8 +310,6 @@ describe("resolveFollowUpDispatchMode", () => {
   });
 
   it("treats a turn that is about to start as live", () => {
-    // Between a send (or a steer that restarts the turn) and the turn's start,
-    // the phase is not running yet; steer must still steer, not fall back to queue.
     expect(
       resolveFollowUpDispatchMode({
         behavior: "steer",
@@ -1112,11 +1104,9 @@ describe("resolveNewChatDefault", () => {
     const settings = { ...base, defaultProviderInstanceId: "claude_work" };
     const resolved = resolveNewChatDefault(settings);
     expect(resolveNewChatDefault(settings)).toBe(resolved);
-    // A write that leaves the default alone (new settings object) keeps the identity.
     const rewritten: typeof settings = { ...settings, uiFontFamily: "Inter" };
     expect(rewritten).not.toBe(settings);
     expect(resolveNewChatDefault(rewritten)).toBe(resolved);
-    // Changing the account yields a different object.
     expect(resolveNewChatDefault({ ...settings, defaultProviderInstanceId: "" })).not.toBe(
       resolved,
     );
@@ -1214,7 +1204,6 @@ describe("getProviderInstanceOptions", () => {
       isDefault: true,
     });
     expect(byId.get("opencode")).toMatchObject({ label: "Team OpenCode", isDefault: true });
-    // A named-by-id account falls back to its humanized id.
     expect(byId.get("codex_work")).toMatchObject({
       label: "Codex Work",
       accentColor: "#16a34a",
@@ -1687,8 +1676,6 @@ describe("provider-indexed custom model settings", () => {
         codex_work: {
           driver: "codex",
           displayName: "Work",
-          // Account launch fields stay in the legacy codexAccounts entry and are
-          // merged into the derived instance, so the patch stores only models.
           config: {
             customModels: ["custom/work-codex"],
           },
@@ -1886,9 +1873,6 @@ describe("AppSettingsSchema", () => {
       }),
     );
 
-    // Single-value settings fall back to the runtime that hosted Kilo sessions;
-    // list entries (hidden/disabled/order) are dropped so Kilo preferences do
-    // not transfer onto the separate OpenCode subscription.
     expect(decoded).toMatchObject({
       textGenerationProvider: "opencode",
       defaultProvider: "opencode",
@@ -1983,7 +1967,6 @@ describe("AppSettingsSchema", () => {
       railItemOrder: ["kanban", "home"],
       hiddenRailItems: ["studio"],
     });
-    // Settings saved while the classic sidebar existed still decode; its keys are dropped.
     expect(decoded).not.toHaveProperty("sidebarLayout");
     expect(decoded).not.toHaveProperty("sidebarNavOrder");
     expect(decoded).not.toHaveProperty("hiddenSidebarNavItems");

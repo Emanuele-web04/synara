@@ -51,7 +51,6 @@ import {
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
 const mod = { metaKey: isMac, ctrlKey: !isMac };
 
-// f1 at the viewport's origin, 400×300 at 100%: every layer's screen point is its frame point.
 const f1 = frameOf(
   "f1",
   [
@@ -84,7 +83,6 @@ const styleOf = (work: CanvasWork, layerId: string) => {
   return node?.type === "element" ? (node.attributes.style ?? "") : "";
 };
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-/** The mounted canvas's editor, read when called (it changes as the canvas re-renders). */
 const mountedEditor = () => mounted.editor!;
 
 function key(root: HTMLElement, init: KeyboardEventInit) {
@@ -99,14 +97,12 @@ function paste(textValue: string) {
   );
 }
 
-/** A press and release at one viewport-local point, all in one tick. */
 function click(root: HTMLElement, target: Element, x: number, y: number) {
   const point = viewportPoint(root, x, y);
   pointer(target, "pointerdown", point.x, point.y);
   pointer(target, "pointerup", point.x, point.y);
 }
 
-/** A press, a move by (dx, dy) in a few steps and a release, from a viewport-local point. */
 async function drag(
   root: HTMLElement,
   target: Element,
@@ -125,11 +121,9 @@ async function drag(
   pointer(target, "pointerup", start.x + dx, start.y + dy);
 }
 
-/** A file drag event on the canvas; what it asked of the browser. */
 const dragFiles = (target: HTMLElement, type: string, files: File[]) => {
   const data = new DataTransfer();
   for (const file of files) data.items.add(file);
-  // A script-made DataTransfer keeps "none"; record what the canvas asks for instead.
   let effect = "none";
   Object.defineProperty(data, "dropEffect", {
     configurable: true,
@@ -149,7 +143,6 @@ const dragFiles = (target: HTMLElement, type: string, files: File[]) => {
   return { prevented: event.defaultPrevented, effect: data.dropEffect };
 };
 
-/** A key pressed in a field (React sees it; the browser does nothing more). */
 const pressKey = (target: Element, value: string) =>
   target.dispatchEvent(
     new KeyboardEvent("keydown", { key: value, bubbles: true, cancelable: true }),
@@ -226,7 +219,6 @@ describe("canvas editor bugs", () => {
     try {
       select([{ kind: "layer", frameId: "f1", layerId: "m" }]);
       await nextFrame();
-      // Auto-repeat: three presses before any save comes back.
       for (let index = 0; index < 3; index++) key(root, { key: "ArrowRight", code: "ArrowRight" });
       await vi.waitFor(() => expect(native.canvas.editLayers).toHaveBeenCalledTimes(3));
       await vi.waitFor(() => expect(styleOf(server.work, "m")).toContain("left:13px"));
@@ -273,7 +265,6 @@ describe("canvas editor bugs", () => {
       await nextFrame();
       paste(serializeDesignLayers(f1.layers, false));
       await vi.waitFor(() => expect(native.canvas.restoreFrames).toHaveBeenCalledTimes(1));
-      // The paste is the copied frame, not the duplicate: its layers go into the new frame.
       await vi.waitFor(() => expect(native.canvas.editLayers).toHaveBeenCalledTimes(2));
       const pasted = native.canvas.restoreFrames.mock.calls[0]![0].frames[0].id;
       expect(native.canvas.editLayers.mock.calls[1]![0].edit.frameId).toBe(pasted);
@@ -342,7 +333,6 @@ describe("canvas editor bugs", () => {
     const { screen, root, host } = await mountCanvas(workOf([f1]));
     try {
       server.failCall("layout", 1);
-      // A frame with layers drags by its body once it is selected.
       select([{ kind: "frame", frameId: "f1" }]);
       await nextFrame();
       await drag(root, host("f1"), 300, 250, 40, 30);
@@ -430,7 +420,6 @@ describe("canvas editor bugs", () => {
             ],
           });
       });
-      // Undo reverts b first, then a: the second step is refused.
       server.failCall("editLayers", 2);
       await editor().undo();
       expect(styleOf(server.work, "a")).toContain("background:#ff0000");
@@ -498,7 +487,6 @@ describe("canvas editor bugs", () => {
       await nextFrame();
       key(root, { key: "Backspace", code: "Backspace" });
       await vi.waitFor(() => expect(native.canvas.editLayers).toHaveBeenCalledTimes(1));
-      // A later layout write drops the rows of layers that no longer exist.
       await mounted.editor!.run({ kind: "layout", frames: [{ id: "f1", x: 20 }] });
       expect(server.work.pages[0]!.exportSettings).toEqual({});
       await mounted.editor!.undo();
@@ -513,14 +501,12 @@ describe("canvas editor bugs", () => {
     const server = serveCanvas(native, workOf([f1]));
     const { screen, root } = await mountCanvas(workOf([f1]));
     try {
-      // b was selected first, then a.
       select([
         { kind: "layer", frameId: "f1", layerId: "b" },
         { kind: "layer", frameId: "f1", layerId: "a" },
       ]);
       root.focus();
       await nextFrame();
-      // a and b are already at the back, in order: nothing moves.
       key(root, { key: "[", code: "BracketLeft" });
       await sleep(100);
       expect(server.frame("f1").layers.roots.slice(0, 2)).toEqual(["a", "b"]);
@@ -653,17 +639,14 @@ describe("canvas editor bugs", () => {
       await vi.waitFor(() => expect(selection()).toEqual(["frame:f1"]));
       key(root, { key: "N", code: "KeyN", shiftKey: true });
       await vi.waitFor(() => expect(selection()).toEqual(["frame:f3"]));
-      // ⇧1 fits the frames on the canvas, not the hidden one far away.
       key(root, { key: "!", code: "Digit1", shiftKey: true });
       const fitted = fitDesignCanvas([f1, shown, locked], 600, 400, { maxZoom: 2 });
       await vi.waitFor(() => expect(mounted.editor!.viewport).toEqual(fitted));
-      // A locked frame selected anyway (locked while selected) is never deleted…
       select([{ kind: "frame", frameId: "lk" }]);
       await nextFrame();
       key(root, { key: "Backspace", code: "Backspace" });
       await sleep(50);
       expect(native.canvas.layout).not.toHaveBeenCalled();
-      // …and ⌘A then ⌫ deletes only the frames within reach.
       key(root, { key: "a", code: "KeyA", ...mod });
       await vi.waitFor(() => expect(selection()).toEqual(["frame:f1", "frame:f3"]));
       key(root, { key: "Backspace", code: "Backspace" });
@@ -692,14 +675,12 @@ describe("canvas editor bugs", () => {
       await vi.waitFor(() => expect(mounted.editor!.page.id).toBe("page2"));
       await mounted.editor!.run({ kind: "layout", frames: [{ id: "g1", x: 2100 }] });
       expect(server.frame("g1", "page2").x).toBe(2100);
-      // This page's camera moves away from the frame, then the user goes back to page 1.
       mounted.editor!.setViewport({ x: 0, y: 0, zoom: 1 });
       mounted.editor!.selectPage!("page1");
       await vi.waitFor(() => expect(mounted.editor!.page.id).toBe("page1"));
       await mounted.editor!.undo();
       expect(server.frame("g1", "page2").x).toBe(2000);
       await vi.waitFor(() => expect(mounted.editor!.page.id).toBe("page2"));
-      // The frame comes into view at no more than the zoom it had.
       await vi.waitFor(() => {
         const { x, y, zoom } = mounted.editor!.viewport;
         expect(zoom).toBeLessThanOrEqual(1);
@@ -708,7 +689,6 @@ describe("canvas editor bugs", () => {
         expect(y + 2000 * zoom).toBeGreaterThanOrEqual(0);
         expect(y + 2150 * zoom).toBeLessThanOrEqual(root.clientHeight);
       });
-      // Redo stays on this page; the frame is in view already, so the camera stays.
       const before = mounted.editor!.viewport;
       await mounted.editor!.redo();
       expect(server.frame("g1", "page2").x).toBe(2100);
@@ -727,13 +707,11 @@ describe("canvas editor bugs", () => {
     try {
       const { root } = editable;
       const place = vi.spyOn(mounted.editor!.commands, "placeImage").mockResolvedValue(undefined);
-      // A text file: refused, no highlight, and the browser does not open it.
       dragFiles(root, "dragenter", [notes]);
       expect(dragFiles(root, "dragover", [notes])).toEqual({ prevented: true, effect: "none" });
       expect(root.hasAttribute("data-canvas-file-drop")).toBe(false);
       expect(dragFiles(root, "drop", [notes]).prevented).toBe(true);
       expect(place).not.toHaveBeenCalled();
-      // An image: copied, with the drop highlight until it leaves or lands.
       dragFiles(root, "dragenter", [image]);
       expect(root.hasAttribute("data-canvas-file-drop")).toBe(true);
       const highlight = root.querySelector<HTMLElement>("[data-canvas-file-drop-highlight]")!;
@@ -749,7 +727,6 @@ describe("canvas editor bugs", () => {
     } finally {
       await editable.screen.unmount();
     }
-    // An archived work takes nothing, and still keeps the browser from opening the file.
     const archived = await mountCanvas(workOf([f1]), { readOnly: true });
     try {
       const { root } = archived;
@@ -770,11 +747,9 @@ describe("canvas editor bugs", () => {
     const editable = await mountCanvas(workOf([f1]));
     try {
       const { root, host } = editable;
-      // Choosing the tool shows them.
       useCanvasEditorStore.setState({ commentsHidden: true });
       useCanvasEditorStore.getState().setTool("comment");
       await vi.waitFor(() => expect(useCanvasEditorStore.getState().commentsHidden).toBe(false));
-      // Hidden again while the tool is on: the click shows them and opens the composer.
       useCanvasEditorStore.setState({ commentsHidden: true });
       await nextFrame();
       click(root, host("f1"), 200, 150);
@@ -810,7 +785,6 @@ describe("canvas editor bugs", () => {
     try {
       useCanvasEditorStore.getState().setTool("comment");
       await nextFrame();
-      // f1 covers 0–400 × 0–300 of the 600 × 400 viewport.
       click(root, root, 500, 350);
       await vi.waitFor(() => expect(hints()).toHaveLength(1));
       expect(add).toHaveBeenLastCalledWith(
@@ -818,12 +792,10 @@ describe("canvas editor bugs", () => {
       );
       expect(root.querySelector('[placeholder="Add a comment"]')).toBeNull();
       expect(useCanvasEditorStore.getState().tool).toBe("comment");
-      // Inside a frame the click places a comment, with no hint.
       click(root, host("f1"), 200, 150);
       await vi.waitFor(() =>
         expect(root.querySelector('[placeholder="Add a comment"]')).toBeTruthy(),
       );
-      // A click away that only dismisses the empty comment says nothing either.
       click(root, root, 500, 350);
       await vi.waitFor(() =>
         expect(root.querySelector('[placeholder="Add a comment"]')).toBeNull(),
@@ -843,12 +815,10 @@ describe("canvas editor bugs", () => {
       await vi.waitFor(() => expect(hint()).toBeTruthy());
       expect(hint()!.textContent).toBe("Press F to draw a frame, or ask the agent in the chat.");
       expect(getComputedStyle(hint()!).pointerEvents).toBe("none");
-      // Hide UI hides it with the rest of the chrome.
       useCanvasEditorStore.setState({ uiHidden: true });
       await vi.waitFor(() => expect(hint()).toBeNull());
       useCanvasEditorStore.setState({ uiHidden: false });
       await vi.waitFor(() => expect(hint()).toBeTruthy());
-      // A Frame tool click at the hint draws there; the hint goes once the page has a frame.
       useCanvasEditorStore.getState().setTool("frame");
       await nextFrame();
       const box = hint()!.querySelector("[data-slot=empty-description]")!.getBoundingClientRect();
@@ -875,7 +845,6 @@ describe("canvas editor bugs", () => {
     serveCanvas(native, workOf([f1]));
     const { screen, root } = await mountCanvas(workOf([f1]), { layers: true });
     try {
-      // The frame's label, renamed with ⌘R and saved with Enter.
       root.focus();
       select([{ kind: "frame", frameId: "f1" }]);
       await nextFrame();
@@ -893,7 +862,6 @@ describe("canvas editor bugs", () => {
       );
       expect(document.activeElement).toBe(root);
       await vi.waitFor(() => expect(native.canvas.layout).toHaveBeenCalledTimes(1));
-      // A layer row, renamed with ⌘R and left with Escape.
       select([{ kind: "layer", frameId: "f1", layerId: "a" }]);
       await nextFrame();
       key(root, { key: "r", code: "KeyR", ...mod });
@@ -943,7 +911,6 @@ describe("canvas editor bugs", () => {
       await userEvent.keyboard("{Escape}");
       await vi.waitFor(() => expect(root.querySelector('[placeholder="Reply"]')).toBeNull());
       expect(document.activeElement).toBe(root);
-      // Single-key shortcuts work again: C picks the Comment tool.
       key(root, { key: "c", code: "KeyC" });
       await vi.waitFor(() => expect(useCanvasEditorStore.getState().tool).toBe("comment"));
     } finally {
@@ -952,7 +919,6 @@ describe("canvas editor bugs", () => {
   });
 });
 
-/** Two editors on one work, like the side pane and a second window. */
 const twoEditors: (CanvasEditorApi | undefined)[] = [];
 function Capture({ index }: { index: number }) {
   const editor = useCanvasEditor();
@@ -1015,7 +981,6 @@ describe("canvas undo groups (B17)", () => {
       await restyle(editors[1]!, "m");
       open();
       await grouped;
-      // The newest step is the first editor's group; the other editor's change is its own step.
       await editors[1]!.undo();
       expect(styleOf(server.work, "a")).toContain("background:#0000ff");
       expect(styleOf(server.work, "b")).toContain("background:#00ff00");

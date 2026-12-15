@@ -3,11 +3,6 @@ import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { resolveCodexGeneratedImagesRoot } from "../codexGeneratedImages.ts";
 
-/**
- * Proof screenshots use the existing durable image store and chat image
- * allowlist, so an embedded proof renders in the chat. Browser and simulator
- * proofs share it; `category` only keeps their folders apart.
- */
 export async function saveBrowserProof(
   threadId: string,
   data: string,

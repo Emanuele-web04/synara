@@ -1,9 +1,3 @@
-// FILE: useRemoteHostState.ts
-// Purpose: This computer's remote-access state (trusted devices, invitations, the
-//          owner's allow switch), polled while the Connections pane shows it.
-// Layer: Web remote-access feature hook
-// Depends on: the owner `remoteAccess` RPC `list` operation.
-
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import {

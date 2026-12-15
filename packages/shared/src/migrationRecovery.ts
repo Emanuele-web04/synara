@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
 
-// The desktop preflight and server recovery guard must agree on the durable marker name.
 export function migrationRecoveryMarkerPath(dbPath: string): string {
   return `${dbPath}.migration-recovery.json`;
 }
@@ -14,16 +13,8 @@ export function migrationBackupProvenancePath(dbPath: string): string {
 }
 
 /**
- * How many times startup may re-run an interrupted migration before it stops
- * trying and demands the explicit operator restore.
- *
- * The marker is written *ahead* of the first migration statement, so its
- * presence proves an attempt started — not that the database is half-written.
- * Re-running is safe because the resume path never takes a second backup and
- * never rewrites the marker's backup pointer: if the retry fails, the original
- * snapshot and the manual restore command are still exactly where they were.
- * The bound is what keeps a deterministic failure from re-running migrations on
- * every process restart.
+ * The marker is written ahead of the first migration statement; retries never take a second backup or move its pointer.
+ * The bound stops a deterministic failure from re-running migrations on every restart.
  */
 export const MIGRATION_RECOVERY_MAX_RESUME_ATTEMPTS = 2;
 
@@ -32,18 +23,7 @@ export interface MigrationRecoveryResumeState {
   readonly exhausted: boolean;
 }
 
-/**
- * Reads the resume budget out of a marker's raw JSON.
- *
- * Returns `null` when the marker cannot be trusted (unreadable JSON, or a
- * counter that is not a non-negative integer). Callers must treat `null` as
- * "recovery required" — an unparseable marker is exactly the case where
- * guessing is unsafe.
- *
- * A marker with no counter at all was written by a build that predates the
- * resume path; it gets the full budget, which is what lets an already-wedged
- * install heal itself after an upgrade.
- */
+/** Null means the marker is untrusted and recovery is required; a counter-less marker from an older build gets the full budget. */
 export function parseMigrationRecoveryResumeState(
   markerText: string,
 ): MigrationRecoveryResumeState | null {
@@ -138,7 +118,6 @@ export interface MigrationSchemaTooNewStartupBlock {
   readonly recovery: MigrationSchemaTooNewRecovery;
 }
 
-/** Startup stopped because the pre-migration backup would not fit on the disk. */
 export interface MigrationBackupSpaceStartupBlock {
   readonly version: 1;
   readonly requiredBytes: number;
@@ -258,16 +237,10 @@ function parsePrefixedJsonLine<A>(
     try {
       const parsed: unknown = JSON.parse(payload);
       if (isValid(parsed)) {
-        // The server emits its authoritative machine record after the human
-        // error text. Migration names come from the database and may contain
-        // an earlier lookalike prefix, so only the final valid record is safe
-        // to present to the user.
+        // Migration names come from the database and may contain a lookalike prefix, so only the final valid machine record is safe to show.
         authoritativeRecord = parsed;
       }
-    } catch {
-      // Continue to a later machine-readable line if untrusted error text
-      // happened to contain the prefix first.
-    }
+    } catch {}
     searchFrom = payloadStart;
   }
 }

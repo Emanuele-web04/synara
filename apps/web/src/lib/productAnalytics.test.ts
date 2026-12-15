@@ -118,7 +118,6 @@ it("maps provider error codes to fixed turn failure categories", () => {
   expect(failure("responseStreamDisconnected")).toBe("network");
   expect(failure("custom-provider-code", 503)).toBe("server_error");
   expect(failure(undefined)).toBe("other");
-  // A cancelled turn without an error is a user stop, not a failure.
   expect(
     productTurnFailure({ outcome: "cancelled", errorCode: undefined, httpStatus: undefined }),
   ).toBeUndefined();

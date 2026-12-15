@@ -1,8 +1,3 @@
-// FILE: AccountStep.tsx
-// Purpose: Optional sign-in stage of the onboarding: the real sign-in flow (SSO and email
-//          code) in a card, between what the account is for and what stays local.
-// Layer: Web UI component
-
 import type { AccountStatus } from "@synara/contracts";
 
 import { SignInPanel } from "~/components/account/SignInDialog";

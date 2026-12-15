@@ -2,13 +2,9 @@ import type { SynaraPackagedDesktopFlavor } from "@synara/shared/desktopIdentity
 
 export const BRAND_ASSET_PATHS = {
   productionMacIconPng: "assets/prod/black-macos-1024.png",
-  // Icon Composer source for the macOS 26 bundle icon. Only a layered ".icon"
-  // asset gets the Liquid Glass material; a flat ICNS/PNG never does. Stable
-  // ships the dark artwork here; the light source is kept in Synara-Light.icon.
+  // Only a layered ".icon" asset gets the macOS 26 Liquid Glass material; a flat ICNS/PNG never does.
   productionMacIconComposer: "assets/prod/Synara.icon",
-  // White pre-rounded artwork for the runtime "Light" dock icon.
   productionMacLegacyIconPng: "assets/prod/black-macos-legacy-1024.png",
-  // Dark ICNS bundle icon: what Finder, Notification Center and macOS before 26 show.
   productionMacBundleLegacyIconPng: "assets/prod/dark-macos-legacy-1024.png",
   productionLinuxIconPng: "assets/prod/black-universal-1024.png",
   productionWindowsIconIco: "assets/prod/synara-black-windows.ico",
@@ -29,13 +25,11 @@ export interface DesktopIconAssetPaths {
   readonly macIconPng: string;
   readonly macIconComposer: string;
   readonly macLegacyIconPng: string;
-  /** ICNS bundle icon source. */
   readonly macBundleLegacyIconPng: string;
   readonly linuxIconPng: string;
   readonly windowsIconIco: string;
 }
 
-/** Every packaged flavor ships the production brand artwork. */
 export function desktopIconAssetPaths(_flavor: DesktopBuildFlavor): DesktopIconAssetPaths {
   return {
     macIconPng: BRAND_ASSET_PATHS.productionMacIconPng,

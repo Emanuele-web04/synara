@@ -3,11 +3,6 @@ import { WebSocketServer } from "ws";
 import { REMOTE_OUTER_PATH, type RemoteTlsServer } from "../remoteTransport/tunnel";
 import { reportReliabilityIssue } from "../reliability";
 
-/**
- * This listener has no local RPC/admin handler; forwarded headers confer no authority.
- * `prepare` runs before `available` is read, for a request addressed to this
- * host, so admission can first fetch a fresh authorization; it must not reject.
- */
 export async function startCloudflareIngress(
   tunnel: RemoteTlsServer,
   available: () => boolean,
@@ -35,7 +30,6 @@ export async function startCloudflareIngress(
     perMessageDeflate: false,
   });
   server.on("upgrade", (request, socket, head) => {
-    // Node removes its HTTP socket error listener when handing off an upgrade.
     const onError = () => {
       reportReliabilityIssue("remote.ingress_socket_error");
       socket.destroy();
@@ -51,7 +45,6 @@ export async function startCloudflareIngress(
       .then((admitted) => {
         if (socket.destroyed) return;
         if (!admitted) {
-          // Count only refusals of streams addressed to this host, not stray probes.
           if (hostname !== undefined && request.headers.host === hostname)
             reportReliabilityIssue("remote.admission_refused");
           refuse();

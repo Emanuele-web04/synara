@@ -2,7 +2,6 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-/** Each `<IconButton …>` opening tag in a source text (braces balanced, `=>` skipped). */
 function iconButtonTags(source: string): string[] {
   const tags: string[] = [];
   for (const match of source.matchAll(/<IconButton\b/g)) {
@@ -20,8 +19,6 @@ function iconButtonTags(source: string): string[] {
 }
 
 describe("inspector icon buttons", () => {
-  // An icon says nothing until it is named: every icon-only button in the inspector shows
-  // its label as a tooltip, as Rotate 90°, Resize to fill and Formatting always did.
   it("all show their label as a tooltip", () => {
     const dir = import.meta.dirname;
     const missing = readdirSync(dir)

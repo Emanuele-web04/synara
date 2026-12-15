@@ -1,8 +1,3 @@
-// FILE: useThreadUnblock.ts
-// Purpose: Drives the "Unblock thread" recovery action for provider-delivery quarantines.
-// Layer: Web chat recovery hook
-// Exports: useThreadUnblock
-
 import type { ThreadId } from "@synara/contracts";
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -14,6 +9,7 @@ import {
 } from "../lib/threadUnblock";
 import { readNativeApi } from "../nativeApi";
 import { useTranslation } from "~/i18n";
+import { settleAfter } from "~/lib/settle";
 
 async function unblockThreadWithNativeApi(threadId: ThreadId, notConnectedMessage: string) {
   const api = readNativeApi();
@@ -21,12 +17,7 @@ async function unblockThreadWithNativeApi(threadId: ThreadId, notConnectedMessag
   return unblockThreadFromClient(api.orchestration, threadId);
 }
 
-/**
- * Reconciles the blocking deliveries of `threadId` and reports the outcome.
- * `onUnblocked` clears the thread-level error the quarantine left behind: the
- * server only republishes a session update when a skipped command is replayed,
- * so the banner would otherwise linger after a no-op recovery.
- */
+/** onUnblocked clears the thread error the quarantine left; the server only republishes when a skipped command is replayed. */
 export function useThreadUnblock(input: {
   readonly threadId: ThreadId | null;
   readonly onUnblocked: (threadId: ThreadId) => void;
@@ -55,30 +46,31 @@ export function useThreadUnblock(input: {
       if (!resolvedThreadId || inFlightThreadIdRef.current !== null) return;
       inFlightThreadIdRef.current = resolvedThreadId;
       setUnblockingThreadId(resolvedThreadId);
-      // `.finally` instead of try/finally, and the throwing call at module scope:
-      // React Compiler skips hooks that use either inside a try.
-      void (async () => {
-        try {
-          const result = await unblockThreadWithNativeApi(
-            resolvedThreadId,
-            t("common:notConnectedToTheSynaraServer"),
-          );
-          onUnblocked(resolvedThreadId);
-          toastManager.add(describeThreadUnblockResult(result));
-        } catch (error) {
-          toastManager.add({
-            type: "error",
-            title: t("common:couldNotUnblockThread"),
-            description:
-              error instanceof Error
-                ? error.message
-                : t("common:anUnexpectedErrorOccurredWhileClearingTheProviderFailure"),
-          });
-        }
-      })().finally(() => {
-        inFlightThreadIdRef.current = null;
-        if (mountedRef.current) setUnblockingThreadId(null);
-      });
+      void settleAfter(
+        async () => {
+          try {
+            const result = await unblockThreadWithNativeApi(
+              resolvedThreadId,
+              t("common:notConnectedToTheSynaraServer"),
+            );
+            onUnblocked(resolvedThreadId);
+            toastManager.add(describeThreadUnblockResult(result));
+          } catch (error) {
+            toastManager.add({
+              type: "error",
+              title: t("common:couldNotUnblockThread"),
+              description:
+                error instanceof Error
+                  ? error.message
+                  : t("common:anUnexpectedErrorOccurredWhileClearingTheProviderFailure"),
+            });
+          }
+        },
+        () => {
+          inFlightThreadIdRef.current = null;
+          if (mountedRef.current) setUnblockingThreadId(null);
+        },
+      );
     },
     [onUnblocked, threadId, t],
   );

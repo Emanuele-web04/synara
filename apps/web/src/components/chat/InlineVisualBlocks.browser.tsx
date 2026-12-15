@@ -30,7 +30,6 @@ async function mountBlocks(
   failure?: unknown,
   width = 640,
 ) {
-  // A fresh id per mount: reader state is kept per visual across remounts.
   visualCount += 1;
   const visualId = `vis_${String(visualCount).padStart(32, "0")}`;
   vi.stubGlobal("nativeApi", {
@@ -47,7 +46,6 @@ async function mountBlocks(
   const client = new QueryClient();
   const screen = await render(
     <QueryClientProvider client={client}>
-      {/* The chat size from Settings, which the app sets on the root. */}
       <div style={{ width, "--app-font-size-chat": "14px" } as CSSProperties}>
         <InlineVisualBlocks
           threadId={THREAD_ID}
@@ -123,7 +121,6 @@ it("draws a before/after bar as one item with its change", async () => {
   expect(change("Cold open")).toContain("329 → 279 ms");
   expect(change("Cold open")).toContain("-15%");
   expect(change("Scripting")).toContain("+47%");
-  // One row per item: its single bar sits level with its label.
   const row = screen.getByRole("listitem").elements()[0]!;
   const label = screen.getByText("Cold open").element().getBoundingClientRect();
   const bar = row.lastElementChild!.getBoundingClientRect();
@@ -278,7 +275,6 @@ it("wraps long stat figures instead of cutting them and lines tiles up across a 
     expect(figure.scrollWidth).toBeLessThanOrEqual(figure.clientWidth);
     expect(getComputedStyle(figure).textOverflow).not.toBe("ellipsis");
   }
-  // Side by side, and the longer label does not push its figure below its neighbor's.
   const [first, second] = figures.map((figure) => figure.getBoundingClientRect());
   expect(second!.left).toBeGreaterThan(first!.right);
   expect(second!.top).toBeCloseTo(first!.top, 0);
@@ -317,7 +313,6 @@ it("stacks a wide table into labeled rows when the visual is narrow", async () =
   await expect.element(wide.screen.getByRole("button", { name: "Before" })).toBeVisible();
   await unmountBlocks();
 
-  // Short columns still fit side by side, so a narrow visual keeps them a table.
   const short = await mountBlocks(
     {
       blocks: [
@@ -365,7 +360,6 @@ it("frames data under the title with its subtitle, lead figure, status pills, an
   await expect.element(screen.getByText("main vs this branch")).toBeVisible();
   await expect.element(screen.getByText("M4 Max, median of 5 runs")).toBeVisible();
 
-  // The lead is set larger than the strip's figures, above them.
   const lead = screen.getByText("-63%").element();
   const figure = screen.getByText("1.84 MB").element();
   expect(parseFloat(getComputedStyle(lead).fontSize)).toBeGreaterThan(
@@ -375,11 +369,9 @@ it("frames data under the title with its subtitle, lead figure, status pills, an
     figure.getBoundingClientRect().top,
   );
 
-  // A toned status cell is a tinted pill, not plain text.
   const pill = screen.getByText("Merged").element();
   expect(getComputedStyle(pill).backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
 
-  // Follow-up choices are the reader's next step, outside the panel.
   const panel = screen.getByRole("heading", { name: "Test visual" }).element().closest("section")!;
   expect(panel.contains(screen.getByRole("button", { name: /Ship it/ }).element())).toBe(false);
 });
@@ -403,7 +395,6 @@ it("expands the visual into a dialog and closes it", async () => {
   await expect.element(dialog).toBeVisible();
   await expect.element(dialog.getByRole("heading", { name: "Test visual" })).toBeVisible();
   await expect.element(dialog.getByText("1.84 MB")).toBeVisible();
-  // The dialog is the visual; it offers no second expand or follow-up choices.
   expect(dialog.getByRole("button", { name: "Expand" }).query()).toBeNull();
   expect(dialog.getByRole("button", { name: /Ship it/ }).query()).toBeNull();
   await userEvent.keyboard("{Escape}");

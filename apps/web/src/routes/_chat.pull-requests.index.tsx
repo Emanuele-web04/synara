@@ -1,9 +1,3 @@
-// FILE: _chat.pull-requests.index.tsx
-// Purpose: The Inbox route (`/pull-requests`, kept so links and persisted nav state survive):
-//          validates the URL, owns the route shell and header, and hands the page body to
-//          GitHubInbox. The shell is a flex row: the Ask side chat docks beside the inset.
-// Layer: Route
-
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 
 import {
@@ -51,7 +45,6 @@ function GitHubInboxRouteView() {
             CHAT_BACKGROUND_CLASS_NAME,
           )}
         >
-          {/* Review filters and project IDs stay inside their owning computer's workspace. */}
           <RouteSurfaceHeader
             divider={false}
             className="app-top-bar shrink-0"

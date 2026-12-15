@@ -1,9 +1,5 @@
 import { readExecutionContext } from "~/lib/hosts/executionContext";
 import { REMOTE_NATIVE_UNAVAILABLE } from "@synara/shared/remoteCapabilities";
-// FILE: DesktopSettingsPanels.tsx
-// Purpose: Own settings panels whose behavior depends on browser or desktop-native lifecycles.
-// Layer: Settings UI components
-// Exports: NotificationsSettingsPanel, AppSnapSettingsPanel
 
 import {
   type DesktopAppSnapSettingsPane,
@@ -323,13 +319,9 @@ function LocalAppSnapSettingsPanel({
   const serverConfigQuery = useQuery({ ...serverConfigQueryOptions(), enabled: active });
   const keybindings = serverConfigQuery.data?.keybindings ?? EMPTY_KEYBINDINGS;
 
-  // getState publishes through onState below. A passive refresh must not
-  // invalidate an enable request that is waiting for the macOS permission dialog.
   useRefreshOnWindowReturn(() => window.desktopBridge?.appSnap?.getState(), active);
 
-  // Panel-level on purpose: hooks above the `!active` return stay mounted while
-  // the surface is hidden, so a dismissed coach still clears the remembered
-  // pane instead of resurrecting the guide on return.
+  // Panel-level because hooks above the `!active` return stay mounted while hidden, so a dismissed coach still clears the pane.
   useAppSnapPermissionGuideBridge({
     onStateChange: setAppSnapState,
     onGuidePaneChange: setOpenGuidePane,

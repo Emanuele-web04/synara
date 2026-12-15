@@ -188,9 +188,6 @@ it("failed chat-intent persistence cannot authorize a later goal after re-enable
 });
 
 it("serializes concurrent control writes per thread in call order", async () => {
-  // Queued-dispatch and edit-resend admissions race through admitControl for
-  // the same thread. Without serialization their read-modify-write sequences
-  // interleave and concurrent revocations lose increments (last-writer-wins).
   const state = new ComputerControlState();
   await Promise.all([state.set("thread", true), state.set("thread", true)]);
   expect(state.get("thread")).toMatchObject({ disabled: true, generation: 2 });
@@ -201,9 +198,6 @@ it("applies a racing chat intent against the serialized generation", async () =>
   const record = state.recordChatIntent("thread", true, 0);
   const disable = state.set("thread", true);
   await Promise.all([record, disable]);
-  // Call order wins: the intent recorded at generation 0, then the disable
-  // bumped the generation and dropped it. A stale intent never survives a
-  // concurrent revocation.
   expect(state.get("thread")).toMatchObject({ disabled: true, generation: 1 });
   expect(state.get("thread").chatGeneration).toBeUndefined();
 });

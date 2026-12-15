@@ -231,7 +231,6 @@ describe("evaluateRecordedShortcut", () => {
       status: "problem",
       message: "⌘C is reserved for Copy. Try another.",
     });
-    // The same letters stay free with another modifier added.
     expect(
       record(source, "terminal.toggle", shortcut("c", { modKey: true, shiftKey: true })).recording
         .status,
@@ -322,8 +321,6 @@ describe("evaluateRecordedShortcut", () => {
 
     expect(recording.status).toBe("ready");
     if (recording.status !== "ready") return;
-    // Toggle diff (outside the terminal) can still fire from the composer; Split terminal
-    // (inside it) never can.
     expect(recording.conflicts.map((conflict) => conflict.rule.command)).toEqual(["diff.toggle"]);
   });
 
@@ -370,8 +367,6 @@ describe("evaluateRecordedShortcut", () => {
     const source = sourceWith(SHIPPED.filter((entry) => entry.command !== "diff.toggle"));
     const row = rowFor(source, "diff.toggle");
 
-    // diff.toggle ships as "not while a terminal is focused"; terminal.split owns Mod+D
-    // only while one is.
     const recording = evaluateRecordedShortcut({
       source,
       row,

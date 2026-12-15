@@ -1,12 +1,3 @@
-// FILE: TextSection.tsx
-// Purpose: Inspector Text, Underline and Text stroke sections for layers with their own text.
-//          Text: font family, style and weight, size, line height, letter spacing, horizontal
-//          and vertical alignment, colour, and the Formatting popover (alignment, case,
-//          wrap, keep words, truncation, max lines). While the layer is being typed into, they
-//          read and style the selected range, or the whole block with a caret
-//          (`useTextEditingModel`).
-// Layer: Canvas editor UI
-
 import { useState } from "react";
 import { useTranslation } from "~/i18n";
 import {
@@ -117,11 +108,9 @@ const WEIGHT_KEYS: Readonly<Record<number, string>> = {
   900: "workspace:canvasInspectorWeight900",
 };
 
-/** Layers with their own text: the Text, Underline and Text stroke sections apply. */
 export const textTargets = (model: InspectorModel) =>
   model.targets.filter((target) => target.hasText && !target.isFrame);
 
-/** A style option: a weight, upright or italic ("700" or "700i"). */
 const styleKey = (weight: string, italic: boolean) => `${weight}${italic ? "i" : ""}`;
 
 const isItalic = (target: InspectorTarget) =>
@@ -145,7 +134,6 @@ export function TextSection({ model: selected }: { model: InspectorModel }) {
   const entry = familyName
     ? catalog.data?.families.find((item) => item.family.toLowerCase() === familyName.toLowerCase())
     : undefined;
-  // Italics: the catalog says whether a family has them; other fonts may be slanted by the browser.
   const italics = entry ? entry.italic : true;
   const weights = fontWeightOptions(entry).map(String);
   const style = merge((target) => styleKey(target.computed["font-weight"], isItalic(target)));
@@ -354,8 +342,6 @@ export function TextSection({ model: selected }: { model: InspectorModel }) {
   );
 }
 
-// ── Formatting ───────────────────────────────────────────────────────────
-
 const CASES = [
   { value: "none", glyph: "–", key: "workspace:canvasInspectorCaseNone" },
   { value: "uppercase", glyph: "AA", key: "workspace:canvasInspectorCaseUpper" },
@@ -363,7 +349,6 @@ const CASES = [
   { value: "capitalize", glyph: "Aa", key: "workspace:canvasInspectorCaseTitle" },
 ] as const;
 
-/** Formatting: alignment (with justify), case, wrap, keep words and truncation. */
 function FormattingPopover({
   model,
   targets,
@@ -530,8 +515,6 @@ function FormattingPopover({
   );
 }
 
-// ── Underline ────────────────────────────────────────────────────────────
-
 const DECORATION_KEYS: Record<DecorationLine, string> = {
   underline: "workspace:canvasInspectorUnderline",
   overline: "workspace:canvasInspectorOverline",
@@ -547,7 +530,6 @@ const SHAPE_KEYS = {
 const decorationOf = (target: InspectorTarget) =>
   readDecorationLine(target.computed["text-decoration-line"]);
 
-/** The underline as one value, for comparison across nodes. */
 function underlineOf(target: InspectorTarget): StylePatch {
   const color = resolveCssColor(target.computed["text-decoration-color"]);
   return {
@@ -717,7 +699,6 @@ export function UnderlineSection({ model: selected }: { model: InspectorModel })
   );
 }
 
-/** One option group of a menu as a submenu of radio rows (compact menus). */
 function RadioSubmenu<T extends string>({
   label,
   value,
@@ -750,8 +731,6 @@ function RadioSubmenu<T extends string>({
     </MenuSub>
   );
 }
-
-// ── Text stroke ──────────────────────────────────────────────────────────
 
 const TEXT_STROKE_RESET: StylePatch = {
   "-webkit-text-stroke": null,

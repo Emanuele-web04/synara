@@ -39,7 +39,6 @@ interface SceneProps {
   onChangeModel?: () => void;
 }
 
-/** Mirrors ChatView: the card opens per limit episode and collapses into the capsule row. */
 function Scene({
   rateLimitStatus = null,
   recovery = null,
@@ -201,7 +200,6 @@ describe("usage-limit card", () => {
       expect(harness.update).toHaveBeenCalledExactlyOnceWith({ autoResumeAfterUsageLimits: true }),
     );
     await vi.waitFor(() => expect(always.element().getAttribute("aria-checked")).toBe("true"));
-    // The policy cannot arm a turn that already failed; the card and chip say so.
     await expect.element(card()).toHaveTextContent("wasn't set up to resume automatically");
     await page.getByRole("button", { name: "Collapse usage limit details" }).click();
     await expect.element(autoResumeChip()).toHaveTextContent("Auto-resume unavailable");

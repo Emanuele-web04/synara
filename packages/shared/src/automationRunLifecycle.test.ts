@@ -15,8 +15,6 @@ const statuses = AutomationRunStatus.literals;
 
 describe("automationRunLifecycle", () => {
   it("places every contract status in exactly one partition", () => {
-    // Adding a status without deciding whether a run can still leave it is the bug this
-    // module exists to prevent.
     expect(
       [...ACTIVE_AUTOMATION_RUN_STATUSES, ...TERMINAL_AUTOMATION_RUN_STATUSES].toSorted(),
     ).toEqual([...statuses].toSorted());

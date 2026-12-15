@@ -202,7 +202,6 @@ export async function writeHostSecretsSyncKey(input: {
   await writeStoredSyncKey(input.filePath, stored);
 }
 
-/** Durably retains both keys and unfinished ciphertexts across a partial rotation. */
 export async function writeHostSecretsPendingRotation(input: {
   readonly filePath: string;
   readonly accountUrl: string;

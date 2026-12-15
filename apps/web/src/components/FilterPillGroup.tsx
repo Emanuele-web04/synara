@@ -43,8 +43,7 @@ export function FilterPillGroup<T extends string>({
           onFocus={() => onIntent?.(option.value)}
           onPointerEnter={() => onIntent?.(option.value)}
           onClick={() => onChange(option.value)}
-          // Active uses the shared control-active token (real contrast in both modes) — the
-          // elevated-secondary tint is a 2–4% hover wash and disappears on dark surfaces.
+          // The elevated-secondary tint is a 2-4% hover wash that disappears on dark surfaces, so use the control-active token.
           className={cn(
             "rounded-md px-2.5 py-1 transition-colors",
             option.mark ? "inline-flex items-center gap-1.5" : null,

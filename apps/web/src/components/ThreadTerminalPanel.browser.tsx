@@ -164,7 +164,6 @@ it("still focuses a late-ready terminal inside its own authentication dialog", a
     await expect.element(page.getByRole("textbox", { name: "Terminal input" })).toHaveFocus();
   } finally {
     await view.unmount();
-    // Authentication runtimes intentionally outlive ordinary chat cleanup.
     terminalRuntimeRegistry.disposeThread(threadId);
   }
 });

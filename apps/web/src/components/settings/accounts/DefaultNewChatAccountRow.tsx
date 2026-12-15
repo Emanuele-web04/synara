@@ -1,9 +1,3 @@
-// FILE: DefaultNewChatAccountRow.tsx
-// Purpose: Settings row that picks the agent and account (provider instance) new chats
-//   start on until the user picks another in the model picker.
-// Layer: Settings UI
-// Depends on: provider instance options, resolveNewChatDefault, shared settings controls.
-
 import { PROVIDER_DISPLAY_NAMES } from "@synara/contracts";
 import { useMemo } from "react";
 
@@ -27,7 +21,6 @@ interface NewChatAccountOption {
   readonly label: string;
 }
 
-// Every enabled account of every enabled, visible agent, in the agent order Settings uses.
 function listNewChatAccountOptions(
   settings: AppSettingsBinding["settings"],
 ): NewChatAccountOption[] {
@@ -38,7 +31,6 @@ function listNewChatAccountOptions(
     const providerLabel = PROVIDER_DISPLAY_NAMES[kind];
     return providerAccounts.map((account) => ({
       account,
-      // A lone default account is just the agent; otherwise name the account too.
       label:
         account.isDefault && providerAccounts.length === 1
           ? providerLabel
@@ -54,8 +46,6 @@ export function DefaultNewChatAccountRow({
 }: AppSettingsBinding) {
   const { t } = useTranslation();
   const options = useMemo(() => listNewChatAccountOptions(settings), [settings]);
-  // resolveNewChatDefault drops a stored account that is gone, off, or on another agent.
-  // A stored account that no longer resolves leaves the selection empty.
   const resolved = resolveNewChatDefault(settings);
   const selectedInstanceId =
     resolved.defaultProviderInstanceId ??

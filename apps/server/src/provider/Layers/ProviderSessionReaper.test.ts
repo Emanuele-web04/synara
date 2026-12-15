@@ -384,7 +384,6 @@ async function assertIdleReaperPreservesResumeCursor(
       const runtimeHome = join(root, "synara");
       yield* fs.makeDirectory(homePath);
       yield* fs.writeFileString(join(homePath, "config.toml"), "");
-      // Real adapters prepare this state before returning a resumable session.
       yield* Effect.promise(() =>
         buildCodexProcessEnv({
           env: { ...process.env, SYNARA_HOME: runtimeHome },
@@ -471,8 +470,6 @@ async function assertIdleReaperPreservesResumeCursor(
       const hasSession = fake.adapter.hasSession;
       vi.spyOn(fake.adapter, "hasSession").mockImplementationOnce((id) =>
         Effect.sync(() => {
-          // The adapter settles first, after the reaper captured its cutoff;
-          // the durable terminal event has not reached SQLite yet.
           fake.sessions.set(threadId, {
             ...prewarmed,
             status: "ready",
@@ -481,7 +478,6 @@ async function assertIdleReaperPreservesResumeCursor(
         }).pipe(Effect.andThen(hasSession(id))),
       );
     } else if (scenario && scenario !== "recent-activity") {
-      // The adapter has accepted work but persistence/projection has not caught up.
       fake.sessions.set(threadId, {
         ...prewarmed,
         status: scenario === "connecting" ? "connecting" : "running",
@@ -491,7 +487,6 @@ async function assertIdleReaperPreservesResumeCursor(
       const hasSession = fake.adapter.hasSession;
       vi.spyOn(fake.adapter, "hasSession").mockImplementationOnce((id) =>
         Effect.gen(function* () {
-          // Activity arrives after the reaper captured its old idle cutoff.
           yield* directory.upsert({ threadId, provider }).pipe(Effect.orDie);
           return yield* hasSession(id);
         }),

@@ -1,8 +1,3 @@
-// FILE: keepAwake.ts
-// Purpose: Keep-awake (caffeinate) copy for the Settings "System" section.
-// Layer: Web lib (pure)
-// Exports: Localized mode options and status label helpers.
-
 import { t } from "~/i18n";
 import type { KeepAwakeMode, ServerKeepAwakeState } from "@synara/contracts";
 

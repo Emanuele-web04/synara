@@ -1,8 +1,3 @@
-// FILE: composerTraits.ts
-// Purpose: Centralizes composer trait resolution so menu surfaces read the same model capability state.
-// Layer: Chat composer state helpers
-// Depends on: shared model capability helpers and provider model option types.
-
 import {
   CLAUDE_CODE_MODE_OPTIONS,
   type CodexModelOptions,
@@ -90,7 +85,6 @@ function selectOptions(descriptor: Extract<ProviderOptionDescriptor, { type: "se
   );
 }
 
-// Merges legacy capability flags with descriptor-specific prompt injection hints.
 function promptInjectedValuesForDescriptor(
   capsPromptInjectedValues: ReadonlyArray<string>,
   descriptor: Extract<ProviderOptionDescriptor, { type: "select" }> | null,
@@ -123,9 +117,6 @@ const TRAIT_LABEL_KEYS: Readonly<Record<string, string>> = {
   fastMode: "chat:fastMode",
 };
 
-// These adapters construct canonical effort labels from IDs, rather than forwarding
-// arbitrary provider labels: ClaudeAdapter, CursorAcpSupport, PiAdapter,
-// OmpAcpSupport, DevinAdapter, GrokAdapter, and AntigravityAdapter.
 const GENERATED_EFFORT_LABEL_PROVIDERS = new Set<ProviderKind>([
   "claudeAgent",
   "cursor",
@@ -157,8 +148,6 @@ const SOURCE_TRAIT_LABELS: Readonly<Record<string, string>> = {
   fastMode: "Fast Mode",
 };
 
-// Localize Synara's standard presentation, including canonical labels built by
-// its adapters. Explicit labels from other providers and custom overrides stay data.
 function presentTraitDescriptor(
   descriptor: ProviderOptionDescriptor,
   provider: ProviderKind,
@@ -209,7 +198,6 @@ function presentTraitDescriptor(
   };
 }
 
-// Resolve the currently selected composer traits from capabilities plus draft overrides.
 export function getComposerTraitSelection(
   provider: ProviderKind,
   model: string | null | undefined,
@@ -303,11 +291,8 @@ export function getComposerTraitSelection(
   };
 }
 
-/** Resolved composer trait state; the single shape every trait surface reads. */
 export type ComposerTraitSelection = ReturnType<typeof getComposerTraitSelection>;
 
-// Human label for the currently selected reasoning/thinking trait, shared by the
-// composer trigger and any surface that summarizes a thread's model selection.
 export function resolveComposerTraitStatusLabel(
   selection: Pick<
     ReturnType<typeof getComposerTraitSelection>,
@@ -330,15 +315,12 @@ export function resolveComposerTraitStatusLabel(
     : null;
 }
 
-// A model exposes a speed control either through an explicit descriptor or the
-// legacy capability flag; every surface must agree on that test.
 export function supportsComposerFastModeControl(
   selection: Pick<ReturnType<typeof getComposerTraitSelection>, "caps" | "fastModeDescriptor">,
 ): boolean {
   return selection.fastModeDescriptor !== null || selection.caps.supportsFastMode;
 }
 
-// Fast mode is only worth surfacing when the model exposes the control and it is on.
 export function showsComposerFastModeBadge(
   selection: Pick<
     ReturnType<typeof getComposerTraitSelection>,
@@ -355,7 +337,6 @@ export function hasVisibleComposerTraitControls(
   >,
   options?: {
     includeFastMode?: boolean;
-    // Off when another surface (the effort slider card) already owns the effort ladder.
     includeEffort?: boolean;
   },
 ): boolean {
@@ -367,7 +348,6 @@ export function hasVisibleComposerTraitControls(
   );
 }
 
-// Persisted option key for the primary effort ladder when the descriptor is missing.
 function fallbackEffortOptionId(provider: ProviderKind): string {
   if (provider === "opencode") return "variant";
   if (provider === "pi" || provider === "omp") return "thinkingLevel";
@@ -376,14 +356,9 @@ function fallbackEffortOptionId(provider: ProviderKind): string {
 }
 
 export type ComposerEffortChangePlan =
-  // Prompt-injected levels (Claude Ultrathink) rewrite the prompt instead of the options.
   | { readonly kind: "prompt"; readonly prompt: string }
   | { readonly kind: "options"; readonly patch: Record<string, unknown> };
 
-// Single decision point for "the user picked effort X": every effort surface
-// (radio menu, slider) turns its choice into the same prompt rewrite or option
-// patch here, so ultrathink handling and option ids can never drift apart.
-// Returns null when the change must be ignored (locked by the prompt, unknown value).
 export function planComposerEffortChange(input: {
   provider: ProviderKind;
   selection: Pick<
@@ -414,8 +389,6 @@ export function planComposerEffortChange(input: {
   return { kind: "options", patch: buildProviderOptionPatch(provider, optionId, nextOption.value) };
 }
 
-// Keyboard cycling changes persisted effort only. Prompt-injected levels belong
-// to explicit prompt edits, and an existing Ultrathink prefix keeps its lock.
 export function planComposerEffortCycle(input: {
   provider: ProviderKind;
   selection: ComposerTraitSelection;
@@ -431,9 +404,7 @@ export function planComposerEffortCycle(input: {
   return nextLevel ? planComposerEffortChange({ ...input, value: nextLevel.value }) : null;
 }
 
-// Index of the effort the slider thumb should rest on. While Ultrathink is
-// pinned by the prompt the resolved `effort` falls back to the default, so the
-// thumb follows the prompt-injected level instead when the ladder exposes it.
+// While the prompt pins Ultrathink the resolved effort falls back to default, so the thumb follows the prompt-injected level.
 export function resolveComposerEffortLadderIndex(
   selection: Pick<
     ReturnType<typeof getComposerTraitSelection>,
@@ -451,28 +422,19 @@ export function resolveComposerEffortLadderIndex(
   return index >= 0 ? index : 0;
 }
 
-// Canonical effort ids from least to most reasoning. A ladder counts as ordered only
-// when every level is one of these and they appear in this order.
 const ORDERED_EFFORT_RANK = new Map<string, number>(
   ["off", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"].map(
     (value, rank) => [value, rank] as const,
   ),
 );
-// Descriptors that carry a reasoning ladder. OpenCode variants and other selects are
-// named choices with no inherent order.
 const ORDERED_EFFORT_DESCRIPTOR_IDS = new Set(["reasoningEffort", "effort", "thinkingLevel"]);
-// Claude Code modes (Ultracode) run on top of an API effort instead of extending the ladder.
 const EFFORT_MODE_VALUES = new Set<string>(CLAUDE_CODE_MODE_OPTIONS);
 
 export type ComposerOrderedEffortLadder = {
   readonly levels: ReadonlyArray<{ readonly value: string; readonly label: string }>;
-  /** Position of the current effort within `levels`. */
   readonly index: number;
 };
 
-// The model's effort ladder when it is a strict low-to-high scale and the current effort
-// sits on it; null otherwise (no ladder, variant/unknown values, a mode or Ultrathink
-// active). Prompt-injected levels and modes stay picker-only.
 export function resolveComposerOrderedEffortLadder(
   selection: Pick<
     ComposerTraitSelection,
@@ -501,8 +463,6 @@ export function resolveComposerOrderedEffortLadder(
   return index >= 0 ? { levels, index } : null;
 }
 
-// Jump to one position of the ordered ladder (0 is the least effort). Returns null when
-// the ladder is not ordered, the index is off the ladder, or it is already the current one.
 export function planComposerEffortSetIndex(input: {
   provider: ProviderKind;
   selection: ComposerTraitSelection;
@@ -515,8 +475,6 @@ export function planComposerEffortSetIndex(input: {
   return nextLevel ? planComposerEffortChange({ ...input, value: nextLevel.value }) : null;
 }
 
-// One step along the ordered ladder: +1 is more effort, -1 is less. Returns null at
-// either end (the step clamps) or when the ladder is not ordered.
 export function planComposerEffortStep(input: {
   provider: ProviderKind;
   selection: ComposerTraitSelection;

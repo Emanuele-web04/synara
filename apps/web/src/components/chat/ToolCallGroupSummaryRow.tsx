@@ -1,13 +1,3 @@
-// FILE: ToolCallGroupSummaryRow.tsx
-// Purpose: One-line disclosure for a run of tool calls, read as a verb summary
-//          ("Read 2 files, ran 3 commands, 1 failed, 1 running") that expands
-//          to the rows. LiveToolCallLine is the working indicator's line for
-//          the call of the moment: its icon and sentence, or its failure,
-//          plus a forked Skill subagent's progress.
-// Layer: Web chat presentation component
-// Exports: ToolCallGroupSummaryRow, LiveToolCallLine
-// Depends on: DisclosureRegion/DisclosureChevron (shared disclosure motion)
-
 import type { ReactNode } from "react";
 import { useTranslation } from "../../i18n";
 
@@ -43,9 +33,6 @@ import {
 } from "./TimelineWorkEntryRow";
 import { SkillSubagentProgress } from "./SkillSubagentProgress";
 
-// One glyph per kind, matching the expanded rows; a mixed group wears the layers. Tool
-// calls and uncategorized calls keep their first entry's own mark (MCP server, Synara,
-// browser).
 function summaryIcon(summary: ToolCallGroupSummary): LucideIcon {
   switch (summary.iconCategory) {
     case "read":
@@ -72,8 +59,6 @@ function summaryIcon(summary: ToolCallGroupSummary): LucideIcon {
   }
 }
 
-// The size-4 icon slot a tool line wears: a fetched site's favicon, an MCP
-// server's mark, or the given glyph.
 function ToolCallLineIcon(props: {
   icon: LucideIcon;
   entry: WorkLogEntry;
@@ -99,10 +84,6 @@ function ToolCallLineIcon(props: {
   );
 }
 
-// One tool call on one line for the working indicator: its own icon (favicon,
-// MCP server mark or tool glyph) and its sentence, truncated. A failed call
-// adds the failure the expanded row states ("Failed · exit 1"); the indicator
-// sets the failure tone around it.
 export function LiveToolCallLine(props: {
   entry: WorkLogEntry;
   failed: boolean;
@@ -138,7 +119,6 @@ export function ToolCallGroupSummaryRow(props: {
   renderChildren: () => ReactNode;
 }) {
   const { summary, open, onToggle, fontSizePx, renderChildren } = props;
-  // The children stay mounted through the close transition.
   const shouldRenderChildren = useDisclosurePresence(open);
 
   return (
@@ -153,7 +133,6 @@ export function ToolCallGroupSummaryRow(props: {
         style={{ fontSize: `${fontSizePx}px` }}
         onClick={() => onToggle(!open)}
       >
-        {/* The group wears its kind's glyph; a fetched site keeps its favicon. */}
         <ToolCallLineIcon
           icon={summaryIcon(summary)}
           entry={summary.iconEntry}
@@ -173,7 +152,6 @@ export function ToolCallGroupSummaryRow(props: {
             </>
           ) : null}
         </span>
-        {/* One step quieter than the label, matching the per-row disclosure chevron. */}
         <DisclosureChevron open={open} className="text-[var(--color-text-foreground-tertiary)]" />
       </button>
       <DisclosureRegion open={open}>

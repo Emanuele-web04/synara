@@ -1,8 +1,3 @@
-// FILE: src/views/Overview.tsx
-// Purpose: "Is the release healthy right now, and what should we fix first?" —
-// a headline answer, a bare stat strip, the top issues table, the daily
-// problems chart, the latest release line, and the recent activity list.
-
 import { useMemo } from "react";
 import type { EChartsOption } from "echarts";
 
@@ -39,7 +34,6 @@ function headline(data: OverviewData, filters: Filters): string {
   return `${data.crashFreePct}% of installs were crash-free over the ${range}.`;
 }
 
-/** "Most problems on Sep 22 came from errors." Data-derived; null when flat. */
 function problemsCaption(ts: OverviewData["timeseries"]): string | null {
   const totals = ts.map((d) => ({
     day: d.day,
@@ -74,7 +68,6 @@ export function Overview({
   onAuthError: () => void;
 }) {
   const t = useChartTheme();
-  // Only the params this view's filter bar exposes go on the request.
   const reqFilters = useMemo(() => pickFilters(filters, REQ_FIELDS), [filters]);
   const { data, error, busy, retry } = useApiData(
     () => api.overview(reqFilters),
@@ -151,7 +144,6 @@ export function Overview({
           <Loading />
         )
       ) : (
-        // Stale data stays on screen dimmed while the refetch runs.
         <div aria-busy={busy} className={busy ? "stale" : undefined}>
           {error && <ErrorState error={error} onRetry={retry} />}
           <OverviewBody

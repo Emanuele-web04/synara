@@ -1,5 +1,3 @@
-// Owns the lifetime of a private answer and hands it directly to the approved host operation.
-
 import { randomUUID } from "node:crypto";
 
 import type { SecretRequestAnswerInput, SecretRequestStatus } from "@synara/contracts";
@@ -37,11 +35,6 @@ export class SecretRequestError extends Error {
 export class SecretRequestGate {
   private readonly pending = new Map<string, PendingSecretRequest>();
 
-  /**
-   * Publishes a card and waits for the user's answer, the timeout, or the
-   * caller's signal (Stop, turn end, server shutdown). `onSettled` runs once
-   * with the final status so the card can close.
-   */
   async request(input: {
     readonly threadId: string;
     readonly useSecret: UseSecret;

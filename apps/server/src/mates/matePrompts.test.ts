@@ -118,7 +118,6 @@ describe("renderMateContextSection", () => {
     expect(text).toContain("isolation or parallel execution");
     expect(text).toContain("synara_mate_delegate {mateId, brief, requestId}");
     expect(text).not.toMatch(/mode "ask"/u);
-    // Only SynMate routes by owner.
     expect(text).not.toMatch(/owns <project>/u);
   });
 
@@ -375,7 +374,6 @@ describe("MATE_WAKE_PROMPT", () => {
     expect(MATE_WAKE_PROMPT).toMatch(
       /Answer exactly "SILENT" only when nothing changed since you last wrote to the user and no "Finished work" note tells you to speak\./u,
     );
-    // The Hub heartbeat's rules that contradict the Mates rules are gone.
     expect(MATE_WAKE_PROMPT).not.toMatch(/decisions\.md/u);
     expect(MATE_WAKE_PROMPT).not.toMatch(/replacement threads/u);
     expect(MATE_WAKE_PROMPT).not.toMatch(/on track/u);
@@ -405,7 +403,6 @@ describe("watch line", () => {
 
 describe("describeObservedTask", () => {
   it("says when a task is paused by a usage limit, with the local resume time", () => {
-    // A local wall-clock instant, so the expected HH:MM holds in any time zone.
     const resetAt = new Date(2026, 11, 10, 14, 5).toISOString();
     const base = { pr: null, branch: null, lastTurnState: "interrupted", lastError: null };
     expect(describeObservedTask({ ...base, usageLimit: { resetAt, state: "waiting" } })).toBe(
@@ -728,7 +725,6 @@ describe("summarizeDelegationResult", () => {
         tasksEndedAt: "2026-12-10T22:12:35.824Z",
       }),
     ).toBe(`${task}\n\nThe fix is queued as a task.`);
-    // Without the times nothing says the reply covers the tasks.
     expect(summarizeDelegationResult({ lastReply: "Done.", taskSummaries: [task] })).toBe(
       `${task}\n\nDone.`,
     );

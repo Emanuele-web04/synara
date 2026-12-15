@@ -1,8 +1,3 @@
-// FILE: OmpSessionHistory.test.ts
-// Purpose: Verifies OMP JSONL session imports keep visible messages and session metadata.
-// Layer: Provider persistence compatibility tests
-// Depends on: OmpSessionHistory and temporary filesystem fixtures.
-
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";

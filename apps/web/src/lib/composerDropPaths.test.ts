@@ -1,7 +1,3 @@
-// FILE: composerDropPaths.test.ts
-// Purpose: Guard native file classification and editor path payload parsing.
-// Layer: Web utility regressions; desktop bridge access is isolated per test.
-
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {

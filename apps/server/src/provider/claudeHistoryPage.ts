@@ -5,10 +5,7 @@ export interface ClaudeHistoryPage {
   readonly nextCursor: string | null;
 }
 
-/**
- * Run after the SDK selects the native message chain. This function is also
- * embedded in the account-isolated SDK child, so keep it self-contained.
- */
+/** The function is embedded in the account-isolated SDK child, so keep it self-contained. */
 export function selectClaudeHistoryPage(
   messages: ReadonlyArray<SessionMessage>,
   before?: string,
@@ -34,8 +31,6 @@ export function selectClaudeHistoryPage(
               .join("\n")
           : "";
     if (!text.trim()) continue;
-    // Only display text crosses the child-process boundary. Tool results,
-    // images and thinking remain in the native copy used for continuation.
     const projected = { ...entry, message: { content: text } };
     const size = Buffer.byteLength(JSON.stringify(projected));
     if (size > 1024 * 1024) {

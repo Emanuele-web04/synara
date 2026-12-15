@@ -6,21 +6,17 @@ import { makeFailingLiveUiStream, type BufferLiveUiStreamOptions } from "./wsStr
 export const ORCHESTRATION_SNAPSHOT_REPLAY_LIMIT = 4_096;
 const ORCHESTRATION_RESUME_REPLAY_LIMIT = 128;
 const ORCHESTRATION_RESUME_REPLAY_MAX_BYTES = 1024 * 1024;
-// Subscribers share immutable journal objects; cache wire size, never payload copies.
 const eventSizes = new WeakMap<OrchestrationEvent, number>();
 
-// Computes exact UTF-8 JSON byte length of a string (including quotes and
-// JSON escapes) without allocating a JSON-serialized copy.
 function jsonStringUtf8Bytes(value: string): number {
-  let bytes = 2; // surrounding quotes
+  let bytes = 2;
   const length = value.length;
   for (let i = 0; i < length; i += 1) {
     const code = value.charCodeAt(i);
     if (code < 0x80) {
       if (code === 0x22 || code === 0x5c) {
-        bytes += 2; // \" or \\
+        bytes += 2;
       } else if (code < 0x20) {
-        // \b \f \n \r \t take 2 bytes; other control chars take \u00XX (6 bytes)
         bytes +=
           code === 0x08 || code === 0x09 || code === 0x0a || code === 0x0c || code === 0x0d ? 2 : 6;
       } else {
@@ -34,10 +30,10 @@ function jsonStringUtf8Bytes(value: string): number {
         bytes += 4;
         i += 1;
       } else {
-        bytes += 6; // lone high surrogate -> \uXXXX
+        bytes += 6;
       }
     } else if (code >= 0xdc00 && code <= 0xdfff) {
-      bytes += 6; // lone low surrogate -> \uXXXX
+      bytes += 6;
     } else {
       bytes += 3;
     }
@@ -45,8 +41,6 @@ function jsonStringUtf8Bytes(value: string): number {
   return bytes;
 }
 
-// Computes exact UTF-8 JSON byte length for JSON-serializable values without
-// allocating giant intermediate strings on every live event.
 function exactJsonUtf8Bytes(value: unknown, depth = 0): number {
   if (value === null) return 4;
   switch (typeof value) {
@@ -102,7 +96,6 @@ function exactJsonUtf8Bytes(value: unknown, depth = 0): number {
 const eventBytes = (event: OrchestrationEvent) => {
   const cached = eventSizes.get(event);
   if (cached !== undefined) return cached;
-  // Envelope `{"kind":"event","event":...}` adds 25 bytes around the event JSON.
   const bytes = 25 + exactJsonUtf8Bytes(event);
   eventSizes.set(event, bytes);
   return bytes;
@@ -120,8 +113,7 @@ export type SnapshotLiveStreamItem<Snapshot> =
       readonly highWaterSequence: number;
     };
 
-// Each subscription builds its own finite prelude. The live tail can retain
-// its stream object indefinitely, so transfer the value on the only pull.
+// Each subscription builds its own finite prelude; the live tail may retain its stream object, so hand over the value on one pull.
 function emitBootstrapOnce<A>(value: A): Stream.Stream<A> {
   const pending = [value];
   return Stream.fromEffect(Effect.sync(() => pending.pop()!));
@@ -134,37 +126,12 @@ export interface ResnapshotReport {
   readonly replayLimit: number;
 }
 
-/**
- * Detects a resnapshot demand that restarting the stream cannot satisfy.
- *
- * A healthy resnapshot cycle strictly advances the snapshot fence: the client
- * restarts, the server serves a fresh snapshot at (or near) the journal head,
- * and the gap closes. When the snapshot fence is frozen — a stalled or missing
- * projector — every restart re-reads the same fence and re-demands the same
- * resnapshot forever. Track the fence of the last demand per stream key; a
- * repeat demand at a non-advancing fence is escalated to a non-retryable
- * failure so clients stop tearing the transport down and surface the fault.
- *
- * Callers must key the tracker per subscriber (client id + stream name), not
- * per stream name alone: two clients demanding the same stale stream
- * concurrently are two first offenses, not one restart cycle — a shared key
- * would hand the second client a non-retryable verdict before either had
- * actually restarted. The fence itself is shared database state, so each
- * subscriber's chain still converges on the same evidence; per-subscriber
- * keying only ensures the "did not advance" comparison spans one
- * subscription's own retries. State is cleared the moment that subscriber's
- * stream start succeeds.
- */
 export function makeResnapshotEscalationTracker(): {
   readonly shouldEscalate: (streamKey: string, report: ResnapshotReport) => boolean;
   readonly recordHealthyStart: (streamKey: string) => void;
 } {
   const lastDemandedFenceByStreamKey = new Map<string, number>();
-  // Entries for subscribers that disconnect mid-failure are never cleared by a
-  // healthy start, so bound the map: evict the oldest insertions once the
-  // ceiling is reached. Losing an old entry merely re-grants one retryable
-  // demand to that subscriber — safe, since escalation is a loop guard, not a
-  // correctness fence.
+  // Entries for subscribers that disconnect mid-failure are never cleared, so the map is capped; losing one only re-grants one retry.
   const MAX_TRACKED_STREAM_KEYS = 4_096;
   return {
     shouldEscalate: (streamKey, report) => {
@@ -185,17 +152,6 @@ export function makeResnapshotEscalationTracker(): {
   };
 }
 
-/**
- * Attach live delivery first, capture a snapshot and durable high-water fence,
- * replay the exact gap, then continue with strictly newer live events.
- *
- * When `resumeFromSequence` is provided and the replay fits 128 events and one
- * MiB, the snapshot is skipped. A scoped stream can check its own event count
- * when the global gap exceeds the event limit. A cursor ahead of the server
- * head or an overflowing replay falls back to the full snapshot. With `batchReplay`
- * the resume gap arrives as a single `replay` item (omitted when empty) so the
- * client can apply the whole catch-up at once; the snapshot path is unchanged.
- */
 export function makeCursorSafeSnapshotLiveStream<Snapshot, E>(input: {
   readonly subscribeLive: Effect.Effect<Stream.Stream<OrchestrationEvent, E>, never, Scope.Scope>;
   readonly liveBufferOptions?: Omit<
@@ -203,10 +159,6 @@ export function makeCursorSafeSnapshotLiveStream<Snapshot, E>(input: {
     "overflowStrategy" | "serializedBytes" | "sharedBudget" | "retentionKey"
   >;
   readonly snapshot: Effect.Effect<Snapshot, E>;
-  /**
-   * Optional lightweight preview emitted before loading the full `snapshot` on
-   * cold opens so large threads can paint their newest messages immediately.
-   */
   readonly preview?: Effect.Effect<Option.Option<Snapshot>, E>;
   readonly snapshotSequence: (snapshot: Snapshot) => number;
   readonly getHighWaterSequence: Effect.Effect<number, E>;
@@ -216,29 +168,16 @@ export function makeCursorSafeSnapshotLiveStream<Snapshot, E>(input: {
   ) => Stream.Stream<OrchestrationEvent, E>;
   readonly resumeFromSequence?: number | undefined;
   readonly batchReplay?: boolean | undefined;
-  /** Emit `{ kind: "replay", events: [], highWaterSequence }` even when the resume gap is empty. */
   readonly emitEmptyBatchReplay?: boolean | undefined;
-  /** Check a scoped replay's event budget when the global distance exceeds it. */
   readonly resumeReplayFits?: (
     fromSequenceExclusive: number,
     throughSequenceInclusive: number,
     maxEvents: number,
   ) => Effect.Effect<boolean, E>;
-  /**
-   * Guards the resume shortcut against a subject that no longer exists. A hard
-   * purge removes a thread's rows while unrelated events keep the journal head
-   * above the client's cursor, so the gap check alone would accept the resume
-   * and stream an empty replay forever instead of surfacing the deletion.
-   */
+  /** A hard purge deletes a thread's rows while the journal head stays above the cursor; an empty replay would never end. */
   readonly resumeSubjectExists?: Effect.Effect<boolean, E>;
-  /** A global replay must still have its entire durable suffix after reading its rows. */
   readonly validateReplaySuffix?: (cursor: number, limit: number) => Effect.Effect<boolean, E>;
   readonly onResnapshotRequired?: (report: ResnapshotReport) => Effect.Effect<void, never>;
-  /**
-   * Loop guard: pairs a stable stream key with a process-wide tracker so a
-   * resnapshot demand whose fence did not advance since the previous demand
-   * fails non-retryable instead of prompting another identical restart.
-   */
   readonly resnapshotEscalation?: {
     readonly streamKey: string;
     readonly tracker: ReturnType<typeof makeResnapshotEscalationTracker>;
@@ -246,9 +185,6 @@ export function makeCursorSafeSnapshotLiveStream<Snapshot, E>(input: {
 }): Stream.Stream<SnapshotLiveStreamItem<Snapshot>, E | WsRpcError> {
   return Stream.unwrap(
     Effect.gen(function* () {
-      // The scoped subscription is registered synchronously before snapshot IO.
-      // A bounded live tail drains while snapshot IO or RPC delivery waits.
-      // Its subscription has a separate scope so overflow closes it at once.
       const subscriptionScope = yield* Scope.fork(yield* Effect.scope);
       const live = yield* input.subscribeLive.pipe(Scope.provide(subscriptionScope));
       const liveFailure = yield* Deferred.make<never, E | WsRpcError>();
@@ -277,8 +213,6 @@ export function makeCursorSafeSnapshotLiveStream<Snapshot, E>(input: {
           Effect.andThen(Effect.raceFirst(effect, Deferred.await(liveFailure))),
           Effect.tap(() => bufferedLive.check),
         );
-      // Only finite bootstrap/SQL pulls need this race. The live queue itself
-      // fails on overflow, avoiding two extra fibers for each live batch.
       const finite = <A>(stream: Stream.Stream<A, E | WsRpcError>) =>
         Stream.fromPull(
           Stream.toPull(stream).pipe(
@@ -290,19 +224,10 @@ export function makeCursorSafeSnapshotLiveStream<Snapshot, E>(input: {
         Stream.map((event): SnapshotLiveStreamItem<Snapshot> => ({ kind: "event", event })),
       );
       if (input.resumeFromSequence !== undefined) {
-        // The head is read after the live attach, so replay through the head
-        // plus live-after-fence covers every event exactly once — the same
-        // fence discipline as the snapshot path, with the cursor standing in
-        // for the snapshot sequence.
         const resumeFromSequence = input.resumeFromSequence;
         const highWaterSequence = yield* duringLive(input.getHighWaterSequence);
         const resumeGap = highWaterSequence - resumeFromSequence;
-        // The `resumeGap >= 0` guard is load-bearing, not defensive: hard
-        // deletes remove rows from `orchestration_events` (see the thread purge
-        // in profileStatsArchive.ts), which can lower the journal-wide
-        // MAX(sequence) below a cursor a client legitimately held. Such a
-        // cursor must never be trusted for a gap replay. Global replays also
-        // validate against the allocation watermark to detect holes and purged tails.
+        // The resumeGap >= 0 guard is load-bearing: hard deletes can lower MAX(sequence) below a cursor a client legitimately held.
         const canAttemptResume =
           resumeGap >= 0 &&
           (input.resumeSubjectExists === undefined ||
@@ -324,8 +249,6 @@ export function makeCursorSafeSnapshotLiveStream<Snapshot, E>(input: {
           };
           yield* Effect.addFinalizer(() => Effect.sync(releaseResumeRows));
           let resumeBytes = 0;
-          // Preflight prevents retrying the same oversized cursor gap forever.
-          // Finite rows are bounded separately and never charged as live events.
           const canResume = yield* duringLive(
             input.replay(resumeFromSequence, highWaterSequence).pipe(
               Stream.filter(
@@ -364,8 +287,6 @@ export function makeCursorSafeSnapshotLiveStream<Snapshot, E>(input: {
             input.resnapshotEscalation?.tracker.recordHealthyStart(
               input.resnapshotEscalation.streamKey,
             );
-            // With `batchReplay` the bounded gap goes out as one item so the
-            // client can apply the whole catch-up in a single store update.
             const replayItems: Stream.Stream<SnapshotLiveStreamItem<Snapshot>> =
               input.batchReplay === true
                 ? resumeRows.length === 0 && input.emitEmptyBatchReplay !== true

@@ -38,7 +38,6 @@ function client() {
 function open(queryClient: QueryClient, relativePath: string, contents: string) {
   const session = getWorkspaceEditorSession(queryClient, "/project", relativePath);
   session.load(data(relativePath, contents));
-  // Explicitly pause native autosave to inspect the buffer transaction before its separate writer runs.
   session.pause();
   const handle = acquireEditorModel(
     queryClient,
@@ -107,7 +106,6 @@ it("shares the text model and undo history across editor surfaces, using only th
   expect(second.session?.getSnapshot().value).toBe("const after = 2;");
   api.projects.writeFile.mockResolvedValue({ relativePath: "main.ts", version: "sha256:written" });
   first.session?.save();
-  // save() is the native UI callback; flush() awaits the same in-flight writer.
   expect(await first.session?.flush()).toBe(true);
   expect(first.session?.dirty).toBe(false);
   expect(first.session?.getSnapshot().saveError).toBeNull();

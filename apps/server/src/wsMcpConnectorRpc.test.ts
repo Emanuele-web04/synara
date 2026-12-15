@@ -1,9 +1,3 @@
-// FILE: wsMcpConnectorRpc.test.ts
-// Purpose: Who may read, resolve and manage connectors and relay a sign-in redirect:
-//          the owner keeps full records on a loopback-only instance; a paired device gets
-//          origins only, needs a loopback redirect URL, may approve, add, reconnect and
-//          remove HTTP connectors and dismiss anything, and never adds or removes a stdio
-//          connector.
 import {
   type McpConnector,
   MCP_CONNECTOR_OWNER_APPROVAL_REQUIRED_ERROR_CODE,
@@ -79,7 +73,6 @@ const AUTHORIZATION_URL = "https://auth.example.com/authorize?state=abc";
 const REDIRECT_NOT_LOOPBACK_MESSAGE =
   "Connector sign-in on this server returns to a network address, not loopback. Manage connectors on the computer running Synara.";
 
-/** `bindHost` is the server's `--host`; the redirect URL follows the gateway endpoint. */
 function setup(
   options: {
     readonly loopbackOnly?: boolean;
@@ -95,7 +88,6 @@ function setup(
     });
   });
   const completeAuthorization = vi.fn(() => Effect.succeed({ ok: true as const, name: "Example" }));
-  // An open server connects at once; a saved connector signs in again.
   const connect = vi.fn((_input: unknown, _options?: unknown) =>
     Effect.succeed({ authorizationUrl: null, connector: httpConnector }),
   );

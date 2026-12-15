@@ -1,8 +1,3 @@
-// FILE: deferredChatMount.ts
-// Purpose: Schedules deferred chat mounting and after-paint work with a bounded fallback when Chromium
-//          suppresses animation frames during Electron startup/background throttling.
-// Layer: Chat surface lifecycle helper
-
 export const DEFERRED_CHAT_MOUNT_FALLBACK_MS = 500;
 
 export interface DeferredChatMountScheduler {
@@ -12,11 +7,7 @@ export interface DeferredChatMountScheduler {
   clearTimeout(handle: number): void;
 }
 
-/**
- * Wait for two paints before mounting a heavy chat surface, but never leave the
- * loader visible forever when Chromium pauses animation frames. Returns a cleanup
- * function that prevents either path from committing after the caller unmounts.
- */
+/** Wait two paints before mounting, but fall back to a timer so the loader never sticks when Chromium pauses animation frames. */
 export function scheduleDeferredChatMount(
   scheduler: DeferredChatMountScheduler,
   onReady: () => void,
@@ -51,12 +42,6 @@ export function scheduleDeferredChatMount(
   };
 }
 
-/**
- * Run `onReady` right after the next paint: the frame callback hands off to a timer, which
- * fires once that frame is on screen rather than a whole frame later. For work that must
- * not delay a visual acknowledgement (a pressed tab's highlight) but should start as soon
- * as it shows. Same bounded fallback and cleanup contract as `scheduleDeferredChatMount`.
- */
 export function scheduleAfterNextPaint(
   scheduler: DeferredChatMountScheduler,
   onReady: () => void,

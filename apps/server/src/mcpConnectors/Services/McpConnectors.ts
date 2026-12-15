@@ -1,10 +1,3 @@
-/**
- * McpConnectors - Connectors: remote MCP servers the user signs in to
- * from Settings. Holds their tokens, and proxies provider sessions to them
- * through the agent gateway.
- *
- * @module mcpConnectors/Services/McpConnectors
- */
 import type {
   McpConnector,
   McpConnectorConnectInput,
@@ -25,22 +18,18 @@ import type {
 } from "../runtime.ts";
 
 export class McpConnectorError extends Data.TaggedError("McpConnectorError")<{
-  /** Written for the person connecting; safe to show in the UI. */
   readonly message: string;
-  /** Machine-readable reason, e.g. MCP_CONNECTOR_CLIENT_REQUIRED_ERROR_CODE. */
   readonly code?: string;
   readonly cause?: unknown;
 }> {}
 
 export interface McpConnectorsShape {
-  /** When disabled, management refuses and the routes answer 404. */
   readonly enabled: boolean;
   readonly list: () => Effect.Effect<ReadonlyArray<McpConnector>, McpConnectorError>;
   readonly connect: (
     input: McpConnectorConnectInput,
     options?: McpConnectorApprovalOptions,
   ) => Effect.Effect<McpConnectorConnectResult, McpConnectorError>;
-  /** Signs in again to a saved remote connector by its id. */
   readonly reconnect: (
     connectorId: string,
     options?: McpConnectorApprovalOptions,
@@ -64,16 +53,13 @@ export interface McpConnectorsShape {
     input: McpConnectorResolveProposalInput,
     options?: McpConnectorApprovalOptions,
   ) => Effect.Effect<McpConnectorResolveProposalResult, McpConnectorError>;
-  /** What a user's own OAuth app needs, such as its redirect URL. */
   readonly setup: () => Effect.Effect<McpConnectorSetup, McpConnectorError>;
-  /** The OAuth redirect target; never fails, the outcome is rendered as a page. */
   readonly completeAuthorization: (query: {
     readonly state: string | undefined;
     readonly code: string | undefined;
     readonly error: string | undefined;
     readonly errorDescription: string | undefined;
   }) => Effect.Effect<McpConnectorCallbackOutcome>;
-  /** Proxies one MCP exchange; failures come back as JSON-RPC errors. */
   readonly forward: (
     connectorId: string,
     request: McpConnectorForwardRequest,

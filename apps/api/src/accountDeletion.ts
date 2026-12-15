@@ -1,5 +1,3 @@
-// Owns durable, account-scoped cloud erasure and access fencing.
-// Provider outages retry through the existing API maintenance loop.
 import type { AccountActivity } from "./accountActivity";
 import type { BillingService } from "./billing/service";
 import { and, eq, isNull, lt, or, sql } from "drizzle-orm";
@@ -29,30 +27,7 @@ export function createAccountDeletionService(options: {
     return row !== undefined;
   }
 
-  /**
-   * The access fence every authenticated request passes: true when this
-   * account session was revoked (the device registry's tombstone) or the
-   * account is being erased (this service's). One statement, so the check
-   * costs one database round trip; a database error propagates and fails the
-   * request closed as a server fault, never as a discarded session.
-   *
-   * A revocation fences until the identity provider has carried it out AND
-   * the token it was asked to revoke has expired. The tombstone covers the
-   * gap between "sign these sessions out now" and the provider revoking them —
-   * an identity-provider outage can leave that gap open indefinitely, and the
-   * session credential is unusable for as long as it is. Delivery closes most
-   * of the rest: the provider refuses the refresh from then on. It does not
-   * refuse an access token that is already in hand, because access tokens are
-   * verified statelessly, so a delivered revocation keeps fencing until every
-   * token issued before it has aged out ({@link SESSION_FENCE_WINDOW_SQL}).
-   * That bound is enforced, not assumed: verification refuses any token older
-   * than `ACCESS_TOKEN_MAX_AGE_SECONDS`, whatever lifetime the provider gave it.
-   *
-   * Past that window the fence adds nothing but a permanent refusal keyed by
-   * `(device, session id)`: if the provider ever reissues that session id to
-   * the same device, a tombstone kept longer would lock the device out of
-   * registering for good. Hence a bounded window rather than "never".
-   */
+  /** Fenced until the provider revokes AND the token expires; kept longer, a reissued session id would lock the device out. */
   async function isSessionFenced(userId: string, sessionId: string): Promise<boolean> {
     const sessions = schema.deviceAccountSessions;
     const { rows } = await db.execute<{ fenced: boolean }>(
@@ -73,11 +48,8 @@ export function createAccountDeletionService(options: {
     return rows[0]!.fenced;
   }
 
-  // Persist the intent before acknowledging it. Public profiles and new API
-  // access disappear immediately; provider and object-store cleanup can retry.
   async function request(userId: string) {
     await db.transaction(async (tx) => {
-      // Fence existing billing even when its provider is temporarily unconfigured.
       await tx.execute(
         sql`SELECT pg_advisory_xact_lock(hashtextextended(${`billing:${userId}`}, 0))`,
       );
@@ -138,10 +110,7 @@ export function createAccountDeletionService(options: {
     });
   }
 
-  // Revisit completed local purges for a day: requests admitted just before
-  // erasure can finish late. The access tombstone remains for 30 days.
   async function erase(userId: string, requestedAt: Date) {
-    // Stop sandbox renewals before deleting identity; outages retry through this outbox.
     const [billing] = await db
       .select()
       .from(schema.billingAccounts)
@@ -155,7 +124,6 @@ export function createAccountDeletionService(options: {
       .from(schema.profiles)
       .where(eq(schema.profiles.userId, userId));
     if (profile?.key) {
-      // Keep the object key retryable until configured storage confirms deletion.
       if (!options.avatarStorage) throw new Error("Avatar cleanup is awaiting configuration");
       await options.avatarStorage.delete(profile.key);
     }
@@ -200,8 +168,6 @@ export function createAccountDeletionService(options: {
       await tx.delete(schema.usageModelStats).where(eq(schema.usageModelStats.userId, userId));
       await tx.delete(schema.usageSkillStats).where(eq(schema.usageSkillStats.userId, userId));
       await tx.delete(schema.profiles).where(eq(schema.profiles.userId, userId));
-      // Allocation IDs remain available to the existing external cleanup job,
-      // without retaining their former account, workspace or environment IDs.
       await tx
         .update(schema.remoteTunnels)
         .set({

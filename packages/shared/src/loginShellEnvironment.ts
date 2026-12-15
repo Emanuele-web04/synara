@@ -1,8 +1,3 @@
-// FILE: loginShellEnvironment.ts
-// Purpose: Caches the login-shell environment probe on disk so cold starts stop paying
-// ~1s to source the user's interactive rc on every launch.
-// Exports: canonical probe names plus cached reader factories used by the server and desktop.
-
 import * as FS from "node:fs";
 import * as OS from "node:os";
 import * as Path from "node:path";
@@ -10,13 +5,7 @@ import * as Path from "node:path";
 import { readEnvironmentFromLoginShell, type ShellEnvironmentReader } from "./shell";
 import { resolveSynaraHomeDirectory } from "./synaraHome";
 
-/**
- * The variables every probe captures, regardless of what the caller asked for.
- *
- * One canonical set is what lets the backend (which only needs PATH) and the desktop
- * shell (which also needs the agent socket and Homebrew/XDG roots) share a single cache
- * entry: whoever probes first pays for all of them, and the other reads the file.
- */
+/** One canonical set lets the backend and desktop shell share a single cache entry: whoever probes first pays for all. */
 export const LOGIN_SHELL_ENVIRONMENT_NAMES = [
   "PATH",
   "SSH_AUTH_SOCK",
@@ -29,22 +18,12 @@ export const LOGIN_SHELL_ENVIRONMENT_NAMES = [
 
 export const LOGIN_SHELL_ENVIRONMENT_CACHE_FILE_NAME = "login-shell-environment.json";
 
-/**
- * Bumped whenever the cached shape or the probe's meaning changes; a mismatch is treated
- * as a miss rather than a parse error, so an upgrade can never resurrect a stale PATH.
- */
+/** A version mismatch is a miss, not a parse error, so an upgrade never resurrects a stale PATH. */
 const CACHE_VERSION = 1;
 
 /**
- * Ceiling on how long a valid entry may be reused.
- *
- * The fingerprint below only sees the rc files a shell reads *directly* at their default
- * locations. Anything sourced in turn (oh-my-zsh plugins, `/etc/profile.d/*`, `conf.d`
- * fragments) or relocated by the shell's own configuration (`ZDOTDIR`, `XDG_CONFIG_HOME`)
- * can change PATH without invalidating the key — those are deliberately not read from this
- * process's env, which a GUI launch and a terminal launch disagree about, and would
- * therefore thrash the shared entry. One slow start per week is a cheap upper bound on how
- * long a genuinely stale PATH can survive.
+ * The fingerprint only sees rc files read directly at default locations; sourced or relocated ones can change PATH unseen.
+ * Reading ZDOTDIR/XDG from env would thrash the entry (GUI and terminal disagree), so age is capped at a week.
  */
 const CACHE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1_000;
 
@@ -80,12 +59,7 @@ interface LoginShellEnvironmentCacheEntry {
   readonly environment: Record<string, string>;
 }
 
-/**
- * Startup files that can change PATH for a given shell.
- *
- * Only files that exist are fingerprinted, and the resulting list is part of the cache
- * key — so a file appearing or disappearing invalidates the entry just like an edit does.
- */
+/** Only existing files are fingerprinted and the list is part of the key, so a file appearing or disappearing invalidates the entry. */
 function listShellStartupFiles(
   shell: string,
   homeDirectory: string,
@@ -97,8 +71,7 @@ function listShellStartupFiles(
 
   if (shellName === "zsh") {
     return [
-      // macOS/Arch put the system files directly in /etc; Debian, Ubuntu and Fedora build
-      // zsh with `--enable-etcdir=/etc/zsh`, so both layouts have to be tracked.
+      // macOS/Arch keep system files in /etc; Debian, Ubuntu and Fedora build zsh with `--enable-etcdir=/etc/zsh`, so track both.
       "/etc/zshenv",
       "/etc/zprofile",
       "/etc/zshrc",
@@ -128,8 +101,7 @@ function listShellStartupFiles(
     return ["/etc/fish/config.fish", home(".config", "fish", "config.fish")];
   }
   if (/^nu(?:\.exe)?$/i.test(shellName)) {
-    // Nu does not read POSIX profiles. Track its direct startup files so PATH
-    // changes (for example mise activation) do not wait for the weekly expiry.
+    // Nu doesn't read POSIX profiles; track its startup files so PATH changes (e.g. mise) don't wait for the weekly expiry.
     const configDirectory =
       platform === "darwin"
         ? home("Library", "Application Support", "nushell")
@@ -138,8 +110,6 @@ function listShellStartupFiles(
           : home(".config", "nushell");
     return ["env.nu", "config.nu", "login.nu"].map((name) => Path.join(configDirectory, name));
   }
-  // An unrecognized shell still reads the POSIX profiles often enough to be worth
-  // tracking; the age ceiling covers whatever else it sources.
   return ["/etc/profile", home(".profile")];
 }
 
@@ -153,12 +123,7 @@ function fingerprintFile(filePath: string): StartupFileFingerprint | null {
   }
 }
 
-/**
- * `OS.homedir()` throws when the process has neither `HOME` nor a passwd entry to fall back
- * on (containers, sandboxed CI, some service accounts). The desktop builds this reader on
- * the pre-`whenReady()` path outside any try block, so a throw here would take down boot:
- * a home we cannot resolve just means running uncached.
- */
+/** `OS.homedir()` throws with neither HOME nor a passwd entry, and boot calls this outside try, so degrade to running uncached. */
 function readHomeDirectory(): string | null {
   try {
     const home = OS.homedir();
@@ -182,8 +147,7 @@ function computeCacheKey(input: {
   readonly shell: string;
   readonly homeDirectory: string;
 }): LoginShellEnvironmentCacheKey {
-  // The interpreter itself is fingerprinted alongside its rc files: a shell upgrade can
-  // change the defaults the rc files build on without touching any of them.
+  // Fingerprint the interpreter too: a shell upgrade can change rc defaults without touching any rc file.
   const startupFiles = [
     input.shell,
     ...listShellStartupFiles(input.shell, input.homeDirectory, input.platform),
@@ -283,8 +247,7 @@ function parseCacheEntry(text: string): LoginShellEnvironmentCacheEntry | null {
 }
 
 function readCacheEntry(cachePath: string): LoginShellEnvironmentCacheEntry | null {
-  // Any failure here — missing file, truncated write, unreadable permissions, garbage
-  // JSON — must degrade to "probe again". Startup can never fail because of a cache.
+  // Any failure must degrade to "probe again": startup never fails because of a cache.
   try {
     return parseCacheEntry(FS.readFileSync(cachePath, "utf8"));
   } catch {
@@ -307,14 +270,10 @@ function writeCacheEntry(cachePath: string, entry: LoginShellEnvironmentCacheEnt
     } catch (cause) {
       try {
         FS.unlinkSync(temporaryPath);
-      } catch {
-        // The partial may never have been created; nothing to reclaim.
-      }
+      } catch {}
       throw cause;
     }
-  } catch {
-    // A cache we cannot persist only costs the next start a probe.
-  }
+  } catch {}
 }
 
 function unionNames(
@@ -349,15 +308,7 @@ function currentSshAuthSocket(env: NodeJS.ProcessEnv): string | undefined {
   return socketPath ? socketPath : undefined;
 }
 
-/**
- * SSH agent sockets are session-scoped rather than shell-configuration-scoped.
- *
- * Prefer a socket inherited by the current process over the cached value. If no
- * current value exists, a cached path is reusable only while it still exists;
- * otherwise the login-shell probe must run again to discover the new session's
- * socket. An absent cached value remains a valid result so users without an SSH
- * agent do not pay the login-shell cost on every launch.
- */
+/** SSH agent sockets are session-scoped: prefer the inherited socket, reuse a cached path only while it exists, else re-probe. */
 function pickReusableCachedNames(
   entry: LoginShellEnvironmentCacheEntry,
   names: ReadonlyArray<string>,
@@ -385,21 +336,12 @@ export interface CachedLoginShellEnvironmentOptions {
   readonly env?: NodeJS.ProcessEnv;
   readonly platform?: NodeJS.Platform;
   readonly homeDirectory?: string;
-  /** Explicit cache file; `null` disables persistence entirely (used by tests). */
   readonly cachePath?: string | null;
   readonly probe?: ShellEnvironmentReader;
   readonly now?: () => number;
 }
 
-/**
- * Wraps the login-shell probe with an on-disk cache.
- *
- * The returned reader has the same contract as {@link readEnvironmentFromLoginShell}, so
- * it drops straight into the existing candidate-shell loops. On a hit nothing is spawned;
- * on a miss the probe runs exactly as before (same 5s timeout, same error propagation) and
- * its result is persisted. Only a probe that actually produced a PATH is cached — a shell
- * that answered with nothing is a failure to retry, not a result to remember.
- */
+/** Only a probe that produced a PATH is cached: an empty answer is a failure to retry, not a result to remember. */
 export function createCachedLoginShellEnvironmentReader(
   options: CachedLoginShellEnvironmentOptions = {},
 ): ShellEnvironmentReader {
@@ -417,7 +359,6 @@ export function createCachedLoginShellEnvironmentReader(
 
   return (shell, names, execFile) => {
     const probeNames = unionNames(LOGIN_SHELL_ENVIRONMENT_NAMES, names);
-    // Without a cache there is nothing to key, so the fingerprint's file stats are skipped too.
     const key =
       cachePath === null || homeDirectory === null
         ? null
@@ -459,12 +400,6 @@ export function createCachedLoginShellEnvironmentReader(
   };
 }
 
-/**
- * PATH-only view of {@link createCachedLoginShellEnvironmentReader}, shaped like
- * `readPathFromLoginShell` for callers that hydrate nothing else. It still probes and
- * caches the full canonical set, so the desktop shell can reuse whatever the backend
- * captured and vice versa.
- */
 export function createCachedLoginShellPathReader(
   options: CachedLoginShellEnvironmentOptions = {},
 ): (shell: string, execFile?: Parameters<ShellEnvironmentReader>[2]) => string | undefined {

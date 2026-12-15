@@ -406,10 +406,7 @@ const makeProjectionTurnRepository = Effect.gen(function* () {
               Effect.flatMap(() =>
                 insertPendingProjectionTurn({
                   ...row,
-                  // The checkpoint reactor may record the workspace
-                  // classification before the projector reaches this event.
-                  // Preserve that fact only for the same pending message; a
-                  // newer turn must start with a clean marker.
+                  // The checkpoint reactor may record the workspace classification first; keep it only for the same pending message.
                   startedWithoutGitWorkspace:
                     row.startedWithoutGitWorkspace === true ||
                     (Option.isSome(previous) &&

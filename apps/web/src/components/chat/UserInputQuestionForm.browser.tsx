@@ -38,9 +38,7 @@ const props = () => ({
   onHide: vi.fn(),
 });
 
-// A choice advances after 200ms. Each Playwright click is a round trip to the test
-// runner, which can take longer than that on a loaded CI machine, so a test that
-// needs the advance still pending at its next step holds the clock instead.
+// A choice advances after 200ms; Playwright clicks can outlast that on loaded CI, so tests needing it pending hold the clock.
 const holdAutoAdvanceTimer = () => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 
 describe("shared question form with blocking prompts", () => {
@@ -202,8 +200,6 @@ it("lays out Arabic and Hebrew questions from the right while keeping navigation
   expect(getComputedStyle(screen.getByRole("button", { name: "Cancel" }).element()).direction).toBe(
     "ltr",
   );
-  // The hide control sits in the same LTR navigation cluster, after "next", so an RTL
-  // question never mirrors the chevrons or the collapse affordance.
   const hide = screen.getByRole("button", { name: "Hide question" }).element();
   expect(getComputedStyle(hide).direction).toBe("ltr");
   expect(hide.getBoundingClientRect().left).toBeGreaterThan(next.getBoundingClientRect().left);

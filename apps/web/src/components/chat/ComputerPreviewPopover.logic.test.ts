@@ -58,8 +58,6 @@ describe("computerPreviewAgentActive", () => {
   });
 
   it("is not active for a bystander thread that only sees the owner named", () => {
-    // Every thread's snapshot names the lease holder; a thread that is not the
-    // holder must not arm its own preview.
     expect(
       computerPreviewAgentActive(
         threadState({
@@ -172,8 +170,6 @@ describe("computerPreviewStatusLabel", () => {
   });
 
   it("reports the Escape stop ahead of any live activity", () => {
-    // Frames may keep arriving after the physical kill, so the chip must not
-    // keep claiming activity while input admission is closed.
     expect(
       computerPreviewStatusLabel({
         agentActive: true,
@@ -207,11 +203,6 @@ describe("computerPreviewFrameSource", () => {
   });
 
   it("falls back to the window/tab stills stream when no tap frame exists yet", () => {
-    // tapActive false with no frame covers a silent tap that never painted
-    // and a browser without the desktop bridge channel at all. The stills are
-    // window/tab-scoped: the server publishes nothing when no window or tab
-    // is the target, so the pane shows its waiting state — never a
-    // desktop-wide picture.
     expect(computerPreviewFrameSource({ streamWanted: true, tapActive: false })).toBe("stills");
     expect(
       computerPreviewFrameSource({ streamWanted: true, tapActive: false, tapHasFrame: false }),
@@ -219,17 +210,12 @@ describe("computerPreviewFrameSource", () => {
   });
 
   it("holds the last window frame instead of swapping in a still", () => {
-    // The tap keeps its last window frame on the canvas through the quiet
-    // window by design; enabling stills there could swap the canvas to a
-    // different target's still while the tap recovers.
     expect(
       computerPreviewFrameSource({ streamWanted: true, tapActive: false, tapHasFrame: true }),
     ).toBe("none");
   });
 
   it("keeps both sources off when the preview does not want frames", () => {
-    // A live tap for a hidden or ended session must not keep the canvas (or
-    // the stills subscription) alive.
     expect(computerPreviewFrameSource({ streamWanted: false, tapActive: true })).toBe("none");
     expect(computerPreviewFrameSource({ streamWanted: false, tapActive: false })).toBe("none");
   });
@@ -344,7 +330,6 @@ describe("computerPreviewFloatWidthPx", () => {
   });
 
   it("shrinks so a tall frame still fits the viewport height", () => {
-    // Portrait content at 8:16: 384 of height budget buys only 192 of width.
     expect(
       computerPreviewFloatWidthPx({
         caps: compact,
@@ -369,12 +354,10 @@ describe("computerPreviewCardFitWidth", () => {
   };
 
   it("docked: fills the slot width budget at the footprint cap", () => {
-    // 432 - 32 margin = 400 basis; height budget 480 * 1.6 = 768 → cap wins.
     expect(computerPreviewCardFitWidth({ ...base, floating: false })).toBe(400);
   });
 
   it("docked: narrows for tall content instead of overflowing the slot", () => {
-    // Portrait phone aspect: height budget 480 * 0.5 = 240 < width basis.
     expect(computerPreviewCardFitWidth({ ...base, floating: false, frameAspect: 0.5 })).toBe(240);
   });
 
@@ -393,10 +376,6 @@ describe("computerPreviewCardFitWidth", () => {
     ).toBe(600);
   });
 
-  // The pop-out control is drawn with expand arrows and detaches the card in
-  // place: when the detached width matched the docked one (it did, because both
-  // stopped at the same footprint cap), the card re-rendered at the identical
-  // rect and clicking expand looked like nothing happened.
   it("floating: is wider than the docked card at every footprint", () => {
     for (const size of ["compact", "large"] as const) {
       const caps = computerPreviewCardCaps(size);

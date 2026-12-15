@@ -1,11 +1,3 @@
-/**
- * CodexAdapterLive - Scoped live implementation for the Codex provider adapter.
- *
- * Wraps `CodexAppServerManager` behind the `CodexAdapter` service contract and
- * maps manager failures into the shared `ProviderAdapterError` algebra.
- *
- * @module CodexAdapterLive
- */
 import {
   AsyncUserInputQuestions,
   type ChatAttachment,
@@ -125,11 +117,7 @@ import { type EventNdjsonLogger, makeEventNdjsonLogger } from "./EventNdjsonLogg
 const PROVIDER = "codex" as const;
 const CODEX_RUNTIME_WARNING_METHODS = new Set(["guardianWarning", "warning"]);
 
-// Backstop for an alive-but-silent codex app-server: if a turn produces no
-// activity at all for this long, abort it instead of showing "Working" forever.
-// Every turn-scoped event (reasoning, tool output, deltas) resets the clock and
-// a pending question/approval pauses it, so only a wedged child trips this.
-// Generous by design; override with SYNARA_CODEX_TURN_IDLE_TIMEOUT_MS.
+// Silent codex app-server backstop: no activity this long aborts the turn; approvals pause it. Env SYNARA_CODEX_TURN_IDLE_TIMEOUT_MS.
 const CODEX_TURN_IDLE_TIMEOUT_MS = resolveAcpTurnIdleTimeoutMs({
   envVar: "SYNARA_CODEX_TURN_IDLE_TIMEOUT_MS",
   defaultMs: 900_000,
@@ -195,8 +183,7 @@ export interface CodexAdapterLiveOptions extends TurnIdlePolicy {
   readonly nativeEventLogger?: EventNdjsonLogger;
 }
 
-// Codex reports a Cloudflare 403 page as a generic HTTP failure; name it as an
-// edge block so it is never read as a login problem.
+// Codex reports a Cloudflare 403 page as a generic HTTP failure; name it an edge block so it is not read as a login problem.
 function codexTurnErrorCode(error: unknown, message: string | undefined): string | undefined {
   return message !== undefined && isProviderEdgeBlockedText(message)
     ? PROVIDER_EDGE_BLOCKED_ERROR_CODE
@@ -253,9 +240,7 @@ function toSessionError(
       cause,
     });
   }
-  // A closed stdin is the transport-level signature of a dead app-server
-  // process; treat it as a closed session so callers recover via resume
-  // instead of surfacing a raw request failure.
+  // A closed stdin is the signature of a dead app-server, so treat it as a closed session and recover via resume.
   if (normalized.includes("session is closed") || normalized.includes("stdin closed")) {
     return new ProviderAdapterSessionClosedError({
       provider: PROVIDER,
@@ -303,7 +288,6 @@ function asNumber(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
-// Keep manager-emitted stderr lines visible without escalating them into a fatal thread error.
 function providerErrorMapsToWarning(event: ProviderEvent): boolean {
   return (
     event.kind === "error" &&
@@ -938,11 +922,7 @@ function withMinimalRawPayload(
   };
 }
 
-// Codex multi-agent v2 announces each spawned child with a subAgentActivity
-// item (kind "started"/"completed", agentThreadId, agentPath "/root/<task>")
-// instead of a collabAgentToolCall naming receivers, and its spawn prompt is
-// encrypted. Present it as a collab call so the shared subagent machinery
-// creates the child thread, names it after its task, and records its outcome.
+// Codex multi-agent v2 announces children via subAgentActivity with an encrypted prompt; present it as a collab call for the child thread.
 function codexSubAgentActivityCollabItem(
   source: Record<string, unknown>,
 ): Record<string, unknown> | undefined {
@@ -1031,8 +1011,6 @@ function mapItemLifecycle(
   const canonicalItemType =
     lifecycle === "item.completed" && itemType === "review_exited" ? "assistant_message" : itemType;
 
-  // Only the provider-authored summary is user-visible reasoning. Raw content
-  // may contain model trace data and must not leak into transcript activities.
   const detail =
     itemType === "reasoning" ? reasoningSummaryDetail(source) : itemDetail(source, payload ?? {});
   const status = itemStatus(lifecycle, source.status);
@@ -1180,7 +1158,6 @@ function mapCodexHookEvent(
   };
 }
 
-// Internal metadata and configuration/lifecycle bookkeeping stay in native diagnostics.
 const DIAGNOSTIC_ONLY_CODEX_METHODS = new Set([
   "turn/moderationMetadata",
   "item/autoApprovalReview/started",
@@ -1269,8 +1246,6 @@ function mapToRuntimeEvents(
 
   if (event.kind === "request") {
     if (event.method === "item/tool/requestUserInput") {
-      // The manager refuses (and answers) unrenderable requests, so reaching
-      // this branch with no questions means nothing is parked on the reply.
       const questions = parseCodexUserInputQuestions(payload);
       if (!questions) {
         return [];
@@ -1596,8 +1571,6 @@ function mapToRuntimeEvents(
   }
 
   if (event.method === "turn/diff/updated") {
-    // Keep the cumulative body once. Metadata records its original UTF-8 size
-    // so a journal-compacted prefix cannot masquerade as a complete patch.
     const unifiedDiff =
       asString(payload?.unifiedDiff) ?? asString(payload?.diff) ?? asString(payload?.patch) ?? "";
     const base = runtimeDeltaEventBase(event, canonicalThreadId);
@@ -1894,7 +1867,6 @@ function mapToRuntimeEvents(
     ];
   }
 
-  // The manager consolidates this issue as configWarning; history consumes runtime.warning.
   const isMultiAgentConfigWarning =
     event.method === "configWarning" &&
     isCodexMultiAgentDeprecationWarning(asTrimmedString(payload?.summary) ?? "");
@@ -1925,7 +1897,6 @@ function mapToRuntimeEvents(
     ];
   }
 
-  // The startup notification owns the server name; rmcp worker stderr does not carry it.
   if (event.method === "mcpServer/startupStatus/updated") {
     const name = asTrimmedString(payload?.name);
     const error = asTrimmedString(payload?.error);
@@ -1979,8 +1950,7 @@ function mapToRuntimeEvents(
 
   if (event.method === "account/rateLimits/updated") {
     if (usageLimitContext?.activeTurnId) {
-      // Same-origin notifications are patches. Ignore other quota buckets and keep
-      // omitted canonical windows, including any still-exhausted weekly window.
+      // Same-origin notifications are patches: ignore other quota buckets and keep omitted windows, including a still-exhausted weekly one.
       const windows = codexUsageLimitWindows(
         event.payload,
         Date.parse(event.createdAt),
@@ -2084,7 +2054,6 @@ function mapToRuntimeEvents(
     const httpStatus = codexErrorHttpStatus(payload?.error);
     const nonFatal = isNonFatalCodexErrorMessage(message);
     const quotaFailure = isCodexUsageLimitError(errorCode, payload?.error);
-    // Only the terminal command settles quota failure and recovery together.
     const treatAsWarning = willRetry || nonFatal || quotaFailure;
     if (
       usageLimitContext &&
@@ -2162,18 +2131,12 @@ function mapToRuntimeEvents(
     ];
   }
 
-  // No explicit mapping matched: keep the event visible instead of dropping
-  // it. The raw native method becomes the row title and the raw payload the
-  // preview, so a provider protocol addition degrades to a readable row rather
-  // than silence.
   return [mapUnmappedCodexEvent(event, canonicalThreadId)];
 }
 
 const makeCodexAdapter = (options?: CodexAdapterLiveOptions) =>
   Effect.gen(function* () {
     const serverConfig = yield* Effect.service(ServerConfig);
-    // Optional so adapter tests can run without the gateway layer; when
-    // present, every session gets the synara_* MCP tools.
     const agentGatewayCredentials = Option.getOrUndefined(
       yield* Effect.serviceOption(AgentGatewayCredentials),
     );
@@ -2199,9 +2162,7 @@ const makeCodexAdapter = (options?: CodexAdapterLiveOptions) =>
               ? {
                   agentGatewayMcp: {
                     endpointUrl: () => agentGatewayCredentials.mcpEndpointUrl,
-                    // Codex leases inside the app-server manager, which owns
-                    // session restarts. The manager carries the start input's
-                    // capability facts; review runtimes request none.
+                    // Codex leases inside the app-server manager, which owns session restarts; review runtimes request no capabilities.
                     acquireSessionLease: (threadId, capabilityInput) =>
                       acquireAgentGatewaySessionLease(
                         agentGatewayCredentials,
@@ -2223,10 +2184,7 @@ const makeCodexAdapter = (options?: CodexAdapterLiveOptions) =>
     );
     const shouldSurfaceUnmappedEvent = makeUnmappedProviderEventGate();
 
-    // Idle-progress backstop for codex turns. Same semantics as
-    // AcpTurnIdleWatchdog (any inbound activity resets it, a pending human
-    // decision pauses it), driven by one shared ticker because codex activity
-    // arrives on a single manager event stream instead of per-session fibers.
+    // One shared ticker drives the idle backstop because codex activity arrives on a single manager event stream, not per-session fibers.
     const turnWatchdogs = new Map<ThreadId, CodexTurnWatchdogEntry>();
     let watchdogTicker: ReturnType<typeof setInterval> | undefined;
     let watchdogTickerDisposed = false;
@@ -2310,13 +2268,9 @@ const makeCodexAdapter = (options?: CodexAdapterLiveOptions) =>
           continue;
         }
         if (decision === "touch") {
-          // Blocked on a human, not hung: keep the clock fresh so the turn
-          // cannot trip the watchdog the instant it resumes.
           entry.lastActivityAt = now;
           continue;
         }
-        // Both "stop" (the turn already settled) and "timeout" disarm; a timeout
-        // disarms first so a slow interrupt cannot let the next tick re-fire.
         turnWatchdogs.delete(threadId);
         if (decision === "timeout") {
           abandonStalledTurn(threadId, entry.turnId, idleMs);
@@ -2435,8 +2389,6 @@ const makeCodexAdapter = (options?: CodexAdapterLiveOptions) =>
           try: () => manager.sendTurn(managerInput),
           catch: (cause) => toRequestError(input.threadId, "turn/start", cause),
         }).pipe(
-          // Armed here as well as on `turn.started`, so a child that goes silent
-          // before its first notification is still covered.
           Effect.tap((result) => Effect.sync(() => armTurnWatchdog(input.threadId, result.turnId))),
           Effect.map((result) => ({
             ...result,
@@ -2461,9 +2413,7 @@ const makeCodexAdapter = (options?: CodexAdapterLiveOptions) =>
               : toRequestError(input.threadId, "turn/steer", cause),
         }).pipe(
           Effect.tap((result) => Effect.sync(() => armTurnWatchdog(input.threadId, result.turnId))),
-          // The `turn/steer` response carries no runtime event and the model
-          // only consumes injected input at its next turn boundary, so without
-          // this a landed steer is indistinguishable from a dropped one.
+          // The `turn/steer` response emits no runtime event and the model reads injected input only at its next turn boundary.
           Effect.tap((result) => {
             const message = input.input?.trim();
             if (!message) {
@@ -2895,8 +2845,6 @@ const makeCodexAdapter = (options?: CodexAdapterLiveOptions) =>
         const listener = (event: ProviderEvent) => {
           const origin = manager.getSessionEventOrigin(event.threadId, event.lifecycleGeneration);
           const stampedEvent = stampEvent(event, origin.providerInstanceId);
-          // Native children share the parent transport, but cannot replace its
-          // active turn or clear the quota deadline needed for parent recovery.
           const usageLimitOwner =
             stampedEvent.providerParentThreadId === undefined ? origin.validationKey : undefined;
           let usageLimitContext = usageLimitOwner
@@ -2936,8 +2884,7 @@ const makeCodexAdapter = (options?: CodexAdapterLiveOptions) =>
             isAuthRejected: origin.isAuthRejected,
             validationKey: origin.validationKey,
             rejectInspection: origin.rejectInspection,
-            // This notice is authored by the manager, not by provider stdout.
-            // Stale auth must suppress provider output but still durably close its session.
+            // This notice is authored by the manager, not provider stdout; stale auth must suppress provider output but still close its session durably.
             trustedClose: event.kind === "session" && event.method === "session/closed",
             runtimeEvents,
             bytes:
@@ -2945,7 +2892,6 @@ const makeCodexAdapter = (options?: CodexAdapterLiveOptions) =>
           });
           if (result === "dropped" || result === "evicted-for-terminal") {
             const status = ingress.status();
-            // Report the first loss and exponentially spaced totals, not one warning per delta.
             if (status.dropped >= nextDroppedWarning) {
               while (nextDroppedWarning <= status.dropped) nextDroppedWarning *= 2;
               void Effect.runPromise(
@@ -2958,8 +2904,6 @@ const makeCodexAdapter = (options?: CodexAdapterLiveOptions) =>
             }
           }
           if (result === "terminal-overflow") {
-            // This means the reserved terminal budget itself was exhausted.
-            // The runtime reconciler remains the final recovery fence.
             void Effect.runPromise(
               Effect.logError("Codex callback ingress exhausted terminal reserve", {
                 threadId: stampedEvent.threadId,
@@ -2970,7 +2914,6 @@ const makeCodexAdapter = (options?: CodexAdapterLiveOptions) =>
           }
         };
         manager.on("event", listener);
-        // Arm immediately if any turns were registered before acquisition completed.
         ensureWatchdogTicker();
         return { ingress, listener };
       }),
@@ -3040,7 +2983,6 @@ const makeCodexAdapter = (options?: CodexAdapterLiveOptions) =>
       prewarmVoice,
       transcribeVoice,
       streamEvents: Stream.fromQueue(runtimeEventQueue),
-      // App-server notifications get a fresh local UUID; this queue has no replay.
       runtimeEventDelivery: "fresh-ids-once",
     } satisfies CodexAdapterShape;
   });

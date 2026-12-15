@@ -4,8 +4,6 @@ import CoreMedia
 import CoreVideo
 import ScreenCaptureKit
 
-/// Shared ScreenCaptureKit owner for AppSnap's single frame and Computer Use's
-/// live preview. Frames remain native; this class never encodes or stores images.
 final class WindowFrameStream: NSObject, SCStreamOutput, SCStreamDelegate {
     private let windowID: CGWindowID
     private let ownerPID: pid_t?
@@ -92,8 +90,7 @@ final class WindowFrameStream: NSObject, SCStreamOutput, SCStreamDelegate {
                                 self.stream = nil
                                 fail("capture_start_failed", error.localizedDescription)
                             }
-                            // A timeout or task Stop can arrive during startCapture.
-                            // Stop only after the start result so a late start cannot leak a stream.
+                            // A timeout or Stop can arrive during startCapture, so stop only after the start result to avoid leaking a stream.
                             if stopped, stopResult == nil { stopCaptureOnQueue() }
                         }
                     }

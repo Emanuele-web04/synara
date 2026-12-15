@@ -1,4 +1,3 @@
-/** Real public discovery and private recovery state, independent of host/account lifetime. */
 import { once } from "node:events";
 import fs from "node:fs/promises";
 import http from "node:http";
@@ -41,7 +40,6 @@ async function fixture(enforced?: boolean) {
   const requests: http.IncomingMessage[] = [];
   const held = Promise.withResolvers<() => void>();
   const server = http.createServer((request, response) => {
-    // Only the discovery route may consume the pending response.
     if (request.method !== "GET" || !request.url?.endsWith("/api/v1/instance")) {
       response.writeHead(404).end();
       return;
@@ -335,23 +333,16 @@ it("polls only while remote connections are open and refreshes an idle policy be
   });
   await policy.refresh();
   await sleep(350);
-  // No remote session or legacy socket: only the startup read.
   expect(f.requests).toHaveLength(1);
 
   const release = registry.registerLegacyConnection(() => {});
   await vi.waitFor(() => expect(f.requests.length).toBeGreaterThanOrEqual(4), { timeout: 3_000 });
   release?.();
-  // Settle a poll that may have started just before the socket closed, so its
-  // request is counted here rather than landing during the quiet window below.
   await policy.refresh();
   const afterSocket = f.requests.length;
   await sleep(350);
   expect(f.requests).toHaveLength(afterSocket);
 
-  // An authenticated snapshot carries the same flag; while snapshots flow no public read is needed.
-  // The last public read is already older than the interval, so without the snapshot ensureFresh
-  // would fetch. Hold the monotonic clock still so the snapshot's durable write (fsync) cannot
-  // age it past the 100ms interval on a slow runner before admission decides.
   const frozenClock = vi.spyOn(performance, "now").mockReturnValue(performance.now());
   let snapshots = 0;
   registry.registerAdmissionGuard({
@@ -375,7 +366,6 @@ it("polls only while remote connections are open and refreshes an idle policy be
   const afterLease = afterSocket;
   await sleep(150);
 
-  // Enforcement turned on while the host was idle: admission reads it before deciding.
   f.reply.enforced = true;
   const refused = await Effect.runPromise(
     Effect.flip(requireRemoteSessionAdmission(registry, { accessOrigin: "remote" })),
@@ -385,7 +375,6 @@ it("polls only while remote connections are open and refreshes an idle policy be
   expect(registry.canAdmitRemoteSession()).toBe(false);
 
   await sleep(150);
-  // Answers the policy cannot change, and local sessions, never wait on the account service.
   expect(await Effect.runPromise(decideWithBillingPolicy(registry, () => "local"))).toBe("local");
   await Effect.runPromise(requireRemoteSessionAdmission(registry, { accessOrigin: "local" }));
   expect(f.requests).toHaveLength(afterLease + 1);
@@ -430,7 +419,6 @@ it("never lets an authenticated false requested before a newer true clear enforc
   const { policy, registry } = await f.start(false);
   await policy.refresh();
   expect(registry.remoteBillingEnforced).toBe(true);
-  // A slow snapshot request that began before the public read answers false afterwards.
   await recordRemoteBillingPolicyHint(
     f.stateDir,
     f.accountUrl,
@@ -439,7 +427,6 @@ it("never lets an authenticated false requested before a newer true clear enforc
     requestedBeforePublicTrue,
   );
   expect(registry.remoteBillingEnforced).toBe(true);
-  // A snapshot requested after it is newer proof and is adopted.
   await recordRemoteBillingPolicyHint(
     f.stateDir,
     f.accountUrl,
@@ -448,7 +435,6 @@ it("never lets an authenticated false requested before a newer true clear enforc
     performance.now(),
   );
   expect(registry.remoteBillingEnforced).toBe(false);
-  // An authenticated true is adopted at once and closes unpaid sockets.
   let closed = 0;
   registry.registerLegacyConnection(() => {
     closed++;
@@ -456,7 +442,6 @@ it("never lets an authenticated false requested before a newer true clear enforc
   await recordRemoteBillingPolicyHint(f.stateDir, f.accountUrl, true, undefined, performance.now());
   expect(registry.remoteBillingEnforced).toBe(true);
   expect(closed).toBe(1);
-  // A public false requested before that true cannot clear it either.
   f.reply.enforced = false;
   f.reply.hold = true;
   const publicRead = policy.refresh();

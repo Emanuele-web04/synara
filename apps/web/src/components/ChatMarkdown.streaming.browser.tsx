@@ -1,8 +1,6 @@
-// Preserve state and current callbacks while streaming markdown updates.
 import { render } from "vitest-browser-react";
 import { describe, expect, it, vi } from "vitest";
 
-// Records every markdown parse while keeping the real renderer.
 const parsedTexts = vi.hoisted((): string[] => []);
 vi.mock("react-markdown", async (importOriginal) => {
   const actual = await importOriginal<typeof import("react-markdown")>();
@@ -93,8 +91,6 @@ describe("ChatMarkdown streaming identity", () => {
       expect(document.querySelectorAll("h2")[index]).toBe(heading);
     });
 
-    // The stream ends with one parse of the whole text, rendered into the
-    // same DOM nodes.
     parsedTexts.length = 0;
     const paragraphs = Array.from(document.querySelectorAll("p"));
     await screen.rerender(<ChatMarkdown text={text} cwd={undefined} isStreaming={false} />);

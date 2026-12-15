@@ -1,9 +1,3 @@
-// FILE: audioLevel.ts
-// Purpose: Shared, ref-counted subscription to the desktop's audio level
-//   (the Mac's audio output, the microphone, or both).
-// Layer: Web runtime helper (desktop bridge consumer)
-// Exports: getAudioLevelSubscriber, isAudioLevelAvailable
-
 import type { DesktopAudioLevelSource } from "@synara/contracts";
 import { AUDIO_TRAIL_BETA_FEATURE } from "@synara/shared/betaFeatures";
 import { isBetaFeatureOn } from "~/betaFeatures";
@@ -12,7 +6,6 @@ import { isMacNavigatorPlatform } from "./utils";
 type LevelListener = (level: number) => void;
 type LevelSubscriber = (listener: LevelListener) => () => void;
 
-/** A source plus, for the microphone, the Core Audio UID ("" = Mac default input). */
 interface AudioLevelRequest {
   source: DesktopAudioLevelSource;
   microphoneId: string;
@@ -23,14 +16,10 @@ let stopBridgeListener: (() => void) | null = null;
 let requestOnDesktop: AudioLevelRequest | null = null;
 let releaseTimer: ReturnType<typeof setTimeout> | null = null;
 
-// Remounts (thread switches, layout changes) drop and re-add the only listener
-// within a frame; waiting before release keeps the native reader from restarting.
+// Remounts drop and re-add the only listener within a frame; waiting before release keeps the native reader from restarting.
 const RELEASE_DELAY_MS = 1_000;
 
-/**
- * Whether this host can stream audio levels at all. The desktop main process
- * re-checks platform and flavor, so this only hides entry points.
- */
+/** The desktop main process re-checks platform and flavor, so this only hides entry points. */
 export function isAudioLevelAvailable(): boolean {
   return (
     typeof window !== "undefined" &&
@@ -40,7 +29,6 @@ export function isAudioLevelAvailable(): boolean {
   );
 }
 
-// The newest subscriber's request wins; every subscriber reads the same settings.
 function wantedRequest(): AudioLevelRequest | null {
   if (document.visibilityState !== "visible") return null;
   let request: AudioLevelRequest | null = null;
@@ -52,8 +40,6 @@ function sameRequest(left: AudioLevelRequest | null, right: AudioLevelRequest | 
   return left?.source === right?.source && left?.microphoneId === right?.microphoneId;
 }
 
-// The desktop only reads audio while a visible window wants it, so a hidden or
-// minimized Synara releases the audio tap and microphone (and their indicators).
 function syncDesktopSubscription(): void {
   if (!window.desktopBridge?.audioLevel) return;
   const wanted = wantedRequest();
@@ -67,7 +53,6 @@ function syncDesktopSubscription(): void {
     return;
   }
   for (const listener of listeners.keys()) listener(0);
-  // Hiding the window releases at once; losing the last listener waits a beat.
   if (document.visibilityState !== "visible") setDesktopRequest(null);
   else releaseTimer = setTimeout(() => setDesktopRequest(null), RELEASE_DELAY_MS);
 }
@@ -86,7 +71,6 @@ function setDesktopRequest(request: AudioLevelRequest | null): void {
   });
 }
 
-/** Streams levels (0..1) for `request` to `listener` until the returned function is called. */
 function subscribeAudioLevel(request: AudioLevelRequest, listener: LevelListener): () => void {
   const bridge = window.desktopBridge?.audioLevel;
   if (!bridge || !isAudioLevelAvailable()) return () => undefined;
@@ -116,16 +100,11 @@ function subscribeAudioLevel(request: AudioLevelRequest, listener: LevelListener
 
 const subscriberCache = new Map<string, LevelSubscriber>();
 
-/**
- * One stable subscribe function per source and microphone, so a component can
- * pass it as a prop without re-subscribing (and restarting the native reader)
- * every render. `microphoneId` is a Core Audio UID; "" follows the Mac default.
- */
+/** One stable subscribe function per source and mic so a component can pass it as a prop without restarting the native reader each render. */
 export function getAudioLevelSubscriber(
   source: DesktopAudioLevelSource,
   microphoneId = "",
 ): LevelSubscriber {
-  // The Mac's audio output ignores the microphone choice.
   const request: AudioLevelRequest = {
     source,
     microphoneId: source === "system" ? "" : microphoneId,

@@ -80,7 +80,6 @@ describe("buildOpenThreadTabs", () => {
           title: "Refactor rows",
           modelSelection: { provider: "claudeAgent", model: "claude-sonnet-4-5" },
         }),
-        // A live session wins over the stored model selection, as in the sidebar.
         serverSource("handed-off", {
           session: { provider: "cursor" } as SidebarThreadSummary["session"],
         }),
@@ -230,7 +229,6 @@ describe("resolveOpenThreadTabCloseTarget", () => {
 });
 
 describe("closeOpenThreadTab", () => {
-  // A route that follows successful navigations, unless a guard blocks leaving `blocked`.
   function harness(input: { active: string; blocked?: boolean; freshChatError?: string }) {
     let route: string | null = input.active;
     const closeTab = vi.fn();
@@ -343,7 +341,6 @@ describe("resolveOpenThreadTabsInCloseScope", () => {
   });
 });
 
-// A route that follows successful navigations, unless a guard blocks leaving it.
 function harness(input: { active: string; blocked?: boolean }) {
   let route: string = input.active;
   const closeTabs = vi.fn();
@@ -392,8 +389,6 @@ describe("closeOpenThreadTabs", () => {
 
 describe("createOpenThreadTabCloseQueue", () => {
   it("closes the successor when its X is clicked while the first close is still navigating", async () => {
-    // Live app state: the persisted open ids and the route. A thread the route lands on
-    // records itself as open again, as the chat surface does.
     const open = ["a", "b", "c"].map((id) => ThreadId.makeUnsafe(id));
     let route: ThreadId = ThreadId.makeUnsafe("a");
     const openTab = async (threadId: ThreadId) => {
@@ -415,7 +410,6 @@ describe("createOpenThreadTabCloseQueue", () => {
         }),
       );
 
-    // Both X clicks land before the first navigation settles.
     await Promise.all([close("a"), close("b")]);
 
     expect(open).toEqual(["c"]);
@@ -423,7 +417,6 @@ describe("createOpenThreadTabCloseQueue", () => {
   });
 
   it("falls back from the last tab when an earlier queued close left only one", async () => {
-    // The editor rail: two chat tabs, the terminal tab replacing the last one in place.
     const open = ["a", "b"].map((id) => ThreadId.makeUnsafe(id));
     let route: ThreadId = ThreadId.makeUnsafe("a");
     const replaceLastTab = vi.fn(async () => ({ ok: true as const, leavesRoute: false }));

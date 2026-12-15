@@ -2,12 +2,7 @@ import { isToolLifecycleItemType, type ProviderRuntimeEvent } from "@synara/cont
 
 export const PROVIDER_RUNTIME_PROGRESS_WINDOW_MS = 50;
 
-/**
- * Only complete snapshots qualify: in-progress tool snapshots and the
- * cumulative turn diff (one per (thread, turn); Codex resends the whole diff on
- * every patch). task.progress can append workflow agent phases or
- * noncumulative reasoning sections, so it is always lossless.
- */
+/** Only complete snapshots qualify; task.progress can append phases or reasoning sections, so it stays lossless. */
 export function providerRuntimeProgressKey(event: ProviderRuntimeEvent): string | undefined {
   let identity: string | undefined;
   switch (event.type) {
@@ -42,8 +37,6 @@ export function providerRuntimeProgressKey(event: ProviderRuntimeEvent): string 
   ]);
 }
 
-// Commands report elapsed time repeatedly. These are replacement snapshots,
-// not new work entries; keep their identity fenced by the runtime generation.
 export function providerRuntimeCommandProgressKey(event: ProviderRuntimeEvent): string | undefined {
   const isCommand =
     (event.type === "item.updated" && event.payload.itemType === "command_execution") ||
@@ -53,11 +46,6 @@ export function providerRuntimeCommandProgressKey(event: ProviderRuntimeEvent): 
   return isCommand && event.turnId !== undefined ? providerRuntimeProgressKey(event) : undefined;
 }
 
-/**
- * Events that settle a turn's live diff placeholder. Only these close a thread's
- * turn-diff run: the diff is a whole-turn snapshot that nothing else reads, so
- * the thread's text, tool and item events between two patches do not.
- */
 function closesTurnDiffRun(event: ProviderRuntimeEvent): boolean {
   return (
     event.type === "turn.completed" ||
@@ -67,14 +55,7 @@ function closesTurnDiffRun(event: ProviderRuntimeEvent): boolean {
   );
 }
 
-/**
- * Within each thread's progress run, retain its newest snapshot per identity.
- * Other threads' text/terminals do not close that run. Turn diffs use a longer
- * run that only the thread's turn-settling events close (see closesTurnDiffRun).
- * Survivors remain in original global source order; callers still process and
- * ACK every raw row. State is bounded by the caller's journal page, not a
- * provider session.
- */
+/** Keep the newest snapshot per identity in each thread's run; survivors keep global order and callers still ACK every raw row. */
 export function coalesceProviderRuntimeProgress<A extends { readonly event: ProviderRuntimeEvent }>(
   page: ReadonlyArray<A>,
 ): ReadonlyArray<A> {

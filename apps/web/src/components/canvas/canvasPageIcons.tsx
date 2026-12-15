@@ -1,11 +1,3 @@
-// FILE: canvasPageIcons.tsx
-// Purpose: The page list's icons: each CanvasPageIcon key drawn with one of the app's Hugeicons,
-//          its label, the same glyph as SVG markup for the native page menu, and the glyph a
-//          page row shows (the default page icon when unset or when a newer client stored a key
-//          this one does not know).
-// Layer: Canvas UI
-// Exports: CANVAS_PAGE_ICON_OPTIONS, CanvasPageGlyph
-
 import { CANVAS_PAGE_ICONS, type CanvasPageIcon } from "@synara/contracts";
 import { renderStaticMarkup } from "~/lib/renderStaticMarkup";
 import {
@@ -28,10 +20,6 @@ import {
   type LucideIcon,
 } from "~/lib/icons";
 
-/**
- * The glyph for each stored page icon key. The keys are what pages keep, so they never change;
- * only the glyph each one draws does.
- */
 const GLYPHS: Record<CanvasPageIcon, LucideIcon> = {
   pen: PencilLineIcon,
   bezier: VectorIcon,
@@ -68,10 +56,6 @@ const LABEL_KEYS: Record<CanvasPageIcon, string> = {
   archive: "workspace:canvasPageIconArchive",
 };
 
-/**
- * The icons the Page icon menu offers, in order, with their label key and their glyph as SVG
- * markup (native menus cannot draw React components; see nativeMenuIcons).
- */
 export const CANVAS_PAGE_ICON_OPTIONS = CANVAS_PAGE_ICONS.map((icon) => {
   const Glyph = GLYPHS[icon];
   let cachedMenuIcon: string | undefined;
@@ -89,7 +73,6 @@ export const CANVAS_PAGE_ICON_OPTIONS = CANVAS_PAGE_ICONS.map((icon) => {
 const isKnownIcon = (icon: string | undefined): icon is CanvasPageIcon =>
   icon !== undefined && icon !== "" && Object.hasOwn(GLYPHS, icon);
 
-/** A page's icon in the page lists. */
 export function CanvasPageGlyph({
   icon,
   className,

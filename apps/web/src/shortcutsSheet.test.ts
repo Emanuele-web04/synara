@@ -177,7 +177,6 @@ describe("buildShortcutSheetSections", () => {
 
     const editorSection = sections.find((section) => section.id === "code-editor");
     expect(editorSection?.title).toBe("Code editor");
-    // Go to symbol, Go to line and Show problems ship unassigned, so they are not listed until bound.
     expect(
       editorSection?.entries.map((entry) => [entry.command, entry.label, entry.shortcutLabel]),
     ).toEqual([
@@ -347,7 +346,6 @@ describe("listShortcutEditorDefinitions", () => {
 
   it("adds a Canvas section built from the canvas key rules, only when the canvas is on", () => {
     expect(build(false, "MacIntel").some((section) => section.id === "canvas")).toBe(false);
-    // Unless the caller knows the host serves the canvas (Synara Pro), its keys stay out.
     expect(
       buildShortcutSheetSections({
         keybindings: [],
@@ -365,11 +363,9 @@ describe("listShortcutEditorDefinitions", () => {
     expect(macLabels.get("Hug the content")).toBe("⌥⇧⌘R");
     expect(macLabels.get("Distribute horizontally")).toBe("⌃⌥H");
     expect(macLabels.get("Resize the selection")).toBe("⌘Right");
-    // Every row is translated and the ids are unique.
     expect(mac!.entries.every((entry) => !entry.label.startsWith("workspace:"))).toBe(true);
     expect(new Set(mac!.entries.map((entry) => entry.id)).size).toBe(mac!.entries.length);
 
-    // Elsewhere Ctrl is the command key, so the ⌃⌥ distribute keys do not exist there.
     const windows = build(true, "Win32").find((section) => section.id === "canvas")!;
     const windowsLabels = new Map(
       windows.entries.map((entry) => [entry.label, entry.shortcutLabel]),

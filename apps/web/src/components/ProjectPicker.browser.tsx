@@ -68,7 +68,6 @@ const clients: QueryClient[] = [];
 beforeEach(() => {
   useStore.setState({ ...initialState, projects: [project], threadsHydrated: true });
   useSpacesUiStore.setState({ activeSpaceId: null });
-  // Home-directory discovery is independent of the registered-project list.
   useWorkspacePathsStore.setState({ homeDir: null });
 });
 
@@ -174,7 +173,6 @@ describe("ProjectPicker workspace choices", () => {
       expect(page.getByRole("option").elements()).toHaveLength(1);
 
       setThreads([worktreeThread("new-worktree", "/Users/tester/worktrees/new/synara")]);
-      // Reopen after the store update so the assertion observes the updated choices.
       await page.getByTestId("workspace-picker-trigger").click();
       await expect.element(page.getByPlaceholder("Search projects")).not.toBeInTheDocument();
       await page.getByTestId("workspace-picker-trigger").click();
@@ -212,7 +210,6 @@ describe("ProjectPicker workspace choices", () => {
         .element(page.getByRole("option", { name: `synara ${SELECTED_WORKTREE}`, exact: true }))
         .toBeVisible();
 
-      // A raw workspace remains searchable and selectable by its exact path.
       await page.getByPlaceholder("Search projects").fill(SELECTED_WORKTREE);
       await vi.waitFor(() => expect(page.getByRole("option").elements()).toHaveLength(1));
       await page.getByRole("option").click();

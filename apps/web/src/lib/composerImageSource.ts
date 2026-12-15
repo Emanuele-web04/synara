@@ -1,7 +1,3 @@
-// FILE: composerImageSource.ts
-// Purpose: Describes provenance shown on composer image attachments.
-// Layer: Web composer domain
-
 export interface ComposerAppSnapSource {
   kind: "appsnap";
   captureId: string;
@@ -53,9 +49,7 @@ export function normalizeComposerImageSource(value: unknown): ComposerImageSourc
   };
 }
 
-// App icons are cached in IndexedDB by bundle identifier. Keeping the inline
-// PNG out of the persisted composer state prevents repeated captures of the
-// same app from consuming the much smaller localStorage quota.
+// App icons are cached in IndexedDB by bundle id; keeping the inline PNG out of persisted composer state saves the small localStorage quota.
 export function toPersistedComposerImageSource(
   value: unknown,
 ): PersistedComposerAppSnapSource | undefined {
@@ -73,7 +67,6 @@ function compactCaptureLabel(value: string | null | undefined, limit: number): s
     .slice(0, limit);
 }
 
-/** Bounded attachment label, never executable instructions or an input target. */
 export function appSnapUploadName(source: ComposerAppSnapSource, fileName: string): string {
   const timestamp = Date.parse(source.capturedAt);
   const capturedAt = Number.isFinite(timestamp)

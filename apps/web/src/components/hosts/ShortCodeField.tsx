@@ -1,7 +1,3 @@
-// FILE: ShortCodeField.tsx
-// Purpose: Shared human-compared code input used by device linking and Sync-Key pairing.
-// Layer: Remote-access UI primitive
-
 import { useId } from "react";
 
 import { Input } from "~/components/ui/input";
@@ -19,7 +15,6 @@ export function ShortCodeField({
   describedBy,
 }: {
   label: string;
-  /** The normalized code — uppercase, alphabet-only, capped at codeLength. */
   value: string;
   codeLength: number;
   groupSize: number;

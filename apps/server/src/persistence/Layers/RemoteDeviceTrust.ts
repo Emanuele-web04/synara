@@ -28,9 +28,7 @@ export const makeRemoteDeviceTrustRepository = Effect.gen(function* () {
     for (const listener of listeners) {
       try {
         listener(scope, jkt);
-      } catch {
-        /* Revocation is already durable. */
-      }
+      } catch {}
     }
   };
   const list: RemoteDeviceTrustRepositoryShape["list"] = (scope) =>
@@ -89,8 +87,6 @@ export const makeRemoteDeviceTrustRepository = Effect.gen(function* () {
     allowed,
   ) =>
     Effect.gen(function* () {
-      // The row also marks an initialized identity, so a new row stays disabled
-      // until the first approval; the owner flag survives that approval.
       yield* sql`INSERT INTO remote_access_state (environment_id, root_fingerprint, enabled, allow_connections)
         VALUES (${scope.environmentId}, ${scope.rootFingerprint}, 0, ${allowed ? 1 : 0})
         ON CONFLICT(environment_id, root_fingerprint) DO UPDATE SET allow_connections = excluded.allow_connections`;
@@ -102,7 +98,6 @@ export const makeRemoteDeviceTrustRepository = Effect.gen(function* () {
           AND organization_id = ${scope.organizationId} AND revoked_at IS NULL`;
     }).pipe(
       Effect.mapError(toPersistenceSqlError("RemoteDeviceTrust.setAllowConnections")),
-      // Reuses the revocation listener to close live sessions; nothing is revoked.
       Effect.tap((rows) =>
         Effect.sync(() => {
           for (const row of rows) notify(scope, row.deviceJkt);

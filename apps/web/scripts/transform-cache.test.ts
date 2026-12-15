@@ -55,7 +55,6 @@ describe("withTransformCache", () => {
     expect(await second.run("const a = 1")).toEqual(compiled);
     expect(second.calls).toEqual([]);
 
-    // A real edit must reach the compiler: the old entry can never answer for it.
     expect(await second.run("const a = 2")).toEqual({
       code: "compiled(const a = 2)",
       map: { mappings: 11 },
@@ -88,8 +87,6 @@ describe("withTransformCache", () => {
     expect(await entries(first.root)).toEqual([]);
   });
 
-  // Find the entry path for a module, then leave a claim on it as another
-  // process would, with no published entry.
   async function claimedModule(owner?: { pid: number; host: string }) {
     const seed = await fixture();
     await seed.run("const a = 1");

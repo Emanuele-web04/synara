@@ -53,11 +53,6 @@ export function SafariAccessSetupButton() {
   );
 }
 
-/**
- * Opens only when the user asks for it from Settings › Privacy; it never shows at
- * startup. Full Disk Access is reported per launch by the desktop process that reads
- * Safari's cookies.
- */
 export function SafariAccessOnboarding() {
   const { t } = useTranslation();
 
@@ -206,7 +201,6 @@ function Step({ n, children }: { n: number; children: ReactNode }) {
   );
 }
 
-/** Safari's icon handing a key to Synara's, with the macOS switch that allows it. */
 function SafariAccessScene() {
   const { t } = useTranslation();
   const appIconClassName = "size-14 select-none drop-shadow-[0_8px_16px_rgba(0,0,0,0.18)]";

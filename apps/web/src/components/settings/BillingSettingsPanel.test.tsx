@@ -1,11 +1,3 @@
-// FILE: BillingSettingsPanel.test.tsx
-// Purpose: The plan section of Usage & limits belongs to a signed-in account,
-// so it has three honest states and the rail has one. A status read that has
-// not answered (pending at launch, or failed after a wake) is not a sign-out:
-// offering "Sign in to subscribe" there tells a signed-in person their session
-// is gone. Only the server's own `signed-out` gets that row.
-// Layer: Web settings feature unit tests (static markup, no browser).
-
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";

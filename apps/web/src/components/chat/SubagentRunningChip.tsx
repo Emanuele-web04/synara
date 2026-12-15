@@ -1,10 +1,3 @@
-// FILE: SubagentRunningChip.tsx
-// Purpose: Small floating "N running ↑" chip above the composer, shown while the
-// transcript card of the subagents still at work is scrolled out of view; a
-// click scrolls back to that card.
-// Layer: Chat transcript UI
-// Exports: SubagentRunningChip
-
 import { pluralize } from "~/i18n/pluralize";
 
 import { ArrowDownIcon, ArrowUpIcon } from "~/lib/icons";
@@ -20,7 +13,6 @@ export function SubagentRunningChip({
   onClick,
 }: {
   runningCount: number;
-  /** Where the card is relative to the viewport. */
   direction: "above" | "below";
   visible: boolean;
   onClick: () => void;

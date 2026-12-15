@@ -1,9 +1,3 @@
-// FILE: TaskListCard.tsx
-// Purpose: Shows a provider checklist snapshot inline in the transcript as a small card
-// listing every step, instead of a one-line "N of M tasks" row.
-// Layer: Chat transcript UI
-// Exports: TaskListCard
-
 import type { TaskListTaskSnapshot } from "../../workLog";
 import { cn } from "~/lib/utils";
 import { MUTED_LABEL_TEXT_CLASS_NAME } from "~/surfaceStyles";

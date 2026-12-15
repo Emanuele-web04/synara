@@ -34,7 +34,6 @@ vi.mock("~/lib/browserDownload", async (importOriginal) => ({
   }),
 }));
 
-// Use screenshot-sized bytes so the owner tests exercise actual preview geometry.
 const canvas = new OffscreenCanvas(1024, 256);
 canvas.getContext("2d")!.fillRect(0, 0, 1024, 256);
 const png = new Uint8Array(await (await canvas.convertToBlob({ type: "image/png" })).arrayBuffer());
@@ -100,7 +99,6 @@ function image(src: string, onImageExpand = vi.fn()) {
   );
 }
 
-// Keep the real viewport/image hook; only the parent capability and remote HTTP receiver are fixtures.
 function configureDesktopResourceFixture() {
   const scope = {
     environmentId: EnvironmentId.makeUnsafe("preview-host"),
@@ -135,7 +133,6 @@ function configureDesktopResourceFixture() {
         });
       }) satisfies WorkspaceResourceRequester,
     },
-    // This mock supplies only the resource boundary; no unrelated controller API is invoked.
   } as unknown as NonNullable<ReturnType<typeof readWorkspaceFrame>>);
 }
 
@@ -225,7 +222,6 @@ it.each(["expired", "host-restarted"] as const)(
           /^data:image\/svg\+xml,/,
         ),
       );
-      // Exercise actual elapsed expiry; a restart also invalidates an otherwise unexpired token.
       if (reason === "expired") elapsed = 121_000;
       else grants.clear();
       scroll.scrollTop = 0;
@@ -482,7 +478,6 @@ it("keeps a missing relative image in the error card after bounded recovery", as
   expect(createLocalFilePreviewGrant).toHaveBeenCalledOnce();
 });
 
-// Recover in the same message: neither new markdown nor a remount by the caller is needed.
 it("retries the same relative image after the file becomes available", async () => {
   let available = false;
   worker.use(
@@ -509,7 +504,6 @@ it("renews a grant lost between issuance and the preview request when Retry is p
       const url = new URL(request.url);
       const grant = url.searchParams.get("grant");
       if (losesGrant && grant && grants.has(grant)) {
-        // The host restarted (or the grant expired) before these image bytes were read.
         losesGrant = false;
         grants.clear();
         return new HttpResponse(null, { status: 404 });
@@ -671,7 +665,6 @@ it.each([
   let cancelledBeforeNavigation: boolean | undefined;
   const observeClick = (event: MouseEvent) => {
     cancelledBeforeNavigation = event.defaultPrevented;
-    // Observe browser activation without opening an external test tab.
     event.preventDefault();
   };
   document.addEventListener("click", observeClick, { once: true });

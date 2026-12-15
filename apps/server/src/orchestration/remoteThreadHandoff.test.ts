@@ -1,6 +1,3 @@
-// A provider session restarts between turns, so a settled conversation briefly
-// reports its session as "starting" with no active turn. The export must wait
-// that out instead of refusing a handoff that has nothing left in flight.
 import { MessageId } from "@synara/contracts";
 import { Effect } from "effect";
 import { expect, it } from "vitest";

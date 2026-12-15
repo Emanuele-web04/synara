@@ -13,7 +13,6 @@ import type { Effect } from "effect";
 import type { GitHubCliShape } from "../../git/Services/GitHubCli";
 import type { GitHubRepositoryInventory } from "../../pullRequests/repositoryResolution";
 
-/** Every repository the inbox needs is rate-limited and nothing is cached to show instead. */
 export class GitHubInboxRateLimitedError extends Schema.TaggedErrorClass<GitHubInboxRateLimitedError>()(
   "GitHubInboxRateLimitedError",
   {
@@ -25,16 +24,11 @@ export class GitHubInboxRateLimitedError extends Schema.TaggedErrorClass<GitHubI
   }
 }
 
-/**
- * The pieces of the inbox that pull request detail and mutations share, so both paths use one
- * repository inventory cache, one GitHub read queue, and one snapshot store.
- */
 export interface GitHubInboxSharedReads {
   readonly resolveProjectRepositories: (
     project: OrchestrationProject,
   ) => Effect.Effect<GitHubRepositoryInventory, unknown>;
   readonly withGitHubRead: GitHubCliShape["withRead"];
-  /** Called after any mutation on the repository so the next list reads it in full. */
   readonly invalidateRepository: (repository: string) => Effect.Effect<void>;
 }
 

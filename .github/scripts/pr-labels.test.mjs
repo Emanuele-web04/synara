@@ -5,7 +5,6 @@ import { test } from "node:test";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const sizeWorkflow = read("../workflows/pr-size.yml");
-// Execute the actual github-script blocks; no second implementation of the classifier.
 const scripts = [...sizeWorkflow.matchAll(/          script: \|\n((?:            .*\n|\n)+)/g)].map(
   (match) => match[1].replace(/^            /gm, ""),
 );
@@ -15,7 +14,6 @@ const execute = (script, github, core, context) =>
   new AsyncFunction("github", "core", "context", script)(github, core, context);
 let labels;
 await execute(scripts[0], {}, { setOutput: (_, value) => (labels = JSON.parse(value)) }, {});
-// The workflow passes this exact JSON between jobs through the environment.
 process.env.PR_SIZE_LABELS_JSON = JSON.stringify(labels);
 const context = {
   eventName: "pull_request_target",

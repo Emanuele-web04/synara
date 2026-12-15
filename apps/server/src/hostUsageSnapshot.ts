@@ -1,5 +1,3 @@
-// Product-consent host execution snapshots, frozen once per completed UTC day.
-// Reuses the former Beta turn grouping; health diagnostics remain a separate owner.
 import {
   HOST_USAGE_MAX_COUNTER,
   HOST_USAGE_MAX_ROWS,
@@ -43,7 +41,6 @@ const validCount = (value: unknown): value is number =>
   value >= 0 &&
   value <= HOST_USAGE_MAX_COUNTER;
 
-/** A field is measured only when every entry provides it; an explicit zero remains measured. */
 function tokenMeasurements(raw: string | null) {
   const result: {
     inputTokens: number | null;
@@ -74,13 +71,10 @@ function tokenMeasurements(raw: string | null) {
       }
       if (measured) result[field] = sum;
     }
-  } catch {
-    /* Missing/corrupt usage never becomes a measured zero. */
-  }
+  } catch {}
   return result;
 }
 
-/** Bounded, finite grouping with independent token denominators and explicit truncation. */
 function aggregateTurns(turns: readonly TurnRow[]) {
   const groups = new Map<string, { row: HostUsageRow; overflow: Set<string> }>();
   let tokenTruncatedTurns = 0;
@@ -146,7 +140,6 @@ function aggregateTurns(turns: readonly TurnRow[]) {
   };
 }
 
-/** Generates only unsent, completed days in the current local consent generation. */
 export const writeHostUsageSnapshots = (homeDir: string, now = Date.now()) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -179,7 +172,6 @@ export const writeHostUsageSnapshots = (homeDir: string, now = Date.now()) =>
     const hasCurrentConsent = Effect.gen(function* () {
       const current = yield* readJson(path.join(root, HOST_USAGE_POLICY_FILE));
       if (current?.policyId !== policy.policyId || current?.enabled !== true) return false;
-      // A failed policy unlink must not override a separately persisted opt-out.
       if (yield* fs.exists(consentPath)) {
         const consent = yield* readJson(consentPath);
         if (consent?.enabled !== true) return false;
@@ -223,15 +215,12 @@ export const writeHostUsageSnapshots = (homeDir: string, now = Date.now()) =>
       const file = path.join(root, HOST_USAGE_DIRECTORY, `${policy.policyId}-${day}.json`);
       if (delivered.has(day) || (yield* fs.exists(file))) continue;
       const coveredFrom = new Date(Math.max(start, since)).toISOString();
-      // Counts and sampled rows share one read transaction; projection writes cannot split their view.
       const [counts, turns] = yield* sql.withTransaction(
         Effect.gen(function* () {
           const counts = yield* sql<{ eligible: number; missing: number }>`SELECT
       SUM(CASE WHEN julianday(completed_at) >= julianday(${windowStart}) AND julianday(completed_at) < julianday(${windowEnd}) THEN 1 ELSE 0 END) AS eligible,
       SUM(CASE WHEN julianday(completed_at) IS NULL AND julianday(requested_at) >= julianday(${windowStart}) AND julianday(requested_at) < julianday(${windowEnd}) THEN 1 ELSE 0 END) AS missing
       FROM projection_turns WHERE state IN ('completed', 'error', 'interrupted') AND julianday(requested_at) >= julianday(${sinceIso})`;
-          // Bound the sample before resolving activity. Rank each relevant thread's
-          // events once instead of rescanning long histories for every turn.
           const turns = yield* sql<TurnRow>`WITH sampled AS MATERIALIZED (
         SELECT thread_id, turn_id, pending_message_id, state, started_at, completed_at FROM projection_turns t
         WHERE t.state IN ('completed', 'error', 'interrupted') AND julianday(t.requested_at) >= julianday(${sinceIso})
@@ -295,7 +284,6 @@ export const writeHostUsageSnapshots = (homeDir: string, now = Date.now()) =>
         filePath: file,
         contents: `${JSON.stringify(snapshot)}\n`,
       });
-      // Opt-out can also clear the spool during the atomic write; remove only this generation.
       if (!(yield* hasCurrentConsent)) {
         yield* fs.remove(file, { force: true });
         return;
@@ -303,7 +291,6 @@ export const writeHostUsageSnapshots = (homeDir: string, now = Date.now()) =>
     }
   });
 
-/** A missing/disabled policy does no projection work, including on Stable and CLI hosts. */
 export const startHostUsageSnapshotJob = (homeDir: string) =>
   Effect.gen(function* () {
     while (true) {

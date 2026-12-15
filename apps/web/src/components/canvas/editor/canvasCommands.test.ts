@@ -18,7 +18,6 @@ describe("arrangedOrder (B18)", () => {
       "d",
       "e",
     ]);
-    // Already at the end: nothing to step past.
     expect(arrangedOrder(order, new Set(["d", "e"]), "forward")).toEqual(order);
   });
 });

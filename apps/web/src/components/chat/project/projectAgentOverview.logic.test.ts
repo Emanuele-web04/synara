@@ -1,8 +1,3 @@
-// FILE: projectAgentOverview.logic.test.ts
-// Purpose: Covers the configured-from-config derivation and overview patching.
-// Layer: Client logic unit tests
-// Depends on: projectAgentOverview.logic plus contracts fixtures.
-
 import { ProjectAgentConfig, ProjectAgentOverview, ProjectId, ThreadId } from "@synara/contracts";
 import { describe, expect, it } from "vitest";
 
@@ -61,7 +56,6 @@ describe("projectAgentOverviewWithConfig", () => {
     expect(next.config).toBe(config);
     expect(next.configured).toBe(true);
     expect(projectAgentOverviewConfigured(next)).toBe(true);
-    // The stale input is not mutated.
     expect(unconfiguredOverview.configured).toBe(false);
     expect(unconfiguredOverview.config).toBeNull();
   });
@@ -72,8 +66,6 @@ describe("Activity paging", () => {
     sequences.map((sequence) => ({ id: `activity-${sequence}`, sequence }));
 
   it("keeps rows streamed during a reload on top and drops rows below the page", () => {
-    // Loaded: 50..1 plus an earlier "load more". Rows 51-53 streamed in while the
-    // first page (53..4) was being reloaded.
     const previous = rows(53, 52, 51, 50, 49, 4, 3, 2, 1);
     const page = rows(51, 50, 49, 4);
     expect(mergeReloadedActivityPage(previous, page)).toEqual(rows(53, 52, 51, 50, 49, 4));

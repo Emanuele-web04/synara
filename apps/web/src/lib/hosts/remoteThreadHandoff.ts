@@ -1,6 +1,3 @@
-// Keeps cross-computer handoffs on the controller and records the exact retry payload.
-// Workspace frames contribute verified project metadata and bounded provider reads.
-
 import {
   EnvironmentId,
   PROVIDER_DISPLAY_NAMES,
@@ -43,7 +40,6 @@ const HandoffRecord = Schema.Struct({
   request: RemoteThreadHandoffInput,
   result: Schema.optional(RemoteThreadHandoffResult),
   rejected: Schema.optional(Schema.Literal(true)),
-  // Display names captured at send time; older records fall back to the request's IDs.
   providerLabel: Schema.optional(Schema.String),
   modelLabel: Schema.optional(Schema.String),
 });
@@ -135,8 +131,6 @@ export function hasControllerHandoffCapability(): boolean {
   );
 }
 
-// The caller captures the frame when the menu opens. A replacement frame or
-// pairing must be selected afresh before any read, transfer, or navigation.
 export function currentHandoffSession(expected: WorkspaceSession): WorkspaceSession | undefined {
   return readWorkspaceSessions().find(
     (session) => session.host === expected.host && session.navigation === expected.navigation,
@@ -222,7 +216,6 @@ export interface HandoffDestinationDiscovery {
   hasThread(projectId: ProjectId, threadId: ThreadId): Promise<boolean>;
 }
 
-// Refresh from the owner before opening a receipt that may outlive its chat.
 export async function refreshHandoffThread(
   projectId: ProjectId,
   threadId: ThreadId,

@@ -33,18 +33,12 @@ export interface ProviderSetup {
   readonly setProviderDisabled: (provider: ProviderKind, disabled: boolean) => void;
 }
 
-/**
- * Detection statuses with custom-binary overrides applied but *without* the disabled flag:
- * the server reports a disabled provider as unavailable, so its last enabled status stands
- * in. The agents step must keep showing "installed" for a provider the user just
- * unchecked, otherwise the card appears to lose its CLI.
- */
+/** A disabled provider reports unavailable, so its last enabled status stands in and the agents step keeps showing "installed". */
 function useDetectedProviderStatuses(): readonly ServerProviderStatus[] {
   const { settings } = useAppSettings();
   const serverConfigQuery = useQuery(serverConfigQueryOptions());
   const providers = serverConfigQuery.data?.providers ?? EMPTY_STATUSES;
-  // Onboarding switches control the default instances. Filter before caching so a
-  // custom instance of the same driver cannot replace the default's status.
+  // Onboarding switches control the default instances; filter before caching so a custom instance cannot replace the default's status.
   const defaultProviders = useMemo(
     () =>
       providers.flatMap((status) => {
@@ -58,8 +52,7 @@ function useDetectedProviderStatuses(): readonly ServerProviderStatus[] {
   const [lastEnabled, setLastEnabled] = useState<ReadonlyMap<ProviderKind, ServerProviderStatus>>(
     () => new Map(),
   );
-  // Remembered during render (not in an effect) so a disabled provider never paints
-  // without its last enabled status. Converges: once merged, every entry matches.
+  // Remembered during render so a disabled provider never paints without its last enabled status.
   const enabledProviders = defaultProviders.filter(({ status }) => status.enabled !== false);
   if (!enabledProviders.every(({ provider, status }) => lastEnabled.get(provider) === status)) {
     const next = new Map(lastEnabled);
@@ -82,13 +75,7 @@ function useDetectedProviderStatuses(): readonly ServerProviderStatus[] {
   );
 }
 
-/**
- * Optimistic disabled-provider selection. `disabledProviders` is server-owned and is not
- * applied to local settings until the round-trip completes, so deriving each write from
- * `settings.disabledProviders` would let a second toggle rebuild the list without the
- * first change. Every write instead comes from this draft, and the draft only resyncs
- * from the server once no write is in flight (e.g. after a failed request is rolled back).
- */
+/** disabledProviders is server-owned and applied only after the round trip; writes come from this draft so toggles do not overwrite each other. */
 function useDisabledProvidersDraft(): {
   readonly disabled: ReadonlySet<ProviderKind>;
   readonly setProviderDisabled: (provider: ProviderKind, disabled: boolean) => void;
@@ -98,9 +85,7 @@ function useDisabledProvidersDraft(): {
     () => new Set(settings.disabledProviders),
   );
   const draftRef = useRef(draft);
-  // State, not a ref: a rejected write refetches settings *before* the count drops, so the
-  // resync must run again once the final write settles or the draft would stay rolled
-  // forward on the rejected value.
+  // State, not a ref: a rejected write refetches settings before the count drops, so the resync must rerun once the last write settles.
   const [pendingWrites, setPendingWrites] = useState(0);
   const serverDisabledProviders = settings.disabledProviders;
 

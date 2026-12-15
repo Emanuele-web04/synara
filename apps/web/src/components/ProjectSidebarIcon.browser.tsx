@@ -1,6 +1,3 @@
-// FILE: ProjectSidebarIcon.browser.tsx
-// Purpose: Verify project favicon replacement, the icon fallback, and the open-state chevron.
-
 import { afterEach, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 
@@ -181,7 +178,6 @@ it("shows the open-state chevron for a logo but not for a folder", async () => {
   await vi.waitFor(() => {
     expect(document.querySelector('[data-testid="logo"] svg')).not.toBeNull();
   });
-  // The broken logo has settled once a probe of the same image has failed.
   await new Promise((resolve) => {
     const image = new Image();
     image.addEventListener("error", resolve);

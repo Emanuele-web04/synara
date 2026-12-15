@@ -1,8 +1,3 @@
-// FILE: appSnapManager.ts
-// Purpose: Owns the macOS AppSnap helper lifecycle, permission state, and pending captures.
-// Layer: Desktop main-process service
-// Depends on: A signed Swift helper plus narrow filesystem/process adapters.
-
 import { stopNativeHelper } from "./stopNativeHelper";
 
 import * as ChildProcess from "node:child_process";
@@ -48,8 +43,6 @@ const ORPHANED_PICKER_IMAGE_PATTERN =
   /^appsnap-picker-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\.png$/;
 const LIST_WINDOWS_TIMEOUT_MS = 5_000;
 const CAPTURE_WINDOW_TIMEOUT_MS = 20_000;
-// Permission checks run through the serialized command queue, so a wedged
-// helper must be killed rather than stall every queued read behind it.
 const PERMISSION_COMMAND_TIMEOUT_MS = 10_000;
 const GUIDE_GRANT_WATCH_MAX_MS = 10 * 60 * 1000;
 const MAX_MACOS_WINDOW_ID = 0xffff_ffff;
@@ -101,7 +94,6 @@ export type AppSnapHelperMessage =
       kind: "keyboard" | "pointer";
       pid?: number;
       windowId?: number;
-      /** Bounded origin metadata only; no keycode, text, coordinates or flags. */
       eventType?: number;
       sourcePid?: number;
       sourceStateId?: number;
@@ -171,17 +163,7 @@ export interface DesktopAppSnapManagerOptions {
   onPermissionGuideState?: (state: DesktopAppSnapPermissionGuideState) => void;
   now?: () => Date;
   spawn?: typeof ChildProcess.spawn;
-  /**
-   * Opens System Settings at a privacy pane. Only used by permission setup
-   * sessions started inside the manager; renderer-driven guides open the pane
-   * through IPC themselves.
-   */
   openSettingsPane?: (pane: DesktopAppSnapSettingsPane) => void;
-  /**
-   * Closes System Settings after a setup session lands every grant. Only used
-   * when the session opened Settings itself; a dismissed or timed-out session
-   * never closes an app the user may be using for something else.
-   */
   closeSettingsApp?: () => void;
   shortcutRegistry?: {
     register: (accelerator: string, callback: () => void) => boolean;
@@ -337,8 +319,6 @@ export function parseAppSnapHelperMessage(line: string): AppSnapHelperMessage | 
   if (!parsed || typeof parsed !== "object") return null;
   const value = parsed as Record<string, unknown>;
 
-  // The helper reports only the permission kinds it was asked about, so every
-  // field is optional; a payload carrying none is not a permissions message.
   if (value.type === "permissions") {
     const permissions: Extract<AppSnapHelperMessage, { type: "permissions" }> = {
       type: "permissions",
@@ -586,16 +566,12 @@ const APP_SNAP_PERMISSION_KIND_GUIDE_PANES: Record<
   screenRecording: "screen-recording",
 };
 
-// Setup sessions walk panes in this order; the queue build sorts and dedupes
-// into it so callers can pass kinds in any order without respawning a pane.
 const APP_SNAP_PERMISSION_SETUP_ORDER: readonly DesktopAppSnapPermissionKind[] = [
   "accessibility",
   "inputMonitoring",
   "screenRecording",
 ];
 
-// The helper defaults to this set when no --permission selectors are passed,
-// so the legacy check can keep running against helpers that predate the flag.
 const APP_SNAP_LEGACY_PERMISSION_KINDS: readonly DesktopAppSnapPermissionKind[] = [
   "inputMonitoring",
   "screenRecording",
@@ -641,8 +617,6 @@ export class DesktopAppSnapManager {
     };
   readonly #platform: DesktopAppSnapPlatform;
   #enabled = false;
-  // Accessibility is only tracked once a caller includes it in a check; before
-  // that the AppSnap state must not pretend to know anything about it.
   #accessibilityPermission: DesktopAppSnapPermission | undefined = undefined;
   #inputMonitoringPermission: DesktopAppSnapPermission = "unknown";
   #screenRecordingPermission: DesktopAppSnapPermission = "unknown";
@@ -654,13 +628,8 @@ export class DesktopAppSnapManager {
   #watchReconcileRequested = false;
   #permissionProcess: AppSnapHelperProcess | null = null;
   #permissionCommandQueue: Promise<void> = Promise.resolve();
-  // Read-side freshness only: a grant flip surfaces at the next expiry, and
-  // request/setup paths always bypass it. Five seconds keeps a TCC answer
-  // honest for display while skipping a helper spawn on every poll.
   readonly #permissionCheckCache = new Map<DesktopAppSnapPermissionKind, number>();
   readonly #permissionChecks = new Map<string, Promise<boolean>>();
-  // An explicit setup failure survives passive grant/health refreshes until
-  // another explicit attempt or app restart; it must not become endless waiting.
   #permissionSetupFailure: {
     code: NonNullable<DesktopAppSnapState["permissionSetupErrorCode"]>;
     message: string;
@@ -679,10 +648,7 @@ export class DesktopAppSnapManager {
   #guideProcess: AppSnapHelperProcess | null = null;
   #guideOutputLines: Readline.Interface | null = null;
   #lastGuideState: DesktopAppSnapPermissionGuideState | null = null;
-  // The coach's own grant check runs inside the long-lived guide helper, and
-  // macOS never lets a running process observe a fresh Accessibility grant —
-  // so the manager re-checks through a newly spawned helper on a timer and
-  // closes the coach itself when the pane flips.
+  // macOS never lets a running process see a fresh Accessibility grant, so the manager re-checks via a newly spawned helper.
   #activeGuidePane: DesktopAppSnapSettingsPane | null = null;
   #guideGrantWatch: {
     child: AppSnapHelperProcess;
@@ -690,16 +656,11 @@ export class DesktopAppSnapManager {
     startedAt: number;
     pending: boolean;
   } | null = null;
-  // A setup session guides each missing pane in turn. A renderer-driven guide
-  // leaves this queue empty, so its close never spawns a follow-on coach.
   #guidePaneQueue: DesktopAppSnapSettingsPane[] = [];
   #guideSessionKinds: readonly DesktopAppSnapPermissionKind[] = [];
   #guideSessionGeneration = 0;
   #lastEmittedStateJson: string | null = null;
   #guideSessionOpensSettings = false;
-  // Whether this session opened System Settings at least once. Only then may
-  // a successful drain close it again; a renderer-driven guide or a session
-  // that never reached a pane leaves the user's Settings alone.
   #guideSessionOpenedSettings = false;
 
   constructor(options: DesktopAppSnapManagerOptions) {
@@ -803,11 +764,6 @@ export class DesktopAppSnapManager {
     }
   }
 
-  /**
-   * Adopts any well-formed shortcut, even one the availability probe rejects:
-   * a persisted chord that another app grabbed since last launch must surface
-   * as an error state from reconciliation, not silently keep the old chord.
-   */
   async setShortcut(shortcut: unknown): Promise<DesktopAppSnapShortcutUpdateResult> {
     const availability = this.checkShortcut(shortcut);
     if (
@@ -839,20 +795,7 @@ export class DesktopAppSnapManager {
     return this.getState();
   }
 
-  /**
-   * Backend-driven permission setup: check the requested kinds, then walk the
-   * floating guide through each pane still missing a grant, opening System
-   * Settings at that pane as each step begins. The guide advances itself —
-   * when a fresh check reports a grant, the next missing pane's coach and
-   * settings page take over without the user returning to Synara, and when
-   * every grant lands the session closes the Settings it opened.
-   *
-   * No macOS permission prompt is raised here on purpose: the prompt adds the
-   * app with its switch off and cannot be re-raised once denied, while the
-   * guide uses the pane's toggle or supported drag-and-drop. Registration must
-   * first resolve this exact running app. Prompt args from tools never reach a
-   * request path either.
-   */
+  /** The OS prompt adds the app with its switch off and cannot be re-raised once denied, so the guide never raises one. */
   async startPermissionSetup(
     permissions: readonly DesktopAppSnapPermissionKind[],
     options: { readonly throwOnFailure?: boolean } = {},
@@ -863,8 +806,6 @@ export class DesktopAppSnapManager {
     const generation = this.#guideSessionGeneration;
     this.#permissionSetupFailure = null;
     this.#permissionCheckCache.clear();
-    // Explicit registration preflight plus a grant check, with no TCC mutation
-    // or permission prompt. Unresolvable copies never start a polling coach.
     const prepared = await this.#runPermissionCommand(
       "--prepare-permission-setup",
       permissions,
@@ -886,8 +827,6 @@ export class DesktopAppSnapManager {
       await this.#reconcileWatchProcess();
     }
     const state = this.getState();
-    // Computer's setup RPC needs a rejection. A watcher error after a successful
-    // preflight belongs to AppSnap and does not invalidate the permission guide.
     if (
       options.throwOnFailure &&
       state.status === "error" &&
@@ -938,9 +877,6 @@ export class DesktopAppSnapManager {
       throw new Error("captureWindow requires a valid macOS window id.");
     }
     const child = this.#requireWatchProcess();
-    // The prefix keeps a request-driven helper file distinguishable from an
-    // unsolicited hotkey capture after a crash. Picker requests have already
-    // lost their caller after restart and must not be auto-attached elsewhere.
     const requestId = `picker-${Crypto.randomUUID()}`;
     return await new Promise<DesktopAppSnapCapture>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -958,20 +894,11 @@ export class DesktopAppSnapManager {
   }
 
   showPermissionGuide(pane: DesktopAppSnapSettingsPane): void {
-    // A renderer-driven guide covers exactly one pane and never auto-advances:
-    // any in-flight setup session ends when the renderer takes over the coach.
-    // No OS prompt is raised: the inline steps plus the coach are the whole
-    // flow, and a denied prompt cannot be re-raised.
     this.#finishGuideSession(false);
     this.#permissionSetupFailure = null;
     this.#spawnPermissionGuide(pane);
   }
 
-  /**
-   * Ends a setup session. A successful drain closes the System Settings the
-   * session opened; every other ending (dismissal, timeout, renderer takeover,
-   * spawn failure) leaves Settings alone.
-   */
   #finishGuideSession(success: boolean): void {
     this.#guideSessionGeneration += 1;
     const shouldCloseSettings = success && this.#guideSessionOpenedSettings;
@@ -982,10 +909,7 @@ export class DesktopAppSnapManager {
     if (shouldCloseSettings) {
       try {
         this.#options.closeSettingsApp?.();
-      } catch {
-        // Best effort: the grants already landed; a lingering Settings window
-        // is an annoyance, not a broken setup.
-      }
+      } catch {}
     }
   }
 
@@ -1030,8 +954,6 @@ export class DesktopAppSnapManager {
       child.once("exit", () => {
         this.#stopGuideGrantWatch(child);
       });
-      // An exiting helper can still have a final structured setup error in
-      // stdout. Drain it before disposing the reader or advancing the guide.
       child.once("close", () => {
         if (this.#guideProcess !== child) return;
         this.#guideProcess = null;
@@ -1040,21 +962,15 @@ export class DesktopAppSnapManager {
         this.#guideOutputLines?.close();
         this.#guideOutputLines = null;
         const finalState = this.#lastGuideState;
-        // Crash or external kill: report closed so the renderer guide stays honest.
         if (finalState !== "closed" && finalState !== "granted") {
           this.#lastGuideState = "closed";
           this.#options.onPermissionGuideState("closed");
         }
         if (this.#guidePaneQueue.length === 0) return;
         if (finalState !== "granted") {
-          // A dismissed (or crashed) coach ends the setup session rather than
-          // respawning panes the user just waved away.
           this.#finishGuideSession(false);
           return;
         }
-        // Recheck before advancing so a pane the user already flipped while the
-        // last coach was up never shows a stale guide of its own. A failed
-        // recheck ends the session rather than advancing on stale fields.
         const sessionKinds = this.#guideSessionKinds;
         const generation = this.#guideSessionGeneration;
         void this.#runPermissionCommand("--check-permissions", sessionKinds)
@@ -1070,9 +986,7 @@ export class DesktopAppSnapManager {
             if (generation === this.#guideSessionGeneration) this.#finishGuideSession(false);
           });
       });
-    } catch {
-      // The guide is best-effort; the inline steps remain usable without it.
-    }
+    } catch {}
   }
 
   #panePermission(pane: DesktopAppSnapSettingsPane): DesktopAppSnapPermission | undefined {
@@ -1086,7 +1000,6 @@ export class DesktopAppSnapManager {
     }
   }
 
-  // Advances a setup session to the first queued pane still missing its grant.
   #advancePermissionGuide(): void {
     while (
       this.#guidePaneQueue.length > 0 &&
@@ -1096,18 +1009,13 @@ export class DesktopAppSnapManager {
     }
     const pane = this.#guidePaneQueue[0];
     if (!pane) {
-      // Every queued grant landed: close the Settings this session opened.
-      // When nothing was ever queued (all granted up front) the opened flag
-      // is false, so a no-op setup closes nothing.
       this.#finishGuideSession(true);
       return;
     }
     if (this.#guideSessionOpensSettings && this.#options.openSettingsPane) {
       try {
         this.#options.openSettingsPane(pane);
-      } catch {
-        // The coach still follows System Settings when it opens by itself.
-      }
+      } catch {}
       this.#guideSessionOpenedSettings = true;
     }
     this.#spawnPermissionGuide(pane);
@@ -1128,23 +1036,12 @@ export class DesktopAppSnapManager {
     this.#guideOutputLines = null;
     try {
       child.stdin?.write("close\n");
-    } catch {
-      // Fall through to the kill below.
-    }
+    } catch {}
     setTimeout(() => {
       child.kill("SIGTERM");
     }, 500).unref();
   }
 
-  /**
-   * Polls the guide pane's grant through a freshly spawned helper on each tick:
-   * the coach's own in-process check can never see a new Accessibility grant,
-   * so without this the coach would stay up after the user flips the toggle.
-   * Every tick also re-emits the permission snapshot, which keeps the renderer
-   * badges live while a guide is on screen.
-   * The grant watch polls every 800ms; dedupe keeps a steady-state guide from
-   * spamming unchanged snapshots over IPC on every tick.
-   */
   #startGuideGrantWatch(child: AppSnapHelperProcess): void {
     this.#stopGuideGrantWatch();
     const timer = setInterval(() => {
@@ -1194,12 +1091,7 @@ export class DesktopAppSnapManager {
     this.#guideGrantWatch = null;
   }
 
-  /**
-   * The watch saw the active pane grant while the coach was still up: report
-   * the grant, retire the coach, and carry a setup session to its next pane.
-   * `#stopGuideProcess` nulls `#guideProcess` before the child exits, so the
-   * exit handler will not advance the session — this method does it instead.
-   */
+  /** `#stopGuideProcess` nulls `#guideProcess` before the child exits, so the exit handler will not advance the session; this does. */
   #onGuidePaneGranted(child: AppSnapHelperProcess): void {
     if (this.#guideProcess !== child) return;
     this.#stopGuideGrantWatch(child);
@@ -1301,9 +1193,6 @@ export class DesktopAppSnapManager {
     }
     return true;
   }
-  // Timed-out request ids are tombstoned for the lifetime of the manager: a
-  // late capture for them must always be dropped, never consumed as a hotkey
-  // capture. The set stays tiny (timeouts are rare) and is cleared on dispose.
   #tombstoneCaptureRequest(requestId: string): void {
     this.#timedOutCaptureRequestIds.add(requestId);
   }
@@ -1334,7 +1223,6 @@ export class DesktopAppSnapManager {
     }
   }
 
-  /** Explicit read-only request. Independent of shortcut enablement and Input Monitoring. */
   async captureCurrentApp(requestId: string): Promise<DesktopAppSnapCapture> {
     if (this.#disposed || this.#platform !== "macos") throw new Error("AppSnap is unavailable.");
     if (this.#requestedCapture) throw new Error("An AppSnap request is already in progress.");
@@ -1441,8 +1329,6 @@ export class DesktopAppSnapManager {
       } finally {
         if (!processState.child || processState.exited) await cleanup();
         else {
-          // Do not free the lane or delete files while a helper still owns them.
-          // Even a failed bounded shutdown can recover on its eventual exit.
           const recover = () => {
             processState.child?.removeListener("exit", recover);
             processState.child?.removeListener("close", recover);
@@ -1508,9 +1394,6 @@ export class DesktopAppSnapManager {
         .catch(() => undefined);
     }
 
-    // A picker capture belongs to the renderer request that initiated it. If
-    // the desktop process crashed before consuming the helper output, there is
-    // no safe target thread to recover it into on the next launch.
     for (const entry of entries) {
       if (!ORPHANED_PICKER_IMAGE_PATTERN.test(entry)) continue;
       await FS.promises
@@ -1559,8 +1442,6 @@ export class DesktopAppSnapManager {
       }
     }
 
-    // The helper writes its PNG before Electron can durably create the
-    // pending pair. Recover that original after a crash in the narrow gap.
     for (const entry of entries) {
       const captureId = HELPER_CAPTURE_IMAGE_PATTERN.exec(entry)?.[1];
       if (!captureId) continue;
@@ -1598,7 +1479,6 @@ export class DesktopAppSnapManager {
         records.push(await this.#persistPendingCapture(capture));
         await FS.promises.unlink(helperImagePath).catch(() => undefined);
       } catch (error) {
-        // Keep the helper image as the recovery source for the next startup.
         console.warn(
           `[desktop-appsnap] Could not recover helper capture ${entry}: ${error instanceof Error ? error.message : String(error)}`,
         );
@@ -1772,8 +1652,6 @@ export class DesktopAppSnapManager {
   #startWatchProcess(): void {
     this.#intentionalWatchStop = false;
     this.#setState("starting", null);
-    // Key chords are detected by Electron's reserved accelerator; the helper
-    // only captures on demand, driven by "trigger" lines on its stdin.
     const shortcutArguments = this.#shortcut.kind === "key-chord" ? ["--external-trigger"] : [];
     const child = this.#options.spawn(
       this.#options.helperPath,
@@ -1847,9 +1725,7 @@ export class DesktopAppSnapManager {
     if (this.#disposed || !this.#enabled) return;
     try {
       this.#watchProcess?.stdin?.write("trigger\n");
-    } catch {
-      // The helper exit handler owns recovery; a lost trigger is acceptable.
-    }
+    } catch {}
   }
 
   #releaseShortcutReservation(): void {
@@ -1895,8 +1771,6 @@ export class DesktopAppSnapManager {
   ): Promise<boolean> {
     const kinds = permissions ?? APP_SNAP_LEGACY_PERMISSION_KINDS;
     const key = `${allowCached ? "cached" : "fresh"}:${[...new Set(kinds)].toSorted().join(",")}`;
-    // The guide, settings, and server may ask simultaneously. Share an actual
-    // in-flight probe, but never serve a cached grant to the guide's fresh poll.
     if (command === "--check-permissions") {
       const pending = this.#permissionChecks.get(key);
       if (pending) return pending;
@@ -1934,9 +1808,6 @@ export class DesktopAppSnapManager {
     for (const kind of APP_SNAP_PERMISSION_SETUP_ORDER) {
       if (message[kind] === "denied") this.#permissionCheckCache.delete(kind);
     }
-    // Fields absent from the payload were not part of this request; leaving
-    // them untouched keeps an accessibility-aware check from erasing the
-    // AppSnap set and vice versa.
     if (message.accessibility !== undefined) {
       this.#accessibilityPermission = message.accessibility;
     }
@@ -1977,8 +1848,6 @@ export class DesktopAppSnapManager {
       );
       return false;
     }
-    // The helper's legacy default is the AppSnap pair, so a legacy request
-    // sends no selectors and keeps working with helpers that predate the flag.
     const permissionArguments = isLegacyPermissionSet(kinds)
       ? []
       : [...new Set(kinds)].flatMap((kind) => ["--permission", kind]);
@@ -2023,8 +1892,6 @@ export class DesktopAppSnapManager {
         }
         if (reportedError) this.#recordPermissionSetupFailure(reportedError);
         if (ok && report) {
-          // Publish only a complete successful report. A partial result or late
-          // stdout after timeout must never preserve an old green badge.
           const now = Date.now();
           for (const kind of kinds) {
             if (report[kind] === "granted") this.#permissionCheckCache.set(kind, now);
@@ -2067,17 +1934,7 @@ export class DesktopAppSnapManager {
     });
   }
 
-  /**
-   * Releases synthetic input the OS may still believe is held after a
-   * computer-use driver died mid-gesture — a leaked button makes the user's
-   * real clicks feel dead system-wide until reboot. The Cua host calls this
-   * at retire-time precisely because no daemon may be left to ask; posting
-   * button-ups and a flags-clear is a no-op when nothing is held.
-   *
-   * Runs on the permission queue so it cannot interleave with a permission
-   * command's helper spawn, and resolves true only on the helper's
-   * `released` payload — a silent helper exit means the leak may stand.
-   */
+  /** Releases synthetic input a dead driver may have left held; a leaked button makes real clicks feel dead until reboot. */
   async releaseHeldInput(): Promise<boolean> {
     const run = this.#permissionCommandQueue.then(() => this.#executeReleaseHeldInput());
     this.#permissionCommandQueue = run.then(
@@ -2127,16 +1984,12 @@ export class DesktopAppSnapManager {
   #handleWatchMessage(child: AppSnapHelperProcess, message: AppSnapHelperMessage): void {
     if (this.#disposed || this.#watchProcess !== child) return;
     if (message.type === "ready") {
-      // `ready` only proves the event tap installed, i.e. Input Monitoring.
-      // Screen Recording state is owned by permission checks and capture errors.
       this.#inputMonitoringPermission = "granted";
       this.#setState("ready", null);
       return;
     }
     if (message.type === "permissions") {
       this.#applyPermissionReport(message);
-      // A revocation must stop the helper and flip the picker off; a grant
-      // must start it. Reconcile so the UI follows the live permission state.
       void this.#reconcileWatchProcess();
       return;
     }
@@ -2165,8 +2018,6 @@ export class DesktopAppSnapManager {
         return;
       }
       if (this.#timedOutCaptureRequestIds.has(message.id)) {
-        // The request already failed with a timeout, so the caller was told.
-        // Drop the late file instead of consuming it as a hotkey capture.
         this.#captureReadQueue = this.#captureReadQueue
           .then(() => this.#dropLateRequestCapture(message))
           .catch(() => undefined);
@@ -2198,8 +2049,6 @@ export class DesktopAppSnapManager {
       message.id !== undefined &&
       this.#timedOutCaptureRequestIds.has(message.id)
     ) {
-      // The request already failed with a timeout; a late error must not
-      // surface a second, spurious failure toast.
       return;
     }
 
@@ -2242,8 +2091,6 @@ export class DesktopAppSnapManager {
         }),
       );
     }
-    // Benign overlap errors surface as a toast without yanking Synara to the
-    // foreground while the user is still working in the captured app.
     this.#emitCaptureError(
       message.code,
       message.message,
@@ -2285,9 +2132,6 @@ export class DesktopAppSnapManager {
     const { capture, capturePath } = await this.#readCaptureFromHelperMessage(message);
     await this.#ensurePendingCapturesLoaded();
     const pendingRecord = await this.#persistPendingCapture(capture);
-    // Only delete the helper's temporary file once the pending copy durably
-    // owns the capture; deleting it earlier would destroy the only on-disk
-    // copy when persistence fails transiently.
     await FS.promises.unlink(capturePath).catch(() => undefined);
     await this.#recordPendingCapture(pendingRecord);
     this.#options.onCaptured(capture);
@@ -2311,10 +2155,6 @@ export class DesktopAppSnapManager {
       return;
     }
 
-    // Register the durable recovery copy synchronously before resolving the
-    // renderer promise. No timeout callback can interleave between this call
-    // and settlement, so a capture cannot become pending after its caller was
-    // already told that the request failed.
     const recordPromise = this.#recordPendingCapture(pendingRecord);
     await FS.promises.unlink(capturePath).catch(() => undefined);
     const settled = this.#settleCaptureRequest(capture.id, capture);

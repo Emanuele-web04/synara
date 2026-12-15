@@ -59,10 +59,7 @@ export const makeServerEnvironment = Effect.fn(function* () {
     const persisted = yield* readPersistedEnvironmentId;
     if (persisted) return persisted;
 
-    // Exclusive create: `synara auth` can race first startup on the same
-    // file, and both minting different UUIDs would leave one process
-    // registered under an id that was never persisted. The loser reads the
-    // winner's id instead.
+    // Exclusive create: `synara auth` can race first startup, and two minted UUIDs would leave one process under an unpersisted id.
     const generated = yield* Random.nextUUIDv4;
     const created = yield* createFileStringExclusively({
       filePath: serverConfig.environmentIdPath,

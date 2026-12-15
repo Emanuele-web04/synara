@@ -1,10 +1,3 @@
-// FILE: ProviderInstallFieldControl.tsx
-// Purpose: One provider-wide install setting (a CLI path, endpoint, password, or switch)
-//          bound straight to app settings. Used by the Agents list and by the default
-//          account's sign-in folder on the Accounts page.
-// Layer: Settings UI
-// Exports: ProviderInstallFieldControl
-
 import type { AppSettings } from "~/appSettings";
 import { useTranslation } from "~/i18n";
 

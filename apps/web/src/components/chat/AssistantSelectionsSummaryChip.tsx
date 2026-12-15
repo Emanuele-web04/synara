@@ -1,7 +1,3 @@
-// FILE: AssistantSelectionsSummaryChip.tsx
-// Purpose: Renders the compact assistant-selection count chip used in composer and user bubbles.
-// Layer: Chat attachment presentation
-
 import { pluralize } from "~/i18n/pluralize";
 
 import { MessageCircleIcon } from "~/lib/icons";

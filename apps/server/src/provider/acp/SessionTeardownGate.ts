@@ -1,7 +1,3 @@
-// FILE: SessionTeardownGate.ts
-// Purpose: Prevents a replacement ACP runtime from starting before its predecessor exits.
-// Layer: Provider ACP lifecycle coordination
-
 import type { ThreadId } from "@synara/contracts";
 import { Deferred, Effect } from "effect";
 
@@ -15,6 +11,11 @@ export interface SessionTeardownGate {
   ) => Effect.Effect<void>;
 }
 
+/** Detached so a fiber interrupted by scope closure can start teardown without waiting on its own termination. */
+export const forkDetachedTeardown = <E, R>(
+  teardown: Effect.Effect<void, E, R>,
+): Effect.Effect<void, never, R> => teardown.pipe(Effect.forkDetach, Effect.asVoid);
+
 export function makeSessionTeardownGate(): SessionTeardownGate {
   const pendingByThreadId = new Map<ThreadId, Set<Deferred.Deferred<void>>>();
 
@@ -27,7 +28,6 @@ export function makeSessionTeardownGate(): SessionTeardownGate {
     isPending: (threadId) => pendingByThreadId.has(threadId),
     awaitPending: (threadId) =>
       Effect.gen(function* () {
-        // Another session can begin closing while this caller is suspended.
         while (true) {
           const next = pendingByThreadId.get(threadId)?.values().next().value;
           if (!next) return;
@@ -36,7 +36,6 @@ export function makeSessionTeardownGate(): SessionTeardownGate {
       }),
     complete: (threadId, completion) =>
       Effect.sync(() => {
-        // Remove ownership and wake waiters in the same synchronous step.
         const pending = pendingByThreadId.get(threadId);
         if (pending?.delete(completion) && pending.size === 0) pendingByThreadId.delete(threadId);
         Deferred.doneUnsafe(completion, Effect.void);

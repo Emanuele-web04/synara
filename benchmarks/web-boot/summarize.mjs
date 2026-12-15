@@ -1,6 +1,3 @@
-// Median (min–max) per variant from one or more measure.mjs sample files.
-//
-//   node benchmarks/web-boot/summarize.mjs <samples.json> [...] [--keys fcp,dcl,...] [--md]
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { quantile } from "./lib.mjs";

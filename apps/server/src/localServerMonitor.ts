@@ -1,9 +1,3 @@
-// FILE: localServerMonitor.ts
-// Purpose: Finds local development servers listening on localhost/private ports and
-//          stops a selected server process after re-validating it is still a dev listener.
-// Layer: Server runtime utility used by the WebSocket RPC layer.
-// Depends on: node child_process lsof/ps output and shared server contract shapes.
-
 import { execFile } from "node:child_process";
 import path from "node:path";
 
@@ -43,7 +37,6 @@ export interface ParsedLsofListener {
 export interface LocalServerProcessInfo {
   readonly ppid: number;
   readonly commandLine: string;
-  /** Unredacted process-table text retained only for internal classification. */
   readonly rawCommandLine?: string;
 }
 
@@ -79,19 +72,14 @@ const EXCLUDED_PROCESS_COMMANDS = new Set([
   "synara",
 ]);
 
-// Chromium/Electron spawns child processes (renderers, GPU, utility, plugin hosts) that can hold
-// a localhost port yet are app internals, never dev servers — e.g. Discord's RPC helper sits on
-// :6463, inside the broad dev-port range. The `--type=` flag is Chromium's own child-process
-// marker, so it's a precise signal independent of which app spawned it.
+// Chromium/Electron child processes can hold a localhost port yet are not dev servers (e.g. Discord RPC :6463); --type= marks them.
 const CHROMIUM_CHILD_ARGS_PATTERN =
   /--type=(?:renderer|gpu-process|gpu|utility|zygote|plugin|ppapi|broker|crashpad-handler)\b/i;
 
-// Electron/Chromium per-role helper executables ("Discord Helper (Renderer)", "Slack Helper
-// (GPU)") — matched by name so they're filtered even when the full arg list is unavailable.
+// Electron/Chromium per-role helper executables ("Discord Helper (Renderer)") are matched by name when args are unavailable.
 const APP_HELPER_COMMAND_PATTERN = /\bhelper\s*\((?:renderer|gpu|plugin|alerts)\)/i;
 
-// Turbo in the ancestry can make a Vitest fixture look like a dev server.
-// Match the listener itself so a real Vite child or a directory named vitest survives.
+// Turbo in the ancestry can make a Vitest fixture look like a dev server; match the listener itself so a real Vite child survives.
 const VITEST_LISTENER_PATTERN =
   /(?:^vitest|\/vitest\/dist\/workers\/[^/\s]+\.js|\/\.bin\/vitest(?:\.cmd)?|\/vitest\/vitest\.mjs)(?=[\s"']|$)/i;
 
@@ -128,7 +116,6 @@ const DEV_ARGS_PATTERN =
 
 const pageTitleCache = new Map<string, CachedPageTitle>();
 const pageTitleInFlight = new Map<string, Promise<string | null>>();
-// Preserve lineage-only command context without extending the public local-server contract.
 const pageTitleProbeArgs = new WeakMap<ServerLocalServerProcess, string>();
 
 function execFileText(command: string, args: readonly string[]): Promise<string> {
@@ -138,8 +125,7 @@ function execFileText(command: string, args: readonly string[]): Promise<string>
       [...args],
       { encoding: "utf8", maxBuffer: PROCESS_OUTPUT_MAX_BUFFER_BYTES },
       (error, stdout) => {
-        // lsof returns 1 for a batch when even one process has gone away or
-        // is inaccessible. Preserve only the cwd records it actually returned.
+        // lsof returns 1 for a batch when even one process has gone away or is inaccessible; keep only the cwd records it returned.
         const partialCwds = command === "lsof" && args.includes("cwd") && error?.code === 1;
         if (error && !partialCwds) {
           reject(error);
@@ -184,7 +170,6 @@ function parseLsofEndpoint(
   };
 }
 
-// Parses `lsof -F pcftPn` listener records into one row per listening address.
 export function parseLsofTcpListenOutput(output: string): ParsedLsofListener[] {
   const listeners: ParsedLsofListener[] = [];
   let currentPid: number | null = null;
@@ -237,8 +222,6 @@ export function parseLsofTcpListenOutput(output: string): ParsedLsofListener[] {
   return listeners;
 }
 
-// Parses `lsof -d cwd -Fn` records into a pid -> working-directory map. Each
-// process appears as a `p<pid>` line followed by an `n<path>` line for its cwd.
 export function parseLsofCwdOutput(output: string): Map<number, string> {
   const cwdByPid = new Map<number, string>();
   let currentPid: number | null = null;
@@ -327,7 +310,6 @@ function isMetroDevServerCommand(command: string, args: string): boolean {
   );
 }
 
-// Some dev tools let a generic child own the port while the parent has the useful command.
 function processLineageCommandLines(
   pid: number,
   processInfoByPid: ReadonlyMap<number, LocalServerProcessInfo>,
@@ -501,7 +483,6 @@ function extractMetaContent(html: string, names: readonly string[]): string | nu
   return null;
 }
 
-// Pulls a human label from small HTML previews without depending on a DOM runtime.
 export function extractLocalServerPageTitle(html: string): string | null {
   const metaTitle = extractMetaContent(html, ["application-name", "og:title", "twitter:title"]);
   if (metaTitle) {
@@ -854,9 +835,6 @@ function toServerProcess(
   return server;
 }
 
-// Resolves the working directory for a listener, walking up the process lineage
-// when the listening pid itself has no resolvable cwd (e.g. a generic child that
-// inherited the dev tool's directory). Mirrors how command lines are resolved.
 function resolveProcessCwd(
   pid: number,
   processInfoByPid: ReadonlyMap<number, LocalServerProcessInfo>,
@@ -924,8 +902,6 @@ async function readProcessInfoBatch(
   return parseProcessInfo(output);
 }
 
-// Resolves each pid's working directory via `lsof -d cwd`. Only user-owned
-// processes are reported (which dev servers are); others are silently absent.
 async function readProcessCwdBatch(pids: readonly number[]): Promise<Map<number, string>> {
   if (pids.length === 0 || process.platform === "win32") {
     return new Map();
@@ -957,7 +933,6 @@ async function readProcessInfoWithAncestors(
   return allProcessInfo;
 }
 
-// Builds UI-ready process rows from raw listener rows; exported for focused parser tests.
 export function buildLocalServerProcesses(
   listeners: readonly ParsedLsofListener[],
   processInfoByPid: ReadonlyMap<number, LocalServerProcessInfo> = new Map(),
@@ -982,10 +957,7 @@ export async function scanLocalServers(options?: {
   const listeners = await readLsofListeners();
   const pids = [...new Set(listeners.map((listener) => listener.pid))];
   const processInfoByPid = await readProcessInfoWithAncestors(pids);
-  // Resolve cwd across the full lineage so a generic port-holding child can fall
-  // back to its dev-tool parent's directory (cwd is inherited across fork/exec).
   const cwdByPid = await readProcessCwdBatch([...new Set([...pids, ...processInfoByPid.keys()])]);
-  // An ancestor is useful for display, but cannot establish project ownership.
   if (options?.requireListenerCwd) {
     return buildLocalServerProcesses(
       listeners.filter(({ pid }) => cwdByPid.has(pid)),
@@ -996,7 +968,6 @@ export async function scanLocalServers(options?: {
   return buildLocalServerProcesses(listeners, processInfoByPid, cwdByPid);
 }
 
-// Only share overlapping display requests. There is no timer or retained snapshot.
 let pendingList: Promise<ServerListLocalServersResult> | undefined;
 export function listLocalServers(): Promise<ServerListLocalServersResult> {
   pendingList ??= scanLocalServers()
@@ -1010,7 +981,6 @@ export function listLocalServers(): Promise<ServerListLocalServersResult> {
   return pendingList;
 }
 
-// Stop needs a fresh identity check, never a pending display scan or an HTTP probe.
 export async function findLocalServerForStop(
   input: ServerStopLocalServerInput,
 ): Promise<ServerLocalServerProcess | null> {
@@ -1033,7 +1003,6 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-// Revalidates the pid/port before signaling so stale UI rows cannot kill arbitrary processes.
 export async function stopLocalServer(
   input: ServerStopLocalServerInput,
   prevalidatedTarget?: ServerLocalServerProcess | null,

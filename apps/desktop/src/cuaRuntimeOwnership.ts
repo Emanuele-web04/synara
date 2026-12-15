@@ -54,8 +54,6 @@ export function markCuaRuntimeDirectorySync(directory: string): void {
   });
 }
 
-/** Only explicit private runtime ownership permits recursive cleanup. Similar
- * prefixes, legacy unmarked directories, and a lazy live host are preserved. */
 export function sweepOwnedCuaRuntimeDirectories(options: {
   directory: string;
   liveSocketDirs: ReadonlySet<string>;
@@ -132,7 +130,6 @@ export function sweepOwnedCuaRuntimeDirectories(options: {
         isProcessAlive(data.hostPid)
       )
         continue;
-      // Refuse replacement/symlink races between the ownership read and removal.
       const after = lstatSync(directory);
       if (
         !after.isDirectory() ||

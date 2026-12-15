@@ -51,7 +51,6 @@ const f1 = frameOf(
   ["title"],
 );
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-/** An agent writing to `frameId` (or, with `ended`, the end of its turn). */
 const activity = (frameId: string, ended = false) =>
   useCanvasActivityStore.getState().record({
     type: "activity",
@@ -64,7 +63,6 @@ const activity = (frameId: string, ended = false) =>
     ...(ended ? { ended: true } : {}),
   });
 
-/** A frame's box on screen and whether any of it is inside the viewport. */
 function onScreen(root: HTMLElement, frameId: string) {
   const host = document.querySelector<HTMLElement>(`[data-canvas-frame-id="${frameId}"]`)!;
   const box = host.getBoundingClientRect();
@@ -74,7 +72,6 @@ function onScreen(root: HTMLElement, frameId: string) {
   );
 }
 
-/** How much of a frame's area is inside the viewport (0 to 1). */
 function visibleShare(root: HTMLElement, frameId: string) {
   const host = document.querySelector<HTMLElement>(`[data-canvas-frame-id="${frameId}"]`)!;
   const box = host.getBoundingClientRect();
@@ -84,10 +81,6 @@ function visibleShare(root: HTMLElement, frameId: string) {
   return (width * height) / (box.width * box.height);
 }
 
-/**
- * Mounts f1, then adds the agent's new 200 × 150 frame with its left edge `fromRight` screen
- * pixels left of the viewport's right edge (negative: past the edge, wholly out of view).
- */
 async function mountWithOffscreenFrame(fromRight = -40) {
   const base = workOf([f1]);
   serveCanvas(native, base);
@@ -104,7 +97,6 @@ async function mountWithOffscreenFrame(fromRight = -40) {
   await vi.waitFor(() =>
     expect(document.querySelector('[data-canvas-frame-id="f2"]')).toBeTruthy(),
   );
-  // Nothing the harness did counts as the user being at work.
   await wait(CANVAS_REVEAL_IDLE_MS + 50);
   return mountedCanvas;
 }
@@ -129,13 +121,10 @@ describe("revealing what an agent works on", () => {
       const commits = mounted.commits;
       activity("f2");
       await vi.waitFor(() => expect(onScreen(root, "f2")).toBe(true));
-      // The frames that were in view stay in view as context.
       expect(onScreen(root, "f1")).toBe(true);
-      // Animated through the live camera: a render to start and one to save, not one per step.
       await wait(300);
       expect(mounted.commits - commits).toBeLessThanOrEqual(4);
 
-      // The user looks elsewhere; the same turn writing to the same frame leaves them there.
       const away = { ...mounted.editor!.camera.get(), x: -5000 };
       mounted.editor!.setViewport(away);
       await nextFrame();
@@ -144,7 +133,6 @@ describe("revealing what an agent works on", () => {
       await wait(400);
       expect(mounted.editor!.camera.get().x).toBe(-5000);
 
-      // A new turn reveals it again.
       activity("f2", true);
       activity("f2");
       await vi.waitFor(() => expect(onScreen(root, "f2")).toBe(true));
@@ -170,7 +158,6 @@ describe("revealing what an agent works on", () => {
 
     const half = await mountWithOffscreenFrame(0);
     try {
-      // Half of it on the canvas: in view enough, so the camera stays where the user put it.
       const camera = mounted.editor!.camera.get();
       const width = 200 * camera.zoom;
       half.client.setQueryData(
@@ -198,7 +185,6 @@ describe("revealing what an agent works on", () => {
     const { screen, root, layer } = await mountWithOffscreenFrame();
     try {
       const before = mounted.editor!.camera.get();
-      // Typing into a text layer (and long enough after the key that started it).
       select([{ kind: "layer", frameId: "f1", layerId: "title" }]);
       root.focus();
       await userEvent.keyboard("{Enter}");
@@ -211,7 +197,6 @@ describe("revealing what an agent works on", () => {
       await userEvent.keyboard("{Escape}");
       await vi.waitFor(() => expect(mounted.editor!.editingText).toBeNull());
 
-      // Mid-drag (a marquee from empty canvas), for longer than the idle window.
       activity("f2", true);
       const start = viewportPoint(root, 560, 380);
       pointer(root, "pointerdown", start.x, start.y);
@@ -223,7 +208,6 @@ describe("revealing what an agent works on", () => {
       pointer(root, "pointerup", start.x - 40, start.y - 40);
       await nextFrame();
 
-      // Once the user lets go and the agent's next turn writes there, the frame is revealed.
       await wait(CANVAS_REVEAL_IDLE_MS + 50);
       activity("f2", true);
       activity("f2");

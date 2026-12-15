@@ -1,12 +1,7 @@
-// FILE: hostSessions.ts
-// Purpose: Owner-visible metadata for the live sessions a host is serving.
-// Layer: contracts (schema-only)
-
 import { Schema } from "effect";
 
 import { IsoDateTime, TrimmedNonEmptyString } from "./baseSchemas";
 
-/** Close codes emitted by the encrypted host session, on every transport. */
 export const HOST_SESSION_CLOSE_PROTOCOL_ERROR = 4500 as const;
 export const HOST_SESSION_CLOSE_AUTH_FAILED = 4501 as const;
 export const HOST_SESSION_CLOSE_REVOKED = 4503 as const;
@@ -19,7 +14,6 @@ export const HostSessionTransport = Schema.Literals([
 ]);
 export type HostSessionTransport = typeof HostSessionTransport.Type;
 
-/** A safe projection of a live session: no socket or close handle crosses RPC. */
 export const HostSession = Schema.Struct({
   id: TrimmedNonEmptyString,
   userId: TrimmedNonEmptyString,

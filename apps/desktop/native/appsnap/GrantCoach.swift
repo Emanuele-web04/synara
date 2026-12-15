@@ -1,10 +1,6 @@
 import AppKit
 import ApplicationServices
 
-/// Synara permission coach: draggable app chip next to System Settings.
-/// Drag follows zats/permiso's AppDragSourceView. Panel moves by background;
-/// the chip opts out so dragging it never moves the coach.
-
 final class AppDragView: NSView, NSPasteboardItemDataProvider, NSDraggingSource {
     private let dragURL: URL
     private let titleField: NSTextField
@@ -213,8 +209,7 @@ final class GrantCoach: NSObject {
         title.lineBreakMode = .byTruncatingTail
         title.frame = NSRect(x: pad + row + 8, y: arrowY, width: width - pad * 2 - row * 2 - 16, height: row)
         card.addSubview(title)
-        // A direct close action also works before keyboard-monitoring permission
-        // is granted, while System Settings keeps the keyboard focus.
+        // A direct close action works before keyboard-monitoring permission is granted, while System Settings keeps keyboard focus.
         let closeButton = NSButton(title: "", target: self, action: #selector(closeGuide))
         closeButton.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: nil)
         closeButton.frame = NSRect(x: width - pad - row, y: arrowY, width: row, height: row)
@@ -234,9 +229,6 @@ final class GrantCoach: NSObject {
     private func follow() {
         guard isPresented, let panel else { return }
         guard let settings = settingsCocoaFrame() else {
-            // System Settings is closed: hide the coach instead of parking it
-            // mid-screen. The session survives; reopening Settings (or pressing
-            // Grant again) brings the coach back.
             if settingsOpen {
                 settingsOpen = false
                 panel.orderOut(nil)

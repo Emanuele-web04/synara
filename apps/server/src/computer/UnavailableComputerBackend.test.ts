@@ -7,8 +7,6 @@ const REASON = "No computer backend is available.";
 
 describe("UnavailableComputerBackend", () => {
   it("reports the same sentence through availability, health, and every action", async () => {
-    // An operator reading the availability card and an agent reading a tool
-    // error must see one message, not two descriptions of the same fault.
     const backend = new UnavailableComputerBackend(REASON, { now: () => 1_700_000_000_000 });
 
     await expect(backend.availability()).resolves.toEqual({
@@ -38,8 +36,6 @@ describe("UnavailableComputerBackend", () => {
   });
 
   it("answers to the shared desktop id, so still-frame routes match every other backend", () => {
-    // Cua and Fake both use DEFAULT_COMPUTER_ID ("desktop") while every
-    // pane/frame client asks for "desktop": a "primary" here 404s the route.
     expect(new UnavailableComputerBackend(REASON).computerId).toBe("desktop");
     expect(new UnavailableComputerBackend(REASON, { computerId: "custom" }).computerId).toBe(
       "custom",

@@ -1,7 +1,3 @@
-// FILE: 121_ClearAutomationDefinitionProviderOptions.test.ts
-// Purpose: Verifies legacy automation identities are migrated or disabled before snapshots clear.
-// Layer: Persistence migration test.
-
 import { assert, it } from "@effect/vitest";
 import { Effect, Layer } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";

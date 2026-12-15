@@ -32,11 +32,8 @@ import { formatStreakShort, joinedAgo } from "../../lib/profileFormat";
 import { fetchPublicProfile, type PublicProfile } from "../../lib/publicProfile";
 import { handleFromParam } from "../../lib/handleParam";
 
-/** Days the Tokens and Prompts charts span. */
 const CHART_WINDOW_DAYS = 30;
-/** Models the ring names before folding the rest into "Other models". */
 const RING_MODELS = 3;
-/** The page's content width; nav and footer line up with it. */
 const CONTENT_WIDTH = "max-w-[1040px]";
 
 type Params = { params: Promise<{ handle: string }> };
@@ -54,8 +51,6 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
       title: `${profile.displayName} (@${profile.handle})`,
       description,
     },
-    // The file-convention opengraph-image registers itself; the card type is
-    // the only twitter-specific bit the route can't infer.
     twitter: { card: "summary_large_image" },
   };
 }
@@ -85,8 +80,6 @@ export default async function ProfilePage({ params }: Params) {
       <main
         className={`mx-auto flex w-full ${CONTENT_WIDTH} flex-1 gap-12 px-5 pb-16 pt-10 sm:px-6 sm:pt-16`}
       >
-        {/* The left rail: when they joined and where else to find them. Phones get the
-            same facts as a row under the name instead. */}
         <aside className="hidden w-[180px] shrink-0 flex-col gap-6 pt-[92px] lg:flex">
           <JoinedLine profile={profile} />
           <SocialLinkList links={profile.socialLinks} />
@@ -192,22 +185,15 @@ export default async function ProfilePage({ params }: Params) {
   );
 }
 
-// ── Identity ───────────────────────────────────────────────────────────
-
 function JoinedLine({ profile }: { profile: PublicProfile }) {
   const joined = joinedAgo(profile.createdAt, profile.localToday);
   return joined ? <span className="text-xs text-muted-foreground">{joined}</span> : null;
 }
 
-/** How each platform's username reads next to its icon. */
 function socialHandleLabel(platform: SocialLinkPlatform, username: string): string {
   return platform === "github" || platform === "linkedin" ? username : `@${username}`;
 }
 
-/**
- * The owner's published accounts in a fixed order, each linking to its canonical profile
- * URL built from the validated username. `compact` (phones) shows the icons alone.
- */
 function SocialLinkList({
   links,
   compact = false,
@@ -248,8 +234,6 @@ function SocialLinkList({
   );
 }
 
-// ── Activity ───────────────────────────────────────────────────────────
-
 function ActivitySection({ profile }: { profile: PublicProfile }) {
   const today = profile.localToday ?? new Date().toISOString().slice(0, 10);
   const year = today.slice(0, 4);
@@ -271,8 +255,6 @@ function ActivitySection({ profile }: { profile: PublicProfile }) {
   );
 }
 
-// ── Models ─────────────────────────────────────────────────────────────
-
 function ProviderGlyph({ provider, className }: { provider: string; className: string }) {
   const Glyph = (PROVIDER_GLYPHS as Partial<Record<string, (typeof PROVIDER_GLYPHS)["codex"]>>)[
     provider
@@ -284,7 +266,6 @@ function ProviderGlyph({ provider, className }: { provider: string; className: s
   );
 }
 
-/** The three most used models side by side, ranked, each with its share of tokens. */
 function TopModels({
   groups,
   lifetimeTokens,
@@ -319,7 +300,6 @@ function TopModels({
   );
 }
 
-/** The ring's slices: the top models by name, everything after folded into one. */
 function ringShares(groups: readonly ModelUsageGroup[]): ModelShare[] {
   const named: ModelShare[] = groups.slice(0, RING_MODELS).map((group) => ({
     key: `${group.provider}/${group.model}`,

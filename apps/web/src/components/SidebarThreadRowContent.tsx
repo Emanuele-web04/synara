@@ -1,7 +1,3 @@
-// FILE: SidebarThreadRowContent.tsx
-// Purpose: Owns the shared identity and status content rendered by every Sidebar thread row.
-// Exports: SidebarThreadRowContent and its terminal-status presentation type.
-
 import type { ReactNode } from "react";
 
 import { isGenericChatThreadTitle } from "@synara/shared/chatThreads";
@@ -140,10 +136,6 @@ export function SidebarThreadRowContent({
   variant: "pinned" | "standard";
   pendingStatusColorClass?: string | null | undefined;
   suffix?: ReactNode;
-  /**
-   * Keeps the glyph's space but hides it, for a pinned parent whose child-count chip sits on
-   * top of it. Rows without a glyph still reserve one, so the chip never covers the title.
-   */
   hideLeadingGlyph?: boolean;
 }) {
   const showThreadProviderAvatar = !isGenericChatThreadTitle(thread.title);
@@ -171,7 +163,6 @@ export function SidebarThreadRowContent({
       <div className="flex min-w-0 flex-1 items-center gap-1.5 text-left">
         <span
           className={cn(
-            // Pinned rows size the title from its text so the suffix yields width first.
             "min-w-0 truncate-fade text-ui leading-5",
             variant === "pinned" ? "flex-auto" : "flex-1",
             isActive ? "text-foreground" : SIDEBAR_ROW_LABEL_TEXT_CLASS_NAME,

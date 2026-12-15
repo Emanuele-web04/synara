@@ -1,9 +1,4 @@
 #!/usr/bin/env node
-// Canary runner. No Electron here: it preflights the staged app, checks the
-// built bundle, prints the operator's LaunchServices command, and (with no
-// flags) launches the canary app from /private/tmp in the background — the
-// app never becomes frontmost and never switches the operator's Space —
-// waits for it, and reports the readback table from its report.json.
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -112,10 +107,7 @@ function checkBundle() {
   return 0;
 }
 
-// The canary must launch without becoming frontmost or switching the
-// operator's Space: -g suppresses activation, -n forces a new instance, -W
-// makes `open` wait for the run to exit. One flag list feeds both the
-// printed operator command and the real spawn so they can never diverge.
+// -g suppresses activation, -n forces a new instance, -W waits for exit; one list feeds both printed and real command.
 const CANARY_OPEN_FLAGS = ["-g", "-n", "-W"];
 
 export function canaryOpenArgs(app, envAssignment) {

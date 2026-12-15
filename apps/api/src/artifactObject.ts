@@ -1,5 +1,3 @@
-// Shared by the viewer and the API. Only server-generated, publication-scoped
-// keys can reach the private bucket. Never reuse a generation after retirement.
 const uuid = "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
 const objectPattern = new RegExp(`^v1/(${uuid})/${uuid}/[0-9a-f]{64}$`);
 

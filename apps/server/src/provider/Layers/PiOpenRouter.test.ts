@@ -12,7 +12,6 @@ import { ServerConfig } from "../../config.ts";
 import { PiAdapter } from "../Services/PiAdapter.ts";
 import { makePiAdapterLive, refreshPiOpenRouterModels } from "./PiAdapter.ts";
 
-// Lifecycle tests replace the selected CLI's transport here, while retaining the real SDK.
 vi.mock("../piSdkImports.ts", async (importOriginal) => {
   const loader = await importOriginal<typeof import("../piSdkImports.ts")>();
   const importAi = loader.makePiPackageImporter(
@@ -95,7 +94,6 @@ it("passes a listed live model with its real capacities to a fresh session, incl
       const result = yield* adapter.listModels!({ provider: "pi", cwd: dir, agentDir: dir });
       const model = result.models.find((model) => model.slug === "openrouter/vendor/new-model");
       expect(model?.supportedReasoningEfforts?.length).toBeGreaterThan(0);
-      // Session starts with a new SDK runtime; failed network must retain catalog metadata.
       request.mockRejectedValue(new Error("offline"));
       request.mockClear();
       yield* Effect.exit(

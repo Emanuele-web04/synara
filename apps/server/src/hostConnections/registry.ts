@@ -57,8 +57,6 @@ function closeCode(code: number): number {
   return ABNORMAL_CLOSE_CODES.has(code) || code === 1005 ? 1001 : code;
 }
 
-/** Desired host relationships outlive renderer streams; every HTTP negotiation
- * reserves a new authenticated RPC stream, consumed once by its renderer. */
 export class HostConnectionRegistry {
   readonly #desired = new Map<string, DesiredConnection>();
   readonly #attachments = new Map<string, Attachment>();
@@ -84,7 +82,6 @@ export class HostConnectionRegistry {
       ...(desired?.retryAt ? { nextRetryAt: new Date(desired.retryAt).toISOString() } : {}),
     };
   }
-  /** Identity/lifetime fence also detects disconnect followed by re-pairing to the same environment. */
   connectionSignal(hostId: string): AbortSignal | undefined {
     return this.#desired.get(hostId)?.lifetime.signal;
   }
@@ -219,7 +216,6 @@ export class HostConnectionRegistry {
     } catch (error) {
       if (this.#desired.get(hostId) === desired && !desired.lifetime.signal.aborted) {
         const failureState = classifyConnectionFailure(error);
-        // A failed additional dial must not make the supervisor retire a healthy renderer.
         const keepConnected =
           failureState === "reconnecting" &&
           desired.state === "connected" &&
@@ -252,7 +248,6 @@ export class HostConnectionRegistry {
     }
   }
 
-  /** A tool owns its own authenticated stream, never a renderer's mutable selection. */
   async call(
     hostId: string,
     client: WsBootstrapNegotiateInput,
@@ -269,7 +264,6 @@ export class HostConnectionRegistry {
     }
   }
 
-  /** Reuse one verified peer socket for a bounded, sequential transfer. */
   async openUnarySession(
     hostId: string,
     client: WsBootstrapNegotiateInput,
@@ -285,7 +279,6 @@ export class HostConnectionRegistry {
     if (!entry) throw new Error("Remote tool connection is unavailable");
     clearTimeout(entry.timer);
     const close = () => this.closeAttachment(entry.id, 1000, "Peer operation finished");
-    // Keep an older peer's existing renderer alive when it lacks just this feature.
     if (requiredOptionalCapability && !ready.capabilities.includes(requiredOptionalCapability)) {
       close();
       throw new Error("Update the remote computer to use this feature.");
@@ -298,14 +291,12 @@ export class HostConnectionRegistry {
     };
   }
 
-  /** A reachability check must not occupy an unused renderer lease for 30s. */
   async probe(hostId: string, client: WsBootstrapNegotiateInput): Promise<void> {
     const result = await this.prepare(hostId, client);
     if (result.remoteAttachmentId)
       this.closeAttachment(result.remoteAttachmentId, 1000, "Connection verified");
   }
 
-  /** Records a stream, never making it reusable after a local detach. */
   add(input: {
     readonly hostId: string;
     readonly hostName: string;
@@ -313,7 +304,6 @@ export class HostConnectionRegistry {
     readonly client?: WsBootstrapNegotiateInput;
   }): string {
     const id = randomUUID();
-    // Prepared but abandoned navigations cannot hold host leases indefinitely.
     const timer = setTimeout(
       () => this.closeAttachment(id, 1001, "Renderer did not attach"),
       30_000,
@@ -327,7 +317,6 @@ export class HostConnectionRegistry {
       ...(input.client ? { client: input.client } : {}),
     };
     this.#attachments.set(id, entry);
-    // The raw code classifies the relationship; an abnormal close still needs a redial.
     input.session.socket.once("close", (code, reason) =>
       this.closeAttachment(id, code, reason.toString()),
     );
@@ -379,8 +368,7 @@ export class HostConnectionRegistry {
     };
     const stopResponses = forwardBoundedRelayResponses(remote, local);
     const localClosed = () => this.closeAttachment(id, 1000, "Renderer detached");
-    // Renewal replaces the stream and forces resubscription. In-flight commands
-    // fail with an uncertain outcome; nothing in this layer replays their bytes.
+    // Renewal forces resubscription; in-flight commands fail with an uncertain outcome and are never replayed
     entry.renewal = setTimeout(
       () => {
         void this.replaceAuthorization(entry);
@@ -402,27 +390,21 @@ export class HostConnectionRegistry {
 
   private async replaceAuthorization(entry: Attachment): Promise<void> {
     if (!entry.client || !this.#attachments.has(entry.id)) return;
-    // Prepare a completely fresh RPC stream while the previous presentation is
-    // still usable. The renderer must negotiate again before consuming it.
     try {
       const ready = await this.prepare(entry.hostId, entry.client);
       const replacement = ready.remoteAttachmentId
         ? this.#attachments.get(ready.remoteAttachmentId)
         : undefined;
-      // Without a replacement the working stream is the only one this host has.
       if (!replacement) return;
       if (!this.#attachments.has(entry.id))
         this.closeAttachment(replacement.id, 1000, "Renderer detached during renewal");
       else replacement.replacementFor = JSON.stringify(entry.client);
       this.closeAttachment(entry.id, 1012, "Renewing remote authorization");
     } catch {
-      /* The reconnect path classifies the failure; no command is replayed. */
-      // An armed fence still owes this attachment its renewal.
       this.renewWhenFenceClears(entry);
     }
   }
 
-  /** A fence outlives the renewal deadline; the owed renewal waits for it to clear. */
   private renewWhenFenceClears(entry: Attachment): void {
     const desired = this.#desired.get(entry.hostId);
     if (!desired || !this.#attachments.has(entry.id)) return;
@@ -504,8 +486,7 @@ export class HostConnectionRegistry {
           desired.state =
             code === 4503 || code === 4403 || code === 1008
               ? "revoked"
-              : // 1005: a close frame arrived without a status, so the far side chose to leave.
-                code === 1000 || code === 1001 || code === 1005
+              : code === 1000 || code === 1001 || code === 1005
                 ? "idle"
                 : "reconnecting";
         }
@@ -518,9 +499,7 @@ export class HostConnectionRegistry {
     for (const listener of this.#listeners) {
       try {
         listener();
-      } catch {
-        /* bookkeeping survives observers */
-      }
+      } catch {}
     }
   }
 }

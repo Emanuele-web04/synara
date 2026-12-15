@@ -278,7 +278,6 @@ describe("threadHandoff", () => {
     });
     expect(scoped.map((imported) => imported.text)).toEqual(["first ask", "first answer"]);
 
-    // No cutoff (and an unknown cutoff) keeps the whole importable transcript.
     expect(buildThreadHandoffImportedMessages(thread)).toHaveLength(4);
     expect(
       buildThreadHandoffImportedMessages(thread, {

@@ -1,4 +1,3 @@
-// SYNARA_PERF=1 SYNARA_PERF_OUT=/tmp/file-diff.json bun run --cwd apps/web test perf/fileDiff.perf.test.ts
 import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import type { FileDiffMetadata } from "@pierre/diffs/react";
@@ -19,7 +18,6 @@ it.skipIf(process.env.SYNARA_PERF !== "1")(
             hunks: [],
           }) as unknown as FileDiffMetadata,
       );
-      // Fixed Fisher-Yates permutation; both variants sort identical unsorted input.
       let seed = 47;
       for (let index = files.length - 1; index > 0; index -= 1) {
         seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;

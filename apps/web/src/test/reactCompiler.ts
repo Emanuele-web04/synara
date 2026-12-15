@@ -8,7 +8,6 @@ export interface CompilerEvent {
   readonly data?: unknown;
 }
 
-/** Compiles `source` as the module at `filePath` and returns the compiler's events. */
 export function compileReactSource(filePath: string, source: string): CompilerEvent[] {
   const events: CompilerEvent[] = [];
   transformSync(source, {

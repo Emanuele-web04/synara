@@ -134,6 +134,7 @@ import {
 import { nonNegativeFiniteNumber, nonNegativeInteger, positiveInteger } from "../tokenUsage.ts";
 import type { NormalizedOpenCodeEvent } from "../openCodeV2Messages.ts";
 import { isOpenCodeV2Client, openCodeV2ExecutionOutcome } from "../openCodeV2Client.ts";
+import { requireIdleForkSource } from "../forkSource.ts";
 
 export { flattenOpenCodeCliModels, flattenOpenCodeModels, resolvePreferredOpenCodeModelProviders };
 
@@ -161,9 +162,7 @@ export function resolveOpenCodePermissionPolicyReply(input: {
   ) {
     return "once";
   }
-  // Gateway tools are server-authorized by the session token; a session opted
-  // into `autoApproveSynaraTools` (e.g. a group coordinator) must not stall on
-  // an interactive prompt for them. Everything else keeps the ordinary path.
+  // Gateway tools are server-authorized by the session token, so an `autoApproveSynaraTools` session must not stall on a prompt for them.
   if (
     input.autoApproveSynaraTools === true &&
     input.gatewaySessionActive === true &&
@@ -232,8 +231,6 @@ interface OpenCodeNativeAbortTarget {
 }
 
 interface OpenCodeNativeAbortState {
-  // Native sessions a shared or external server has not confirmed aborted.
-  // A later stop or restart retries them instead of replaying the old failure.
   pending: ReadonlyArray<OpenCodeNativeAbortTarget>;
   readonly retryLock: Semaphore.Semaphore;
   readonly timeoutMs: number;
@@ -259,19 +256,12 @@ interface OpenCodeSessionContext extends OpenCodeMessageState<Part> {
   readonly pendingPermissions: Map<string, PermissionRequest>;
   readonly replyingPermissions: Map<string, "once" | "always" | "reject">;
   readonly settlingPermissions: Map<string, Deferred.Deferred<boolean>>;
-  /** Permission request ids resolved by Synara policy and never surfaced to the UI. */
   readonly policyResolvedPermissionIds: Set<string>;
-  /** Human replies settled from permission.list while their permission.replied echo is pending. */
   readonly locallyResolvedPermissionIds: Set<string>;
   readonly pendingQuestions: Map<string, QuestionRequest>;
-  // An early child request can be shown on the root before child registration.
-  // Its resolution must follow the context that originally projected it.
   readonly pendingPermissionOwners: Map<string, OpenCodeSessionContext>;
   readonly pendingQuestionOwners: Map<string, OpenCodeSessionContext>;
   readonly relatedSessionIds: Set<string>;
-  // Background subagent tasks launched via OpenCode's task tool (or the retired
-  // delegate plugin). Unlike relatedSessionIds these outlive the owning turn so
-  // child-session lifecycle events keep routing after the parent turn settles.
   readonly backgroundTasks: Map<
     string,
     {
@@ -279,9 +269,6 @@ interface OpenCodeSessionContext extends OpenCodeMessageState<Part> {
       readonly toolUseId: string;
       readonly launchContext: OpenCodeSessionContext;
       readonly launchTurnId: TurnId | undefined;
-      // Set only for a task launched by a native subagent: the turn the child
-      // recorded for this work, so a later authoritative failure can correct the
-      // child's outcome.
       readonly childTurnId?: TurnId | undefined;
       readonly shell?: true;
       settled: boolean;
@@ -289,25 +276,12 @@ interface OpenCodeSessionContext extends OpenCodeMessageState<Part> {
     }
   >;
   readonly backgroundTaskIdBySessionId: Map<string, string>;
-  // One child can be named by more than one id (the launcher's job id, the
-  // child's session id, the id in its task tag). The first launch owns the row;
-  // a later id for the same live child aliases to it so either settlement
-  // closes the same task instead of opening a second one.
   readonly backgroundTaskIdAliases: Map<string, string>;
-  // The launching call's tool name and input, kept from
-  // `session.next.tool.called` until its result arrives: the legacy stream's
-  // result event carries neither, and a background subagent row needs both.
   readonly toolInputByCallId: Map<
     string,
     { readonly tool: string; readonly input: Record<string, unknown> }
   >;
-  // Native subagent sessions launched by OpenCode's task tool. The root context
-  // owns the registry (keyed by the child OpenCode session id); each child gets
-  // its own context with `subagentRefs`/`subagentRoot` and per-child turn and
-  // message state, while sharing the root's registries (see ensureSubagentSession).
   readonly subagentSessions: Map<string, OpenCodeSessionContext>;
-  // Set only on a child context: the provider refs ingestion turns into a child
-  // thread, and the root context the child is attached to.
   readonly subagentRefs?: {
     readonly providerThreadId: string;
     readonly providerParentThreadId: string;
@@ -330,9 +304,7 @@ interface OpenCodeSessionContext extends OpenCodeMessageState<Part> {
   activeAgent: string | undefined;
   activeVariant: string | undefined;
   readonly stopped: Ref.Ref<boolean>;
-  /** Local teardown result: event reader, session scope, and gateway lease. */
   readonly stopOutcome: Deferred.Deferred<void>;
-  /** Shared with child contexts so a later stop retries the whole tree. */
   readonly nativeAbort: OpenCodeNativeAbortState;
   readonly eventsAbortController: AbortController;
   readonly eventsReady: Deferred.Deferred<void>;
@@ -393,8 +365,7 @@ const installOpenCodeGatewayMcp = Effect.fn("installOpenCodeGatewayMcp")(functio
   ).pipe(Effect.timeout("10 seconds"));
   const status = result.data?.[SYNARA_MCP_SERVER_NAME];
   if (status?.status === "connected") {
-    // Connectors are optional: one that fails to start must not block the session.
-    // Installed together, so slow vendors cost one timeout rather than one each.
+    // Connectors are optional: one that fails to start must not block the session; they install together so slow vendors cost one timeout.
     yield* Effect.forEach(
       buildOpenCodeConnectorMcpServers(input.connection),
       (connector) =>
@@ -414,7 +385,6 @@ const installOpenCodeGatewayMcp = Effect.fn("installOpenCodeGatewayMcp")(functio
                   detail: `status: ${connectorStatus ?? "missing"}`,
                 });
           }),
-          // Log the summarized detail only: the raw cause can echo request headers.
           Effect.catch((error) =>
             Effect.logWarning("OpenCode connector MCP install failed", {
               connector: connector.name,
@@ -574,9 +544,7 @@ function mapPermissionToRequestType(
     case "edit":
       return "file_change_approval";
     default:
-      // Every other permission (MCP servers, provider-specific tools) is still an
-      // approval the user must answer. "unknown" has no request kind, so the card
-      // never renders and the turn hangs — classify it as a generic tool approval.
+      // "unknown" has no request kind, so the card never renders and the turn hangs; classify other permissions as generic tool approvals.
       return "tool_approval";
   }
 }
@@ -723,7 +691,6 @@ function resolveTextStreamKind(part: Part | undefined): "assistant_text" | "reas
 }
 
 function shouldProjectOpenCodeTextPart(part: Part): boolean {
-  // Synthetic/ignored text parts carry local UI progress rather than assistant output.
   return part.type !== "text" || (!part.synthetic && !part.ignored);
 }
 
@@ -804,7 +771,6 @@ function applyPendingTextDeltaToPart(context: OpenCodeSessionContext, part: Part
 
   const pendingDelta = context.pendingTextDeltasByPartId.get(part.id);
   if (!pendingDelta || pendingDelta.text.length === 0) {
-    // Before the role arrives, there is no emitted text to guard against stale snapshots.
     const previous = context.partById.get(part.id);
     if (!previous || previous === part || messageRoleForPart(context, part) !== undefined) {
       return part;
@@ -813,10 +779,6 @@ function applyPendingTextDeltaToPart(context: OpenCodeSessionContext, part: Part
     return text === part.text ? part : { ...part, text };
   }
 
-  // Preserve the baseline of a known snapshot while role metadata is delayed.
-  // A later cumulative snapshot can already contain the buffered delta; compare
-  // it with baseline + delta instead of appending that delta a second time.
-  // Comparing the whole accumulated value also preserves intentional repeats.
   let nextText = part.text;
   if (pendingDelta.baseText !== undefined) {
     nextText = resolveLatestAssistantText(pendingDelta.baseText + pendingDelta.text, part.text);
@@ -945,8 +907,6 @@ const clearActiveTurnState = Effect.fn("clearOpenCodeActiveTurnState")(function*
   if (context.activeTurnId) {
     forgetOpenCodePart(context, openCodeNextTextItemId(context.activeTurnId));
   }
-  // Child tool parts are only observed while the parent owns the related
-  // session. Release them before later child-removal events stop being routed.
   for (const [partId, part] of context.partById) {
     if (context.relatedSessionIds.has(part.sessionID)) {
       forgetOpenCodePart(context, partId);
@@ -968,11 +928,7 @@ const clearActiveTurnState = Effect.fn("clearOpenCodeActiveTurnState")(function*
   context.activeVariant = undefined;
   context.latestTurnCostUsd = undefined;
   context.relatedSessionIds.clear();
-  // Deliberately NOT cleared here: a permission resolved by policy or permission.list at the
-  // tail of a turn can have its permission.replied echo arrive after turn teardown. Dropping
-  // the id first would misclassify that echo as a real resolution (an orphaned "Approval
-  // resolved" in the UI). Ids are unique per request so stale entries are inert; the sets are
-  // freed with the session context when the session is removed.
+  // Deliberately not cleared: a permission.replied echo can arrive after teardown, and a dropped id would misclassify it as a real resolution.
 });
 
 function markOpenCodeTurnProviderActivity(
@@ -1039,6 +995,12 @@ function isOpenCodeTerminalStepFinish(value: unknown): boolean {
 function isOpenCodeToolCallFinish(value: unknown): boolean {
   const finish = trimNonEmptyString(value)?.toLowerCase().replace(/_/gu, "-");
   return finish === "tool-call" || finish === "tool-calls" || finish === "function-call";
+}
+
+function isOpenCodeAssistantEntry<Entry extends { readonly info: { readonly role: string } }>(
+  entry: Entry,
+): entry is Entry & { readonly info: Extract<Entry["info"], { readonly role: "assistant" }> } {
+  return entry.info.role === "assistant";
 }
 
 function isOpenCodeCompletedAssistantMessage(entry: OpenCodeMessageSnapshot): boolean {
@@ -1267,9 +1229,6 @@ function rememberOpenCodeBackgroundTaskAlias(
   context.backgroundTaskIdAliases.set(aliasTaskId, owningTaskId);
 }
 
-// The legacy stream's result events omit the launching input, so the call's
-// input is kept from `session.next.tool.called` until its result arrives. The
-// cache is bounded: only a launch's own brief is ever read from it.
 const OPENCODE_TOOL_INPUT_CACHE_LIMIT = 32;
 
 function rememberOpenCodeToolInput(
@@ -1301,10 +1260,6 @@ interface OpenCodeSubagentSpawn {
   readonly background: boolean;
 }
 
-// A tool part that launched a native subagent session through OpenCode's task
-// tool. It reads the child session id the same way rememberRelatedOpenCodeSession
-// does, but also keeps the launch identity so Synara can create and title the
-// child thread instead of flattening the work onto the parent.
 function openCodeSubagentSpawnFromPart(
   part: Extract<Part, { type: "tool" }>,
 ): OpenCodeSubagentSpawn | null {
@@ -1373,11 +1328,7 @@ function isOpenCodeBackgroundSessionLifecycleEvent(event: OpenCodeSubscribedEven
 
 type OpenCodeSubagentTurnSignal = "none" | "execution" | "prompt";
 
-// A settled child can still receive transcript and permission updates. Wait
-// for an execution signal before assigning another turn to the child. A busy
-// status or an execution-started event can be a late continuation of work the
-// user already stopped, so only an explicit new prompt may clear the stop
-// fence; everything else must honor it.
+// A busy status or execution-started event can be a late continuation of stopped work, so only an explicit new prompt clears the stop fence.
 function subagentTurnSignal(event: OpenCodeSubscribedEvent): OpenCodeSubagentTurnSignal {
   if (event.type === "session.next.prompted" || event.type === "synara.opencode.prompt.enqueued") {
     return "prompt";
@@ -1401,8 +1352,6 @@ function shouldHandleSubscribedEvent(
   if (sessionId !== undefined) {
     return (
       sessionId === context.openCodeSessionId ||
-      // A native subagent session is routed like the root's own session: every
-      // event type is admitted, then handleSubscribedEvent resolves the child context.
       context.subagentSessions.has(sessionId) ||
       (context.relatedSessionIds.has(sessionId) &&
         shouldHandleRelatedOpenCodeSessionEvent(event)) ||
@@ -1575,7 +1524,6 @@ const releaseOpenCodeSessionResources = Effect.fn("releaseOpenCodeSessionResourc
   context: OpenCodeSessionContext,
   beforeRelease?: Effect.Effect<void>,
 ) {
-  // Abort the network reader before closing the scope whose fibers await it.
   context.eventsAbortController.abort();
   yield* Effect.gen(function* () {
     if (beforeRelease !== undefined) {
@@ -1606,19 +1554,14 @@ const retireOpenCodeContext = (
   Effect.uninterruptibleMask((restore) =>
     Effect.gen(function* () {
       if (yield* Ref.getAndSet(context.stopped, true)) {
-        // The stopped flag blocks sends as soon as teardown starts. Only the
-        // teardown result authorizes another caller to report a stop.
         if (options?.waitForCurrentRelease !== false) {
           yield* restore(Deferred.await(context.stopOutcome));
         }
         return false;
       }
       yield* restore(whileRetiring).pipe(
-        // Cancellation of the provider request must still close the local scope.
         Effect.onExit(() =>
           releaseOpenCodeSessionResources(context, beforeRelease).pipe(
-            // Native abort failures stay out of this one-shot result: they are
-            // retried through `nativeAbort`, while a failed release cannot be.
             Effect.onExit((releaseExit) =>
               Deferred.done(context.stopOutcome, releaseExit).pipe(Effect.asVoid),
             ),
@@ -1636,8 +1579,7 @@ const failOnAnyOpenCodeExitFailure = <E>(
   return failures.length > 0 ? Effect.failCause(Cause.fromReasons(failures)) : Effect.void;
 };
 
-// The address key of an external server. One server spelled differently
-// (loopback alias, default port, trailing slash) must still count as reachable.
+// One external server spelled differently (loopback alias, default port, trailing slash) must still count as reachable.
 function openCodeServerAddressKey(rawUrl: string): string {
   const trimmed = rawUrl.trim();
   try {
@@ -1651,8 +1593,6 @@ function openCodeServerAddressKey(rawUrl: string): string {
   }
 }
 
-// Transport errors can name the server address. Keep it out of the detail
-// that Stop, Stop all, and shutdown report.
 function redactOpenCodeServerAddress(detail: string, serverUrl: string): string {
   let redacted = detail;
   try {
@@ -1666,12 +1606,10 @@ function redactOpenCodeServerAddress(detail: string, serverUrl: string): string 
   return redacted;
 }
 
-/** A Stop's whole abort phase shares one deadline, so timeouts do not add up. */
 const openCodeNativeAbortDeadline = (state: OpenCodeNativeAbortState) =>
   Clock.currentTimeMillis.pipe(Effect.map((now) => now + state.timeoutMs));
 
-// A provider that accepts the request and never answers must not hang Stop,
-// restart, or shutdown. A timed-out abort is unconfirmed, never a success.
+// A provider that accepts the request and never answers must not hang Stop, restart or shutdown; a timed-out abort is unconfirmed.
 const abortOpenCodeNativeSession = (target: OpenCodeNativeAbortTarget, deadlineMs: number) =>
   Effect.gen(function* () {
     const remainingMs = Math.max(0, deadlineMs - (yield* Clock.currentTimeMillis));
@@ -1716,14 +1654,9 @@ function isOpenCodeNativeAbortError(cause: unknown): cause is OpenCodeRuntimeErr
 const openCodeNativeAbortServerState = (target: OpenCodeNativeAbortTarget) =>
   target.server.poolEntryState ?? Effect.succeed<OpenCodePoolEntryState>("serving");
 
-// The native session runs inside the server root. A root proven exited ended
-// it, even when reparented descendants may have escaped the tree snapshot.
 const isOpenCodeNativeWorkEndedBy = (state: OpenCodePoolEntryState) =>
   state === "stopped" || state === "root-stopped";
 
-// A fresh start may leave an unconfirmed native session behind only when it
-// cannot reach the server that owns it: an external server at another address,
-// or a managed pool entry that was retired. Serving pool entries can be reused.
 const isOpenCodeNativeAbortTargetUnreachableFrom = (
   target: OpenCodeNativeAbortTarget,
   nextExternalServerUrl: string | undefined,
@@ -1744,10 +1677,7 @@ const forgetOpenCodeNativeAbortTarget = (
     state.pending = state.pending.filter((pending) => pending !== target);
   });
 
-// A shared or external process can keep running native work after its client
-// connection closes, so only the provider's acknowledgement, or the pool's
-// proof that the server root exited, retires a target. Every other target
-// stays pending for the next stop or restart.
+// A shared or external process can keep running native work after its client closes; only the provider ack or root-exit proof retires it.
 const requireOpenCodeNativeAbortAcknowledgement = (
   state: OpenCodeNativeAbortState,
   targets: ReadonlyArray<OpenCodeNativeAbortTarget>,
@@ -1777,11 +1707,6 @@ const retryPendingOpenCodeNativeAborts = (state: OpenCodeNativeAbortState, deadl
     }),
   );
 
-/**
- * Retires a context and its native sessions. Resolves `true` only when this
- * call confirmed a native abort that an earlier stop could not. Every abort
- * request ends by `deadline` (default: now plus the configured abort timeout).
- */
 const stopOpenCodeContext = Effect.fn("stopOpenCodeContext")(function* (
   context: OpenCodeSessionContext,
   beforeRelease?: Effect.Effect<void>,
@@ -1790,7 +1715,6 @@ const stopOpenCodeContext = Effect.fn("stopOpenCodeContext")(function* (
   const deadlineMs = deadline ?? (yield* openCodeNativeAbortDeadline(context.nativeAbort));
   const children: ReadonlyArray<OpenCodeNativeAbortTarget> = [...context.subagentSessions.values()];
   if (context.ownsServerProcess) {
-    // Closing the private process scope stops its native work; abort is best effort.
     const abort = (target: OpenCodeNativeAbortTarget) =>
       abortOpenCodeNativeSession(target, deadlineMs).pipe(Effect.ignore({ log: true }));
     yield* retireOpenCodeContext(
@@ -1813,8 +1737,7 @@ const stopOpenCodeContext = Effect.fn("stopOpenCodeContext")(function* (
         retiredByThisCall = true;
         const targets = [...children, context];
         state.pending = targets;
-        // Every abort is sent at once inside the one deadline, so a child abort
-        // that hangs until the deadline cannot leave the root abort no time.
+        // Every abort is sent at once inside the one deadline so a hung child abort cannot leave the root abort no time.
         return requireOpenCodeNativeAbortAcknowledgement(state, targets, deadlineMs);
       }),
       beforeRelease,
@@ -1823,9 +1746,6 @@ const stopOpenCodeContext = Effect.fn("stopOpenCodeContext")(function* (
   if (Exit.isFailure(retired) && Cause.hasInterrupts(retired.cause)) {
     return yield* Effect.failCause(retired.cause);
   }
-  // The first stop reports its own abort failures. A later stop or restart
-  // retries them so one rejected abort cannot retain the thread forever. A
-  // failed local teardown is still reported, since nothing here can retry it.
   const retried = retiredByThisCall
     ? Exit.succeed(false)
     : yield* Effect.exit(retryPendingOpenCodeNativeAborts(state, deadlineMs));
@@ -1887,7 +1807,6 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
       );
       const sessions = new Map<ThreadId, OpenCodeSessionContext>();
 
-      // The child turns belong to separate threads and need their own terminal events.
       const settleActiveSubagentTurns = (
         children: Iterable<OpenCodeSessionContext>,
         outcome: {
@@ -1917,16 +1836,11 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
             raw: { source: "synara.opencode.stop", reason: "Session stopped." },
             interrupted: true,
           });
-          // A child that still owns a pending approval or question loses its
-          // transport with the root. Its turn.completed cannot settle a child
-          // interaction that lives on the child's own thread, so retire those
-          // children explicitly, as the unexpected-exit path does.
+          // A child with a pending approval or question loses its transport with the root, and the root turn.completed cannot settle it.
           yield* retireInteractionOwningChildren(context, "Session stopped.");
           return yield* stopOpenCodeContext(context, beforeRelease, deadlineMs);
         });
 
-      // Native sessions a fresh start left behind on a server it could not
-      // reach. They stay reported, and Stop all retries them.
       const unconfirmedNativeAborts = new Set<OpenCodeNativeAbortState>();
 
       const emitGracefulSessionStop = (context: OpenCodeSessionContext) =>
@@ -1941,8 +1855,6 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
         });
 
       const stopAllOpenCodeSessions = Effect.fn("stopAllOpenCodeSessions")(function* () {
-        // Every abort request in this pass, live or left behind, shares one
-        // deadline, so shutdown waits about one abort timeout at most.
         const deadlineMs = (yield* Clock.currentTimeMillis) + nativeAbortTimeoutMs;
         const stopLive = Effect.forEach(
           [...sessions.values()],
@@ -1957,8 +1869,6 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                   const { threadId } = context.session;
                   if (sessions.get(threadId) !== context) return;
                   sessions.delete(threadId);
-                  // Match stopSession: the failed stop that retained this
-                  // context reported no exit.
                   if (confirmedRetainedAbort) yield* emitGracefulSessionStop(context);
                 }),
               ),
@@ -1991,9 +1901,6 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
         ),
       );
 
-      // Emits a child-scoped session exit for every child the retired transport
-      // can no longer answer, so its pending interaction is settled on the
-      // child's own thread before the registry is released.
       const retireInteractionOwningChildren = (context: OpenCodeSessionContext, reason: string) => {
         const owningChildren = new Set<OpenCodeSessionContext>();
         for (const request of [
@@ -2008,8 +1915,6 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
           if (child !== undefined) owningChildren.add(child);
         }
         return Effect.gen(function* () {
-          // Ingestion skips child-scoped turn-interaction cleanup, so a child's
-          // own pending rows are settled through its exit and then released.
           yield* Effect.forEach(
             owningChildren,
             (child) =>
@@ -2037,8 +1942,6 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
       const emit = (context: OpenCodeSessionContext, event: ProviderRuntimeEvent) =>
         Queue.offer(runtimeEvents, {
           ...event,
-          // A child context routes its events to the child thread by stamping the
-          // provider refs ingestion keys on; the threadId stays the root thread.
           ...(context.subagentRefs
             ? {
                 providerRefs: {
@@ -2089,8 +1992,6 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
         ) {
           return false;
         }
-        // Child idle can precede task.ts checking its final tool result. Keep
-        // a later authoritative failure visible instead of freezing success.
         task.settled = true;
         task.settlementStatus = input.status;
         yield* emit(task.launchContext, {
@@ -2106,8 +2007,6 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
             ...(input.summary !== undefined ? { summary: input.summary } : {}),
           },
         });
-        // A late failure belongs to the child turn that launched the task, even
-        // if the same child session has since started another turn.
         const childContext = task.launchContext;
         if (input.status === "failed" && childContext.subagentRefs !== undefined) {
           const childTurnId = task.childTurnId;
@@ -2119,7 +2018,6 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
               errorMessage,
             });
           } else if (childTurnId !== undefined) {
-            // Correct the settled turn and explain why its outcome changed.
             yield* emit(childContext, {
               ...buildEventBase({
                 threadId: childContext.session.threadId,
@@ -2149,9 +2047,7 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
         return true;
       });
 
-      // A launch is announced once per call. OpenCode re-publishes the same task
-      // part while the child runs and again when it is moved to the background,
-      // so only a settled task with a new launching call starts another row.
+      // OpenCode re-publishes the same task part while the child runs and on moving to background; only a settled task with a new call starts a row.
       const registerOpenCodeBackgroundTask = Effect.fn("registerOpenCodeBackgroundTask")(function* (
         context: OpenCodeSessionContext,
         input: {
@@ -2168,10 +2064,7 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
         ) {
           return false;
         }
-        // A second id for the same live child is the same task, not a new one.
-        // The lookup is only by a session id some launch established from
-        // metadata — never by an id this launch alone claims — so an unverified
-        // id cannot absorb a different child's row.
+        // Look up only by a session id a launch established from metadata, never one this launch alone claims, so another child's row is not absorbed.
         const owningTaskId =
           input.start.childSessionId !== null
             ? context.backgroundTaskIdBySessionId.get(input.start.childSessionId)
@@ -2179,23 +2072,17 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
         const owner =
           owningTaskId === undefined ? undefined : context.backgroundTasks.get(owningTaskId);
         if (owningTaskId !== undefined && owner !== undefined && !owner.settled) {
-          // A late announcement must preserve the identity of an existing task.
           if (previous === undefined) {
             rememberOpenCodeBackgroundTaskAlias(context, input.start.taskId, owningTaskId);
           }
           return false;
         }
-        // A resumed child can report its former alias as the new launch's id.
-        // Settle that id against the new launch instead of the earlier job.
         context.backgroundTaskIdAliases.delete(input.start.taskId);
         context.backgroundTasks.set(input.start.taskId, {
           childSessionId: input.start.childSessionId,
           toolUseId: input.toolUseId,
           launchContext: context,
           launchTurnId: input.turnId,
-          // A background task the launching child starts is that child's own
-          // work, and a later failure must correct the child's recorded turn
-          // rather than only the task row.
           ...(context.subagentRefs !== undefined ? { childTurnId: input.turnId } : {}),
           settled: false,
         });
@@ -2216,8 +2103,6 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
             ...(input.start.description !== undefined
               ? { description: input.start.description }
               : {}),
-            // A native task tool always launches its own child session; only
-            // the retired delegate plugin reports a task without one.
             taskType: input.start.childSessionId !== null ? "local_agent" : "subagent",
             ...(input.start.subagentType !== undefined
               ? { subagentType: input.start.subagentType }
@@ -2376,10 +2261,7 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
           context,
           Effect.gen(function* () {
             const turnId = context.activeTurnId;
-            // A dead server cannot report its children again. Retire every live
-            // background task now so no row is left "running" forever after the
-            // transport that owned it is gone; clients must not be able to reopen
-            // it by replaying the thread.
+            // A dead server cannot report its children again; retire live background tasks so no row stays "running" and a replay cannot reopen it.
             yield* settleAllOpenCodeBackgroundTasks(context, {
               status: "failed",
               raw: { source: "synara.opencode.server-exit", reason: message },
@@ -2389,8 +2271,6 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                 (request) => request.sessionID,
               ),
             );
-            // Leave already-settled children in their final state unless they still
-            // own an interaction that the retired transport can no longer answer.
             const lostChildren = [...context.subagentSessions.values()].filter(
               (child) =>
                 child.activeTurnId !== undefined ||
@@ -2427,14 +2307,12 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                 exitKind: "error",
               },
             }).pipe(Effect.ignore);
-            // Bounded: local teardown runs only after this returns.
             yield* abortOpenCodeNativeSession(
               context,
               yield* openCodeNativeAbortDeadline(context.nativeAbort),
             ).pipe(Effect.ignore({ log: true }));
           }),
           settleAllOpenCodeBackgroundTasks(context, { status: "stopped" }),
-          // This watcher belongs to the scope the explicit stop may be closing.
           { waitForCurrentRelease: false },
         );
         if (retired && sessions.get(context.session.threadId) === context) {
@@ -2703,9 +2581,6 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
         if (!context.activeTurnToolCallIdleWatchdogStarted) {
           context.activeTurnToolCallIdleWatchdogStarted = true;
           yield* Effect.gen(function* () {
-            // A normal final response only needs a short event-stream quiet
-            // window. Early idle with no completed part keeps the longer grace
-            // period used for delayed provider recovery.
             const needsRecoveryGrace =
               idleBeforeAssistantActivity || idleAfterToolCalls || idleBeforeFinalAssistantParts;
             const initialQuietMs = needsRecoveryGrace
@@ -2715,12 +2590,8 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
               return;
             }
 
-            // Some OpenCode versions emit idle before the final assistant event
-            // and never emit idle again. A completed assistant message is enough
-            // to settle that deferred idle instead of leaving the turn running.
+            // Some OpenCode versions emit idle before the final assistant event and never again; a completed assistant message settles that deferred idle.
             if (context.activeTurnSawFinalAssistant) {
-              // Re-read the id after the grace period: the final metadata may have
-              // arrived after the idle event that scheduled this watchdog.
               const deferredFinalAssistantMessageId = context.activeTurnFinalAssistantMessageId;
               if (
                 deferredFinalAssistantMessageId !== undefined &&
@@ -2739,9 +2610,6 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                 deferredFinalAssistantMessageId !== undefined &&
                 isOpenCodeAssistantMessageTextSettled(context, deferredFinalAssistantMessageId)
               ) {
-                // The event stream can be ahead of session.messages. Completion
-                // activity has now stayed quiet for a full grace window, so all
-                // locally delivered parts belong to this final response.
                 yield* completeOpenCodeTurn(context, {
                   turnId,
                   raw: {
@@ -2753,9 +2621,6 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                 return;
               }
 
-              // A final message snapshot may be visible before its parts. Keep
-              // one additional bounded window for the SSE part or a fresher
-              // snapshot instead of failing a response that is still arriving.
               if (
                 !(yield* waitForOpenCodeTurnCompletionQuiet(
                   context,
@@ -2918,20 +2783,18 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
           if (context.activeTurnId !== input.turnId) {
             return false;
           }
-          const assistantEntry = (messagesResponse?.data ?? []).find((entry) => {
-            if (entry.info.id !== input.messageId || entry.info.role !== "assistant") {
-              return false;
-            }
-            // The generated SDK response keeps `info` typed as the broad Message union
-            // even after its role discriminator is checked.
-            return isOpenCodeCompletedAssistantMessage(entry as unknown as OpenCodeMessageSnapshot);
-          });
-          if (!assistantEntry || assistantEntry.info.role !== "assistant") {
+          const assistantEntry = (messagesResponse?.data ?? [])
+            .filter(isOpenCodeAssistantEntry)
+            .find(
+              (entry) =>
+                entry.info.id === input.messageId && isOpenCodeCompletedAssistantMessage(entry),
+            );
+          if (!assistantEntry) {
             return false;
           }
           return yield* recoverOpenCodeTurnFromAssistantMessage(context, {
             turnId: input.turnId,
-            assistantEntry: assistantEntry as unknown as OpenCodeMessageSnapshot,
+            assistantEntry,
             raw: input.raw,
           });
         },
@@ -3060,7 +2923,6 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
 
           return yield* Effect.uninterruptibleMask((restore) =>
             Effect.gen(function* () {
-              // Child registration can change native event routing after an approval is shown.
               const owner = context.pendingPermissionOwners.get(input.requestId) ?? context;
               const emitted = yield* restore(
                 emit(owner, {
@@ -3126,9 +2988,6 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
         });
       });
 
-      // Registers (or returns) the child context for a native subagent session.
-      // The child shares the root's provider connection and shared registries but
-      // owns its turn, message and related-session state.
       const ensureSubagentSession = (
         rootContext: OpenCodeSessionContext,
         childSessionId: string,
@@ -3168,18 +3027,13 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
           activeInteractionMode: undefined,
           activeAgent: undefined,
           activeVariant: undefined,
-          // A child can produce its reply before the parent's task metadata
-          // registers it here, and ingestion drops events for unknown sessions.
-          // Load its history from the provider before its first terminal
-          // completes the turn, or the child keeps only its brief.
+          // A child can reply before the parent's task metadata registers it and ingestion drops unknown sessions; load its history first.
           nativeTranscriptNeedsReconciliation: true,
         };
         rootContext.subagentSessions.set(childSessionId, childContext);
         return childContext;
       };
 
-      // Opens the child's synthetic turn on its first activity so ingestion tracks
-      // the child thread's status like any other provider turn.
       const ensureSubagentTurn = Effect.fn("ensureSubagentTurn")(function* (
         context: OpenCodeSessionContext,
       ) {
@@ -3192,13 +3046,9 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
           type: "turn.started",
           payload: { model: context.session.model },
         });
-        // Native child turns also need snapshot recovery after they resume.
         yield* startTurnSnapshotWatchdog(context, turnId, new Set(context.messageRoleById.keys()));
       });
 
-      // A native child whose continuation the user stopped must stay stopped
-      // until an explicit new prompt. A late execution signal is aborted at the
-      // provider instead of being converted into a fresh child turn.
       const abortStoppedNativeContinuation = Effect.fn("abortStoppedNativeContinuation")(function* (
         context: OpenCodeSessionContext,
         raw: unknown,
@@ -3225,8 +3075,6 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
       ) {
         if (event.type === "synara.opencode.shell.ended") {
           const { shellId, status, summary } = event.properties;
-          // The server emits shell events for every session. Accept only shells
-          // this adapter registered from one of its own tool results.
           if (rootContext.backgroundTasks.get(shellId)?.shell === true) {
             yield* settleOpenCodeBackgroundTask(rootContext, {
               taskId: shellId,
@@ -3258,16 +3106,10 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
           }
         }
 
-        // A native subagent session has its own context; route its events through
-        // that context so its transcript, turn and provider refs stay separate
-        // from the launching thread.
         const context =
           eventSessionId !== undefined
             ? (rootContext.subagentSessions.get(eventSessionId) ?? rootContext)
             : rootContext;
-        // A child turn starts from that child's own activity. A stop fence the
-        // user set with a targeted interrupt survives every signal except an
-        // explicit new prompt, so a late continuation cannot reopen it.
         if (context.subagentRefs !== undefined) {
           const signal = subagentTurnSignal(event);
           if (signal === "execution" && !context.allowNativeContinuation) {
@@ -3290,8 +3132,6 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
             : undefined;
         if (turnId) {
           context.activeTurnEventSerial += 1;
-          // User-message echoes should not disable prompt recovery; track provider-side
-          // activity separately for the "accepted but nothing started" watchdog.
           if (isOpenCodeTurnProviderActivityEvent(context, event)) {
             markOpenCodeHarnessPolicyDelivered(context, turnId);
             markOpenCodeTurnProviderActivity(context, turnId);
@@ -3309,14 +3149,12 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
           },
         });
 
-        // Logging can yield while the live stream completes or replaces this turn.
         if (snapshotTurnId !== undefined && context.activeTurnId !== snapshotTurnId) return;
 
         switch (event.type) {
           case "synara.opencode.execution.started": {
             if (backgroundTaskId !== undefined || turnId) break;
             if (!context.allowNativeContinuation) {
-              // A late background report after Stop must not restart work.
               yield* runOpenCodeSdk("session.abort", (signal) =>
                 context.client.session.abort({ sessionID: context.openCodeSessionId }, { signal }),
               ).pipe(Effect.ignore({ log: true }));
@@ -3372,8 +3210,6 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                     `${adapterConfig.displayName} terminal transcript reconciliation failed`,
                     Cause.squash(snapshotsExit.cause),
                   );
-                  // The root watchdog can retry the read. A child keeps the flag
-                  // too: its own watchdog retries before the turn settles.
                   if (context.subagentRefs === undefined) break;
                 } else {
                   if (context.activeTurnId !== turnId) break;
@@ -3382,8 +3218,7 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                 if (context.activeTurnId !== turnId) break;
                 context.nativeTranscriptNeedsReconciliation = false;
               }
-              // V2 has an authoritative execution terminal. Step/text completion
-              // can precede tools, retries, and later steps and must not settle it.
+              // V2 has an authoritative execution terminal; step or text completion can precede tools, retries and later steps and must not settle it.
               yield* completeOpenCodeTurn(context, {
                 turnId,
                 raw: event,
@@ -3549,9 +3384,7 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
             context.partSnapshotKeyById.set(part.id, openCodeSnapshotKey(part));
             const messageRole = messageRoleForPart(context, part);
 
-            // OpenCode injects background-task settlement into the parent
-            // session as a synthetic user text part. Read it before the
-            // synthetic-text filter drops it from the transcript.
+            // OpenCode injects background-task settlement into the parent as a synthetic user text part; read it before the synthetic filter drops it.
             if (part.type === "text" && part.synthetic === true && messageRole !== "assistant") {
               const settlement = detectOpenCodeBackgroundTaskSettlement(part.text);
               if (settlement !== null) {
@@ -3570,9 +3403,6 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                 context.activeTurnId === turnId &&
                 context.activeTurnFinalAssistantMessageId === part.messageID
               ) {
-                // Any final-message part restarts the deferred-idle quiet window.
-                // OpenCode may publish several completed text parts for one
-                // assistant message, especially around tool calls.
                 markOpenCodeTurnCompletionActivity(context, turnId);
               }
               yield* emitAssistantTextDelta(context, part, turnId, event);
@@ -3663,11 +3493,7 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
               };
               yield* emit(context, runtimeEvent);
               if (isSubagentChild && !context.subagentSessions.has(subagentSpawn.childSessionId)) {
-                // Ingestion needs the launch item before the first child event
-                // to record the launching thread and turn.
                 const childContext = ensureSubagentSession(context, subagentSpawn.childSessionId);
-                // An explicit launch clears any stop fence left by an earlier
-                // targeted interrupt of the same child.
                 childContext.allowNativeContinuation = true;
                 yield* ensureSubagentTurn(childContext);
                 if (subagentSpawn.prompt !== undefined) {
@@ -3714,9 +3540,7 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
             ) {
               break;
             }
-            // A permission recovered without an active turn has no trustworthy interaction
-            // mode. Fail closed so a request left by an interrupted Plan turn can never be
-            // reinterpreted as Full Access after a process restart or reconnect.
+            // A permission recovered with no active turn has no trustworthy mode; fail closed so an interrupted Plan turn is never treated as Full Access.
             const policyReply = resolveOpenCodePermissionPolicyReply({
               runtimeMode: context.session.runtimeMode,
               interactionMode: context.activeInteractionMode,
@@ -3746,8 +3570,7 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                 `${adapterConfig.displayName} permission policy reply failed`,
                 Cause.squash(replyExit.cause),
               );
-              // A Full-access or Plan turn must never degrade into a human approval. Abort the
-              // provider turn and surface an actionable failure instead.
+              // A Full-access or Plan turn must never degrade into a human approval; abort the provider turn and surface a failure.
               yield* runOpenCodeSdk("session.abort", () =>
                 context.client.session.abort({ sessionID: context.openCodeSessionId }),
               ).pipe(Effect.ignore({ log: true }));
@@ -3793,11 +3616,9 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
 
           case "permission.replied": {
             if (context.policyResolvedPermissionIds.has(event.properties.requestID)) {
-              // Synara policy resolved this request; nothing was surfaced to the UI.
               break;
             }
             if (context.locallyResolvedPermissionIds.has(event.properties.requestID)) {
-              // permission.list already confirmed this reply and projected the resolution.
               break;
             }
             yield* settlePendingHumanPermission(context, {
@@ -3866,8 +3687,6 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
 
           case "session.status": {
             if (backgroundTaskId !== undefined) {
-              // A background subagent's session going idle means the task is
-              // done; it must never complete the parent turn below.
               if (event.properties.status.type === "idle") {
                 yield* settleOpenCodeBackgroundTask(context, {
                   taskId: backgroundTaskId,
@@ -3900,7 +3719,6 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                 }),
                 type: "runtime.warning",
                 payload: {
-                  // Constant text (the attempt counter lives in detail) lets repeats merge.
                   message: `${adapterConfig.displayName} is retrying the request.`,
                   willRetry: true,
                   detail: event.properties.status,
@@ -3929,9 +3747,6 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                 status: "completed",
                 raw: event,
               });
-              // The same session can be a native subagent thread: its own turn
-              // settles alongside the background-task bookkeeping, never the
-              // parent turn's.
               if (context.subagentRefs !== undefined && turnId) {
                 yield* completeOpenCodeTurn(context, {
                   turnId,
@@ -3954,8 +3769,6 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
             break;
           }
 
-          // Newer OpenCode servers can emit session.next.* events for the active
-          // agent loop. Mirror them into Synara's canonical transcript stream.
           case "session.next.text.delta": {
             if (!turnId || event.properties.delta.length === 0) {
               break;
@@ -4184,14 +3997,11 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
               break;
             }
             const detail = openCodeToolContentText(event.properties.content);
-            // This stream reports a subagent launch as a tool result, never as
-            // a tool part, so the background hand-off has to be read here or
-            // the task stays invisible and the runtime never learns it is busy.
+            // This stream reports a subagent launch as a tool result, never a tool part, so the hand-off must be read here or the task stays invisible.
             const toolCallId = event.properties.callID;
             const toolLaunch = context.toolInputByCallId.get(toolCallId);
             if (event.type === "session.next.tool.success") {
               context.toolInputByCallId.delete(toolCallId);
-              // Without the launching call only the result's own markers count.
               const backgroundTaskStart = detectOpenCodeBackgroundTaskStartFromToolResult({
                 tool: toolLaunch?.tool,
                 input: toolLaunch?.input,
@@ -4380,9 +4190,6 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                 summary: sessionErrorMessage(event.properties.error),
                 raw: event,
               });
-              // The same session can be a native subagent thread: its own turn
-              // must fail alongside the background-task bookkeeping, or the
-              // child thread stays "running" forever.
               if (context.subagentRefs !== undefined && turnId) {
                 yield* completeOpenCodeTurn(context, {
                   turnId,
@@ -4536,7 +4343,6 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
           const knownMessageIds = collectKnownMessageIds(context);
           const snapshotsExit = yield* Effect.exit(rememberCurrentMessageSnapshots(context));
           if (Exit.isSuccess(snapshotsExit)) {
-            // Preserve already observed ids even if OpenCode returns a partial message list.
             for (const messageId of snapshotsExit.value) {
               knownMessageIds.add(messageId);
             }
@@ -4553,8 +4359,6 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
             } as const;
           }
 
-          // Without a pre-turn or remembered baseline, old completed assistant messages
-          // are indistinguishable from this turn's final response.
           yield* writeNativeEventBestEffort(context.session.threadId, {
             observedAt: nowIso(),
             event: {
@@ -4623,14 +4427,7 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
         }
       });
 
-      // Completion backstop: the SSE stream can drop or delay the terminal
-      // `session.idle` event (child-session gating, reconnects, provider-specific
-      // final-message shapes), which leaves a turn stuck in "working" even though
-      // the provider already finished. This independent fiber polls session status
-      // and, once the session looks idle with a fresh final assistant message,
-      // synthesizes the idle event so the turn completes. Messages are only pulled
-      // once the session is no longer busy — fetching a large transcript every
-      // 500ms would be wasteful on big turns.
+      // The SSE stream can drop or delay the terminal `session.idle`, leaving a turn stuck "working"; poll status and pull messages only once idle.
       const startTurnSnapshotWatchdog: (
         context: OpenCodeSessionContext,
         turnId: TurnId,
@@ -4739,8 +4536,6 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
 
         yield* Effect.gen(function* () {
           let reconnectAttempt = 0;
-          // A single dropped stream recovers silently; only back-to-back failures
-          // (no event delivered in between) are worth a transcript row.
           let consecutiveDisconnects = 0;
           let deliveredEvent = false;
           while (!eventsAbortController.signal.aborted && !(yield* Ref.get(context.stopped))) {
@@ -4780,8 +4575,6 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
               return;
             }
 
-            // A new V2 subscription has no mapper state for pre-disconnect messages,
-            // and events may also have been missed while disconnected.
             context.nativeTranscriptNeedsReconciliation = true;
             for (const child of context.subagentSessions.values()) {
               if (child.activeTurnId !== undefined) {
@@ -4805,7 +4598,6 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
             if (consecutiveDisconnects < 2) {
               continue;
             }
-            // The message stays constant so the transcript merges repeats into one row.
             yield* emit(context, {
               ...buildEventBase({ threadId: context.session.threadId }),
               type: "runtime.warning",
@@ -4890,16 +4682,12 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
           const persistedHarnessPolicyDelivery = extractHarnessPolicyDelivery(input.resumeCursor);
           const existing = sessions.get(input.threadId);
           if (existing) {
-            // A fresh start can use a new server after the failed pool entry
-            // detaches. Resuming the prior native session requires proof that
-            // the previous process can no longer own it.
+            // A fresh start can use a new server after the failed pool entry detaches, so resuming the native session needs proof the old process is gone.
             yield* stopOpenCodeContextTree(
               existing,
               settleAllOpenCodeBackgroundTasks(existing, { status: "stopped" }),
             ).pipe(
-              // The server-teardown wrapper funnels every teardown exception into
-              // one operation, so tolerate exactly that failure and re-propagate
-              // every other cause instead of collapsing it into a log line.
+              // The server-teardown wrapper funnels every teardown exception into one operation; tolerate exactly that and re-propagate other causes.
               Effect.catchCause((cause) =>
                 Effect.gen(function* () {
                   const failure = Cause.squash(cause);
@@ -4915,8 +4703,6 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                   ) {
                     return yield* Effect.failCause(cause);
                   }
-                  // An unconfirmed native session blocks a restart only while
-                  // the restart could reach the server that still owns it.
                   const abortUnconfirmed = defects.some(isOpenCodeNativeAbortError);
                   if (abortUnconfirmed) {
                     const unreachable = yield* Effect.forEach(
@@ -4932,7 +4718,6 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                     `${adapterConfig.displayName} could not prove the previous session stopped before restart`,
                     {
                       threadId: input.threadId,
-                      // Abort transport errors can name the server address.
                       cause: isOpenCodeServerTeardownError(failure)
                         ? failure.detail
                         : "The provider did not confirm the native abort.",
@@ -4949,9 +4734,7 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
             }
           }
 
-          // OpenCode's MCP registry is process/directory scoped, not session
-          // scoped. Issue a gateway token only for a managed server isolated to
-          // this exact Synara thread.
+          // OpenCode's MCP registry is process/directory scoped, not session scoped; issue a gateway token only for a managed per-thread server.
           const agentGatewaySessionLease = serverUrl
             ? undefined
             : acquireAgentGatewaySessionLease(
@@ -5038,12 +4821,7 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                       );
                     }
                     const createSessionId = resumedSessionId
-                      ? // A resumed provider may still be executing an interrupted Plan turn.
-                        // Install the read-only ruleset until Synara dispatches a new turn with a
-                        // known interaction mode. This must succeed before the event pump starts:
-                        // otherwise an already-running Full Access session could mutate state
-                        // without ever emitting a permission request for Synara to reject.
-                        runOpenCodeSdk("session.update", () =>
+                      ? runOpenCodeSdk("session.update", () =>
                           client.session.update({
                             sessionID: resumedSessionId,
                             permission: buildOpenCodePermissionRules(input.runtimeMode, "plan"),
@@ -5089,8 +4867,7 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                           ),
                         );
                     const modelContextLimitBySlug = new Map<string, number>();
-                    // Context metadata is optional. A slow discovery endpoint
-                    // must not hold a usable session behind the startup deadline.
+                    // Context metadata is optional; a slow discovery endpoint must not hold a usable session behind the startup deadline.
                     yield* openCodeRuntime.loadOpenCodeInventory(client).pipe(
                       Effect.map(buildOpenCodeModelContextLimitMap),
                       Effect.timeoutOption("10 seconds"),
@@ -5130,8 +4907,6 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                       { diagnosticCause: Cause.combine(startedExit.cause, stopped.cause) },
                     );
                   }
-                  // The server scope can fail before the caller scope acquired
-                  // anything. An empty caller scope is not stop evidence.
                   const startupTeardownError = startedExit.cause.reasons
                     .filter(Cause.isDieReason)
                     .map((reason) => reason.defect)
@@ -5148,8 +4923,6 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                   ) {
                     return yield* toAdapterRequestError(startError);
                   }
-                  // Releasing a shared connection leaves its pool alive. It
-                  // cannot stand in for proof that an owned process stopped.
                   return yield* toAdapterProcessError(input.threadId, startError, {
                     reason:
                       !acquiredSharedServer &&
@@ -5161,8 +4934,6 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                 }
 
                 const started = startedExit.value;
-                // A session id alone is not enough: policy revisions or a changed gateway
-                // capability require a fresh, truthful host-policy delivery.
                 const harnessPolicyDelivered =
                   resumedSessionId === started.openCodeSessionId &&
                   isMatchingHarnessPolicyDelivery(persistedHarnessPolicyDelivery, {
@@ -5332,8 +5103,7 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
       ) {
         const context = ensureAdapterSessionContext(input.threadId);
         if (isOpenCodeV2Client(context.client)) {
-          // V2 admits a prompt asynchronously. Subscribe first so a fast
-          // execution cannot finish before the session-owned reader exists.
+          // V2 admits a prompt asynchronously; subscribe first so a fast execution cannot finish before the session-owned reader exists.
           yield* Deferred.await(context.eventsReady).pipe(
             Effect.timeout("10 seconds"),
             Effect.mapError((cause) =>
@@ -5423,9 +5193,7 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
         context.activeTurnFinalAssistantMessageId = undefined;
         context.activeTurnToolCallIdleWatchdogStarted = false;
         context.activeInteractionMode = interactionMode;
-        // Always pin Synara's interaction mode to OpenCode's primary agent.
-        // Otherwise a user config with default agent=plan (or a stale options.agent=plan
-        // after leaving Synara plan mode) can trap default turns in plan mode.
+        // Always pin Synara's interaction mode to OpenCode's primary agent, or a user default agent=plan can trap default turns in plan mode.
         const modePinnedAgent =
           interactionMode === "plan" ? adapterConfig.planAgent : adapterConfig.defaultAgent;
         context.activeAgent =
@@ -5459,8 +5227,6 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
           },
         });
 
-        // Capture the pre-turn message ids before submitting so the watchdog can
-        // distinguish this turn's final assistant message from prior ones.
         const snapshotWatchdogBaseline = yield* captureTurnSnapshotWatchdogBaseline(context);
         yield* submitOpenCodePromptAsync(context, {
           turnId,
@@ -5476,8 +5242,6 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
             ],
           },
         });
-        // The completion backstop covers dropped/delayed idle events. Keep the
-        // poll cheap (status-first) so large turns are not penalized.
         if (snapshotWatchdogBaseline.canStartWatchdog) {
           yield* startTurnSnapshotWatchdog(context, turnId, snapshotWatchdogBaseline.messageIds);
         }
@@ -5553,8 +5317,6 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
             return;
           }
           const activeTurnId = turnId ?? context.activeTurnId;
-          // Abort can emit a terminal before acknowledging. Keep the requests
-          // this stop owns even if that terminal clears the active child turn.
           const permissions =
             providerThreadId === undefined
               ? []
@@ -5568,7 +5330,6 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                   (request) => request.sessionID === providerThreadId,
                 );
           context.allowNativeContinuation = false;
-          // Child work shares the parent's MCP lease and gateway turn.
           const interrupted = yield* withAgentGatewayTurnCancellation(
             rootContext.gatewaySessionLease,
             rootContext.activeTurnId,
@@ -5628,7 +5389,6 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
 
           for (let attempt = 0; attempt < attemptCount; attempt += 1) {
             if (!context.pendingPermissions.has(input.requestId)) {
-              // The subscription processed permission.replied while the reply was in flight.
               return;
             }
             if (attempt > 0) {
@@ -5676,7 +5436,6 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
           }
 
           if (!context.pendingPermissions.has(input.requestId)) {
-            // The final permission.list result was stale and the subscription won the race.
             return;
           }
 
@@ -5772,8 +5531,6 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
           const context = sessions.get(threadId);
           if (!context) return;
           const wasStopped = yield* Ref.get(context.stopped);
-          // A stop whose native abort failed retained the context without an
-          // exit event. The retry that confirms the abort reports the exit.
           const confirmedRetainedAbort = yield* stopOpenCodeContextTree(
             context,
             settleAllOpenCodeBackgroundTasks(context, { status: "stopped" }),
@@ -5855,8 +5612,6 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                   : {}),
               })
               .pipe(Effect.mapError(toAdapterRequestError));
-            // Managed servers carry their generated password; external servers
-            // authenticate with the instance-configured one.
             const clientServerPassword = server.external ? serverPassword : server.serverPassword;
             const client = openCodeRuntime.createOpenCodeSdkClient({
               baseUrl: server.url,
@@ -5908,8 +5663,7 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
             (entry) => entry.info.role === "assistant",
           );
           const targetIndex = assistantMessages.length - numTurns - 1;
-          // A V2 execution may contain many assistant steps. Rollback counts
-          // user turns, including interrupted turns with no assistant message.
+          // A V2 execution may contain many assistant steps, so rollback counts user turns, including interrupted turns with no assistant message.
           const userMessages = (messages.data ?? []).filter((entry) => entry.info.role === "user");
           const target = isOpenCodeV2Client(context.client)
             ? userMessages[Math.max(0, userMessages.length - numTurns)]
@@ -5954,15 +5708,11 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
           const sourceContext = sessions.get(input.sourceThreadId);
           const providerInstanceId =
             sourceContext?.session.providerInstanceId ?? input.modelSelection?.instanceId;
-          // Forking mid-turn would branch from incomplete in-flight state, so
-          // let the retained-transcript fallback handle busy sources.
-          if (sourceContext?.activeTurnId !== undefined) {
-            return yield* new ProviderAdapterValidationError({
-              provider,
-              operation: "forkThread",
-              issue: `The source ${adapterConfig.displayName} session has a turn in flight; Synara will rebuild the fork from its retained transcript.`,
-            });
-          }
+          yield* requireIdleForkSource({
+            provider,
+            displayName: adapterConfig.displayName,
+            activeTurnId: sourceContext?.activeTurnId,
+          });
           const sourceSessionId =
             sourceContext?.openCodeSessionId ?? extractResumeSessionId(input.sourceResumeCursor);
           if (!sourceSessionId) {
@@ -6044,10 +5794,6 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
             });
           }
 
-          // Return only the cursor: ProviderService registers the binding under
-          // a committed lifecycle lease and the target's first turn resumes it
-          // there. Starting the runtime here would capture an undefined
-          // lifecycle generation, orphaning the fork's approval requests.
           return {
             threadId: input.threadId,
             resumeCursor: { openCodeSessionId: forkedSessionId, cwd: targetDirectory },
@@ -6225,8 +5971,6 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                 ? { experimentalWebSockets: input.experimentalWebSockets }
                 : {}),
               ...(input.environment !== undefined ? { environment: input.environment } : {}),
-              // A running session can retain the previous model catalog. Read
-              // this revision from a discovery-only server on a cache miss.
               ...(input.localConfigRevision !== undefined
                 ? { poolIsolationKey: `model-catalog:${input.localConfigRevision}` }
                 : {}),
@@ -6241,8 +5985,6 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
           const [cliModels, inventoryExit] = yield* external
             ? inventoryEffect.pipe(
                 Effect.flatMap((inventoryExit) =>
-                  // External V2 owns its enabled catalog. Read local CLI models
-                  // only when native inventory failed or the server is V1.
                   Exit.isSuccess(inventoryExit) && inventoryExit.value.nativeV2
                     ? Effect.succeed([[], inventoryExit] as const)
                     : cliModelsEffect.pipe(
@@ -6269,7 +6011,6 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
             const missingConfiguredProviders = credentialProviderIDs.filter(
               (providerID) => !inventoryByProvider.has(providerID),
             );
-            // Managed V2 CLI-only models may have lost native variant metadata.
             const missingNativeModel =
               nativeV2 &&
               cliModels.some(
@@ -6303,8 +6044,6 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
             };
           }
 
-          // Keep OpenCode's authoritative CLI list usable even if the local server
-          // cannot start; otherwise the web picker falls back to one static model.
           if (cliModels.length > 0) {
             const models = mergeOpenCodeCliModelDescriptors({
               inventory: emptyOpenCodeModelInventory(),

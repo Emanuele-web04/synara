@@ -5,11 +5,7 @@ export const errorCodeOf = (error: unknown): string | null =>
     ? error.code
     : null;
 
-/**
- * Mates and Inbox recaps both bootstrap with a list and a snapshot stream.
- * The stream wins over an older list, including its late failure. Retry only
- * these reads while the host is verifying access, never a user's action.
- */
+/** The stream wins over an older list, including its late failure; retry only these reads, never a user action. */
 export function startAltoLiveSync<Event, Snapshot>(options: {
   subscribe: (apply: (event: Event) => void, fail: (error: unknown) => void) => () => void;
   list: () => Promise<Snapshot>;

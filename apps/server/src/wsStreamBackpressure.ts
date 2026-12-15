@@ -2,12 +2,6 @@ import { ORCHESTRATION_STREAM_OVERFLOW_CODE, WsRpcError } from "@synara/contract
 import * as Arr from "effect/Array";
 import { Cause, Deferred, Effect, Exit, Queue, Scope, Semaphore, Stream } from "effect";
 
-// FILE: wsStreamBackpressure.ts
-// Purpose: Bound UI-facing websocket stream backlogs without weakening durable event processing.
-// Layer: Server websocket transport
-// Exports: bufferLiveUiStream, normalizeLiveUiStreamBufferCapacity, recordLiveUiStreamIngress
-// Depends on: Effect Stream
-
 export const DEFAULT_LIVE_UI_STREAM_BUFFER_CAPACITY = 1_024;
 export const DEFAULT_LIVE_UI_STREAM_MAX_SERIALIZED_BYTES = 8 * 1024 * 1024;
 const DROP_REPORT_GROWTH_STEP = 500;
@@ -38,13 +32,6 @@ export function normalizeLiveUiStreamBufferCapacity(capacity: number): number {
   return Math.max(1, Math.floor(capacity));
 }
 
-/**
- * Records one buffered-stream ingress and returns the minimum number of dropped
- * events when that figure should be reported, or null when no report is due.
- * The figure is a lower bound: the sliding buffer may still deliver up to
- * `capacity` of the lagging events. Reports are gated so a stalled subscriber
- * logs once up front and then only as the loss keeps growing.
- */
 export function recordLiveUiStreamIngress(
   state: LiveUiStreamLagState,
   capacity: number,
@@ -67,17 +54,12 @@ export function recordLiveUiStreamIngress(
 
 export interface BufferLiveUiStreamOptions<E2 = never, R2 = never, A = unknown> {
   readonly capacity?: number;
-  /** Snapshot-backed orchestration streams fail rather than silently lose events. */
   readonly overflowStrategy?: "sliding" | "fail";
   readonly maxSerializedBytes?: number;
-  /** Finite bootstrap snapshots can be excluded from the live-event byte budget. */
   readonly serializedBytes?: (value: A) => number;
-  /** Internal stage transfer: a subscription shares one budget by event identity. */
   readonly sharedBudget?: LiveUiStreamBudget<E2, R2>;
   readonly retentionKey?: (value: A) => object;
-  /** Identifies the stream in dropped-event warnings. */
   readonly label?: string;
-  /** Optional recovery hook. Snapshot-backed streams use this to restart/resubscribe. */
   readonly onDroppedEvents?: (report: LiveUiStreamDropReport) => Effect.Effect<void, E2, R2>;
 }
 
@@ -94,9 +76,7 @@ export function bufferLiveUiStream<A, E, R, E2 = never, R2 = never>(
   }
   return Stream.unwrap(
     Effect.sync(() => {
-      // Lag counters must be per-run: handlers build a fresh stream per
-      // subscription, and suspending keeps reruns of a shared stream value
-      // from mixing their counts.
+      // Lag counters must be per-run; suspending keeps reruns of a shared stream value from mixing their counts.
       const lagState = makeLiveUiStreamLagState();
       return stream.pipe(
         Stream.tap(() => {
@@ -124,8 +104,7 @@ export function bufferLiveUiStream<A, E, R, E2 = never, R2 = never>(
   );
 }
 
-// Domain events are immutable and shared by subscribers; cache only the size,
-// never a serialized copy that would retain another copy of transcript text.
+// Cache only the size, never a serialized copy, which would retain another copy of transcript text.
 const serializedSizes = new WeakMap<object, number>();
 
 function serializedSize(value: unknown): number {
@@ -153,7 +132,6 @@ export interface LiveUiStreamBudget<E = never, R = never> {
   readonly overflow: Effect.Effect<never, E | WsRpcError>;
 }
 
-/** One subscription owns this budget; stage transfers share a reference-counted charge. */
 export function makeLiveUiStreamBudget<E = never, R = never>(
   options: Pick<
     BufferLiveUiStreamOptions<E, R>,
@@ -171,9 +149,6 @@ export function makeLiveUiStreamBudget<E = never, R = never>(
     const label = options.label ?? "live-ui-stream";
     const failed = yield* Deferred.make<never, E | WsRpcError>();
     const overflowReport = yield* Deferred.make<LiveUiStreamDropReport>();
-    // Notifications cannot delay failure or teardown and cannot replace the
-    // protocol error. This observer belongs to the budget's enclosing scope,
-    // not the overflowing producer whose cancellation it can trigger.
     yield* Deferred.await(overflowReport).pipe(
       Effect.flatMap((report) =>
         Effect.logWarning(report.message).pipe(
@@ -208,8 +183,7 @@ export function makeLiveUiStreamBudget<E = never, R = never>(
         code: ORCHESTRATION_STREAM_OVERFLOW_CODE,
         retryable: true,
       });
-      // Mark failure before running cleanup hooks so no other stage can
-      // admit or emit an event while source teardown yields.
+      // Mark failure before running cleanup hooks so no other stage can admit or emit while source teardown yields.
       failure = Cause.fail(error);
       retained.clear();
       retainedSerializedBytes = 0;
@@ -263,7 +237,6 @@ interface RetainedLiveUiItem<A> {
   readonly lease: LiveUiStreamLease;
 }
 
-/** Internal eager live stage; finite replay is deliberately outside its budget. */
 export function makeFailingLiveUiStream<A, E, R, E2 = never, R2 = never>(
   stream: Stream.Stream<A, E, R>,
   options: BufferLiveUiStreamOptions<E2, R2, A> = {},
@@ -284,8 +257,7 @@ export function makeFailingLiveUiStream<A, E, R, E2 = never, R2 = never>(
     );
     const sourceScope = yield* Scope.fork(yield* Effect.scope);
     const budget = options.sharedBudget ?? (yield* makeLiveUiStreamBudget(options));
-    // Store source failure as data: an interrupted source must not be confused
-    // with cancellation of the observing fiber.
+    // Store source failure as data so an interrupted source is not confused with cancellation of the observing fiber.
     const failed = yield* Deferred.make<Exit.Exit<never, E | E2 | WsRpcError>>();
     const output = yield* Queue.bounded<RetainedLiveUiItem<A>, E | E2 | WsRpcError | Cause.Done>(
       capacity,
@@ -314,8 +286,6 @@ export function makeFailingLiveUiStream<A, E, R, E2 = never, R2 = never>(
       Effect.gen(function* () {
         yield* budget.check;
         if (!keep(value)) return;
-        // Bound references as well as distinct identities, including the batch
-        // retained until the next RPC ACK. No offer can suspend during pruning.
         if (retained.size >= capacity) return yield* budget.overflow;
         const key =
           options.retentionKey?.(value) ??
@@ -339,7 +309,6 @@ export function makeFailingLiveUiStream<A, E, R, E2 = never, R2 = never>(
       Effect.flatMap((exit) =>
         Effect.gen(function* () {
           if (Exit.isFailure(exit)) {
-            // Overflow's canonical failure wins over producer cancellation.
             const checked = yield* Effect.exit(budget.check);
             const cause = Exit.isFailure(checked) ? checked.cause : exit.cause;
             yield* Deferred.succeed(failed, Exit.failCause(cause));
@@ -358,7 +327,6 @@ export function makeFailingLiveUiStream<A, E, R, E2 = never, R2 = never>(
       Scope.provide(sourceScope),
       Effect.forkScoped,
     );
-    // A separate observer owns teardown even when the subscriber never ACKs.
     yield* budget.failure.pipe(
       Effect.catchCause((cause) =>
         Cause.hasInterruptsOnly(cause)
@@ -384,8 +352,6 @@ export function makeFailingLiveUiStream<A, E, R, E2 = never, R2 = never>(
         bootstrapLock.withPermit(
           Effect.sync(() => {
             keep = predicate;
-            // All queue mutation is synchronous; the bounded scratch array never
-            // races an offer or loses a completed source's strictly newer tail.
             const remaining: Array<RetainedLiveUiItem<A>> = [];
             while (true) {
               const item = Queue.takeUnsafe(output);
@@ -415,7 +381,6 @@ export function makeFailingLiveUiStream<A, E, R, E2 = never, R2 = never>(
   });
 }
 
-/** Bound the source and keep the delivered batch charged until the next RPC pull/ACK. */
 function bufferFailingLiveUiStream<A, E, R, E2, R2>(
   stream: Stream.Stream<A, E, R>,
   capacity: number,

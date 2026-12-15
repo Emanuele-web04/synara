@@ -1,8 +1,3 @@
-// FILE: chatRouteRestore.ts
-// Purpose: Validates saved chat routes before restoring them from startup or sidebar navigation.
-// Layer: Route helper
-// Exports: last-thread route resolver plus empty-startup fallback policy helpers.
-
 export type LastThreadRoute = {
   threadId: string;
   splitViewId?: string | undefined;
@@ -10,8 +5,6 @@ export type LastThreadRoute = {
 
 export type EmptyRouteRestoreRecoveryState = "idle" | "pending" | "done";
 
-// Missing-thread recovery belongs to one thread route. Keeping the thread id with the state
-// means a value left by the previous route is never observed for the next one.
 export type ThreadRouteRecoveryState = {
   readonly threadId: string;
   readonly state: EmptyRouteRestoreRecoveryState;
@@ -51,7 +44,6 @@ export function resolveRestorableThreadRoute(input: {
   return lastThreadRoute;
 }
 
-// Route fallback guards separate a stale URL from a temporarily empty startup snapshot.
 export function shouldStartRememberedRouteRecovery(input: {
   lastThreadRoute: LastThreadRoute | null;
   availableThreadCount: number;

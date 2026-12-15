@@ -58,8 +58,6 @@ async function setup(
   const manager = new ComputerManager({ backend, actionSettleMs: 0 });
   const tools = makeAgentGatewayComputerTools({
     manager,
-    // These tests exercise menu execution; the never-raise gate has explicit
-    // refusal coverage in computerTools.test.ts.
     resolveForegroundAuthorization: async () => ({ userRequestedVisibleUse: true }),
     ...(authorizeAction ? { authorizeAction } : {}),
   });
@@ -77,7 +75,6 @@ async function setup(
   return { backend, manager, tools, byName, call };
 }
 
-/** A backend that never implemented the optional app/frame/menu methods. */
 function withoutGapFour(backend: FakeComputerBackend): FakeComputerBackend {
   return new Proxy(backend, {
     get: (target, property, receiver) =>
@@ -137,8 +134,6 @@ describe("computer_list_apps", () => {
         launchPath: "/System/Applications/TextEdit.app",
         windowCount: 1,
       }),
-      // Installed-but-not-running rows survive: "is X installed?" is the tool's
-      // other half, and the driver reports those with pid 0.
       expect.objectContaining({ pid: 0, name: "Chess", running: false, active: false }),
     ]);
     expect(approval).not.toHaveBeenCalled();
@@ -190,7 +185,6 @@ describe("computer_set_window_frame", () => {
     expect(payload.action).toBe("computer_set_window_frame");
     expect(payload.windowId).toBe("fake-calculator");
     expect(payload.delivery).toMatchObject({ verified: "confirmed", effect: "verified" });
-    // The fake's own window list is the readback the result stands on.
     const windows = await backend.listWindows();
     expect(windows.find((window) => window.id === "fake-calculator")?.bounds).toEqual({
       x: 200,
@@ -350,7 +344,6 @@ describe("computer_invoke_menu", () => {
     });
     expect(result.isError).toBe(true);
     expect(resultText(result)).toContain("disabled");
-    // The refusal is persistent state, not a one-off: a replay is refused too.
     const replay = await call("computer_invoke_menu", {
       window_id: "fake-terminal",
       path: ["Edit", "Undo"],
@@ -379,7 +372,6 @@ describe("computer_get_accessibility_tree", () => {
     };
     expect(payload.computerId).toBe("desktop");
     expect(payload.truncated).toBe(false);
-    // The default fake desktop: two running apps and their on-screen windows.
     expect(payload.apps.map((app) => app.pid)).toEqual([1_001, 1_002]);
     expect(payload.windows.map((window) => window.id)).toEqual([
       "fake-terminal",
@@ -411,7 +403,6 @@ describe("computer_get_accessibility_tree", () => {
       window_id: "no-such-window",
     });
     expect(missing.isError).toBe(true);
-    // The existence check fails before the backend is asked again.
     expect(backend.callsFor("getAccessibilityTree")).toHaveLength(1);
   });
 
@@ -452,13 +443,11 @@ describe("computer_get_cursor_position", () => {
       y: 240,
     });
     expect(approval).not.toHaveBeenCalled();
-    // A read takes no lease: the desktop control path was never entered.
     expect(backend.callsFor("getCursorPosition")).toHaveLength(1);
   });
 
   it("reports containment when scoped to a window, and refuses a dead one", async () => {
     const backend = new FakeComputerBackend();
-    // fake-calculator spans x 1050..1470, y 120..740.
     backend.setCursorPosition({ x: 1_100, y: 200 });
     const { call } = await setup(backend);
     const inside = await call("computer_get_cursor_position", {
@@ -515,9 +504,6 @@ describe("tool-name registry", () => {
       "computer_set_window_minimized",
       "computer_set_app_visibility",
     ]) {
-      // A served tool that the registry does not own dies two ways: the
-      // denial card cannot route it and the provider permission path treats
-      // it as foreign.
       expect(byName.has(name), `gateway serves ${name}`).toBe(true);
       expect(SYNARA_COMPUTER_TOOL_NAMES).toContain(name);
       expect(canonicalSynaraComputerToolName(`synara_${name}`)).toBe(name);

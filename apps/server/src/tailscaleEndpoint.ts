@@ -20,7 +20,6 @@ const defaultRunner: Runner = async (args) => {
   }
 };
 
-/** Reports Tailscale only when HTTPS Serve is currently mapped to this server port. */
 export async function resolveTailscaleEndpoint(
   localPort: number,
   runner: Runner = defaultRunner,

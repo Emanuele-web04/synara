@@ -1,12 +1,3 @@
-// FILE: wsCompactWire.ts
-// Purpose: Lossless, capability-gated compact wire codec and stateful delta/patch stream encoders
-//          for Synara's orchestration shell and thread WebSocket streams.
-// Layer: Shared wire protocol utility (pure TypeScript; browser, Node, and Bun safe)
-// Exports: createCompactShellStreamEncoder, createCompactShellStreamDecoder,
-//          createCompactThreadStreamEncoder, createCompactThreadStreamDecoder,
-//          compactShellSnapshot, expandShellSnapshot,
-//          compactThreadDetailSnapshot, expandThreadDetailSnapshot
-
 import type {
   OrchestrationEvent,
   OrchestrationShellSnapshot,
@@ -21,10 +12,6 @@ import type {
 } from "@synara/contracts";
 
 type JsonObject = Record<string, unknown>;
-
-// ---------------------------------------------------------------------------
-// Pure JS helpers (no Node-only dependencies so browser & desktop share code)
-// ---------------------------------------------------------------------------
 
 function isPlainObject(value: unknown): value is JsonObject {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
@@ -70,9 +57,7 @@ function setBoundedMap<K, V>(map: Map<K, V>, key: K, value: V, maxEntries: numbe
   map.set(key, value);
 }
 
-// ---------------------------------------------------------------------------
-// Static key dictionaries (1-char and $-prefixed codes never clash with schema keys)
-// ---------------------------------------------------------------------------
+// 1-char and $-prefixed codes never clash with schema keys.
 
 const THREAD_SHELL_KEY_MAP: ReadonlyArray<readonly [string, string]> = [
   ["id", "a"],
@@ -133,7 +118,6 @@ const THREAD_SHELL_KEY_MAP: ReadonlyArray<readonly [string, string]> = [
   ["session", "$d"],
   ["pendingBackgroundTaskCount", "$e"],
   ["latestReplyPreview", "$f"],
-  // Detail-only thread arrays
   ["messages", "$g"],
   ["proposedPlans", "$h"],
   ["activities", "$i"],
@@ -395,10 +379,6 @@ function decodeMappedObject(
   return out;
 }
 
-// ---------------------------------------------------------------------------
-// Sub-object compactors (session, latestTurn, message, activity, checkpoint)
-// ---------------------------------------------------------------------------
-
 function compactSession(session: unknown, threadId: string): unknown {
   if (!isPlainObject(session)) return session;
   const copy: JsonObject = { ...session };
@@ -619,10 +599,6 @@ function expandCheckpoint(raw: unknown): unknown {
   return decodeMappedObject(raw, CHECKPOINT_CODEC);
 }
 
-// ---------------------------------------------------------------------------
-// Thread shell & snapshot compaction
-// ---------------------------------------------------------------------------
-
 function compactThreadShellObject(
   thread: JsonObject,
   activityState?: ActivityStreamState,
@@ -764,10 +740,6 @@ export function expandThreadDetailSnapshot(
   return out as unknown as OrchestrationThreadDetailSnapshot;
 }
 
-// ---------------------------------------------------------------------------
-// Sparse object diffing for shell updates (thread-upserted / project-upserted)
-// ---------------------------------------------------------------------------
-
 interface SparseObjectPatch {
   readonly set?: JsonObject;
   readonly del?: ReadonlyArray<string>;
@@ -895,10 +867,6 @@ function applyThreadShellPatch(prev: JsonObject, patch: JsonObject): JsonObject 
   }
   return out;
 }
-
-// ---------------------------------------------------------------------------
-// Stateful Shell Stream Encoder & Decoder
-// ---------------------------------------------------------------------------
 
 export interface CompactShellStreamEncoder {
   readonly encode: (item: OrchestrationShellStreamItem) => OrchestrationShellWireStreamItem;
@@ -1109,10 +1077,6 @@ export function createCompactShellStreamDecoder(): CompactShellStreamDecoder {
     },
   };
 }
-
-// ---------------------------------------------------------------------------
-// Stateful Thread Stream Encoder & Decoder
-// ---------------------------------------------------------------------------
 
 const MAX_TRACKED_STREAMING_MESSAGES = 32;
 const MESSAGE_SENT_RESERVED = new Set(["$tid", "$tc", "$tu", "$ta"]);

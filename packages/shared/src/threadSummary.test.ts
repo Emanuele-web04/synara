@@ -24,7 +24,6 @@ describe("approvalRequestKindFromRequestType", () => {
     ["apply_patch_approval", "file-change"],
     ["permissions_approval", "permissions"],
     ["tool_approval", "tool"],
-    // Legacy Claude classification for generic/MCP tool approvals.
     ["dynamic_tool_call", "tool"],
     ["unknown", null],
     [null, null],
@@ -244,8 +243,6 @@ describe("deriveThreadSummaryMetadata", () => {
   });
 
   it("orders unsorted activity arrays by sequence before replaying request lifecycles", () => {
-    // Resolution stored before its request: replayed in array order the request would win and
-    // stay pending; ordering by sequence must close it. Guards the sorted-input fast path.
     const activities: OrchestrationThreadActivity[] = [
       {
         id: EventId.makeUnsafe("activity-2"),

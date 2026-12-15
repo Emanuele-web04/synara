@@ -1,7 +1,3 @@
-// FILE: providerTerminalProfiles.ts
-// Purpose: Derive shell-neutral terminal CLI profiles from provider instances.
-// Layer: Terminal runtime utility
-
 import path from "node:path";
 
 import type { ProviderKind, ServerSettings } from "@synara/contracts";

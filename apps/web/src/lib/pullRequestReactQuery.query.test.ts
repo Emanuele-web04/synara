@@ -23,7 +23,6 @@ describe("GitHub inbox list query options", () => {
     expect(options.refetchInterval).toBe(5 * 60_000);
     expect(options.refetchIntervalInBackground).toBe(false);
     expect(options.refetchOnWindowFocus).toBe(true);
-    // Cross-key placeholders rendered actionable rows under the wrong state heading.
     expect(options.placeholderData).toBeUndefined();
   });
 

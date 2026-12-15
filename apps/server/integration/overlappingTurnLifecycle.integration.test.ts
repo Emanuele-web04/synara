@@ -36,8 +36,6 @@ it.each([false, true])(
         }),
         (harness) =>
           Effect.gen(function* () {
-            // Use the real adapter/process transport against a deterministic local
-            // protocol peer. Synara, Codex home/config/SQLite, and Git are isolated.
             const codexState = path.join(harness.rootDir, "codex-home-overlay");
             expect(path.isAbsolute(codexState)).toBe(true);
             expect([
@@ -104,8 +102,6 @@ it.each([false, true])(
                 createdAt: new Date().toISOString(),
               });
             yield* start("manual-message", "user");
-            // Model refresh stderr can arrive before a provider turn ID exists.
-            // It must remain visible without failing or retrying the first start.
             yield* harness.waitForDomainEvent(
               (event) =>
                 event.type === "thread.activity-appended" &&
@@ -125,8 +121,6 @@ it.each([false, true])(
             );
             expect(manual.session?.lastError).toBeNull();
 
-            // Advance only reconciliation's observation clock. The live adapter
-            // and its activity watchdog continue using real time.
             const reconcileAfterDeadline = () =>
               Effect.acquireUseRelease(
                 Effect.sync(() => {

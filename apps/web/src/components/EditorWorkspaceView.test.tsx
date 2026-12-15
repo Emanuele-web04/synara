@@ -1,8 +1,3 @@
-// FILE: EditorWorkspaceView.test.tsx
-// Purpose: Guards the editor-style shell layout around file/diff sidebars.
-// Layer: Component rendering tests
-// Depends on: EditorWorkspaceView and React server rendering.
-
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup as renderMarkup } from "react-dom/server";
 import type { ComponentProps, ReactNode } from "react";
@@ -96,9 +91,6 @@ describe("EditorWorkspaceView", () => {
       <EditorWorkspaceView {...makeEditorBaseProps()} selectedFilePath="docs/spec.pdf" />,
     );
 
-    // The custom viewer renders its own surface (here the initial loading state
-    // since document fetch runs in an effect) rather than the browser iframe or
-    // the text preview.
     expect(markup).toContain('aria-label="Loading PDF..."');
     expect(markup).not.toContain("<iframe");
     expect(markup).not.toContain("editor-file-viewer__plain");

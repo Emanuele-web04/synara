@@ -1,22 +1,15 @@
-// FILE: codexAccountIdentity.ts
-// Purpose: Read who a Codex account is from the CLI's own auth record. The
-//   email and plan come from the unverified ChatGPT id token, so they label the
-//   account and never decide authorization.
-// Layer: Provider utility (no IO, no Effect dependencies)
+// The ChatGPT id token is unverified: it labels the account and must never decide authorization.
 
 import { decodeJwtClaims } from "../jwtClaims";
 import { asRecord, asString } from "../providerUsage/parse";
 
 export interface CodexAccountIdentity {
-  /** Email of the ChatGPT account, when the id token carries one. */
   readonly email?: string;
-  /** Raw ChatGPT plan type (`plus`, `pro`, `team`, …), when the id token carries one. */
   readonly planType?: string;
 }
 
 const OPENAI_AUTH_CLAIM = "https://api.openai.com/auth";
 
-/** An API-key login, even when the record still holds tokens from an older ChatGPT login. */
 export function isCodexApiKeyAuthRecord(auth: Record<string, unknown>): boolean {
   const mode = asString(auth.auth_mode ?? auth.authMode)?.toLowerCase();
   const apiKey = asString(auth.OPENAI_API_KEY ?? auth.openai_api_key ?? auth.apiKey);

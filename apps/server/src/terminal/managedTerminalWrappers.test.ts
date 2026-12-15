@@ -1,8 +1,3 @@
-// FILE: managedTerminalWrappers.test.ts
-// Purpose: Pin how the managed terminal wrappers locate the CLIs they shadow. The lookup runs
-//          against the caller's `baseEnv`, not this process's, because the wrapper is written for
-//          the terminal that env describes.
-
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -14,7 +9,6 @@ import {
   prepareManagedTerminalWrappers,
 } from "./managedTerminalWrappers.ts";
 
-// The whole feature short-circuits on Windows, so there is nothing to pin there.
 const describeOnPosix = process.platform === "win32" ? describe.skip : describe;
 
 let dir: string;
@@ -66,8 +60,6 @@ describeOnPosix("prepareManagedTerminalWrappers", () => {
   it("does nothing when the supplied environment cannot see either CLI", () => {
     installFakeCli("codex");
 
-    // A PATH that does not contain the bin directory must not fall back to this process's PATH,
-    // which is exactly where a real `codex` would be found on a developer machine.
     const state = prepare({ PATH: path.join(dir, "empty") });
 
     expect(state.targetPathByCliKind).toEqual({});
@@ -95,7 +87,6 @@ describeOnPosix("prepareManagedTerminalWrappers", () => {
 
     const wrapper = readFileSync(path.join(rootDir, "codex"), "utf8");
     expect(wrapper).toContain(codexPath);
-    // The wrapper must not re-enter itself: it shadows `codex` on PATH.
     expect(state.targetPathByCliKind.codex).not.toBe(path.join(rootDir, "codex"));
   });
 

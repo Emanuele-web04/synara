@@ -1,5 +1,3 @@
-// Purpose: Route selected transcript text through the normal Side and new-chat flows.
-
 import type { ProjectId, ThreadEnvironmentMode, ThreadId } from "@synara/contracts";
 
 import { useComposerDraftStore, type QueuedComposerChatTurn } from "../composerDraftStore";
@@ -29,7 +27,6 @@ export async function addSelectionToSide(
   > & { selection: TranscriptAssistantSelection },
 ): Promise<void> {
   const attachment = requireSelection(input.selection);
-  // No sidechat of a sidechat, forked or standalone.
   if (isSidechatThread(input.sourceThread) || input.sourceThread.sidechatExpiredAt) {
     throw new Error("Open a main chat before starting Side.");
   }
@@ -40,7 +37,6 @@ export async function addSelectionToSide(
     selectedModelSelection: input.selectedModelSelection,
     ...(input.runtimeMode !== undefined ? { runtimeMode: input.runtimeMode } : {}),
     openSidechat: (threadId) => {
-      // Seed the reference before mounting the Side composer, including during a slow sync.
       useComposerDraftStore.getState().addAssistantSelection(threadId, attachment);
       useRightDockStore.getState().openPane(input.sourceThread.id, { kind: "sidechat", threadId });
       requestComposerFocus(threadId);
@@ -106,8 +102,6 @@ export async function startSelectionChat(
     requestComposerFocus(threadId);
     return;
   }
-  // The destination ChatView drains this queue through its regular first-send path,
-  // including worktree creation, setup scripts, attachment serialization and recovery.
   drafts.enqueueQueuedTurn(threadId, {
     id: randomUUID(),
     kind: "chat",

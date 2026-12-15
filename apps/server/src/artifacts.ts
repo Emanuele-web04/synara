@@ -95,8 +95,6 @@ export async function readArtifact(
   return draft;
 }
 
-// A share request identifies the precise revision the user saw. The renderer
-// never supplies a document, file path, owner, or publication destination.
 export async function handleArtifactRequest(
   input: ArtifactRequest,
   attachmentsDir: string,
@@ -110,7 +108,6 @@ export async function handleArtifactRequest(
     return account.artifactShare({ action, artifactId }, identity);
   }
   if (action === "convert") throw new Error("Conversion requires a local website.");
-  // Signed-in creators retain a local copy after expiry. This path cannot publish.
   const localCopy = action === "export";
   const owner = requireArtifactOwner(undefined, localCopy);
   const ownerScope = artifactOwnerScope(owner);

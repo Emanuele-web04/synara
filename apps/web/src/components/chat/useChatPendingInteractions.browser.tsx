@@ -97,8 +97,6 @@ it.each([
 ] as const)(
   "does not hold the composer on requests a %s session can no longer answer",
   async (orchestrationStatus, status) => {
-    // Matches the sidebar pill, Kanban and Tasks gating: a closed or errored
-    // session has no live provider callback to deliver an answer to.
     const { result } = await renderPendingInteractions(
       threadWithPendingRequests({
         provider: "codex",

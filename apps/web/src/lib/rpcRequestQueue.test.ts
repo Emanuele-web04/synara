@@ -24,7 +24,6 @@ describe("RpcRequestQueue", () => {
     releases.get(2)!();
     await flush();
     expect(granted).toEqual([1, 2, 3]);
-    // A caller arriving after a release cannot overtake an existing waiter.
     void queue.acquire("read").then(() => granted.push(6));
     releases.get(1)!();
     releases.get(3)!();

@@ -1,9 +1,3 @@
-// FILE: WorkspaceFilePreview.htmlMode.browser.tsx
-// Purpose: Browser regressions for standalone HTML file previews — Source-first
-//          default, per-file mode memory, sandboxed srcdoc rendering, WebRTC
-//          isolation, truncated notice, and desktop-only guard.
-// Layer: Focused component integration tests
-
 import "../index.css";
 
 import type { NativeApi, ProjectReadFileResult } from "@synara/contracts";
@@ -105,7 +99,6 @@ it("opens HTML files in Source by default, renders a sandboxed iframe on Preview
   );
 
   try {
-    // Even when markdownPreviewDefault is true, HTML files open in Source first.
     await expect.element(page.getByRole("radiogroup", { name: "HTML view" })).toBeVisible();
     await expect.element(sourceRadio()).toHaveAttribute("aria-checked", "true");
     expect(queryHtmlPreviewFrame()).toBeNull();
@@ -128,7 +121,6 @@ it("opens HTML files in Source by default, renders a sandboxed iframe on Preview
         rtc: "undefined",
       });
 
-    // Switching to another HTML file opens it in Source first without leaking file A's choice.
     await screen.rerender(
       <QueryClientProvider client={queryClient}>
         <div style={{ height: 480, display: "flex" }}>
@@ -143,7 +135,6 @@ it("opens HTML files in Source by default, renders a sandboxed iframe on Preview
     await expect.element(sourceRadio()).toHaveAttribute("aria-checked", "true");
     expect(queryHtmlPreviewFrame()).toBeNull();
 
-    // Returning to file A restores its remembered Preview choice.
     await screen.rerender(
       <QueryClientProvider client={queryClient}>
         <div style={{ height: 480, display: "flex" }}>
@@ -158,7 +149,6 @@ it("opens HTML files in Source by default, renders a sandboxed iframe on Preview
     await expect.element(previewRadio()).toHaveAttribute("aria-checked", "true");
     await expect.poll(() => queryHtmlPreviewFrame()).not.toBeNull();
 
-    // Non-HTML source files do not render the switcher.
     await screen.rerender(
       <QueryClientProvider client={queryClient}>
         <div style={{ height: 480, display: "flex" }}>

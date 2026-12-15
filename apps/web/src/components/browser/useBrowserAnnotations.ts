@@ -1,7 +1,3 @@
-// FILE: useBrowserAnnotations.ts
-// Purpose: Owns the continuous desktop annotation session and marker projection lifecycle.
-// Layer: BrowserPanel hook
-
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type {
   BrowserAnnotationEvent,
@@ -46,8 +42,7 @@ interface UseBrowserAnnotationsInput {
   readonly onError: (message: string | null) => void;
 }
 
-// Main survives renderer reloads, so a module-local 1,2,3 counter could move
-// backwards and leave stale badges projected after the web shell reloads.
+// Main survives renderer reloads, so a module-local counter could move backwards and leave stale badges projected after reload.
 let nextProjectionVersion = Date.now() * 1_000;
 
 function nextBrowserAnnotationProjectionVersion(): number {
@@ -82,8 +77,7 @@ export function useBrowserAnnotations({
   const pendingRef = useRef<PendingBrowserAnnotationSession | null>(null);
   const requestIdRef = useRef(0);
   const currentScopeRef = useRef({ threadId, activeTabId, enabled, methods });
-  // Read only from async callbacks and event listeners; refreshed at commit so
-  // those always see the scope that is actually on screen.
+  // Read only from async callbacks and listeners; refreshed at commit so they see the scope actually on screen.
   useLayoutEffect(() => {
     currentScopeRef.current = { threadId, activeTabId, enabled, methods };
   });

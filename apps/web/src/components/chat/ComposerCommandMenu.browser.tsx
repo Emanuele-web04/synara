@@ -93,7 +93,6 @@ describe("ComposerCommandMenu provider command notices", () => {
     });
 
     try {
-      // Readable from the row alone, since keyboard use never focuses the icon.
       await expect.element(page.getByText(summary, { exact: true })).toBeVisible();
       const badge = page.getByRole("img", { name: notice });
       await expect.element(badge).toBeVisible();

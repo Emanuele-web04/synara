@@ -31,7 +31,6 @@ describe("resolveComposerSendDispatchMode", () => {
         expect(
           send({ mateFollowUpMode: "queue", hasLiveTurn: true, behavior, requestedDispatchMode }),
         ).toBe("queue");
-        // The turn was requested but has not gone live yet: a steer would still restart it.
         expect(
           send({ mateFollowUpMode: "queue", turnStarting: true, behavior, requestedDispatchMode }),
         ).toBe("queue");
@@ -47,7 +46,6 @@ describe("resolveComposerSendDispatchMode", () => {
     expect(
       send({ mateFollowUpMode: "queue", isQueuedTurn: true, requestedDispatchMode: "queue" }),
     ).toBe("queue");
-    // The queued row's own Steer action stays an explicit choice.
     expect(
       send({
         mateFollowUpMode: "queue",

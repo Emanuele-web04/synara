@@ -1,10 +1,3 @@
-// FILE: renderStaticMarkup.ts
-// Purpose: Minimal synchronous React-element-to-HTML/SVG string serializer for
-//          pure icon components, removing the 414 KB `react-dom/server` bundle
-//          from the production web client.
-// Layer: Web UI utility
-// Exports: renderStaticMarkup
-
 import * as React from "react";
 import { isValidElement, type ReactElement, type ReactNode } from "react";
 
@@ -27,12 +20,7 @@ const isContext = (value: unknown): value is StaticContext =>
 const noop = () => {};
 let staticIdCounter = 0;
 
-// Production builds run every component through React Compiler, whose output calls the
-// `useMemoCache` hook, and some icons call `useId`. React resolves hooks through the
-// shared dispatcher, which is only set while React itself renders, so a component called
-// directly here would throw "Invalid hook call". This dispatcher answers every hook the
-// way a one-shot static render does (`react-dom/server` behaves the same): state keeps its
-// initial value, effects never run, and context reads the current or default value.
+// Outside a React render, compiler-emitted hooks (useMemoCache, useId) throw "Invalid hook call", so answer them statically.
 const STATIC_HOOK_DISPATCHER = {
   readContext: (context: StaticContext) => context._currentValue,
   use: (usable: unknown) => {
@@ -338,7 +326,6 @@ function renderNode(node: ReactNode): string {
           : exotic._currentValue;
       return renderNode((props.children as (value: unknown) => ReactNode)(currentValue));
     }
-    // React 19 renders a context object as its own provider.
     if (exotic.$$typeof === REACT_CONTEXT_TYPE) {
       const previousValue = exotic._currentValue;
       exotic._currentValue = props.value;
@@ -353,12 +340,6 @@ function renderNode(node: ReactNode): string {
   return "";
 }
 
-/**
- * Serializes a React element tree into static HTML/SVG markup, the way
- * `renderToStaticMarkup` does for the components it supports: hooks answer as in a
- * one-shot render and effects never run. Intended for SVG glyphs rendered into native
- * menus or imperative Lexical chips.
- */
 export function renderStaticMarkup(element: ReactNode): string {
   return withStaticHookDispatcher(() => renderNode(element));
 }

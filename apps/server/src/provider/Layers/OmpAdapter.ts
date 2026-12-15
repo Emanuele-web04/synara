@@ -1,8 +1,3 @@
-/**
- * OmpAdapterLive - Oh My Pi (OMP) CLI (`omp acp`) via ACP.
- *
- * @module OmpAdapterLive
- */
 import { freshMappedRuntimeEvents } from "../providerRuntimeTextBatch.ts";
 import {
   ApprovalRequestId,
@@ -90,6 +85,8 @@ import {
   setAcpDiscoveryCacheEntry,
   isRenderableAcpAssistantDelta,
   shouldIgnoreAcpInterrupt,
+  forkAcpAdapterTurnIdleWatchdog,
+  readAcpTurnOutcomeAfterDrain,
 } from "../acp/AcpAdapterSessionSupport.ts";
 import { type AcpSessionRuntimeShape } from "../acp/AcpSessionRuntime.ts";
 import {
@@ -105,7 +102,6 @@ import {
 import { parsePermissionRequest } from "../acp/AcpRuntimeModel.ts";
 import { makeAcpDebugLoggers, makeAcpNativeLoggers } from "../acp/AcpNativeLogging.ts";
 import {
-  forkAcpTurnIdleWatchdog,
   isAcpTurnProgressEventTag,
   type TurnIdlePolicy,
   turnIdleBudgetMs,
@@ -123,7 +119,7 @@ import {
   type OmpAccountBoundary,
   type OmpAcpRuntimeSettings,
 } from "../acp/OmpAcpSupport.ts";
-import { makeSessionTeardownGate } from "../acp/SessionTeardownGate.ts";
+import { forkDetachedTeardown, makeSessionTeardownGate } from "../acp/SessionTeardownGate.ts";
 import { cancelTurnAndWait, promptNeedsTeardown } from "../acp/TurnCancellation.ts";
 import {
   elicitationQuestionsFromRequest,
@@ -133,6 +129,7 @@ import {
 import { OmpAdapter, type OmpAdapterShape } from "../Services/OmpAdapter.ts";
 import { type EventNdjsonLogger, makeEventNdjsonLogger } from "./EventNdjsonLogger.ts";
 import { createLogger } from "../../logger.ts";
+import { requireIdleForkSource } from "../forkSource.ts";
 
 const PROVIDER = "omp" as const;
 const log = createLogger(PROVIDER);
@@ -150,16 +147,11 @@ const OMP_ACP_TRANSPORT_DEBUG_MARKER = "omp-acp-meta-stripper-v2";
 const OMP_ACP_LOG_PAYLOAD_LIMIT = 4_000;
 const OMP_ACP_DEBUG_ENV = "SYNARA_OMP_ACP_DEBUG";
 const OMP_RESUME_REPLAY_QUIET_MS = 350;
-// Bounds how long startSession blocks on the replay settling; the background
-// settle loop keeps suppression alive past this until the hard timeout.
 const OMP_RESUME_REPLAY_MAX_WAIT_MS = 3_000;
 const OMP_RESUME_REPLAY_HARD_TIMEOUT_MS = 30_000;
 const OMP_TURN_SETTLE_DRAIN_MAX_WAIT_MS = 1_000;
 const OMP_TURN_SETTLE_DRAIN_POLL_MS = 25;
-// Backstop for an alive-but-silent omp child: if a turn produces no ACP
-// activity for this long, force-fail it instead of showing "Working" forever.
-// Generous by design so legitimate long, quiet tool runs are not killed;
-// override with SYNARA_OMP_TURN_IDLE_TIMEOUT_MS when a workload needs longer.
+// Backstop for a silent omp child: no ACP activity this long force-fails the turn. Env SYNARA_OMP_TURN_IDLE_TIMEOUT_MS.
 const OMP_TURN_IDLE_TIMEOUT_MS = resolveAcpTurnIdleTimeoutMs({
   envVar: "SYNARA_OMP_TURN_IDLE_TIMEOUT_MS",
   defaultMs: 600_000,
@@ -222,52 +214,18 @@ interface OmpSessionContext {
   readonly activeAssistantItemsWithContent: Set<string>;
   activeTurnFailedToolDetail: string | undefined;
   activePromptFiber: Fiber.Fiber<void, never> | undefined;
-  // Epoch-ms of the last inbound ACP activity for the active turn; drives the
-  // idle-progress watchdog that force-fails a silently hung turn.
   lastTurnActivityAt: number | undefined;
-  // Provider tool-call ids seen during the most recent turn, mapped to that
-  // turn. A backlogged consumer can process a queued ToolCallUpdated after the
-  // prompt response cleared activeTurnId; this keeps the event attributed to
-  // its originating turn instead of dropping it as an orphan. Cleared when the
-  // next turn dispatches.
   readonly turnToolCallIds: Map<string, TurnId>;
-  // Most recently settled turn (prompt success or failure; never an interrupt
-  // cancel). A notification can still be in flight in the runtime dispatcher
-  // when the prompt response resolves and the settlement drain snapshots a
-  // stale enqueued count; the arriving ContentDelta/AssistantItemCompleted
-  // then finds activeTurnId cleared. Attributing it to the just-settled turn
-  // mirrors the turnToolCallIds backdating above. Cleared on next dispatch.
   lastSettledTurnId: TurnId | undefined;
-  // Assistant items with renderable content for the just-settled turn, so a
-  // late AssistantItemCompleted keeps the normal with-content gate. Snapshotted
-  // at settlement; late deltas add to it. Cleared on next dispatch.
   readonly lastSettledAssistantItemsWithContent: Set<string>;
-  // Omp executes `Task` subagents outside the parent ACP event stream. Track
-  // their parent tool rows so the watchdog can use a longer, still-finite cap.
   readonly nestedTaskLifecycleByToolCallId: Map<string, "active" | "completed">;
   resumeReplayReady: Deferred.Deferred<void> | undefined;
   resumeReplayLastSuppressedAt: number | undefined;
-  // Pending until startSession has applied the requested model/effort config.
-  // The session is registered in `sessions` before the config RPCs run (so
-  // replay keeps draining), which means sendTurn can route to it mid-startup;
-  // turns await this gate so the first prompt never runs with provider
-  // defaults. Resolved by stopSessionInternal too, like resumeReplayReady, so
-  // a failed startup never strands waiters.
   sessionConfigReady: Deferred.Deferred<void> | undefined;
-  // Resolves only after the ACP scope and its child process have fully closed.
-  // Recovery awaits this gate before starting a replacement session.
   readonly teardownComplete: Deferred.Deferred<void>;
   latestSessionCostUsd: number | undefined;
-  // Count of ACP session/update events fully handled by the notification
-  // consumer. Compared against acp.sessionUpdatesEnqueuedCount to detect when
-  // events received before a prompt response have all been processed —
-  // in-flight handlers and stream chunk buffering included.
   sessionUpdatesProcessed: number;
-  // True while sendTurn is between its entry check and prompt dispatch; lets
-  // interruptTurn flag a turn that has no prompt fiber to interrupt yet.
   turnStarting: boolean;
-  // Set by interruptTurn when the turn is still starting; the prompt dispatch
-  // guard honors it so a cancelled turn is never prompted.
   pendingTurnInterrupted: boolean;
   stopped: boolean;
 }
@@ -316,7 +274,6 @@ export function makeOmpAdapter(
         stampAcpRuntimeEventLifecycleGeneration(event, lifecycleGeneration),
       ).pipe(Effect.asVoid);
 
-    // Discovery sessions are disposable and never enter the live session directory.
     const makeOmpDiscoveryRuntime = (input: {
       readonly binaryPath?: string;
       readonly agentDir?: string;
@@ -336,8 +293,6 @@ export function makeOmpAdapter(
         cwd: input.cwd,
         clientInfo: { name: input.clientName, version: "0.0.0" },
       });
-    // One OMP account per provider instance: a selected environment or a
-    // non-default instance runs under its own synthetic HOME.
     const ompAccount = (input: {
       readonly instanceId?: string | undefined;
       readonly environment?: Readonly<Record<string, string>> | undefined;
@@ -358,11 +313,7 @@ export function makeOmpAdapter(
       ).pipe(Effect.map((acc) => acc + decoder.decode()));
     };
 
-    // OMP publishes its full multi-provider catalog via `omp models --json` in a
-    // single subprocess call; each model carries its own `thinking` efforts
-    // inline. This is O(1) round-trips and scales to OMP's 300+ model catalogs.
-    // The ACP model option exposes only slug/name and would need one
-    // session/set_config_option round-trip per model to read per-model thinking.
+    // `omp models --json` gives the whole catalog with per-model thinking efforts in one call; the ACP option needs a round-trip per model.
     const runOmpCliModelList = (
       binaryPath: string,
       agentDir: string | undefined,
@@ -473,10 +424,7 @@ export function makeOmpAdapter(
               });
             }).pipe(Effect.ensuring(completeTeardown));
 
-            // Scope.close interrupts prompt/watchdog fibers owned by this scope.
-            // A daemon performs the close so those fibers can initiate teardown
-            // without waiting on their own termination.
-            yield* teardown.pipe(Effect.forkDetach, Effect.asVoid);
+            yield* forkDetachedTeardown(teardown);
           }
 
           if (options?.awaitTermination !== false) {
@@ -540,19 +488,6 @@ export function makeOmpAdapter(
         return ctx.activeTurnId;
       });
 
-    // Holds the active-turn window open until session/update events that were
-    // already enqueued when the prompt response resolved have been fully
-    // handled by the notification consumer, so they settle with their turn
-    // attribution (and recorded failed-tool detail) intact. Snapshotting the
-    // runtime's enqueued count and waiting for the adapter's processed count
-    // to catch up is immune to stream chunk buffering and in-flight handlers,
-    // unlike a queue-size probe. The snapshot alone is not enough: a
-    // notification can still be in flight in the runtime dispatcher (parsed
-    // but not yet enqueued) when first sampled, so after reaching the target
-    // one more quiet poll re-snapshots; a grown count keeps draining. Bounded
-    // so a chatty stream cannot stall settlement past the cap. Costs one
-    // quiet poll (~25ms) even on the fast path, so a straggler notification
-    // in flight during the first snapshot is observed instead of orphaned.
     const waitForOmpQueuedTurnEventsDrained = (ctx: OmpSessionContext) =>
       Effect.gen(function* () {
         const startedAt = Date.now();
@@ -573,10 +508,7 @@ export function makeOmpAdapter(
         }
       });
 
-    // On session/load, Omp can replay old ACP updates after the session is "ready".
-    // Keep suppression active until that stream actually goes quiet — clearing it
-    // on a fixed timeout lets late historical deltas leak into the first turn as
-    // its content. The hard cap only guards against a replay that never settles.
+    // Keep replay suppression until the stream goes quiet; a fixed timeout lets late historical deltas leak into the first turn.
     const settleOmpResumeReplayWhenQuiet = (ctx: OmpSessionContext) =>
       Effect.gen(function* () {
         const ready = ctx.resumeReplayReady;
@@ -879,8 +811,7 @@ export function makeOmpAdapter(
             });
           }
 
-          // `session/resume` does not replay history; only legacy `session/load`
-          // needs the replay-suppression gate below.
+          // `session/resume` does not replay history; only legacy `session/load` needs the replay-suppression gate.
           const resumeReplayReady =
             started.sessionSetupMethod === "load" ? yield* Deferred.make<void>() : undefined;
           const sessionConfigReady = yield* Deferred.make<void>();
@@ -941,9 +872,6 @@ export function makeOmpAdapter(
           const notificationFiber = yield* Stream.runDrain(
             Stream.mapEffect(acp.getEvents(), (event) =>
               Effect.gen(function* () {
-                // Only real turn progress resets the idle watchdog; mode,
-                // config, and usage updates must not keep a finished or
-                // wedged prompt alive forever.
                 if (isAcpTurnProgressEventTag(event._tag)) {
                   ctx.lastTurnActivityAt = Date.now();
                 }
@@ -956,15 +884,10 @@ export function makeOmpAdapter(
                       if (activeTurnId === undefined) {
                         return;
                       }
-                      // Content deltas open the visible message; empty starts only add noise.
                     }
                     return;
                   case "AssistantItemCompleted":
                     {
-                      // A completion queued behind the prompt response belongs to
-                      // the just-settled turn; emit it there so a late delta is
-                      // still closed instead of dropped as an orphan. Mirrors the
-                      // ToolCallUpdated backdating below.
                       const lateTurnId =
                         ctx.resumeReplayReady === undefined && ctx.activeTurnId === undefined
                           ? ctx.lastSettledTurnId
@@ -1044,11 +967,6 @@ export function makeOmpAdapter(
                     return;
                   case "ToolCallUpdated":
                     {
-                      // A queued update for a tool call the just-settled turn
-                      // already rendered belongs to that turn; emit it with the
-                      // originating turn id so the existing tool row resolves in
-                      // place instead of being dropped as an orphan. Resume
-                      // replay stays suppressed like every other event.
                       const lateTurnId =
                         ctx.resumeReplayReady === undefined && ctx.activeTurnId === undefined
                           ? ctx.turnToolCallIds.get(event.toolCall.toolCallId)
@@ -1103,11 +1021,6 @@ export function makeOmpAdapter(
                     return;
                   case "ContentDelta":
                     {
-                      // The turn's sole chunk can still be in flight when the
-                      // prompt promise resolves and the settlement drain sampled
-                      // a stale count; attribute the straggler to the
-                      // just-settled turn so the assistant text is not lost.
-                      // Mirrors the ToolCallUpdated backdating above.
                       const lateTurnId =
                         ctx.resumeReplayReady === undefined && ctx.activeTurnId === undefined
                           ? ctx.lastSettledTurnId
@@ -1189,9 +1102,6 @@ export function makeOmpAdapter(
                     return;
                 }
               }).pipe(
-                // Bump the processed count only after the handler fully ran, so
-                // waitForOmpQueuedTurnEventsDrained cannot observe an event as
-                // consumed while its state updates are still being applied.
                 Effect.ensuring(
                   Effect.sync(() => {
                     ctx.sessionUpdatesProcessed += 1;
@@ -1199,20 +1109,13 @@ export function makeOmpAdapter(
                 ),
               ),
             ),
-            // The drain's lifetime is the session's, not the caller's: forking it as
-            // a child of the fiber that called startSession kills it as soon as that
-            // fiber returns, silently dropping every session/update.
+            // The drain lives as long as the session; forking it under the startSession fiber kills it on return and drops every session/update.
           ).pipe(Effect.forkIn(ctx.scope));
 
           ctx.notificationFiber = notificationFiber;
           sessions.set(input.threadId, ctx);
           sessionScopeTransferred = true;
 
-          // Config RPCs run after the consumer fork so replay emitted while they
-          // are in flight keeps draining. The session is already registered and
-          // the start-scope finalizer no longer owns the session scope, so any
-          // failure OR interruption of the remaining startup steps must tear the
-          // session down explicitly instead of leaking a live child.
           yield* Effect.gen(function* () {
             if (ompModelSelection?.model) {
               yield* applyOmpAcpModelSelection({
@@ -1223,26 +1126,16 @@ export function makeOmpAdapter(
                   mapAcpToAdapterError(PROVIDER, input.threadId, method, cause),
               });
             }
-            // The requested model/effort are applied; turns gated on this
-            // deferred can now prompt without inheriting provider defaults.
             yield* Deferred.succeed(sessionConfigReady, undefined);
             ctx.sessionConfigReady = undefined;
 
             if (resumeReplayReady !== undefined) {
-              // Settle the replay in the background: suppression stays active until
-              // the stream is genuinely quiet, while startup only blocks briefly so
-              // a long replay cannot hold session startup hostage. sendTurn awaits
-              // the deferred, so the first turn stays gated until the replay has
-              // actually finished.
               yield* settleOmpResumeReplayWhenQuiet(ctx).pipe(Effect.forkIn(ctx.scope));
               yield* Deferred.await(resumeReplayReady).pipe(
                 Effect.timeoutOption(OMP_RESUME_REPLAY_MAX_WAIT_MS),
               );
             }
 
-            // A concurrent stop during the config/replay waits (interruptTurn,
-            // or a sendTurn error path that tore the session down) must not
-            // still emit the ready sequence for a dead session.
             if (ctx.stopped) {
               return yield* new ProviderAdapterSessionClosedError({
                 provider: PROVIDER,
@@ -1288,10 +1181,6 @@ export function makeOmpAdapter(
         }).pipe(Effect.scoped),
       );
 
-    // Idle-progress watchdog escape hatch: force-fail a turn whose omp child
-    // is alive but has gone completely silent. Mirrors the prompt-fiber
-    // onFailure branch and stays idempotent via clearAcpActiveTurn, so it is a
-    // no-op if the turn settled normally first (whichever fires first wins).
     const failOmpTurnAsTimedOut = (ctx: OmpSessionContext, turnId: TurnId, idleMs: number) =>
       Effect.gen(function* () {
         const promptFiber = ctx.activePromptFiber;
@@ -1326,8 +1215,6 @@ export function makeOmpAdapter(
             ...completedCost,
           },
         });
-        // Let Omp flush final ACP updates and settle session/prompt before
-        // escalating to process teardown for a silent nested worker.
         yield* cancelOmpPromptWithGrace(ctx, promptFiber);
         yield* stopSessionInternal(ctx, {
           exitKind: "error",
@@ -1339,9 +1226,6 @@ export function makeOmpAdapter(
     const sendTurn: OmpAdapterShape["sendTurn"] = (input) =>
       Effect.gen(function* () {
         const ctx = yield* requireSession(input.threadId);
-        // A second sendTurn entering while another turn is starting or still in
-        // flight would clobber activeTurnId (attributing the first turn's events
-        // and completion to the second) and race two ACP prompts; reject it.
         if (ctx.turnStarting || ctx.activeTurnId !== undefined) {
           return yield* new ProviderAdapterValidationError({
             provider: PROVIDER,
@@ -1365,18 +1249,12 @@ export function makeOmpAdapter(
       input: Parameters<OmpAdapterShape["sendTurn"]>[0],
     ) =>
       Effect.gen(function* () {
-        // Startup registers the session before its config RPCs settle; a turn
-        // routed in during that window must not prompt with provider defaults.
         if (ctx.sessionConfigReady !== undefined) {
           yield* Deferred.await(ctx.sessionConfigReady);
         }
         if (ctx.resumeReplayReady !== undefined) {
           yield* Deferred.await(ctx.resumeReplayReady);
         }
-        // The gates above are resolved by stopSessionInternal too (a failed or
-        // stopped startup must not strand waiters); a turn that was blocked on
-        // them must fail here instead of emitting lifecycle events for a dead
-        // session.
         if (ctx.stopped) {
           return yield* new ProviderAdapterSessionNotFoundError({
             provider: PROVIDER,
@@ -1396,9 +1274,6 @@ export function makeOmpAdapter(
             issue: "Auto runtime mode is available only to Codex and Claude.",
           });
         }
-        // Selection changes normally arrive via a session restart, but a turn
-        // can still carry an explicit selection; re-assert it over ACP (the
-        // shared runtime skips the RPC when the value already matches).
         yield* Effect.gen(function* () {
           if (model !== undefined) {
             yield* applyOmpAcpModelSelection({
@@ -1477,9 +1352,6 @@ export function makeOmpAdapter(
           promptParts.unshift(harnessPolicy);
         }
 
-        // A stop can land while the replay gate or attachment reads above were
-        // in flight; opening the turn now would publish turn.started (and a
-        // phantom cancelled completion) for a session that already exited.
         if (ctx.stopped) {
           return yield* new ProviderAdapterSessionNotFoundError({
             provider: PROVIDER,
@@ -1490,8 +1362,6 @@ export function makeOmpAdapter(
         ctx.activeTurnHadAssistantContent = false;
         ctx.activeAssistantItemsWithContent.clear();
         ctx.activeTurnFailedToolDetail = undefined;
-        // Late-event attribution only matters between turns; once a new turn
-        // dispatches, stragglers from older turns are stale enough to drop.
         ctx.turnToolCallIds.clear();
         ctx.lastSettledTurnId = undefined;
         ctx.lastSettledAssistantItemsWithContent.clear();
@@ -1517,12 +1387,6 @@ export function makeOmpAdapter(
         });
 
         const runPrompt = Effect.suspend(() =>
-          // interruptTurn during the pre-prompt waits (resume replay, attachment
-          // reads) or between turn.started publishing and this fiber being
-          // registered sets pendingTurnInterrupted; honor it (and a concurrent
-          // stop) here so a cancelled turn is never prompted. Self-interrupting
-          // routes through the onInterrupt branch below, which completes the
-          // turn as cancelled rather than as a provider failure.
           ctx.pendingTurnInterrupted || ctx.stopped
             ? Effect.interrupt
             : ctx.acp.prompt({ prompt: promptParts }),
@@ -1566,9 +1430,6 @@ export function makeOmpAdapter(
                     ...completedCost,
                   },
                 });
-                // Transport/prompt failures make the ACP child unusable. Remove
-                // it from routing immediately so ProviderService can recover on
-                // the next send instead of reusing a dead session forever.
                 yield* stopSessionInternal(ctx, {
                   exitKind: "error",
                   reason: detail,
@@ -1577,11 +1438,8 @@ export function makeOmpAdapter(
               }),
             onSuccess: (result) =>
               Effect.gen(function* () {
-                // Drain BEFORE snapshotting turn state: queued events may still
-                // set activeTurnFailedToolDetail or assistant-content flags.
-                yield* waitForOmpQueuedTurnEventsDrained(ctx);
-                const hadAssistantContent = ctx.activeTurnHadAssistantContent;
-                const failedToolDetail = ctx.activeTurnFailedToolDetail;
+                const { hadAssistantContent, failedToolDetail } =
+                  yield* readAcpTurnOutcomeAfterDrain(ctx, waitForOmpQueuedTurnEventsDrained(ctx));
                 const settledAssistantItems = [...ctx.activeAssistantItemsWithContent];
                 if (!clearAcpActiveTurn(ctx, turnId)) {
                   return;
@@ -1663,25 +1521,17 @@ export function makeOmpAdapter(
         );
         ctx.activePromptFiber = yield* runPrompt;
 
-        // Backstop the forked prompt: if the child goes silent, fail the turn
-        // instead of leaving it "Working" forever. Self-terminates when the
-        // turn settles; pauses while a human approval is pending.
         const idleTimeoutMs = turnIdleBudgetMs(options, OMP_TURN_IDLE_TIMEOUT_MS);
         if (Number.isFinite(idleTimeoutMs)) {
-          yield* forkAcpTurnIdleWatchdog({
+          yield* forkAcpAdapterTurnIdleWatchdog({
+            context: ctx,
+            turnId,
             idleTimeoutMs,
             currentIdleTimeoutMs: () =>
               Array.from(ctx.nestedTaskLifecycleByToolCallId.values()).includes("active")
                 ? Math.max(idleTimeoutMs, OMP_NESTED_TASK_IDLE_TIMEOUT_MS)
                 : idleTimeoutMs,
             checkIntervalMs: OMP_TURN_WATCHDOG_INTERVAL_MS,
-            scope: ctx.scope,
-            isTurnActive: () => ctx.activeTurnId === turnId && !ctx.stopped,
-            isAwaitingHuman: () => ctx.pendingApprovals.size > 0 || ctx.pendingUserInputs.size > 0,
-            lastActivityAt: () => ctx.lastTurnActivityAt ?? Date.now(),
-            touchActivity: () => {
-              ctx.lastTurnActivityAt = Date.now();
-            },
             onIdleTimeout: (idleMs) => failOmpTurnAsTimedOut(ctx, turnId, idleMs),
           });
         }
@@ -1709,9 +1559,6 @@ export function makeOmpAdapter(
         if (!ctx.turnStarting && ctx.activeTurnId === undefined) {
           return;
         }
-        // A turn that is still starting has no prompt fiber to interrupt yet
-        // (it may be gated on resume replay); flag it so startOmpTurn aborts
-        // before prompting instead of running the cancelled turn anyway.
         if (ctx.turnStarting && ctx.activePromptFiber === undefined) {
           ctx.pendingTurnInterrupted = true;
         }
@@ -1719,8 +1566,7 @@ export function makeOmpAdapter(
         yield* settleAcpPendingUserInputsAsEmptyAnswers(ctx.pendingUserInputs);
         const activePromptFiber = ctx.activePromptFiber;
         yield* cancelOmpPromptWithGrace(ctx, activePromptFiber);
-        // Closing the process group is intentional: OMP can acknowledge
-        // cancel before nested workers quiesce, so session reuse is unsafe.
+        // OMP can acknowledge cancel before nested workers quiesce, so closing the process group is intentional and session reuse is unsafe.
         yield* stopSessionInternal(ctx, {
           exitKind: "graceful",
           reason: "Omp turn cancelled; runtime closed to stop nested work.",
@@ -1767,8 +1613,6 @@ export function makeOmpAdapter(
 
     const readExternalThread: NonNullable<OmpAdapterShape["readExternalThread"]> = (input) =>
       Effect.tryPromise({
-        // Resolve the agent dir with the same precedence OMP uses for its
-        // session store: provider override, ambient env, then ~/.omp/agent.
         try: async () => {
           const configuredAgentDir =
             input.providerOptions?.omp?.agentDir?.trim() || ompSettings.agentDir?.trim();
@@ -1871,16 +1715,11 @@ export function makeOmpAdapter(
           );
 
         const activeSource = sessions.get(input.sourceThreadId);
-        // Forking mid-turn would branch from incomplete in-flight state, so
-        // let the retained-transcript fallback handle busy sources.
-        if (activeSource?.activeTurnId !== undefined) {
-          return yield* new ProviderAdapterValidationError({
-            provider: PROVIDER,
-            operation: "forkThread",
-            issue:
-              "The source Omp session has a turn in flight; Synara will rebuild the fork from its retained transcript.",
-          });
-        }
+        yield* requireIdleForkSource({
+          provider: PROVIDER,
+          displayName: "Omp",
+          activeTurnId: activeSource?.activeTurnId,
+        });
         const forked = activeSource
           ? yield* forkRuntime(activeSource.acp)
           : yield* Effect.gen(function* () {
@@ -1927,10 +1766,6 @@ export function makeOmpAdapter(
               return yield* forkRuntime(runtime);
             }).pipe(Effect.scoped);
 
-        // Return only the cursor: ProviderService registers the binding under
-        // a committed lifecycle lease and the target's first turn resumes it
-        // there. Starting the runtime here would capture an undefined
-        // lifecycle generation, orphaning the fork's approval requests.
         return {
           threadId: input.threadId,
           resumeCursor: {
@@ -1985,11 +1820,9 @@ export function makeOmpAdapter(
         supportsPluginMentions: false,
         supportsPluginDiscovery: false,
         supportsRuntimeModelList: true,
-        // Omp's TUI has /compact, but ACP currently exposes no compaction RPC
-        // and treats that text as an ordinary model prompt.
+        // Omp's TUI has /compact, but ACP exposes no compaction RPC and treats that text as an ordinary model prompt.
         supportsThreadCompaction: false,
-        // OMP persists every session under <agentDir>/sessions, so an external
-        // session id can be read from the JSONL store and resumed over ACP.
+        // OMP persists every session under <agentDir>/sessions, so an external session id can be read from the JSONL store and resumed over ACP.
         supportsThreadImport: true,
       } satisfies ProviderComposerCapabilities);
 
@@ -2001,8 +1834,6 @@ export function makeOmpAdapter(
             ompSettingsBinaryPath: ompSettings.binaryPath ?? null,
           });
           const binaryPath = input.binaryPath?.trim() || ompSettings.binaryPath?.trim() || "omp";
-          // Match the session spawn path: honor input > settings, and pass no
-          // override when unset so omp uses its own default/ambient env.
           const agentDir = input.agentDir?.trim() || ompSettings.agentDir?.trim() || undefined;
           const account = ompAccount(input);
           const cacheKey = [binaryPath, agentDir ?? "", ompAccountCacheScope(account)].join(
@@ -2112,8 +1943,7 @@ export function makeOmpAdapter(
             source: "omp-acp",
             cached: false,
           } satisfies ProviderListCommandsResult;
-          // A slow first advertise can leave the 500ms poll empty; caching that
-          // would pin "no slash commands" for the whole TTL.
+          // A slow first advertise can leave the 500ms poll empty; caching that would pin "no slash commands" for the whole TTL.
           if (commands.length > 0) {
             setAcpDiscoveryCacheEntry(commandDiscoveryCache, cacheKey, {
               expiresAt: Date.now() + OMP_MODEL_DISCOVERY_CACHE_MS,

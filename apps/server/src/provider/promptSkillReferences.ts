@@ -1,18 +1,8 @@
-// FILE: promptSkillReferences.ts
-// Purpose: Resolves the skills a turn references, whether picked from the composer menu
-//          or typed as `/name` / `$name`, against the shared skills catalog, so every
-//          provider receives the same skill set wherever the skill file lives.
-// Layer: Server provider helper
-// Exports: extractPromptSkillTokenNames, resolvePromptSkillReferences, leadingSlashTokenName,
-//          leadingPromptSkillTokenName
-
 import type { ProviderSkillDescriptor, ProviderSkillReference } from "@synara/contracts";
 import { isBuiltInComposerSlashCommandName } from "@synara/shared/composerSlashCommands";
 
 import { skillNameKey } from "./skillsCatalog.ts";
 
-// The composer's skill chip token, also accepted before sentence punctuation
-// ("/name, then ...") since typed prose rarely leaves a space there.
 const PROMPT_SKILL_TOKEN_REGEX = /(^|\s)([$/])([a-zA-Z][a-zA-Z0-9_:-]*)(?=[\s.,;!?)]|$)/g;
 // Claude Code runs a prompt as a command only when `/name` is its first token.
 const LEADING_SLASH_TOKEN_REGEX = /^\/([a-zA-Z][a-zA-Z0-9_:-]*)(?=\s|$)/;
@@ -23,7 +13,6 @@ function promptSkillTokenName(match: RegExpMatchArray): string | null {
   return name;
 }
 
-/** Skill names typed as `/name` or `$name`, in order, without Synara's own slash commands. */
 export function extractPromptSkillTokenNames(text: string): string[] {
   const names: string[] = [];
   const seen = new Set<string>();
@@ -38,11 +27,6 @@ export function extractPromptSkillTokenNames(text: string): string[] {
   return names;
 }
 
-/**
- * Menu-picked skills first (they name an exact file), then typed tokens that match an
- * enabled skill in `available`. `available` is the active provider's catalog view, so a
- * name shared by several providers resolves to that provider's own copy.
- */
 export function resolvePromptSkillReferences(input: {
   readonly text: string;
   readonly attached?: ReadonlyArray<ProviderSkillReference> | undefined;
@@ -65,12 +49,10 @@ export function resolvePromptSkillReferences(input: {
   return resolved;
 }
 
-/** The command name when the text starts with `/name`, as Claude Code's dispatch reads it. */
 export function leadingSlashTokenName(text: string): string | null {
   return LEADING_SLASH_TOKEN_REGEX.exec(text.trimStart())?.[1] ?? null;
 }
 
-/** The skill name when the text starts with a `/name` skill token, punctuation allowed after it. */
 export function leadingPromptSkillTokenName(text: string): string | null {
   const trimmed = text.trimStart();
   if (!trimmed.startsWith("/")) return null;

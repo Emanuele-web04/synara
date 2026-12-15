@@ -1,13 +1,3 @@
-// FILE: useAuxiliarySurface.ts
-// Purpose: Resolves which auxiliary dock surface (Environment / Groups /
-//          Library) shows for the active chat. An explicit toggle wins while the
-//          project it was made in stays active; otherwise the default kicks in —
-//          the Groups panel for a group the user has not dismissed, otherwise
-//          the Environment panel preference. Closing the Groups panel is
-//          persisted per group (groupPanelClosedStore), deliberately separate
-//          from the Environment panel preference.
-// Layer: Chat UI hook
-
 import type { ProjectId } from "@synara/contracts";
 import { useCallback, useState } from "react";
 

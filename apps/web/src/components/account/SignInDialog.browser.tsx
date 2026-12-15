@@ -40,8 +40,6 @@ function renderDialog(overrides: { onSignedIn?: (status: AccountStatus) => void 
   accountApi.status.mockResolvedValue({ state: "signed-out" });
   const onSignedIn = overrides.onSignedIn ?? vi.fn();
   const onOpenChange = vi.fn();
-  // Stateful open, as the app drives it: closing must actually unmount the
-  // dialog content so unmount-path cleanups run.
   function Harness() {
     const [open, setOpen] = useState(true);
     return (
@@ -82,8 +80,6 @@ describe("SignInDialog", () => {
     vi.clearAllMocks();
   });
 
-  // L2: a wrong OTP code stays on the step with a failure announced as an
-  // alert associated with the code input.
   it("keeps a wrong sign-in code on the step with an announced error", async () => {
     renderDialog();
     await enterEmailAndReachCodeStep();
@@ -100,12 +96,9 @@ describe("SignInDialog", () => {
     const input = page.getByLabelText("Sign-in code").element();
     expect(input.getAttribute("aria-invalid")).toBe("true");
     expect(input.getAttribute("aria-describedby")).toBeTruthy();
-    // The user can retype at once: the field keeps focus through the failed check.
     expect(document.activeElement).toBe(input);
   });
 
-  // The code step's "Change email" goes back to the address field without
-  // closing the dialog.
   it("returns to the email field from the code step", async () => {
     renderDialog();
     await enterEmailAndReachCodeStep();
@@ -114,9 +107,6 @@ describe("SignInDialog", () => {
     expect(page.getByLabelText("Sign-in code").elements()).toHaveLength(0);
   });
 
-  // M6: EVERY close path aborts the in-flight completeSso and cancels the
-  // server-side attempt — here the outer "Not now", which unmounts the
-  // dialog content.
   it("aborts and cancels the in-flight sign-in when the dialog is closed", async () => {
     const seenSignals: AbortSignal[] = [];
     accountApi.beginSso.mockResolvedValue({
@@ -148,9 +138,6 @@ describe("SignInDialog", () => {
     await vi.waitFor(() => expect(accountApi.cancelSso).toHaveBeenCalledWith({ ssoId: "sso_1" }));
   });
 
-  // The branded buttons are honest again: each one sends ITS provider on the
-  // begin RPC, so the deep link the PKCE authorize URL carries matches the
-  // label the user clicked.
   it.each([
     ["Continue with Google", "google"],
     ["Continue with Apple", "apple"],
@@ -166,7 +153,6 @@ describe("SignInDialog", () => {
     renderDialog();
     await page.getByRole("button", { name: label }).click();
     await vi.waitFor(() => expect(accountApi.beginSso).toHaveBeenCalledWith({ provider }));
-    // The browser hand-off opens the URL the server built for that provider.
     await vi.waitFor(() =>
       expect(accountApi.openVerificationUrl).toHaveBeenCalledWith({
         url: `https://auth.example.com/authorize?provider=${provider}`,
@@ -174,8 +160,6 @@ describe("SignInDialog", () => {
     );
   });
 
-  // A server-side fiber interruption must never be rendered as UI copy —
-  // this exact runtime wording was observed in the dialog in production.
   it("shows plain copy, not runtime internals, when the RPC fiber is interrupted", async () => {
     accountApi.beginSso.mockResolvedValue({
       ssoId: "sso_1",
@@ -189,13 +173,10 @@ describe("SignInDialog", () => {
 
     await expect.element(page.getByText("Sign-in was interrupted. Try again.")).toBeVisible();
     expect(page.getByText(/fibers interrupted/).elements()).toHaveLength(0);
-    // A provider failure is not an email problem.
     const email = page.getByRole("textbox", { name: "Email" }).element();
     expect(email.getAttribute("aria-invalid")).toBeNull();
   });
 
-  // Timeout regression: a transient completeSso failure while the session
-  // actually landed must advance, never show an error to a signed-in user.
   it("advances instead of showing an error when the status says signed in", async () => {
     const onSignedIn = vi.fn();
     accountApi.beginSso.mockResolvedValue({
@@ -210,8 +191,6 @@ describe("SignInDialog", () => {
     );
 
     renderDialog({ onSignedIn });
-    // The post-error re-check answers signed-in: the grant completed
-    // upstream. Set after renderDialog, which primes status to signed-out.
     accountApi.status.mockResolvedValue({ state: "signed-in", me: makeMe() });
     await page.getByRole("button", { name: "Continue with Google" }).click();
     await vi.waitFor(() =>

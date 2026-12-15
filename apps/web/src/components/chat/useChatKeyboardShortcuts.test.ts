@@ -1,12 +1,6 @@
-// Regression coverage for the chat/terminal shortcut chord ownership (#1984):
-// mod+w in a regular chat tab closes the active thread tab (not the window), mod+w
-// with a dock-terminal pane focused closes that pane, and ctrl+1/ctrl+2 keep
-// switching the full-width workspace between Terminal and Chat.
-
 import { describe, expect, it, vi } from "vitest";
 import type { ResolvedKeybindingsConfig } from "@synara/contracts";
 
-// --- Minimal React hook harness (mirrors useChatTerminalController.test.ts) ---
 function depsEqual(left: readonly unknown[] | undefined, right: readonly unknown[]) {
   return (
     left !== undefined &&
@@ -76,7 +70,6 @@ vi.mock("react", async (importOriginal) => {
   };
 });
 
-// --- Minimal DOM stubs for the node test environment ---
 class FakeElement {
   isConnected = true;
   constructor(
@@ -124,7 +117,6 @@ vi.stubGlobal("localStorage", {
   removeItem: () => {},
 });
 
-// Quiet heavy deps the hook imports but this suite does not exercise.
 vi.mock("~/lib/starredModels", () => ({ readStarredModelSlugs: () => [] }));
 vi.mock("../../env", () => ({ isElectron: true }));
 vi.mock("../ui/toast", () => ({ toastManager: { add: vi.fn() } }));
@@ -173,8 +165,6 @@ const shortcut = (key: string, mod = true, ctrl = false) => ({
   modKey: mod,
 });
 
-// Mirror of the shipped defaults for the chords under test (server-side
-// DEFAULT_KEYBINDINGS), in declaration order — last match wins at resolve time.
 const KEYBINDINGS: ResolvedKeybindingsConfig = [
   { command: "terminal.close", shortcut: shortcut("w"), whenAst: id("terminalFocus") },
   {
@@ -333,7 +323,6 @@ describe("mod+w chord ownership", () => {
     calls.onCloseActiveThreadTab.mockReturnValue(false);
     const event = keydown("w", { meta: true });
     expect(calls.onCloseActiveThreadTab).toHaveBeenCalledTimes(1);
-    // Untouched, so the desktop window-close role still sees it — same as before the fix.
     expect(event.defaultPrevented).toBe(false);
     expect(calls.closeTerminal).not.toHaveBeenCalled();
   });
@@ -414,7 +403,6 @@ describe("mod+w chord ownership", () => {
   });
 
   it("still closes the active workspace view while the workspace is open", () => {
-    // The full-width workspace terminal reports focus but is not inside a dock pane.
     fakeDocument.activeElement = new FakeElement(["xterm-helper-textarea"]);
     const { calls } = mountHarness({ terminalOpen: true, workspaceLayout: "terminal-only" });
     keydown("w", { meta: true });
@@ -549,7 +537,7 @@ describe("workspace tab switching (issue #1984)", () => {
     expect(readState().workspaceActiveTab).toBe("chat");
     expect(readState().workspaceLayout).toBe("both");
 
-    render(); // the React re-render driven by the store update
+    render();
 
     keydown("1", { ctrl: true });
     expect(readState().workspaceActiveTab).toBe("terminal");

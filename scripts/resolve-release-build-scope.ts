@@ -1,5 +1,3 @@
-// FILE: resolve-release-build-scope.ts
-// Purpose: Passes validated flavor and platform scope to the release workflow.
 import { appendFileSync } from "node:fs";
 import { resolveReleaseBuildScope } from "./lib/release-build-scope.ts";
 

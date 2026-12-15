@@ -16,17 +16,6 @@ const TooltipProvider = TooltipPrimitive.Provider;
 
 const Tooltip = TooltipPrimitive.Root;
 
-/**
- * Tooltip surface variants. Every tooltip in the app is the same `TooltipPopup`;
- * the variant only swaps its chrome, so different tooltips can wear different
- * looks without forking the component. Add a new style here (and a key) to make it
- * available everywhere.
- *
- * - `default`: the frosted sidebar hover-card surface, shared with the
- *   project/thread cards so plain tooltips and the cards read as one system.
- * - `picker`: the composer picker chrome (tighter radius + soft shadow) for
- *   tooltips that sit next to picker menus and should match them.
- */
 export type TooltipVariant = "default" | "picker";
 
 const TOOLTIP_SURFACE_BY_VARIANT: Record<TooltipVariant, string> = {
@@ -54,14 +43,9 @@ function TooltipPopup({
   side?: TooltipPrimitive.Positioner.Props["side"];
   sideOffset?: TooltipPrimitive.Positioner.Props["sideOffset"];
   anchor?: TooltipPrimitive.Positioner.Props["anchor"];
-  // Surface chrome preset; see TOOLTIP_SURFACE_BY_VARIANT. `className` still wins
-  // for per-tooltip tweaks (max-width, wrapping) on top of the chosen variant.
   variant?: TooltipVariant;
-  // Stacking lives on the positioner (the portaled, positioned element), so a
-  // z-index override has to land here rather than on the popup className.
+  // Stacking lives on the positioner, so z-index overrides must land there, not on the popup className.
   positionerClassName?: string;
-  // The viewport owns the inner inset (px-2 py-1) for plain text tooltips; rich
-  // cards that bring their own padding can zero it here so they don't double up.
   viewportClassName?: string;
 }) {
   const variant = variantProp ?? "default";
@@ -83,9 +67,6 @@ function TooltipPopup({
       >
         <TooltipPrimitive.Popup
           className={cn(
-            // Structure + type are shared by every tooltip; the variant supplies the
-            // surface chrome (frosted card, picker, …) and `className` adds per-tooltip
-            // tweaks like max-width or wrapping.
             "flex h-(--popup-height,auto) w-(--popup-width,auto) origin-(--transform-origin) text-balance text-ui-sm transition-[width,height,scale,opacity] data-ending-style:scale-98 data-starting-style:scale-98 data-ending-style:opacity-0 data-starting-style:opacity-0 data-instant:duration-0",
             TOOLTIP_SURFACE_BY_VARIANT[variant],
             className,

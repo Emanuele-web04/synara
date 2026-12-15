@@ -1,7 +1,3 @@
-// FILE: ChatView.selectors.ts
-// Purpose: Keep ChatView's thread-scoped selectors off the component hot path and out of the render file.
-// Exports: lineage/work-log/running-child selector factories used by ChatView.
-
 import {
   type MessageId,
   ThreadId,
@@ -96,8 +92,7 @@ function threadSliceRefsEqual(left: ThreadSliceRefs | undefined, right: ThreadSl
   );
 }
 
-// A lineage entry copies only these shell fields, so a shell rewritten for anything else
-// (`updatedAt` on every streamed token) must not rebuild the lineage and its breadcrumbs.
+// A lineage entry copies only these shell fields, so rewrites such as updatedAt per streamed token must not rebuild the lineage.
 function threadLineageShellsEqual(
   left: ThreadShell | undefined,
   right: ThreadShell | undefined,
@@ -195,10 +190,6 @@ export function localSubagentThreadId(
 
 const EMPTY_THREAD_IDS: ReadonlyArray<ThreadIdType> = Object.freeze([]);
 
-// Child threads of `parentThreadId` still at work by their own session and latest
-// turn, for agents that no transcript card stands for. Reruns only when the
-// thread list, shells, sessions or turn states change identity. In a child view,
-// sourceThreadId restricts the result to that child's own launches, not siblings.
 export function createRunningChildThreadIdsSelector(
   parentThreadId: ThreadIdType | null,
   sourceThreadId: ThreadIdType | null = null,
@@ -401,8 +392,6 @@ export function createThreadLineageSelector(threadId: ThreadIdType | null) {
       currentThreadId = thread.parentThreadId ?? null;
     }
 
-    // Breadcrumb labels only need shells plus parent activity identity hints;
-    // avoid subscribing this header path to message/session/diff slices.
     const selectedIdsChanged = !shallowEqualThreadIds(previousSelectedThreadIds, selectedThreadIds);
     const nextSliceRefs = new Map<ThreadIdType, ThreadLineageSliceRefs>();
     let sliceRefsChanged = selectedIdsChanged;

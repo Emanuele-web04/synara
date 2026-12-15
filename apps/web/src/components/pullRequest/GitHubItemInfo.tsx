@@ -1,13 +1,3 @@
-// FILE: GitHubItemInfo.tsx
-// Purpose: The status facts of a GitHub item's detail page: a rounded card of one-line rows
-//          under the header, each row a glyph and a short sentence ("23 passing checks"), the
-//          long lists folded under it. Pull requests show Reviews, Checks, Labels, and a
-//          Conflicts row while the branch conflicts with its base; issues show Assignees and
-//          Labels. Comments live in the thread below the description. Either can lead with
-//          Threads, the item's side chats.
-// Layer: Pull request presentation
-// Exports: PullRequestInfo, IssueInfo, GitHubItemInfoThread
-
 import type { GitHubIssueDetail, PullRequestDetail, ThreadId } from "@synara/contracts";
 import { useState, type ReactNode } from "react";
 
@@ -40,21 +30,14 @@ export interface GitHubItemInfoThread {
   title: string;
 }
 
-/** Checks listed before "View more". */
 const CHECKS_VISIBLE_LIMIT = 6;
 
-/**
- * The card the rows sit in: a faint fill a step above the page and a hairline border, rows
- * divided by the same hairline, inset to the row padding.
- */
 const INFO_CARD_CLASS_NAME =
   "flex flex-col divide-y divide-[color:var(--color-border)] rounded-2xl border border-[color:var(--color-border)] bg-foreground/4";
 
-/** A row's whole-width toggle or link: the sentence, then any trailing glyph at the far end. */
 const INFO_ROW_BUTTON_CLASS_NAME =
   "flex min-h-7 w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-md text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
 
-/** The 28px round "+" at a card row's end; it opens the item on GitHub, where the edit lives. */
 function InfoRowAddButton({ label, url }: { label: string; url: string }) {
   return (
     <IconButton
@@ -80,9 +63,7 @@ function InfoSection({
 }: {
   label: string;
   icon?: ReactNode;
-  /** Sits at the row's far end (the round "+"). */
   action?: ReactNode;
-  /** What the row unfolds under its line (the check list, the label chips). */
   details?: ReactNode;
   children: ReactNode;
 }) {
@@ -129,7 +110,6 @@ function ThreadsSection({
   );
 }
 
-/** Only while the branch conflicts with its base: the Merge button cannot say why it waits. */
 function ConflictSection({ detail }: { detail: PullRequestDetail }) {
   const { t } = useTranslation();
 
@@ -154,8 +134,6 @@ function ReviewsSection({ detail }: { detail: PullRequestDetail }) {
       : detail.reviewDecision === "CHANGES_REQUESTED"
         ? "Changes requested"
         : null;
-  // GitHub has no request-review action here; its pull request page is where reviewers are picked.
-  // Nothing to show yet on an open pull request: the row is the request itself.
   if (!hasReviews && requestable) {
     return (
       <InfoSection label={t("git:reviews")} icon={<PlusIcon className="text-foreground" />}>
@@ -232,7 +210,6 @@ function ChecksSection({ detail }: { detail: PullRequestDetail }) {
 
   const [open, setOpen] = useState(false);
   const brief = describePullRequestChecksBrief(detail.checks);
-  // All green reads as one sentence ("23 passing checks"); anything else keeps the breakdown.
   const passing = detail.checks.filter((check) => check.status === "success").length;
   return (
     <InfoSection
@@ -247,7 +224,6 @@ function ChecksSection({ detail }: { detail: PullRequestDetail }) {
       details={
         detail.checks.length === 0 ? null : (
           <DisclosureRegion open={open}>
-            {/* Lined up under the sentence, past the row glyph and its gap. */}
             <div className={cn(PR_META_TEXT_CLASS_NAME, "pt-1 pb-1 pl-7.5")}>
               <CheckRows checks={detail.checks} />
             </div>
@@ -274,10 +250,6 @@ function ChecksSection({ detail }: { detail: PullRequestDetail }) {
   );
 }
 
-/**
- * The item's labels, counted ("2 labels") with the chips folded under the row, and a "+" that
- * opens the item on GitHub, where labels are edited.
- */
 function LabelsSection({ labels, url }: { labels: PullRequestDetail["labels"]; url: string }) {
   const { t } = useTranslation();
 
@@ -314,7 +286,6 @@ function LabelsSection({ labels, url }: { labels: PullRequestDetail["labels"]; u
   );
 }
 
-/** The card the rows sit in. */
 function InfoCard({ children }: { children: ReactNode }) {
   return (
     <div className={INFO_CARD_CLASS_NAME} data-github-item-info="">

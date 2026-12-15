@@ -1,11 +1,3 @@
-// FILE: turnPlanTools.ts
-// Purpose: The `synara_update_plan` gateway tool: a Claude session reports its step-by-step plan
-//          for the running turn. Claude Code no longer offers its own task-list tools to current
-//          models, so this is how the turn plan reaches Synara. The gateway validates and
-//          acknowledges; the Claude adapter reads the same input and shows it as the turn's tasks.
-// Layer: Agent Gateway tool (Claude sessions only, through the `turn:plan` capability)
-// Exports: makeAgentGatewayTurnPlanTools, parseTurnPlanSteps, SYNARA_UPDATE_PLAN_TOOL_NAME
-
 import { Effect } from "effect";
 
 import { mcpToolResultError, type McpToolCallResult } from "./protocol.ts";
@@ -23,9 +15,6 @@ export interface TurnPlanStep {
   readonly status: TurnPlanStepStatus;
 }
 
-// The model weighs every extra round trip, so the description carries the
-// whole contract: when a turn gets a plan, and that each call rides along with
-// real work instead of costing a message of its own.
 const DESCRIPTION = [
   "Keep the checklist Synara pins under your latest message while you work.",
   "Any request that edits files or takes more than one command gets one: implement and test, investigate then fix, a list the user gave. Only a single-command answer or plain conversation goes without.",
@@ -41,11 +30,6 @@ function isTurnPlanStatus(value: unknown): value is TurnPlanStepStatus {
   return (TURN_PLAN_STATUSES as ReadonlyArray<unknown>).includes(value);
 }
 
-/**
- * The one reading of a `synara_update_plan` input, shared by the gateway (which
- * refuses what it cannot show) and the Claude adapter (which shows it), so the
- * two never disagree about what the user sees.
- */
 export function parseTurnPlanSteps(
   input: Record<string, unknown>,
 ): { readonly steps: ReadonlyArray<TurnPlanStep> } | { readonly error: string } {
@@ -131,8 +115,7 @@ export function makeAgentGatewayTurnPlanTools(): ReadonlyArray<ToolEntry> {
         ...WRITE_TOOL_ANNOTATIONS,
         destructiveHint: false,
       },
-      // A deferred tool is one the model never reaches for: keep the schema in
-      // the prompt so the plan shows without a tool-search round trip first.
+      // Claude defers MCP tools behind tool search; load this schema up front so the plan shows without a round trip.
       _meta: { "anthropic/alwaysLoad": true },
     },
     handler: (args) =>

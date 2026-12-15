@@ -135,7 +135,6 @@ it("redraws a scrolled window under a stationary pointer without React pointer f
     const focused = rail().querySelector<HTMLButtonElement>(
       'button[aria-label="Message 501: Question 501"]',
     )!;
-    // Scrolling mounts fresh ticks without another pointer event to style them.
     await expect.poll(() => Number.parseFloat(focused.style.width)).toBe(30);
     expect(rail().querySelectorAll("button").length).toBeLessThan(100);
     await frame();
@@ -208,8 +207,6 @@ it("keeps the rail settled when a native resize notification repeats unchanged b
     expect(bounds.height).toBeGreaterThan(0);
     const before = commits;
     const notificationsBefore = viewportNotifications;
-    // Re-observation produces a real browser notification for the same box;
-    // no synthetic resize callback or changed layout is supplied by the test.
     viewportObserver!.unobserve(viewport());
     viewportObserver!.observe(viewport());
     await expect.poll(() => viewportNotifications).toBeGreaterThan(notificationsBefore);

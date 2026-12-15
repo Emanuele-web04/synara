@@ -1,9 +1,3 @@
-// FILE: ComposerDelegatedThreadsCapsule.browser.tsx
-// Purpose: Browser tests for the composer capsule of threads this chat created: shown
-//          only while one is at work, its popover lists the live ones first, and a row
-//          opens its thread.
-// Layer: Vitest browser tests
-
 import "../../index.css";
 
 import { ThreadId, TurnId } from "@synara/contracts";
@@ -87,7 +81,6 @@ it("counts only this chat's live threads and opens one from its popover", async 
       createdAt: "2026-12-01T10:00:02.000Z",
       hasPendingApprovals: true,
     }),
-    // Not this chat's: another creator's thread and an archived one.
     createdThread("thread-other", { sourceThreadId: ThreadId.makeUnsafe("someone-else") }),
     createdThread("thread-archived", { archivedAt: "2026-12-01T10:01:00.000Z" }),
   );
@@ -97,7 +90,6 @@ it("counts only this chat's live threads and opens one from its popover", async 
   );
 
   const capsule = screen.getByTestId("delegated-threads-capsule");
-  // Just the logos with their status dots and the count; the counts are spoken only.
   await expect.element(capsule).toHaveAccessibleName(/^2 threads ?, 1 needs you, 1 running$/);
   const dots = [...capsule.element().querySelectorAll("[data-delegated-thread-status]")].map(
     (dot) => dot.getAttribute("data-delegated-thread-status"),
@@ -107,7 +99,6 @@ it("counts only this chat's live threads and opens one from its popover", async 
   await capsule.click();
   const popup = screen.getByTestId("delegated-threads-popup");
   await expect.element(popup).toBeVisible();
-  // The live ones first, in creation order, then the settled one.
   const titles = [...popup.element().querySelectorAll("[data-delegated-thread-row]")].map(
     (row) => row.querySelector(".font-medium")?.textContent,
   );

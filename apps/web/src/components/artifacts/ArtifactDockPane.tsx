@@ -30,8 +30,7 @@ export default function ArtifactDockPane({
   const ownerScope = config?.artifacts?.ownerScope;
   const site = useStore((state) => latestArtifact(state, threadId, artifactId, ownerScope));
   const { t } = useTranslation();
-  // The dock's pane slot is a flex row, so the header and the page must stack in
-  // a column of their own or the page lands beside the header.
+  // The dock's pane slot is a flex row, so the header and the page must stack in a column of their own.
   return (
     <div className="flex h-full min-h-0 w-full min-w-0 flex-col" data-testid="artifact-dock-pane">
       {!site || !config ? (

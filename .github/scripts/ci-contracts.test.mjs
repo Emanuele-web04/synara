@@ -34,7 +34,6 @@ const setupStep = (name) => {
   return step;
 };
 const main = "github.event_name == 'push' && github.ref == 'refs/heads/main'";
-// The actual aggregate shell is executed, not a separate approximation.
 const code = jobs.quality.steps.find((step) => step.name === "Aggregate lane results").run;
 const lanes = ["TYPECHECK", "UNIT", "BROWSER", "BUILD", "WINDOWS_PROCESS"];
 const heavyJobs = ["static-typecheck", "unit", "browser", "build", "windows_process"];
@@ -90,9 +89,6 @@ test("no lane waits on another; each detects docs-only changes before any work",
     assert.equal(steps[2].id, "changes", name);
     assert.equal(steps[2].run, "node .github/scripts/detect-code-changes.mjs", name);
     assert.equal(steps[2].if, undefined, name);
-    // Every later step, including each member of a parallel group, is skipped
-    // only by this lane's own decision. A wait step takes no condition: it
-    // joins a background step that carries one.
     const later = steps.slice(3, -1).flatMap((step) => step.parallel ?? [step]);
     for (const step of later) {
       if (step.wait) {
@@ -113,7 +109,6 @@ test("every job starts a clock after checkout and ends by enforcing a budget ins
   for (const [name, job] of Object.entries(jobs)) {
     if (name === "quality") continue;
     const { steps } = job;
-    // Checkout comes first; the clock starts right after it.
     assert.ok(steps[0].uses.startsWith("actions/checkout@"), name);
     assert.deepEqual(
       steps[1],
@@ -127,7 +122,6 @@ test("every job starts a clock after checkout and ends by enforcing a budget ins
     const last = steps.at(-1);
     assert.equal(last.name, "Enforce job budget", name);
     assert.equal(last.run, "node .github/scripts/job-budget.mjs", name);
-    // Only a job that passed everything else is judged on time, and nothing may excuse it.
     assert.equal(last.if, undefined, name);
     assert.equal(last["continue-on-error"], undefined, name);
     const budget = job.env?.CI_JOB_BUDGET_SECONDS;
@@ -137,8 +131,6 @@ test("every job starts a clock after checkout and ends by enforcing a budget ins
         : [Number(budget)];
     for (const seconds of budgets)
       assert.ok(Number.isInteger(seconds) && seconds > 0, `${name}: ${seconds}`);
-    // The timeout only catches a hang: the budget step must be reachable first,
-    // and the timeout must not drift far above the slowest lane's budget.
     const slowest = Math.max(...budgets);
     assert.ok(job["timeout-minutes"] * 60 >= slowest + 60, name);
     assert.ok(job["timeout-minutes"] * 60 <= slowest + 240, name);
@@ -233,7 +225,6 @@ test("only an exact local parent diff can declare docs-only changes", () => {
     assert.equal(push(base, head), null);
     assert.equal(push(base, merge, true), null);
     assert.equal(push("0".repeat(40), merge), null);
-    // Hide a deletion behind a rename into docs. It must still invoke all checks.
     git("mv", "source.ts", "source.md");
     const renamed = commit(base);
     git("update-ref", "HEAD", commit(base, renamed));
@@ -255,7 +246,6 @@ test("merge groups always run the full suite and change detection needs no API t
   }
 });
 test("required check and independent static lane stay intact", () => {
-  // Branch protection requires the aggregate by this display name.
   assert.equal(jobs.quality.name, "Format, Lint, Typecheck, Test, Browser Test, Build");
   const staticRuns = jobs["static-fast"].steps.flatMap((step) => step.parallel ?? [step]);
   assert.ok(staticRuns.some((step) => step.run === "node scripts/release-smoke.ts"));
@@ -271,7 +261,6 @@ test("the required Typecheck lane also fails on missing release tags or broken m
   assert.ok(!jobs.migration_lineage);
   const lineage = checks.find((step) => step.name === "Verify released migration lineage");
   assert.ok(lineage);
-  // Skipped only by the lane's own docs-only decision, never by another condition.
   assert.equal(lineage.if, "steps.changes.outputs.code == 'true'");
   assert.ok(lineage.run.includes("git tag --list 'v[0-9]*'"));
   assert.ok(lineage.run.includes("node scripts/check-migration-lineage.ts"));
@@ -308,7 +297,6 @@ test("installs keep lifecycle scripts and Turbo never caches tests or typechecks
 test("the web build skips dependency builds but still hashes dependency sources", () => {
   const turbo = JSON.parse(read("../../turbo.json"));
   assert.deepEqual(turbo.tasks.build.dependsOn, ["^build"]);
-  // No package defines a `transit` script: the task only propagates hashes.
   assert.deepEqual(turbo.tasks.transit, { dependsOn: ["^transit"] });
   const web = read("../../apps/web/turbo.jsonc");
   assert.ok(web.includes('"dependsOn": ["^transit"]'));
@@ -318,7 +306,6 @@ test("the web build skips dependency builds but still hashes dependency sources"
       undefined,
       workspace,
     );
-  // Dropping the build edge is only sound while web resolves contracts from source.
   const contracts = JSON.parse(read("../../packages/contracts/package.json"));
   assert.equal(contracts.exports["."].import, "./src/index.ts");
 });
@@ -394,13 +381,11 @@ test("caches restore in every consumer and save from one owner per key", () => {
     main,
   ])
     assert.ok(save.if.includes(condition), condition);
-  // The shared archive excludes the Electron runtime, which has its own cache.
   assert.equal(setupStep("Install dependencies").env.ELECTRON_SKIP_BINARY_DOWNLOAD, "1");
   assert.ok(
     setupSteps.indexOf(save) < setupSteps.indexOf(setupStep("Install Electron test runtime")),
   );
   assert.equal(yaml.parse(setup).inputs["save-modules"].default, "false");
-  // Exactly one job (or matrix entry) saves each archived scope's key.
   const savers = { full: [], web: [], server: [] };
   for (const [name, job] of Object.entries(jobs)) {
     const step = job.steps.find((step) => step.uses === "./.github/actions/setup-workspace");
@@ -417,7 +402,6 @@ test("caches restore in every consumer and save from one owner per key", () => {
     }
   }
   assert.deepEqual(savers, { full: ["static-typecheck"], web: ["unit"], server: ["unit"] });
-  // Turbo: pull requests restore main's newest entry; only pushes to main save.
   const turboRestore = setupStep("Restore Turbo outputs");
   const turboCache = setupStep("Cache Turbo outputs (main)");
   assert.equal(turboRestore.uses, "actions/cache/restore@v5");
@@ -426,7 +410,6 @@ test("caches restore in every consumer and save from one owner per key", () => {
   assert.deepEqual(turboCache.with, turboRestore.with);
 });
 const saveTransform = read("../actions/save-web-transform-cache/action.yml");
-// Every step that can write an Actions cache entry, with where it lives.
 const cacheWriters = () => {
   const writers = [];
   const visit = (where, list) => {
@@ -453,14 +436,11 @@ test("only pushes to main write the large shared archives", () => {
     ],
   );
   for (const { where, step } of writers) {
-    // The stage step decides these two from the event; its shell is run for
-    // every event below. Pull requests save only their small delta.
     if (where === "save-web-transform-cache") continue;
     const condition = String(step.if).replaceAll(/\s+/g, " ");
     assert.ok(condition.includes(main), `${where}: ${step.name}`);
     assert.ok(!condition.includes(`!(${main})`), `${where}: ${step.name}`);
   }
-  // Restores stay unconditional on the event: pull requests read main's entries.
   const electronRestore = setupStep("Restore Electron runtime");
   assert.equal(electronRestore.uses, "actions/cache/restore@v5");
   assert.equal(electronRestore.if, "${{ inputs.electron == 'true' }}");
@@ -473,7 +453,6 @@ test("only pushes to main write the large shared archives", () => {
       setupSteps.findIndex((step) => step.name === "Install Electron test runtime"),
     "the runtime is saved after install.js has downloaded it",
   );
-  // A designated saver outside ci.yml would never run on a push to main.
   for (const file of readdirSync(new URL("../workflows/", import.meta.url))) {
     if (file === "ci.yml") continue;
     assert.ok(!read(`../workflows/${file}`).includes("save-modules"), file);
@@ -486,7 +465,6 @@ test("a closed pull request's caches are deleted without running its code", () =
   const [job, ...others] = Object.values(cleanup.jobs);
   assert.equal(others.length, 0);
   assert.equal(job.permissions, undefined);
-  // No checkout and no third-party action: nothing from the pull request runs.
   assert.equal(job.steps.length, 1);
   const [step] = job.steps;
   assert.equal(step.uses, undefined);
@@ -562,7 +540,6 @@ test("main's Turbo archive keeps only the entries of the build that saved it", (
     ]);
     assert.deepEqual([result.kept, result.removed], [6, 4]);
     assert.throws(() => readdirSync(runs), "the summary is not archived");
-    // Without exactly one usable summary nothing is deleted.
     mkdirSync(runs);
     assert.throws(() => pruneTurboCache(scratch), /found 0/);
     for (const tasks of [[], [{ taskId: "x", hash: "../../etc" }], undefined]) {
@@ -702,7 +679,6 @@ test("browser tests and Desktop CI use separate compiler cache namespaces", () =
     order.map((step) => setupSteps.indexOf(step)),
     order.map((step) => setupSteps.indexOf(step)).toSorted((a, b) => a - b),
   );
-  // Every run restores main's newest lane archive; only a pull request adds its delta.
   assert.equal(restore.uses, "actions/cache/restore@v5");
   assert.equal(restore.if, "${{ inputs.web-transform-cache != '' }}");
   assert.deepEqual(restore.with, {
@@ -721,7 +697,6 @@ test("browser tests and Desktop CI use separate compiler cache namespaces", () =
     "restore-keys": `${archive}-pr-${fingerprintOutput}-\n`,
   });
   assert.deepEqual(enable.env, { ARCHIVE: archive, FINGERPRINT: fingerprintOutput });
-  // The end-of-lane save writes exactly the keys the setup restores.
   const saveSteps = yaml.parse(saveTransform).runs.steps;
   const saveMain = saveSteps.find((step) => step.name === "Save web transform cache (main)");
   const saveDelta = saveSteps.find(
@@ -737,17 +712,12 @@ test("browser tests and Desktop CI use separate compiler cache namespaces", () =
   assert.equal(saveDelta.if, "${{ steps.stage.outputs.save == 'delta' }}");
   assert.equal(saveDelta.with.path, restoreDelta.with.path);
   assert.equal(fromEnv(saveDelta.with.key), restoreDelta.with.key);
-  // No lane borrows another lane's archive: entries are salted by the full
-  // fingerprint, so a donor could only help when the lane's own archive alone
-  // was evicted, and it never hit.
   assert.ok(!setup.includes("web-transform-fallback"));
-  // The Vite salt and the archive key begin with the same input fingerprint.
   const viteConfig = read("../../apps/web/vite.config.ts");
   assert.ok(viteConfig.includes("createViteReactCompilerPlugin(buildSourcemap)"));
   const compilerAdapter = read("../../apps/web/scripts/react-compiler-vite.ts");
   const compilerKey = read("../../apps/web/scripts/compiler-cache-key.ts");
   assert.ok(compilerKey.includes(".update(compilerCacheFingerprint("));
-  // Workers must compile with the plugin definition the main thread uses.
   const worker = read("../../apps/web/scripts/parallel-transform.worker.mjs");
   assert.ok(worker.includes('from "./react-compiler-plugin.mjs"'));
   assert.ok(compilerAdapter.includes('from "./react-compiler-plugin.mjs"'));
@@ -764,7 +734,6 @@ test("browser tests and Desktop CI use separate compiler cache namespaces", () =
     browserSetup["web-transform-cache"],
     "browser-${{ matrix.cache }}-${{ strategy.job-index }}",
   );
-  // The first three ChatView jobs keep the archive names main already saves.
   const browserLanes = jobs.browser.strategy.matrix.include;
   assert.deepEqual(
     browserLanes.slice(0, 3).map(({ cache }) => cache),
@@ -807,7 +776,6 @@ test("only the Core lane replays hot-path compiler events, keyed by source and t
   const compiler = jobs.unit.steps
     .find((step) => step.parallel)
     .parallel.find(({ name }) => name === "Verify chat hot-path compiler");
-  // The guard reads the directory the setup action exports; nothing overrides it.
   assert.equal(compiler.env, undefined);
   const cache = read("../../apps/web/src/test/compilerEventCache.ts");
   assert.ok(cache.includes("env.SYNARA_WEB_TRANSFORM_CACHE_DIR?.trim()"));
@@ -968,20 +936,16 @@ test("a lane saves only what it compiled: main's whole cache or a pull request's
   const pullRequest = { EVENT_NAME: "pull_request", REF: "refs/pull/7/merge" };
   const mainPush = { EVENT_NAME: "push", REF: "refs/heads/main" };
   try {
-    // main's archive plus this pull request's previous delta, which repeats one main entry.
     entry(cache, "aa-main");
     entry(delta, "bb-previous-delta");
     entry(delta, "aa-main");
     run(enable);
     assert.deepEqual(files(cache), ["aa/aa-main.json", "bb/bb-previous-delta.json"]);
     assert.throws(() => readdirSync(delta), "the delta is merged, then cleared for staging");
-    // Nothing compiled: nothing is saved, whatever the event.
     for (const event of [pullRequest, mainPush]) assert.equal(run(stage.run, event), "");
-    // A leftover claim or staging file is neither new nor archived.
     mkdirSync(join(cache, "cc", "cc-claim.json.lock"), { recursive: true });
     writeFileSync(join(cache, "cc", "cc-claim.json.9.1.tmp"), "partial");
     assert.equal(run(stage.run, pullRequest), "");
-    // A compiled entry: the pull request keeps its delta, never main's entries.
     entry(cache, "dd-compiled");
     assert.equal(run(stage.run, pullRequest), "save=delta\n");
     assert.deepEqual(files(delta), ["bb/bb-previous-delta.json", "dd/dd-compiled.json"]);
@@ -994,7 +958,6 @@ test("a lane saves only what it compiled: main's whole cache or a pull request's
       { EVENT_NAME: "workflow_dispatch", REF: "refs/heads/main" },
     ])
       assert.equal(run(stage.run, other), "");
-    // A lane whose archive missed entirely saves everything it compiled.
     rmSync(cache, { recursive: true });
     run(enable);
     entry(cache, "ee-cold");
@@ -1016,8 +979,6 @@ test("every lane with a compiler cache ends by saving it", () => {
     const setupStep = job.steps.find((step) => step.with?.["web-transform-cache"]);
     const save = job.steps.at(-2);
     assert.equal(save.uses, "./.github/actions/save-web-transform-cache", name);
-    // Saved only by a lane that passed; skipped by its own docs-only decision
-    // and, in the unit matrix, by the entries without a cache.
     assert.equal(
       save.if,
       setupStep.if + (name === "unit" ? " && matrix.web-transform-cache != ''" : ""),
@@ -1099,11 +1060,8 @@ test("measured critical-path distribution stays three-way and skips redundant ap
   assert.ok(unitSteps);
   assert.ok(unitSteps.some(({ run }) => run.startsWith("bunx turbo run test ")));
   const compiler = unitSteps.find(({ name }) => name === "Verify chat hot-path compiler");
-  // Web Unit selects the two other projects. A missing compiler file must
-  // therefore fail the Core lane instead of silently passing the required gate.
   assert.equal(compiler?.if, "steps.changes.outputs.code == 'true' && matrix.pkg == 'core'");
   assert.ok(compiler.run.includes("--project=web-compiler --no-passWithNoTests --maxWorkers=2"));
-  // ChatView compiles in its own file so both files can run at once.
   const unitConfig = read("../../apps/web/vitest.unit.ci.config.ts");
   for (const file of [
     "src/components/ChatView.compiler.test.ts",
@@ -1118,15 +1076,12 @@ test("measured critical-path distribution stays three-way and skips redundant ap
       .map((lane) => lane["test-args"]),
     [1, 2, 3].map((index) => `--config=vitest.unit.ci.config.ts --shard=${index}/3`),
   );
-  // Pinned placement only moves whole files between shards; each shard runs
-  // its files on every core of its runner.
   const server = JSON.parse(read("../../apps/server/package.json"));
   assert.equal(server.scripts.test, "vitest run");
   const serverConfig = read("../../apps/server/vitest.config.ts");
   assert.ok(serverConfig.includes("maxWorkers: availableParallelism()"));
   assert.ok(serverConfig.includes("sequence: { sequencer: PinnedShardSequencer }"));
   const browserMatrix = jobs.browser.strategy.matrix.include;
-  // Nine browser jobs plus the nine other lanes stay inside the account's 20 concurrent jobs.
   assert.equal(browserMatrix.length, 9);
   assert.equal(new Set(browserMatrix.map(({ name }) => name)).size, 9);
   const processes = browserMatrix.flatMap((lane) => [
@@ -1134,7 +1089,6 @@ test("measured critical-path distribution stays three-way and skips redundant ap
     { project: lane.projectB, slice: lane.sliceB, shard: lane.shardB },
   ]);
   const owned = (project) => processes.filter((process) => process.project === project);
-  // Duplicating a shard or slice would leave its sibling's tests out of a green gate.
   assert.deepEqual(
     owned("components").map(({ shard, slice }) => [shard, slice ?? ""]),
     Array.from({ length: 10 }, (_, index) => [`${index + 1}/10`, ""]),
@@ -1188,7 +1142,6 @@ test("measured critical-path distribution stays three-way and skips redundant ap
   assert.equal(save.uses, "actions/cache/save@v5");
   assert.equal(save.with.path, cache.with.path);
   assert.equal(save.with.key, "${{ steps.chromium-cache.outputs.cache-primary-key }}");
-  // One lane saves the shared key after a miss.
   assert.match(save.if, /matrix\.name == 'chat-follow'/);
   assert.match(save.if, /steps\.chromium-cache\.outputs\.cache-hit != 'true'/);
   assert.ok(runtime.run.includes("playwright install chromium --only-shell"));
@@ -1213,11 +1166,8 @@ test("only checks independent of the desktop build overlap it; its readers wait"
   const wait = steps.findIndex((step) => step.wait === buildStep.id);
   for (const check of [lifecycle, focus, analytics, bundleSize, preload, perf])
     assert.ok(check >= 0, String(check));
-  // Fixtures built from source: the Electron checks, in sequence, then analytics.
   assert.ok(sandbox >= 0 && sandbox < build && build < lifecycle);
   assert.ok(lifecycle < focus && focus < analytics && analytics < wait);
-  // Everything that reads the build's output runs after the wait, and the
-  // timing-sensitive server budgets last, with nothing else running.
   assert.ok(wait < bundleSize && wait < preload && Math.max(bundleSize, preload) < perf);
   assert.deepEqual(
     steps.filter((step) => step.background).map((step) => step.id),

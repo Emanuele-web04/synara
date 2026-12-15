@@ -141,7 +141,6 @@ export function closeServerRuntimePipeline(input: {
   readonly subscriptionsScope: Scope.Closeable;
 }): Effect.Effect<void> {
   return Effect.gen(function* () {
-    // Each owner still releases its resources if earlier teardown fails.
     let failure: Cause.Cause<never> | undefined;
     const settle = (operation: Effect.Effect<unknown>) =>
       Effect.exit(operation).pipe(
@@ -155,15 +154,10 @@ export function closeServerRuntimePipeline(input: {
       input.orchestrationEngine.quiesce.pipe(Effect.andThen(input.orchestrationEngine.drain)),
     );
 
-    // Bound the time spent draining provider commands across both passes. The
-    // provider can publish its last events during close, so reserve part of the
-    // drain budget for those events regardless of provider teardown time.
     const drainBudgetMs = 2_000;
     const beforeCloseLimitMs = 1_000;
     const drainProviderCommands = (phase: "before-close" | "after-close", timeLimitMs: number) =>
       input.orchestrationReactor.drainProviderCommands.pipe(
-        // Scope finalizers run uninterruptibly. The barrier is a cancellable
-        // wait on durable workers, which remain owned by subscriptionsScope.
         Effect.interruptible,
         Effect.timeoutOrElse({
           duration: timeLimitMs,
@@ -195,17 +189,8 @@ export function closeServerRuntimePipeline(input: {
 }
 
 /**
- * Starts the subscriber pipeline in the order restart recovery depends on.
- *
- * The orchestration reactor starts first: runtime ingestion replays the
- * provider events the previous process journaled but never ingested, so a turn
- * whose terminal event reached the journal completes normally instead of being
- * reported as interrupted. Restart reconciliation then settles the turns whose
- * runtimes died with that process. The remaining reactors start last, because
- * their first pass reads thread state (a heartbeat automation skips a target
- * thread with an active turn, the runtime reconciler settles stale running
- * turns) and a restart-orphaned turn still reads as running until
- * reconciliation settles it.
+ * The orchestration reactor starts first so replayed provider events complete turns normally.
+ * Other reactors start last because their first pass reads thread state.
  */
 export function startServerRuntimePipeline<R>(input: {
   readonly orchestrationReactor: Pick<
@@ -221,10 +206,6 @@ export function startServerRuntimePipeline<R>(input: {
   return Effect.gen(function* () {
     yield* Scope.provide(input.orchestrationReactor.start, input.subscriptionsScope);
     yield* input.reconcileRestartStuckTurns;
-    // The reconciliation above terminalizes durable turn projections without a
-    // provider terminal event. Remove their replay-ledger rows now so the next
-    // process start cannot replay state-dependent commands against the terminal
-    // projection.
     yield* input.orchestrationReactor.reconcileSettledOpenTurns;
     yield* Effect.forEach(
       input.reactors,
@@ -264,8 +245,6 @@ export const createEffectServer = Effect.fn(function* (
   const usageLimitRecoveryReactor = yield* UsageLimitRecoveryReactor;
   const readiness = yield* makeServerReadiness;
 
-  // Start keybindings and settings concurrently before serving config snapshots;
-  // they own independent config files and watchers.
   yield* Effect.all(
     [
       keybindings.start.pipe(
@@ -286,8 +265,6 @@ export const createEffectServer = Effect.fn(function* (
 
   let nodeServer: http.Server | null = null;
   patchBunWebSocketCloseEventCompatibility();
-  // Keep embedded/test callers safe if they construct ServerConfig without
-  // passing through the CLI's loopback-default resolution.
   const listenOptions = { host: config.host ?? "127.0.0.1", port: config.port };
   const httpServer = yield* makeBoundedNodeHttpServer(() => {
     nodeServer = http.createServer();
@@ -353,16 +330,10 @@ export const createEffectServer = Effect.fn(function* (
   let inMemoryCrashResume: QuitResumeRecordRead = { kind: "absent" };
   yield* startServerRuntimePipeline({
     orchestrationReactor,
-    // Heal turns orphaned by the previous process exit (their in-memory runtimes
-    // died, so they can never complete on their own) before clients can observe
-    // the stale "Working" state.
     reconcileRestartStuckTurns: Effect.gen(function* () {
-      // Journal replay has finished; capture only work still orphaned now.
-      // An explicit quit record (including an invalid one) takes precedence.
       if (previousResumeRecord.kind === "absent") {
         const crashResumeRecord = yield* captureCrashResumeRecord;
         if (crashResumeRecord.kind === "record") {
-          // Keep the captured intent if this startup dies during reconciliation.
           inMemoryCrashResume = yield* persistCrashResumeRecord({
             path: config.quitResumeStatePath,
             record: crashResumeRecord.record,
@@ -395,24 +366,16 @@ export const createEffectServer = Effect.fn(function* (
       (cause) => new ServerLifecycleError({ operation: "recoverGitHandoffOperations", cause }),
     ),
   );
-  // Consume only after reconciliation, before admitting commands. If startup
-  // fails earlier, both explicit quit and crash records remain available.
   const claimedResumeRecord = yield* claimQuitResumeRecordAtStartup;
-  // A disk claim wins. Only a failed write can supply this same-startup fallback.
   const quitResumeRecord =
     claimedResumeRecord.kind === "absent" ? inMemoryCrashResume : claimedResumeRecord;
   yield* runtimeStartup.markCommandReady;
-  // Notify the Electron desktop supervisor over Node IPC immediately so it does
-  // not wait for the next /health poll interval before releasing the renderer.
+  // Notify the desktop supervisor over IPC so it need not wait for the next /health poll.
   if (typeof process.send === "function") {
     try {
       process.send({ type: "synara:server:startup-ready", port: listeningPort });
-    } catch {
-      // Ignore closed IPC channels when running outside or after desktop teardown.
-    }
+    } catch {}
   }
-  // The recorded chats get their continuation turn now that the orphaned turns
-  // above are settled. Forked so the (rare) dispatch work never delays readiness.
   yield* resumeQuitInterruptedChats(quitResumeRecord).pipe(Effect.forkIn(subscriptionsScope));
 
   yield* lifecycleEvents.publish({

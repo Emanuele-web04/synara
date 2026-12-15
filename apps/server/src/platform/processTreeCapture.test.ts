@@ -85,7 +85,6 @@ describe("asynchronous POSIX process capture", () => {
     expect(scan).toHaveBeenCalledTimes(1);
     expect(vi.getTimerCount()).toBe(1);
 
-    // The later request starts a new scan during the original batch's backoff.
     await expect(captureProcessTree(300, { platform: "darwin" })).resolves.toEqual({
       descendants: [{ pid: 301, command: "worker", startedAt: "Sun Dec 6 12:00:00 2026" }],
       captureComplete: true,

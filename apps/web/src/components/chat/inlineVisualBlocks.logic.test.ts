@@ -58,7 +58,6 @@ describe("barDomains", () => {
     expect(shared[0]).toEqual({ min: 0, max: 674 });
     expect(shared[1]).toEqual({ min: 0, max: 674 });
 
-    // 270 ms next to 21.68 ms: on one axis the smaller row would be a sliver.
     const perRow = barDomains([
       { value: 0.04, baseline: 21.68 },
       { value: 0, baseline: 270 },
@@ -68,7 +67,6 @@ describe("barDomains", () => {
       { min: 0, max: 270 },
     ]);
 
-    // Plain bars stay comparable however far apart they are.
     const plain = barDomains([{ value: 1 }, { value: 1000 }]);
     expect(plain[0]).toEqual({ min: 0, max: 1000 });
   });

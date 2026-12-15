@@ -1,19 +1,8 @@
-// FILE: InlineVisualSurface.tsx
-// Purpose: The shared group and color helpers of native inline visual blocks: a titled
-//          group (or bordered card), series colors and swatches, and tone colors.
-// Layer: Chat transcript row content
-// Exports: InlineVisualSurface, SeriesSwatch, seriesColor, toneTextClassName, toneColor
-
 import type { InlineVisualTone } from "@synara/contracts";
 import type { CSSProperties, ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
 
-/**
- * A titled group inside the visual's panel: the panel draws the edges and the
- * hairlines between groups, so a group is only its heading row and content.
- * `card` draws a bordered card instead, for options shown side by side.
- */
 export function InlineVisualSurface({
   title,
   aside,
@@ -61,7 +50,6 @@ export function InlineVisualSurface({
   );
 }
 
-/** Series 1 is the theme accent; 2-6 come from the shared visual palette (set on the root). */
 export function seriesColor(index: number): string {
   return `var(--series-${(index % 6) + 1})`;
 }
@@ -92,7 +80,6 @@ export function toneColor(tone: InlineVisualTone | "info" | undefined): string |
   }
 }
 
-/** Readable text in a tone: the tone mixed toward the foreground, as page tags do. */
 export function toneTextClassName(tone: InlineVisualTone | undefined): string {
   switch (tone) {
     case "accent":

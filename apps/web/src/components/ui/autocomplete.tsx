@@ -137,7 +137,6 @@ function AutocompletePopup({
   );
 }
 
-// Match Input and Select sizing, including changes to the app typography setting.
 function AutocompleteItem({ className, children, ...props }: AutocompletePrimitive.Item.Props) {
   return (
     <AutocompletePrimitive.Item

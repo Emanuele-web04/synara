@@ -13,7 +13,6 @@ function build(items: unknown, platform: NodeJS.Platform = "darwin") {
   return { template, onSelect };
 }
 
-/** A keybinding shortcut: `key` with only the named modifiers held. */
 function shortcut(key: string, modifiers: Record<string, boolean> = {}) {
   return {
     key,
@@ -47,7 +46,6 @@ describe("buildContextMenuTemplate", () => {
       "Copy",
     ]);
     const parent = template[2]!;
-    // The parent only opens the submenu; selecting it must not resolve the menu.
     expect(parent.click).toBeUndefined();
     const submenu = parent.submenu as Electron.MenuItemConstructorOptions[];
     expect(submenu.map((entry) => entry.type ?? entry.label)).toEqual([
@@ -88,7 +86,6 @@ describe("buildContextMenuTemplate", () => {
       {
         id: "paste",
         label: "Paste",
-        // A parent row only opens its submenu: no accelerator of its own.
         shortcut: shortcut("v", { modKey: true }),
         children: [
           {
@@ -98,7 +95,6 @@ describe("buildContextMenuTemplate", () => {
           },
         ],
       },
-      // Untrusted input: a malformed shortcut is left out, the row kept.
       { id: "rename", label: "Rename", shortcut: { key: 7 } },
       { id: "plain", label: "Plain" },
     ];

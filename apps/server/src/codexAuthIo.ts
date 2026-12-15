@@ -1,4 +1,3 @@
-/** One security algorithm, with synchronous launch and asynchronous event readers. */
 import fs from "node:fs";
 
 interface Operation {

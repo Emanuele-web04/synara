@@ -1,5 +1,3 @@
-// Compact text-only work labels. Disclosure motion belongs to the existing
-// Collapsible trigger/panel; the live clock stays isolated in its leaf component.
 import type { CSSProperties, ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
@@ -51,7 +49,6 @@ export function TurnHeaderLine(
             {props.nowLabel ?? <LiveElapsedTimer startedAt={props.startedAt} />}
           </span>
         </div>
-        {/* Only "Working for" closes with a hairline; a resumed turn's line stands alone. */}
         {resumedBy ? null : <div aria-hidden className="h-px w-full bg-border" />}
       </div>
     );

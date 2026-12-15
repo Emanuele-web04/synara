@@ -1,7 +1,3 @@
-// FILE: codexProjectImport.ts
-// Purpose: Discover local Codex projects and thread metadata without loading provider sessions.
-// Layer: Provider metadata discovery
-
 import fs from "node:fs/promises";
 import path from "node:path";
 
@@ -16,9 +12,7 @@ type Row = Record<string, unknown>;
 interface CodexProjectImportInput {
   homePath?: string;
   env?: NodeJS.ProcessEnv;
-  /** Read only these threads (projects are still read whole). */
   threadIds?: ReadonlyArray<string>;
-  /** Read only the newest threads; a larger store sets `truncated`. */
   limit?: number;
 }
 
@@ -63,7 +57,6 @@ async function realpathIfPresent(value: string): Promise<string> {
   }
 }
 
-/** Resolve the same source identity for discovery and preview validation, including home overlays. */
 export async function resolveCodexProjectImportHome(
   input: CodexProjectImportInput = {},
 ): Promise<string> {
@@ -74,7 +67,6 @@ export async function resolveCodexProjectImportHome(
     ),
   );
   try {
-    // Synara's overlay links this file to the original home. Keep one provenance identity.
     return path.dirname(await fs.realpath(path.join(home, ".codex-global-state.json")));
   } catch (error) {
     if (isMissing(error)) return home;
@@ -323,7 +315,6 @@ export async function discoverCodexProjects(
     const sqliteHome = await realpathIfPresent(env.CODEX_SQLITE_HOME?.trim() || sourceHome);
     const dbPath = await findStateDatabase(sqliteHome);
     if (dbPath) database = await openDatabase(dbPath);
-    // A read transaction keeps projects, assignments, and thread metadata on one SQLite snapshot.
     database?.exec("BEGIN");
     const tables = new Set(
       database

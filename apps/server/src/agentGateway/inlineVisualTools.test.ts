@@ -117,7 +117,6 @@ describe("synara_show_visual", () => {
   it.effect("refuses invalid input before storing anything", () =>
     withTools(({ appended, call, storedFiles }) =>
       Effect.gen(function* () {
-        // 100k three-byte characters stay under a character limit but exceed 256 KiB.
         const oversized = `<p>${"€".repeat(100_000)}</p>`;
         for (const [args, message] of [
           [{ title: "Big", html: oversized }, "the limit is 256 KiB"],
@@ -178,7 +177,6 @@ describe("synara_show_visual", () => {
         });
         assert.equal(appended[0]?.payload.format, "components");
         assert.equal(appended[0]?.payload.byteLength, Buffer.byteLength(stored ?? "", "utf8"));
-        // The panel's title, subtitle, and footer; the stats strip; two bars in a padded section.
         assert.equal(appended[0]?.payload.height, 52 + 20 + 36 + 88 + (56 + 32));
       }),
     ),
@@ -335,8 +333,6 @@ describe("synara_show_visual", () => {
         failAppend.current = false;
         const shown = yield* call({ title: "Kept", html: html("kept") });
         const { visualId } = JSON.parse(text(shown)) as { visualId: string };
-        // An identical retry reuses the id; its failure must not delete the
-        // page the first, successful call already shows.
         failAppend.current = true;
         const retry = yield* call({ title: "Kept", html: html("kept") });
         assert.isTrue(retry.isError);
@@ -361,9 +357,7 @@ describe("synara_show_visual", () => {
         const overLimit = yield* call({ title: "One more", html: html("more") });
         assert.isTrue(overLimit.isError);
         assert.include(text(overLimit), `already shows ${INLINE_VISUALS_PER_TURN_LIMIT} visuals`);
-        // A retry of an already shown visual is still answered at the cap.
         assert.isNotTrue((yield* call({ title: "Same", html: html("same") })).isError);
-        // The cap is per turn.
         const nextTurn = yield* call(
           { title: "One more", html: html("more") },
           makeContext({ callerTurnId: "turn-2" }),

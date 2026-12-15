@@ -1,10 +1,3 @@
-// FILE: PageSection.tsx
-// Purpose: The inspector with nothing selected: the Page section with the page's canvas colour
-//          (swatch, hex, opacity and the picker), saved on the page; resetting it goes back to
-//          the theme's canvas colour.
-// Layer: Canvas editor UI
-// Exports: PageSection, pageColorOf, themeCanvasColor
-
 import { useTranslation } from "~/i18n";
 import { useCanvasEditor } from "../editor/CanvasEditorContext";
 import { useCanvasPageActions } from "../useCanvasPageActions";
@@ -15,16 +8,13 @@ import { resolveCssColor } from "./useInspectorModel";
 
 const noop = () => {};
 
-/** A picked CSS colour as a page stores it (`#rrggbb`, or `#rrggbbaa` when see-through). */
 export function pageColorOf(css: string): string | null {
   const rgba = resolveCssColor(css);
   return rgba ? toCssColor(rgba).toLowerCase() : null;
 }
 
-/** The theme's canvas colour where the page sets none: the canvas backdrop, as a hex colour. */
 export function themeCanvasColor(): string {
   if (typeof document === "undefined") return "#f2f2f2";
-  // The backdrop is a `color-mix()` of app tokens; a probe resolves it to one colour.
   const probe = document.createElement("div");
   probe.style.backgroundColor = "var(--canvas-backdrop)";
   document.body.append(probe);
@@ -33,7 +23,6 @@ export function themeCanvasColor(): string {
   return color ?? "#f2f2f2";
 }
 
-/** The canvas element of this editor, for a live preview of the colour being picked. */
 function viewports(): HTMLElement[] {
   return [...document.querySelectorAll<HTMLElement>("[data-canvas-viewport]")];
 }

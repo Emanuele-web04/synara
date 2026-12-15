@@ -1,6 +1,3 @@
-// FILE: BranchToolbar.tsx
-// Purpose: Renders the chat thread's compact workspace controls, including the
-// local usage popover, inline workspace handoff actions, and runtime access toggle.
 import type {
   ProviderKind,
   ProviderModelDescriptor,
@@ -121,15 +118,9 @@ export interface BranchToolbarProps {
   handoffBusy?: boolean;
   onCheckoutPullRequestRequest?: (reference: string) => void;
   onComposerFocusRequest?: () => void;
-  // `toolbar` renders the compact composer-footer row; `panel` stacks the env and branch
-  // pickers as full-width Environment panel rows that open downward.
   variant?: BranchSelectorVariant;
-  // Keeps the Local/Worktree control visible while hiding Git-only branch UI for non-repo cwd.
   showBranchSelector?: boolean;
-  // The new-chat landing tray swaps the Local/Worktree picker for its own Worktree checkbox.
   showEnvironmentPicker?: boolean;
-  // Group-like containers bind the toolbar to one concrete local folder and
-  // must not persist project/worktree metadata from branch selector actions.
   fixedLocalWorkspaceCwd?: string | null;
 }
 
@@ -145,9 +136,7 @@ export interface RuntimeUsageControlsProps {
   activeContextWindowLabel?: string | null | undefined;
   pendingContextWindowLabel?: string | null | undefined;
   className?: string | undefined;
-  // Force icon-only rendering regardless of container width. Used when the
-  // control is relocated outside the composer footer (which provides the
-  // @container the responsive sr-only fallback depends on).
+  // Needed outside the composer footer, which provides the @container the responsive sr-only fallback depends on.
   hideLabel?: boolean | undefined;
 }
 
@@ -297,8 +286,7 @@ export default function BranchToolbar({
   const threads = useStore(rateLimitThreadsSelector);
   const { settings } = useAppSettings();
 
-  // Settings and session only, never the transcript: subscribing to the whole thread
-  // re-rendered the toolbar for every streamed token.
+  // Subscribing to the whole thread re-rendered the toolbar for every streamed token.
   const serverThread = useStore(
     useMemo(() => createThreadShellSettingsSelector(threadId), [threadId]),
   );
@@ -398,8 +386,6 @@ export default function BranchToolbar({
           : {}),
       });
       const api = readNativeApi();
-      // If the effective cwd is about to change, stop the running session so the
-      // next message creates a new one with the correct cwd.
       if (serverThreadSession && worktreePath !== activeWorktreePath && api) {
         void api.orchestration
           .dispatchCommand({
@@ -511,7 +497,6 @@ export default function BranchToolbar({
             handoffBusy={handoffBusy}
             isPanel={isPanel}
           >
-            {/* Rate limits are noise while drafting a new chat — no session has run yet. */}
             {hasServerThread ? (
               <>
                 <MenuSeparator />
@@ -558,9 +543,7 @@ export default function BranchToolbar({
         )}
 
         {showBranchSelector ? (
-          /* ChatView stays mounted while the route switches threads. Reset the selector's
-             optimistic checkout state at that boundary so a previous thread cannot paint its
-             branch while the new thread's workspace query is resolving. */
+          /* ChatView stays mounted across thread switches; reset optimistic checkout state so a previous thread's branch cannot paint. */
           <BranchToolbarBranchSelector
             key={threadId}
             projectId={activeProject.id}

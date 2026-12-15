@@ -1,8 +1,3 @@
-// FILE: FeedbackDialog.tsx
-// Purpose: Collects explicitly entered Synara feedback.
-// Layer: Shared UI component
-// Depends on: Feedback delivery logic and the shared dialog primitives.
-
 import { FEEDBACK_DETAILS_MAX_LENGTH } from "@synara/contracts";
 import { useEffect, useRef, useState } from "react";
 import {

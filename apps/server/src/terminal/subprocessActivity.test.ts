@@ -106,8 +106,6 @@ describe("inspectSubprocessActivity", () => {
   });
 
   it("inspects multiple terminals against one shared snapshot", () => {
-    // A single captured snapshot must yield independent, correct results per
-    // terminal — this is the property the per-cycle batching relies on.
     const map = buildChildrenMap([
       { ppid: 100, pid: 200, command: "codex" },
       { ppid: 400, pid: 500, command: "zsh" },
@@ -124,7 +122,6 @@ describe("inspectSubprocessActivity", () => {
   });
 });
 
-// Real child output makes the snapshot owner enforce its normal capture budget.
 describe("captureProcessChildrenMap", () => {
   afterEach(() => vi.restoreAllMocks());
 
@@ -164,8 +161,6 @@ function errnoError(code: string): NodeJS.ErrnoException {
   return Object.assign(new Error(code), { code });
 }
 
-// In-memory /proc: `files` maps "<pid>/<file>" to contents; missing entries
-// behave like a process that exited mid-scan (ENOENT).
 function fakeProc(files: Record<string, string | Error>): LinuxProcFileSystem & {
   reads: string[];
 } {
@@ -200,9 +195,7 @@ describe("captureLinuxProcChildrenMap", () => {
       };
       await writeProc(100, "100 (zsh) S 1 100 100", "zsh\u0000-l\u0000");
       await writeProc(200, "200 (bash) S 1 200 200", "bash\u0000");
-      // Comm with spaces and parentheses must still parse ppid=200.
       await writeProc(201, "201 (node (worker)) S 200 200 200", "node\u0000build.js\u0000");
-      // A zombie has an empty cmdline; its comm stands in.
       await writeProc(202, "202 (sleep) Z 201 200 200", "");
       await writeProc(300, "300 (unrelated) S 1 300 300", "unrelated\u0000");
 
@@ -248,7 +241,6 @@ describe("captureLinuxProcChildrenMap", () => {
       "103/stat": errnoError("ESRCH"),
     });
 
-    // 101 loses its cmdline (ENOENT) and 103 its stat (ESRCH): both are gone.
     expect(await captureLinuxProcChildrenMap([100], { fileSystem: proc })).toEqual(
       new Map([[100, [{ pid: 102, command: "vim" }]]]),
     );

@@ -1,11 +1,3 @@
-// FILE: identity/index.ts
-// Purpose: The one place an identity provider is chosen. Routes and app
-// wiring call this factory and receive the four adapters; which concrete
-// provider sits behind them is decided here, from config, and nowhere else.
-// Layer: API identity (factory)
-// Depends on: interfaces.ts, the provider implementations, the db-backed
-// stores.
-
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type { ApiConfig } from "../config";
 import type * as schema from "../db/schema";
@@ -28,9 +20,7 @@ export async function createIdentityAdapters(
     seed: config.apiSigningKey,
     ...(config.apiSigningKeyPrevious ? { previousSeed: config.apiSigningKeyPrevious } : {}),
   });
-  // The membership probe is late-bound: the registry is constructed before
-  // the identity provider exists, but only *uses* the probe when a link
-  // arrives, long after wiring completes.
+  // Late-bound: the registry is built before the identity provider and only uses the probe once a link arrives.
   let grantIssuer: EnvironmentGrantIssuer | undefined;
   const hostKeys = createHostKeyRegistry(db, config.apiPublicUrl, async (orgId) => {
     if (!grantIssuer) throw new Error("identity provider is not wired yet");

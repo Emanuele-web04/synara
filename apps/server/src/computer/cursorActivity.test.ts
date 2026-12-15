@@ -123,7 +123,6 @@ describe("cursor activity", () => {
       ),
     ).toBe("Thinking");
     expect(cursorRuntimeActivity(event("session.exited"))).toBeUndefined();
-    // An unknown tool name never reaches the badge, whatever it contains.
     expect(cursorToolActivity("unknown tool containing private text")).toBe("Working");
   });
 });

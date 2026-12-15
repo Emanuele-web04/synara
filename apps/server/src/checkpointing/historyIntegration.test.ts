@@ -34,7 +34,6 @@ describe("parseCheckpointCommit", () => {
     const header = "committer Synara <s@example.com> 1731456001 +0000\n\n";
     expect(parseCheckpointCommit(`${header}Synara checkpoint ref=x\n`).head).toBeNull();
     expect(parseCheckpointCommit(`${header}Synara-Head: not-an-oid\n`).head).toBeNull();
-    // A trailer-shaped line in the header is not a recorded HEAD.
     expect(parseCheckpointCommit(`Synara-Head: ${HEAD}\n`).head).toBeNull();
   });
 });

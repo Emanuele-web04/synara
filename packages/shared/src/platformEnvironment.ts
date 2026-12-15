@@ -1,7 +1,3 @@
-// FILE: platformEnvironment.ts
-// Purpose: Resolves platform-owned paths from an already hydrated environment.
-// Layer: Shared platform runtime
-
 import * as Path from "node:path";
 import { homedir } from "node:os";
 
@@ -10,7 +6,6 @@ function trimNonEmpty(value: string | null | undefined): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
-/** Uses the home variable the child process reads for this platform. */
 export function resolvePlatformHomeDirectory(env: NodeJS.ProcessEnv): string {
   return trimNonEmpty(process.platform === "win32" ? env.USERPROFILE : env.HOME) ?? homedir();
 }

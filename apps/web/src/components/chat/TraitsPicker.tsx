@@ -1,8 +1,3 @@
-// FILE: TraitsPicker.tsx
-// Purpose: Renders composer trait controls for effort, thinking, and fast mode across menu surfaces.
-// Layer: Chat composer presentation
-// Depends on: shared trait resolution helpers, provider model option updates, and shared menu primitives.
-
 import {
   type OpenCodeModelOptions,
   type ProviderAgentDescriptor,
@@ -64,8 +59,6 @@ export function getSelectedAgentValue(
   return selectedAgent && selectedAgent.length > 0 ? selectedAgent : defaultAgent;
 }
 
-// Whether the Agent radio section renders for this provider/runtime pair; lets
-// hosts decide on separators before TraitsMenuContent mounts.
 export function hasComposerAgentControls(
   provider: ProviderKind,
   runtimeAgents: ReadonlyArray<ProviderAgentDescriptor> | null | undefined,
@@ -85,8 +78,6 @@ function findAgentLabel(
   return agent?.displayName ?? value;
 }
 
-// Mirrors the trigger label assembly so callers (e.g. the composer footer
-// width planner) can measure the summary without rendering the picker.
 export function resolveTraitsTriggerSummary(
   options: {
     provider: ProviderKind;
@@ -119,15 +110,11 @@ export function resolveTraitsTriggerSummary(
     contextWindowOptions,
     defaultContextWindow,
   } = selection;
-  // Providers whose only trait control is the fast toggle surface it as the
-  // primary label ("Fast"/"Default") instead of the appended badge.
   const isFastOnlyControl =
     supportsComposerFastModeControl(selection) &&
     effortLevels.length === 0 &&
     thinkingEnabled === null &&
     contextWindowOptions.length <= 1;
-  // The shared status ladder (ultrathink → effort → thinking) covers every model
-  // that exposes those controls; the fast-only fallback only applies when it does not.
   const primaryLabel =
     resolveComposerTraitStatusLabel(selection, translate) ??
     (isFastOnlyControl
@@ -135,7 +122,6 @@ export function resolveTraitsTriggerSummary(
         ? translate("chat:traitsPicker_fast")
         : translate("settings:reasoningModes_default")
       : null);
-  // Only departures from the default context window earn a label.
   const contextWindowLabel =
     contextWindowOptions.length > 1 && contextWindow !== defaultContextWindow
       ? (contextWindowOptions.find((option) => option.value === contextWindow)?.label ?? null)
@@ -143,8 +129,6 @@ export function resolveTraitsTriggerSummary(
   const agentOptions = getAgentOptions(options.provider, options.runtimeAgents);
   const selectedAgent = getSelectedAgentValue(options.provider, options.modelOptions);
   const agentLabel = findAgentLabel(agentOptions, selectedAgent);
-  // Agent name stands in as the primary label for agent-driven providers
-  // (opencode) that expose no effort/thinking controls.
   const resolvedPrimaryLabel = primaryLabel ?? agentLabel;
   const showsFastBadge = showsComposerFastModeBadge(selection) && !isFastOnlyControl;
   const summaryText = [
@@ -163,11 +147,6 @@ export function resolveTraitsTriggerSummary(
   };
 }
 
-// Compact icon toggle for fast mode. Outline zap (Central reversed set) = default
-// speed, filled zap (Central fill set) = fast mode on. Toggling keeps the menu
-// open so the state flip is visible in place. `tone="muted"` docks at the far
-// right of the Effort section header; `tone="accent"` is the slider card's
-// larger, accent-colored variant.
 export function FastModeToggle({
   enabled,
   onToggle,
@@ -177,7 +156,6 @@ export function FastModeToggle({
   enabled: boolean;
   onToggle: () => void;
   tone?: "muted" | "accent";
-  // Requested but not serving: the toggle stays pressed and reads as inactive.
   notice?: FastModeNotice | null | undefined;
 }) {
   const { t } = useTranslation();
@@ -227,11 +205,7 @@ interface TraitRadioOption {
   description?: string | null;
 }
 
-// Shared layout for one composer trait section: a labeled radio group whose rows
-// optionally show a "(default)" suffix and a right-side description tooltip.
-// `onSelectionComplete` runs on every row click (not just on value change) so
-// re-selecting the already-active option still closes the menu — a radio group's
-// `onValueChange` does not fire when the value is unchanged.
+// onSelectionComplete runs on every row click because a radio group's onValueChange does not fire for an unchanged value.
 function TraitRadioSection({
   label,
   labelTrailing,
@@ -307,8 +281,6 @@ export interface TraitsMenuContentProps {
   prompt: string;
   onPromptChange: (prompt: string) => void;
   includeFastMode?: boolean;
-  // Drop the Effort ladder and the Speed section; the slider card renders both
-  // itself and only needs the remaining trait sections (thinking, context, agent).
   excludeEffort?: boolean;
   modelOptions?: ProviderOptions | null | undefined;
   selectedProviderInstanceId?: ProviderInstanceId | null | undefined;
@@ -360,9 +332,6 @@ export const TraitsMenuContent = memo(function TraitsMenuContentImpl({
     { includeFastMode },
   );
   const supportsFastModeControl = supportsComposerFastModeControl({ caps, fastModeDescriptor });
-  // Fast mode rides the Effort header as a compact icon toggle whenever an
-  // effort section exists; fast-only models (no effort levels) keep the
-  // standalone radio section instead.
   const showsFastModeEffortToggle =
     includeFastMode && supportsFastModeControl && effortLevels.length > 0;
   const agentOptions = getAgentOptions(provider, runtimeAgents);
@@ -370,8 +339,7 @@ export const TraitsMenuContent = memo(function TraitsMenuContentImpl({
   const selectedAgent = getSelectedAgentValue(provider, modelOptions);
   const hasAgentControls = agentOptions.length > 0 && defaultAgent !== null;
   const hasPriorContextWindowSection = thinkingEnabled !== null;
-  // Resolved up here rather than inline. React Compiler cannot lower a `??` in an object-key
-  // position, which would make it skip this component entirely.
+  // Resolved up here because React Compiler cannot lower a `??` in an object-key position and would skip the component.
   const contextWindowTraitId = contextWindowDescriptor?.id ?? "contextWindow";
   const hasPriorEffortSection = thinkingEnabled !== null || contextWindowOptions.length > 1;
   const hasPriorFastModeSection =
@@ -384,8 +352,6 @@ export const TraitsMenuContent = memo(function TraitsMenuContentImpl({
     model,
     modelOptions,
   });
-  // Commit a trait change and close the menu. Every section funnels here; the
-  // fast-mode header toggle passes `keepMenuOpen` so its state flip stays visible.
   const commitTrait = useCallback(
     (patch: Record<string, unknown>, options?: { keepMenuOpen?: boolean }) => {
       commitTraitOptions(patch);
@@ -396,10 +362,7 @@ export const TraitsMenuContent = memo(function TraitsMenuContentImpl({
     [commitTraitOptions, onSelectionComplete],
   );
 
-  // Deliberately not wrapped in `useCallback`: its inputs all come out of one
-  // `getComposerTraitSelection` call, which React Compiler memoizes as a single scope, so no
-  // hand-written dependency list can match it and the validator refuses to compile the component at
-  // all. Letting the compiler own this memoization is what gets the whole file optimized.
+  // Not in useCallback: the compiler memoizes these inputs as one scope, so a hand-written dep list cannot match and compilation fails.
   const handleEffortChange = (value: string) => {
     const plan = planComposerEffortChange({ provider, selection, prompt, value });
     if (!plan) return;
@@ -544,8 +507,6 @@ export const TraitsPicker = memo(function TraitsPicker({
   onOpenChange?: (open: boolean) => void;
   onSelectionCommitted?: () => void;
   shortcutLabel?: string | null;
-  // Icon-only trigger (gear + chevron) for narrow composers; the effort/context
-  // summary moves to title/sr-only.
   hideLabel?: boolean;
 }) {
   const { t } = useTranslation();

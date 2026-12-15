@@ -9,7 +9,6 @@ import type { ProviderAdapterShape } from "../Services/ProviderAdapter.ts";
 
 import { assertProviderAdapterConformance } from "../providerAdapterConformance.ts";
 
-/** Exercise the public ownership contract, independent of the native transport. */
 export function assertAdapterCleanupConformance<E>(
   adapter: ProviderAdapterShape<E>,
   input: Omit<ProviderSessionStartInput, "threadId">,
@@ -34,7 +33,6 @@ export function assertAdapterCleanupConformance<E>(
   });
 }
 
-/** Check a collected, fenced event sequence; observation length belongs to the transport harness. */
 export function assertTerminalOutcomeConformance(
   events: ReadonlyArray<ProviderRuntimeEvent>,
 ): void {

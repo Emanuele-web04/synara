@@ -1,4 +1,3 @@
-// Reconnect must expose the current callback URL without requiring saved credentials again.
 import "../../index.css";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -134,7 +133,6 @@ it("shows an exact stdio approval card and applies it only after the user approv
     await expect.element(screen.getByText("PAPER_TOKEN", { exact: true })).toBeVisible();
     expect(api.resolveMcpConnectorProposal).not.toHaveBeenCalled();
     expect(api.connectMcpConnector).not.toHaveBeenCalled();
-    // Closing review must also remove the action that can execute the command.
     await screen.getByRole("button", { name: "Connection details", exact: true }).click();
     await expect
       .element(screen.getByRole("button", { name: "Approve connector", exact: true }))

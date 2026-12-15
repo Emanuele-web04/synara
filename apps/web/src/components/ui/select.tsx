@@ -25,17 +25,12 @@ const SelectContainedPortal = inPortalContainer(SelectPrimitive.Portal);
 
 const Select = SelectPrimitive.Root;
 
-// Every select popup uses a shared picker shell: "composer" is the app-wide
-// frosted picker (ComposerPickerSelectPopup), "settings" the settings variant
-// (SettingsSelectPopup). The legacy unstyled default surface was removed on
-// purpose — do not add it back.
 type SelectPopupSurface = "composer" | "settings";
 
 const settingsSelectOptionClassName = `[&>svg]:-mx-0.5 flex cursor-default select-none items-center ${COMPOSER_PICKER_OPTION_RADIUS_CLASS_NAME} text-ui text-[var(--color-text-foreground)] outline-none data-disabled:pointer-events-none data-highlighted:bg-[var(--color-background-button-secondary-hover)] data-highlighted:text-[var(--color-text-foreground)] data-disabled:opacity-64 [&>svg:not([class*='opacity-'])]:opacity-80 [&>svg]:pointer-events-none [&>svg]:shrink-0 grid in-data-[side=none]:min-w-[calc(var(--anchor-width)+1.25rem)]`;
 
 const SelectPopupSurfaceContext = React.createContext<SelectPopupSurface>("composer");
 
-// Keep neutral select chrome on the same token families Codex uses for menus and list hover.
 const selectTriggerVariants = cva(
   "relative inline-flex cursor-pointer select-none items-center justify-between gap-2 border rounded-md text-left text-ui outline-none transition-[color,background-color] data-disabled:pointer-events-none data-disabled:opacity-64 sm:text-ui [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4.5 sm:[&_svg:not([class*='size-'])]:size-4",
   {
@@ -48,8 +43,6 @@ const selectTriggerVariants = cva(
         default: `${GLASS_RAISED_SURFACE_CLASS_NAME} w-full min-w-36 border-[color:var(--color-border)] bg-[var(--color-background-control-opaque)] text-[var(--color-text-foreground)] ring-[color:var(--color-border-focus)]/16 pointer-coarse:after:absolute pointer-coarse:after:size-full pointer-coarse:after:min-h-11 focus-visible:border-[color:var(--color-border-focus)] focus-visible:ring-2 aria-invalid:border-destructive/30 focus-visible:aria-invalid:border-destructive/50 focus-visible:aria-invalid:ring-destructive/12 dark:aria-invalid:ring-destructive/20 [&_svg:not([class*='opacity-'])]:opacity-80`,
         ghost:
           "border-transparent text-muted-foreground focus-visible:ring-1 focus-visible:ring-[color:var(--color-border-focus)]/60 data-pressed:bg-[var(--color-background-elevated-secondary)] [:hover,[data-pressed]]:bg-[var(--color-background-elevated-secondary)] [:hover,[data-pressed]]:text-[var(--color-text-foreground)]",
-        // Borderless on the soft secondary fill, like `inputControlClassName(size, { filled })`
-        // (the canvas inspector's dense selects).
         filled:
           "w-full border-transparent bg-[var(--color-background-button-secondary)] text-[var(--color-text-foreground)] focus-visible:border-[color:var(--color-border-focus)] data-popup-open:bg-[var(--color-background-button-secondary-hover)] hover:bg-[var(--color-background-button-secondary-hover)] [&_svg:not([class*='opacity-'])]:opacity-80",
       },
@@ -58,7 +51,6 @@ const selectTriggerVariants = cva(
         lg: "min-h-10 px-[calc(--spacing(3)-1px)] sm:min-h-9",
         sm: "min-h-8 gap-1.5 px-[calc(--spacing(2.5)-1px)] sm:min-h-7",
         xs: "h-7 gap-1 rounded-sm px-[calc(--spacing(2)-1px)] text-ui-sm sm:h-6 sm:text-ui-xs [&_svg:not([class*='size-'])]:size-4 sm:[&_svg:not([class*='size-'])]:size-3.5",
-        // A 20px select that sits inside another field (the canvas inspector's sizing mode).
         chip: "h-5 gap-0.5 rounded-sm px-1 text-ui-xs sm:h-5 sm:text-ui-xs [&_svg:not([class*='size-'])]:size-2.5",
       },
     },
@@ -155,7 +147,6 @@ function SelectPopup({
   alignItemWithTrigger?: SelectPrimitive.Positioner.Props["alignItemWithTrigger"];
   anchor?: SelectPrimitive.Positioner.Props["anchor"];
   surface: SelectPopupSurface;
-  /** Size/shell classes applied to the composer picker viewport wrapper. */
   shellClassName?: string;
 }) {
   const side = sideProp ?? "bottom";
@@ -212,8 +203,7 @@ function SelectPopup({
             >
               <ChevronUpIcon className="relative size-4.5 sm:size-4" />
             </SelectPrimitive.ScrollUpArrow>
-            {/* Keep a hard popup viewport cap so long theme lists can always scroll
-                fully to both edges even when the positioner reports a tight height. */}
+            {/* Hard popup viewport cap so long theme lists scroll fully to both edges when the positioner reports a tight height. */}
             <div className={viewportClassName}>
               <SelectPrimitive.List
                 className={cn(listClassName, "relative z-1")}

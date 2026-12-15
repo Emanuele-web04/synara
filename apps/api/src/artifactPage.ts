@@ -1,8 +1,7 @@
 import { buildHtmlFilePreviewDocument } from "@synara/shared/htmlFilePreview";
 import { html } from "hono/html";
 
-// Hono escapes both title and srcdoc. Never serve a submitted document directly
-// from the account origin. Even the scriptless outer page has an opaque origin.
+// Never serve a submitted document directly from the account origin; the scriptless outer page has an opaque origin.
 export function publicArtifactResponse(site: { title: string; html: string }) {
   const page = html`<!doctype html><html lang="en"><head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">

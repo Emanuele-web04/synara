@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// Fakes for the MCP client and the stdio transport, so no subprocess is spawned.
 const fakes = vi.hoisted(() => {
   const state = {
     transportCloses: 0,
@@ -71,7 +70,6 @@ describe("StdioConnectorSessions", () => {
     );
     const sessionId = await openSession(sessions);
 
-    // The sweep starts closing the session; its transport close is still pending.
     ownerActive = false;
     const sweep = sessions.sweep(() => ownerActive);
     expect(fakes.state.transportCloses).toBe(1);
@@ -91,13 +89,11 @@ describe("StdioConnectorSessions", () => {
       sessionId,
       body: { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} },
     });
-    // Requests with an id get the same expiry as a JSON-RPC error.
     expect(request.body).toMatchObject({
       kind: "json",
       value: { id: 2, error: { message: expect.stringContaining("session expired") } },
     });
 
-    // A concurrent DELETE and a second sweep join the running teardown.
     const deletion = sessions.forward("connector-1", config, {
       ownerToken: "owner",
       method: "DELETE",
@@ -113,7 +109,6 @@ describe("StdioConnectorSessions", () => {
     expect(fakes.state.transportCloses).toBe(1);
     expect(fakes.state.clientCloses).toBe(1);
 
-    // Once closed, the session is gone for DELETE as well.
     const late = await sessions.forward("connector-1", config, {
       ownerToken: "owner",
       method: "DELETE",

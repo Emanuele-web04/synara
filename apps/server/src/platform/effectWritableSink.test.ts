@@ -1,4 +1,3 @@
-// Exercises the compiled, installed dependency used by NodeStdio and child stdin.
 import * as NodeSink from "@effect/platform-node/NodeSink";
 import { Effect, Fiber, Stream } from "effect";
 import { Writable } from "node:stream";
@@ -13,7 +12,6 @@ describe("Effect writable sink", () => {
         setImmediate(() => callback(failure));
       },
     });
-    // Keep the unfixed runtime's unhandled event from crashing the test runner.
     const observeError = () => {};
     writable.on("error", observeError);
     const result = await Effect.runPromise(

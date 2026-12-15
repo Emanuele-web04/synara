@@ -1,5 +1,3 @@
-/** Dependency-free social username validation and canonical public URLs.
- * Shared by account writes and public profile rendering, including Workers. */
 export const SOCIAL_LINK_PLATFORMS = ["x", "linkedin", "github", "threads", "youtube"] as const;
 export type SocialLinkPlatform = (typeof SOCIAL_LINK_PLATFORMS)[number];
 export type SocialLinks = Partial<Record<SocialLinkPlatform, string>>;
@@ -42,7 +40,6 @@ const platforms = {
   },
 };
 
-/** Accept only a username or a profile path on the selected platform's host. */
 export function normalizeSocialUsername(
   platform: SocialLinkPlatform,
   input: string,

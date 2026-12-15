@@ -1,8 +1,3 @@
-// FILE: providerUsage/providers/claude.test.ts
-// Purpose: Covers Claude's CLI-delegated token lifecycle — expired/rejected credentials trigger
-// a `claude auth status` nudge (never a direct OAuth token call, which would burn the CLI's
-// single-use rotating refresh token) — plus source fallthrough and rate-limit resilience.
-
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import nodePath from "node:path";
@@ -22,7 +17,6 @@ const { readKeychainPasswordMock, managedFragments } = vi.hoisted(() => ({
   managedFragments: { present: false },
 }));
 
-// Managed policy paths are synthetic/absent in these fixture-only tests.
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
   return {
@@ -115,8 +109,6 @@ function writeClaudeCreds(credentialsPath: string, creds: Record<string, unknown
   writeFileSync(credentialsPath, JSON.stringify({ claudeAiOauth: creds }), "utf8");
 }
 
-/** Install a nudge stub so no test can ever exec a real `claude` binary or take the shared
- * process-wide auth-status lock. */
 function stubAuthNudge(
   runAuthStatus: (input: {
     binaryPath: string;
@@ -323,7 +315,6 @@ describe("claudeUsageFetcher", () => {
       subscriptionType: "pro",
     });
 
-    // The CLI refreshes and persists its own rotated credential when nudged.
     const runMock = stubAuthNudge(async () => {
       writeClaudeCreds(credentialsPath, {
         accessToken: "fresh-access-token",
@@ -431,7 +422,6 @@ describe("claudeUsageFetcher", () => {
     expect(fetchMock).not.toHaveBeenCalled();
     expect(runMock).toHaveBeenCalledTimes(1);
 
-    // Within the nudge cooldown, further polls do not re-spawn the CLI.
     const again = await claudeUsageFetcher.fetch({ ...ctx, nowMs: NOW_MS + 30_000 });
     expect(again.status).toBe("needs-auth");
     expect(runMock).toHaveBeenCalledTimes(1);
@@ -499,7 +489,6 @@ describe("claudeUsageFetcher", () => {
     expect(first.status).toBe("ok");
     expect(first.limits.find((limit) => limit.window === "5h")?.usedPercent).toBe(33);
 
-    // Next poll is throttled: keep the last values, mark them stale, and honor Retry-After (~2m).
     throttle = true;
     const throttled = await claudeUsageFetcher.fetch(ctx);
     expect(throttled.status).toBe("ok");
@@ -508,7 +497,6 @@ describe("claudeUsageFetcher", () => {
     expect(throttled.detail).toContain("~2m");
     expect(fetchMock).toHaveBeenCalledTimes(2);
 
-    // While the cooldown is active, subsequent polls serve the cache without re-hitting Anthropic.
     const cached = await claudeUsageFetcher.fetch({ ...ctx, nowMs: NOW_MS + 30_000 });
     expect(cached.status).toBe("ok");
     expect(cached.limits.find((limit) => limit.window === "5h")?.usedPercent).toBe(33);
@@ -585,8 +573,6 @@ describe("claudeUsageFetcher", () => {
     expect(snapshot.limits).toHaveLength(0);
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
-    // Even with no cached usage to show, the cooldown must stop us from hammering the throttled
-    // endpoint on every poll.
     const duringCooldown = await claudeUsageFetcher.fetch({ ...ctx, nowMs: NOW_MS + 30_000 });
     expect(duringCooldown.status).toBe("error");
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -633,7 +619,6 @@ describe("claudeUsageFetcher Cloudflare edge blocks", () => {
     expect(runMock).not.toHaveBeenCalled();
     expect(fetchMock).toHaveBeenCalledTimes(2);
 
-    // Backs off briefly instead of re-hitting the blocked edge on every poll.
     await claudeUsageFetcher.fetch({ ...ctx, nowMs: NOW_MS + 30_000 });
     expect(fetchMock).toHaveBeenCalledTimes(2);
     await claudeUsageFetcher.fetch({ ...ctx, nowMs: NOW_MS + 61_000 });
@@ -860,7 +845,6 @@ describe("claudeUsageFetcher durable recovery identity", () => {
     const checkout = realpathSync(context.workingDirectory);
     const workingDirectory = nodePath.join(context.homeDir, "linked");
     mkdirSync(workingDirectory);
-    // Git records the resolved checkout, however the project folder was typed.
     writeFileSync(
       nodePath.join(workingDirectory, ".git"),
       `gitdir: ${checkout}/.git/worktrees/example\n`,
@@ -874,7 +858,6 @@ describe("claudeUsageFetcher durable recovery identity", () => {
         await hasNativeClaudeChatProfile({ ...context, workingDirectory, projectRoot }, email),
       ).toBe(true);
     }
-    // A pointer into another repository still keeps the SDK defaults.
     const other = nodePath.join(context.homeDir, "other");
     mkdirSync(nodePath.join(other, ".git"), { recursive: true });
     writeFileSync(
@@ -946,7 +929,6 @@ describe("claudeUsageFetcher durable recovery identity", () => {
     const { context } = fixture();
     const profileHome = nodePath.join(context.homeDir, ".config", "anthropic");
     mkdirSync(profileHome, { recursive: true });
-    // Tools create the directory ahead of use; nothing inside can select credentials.
     expect(await claudeUsageFetcher.recoveryIdentity!(context)).not.toBeNull();
     writeFileSync(nodePath.join(profileHome, "profiles.json"), "{}", "utf8");
     expect(await claudeUsageFetcher.recoveryIdentity!(context)).toBeNull();

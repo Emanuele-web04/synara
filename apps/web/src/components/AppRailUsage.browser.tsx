@@ -295,7 +295,6 @@ describe("AppRailUsage", () => {
     expect(Number(fills[0]?.getAttribute("r"))).toBeGreaterThan(
       Number(fills[1]?.getAttribute("r")),
     );
-    // Both rings colour by the same remaining-quota scale: 43% is fair, 78% is healthy.
     expect(fills[0]?.getAttribute("class")).toContain("stroke-yellow-500");
     expect(fills[1]?.getAttribute("class")).toContain("stroke-emerald-500");
 

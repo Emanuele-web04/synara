@@ -1,7 +1,3 @@
-// FILE: antigravityCli.test.ts
-// Purpose: Background agy commands run as real processes, never reach the user's browser, and
-//          keep an additional account on its own sign-in file.
-
 import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -21,10 +17,7 @@ it.skipIf(process.platform === "win32")(
     const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "synara-agy-helper-")));
     roots.push(root);
     const opened = path.join(root, "opened");
-    // The browser opener the user has on PATH.
     writeFileSync(path.join(root, "open"), `#!/bin/sh\ntouch '${opened}'\n`, { mode: 0o755 });
-    // Like a signed-out agy 1.5: stdin on a terminal or /dev/null starts Google's sign-in in the
-    // browser and waits for it; any other stdin fails at once.
     const agy = path.join(root, "agy");
     writeFileSync(
       agy,

@@ -1,11 +1,3 @@
-// FILE: queuedComposerDrain.ts
-// Purpose: Auto-dispatch composer queued turns for every thread, including ones
-//          whose ChatView is unmounted, using the same gates as the open chat.
-// Layer: Web subscription utility
-// Exports: drain gates, bounded retry state, exclusive per-thread send lock,
-//          locked-dispatch helper, steer-gate sharing, stop hold, ChatView
-//          claim/release, watcher start
-
 import type { AssistantDeliveryMode, MessageId, ThreadId } from "@synara/contracts";
 
 import {
@@ -43,9 +35,7 @@ export interface QueuedComposerAutoDispatchGates {
   hasPendingProgress: boolean;
   pendingUserInputCount: number;
   queuedTurnCount: number;
-  /** The previous turn was stopped, failed, or hit a usage limit and the user has not resumed. */
   isQueuePaused?: boolean;
-  /** A user explicitly resumed the failed turn in a stopped provider session. */
   canResumeClosedSession?: boolean;
   isTransportAvailable?: boolean;
 }
@@ -104,9 +94,6 @@ interface QueuedComposerRetryState {
   readonly retryAt: number | null;
 }
 
-// Three delayed retries cover transient RPC failures without turning a
-// persistent failure into an endless timer loop. Once exhausted, a queue-head
-// or relevant thread-state change gives the item a fresh budget.
 const QUEUED_COMPOSER_RETRY_DELAYS_MS = [1_000, 5_000, 15_000] as const;
 const retryStateByThreadId = new Map<ThreadId, QueuedComposerRetryState>();
 
@@ -153,8 +140,7 @@ export function endQueuedComposerAutoDispatch(threadId: ThreadId): void {
   requestQueuedComposerDrainPass();
 }
 
-// Module-scope try/finally: ChatView is a hot-path compiler target and cannot
-// lower TryStatement without a catch. Callers must already hold the lock.
+// ChatView is a React Compiler target and cannot lower try/finally without a catch; callers hold the lock.
 export async function runLockedQueuedComposerAutoDispatch(input: {
   threadId: ThreadId;
   run: () => Promise<void>;
@@ -168,10 +154,6 @@ export async function runLockedQueuedComposerAutoDispatch(input: {
   }
 }
 
-/**
- * Records a user Stop so the thread's waiting queue pauses instead of sending
- * when the stopped turn ends. Returns an undo for a stop request that failed.
- */
 export function holdQueuedComposerTurnsForStop(threadId: ThreadId): () => void {
   const thread = getThreadFromState(useStore.getState(), threadId);
   const stoppedTurnId = thread?.session?.activeTurnId ?? thread?.latestTurn?.turnId ?? null;
@@ -189,7 +171,6 @@ export function holdQueuedComposerTurnsForStop(threadId: ThreadId): () => void {
   };
 }
 
-/** Releases the stop acknowledged by a successful manual send, preserving newer queue controls. */
 export function prepareQueuedComposerResumeAfterSend(threadId: ThreadId): () => void {
   const draft = useComposerDraftStore.getState().draftsByThreadId[threadId];
   const stoppedTurnId = draft?.queueStoppedTurnId ?? null;
@@ -210,7 +191,6 @@ export function claimQueuedComposerAutoDispatch(threadId: ThreadId): void {
   claimedThreadIds.add(threadId);
 }
 
-// Preserve the departing view's send before allowing the next queued turn.
 export function releaseQueuedComposerAutoDispatch(threadId: ThreadId): void {
   claimedThreadIds.delete(threadId);
   const snapshot = useThreadDispatchStore.getState().threads[threadId]?.localDispatch;
@@ -220,7 +200,6 @@ export function releaseQueuedComposerAutoDispatch(threadId: ThreadId): void {
   requestQueuedComposerDrainPass();
 }
 
-// A known-unsent worktree cancellation can release its queued successor early.
 export function cancelQueuedComposerWorktreeHandoff(
   threadId: ThreadId,
   messageId: MessageId,
@@ -312,8 +291,7 @@ function requestQueuedComposerDrainPass(): void {
   }
   tickScheduled = true;
   queueMicrotask(() => {
-    // A view release can outlive the app session. Its tick must neither send
-    // nor clear a new session's scheduled pass after a remount.
+    // A view release can outlive the app session; its tick must not send or clear a new session's scheduled pass.
     if (stopDrainSubscriptions !== owner) return;
     tickScheduled = false;
     void runQueuedComposerDrainPass();
@@ -446,10 +424,6 @@ function hasRelevantThreadStateChanged(current: AppState, previous: AppState): b
 
 function resetRetriesForRelevantThreadChanges(current: AppState, previous: AppState): void {
   for (const threadId of retryStateByThreadId.keys()) {
-    // ChatView owns relevant state transitions while claimed. Let it consume
-    // the same bounded retry budget instead of treating its own error reset as
-    // a fresh background-drain attempt. Cache review transitions release a held
-    // queue rather than retrying a failed send, so they reset the budget either way.
     if (
       claimedThreadIds.has(threadId) &&
       (getThreadFromState(current, threadId)?.claudeCacheReview != null) ===
@@ -522,7 +496,6 @@ function advanceAwaitingTurnStarts(): number | null {
       if (current) {
         waiting.snapshot = current;
       } else if (waiting.snapshot.worktreeSetup) {
-        // Clearing a composer marker does not confirm the provider turn has started.
         waiting.snapshot = {
           ...waiting.snapshot,
           worktreeSetup: null,
@@ -564,7 +537,6 @@ function advanceAwaitingTurnStarts(): number | null {
       awaitingTurnStartsByThreadId.delete(threadId);
       continue;
     }
-    // Setup is driven by lifecycle events and can legitimately outlast the deadline.
     if (localDispatch.worktreeSetup) {
       continue;
     }
@@ -583,7 +555,6 @@ function advanceAwaitingTurnStarts(): number | null {
 function advanceSteerGates(): number | null {
   let earliestExpiryMs: number | null = null;
   const now = nowMs();
-  // The loop only deletes or overwrites the visited entry, which Map iteration allows.
   for (const [threadId, gate] of steerGatesByThreadId) {
     const thread = getThreadFromState(useStore.getState(), threadId);
     const transition = resolveQueuedSteerGateTransition({
@@ -681,7 +652,6 @@ function runQueuedComposerDrainPass(): void {
     }
     const draft = useComposerDraftStore.getState().draftsByThreadId[threadId];
     const nextQueuedTurn = draft?.queuedTurns[0];
-    // A restored turn waits for its images; their arrival changes the queue and requests a pass.
     if (!nextQueuedTurn || queuedComposerTurnHasPendingImages(nextQueuedTurn)) {
       continue;
     }

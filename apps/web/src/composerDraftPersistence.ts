@@ -1,8 +1,5 @@
 import { normalizePendingUserInputDrafts } from "./pendingUserInputRecovery";
 import { resolveComputerControlMode } from "./computerControlMode";
-// FILE: composerDraftPersistence.ts
-// Purpose: Owns composer draft schema v6, migrations, partialization, merge normalization, and hydration.
-// Exports: Persist middleware transitions and persisted state type.
 
 import {
   ModelSelection,
@@ -292,8 +289,6 @@ type PersistedComposerPromptHistorySavedDraft =
 const PersistedComposerThreadDraftState = Schema.Struct({
   pendingUserInputDrafts: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
   prompt: Schema.String,
-  // Set only while composer prompt-history browsing is active: the user's real
-  // draft snapshot, kept safe while `prompt` temporarily holds a recalled history entry.
   promptHistorySavedDraft: Schema.optionalKey(PersistedComposerPromptHistorySavedDraft),
   attachments: Schema.Array(PersistedComposerImageAttachment),
   assistantSelections: Schema.optionalKey(
@@ -391,7 +386,6 @@ const PersistedComposerDraftStoreState = Schema.Struct({
     Schema.Record(Schema.String, Schema.optional(ModelSelection)),
   ),
   stickyActiveProvider: Schema.optionalKey(Schema.NullOr(ProviderInstanceId)),
-  // A cache of the server's shared new-chat access mode.
   stickyRuntimeMode: Schema.optionalKey(Schema.NullOr(RuntimeMode)),
 });
 
@@ -1052,8 +1046,6 @@ function normalizePersistedDraftsByThreadId(
     const interactionMode = Schema.is(ProviderInteractionMode)(draftCandidate.interactionMode)
       ? draftCandidate.interactionMode
       : null;
-    // Tri-state: only an explicit boolean is a recorded choice; anything else
-    // means the chat follows the new-chat default.
     const enableComputerControl =
       typeof draftCandidate.enableComputerControl === "boolean"
         ? draftCandidate.enableComputerControl
@@ -1074,7 +1066,6 @@ function normalizePersistedDraftsByThreadId(
       promptCandidate,
       terminalContexts.length,
     );
-    // If the draft already has the v3 shape, use it directly
     const legacyDraftCandidate = draftValue as LegacyPersistedComposerThreadDraftState;
     let modelSelectionByProvider: ModelSelectionByProviderInstance = {};
     let activeProvider: ProviderInstanceId | null = null;
@@ -1083,7 +1074,6 @@ function normalizePersistedDraftsByThreadId(
       draftCandidate.modelSelectionByProvider &&
       typeof draftCandidate.modelSelectionByProvider === "object"
     ) {
-      // v3 format
       modelSelectionByProvider = normalizePersistedModelSelectionMap(
         draftCandidate.modelSelectionByProvider,
       );
@@ -1092,7 +1082,6 @@ function normalizePersistedDraftsByThreadId(
         modelSelectionByProvider,
       );
     } else {
-      // v2 or legacy format: migrate
       const normalizedModelOptions =
         normalizeProviderModelOptions(
           legacyDraftCandidate.modelOptions,
@@ -1198,8 +1187,6 @@ function normalizePersistedDraftsByThreadId(
 export function migratePersistedComposerDraftStoreState(
   persistedState: unknown,
 ): PersistedComposerDraftStoreState {
-  // Version bumps should sanitize persisted data without forcing users back
-  // through the legacy sticky-model fields.
   return normalizeCurrentPersistedComposerDraftStoreState(persistedState);
 }
 
@@ -1218,8 +1205,7 @@ export function partializeComposerDraftStoreState(
     > = [];
     for (const queuedTurn of draft.queuedTurns) {
       if (queuedTurn.kind === "chat") {
-        // File attachments are intentionally in-memory only; persisting the
-        // queued turn without them would make a later send incomplete.
+        // File attachments are in-memory only, so a queued turn with files is not persisted; it would send incomplete.
         if (queuedTurn.files.length > 0) {
           continue;
         }
@@ -1559,7 +1545,6 @@ export function normalizeCurrentPersistedComposerDraftStoreState(
       normalizedPersistedState.projectDraftThreadIdByProjectId,
     );
 
-  // Handle both v3 (modelSelectionByProvider) and v2/legacy formats
   let stickyModelSelectionByProvider: ModelSelectionByProviderInstance = {};
   let stickyActiveProvider: ProviderInstanceId | null = null;
   if (
@@ -1574,7 +1559,6 @@ export function normalizeCurrentPersistedComposerDraftStoreState(
       stickyModelSelectionByProvider,
     );
   } else {
-    // Legacy migration path
     const stickyModelOptions =
       normalizeProviderModelOptions(normalizedPersistedState.stickyModelOptions) ?? {};
     const normalizedStickyModelSelection = normalizeModelSelection(
@@ -1623,7 +1607,6 @@ function hydrateQueuedTurnsFromPersisted(
   }
   return queuedTurns.map((queuedTurn) => {
     if (queuedTurn.kind === "chat") {
-      // Blob-backed bytes load asynchronously; the turn waits until they are back.
       const pendingBlobImages = queuedTurn.images.filter(
         (image) => !image.dataUrl && Boolean(image.blobKey),
       );
@@ -1695,7 +1678,6 @@ export function toHydratedThreadDraft(
   threadId: ThreadId,
   persistedDraft: PersistedComposerThreadDraftState,
 ): ComposerThreadDraftState {
-  // The persisted draft is already in v3 shape (migration handles older formats)
   const modelSelectionByProvider = normalizeModelSelectionMapByInstance(
     (persistedDraft.modelSelectionByProvider ?? {}) as ModelSelectionByProviderInstance,
   );

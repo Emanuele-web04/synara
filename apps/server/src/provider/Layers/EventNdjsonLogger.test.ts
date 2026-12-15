@@ -219,16 +219,13 @@ describe("EventNdjsonLogger", () => {
         assert.isDefined(logger);
         if (!logger) return;
 
-        // No timers before any write.
         assert.equal(setTimeoutSpy.mock.calls.length, 0);
 
         yield* logger.write({ id: "evt-1" }, ThreadId.makeUnsafe("idle-thread"));
         yield* logger.write({ id: "evt-2" }, ThreadId.makeUnsafe("idle-thread"));
-        // Two writes within the batch window arm only one timer.
         assert.equal(setTimeoutSpy.mock.calls.length, 1);
 
         yield* Effect.promise(() => vi.advanceTimersByTimeAsync(200));
-        // Staying idle after flush arms no additional timers.
         yield* Effect.promise(() => vi.advanceTimersByTimeAsync(5_000));
         assert.equal(setTimeoutSpy.mock.calls.length, 1);
 

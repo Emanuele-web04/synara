@@ -27,7 +27,6 @@ describe("resolveMateOwner", () => {
       reason: "none",
       tied: [],
     });
-    // A scope of "all" fits everywhere alike: it owns no project as a whole.
     const more = [...mates, mate("everywhere", "all")];
     expect(resolveMateOwner({ mates: more, projectId: "p1" })).toMatchObject({
       ownerId: "app",
@@ -46,12 +45,9 @@ describe("resolveMateOwner", () => {
     expect(ownerOf(mates, "p1", ["apps/web/src/main.ts"])).toBe("front");
     expect(ownerOf(mates, "p1", ["apps/web/ui/button.tsx"])).toBe("ui");
     expect(ownerOf(mates, "p1", ["apps/server/index.ts"])).toBe("back");
-    // A folder counts when the glob covers what is inside it.
     expect(ownerOf(mates, "p1", ["apps/web"])).toBe("front");
-    // A path no glob covers, or no path at all: the mate of the whole repository.
     expect(ownerOf(mates, "p1", ["README.md"])).toBe("whole");
     expect(ownerOf(mates, "p1")).toBe("whole");
-    // Without it, work naming no path belongs to no path-scoped mate.
     expect(ownerOf(mates.slice(0, 3), "p1")).toBeNull();
   });
 

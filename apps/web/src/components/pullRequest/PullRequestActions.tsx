@@ -1,15 +1,3 @@
-// FILE: PullRequestActions.tsx
-// Purpose: The action controls of a pull request's detail, shared by its two hosts (the chat
-//          dock's compact header and the code review page's top bar): the primary pill (Ready
-//          for review, or Merge / Merge stack, inert with a reason while blocked), the Draft /
-//          Ready state items, and the entries of the actions menu (merge method, hand-offs to a
-//          thread, close / reopen). Every glyph that names a pull request state or the merge
-//          comes from the state presentation map, so a control and the state it leads to look
-//          alike. Presentation only: PullRequestDetailPanel owns the queries and runs the actions.
-// Layer: Pull request presentation
-// Exports: PullRequestPrimaryAction, resolvePullRequestPrimaryAction, PullRequestPrimaryButton,
-//          PullRequestDraftStateItems, PullRequestActionMenuItems
-
 import type { PullRequestDetail, PullRequestMergeMethod, ProjectId } from "@synara/contracts";
 import type { ComponentProps } from "react";
 
@@ -30,21 +18,14 @@ const DraftIcon = PR_STATE_PRESENTATION_ICONS.draft;
 const ClosedIcon = PR_STATE_PRESENTATION_ICONS["pull-request-closed"];
 const ConflictIcon = PR_STATE_PRESENTATION_ICONS["merge-conflict"];
 
-/** What the primary pill offers; null when an open pull request has nothing to do next. */
 export type PullRequestPrimaryAction =
   | { kind: "ready" }
   | {
       kind: "merge";
-      /** Why Merge cannot run now; the pill stays but does nothing and says why. */
       blockedReason: string | null;
-      /** Pull requests a stack merge lands; null outside a stack. */
       stackCount: number | null;
     };
 
-/**
- * Whether the pill is a Merge that cannot run now. A blocked pill and the split chevron beside it
- * both drop to the neutral chip, so the pair never reads as half disabled.
- */
 export function isPullRequestPrimaryActionBlocked(
   action: PullRequestPrimaryAction | null,
 ): boolean {
@@ -56,7 +37,6 @@ export function resolvePullRequestPrimaryAction(
   input: { mergeBlocker: string | null; allowedMethodCount: number; stackCount: number | null },
 ): PullRequestPrimaryAction | null {
   if (detail.state !== "open") return null;
-  // A draft's next step is publishing it; merge only matters once it leaves draft.
   if (detail.isDraft) return { kind: "ready" };
   if (input.mergeBlocker === null && input.allowedMethodCount === 0) return null;
   return {
@@ -66,12 +46,7 @@ export function resolvePullRequestPrimaryAction(
   };
 }
 
-/**
- * The primary pill. A blocked Merge uses aria-disabled rather than disabled: Button's disabled
- * state sets `pointer-events-none`, which would swallow the hover its reason tooltip needs, and
- * with no click handler attached there is no action to guard against. It renders as the neutral
- * chip with muted text instead of a faded fill, matching the chevron its host pairs it with.
- */
+/** Blocked Merge uses aria-disabled, since disabled sets pointer-events-none and would swallow the reason tooltip's hover. */
 export function PullRequestPrimaryButton({
   action,
   merging,
@@ -90,11 +65,9 @@ export function PullRequestPrimaryButton({
   onReady: () => void;
   onMerge: () => void;
   size: ComponentProps<typeof Button>["size"];
-  /** `subtle` steps the pill back when another action leads (the page's Approve). */
   variant?: "default" | "subtle";
   shape?: ComponentProps<typeof Button>["shape"];
   className?: string;
-  /** On the words only, so a narrow host can keep just the glyph (e.g. `sr-only` there). */
   labelClassName?: string;
 }) {
   const { t } = useTranslation();
@@ -177,7 +150,6 @@ export function PullRequestPrimaryButton({
   );
 }
 
-/** Draft / Ready for review, as a radio pair (the header's state pill and the actions menu). */
 export function PullRequestDraftStateItems({
   isDraft,
   disabled,
@@ -210,14 +182,8 @@ export function PullRequestDraftStateItems({
   );
 }
 
-/** Which hand-off to a new thread is being prepared. */
 export type PreparingThreadAction = "send" | "findings" | "conflicts" | null;
 
-/**
- * What the actions menu holds: the dock's "…" menu, or the page's Merge chevron. The page shows
- * Copy link, Send to agent, and Ask as top bar controls and its floating composer, so only the
- * dock lists them here.
- */
 export function PullRequestActionMenuItems({
   detail,
   host,
@@ -249,7 +215,6 @@ export function PullRequestActionMenuItems({
   onStateChange: (next: "draft" | "ready") => void;
   onMergeMethodChange: (method: PullRequestMergeMethod) => void;
   onSendToAgent: (projectId: ProjectId) => void;
-  /** The host's side chat; absent hides Ask. */
   onAsk: (() => void) | undefined;
   onFixFindings: () => void;
   onResolveConflicts: () => void;
@@ -271,8 +236,6 @@ export function PullRequestActionMenuItems({
           <MenuSeparator />
         </>
       ) : null}
-      {/* The merge method is a preference for the action, not a second action. Hidden while
-          blocked: every method would fail. */}
       {open && !detail.isDraft && mergeBlocker === null && mergeMethods.length > 0 ? (
         <>
           <MenuRadioGroup
@@ -315,8 +278,6 @@ export function PullRequestActionMenuItems({
           {preparingThread === "findings" ? t("git:preparingFindings") : t("git:fixFindings")}
         </span>
       </MenuItem>
-      {/* Beside Fix findings: the same kind of hand-off, offered only while there is a conflict
-          to resolve, which is also when Merge is blocked. */}
       {open && detail.mergeability === "conflicting" ? (
         <MenuItem onClick={onResolveConflicts} disabled={preparingThread !== null}>
           <ConflictIcon className={MENU_ICON_CLASS_NAME} />

@@ -160,7 +160,6 @@ const initialResultJson = JSON.stringify({
 const decodeDefinition = Schema.decodeUnknownEffect(AutomationDefinition);
 const decodeRun = Schema.decodeUnknownEffect(AutomationRun);
 
-/** Upper bound on how many run rows the list query returns to a client snapshot. */
 const MAX_RUN_LIST_ROWS = 500;
 
 class AutomationRunClaimRejected extends Error {}
@@ -179,7 +178,6 @@ function toDefinition(row: AutomationDefinitionDbRow) {
     enabled: row.enabled === 1,
     managedByProject: row.managedByProject === 1,
     providerOptions: row.providerOptions ?? undefined,
-    // Only a gated definition carries the gate fields, so ungated ones stay byte-identical.
     ...(watchGate ? { watchGate, watchGateState } : {}),
   }).pipe(Effect.mapError(toPersistenceDecodeError("AutomationRepository.definitionRowToDomain")));
 }
@@ -193,8 +191,6 @@ function toRun(row: AutomationRunDbRow) {
 
 const makeAutomationRepository = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  // Runtime callers opt out of Group-owned work on Stable. Filter before LIMIT
-  // so preserved gated Group state cannot starve ordinary automation work.
   const projectManagedAutomationIds = sql`
     SELECT automation_id FROM automation_definitions
     WHERE COALESCE(managed_by_project, 0) = 1
@@ -896,11 +892,7 @@ const makeAutomationRepository = Effect.gen(function* () {
       `,
   });
 
-  // Writes a new result but carries the triage fields (archivedAt/unread) over from the
-  // existing row atomically, so a background update can never clobber a concurrent user
-  // archive/mark-read landing between the run reload and this write.
-  // unread is round-tripped through json() so it stays a JSON boolean rather than the
-  // 0/1 that json_extract yields.
+  // Carry triage fields over atomically so a background update cannot clobber a concurrent archive; unread goes through json() to stay boolean.
   const markRunResultPreservingTriageRow = SqlSchema.void({
     Request: MarkAutomationRunResultInput,
     execute: ({ id, result, updatedAt, expectedStatus }) =>
@@ -1312,8 +1304,6 @@ const makeAutomationRepository = Effect.gen(function* () {
       interactionMode: input.interactionMode ?? "default",
       worktreeMode: input.worktreeMode ?? "auto",
       mode,
-      // Only heartbeat takes a caller-supplied thread. A dedicated automation starts
-      // without one and claims the thread its first run creates.
       targetThreadId: automationRequiresTargetThread(mode) ? (input.targetThreadId ?? null) : null,
       proposalState: input.proposalState ?? null,
       notificationPolicy: input.notificationPolicy ?? "all",
@@ -1371,7 +1361,6 @@ const makeAutomationRepository = Effect.gen(function* () {
         completionPolicyVersion: definition.completionPolicyVersion ?? 1,
         completionPolicyUpdatedAt: definition.completionPolicyUpdatedAt ?? definition.createdAt,
         watchGate: definition.watchGate ?? null,
-        // Never written by a save: see setWatchGateState.
         watchGateState: null,
       },
       expectedUpdatedAt,
@@ -1497,9 +1486,7 @@ const makeAutomationRepository = Effect.gen(function* () {
       turnId: null,
       triggerType: run.trigger.type,
     }).pipe(Effect.mapError(toPersistenceSqlError("AutomationRepository.createRun:insert")));
-    // Scheduled runs dedupe on (automationId, scheduledFor) via INSERT OR IGNORE +
-    // the partial unique index, so a re-run of the same occurrence returns the existing
-    // row. Manual runs are never deduped and are read back by their own run id.
+    // Scheduled runs dedupe on (automationId, scheduledFor) via INSERT OR IGNORE and the partial unique index; manual runs never dedupe.
     if (run.trigger.type === "scheduled") {
       return inserted.pipe(
         Effect.flatMap(() =>

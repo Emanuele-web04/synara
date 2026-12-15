@@ -1,10 +1,3 @@
-// FILE: ProviderHandoffDivider.tsx
-// Purpose: Mark where a thread was handed off to another provider, account or model, in place.
-// Layer: Chat transcript UI
-// Why: A handoff changes who answers from this point on, so it reads as a
-//      transcript boundary (like ForkSourceDivider) rather than a work row
-//      folded into the previous turn. Clicking it reveals the transferred context.
-
 import { memo, useState } from "react";
 
 import { getProviderInstanceOptions, useAppSettings } from "~/appSettings";
@@ -20,11 +13,8 @@ import { TranscriptDividerRule } from "./TranscriptDividerRule";
 import { ProviderHandoffDetails } from "./TimelineWorkEntryRow";
 import { useTranslation } from "~/i18n";
 
-// Same reading order as the composer's model trigger and the thread hover card:
-// provider glyph, model name, fast-mode bolt, then the effort label.
 function HandoffEndpoint(props: {
   readonly selection: ProviderHandoffInfo["sourceModelSelection"];
-  /** Set when both ends share a provider: the account is what changed. */
   readonly accountLabel?: string | undefined;
   readonly fastModeNotice?: FastModeNotice | null | undefined;
   readonly className?: string;

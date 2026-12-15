@@ -30,20 +30,12 @@ export interface LocalRpcBridgeOptions {
 
 export { normalizeRelayFrame } from "../relaySocket";
 
-/**
- * A close code safe to hand to `ws.close()`. The reserved codes a peer never
- * sends on the wire but the library REPORTS locally — 1005 (no status), 1006
- * (abnormal, i.e. any TCP reset or relay restart), 1015 (TLS failure) — make
- * `close()` throw synchronously from inside a `close` listener. With no
- * uncaughtException handler in this process, forwarding one verbatim would
- * take the whole host down whenever a bridged session dropped abnormally.
- */
+/** Codes 1005/1006/1015 are reported locally but make ws.close() throw in a close listener; map them to 1001. */
 function forwardableCloseCode(code: number): number {
   if (code === 1005 || code === 1006 || code === 1015) return 1001;
   return code >= 1000 && code <= 4999 ? code : 1001;
 }
 
-/** Proxies an authenticated remote socket through the ordinary local `/ws` admission path. */
 export async function bridgeRemoteSocketToLocalRpc(
   external: RelaySocket,
   peer: {
@@ -82,9 +74,7 @@ export async function bridgeRemoteSocketToLocalRpc(
     rejectSetup?.(externalClosed);
     void revokeIssuedSession().catch(() => {});
   };
-  // A close is terminal and is not replayed to listeners attached later. This
-  // must precede session/token issuance so a peer leaving during either await
-  // cannot strand the full-privilege local session those operations create.
+  // A close is not replayed to later listeners; attach before session/token issuance so a leaving peer cannot strand the session.
   external.on("close", remoteClosed);
   if (external.readyState === WebSocket.CLOSING || external.readyState === WebSocket.CLOSED) {
     externalClosed = new Error("remote peer closed during local RPC setup");
@@ -148,9 +138,7 @@ export async function bridgeRemoteSocketToLocalRpc(
       search.set(WS_COMPATIBILITY_QUERY.serverInstanceId, peer.compatibility.serverInstanceId);
     }
     search.set("wsToken", websocketToken.token);
-    // Loopback stays uncompressed: the remote inner WebSocket already negotiates
-    // permessage-deflate for the network leg, so compressing 127.0.0.1 would
-    // double-deflate/inflate every large shell and thread snapshot in-process.
+    // Loopback stays uncompressed: the remote WebSocket already negotiates permessage-deflate, so compressing doubles the work.
     internal = new WebSocket(
       `ws://127.0.0.1:${options.listeningPort}${WS_FEATURE_PATH}?${search.toString()}`,
       { perMessageDeflate: false, handshakeTimeout: 15_000, maxPayload: MAX_RELAY_RESPONSE_BYTES },
@@ -172,12 +160,9 @@ export async function bridgeRemoteSocketToLocalRpc(
         }
         resolve();
       });
-      // Keep an error listener after setup. Terminating a CONNECTING socket on
-      // an external close emits `error`; without a listener EventEmitter would
-      // turn routine cancellation into an uncaught process exception.
+      // Terminating a CONNECTING socket emits `error`; without a listener, routine cancellation becomes an uncaught exception.
       internal?.on("error", (error: Error & { code?: string }) => {
-        // A receiver limit can finish locally as 1006 if its close handshake
-        // races teardown. Preserve the authoritative size refusal remotely.
+        // A receiver size limit can finish locally as 1006 if its close handshake races teardown; preserve the size refusal remotely.
         if (
           error.code === "WS_ERR_UNSUPPORTED_MESSAGE_LENGTH" &&
           external.readyState === WebSocket.OPEN

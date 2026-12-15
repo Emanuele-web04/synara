@@ -1,7 +1,3 @@
-// FILE: DesktopSettingsPanels.browser.tsx
-// Purpose: Lock the browser/native lifecycle behavior owned by the desktop settings panels.
-// Layer: Browser UI test
-
 import "../../index.css";
 
 import type { DesktopAppSnapPermissionGuideState, DesktopAppSnapState } from "@synara/contracts";
@@ -180,8 +176,6 @@ describe("AppSnapSettingsPanel", () => {
     await expect
       .element(mounted.getByText("Listening — press ⌥ left + ⌥ right to snap"))
       .not.toBeInTheDocument();
-    // Passive-effect cleanup lags the commit by a task; the focus below must
-    // land after the window-return listener has actually detached.
     await new Promise((resolve) => setTimeout(resolve, 0));
     window.dispatchEvent(new Event("focus"));
     await Promise.resolve();

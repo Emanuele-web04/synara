@@ -9,7 +9,6 @@ import {
 } from "~/lib/computerProvisioning";
 import { useTranslation } from "~/i18n";
 
-/** Explicit activation also enters the same native permission guide as AppSnap. */
 export function useComputerControlModeChange({
   threadId,
   setMode,
@@ -46,8 +45,6 @@ export function useComputerControlModeChange({
           revokeQueued: mode === "off",
           generation: result.generation ?? 0,
         });
-        // Enabling against a reset server generation leaves control off: the
-        // queued intent it would have armed is stale, so say so plainly.
         if (mode !== "off" && !result.enabled && current()) {
           toastManager.add({
             title: t("computer:computerControlWasReset"),
@@ -63,7 +60,7 @@ export function useComputerControlModeChange({
             startPermissionSetup: (kinds) => appSnap.startPermissionSetup(kinds),
             isCurrent: current,
           });
-          if (!ready) return; // Keep Settings/its floating guide in front.
+          if (!ready) return;
         }
         if (current()) focusComposer();
       })().catch((error) => {

@@ -1,7 +1,3 @@
-// FILE: AcpJsonRpcConnection.test.ts
-// Purpose: Verifies ACP session negotiation, lifecycle, and event normalization.
-// Layer: Provider ACP runtime tests
-
 import * as path from "node:path";
 import * as os from "node:os";
 import { fileURLToPath } from "node:url";
@@ -30,12 +26,6 @@ const bunExe = process.execPath;
 const LOAD_REPLAY_DONE_MARKER = "load replay done";
 const LOAD_REPLAY_QUIET_MS = 20;
 
-/**
- * A resumed session whose replay gate runs on the test clock. The mock spaces
- * its replay updates wider than the quiet window, so a gate timed by the real
- * clock would open between them; here it opens only when the test advances
- * time, after the mock has reported that the replay is over.
- */
 function makeLoadReplayHarness(env: Record<string, string>) {
   let markReplayDone = () => {};
   const replayDone = new Promise<void>((resolve) => {
@@ -62,8 +52,6 @@ function makeLoadReplayHarness(env: Record<string, string>) {
     authMethodId: "test",
     protocolLogging: {
       logIncoming: true,
-      // Updates are delivered one at a time, so the marker also means every
-      // earlier replay update has been applied.
       logger: (event: AcpProtocolLogEvent) =>
         Effect.sync(() => {
           if (
@@ -75,7 +63,6 @@ function makeLoadReplayHarness(env: Record<string, string>) {
         }),
     },
   });
-  /** Starts the gated operation during the replay and lets the gate go quiet after it. */
   const runAcrossReplay = <A, E, R>(operation: Effect.Effect<A, E, R>) =>
     Effect.gen(function* () {
       const fiber = yield* operation.pipe(Effect.forkChild);
@@ -240,12 +227,9 @@ describe("AcpSessionRuntime", () => {
         expect(requestEvents.some((event) => event.method === "authenticate")).toBe(true);
         expect(probeEnqueuedCount).toBeGreaterThan(0);
 
-        // The final session's bounded state is present, but nothing from the
-        // discarded probe session leaked through.
         const commands = yield* runtime.getAvailableCommands;
         expect(commands).toEqual([{ name: "compact", description: "Compact the current context" }]);
 
-        // Give any orphan update a moment to arrive, then consume the event stream.
         yield* Effect.sleep("200 millis");
         const eventsChunk = yield* Stream.runCollect(runtime.getEvents()).pipe(
           Effect.timeoutOption("500 millis"),
@@ -322,9 +306,6 @@ describe("AcpSessionRuntime", () => {
         const started = yield* runtime.start();
         expect(started.sessionId).toBe("mock-session-1");
 
-        // Resumed sessions drop session/update until a consumer attaches, so the
-        // events stream must be taken before prompting (mirrors the adapters,
-        // which fork the drain right after start()).
         const eventsFiber = yield* Stream.runCollect(Stream.take(runtime.getEvents(), 4)).pipe(
           Effect.forkChild,
         );
@@ -334,8 +315,6 @@ describe("AcpSessionRuntime", () => {
         expect(promptResult).toMatchObject({ stopReason: "end_turn" });
         expect(yield* runtime.getModeState).toMatchObject({ currentModeId: "code" });
 
-        // The session/load replay chunks are dropped; only the immediate first
-        // prompt's legitimate events arrive after the quiet gate opens.
         const notes = Array.from(yield* Fiber.join(eventsFiber));
         expect(notes.map((note) => note._tag)).toEqual([
           "PlanUpdated",
@@ -379,9 +358,6 @@ describe("AcpSessionRuntime", () => {
         const runtime = yield* AcpSessionRuntime;
         yield* runtime.start();
 
-        // The load response starts in ask mode, then replay reports code mode.
-        // Waiting before reading retained state makes this ask request a real
-        // write instead of incorrectly treating it as an early no-op.
         yield* runtime.setMode("ask");
 
         const modeRequest = requestEvents.find(
@@ -536,7 +512,6 @@ describe("AcpSessionRuntime", () => {
         authMethodId: "test",
       });
 
-    // First server lifetime: fresh session plus one completed turn.
     const firstSessionId = await Effect.runPromise(
       Effect.gen(function* () {
         const runtime = yield* AcpSessionRuntime;
@@ -547,7 +522,6 @@ describe("AcpSessionRuntime", () => {
       }).pipe(Effect.provide(layerFor()), Effect.scoped, Effect.provide(NodeServices.layer)),
     );
 
-    // Second server lifetime: resume from the persisted cursor and prompt again.
     await Effect.runPromise(
       Effect.gen(function* () {
         const runtime = yield* AcpSessionRuntime;

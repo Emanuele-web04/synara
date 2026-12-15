@@ -3,7 +3,6 @@ import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { Button } from "./button";
 import { useTranslation } from "~/i18n";
 
-/** Shared by toast copy actions and inline diagnostic reports. */
 export function CopyTextButton({
   text,
   label,

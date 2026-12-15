@@ -1,11 +1,3 @@
-// FILE: CanvasPagesSection.tsx
-// Purpose: The Pages list above the layer tree: pages with their icons and dividers in one
-//          order. Open a page, add one, rename it in place (double-click or F2), drag pages and
-//          dividers to reorder them (or Alt+Arrow keys), and use their context menus. A splitter
-//          under the list sets its height (double-click fits it to the pages), remembered here.
-// Layer: Canvas editor UI
-// Exports: CanvasPagesSection
-
 import type { CanvasWork } from "@synara/contracts";
 import { useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent } from "react";
 import { useTranslation } from "~/i18n";
@@ -33,13 +25,11 @@ import { CanvasPageGlyph } from "./canvasPageIcons";
 import { showCanvasPageMenu } from "./canvasPageContextMenu";
 import { CANVAS_PAGE_TITLE_MAX_LENGTH, useCanvasPageActions } from "./useCanvasPageActions";
 
-/** Page rows line their icons up with the layer rows' (the same empty disclosure lane). */
 const PAGE_ROW_INDENT_PX = treeRowIndent(0);
 const DRAG_TYPE = "text/x-synara-page";
 
 type Drop = { id: string; edge: "before" | "after" };
 
-/** The pages list's height: one row at least; 224px until the splitter sets one. */
 export const CANVAS_PAGES_DEFAULT_HEIGHT = 224;
 const PAGES_MIN_HEIGHT = 28;
 const PAGES_KEYBOARD_STEP = 16;
@@ -59,9 +49,7 @@ function readPagesHeight(): number {
 function savePagesHeight(height: number) {
   try {
     executionStorage.setItem(PAGES_HEIGHT_KEY, String(height));
-  } catch {
-    /* A remembered height is a convenience only. */
-  }
+  } catch {}
 }
 
 const focusRow = (id: string) =>
@@ -78,7 +66,6 @@ export function CanvasPagesSection({
   work: CanvasWork;
   pageId: string;
   onSelect: (pageId: string) => void;
-  /** After Enter or Escape ended a rename: where the keyboard goes (the canvas). */
   onRenameDone?: (() => void) | undefined;
 }) {
   const { t } = useTranslation();
@@ -90,11 +77,9 @@ export function CanvasPagesSection({
   const [drop, setDrop] = useState<Drop | null>(null);
   const navigate = useExplorerListNavigation();
   const list = useRef<HTMLDivElement>(null);
-  // The list never grows past its pages: the height is a maximum.
   const [height, setHeight] = useState(readPagesHeight);
   const items = pages.items;
 
-  /** The list's full height, every page shown. */
   const contentHeight = () => list.current?.scrollHeight ?? height;
   const clampHeight = (next: number) =>
     Math.round(
@@ -121,7 +106,6 @@ export function CanvasPagesSection({
       settleHeight(shown);
     };
     document.body.style.userSelect = "none";
-    // While dragging only the list's DOM height changes: nothing re-renders.
     detach = attachPanelPointerOverlaySession(overlay, {
       onMove: (move) => {
         shown = clampHeight(startHeight + move.clientY - startY);
@@ -133,7 +117,6 @@ export function CanvasPagesSection({
   };
   const writable = !pages.readOnly;
 
-  /** Where a drop lands: right before this row, or before the row after it. */
   const beforeIdFor = ({ id, edge }: Drop) =>
     edge === "before" ? id : (items[items.findIndex((item) => item.id === id) + 1]?.id ?? null);
 
@@ -142,7 +125,6 @@ export function CanvasPagesSection({
     const at = items.findIndex((item) => item.id === id);
     const item = items[at];
     if (!item) return;
-    // Alt+↑/↓ moves the focused page or divider one step (Synara's keyboard reorder).
     if (event.altKey && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
       event.preventDefault();
       if (!writable) return;
@@ -273,11 +255,9 @@ export function CanvasPagesSection({
                 data-canvas-page-current={current ? "" : undefined}
                 indent={PAGE_ROW_INDENT_PX}
                 disclosure={null}
-                // The open page is the selected row, like the sidebar's open chat.
                 selected={current}
                 className={cn(dragging === page.id && "opacity-40")}
                 drop={line}
-                // A page an agent is working on shows the activity indicator instead of its icon.
                 icon={
                   <CanvasAgentIconSlot
                     active={activePages.has(page.id)}

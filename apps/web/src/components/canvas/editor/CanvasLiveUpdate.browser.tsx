@@ -86,7 +86,6 @@ const work: CanvasWork = {
     {
       id: "page1",
       title: "Page 1",
-      // An explicit camera: the frame sits at the viewport's origin at 100%.
       viewport: { x: 0, y: 0, zoom: 1 },
       frames: [frame],
       comments: [],
@@ -94,7 +93,6 @@ const work: CanvasWork = {
   ],
 };
 
-/** An agent's single-layer set_styles, as the server publishes it. */
 const remoteRestyle: CanvasChangedEvent = {
   type: "changed",
   scope: "work",
@@ -209,13 +207,11 @@ describe("remote single-layer updates", () => {
       handleCanvasChanged(client, remoteRestyle);
 
       await vi.waitFor(() => expect(background(before.b)).toBe("rgb(255, 0, 0)"));
-      // Every element in the frame is the same DOM object; the restyled one was patched in place.
       expect(layer("a")).toBe(before.a);
       expect(layer("b")).toBe(before.b);
       expect(layer("c")).toBe(before.c);
       expect(layer("d")).toBe(before.d);
       expect(before.c.firstChild).toBe(text);
-      // The text edit stays open, focused and with what was typed.
       expect(before.c.getAttribute("contenteditable")).toBe("plaintext-only");
       expect(shadow.activeElement).toBe(before.c);
       expect(before.c.textContent).toBe("Typed by me");
@@ -267,7 +263,6 @@ describe("remote single-layer updates", () => {
           operations: [{ type: "set_styles", nodeId: "a", styles: { left: "50px", top: "40px" } }],
         },
       });
-      // The drop's base is the document with the remote change, not the one before it (B7).
       expect(native.canvas.layout).not.toHaveBeenCalled();
     } finally {
       await screen.unmount();
@@ -275,7 +270,6 @@ describe("remote single-layer updates", () => {
   });
 });
 
-/** A server stand-in for set_styles: merges declarations and moves the revision on. */
 function serveStyleEdits(client: QueryClient) {
   let saved = client.getQueryData<CanvasWork>(canvasWorkQueryKey("work1"))!;
   let second = 2;
@@ -325,7 +319,6 @@ describe("back-to-back edits (B7)", () => {
           frameId: "f1",
           operations: [{ type: "set_styles", nodeId: "d", styles: { background } }],
         });
-      // Queued in one tick: the second send runs before React re-renders the first result.
       await Promise.all([restyle("#ff0000"), restyle("#0000ff")]);
       await editorApi!.undo();
       const calls = native.canvas.editLayers.mock.calls.map(

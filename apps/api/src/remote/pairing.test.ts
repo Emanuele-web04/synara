@@ -108,7 +108,6 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("pairing rendezvous (PostgreSQL)
         service.redeem(f.session, f.published.code, f.jkt, await f.proof("different-code")),
       ).rejects.toMatchObject(publicError);
       expect(await f.redeem()).toEqual(f.bundle);
-      // Exact arguments prove that no identifiers, invitation or proof enter these warnings.
       expect(warning.mock.calls).toEqual([
         ["[api] Remote pairing rejected: reason=device_unavailable"],
         ["[api] Remote pairing rejected: reason=code_unavailable_for_session"],

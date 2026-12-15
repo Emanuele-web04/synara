@@ -1,10 +1,3 @@
-// FILE: deviceFrameSource.ts
-// Purpose: Deliver encoded device video frames from the server to a pane's decoder.
-// Layer: Web transport helper
-// Exports: DeviceFrameSource contract and the pane-facing factory, both thin
-// wrappers over the shared binaryFrameSource mechanism.
-// Depends on: @synara/shared/deviceFrame for the binary envelope
-
 import {
   DEVICE_FRAME_RESYNC_MESSAGE,
   DEVICE_FRAME_TOUCH_MESSAGE,
@@ -32,16 +25,10 @@ export interface DeviceFrameSourceHandlers {
 
 export type DeviceFrameSourceResetReason = FrameSourceResetReason;
 
-/**
- * Debounce window for keyframe resync requests. With in-place `stream.keyframe`
- * IDR generation on the helper, recovery takes milliseconds, while a short
- * cooldown still prevents bursts of dropped frames from flooding the server.
- */
 export const DEVICE_FRAME_RESYNC_COOLDOWN_MS = 300;
 
 export interface DeviceFrameSource {
   readonly requestResync: () => boolean;
-  /** Send a live touch event over the uncompressed frame socket when open. */
   readonly sendTouch: (phase: DeviceFrameTouchPhase, x: number, y: number) => boolean;
   readonly close: () => void;
 }
@@ -96,7 +83,6 @@ export function createDeviceFrameSource(options: DeviceFrameSourceOptions): Devi
     resyncCooldownMs: options.resyncCooldownMs ?? DEVICE_FRAME_RESYNC_COOLDOWN_MS,
   });
   const sendTouch: DeviceFrameSource["sendTouch"] = (phase, x, y) => {
-    // A pointer held across reconnect belongs to the old socket.
     if (phase !== "down" && active === null) return false;
     if (!base.sendJson({ type: DEVICE_FRAME_TOUCH_MESSAGE, phase, x, y })) return false;
     active = phase === "up" ? null : { x, y };

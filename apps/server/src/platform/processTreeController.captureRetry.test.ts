@@ -5,8 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { captureProcessTree } from "./processTreeController";
 
-// Routes the requested number of process-table scans to a missing executable,
-// so the real async scan fails the way a timed-out or unspawnable `ps` does.
 const scans = vi.hoisted(() => ({
   failuresRemaining: 0,
   timeouts: [] as Array<number | undefined>,
@@ -48,7 +46,6 @@ describe.skipIf(process.platform === "win32")("POSIX process-tree capture retrie
   });
 
   async function spawnRoot(): Promise<number> {
-    // The scan needs a live root; spawning sleep directly lets the test reap it.
     child = spawn("/bin/sleep", ["5"], { stdio: "ignore" });
     await once(child, "spawn");
     return child.pid as number;

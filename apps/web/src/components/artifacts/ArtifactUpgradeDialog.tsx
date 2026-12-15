@@ -44,7 +44,6 @@ const reportBlue = {
   shadow: "#203bbf",
 };
 
-// A decorative website and link. Keep user documents and scripts out of the billing UI.
 function ArtifactWebsiteHero() {
   return (
     <div

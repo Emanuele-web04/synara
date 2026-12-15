@@ -107,15 +107,12 @@ import { useMateStatusLine } from "../useMateStatusLine";
 import { useMateUnread } from "../useMateUnread";
 import "./shell.css";
 
-/** Placeholder rows while the mates load. */
 const SKELETON_ROWS = 3;
 
 type MateMenuAction = "open" | "edit" | "toggle-pin" | "toggle-unread" | "stop" | "remove";
 
 type MenuPoint = { readonly x: number; readonly y: number };
 
-/** Where a mate's menu opens: at the pointer, or under the control for the keyboard's menu key
- * (its event has no pointer position) and the "…" button. */
 function menuPoint(event: MouseEvent<HTMLElement>, below: boolean): MenuPoint {
   if (!below && (event.clientX !== 0 || event.clientY !== 0)) {
     return { x: event.clientX, y: event.clientY };
@@ -124,8 +121,6 @@ function menuPoint(event: MouseEvent<HTMLElement>, below: boolean): MenuPoint {
   return below ? { x: rect.left, y: rect.bottom } : { x: rect.left, y: rect.top + rect.height / 2 };
 }
 
-/** What a mate's menu needs: the mate as listed, whether it reads unread (null where its
- * computer keeps no read marks), and what each action does on the mate's computer. */
 interface MateMenuTarget {
   readonly mate: Pick<Mate, "id" | "kind" | "name" | "pinned" | "status">;
   readonly unread: boolean | null;
@@ -137,7 +132,6 @@ interface MateMenuTarget {
   readonly remove: () => void;
 }
 
-/** A mate's actions in Synara's context menu (native on desktop), for a mate on any computer. */
 function useMateMenuFor() {
   const { t } = useTranslation();
   return useCallback(
@@ -216,14 +210,12 @@ function useMateMenuFor() {
   );
 }
 
-/** This computer's mate's menu. */
 function useMateMenu() {
   const openMate = useOpenMate();
   const openEdit = useMateEditor((store) => store.openEdit);
   const showMenu = useMateMenuFor();
   return useCallback(
     (mate: Mate, at: MenuPoint) => {
-      // Read marks only exist on a host that keeps them.
       const unread = useMatesStore.getState().data.messageState
         ? isMateUnread(mate, latestMateReplyAt(useStore.getState(), mate))
         : null;
@@ -236,7 +228,6 @@ function useMateMenu() {
           setPinned: (pinned) => setMatePinned(mate, pinned),
           setUnread: (next) => setMateUnread(mate, next),
           stop: () => stopMates(mate),
-          // The confirmation leaves its chat for SynMate's when it was open.
           remove: () => askToRemoveMate(mate),
         },
         at,
@@ -250,8 +241,6 @@ function showNotices(notices: readonly WorkspaceMateNotice[]): void {
   for (const notice of notices) toastManager.add(notice);
 }
 
-/** Another computer's mate's menu: the actions run on that computer; Edit and Remove show
- * there, on its Mates page. */
 function useRemoteMateMenu() {
   const { t } = useTranslation();
   const showMenu = useMateMenuFor();
@@ -274,7 +263,6 @@ function useRemoteMateMenu() {
             openThere();
             mates.edit(mate.id);
           },
-          // The other computer's frame may be hidden: its toasts show here.
           setPinned: (pinned) => actions().setPinned(mate.id, pinned).then(showNotices),
           setUnread: (unread) => actions().setUnread(mate.id, unread).then(showNotices),
           stop: () => actions().stop(mate.id).then(showNotices),
@@ -291,8 +279,6 @@ function useRemoteMateMenu() {
   );
 }
 
-/** The row's or tile's "…": the same actions as a right-click, for touch and the keyboard. It
- * shows on the main sidebar's hover strip (RowHoverActions), always on a touch screen. */
 function MateMoreButton({
   name,
   className,
@@ -322,8 +308,6 @@ function MateMoreButton({
   );
 }
 
-/** A tile's or row's two ways into its mate's menu: a right-click (or the keyboard's menu key) on
- * it, and its "…" button. */
 function menuTriggers(name: string, moreClassName: string, onMenu: (at: MenuPoint) => void) {
   return {
     onContextMenu: (event: MouseEvent<HTMLButtonElement>) => {
@@ -335,13 +319,11 @@ function menuTriggers(name: string, moreClassName: string, onMenu: (at: MenuPoin
   };
 }
 
-/** What a mate's dot says: waiting for the user, working, or neither. */
 type StatusTone = "attention" | "active" | "muted";
 
 const statusTone = (status: Mate["status"]): StatusTone =>
   status === "waiting" ? "attention" : status === "working" ? "active" : "muted";
 
-/** The dot beside a mate: amber while it waits for the user, blue while it works (kit tones). */
 function MateStatusDot({ tone }: { readonly tone: Exclude<StatusTone, "muted"> }) {
   return (
     <StatusDot
@@ -351,7 +333,6 @@ function MateStatusDot({ tone }: { readonly tone: Exclude<StatusTone, "muted"> }
   );
 }
 
-/** The blue unread dot of a row (HoloBot's list). */
 function UnreadDot({ label }: { readonly label: string }) {
   return (
     <StatusDot
@@ -382,8 +363,6 @@ function StarredFace({
   );
 }
 
-/** Shared hover, selected and focus styling of the main sidebar's rows (sidebarRowStyles.ts),
- * on a row's or tile's frame; `group/thread-row` reveals its "…" (RowHoverActions). */
 const rowFrameClassName = (selected: boolean) =>
   cn(
     "group/thread-row relative transition-colors",
@@ -391,17 +370,14 @@ const rowFrameClassName = (selected: boolean) =>
     selected ? SIDEBAR_ROW_ACTIVE_CLASS_NAME : SIDEBAR_ROW_HOVER_CLASS_NAME,
   );
 
-/** The row's and tile's own button: the frame's radius and the sidebar's focus ring. */
 const ROW_BUTTON_CLASS_NAME = cn(
   "w-full min-w-0 cursor-pointer border-0 bg-transparent text-inherit",
   SIDEBAR_ROW_RADIUS_CLASS_NAME,
   SIDEBAR_ROW_FOCUS_CLASS_NAME,
 );
 
-/** Fades a resting dot while the row shows its "…" in the same place. */
 const HIDE_ON_ROW_HOVER_CLASS_NAME = sidebarHoverRevealHideClassName("thread-row");
 
-/** A waiting mate's status line: what it last said, when it said something. */
 const waitingLine = (t: ReturnType<typeof useTranslation>["t"], preview: string | null) =>
   preview ? t("mates:waitingOnYouLine", { line: preview }) : t("mates:status_waiting");
 
@@ -501,26 +477,18 @@ function Tile({
   );
 }
 
-/** A tile's "…" sits in its top corner; a row's on its right, over the dot it hides. */
 const TILE_MORE_CLASS_NAME = "top-1 right-1 bottom-auto my-0";
 const ROW_MORE_CLASS_NAME = "right-2";
 
-/** Marks a row the "More unreads" pill looks for. */
 const ROW_ATTRIBUTE = "data-mate-row";
 
-/** A two-line row: the main sidebar's density, roomier for the 32 px face. */
 const ROW_LAYOUT_CLASS_NAME =
   "flex w-full items-center gap-[calc(var(--app-density-row-gap,0.5rem)+4px)] px-2 py-[calc(var(--app-density-row-padding-y,0.125rem)+6px)]";
 
-/** The name over the status line, close together as in a messages list. */
 const ROW_TEXT_CLASS_NAME = "flex min-w-0 flex-1 flex-col gap-px leading-tight";
 
-/** The rows' clock: the times move on once a minute, so a memoized row re-renders at most once
- * a minute (as the Activity view's rows do). */
 const ROW_CLOCK_MS = 60_000;
 
-/** When the mate last did something, at the row's top right ("5m", "2h"): Synara's compact
- * relative time, as on the main sidebar's hover card. */
 function ActivityTime({ at, now }: { readonly at: string; readonly now: number }) {
   return (
     <time
@@ -548,14 +516,11 @@ function ConversationRow({
 }: {
   readonly face: ReactNode;
   readonly title: string;
-  /** The mate's role, in full in a tooltip over the row (none when empty). */
   readonly role?: string | undefined;
-  /** When the mate last did something; no time when unknown. */
   readonly activityAt?: string | null | undefined;
   readonly now: number;
   readonly status: string;
   readonly tone: StatusTone;
-  /** The one mark at the far right (sidebarRowMark): waiting on the user, or unread news. */
   readonly mark: "waiting" | "unread" | null;
   readonly selected: boolean;
   readonly more?: ReactNode;
@@ -570,7 +535,6 @@ function ConversationRow({
         ROW_BUTTON_CLASS_NAME,
         ROW_LAYOUT_CLASS_NAME,
         "text-left select-none",
-        // The "…" covers the row's right end while it shows (always on touch).
         "group-focus-within/thread-row:pr-8 group-hover/thread-row:pr-8 pointer-coarse:pr-8",
       )}
       aria-current={selected || undefined}
@@ -583,13 +547,9 @@ function ConversationRow({
           <span className="min-w-0 truncate text-ui font-medium">{title}</span>
           {activityAt ? <ActivityTime at={activityAt} now={now} /> : null}
         </span>
-        {/* The last word alone (HoloBot's list), then the row's one mark: amber while the
-              mate waits for you, else the blue unread dot. */}
         <span
           className={cn(
             "flex min-w-0 items-center gap-2 text-ui-sm",
-            // Waiting for you: amber text dark enough to read on the sidebar (the dot keeps
-            // the bright amber).
             tone === "attention" ? "text-[var(--hb-tone-attention-text)]" : "text-muted-foreground",
           )}
         >
@@ -643,7 +603,6 @@ const MateRow = memo(function MateRow({
   const statusLine = useMateStatusLine();
   const data = useMatesStore((store) => store.data);
   const tasks = useMemo(() => tasksForMate(data, mate.id), [mate.id, data]);
-  // A hand-off's preview prefers the live delegation's brief to the one read from its prompt.
   const briefOf = useCallback(
     (id: string) => delegationBrief(data.delegations, id),
     [data.delegations],
@@ -677,7 +636,6 @@ const MateRow = memo(function MateRow({
   );
 });
 
-/** The rows' shape while the mates load. */
 function SkeletonRows({ label }: { readonly label: string }) {
   return (
     <div className="conversations" role="status" aria-busy="true" aria-label={label}>
@@ -694,7 +652,6 @@ function SkeletonRows({ label }: { readonly label: string }) {
   );
 }
 
-/** The nearest ancestor that scrolls: Synara's sidebar scroll, where the panel sits. */
 function scrollParent(el: HTMLElement | null): HTMLElement | null {
   let view = el?.parentElement ?? null;
   while (view && !/(auto|scroll)/.test(getComputedStyle(view).overflowY)) {
@@ -703,8 +660,6 @@ function scrollParent(el: HTMLElement | null): HTMLElement | null {
   return view;
 }
 
-/** The panel sits in Synara's scrolling sidebar: it is at least as tall as the scroll's view,
- * so the foot rests at the bottom as HoloBot's does. */
 function useFillScrollView() {
   const root = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -724,7 +679,6 @@ function useFillScrollView() {
   return root;
 }
 
-/** The first unread row below the sidebar's view, if any: "More unreads" scrolls to it. */
 function useUnreadBelow(root: RefObject<HTMLDivElement | null>): (() => void) | null {
   const [below, setBelow] = useState<HTMLElement | null>(null);
   useEffect(() => {
@@ -770,7 +724,6 @@ function useUnreadBelow(root: RefObject<HTMLDivElement | null>): (() => void) | 
   return below ? () => below.scrollIntoView({ block: "center", behavior: "smooth" }) : null;
 }
 
-/** A mate on another connected computer, as that computer's frame published it. */
 type RemoteMate = Extract<SidebarMateEntry, { readonly where: "remote" }>;
 
 function isRemoteSelected(
@@ -892,8 +845,6 @@ export function MatesSidebar() {
     select: (current) => ({ pathname: current.pathname, searchStr: current.searchStr }),
   });
   const remote = remoteSelection(location.pathname, location.searchStr);
-  // The page shows the same mate: a stale `?mate=` highlights SynMate, as the page opens it. On
-  // another computer's page, none of this computer's mates is the one shown.
   const activeMateId =
     location.pathname === "/remote" ? null : (selectedMate(data, search.mate)?.id ?? null);
   // One computer's mates at a time, through the filter: the same mate never lists twice.

@@ -115,9 +115,6 @@ describe("analyzeFocusSamples", () => {
   });
 
   it("flags typing-focus theft when the focused element's owner moves", () => {
-    // The Codex case: kCPSNotifyTypingFocusChanged semantics — key focus can
-    // move to the desktop/menubar/agent app while frontmostApplication still
-    // reports the human's app. focusedPid catches what pid+keyWin miss.
     const samples = [
       ...span(0, 30),
       ...span(600, 5, 20, { focusedPid: 573, focused: "573:AXGroup:desktop" }),
@@ -146,10 +143,8 @@ describe("analyzeFocusSamples", () => {
 
   it("excludes the settle window from violations and derives a modal baseline", () => {
     const samples = [
-      // Warm-up: still settling from the launcher's activation.
       sample(0, { pid: 50, app: "Launcher", keyWin: 1, topWin: 1 }),
       ...span(20, 5, 20),
-      // Measured section is clean.
       ...span(200, 40),
     ];
     const report = analyzeFocusSamples(samples, { settleMs: 150 });
@@ -173,7 +168,6 @@ describe("analyzeFocusSamples", () => {
   it("treats null sample fields as observation gaps, not theft", () => {
     const samples = [
       ...span(0, 20),
-      // AX read hiccup: keyWin/focused go null for a few ticks.
       ...span(400, 4, 20, { keyWin: null, keyTitle: null, focusedPid: null, focused: null }),
       ...span(500, 30),
     ];

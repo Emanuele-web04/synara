@@ -1,16 +1,3 @@
-// FILE: PdfFilePreview.tsx
-// Purpose: In-app PDF viewer surface. Renders our own toolbar (file name, page
-//          navigation, zoom) over a continuously-scrolling, centered stack of
-//          pdf.js-rendered pages — replacing the browser's built-in PDF iframe so
-//          the chrome matches the rest of Synara. Modeled on how Codex vendors a
-//          custom pdf.js viewer (canvas + text layer + clickable links).
-//          This component is the orchestrator: document load, container
-//          measurement, page navigation, and zoom each live in their own hook
-//          (usePdfDocument / useContainerSize / usePdfPageNavigation /
-//          usePdfZoomController) and are composed here.
-// Layer: Web chat/editor file-preview component
-// Exports: PdfFilePreview
-
 import { useEffect, useState } from "react";
 
 import { basenameOfPath } from "~/file-icons";
@@ -26,15 +13,10 @@ import { PdfViewerToolbar } from "./pdf/PdfViewerToolbar";
 import { useTranslation } from "~/i18n";
 
 export function PdfFilePreview(props: {
-  /**
-   * Workspace-relative path of the PDF (resolved server-side against cwd), or an
-   * allowlisted absolute path (e.g. inside a session's scratch workspace).
-   */
   filePath: string;
   cwd: string | null | undefined;
   previewGrant?: string | null | undefined;
   cacheKey?: string | number | undefined;
-  /** Pre-resolved target for the "Open in editor" control in the toolbar. */
   openInTarget: string | null;
   className?: string;
   onReload?: (() => void) | undefined;

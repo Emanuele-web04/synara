@@ -7,8 +7,7 @@ private let permissionSetupRegistrationMessage =
 private let permissionSetupIdentityMismatchMessage =
     "macOS is finding another copy of this app. Quit the other copies, then reopen the copy in Applications and try setup again."
 
-/// Explicit setup only. Registration is not a TCC grant, and success from
-/// LSRegisterURL alone does not prove that System Settings can find this copy.
+/// Registration is not a TCC grant, and LSRegisterURL success alone does not prove System Settings can find this copy.
 func verifyPermissionSetupRegistration(
     appURL: URL,
     bundleIdentifier: String?,
@@ -24,8 +23,6 @@ func verifyPermissionSetupRegistration(
     }
     if matches(resolveApplication(bundleIdentifier)) { return }
 
-    // Try the supported registration API once for this exact app. Do not edit
-    // TCC records, switch to another copy, or turn a failed lookup into a grant.
     _ = registerApplication(exactURL)
     guard let resolvedURL = resolveApplication(bundleIdentifier) else {
         throw AppSnapFailure(code: "permission_setup_registration_unresolved", message: permissionSetupRegistrationMessage)

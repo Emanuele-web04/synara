@@ -107,18 +107,11 @@ function calendarDaysBetween(from: Date, to: Date): number {
   return Math.round((toMidnight.getTime() - fromMidnight.getTime()) / DAY_IN_MS);
 }
 
-/**
- * Day-aware message timestamp: same-day messages show just the clock time;
- * messages from another day within the past week are prefixed with the weekday
- * name, and anything older with a short date (plus year once it differs).
- */
 export function formatDayAwareTimestamp(
   isoDate: string,
   timestampFormat: TimestampFormat,
   now: Date = new Date(),
   locale = getFormatLocale(),
-  /** Names today and yesterday ("Today 1:39 PM"); without it today is the bare time and
-   * yesterday its weekday. */
   relativeDay?: {
     readonly today: (time: string) => string;
     readonly yesterday: (time: string) => string;

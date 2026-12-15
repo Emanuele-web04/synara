@@ -1,9 +1,3 @@
-/**
- * The stability fixes from #1905 that live in the manager: a viewerless
- * attach must not take over another thread's stream, a helper that dies under
- * a live stream is replaced, and Synara keeps track of the simulators it
- * booted through failed listings and concurrent boots.
- */
 import { describe, expect, it } from "vitest";
 
 import { DeviceBackendError } from "./DeviceBackend.ts";
@@ -39,7 +33,6 @@ describe("a viewerless attach", () => {
     manager.subscribeFrames(DEVICE_A, viewer());
     await until(() => backend.hasStream(DEVICE_A), "device A streaming");
 
-    // An agent on another thread drives device B with no pane open.
     await manager.attach(THREAD_B, DEVICE_B);
     await new Promise((resolve) => setTimeout(resolve, 20));
 
@@ -47,7 +40,6 @@ describe("a viewerless attach", () => {
     expect(backend.hasStream(DEVICE_B)).toBe(false);
     expect((await manager.getThreadState(THREAD_B)).attachPhase).toBeNull();
 
-    // Opening a pane on device B is a viewer asking for it: now it switches.
     manager.subscribeFrames(DEVICE_B, viewer());
     await until(() => backend.hasStream(DEVICE_B), "device B streaming");
   });
@@ -122,7 +114,6 @@ describe("boot ownership", () => {
     await manager.synaraBootedDevices();
     backend.listDevices = listDevices;
 
-    // Still Synara's: quitting shuts it down.
     await manager.dispose();
     expect(backend.callsOfKind("shutdown").map((call) => call.udid)).toContain(DEVICE_A);
   });
@@ -132,8 +123,6 @@ describe("boot ownership", () => {
     const boot = backend.boot.bind(backend);
     const bootA = Promise.withResolvers<void>();
     backend.boot = async (udid) => {
-      // Device A stays mid-boot (still listed as shut down) while B boots and
-      // reconciles against a listing that does not show A running yet.
       if (udid === DEVICE_A) await bootA.promise;
       return await boot(udid);
     };

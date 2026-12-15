@@ -1,10 +1,5 @@
-// FILE: installerDownloads.ts
-// Purpose: Defines the installer artifact/count boundary reused by marketing and analytics.
-// Only public GitHub installer counters are interpreted; updater metadata is excluded.
-
 export type InstallerPlatform = "darwin" | "win32" | "linux";
 
-// Keep the existing marketing artifact selection while bounding untrusted names.
 export function installerPlatform(name: unknown): InstallerPlatform | null {
   if (typeof name !== "string" || name.length > 512) return null;
   if (/\.dmg$/i.test(name)) return "darwin";
@@ -17,7 +12,6 @@ export function installerDownloadCount(value: unknown): number | null {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
 
-// Marketing needs a total without retaining GitHub's unrelated release/profile fields.
 export function countInstallerDownloads(releases: unknown): number {
   if (!Array.isArray(releases)) throw new Error("Invalid GitHub releases");
   let total = 0;

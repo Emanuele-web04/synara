@@ -2,7 +2,6 @@ import { SchemaIssue, Schema } from "effect";
 
 import type { ProjectionRepositoryError } from "../persistence/Errors.ts";
 
-// Admission and replay share the same refusal for target-only native reviews.
 export const NATIVE_REVIEW_ATTACHMENTS_UNSUPPORTED =
   "Native code reviews do not support attachments. Send the files as a normal message.";
 
@@ -121,7 +120,6 @@ export class OrchestrationProjectorDecodeError extends Schema.TaggedErrorClass<O
   }
 }
 
-// Recovery keeps delivery blocked while current-server ownership is unsettled.
 export class ProviderDeliveryRecoveryError extends Schema.TaggedErrorClass<ProviderDeliveryRecoveryError>()(
   "ProviderDeliveryRecoveryError",
   { reason: Schema.Literals(["stop-required", "stop-unconfirmed"]) },

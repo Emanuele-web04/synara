@@ -1,9 +1,3 @@
-// FILE: ProviderAccountsList.tsx
-// Purpose: One agent's card on the Accounts page: every account with its status,
-//          identity, usage, and enable switch, plus Import directory and Add account.
-// Layer: Settings UI
-// Exports: ProviderAccountsList
-
 import {
   PROVIDER_DISPLAY_NAMES,
   type ProviderInstanceConfig,
@@ -63,7 +57,6 @@ import {
   useProviderAccountSignIn,
 } from "./providerAccountShared";
 
-// Paths that give a new account its own identity; asked for when adding one.
 function providerAccountIdentityFields(
   provider: ProviderKind,
 ): ReadonlyArray<AddProviderAccountConfigField> {
@@ -103,12 +96,10 @@ function providerAccountIdentityFields(
 export function ProviderAccountsList(props: {
   provider: ProviderKind;
   providerStatusByInstance: ReadonlyMap<string, ServerProviderStatus>;
-  /** Usage snapshots by account, fetched once for the whole Accounts page. */
   usageByInstance: ReadonlyMap<string, ServerProviderUsageSnapshot>;
   settings: AppSettings;
   updateSettings: (patch: Partial<AppSettings>) => void;
   updateSettingsAndWait: (patch: Partial<AppSettings>) => Promise<void>;
-  /** Opens an account's detail view. */
   onOpenAccount: (instanceId: string) => void;
 }) {
   const { t } = useTranslation();
@@ -116,7 +107,6 @@ export function ProviderAccountsList(props: {
   const provider = props.provider;
   const providerLabel = PROVIDER_DISPLAY_NAMES[provider];
   const allAccounts = getProviderInstanceOptions(props.settings);
-  // Default first, then the provider's other accounts by name.
   const accounts = allAccounts.filter((account) => account.provider === provider);
   const [addDialogOpen, setAddDialogOpen] = useState(false);
   const { startSignIn, startingSignIn, signInDialog } = useProviderAccountSignIn(
@@ -136,7 +126,6 @@ export function ProviderAccountsList(props: {
         ...(input.accentColor ? { accentColor: input.accentColor } : {}),
         enabled: true,
         config: {
-          // A new account starts from the provider's own binary and endpoint settings.
           ...providerInstanceLaunchConfigFor(input.provider, props.settings),
           ...input.config,
         },
@@ -150,8 +139,6 @@ export function ProviderAccountsList(props: {
         value1: input.displayName || input.instanceId,
       }),
     });
-    // A new account has no sign-in yet unless it points at a folder that already has
-    // one, so adding goes straight on to signing in.
     const pointsAtExistingFolder = Object.values(input.config).some(
       (value) => value.trim().length > 0,
     );
@@ -177,8 +164,6 @@ export function ProviderAccountsList(props: {
   const importInstance = async () => {
     const selectedDirectory = await ensureNativeApi().dialogs.pickFolder();
     if (!selectedDirectory) return;
-    // Derived accounts share this namespace with explicit entries. Reusing a
-    // derived id would mutate that account instead of creating a new one.
     const instanceId = nextImportedInstanceId();
     const directoryName = selectedDirectory.split(/[\\/]/).findLast(Boolean);
     updateInstances({
@@ -329,7 +314,6 @@ export function ProviderAccountsList(props: {
           label: option.title,
         }))}
         initialProvider={provider}
-        // Includes accounts of a missing driver, which the list does not show.
         existingIds={
           new Set([
             ...allAccounts.map((option) => String(option.instanceId)),
@@ -343,8 +327,6 @@ export function ProviderAccountsList(props: {
   );
 }
 
-// "5h 58% left · Weekly 39% left": the account's limits at a glance, from the same rows
-// the Usage page draws as meters.
 function ProviderAccountUsageSummary({ snapshot }: { snapshot: ServerProviderUsageSnapshot }) {
   const { t } = useTranslation();
   if ((snapshot.status ?? "ok") !== "ok") return null;

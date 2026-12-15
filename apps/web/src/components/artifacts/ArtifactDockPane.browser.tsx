@@ -105,7 +105,6 @@ async function mount(granted = true, signedIn = granted) {
   client.setQueryData(["server", "config"], {
     artifacts: { access: granted ? "granted" : "locked", signedIn, ownerScope },
   });
-  // Mount in the dock's real pane slot (a flex row), as RightDock does.
   return render(
     <QueryClientProvider client={client}>
       <div className="relative h-[500px] w-[550px]" data-testid="dock-body">

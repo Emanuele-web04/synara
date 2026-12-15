@@ -1,6 +1,3 @@
-// FILE: Errors.test.ts
-// Purpose: Covers the shared Git error classification helpers.
-// Layer: Server Git unit tests
 import { PlatformError } from "effect";
 import { describe, expect, it } from "vitest";
 
@@ -22,7 +19,6 @@ describe("isNotAGitRepositoryResult", () => {
   });
 
   it("does not treat other failures as absence", () => {
-    // A repository Git refuses to open also exits 128.
     expect(
       isNotAGitRepositoryResult({
         code: 128,
@@ -31,7 +27,6 @@ describe("isNotAGitRepositoryResult", () => {
     ).toBe(false);
     expect(isNotAGitRepositoryResult({ code: 1, stderr: NOT_A_REPOSITORY })).toBe(false);
     expect(isNotAGitRepositoryResult({ code: 128, stderr: "" })).toBe(false);
-    // A translated line is not recognised, which is why callers pin the locale.
     expect(
       isNotAGitRepositoryResult({
         code: 128,
@@ -140,7 +135,6 @@ describe("isMissingGitCwdError", () => {
 
   it("is not fooled by an ENOENT-like cwd or command in an unrelated failure", () => {
     const cwd = "/work/enoent/not a directory";
-    // A structured spawn failure for a missing binary in such a folder.
     expect(
       isMissingGitCwdError(
         spawnError({
@@ -152,7 +146,6 @@ describe("isMissingGitCwdError", () => {
         }),
       ),
     ).toBe(false);
-    // An unreadable folder whose path embeds the word.
     expect(
       isMissingGitCwdError(
         spawnError({
@@ -164,7 +157,6 @@ describe("isMissingGitCwdError", () => {
         }),
       ),
     ).toBe(false);
-    // A plain failure whose rendered message embeds the cwd.
     expect(
       isMissingGitCwdError(
         new GitCommandError({
@@ -175,7 +167,6 @@ describe("isMissingGitCwdError", () => {
         }),
       ),
     ).toBe(false);
-    // A timeout whose command line embeds the word.
     expect(
       isMissingGitCwdError(
         new GitCommandError({

@@ -12,11 +12,6 @@ import { writeFileStringAtomically } from "./atomicWrite";
 import { isServerBetaFeatureEnabled } from "./betaFeatureGate";
 import type { RecapStatsQueryShape } from "./recapStats";
 
-/** Runs on the source computer, independently of any connected UI or phone.
- * Absolute upserts make retries safe. Each account/host/timezone has its own
- * durable catch-up cursor; failed uploads never advance it. Current activity
- * syncs first, then at most four historical days per minute (below API limits).
- */
 export function createAccountInboxReporter(options: {
   readonly baseDir: string;
   readonly devUrl?: URL;
@@ -52,8 +47,6 @@ export function createAccountInboxReporter(options: {
     let eventSequence = 0;
     try {
       const saved: unknown = JSON.parse(await readFile(cursorPath, "utf8"));
-      // Older versions persisted just the catch-up cursor. The event checkpoint
-      // belongs to the same account/host/timezone and starts at zero on upgrade.
       const state = typeof saved === "number" ? { cursor: saved, eventSequence: 0 } : saved;
       if (
         !state ||
@@ -73,7 +66,6 @@ export function createAccountInboxReporter(options: {
       eventSequence = state.eventSequence;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-      // Cover live and purged-thread archives without deriving a second set of metrics.
       const sql = options.sql;
       const [first] = await Effect.runPromise(sql<{ firstAt: string | null }>`
         SELECT MIN(first_at) AS firstAt FROM (
@@ -97,9 +89,6 @@ export function createAccountInboxReporter(options: {
           contents: JSON.stringify({ cursor, eventSequence }),
         }),
       );
-    // Imports keep their original message/event dates. Scan the durable event
-    // sequence, after projection commit, rather than a wall-clock window. A
-    // bounded scan and the existing four-day loop also bound repair work.
     const sql = options.sql;
     const [projection] = await Effect.runPromise(sql<{ sequence: number }>`
       SELECT last_applied_sequence AS sequence FROM projection_state WHERE projector = 'projection.hot'
@@ -125,12 +114,8 @@ export function createAccountInboxReporter(options: {
       eventSequence = message.sequence;
     }
     if (messages.length < 1000) eventSequence = Math.max(eventSequence, projectedSequence);
-    // Acknowledge imports and the rewound cursor atomically BEFORE uploading:
-    // failed uploads/restarts must still own every historical day to repair.
     if (scannedEvents) await persistCursor();
 
-    // Share identity verification only within this sync. Each upload still
-    // re-reads credentials and checks the captured account, workspace and host.
     let verifiedToken: string | undefined;
     const upload = async (fromMs: number, current: boolean) => {
       if (stopped) throw new Error("Inbox sync stopped");
@@ -185,8 +170,6 @@ export function createAccountInboxReporter(options: {
       cursor = resolveInboxDay(cursor).toMs;
       await persistCursor();
     }
-    // Persist an empty installation's starting point too, avoiding a full-history
-    // scan every minute and preserving days accumulated while signed out/offline.
     if (!stopped && cursor === today.fromMs) {
       await persistCursor();
     }

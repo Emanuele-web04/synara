@@ -45,8 +45,6 @@ describe("resolveDesktopWindowTranslucency", () => {
         }),
       ).toBe("compositor");
     }
-    // No readable answer means nothing proves the compositor blurs the window, and an
-    // unblurred see-through window would show the sharp desktop behind the app.
     expect(
       resolveDesktopWindowTranslucency({
         platform: "linux",
@@ -89,7 +87,6 @@ describe("parseDesktopWindowMaterial", () => {
       material: "translucent",
       blurRadius: 64,
     });
-    // An unblurred clear window is see-through, so translucent never drops below the floor.
     expect(parseDesktopWindowMaterial({ material: "translucent", blurRadius: -4.6 })).toEqual({
       material: "translucent",
       blurRadius: 1,

@@ -1,9 +1,3 @@
-/**
- * Resolve `catalog:` dependency specs using the workspace catalog.
- *
- * Pure function: returns a new record with every `catalog:…` value replaced by
- * the concrete version string found in `catalog`. Throws on missing entries.
- */
 export function resolveCatalogDependencies(
   dependencies: Record<string, unknown>,
   catalog: Record<string, unknown>,
@@ -16,8 +10,6 @@ export function resolveCatalogDependencies(
       }
 
       const catalogKey = spec.slice("catalog:".length).trim();
-      // Bun's scoped overrides use parent>dependency selectors. Keep the selector
-      // in the staged manifest, but resolve the catalog for its dependency.
       const dependencyName = name.slice(name.lastIndexOf(">") + 1).trim();
       const lookupKey = catalogKey.length > 0 ? catalogKey : dependencyName;
       const resolved = catalog[lookupKey];

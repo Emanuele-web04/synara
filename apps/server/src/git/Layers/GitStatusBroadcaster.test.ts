@@ -39,7 +39,6 @@ function makeTestLayer(state: {
   currentStatus: GitStatusResult;
   detailsCalls: number;
   statusCalls: number;
-  /** Holds every status read open after it captured the current status. */
   statusGate?: Effect.Effect<void>;
 }) {
   const gitCore = {
@@ -53,7 +52,6 @@ function makeTestLayer(state: {
     status: () =>
       Effect.suspend(() => {
         state.statusCalls += 1;
-        // Captured before the gate, like git subprocesses that already ran.
         const status = state.currentStatus;
         return state.statusGate ? Effect.as(state.statusGate, status) : Effect.succeed(status);
       }),
@@ -206,8 +204,6 @@ describe("GitStatusBroadcasterLive", () => {
         expect(first.pr).toBeNull();
         expect(second.pr?.number).toBe(42);
         expect(state.statusCalls).toBe(2);
-        // Expired remote metadata can never be reused, so the details probe is
-        // skipped instead of being fetched and thrown away by the full reload.
         expect(state.detailsCalls).toBe(0);
       }),
     );
@@ -309,9 +305,6 @@ describe("GitStatusBroadcasterLive", () => {
       Effect.gen(function* () {
         const broadcaster = yield* GitStatusBroadcaster;
 
-        // The sidebar polls on a 60s timer against a 30s remote TTL, so every poll
-        // after the first misses the cache. Each miss must cost exactly one status
-        // read, not a discarded details probe plus a full reload.
         yield* broadcaster.getStatus({ cwd: "/repo" });
         vi.setSystemTime(60_000);
         yield* broadcaster.getStatus({ cwd: "/repo" });
@@ -337,21 +330,17 @@ describe("GitStatusBroadcasterLive", () => {
       Effect.gen(function* () {
         const broadcaster = yield* GitStatusBroadcaster;
 
-        // Every thread worktree is a distinct cwd, so an unbounded cache would pin
-        // status details for every directory the server ever saw.
         for (let index = 0; index <= GIT_STATUS_CACHE_MAX_ENTRIES; index += 1) {
           yield* broadcaster.getStatus({ cwd: `/worktrees/repo-${index}` });
         }
         expect(state.statusCalls).toBe(GIT_STATUS_CACHE_MAX_ENTRIES + 1);
 
-        // The most recent directories are still cached (details reuse, no reload).
         yield* broadcaster.getStatus({
           cwd: `/worktrees/repo-${GIT_STATUS_CACHE_MAX_ENTRIES}`,
         });
         expect(state.statusCalls).toBe(GIT_STATUS_CACHE_MAX_ENTRIES + 1);
         expect(state.detailsCalls).toBe(1);
 
-        // The coldest one was evicted, so it reloads from git.
         yield* broadcaster.getStatus({ cwd: "/worktrees/repo-0" });
         expect(state.statusCalls).toBe(GIT_STATUS_CACHE_MAX_ENTRIES + 2);
       }),
@@ -467,7 +456,6 @@ describe("GitStatusBroadcasterLive", () => {
         yield* Fiber.interrupt(leader);
         yield* Deferred.succeed(gate, undefined);
 
-        // The waiter takes over with its own read instead of hanging forever.
         expect(yield* Fiber.join(waiter)).toEqual(baseStatus);
         expect(state.statusCalls).toBe(2);
       }),

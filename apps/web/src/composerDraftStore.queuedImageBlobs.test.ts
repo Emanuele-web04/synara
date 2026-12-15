@@ -63,7 +63,6 @@ describe("queued turn image blobs", () => {
     expect(restored?.kind === "chat" ? restored.images : null).toEqual([]);
     expect(restored && queuedComposerTurnHasPendingImages(restored)).toBe(true);
 
-    // A reload before the bytes come back keeps the pending reference.
     useComposerDraftStore.setState({ draftsByThreadId: { [threadId]: hydrated! } });
     const second = roundTripDraft().persistedDraft?.queuedTurns?.[0];
     expect(second?.kind === "chat" ? second.images.map((image) => image.blobKey) : []).toEqual([

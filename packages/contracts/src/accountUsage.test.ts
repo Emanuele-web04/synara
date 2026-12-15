@@ -21,9 +21,6 @@ describe("UsageMinute", () => {
     expect(() => decodeUsageMinute(minute)).toThrow();
   });
 
-  // Shape alone would admit these; the calendar filter must not. An impossible
-  // date that decodes becomes an Invalid Date in the service — a 500 where the
-  // contract owes the caller a validation error.
   it.each([
     ["an impossible month and day", "2026-99-99T99:99:00Z"],
     ["a 13th month", "2026-13-01T00:00:00Z"],

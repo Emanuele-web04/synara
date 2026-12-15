@@ -1,5 +1,3 @@
-// Purpose: Shows this installation's product analytics choice through the desktop bridge.
-// Remote also uses this choice for its separate diagnostics sender.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   productAnalyticsBridge,
@@ -12,7 +10,6 @@ import { IS_REMOTE_DESKTOP } from "~/branding";
 import { setFeedbackLogConsent } from "~/lib/feedbackLog";
 import { useTranslation } from "~/i18n";
 
-// Keep the persisted choice visible while reads or writes fail.
 export function ProductAnalyticsSettingsPanel() {
   const { t } = useTranslation();
   const bridge = productAnalyticsBridge();

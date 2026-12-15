@@ -136,7 +136,6 @@ export function createTunnelCoordinator(
         const dnsRecordId = await cloudflare.ensureDns(row.hostname, tunnel.id);
         await checkpoint(row, { dnsRecordId, originPort: port });
         const connectorToken = await cloudflare.token(tunnel.id);
-        // Recheck ownership after all external work; unlink wins even if it ran during provisioning.
         return await db.transaction(async (tx) => {
           const [current] = await tx
             .select()
@@ -178,7 +177,6 @@ export function createTunnelCoordinator(
     },
     async endpoints(hostIds: readonly string[]) {
       if (!hostIds.length) return new Map<string, string>();
-      // Join fences directory publication immediately; cleanup is deliberately eventual.
       const rows = await db
         .select({ hostId: remoteTunnels.hostId, hostname: remoteTunnels.hostname })
         .from(remoteTunnels)
@@ -201,8 +199,7 @@ export function createTunnelCoordinator(
     },
     async cleanup() {
       await retireObsolete();
-      // Retain and revisit allocation tombstones: a provider may finish a create
-      // after the request timed out and after an initial empty cleanup lookup.
+      // A provider may finish a create after the request timed out, so allocation tombstones are kept and revisited.
       const pending = await db
         .select()
         .from(remoteTunnels)
@@ -233,7 +230,6 @@ export function createTunnelCoordinator(
           }
           await checkpoint(row, { cleanedAt: new Date(), ready: false });
         } catch {
-          // Keep names/IDs, rotate failed entries to the end of the bounded retry batch.
           await db
             .update(remoteTunnels)
             .set({ updatedAt: new Date() })

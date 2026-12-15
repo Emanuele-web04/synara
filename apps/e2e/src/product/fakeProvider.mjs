@@ -1,11 +1,4 @@
 #!/usr/bin/env node
-// Deterministic Codex app-server peer for the product e2e suite.
-//
-// Only the provider CLI process is substituted. Orchestration, persistence,
-// approvals, the provider adapter, the web client and the HTTP/WS routes are
-// the real application. Every request and notification is recorded to
-// `<SYNARA_E2E_PROVIDER_LOG>` (one JSON object per line) so a spec can assert
-// what the product actually sent, instead of guessing from pixels.
 import fs from "node:fs";
 import readline from "node:readline";
 import path from "node:path";
@@ -142,8 +135,6 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
     return;
   }
 
-  // Reject anything the adapter did not negotiate. A handshake regression must
-  // fail the suite instead of being silently absorbed.
   send({
     id: request.id,
     error: { code: -32601, message: `Method not found: ${request.method}` },

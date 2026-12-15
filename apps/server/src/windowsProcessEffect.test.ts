@@ -1,7 +1,3 @@
-// FILE: windowsProcessEffect.test.ts
-// Purpose: Verifies Effect launch and supervised ACP process-tree retirement on Windows.
-// Layer: Server process integration test
-
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { prepareWindowsSafeProcess } from "@synara/shared/windowsProcess";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -18,12 +14,7 @@ import {
 } from "./platform/windowsProcessSnapshot.ts";
 import { AcpSessionRuntime } from "./provider/acp/AcpSessionRuntime.ts";
 
-// A fresh runner's first Windows PowerShell 5.1 snapshot worker is ready in
-// about 5s at the median but has taken over 30s, even with WMI already warm;
-// the next worker is ready in about 0.3s. Pay that host cold start once with
-// the observer's own worker and no probe deadline, so the retirement test
-// measures ACP teardown, not runner warm-up. The runtime still waits for, and
-// fails closed on, its own observer's readiness.
+// Windows PowerShell 5.1 snapshot worker cold start takes about 5s, sometimes over 30s; pay it once so tests measure teardown.
 let powerShellWarmup: ProcessChildrenSnapshotWorker | undefined;
 beforeAll(async () => {
   if (process.platform !== "win32") return;
@@ -98,8 +89,6 @@ it.runIf(process.platform === "win32")(
     const root = mkdtempSync(Path.join(tmpdir(), "synara-windows-acp-retirement-"));
     const scriptPath = Path.join(root, "agent.cjs");
     const marker = Path.join(root, "pids.json");
-    // Use a real persistent child to exercise process-tree proof, without a
-    // provider install or credentials. The timers bound cleanup on test failure.
     const fixture = [
       'const { spawn } = require("node:child_process");',
       'const { writeFileSync, renameSync } = require("node:fs");',

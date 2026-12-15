@@ -1,7 +1,3 @@
-// FILE: configureElectronNetwork.test.ts
-// Purpose: Guards parity between configureDesktopElectronNetwork and betterwright/electron.
-// Layer: Desktop unit test
-
 import * as FS from "node:fs";
 import { createRequire } from "node:module";
 import { describe, expect, it, vi } from "vitest";

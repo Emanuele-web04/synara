@@ -13,11 +13,8 @@ declare global {
   }
 }
 
-// These journeys drive the real web client, compiler, native saves and debugger.
-// Recovery cases explicitly inject one chunk failure or one native write failure.
 let workspace: string;
 let threadId: string;
-// One project per workspace: the server rejects a second registration of the same root.
 let projectId: string | undefined;
 const source = `import { greet } from "./greeting";
 
@@ -69,8 +66,6 @@ test.afterAll(async () => {
   if (workspace) await rm(workspace, { recursive: true, force: true });
 });
 
-// The import announcement, feature tour and update toasts can appear on any
-// route change; clear whichever is up so no modal blocks the journey.
 async function dismissStartupSurfaces(page: Page) {
   for (let round = 0; round < 6; round++) {
     let dismissed = false;
@@ -88,7 +83,6 @@ async function dismissStartupSurfaces(page: Page) {
 }
 async function seed(page: Page) {
   await page.goto("/");
-  // Fail at bootstrap rather than sending a command into a disconnected transport.
   await expect
     .poll(
       () =>
@@ -103,9 +97,6 @@ async function seed(page: Page) {
       { timeout: 20_000 },
     )
     .toBe(true);
-  // Startup surfaces show once per server home and in sequence (welcome tour,
-  // import announcement, feature tour); dismiss whichever appears so no modal
-  // blocks the journey. Toasts also carry the dialog role and may arrive any time.
   const welcome = page.getByRole("dialog", { name: "Welcome to Synara", exact: true });
   const skipTour = welcome.getByRole("button", { name: "Skip setup", exact: true });
   await skipTour
@@ -144,16 +135,13 @@ async function seed(page: Page) {
         worktreePath: null,
         createdAt: now,
       });
-      // No turn is submitted: model metadata does not start a provider or send project data.
       return { projectId, threadId };
     },
     { cwd: workspace, existingProjectId: projectId },
   );
   projectId = seeded.projectId;
   threadId = seeded.threadId;
-  // The dispatch resolves before the shell stream delivers the thread. A thread route the
-  // client does not know yet falls back to "/" while other threads exist, which would undo
-  // the navigation below; wait until the route's own existence check sees the thread.
+  // The dispatch resolves before the shell stream delivers the thread; an unknown thread route falls back to "/", so wait for the store.
   await expect
     .poll(
       () =>
@@ -172,13 +160,11 @@ async function seed(page: Page) {
 }
 async function editorVisible(page: Page, relativePath: string) {
   // Monaco's native EditContext input has no width until it receives focus.
-  // Assert the real visible editor, with its accessible input attached inside it.
   const input = page.getByRole("textbox", { name: `Edit ${relativePath}`, exact: true });
   await expect(input).toBeAttached();
   await expect(page.locator(".monaco-editor").filter({ has: input })).toBeVisible();
 }
-// Enter through the verified execution's history owner, then keep the cold-document setup.
-// A fresh page.goto entry is unowned and restores the previous scoped route instead.
+// A fresh page.goto entry is unowned and restores the previous scoped route, so enter through the history owner.
 async function openFilePreview(page: Page, relativePath: string) {
   const target = `/${threadId}?view=editor&editorFilePath=${encodeURIComponent(relativePath)}`;
   await page.evaluate(async (target) => {
@@ -189,24 +175,20 @@ async function openFilePreview(page: Page, relativePath: string) {
     appHistory.replace(target);
     appHistory.flush();
   }, target);
-  // History blockers settle asynchronously; reload only after the owned route commits.
   await page.waitForURL(target);
   await page.reload();
 }
 async function beginEditing(page: Page, relativePath: string) {
   await openFilePreview(page, relativePath);
-  // A startup surface (feature tour) can open over the route; role queries skip
-  // the page behind a modal, so clear it before looking for the preview control.
+  // A startup surface (feature tour) can open over the route; role queries skip the page behind a modal.
   const editFile = page.getByRole("button", { name: "Edit file", exact: true });
   for (let attempt = 0; attempt < 40; attempt++) {
     await dismissStartupSurfaces(page);
     if (await editFile.isVisible().catch(() => false)) break;
     await page.waitForTimeout(500);
   }
-  // File navigation opens Synara's read-only preview; enter editing via its native control.
   const input = page.getByRole("textbox", { name: `Edit ${relativePath}`, exact: true });
-  // A cold route can finish initializing its pane after the first click. Check
-  // the editing result before another click so an already-open editor is kept.
+  // A cold route can finish initializing its pane after the first click, so check before clicking again.
   await expect(async () => {
     await dismissStartupSurfaces(page);
     if (await input.count()) return;
@@ -241,8 +223,7 @@ async function position(page: Page, text: string, delta = 0) {
 }
 async function capture(page: Page, info: TestInfo, name: string) {
   const target = info.outputPath(`${name}.png`);
-  // The app fills the viewport, and a full-page capture resizes it, which
-  // dismisses the open command picker before the next step clicks into it.
+  // A full-page capture resizes the viewport, which dismisses the open command picker.
   await page.screenshot({ path: target });
   await info.attach(name, { path: target, contentType: "image/png" });
 }
@@ -255,7 +236,6 @@ async function command(page: Page, name: string) {
 test("opens a further workspace definition from inside a peek widget", async ({ page }, info) => {
   await seed(page);
   await open(page);
-  // Open the dependency through the real file UI before testing nested navigation.
   await open(page, "greeting.ts");
   await open(page);
   await position(page, "greet(person", 1);
@@ -297,8 +277,6 @@ test("native editor intelligence, guarded persistence, navigation, and debugging
   await expect(page.locator(".suggest-widget.visible")).toContainText("name");
   await capture(page, info, "after-real-intellisense");
   await page.keyboard.press("Escape");
-  // Inlay hints come from the compiler (the inferred variable type); bracket
-  // pairs take the Shiki theme's colours.
   await expect(page.locator(".monaco-editor .view-lines").first()).toContainText("message: string");
   await expect(
     page.locator('.monaco-editor .view-lines [class*="bracket-highlighting-"]').first(),
@@ -316,7 +294,6 @@ test("native editor intelligence, guarded persistence, navigation, and debugging
 
   await command(page, "Go to line");
   await page.getByRole("combobox", { name: "Go to line", exact: true }).fill("3");
-  // The row's accessible name carries its detail ("of 11 lines"); match the label.
   const gotoLineRow = page.getByRole("option", { name: /^Go to line 3\b/ });
   await expect(gotoLineRow).toBeVisible();
   await capture(page, info, "after-go-to-line");
@@ -354,7 +331,6 @@ test("native editor intelligence, guarded persistence, navigation, and debugging
   await capture(page, info, "after-real-diagnostics");
   await page.keyboard.press("Escape");
   await position(page, "toUppercase", 2);
-  // The lightbulb marks the fixable line; the quick-fix menu is the engine's own.
   await expect(page.locator(".monaco-editor .lightBulbWidget").first()).toBeVisible();
   await command(page, "Quick fix");
   await expect(page.locator(".action-widget").first()).toBeVisible();
@@ -399,8 +375,7 @@ test("renames an exported symbol after editing the dialog name", async ({ page }
   await page.keyboard.press("F2");
   const name = page.getByRole("textbox", { name: "Rename symbol", exact: true });
   await expect(name).toHaveValue("greet");
-  // The dialog focuses and selects its field on the next frame; type after that.
-  // ArrowRight collapses the selection to the end on every platform (End does not on macOS).
+  // The dialog selects its field on the next frame; ArrowRight collapses the selection on every platform (End does not on macOS).
   await expect(name).toBeFocused();
   await page.keyboard.press("ArrowRight");
   await page.keyboard.press("Backspace");
@@ -428,13 +403,8 @@ test("edits a changed file as a diff with collapsed regions and symbol breadcrum
 }, info) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  // Earlier journeys edit main.ts; one change against the committed baseline
-  // leaves a long unchanged head for the diff to collapse.
   await writeFile(path.join(workspace, "main.ts"), source.replace('"Ada"', '"Grace"'));
   await seed(page);
-  // Land on the file preview (the settled route the other journeys use), then
-  // switch the rail to the Diff pane; each changed file's header carries the
-  // actions menu that opens the editable diff.
   await openFilePreview(page, "main.ts");
   const previewEdit = page.getByRole("button", { name: "Edit file", exact: true });
   for (let attempt = 0; attempt < 40; attempt++) {
@@ -451,15 +421,11 @@ test("edits a changed file as a diff with collapsed regions and symbol breadcrum
     .first();
   await dismissStartupSurfaces(page);
   await mainHeader.getByRole("button", { name: "File actions", exact: true }).click();
-  // Toasts can land over the menu; activate the item from the keyboard.
   const editFile = page.getByRole("menuitem", { name: "Edit file", exact: true });
   await expect(editFile).toBeVisible();
   await editFile.focus();
   await editFile.press("Enter");
   await editorVisible(page, "main.ts");
-  // The unchanged head of the file collapses behind a bar whose breadcrumb
-  // names the enclosing symbol from the compiler's document symbols.
-  // The bar's container has no box of its own; assert its visible label and crumb.
   const diff = page.locator(".monaco-diff-editor").first();
   await expect(diff.getByText(/\d+ hidden lines/).first()).toBeVisible();
   await expect(
@@ -485,13 +451,11 @@ test("retries a failed editor import with a fresh document after saving the fall
   const fallback = page.getByRole("textbox", { name: `Edit ${fileName}`, exact: true });
   await expect(fallback).toBeVisible();
   await fallback.fill(draft);
-  // Retry must flush the native session, even before its autosave timer fires.
   await Promise.all([
     page.waitForEvent("framenavigated", (frame) => frame === page.mainFrame()),
     page.getByRole("button", { name: "Retry", exact: true }).click(),
   ]);
   await expect.poll(() => readFile(path.join(workspace, fileName), "utf8")).toBe(draft);
-  // Reload can restore the editing mode or return to the saved file preview.
   const editFile = page.getByRole("button", { name: "Edit file", exact: true });
   await expect
     .poll(async () => {
@@ -589,7 +553,6 @@ test("retains a real debugger pause that arrives before the step acknowledgement
           api.editor.debugAction = action;
         },
       };
-      // Delay only delivery of the real RPC response; the poll events remain real.
       api.editor.debugAction = async (input) => {
         const result = await action(input);
         if (input.action === "next") await new Promise((resolve) => setTimeout(resolve, 1_500));
@@ -656,8 +619,6 @@ test("does not retain a definition reveal after a blocked navigation", async ({ 
     await expect(page.getByText("Navigation save blocked", { exact: true })).toBeVisible();
     await position(page, "navigationTarget();", 1);
     await page.keyboard.press("F12");
-    // A definition RPC can finish before its target is loaded. Observe the
-    // successful real file read and let its UI microtasks settle before leaving.
     await expect
       .poll(() => page.evaluate(() => window.editorNavigationProbe!.targetReads))
       .toBeGreaterThan(0);

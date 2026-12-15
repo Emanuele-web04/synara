@@ -33,7 +33,6 @@ describe("flashMessageRow", () => {
 
     expect(querySelector).toHaveBeenCalledWith('[data-message="msg-\\"1\\""]');
     expect(row.scrollIntoView).toHaveBeenCalledWith({ block: "center", behavior: "smooth" });
-    // The layout read between the two is what lets the animation run again.
     expect(steps).toEqual(["remove row--flash", "layout", "add row--flash"]);
   });
 

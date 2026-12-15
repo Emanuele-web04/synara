@@ -23,13 +23,10 @@ import { CanvasFramePreview } from "./editor/CanvasFramePreview";
 import { indexLayers, layerLabel } from "./editor/canvasSelection";
 import { canvasWorkQueryOptions } from "./canvasWorkCache";
 
-/** A selected frame (`layerId` null) or a layer inside it, as the composer tile shows it. */
 export type CanvasSelectionPreview = { frame: DesignFrame; layerId: string | null };
 
 export type CanvasSelectionCardData = {
-  /** The first selected objects, up to three, for the tile. */
   previews: readonly CanvasSelectionPreview[];
-  /** The work's fonts and images, so the tile draws the selection as the canvas does. */
   previewContext: DesignRenderContext;
   title: string;
   subtitle: string;
@@ -40,11 +37,6 @@ const MAX_TILE_PREVIEWS = 3;
 type SelectionPublication = { surfaces: number; clear?: () => void };
 const selectionPublications = new Map<ThreadId, SelectionPublication>();
 
-/**
- * What is selected on the canvas open beside this chat, as a composer attachment. The
- * selection reaches the agent through the server's per-turn canvas context, as identifiers
- * only, so the message stays clean. The composer treats it like any other attachment.
- */
 export function useCanvasSelectionCard(threadId: ThreadId): CanvasSelectionCardData | null {
   const { t } = useTranslation();
   const beside = useCanvasEditorStore((state) => state.shownBeside[threadId]);
@@ -53,7 +45,6 @@ export function useCanvasSelectionCard(threadId: ThreadId): CanvasSelectionCardD
   );
   const dismissed = useCanvasEditorStore((state) => state.dismissedChip[threadId]);
   const dismiss = useCanvasEditorStore((state) => state.dismissChip);
-  // Reads the work the open canvas already loaded; never fetches on its own.
   const { data: work } = useQuery<CanvasWork>({
     ...canvasWorkQueryOptions(beside?.workId ?? ""),
     enabled: false,
@@ -105,7 +96,6 @@ export function useCanvasSelectionCard(threadId: ThreadId): CanvasSelectionCardD
     };
   }, [threadId]);
 
-  // Keep the server's copy in step so the next turn carries exactly what the chip shows.
   useEffect(() => {
     const publication = selectionPublications.get(threadId)!;
     if (!beside) {
@@ -139,14 +129,12 @@ export function useCanvasSelectionCard(threadId: ThreadId): CanvasSelectionCardD
   return card;
 }
 
-/** The remove button is the only button in the card. */
 const isRemoveButton = (target: EventTarget) =>
   target instanceof Element && target.closest("button") !== null;
 
 export function CanvasSelectionCard({ card }: { card: CanvasSelectionCardData }) {
   const { t } = useTranslation();
   const anchor = useRef<HTMLSpanElement>(null);
-  // The remove button names what it does on hover, like Synara's other icon controls.
   const [removeHint, setRemoveHint] = useState(false);
   const removeLabel = t("workspace:canvasSelectionRemove");
   return (
@@ -179,7 +167,6 @@ export function CanvasSelectionCard({ card }: { card: CanvasSelectionCardData })
   );
 }
 
-/** One object fills the tile; several stack like cards, the first at the back. */
 function SelectionTile({
   previews,
   context,
@@ -226,11 +213,6 @@ const sameBox = (a: Box, b: Box) =>
   Math.abs(a.width - b.width) < 0.5 &&
   Math.abs(a.height - b.height) < 0.5;
 
-/**
- * A frame fitted whole, or a layer zoomed to fill a `size` square (fitted within `fit`) with
- * the frame around it cropped. The layer's box is measured from the rendered preview, since
- * flow layout only exists once the frame is in the DOM.
- */
 function SelectionPreview({
   preview,
   context,
@@ -246,8 +228,7 @@ function SelectionPreview({
   const rendered = useMemo(() => ({ ...frame, style: frame.style ?? "" }), [frame]);
   const scaled = useRef<HTMLSpanElement>(null);
   const [layerBox, setLayerBox] = useState<Box | null>(null);
-  // Runs after the preview's own layout effect has rendered the frame into its shadow root, and
-  // again once the composer is laid out (it can mount hidden, behind the canvas Layers tab).
+  // Must run after the preview's own layout effect, and again once laid out (the composer can mount hidden).
   useLayoutEffect(() => {
     const host = scaled.current?.firstElementChild;
     if (!host || !layerId) {
@@ -274,13 +255,10 @@ function SelectionPreview({
       setLayerBox((current) => (current && sameBox(current, next) ? current : next));
     };
     measure();
-    // Layout size only: the zoom transform never retriggers it.
     const observer = new ResizeObserver(measure);
     observer.observe(host);
     return () => observer.disconnect();
-    // The work's fonts change the text's layout: measure again once they apply.
   }, [context, frame.width, layerId, rendered]);
-  // One element tree for both shapes, so measuring the layer never remounts the preview.
   const box = layerBox ?? { x: 0, y: 0, width: frame.width, height: frame.height };
   const scale = Math.min(fit / box.width, fit / box.height, layerBox ? 2 : Infinity);
   const x = layerBox ? size / 2 - (box.x + box.width / 2) * scale : 0;

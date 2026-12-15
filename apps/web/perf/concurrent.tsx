@@ -1,5 +1,3 @@
-// Production-component probe; synthetic store ingress, no providers or WebSocket.
-// Fixed history and delta cadence PER thread. See concurrent-runner.mjs for paired runs.
 import "../src/index.css";
 import { MessageId, ThreadId, TurnId } from "@synara/contracts";
 import { Profiler, useMemo, useRef } from "react";
@@ -151,7 +149,7 @@ async function run(batches = 60) {
     flushMs += performance.now() - flushStart;
     await sleep(Math.max(0, startedAt + (batch + 1) * 100 - performance.now()));
   }
-  await sleep(300); // trailing presentation updates are part of measured work
+  await sleep(300);
   return {
     count,
     mode,

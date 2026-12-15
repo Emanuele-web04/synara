@@ -1,7 +1,3 @@
-// FILE: 123_ScrubOrchestrationEventProviderOptions.test.ts
-// Purpose: Verifies historical event credentials are scrubbed idempotently and remain replayable.
-// Layer: Persistence migration test.
-
 import { assert, it } from "@effect/vitest";
 import { Effect, Layer, Stream } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
@@ -74,8 +70,6 @@ layer("123_ScrubOrchestrationEventProviderOptions", (it) => {
             messageId: "message-historical-edit",
             text: "Retry safely",
             modelSelection: { instanceId: "opencode_work", model: "openai/gpt-5" },
-            // Simulates a partially scrubbed row: the password is already gone,
-            // while an environment secret still needs removal.
             providerOptions: {
               opencode: {
                 serverUrl: "https://opencode.example.test",
@@ -123,8 +117,6 @@ layer("123_ScrubOrchestrationEventProviderOptions", (it) => {
         `;
       }
 
-      // Simulate an interrupted upgrade, then let the registered migration run
-      // the same idempotent update a second time.
       yield* ScrubOrchestrationEventProviderOptions;
       yield* runMigrations();
 

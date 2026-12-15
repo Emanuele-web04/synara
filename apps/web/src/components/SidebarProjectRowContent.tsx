@@ -7,7 +7,6 @@ import {
 import { cn } from "../lib/utils";
 import { SidebarLeadingIcon } from "./SidebarLeadingIcon";
 
-/** Shared project-row layout; the caller supplies its own host-scoped icon and actions. */
 export function SidebarProjectRowContent({
   icon,
   label,

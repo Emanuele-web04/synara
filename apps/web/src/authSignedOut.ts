@@ -1,5 +1,3 @@
-// FILE: authSignedOut.ts
-// Purpose: Replaces authenticated application state after the current browser session logs out.
 import { t } from "~/i18n/bootTranslator";
 
 export const AUTH_SIGNED_OUT_PATH = "/signed-out";

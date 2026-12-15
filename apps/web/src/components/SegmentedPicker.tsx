@@ -1,14 +1,3 @@
-// FILE: SegmentedPicker.tsx
-// Purpose: The app's segmented control, as a radio group with arrow-key selection.
-//          "capsule" is a rounded track with a sliding pill for switching between
-//          equal views; "buttons" is a row of plain options for tab-like rows, the
-//          selected one on a soft fill. "inline" is a pill track with content-width options.
-//          "sm" is the dense size of tool panels (the canvas
-//          inspector); `iconOnly` shows each option's icon with its label as the tooltip;
-//          `shape="field"` squares the capsule off to the radius of the dense fields beside it.
-// Layer: Shared presentation
-// Exports: SegmentedPicker, SegmentedPickerOption
-
 import type { CSSProperties, ReactNode } from "react";
 
 import { useRadioGroupKeyboardNav } from "~/hooks/useRadioGroupKeyboardNav";
@@ -22,11 +11,9 @@ export interface SegmentedPickerOption<T extends string> {
   readonly trailing?: ReactNode;
   readonly disabled?: boolean;
   readonly title?: string;
-  /** With `iconOnly`: the tooltip's content (a label with its shortcut); defaults to the title or label. */
   readonly tooltip?: ReactNode;
 }
 
-/** Equal cells inside the track's inset (0.25rem, 0.125rem at "sm"); the pill covers the selected one. */
 function pillGeometry(index: number, count: number, inset: string): CSSProperties {
   const cell = `(100% - 2 * ${inset}) / ${count}`;
   return { left: `calc(${inset} + ${index} * ${cell})`, width: `calc(${cell})` };
@@ -44,7 +31,6 @@ export function SegmentedPicker<T extends string>({
   shape: shapeProp,
   className,
 }: {
-  /** `null` selects nothing (a mixed value); the first option then takes the tab stop. */
   value: T | null;
   options: ReadonlyArray<SegmentedPickerOption<T>>;
   onValueChange: (value: T) => void;
@@ -52,12 +38,7 @@ export function SegmentedPicker<T extends string>({
   disabled?: boolean;
   variant?: "capsule" | "buttons" | "inline";
   size?: "default" | "sm";
-  /** Show only each option's icon; its label names it and shows as a tooltip. */
   iconOnly?: boolean;
-  /**
-   * The capsule's corners: `pill` (round) or `field`, the small radius and soft secondary fill
-   * of the dense input fields it sits beside (the canvas inspector).
-   */
   shape?: "pill" | "field";
   className?: string;
 }) {

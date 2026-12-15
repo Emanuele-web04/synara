@@ -45,10 +45,6 @@ export interface RemotePairingRepositoryShape {
     now: string,
     enrolledVia?: RemoteDeviceEnrollment,
   ) => Effect.Effect<boolean, AuthPairingLinkRepositoryError>;
-  /**
-   * Records the device and approves it in one transaction (owner-grant pairing).
-   * Returns whether the device was recorded; approval may still be refused.
-   */
   readonly enroll: (
     scope: RemoteTrustScope,
     id: string,

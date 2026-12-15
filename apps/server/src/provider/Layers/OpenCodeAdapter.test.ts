@@ -125,10 +125,8 @@ describe("OpenCode permission policy", () => {
         permission: "synara_project_link_repository",
       }),
     ).toBe("once");
-    // File edits and shell still ask in approval-required mode.
     expect(resolveOpenCodePermissionPolicyReply({ ...base, permission: "edit" })).toBeUndefined();
     expect(resolveOpenCodePermissionPolicyReply({ ...base, permission: "bash" })).toBeUndefined();
-    // The flag is inert without a live gateway session and when not opted in.
     expect(
       resolveOpenCodePermissionPolicyReply({
         ...base,
@@ -148,8 +146,6 @@ describe("OpenCode permission policy", () => {
 
 const asThreadId = (value: string): ThreadId => ThreadId.makeUnsafe(value);
 
-// The shared guard throws synchronously, so the tagged adapter error can arrive
-// as either a typed failure or a defect. Read the tag from the squashed cause.
 function failureTag(exit: Exit.Exit<unknown, unknown>): string | undefined {
   if (Exit.isSuccess(exit)) {
     return undefined;
@@ -224,7 +220,6 @@ function createMockOpenCodeRuntime(options?: {
   readonly abortBarrier?: (input: { sessionID: string }) => Promise<void>;
   readonly abortAcknowledged?: boolean;
   readonly onScopeClose?: () => void;
-  /** Managed connections only: the pool entry state the adapter reads. */
   readonly poolEntryState?: (connectIndex: number) => OpenCodePoolEntryState;
 }) {
   const abortCalls: Array<{ sessionID: string }> = [];
@@ -384,7 +379,6 @@ function createMockOpenCodeRuntime(options?: {
         }
         if (options?.scopeCloseFailure) {
           const scope = yield* Scope.Scope;
-          // Production raises an unproven teardown as a defect, not a typed failure.
           yield* Scope.addFinalizer(
             scope,
             Effect.die(
@@ -634,7 +628,6 @@ function createSubscribedEventQueue() {
 type MockOpenCodeRuntime = ReturnType<typeof createMockOpenCodeRuntime>;
 type SubscribedEventQueue = ReturnType<typeof createSubscribedEventQueue>;
 
-/** Feeds the queue to every event subscription the mock SDK client opens. */
 function routeEventsTo(runtime: MockOpenCodeRuntime, queue: SubscribedEventQueue) {
   const client = runtime.runtime.createOpenCodeSdkClient({
     baseUrl: "http://127.0.0.1:4099",
@@ -1709,8 +1702,6 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
   });
 
   it("keeps a settled catalog healthy when every configured provider is present", async () => {
-    // Control case: credentials for a provider that IS in the inventory must not
-    // mark a complete catalog degraded.
     const runtime = createMockOpenCodeRuntime({
       cliModels: [
         {
@@ -1737,9 +1728,6 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
   });
 
   it("marks a middle-wave catalog degraded when a configured provider is missing from inventory", async () => {
-    // The account's provider has credentials but the server has only published its
-    // ambient providers so far. The inventory is non-empty, so the "no inventory at
-    // all" guard alone would accept this as a complete catalog and cache it.
     const runtime = createMockOpenCodeRuntime({
       cliModels: [
         {
@@ -2336,8 +2324,6 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
         yield* adapter.stopSession(threadId);
         yield* adapter.stopSession(threadId);
 
-        // Deletion, inactivity and the single graceful exit are asserted
-        // independently: the false probe alone no longer proves removal.
         expect(yield* adapter.hasSession(threadId)).toBe(false);
         expect((yield* adapter.listSessions()).some((s) => s.threadId === threadId)).toBe(false);
         const events = Array.from(yield* Fiber.join(eventsFiber));
@@ -2407,10 +2393,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
         yield* Effect.promise(() => vi.waitFor(() => expect(runtime.abortCalls).toHaveLength(1)));
         yield* Fiber.interrupt(stopFiber);
 
-        // The interrupted stop leaves a stopped context registered: the probe must
-        // report it inactive while the map still owns it.
         yield* Effect.gen(function* () {
-          // Recovery must not abandon the old managed server and gateway scope.
           expect(closeScope).toHaveBeenCalledTimes(1);
           expect(yield* adapter.hasSession(threadId)).toBe(false);
           expect((yield* adapter.listSessions()).some((s) => s.threadId === threadId)).toBe(true);
@@ -2478,7 +2461,6 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
           { name: "compactThread", run: () => adapter.compactThread!(threadId) },
         ];
 
-        // Absent: the probe is false and every guarded operation reports missing.
         expect(yield* adapter.hasSession(absentThreadId)).toBe(false);
         for (const op of guardedOps(absentThreadId)) {
           expect({ op: op.name, tag: failureTag(yield* op.run().pipe(Effect.exit)) }).toEqual({
@@ -2487,7 +2469,6 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
           });
         }
 
-        // Live: the probe is true.
         yield* adapter.startSession({
           provider: "opencode",
           threadId: stoppedThreadId,
@@ -2496,8 +2477,6 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
         });
         expect(yield* adapter.hasSession(stoppedThreadId)).toBe(true);
 
-        // Stopped-retained: the probe is false while the map still owns the
-        // context, and every guarded operation reports the closed session.
         const stopFiber = yield* adapter.stopSession(stoppedThreadId).pipe(Effect.forkChild);
         yield* Effect.promise(() => vi.waitFor(() => expect(runtime.abortCalls).toHaveLength(1)));
         yield* Fiber.interrupt(stopFiber);
@@ -2827,8 +2806,6 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
             enableComputerControl: true,
           }),
         );
-        // Nothing was submitted and the scope proved its server stopped, so the
-        // delivery is a safe rejection rather than an uncertain one.
         expect(error).toMatchObject({
           _tag: "ProviderAdapterProcessError",
           reason: "startup-failed",
@@ -2945,8 +2922,6 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
       Effect.gen(function* () {
         const adapter = yield* OpenCodeAdapter;
         yield* startFullAccess(adapter, threadId);
-        // Retiring the previous session cannot prove its tree stopped. That must
-        // not wedge the retry: the pool entry is detached and a fresh session starts.
         yield* startFullAccess(adapter, threadId);
         expect(yield* adapter.hasSession(threadId)).toBe(true);
       }).pipe(Effect.provide(makeAdapterTestLayer({ runtime: runtime.runtime }))),
@@ -3012,8 +2987,6 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
       Effect.gen(function* () {
         const adapter = yield* OpenCodeAdapter;
         yield* startFullAccess(adapter, threadId);
-        // A die is a bug, not an unproven teardown: it must not collapse into a
-        // log line and let the restart proceed as if cleanup had succeeded.
         const restartExit = yield* Effect.exit(startFullAccess(adapter, threadId));
         expect(Exit.isFailure(restartExit)).toBe(true);
         if (Exit.isFailure(restartExit)) {
@@ -3246,7 +3219,6 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
       );
 
       expect(Boolean(runtime.connectCalls[0]?.poolIsolationKey)).toBe(serverKind === "private");
-      // Layer shutdown retries the unconfirmed abort once more before reporting it.
       expect(runtime.abortCalls).toEqual(
         Array.from({ length: serverKind === "private" ? 1 : 2 }, () => ({
           sessionID: "opencode-session-1",
@@ -3305,7 +3277,6 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
           yield* startOnServer(adapter, threadId, serverKind);
           yield* sendTestTurn(adapter, threadId, "Start work", "openai/gpt-5");
 
-          // Each attempt asks the provider again and reports its own failure.
           for (const attempt of [1, 2]) {
             const stopped = yield* Effect.exit(adapter.stopSession(threadId));
             expect(Exit.isFailure(stopped)).toBe(true);
@@ -3327,11 +3298,9 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
           expect(Array.from(yield* Fiber.join(exitEvents))).toMatchObject([
             { type: "session.exited", payload: { exitKind: "graceful" } },
           ]);
-          // Local teardown ran once, on the first attempt.
           expect(scopeCloseCount).toBe(1);
         }).pipe(Effect.provide(makeAdapterTestLayer({ runtime: runtime.runtime }))),
       );
-      // Layer shutdown has nothing left to retry.
       expect(runtime.abortCalls).toHaveLength(3);
     },
   );
@@ -3355,8 +3324,6 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
           yield* sendTestTurn(adapter, threadId, "Start work", "openai/gpt-5");
           expect(Exit.isFailure(yield* Effect.exit(adapter.stopSession(threadId)))).toBe(true);
 
-          // The old native session may still be running, so a restart that
-          // cannot confirm the abort fails without opening a second session.
           const blocked = yield* Effect.exit(startOnServer(adapter, threadId, serverKind));
           expect(Exit.isFailure(blocked)).toBe(true);
           if (Exit.isFailure(blocked)) {
@@ -3409,7 +3376,6 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
         expect(Exit.isFailure(interrupted)).toBe(true);
         if (Exit.isFailure(interrupted))
           expect(Cause.hasInterruptsOnly(interrupted.cause)).toBe(true);
-        // The interrupted abort is unconfirmed, so the waiting Stop asks again.
         yield* Fiber.join(second);
         expect(scopeCloseCount).toBe(1);
         expect(runtime.abortCalls).toHaveLength(2);
@@ -3423,8 +3389,6 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
     "retires an unconfirmed abort on %s after the shared pool proves its server stopped",
     async (recovery) => {
       const threadId = asThreadId(`thread-native-abort-pool-stopped-${recovery}`);
-      // The idle TTL close (or a process exit) proved the tree stopped, and
-      // the old address no longer answers.
       let poolEntryState: OpenCodePoolEntryState = "serving";
       const runtime = createMockOpenCodeRuntime({
         sessionCreateId: (index) => `opencode-session-${index + 1}`,
@@ -3462,7 +3426,6 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
             expect(runtime.connectCalls).toHaveLength(2);
             expect(yield* adapter.hasSession(threadId)).toBe(true);
           }
-          // Proof came from the pool; the dead address was not asked again.
           expect(runtime.abortCalls).toEqual([{ sessionID: "opencode-session-1" }]);
         }).pipe(Effect.provide(makeAdapterTestLayer({ runtime: runtime.runtime }))),
       );
@@ -3486,7 +3449,6 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
         yield* startOnServer(adapter, threadId, "shared");
         expect(Exit.isFailure(yield* Effect.exit(adapter.stopSession(threadId)))).toBe(true);
 
-        // While the entry still serves, a restart would reach the old session.
         const blocked = yield* Effect.exit(startOnServer(adapter, threadId, "shared"));
         expect(Exit.isFailure(blocked)).toBe(true);
         expect(runtime.connectCalls).toHaveLength(1);
@@ -3498,7 +3460,6 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
       }).pipe(Effect.provide(makeAdapterTestLayer({ runtime: runtime.runtime }))),
     );
 
-    // Shutdown retries the left-behind session and reports it unconfirmed.
     expect(
       runtime.abortCalls.filter((call) => call.sessionID === "opencode-session-1"),
     ).toHaveLength(4);
@@ -3531,7 +3492,6 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
         yield* startExternal(adapter, "http://127.0.0.1:9998");
         expect(Exit.isFailure(yield* Effect.exit(adapter.stopSession(threadId)))).toBe(true);
 
-        // The same URL still reaches the unconfirmed session.
         const blocked = yield* Effect.exit(startExternal(adapter, "http://127.0.0.1:9998"));
         expect(Exit.isFailure(blocked)).toBe(true);
         expect(runtime.connectCalls).toHaveLength(1);
@@ -3545,7 +3505,6 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
       }).pipe(Effect.provide(makeAdapterTestLayer({ runtime: runtime.runtime }))),
     );
 
-    // Stop, two restart retries, and the shutdown retry all target the old session.
     expect(
       runtime.abortCalls.filter((call) => call.sessionID === "opencode-session-1"),
     ).toHaveLength(4);
@@ -3622,7 +3581,6 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
           const adapter = yield* OpenCodeAdapter;
           yield* startExternal(adapter, "http://127.0.0.1:9998");
           const stopped = yield* Effect.exit(adapter.stopSession(threadId));
-          // The transport error names the address; the reported detail does not.
           expect(Exit.isFailure(stopped)).toBe(true);
           if (Exit.isFailure(stopped)) {
             expect(Cause.squash(stopped.cause)).toMatchObject({
@@ -3636,7 +3594,6 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
           expect(runtime.connectCalls).toHaveLength(1);
         }).pipe(Effect.provide(makeAdapterTestLayer({ runtime: runtime.runtime }))),
       );
-      // Only shutdown's still-unconfirmed abort fails the layer.
       expect(retirementDefects(layerExit)).toEqual([
         expect.objectContaining({ operation: "session.abort" }),
       ]);
@@ -3663,7 +3620,6 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
         yield* startOnServer(adapter, threadId, "shared");
         const leftBehindAborts = runtime.abortCalls.length;
 
-        // The server root exited after all; its native sessions went with it.
         firstEntry = "root-stopped";
         yield* adapter.stopAll();
         expect(
@@ -3673,7 +3629,6 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
         ).toEqual([]);
       }).pipe(Effect.provide(makeAdapterTestLayer({ runtime: runtime.runtime }))),
     );
-    // Layer shutdown finds nothing left behind either.
     expect(
       runtime.abortCalls.filter((call) => call.sessionID === "opencode-session-1"),
     ).toHaveLength(2);
@@ -3700,14 +3655,12 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
         yield* startOnServer(adapter, threadId, "shared");
         expect(Exit.isFailure(yield* Effect.exit(adapter.stopSession(threadId)))).toBe(true);
         firstEntry = "stop-unproven";
-        // Leaves opencode-session-1 behind and starts opencode-session-2.
         yield* startOnServer(adapter, threadId, "shared");
 
         abortMode = "hang";
         const startedAt = Date.now();
         const stopped = yield* Effect.exit(adapter.stopAll());
         elapsedMs = Date.now() - startedAt;
-        // Both timed out and stay unconfirmed; neither is reported as stopped.
         expect(retirementDefects(stopped)).toEqual([
           expect.objectContaining({ detail: expect.stringContaining("stop deadline") }),
           expect.objectContaining({ detail: expect.stringContaining("stop deadline") }),
@@ -3720,11 +3673,9 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
       ),
     );
 
-    // Shutdown retries both and still reports them unconfirmed.
     expect(retirementDefects(layerExit)).toEqual(
       [rejectedNativeAbort, rejectedNativeAbort].map((failure) => expect.objectContaining(failure)),
     );
-    // Sequential phases would take two timeouts.
     expect(elapsedMs).toBeGreaterThanOrEqual(timeoutMs - 20);
     expect(elapsedMs).toBeLessThan(timeoutMs * 1.75);
   });
@@ -4049,8 +4000,6 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
     );
 
     expect(runtime.forkCalls).toEqual([{ sessionID: "source-session-1" }]);
-    // Only the scoped fork client connects: the target session starts later
-    // under a ProviderService lifecycle lease, not inside forkThread.
     expect(runtime.connectCalls).toHaveLength(1);
     expect(runtime.connectCalls[0]).toMatchObject({ cwd: "/repo/source" });
     expect(result.resumeCursor).toMatchObject({
@@ -4195,7 +4144,6 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
           lifecycleGeneration: "generation-opencode-a",
           runtimeMode: "full-access",
         });
-        // Await the replacement context finalizers before ending observation.
         yield* adapter.stopSession(asThreadId("teardown-fence"));
         yield* adapter.stopAll();
         const events = Array.from(yield* Fiber.join(eventsFiber));
@@ -4220,8 +4168,6 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
     expect(runtime.abortCalls.length).toBeGreaterThanOrEqual(1);
     expect(runtime.abortCalls[0]).toEqual({ sessionID: "opencode-session-1" });
     assertTerminalOutcomeConformance(result.events);
-    // Ordinary CI observes through the replacement teardown barrier. The live
-    // test separately observes native output through replacement completion.
     assertSessionTeardownConformance(result.events, asThreadId("thread-1"));
     expect(result.runningSession?.status).toBe("running");
     expect(result.runningSession?.activeTurnId).toBeDefined();
@@ -4303,8 +4249,6 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
                 if (event.threadId === threadId && matches(event)) return;
               }
             }).pipe(Effect.timeout("3 seconds"));
-          // The adapter stream has one consumer. Copy its events for phase
-          // barriers while collecting the complete fenced observation.
           const collected = yield* adapter.streamEvents.pipe(
             Stream.tap((event) => Queue.offer(arrivals, event)),
             Stream.takeUntil(
@@ -4353,8 +4297,6 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
             properties: { sessionID: originalSessionId, error: { message: lateOldError } },
           };
           originalEvents.push(delayedNativeEvent);
-          // The shared provider feed can also deliver old native events to the
-          // new subscription. Its next valid part proves that feed drained.
           replacementEvents.push(delayedNativeEvent);
           pushText(replacementEvents, replacementSessionId, newOutput);
           yield* waitFor(
@@ -4494,7 +4436,6 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
               id: "part-1",
               messageID: "assistant-message-1",
               type: "text",
-              // The cumulative snapshot may already contain the earlier buffered delta.
               text: "Hello",
               time: {
                 start: 1,
@@ -5018,7 +4959,6 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
         const message = assistantMessageUpdated();
         eventQueue.push(message);
         eventQueue.push(message);
-        // This later text proves both usage updates passed through the serial event pump.
         eventQueue.push({
           type: "message.part.updated",
           properties: {
@@ -5430,8 +5370,6 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
 
         yield* sendTestTurn(adapter, asThreadId("thread-late-permission-echo"), "hello");
 
-        // Auto-approved ask at the tail of the turn; the reply echo has not arrived yet
-        // when the turn completes and active-turn state is torn down.
         eventQueue.push({
           id: "evt-permission-asked",
           type: "permission.asked",
@@ -5481,8 +5419,6 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
             },
           },
         });
-        // Late echo after teardown: must be swallowed as the auto-approved reply, not
-        // surfaced as a request.resolved for a request the UI never saw opened.
         eventQueue.push({
           id: "evt-late-permission-replied",
           type: "permission.replied",
@@ -5492,8 +5428,6 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
             reply: "once",
           },
         });
-        // A queued question flushes the stream: the queue is FIFO, so its
-        // user-input.requested must be the next event, proving the late echo emitted nothing.
         eventQueue.push({
           id: "evt-question-asked",
           type: "question.asked",
@@ -5533,8 +5467,6 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
     ]);
   });
 
-  // Permissions outside bash/read/edit used to be classified as "unknown", which
-  // maps to no approval kind: the card never rendered and the turn hung forever.
   it.each([
     ["bash", "rm -rf *", "command_execution_approval"],
     ["webfetch", "https://example.com", "tool_approval"],
@@ -5637,7 +5569,6 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
           ApprovalRequestId.makeUnsafe("permission-human-1"),
           "accept",
         );
-        // The runtime echo may arrive after permission.list already confirmed the reply.
         eventQueue.push({
           type: "permission.replied",
           properties: {
@@ -5646,9 +5577,6 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
             reply: "once",
           },
         });
-        // Reconnect replay can repeat both the reply and the original ask. The settled request id
-        // remains guarded for the lifetime of the adapter session, so neither becomes a second UI
-        // interaction.
         eventQueue.push({
           type: "permission.asked",
           properties: {
@@ -5857,8 +5785,6 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
         eventQueue.push({ type: "permission.asked", properties: permission });
         yield* Fiber.join(openedFiber);
 
-        // Fill the one-slot runtime event queue, then let permission.replied block on the next
-        // offer. Layer teardown must still interrupt the session event pump.
         eventQueue.push({
           type: "session.next.text.delta",
           properties: {
@@ -6124,7 +6050,6 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
       }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
     );
 
-    // Ingestion sees the launch turn before the child starts its own turn.
     expect(result.map((event) => event.type)).toEqual([
       "session.started",
       "thread.started",
@@ -6553,8 +6478,6 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
             },
           },
         });
-        // The stream part arrives after the grace period. Synara must first
-        // recover the provider snapshot, then ignore this duplicate late event.
         yield* Effect.sleep(30);
         eventQueue.push({
           type: "message.part.updated",
@@ -6617,7 +6540,6 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
                       finish: "stop",
                       time: { completed: 2 },
                     },
-                    // OpenCode can expose final metadata before persisting parts.
                     parts: [],
                   },
                 ],
@@ -6659,8 +6581,6 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
           properties: { sessionID: "opencode-session-1" },
         });
 
-        // The first recovery sees final metadata with no parts. The late SSE
-        // part must still be emitted before the turn completes.
         yield* Effect.sleep(30);
         eventQueue.push({
           type: "message.part.updated",
@@ -6708,8 +6628,6 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
   it("waits for every late final-message part before completing a plan turn", async () => {
     const eventQueue = createSubscribedEventQueue();
     const runtime = createMockOpenCodeRuntime({
-      // Exercise the event-stream fallback: OpenCode's read model may still lag
-      // while several final text parts are arriving over SSE.
       messages: async () => ({ data: [] }),
     });
     routeEventsTo(runtime, eventQueue);
@@ -6888,8 +6806,6 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
           properties: { sessionID: "opencode-session-1" },
         });
 
-        // The first recovery sees one complete part and one open part. The turn
-        // must remain running until the provider snapshot closes the latter.
         yield* Effect.sleep(30);
         const [sessionWhilePlanPartOpen] = yield* adapter.listSessions();
         messageSnapshot = [
@@ -7196,8 +7112,6 @@ describe("OpenCode background subagent tasks", () => {
 
         const part = backgroundTaskToolPart("child-session-1");
         pushOpenCodePart(eventQueue, part);
-        // OpenCode re-invokes the tool for a still-running child and returns a
-        // "Background task updated" result; it must not re-emit task.started.
         pushOpenCodePart(eventQueue, {
           ...part,
           id: "part-task-duplicate",
@@ -7209,7 +7123,6 @@ describe("OpenCode background subagent tasks", () => {
           },
         } as unknown as Part);
 
-        // Settle via the child session going idle.
         eventQueue.push({
           type: "session.idle",
           properties: { sessionID: "child-session-1" },
@@ -7278,8 +7191,6 @@ describe("OpenCode background subagent tasks", () => {
 
         pushOpenCodePart(eventQueue, backgroundTaskToolPart("child-session-1"));
 
-        // Assistant text + completion so the parent turn is genuinely settled
-        // only by its own idle signal.
         pushOpenCodePart(eventQueue, {
           id: "part-text-1",
           messageID: "assistant-message-1",
@@ -7304,7 +7215,6 @@ describe("OpenCode background subagent tasks", () => {
           time: { start: 1, end: 2 },
         } as unknown as Part);
 
-        // The child's idle arrives before the parent's; it must not settle the turn.
         eventQueue.push({
           type: "session.idle",
           properties: { sessionID: "child-session-1" },
@@ -7410,8 +7320,6 @@ describe("OpenCode background subagent tasks", () => {
         const part = backgroundTaskToolPart("child-session-1");
         pushOpenCodePart(eventQueue, part);
         eventQueue.push({ type: "session.idle", properties: { sessionID: "child-session-1" } });
-        // task_id resumes the same OpenCode session and reuses its job ID,
-        // while this tool invocation has a new call ID.
         pushOpenCodePart(eventQueue, {
           ...part,
           id: "part-resumed",
@@ -7460,8 +7368,6 @@ describe("OpenCode background subagent tasks", () => {
         });
         const part = backgroundTaskToolPart("child-session-1");
         pushOpenCodePart(eventQueue, part);
-        // OpenCode marks the child idle before task.ts inspects its final
-        // assistant/tool result and injects the authoritative error result.
         eventQueue.push({ type: "session.idle", properties: { sessionID: "child-session-1" } });
         pushOpenCodePart(eventQueue, {
           id: "part-late-error",
@@ -7678,8 +7584,6 @@ describe("OpenCode background subagent tasks", () => {
     );
     expect(childTurnCompleted?.payload).toMatchObject({ state: "completed" });
 
-    // The launching thread's collab entry names the child session so the web
-    // creates and lists the child thread.
     const collabItem = events.find(
       (event) =>
         event.type === "item.updated" &&
@@ -7688,7 +7592,6 @@ describe("OpenCode background subagent tasks", () => {
     const data = (collabItem?.payload as { data?: Record<string, unknown> }).data;
     expect(data).toMatchObject({ receiverThreadId: "child-session-1" });
 
-    // The child's idle never completes the launching turn.
     const parentTurnCompleted = events.find(
       (event) =>
         event.type === "turn.completed" && event.providerRefs?.providerThreadId === undefined,
@@ -7847,7 +7750,6 @@ describe("OpenCode background subagent tasks", () => {
       state: "failed",
       errorMessage: "child tool crashed",
     });
-    // The error settles the background task too.
     expect(
       events.some(
         (event) =>
@@ -7855,7 +7757,6 @@ describe("OpenCode background subagent tasks", () => {
           (event.payload as { status?: string }).status === "failed",
       ),
     ).toBe(true);
-    // The launching turn stays untouched.
     expect(
       events.some(
         (event) =>
@@ -7890,7 +7791,6 @@ describe("OpenCode background subagent tasks", () => {
         yield* startFullAccess(adapter, threadId);
         yield* sendTestTurn(adapter, threadId, "delegate this");
         pushOpenCodePart(eventQueue, backgroundTaskToolPart("child-session-1"));
-        // The child must be at work before the user stops the launching thread.
         yield* Deferred.await(childTurnStarted);
 
         yield* adapter.stopSession(threadId);
@@ -7991,7 +7891,6 @@ describe("OpenCode background subagent tasks", () => {
         yield* TestClock.adjust(timeoutMs);
         const stopped = yield* Fiber.join(stop);
 
-        // Only the hung child is unconfirmed; the root abort was acknowledged.
         expect(retirementDefects(stopped)).toEqual([
           expect.objectContaining({
             operation: "session.abort",
@@ -8004,13 +7903,11 @@ describe("OpenCode background subagent tasks", () => {
         ]);
         expect(yield* isRetained(adapter, threadId)).toBe(true);
 
-        // The next Stop asks again only for the child.
         hangChildAbort = false;
         yield* adapter.stopSession(threadId);
         expect(runtime.abortCalls.slice(2)).toEqual([{ sessionID: childSessionId }]);
         expect(yield* isRetained(adapter, threadId)).toBe(false);
       }).pipe(
-        // Layer shutdown retries pending aborts while the test clock stands still.
         Effect.ensuring(
           Effect.sync(() => {
             hangChildAbort = false;
@@ -8217,8 +8114,6 @@ describe("OpenCode background subagent tasks", () => {
         yield* Deferred.await(childStopped);
         const abortsAfterStop = runtime.abortCalls.length;
 
-        // A continuation the provider had already queued: it must be aborted,
-        // never converted into a fresh child turn.
         eventQueue.push({
           type: "synara.opencode.execution.started",
           properties: { sessionID: childSessionId },
@@ -8290,7 +8185,6 @@ describe("OpenCode background subagent tasks", () => {
         yield* adapter.interruptTurn(threadId, childTurnId, childSessionId);
 
         resumed = true;
-        // Native V2 admits a follow-up before starting execution in the existing session.
         const mapEvent = createOpenCodeV2EventMapper(process.cwd());
         const durable = { aggregateID: childSessionId, seq: 1, version: 1 } as const;
         for (const event of [
@@ -8385,11 +8279,8 @@ describe("OpenCode background subagent tasks", () => {
             runtimeMode: "approval-required",
           });
           yield* sendTestTurn(adapter, threadId, "delegate this");
-          // The child asks before the parent reports the task metadata, so the
-          // request is discovered through session.children and projected on root.
           eventQueue.push({ type: "permission.asked", properties: permission });
           yield* Deferred.await(opened);
-          // The child is registered as a native subagent after the fact.
           pushOpenCodePart(eventQueue, backgroundTaskToolPart(childSessionId));
           yield* Deferred.await(childStarted);
 
@@ -8616,8 +8507,6 @@ describe("OpenCode background subagent tasks", () => {
         );
         yield* startFullAccess(adapter, threadId);
         yield* sendTestTurn(adapter, threadId, "delegate this");
-        // The child reports a permission before task metadata exists, so its
-        // earlier transcript events are dropped as an unknown session.
         eventQueue.push({
           type: "permission.asked",
           properties: {
@@ -8689,8 +8578,6 @@ describe("OpenCode background subagent tasks", () => {
         yield* sendTestTurn(adapter, threadId, "delegate this");
         pushOpenCodePart(eventQueue, backgroundTaskToolPart(childSessionId));
         yield* Deferred.await(childStarted);
-        // The parent finishes while the child is still working. A parent idle
-        // must never settle the child's own turn.
         pushOpenCodePart(eventQueue, {
           id: "part-parent-reply",
           messageID: "assistant-parent-reply",
@@ -8778,8 +8665,6 @@ describe("OpenCode background subagent tasks", () => {
         });
         yield* Deferred.await(parentReady);
 
-        // The subagent launches its own background task and finishes while that
-        // task is still running, so its turn records success first.
         pushOpenCodePart(eventQueue, backgroundTaskToolPart(grandchildSessionId), childSessionId);
         pushOpenCodePart(
           eventQueue,
@@ -8809,7 +8694,6 @@ describe("OpenCode background subagent tasks", () => {
           type: "session.next.prompted",
           properties: { sessionID: childSessionId },
         });
-        // The previous turn's background task fails during the newer turn.
         pushOpenCodePart(
           eventQueue,
           {
@@ -9080,7 +8964,6 @@ describe("OpenCode legacy tool-event background tasks", () => {
             provider: { executed: true },
           }),
         );
-        // The child finishing is the only terminal evidence this stream sends.
         eventQueue.push({
           type: "session.idle",
           properties: { sessionID: "child-session-legacy" },
@@ -9345,7 +9228,6 @@ describe("OpenCode background task identity", () => {
         const threadId = asThreadId("thread-two-task-ids");
         yield* startFullAccess(adapter, threadId);
         yield* sendTestTurn(adapter, threadId, "spawn a background agent");
-        // The launcher's job id names the row.
         const originalLaunch = {
           id: "part-task-job",
           messageID: "assistant-message-task",
@@ -9368,7 +9250,6 @@ describe("OpenCode background task identity", () => {
           },
         };
         pushOpenCodePart(eventQueue, originalLaunch as unknown as Part);
-        // The same child is later named by its session id: one row, not two.
         eventQueue.push({
           id: "dup-tool-success",
           type: "session.next.tool.success",
@@ -9387,7 +9268,6 @@ describe("OpenCode background task identity", () => {
             provider: { executed: true },
           },
         });
-        // Settling by the aliased child-session id closes the job-id row.
         pushOpenCodePart(eventQueue, {
           id: "part-task-settled",
           messageID: "user-task-settled",
@@ -9399,8 +9279,6 @@ describe("OpenCode background task identity", () => {
         } as Part);
 
         yield* Deferred.await(oldLaunchSettled);
-        // Resuming task_id reuses the child session, but this launch has a new call ID
-        // and reports the child session ID as its only task ID.
         pushOpenCodePart(eventQueue, {
           ...originalLaunch,
           id: "part-resumed-task",
@@ -9412,8 +9290,6 @@ describe("OpenCode background task identity", () => {
         } as unknown as Part);
         yield* Deferred.await(resumedLaunchStarted);
         if (lateFailure) {
-          // A delayed report still names the first job and must not relink it to
-          // the resumed launch before the original job's final failure arrives.
           pushOpenCodePart(eventQueue, {
             ...originalLaunch,
             id: "part-late-original-launch",
@@ -9547,8 +9423,6 @@ describe("OpenCode background task false positives", () => {
             time: { start: 1, end: 2 },
           },
         } as unknown as Part);
-        // No cached call and no metadata session: this marker names its own row
-        // and must not be swallowed as an alias of the child that is already live.
         eventQueue.push({
           id: "second-child-result",
           type: "session.next.tool.success",

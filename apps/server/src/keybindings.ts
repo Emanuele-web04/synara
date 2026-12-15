@@ -1,11 +1,3 @@
-/**
- * Keybindings - Keybinding configuration service definitions.
- *
- * Owns parsing, validation, merge, and persistence of user keybinding
- * configuration consumed by the server runtime.
- *
- * @module Keybindings
- */
 import {
   KeybindingRule,
   KeybindingsConfig,
@@ -68,16 +60,11 @@ export class KeybindingsConfigError extends Schema.TaggedErrorClass<KeybindingsC
   }
 }
 
-/** Shown when an edit names a rule that is no longer in the config it was made against. */
 export const KEYBINDING_EDIT_STALE_DETAIL =
   "Shortcuts changed while you were editing. Review them and try again.";
 export const KEYBINDING_LIMIT_DETAIL = `You have reached the limit of ${MAX_KEYBINDINGS_COUNT} shortcuts. Remove some before adding more.`;
 export const KEYBINDING_INVALID_RULE_DETAIL = "invalid shortcut or condition expression";
 
-/**
- * A shortcut change the server refused; nothing was written. Its message is the plain
- * detail, so clients can show it as is.
- */
 export class KeybindingsEditRejectedError extends Schema.TaggedErrorClass<KeybindingsEditRejectedError>()(
   "KeybindingsEditRejectedError",
   {
@@ -92,14 +79,12 @@ export class KeybindingsEditRejectedError extends Schema.TaggedErrorClass<Keybin
 
 export type KeybindingsWriteError = KeybindingsConfigError | KeybindingsEditRejectedError;
 
-// Loading tolerates a file that is already over the cap; a write may only shrink it there.
 function exceedsKeybindingLimit(previousCount: number, nextCount: number): boolean {
   return nextCount > MAX_KEYBINDINGS_COUNT && nextCount > previousCount;
 }
 
 const SIDEBAR_SEARCH_DEFAULT_KEYBINDINGS = [
-  // Cmd-only on macOS so Ctrl+K stays available for kill-to-end-of-line.
-  // Keep Ctrl+K on Windows/Linux (where `mod` would otherwise be Ctrl).
+  // Cmd-only on macOS so Ctrl+K stays kill-to-end-of-line; Ctrl+K kept on Windows/Linux where mod would be Ctrl.
   { key: "cmd+k", command: "sidebar.search" },
   { key: "ctrl+k", command: "sidebar.search", when: "!isMac" },
 ] as const satisfies ReadonlyArray<KeybindingRule>;
@@ -128,10 +113,7 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+i", command: "sidebar.importThread", when: "!terminalFocus" },
   { key: "mod+alt+arrowleft", command: "space.previous", when: "!terminalFocus" },
   { key: "mod+alt+arrowright", command: "space.next", when: "!terminalFocus" },
-  // Numbered space jumps address tabs in the switcher's visual order, so mod+alt+1 is
-  // always Void. Same `|| isMac` escape hatch as the new-surface chords below: Cmd
-  // chords never reach the PTY on macOS, while Ctrl+Alt+digit is AltGr territory on
-  // Linux/Windows layouts and must keep yielding to focused terminals there.
+  // Space jumps follow the switcher order; isMac is needed since Ctrl+Alt+digit is AltGr on other layouts
   { key: "mod+alt+1", command: "space.jump.1", when: "!terminalFocus || isMac" },
   { key: "mod+alt+2", command: "space.jump.2", when: "!terminalFocus || isMac" },
   { key: "mod+alt+3", command: "space.jump.3", when: "!terminalFocus || isMac" },
@@ -142,23 +124,16 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+alt+8", command: "space.jump.8", when: "!terminalFocus || isMac" },
   { key: "mod+alt+9", command: "space.jump.9", when: "!terminalFocus || isMac" },
   { key: "mod+j", command: "terminal.toggle" },
-  // Reserve Cmd/Ctrl+T for the terminal workspace's "new tab" action while focused.
   { key: "mod+t", command: "terminal.new", when: "terminalFocus" },
   { key: "mod+w", command: "terminal.close", when: "terminalFocus" },
   { key: "mod+shift+j", command: "terminal.workspace.newFullWidth" },
   { key: "mod+w", command: "terminal.workspace.closeActive", when: "terminalWorkspaceOpen" },
-  // With no terminal focused and no workspace open, Cmd/Ctrl+W owns the regular
-  // chat surface instead of Electron's native window-close role: it closes the
-  // active open-thread tab like a browser tab.
   { key: "mod+w", command: "threadTab.close", when: "!terminalFocus && !terminalWorkspaceOpen" },
-  // Keep workspace tabs on literal Ctrl so Cmd+1…9 remains consistent app navigation
-  // on macOS even when a thread was opened directly as a full-width terminal.
+  // Workspace tabs stay on literal Ctrl so Cmd+1...9 remains app navigation on macOS even for a full-width terminal.
   { key: "ctrl+1", command: "terminal.workspace.terminal", when: "terminalWorkspaceOpen" },
   { key: "ctrl+2", command: "terminal.workspace.chat", when: "terminalWorkspaceOpen" },
   { key: "mod+shift+b", command: "browser.toggle", when: "!terminalFocus" },
   { key: "mod+alt+s", command: "sidechat.toggle", when: "!terminalFocus || isMac" },
-  // A terminal beside the chat, in the right dock. Mirrors mod+j for the in-place terminal.
-  // `|| isMac` lets the chord hide the dock from inside its own terminal on macOS.
   { key: "mod+alt+j", command: "rightDock.terminal", when: "!terminalFocus || isMac" },
   // Registered system-wide by the desktop app (macOS), which ignores `when`.
   // `isMac` keeps the chord free in the editor elsewhere. Not a macOS default; types nothing.
@@ -169,26 +144,16 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   // Cmd-only instead of mod so Ctrl+L remains available to shells on non-macOS.
   { key: "cmd+l", command: "composer.focus.toggle", when: "!terminalFocus" },
   { key: "mod+f", command: "chat.find", when: "!terminalFocus" },
-  // Workspace search palette: file names and snippet content. Keep these off terminal focus
-  // so Ctrl+P/Ctrl+Shift+F remain available to the shell on Windows/Linux.
+  // Keep these off terminal focus so Ctrl+P/Ctrl+Shift+F remain available to the shell on Windows/Linux.
   { key: "mod+p", command: "search.files", when: "!terminalFocus" },
   { key: "mod+shift+f", command: "search.content", when: "!terminalFocus" },
   { key: "mod+shift+m", command: "modelPicker.toggle", when: "!terminalFocus" },
-  // Cycle models within the active provider (favorites first, then remaining list).
   { key: "alt+]", command: "model.next", when: "!terminalFocus" },
   { key: "alt+[", command: "model.previous", when: "!terminalFocus" },
-  // Preserve reverse focus navigation outside the composer and its effort picker.
   { key: "shift+tab", command: "model.effort.next", when: "composerFocus" },
   { key: "mod+shift+e", command: "traitsPicker.toggle", when: "!terminalFocus" },
   { key: "mod+shift+u", command: "settings.usage", when: "!terminalFocus" },
-  // New thread (chat.new) is the primary create action; it falls back to the most
-  // recent project when no project is active.
-  //
-  // These new-surface chords use `!terminalFocus || isMac`: on macOS `mod` is Cmd and
-  // xterm never forwards a Cmd-chord to the PTY, so the bare `!terminalFocus` guard just
-  // dropped the chord while the terminal had focus (you couldn't open a new chat/terminal
-  // from the terminal). The `|| isMac` escape hatch fires them on macOS regardless of
-  // focus, while Linux/Windows keep `!terminalFocus` so Ctrl-chords still reach the shell.
+  // On macOS xterm never forwards Cmd chords to the PTY, so the isMac escape hatch fires them regardless of focus
   { key: "mod+n", command: "chat.new", when: "!terminalFocus || isMac" },
   { key: "mod+shift+n", command: "chat.newLatestProject", when: "!terminalFocus || isMac" },
   { key: "mod+alt+n", command: "chat.newChat", when: "!terminalFocus || isMac" },
@@ -197,9 +162,7 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+alt+x", command: "chat.newCodex", when: "!terminalFocus || isMac" },
   { key: "mod+alt+r", command: "chat.newCursor", when: "!terminalFocus || isMac" },
   { key: "mod+\\", command: "chat.split", when: "!terminalFocus || isMac" },
-  // Recent-view switcher (Ctrl+Tab) is an installed-app feature only: Electron and
-  // standalone PWA windows have no tab strip, so the chord reaches the page. It remains
-  // app-level even with terminal focus; the web route captures it before xterm input.
+  // Ctrl+Tab switcher is installed-app only (Electron/standalone PWA have no tab strip); the web route captures it before xterm input.
   { key: "ctrl+tab", command: "view.recent.next" },
   { key: "ctrl+shift+tab", command: "view.recent.previous" },
   {
@@ -247,21 +210,15 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
     command: "thread.jump.9",
     when: "(!terminalFocus && !terminalWorkspaceOpen) || isMac",
   },
-  // Copying the active thread id is not terminal input on macOS, but Ctrl+Shift+C is the
-  // terminal copy chord on Linux/Windows, so it keeps the same `|| isMac` escape hatch.
+  // Ctrl+Shift+C is the terminal copy chord on Linux/Windows, so copying the thread id keeps the same isMac escape hatch.
   { key: "mod+shift+c", command: "thread.copyId", when: "!terminalFocus || isMac" },
-  // Keep these distinct from browser Save As / View Source and side-chat / Activity.
   { key: "mod+alt+shift+a", command: "thread.archive", when: "!terminalFocus || isMac" },
   { key: "mod+alt+shift+s", command: "thread.snooze", when: "!terminalFocus || isMac" },
   { key: "mod+alt+shift+u", command: "thread.markUnread", when: "!terminalFocus || isMac" },
   { key: "mod+shift+]", command: "chat.visible.next", when: "!terminalFocus" },
   { key: "mod+shift+[", command: "chat.visible.previous", when: "!terminalFocus" },
-  // Codex's chord for the same jump; Cmd+Option+Shift+A stays Archive.
   { key: "mod+alt+a", command: "chat.attention.next", when: "!terminalFocus || isMac" },
-  // Open thread tabs, browser-style: Cmd+Ctrl+Left/Right on macOS (Cmd+Shift+Left/Right
-  // selects to the line edge in the composer, Cmd+Option+Arrow switches spaces, and
-  // xterm never sees a Cmd-chord), and
-  // Ctrl+PageUp/PageDown elsewhere, where Ctrl+Alt+Left/Right switches desktop workspaces.
+  // Avoids macOS composer and space chords; Ctrl+Alt+Left/Right switches desktop workspaces on other platforms
   { key: "mod+ctrl+arrowright", command: "threadTab.next", when: "isMac" },
   { key: "mod+ctrl+arrowleft", command: "threadTab.previous", when: "isMac" },
   { key: "ctrl+pagedown", command: "threadTab.next", when: "!terminalFocus && !isMac" },
@@ -269,17 +226,10 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "meta+ctrl+p", command: "git.commitAndPush", when: "!terminalFocus && isMac" },
   { key: "ctrl+alt+p", command: "git.commitAndPush", when: "!terminalFocus && !isMac" },
   { key: "mod+o", command: "editor.openFavorite" },
-  // Mod+S is the sidebar toggle everywhere except inside the in-app code editor, where it
-  // saves the focused file, and inside a terminal on Windows/Linux, where the chord is
-  // Ctrl+S — real shell input (XOFF, a pager, an editor running in the PTY). macOS keeps
-  // the `|| isMac` escape hatch used by the other Cmd chords: xterm never forwards a
-  // Cmd-chord to the PTY, so Cmd+S would do nothing there. Editor focus wins over both.
+  // Ctrl+S is real shell input in Windows/Linux terminals (XOFF, pagers); macOS uses the isMac hatch
   SIDEBAR_TOGGLE_SAVE_CHORD,
   EDITOR_SAVE_DEFAULT,
-  // In-app code editor. The editor only runs these while it has focus; the guard keeps
-  // F-keys flowing to terminal programs. Go to symbol, Go to line and Show problems ship
-  // unassigned: their usual chords (Mod+Shift+O / Mod+G / Mod+Shift+M) already add a
-  // project, toggle the terminal and open the model picker.
+  // Editor rules run only with focus; Go to symbol, Go to line and Problems ship unassigned as their chords are taken
   { key: "f1", command: "editor.commands", when: "!terminalFocus" },
   { key: "f2", command: "editor.rename", when: "!terminalFocus" },
   { key: "f12", command: "editor.goToDefinition", when: "!terminalFocus" },
@@ -304,12 +254,6 @@ function isValidKeybindingCommand(command: unknown): command is KeybindingRule["
   );
 }
 
-/**
- * Fast-path validation and compilation for plain keybinding rules.
- * Mirrors `KeybindingRule` + `ResolvedKeybindingFromConfig` without invoking the Effect Schema
- * interpreter for every built-in or persisted rule during server startup; non-matching or unusual
- * entries fall back to Schema so diagnostics stay identical.
- */
 function tryFastDecodeAndCompileKeybindingEntry(
   entry: unknown,
 ): { readonly rule: KeybindingRule; readonly resolved: ResolvedKeybindingRule } | null {
@@ -473,10 +417,7 @@ function shippedKeybindingRuleIndex(rule: KeybindingRule): number {
   return identity === null ? -1 : (SHIPPED_KEYBINDING_RULE_INDEX_BY_IDENTITY.get(identity) ?? -1);
 }
 
-// Later rules win, and a few shipped bindings share a key on purpose (Cmd+W closes a
-// terminal tab or the workspace panel depending on which rule comes last). A rule that
-// matches a shipped one therefore goes back before the shipped rules that follow it, so
-// restoring a command never reorders those pairs. Anything else is appended and wins.
+// Later rules win and Cmd+W shares a key on purpose, so a restored shipped rule goes back before its siblings
 function insertKeybindingRule(
   rules: readonly KeybindingRule[],
   rule: KeybindingRule,
@@ -501,9 +442,7 @@ function insertShippedKeybindingRules(
   );
 }
 
-// Startup skips writing a shipped rule whose key another command already holds, so a
-// command can be live with nothing on disk. Write its shipped rules out before editing
-// one of them; otherwise the edit would silently drop the command's other bindings.
+// Startup skips shipped rules whose key is taken; write them out before an edit or it drops the command's others
 function materializeShippedKeybindingRules(
   rules: readonly KeybindingRule[],
   command: KeybindingRule["command"],
@@ -590,8 +529,6 @@ export function applyKeybindingEdits(
           return STALE_KEYBINDING_EDIT;
         }
         next = next.filter((existing) => !isSameResolvedKeybindingRule(existing, rule));
-        // Only shipped commands need the marker: nothing would re-add a binding for a
-        // command that has no default.
         if (
           DEFAULT_KEYBINDING_COMMANDS.has(rule.command) &&
           !next.some((existing) => existing.command === rule.command)
@@ -603,7 +540,6 @@ export function applyKeybindingEdits(
       case "reset": {
         const { command } = edit;
         if (command === undefined) {
-          // Project script shortcuts are owned by their project, not by this reset.
           next = [
             ...DEFAULT_KEYBINDINGS.map((rule) => ({ ...rule })),
             ...next.filter((rule) => !BUILT_IN_KEYBINDING_COMMANDS.has(rule.command)),
@@ -621,14 +557,6 @@ export function applyKeybindingEdits(
   return { _tag: "success", rules: next };
 }
 
-/**
- * Result of normalizing the raw on-disk keybindings config into a list of entries.
- *
- * `migratedShape: true` marks tolerated non-canonical top-level shapes (empty file,
- * `null`, `{}`, `{"keybindings": [...]}`, or a single rule object) so callers can
- * rewrite the file into the canonical JSON-array form instead of surfacing an error
- * on every startup.
- */
 type RawKeybindingsEntriesResult =
   | {
       readonly _tag: "success";
@@ -679,19 +607,15 @@ function decodeRawKeybindingsEntries(rawConfig: string): RawKeybindingsEntriesRe
   };
 }
 
-// Uncapped on purpose: a config already over MAX_KEYBINDINGS_COUNT from an older release
-// must still be writable when an edit shrinks it.
+// Uncapped on purpose: a config over MAX_KEYBINDINGS_COUNT from an older release must stay writable when an edit shrinks it.
 const KeybindingRules = Schema.Array(KeybindingRule);
 
-/** A file entry that did not decode; written back verbatim so a save never destroys it. */
 interface InvalidKeybindingEntry {
-  /** Position in the file it was read from. */
   readonly index: number;
   readonly entry: unknown;
   readonly detail: string;
 }
 
-/** The file's rules after legacy normalization and default-rule migrations. */
 interface CustomKeybindingsConfig {
   readonly rules: readonly KeybindingRule[];
   readonly invalidEntries: readonly InvalidKeybindingEntry[];
@@ -752,8 +676,6 @@ const LEGACY_KEYBINDING_COMMAND_ALIASES = {
   "thread.next": "chat.visible.next",
 } as const satisfies Record<string, KeybindingRule["command"]>;
 
-// Commands removed without a direct replacement are dropped during startup so
-// persisted configs from older releases do not produce validation warnings.
 const RETIRED_LEGACY_KEYBINDING_COMMANDS = new Set(["chat.newGemini"]);
 const RETIRED_LEGACY_KEYBINDING_COMMAND_PATTERN = /^(?:composer\.)?modelPicker\.jump\.[1-9]$/;
 const OUTDATED_RECENT_VIEW_TERMINAL_GUARD = "!terminalFocus";
@@ -763,11 +685,6 @@ const RECENT_VIEW_SHORTCUT_BY_COMMAND: Partial<Record<KeybindingRule["command"],
   "view.recent.previous": "ctrl+shift+tab",
 };
 
-// New-surface creation commands shipped guarded by a bare `!terminalFocus`. On macOS
-// `mod` is Cmd and xterm never forwards a Cmd-chord to the PTY, so that guard silently
-// dropped "new chat/terminal" chords whenever the terminal had focus. The relaxed guard
-// adds an `|| isMac` escape hatch (see DEFAULT_KEYBINDINGS) so the chord fires on macOS
-// regardless of focus while Linux/Windows keep yielding Ctrl-chords to the shell.
 const OUTDATED_CREATION_TERMINAL_GUARD = "!terminalFocus";
 const RELAXED_CREATION_TERMINAL_GUARD = "!terminalFocus || isMac";
 const OUTDATED_THREAD_JUMP_GUARD = "!terminalFocus && !terminalWorkspaceOpen";
@@ -806,8 +723,6 @@ function isRetiredLegacyKeybindingCommand(command: string): boolean {
   );
 }
 
-// Cross-device configs can lag behind command renames; normalize known aliases
-// before schema validation so stale synced files do not become warning toasts.
 function normalizeLegacyKeybindingEntry(entry: unknown): {
   readonly entry: unknown;
   readonly migrated: boolean;
@@ -817,8 +732,6 @@ function normalizeLegacyKeybindingEntry(entry: unknown): {
     return { entry, migrated: false };
   }
 
-  // `readKeybindingEntryCommand` only yields a string command for non-null object
-  // entries, so the spread target is guaranteed to be an object here.
   return {
     entry: {
       ...(entry as Record<string, unknown>),
@@ -831,13 +744,10 @@ function normalizeLegacyKeybindingEntry(entry: unknown): {
   };
 }
 
-// Update exact earlier shipped defaults while preserving custom keys and conditions.
 function migrateOutdatedDefaultKeybindingRule(rule: KeybindingRule): {
   readonly rule: KeybindingRule;
   readonly migrated: boolean;
 } {
-  // The initial Mac tab defaults collided with space navigation. Rewrite only their
-  // exact shipped shape; custom keys and custom guards keep their precedence.
   const tabArrow =
     rule.command === "threadTab.next"
       ? "arrowright"
@@ -866,9 +776,7 @@ function migrateOutdatedDefaultKeybindingRule(rule: KeybindingRule): {
   };
 }
 
-// The original sidebar search default used `mod+k`, which resolves to Ctrl+K on
-// Windows/Linux but also captures the native kill-to-end-of-line chord on macOS.
-// Expand only that exact shipped default so other user-defined search chords remain intact.
+// The old mod+k default captures macOS kill-to-end-of-line; expand only that exact shipped default
 function migrateOutdatedSidebarSearchDefault(rules: readonly KeybindingRule[]): {
   readonly rules: KeybindingRule[];
   readonly migratedCount: number;
@@ -889,12 +797,6 @@ function migrateOutdatedSidebarSearchDefault(rules: readonly KeybindingRule[]): 
   return { rules: next, migratedCount };
 }
 
-// Add the `|| isMac` escape hatch to new-surface creation commands still pinned to the
-// bare `!terminalFocus` guard, so existing configs gain the macOS terminal-focus fix the
-// shipped defaults already carry. Matched on command + exact old guard (not key) so it
-// also reaches a creation command the user rebound to a different chord — the guard, not
-// the key, is what was too aggressive. Idempotent: once relaxed the guard no longer
-// matches the old one.
 function relaxCreationCommandTerminalGuards(rules: readonly KeybindingRule[]): {
   readonly rules: KeybindingRule[];
   readonly migratedCount: number;
@@ -913,11 +815,6 @@ function relaxCreationCommandTerminalGuards(rules: readonly KeybindingRule[]): {
   return { rules: next, migratedCount };
 }
 
-// The original full-width workspace reused mod+1/mod+2 for its terminal/chat tabs and
-// disabled all numbered thread jumps while the workspace was open. That made Cmd+1…9
-// stop being app navigation when a macOS thread opened as a terminal. Move only the exact
-// shipped tab defaults to literal Ctrl, and relax only the exact shipped thread-jump guard;
-// custom keys and conditions remain untouched.
 function migrateNumberedTerminalWorkspaceDefaults(rules: readonly KeybindingRule[]): {
   readonly rules: KeybindingRule[];
   readonly migratedCount: number;
@@ -958,8 +855,7 @@ function migrateSaveChordDefaults(rules: readonly KeybindingRule[]): {
     return { rules, migratedCount: 0 };
   }
 
-  // Requiring the old Save row keeps a sidebar binding removed after upgrade
-  // from being added again on the next startup.
+  // Requiring the old Save row keeps a sidebar binding removed after upgrade from being re-added on the next startup.
   const sidebarRules = rules.filter((rule) => rule.command === SIDEBAR_TOGGLE_DEFAULT.command);
   const sidebar = sidebarRules.length === 1 ? sidebarRules[0] : undefined;
   const addSidebarChord =
@@ -977,11 +873,6 @@ function migrateSaveChordDefaults(rules: readonly KeybindingRule[]): {
   };
 }
 
-/**
- * Every rewrite of an outdated shipped default, in the order the loader applies them.
- * Writes go through it too, so a rule the editor records in an old default's shape
- * (Cmd+K for sidebar search) is saved, cached, and reloaded the same way.
- */
 function migrateOutdatedDefaultKeybindingRules(rules: readonly KeybindingRule[]): {
   readonly rules: readonly KeybindingRule[];
   readonly migratedCount: number;
@@ -995,8 +886,6 @@ function migrateOutdatedDefaultKeybindingRules(rules: readonly KeybindingRule[])
   const sidebarSearch = migrateOutdatedSidebarSearchDefault(perRule);
   const relaxed = relaxCreationCommandTerminalGuards(sidebarSearch.rules);
   const numberedWorkspace = migrateNumberedTerminalWorkspaceDefaults(relaxed.rules);
-  // An expansion can recreate a rule the config already holds; keep its later copy.
-  // The save chord migration needs the resulting distinct bindings for each command.
   const identities = numberedWorkspace.rules.map(keybindingRuleIdentity);
   const deduplicated = numberedWorkspace.rules.filter((_rule, index) => {
     const identity = identities[index] ?? null;
@@ -1039,8 +928,7 @@ function mergeWithDefaultKeybindings(custom: ResolvedKeybindingsConfig): Resolve
     return [...DEFAULT_RESOLVED_KEYBINDINGS];
   }
 
-  // Legacy files may exceed the write cap. Keep their newest user rules without
-  // spending that budget on defaults; the resolved contract reserves both spaces.
+  // Legacy files may exceed the write cap; keep their newest user rules without spending that budget on defaults.
   const activeCustom = custom.slice(-MAX_KEYBINDINGS_COUNT);
   const overriddenCommands = new Set(activeCustom.map((binding) => binding.command));
   const retainedDefaults = DEFAULT_RESOLVED_KEYBINDINGS.filter(
@@ -1058,76 +946,29 @@ function toKeybindingsConfigState(
   };
 }
 
-/**
- * KeybindingsShape - Service API for keybinding configuration operations.
- */
 export interface KeybindingsShape {
-  /**
-   * Start the keybindings runtime and attach file watching.
-   *
-   * Safe to call multiple times. The first successful call establishes the
-   * runtime; later calls await the same startup. A failed attempt can be
-   * retried after its underlying filesystem problem is repaired.
-   */
   readonly start: Effect.Effect<void, KeybindingsConfigError>;
 
-  /**
-   * Await keybindings runtime readiness.
-   *
-   * Readiness means the config directory exists, the watcher is attached, the
-   * startup sync has completed, and the current snapshot has been loaded.
-   */
   readonly ready: Effect.Effect<void, KeybindingsConfigError>;
 
-  /**
-   * Ensure the on-disk keybindings file exists and includes all default
-   * commands so newly-added defaults are backfilled on startup.
-   */
   readonly syncDefaultKeybindingsOnStartup: Effect.Effect<void, KeybindingsConfigError>;
 
-  /**
-   * Load runtime keybindings state along with non-fatal configuration issues.
-   */
   readonly loadConfigState: Effect.Effect<KeybindingsConfigState, KeybindingsConfigError>;
 
-  /**
-   * Read the latest keybindings snapshot from cache/disk.
-   */
   readonly getSnapshot: Effect.Effect<KeybindingsConfigState, KeybindingsConfigError>;
 
-  /**
-   * Stream of keybindings config change events.
-   */
   readonly streamChanges: Stream.Stream<KeybindingsChangeEvent>;
 
-  /**
-   * Upsert a keybinding rule and persist the resulting configuration.
-   *
-   * When `replacing` is supplied, only that semantic rule is replaced so sibling
-   * conditions for the same command remain intact. Without it, the command keeps
-   * the existing command-wide replacement behavior.
-   *
-   * Writes config atomically. Fails with {@link KeybindingsEditRejectedError} for an
-   * invalid rule or when the write would take the config past the max rule count.
-   */
   readonly upsertKeybindingRule: (
     rule: KeybindingRule,
     replacing?: KeybindingRule,
   ) => Effect.Effect<ResolvedKeybindingsConfig, KeybindingsWriteError>;
 
-  /**
-   * Apply shortcut-editor changes in order and persist the result in one write, so a
-   * change that moves a shortcut between commands is never observed half done. A batch
-   * made against an old snapshot fails with {@link KEYBINDING_EDIT_STALE_DETAIL}.
-   */
   readonly editKeybindings: (
     edits: readonly ServerKeybindingEdit[],
   ) => Effect.Effect<ResolvedKeybindingsConfig, KeybindingsWriteError>;
 }
 
-/**
- * Keybindings - Service tag for keybinding configuration operations.
- */
 export class Keybindings extends ServiceMap.Service<Keybindings, KeybindingsShape>()(
   "synara/keybindings",
 ) {}
@@ -1170,8 +1011,6 @@ const makeKeybindings = Effect.gen(function* () {
     ),
   );
 
-  // The one reader for both the runtime snapshot and edits, so an edit always works on the
-  // rules the runtime shows.
   const loadCustomKeybindingsConfig = Effect.fn(function* (): Effect.fn.Return<
     CustomKeybindingsConfigResult,
     KeybindingsConfigError
@@ -1243,7 +1082,6 @@ const makeKeybindings = Effect.gen(function* () {
     ),
   );
 
-  // Entries that did not decode go back verbatim after the rules, so a save keeps them.
   const writeConfigAtomically = (
     rules: readonly KeybindingRule[],
     invalidEntries: readonly InvalidKeybindingEntry[] = [],
@@ -1290,7 +1128,6 @@ const makeKeybindings = Effect.gen(function* () {
 
   const loadConfigStateFromCacheOrDisk = Cache.get(resolvedConfigCache, resolvedConfigCacheKey);
 
-  // Callers hold the upsert permit.
   const reloadAndEmit = Effect.gen(function* () {
     yield* Cache.invalidate(resolvedConfigCache, resolvedConfigCacheKey);
     const configState = yield* loadConfigStateFromCacheOrDisk;
@@ -1342,8 +1179,6 @@ const makeKeybindings = Effect.gen(function* () {
             : defaultRule === EDITOR_SAVE_DEFAULT
               ? SIDEBAR_TOGGLE_SAVE_CHORD
               : undefined;
-        // Persisted defaults are appended. Keep a potentially overlapping
-        // custom save chord ahead by using the lower-priority runtime default.
         const conflictingEntry = customConfig.find(
           (entry) =>
             hasSameShortcutContext(entry, defaultRule) ||
@@ -1372,9 +1207,7 @@ const makeKeybindings = Effect.gen(function* () {
           reason: "shortcut context already used by existing rule",
         });
       }
-      // A config at the cap goes without the backfill instead of losing its oldest rules.
-      // Runtime defaults have a separate budget, so the full user config stays live
-      // alongside the missing shipped commands without rewriting the file.
+      // A config at the cap skips the backfill instead of losing its oldest rules; runtime defaults have a separate budget.
       const backfillExceedsLimit =
         missingDefaults.length > 0 &&
         exceedsKeybindingLimit(customConfig.length, customConfig.length + missingDefaults.length);
@@ -1453,8 +1286,6 @@ const makeKeybindings = Effect.gen(function* () {
 
   const start = Effect.uninterruptibleMask((restore) =>
     Effect.gen(function* () {
-      // Serialize admission only: callers arriving during an attempt share its
-      // result, including failure, rather than immediately starting another retry.
       const { alreadyStarted, startedDeferred } = yield* startupSemaphore.withPermits(1)(
         Effect.gen(function* () {
           const alreadyStarted = yield* Ref.get(startedRef);
@@ -1477,8 +1308,7 @@ const makeKeybindings = Effect.gen(function* () {
 
       const startupExit = yield* Effect.exit(restore(startup));
       if (startupExit._tag === "Failure") {
-        // Finalization stays uninterruptible so cancellation also releases the
-        // attempt's watcher and publishes failure before installing a retry gate.
+        // Finalization stays uninterruptible so cancellation releases the attempt's watcher and publishes failure before the retry gate.
         yield* Scope.close(attemptScope, startupExit);
         yield* startupSemaphore.withPermits(1)(
           Effect.gen(function* () {
@@ -1510,7 +1340,6 @@ const makeKeybindings = Effect.gen(function* () {
     rule: KeybindingRule,
     replacing: KeybindingRule | undefined,
   ) => {
-    // A command that gains a binding is no longer unassigned.
     if (existingRule.command === rule.command && isUnassignedKeybindingRule(existingRule)) {
       return false;
     }
@@ -1530,7 +1359,6 @@ const makeKeybindings = Effect.gen(function* () {
         detail: KEYBINDING_LIMIT_DETAIL,
       });
     }
-    // Preserved entries now sit after the rules.
     const invalidEntries = current.invalidEntries.map((invalid, offset) => ({
       ...invalid,
       index: nextRules.length + offset,
@@ -1574,8 +1402,7 @@ const makeKeybindings = Effect.gen(function* () {
           const customConfig = yield* loadWritableCustomKeybindingsConfig;
           const result = applyKeybindingEdits(customConfig.rules, edits);
           if (result._tag === "failure") {
-            // A stale edit means the file changed without the watcher noticing (or
-            // before it did): publish what is on disk so every client catches up.
+            // A stale edit means the file changed without the watcher noticing (or before it did); publish what is on disk so clients catch up.
             if (result.reason === "stale") {
               yield* reloadAndEmit.pipe(Effect.ignoreCause({ log: true }));
             }

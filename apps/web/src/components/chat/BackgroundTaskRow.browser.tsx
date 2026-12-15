@@ -27,8 +27,6 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
-// Live time and Stop belong to the Environment panel and the right-dock list;
-// the transcript row never ticks or offers controls.
 it("shows a running task as a static row without a clock or Stop", async () => {
   const screen = await render(<BackgroundTaskRow task={task} fontSizePx={13} />);
   const status = screen.getByText("running", { exact: true });

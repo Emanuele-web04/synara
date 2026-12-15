@@ -43,7 +43,6 @@ const makeProviderTextGeneration = Effect.gen(function* () {
   const gitCore = yield* GitCore;
   const gitHubCli = yield* GitHubCli;
 
-  // Optional style references must not block generation in empty/offline repositories.
   const readRepositoryWritingExamples = (cwd: string) =>
     Effect.all(
       {
@@ -139,8 +138,6 @@ const makeProviderTextGeneration = Effect.gen(function* () {
         ),
       );
 
-      // Composer predictions must stay on the chat's own provider instance, so
-      // they never borrow the configured Git-writing fallback.
       const fallbackModelSelection =
         Selection.hasDedicatedTextGenerationProvider(requestedProvider) ||
         operation === "generateComposerPrediction"

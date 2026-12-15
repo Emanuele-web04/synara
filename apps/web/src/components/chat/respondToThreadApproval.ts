@@ -1,11 +1,3 @@
-// FILE: respondToThreadApproval.ts
-// Purpose: The one way a surface answers a thread's pending approval — the chat's
-//          approval card and the Tasks inspector both send decisions through it, so the
-//          durable "always allow" runtime mode and the already-answered race stay handled
-//          identically.
-// Layer: Chat command helper
-// Exports: respondToThreadApproval
-
 import type {
   ApprovalRequestId,
   ProviderApprovalDecision,
@@ -29,26 +21,19 @@ import {
 } from "../../threadDetailResumeCursors";
 import { resolveRuntimeModeAfterApprovalDecision } from "../ChatView.logic";
 
-/**
- * Sends the decision. Resolves when it was recorded — including when another surface
- * answered first — and rejects (after surfacing the error on the thread) otherwise.
- */
 export async function respondToThreadApproval(input: {
   threadId: ThreadId;
   requestId: ApprovalRequestId;
   decision: ProviderApprovalDecision;
   lifecycleGeneration?: string | undefined;
   requestKind?: ProviderRequestKind | undefined;
-  /** The thread's current runtime mode, to persist a supervised "always allow". */
   runtimeMode: RuntimeMode;
 }): Promise<void> {
   const api = readNativeApi();
   if (!api) return;
   const { threadId, requestId, decision, lifecycleGeneration } = input;
   const setThreadError = useStore.getState().setError;
-  // Persist supervised "always allow" client-side so the next turn (after an
-  // idle-stop or runtime restart) uses full access. Auto remains the durable
-  // thread policy; its server-side override applies only to the live session.
+  // Persist supervised "always allow" client-side so the next turn after a restart uses full access; the server override is live-session only.
   const durableRuntimeMode = resolveRuntimeModeAfterApprovalDecision(
     input.runtimeMode,
     decision,
@@ -73,8 +58,6 @@ export async function respondToThreadApproval(input: {
           message.includes(APPROVAL_ALREADY_ANSWERED_INVARIANT_MARKER),
         )
       ) {
-        // The authoritative response won the race. Force a full detail
-        // snapshot so a stale local card cannot immediately submit again.
         clearThreadDetailResumeCursor(threadId);
         await api.orchestration.subscribeThread(buildThreadSubscribeInput(threadId)).catch(() => {
           setThreadError(

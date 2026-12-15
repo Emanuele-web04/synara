@@ -30,22 +30,10 @@ export interface PlanFollowUpSubmission {
   interactionMode: "default" | "plan";
   dispatchMode: "queue" | "steer";
   queuedTurn?: QueuedComposerPlanFollowUp;
-  /** Carries the queue hold captured before the ordinary send path's async preflight. */
   resumeQueueAfterSend?: () => void;
 }
 
-/**
- * Send-path handlers that are declared *after* `onSend` in the component body (they depend on
- * state and callbacks that are set up later) yet have to be reachable from it — and, for
- * `send` itself, from the queued-turn dispatcher that is declared before it.
- *
- * Reading a later-declared binding from an earlier one makes React Compiler bail out on the
- * whole component ("Cannot access variable before it is declared") — silently, since
- * `panicThreshold` is unset — which would drop memoization for the single hottest component in
- * the app. Routing those calls through one latest-value ref keeps every reference well-ordered.
- * The ref is only ever read from user-driven send flows, never during render, and it is
- * refreshed in a layout effect so no passive-effect window can serve a stale handler.
- */
+/** A later-declared binding read earlier makes React Compiler bail ("Cannot access variable before it is declared"), so use one ref. */
 
 export interface LateComposerSendHandlers {
   readonly send: (
@@ -63,33 +51,13 @@ export interface LateComposerSendHandlers {
   ) => Promise<StandaloneSlashCommandResult>;
 }
 
-/**
- * `true`: the command consumed the prompt. `false`: send the prompt as typed.
- * `{ prompt }`: send this text instead (`/design <brief>` sends a design request).
- * A send with attachments or context (`promptOnly: false`) only ever gets `false` or `{ prompt }`.
- */
 export type StandaloneSlashCommandResult = boolean | { readonly prompt: string };
 
 export interface ChatTurnSubmissionInput {
   threadId: ThreadId;
   hasLiveTurn: boolean;
-  /**
-   * A mate's chat (SynMate): what a message sent while a turn runs does, whatever the
-   * follow-up setting or the modifier key says (`resolveMateFollowUpMode`): it steers the
-   * running turn, or (Cursor) waits in the composer's queue until the turn ends.
-   */
   mateFollowUpMode?: MateFollowUpMode | undefined;
-  /**
-   * Refuses a send up front (before the message is shown) when the
-   * composer picked another provider but the thread cannot hand off yet.
-   */
   canSendWithProviderHandoff?: ((modelSelection?: ModelSelection) => boolean) | undefined;
-  /**
-   * Runs right before the turn is dispatched, once the message is already on
-   * screen. When the composer picked another provider it hands the thread off
-   * in place first, and throws if that failed so the send rolls back and the
-   * message returns to the composer instead of reaching the wrong provider.
-   */
   prepareProviderHandoffForSend?:
     | ((thread: Thread, modelSelection: ModelSelection) => Promise<void>)
     | undefined;
@@ -98,8 +66,6 @@ export interface ChatTurnSubmissionInput {
   isConnecting: boolean;
   sendPreflightInFlightRef: RefObject<boolean>;
   sendInFlightRef: RefObject<boolean>;
-  /** A reply's quote (a mate chat's Reply): put before the composer's words as a markdown
-   * quote when they are sent (replyQuote.ts). */
   composerReplyQuoteRef?: RefObject<string | null>;
   showPlanFollowUpPrompt: boolean;
   activeProposedPlan: LatestProposedPlanState | null;

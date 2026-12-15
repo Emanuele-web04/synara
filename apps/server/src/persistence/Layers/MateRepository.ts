@@ -1,7 +1,3 @@
-// FILE: MateRepository.ts (layer)
-// Purpose: SQLite implementation of MateRepository over the migration 148, 149 and 150 tables.
-// Layer: Persistence layer
-
 import {
   MateApprovalRuleKind,
   MateAutonomy,
@@ -38,7 +34,6 @@ const decodeJson = <S extends Schema.Top>(schema: S) =>
   Schema.decodeUnknownEffect(Schema.fromJsonString(schema));
 
 const decodeMascot = decodeJson(MateMascot);
-// The legacy scope JSON reader ignores extra fields, so no migration is needed for the variant.
 const decodeProfileScope = decodeJson(
   Schema.Struct({ ...MateScope.fields, mascotVariant: Schema.optional(Schema.String) }),
 );
@@ -144,7 +139,6 @@ const decodeDelegation = (row: DelegationRow) =>
 
 const first = <A>(rows: readonly A[]) => rows[0] ?? null;
 
-// A worker can belong to the same project. Only the coordinator owns the Mate chat.
 export const makeMateCoordinatorLookup = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   return (threadId: ThreadId) =>
@@ -497,7 +491,6 @@ export const makeMateRepository = Effect.gen(function* () {
         }>`SELECT settings_json AS "settingsJson" FROM mate_settings WHERE id = 1`;
         const row = rows[0];
         if (!row) return DEFAULT_MATE_SETTINGS;
-        // Unknown or damaged rows fall back to the defaults instead of breaking SynMate.
         return yield* decodeSettings(row.settingsJson).pipe(
           Effect.orElseSucceed(() => DEFAULT_MATE_SETTINGS),
         );

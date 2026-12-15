@@ -30,7 +30,6 @@ describe("ProductAnalyticsEnvelope connection detail", () => {
         route: "tunnel",
       }),
     ).toBe(true);
-    // Turn categories remain valid on the same field.
     expect(
       isEnvelope({ ...attempt, event: "turn.completed", failure: "edge_blocked", httpStatus: 403 }),
     ).toBe(true);

@@ -55,8 +55,7 @@ function clearAllBrowserPreviewCache(): void {
 }
 
 function beginBrowserPreviewCapture(key: string) {
-  // Reserve a slot even for the first capture. A close, eviction or newer
-  // request invalidates this exact slot while the IPC reply is in flight.
+  // Reserved even for a first capture: a close, eviction or newer request invalidates this slot while the IPC reply is in flight.
   const entry = { frame: browserPreviewCache.get(key)?.frame };
   browserPreviewCache.delete(key);
   while (browserPreviewCache.size >= MAX_BROWSER_PREVIEW_CACHE_ENTRIES) {
@@ -131,7 +130,6 @@ async function captureBrowserPreviewViaIpc(input: {
   entry.frame = { hash: result.hash, url };
   return url;
 }
-// Live computerPreview.onFrame listeners in this renderer.
 let computerPreviewListenerCount = 0;
 
 interface PreloadBootConfig {
@@ -165,9 +163,6 @@ function readPreloadBootConfig(): PreloadBootConfig | null {
 }
 
 const preloadBootConfig = readPreloadBootConfig();
-// The backend URL carries its auth token, so it is never a process argument.
-// Read it once over IPC, then keep it current from the main process's pushes
-// whenever it reserves a new backend endpoint (e.g. after a backend restart).
 let cachedDesktopWsUrl: string | null = null;
 ipcRenderer.on(IPC.wsUrl, (_event, nextUrl: unknown) => {
   cachedDesktopWsUrl = normalizeDesktopWsUrl(nextUrl);
@@ -234,9 +229,7 @@ function parseBrowserOpenPanelRequest(payload: unknown): BrowserUseOpenPanelRequ
   return { threadId: threadId as BrowserUseOpenPanelRequest["threadId"] };
 }
 
-// Structured clone delivers a Node Buffer as Uint8Array; the JSON-era
-// {type:"Buffer",data:[...]} shape is normalized too so the listener always
-// receives a plain Uint8Array.
+// Structured clone delivers a Node Buffer as Uint8Array; the JSON-era {type:"Buffer",data:[...]} shape is normalized too.
 function computerPreviewFrameBytes(value: unknown): Uint8Array | null {
   if (value instanceof Uint8Array) return value;
   if (value instanceof ArrayBuffer) return new Uint8Array(value);
@@ -310,12 +303,9 @@ function recordBrowserActivity(activity: DesktopDiagnosticActivity): void {
       lastBrowserResize = now;
     }
     betaDiagnosticsBridge.recordActivity({ activity, phase: "started" });
-  } catch {
-    /* best effort */
-  }
+  } catch {}
 }
 
-/** Subscribes a listener to one quit-confirmation channel and returns its teardown. */
 function subscribeQuitConfirmation(
   channel: string,
   listener: (reference: { readonly requestId: string }) => void,
@@ -347,9 +337,7 @@ function sampleRendererMemory() {
       jsHeapUsedBytes = perfMemory.usedJSHeapSize;
       jsHeapTotalBytes = perfMemory.totalJSHeapSize;
     }
-  } catch {
-    // ignore
-  }
+  } catch {}
   let blinkTotalBytes = 0;
   try {
     const blinkInfo = (
@@ -360,9 +348,7 @@ function sampleRendererMemory() {
     if (blinkInfo && Number.isFinite(blinkInfo.total)) {
       blinkTotalBytes = Math.max(0, blinkInfo.total * 1024);
     }
-  } catch {
-    // ignore
-  }
+  } catch {}
   let reclaimableWebCacheBytes = 0;
   try {
     const usage = webFrame.getResourceUsage();
@@ -371,9 +357,7 @@ function sampleRendererMemory() {
         reclaimableWebCacheBytes += Math.max(0, bucket.size - bucket.liveSize);
       }
     }
-  } catch {
-    // ignore
-  }
+  } catch {}
   return {
     jsHeapUsedBytes,
     jsHeapTotalBytes,
@@ -417,7 +401,6 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   whenBackendReady: () => ipcRenderer.invoke(IPC.backendReady),
   remoteResourceUrl: (hostId, reference) =>
     ipcRenderer.sendSync(IPC.remoteResourceUrl, hostId, reference),
-  // Absolute path for OS-dropped File objects (folders with spaces/parens, etc.).
   getPathForFile: (file: File) => {
     try {
       const path = webUtils.getPathForFile(file);
@@ -505,8 +488,6 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       };
 
       ipcRenderer.on(IPC.computerPreviewFrame, wrappedListener);
-      // A frame listener is the preview's demand signal: the main process runs
-      // the native capture helper only while this window has one.
       computerPreviewListenerCount += 1;
       if (computerPreviewListenerCount === 1) ipcRenderer.send(IPC.computerPreviewSubscribe);
       let released = false;
@@ -519,8 +500,6 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       };
     },
   },
-  // The renderer mirrors the agent cursor colors on change; the main process
-  // owns persistence and the live push to a running driver generation.
   computer: {
     setCursorStyle: (style: DesktopAgentCursorStyle | null) =>
       ipcRenderer.invoke(IPC.computerSetCursorStyle, style),
@@ -800,9 +779,6 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   },
 } satisfies DesktopBridge);
 
-// Event-driven idle reclamation (V8/Oilpan GC + decoded Blink WebCache) when
-// settled after navigation/work or after the window stays hidden. Zero timers
-// remain armed at rest.
 if (typeof document !== "undefined") {
   document.addEventListener("visibilitychange", () => {
     rendererIdleReclamation.onVisibilityChange(document.visibilityState === "hidden");

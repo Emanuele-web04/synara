@@ -1,9 +1,3 @@
-// FILE: shortcutsSheet.ts
-// Purpose: Build the shortcut reference sections shown by the keyboard shortcuts sheet, and list
-//          the commands the Settings shortcut editor can bind.
-// Layer: UI helper
-// Depends on: keybinding label resolution, project script command mapping, and platform helpers.
-
 import {
   SPACE_JUMP_KEYBINDING_COMMANDS,
   STATIC_KEYBINDING_COMMANDS,
@@ -50,7 +44,6 @@ interface BuildShortcutSheetSectionsOptions {
   projectScripts: ReadonlyArray<ProjectScript>;
   platform: string;
   context: ShortcutSheetContext;
-  /** List the canvas's own keys: only where the host serves the canvas (Synara Pro). */
   canvas?: boolean;
 }
 
@@ -66,7 +59,6 @@ const EFFORT_CYCLE_DEFINITION: ShortcutDefinition = {
   description: "Cycle the model's available effort levels and briefly show the selected level.",
 };
 
-// Space jumps address the switcher's visual tab order, so slot 1 is always Void.
 const SPACE_JUMP_DEFINITIONS: readonly ShortcutDefinition[] = Array.from(
   { length: 9 },
   (_, index) => ({
@@ -79,7 +71,6 @@ const SPACE_JUMP_DEFINITIONS: readonly ShortcutDefinition[] = Array.from(
   }),
 );
 
-// Tab jumps address the open-thread tab strip from left to right.
 const THREAD_TAB_JUMP_DEFINITIONS: readonly ShortcutDefinition[] = Array.from(
   { length: 9 },
   (_, index) => ({
@@ -378,8 +369,6 @@ const WORKSPACE_DEFINITIONS: readonly ShortcutDefinition[] = [
   },
 ] as const;
 
-// Run by the in-app code editor while it has focus; listed in their own sheet section.
-// Saving exists in both editor engines, so it is listed whatever native editing is set to.
 const EDITOR_SAVE_DEFINITION: ShortcutDefinition = {
   command: "editor.file.save",
   label: "Save file",
@@ -469,12 +458,7 @@ export interface ShortcutEditorDefinition {
   id: string;
   label: string;
   description: string;
-  /**
-   * Commands the row edits together: one, the aliases of one action, or the nine
-   * members of a numbered family in key order.
-   */
   commands: readonly KeybindingCommand[];
-  /** Set for a numbered family; one single-command definition per number key. */
   members?: readonly ShortcutEditorDefinition[];
 }
 
@@ -569,7 +553,6 @@ function modSlashLabel(platform: string): string {
   return isMacPlatform(platform) ? "⌘/" : "Ctrl+/";
 }
 
-/** Human-readable sheet label for a keybinding command, e.g. `chat.new` → "New thread". */
 export function shortcutSheetCommandLabel(command: KeybindingCommand): string | null {
   for (const definitions of [
     [SIDEBAR_TOGGLE_DEFINITION],
@@ -735,8 +718,6 @@ export function buildShortcutSheetSections(
     });
   }
 
-  // The editor runs these only while it has focus, which the terminal then does not.
-  // Stable edits with the Pierre engine, which has none of these commands.
   const codeEditorEntries = definitionsToEntries(
     [EDITOR_SAVE_DEFINITION, ...(NATIVE_EDITOR_ON ? CODE_EDITOR_DEFINITIONS : [])],
     options.keybindings,
@@ -771,8 +752,6 @@ export function buildShortcutSheetSections(
     }
   }
 
-  // The canvas handles these itself while it has focus. They come from the canvas's own key
-  // rules, so the sheet cannot drift from what the keys do.
   if (options.canvas === true) {
     sections.push({
       id: "canvas",
@@ -793,9 +772,6 @@ export function buildShortcutSheetSections(
   return sections;
 }
 
-// Match a single entry against a free-text query on the human-readable label, the
-// description, and the rendered shortcut label, so a user can search by action name
-// ("terminal"), intent ("split"), or even the key combo itself ("⌘N" / "ctrl+n").
 function shortcutSheetEntryMatchesQuery(entry: ShortcutSheetEntry, needle: string): boolean {
   return (
     entry.label.toLowerCase().includes(needle) ||
@@ -804,9 +780,6 @@ function shortcutSheetEntryMatchesQuery(entry: ShortcutSheetEntry, needle: strin
   );
 }
 
-// Filter each section's entries against a free-text query, dropping sections that end up
-// empty. Shared by the keyboard-shortcuts dialog (Mod+/) and the settings reference panel
-// so the two surfaces search identically.
 export function filterShortcutSheetSections(
   sections: ShortcutSheetSection[],
   query: string,

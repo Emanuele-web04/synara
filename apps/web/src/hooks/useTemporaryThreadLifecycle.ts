@@ -1,8 +1,3 @@
-// FILE: useTemporaryThreadLifecycle.ts
-// Purpose: Deletes temporary threads when focus leaves them.
-// Layer: Web route lifecycle hook
-// Exports: useTemporaryThreadLifecycle
-
 import type { ThreadId } from "@synara/contracts";
 import { useLayoutEffect, useRef } from "react";
 import { composerDraftsMatchForCleanup } from "../composerDraftDomain";

@@ -155,11 +155,8 @@ export async function prepareChatSendWorkspace({
       titleSeed = GENERIC_CHAT_THREAD_TITLE;
     }
   }
-  // Keep the optimistic label short while the server asks Codex for a better summary.
   const title = buildPromptThreadTitleFallback(titleSeed);
   const currentStoreState = useStore.getState();
-  // Keep an optimistically selected Space across the command/snapshot race. The server
-  // validates this best-effort target and degrades genuinely stale/deleted ids to Void.
   const activeSpaceIdForSend = readActiveSpaceId();
   const firstSendDefaultModelSelection = buildModelSelection(
     selectedModelSelectionForSend.provider,
@@ -179,8 +176,6 @@ export async function prepareChatSendWorkspace({
     isHomeChatContainer,
     isGroupContainer,
     projects: currentStoreState.projects,
-    // Group reference folders change the thread cwd without moving the chat out of
-    // the managed group project. Home-chat folder selection keeps its project routing.
     selectedWorkspaceRoot: isHomeChatContainer ? (resolvedThreadWorktreePath ?? null) : null,
     title,
     titleSeed,
@@ -228,10 +223,7 @@ export async function prepareChatSendWorkspace({
     if (firstSendTarget.kind === "create-project") {
       const projectId = newProjectId();
       const createdAt = firstSendCreatedAt.toISOString();
-      // Managed chat rows stay global; a folder mention creates an ordinary project and
-      // should inherit the Space where the first send originated. Resolved before the
-      // `try`: a value block inside a try body makes React Compiler bail out on the whole
-      // component.
+      // Resolved before the `try`: a value block inside a try body makes React Compiler bail out on the whole component.
       const createProjectSpaceFields =
         firstSendTarget.creation.kind === "project" ? { spaceId: activeSpaceIdForSend } : {};
       try {
@@ -259,7 +251,6 @@ export async function prepareChatSendWorkspace({
           throw error;
         }
 
-        // If the server already knows this workspace root, reuse that project and continue.
         const { snapshot, project: recoveredProject } =
           await waitForRecoverableProjectForDuplicateCreate({
             message: description,
@@ -311,8 +302,6 @@ export async function prepareChatSendWorkspace({
       checkoutBranches = checkout.branches;
       worktreeSourceBranch = checkout.current;
     } catch {
-      // The selected ref may be the checkout's current branch. Keep the draft
-      // until we know whether its changes belong in the new worktree.
       setStoreThreadError(
         threadIdForSend,
         "Unable to determine the current branch. Try again before sending.",
@@ -327,9 +316,6 @@ export async function prepareChatSendWorkspace({
     });
   }
 
-  // A settled local thread keeps its historical branch until the user resumes it, so the
-  // composer can explain the branch change. Re-read the branch before sending because the
-  // cached branch query may still be loading or may lag behind an out-of-band checkout.
   if (shouldResumeSettledLocalThread) {
     if (!gitBranchSourceCwd) {
       setStoreThreadError(threadIdForSend, "Unable to determine the current branch.");
@@ -340,7 +326,6 @@ export async function prepareChatSendWorkspace({
       currentActiveGitBranchForSend = (await fetchCheckoutBranches(queryClient, gitBranchSourceCwd))
         .current;
       if (currentActiveGitBranchForSend === null) {
-        // Git's branch list omits an unborn branch. Status preserves its name for resume.
         const status = await queryClient.fetchQuery({
           ...gitStatusQueryOptions(gitBranchSourceCwd),
           staleTime: 0,
@@ -373,8 +358,6 @@ export async function prepareChatSendWorkspace({
     ? setupProjectScript(targetProjectScriptsForSend)
     : null;
   const worktreeSetupScriptName = setupScriptForWorktree?.name ?? null;
-  // Branching off the checkout's current branch also carries its uncommitted
-  // changes into the worktree, which the setup card surfaces as its own step.
   const worktreeCopiesLocalChanges =
     Boolean(baseBranchForWorktree) && baseBranchForWorktree === worktreeSourceBranch;
   return {

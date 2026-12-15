@@ -1,4 +1,3 @@
-// Account billing reads and redirects stay bound to the identity that opened Settings.
 import type { AccountBillingStatus, NativeApi } from "@synara/contracts";
 import { ensureNativeApi } from "~/nativeApi";
 import { accountStatusScope } from "./hosts/controlQueryScope";
@@ -32,7 +31,6 @@ export function formatBillingPrice(plan: AccountBillingStatus["plans"][number]):
   return formatter.format(plan.amountMinor / 10 ** digits);
 }
 
-/** Billing redirects must stay on the vendor origin for the current environment. */
 export function isPolarBillingUrl(
   value: string,
   environment: AccountBillingStatus["environment"],

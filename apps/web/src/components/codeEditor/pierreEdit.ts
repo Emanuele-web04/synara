@@ -1,10 +1,3 @@
-// FILE: pierreEdit.ts
-// Purpose: The Pierre editing engine's lazy loader and history adapter. Pierre
-//          is the gated alternative; the native engine is the default (betaFeatures.ts).
-// Layer: Web editor runtime (Pierre engine)
-// Exports: PierreEditor, loadPierreEdit, resetPierreEditLoad,
-//          createCodeEditHistoryControls, readCodeEditHistoryState
-
 import type { Editor } from "@pierre/diffs/edit";
 
 import type { CodeEditHistoryControls, CodeEditHistoryState } from "./codeEditHistory";
@@ -18,8 +11,7 @@ export function loadPierreEdit(): Promise<typeof import("@pierre/diffs/edit")> {
   return editModule;
 }
 
-// A rejected import is cached forever by the dynamic-import registry, so the
-// retry path clears the memoized promise to force a fresh load attempt.
+// A rejected import is cached forever by the dynamic-import registry, so retry clears the memoized promise.
 export function resetPierreEditLoad(): void {
   editModule = null;
 }

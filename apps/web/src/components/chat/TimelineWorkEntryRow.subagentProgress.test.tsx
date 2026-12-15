@@ -1,8 +1,3 @@
-// FILE: TimelineWorkEntryRow.subagentProgress.test.tsx
-// Purpose: A subagent's progress row never reads as a finished step: it keeps
-// the agent glyph (or a warning when the subagent failed), never the success check.
-// Layer: Chat transcript UI regression test
-
 import { describe, expect, it } from "vitest";
 
 import type { WorkLogEntry } from "../../workLog";

@@ -5,9 +5,6 @@ import {
 } from "@synara/contracts";
 import { redactDiagnosticText } from "@synara/shared/diagnosticsRedaction";
 
-// Globals agents reach for that the browser_run realm does not define, with the
-// replacement to use. The sandbox is a bare VM context: only ECMAScript
-// built-ins plus Betterwright's helpers (page, human, snapshot, ...) exist.
 const TIMER_GLOBALS = [
   "setTimeout",
   "setInterval",
@@ -98,8 +95,6 @@ const PLAYWRIGHT_OBJECTS = new Set([
   "fileChooser",
   "dialog",
 ]);
-// Errors from these APIs are thrown by code running in the page, so the page
-// controls their text.
 const PAGE_EVALUATION_METHODS = new Set([
   "evaluate",
   "evaluateAll",
@@ -144,8 +139,6 @@ const ERROR_NAMES: ReadonlySet<string> = new Set<ScriptErrorName>([
   "URIError",
 ]);
 
-// V8 messages whose only variable part is an identifier or property name from
-// the evaluated code, never a runtime value.
 const ENGINE_MESSAGE_SHAPES: ReadonlyArray<readonly [RegExp, ScriptErrorName]> = [
   [
     /^Cannot (?:read|set) properties of (?:null|undefined) \((?:reading|setting) '[\w$-]{0,64}'\)$/,
@@ -161,7 +154,6 @@ const ENGINE_MESSAGE_SHAPES: ReadonlyArray<readonly [RegExp, ScriptErrorName]> =
     "SyntaxError",
   ],
 ];
-// Fixed Betterwright and Synara host messages that carry no page data.
 const FIXED_RUNTIME_MESSAGES: ReadonlyArray<RegExp> = [
   /^human\.type did not change the field\. The target may ignore synthetic key events \(common in Draft\.js and other rich-text editors\)\.$/,
   /^human\.type needs about \d{1,9} ms to type \d{1,9} characters at human pace, but about \d{1,9} ms remain in this call\. Nothing was typed\. Use locator\.fill\(text\) or page\.keyboard\.insertText\(text\) for long text, or raise timeoutMs\.$/,
@@ -178,7 +170,6 @@ const WITHHELD_ERROR = {
   runtime:
     "The browser runtime failed outside the script before confirming a result; its error text was withheld. Inspect the page before retrying.",
 } as const;
-// Leaves room for multi-byte characters within the contract's byte bound.
 const CAUSE_MESSAGE_MAX_CHARS =
   Math.floor(BROWSER_AUTOMATION_ERROR_CAUSE_MESSAGE_MAX_BYTES / 4) * 4;
 
@@ -209,7 +200,6 @@ const engineMessageName = (message: string): ScriptErrorName | undefined =>
 const withoutPropertyName = (message: string): string =>
   message.replace(/\((reading|setting) '[^'\n]*'\)$/, "($1 a property)");
 
-// The script can use page-derived values, so keep only the engine error shape.
 const withoutVariableErrorText = (message: string): string =>
   withoutPropertyName(message)
     .replace(/'[^'\n]*'/g, "'…'")
@@ -263,11 +253,6 @@ const failed = (cause: BrowserAutomationErrorCause): BetterwrightFailure => ({
   cause,
 });
 
-/**
- * Classify a failed browser_run script into a sanitized, bounded cause. Only
- * the first line is read, because Playwright call logs and stacks list page
- * elements. Page-controlled and unrecognized text is withheld, not redacted.
- */
 export function describeBetterwrightFailure(
   error: unknown,
   source: keyof typeof WITHHELD_ERROR = "script",

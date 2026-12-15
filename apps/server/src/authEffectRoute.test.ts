@@ -852,8 +852,6 @@ describe("binaryUploadEffectRouteLayer", () => {
           });
           expect(unauthenticatedResponse.status).toBe(401);
 
-          // Cookie-auth without a trusted origin is rejected before the body
-          // is read, same as the attachment upload path.
           const cookieResponse = await fetch(url, {
             method: "POST",
             headers: { Cookie: "synara_session=cookie-token" },
@@ -939,8 +937,6 @@ describe("binaryUploadEffectRouteLayer", () => {
             },
           );
           expect(response.status).toBe(400);
-          // Upload errors must keep the trusted-origin CORS headers so the web
-          // client can read the rejection instead of a network error.
           expect(response.headers.get("access-control-allow-origin")).toBe(
             "https://synara.example.test",
           );

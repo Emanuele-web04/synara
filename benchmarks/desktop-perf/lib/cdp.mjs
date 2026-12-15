@@ -1,6 +1,3 @@
-// Minimal Chrome DevTools Protocol client over Node's built-in WebSocket and fetch.
-// No dependencies, so the harness measures any checkout without installing into it.
-
 export async function fetchJson(url, timeoutMs = 1_000) {
   const response = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
   if (!response.ok) throw new Error(`${url} -> ${response.status}`);
@@ -64,7 +61,6 @@ export class CdpSession {
     this.#listeners.set(method, listeners);
   }
 
-  /** Evaluates an expression (awaiting promises) and returns its JSON value. */
   async evaluate(expression) {
     const result = await this.send("Runtime.evaluate", {
       expression,
@@ -81,7 +77,6 @@ export class CdpSession {
     return result.result.value;
   }
 
-  /** Calls a function source with JSON arguments inside the page. */
   call(fn, ...args) {
     return this.evaluate(`(${fn.toString()})(...${JSON.stringify(args)})`);
   }
@@ -93,7 +88,6 @@ export class CdpSession {
   }
 }
 
-/** Lists page targets of a running Chromium/Electron debugging endpoint. */
 export async function listTargets(port) {
   return fetchJson(`http://127.0.0.1:${port}/json/list`);
 }

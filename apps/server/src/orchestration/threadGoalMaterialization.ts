@@ -1,11 +1,4 @@
-// FILE: threadGoalMaterialization.ts
-// Purpose: Codex-style large-goal handling. A goal longer than the inline
-//   threshold would blow up every provider turn (the persisted goal is injected
-//   into each prompt), so the full text is materialized to a per-thread file and
-//   the stored goal becomes a short "read this file" reference that stays
-//   resolvable on every subsequent turn.
-// Layer: Orchestration command normalization
-// Depends on: contracts thresholds, private path permission helpers.
+// A long goal would bloat every provider turn, so materialize it to a per-thread file and store a short reference.
 
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
@@ -19,17 +12,10 @@ export function isOversizedThreadGoal(goal: string | undefined): goal is string 
   return typeof goal === "string" && goal.length > THREAD_GOAL_INLINE_MAX_CHARS;
 }
 
-// IDs are case-sensitive arbitrary contract strings, while Windows and common
-// macOS volumes fold filename case. Hash every ID into a bounded lowercase
-// segment, including already-clean IDs, so encoded and literal IDs cannot alias.
+// IDs are case-sensitive but Windows and macOS fold filename case; hash every ID so encoded and literal IDs cannot alias.
 const safePathSegment = (value: string): string => createHash("sha256").update(value).digest("hex");
 
-/**
- * One immutable file per accepted-update candidate. A shared `goal.md` would
- * let a rejected or stale `thread.meta.update` overwrite the file a still-live
- * "read this file" reference points at; keying by commandId keeps each write
- * isolated — the reference is only published when the command commits.
- */
+/** One file per candidate: a shared goal.md could be overwritten by a rejected update that a live reference still points at. */
 export function threadGoalFileName(commandId: string): string {
   return `goal-${safePathSegment(commandId)}.md`;
 }
@@ -44,15 +30,10 @@ function threadGoalDirPath(stateDir: string, threadId: string): string {
 
 const THREAD_GOAL_FILE_REF_PREFIX = "Read this file: ";
 
-/** The persisted goal text once the full objective lives on disk. */
 export function threadGoalFileReference(filePath: string): string {
   return `${THREAD_GOAL_FILE_REF_PREFIX}${filePath}`;
 }
 
-/**
- * Writes the oversized goal to `<stateDir>/thread-goals/<threadId>/goal-<commandId>.md`
- * and returns the path to embed in the stored goal.
- */
 export async function materializeThreadGoalFile(input: {
   readonly stateDir: string;
   readonly threadId: string;
@@ -66,13 +47,7 @@ export async function materializeThreadGoalFile(input: {
   return filePath;
 }
 
-/**
- * Best-effort removal of a thread's materialized goal files. Called after a
- * command commits: when the thread is deleted or its goal moved back inline
- * (cleared, achieved, or set under the threshold), drops the whole directory;
- * when a new oversized goal just landed, keeps `keepFileName` and removes the
- * rest (superseded refs and files orphaned by rejected updates).
- */
+/** Best-effort cleanup after commit: drop the directory when the goal is inline again, else keep one file and remove superseded ones. */
 export async function pruneThreadGoalFiles(input: {
   readonly stateDir: string;
   readonly threadId: string;
@@ -91,24 +66,12 @@ export async function pruneThreadGoalFiles(input: {
   );
 }
 
-/**
- * Deletes one materialized candidate file. A `thread.meta.update` writes the
- * file before its invariants run, so every rejected/failed/interrupted command
- * must drop its candidate — otherwise each refusal leaves up to the payload
- * bound on disk forever. Best-effort; a survivor is swept by the next commit's
- * prune.
- */
+/** A thread.meta.update writes its candidate before invariants run, so every rejected or failed command must delete it. */
 export async function discardMaterializedThreadGoalFile(filePath: string): Promise<void> {
   await fs.rm(filePath, { force: true }).catch(() => undefined);
 }
 
-/**
- * Recognizes the filename of a persisted goal reference owned by this thread,
- * or returns null when the goal is not such a reference.
- * The path must resolve inside this thread's own goal
- * directory — anything else is an ordinary goal string that happens to start
- * with the prefix, not a ref we wrote.
- */
+/** The path must resolve inside this thread's goal directory; anything else is an ordinary goal that merely starts with the prefix. */
 export function threadGoalFileNameFromReference(input: {
   readonly stateDir: string;
   readonly threadId: string;

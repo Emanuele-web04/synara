@@ -78,7 +78,6 @@ describe("the merge question", () => {
 
     await page.getByRole("button", { name: "Yes, merge" }).click();
     expect(api.cardAction).toHaveBeenCalledWith({ threadId, cardId: card.id, optionId: "merge" });
-    // Answered, the card keeps the pick and says why it did not merge.
     await expect.element(page.getByText("Not merged: It conflicts with main.")).toBeVisible();
     await expect.element(page.getByRole("button", { name: "Not now" })).not.toBeInTheDocument();
   });
@@ -142,7 +141,6 @@ describe("the pull request question", () => {
     const group = page.getByRole("group", { name: "Answers" });
     await expect.element(group.getByRole("button", { name: "Not now" })).toBeVisible();
     await expect.element(group.getByRole("button", { name: "Yes now" })).toBeVisible();
-    // Not now is a button beside Yes now, not a lone ×, and no lettered "Yes, open PR" row.
     expect(document.querySelector(".choice__close")).toBeNull();
     expect(document.querySelector(".choice__rows")).toBeNull();
   });
@@ -178,7 +176,6 @@ describe("the pull request question", () => {
       optionId: "ship",
     });
     finish({ cardId: shipCard.id, optionId: "ship", createdMateIds: [] });
-    // Answered, only the pick stays.
     await expect.element(page.getByRole("button", { name: "Not now" })).not.toBeInTheDocument();
     await expect.element(page.getByRole("button", { name: "Yes now" })).toBeDisabled();
   });

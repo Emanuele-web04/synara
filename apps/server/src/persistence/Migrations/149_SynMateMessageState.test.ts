@@ -1,7 +1,3 @@
-/**
- * Verifies that the SynMate message-state migration only adds its two tables: existing SynMate
- * rows survive it, replaying it keeps the rows it guards, and its keys hold.
- */
 import { assert, it } from "@effect/vitest";
 import { Effect } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
@@ -34,7 +30,6 @@ it.effect("adds reaction and read-mark tables without touching existing SynMate 
       INSERT INTO mate_read_marks (project_id, read_at)
       VALUES ('mate-1', '2026-12-01T00:00:00.000Z')
     `;
-    // The same emoji twice on one message is a single reaction.
     const duplicate = yield* sql`
       INSERT INTO mate_message_reactions (thread_id, message_id, emoji, created_at)
       VALUES ('thread-1', 'message-1', '👍', '2026-12-02T00:00:00.000Z')
@@ -42,7 +37,6 @@ it.effect("adds reaction and read-mark tables without touching existing SynMate 
     assert.ok(duplicate);
     assert.deepEqual(yield* sql`SELECT marked_unread FROM mate_read_marks`, [{ marked_unread: 0 }]);
 
-    // Replaying the migration keeps every row.
     const reactions = sql`SELECT * FROM mate_message_reactions`;
     const marks = sql`SELECT * FROM mate_read_marks`;
     const savedReactions = yield* reactions;

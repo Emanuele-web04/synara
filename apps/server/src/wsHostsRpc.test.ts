@@ -1,7 +1,3 @@
-// The hosts RPC owner boundary: every hosts method is owner-only because the
-// directory, devices, grants, and local enrollment all expose account state.
-// These tests iterate the handler map so a newly added hosts RPC is guarded by
-// construction, matching the account RPC boundary.
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";

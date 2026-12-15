@@ -166,7 +166,6 @@ describe("suppressCoordinatorCheckinMessages", () => {
     expect(
       suppressCoordinatorCheckinMessages(streaming("Sure")).messages.map((message) => message.id),
     ).toEqual(["a1"]);
-    // Settled, only the sentinel itself is silent.
     const settled = [
       user("u1", "automation", "turn-check-1"),
       assistant("a1", "SIL", "turn-check-1"),

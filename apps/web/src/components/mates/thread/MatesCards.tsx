@@ -1,18 +1,3 @@
-// FILE: MatesCards.tsx
-// Purpose: SynMate's cards in a mate's thread: choice cards (suggestions, proposals, git init,
-//          "Open a pull request for <branch> in <project>?" with Not now / Yes now buttons,
-//          "Merge PR #N into <base>?" with what its Yes did) answered through mates.cardAction
-//          (a confirmed mate proposal settles into the mate it created: its face, "<name>
-//          created", Created, Open); a hand-off as a quiet line in both mates' threads,
-//          "→ Asked <mate>" and "Message from <mate>" (the brief under it as a bubble), that opens
-//          the message sent as a card (HandoffLine; a hand-off's Start / Not now sits under it);
-//          and the quiet "From <mate>" line in a chat a mate wrote to. A hand-off's report draws
-//          nothing: the asking mate's recap answers, and the asked mate's reply stays in its chat. The same cards render in Synara's transcript
-//          when a mate thread opens there (MatesNoticeRow). A choice card's letters answer it
-//          while it has focus.
-// Layer: SynMate thread UI
-// Exports: MatesCard, MessageFromRow, delegationStartCard, isLineCard, createdDrafts
-
 import {
   MateCard,
   type MateCardOutcome,
@@ -43,8 +28,6 @@ const decodeCard = Schema.decodeUnknownOption(MateCard);
 const decodeDelegationNotice = Schema.decodeUnknownOption(MateDelegationNotice);
 const decodeControlNotice = Schema.decodeUnknownOption(MateControlNotice);
 
-// ── Choice cards ─────────────────────────────────────────────────────
-
 function MateChoiceCard({
   card,
   threadId,
@@ -60,7 +43,6 @@ function MateChoiceCard({
   const text = choiceCardText(card, t);
   const created = chosen ? createdDrafts(card, chosen.optionId) : [];
   if (created.length > 0) {
-    // Confirmed, the proposal becomes what it made: one settled card per new mate.
     return (
       <div className="mate-created-list">
         {created.map((draft) => (
@@ -70,8 +52,6 @@ function MateChoiceCard({
     );
   }
   const open = chosen === null && threadId !== null;
-  // A consent question (open a pull request) offers Not now as a button beside Yes now, Not now
-  // first and the primary last, as a hand-off's Start; other cards keep their dismiss as the ×.
   const consent = isConsentCard(card);
   const close = consent ? undefined : card.options.find((option) => option.tone === "dismiss");
   const choices = consent
@@ -82,7 +62,6 @@ function MateChoiceCard({
   const rows: ChoiceRow[] = (open ? choices : card.options)
     .filter((option) => open || option.id === chosen?.optionId)
     .map((option) => {
-      // Answered, the pick keeps the letter it had (a dismiss had none: a check).
       const place = choices.indexOf(option);
       return {
         id: option.id,
@@ -94,7 +73,6 @@ function MateChoiceCard({
       };
     });
   const pick = (row: ChoiceRow) => answer(row.id, row.label);
-  // Two answers and no ×: two small buttons under the question (HoloBot's pair).
   const pair = open && !close && choices.length === 2;
   const onKeyDown = letterKeysFor(rows, open && pending === null, pick);
   return (
@@ -122,7 +100,6 @@ function MateChoiceCard({
       {pair ? (
         <Pair buttons={rows} disabled={pending !== null} onPick={pick} />
       ) : rows.length > 0 ? (
-        // Answered, only the pick stays, its letter filled dark on the dimmed card.
         <ChoiceRows rows={rows} open={open} disabled={pending !== null} onPick={pick} />
       ) : null}
       {chosen?.outcome ? (
@@ -134,14 +111,10 @@ function MateChoiceCard({
 
 type Translate = ReturnType<typeof useTranslation>["t"];
 
-/** A card that asks the user's consent to publish (push a finished task's branch and open its
- * pull request): its two answers are buttons, Not now and Yes now. */
 function isConsentCard(card: MateCard): boolean {
   return card.kind === "ship-pr" && card.task !== undefined;
 }
 
-/** A card's question and answers in the user's language where Synara knows them (a pull request
- * or merge question); else the text the server wrote. */
 function choiceCardText(card: MateCard, t: Translate) {
   const task = card.kind === "ship-pr" ? card.task : undefined;
   if (task) {
@@ -166,7 +139,6 @@ function choiceCardText(card: MateCard, t: Translate) {
   };
 }
 
-/** What a merge question's Yes did: merged, queued, or why it did not merge. */
 function outcomeText(card: MateCard, outcome: MateCardOutcome, t: Translate) {
   switch (outcome.kind) {
     case "merged":
@@ -180,10 +152,6 @@ function outcomeText(card: MateCard, outcome: MateCardOutcome, t: Translate) {
   }
 }
 
-/**
- * The drafts a proposal's answer created: `create:<n>` one, `create:all` every one; none for any
- * other answer (or a card without drafts).
- */
 export function createdDrafts(card: MateCard, optionId: string): readonly MateDraft[] {
   if (card.kind !== "mate-proposal" && card.kind !== "mate-suggestions") return [];
   const drafts = card.drafts ?? [];
@@ -193,12 +161,9 @@ export function createdDrafts(card: MateCard, optionId: string): readonly MateDr
   return draft ? [draft] : [];
 }
 
-/** A confirmed proposal, settled: the new mate's face, "<name> created" and its role, a green
- * Created, then "Added to your mates · just now" and Open (its chat). Nothing left to answer. */
 function MateCreatedCard({ draft }: { readonly draft: MateDraft }) {
   const { t } = useTranslation();
   const openMate = useOpenMate();
-  // The mate the answer made (the newest of that name); the draft's look until it arrives.
   const mate = useMatesStore(
     (store) => store.data.mates.findLast((candidate) => candidate.name === draft.name) ?? null,
   );
@@ -235,16 +200,8 @@ function MateCreatedCard({ draft }: { readonly draft: MateDraft }) {
   );
 }
 
-/** The new mate's face on its settled card. */
 const CREATED_FACE = 28;
 
-// ── Delegations ──────────────────────────────────────────────────────
-
-/**
- * In the target's thread (and in Synara's transcript): the hand-off another mate sent, as its
- * "Message from" line. `start` is the delegation's start card when the thread shows it here
- * instead.
- */
 export function MessageFromRow({
   delegationId,
   brief,
@@ -270,9 +227,6 @@ export function MessageFromRow({
   );
 }
 
-/** A delegation's start card on its own (no hand-off message yet): the hand-off's line with
- * Start / Not now, its brief from the live delegation (the card's own text once the delegation
- * is gone). */
 function StartLine({
   card,
   delegationId,
@@ -300,7 +254,6 @@ function StartLine({
   );
 }
 
-/** A `mates.card` that is a delegation's Start / Not now, with the delegation it belongs to. */
 export function delegationStartCard(notice: WorkLogMatesNotice): MateCard | null {
   if (notice.kind !== "mates.card") return null;
   const decoded = decodeCard(notice.payload);
@@ -309,9 +262,6 @@ export function delegationStartCard(notice: WorkLogMatesNotice): MateCard | null
   return card.kind === "delegation-start" && card.delegationId ? card : null;
 }
 
-// ── Control lines ────────────────────────────────────────────────────
-
-/** "From <mate>" or "Stopped by <mate>" in a chat a mate wrote to or stopped. */
 export function ControlLine({ notice }: { readonly notice: MateControlNotice }) {
   const { t } = useTranslation();
   const mate = useMatesStore((store) => mateById(store.data, notice.mateId));
@@ -327,7 +277,6 @@ export function ControlLine({ notice }: { readonly notice: MateControlNotice }) 
   );
 }
 
-/** One SynMate card for a `mates.*` work-log entry (activity id in `entryId`). */
 export function MatesCard({
   entryId,
   notice,
@@ -339,7 +288,6 @@ export function MatesCard({
 }) {
   switch (notice.kind) {
     case "mates.delegation": {
-      // The target chat shows the delegation as its "Message from" row instead.
       if (entryId.endsWith(":to")) return null;
       const decoded = decodeDelegationNotice(notice.payload);
       return Option.isSome(decoded) ? (
@@ -358,8 +306,6 @@ export function MatesCard({
       const decoded = decodeCard(notice.payload);
       if (Option.isNone(decoded)) return null;
       const card = decoded.value;
-      // A hand-off waiting for its Start reaches the receiving mate as this card alone: it is
-      // drawn as that hand-off's line, with Start / Not now under it.
       if (card.kind === "delegation-start" && card.delegationId) {
         return (
           <StartLine
@@ -381,8 +327,6 @@ export function MatesCard({
   }
 }
 
-/** Card kinds that are not a card in the mate's column but lay out their own rows: control
- * lines and hand-offs (a delegation, or its Start card on its own). */
 export function isLineCard(notice: WorkLogMatesNotice): boolean {
   return (
     notice.kind === "mates.control" ||

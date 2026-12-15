@@ -1,9 +1,3 @@
-// FILE: _chat.mates.tsx
-// Purpose: The Mates page (Beta): HoloBot's sidebar in the rail panel, the selected mate's
-//          thread in the main column. `?mate=<id>` picks the mate (SynMate without it); `?task=` opens
-//          a task's own thread in the right pane.
-// Layer: Route
-
 import { createFileRoute, redirect } from "@tanstack/react-router";
 
 import { MATES_ON } from "~/betaFeatures";

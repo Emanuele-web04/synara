@@ -24,7 +24,6 @@ vi.mock("~/lib/hosts/workspaceFrame", async (importOriginal) => ({
   ...(await importOriginal<typeof import("~/lib/hosts/workspaceFrame")>()),
   readWorkspaceFrame: vi.fn(),
 }));
-// A real VP8 WebM recorded in the test browser, so loadedmetadata is genuine.
 async function recordWebm(): Promise<Uint8Array> {
   const canvas = document.createElement("canvas");
   canvas.width = 320;
@@ -89,7 +88,6 @@ const worker = setupWorker(
     requests.push(url);
     const path = url.searchParams.get("path") ?? "";
     if (path.endsWith("broken-codec.mov")) {
-      // A container the browser cannot decode (e.g. ProRes): bytes arrive, playback fails.
       return videoResponse(request, new Uint8Array(256).fill(7), "video/quicktime");
     }
     const grant = url.searchParams.get("grant");
@@ -120,7 +118,6 @@ beforeEach(() => {
   nextGrant = 0;
   requests.length = 0;
   savedUrls.length = 0;
-  // Intercept only the final programmatic save, after real resource routing.
   vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(
     function (this: HTMLAnchorElement) {
       savedUrls.push(this.href);
@@ -256,8 +253,6 @@ it("keeps playback on a renewed grant and adopts it only after the current URL f
     await screen.rerender(preview("second"));
     expect(videoElement()!.src).toBe(firstSrc);
 
-    // The first grant expires; the next range request fails and the player
-    // reconnects through the renewed grant instead of showing an error.
     grants.delete("first");
     videoElement()!.dispatchEvent(new Event("error"));
     await vi.waitFor(() =>
@@ -289,7 +284,6 @@ it("recovers a projectless file preview after the server invalidates its video g
     await vi.waitFor(() => expect(videoElement()?.readyState).toBeGreaterThanOrEqual(1));
     expect(videoElement()).toBe(video);
 
-    // A failed renewal must leave a real Retry action even without a project.
     const renewedGrant = new URL(video.src).searchParams.get("grant")!;
     grants.delete(renewedGrant);
     createLocalFilePreviewGrant.mockRejectedValueOnce(new Error("Preview host is reconnecting."));

@@ -289,7 +289,6 @@ describe("remote Synara agent tools", () => {
         threads: [{ threadId: "remote-thread", title: "Say hi", environmentId: "mini" }],
       },
     });
-    // A replayed result reuses the ids; a same-id local operation cannot collide.
     await run({ environmentId: "mini", requestId: "hi" });
     expect(dispatched[1]?.commandId).toBe(recap.commandId);
     await Effect.runPromise(

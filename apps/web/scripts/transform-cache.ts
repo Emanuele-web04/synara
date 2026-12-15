@@ -1,9 +1,3 @@
-// FILE: transform-cache.ts
-// Purpose: Persist one Vite plugin's transform results between CI runs.
-// Layer: Web build config. Erasable TypeScript only: the CI pre-warm
-//        (prewarm-transform-cache.ts) loads it directly with Node and Bun.
-// Depends on: Node crypto and filesystem.
-
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -30,7 +24,6 @@ export function isCachedTransform(value: unknown): value is CachedTransform {
   );
 }
 
-/** Everything one entry is keyed by: the plugin's salt and what Vite passes to the hook. */
 export interface TransformCacheKeyInput {
   readonly salt: string;
   readonly environment: string;
@@ -66,21 +59,17 @@ async function readEntry(entryPath: string): Promise<CachedTransform | undefined
   }
 }
 
-/** The exact bytes of an entry. Every writer, the pre-warm included, uses this. */
 export function serializeTransformCacheEntry(result: CachedTransform): string {
   return JSON.stringify({ code: result.code, map: result.map ?? null });
 }
 
 let writeSequence = 0;
 
-/** Publishes an entry atomically; false when the disk write failed. */
 export async function writeTransformCacheEntry(
   entryPath: string,
   result: CachedTransform,
 ): Promise<boolean> {
-  // Rename is atomic within a directory, so a concurrent reader sees either no
-  // entry or the complete one. The staging name is unique per write, so two
-  // transforms of one module cannot share a partial file.
+  // Rename is atomic, so readers see no entry or a complete one; the per-write staging name keeps concurrent writes apart.
   writeSequence += 1;
   const temporaryPath = `${entryPath}.${process.pid}.${writeSequence}.tmp`;
   try {
@@ -94,16 +83,11 @@ export async function writeTransformCacheEntry(
   }
 }
 
-// A claim directory holds an `owner` file naming the process that compiles the
-// entry. Large modules can take minutes to compile on a loaded runner, so a
-// waiter keeps waiting while that process lives. The cap only bounds a claim
-// whose owner cannot be checked.
+// Compiles can take minutes on a loaded runner, so a waiter waits while the owner lives; the cap bounds unverifiable owners.
 const CLAIM_OWNER_FILE = "owner";
 const CLAIM_POLL_MS = 40;
 const OWNERLESS_CLAIM_GRACE_MS = 2_000;
 const CLAIM_WAIT_CAP_MS = 5 * 60_000;
-// Only compiles and waits this long are reported (ChatView.tsx, Sidebar.tsx),
-// so a hosted log shows whether a lane compiled them or reused an entry.
 const REPORTED_COMPILE_MS = 5_000;
 const REPORTED_WAIT_MS = 1_000;
 
@@ -132,7 +116,6 @@ async function claimOwnerIsAlive(claimPath: string): Promise<boolean | undefined
     if (typeof pid !== "number" || host !== os.hostname()) return false;
     return processIsAlive(pid);
   } catch {
-    // Not written yet, or the claim was just released.
     return undefined;
   }
 }
@@ -147,8 +130,7 @@ async function waitForClaim(claimPath: string): Promise<ClaimWait> {
     );
     if (!exists) return "released";
     if (alive === false) return "abandoned";
-    // The owner writes its file right after creating the claim. A claim that
-    // stays without one lost its process in between.
+    // The owner writes its file right after creating the claim; a claim without one lost its process in between.
     if (alive === undefined && performance.now() - start > OWNERLESS_CLAIM_GRACE_MS) {
       return "abandoned";
     }
@@ -157,11 +139,6 @@ async function waitForClaim(claimPath: string): Promise<ClaimWait> {
   return "expired";
 }
 
-/**
- * Takes the claim on one entry without waiting: "busy" while another live or
- * unchecked process holds it, "unavailable" when the directory cannot be used.
- * The claim names this process, so a waiter takes it over once we exit.
- */
 export async function tryClaimTransformCacheEntry(
   entryPath: string,
 ): Promise<TransformCacheClaim | "busy" | "unavailable"> {
@@ -199,9 +176,6 @@ function report(message: string): void {
 
 const seconds = (milliseconds: number) => (milliseconds / 1000).toFixed(1);
 
-// Paired browser processes and the CI pre-warm coordinate. A failed writer or
-// unavailable directory falls back to an independent transform, and a claim
-// whose owner is gone is taken over.
 async function compileWithClaim(entryPath: string, label: string, compile: () => Promise<unknown>) {
   const claimPath = `${entryPath}.lock`;
   for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -219,16 +193,12 @@ async function compileWithClaim(entryPath: string, label: string, compile: () =>
       }
       if (shared) return shared;
       if (wait === "expired") return compile();
-      // The owner exited, or released without publishing (the pre-warm does
-      // that for a module it cannot reproduce exactly). Claim again, so only
-      // one of the waiting processes compiles it and the other waits.
       if (wait === "abandoned") {
         await fs.promises.rm(claimPath, { recursive: true, force: true }).catch(() => undefined);
       }
       continue;
     }
     try {
-      // The other process may have published an entry before we took the claim.
       return (await readEntry(entryPath)) ?? (await compile());
     } finally {
       await claim.release();
@@ -242,15 +212,6 @@ function environmentName(context: unknown): string {
   return typeof name === "string" ? name : "";
 }
 
-/**
- * Wraps `plugin.transform` so an unchanged module reuses its previous output.
- *
- * The transform must be a pure function of its inputs. An entry is keyed by
- * `salt` (everything that changes the output without changing the module:
- * lockfile, plugin options), the Vite environment, the module type, the module
- * id and the exact input code. A changed module never matches an older entry,
- * and an unreadable or malformed entry is recomputed, never trusted.
- */
 export function withTransformCache<T extends { readonly name: string; transform?: unknown }>(
   plugin: T,
   options: {
@@ -283,16 +244,13 @@ export function withTransformCache<T extends { readonly name: string; transform?
       const result = await handler.call(this, code, id, hookOptions);
       const elapsed = performance.now() - started;
       if (elapsed >= REPORTED_COMPILE_MS) report(`${label}: compiled in ${seconds(elapsed)} s`);
-      // Only complete code results are stored; "no change" stays a cheap rerun.
-      // The caller can use the compiled module even if disk caching fails.
       if (isCachedTransform(result)) await writeTransformCacheEntry(entryPath, result);
       return result;
     };
     return options.coordinateWrites ? compileWithClaim(entryPath, label, compile) : compile();
   };
 
-  // The plugin mutates `transform.filter` on this same object after the config
-  // resolves, so replace the handler in place instead of copying the hook.
+  // The plugin mutates `transform.filter` on this object after config resolves, so replace the handler in place.
   hook.handler = cachedHandler;
   return plugin;
 }

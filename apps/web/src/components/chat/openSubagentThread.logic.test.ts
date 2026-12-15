@@ -9,7 +9,6 @@ const parent = ThreadId.makeUnsafe("parent");
 const childA = ThreadId.makeUnsafe("child-a");
 const childB = ThreadId.makeUnsafe("child-b");
 const other = ThreadId.makeUnsafe("other");
-// Launched by child-a: a nested subagent of the same parent.
 const grandchild = ThreadId.makeUnsafe("grandchild");
 
 const threads: Record<string, SubagentOpenThreadInfo> = {
@@ -176,7 +175,6 @@ describe("resolveSubagentOpenPlan", () => {
   });
 
   it("keeps a subagent on screen when it opens a subagent it launched", () => {
-    // Opened full-width, the launcher goes on the left, not its own parent.
     expect(
       resolveSubagentOpenPlan({
         targetThreadId: grandchild,
@@ -185,7 +183,6 @@ describe("resolveSubagentOpenPlan", () => {
         readThread,
       }),
     ).toMatchObject({ kind: "create-split", sourceThreadId: childA, threadId: grandchild });
-    // In the subagent slot, the launcher keeps its pane and shows its child under it.
     expect(
       resolveSubagentOpenPlan({
         targetThreadId: grandchild,
@@ -200,7 +197,6 @@ describe("resolveSubagentOpenPlan", () => {
       direction: "vertical",
       threadId: grandchild,
     });
-    // Beside another subagent pane, that pane takes the child instead.
     expect(
       resolveSubagentOpenPlan({
         targetThreadId: grandchild,

@@ -37,13 +37,11 @@ it("bounds cold config reads and retires a timed-out scan before retrying", asyn
   vi.stubEnv("PATH", "");
   try {
     const discover = Effect.runSync(Scope.provide(makeEditorDiscovery, scope));
-    // Advance the main-thread deadline before the real worker can deliver a reply.
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const readFailure = Effect.flip(discover);
     const first = Effect.runPromise(readFailure);
     const concurrent = Effect.runPromise(readFailure);
     vi.advanceTimersByTime(15_000);
-    // The worker's exit event has not run yet. A retry must fail immediately.
     expect(Effect.runSync(readFailure).message).toContain("timed out");
     vi.useRealTimers();
     for (const error of await Promise.all([first, concurrent])) {

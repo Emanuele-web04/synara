@@ -5,9 +5,7 @@ import { createJSONStorage, persist } from "zustand/middleware";
 
 type CompactionCommand = Extract<ClientOrchestrationCommand, { type: "thread.turn.start" }>;
 
-// Keep the original command until its acceptance is observed. Reusing its
-// receipt makes a manual retry safe even after a lost RPC and route remount.
-// Session storage also preserves that identity across a page reload.
+// Keep the original command until acceptance is observed so a manual retry reuses its receipt, safe after a lost RPC, remount or reload.
 export const useClaudeCompactionRequests = create<{
   requests: Partial<Record<ThreadId, CompactionCommand>>;
   remember: (command: CompactionCommand) => void;

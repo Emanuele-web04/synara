@@ -1,13 +1,3 @@
-// FILE: mateEditor.logic.ts
-// Purpose: Pure rules of the mate editor: the form a mate, a template or a blank mate starts from,
-//          validation, the `mates.create` input, the minimal `mates.update` input, the crew, the
-//          rebase after a conflict, and error classification.
-// Layer: Web domain logic (no React, no I/O)
-// Exports: MateEditorForm, MATE_EDITOR_CREW_TEMPLATE, mateEditorFormFromMate, blankMateEditorForm,
-//          applyMateTemplate, findMateTemplate, availableMateTemplates, missingCrewTemplates,
-//          mateScopeFromForm, mateEditorIssue, mateCreateInput, crewCreateInputs, mateUpdateInput,
-//          rebaseMateEditorForm, isMateConflictError
-
 import type {
   AutomationDefinition,
   Mate,
@@ -26,7 +16,6 @@ import { MATE_CREW, MATE_TEMPLATES, mascotForIndex, type MateTemplate } from "@s
 
 import { modelSelectionsEqual } from "~/components/chat/group/groupSettingsDialog.logic";
 
-/** `openCreate({ template: "crew" })` opens the editor on the three-mate crew. */
 export const MATE_EDITOR_CREW_TEMPLATE = "crew";
 
 export type MateScopeMode = "all" | "chosen";
@@ -37,12 +26,9 @@ export interface MateEditorForm {
   readonly mascot: MateMascot;
   readonly instructions: string;
   readonly scopeMode: MateScopeMode;
-  /** Kept while "All projects" is on so switching back restores the choice. */
   readonly projectIds: readonly ProjectId[];
-  /** Raw path rows as typed; blank rows are dropped on save. */
   readonly paths: readonly string[];
   readonly modelSelection: ModelSelection;
-  /** `null`: tasks start on the chat's engine. */
   readonly taskModelSelection: ModelSelection | null;
   readonly autonomy: MateAutonomy;
   readonly pinnedSkills: readonly MatePinnedSkill[];
@@ -66,7 +52,6 @@ export function mateEditorFormFromMate(mate: Mate): MateEditorForm {
   };
 }
 
-/** A new mate: no name, every project, the next mascot of the palette, the default engine. */
 export function blankMateEditorForm(input: {
   readonly modelSelection: ModelSelection;
   readonly mascotIndex: number;
@@ -87,7 +72,6 @@ export function blankMateEditorForm(input: {
   };
 }
 
-/** A template fills the mate's identity; scope, engine and behavior stay as chosen. */
 export function applyMateTemplate(form: MateEditorForm, template: MateTemplate): MateEditorForm {
   return {
     ...form,
@@ -106,7 +90,6 @@ export function findMateTemplate(name: string | null | undefined): MateTemplate 
   return MATE_TEMPLATES.find((template) => sameName(template.name, name)) ?? null;
 }
 
-/** Templates whose name no mate uses yet. */
 export function availableMateTemplates(
   mates: readonly Pick<Mate, "name">[],
 ): readonly MateTemplate[] {
@@ -115,7 +98,6 @@ export function availableMateTemplates(
   );
 }
 
-/** The crew members that do not exist yet, in crew order. */
 export function missingCrewTemplates(
   mates: readonly Pick<Mate, "name">[],
 ): readonly MateTemplate[] {
@@ -123,7 +105,6 @@ export function missingCrewTemplates(
   return MATE_CREW.flatMap((name) => available.filter((template) => template.name === name));
 }
 
-/** Trimmed, non-empty, unique path globs, at most the contract's limit. */
 function normalizedPaths(paths: readonly string[]): string[] {
   const seen = new Set<string>();
   for (const path of paths) {
@@ -142,7 +123,6 @@ export function mateScopeFromForm(form: MateEditorForm): MateScope {
 
 export type MateEditorIssue = "name-required" | "projects-required";
 
-/** What blocks saving, or null. Lengths are capped by the fields themselves. */
 export function mateEditorIssue(form: MateEditorForm): MateEditorIssue | null {
   if (!form.name.trim()) return "name-required";
   if (form.scopeMode === "chosen" && form.projectIds.length === 0) return "projects-required";
@@ -166,10 +146,6 @@ export function mateCreateInput(form: MateEditorForm, requestId: string): MatesC
   };
 }
 
-/**
- * One create input per missing crew member, each from its template on `modelSelection`, every
- * project. Each request id derives from `requestId` so a retry of the same submit dedupes.
- */
 export function crewCreateInputs(input: {
   readonly mates: readonly Pick<Mate, "name">[];
   readonly modelSelection: ModelSelection;
@@ -191,10 +167,6 @@ const sameJson = (left: unknown, right: unknown) => JSON.stringify(left) === JSO
 const sameOptionalSelection = (left: ModelSelection | null, right: ModelSelection | null) =>
   left === null || right === null ? left === right : modelSelectionsEqual(left, right);
 
-/**
- * The fields of `form` that differ from `mate`, with `expectedRevision`, or null when nothing
- * changed. SynMate (kind "main") keeps its name, role, scope and shape: only its color changes.
- */
 export function mateUpdateInput(mate: Mate, form: MateEditorForm): MatesUpdateInput | null {
   const main = mate.kind === "main";
   const base = mateEditorFormFromMate(mate);
@@ -228,11 +200,6 @@ export function mateUpdateInput(mate: Mate, form: MateEditorForm): MatesUpdateIn
   return { id: mate.id, expectedRevision: mate.revision, ...change };
 }
 
-/**
- * "Reload and retry": a three-way merge onto the mate as it is now. A field the user did not
- * touch (still equal to the form the editor opened with) takes the latest value; an edited
- * field keeps the user's value.
- */
 export function rebaseMateEditorForm(
   form: MateEditorForm,
   openedWith: MateEditorForm,
@@ -256,13 +223,10 @@ export function rebaseMateEditorForm(
   };
 }
 
-/** The server refuses a stale `expectedRevision` with "The mate changed. Reload and retry." */
 export function isMateConflictError(message: string): boolean {
   return /mate changed|reload and retry|revision|conflict/i.test(message);
 }
 
-/** Automations that write into this mate's chat, newest first. The hub's own project-event
- * automation (how reports reach the mate) is wiring, not a watch, so it stays out. */
 export function mateWatches(
   definitions: ReadonlyArray<AutomationDefinition>,
   threadId: ThreadId,

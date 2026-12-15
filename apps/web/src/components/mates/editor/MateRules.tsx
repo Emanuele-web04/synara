@@ -1,11 +1,3 @@
-// FILE: MateRules.tsx
-// Purpose: The Rules section of a mate's sheet (HoloBot's RulesSection). A rule is one exact
-//          command the mate runs without asking, made by "Always allow for <mate>" on a command
-//          approval in its chat or its tasks. The sheet lists them (the command in monospace)
-//          and removes one: that command asks again. Hidden on hosts that predate rules.
-// Layer: SynMate editor UI
-// Exports: MateRules
-
 import type { Mate } from "@synara/contracts";
 import { useState } from "react";
 

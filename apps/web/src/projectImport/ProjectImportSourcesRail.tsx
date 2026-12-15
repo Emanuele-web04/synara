@@ -1,10 +1,3 @@
-// FILE: ProjectImportSourcesRail.tsx
-// Purpose: One row per account (provider instance) with the history store it was read
-//          from and its conversation count. The checkboxes filter the project list and
-//          the import; a disabled account offers to be enabled instead. A store whose
-//          copies may continue with another account offers that choice.
-// Layer: Web UI (project import)
-
 import {
   PROJECT_IMPORT_SOURCE_SESSION_LIMIT,
   type ProjectImportSourceSummary,
@@ -29,7 +22,6 @@ export function ProjectImportSourcesRail(props: {
   readonly sources: readonly ProjectImportSourceSummary[];
   readonly checked: ReadonlySet<string>;
   readonly onCheckedChange: (providerInstanceId: string, checked: boolean) => void;
-  /** Applies to every conversation imported from that store in this run. */
   readonly destinations: ProjectImportDestinations;
   readonly onDestinationChange: (
     sourceInstanceId: ProviderInstanceId,
