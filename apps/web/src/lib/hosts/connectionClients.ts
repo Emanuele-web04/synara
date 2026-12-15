@@ -163,7 +163,9 @@ export async function bootstrapExecutionContext(): Promise<void> {
     const url = new URL(rawSocketUrl(null));
     url.pathname = `${connection.wsPath}/ws`;
     execution = new WsTransport(url.toString(), {
-      onGenerationChanged: () => generationChanged?.(),
+      onGenerationChanged: () => {
+        if (execution && clients?.execution === execution) generationChanged?.();
+      },
     });
     clients = { controller: current.controller, execution };
     // The descriptor comes through the authenticated real-host stream, not the directory.

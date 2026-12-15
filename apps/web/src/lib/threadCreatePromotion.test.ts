@@ -14,7 +14,7 @@ import {
 } from "../routes/-chatIndexRoute.logic";
 import { useStore } from "../store";
 import { applyShellEvent } from "../storeProjection";
-import { hasThreadCreateReceiptAfter, resetThreadCreateReceipts } from "../threadCreateReceipts";
+import { hasThreadCreateReceiptAfter, resetThreadExecutionState } from "../threadExecutionState";
 import { getThreadFromState } from "../threadDerivation";
 import { makeReadModelThread, makeShellSnapshot } from "../storeTestFixtures";
 import { deferred } from "./pullRequestReactQuery.testUtils";
@@ -24,7 +24,7 @@ const initialStoreState = useStore.getState();
 const initialComposerDraftState = useComposerDraftStore.getState();
 
 afterEach(() => {
-  resetThreadCreateReceipts();
+  resetThreadExecutionState();
   useStore.setState(initialStoreState, true);
   useComposerDraftStore.setState(initialComposerDraftState, true);
 });
@@ -303,7 +303,7 @@ describe("threadCreatePromotion", () => {
     const command = makeThreadCreateCommand("create-receipt-old-server");
     useComposerDraftStore.getState().setProjectDraftThreadId(command.projectId, command.threadId);
     const create = promoteThreadCreate(command, makeApi({ dispatchCommand: vi.fn(() => promise) }));
-    resetThreadCreateReceipts();
+    resetThreadExecutionState();
     resolve({ sequence: 4 });
     await expect(create).rejects.toThrow();
     expect(
@@ -320,7 +320,7 @@ describe("threadCreatePromotion", () => {
       command,
       makeApi({ dispatchCommand: vi.fn(() => oldAck.promise) }),
     );
-    resetThreadCreateReceipts();
+    resetThreadExecutionState();
     const dispatchCommand = vi.fn(() => nextAck.promise);
     const next = promoteThreadCreate(command, makeApi({ dispatchCommand }));
     oldAck.resolve({ sequence: 98 });
@@ -343,7 +343,7 @@ describe("threadCreatePromotion", () => {
     const api = makeApi({
       dispatchCommand: vi.fn().mockRejectedValue(error),
       getShellSnapshot: vi.fn(async () => {
-        resetThreadCreateReceipts();
+        resetThreadExecutionState();
         return snapshot;
       }),
     });

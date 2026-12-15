@@ -3,7 +3,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useComposerDraftStore } from "../composerDraftStore";
-import { resetThreadCreateReceipts } from "../threadCreateReceipts";
+import { resetThreadExecutionState } from "../threadExecutionState";
 import { deferred } from "../lib/pullRequestReactQuery.testUtils";
 import { promoteThreadCreate } from "../lib/threadCreatePromotion";
 import { useStore } from "../store";
@@ -113,7 +113,7 @@ describe("useTemporaryThreadLifecycle", () => {
     useStore.setState(useStore.getInitialState(), true);
     useComposerDraftStore.setState(useComposerDraftStore.getInitialState(), true);
     useTemporaryThreadStore.setState(useTemporaryThreadStore.getInitialState(), true);
-    resetThreadCreateReceipts();
+    resetThreadExecutionState();
     reactHookHarness.unmount();
     vi.useRealTimers();
     vi.resetAllMocks();
@@ -235,7 +235,7 @@ describe("useTemporaryThreadLifecycle", () => {
     const finishClose = gateTerminalClose();
     renderThread(threadId);
     renderThread(nextThreadId);
-    resetThreadCreateReceipts();
+    resetThreadExecutionState();
     api.terminal.close.mockResolvedValue(undefined);
     renderThread(threadId);
     renderThread(nextThreadId);
@@ -290,7 +290,7 @@ describe("useTemporaryThreadLifecycle", () => {
     const finishClose = gateTerminalClose();
     renderThread(threadId);
     renderThread(nextThreadId);
-    resetThreadCreateReceipts();
+    resetThreadExecutionState();
     await finishClose();
     expect(api.orchestration.dispatchCommand).not.toHaveBeenCalled();
     expect(getThreadFromState(useStore.getState(), threadId)).toBeDefined();

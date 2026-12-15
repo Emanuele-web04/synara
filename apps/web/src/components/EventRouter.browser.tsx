@@ -39,6 +39,8 @@ const threadSnapshotFailureListeners = vi.hoisted(
     >(),
 );
 
+const executionChangedListeners = vi.hoisted(() => new Set<() => void>());
+
 const shellStreamFailureListeners = vi.hoisted(
   () => new Set<(failure: { readonly code: string | null; readonly error: Error }) => void>(),
 );
@@ -47,6 +49,10 @@ vi.mock("../wsNativeApi", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../wsNativeApi")>();
   return {
     ...actual,
+    onExecutionGenerationChanged: (listener: () => void) => {
+      executionChangedListeners.add(listener);
+      return () => executionChangedListeners.delete(listener);
+    },
     onShellStreamFailure: (
       listener: (failure: { readonly code: string | null; readonly error: Error }) => void,
     ) => {
@@ -671,6 +677,7 @@ describe("EventRouter scoped orchestration sync", () => {
     await resetWsNativeApiForTest();
     threadSnapshotFailureListeners.clear();
     shellStreamFailureListeners.clear();
+    executionChangedListeners.clear();
     fixture = buildFixture();
     document.body.innerHTML = "";
     shellStreamRequestId = null;
@@ -691,6 +698,7 @@ describe("EventRouter scoped orchestration sync", () => {
     });
     useStore.setState({
       shellSnapshotSequence: 0,
+      shellEventSequence: 0,
       projects: [],
       threadIds: [],
       threadShellById: {},
@@ -1042,6 +1050,32 @@ describe("EventRouter scoped orchestration sync", () => {
       }
     },
   );
+
+  it("accepts a lower shell sequence only after the execution server changes", async () => {
+    const mounted = await mountApp();
+    try {
+      const shell = createShellSnapshotFromReadModel(fixture.snapshot);
+      const current = { ...shell.threads[0]!, title: "Current server" };
+      sendShellEventPush({ kind: "snapshot", snapshot: { ...shell, snapshotSequence: 40 } });
+      sendShellEventPush({ kind: "thread-upserted", sequence: 42, thread: current });
+      const title = () => useStore.getState().threadShellById?.[THREAD_ID]?.title;
+      await vi.waitFor(() => expect(title()).toBe(current.title));
+      const replacement = {
+        ...shell,
+        snapshotSequence: 2,
+        threads: [{ ...current, title: "Restored server" }],
+      };
+      useStore.getState().syncServerShellSnapshot(replacement);
+      expect(title()).toBe(current.title);
+      for (const listener of executionChangedListeners) listener();
+      expect(title()).toBe(current.title);
+      sendShellEventPush({ kind: "snapshot", snapshot: replacement });
+      await vi.waitFor(() => expect(title()).toBe("Restored server"));
+    } finally {
+      await mounted.cleanup();
+    }
+    expect(executionChangedListeners.size).toBe(0);
+  });
 
   it("retains terminal runtimes when a buffered unarchive is newer than the reconnect snapshot", async () => {
     const mounted = await mountApp();

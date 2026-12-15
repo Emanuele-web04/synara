@@ -15,7 +15,7 @@ import { useSplitViewStore } from "../splitViewStore";
 import { useStore } from "../store";
 import { useTemporaryThreadStore } from "../temporaryThreadStore";
 import { useTerminalStateStore } from "../terminalStateStore";
-import { getThreadCreateLifetime, hasThreadCreateReceiptAfter } from "../threadCreateReceipts";
+import { getThreadExecutionLifetime, hasThreadCreateReceiptAfter } from "../threadExecutionState";
 import { getThreadFromState } from "../threadDerivation";
 
 export function useTemporaryThreadLifecycle(activeThreadId: ThreadId | null): void {
@@ -37,7 +37,7 @@ export function useTemporaryThreadLifecycle(activeThreadId: ThreadId | null): vo
       (activeThreadId ? temporaryThreadIds[activeThreadId] === true : false) ||
       initialDraftIsTemporary,
   });
-  const cleanupRef = useRef({ lifetime: getThreadCreateLifetime(), ids: new Set<ThreadId>() });
+  const cleanupRef = useRef({ lifetime: getThreadExecutionLifetime(), ids: new Set<ThreadId>() });
 
   useEffect(() => {
     const previousThreadState = previousThreadStateRef.current;
@@ -60,7 +60,7 @@ export function useTemporaryThreadLifecycle(activeThreadId: ThreadId | null): vo
     // A closing terminal on the old connection must neither block cleanup on
     // the new one nor release its lock when the old operation finally settles.
     if (cleanupRef.current.lifetime.aborted) {
-      cleanupRef.current = { lifetime: getThreadCreateLifetime(), ids: new Set() };
+      cleanupRef.current = { lifetime: getThreadExecutionLifetime(), ids: new Set() };
     }
     const disposingThreadIds = cleanupRef.current.ids;
     if (disposingThreadIds.has(temporaryThreadId)) return;
@@ -118,7 +118,7 @@ async function disposeTemporaryThread(input: TemporaryThreadDisposalInput): Prom
   let ownsCleanup = true;
   try {
     const api = readNativeApi();
-    const lifetime = getThreadCreateLifetime();
+    const lifetime = getThreadExecutionLifetime();
     const readDraft = () => useComposerDraftStore.getState().getDraftThread(threadId);
     const readServerThread = () => getThreadFromState(useStore.getState(), threadId);
     // A restored draft may be the only record that this chat is temporary.

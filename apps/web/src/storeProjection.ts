@@ -18,7 +18,7 @@ import {
   removeProjectThreadCreates,
   retireThreadCreateReceipt,
   retireThreadCreateReceipts,
-} from "./threadCreateReceipts";
+} from "./threadExecutionState";
 import {
   clearThreadDetailResumeCursor,
   getThreadDetailResumeCursor,
@@ -1109,11 +1109,15 @@ export function evictThreadDetailFromClientState(state: AppState, threadId: Thre
   );
 }
 
+function latestShellSequence(state: AppState): number {
+  return Math.max(state.shellSnapshotSequence ?? 0, state.shellEventSequence ?? 0);
+}
+
 /**
  * Sequence at (or after) which a deletion is guaranteed to be reflected in server snapshots.
  * When the deletion arrives as a domain event we know it exactly; for optimistic client-side
  * deletes we only have a lower bound — the delete cannot have been recorded before the newest
- * snapshot we have already integrated, so `shellSnapshotSequence + 1` is safe. Re-deleting keeps
+ * snapshot or live event we have already integrated. Re-deleting keeps
  * the highest known sequence, because retiring later is always the safe direction.
  */
 function nextTombstoneSequence<TId extends string>(
@@ -1122,7 +1126,7 @@ function nextTombstoneSequence<TId extends string>(
   state: AppState,
   deletedAtSequence: number | undefined,
 ): number {
-  const candidate = deletedAtSequence ?? (state.shellSnapshotSequence ?? 0) + 1;
+  const candidate = deletedAtSequence ?? latestShellSequence(state) + 1;
   const existing = tombstones?.[id];
   return existing === undefined ? candidate : Math.max(existing, candidate);
 }
@@ -1155,7 +1159,7 @@ function retireDeletionTombstones<TId extends string>(
 }
 
 /**
- * True when `snapshotSequence` predates the newest snapshot we have already integrated.
+ * True when `snapshotSequence` predates the newest snapshot or live shell event we integrated.
  *
  * Such a snapshot can still carry rows deleted after it was generated, and the tombstone that
  * would have filtered them may already have been retired by the newer snapshot — at which point
@@ -1163,7 +1167,7 @@ function retireDeletionTombstones<TId extends string>(
  * already confirmed gone", so the whole stale payload has to be rejected before it is merged.
  */
 function isStaleSnapshot(state: AppState, snapshotSequence: number): boolean {
-  return snapshotSequence < (state.shellSnapshotSequence ?? 0);
+  return snapshotSequence < latestShellSequence(state);
 }
 
 /**
@@ -1178,7 +1182,7 @@ function retireConfirmedDeletionTombstones(
   presentThreadIds: ReadonlySet<string>,
   presentProjectIds: ReadonlySet<string>,
 ): AppState {
-  if (snapshotSequence < (state.shellSnapshotSequence ?? 0)) {
+  if (isStaleSnapshot(state, snapshotSequence)) {
     return state;
   }
   const deletedThreadIdsById = retireDeletionTombstones(
@@ -1594,8 +1598,10 @@ export function syncServerThreadDetailHotPath(
 }
 
 export function applyShellEvent(state: AppState, event: OrchestrationShellStreamEvent): AppState {
-  // A duplicate-create lookup can advance the store ahead of the live stream.
+  // Queries made outside EventRouter (for instance, duplicate-create recovery)
+  // share its ordering constraint, including removals without a local tombstone.
   if (isStaleSnapshot(state, event.sequence)) return state;
+  state = { ...state, shellEventSequence: event.sequence };
   switch (event.kind) {
     case "space-upserted":
       return upsertSpace(state, event.space);

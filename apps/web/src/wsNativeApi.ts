@@ -9,7 +9,7 @@ import {
   setExecutionGenerationHandler,
   disposeConnectionClients,
 } from "./lib/hosts/connectionClients";
-import { resetThreadCreateReceipts } from "./threadCreateReceipts";
+import { getThreadExecutionLifetime, resetThreadExecutionState } from "./threadExecutionState";
 import { resetThreadDetailResumeCursors } from "./threadDetailResumeCursors";
 import { useDeviceStateStore } from "./deviceStateStore";
 import { useComputerStateStore } from "./computerStateStore";
@@ -160,6 +160,7 @@ function subscribeWithReplay<T>(input: {
   return () => void unsubscribe();
 }
 
+const executionChangedListeners = createListenerRegistry<void>();
 const welcomeListeners = createListenerRegistry<WsWelcomePayload>();
 const serverConfigUpdatedListeners = createListenerRegistry<ServerConfigUpdatedPayload>();
 const serverProviderStatusesUpdatedListeners =
@@ -204,6 +205,7 @@ const fallbackBrowserStateListeners = createListenerRegistry<ThreadBrowserState>
 const fallbackBrowserStates = new Map<ThreadId, ThreadBrowserState>();
 
 function clearWsNativeApiListeners(): void {
+  executionChangedListeners.clear();
   welcomeListeners.clear();
   serverConfigUpdatedListeners.clear();
   serverProviderStatusesUpdatedListeners.clear();
@@ -501,6 +503,10 @@ export function onThreadStreamFailure(
   return () => void unsubscribe();
 }
 
+export function onExecutionGenerationChanged(listener: () => void): () => void {
+  return executionChangedListeners.subscribe(listener);
+}
+
 /** Subscribe to an exhausted shell stream; retrying it does not reconnect other streams. */
 export function onShellStreamFailure(
   listener: (failure: WsShellStreamFailure) => void,
@@ -519,7 +525,8 @@ export function createWsNativeApi(): NativeApi {
 
   setExecutionGenerationHandler(() => {
     resetThreadDetailResumeCursors();
-    resetThreadCreateReceipts();
+    resetThreadExecutionState();
+    executionChangedListeners.emit();
     useDeviceStateStore.getState().clear();
     useComputerStateStore.getState().clear();
   });
@@ -529,6 +536,14 @@ export function createWsNativeApi(): NativeApi {
     if (remoteExecution && remoteMethodUnavailable(args[0]))
       return Promise.reject(new Error(REMOTE_NATIVE_UNAVAILABLE));
     return transport.request(...args);
+  };
+  // An earlier server can have a higher journal sequence than its replacement.
+  // Discard its pending reads before they can advance the new server's cursors.
+  const readProjection = async <T>(...args: Parameters<typeof executionRequest>): Promise<T> => {
+    const lifetime = getThreadExecutionLifetime();
+    const result = await executionRequest<T>(...args);
+    lifetime.throwIfAborted();
+    return result;
   };
   let unsubscribeDomainEventTransport: (() => void) | null = null;
   const projectAgentSubscribeCounts = new Map<string, number>();
@@ -947,10 +962,10 @@ export function createWsNativeApi(): NativeApi {
         transport
           .getCompatibility()
           ?.capabilities.includes(WS_SIDECHAT_SOURCE_TRANSCRIPT_CAPABILITY) === true,
-      getSnapshot: () => executionRequest(ORCHESTRATION_WS_METHODS.getSnapshot),
-      getShellSnapshot: () => executionRequest(ORCHESTRATION_WS_METHODS.getShellSnapshot),
+      getSnapshot: () => readProjection(ORCHESTRATION_WS_METHODS.getSnapshot),
+      getShellSnapshot: () => readProjection(ORCHESTRATION_WS_METHODS.getShellSnapshot),
       getThreadDetailSnapshot: (input) =>
-        executionRequest(ORCHESTRATION_WS_METHODS.getThreadDetailSnapshot, input),
+        readProjection(ORCHESTRATION_WS_METHODS.getThreadDetailSnapshot, input),
       searchThreads: (input) => executionRequest(ORCHESTRATION_WS_METHODS.searchThreads, input),
       dispatchCommand: (command) => {
         return executionRequest(ORCHESTRATION_WS_METHODS.dispatchCommand, {
@@ -983,7 +998,7 @@ export function createWsNativeApi(): NativeApi {
       getFullThreadDiff: (input) =>
         executionRequest(ORCHESTRATION_WS_METHODS.getFullThreadDiff, input),
       replayEvents: (fromSequenceExclusive, threadId) =>
-        executionRequest(ORCHESTRATION_WS_METHODS.replayEvents, {
+        readProjection(ORCHESTRATION_WS_METHODS.replayEvents, {
           fromSequenceExclusive,
           ...(threadId === undefined ? {} : { threadId }),
         }),

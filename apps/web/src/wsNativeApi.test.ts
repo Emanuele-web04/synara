@@ -221,8 +221,11 @@ describe("wsNativeApi", () => {
     });
     const { bootstrapExecutionContext } = await import("./lib/hosts/connectionClients");
     await bootstrapExecutionContext();
-    const { createWsNativeApi } = await import("./wsNativeApi");
+    const { createWsNativeApi, onExecutionGenerationChanged, resetWsNativeApiForTest } =
+      await import("./wsNativeApi");
     const api = createWsNativeApi();
+    const changed = vi.fn();
+    onExecutionGenerationChanged(changed);
     transportInstances.forEach((instance) => {
       instance.requests.length = 0;
     });
@@ -255,9 +258,41 @@ describe("wsNativeApi", () => {
     cursors.setThreadDetailResumeCursor(thread, 42);
     transportInstances[0]!.options.onGenerationChanged?.();
     expect(cursors.getThreadDetailResumeCursor(thread)).toBe(42);
-    transportInstances[1]!.options.onGenerationChanged?.();
+    expect(changed).not.toHaveBeenCalled();
+    const previousRemote = transportInstances[1]!;
+    previousRemote.options.onGenerationChanged?.();
     expect(cursors.getThreadDetailResumeCursor(thread)).toBeUndefined();
+    expect(changed).toHaveBeenCalledOnce();
+
+    await resetWsNativeApiForTest();
+    createWsNativeApi();
+    cursors.setThreadDetailResumeCursor(thread, 5);
+    previousRemote.options.onGenerationChanged?.();
+    expect(cursors.getThreadDetailResumeCursor(thread)).toBe(5);
+    await resetWsNativeApiForTest();
     Reflect.deleteProperty(getWindowForTest(), "frameElement");
+  });
+
+  it("drops pending projection reads when the execution journal changes", async () => {
+    const { createWsNativeApi } = await import("./wsNativeApi");
+    const api = createWsNativeApi();
+    const threadId = ThreadId.makeUnsafe("restarted-server");
+    requestMock.mockResolvedValue({ snapshotSequence: 50 });
+    const pending = [
+      api.orchestration.getSnapshot(),
+      api.orchestration.getShellSnapshot(),
+      api.orchestration.getThreadDetailSnapshot({ threadId }),
+      api.orchestration.replayEvents(49, threadId),
+    ];
+    transportInstances[0]!.options.onGenerationChanged?.();
+    const results = await Promise.allSettled(pending);
+    for (const result of results)
+      expect(result).toMatchObject({
+        status: "rejected",
+        reason: { name: "AbortError" },
+      });
+    requestMock.mockResolvedValue({ snapshotSequence: 1 });
+    await expect(api.orchestration.getShellSnapshot()).resolves.toEqual({ snapshotSequence: 1 });
   });
 
   it("keeps device and computer events subscribed for local execution", async () => {

@@ -18,7 +18,7 @@ export const inFlightThreadCreateById = new Map<
 const receipts = new Map<ThreadId, { projectId: ProjectId; sequence: number }>();
 let execution = new AbortController();
 
-export function getThreadCreateLifetime(): AbortSignal {
+export function getThreadExecutionLifetime(): AbortSignal {
   return execution.signal;
 }
 
@@ -65,7 +65,7 @@ export function retireThreadCreateReceipts(shellSequence: number): void {
   }
 }
 
-export function resetThreadCreateReceipts(): void {
+export function resetThreadExecutionState(): void {
   execution.abort();
   execution = new AbortController();
   receipts.clear();

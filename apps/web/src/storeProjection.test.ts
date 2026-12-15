@@ -2027,6 +2027,23 @@ describe("store projection", () => {
     expect(next.sidebarThreadSummaryById[threadId]).toBeUndefined();
   });
 
+  it.each(["shell", "read model"])("rejects a %s query that predates a live rename", (source) => {
+    const thread = makeReadModelThread({ title: "Before rename" });
+    const shell = makeShellSnapshot(thread);
+    const state = syncServerShellSnapshot(makeState(makeThread()), shell);
+    const renamed = applyShellEvent(state, {
+      kind: "thread-upserted",
+      sequence: 5,
+      thread: { ...thread, title: "Live rename" },
+    });
+    const delayed =
+      source === "shell"
+        ? syncServerShellSnapshot(renamed, { ...shell, snapshotSequence: 4 })
+        : syncServerReadModel(renamed, { ...makeReadModel(thread), snapshotSequence: 4 });
+    expect(delayed.threadShellById?.[thread.id]?.title).toBe("Live rename");
+    expect(delayed).toBe(renamed);
+  });
+
   it("does not tombstone shell-only removals so rollback draft ids can rehydrate", () => {
     const threadId = ThreadId.makeUnsafe("thread-shell-removed");
     const initialState = syncServerReadModel(
@@ -2044,16 +2061,22 @@ describe("store projection", () => {
       sequence: 3,
       threadId,
     } satisfies OrchestrationShellStreamEvent);
-    const next = syncServerShellSnapshot(
-      removedState,
-      makeShellSnapshot(
-        makeShellThread(
-          threadId,
-          ProjectId.makeUnsafe("project-1"),
-          "Rehydrated shell removed thread",
-        ),
+    const shell = makeShellSnapshot(
+      makeShellThread(
+        threadId,
+        ProjectId.makeUnsafe("project-1"),
+        "Rehydrated shell removed thread",
       ),
     );
+    expect(syncServerShellSnapshot(removedState, shell)).toBe(removedState);
+    expect(
+      applyShellEvent(removedState, {
+        kind: "thread-upserted",
+        sequence: 2,
+        thread: shell.threads[0]!,
+      }),
+    ).toBe(removedState);
+    const next = syncServerShellSnapshot(removedState, { ...shell, snapshotSequence: 4 });
 
     expect(removedState.deletedThreadIdsById?.[threadId]).toBeUndefined();
     expect(threadsOf(next)).toHaveLength(1);
@@ -2416,6 +2439,22 @@ describe("deletion tombstone retirement", () => {
     expect(Object.keys(next.threadSessionById ?? {})).toEqual([]);
     // And the thread still reads back as sessionless, exactly as it did with the explicit null.
     expect(getThreadFromState(next, threadId)?.session).toBeNull();
+  });
+
+  it("keeps an optimistic delete newer than the last live shell event", () => {
+    const renamed = applyShellEvent(makeState(makeThread({ id: deletedThreadId, projectId })), {
+      kind: "thread-upserted",
+      sequence: 30,
+      thread: makeUpsertedShellThread({ id: deletedThreadId, projectId }),
+    });
+    const deleted = removeDeletedThreadFromClientState(renamed, deletedThreadId);
+    const confirmed = syncServerShellSnapshot(deleted, makeEmptyShellSnapshot(30));
+    expect(confirmed.deletedThreadIdsById?.[deletedThreadId]).toBe(31);
+    expect(
+      syncServerShellSnapshot(confirmed, makeEmptyShellSnapshot(31)).deletedThreadIdsById?.[
+        deletedThreadId
+      ],
+    ).toBeUndefined();
   });
 
   it("advances the snapshot sequence when a newer read model carries the same content", () => {

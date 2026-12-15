@@ -2852,6 +2852,7 @@ describe("ChatView transcript geometry (full app)", () => {
     });
     useStore.setState({
       shellSnapshotSequence: 0,
+      shellEventSequence: 0,
       spaces: [],
       projects: [],
       threadIds: [],

@@ -121,6 +121,7 @@ import {
   onServerProviderStatusesUpdated,
   onServerSettingsUpdated,
   onServerWelcome,
+  onExecutionGenerationChanged,
   onThreadStreamFailure,
   onShellStreamFailure,
   readLatestServerConfigSnapshot,
@@ -2770,6 +2771,19 @@ function EventRouter() {
       },
     );
 
+    const unsubExecutionChanged = onExecutionGenerationChanged(() => {
+      // Sequence numbers and deletion proofs belong to one journal. Keep the
+      // current view mounted until the replacement server sends its snapshot.
+      shellSnapshotSequence = -1;
+      pendingShellEvents = [];
+      useStore.setState({
+        shellSnapshotSequence: 0,
+        shellEventSequence: 0,
+        deletedThreadIdsById: {},
+        deletedProjectIdsById: {},
+      });
+    });
+
     const unsubShellEvent = api.orchestration.onShellEvent((item) => {
       if (item.kind === "snapshot") {
         toastManager.close("stream-overflow:shell");
@@ -3664,6 +3678,7 @@ function EventRouter() {
             api.orchestration.unsubscribeThread({ threadId }).catch(() => undefined),
           ),
       );
+      unsubExecutionChanged();
       unsubShellEvent();
       unsubThreadEvent();
       unsubRouterBeforeLoad();

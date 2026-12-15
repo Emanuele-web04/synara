@@ -10,10 +10,10 @@ import { useStore } from "../store";
 import {
   type PromoteThreadCreateResult,
   inFlightThreadCreateById,
-  getThreadCreateLifetime,
+  getThreadExecutionLifetime,
   hasThreadCreateReceiptAfter,
   recordThreadCreateReceipt,
-} from "../threadCreateReceipts";
+} from "../threadExecutionState";
 import { getThreadFromState } from "../threadDerivation";
 
 type ThreadCreateCommand = Extract<ClientOrchestrationCommand, { type: "thread.create" }>;
@@ -139,7 +139,7 @@ export async function promoteThreadCreate(
     return "unavailable";
   }
   const existing = inFlightThreadCreateById.get(command.threadId);
-  const lifetime = getThreadCreateLifetime();
+  const lifetime = getThreadExecutionLifetime();
   if (existing && !existing.lifetime.aborted) {
     await existing.promise;
     lifetime.throwIfAborted();

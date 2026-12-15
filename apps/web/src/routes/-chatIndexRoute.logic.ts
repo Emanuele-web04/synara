@@ -18,7 +18,7 @@ import type { DraftThreadState } from "../composerDraftDomain";
 import type { ServerWorkspacePaths } from "../lib/serverWorkspacePaths";
 import { isThreadReachableFromSpace } from "../lib/spaceNavigation";
 import type { Project } from "../types";
-import { hasThreadCreateReceiptAfter } from "../threadCreateReceipts";
+import { hasThreadCreateReceiptAfter } from "../threadExecutionState";
 import { isSidechatThread } from "@synara/shared/sidechatThread";
 
 /**
