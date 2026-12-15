@@ -220,6 +220,27 @@ export function waitForAcpQueuedTurnEventsDrained(input: {
   });
 }
 
+/**
+ * Waits for queued session events, then reads the turn's outcome. Events still in the queue can
+ * set both fields, so reading them first would report a failed or answered turn as empty.
+ */
+export function readAcpTurnOutcomeAfterDrain(
+  context: {
+    readonly activeTurnHadAssistantContent: boolean;
+    readonly activeTurnFailedToolDetail: string | undefined;
+  },
+  drained: Effect.Effect<void>,
+) {
+  return Effect.map(drained, () => ({
+    hadAssistantContent: context.activeTurnHadAssistantContent,
+    failedToolDetail: context.activeTurnFailedToolDetail,
+  }));
+}
+
+/**
+ * Fails a turn whose child went silent instead of leaving it "Working" forever. Ends with the
+ * turn and pauses while a human answer is pending.
+ */
 export function forkAcpAdapterTurnIdleWatchdog(input: {
   readonly context: {
     readonly scope: Scope.Closeable;

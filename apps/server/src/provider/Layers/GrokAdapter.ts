@@ -92,6 +92,7 @@ import {
   waitForAcpQueuedTurnEventsDrained,
   withAcpPlanModePrompt,
   isRenderableAcpAssistantDelta,
+  readAcpTurnOutcomeAfterDrain,
 } from "../acp/AcpAdapterSessionSupport.ts";
 import { forkViaAcpRuntime } from "../acp/acpFork.ts";
 import { type AcpSessionRuntimeShape } from "../acp/AcpSessionRuntime.ts";
@@ -1963,14 +1964,11 @@ export function makeGrokAdapter(
               }),
             onSuccess: (result) =>
               Effect.gen(function* () {
-                // Drain BEFORE snapshotting turn state: queued events may still
-                // set activeTurnFailedToolDetail or assistant-content flags.
-                yield* waitForGrokQueuedTurnEventsDrained(ctx);
+                const { hadAssistantContent, failedToolDetail } =
+                  yield* readAcpTurnOutcomeAfterDrain(ctx, waitForGrokQueuedTurnEventsDrained(ctx));
                 if (ctx.activeTurnId !== turnId) {
                   return;
                 }
-                const hadAssistantContent = ctx.activeTurnHadAssistantContent;
-                const failedToolDetail = ctx.activeTurnFailedToolDetail;
                 yield* cancelAgentGatewayTurn(ctx.gatewaySessionLease, turnId);
                 const terminalPlanMarkdown = extractGrokTerminalPlanMarkdown({
                   interactionMode: ctx.activeInteractionMode,
@@ -2074,9 +2072,6 @@ export function makeGrokAdapter(
         );
         ctx.activePromptFiber = yield* runPrompt;
 
-        // Backstop the forked prompt: if the child goes silent, fail the turn
-        // instead of leaving it "Working" forever. Self-terminates when the
-        // turn settles; pauses while a human approval is pending.
         const idleTimeoutMs = turnIdleBudgetMs(options, GROK_TURN_IDLE_TIMEOUT_MS);
         if (Number.isFinite(idleTimeoutMs)) {
           yield* forkAcpAdapterTurnIdleWatchdog({

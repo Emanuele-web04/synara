@@ -87,6 +87,7 @@ import {
   setAcpDiscoveryCacheEntry,
   isRenderableAcpAssistantDelta,
   shouldIgnoreAcpInterrupt,
+  readAcpTurnOutcomeAfterDrain,
 } from "../acp/AcpAdapterSessionSupport.ts";
 import { forkViaAcpRuntime } from "../acp/acpFork.ts";
 import { type AcpSessionRuntimeShape } from "../acp/AcpSessionRuntime.ts";
@@ -1472,11 +1473,11 @@ export function makeDroidAdapter(
               }),
             onSuccess: (result) =>
               Effect.gen(function* () {
-                // Drain BEFORE snapshotting turn state: queued events may still
-                // set activeTurnFailedToolDetail or assistant-content flags.
-                yield* waitForDroidQueuedTurnEventsDrained(ctx);
-                const hadAssistantContent = ctx.activeTurnHadAssistantContent;
-                const failedToolDetail = ctx.activeTurnFailedToolDetail;
+                const { hadAssistantContent, failedToolDetail } =
+                  yield* readAcpTurnOutcomeAfterDrain(
+                    ctx,
+                    waitForDroidQueuedTurnEventsDrained(ctx),
+                  );
                 if (ctx.activeTurnId !== turnId) {
                   return;
                 }
@@ -1559,9 +1560,6 @@ export function makeDroidAdapter(
         );
         ctx.activePromptFiber = yield* runPrompt;
 
-        // Backstop the forked prompt: if the child goes silent, fail the turn
-        // instead of leaving it "Working" forever. Self-terminates when the
-        // turn settles; pauses while a human approval is pending.
         const idleTimeoutMs = turnIdleBudgetMs(options, DROID_TURN_IDLE_TIMEOUT_MS);
         if (Number.isFinite(idleTimeoutMs)) {
           yield* forkAcpAdapterTurnIdleWatchdog({

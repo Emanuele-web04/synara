@@ -85,6 +85,8 @@ import {
   setAcpDiscoveryCacheEntry,
   isRenderableAcpAssistantDelta,
   shouldIgnoreAcpInterrupt,
+  forkAcpAdapterTurnIdleWatchdog,
+  readAcpTurnOutcomeAfterDrain,
 } from "../acp/AcpAdapterSessionSupport.ts";
 import { type AcpSessionRuntimeShape } from "../acp/AcpSessionRuntime.ts";
 import {
@@ -100,7 +102,6 @@ import {
 import { parsePermissionRequest } from "../acp/AcpRuntimeModel.ts";
 import { makeAcpDebugLoggers, makeAcpNativeLoggers } from "../acp/AcpNativeLogging.ts";
 import {
-  forkAcpTurnIdleWatchdog,
   isAcpTurnProgressEventTag,
   type TurnIdlePolicy,
   turnIdleBudgetMs,
@@ -1570,11 +1571,8 @@ export function makeOmpAdapter(
               }),
             onSuccess: (result) =>
               Effect.gen(function* () {
-                // Drain BEFORE snapshotting turn state: queued events may still
-                // set activeTurnFailedToolDetail or assistant-content flags.
-                yield* waitForOmpQueuedTurnEventsDrained(ctx);
-                const hadAssistantContent = ctx.activeTurnHadAssistantContent;
-                const failedToolDetail = ctx.activeTurnFailedToolDetail;
+                const { hadAssistantContent, failedToolDetail } =
+                  yield* readAcpTurnOutcomeAfterDrain(ctx, waitForOmpQueuedTurnEventsDrained(ctx));
                 const settledAssistantItems = [...ctx.activeAssistantItemsWithContent];
                 if (!clearAcpActiveTurn(ctx, turnId)) {
                   return;
@@ -1656,25 +1654,17 @@ export function makeOmpAdapter(
         );
         ctx.activePromptFiber = yield* runPrompt;
 
-        // Backstop the forked prompt: if the child goes silent, fail the turn
-        // instead of leaving it "Working" forever. Self-terminates when the
-        // turn settles; pauses while a human approval is pending.
         const idleTimeoutMs = turnIdleBudgetMs(options, OMP_TURN_IDLE_TIMEOUT_MS);
         if (Number.isFinite(idleTimeoutMs)) {
-          yield* forkAcpTurnIdleWatchdog({
+          yield* forkAcpAdapterTurnIdleWatchdog({
+            context: ctx,
+            turnId,
             idleTimeoutMs,
             currentIdleTimeoutMs: () =>
               Array.from(ctx.nestedTaskLifecycleByToolCallId.values()).includes("active")
                 ? Math.max(idleTimeoutMs, OMP_NESTED_TASK_IDLE_TIMEOUT_MS)
                 : idleTimeoutMs,
             checkIntervalMs: OMP_TURN_WATCHDOG_INTERVAL_MS,
-            scope: ctx.scope,
-            isTurnActive: () => ctx.activeTurnId === turnId && !ctx.stopped,
-            isAwaitingHuman: () => ctx.pendingApprovals.size > 0 || ctx.pendingUserInputs.size > 0,
-            lastActivityAt: () => ctx.lastTurnActivityAt ?? Date.now(),
-            touchActivity: () => {
-              ctx.lastTurnActivityAt = Date.now();
-            },
             onIdleTimeout: (idleMs) => failOmpTurnAsTimedOut(ctx, turnId, idleMs),
           });
         }

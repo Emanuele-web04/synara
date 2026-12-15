@@ -112,6 +112,7 @@ import {
   withAcpPlanModePrompt,
   setAcpDiscoveryCacheEntry,
   isRenderableAcpAssistantDelta,
+  readAcpTurnOutcomeAfterDrain,
 } from "../acp/AcpAdapterSessionSupport.ts";
 import {
   canonicalRequestTypeFromAcpKind,
@@ -4120,11 +4121,11 @@ export function makeDevinAdapter(
               Effect.gen(function* () {
                 if (ctx.activeTurnId !== turnId) return;
                 ctx.activePromptResolved = true;
-                // Drain BEFORE snapshotting turn state: queued events may still
-                // set activeTurnFailedToolDetail or assistant-content flags.
-                yield* waitForDevinQueuedTurnEventsDrained(ctx);
-                const hadAssistantContent = ctx.activeTurnHadAssistantContent;
-                const failedToolDetail = ctx.activeTurnFailedToolDetail;
+                const { hadAssistantContent, failedToolDetail } =
+                  yield* readAcpTurnOutcomeAfterDrain(
+                    ctx,
+                    waitForDevinQueuedTurnEventsDrained(ctx),
+                  );
                 yield* cancelAgentGatewayTurn(ctx.gatewaySessionLease, turnId);
                 if (!settleDevinActiveTurn(ctx, turnId)) return;
                 const completedCost = finalizeAcpActiveTurnCost(ctx);
@@ -4214,9 +4215,6 @@ export function makeDevinAdapter(
 
         ctx.activePromptFiber = yield* runPrompt;
 
-        // Backstop the forked prompt: if the child goes silent, fail the turn
-        // instead of leaving it "Working" forever. Self-terminates when the
-        // turn settles; pauses while a human approval is pending.
         const idleTimeoutMs = turnIdleBudgetMs(options, timeouts.turnIdleMs);
         if (Number.isFinite(idleTimeoutMs)) {
           yield* forkAcpAdapterTurnIdleWatchdog({
