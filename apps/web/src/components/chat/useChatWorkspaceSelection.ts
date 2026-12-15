@@ -107,15 +107,18 @@ export function useChatWorkspaceSelection({
       if (activeProject) {
         useProjectEnvironmentStore.getState().setProjectEnvMode(activeProject.id, mode);
       }
-      const nextBranch =
-        mode === "worktree"
+      const rememberedBranch = activeProject
+        ? useProjectEnvironmentStore.getState().worktreeBaseBranchByProjectId[activeProject.id]
+        : undefined;
+      // Leave the base unset until the picker or first send can validate the remembered ref.
+      const awaitingWorktreeBase =
+        mode === "worktree" && rememberedBranch !== undefined && gitBranches === undefined;
+      const nextBranch = awaitingWorktreeBase
+        ? null
+        : mode === "worktree"
           ? resolveDefaultWorktreeBaseBranch({
-              rememberedBranch: activeProject
-                ? useProjectEnvironmentStore.getState().worktreeBaseBranchByProjectId[
-                    activeProject.id
-                  ]
-                : undefined,
-              branches: gitBranches ?? [],
+              rememberedBranch,
+              branches: gitBranches,
               fallbackBranch: activeThread?.branch ?? draftThread?.branch ?? activeRootBranch,
             })
           : (activeThread?.branch ?? draftThread?.branch ?? null);
@@ -123,7 +126,7 @@ export function useChatWorkspaceSelection({
         setDraftThreadContext(threadId, {
           envMode: mode,
           ...(mode === "local" ? { worktreePath: null } : {}),
-          ...(nextBranch ? { branch: nextBranch } : {}),
+          ...(nextBranch || awaitingWorktreeBase ? { branch: nextBranch } : {}),
         });
       }
       if (isServerThread && activeThread && !hasNativeUserMessages && !activeThread.session) {
@@ -134,7 +137,7 @@ export function useChatWorkspaceSelection({
             commandId: newCommandId(),
             threadId,
             envMode: mode,
-            ...(nextBranch ? { branch: nextBranch } : {}),
+            ...(nextBranch || awaitingWorktreeBase ? { branch: nextBranch } : {}),
             ...(mode === "local" ? { worktreePath: null } : {}),
           });
         }

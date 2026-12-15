@@ -203,6 +203,7 @@ interface TestFixture {
   gitBranchByCwd: Record<string, string>;
   /** Branches listed next to the checkout's current one. */
   gitOtherBranches: string[];
+  gitBranchesResponseGate?: Promise<void>;
   projectAgentOverviews: Record<string, unknown>;
   projectAgentSummariesPending?: boolean;
   connectorProposals: McpConnectorProposal[];
@@ -1744,6 +1745,13 @@ const worker = setupWorker(
       }
       // A slow initial discovery request stays pending without emitting updates or retries.
       if (method === WS_METHODS.projectAgentListSummaries && fixture.projectAgentSummariesPending) {
+        return;
+      }
+      if (method === WS_METHODS.gitListBranches && fixture.gitBranchesResponseGate) {
+        const response = resolveWsRpc(requestBody);
+        void fixture.gitBranchesResponseGate.then(() => {
+          sendEffectRpcExit(client, parsed.request.id, response);
+        });
         return;
       }
       if (
@@ -13970,7 +13978,32 @@ describe("ChatView transcript geometry (full app)", () => {
           branch: "feature/checkout",
         }),
       );
-      (await waitForWorktreeCheckbox()).click();
+      let releaseBranchReply: () => void = noop;
+      fixture.gitBranchesResponseGate = new Promise<void>((resolve) => {
+        releaseBranchReply = resolve;
+      });
+      const branchQueryKey = gitQueryKeys.branches("/repo/project");
+      const queryClient = mounted.router.options.context.queryClient;
+      const pendingBranches = queryClient.resetQueries({ queryKey: branchQueryKey, exact: true });
+      try {
+        await vi.waitFor(() => {
+          expect(queryClient.getQueryState(branchQueryKey)?.fetchStatus).toBe("fetching");
+          expect(queryClient.getQueryData(branchQueryKey)).toBeUndefined();
+        });
+        // Let the picker render the pending query before selecting Worktree.
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+        (await waitForWorktreeCheckbox()).click();
+        await vi.waitFor(() =>
+          expect(useComposerDraftStore.getState().getDraftThread(secondDraftId)).toMatchObject({
+            envMode: "worktree",
+            branch: null,
+          }),
+        );
+      } finally {
+        releaseBranchReply();
+      }
+      await pendingBranches;
       await expectBase(secondDraftId, "main");
     } finally {
       await mounted.cleanup();
