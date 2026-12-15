@@ -22,6 +22,7 @@ import { resolveThreadDisplayProvider } from "../lib/threadDisplayProvider";
 import { useDesktopNotchIsland } from "../hooks/useDesktopNotchIsland";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { useStore } from "../store";
+import { retainThreadDetailSubscription } from "../threadDetailSubscriptionRetention";
 import { acquireMiniChatWindow, type MiniChatWindowHost } from "./miniChatWindow";
 import { shouldCloseQuickChatOnEscape } from "./quickDraft";
 
@@ -41,6 +42,10 @@ export function MiniChat({ threadId, onClosed }: { threadId: ThreadId; onClosed:
   const known = drawnRef.current === threadId;
   // A new chat with no message yet is only its composer; the window is sized to match.
   const compact = known && !started;
+
+  // Messages and activity are only streamed for subscribed chats, and the main window
+  // may be showing another one: hold this chat's for as long as the window draws it.
+  useEffect(() => retainThreadDetailSubscription(threadId), [threadId]);
 
   useEffect(() => {
     const acquired = acquireMiniChatWindow(APP_DISPLAY_NAME);
@@ -62,6 +67,52 @@ export function MiniChat({ threadId, onClosed }: { threadId: ThreadId; onClosed:
   useEffect(() => {
     if (host && known) window.desktopBridge?.miniChat?.setCompact(compact);
   }, [host, known, compact]);
+
+  // A compact window is exactly as tall as its composer: main is told the height the
+  // title row and the composer need, with the same gap above the composer as below it.
+  useEffect(() => {
+    if (!host || !compact) return;
+    const bridge = window.desktopBridge?.miniChat;
+    // The observers have to be the mini chat window's own to see its layout.
+    const child = host.window as Window & typeof globalThis;
+    let measured: Element | null = null;
+    const report = () => {
+      const block = measured as HTMLElement | null;
+      const frame = block?.parentElement;
+      const titleRow = host.body.querySelector<HTMLElement>("[data-mini-chat-title-row]");
+      if (!block || !frame || !titleRow) return;
+      const gap = Number.parseFloat(child.getComputedStyle(frame).paddingBottom) || 0;
+      bridge?.setCompactHeight?.(titleRow.offsetHeight + block.offsetHeight + gap * 2);
+    };
+    const sizes = new child.ResizeObserver(report);
+    // The quick chat is called up to type. The chat's own focus handling follows the main
+    // window, so the composer here is given the keyboard whenever this window has it
+    // and nothing inside it does.
+    const focusComposer = () => {
+      const active = child.document.activeElement;
+      if (!child.document.hasFocus() || (active && active !== child.document.body)) return;
+      measured?.querySelector<HTMLElement>("[data-lexical-editor]")?.focus();
+    };
+    // The chat loads lazily: watch for its composer, then follow its size.
+    const find = () => {
+      const block = host.body.querySelector("[data-empty-landing-composer-block]");
+      if (block === measured) return;
+      if (measured) sizes.unobserve(measured);
+      measured = block;
+      if (!block) return;
+      sizes.observe(block);
+      focusComposer();
+    };
+    const mounts = new child.MutationObserver(find);
+    mounts.observe(host.body, { childList: true, subtree: true });
+    child.addEventListener("focus", focusComposer);
+    find();
+    return () => {
+      child.removeEventListener("focus", focusComposer);
+      mounts.disconnect();
+      sizes.disconnect();
+    };
+  }, [host, compact]);
 
   useEffect(() => {
     if (!host || !compact) return;
@@ -126,7 +177,10 @@ function MiniChatTitleBar({ threadId, onClosed }: { threadId: ThreadId; onClosed
   const island = useDesktopNotchIsland().state;
   const canDock = island !== null && island.supported && island.enabled && island.entitled;
   return (
-    <div className="drag-region flex h-10 shrink-0 items-center border-b border-border/60 pr-2 pl-[84px]">
+    <div
+      data-mini-chat-title-row=""
+      className="drag-region flex h-10 shrink-0 items-center border-b border-border/60 pr-2 pl-[84px]"
+    >
       <DockPaneHeader
         variant="embedded"
         title={shell?.title ?? ""}

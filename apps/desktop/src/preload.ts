@@ -456,6 +456,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       };
     },
     setCompact: (compact) => ipcRenderer.send(IPC.miniChat.setCompact, compact),
+    setCompactHeight: (height) => ipcRenderer.send(IPC.miniChat.setCompactHeight, height),
     dockChat: (threadId) => ipcRenderer.send(IPC.miniChat.dockChat, threadId),
     openThreadInApp: (threadId) => ipcRenderer.send(IPC.miniChat.openThreadInApp, threadId),
   },

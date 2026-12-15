@@ -397,6 +397,7 @@ import {
   MINI_CHAT_COMPACT_SIZE,
   resolveMiniChatWindowOptions,
   setMiniChatCompact,
+  setMiniChatCompactHeight,
 } from "./miniChatWindow";
 import {
   EMPTY_NOTCH_ISLAND_SNAPSHOT,
@@ -6228,6 +6229,22 @@ function registerIpcHandlers(waitForBrowserSessionReady?: () => Promise<void>): 
       workArea: screen.getDisplayMatching(at ?? child.getBounds()).workArea,
       animate: !systemPreferences.getAnimationSettings().prefersReducedMotion,
       at,
+    });
+  });
+
+  // A compact mini chat is as tall as its composer, which the page measures.
+  ipcMain.removeAllListeners(IPC.miniChat.setCompactHeight);
+  ipcMain.on(IPC.miniChat.setCompactHeight, (event: IpcMainEvent, rawHeight: unknown) => {
+    if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame) {
+      return;
+    }
+    const child = liveMiniChatWindow();
+    if (!child || !miniChatCompact) return;
+    if (typeof rawHeight !== "number" || !Number.isFinite(rawHeight) || rawHeight <= 0) return;
+    setMiniChatCompactHeight({
+      child,
+      height: rawHeight,
+      workArea: screen.getDisplayMatching(child.getBounds()).workArea,
     });
   });
 

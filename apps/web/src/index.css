@@ -3592,8 +3592,17 @@ diffs-container {
   min-height: 1.5rem;
   padding-top: 0;
   padding-bottom: 0;
-  /* Its ghost controls are taller than their glyphs; pull the row into that slack. */
-  margin-block: -0.25rem;
+  /* Its ghost controls are taller than their glyphs; pull the row into that slack, a
+     little further at the bottom so the glyphs sit midway between the card and the
+     tray's edge. */
+  margin-top: -0.125rem;
+  margin-bottom: -0.375rem;
+}
+
+/* The window's corners are round, so the tray keeps the same distance from the bottom
+   edge as from the sides. */
+[data-mini-chat] [data-chat-composer-bottom-gap] {
+  padding-bottom: var(--app-density-chat-gutter-x, 0.75rem);
 }
 
 /* The quick chat: a new chat in the mini chat window is the app's own new-chat screen with

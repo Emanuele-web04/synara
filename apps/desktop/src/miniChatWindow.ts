@@ -6,7 +6,8 @@
 //          into it.
 // Layer: Desktop main helpers
 // Exports: resolveMiniChatWindowOptions, attachMiniChatWindow, setMiniChatCompact,
-//          miniChatBoundsOver, MINI_CHAT_WINDOW_SIZE, MINI_CHAT_COMPACT_SIZE
+//          setMiniChatCompactHeight, miniChatBoundsOver, MINI_CHAT_WINDOW_SIZE,
+//          MINI_CHAT_COMPACT_SIZE
 //
 // The window is a blank child of the main window, opened by the page itself. It runs no
 // page of its own and gets no second connection to the server: the main page renders into
@@ -18,8 +19,9 @@ import type { BrowserWindow, BrowserWindowConstructorOptions, Rectangle } from "
 export const MINI_CHAT_WINDOW_SIZE = { width: 440, height: 640 } as const;
 const MINI_CHAT_WINDOW_MIN_SIZE = { width: 360, height: 420 } as const;
 /** A new chat with no message yet: the title row and the composer, nothing else. */
-export const MINI_CHAT_COMPACT_SIZE = { width: 620, height: 232 } as const;
-const MINI_CHAT_COMPACT_MIN_SIZE = { width: 360, height: 200 } as const;
+export const MINI_CHAT_COMPACT_SIZE = { width: 620, height: 214 } as const;
+/** The height is the page's to say (setMiniChatCompactHeight); this is only a floor. */
+const MINI_CHAT_COMPACT_MIN_SIZE = { width: 360, height: 120 } as const;
 /** Centers the lights in the mini chat's 40px title row. */
 const MINI_CHAT_TRAFFIC_LIGHT_POSITION = { x: 14, y: 13 } as const;
 
@@ -169,4 +171,23 @@ export function setMiniChatCompact(input: {
   if (compact) child.setMinimumSize(minSize.width, minSize.height);
   child.setBounds(bounds, input.animate);
   if (!compact) child.setMinimumSize(minSize.width, minSize.height);
+}
+
+/**
+ * Fits a compact mini chat to the height its composer needs, from its top edge and
+ * without moving it sideways. The height stays inside the display's work area; the
+ * composer scrolls its own text past that.
+ */
+export function setMiniChatCompactHeight(input: {
+  readonly child: Pick<BrowserWindow, "getBounds" | "setBounds">;
+  readonly height: number;
+  readonly workArea: Rectangle;
+}): void {
+  const bounds = input.child.getBounds();
+  const room = input.workArea.y + input.workArea.height - bounds.y;
+  const height = Math.round(
+    Math.max(MINI_CHAT_COMPACT_MIN_SIZE.height, Math.min(input.height, room)),
+  );
+  if (height === bounds.height) return;
+  input.child.setBounds({ ...bounds, height }, false);
 }

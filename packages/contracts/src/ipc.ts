@@ -1364,6 +1364,12 @@ export interface DesktopBridge {
      * message yet. It stays the size of the composer until the chat starts.
      */
     setCompact: (compact: boolean) => void;
+    /**
+     * Fire-and-forget; while the window is compact, the height its composer needs, in
+     * CSS pixels. The window follows it, so a composer that grows (more lines, an
+     * attachment) is never cut off.
+     */
+    setCompactHeight: (height: number) => void;
     /** Fire-and-forget; opens this chat inside the notch island ("Dock in notch"). */
     dockChat: (threadId: string) => void;
     /** Fire-and-forget; brings the app forward on this chat ("Open in app"). */

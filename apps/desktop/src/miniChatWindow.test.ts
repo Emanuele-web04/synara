@@ -7,6 +7,7 @@ import {
   miniChatBoundsOver,
   resolveMiniChatWindowOptions,
   setMiniChatCompact,
+  setMiniChatCompactHeight,
 } from "./miniChatWindow";
 
 const request = (overrides: Partial<Parameters<typeof resolveMiniChatWindowOptions>[0]> = {}) =>
@@ -128,5 +129,41 @@ describe("setMiniChatCompact", () => {
       },
       false,
     );
+  });
+});
+
+describe("setMiniChatCompactHeight", () => {
+  const workArea = { x: 0, y: 25, width: 1440, height: 875 };
+  function compactChild(bounds: { x: number; y: number; width: number; height: number }) {
+    return { getBounds: vi.fn(() => bounds), setBounds: vi.fn() };
+  }
+
+  it("fits the window to the composer from its top edge, without animating", () => {
+    const child = compactChild({ x: 410, y: 190, width: 620, height: 214 });
+
+    setMiniChatCompactHeight({ child, height: 256.4, workArea });
+
+    expect(child.setBounds).toHaveBeenCalledWith(
+      { x: 410, y: 190, width: 620, height: 256 },
+      false,
+    );
+  });
+
+  it("leaves a window that already fits alone", () => {
+    const child = compactChild({ x: 410, y: 190, width: 620, height: 214 });
+
+    setMiniChatCompactHeight({ child, height: 214, workArea });
+
+    expect(child.setBounds).not.toHaveBeenCalled();
+  });
+
+  it("stops at the bottom of the display and at a floor", () => {
+    const tall = compactChild({ x: 410, y: 700, width: 620, height: 214 });
+    setMiniChatCompactHeight({ child: tall, height: 900, workArea });
+    expect(tall.setBounds).toHaveBeenCalledWith({ x: 410, y: 700, width: 620, height: 200 }, false);
+
+    const tiny = compactChild({ x: 410, y: 190, width: 620, height: 214 });
+    setMiniChatCompactHeight({ child: tiny, height: 10, workArea });
+    expect(tiny.setBounds).toHaveBeenCalledWith({ x: 410, y: 190, width: 620, height: 120 }, false);
   });
 });

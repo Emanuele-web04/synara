@@ -45,6 +45,7 @@ export const DESKTOP_IPC_CHANNELS = {
   miniChat: {
     open: "desktop:mini-chat-open",
     setCompact: "desktop:mini-chat-set-compact",
+    setCompactHeight: "desktop:mini-chat-set-compact-height",
     dockChat: "desktop:mini-chat-dock-chat",
     openThreadInApp: "desktop:mini-chat-open-thread-in-app",
   },
