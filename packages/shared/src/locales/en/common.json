@@ -1229,6 +1229,7 @@
   "task_startWithAgent": "Start: add it and hand it to the agent",
   "task_dueOverdue": "Overdue",
   "task_dueNextSevenDays": "Next 7 days",
+  "task_dueLater": "Later",
   "task_groupByValue": "Group by: {{value}}",
   "task_filterChip": "{{name}}: {{value}}",
   "task_removeFilter": "Remove filter {{name}}",

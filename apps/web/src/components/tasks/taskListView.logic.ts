@@ -33,7 +33,7 @@ export const TASK_DUE_BUCKET_OPTIONS = [
   { value: "overdue", labelKey: "common:task_dueOverdue" },
   { value: "today", labelKey: "workspace:today" },
   { value: "week", labelKey: "common:task_dueNextSevenDays" },
-  { value: "later", labelKey: "desktop:later" },
+  { value: "later", labelKey: "common:task_dueLater" },
   { value: "none", labelKey: "common:noDueDate" },
 ] as const;
 export type TaskDueBucket = (typeof TASK_DUE_BUCKET_OPTIONS)[number]["value"];
