@@ -62,6 +62,7 @@ function decide(input: {
   activeTurnId: TurnId | null;
   dispatchMode: "queue" | "steer";
   expectedActiveTurnId?: TurnId;
+  liveTurnId?: TurnId | null;
 }) {
   const readModel: OrchestrationReadModel = {
     snapshotSequence: 1,
@@ -72,6 +73,9 @@ function decide(input: {
   };
   return decideOrchestrationCommand({
     readModel,
+    ...(input.liveTurnId !== undefined
+      ? { readLiveSteerTurn: () => Effect.succeed(input.liveTurnId ?? undefined) }
+      : {}),
     command: {
       type: "thread.turn.start",
       commandId: CommandId.makeUnsafe("send"),
@@ -122,6 +126,23 @@ describe("steer target turn", () => {
       detail: STEER_TARGET_TURN_NOT_RUNNING,
     });
   });
+
+  it.each([null, ENDED_TURN])(
+    "refuses a stale projected steer when the runtime reports %s",
+    async (liveTurnId) => {
+      const error = await Effect.runPromise(
+        Effect.flip(
+          decide({
+            activeTurnId: RUNNING_TURN,
+            dispatchMode: "steer",
+            expectedActiveTurnId: RUNNING_TURN,
+            liveTurnId,
+          }),
+        ),
+      );
+      expect(error).toMatchObject({ detail: STEER_TARGET_TURN_NOT_RUNNING });
+    },
+  );
 
   it("starts a new turn for a steer that names no turn, as before", async () => {
     expect(await eventTypes({ activeTurnId: null, dispatchMode: "steer" })).toContain(

@@ -228,6 +228,11 @@ type CodexSessionApprovalOverride = {
 };
 
 export class CodexSessionAuthInvalidatedError extends Error {}
+export class CodexStaleSteerError extends Error {
+  constructor() {
+    super("The requested steering turn has already ended or changed.");
+  }
+}
 
 interface CodexSessionContext {
   reportedMultiAgentDeprecation?: boolean;
@@ -1896,10 +1901,19 @@ export class CodexAppServerManager extends EventEmitter<CodexAppServerManagerEve
     return this.acknowledgeTurn(context, turnId, normalizedModel);
   }
 
-  async steerTurn(input: CodexAppServerSendTurnInput): Promise<ProviderTurnStartResult> {
+  async steerTurn(
+    input: CodexAppServerSendTurnInput,
+    expectedTurnId?: TurnId,
+  ): Promise<ProviderTurnStartResult> {
     const context = this.requireSession(input.threadId);
 
     const activeTurnId = context.session.activeTurnId;
+    if (
+      expectedTurnId !== undefined &&
+      (context.session.status !== "running" || activeTurnId !== expectedTurnId)
+    ) {
+      throw new CodexStaleSteerError();
+    }
     if (context.session.status !== "running" || activeTurnId === undefined) {
       return this.sendTurn(input);
     }

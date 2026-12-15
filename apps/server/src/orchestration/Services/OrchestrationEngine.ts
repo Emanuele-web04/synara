@@ -29,6 +29,8 @@ import type { ManagedAttachmentPrincipal } from "../../managedAttachmentPrincipa
 
 export interface OrchestrationDispatchContext {
   readonly attachmentPrincipal?: ManagedAttachmentPrincipal;
+  /** Runtime lookup for guarded steers, run by the engine before committing the command. */
+  readonly readLiveSteerTurn?: (ownerThreadId: ThreadId) => Effect.Effect<TurnId | undefined>;
   /** Resolve an uncertain turn start, durably rejecting it if it has not committed. Never execute it. */
   readonly settleOnly?: boolean;
 }

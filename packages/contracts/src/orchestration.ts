@@ -2683,6 +2683,7 @@ export const ThreadClaudeCacheResponseRequestedPayload = Schema.Struct({
 
 export const ThreadTurnStartRequestedPayload = Schema.Struct({
   usageLimitRecovery: Schema.optional(UsageLimitRecovery),
+  expectedActiveTurnId: Schema.optional(TurnId),
   threadId: ThreadId,
   messageId: MessageId,
   // Server-owned pursuit identity for the visible first goal turn, retained by queue replay.

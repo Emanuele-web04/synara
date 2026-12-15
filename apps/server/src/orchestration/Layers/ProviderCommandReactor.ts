@@ -228,6 +228,7 @@ import {
 import {
   COMMAND_PRODUCED_NO_EVENTS,
   NATIVE_REVIEW_ATTACHMENTS_UNSUPPORTED,
+  STEER_TARGET_TURN_NOT_RUNNING,
   OrchestrationCommandInternalError,
   OrchestrationCommandInvariantError,
   OrchestrationCommandPreviouslyRejectedError,
@@ -2538,12 +2539,15 @@ const make = Effect.gen(function* () {
     return rawThreadId.startsWith(prefix) ? rawThreadId.slice(prefix.length) : undefined;
   };
 
-  const enqueueQueuedTurnStart = (event: QueuedTurnSourceEvent) =>
+  const enqueueQueuedTurnStart = (
+    event: QueuedTurnSourceEvent,
+    dispatchMode = event.payload.dispatchMode,
+  ) =>
     queuedTurnPromotions.enqueue({
       queuedEventSequence: event.sequence,
       threadId: event.payload.threadId,
       messageId: event.payload.messageId,
-      dispatchMode: event.payload.dispatchMode,
+      dispatchMode,
       createdAt: event.payload.createdAt,
     });
 
@@ -3791,6 +3795,7 @@ const make = Effect.gen(function* () {
     readonly interactionMode?: ProviderInteractionMode;
     readonly dispatchMode?: "queue" | "steer";
     readonly antigravitySteeringSession?: ProviderSession;
+    readonly expectedActiveTurnId?: TurnId;
     readonly turnKind?: "user" | "goal-continuation";
     readonly usageLimitRecovery?: NonNullable<OrchestrationThreadShell["usageLimitRecovery"]>;
     readonly createdAt: string;
@@ -4916,35 +4921,35 @@ const make = Effect.gen(function* () {
             ...providerTurnInput,
             ...(normalizedInput ? { input: normalizedInput } : {}),
           };
-          return yield* claudeDispatchOptions
-            ? providerService.steerTurn(turnInput, claudeDispatchOptions)
-            : antigravitySteer?.activeTurnId
-              ? providerService.steerTurn(turnInput, {
-                  expectedTurnId: antigravitySteer.activeTurnId,
-                  onSteerDeliveryFailure: (detail) =>
-                    appendProviderFailureActivity({
-                      threadId: input.threadId,
-                      kind: "provider.turn.start.failed",
-                      summary: "Antigravity could not deliver the steering message.",
-                      detail,
-                      turnId: null,
-                      messageId: MessageId.makeUnsafe(input.messageId),
-                      createdAt: new Date().toISOString(),
-                    }).pipe(
-                      Effect.catch((cause) =>
-                        Effect.logWarning(
-                          "could not record Antigravity steering delivery failure",
-                          {
-                            threadId: input.threadId,
-                            messageId: input.messageId,
-                            cause,
-                          },
-                        ),
-                      ),
-                      Effect.asVoid,
+          return yield* antigravitySteer?.activeTurnId
+            ? providerService.steerTurn(turnInput, {
+                expectedTurnId: input.expectedActiveTurnId ?? antigravitySteer.activeTurnId,
+                onSteerDeliveryFailure: (detail) =>
+                  appendProviderFailureActivity({
+                    threadId: input.threadId,
+                    kind: "provider.turn.start.failed",
+                    summary: "Antigravity could not deliver the steering message.",
+                    detail,
+                    turnId: null,
+                    messageId: MessageId.makeUnsafe(input.messageId),
+                    createdAt: new Date().toISOString(),
+                  }).pipe(
+                    Effect.catch((cause) =>
+                      Effect.logWarning("could not record Antigravity steering delivery failure", {
+                        threadId: input.threadId,
+                        messageId: input.messageId,
+                        cause,
+                      }),
                     ),
-                })
-              : providerService.steerTurn(turnInput);
+                    Effect.asVoid,
+                  ),
+              })
+            : providerService.steerTurn(
+                turnInput,
+                input.expectedActiveTurnId !== undefined
+                  ? { ...claudeDispatchOptions, expectedTurnId: input.expectedActiveTurnId }
+                  : claudeDispatchOptions,
+              );
         }),
       );
     } else {
@@ -5743,6 +5748,22 @@ const make = Effect.gen(function* () {
       const liveSession = yield* resolveLiveProviderSession(event.payload.threadId);
       const liveTurnId = liveSession?.status === "running" ? liveSession.activeTurnId : undefined;
       const hasLiveTurn = liveTurnId !== undefined;
+      const expectedActiveTurnId = event.payload.expectedActiveTurnId;
+      if (expectedActiveTurnId !== undefined && liveTurnId !== expectedActiveTurnId) {
+        // The command already committed, so preserve the message and record
+        // a retryable failure instead of starting or interrupting a new turn.
+        yield* appendProviderFailureActivity({
+          threadId: event.payload.threadId,
+          kind: "provider.turn.start.failed",
+          summary: "Provider turn start failed",
+          detail: STEER_TARGET_TURN_NOT_RUNNING,
+          turnId: null,
+          messageId: message.id,
+          createdAt: event.payload.createdAt,
+          settlementStatus: "retryable",
+        });
+        return;
+      }
       // Steering is only meaningful against a live turn. The projection can
       // lag the runtime in the other direction too (turn already settled but
       // still projected as running), so recheck live state and dispatch a
@@ -5808,6 +5829,9 @@ const make = Effect.gen(function* () {
           yield* interruptProviderTurn({
             controlRequestId: turnStartKeyForEvent(event),
             preserveQueuedWork: true,
+            ...(expectedActiveTurnId !== undefined
+              ? { turnId: expectedActiveTurnId, exactSteerTarget: true }
+              : {}),
             threadId: event.payload.threadId,
             createdAt: event.payload.createdAt,
           });
@@ -5929,6 +5953,7 @@ const make = Effect.gen(function* () {
           : {}),
         interactionMode: event.payload.interactionMode,
         dispatchMode: immediateDispatchMode,
+        ...(isNativeSteer && expectedActiveTurnId !== undefined ? { expectedActiveTurnId } : {}),
         createdAt: event.payload.createdAt,
       }).pipe(
         Effect.catchCause((cause) =>
@@ -5946,6 +5971,10 @@ const make = Effect.gen(function* () {
                   classifyProviderAttemptOutcome(Exit.failCause(cause))._tag === "rejected";
                 const failedAntigravitySteer =
                   isNativeSteer && liveSession?.provider === "antigravity";
+                const rejectedGuardedSteer =
+                  isNativeSteer &&
+                  expectedActiveTurnId !== undefined &&
+                  classifyProviderAttemptOutcome(Exit.failCause(cause))._tag === "rejected";
                 if (event.payload.initialGoalStartedAt !== undefined) {
                   yield* pauseActiveThreadGoal({
                     threadId: event.payload.threadId,
@@ -5962,11 +5991,14 @@ const make = Effect.gen(function* () {
                     detail: rejectedNativeSubagentSteer
                       ? `Your message was not sent to the subagent. ${failure instanceof Error ? failure.message : detail}`
                       : detail,
-                    ...(rejectedNativeSubagentSteer || failedAntigravitySteer
+                    ...(rejectedNativeSubagentSteer ||
+                    failedAntigravitySteer ||
+                    rejectedGuardedSteer
                       ? { messageId: message.id }
                       : {}),
                     turnId: null,
                     createdAt: event.payload.createdAt,
+                    ...(rejectedGuardedSteer ? { settlementStatus: "retryable" } : {}),
                   });
                 // A rejected attempt proves the child steer never reached the
                 // provider. The child may have completed after command admission;
@@ -5980,6 +6012,7 @@ const make = Effect.gen(function* () {
                 // turn already settled or was replaced; preserve that newer state.
                 if (
                   failedAntigravitySteer ||
+                  rejectedGuardedSteer ||
                   (failure instanceof ProviderAdapterValidationError &&
                     failure.operation === "turn/steer.stale")
                 ) {
@@ -6183,7 +6216,11 @@ const make = Effect.gen(function* () {
     // Keep the replay-safe claimed delivery limited to this idempotent durable
     // write. The recovery drain can dispatch a later provider intent, so it
     // runs only after this delivery has settled successfully.
-    yield* enqueueQueuedTurnStart(event);
+    const expectedActiveTurnId = event.payload.expectedActiveTurnId;
+    const targetAlreadyEnded =
+      expectedActiveTurnId !== undefined &&
+      (yield* resolveLiveProviderTurnId(event.payload.threadId)) !== expectedActiveTurnId;
+    yield* enqueueQueuedTurnStart(event, targetAlreadyEnded ? "queue" : event.payload.dispatchMode);
   });
 
   const readOrchestrationEventAtSequence = (eventSequence: number) =>
@@ -6822,7 +6859,7 @@ const make = Effect.gen(function* () {
           ...(nextQueuedTurn.assistantDeliveryMode !== undefined
             ? { assistantDeliveryMode: nextQueuedTurn.assistantDeliveryMode }
             : {}),
-          dispatchMode: nextQueuedTurn.dispatchMode,
+          dispatchMode: promotion.dispatchMode,
           ...(nextQueuedTurn.dispatchOrigin !== undefined
             ? { dispatchOrigin: nextQueuedTurn.dispatchOrigin }
             : {}),
@@ -7743,6 +7780,7 @@ const make = Effect.gen(function* () {
     readonly threadId: ThreadId;
     readonly turnId?: TurnId | undefined;
     readonly turnTarget?: "explicit" | "delegation";
+    readonly exactSteerTarget?: boolean;
     readonly createdAt: string;
     readonly intentionalQuit?: boolean;
     readonly requestedBy?: "user" | "agent" | "system";
@@ -7756,8 +7794,10 @@ const make = Effect.gen(function* () {
     }
     const observedRuntime = yield* readRuntimeStopTarget(input);
     const exactOwnerTurn =
-      input.turnTarget === "delegation" && providerThread?.id === input.threadId;
+      (input.turnTarget === "delegation" || input.exactSteerTarget === true) &&
+      providerThread?.id === input.threadId;
     const observedTurnId = observedRuntime.session?.activeTurnId;
+    if (input.exactSteerTarget && (!exactOwnerTurn || observedTurnId !== input.turnId)) return;
     if (exactOwnerTurn && observedTurnId !== undefined && observedTurnId !== input.turnId) return;
     if (
       input.turnId !== undefined &&
@@ -7988,7 +8028,7 @@ const make = Effect.gen(function* () {
     const liveTurnId = yield* resolveLiveProviderTurnId(input.threadId);
     const turnId =
       replayReceipt?.turnId ??
-      (input.turnTarget !== undefined ? input.turnId : liveTurnId) ??
+      (input.turnTarget !== undefined || input.exactSteerTarget ? input.turnId : liveTurnId) ??
       input.turnId ??
       thread.session?.activeTurnId ??
       undefined;
@@ -8200,12 +8240,14 @@ const make = Effect.gen(function* () {
       cause?.eventId === event.causationEventId &&
       cause?.type === "thread.turn-queued" &&
       cause.payload.dispatchMode === "steer";
+    const guardedSteer = preservesQueuedSteer && cause.payload.expectedActiveTurnId !== undefined;
     const exactMateTurn =
       event.payload.turnId !== undefined &&
       event.commandId?.startsWith(MATE_DELEGATION_STOP_COMMAND_PREFIX) === true;
     yield* interruptProviderTurn({
       controlRequestId: turnStartKeyForEvent(event),
       preserveQueuedWork: preservesQueuedSteer || exactMateTurn,
+      ...(guardedSteer ? { exactSteerTarget: true } : {}),
       ...(exactMateTurn ? { turnTarget: "delegation" as const } : {}),
       threadId: event.payload.threadId,
       turnId: event.payload.turnId,

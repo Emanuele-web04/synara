@@ -798,6 +798,56 @@ describe("ProviderCommandReactor", () => {
     expect(message?.startsNewTurn).toBe(true);
   });
 
+  it.each([null, "turn-replacement"])(
+    "does not deliver an accepted guarded steer after its target changed to %s",
+    async (liveTurnId) => {
+      const harness = await createHarness();
+      const now = new Date().toISOString();
+      const threadId = ThreadId.makeUnsafe("thread-1");
+      const expectedActiveTurnId = asTurnId("turn-original");
+      const messageId = asMessageId("late-guarded-steer");
+      await setHarnessSession(harness, {
+        commandId: "cmd-session-late-guarded-steer",
+        status: "running",
+        providerName: "codex",
+        activeTurnId: expectedActiveTurnId,
+        at: now,
+      });
+      // Admission already saw the old turn. Only delivery sees the terminal
+      // event or the replacement, before that change reaches the projection.
+      harness.setRuntimeSessionTurnState(
+        liveTurnId === null
+          ? { threadId, status: "ready" }
+          : { threadId, status: "running", activeTurnId: asTurnId(liveTurnId) },
+      );
+      await Effect.runPromise(
+        harness.engine.dispatch({
+          type: "thread.turn.start",
+          commandId: CommandId.makeUnsafe("cmd-late-guarded-steer"),
+          threadId,
+          message: { messageId, role: "user", text: "Keep going", attachments: [] },
+          dispatchMode: "steer",
+          expectedActiveTurnId,
+          runtimeMode: "approval-required",
+          interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+          createdAt: now,
+        }),
+      );
+      await harness.drain();
+      expect(harness.sendTurn).not.toHaveBeenCalled();
+      expect(harness.steerTurn).not.toHaveBeenCalled();
+      expect(harness.interruptTurn).not.toHaveBeenCalled();
+      const thread = (await Effect.runPromise(harness.engine.getReadModel())).threads[0];
+      expect(thread?.messages).toContainEqual(expect.objectContaining({ id: messageId }));
+      expect(thread?.activities).toContainEqual(
+        expect.objectContaining({
+          kind: "provider.turn.start.failed",
+          payload: expect.objectContaining({ messageId, settlementStatus: "retryable" }),
+        }),
+      );
+    },
+  );
+
   it("never interrupts the live turn for an ordinary queue follow-up", async () => {
     // Declared policy (agentGateway/followUpDispatchPolicy.ts): queue runs
     // after the live turn; only steer may interrupt. A steer on the same

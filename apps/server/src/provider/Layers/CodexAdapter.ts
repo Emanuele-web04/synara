@@ -54,6 +54,7 @@ import { CodexAdapter, type CodexAdapterShape } from "../Services/CodexAdapter.t
 import { PROVIDER_ADAPTER_RUNTIME_EVENT_BUFFER_CAPACITY } from "../Services/ProviderAdapter.ts";
 import {
   CodexAppServerManager,
+  CodexStaleSteerError,
   CodexSessionAuthInvalidatedError,
   parseCodexUserInputQuestions,
   readResumeCursorThreadId,
@@ -2444,13 +2445,20 @@ const makeCodexAdapter = (options?: CodexAdapterLiveOptions) =>
         );
       });
 
-    const steerTurn: CodexAdapterShape["steerTurn"] = (input) =>
+    const steerTurn: CodexAdapterShape["steerTurn"] = (input, options) =>
       Effect.gen(function* () {
         const managerInput = yield* prepareCodexManagerTurnInput(input, "turn/steer");
 
         return yield* Effect.tryPromise({
-          try: () => manager.steerTurn(managerInput),
-          catch: (cause) => toRequestError(input.threadId, "turn/steer", cause),
+          try: () => manager.steerTurn(managerInput, options?.expectedTurnId),
+          catch: (cause) =>
+            cause instanceof CodexStaleSteerError
+              ? new ProviderAdapterValidationError({
+                  provider: PROVIDER,
+                  operation: "turn/steer.stale",
+                  issue: cause.message,
+                })
+              : toRequestError(input.threadId, "turn/steer", cause),
         }).pipe(
           Effect.tap((result) => Effect.sync(() => armTurnWatchdog(input.threadId, result.turnId))),
           // The `turn/steer` response carries no runtime event and the model
