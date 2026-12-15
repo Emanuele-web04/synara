@@ -50,15 +50,15 @@ function parseSettingsPane(value: unknown): DesktopAppSnapSettingsPane | null {
     : null;
 }
 
-function parsePermissionKinds(value: unknown): DesktopAppSnapPermissionKind[] | null {
-  if (value === undefined || value === null) return null;
+function parsePermissionKinds(value: unknown): DesktopAppSnapPermissionKind[] | undefined {
+  if (value === undefined) return;
   if (!Array.isArray(value) || value.length === 0 || value.length > MAX_PERMISSION_KINDS) {
-    return null;
+    throw new Error("Invalid AppSnap permission list.");
   }
   const kinds = new Set<DesktopAppSnapPermissionKind>();
   for (const entry of value) {
     if (entry !== "accessibility" && entry !== "inputMonitoring" && entry !== "screenRecording") {
-      return null;
+      throw new Error("Invalid AppSnap permission list.");
     }
     kinds.add(entry);
   }
@@ -112,7 +112,8 @@ export function registerAppSnapIpcHandlers(
 
   ipcMain.removeHandler(APPSNAP_IPC_CHANNELS.getState);
   ipcMain.handle(APPSNAP_IPC_CHANNELS.getState, async (_event, permissions: unknown) =>
-    manager.refreshState(parsePermissionKinds(permissions) ?? undefined),
+    // Explicit checks after returning from Settings must see immediate revocations.
+    manager.refreshState(parsePermissionKinds(permissions), { force: true }),
   );
 
   ipcMain.removeHandler(APPSNAP_IPC_CHANNELS.setEnabled);
@@ -132,7 +133,7 @@ export function registerAppSnapIpcHandlers(
 
   ipcMain.removeHandler(APPSNAP_IPC_CHANNELS.requestPermissions);
   ipcMain.handle(APPSNAP_IPC_CHANNELS.requestPermissions, async (_event, permissions: unknown) =>
-    manager.requestPermissions(parsePermissionKinds(permissions) ?? undefined),
+    manager.requestPermissions(parsePermissionKinds(permissions)),
   );
 
   ipcMain.removeHandler(APPSNAP_IPC_CHANNELS.startPermissionSetup);
@@ -141,7 +142,7 @@ export function registerAppSnapIpcHandlers(
     async (_event, permissions: unknown) => {
       const kinds = parsePermissionKinds(permissions);
       if (!kinds) throw new Error("Permission setup requires at least one grant.");
-      return manager.startPermissionSetup(kinds);
+      return manager.startPermissionSetup(kinds, { throwOnFailure: true });
     },
   );
 

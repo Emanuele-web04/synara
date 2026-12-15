@@ -458,6 +458,15 @@ describe("AppSnapSettingsPanel", () => {
       await expect.element(mounted.getByRole("button", { name: "Grant" }).first()).toBeVisible();
     });
 
+    await mounted.getByRole("button", { name: "Grant" }).first().click();
+    await expect.poll(() => showPermissionGuide.mock.calls.length).toBe(2);
+    await mounted.getByRole("button", { name: "Leave AppSnap" }).click();
+    await mounted.getByRole("button", { name: "Return to AppSnap" }).click();
+    await expect
+      .element(mounted.getByRole("button", { name: "Hide steps" }))
+      .not.toBeInTheDocument();
+    expect(showPermissionGuide).toHaveBeenCalledTimes(2);
+
     await mounted.unmount();
   });
 });

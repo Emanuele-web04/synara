@@ -72,7 +72,8 @@ export async function prepareComputerPermissionGuide(input: {
   const state = await input.getPermissionState(COMPUTER_PERMISSION_KINDS);
   if (!input.isCurrent()) return false;
   if (!computerPermissionSetupSupported(state)) return true;
-  if (missingComputerAppSnapPermissions(state).length === 0) return true;
+  if (!state.permissionSetupErrorCode && missingComputerAppSnapPermissions(state).length === 0)
+    return true;
   await input.startPermissionSetup(COMPUTER_PERMISSION_KINDS);
   return false; // Preserve the draft; granting access never auto-sends the task.
 }

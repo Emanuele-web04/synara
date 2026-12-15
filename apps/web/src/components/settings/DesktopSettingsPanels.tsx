@@ -5,11 +5,7 @@ import { REMOTE_NATIVE_UNAVAILABLE } from "@synara/shared/remoteCapabilities";
 // Layer: Settings UI components
 // Exports: NotificationsSettingsPanel, AppSnapSettingsPanel
 
-import {
-  type DesktopAppSnapSettingsPane,
-  type DesktopAppSnapState,
-  type ResolvedKeybindingsConfig,
-} from "@synara/contracts";
+import { type DesktopAppSnapState, type ResolvedKeybindingsConfig } from "@synara/contracts";
 import { appSnapShortcutLabels } from "@synara/shared/appSnapShortcut";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
@@ -33,7 +29,7 @@ import {
 import {
   APP_SNAP_PERMISSION_PANES,
   AppSnapPermissionSection,
-  useAppSnapPermissionGuideBridge,
+  useAppSnapPermissionGuide,
 } from "./AppSnapPermissionSection";
 import { AppSnapShortcutControl } from "./AppSnapShortcutControl";
 import { SettingResetButton } from "./SettingControls";
@@ -266,7 +262,7 @@ function LocalAppSnapSettingsPanel({
   const { t } = useTranslation();
 
   const [appSnapState, setAppSnapState] = useState<DesktopAppSnapState | null>(null);
-  const [openGuidePane, setOpenGuidePane] = useState<DesktopAppSnapSettingsPane | null>(null);
+  const [openGuidePane, setOpenGuidePane] = useAppSnapPermissionGuide(active);
   const [appSnapRequestGuard] = useState(createLatestAppSnapRequestGuard);
   const serverConfigQuery = useQuery({ ...serverConfigQueryOptions(), enabled: active });
   const keybindings = serverConfigQuery.data?.keybindings ?? EMPTY_KEYBINDINGS;
@@ -274,14 +270,6 @@ function LocalAppSnapSettingsPanel({
   // getState publishes through onState below. A passive refresh must not
   // invalidate an enable request that is waiting for the macOS permission dialog.
   useRefreshOnWindowReturn(() => window.desktopBridge?.appSnap?.getState(), active);
-
-  // Panel-level on purpose: hooks above the `!active` return stay mounted while
-  // the surface is hidden, so a dismissed coach still clears the remembered
-  // pane instead of resurrecting the guide on return.
-  useAppSnapPermissionGuideBridge({
-    onStateChange: setAppSnapState,
-    onGuidePaneChange: setOpenGuidePane,
-  });
 
   useEffect(() => {
     const bridge = window.desktopBridge?.appSnap;

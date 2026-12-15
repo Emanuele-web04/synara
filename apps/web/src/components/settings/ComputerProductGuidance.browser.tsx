@@ -94,6 +94,7 @@ it.each<{
   endpoint: string;
   showSetup: boolean;
   systemVersion?: string;
+  blockedCapture?: boolean;
   setupError?: string;
   unrelatedAppSnapError?: string;
 }>([
@@ -103,6 +104,14 @@ it.each<{
     endpoint: "ws://127.0.0.1:4111",
     showSetup: true,
     systemVersion: "27.3",
+  },
+  {
+    platform: "macos",
+    supported: true,
+    endpoint: "ws://127.0.0.1:4112",
+    showSetup: true,
+    systemVersion: "27.3",
+    blockedCapture: true,
   },
   { platform: "macos" as const, supported: true, endpoint: "ws://127.0.0.1:4111", showSetup: true },
   {
@@ -142,6 +151,7 @@ it.each<{
     setupError,
     unrelatedAppSnapError,
     systemVersion,
+    blockedCapture,
   }) => {
     const appSnapState: DesktopAppSnapState = {
       platform,
@@ -169,12 +179,19 @@ it.each<{
     vi.stubGlobal("desktopBridge", { getWsUrl: () => endpoint, appSnap, systemVersion });
     const idleStatus: ComputerStatusResult = {
       computerId: "desktop",
-      availability: { kind: "available", backend: "cua" },
+      availability: blockedCapture
+        ? {
+            kind: "permission-required",
+            missing: ["screenRecording"],
+            buildSignature: "unknown",
+            message: "Old screen capture advice",
+          }
+        : { kind: "available", backend: "cua" },
       health: {
         status: "connected",
         consecutiveFailures: 0,
         reconnects: 0,
-        captureAvailable: true,
+        captureAvailable: !blockedCapture,
       },
       capabilities: {
         windows: true,
@@ -213,6 +230,12 @@ it.each<{
       await expect
         .element(screen.getByRole("button", { name: "Set up", exact: true }))
         .toBeVisible();
+      if (blockedCapture) {
+        await expect
+          .element(screen.getByText(/Synara needs System & App Protection Override/))
+          .toBeVisible();
+        await expect.element(screen.getByText("Old screen capture advice")).not.toBeInTheDocument();
+      }
       if (setupError) {
         await expect
           .element(screen.getByText("Computer permission setup needs attention"))

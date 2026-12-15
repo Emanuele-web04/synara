@@ -1298,10 +1298,8 @@ export interface DesktopBridge {
       permissions?: readonly DesktopAppSnapPermissionKind[],
     ) => Promise<DesktopAppSnapState>;
     /**
-     * Reads current grants without prompting, then walks the floating permission
-     * coach through each pane still missing a grant — opening its System
-     * Settings page and raising that pane's prompt as each step begins, so macOS
-     * never shows several permission dialogs at once.
+     * Opens Settings for each missing grant without raising permission prompts.
+     * Rejects if the helper cannot verify the running app or read its permissions.
      */
     startPermissionSetup: (
       permissions: readonly DesktopAppSnapPermissionKind[],
