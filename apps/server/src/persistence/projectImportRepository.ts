@@ -15,6 +15,9 @@ export const ProjectImportHistoryState = Schema.Struct({
   provider: ProjectImportProvider,
   providerInstanceId: ProviderInstanceId,
   nativeId: Schema.String,
+  sync: Schema.optional(Schema.Boolean),
+  transcriptFile: Schema.optional(Schema.String),
+  sourceInstanceId: Schema.optional(ProviderInstanceId),
   codexImportGeneration: Schema.optional(Schema.String),
   sourceHome: Schema.String,
   sourceCwd: Schema.String,
@@ -52,7 +55,7 @@ export const makeProjectImportRepository = Effect.gen(function* () {
       status, created_at AS "createdAt"
     FROM project_import_origins
   `;
-  const reserve = (origin: ProjectImportOrigin, replacingThreadId?: ThreadId) =>
+  const reserveOrigin = (origin: ProjectImportOrigin, replacingThreadId?: ThreadId) =>
     sql<ProjectImportOrigin>`
     INSERT INTO project_import_origins
       (source_key, provider, source_home, external_id, project_id, thread_id, status, created_at)
@@ -103,12 +106,32 @@ export const makeProjectImportRepository = Effect.gen(function* () {
       )
       ORDER BY created_at, message_id
     `;
+  const getTranscript = (threadId: ThreadId) =>
+    sql<{ messageId: string; role: string; text: string; createdAt: string }>`
+      SELECT message_id AS "messageId", role, text, created_at AS "createdAt"
+      FROM projection_thread_messages WHERE thread_id = ${threadId}
+      ORDER BY created_at, message_id
+    `;
   const saveHistory = (state: ProjectImportHistoryState) =>
     sql`
     INSERT INTO project_import_history (thread_id, revision, state_json)
     VALUES (${state.threadId}, ${state.revision}, ${JSON.stringify(state)})
     ON CONFLICT(thread_id, revision) DO UPDATE SET state_json = excluded.state_json
   `.pipe(Effect.asVoid);
+  // Reserve the transcript and the destination together. A crash before
+  // thread.create must not lose the selected mode, account or frozen messages.
+  const reserve = (
+    origin: ProjectImportOrigin,
+    replacingThreadId?: ThreadId,
+    initial?: ProjectImportHistoryState,
+  ) => {
+    const write = reserveOrigin(origin, replacingThreadId);
+    return initial
+      ? sql.withTransaction(
+          write.pipe(Effect.tap((row) => (row ? saveHistory(initial) : Effect.void))),
+        )
+      : write;
+  };
   const isCompleted = (threadId: ThreadId) =>
     sql<{ status: string }>`
     SELECT status FROM project_import_origins WHERE thread_id = ${threadId}
@@ -121,7 +144,7 @@ export const makeProjectImportRepository = Effect.gen(function* () {
     SELECT json_extract(state_json, '$.provider') AS provider,
       json_extract(state_json, '$.nativeId') AS "nativeId"
     FROM project_import_history
-    WHERE revision = 0 AND json_valid(state_json)
+    WHERE revision = 0 AND json_valid(state_json) AND json_extract(state_json, '$.sync') IS NOT 1
   `.pipe(
       Effect.map((rows) =>
         rows.flatMap((row) =>
@@ -137,10 +160,11 @@ export const makeProjectImportRepository = Effect.gen(function* () {
     readonly threadId: ThreadId;
     readonly projectId: ProjectId;
     readonly provider: string;
+    readonly providerInstanceId: string | null;
     readonly cursor: string | null;
   }>`
     SELECT r.thread_id AS "threadId", t.project_id AS "projectId",
-      r.provider_name AS provider, r.resume_cursor_json AS cursor
+      r.provider_name AS provider, r.provider_instance_id AS "providerInstanceId", r.resume_cursor_json AS cursor
     FROM provider_session_runtime r JOIN projection_threads t ON t.thread_id = r.thread_id
   `;
   // The account an import's native copy is bound to; a retry keeps that account.
@@ -158,6 +182,7 @@ export const makeProjectImportRepository = Effect.gen(function* () {
     listNativeBindings,
     findNativeBinding,
     getHistory,
+    getTranscript,
     getLegacyMessages,
     saveHistory,
     isCompleted,

@@ -13,7 +13,12 @@ export interface NativeImportSession {
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly archived: boolean;
+  /** Server-discovered location relative to the selected store. Never accepted from an RPC. */
+  readonly transcriptFile?: string;
+  readonly unassigned?: boolean;
+  readonly exportDir?: string;
   readonly rolloutPath?: string;
+  readonly exportModel?: string;
 }
 
 export interface NativeProjectImportCatalog {
@@ -22,4 +27,6 @@ export interface NativeProjectImportCatalog {
   readonly sessions: ReadonlyArray<NativeImportSession>;
   /** Only the newest sessions up to the requested limit were read. */
   readonly truncated?: boolean;
+  /** First unreadable file during a scan. Other sessions remain selectable. */
+  readonly skippedFile?: string;
 }

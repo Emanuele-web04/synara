@@ -65,6 +65,7 @@ function serverSettings(overrides: Partial<ServerSettings["providers"]> = {}): S
     defaultThreadEnvMode: "local",
     addProjectBaseDirectory: "",
     githubInboxIncludeUpstreams: false,
+    syncImportedTranscripts: false,
     inboxChatRecapsEnabled: true,
     sidechatExpiry: "1h",
     threadTitleMaxWords: 6,

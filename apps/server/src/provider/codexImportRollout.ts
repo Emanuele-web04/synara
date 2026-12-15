@@ -14,11 +14,7 @@ export interface CodexImportSource {
 }
 
 // Only the selected account's managed rollout roots can supply import data.
-export async function stageCodexImportRollout(
-  source: CodexImportSource,
-  threadId: string,
-  signal?: AbortSignal,
-) {
+export async function resolveCodexImportRollout(source: CodexImportSource, threadId: string) {
   const name = path.basename(source.rolloutPath);
   const match = /^rollout-(\d{4})-(\d{2})-(\d{2})T.*-([0-9a-f-]{36})\.jsonl$/i.exec(name);
   if (!path.isAbsolute(source.rolloutPath) || match?.[4] !== threadId) {
@@ -49,6 +45,15 @@ export async function stageCodexImportRollout(
     throw new Error("The selected Codex rollout is outside the account's history directories.");
   }
 
+  return { sourcePath, name, match };
+}
+
+export async function stageCodexImportRollout(
+  source: CodexImportSource,
+  threadId: string,
+  signal?: AbortSignal,
+) {
+  const { sourcePath, name, match } = await resolveCodexImportRollout(source, threadId);
   const home = await fs.mkdtemp(path.join(tmpdir(), "synara-codex-import-"));
   try {
     const directory = path.join(home, "sessions", match[1]!, match[2]!, match[3]!);

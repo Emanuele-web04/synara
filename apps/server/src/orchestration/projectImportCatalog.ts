@@ -23,6 +23,8 @@ export interface ResolvedImportSession extends NativeImportSession {
   /** The account the session was discovered through; undefined means the default. */
   providerInstanceId?: ProviderInstanceId;
   sourceHome: string;
+  /** Physical path at discovery. Native SDK lookups still use the original cwd. */
+  physicalCwd: string;
 }
 
 export interface ResolvedImportProject {
@@ -80,12 +82,19 @@ function cachedLookup<T>(lookup: (value: string) => Promise<T>): (value: string)
 
 // A stale or inaccessible native cwd must not hide other providers' projects.
 // Keep unexpected filesystem failures visible instead of treating them as missing paths.
-async function availableImportEntry<T>(lookup: () => Promise<T>): Promise<T | undefined> {
+export async function availableImportEntry<T>(lookup: () => Promise<T>): Promise<T | undefined> {
   try {
     return await lookup();
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    if (code === "EACCES" || code === "EPERM" || code === "EISDIR" || code === "ENOTDIR")
+    if (
+      code === "EACCES" ||
+      code === "EPERM" ||
+      code === "EISDIR" ||
+      code === "ENOTDIR" ||
+      code === "ELOOP" ||
+      code === "ENAMETOOLONG"
+    )
       return undefined;
     throw error;
   }
@@ -178,7 +187,7 @@ export async function buildProjectImportCatalog(
   let sessionCount = 0;
   for (const { provider, catalog, providerInstanceId } of sources) {
     if (!isAbsoluteDirectory(catalog.sourceHome)) continue;
-    const sourceHome = await canonical(catalog.sourceHome);
+    const store = await canonical(catalog.sourceHome);
     const sourceProjects = new Map<
       string,
       { title: string; roots: string[]; hasUnavailableRoot: boolean }
@@ -193,9 +202,9 @@ export async function buildProjectImportCatalog(
           hasUnavailableRoot = true;
           continue;
         }
-        // Claude has no native project IDs: its discovery groups are cwd hints.
+        // Claude and Devin group by cwd. Use the same root for the group and its chats.
         const root =
-          provider === "claudeAgent"
+          provider !== "codex"
             ? await availableImportEntry(() => derivedWorkspace(physicalRoot))
             : physicalRoot;
         if (!root) {
@@ -205,9 +214,7 @@ export async function buildProjectImportCatalog(
         const project = await availableImportEntry(() =>
           ensureProject(
             root,
-            provider === "claudeAgent"
-              ? path.basename(root) || sourceProject.title
-              : sourceProject.title,
+            provider !== "codex" ? path.basename(root) || sourceProject.title : sourceProject.title,
             provider,
           ),
         );
@@ -227,6 +234,7 @@ export async function buildProjectImportCatalog(
     for (const session of catalog.sessions) {
       if (++sessionCount % 128 === 0) await setImmediate();
       if (!session.id.trim() || !isAbsoluteDirectory(session.cwd)) continue;
+      const sourceHome = session.exportDir ? await canonical(session.exportDir) : store;
       const key = projectImportKey(provider, sourceHome, session.id);
       if (importedSessionKeys.has(key)) continue;
       const cwd = await availableImportEntry(() => canonical(session.cwd));
@@ -235,7 +243,9 @@ export async function buildProjectImportCatalog(
         provider === "codex" && session.projectId
           ? sourceProjects.get(session.projectId)
           : undefined;
-      let root: string | undefined;
+      // A generated empty workspace never inherits a parent checkout, even
+      // when the server data directory is under an existing project.
+      let root: string | undefined = session.unassigned ? cwd : undefined;
       if (sourceProject?.roots.length === 1 && !sourceProject.hasUnavailableRoot) {
         // Explicit assignment survives even after a temporary worktree has been deleted.
         root = sourceProject.roots[0];
@@ -250,7 +260,7 @@ export async function buildProjectImportCatalog(
           }
         }
       }
-      const assigned = root !== undefined;
+      const assigned = sourceProject !== undefined && root !== undefined;
       if (!root) root = await availableImportEntry(() => derivedWorkspace(cwd));
       if (!root) continue;
       const title = assigned ? sourceProject!.title : path.basename(root) || root;
@@ -258,6 +268,7 @@ export async function buildProjectImportCatalog(
       if (!project) continue;
       project.threads.push({
         ...session,
+        physicalCwd: cwd,
         key,
         provider,
         ...(providerInstanceId !== undefined ? { providerInstanceId } : {}),

@@ -12,6 +12,7 @@ import {
   DownloadIcon,
   FolderAddIcon,
   ImportThreadIcon,
+  LayersIcon,
   MoonIcon,
   NewThreadIcon,
   SettingsIcon,
@@ -24,7 +25,7 @@ import {
   type FilesystemBrowseResult,
   ORCHESTRATION_SEARCH_THREADS_MAX_LIMIT,
   ORCHESTRATION_SEARCH_THREADS_MIN_QUERY_LENGTH,
-  type ProjectImportProvider,
+  ProjectImportProvider,
   PROVIDER_DISPLAY_NAMES,
   type ProviderInstanceId,
   type ThreadId,
@@ -81,6 +82,7 @@ import {
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import type { ThreadImportTarget } from "~/lib/threadImport";
+import { IMPORT_PROVIDER_LABELS } from "~/projectImport/logic";
 import { ImportChatPanel } from "~/projectImport/ImportChatPanel";
 import type { SettingsSectionId } from "~/settingsNavigation";
 import {
@@ -136,16 +138,6 @@ interface SidebarSearchPaletteProps {
 }
 
 // Second page of the "Import projects" command: pick which local tool to import from.
-const IMPORT_PROJECTS_SOURCES: readonly {
-  id: string;
-  labelKey: string;
-  providers: readonly ProjectImportProvider[];
-}[] = [
-  { id: "claude-code", labelKey: "workspace:fromClaudeCode", providers: ["claudeAgent"] },
-  { id: "codex", labelKey: "workspace:fromCodex", providers: ["codex"] },
-  { id: "all", labelKey: "workspace:fromClaudeCodeAndCodex", providers: ["claudeAgent", "codex"] },
-];
-
 function actionHandler(
   actionId: string,
   props: Pick<
@@ -758,9 +750,16 @@ export function SidebarSearchPalette(props: SidebarSearchPaletteProps) {
   };
 
   const normalizedSourceQuery = query.trim().toLowerCase();
-  const importProjectsSources = IMPORT_PROJECTS_SOURCES.filter((source) =>
-    t(source.labelKey).toLowerCase().includes(normalizedSourceQuery),
-  );
+  const importProjectsSources = [
+    { id: "all", label: t("workspace:fromAllTools"), providers: ProjectImportProvider.literals },
+    ...ProjectImportProvider.literals.map((provider) => ({
+      id: provider,
+      label: t("workspace:projectImport_fromProvider", {
+        provider: IMPORT_PROVIDER_LABELS[provider],
+      }),
+      providers: [provider],
+    })),
+  ].filter((source) => source.label.toLowerCase().includes(normalizedSourceQuery));
 
   return (
     <CommandDialog open={props.open} onOpenChange={props.onOpenChange}>
@@ -770,7 +769,7 @@ export function SidebarSearchPalette(props: SidebarSearchPaletteProps) {
             onBack={() => props.onModeChange("search")}
             onClose={() => props.onOpenChange(false)}
             onOpenThread={props.onOpenImportedThread}
-            onImportProjects={() => props.onImportProjects(["claudeAgent", "codex"])}
+            onImportProjects={() => props.onImportProjects(ProjectImportProvider.literals)}
             otherAgents={
               legacyImportTargets.length > 0
                 ? {
@@ -961,15 +960,19 @@ export function SidebarSearchPalette(props: SidebarSearchPaletteProps) {
                       }}
                     >
                       <span className="flex shrink-0 items-center gap-1">
-                        {source.providers.map((provider) => (
-                          <SharedProviderIcon
-                            key={provider}
-                            provider={provider}
-                            className={PALETTE_ICON_CLASS}
-                          />
-                        ))}
+                        {source.id === "all" ? (
+                          <LayersIcon className={PALETTE_ICON_CLASS} />
+                        ) : (
+                          source.providers.map((provider) => (
+                            <SharedProviderIcon
+                              key={provider}
+                              provider={provider}
+                              className={PALETTE_ICON_CLASS}
+                            />
+                          ))
+                        )}
                       </span>
-                      <span className={PALETTE_TEXT_CLASS}>{t(source.labelKey)}</span>
+                      <span className={PALETTE_TEXT_CLASS}>{source.label}</span>
                     </CommandItem>
                   ))}
                 </CommandGroup>

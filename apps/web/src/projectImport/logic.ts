@@ -4,21 +4,23 @@
 //          conversation the importer sends.
 // Layer: Web domain helper (no React, no I/O)
 
-import type {
-  ImportProjectInput,
-  ProjectImportProject,
+import {
+  PROVIDER_DISPLAY_NAMES,
+  type ImportProjectInput,
+  type ProjectImportProject,
   ProjectImportProvider,
-  ProjectImportSessionHit,
-  ProjectImportSourceSummary,
-  ProjectImportCatalogThread,
-  ProviderInstanceId,
+  type ProjectImportSessionHit,
+  type ProjectImportSourceSummary,
+  type ProjectImportCatalogThread,
+  type ProviderInstanceId,
 } from "@synara/contracts";
 import { PROJECT_IMPORT_RECENT_WINDOW_MS } from "@synara/shared/projectImport";
 
-export const IMPORT_PROVIDERS: readonly ProjectImportProvider[] = ["codex", "claudeAgent"];
-export const IMPORT_PROVIDER_LABELS: Record<ProjectImportProvider, string> = {
-  codex: "Codex",
+export const IMPORT_PROVIDERS = ProjectImportProvider.literals;
+export const IMPORT_PROVIDER_LABELS = {
+  ...PROVIDER_DISPLAY_NAMES,
   claudeAgent: "Claude Code",
+  droid: "Factory Droid",
 };
 
 /** "Claude Code", or "Claude Code · Work" for a non-default account. */

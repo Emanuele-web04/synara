@@ -47,6 +47,7 @@ export interface OmpAcpRuntimeSettings extends OmpAccountBoundary {
  * user's ambient environment exactly.
  */
 export interface OmpAccountBoundary {
+  readonly skipHomePreparation?: boolean;
   readonly environment?: Readonly<Record<string, string>> | undefined;
   readonly instanceId?: string | undefined;
   readonly homeDir?: string | undefined;
@@ -61,6 +62,7 @@ export function ompIsolatesAccount(boundary: OmpAccountBoundary): boolean {
 function ompAccountProcessEnv(boundary: OmpAccountBoundary): NodeJS.ProcessEnv {
   return buildProviderProcessEnv({
     driver: "omp",
+    skipHomePreparation: boundary.skipHomePreparation,
     env: process.env,
     ...(boundary.environment !== undefined ? { environment: boundary.environment } : {}),
     ...(boundary.instanceId !== undefined ? { instanceId: boundary.instanceId } : {}),
@@ -102,7 +104,7 @@ export function resolveOmpAgentDir(
   const env = ompAccountProcessEnv(settings);
   const home = ompIsolatesAccount(settings)
     ? env.HOME?.trim() || env.USERPROFILE?.trim() || nodeOs.homedir()
-    : nodeOs.homedir();
+    : (settings.homeDir ?? nodeOs.homedir());
   return (
     env.PI_CODING_AGENT_DIR?.trim() ||
     nodePath.join(home, env.PI_CONFIG_DIR?.trim() || ".omp", "agent")

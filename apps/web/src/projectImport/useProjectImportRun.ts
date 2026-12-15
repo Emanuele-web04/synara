@@ -14,6 +14,7 @@ import {
 } from "@synara/contracts";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { useAppSettings } from "~/appSettings";
 import { useTranslation } from "~/i18n";
 import { ensureNativeApi } from "~/nativeApi";
 import { useStore } from "~/store";
@@ -60,7 +61,7 @@ async function listAllProjectImportThreads(
   projectKey: string,
   archived: ProjectImportArchivedFilter,
   isStopped: () => boolean,
-): Promise<ProjectImportCatalogThread[]> {
+): Promise<ProjectImportCatalogThread[] | null> {
   const threads: ProjectImportCatalogThread[] = [];
   const cursors = new Set<string>();
   let cursor: string | undefined;
@@ -74,7 +75,7 @@ async function listAllProjectImportThreads(
     });
     threads.push(...page.threads);
     cursor = page.nextCursor ?? undefined;
-    if (cursor && cursors.has(cursor)) break;
+    if (cursor && cursors.has(cursor)) return null;
     if (cursor) cursors.add(cursor);
   } while (cursor);
   return threads;
@@ -107,15 +108,15 @@ export async function prepareProjectImportQueue(input: {
       : projectImportPickNeedsAllThreads(project, threads, pick, input.scope);
     if (needsPaging) {
       try {
-        threads = mergeProjectImportThreads(
-          await listAllProjectImportThreads(
-            ensureNativeApi(),
-            project.key,
-            input.scope.includeArchived ? "include" : "exclude",
-            input.isStopped,
-          ),
-          threads,
+        const listed = await listAllProjectImportThreads(
+          ensureNativeApi(),
+          project.key,
+          input.scope.includeArchived ? "include" : "exclude",
+          input.isStopped,
         );
+        if (input.isStopped()) break;
+        if (!listed) throw new Error(input.t("workspace:projectImport_couldNotListConversations"));
+        threads = mergeProjectImportThreads(listed, threads);
       } catch (error) {
         failures.push({
           key: projectImportItemKey(project.key, "*"),
@@ -194,40 +195,45 @@ export function useProjectImportRun(options: {
         const api = ensureNativeApi();
         const prepared = await prepare(isStopped);
         if (!mountedRef.current) return;
-        const failed = new Map(prepared.failures.map((failure) => [failure.key, failure]));
-        const succeeded = new Set<string>();
-        // This batch supersedes earlier failures of the same items and projects.
-        const retried = new Set(
-          prepared.items.flatMap((item) => [item.key, projectImportItemKey(item.projectKey, "*")]),
-        );
-        const publish = () => {
+        // Keep failed items retryable until their own request finishes. A stop
+        // during a retry must not discard the rest of the previous failures.
+        if (prepared.failures.length) {
+          const keys = new Set(prepared.failures.map((failure) => failure.key));
           setFailures((current) => [
-            ...current.filter((failure) => !retried.has(failure.key) && !failed.has(failure.key)),
-            ...failed.values(),
+            ...current.filter((failure) => !keys.has(failure.key)),
+            ...prepared.failures,
           ]);
-          setCompleted((current) => new Set([...current, ...succeeded]));
-        };
-        publish();
+        }
         for (const [index, item] of prepared.items.entries()) {
           if (isStopped()) break;
           const title = projectImportItemTitle(item, t);
           setProgress({ current: index + 1, total: prepared.items.length, title });
+          const projectFailure = projectImportItemKey(item.projectKey, "*");
+          let result: ImportProjectResult;
           try {
-            const result = await api.orchestration.importProject(item.input);
-            if (!mountedRef.current) return;
-            succeeded.add(item.key);
-            failed.delete(item.key);
-            optionsRef.current.onResult?.(result, item);
+            result = await api.orchestration.importProject(item.input);
           } catch (caught) {
             if (!mountedRef.current) return;
-            failed.set(item.key, {
+            const failure = {
               key: item.key,
               title,
               error: errorText(caught, t("workspace:projectImport_importFailed")),
               item,
-            });
+            };
+            setFailures((current) => [
+              ...current.filter(({ key }) => key !== item.key && key !== projectFailure),
+              failure,
+            ]);
+            continue;
           }
-          publish();
+          if (!mountedRef.current) return;
+          setCompleted((current) => new Set(current).add(item.key));
+          setFailures((current) =>
+            current.length
+              ? current.filter(({ key }) => key !== item.key && key !== projectFailure)
+              : current,
+          );
+          optionsRef.current.onResult?.(result, item);
         }
         setProgress((current) =>
           current ? { ...current, current: current.current ?? 0, title: "" } : current,
@@ -240,7 +246,10 @@ export function useProjectImportRun(options: {
           // A reconnect hydrates the store; successful durable imports stay successful.
         }
       } catch (caught) {
-        if (mountedRef.current) setError(errorText(caught, t("workspace:couldNotStartTheImport")));
+        if (mountedRef.current) {
+          setProgress(null);
+          setError(errorText(caught, t("workspace:couldNotStartTheImport")));
+        }
       } finally {
         runningRef.current = false;
         if (mountedRef.current) {
@@ -284,5 +293,15 @@ export function useProjectImportRun(options: {
     retry,
     stop,
     reset,
+  };
+}
+
+// Both entry points wait for the server preference to persist before enrolling
+// any chats. A failed settings write must not silently create a static import.
+export function useEnableImportSync() {
+  const { settings, updateSettingsAndWait } = useAppSettings();
+  return async () => {
+    if (!settings.syncImportedTranscripts)
+      await updateSettingsAndWait({ syncImportedTranscripts: true }, { requireServerAck: true });
   };
 }

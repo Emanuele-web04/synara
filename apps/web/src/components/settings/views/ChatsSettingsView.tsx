@@ -287,6 +287,15 @@ export function ChatsSettingsView(binding: AppSettingsBinding) {
           resetLabel="settings:showSuggestions2"
           ariaLabel="settings:showPredictedNextMessagesInTheComposer"
         />
+        <BooleanSettingRow
+          {...binding}
+          id="setting-sync-imported-transcripts"
+          settingKey="syncImportedTranscripts"
+          title="settings:syncImportedTranscripts"
+          description="settings:syncImportedTranscriptsDescription"
+          resetLabel="settings:syncImportedTranscripts"
+          ariaLabel="settings:syncImportedTranscripts"
+        />
         {CHAT_RECAPS_ON &&
         recapsStatus !== "subscription_required" &&
         recapsStatus !== "sign_in_required" ? (

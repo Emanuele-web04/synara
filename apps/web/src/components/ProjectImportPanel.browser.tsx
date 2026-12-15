@@ -1,6 +1,7 @@
 import "../index.css";
 
 import {
+  ProjectImportProvider,
   ProjectId,
   ProviderInstanceId,
   ThreadId,
@@ -13,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 
 const api = vi.hoisted(() => ({
+  updateSettingsAndWait: vi.fn(),
   listProjectImports: vi.fn(),
   listProjectImportThreads: vi.fn(),
   findProjectImportSessions: vi.fn(),
@@ -26,7 +28,7 @@ vi.mock("../nativeApi", async (importOriginal) => ({
 }));
 vi.mock("../appSettings", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../appSettings")>()),
-  useAppSettings: () => ({ settings: {}, updateSettingsAndWait: vi.fn() }),
+  useAppSettings: () => ({ settings: {}, updateSettingsAndWait: api.updateSettingsAndWait }),
 }));
 vi.mock("../store", () => ({
   useStore: (
@@ -163,6 +165,7 @@ const imported = {
 
 beforeEach(async () => {
   await page.viewport(1280, 800);
+  api.updateSettingsAndWait.mockReset().mockResolvedValue(undefined);
   api.listProjectImports.mockReset().mockResolvedValue(catalog);
   api.listProjectImportThreads.mockReset().mockResolvedValue({ threads: [], nextCursor: null });
   api.findProjectImportSessions
@@ -174,12 +177,27 @@ beforeEach(async () => {
 });
 
 describe("project import panel", () => {
+  it("enables sync once before enrolling selected chats and keeps one-time imports separate", async () => {
+    await render(<ProjectImportPanel onBusyChange={vi.fn()} />);
+    api.updateSettingsAndWait.mockRejectedValueOnce(new Error("Settings unavailable"));
+    await page.getByRole("button", { name: "Import & sync" }).click();
+    await expect.element(page.getByText("Settings unavailable")).toBeVisible();
+    expect(api.importProject).not.toHaveBeenCalled();
+    await expect.element(page.getByRole("status")).not.toBeInTheDocument();
+    await page.getByRole("button", { name: "Import & sync" }).click();
+    await vi.waitFor(() => expect(api.importProject).toHaveBeenCalledTimes(2));
+    expect(api.updateSettingsAndWait).toHaveBeenLastCalledWith(
+      { syncImportedTranscripts: true },
+      { requireServerAck: true },
+    );
+    expect(api.importProject.mock.calls.map(([input]) => input.sync)).toEqual([true, true]);
+  });
   it("scans on open, preselects recommended projects and retries only failures", async () => {
     const onResult = vi.fn();
     await render(<ProjectImportPanel onBusyChange={vi.fn()} onResult={onResult} />);
     await expect.element(page.getByRole("checkbox", { name: "Select synara" })).toBeChecked();
     expect(api.listProjectImports).toHaveBeenCalledWith({
-      providers: ["codex", "claudeAgent"],
+      providers: ProjectImportProvider.literals,
       threadLimit: 20,
     });
     await expect.element(page.getByRole("checkbox", { name: "Select old-tool" })).not.toBeChecked();
@@ -213,6 +231,52 @@ describe("project import panel", () => {
       "second",
     ]);
     expect(onResult).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps unattempted sync failures when stopping and restarting a retry", async () => {
+    api.importProject
+      .mockRejectedValueOnce(new Error("first failure"))
+      .mockRejectedValueOnce(new Error("second failure"));
+    await render(<ProjectImportPanel onBusyChange={vi.fn()} />);
+    await page.getByRole("button", { name: "Import & sync" }).click();
+    let finish: ((result: typeof imported) => void) | undefined;
+    api.importProject.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    await page.getByRole("button", { name: "Retry failed (2)" }).click();
+    await page.getByRole("button", { name: "Stop after current" }).click();
+    finish?.(imported);
+    await expect.element(page.getByText("second failure", { exact: false })).toBeVisible();
+    await page.getByRole("button", { name: "Retry failed (1)" }).click();
+    await expect
+      .element(page.getByRole("status"))
+      .toHaveTextContent("2 imported or already present");
+    expect(api.importProject.mock.calls.map(([input]) => [input.threadKey, input.sync])).toEqual([
+      ["first", true],
+      ["second", true],
+      ["first", true],
+      ["second", true],
+    ]);
+  });
+
+  it("rejects a repeated page instead of silently syncing part of the selection", async () => {
+    api.listProjectImports.mockResolvedValue({
+      sources,
+      projects: [{ ...synara, threadCount: 5 }],
+    });
+    api.listProjectImportThreads.mockResolvedValue({
+      threads: synara.threads,
+      nextCursor: "stuck",
+    });
+    await render(<ProjectImportPanel onBusyChange={vi.fn()} />);
+    await page.getByRole("button", { name: "Import & sync" }).click();
+    await expect.element(page.getByRole("list", { name: "Import failures" })).toBeVisible();
+    expect(api.listProjectImportThreads).toHaveBeenCalledTimes(2);
+    expect(api.importProject).not.toHaveBeenCalled();
+    expect(api.updateSettingsAndWait).not.toHaveBeenCalled();
   });
 
   it("finishes the in-flight conversation before stopping and keeps the dialog busy until then", async () => {
@@ -259,9 +323,7 @@ describe("project import panel", () => {
       .element(page.getByRole("button", { name: /^Continues with/ }))
       .not.toBeInTheDocument();
     await expect
-      .element(
-        page.getByText("Each chat continues with the account it was found in.", { exact: false }),
-      )
+      .element(page.getByText("Sync adds new messages every 5 minutes", { exact: false }))
       .toBeVisible();
 
     api.listProjectImports.mockResolvedValue({
@@ -311,6 +373,34 @@ describe("project import panel", () => {
     ).toEqual([
       ["first", undefined],
       ["second", "claude_work"],
+    ]);
+  });
+
+  it("ignores a late page from before a refresh", async () => {
+    api.listProjectImports.mockResolvedValueOnce({
+      sources,
+      projects: [{ ...synara, threadCount: 4 }],
+    });
+    let resolvePage: ((result: unknown) => void) | undefined;
+    api.listProjectImportThreads.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolvePage = resolve;
+        }),
+    );
+    await render(<ProjectImportPanel onBusyChange={vi.fn()} />);
+    await page.getByRole("button", { name: "Conversations in synara" }).click();
+    await page.getByRole("button", { name: /Show 1 more conversation/ }).click();
+    await page.getByRole("button", { name: "Refresh" }).click();
+    await expect.element(page.getByText("Older", { exact: true })).toBeVisible();
+    resolvePage?.({ threads: [thread("outdated")], nextCursor: null });
+    await page.getByRole("button", { name: "Import 1 project" }).click();
+    await expect
+      .element(page.getByRole("status"))
+      .toHaveTextContent("2 imported or already present");
+    expect(api.importProject.mock.calls.map(([input]) => input.threadKey)).toEqual([
+      "first",
+      "second",
     ]);
   });
 

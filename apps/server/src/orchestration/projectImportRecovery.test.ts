@@ -1,3 +1,5 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { CommandId, DEFAULT_SERVER_SETTINGS, MessageId } from "@synara/contracts";
 import { Effect, Layer, ManagedRuntime, Option } from "effect";
@@ -74,6 +76,7 @@ it.each(["pending", "completed"] as const)(
         providerAdapterRegistry: {} as ProviderAdapterRegistryShape,
         serverSettings: {
           getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS),
+          getSnapshot: Effect.succeed({ settings: DEFAULT_SERVER_SETTINGS, revision: 0 }),
         } as unknown as ServerSettingsShape,
         discover: async () => ({
           sourceHome: "/codex",
@@ -174,6 +177,7 @@ it("hides the native copy an import created once its history is durable", async 
       providerAdapterRegistry: {} as ProviderAdapterRegistryShape,
       serverSettings: {
         getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS),
+        getSnapshot: Effect.succeed({ settings: DEFAULT_SERVER_SETTINGS, revision: 0 }),
       } as unknown as ServerSettingsShape,
       discover: async () => ({
         sourceHome: "/codex",
@@ -261,6 +265,7 @@ it.each(["codex", "claudeAgent"] as const)(
         providerAdapterRegistry: {} as ProviderAdapterRegistryShape,
         serverSettings: {
           getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS),
+          getSnapshot: Effect.succeed({ settings: DEFAULT_SERVER_SETTINGS, revision: 0 }),
         } as unknown as ServerSettingsShape,
         discover: async () => ({
           sourceHome,
@@ -377,6 +382,7 @@ it.each([
         providerAdapterRegistry: {} as ProviderAdapterRegistryShape,
         serverSettings: {
           getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS),
+          getSnapshot: Effect.succeed({ settings: DEFAULT_SERVER_SETTINGS, revision: 0 }),
         } as unknown as ServerSettingsShape,
         discover: async () => ({
           sourceHome,
@@ -452,3 +458,173 @@ it.each([
     }
   },
 );
+
+it("follows a transcript after the command cache is refreshed and respects opt-out", async () => {
+  const runtime = makeRuntime();
+  try {
+    const engine = await runtime.runPromise(Effect.service(OrchestrationEngineService));
+    const repository = await runtime.runPromise(makeProjectImportRepository);
+    const { stateDir } = await runtime.runPromise(Effect.service(ServerConfig));
+    const dir = path.join(stateDir, "project-import", "opencode", "opencode");
+    await mkdir(dir, { recursive: true });
+    const write = (...texts: string[]) =>
+      writeFile(
+        path.join(dir, "history.json"),
+        JSON.stringify({
+          cwd: process.cwd(),
+          title: "History",
+          messages: texts.map((text) => ({
+            text,
+            role: "user",
+            createdAt: "2026-09-16T00:00:00.000Z",
+          })),
+        }),
+      );
+    let enabled = false;
+    const getSettings = Effect.sync(() => ({
+      ...DEFAULT_SERVER_SETTINGS,
+      syncImportedTranscripts: enabled,
+    }));
+    let archiveDuringSync = false;
+    const imports = makeProjectImportHandlers({
+      repository,
+      orchestrationEngine: {
+        ...engine,
+        dispatch: (command) =>
+          archiveDuringSync && command.type === "thread.messages.import"
+            ? engine
+                .dispatch({
+                  type: "thread.archive",
+                  threadId: command.threadId,
+                  commandId: CommandId.makeUnsafe(crypto.randomUUID()),
+                })
+                .pipe(Effect.flatMap(() => engine.dispatch(command)))
+            : engine.dispatch(command),
+      },
+      stateDir,
+      providerService: {} as ProviderServiceShape,
+      providerAdapterRegistry: {} as ProviderAdapterRegistryShape,
+      serverSettings: {
+        getSettings,
+        getSnapshot: getSettings.pipe(
+          Effect.map((settings) => ({ settings, revision: Number(enabled) })),
+        ),
+      } as unknown as ServerSettingsShape,
+    });
+    await write("first");
+    const project = (
+      await runtime.runPromise(imports.listProjectImports({ providers: ["opencode"] }))
+    ).projects[0]!;
+    const { threadId } = await runtime.runPromise(
+      imports.importProject({
+        sync: true,
+        projectKey: project.key,
+        threadKey: project.threads[0]!.key,
+      }),
+    );
+    const texts = async () =>
+      (await runtime.runPromise(repository.getTranscript(threadId!))).map((m) => m.text);
+    await runtime.runPromise(engine.refreshCommandReadModel());
+    await write("first", "second");
+    await runtime.runPromise(imports.syncTranscripts());
+    expect(await texts()).toEqual(["first"]);
+    enabled = true;
+    // The rejected sync command leaves a durable receipt. Unarchiving must
+    // allow the next pass to append the same batch without replaying that rejection.
+    archiveDuringSync = true;
+    await runtime.runPromise(imports.syncTranscripts());
+    expect(await texts()).toEqual(["first"]);
+    archiveDuringSync = false;
+    await runtime.runPromise(
+      engine.dispatch({
+        type: "thread.unarchive",
+        threadId: threadId!,
+        commandId: CommandId.makeUnsafe(crypto.randomUUID()),
+      }),
+    );
+    await runtime.runPromise(imports.syncTranscripts());
+    expect(await texts()).toEqual(["first", "second"]);
+    // Span multiple batches with identical timestamps, then reload the command
+    // model and prove that the next pass has no duplicate work.
+    const extended = [
+      "first",
+      "second",
+      ...Array.from({ length: 46 }, (_, index) => String(index)),
+    ];
+    await write(...extended);
+    await runtime.runPromise(imports.syncTranscripts());
+    await runtime.runPromise(engine.refreshCommandReadModel());
+    await runtime.runPromise(imports.syncTranscripts());
+    expect(await texts()).toEqual(extended);
+  } finally {
+    await runtime.dispose();
+  }
+});
+
+it("reserves a frozen transcript and its sync mode before creating the thread", async () => {
+  const runtime = makeRuntime();
+  try {
+    const engine = await runtime.runPromise(Effect.service(OrchestrationEngineService));
+    const repository = await runtime.runPromise(makeProjectImportRepository);
+    const { stateDir } = await runtime.runPromise(Effect.service(ServerConfig));
+    const homeDir = path.join(stateDir, "home");
+    const folder = path.join(homeDir, ".factory", "sessions", "project");
+    await mkdir(folder, { recursive: true });
+    const write = (text: string) =>
+      writeFile(
+        path.join(folder, "chat.jsonl"),
+        [
+          JSON.stringify({ type: "session_start", id: "chat", cwd: process.cwd() }),
+          JSON.stringify({ type: "message", message: { role: "user", content: text } }),
+        ].join("\n"),
+      );
+    await write("original");
+    const options = {
+      repository,
+      homeDir,
+      stateDir,
+      orchestrationEngine: engine,
+      providerService: {} as ProviderServiceShape,
+      providerAdapterRegistry: {} as ProviderAdapterRegistryShape,
+      serverSettings: {
+        getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS),
+        getSnapshot: Effect.succeed({ settings: DEFAULT_SERVER_SETTINGS, revision: 0 }),
+      } as unknown as ServerSettingsShape,
+    };
+    const interrupted = makeProjectImportHandlers({
+      ...options,
+      orchestrationEngine: {
+        ...engine,
+        dispatch: (command) =>
+          command.type === "thread.create"
+            ? Effect.die(new Error("crash before thread"))
+            : engine.dispatch(command),
+      },
+    });
+    const project = (
+      await runtime.runPromise(interrupted.listProjectImports({ providers: ["droid"] }))
+    ).projects[0]!;
+    const request = { projectKey: project.key, threadKey: project.threads[0]!.key };
+    await expect(
+      runtime.runPromise(interrupted.importProject({ ...request, sync: true })),
+    ).rejects.toThrow(/crash before thread/);
+    const [origin] = await runtime.runPromise(repository.list());
+    expect(await runtime.runPromise(repository.getHistory(origin!.threadId))).toMatchObject({
+      sync: true,
+      pending: { messages: [{ text: "original" }] },
+    });
+    await write("replacement");
+    const restarted = makeProjectImportHandlers(options);
+    const result = await runtime.runPromise(restarted.importProject({ ...request, sync: false }));
+    expect(result.threadId).toBe(origin!.threadId);
+    expect(await runtime.runPromise(repository.getHistory(origin!.threadId))).toMatchObject({
+      sync: true,
+      pending: null,
+    });
+    expect(
+      (await runtime.runPromise(repository.getTranscript(origin!.threadId))).map((m) => m.text),
+    ).toEqual(["original"]);
+  } finally {
+    await runtime.dispose();
+  }
+});

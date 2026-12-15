@@ -76,6 +76,13 @@ export async function readFactorySessionHistory(
   );
   if (!path) return null;
   const raw = await fs.readFile(path, "utf8");
+  return parseFactorySessionHistory(raw, normalizedSessionId);
+}
+
+export function parseFactorySessionHistory(
+  raw: string,
+  normalizedSessionId: string,
+): FactorySessionHistory {
   let cwd: string | undefined;
   const messages: FactorySessionMessage[] = [];
   for (const line of raw.split(/\r?\n/u)) {

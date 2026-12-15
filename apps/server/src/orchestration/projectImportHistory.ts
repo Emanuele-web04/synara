@@ -5,10 +5,18 @@ import type {
   ThreadHandoffImportedMessage,
   ThreadId,
 } from "@synara/contracts";
+import { piSessionIdFromPath } from "@synara/shared/projectImport";
 import { Data, Effect } from "effect";
+import { parseDevinResume } from "../provider/acp/DevinAcpSupport";
 import { readClaudeImportMessageDates } from "../provider/claudeProjectImport";
+import { readLocalTranscript } from "../provider/localTranscriptImport";
+import { readExportHistory, transcriptPage } from "../provider/exportProjectImport";
+import { readDevinImportHistory } from "../provider/devinProjectImport";
 import type { ProviderAdapterRegistryShape } from "../provider/Services/ProviderAdapterRegistry";
-import { readClaudeSessionMessagePageInEnvironment } from "../provider/claudeSessionStore";
+import {
+  readClaudeSessionMessagesInEnvironment,
+  readClaudeSessionMessagePageInEnvironment,
+} from "../provider/claudeSessionStore";
 import { mapClaudeSessionMessages, mapCodexSnapshotMessages } from "./importedThreadMessages";
 
 export class ProjectImportError extends Data.TaggedError("ProjectImportError")<{
@@ -23,7 +31,22 @@ export const projectImportPromise = <A>(run: () => Promise<A>) =>
   });
 
 export function nativeImportId(provider: ProjectImportProvider, cursor: unknown): string | null {
+  if (provider === "devin") return parseDevinResume(cursor)?.sessionId ?? null;
+  if ((provider === "opencode" || provider === "antigravity") && typeof cursor === "string")
+    return cursor.trim() || null;
+  if (provider === "pi") {
+    const file =
+      typeof cursor === "string"
+        ? cursor
+        : (cursor as { sessionFile?: unknown } | null)?.sessionFile;
+    return typeof file === "string" ? (piSessionIdFromPath(file) ?? null) : null;
+  }
   if (!cursor || typeof cursor !== "object") return null;
+  if (provider !== "codex" && provider !== "claudeAgent") {
+    const record = cursor as Record<string, unknown>;
+    const id = provider === "opencode" ? record.openCodeSessionId : record.sessionId;
+    return typeof id === "string" && id ? id : null;
+  }
   const value =
     provider === "codex"
       ? (cursor as { threadId?: unknown }).threadId
@@ -35,6 +58,9 @@ export interface ReadProjectImportHistoryInput {
   readonly provider: ProjectImportProvider;
   readonly threadId: ThreadId;
   readonly nativeId: string;
+  readonly transcriptFile?: string | undefined;
+  readonly unassigned?: boolean | undefined;
+  readonly sync?: boolean | undefined;
   readonly codexImportHome?: string | undefined;
   readonly codexImportGeneration?: string | undefined;
   readonly sourceHome: string;
@@ -78,6 +104,45 @@ export function makeProjectImportHistoryReader(registry: ProviderAdapterRegistry
   return Effect.fn(function* (
     input: ReadProjectImportHistoryInput,
   ): Effect.fn.Return<ProjectImportHistoryPage, unknown> {
+    const file = input.transcriptFile;
+    if (file)
+      return yield* projectImportPromise(() =>
+        readLocalTranscript({ ...input, transcriptFile: file }),
+      );
+    if (input.provider === "claudeAgent" && input.sync) {
+      return yield* projectImportPromise(async () => {
+        const [chain, dates] = await Promise.all([
+          readClaudeSessionMessagesInEnvironment({
+            sessionId: input.nativeId,
+            dir: input.sourceCwd,
+            environment: input.claudeEnvironment,
+          }),
+          readClaudeImportMessageDates({ sessionId: input.nativeId, configDir: input.sourceHome }),
+        ]);
+        const messages = mapClaudeSessionMessages({
+          threadId: input.threadId,
+          importedAt: input.sourceCreatedAt,
+          messages: chain.map((message) => ({ ...message, timestamp: dates.get(message.uuid) })),
+        });
+        if (!messages.length) throw new Error("No visible Claude messages were found.");
+        return transcriptPage(input.threadId, { session: input.nativeId, messages });
+      });
+    }
+    if (input.provider === "devin") {
+      // The store holds the whole conversation, so one page is complete.
+      const page = yield* projectImportPromise(() =>
+        readDevinImportHistory({
+          dbPath: input.sourceHome,
+          sourceCwd: input.sourceCwd,
+          sessionId: input.nativeId,
+          importedAt: input.sourceCreatedAt,
+        }),
+      );
+      return { nextCursor: null, messages: orderOlderPage(page.messages, input.before) };
+    }
+    if (input.provider !== "codex" && input.provider !== "claudeAgent") {
+      return yield* projectImportPromise(() => readExportHistory(input));
+    }
     if (input.provider === "claudeAgent") {
       const page = yield* projectImportPromise(async () => {
         // Read the independent fork, never the original conversation.

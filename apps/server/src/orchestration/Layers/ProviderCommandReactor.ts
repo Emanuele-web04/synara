@@ -4121,8 +4121,15 @@ const make = Effect.gen(function* () {
       threadSessionModelSelections.get(input.threadId)?.provider ??
       thread.session?.providerName ??
       thread.modelSelection.provider;
+    // A transcript-only import has no native cursor. Use the existing bounded
+    // context bootstrap on a fresh session, never replay a turn or resume the source.
     const registerPriorTranscriptBootstrapOnFreshStart =
-      selectedProvider === "opencode" &&
+      (selectedProvider === "opencode" ||
+        thread.messages.some(
+          (message) =>
+            message.turnId === null &&
+            /^(?:export-[a-f0-9]{64}|devin-import-[a-f0-9]{32})$/u.test(message.id),
+        )) &&
       listPriorTranscriptMessages(thread, transcriptBoundaryMessageId).length > 0;
     // Clients store composer picks as they happen and the session takes them at
     // its next turn. A turn that names no selection (a goal continuation, an

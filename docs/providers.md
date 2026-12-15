@@ -559,9 +559,10 @@ mean the Monitor finished, and tool-only notifications do not enable assistant a
 
 ## Provider sessions
 
-Use [Import projects](project-import.md) to bring local Codex and Claude Code projects and
-conversations into Synara. The flow links existing folders, merges matching project destinations,
-and creates independent conversation copies without replacing your existing Synara work.
+[Import projects](project-import.md) discovers local conversations across all ten providers
+and groups them by folder. **Import & sync** follows new messages in selected chats until
+you reply in Synara. A reply starts a new session with bounded transcript context. One-time
+imports of Codex and Claude Code conversations use independent native copies.
 
 Each task owns a provider session.
 

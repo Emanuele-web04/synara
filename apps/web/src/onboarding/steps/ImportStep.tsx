@@ -1,5 +1,5 @@
 // FILE: ImportStep.tsx
-// Purpose: Onboarding step that brings Codex and Claude Code work into Synara: how many
+// Purpose: Onboarding step that brings local provider history into Synara: how many
 //          projects were found and where (one tile per account and store), a preview of
 //          the recent ones, and a one-click import of those with progress in place.
 //          "Choose which" opens the full Import projects dialog.
