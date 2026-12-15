@@ -8,6 +8,7 @@ import { supportsPosixPermissions } from "@synara/shared/filesystemPlatform";
 import {
   type ProviderInteractionMode,
   type ProviderModelDescriptor,
+  type UserInputQuestion,
   OMP_THINKING_LEVEL_OPTIONS,
 } from "@synara/contracts";
 import { Effect, Layer, Scope, ServiceMap } from "effect";
@@ -29,6 +30,7 @@ import {
   findSelectConfig,
   flattenConfigOptions,
 } from "./AcpConfigOptions.ts";
+import { isFormElicitationRequest } from "./AcpElicitationSupport.ts";
 
 export interface OmpAcpRuntimeSettings extends OmpAccountBoundary {
   readonly binaryPath?: string;
@@ -125,6 +127,10 @@ const OMP_THINKING_CONFIG_ID = "thinking";
 const OMP_MODE_CONFIG_ID = "mode";
 const OMP_DEFAULT_MODE_ID = "default";
 const OMP_PLAN_MODE_ID = "plan";
+
+const OMP_PLAN_APPROVAL_FIELD_ID = "value";
+const OMP_PLAN_APPROVE_OPTION = "Approve and execute";
+const OMP_PLAN_REFINE_OPTION = "Refine plan";
 
 const OMP_AGENT_AUTH_METHOD_ID = "agent";
 
@@ -288,6 +294,45 @@ export function applyOmpAcpInteractionMode<E>(input: {
       .setConfigOption(modeConfig.id, requestedModeId)
       .pipe(Effect.mapError(mapError));
   });
+}
+
+function isOmpPlanApprovalChoices(choices: ReadonlyArray<unknown>): boolean {
+  return (
+    choices.length === 2 &&
+    choices[0] === OMP_PLAN_APPROVE_OPTION &&
+    choices[1] === OMP_PLAN_REFINE_OPTION
+  );
+}
+
+export function isOmpAcpPlanApproval(
+  request: Acp.CreateElicitationRequest,
+  shownQuestions: ReadonlyArray<UserInputQuestion>,
+  response: Acp.CreateElicitationResponse,
+): boolean {
+  if (!isFormElicitationRequest(request) || response.action !== "accept") {
+    return false;
+  }
+  const fields = Object.entries(request.requestedSchema.properties ?? {});
+  const [fieldId, field] = fields[0] ?? [];
+  const [shownQuestion] = shownQuestions;
+  if (
+    fields.length !== 1 ||
+    fieldId !== OMP_PLAN_APPROVAL_FIELD_ID ||
+    field?.type !== "string" ||
+    !Array.isArray(field.enum) ||
+    shownQuestions.length !== 1 ||
+    shownQuestion === undefined
+  ) {
+    return false;
+  }
+  const content: unknown = response.content;
+  return (
+    isOmpPlanApprovalChoices(field.enum) &&
+    isOmpPlanApprovalChoices(shownQuestion.options.map((option) => option.label)) &&
+    isOmpPlanApprovalChoices(shownQuestion.options.map((option) => option.description)) &&
+    isStringRecord(content) &&
+    content[OMP_PLAN_APPROVAL_FIELD_ID] === OMP_PLAN_APPROVE_OPTION
+  );
 }
 
 /** omp models --json returns every model with its thinking list in one call; per-model config round-trips do not scale to 300+ models. */

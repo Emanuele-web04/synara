@@ -118,15 +118,17 @@ export function elicitationQuestionsFromRequest(
     .filter(([id]) => !companionIds.has(id))
     .map(([id, property], index) => {
       const title = trimmedString(property.title);
+      const header = title ?? `Question ${index + 1}`;
       const choices = propertyOptions(property);
       const customAnswerId = isAntigravity ? companions.get(id) : undefined;
       return {
         id,
-        header: title ?? `Question ${index + 1}`,
+        header,
         question:
           trimmedString(property.description) ??
           (isAntigravity ? title : undefined) ??
-          request.message,
+          trimmedString(request.message) ??
+          header,
         options: isAntigravity
           ? choices.map(({ label, description }) => ({
               value: label,

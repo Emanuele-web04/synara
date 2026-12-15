@@ -2275,6 +2275,12 @@ function EventRouter() {
         pendingDomainEvents.push(event);
       }
 
+      if (
+        event.type === "thread.interaction-mode-set" &&
+        event.payload.reason === "plan-approved"
+      ) {
+        useComposerDraftStore.getState().leavePlanInteractionMode(event.payload.threadId);
+      }
       if (shouldInvalidateProviderQueriesForEvent(event)) {
         needsProviderInvalidation = true;
       }

@@ -2293,6 +2293,14 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
         command,
         threadId: command.threadId,
       });
+      if (
+        command.planApprovalTurnId !== undefined &&
+        (thread.interactionMode !== "plan" ||
+          command.interactionMode !== "default" ||
+          thread.session?.activeTurnId !== command.planApprovalTurnId)
+      ) {
+        return [];
+      }
       const occurredAt = nowIso();
       return {
         ...withEventBase({
@@ -2306,6 +2314,7 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
           threadId: command.threadId,
           previousInteractionMode: thread.interactionMode,
           interactionMode: command.interactionMode,
+          ...(command.planApprovalTurnId !== undefined ? { reason: "plan-approved" } : {}),
           updatedAt: occurredAt,
         },
       };

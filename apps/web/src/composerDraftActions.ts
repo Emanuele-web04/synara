@@ -1196,6 +1196,11 @@ export const createComposerDraftStoreState =
         return withThreadDraft(state, threadId, nextDraft);
       });
     },
+    leavePlanInteractionMode: (threadId) => {
+      if (get().draftsByThreadId[threadId]?.interactionMode === "plan") {
+        get().setInteractionMode(threadId, DEFAULT_INTERACTION_MODE);
+      }
+    },
     setComputerControlMode: (threadId, mode, options) => {
       if (threadId.length === 0) return;
       set((state) => ({

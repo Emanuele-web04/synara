@@ -111,6 +111,7 @@ import {
   applyOmpAcpInteractionMode,
   applyOmpAcpModelSelection,
   buildOmpProcessEnv,
+  isOmpAcpPlanApproval,
   makeOmpAcpRuntime,
   ompAccountCacheScope,
   parseOmpCliModelList,
@@ -164,9 +165,10 @@ const OMP_MODEL_DISCOVERY_CACHE_MS = 5 * 60_000;
 const OMP_MODEL_DISCOVERY_TIMEOUT_MS = 30_000;
 const OMP_PLAN_MODE_PROMPT_PREFIX = [
   "Synara OMP plan mode is active.",
-  "Do not implement or mutate files in this turn.",
-  "Do not ask follow-up questions or wait for confirmation; if scope is ambiguous, choose a reasonable default and state the assumption in the plan.",
+  "Do not implement or mutate files unless the plan approval prompt of this turn returns an approval; a chat message is not an approval.",
+  "Do not ask follow-up questions; if scope is ambiguous, choose a reasonable default and state the assumption in the plan.",
   "When ready, create the final implementation plan.",
+  "After the approval prompt returns an approval, plan mode has ended: implement the plan at once, without another message from the user.",
 ].join("\n");
 
 function ompAcpTimeoutError(method: string): ProviderAdapterRequestError {
@@ -661,6 +663,9 @@ export function makeOmpAdapter(
             yield* acp.handleRequestPermission((params) =>
               Effect.gen(function* () {
                 yield* logNative(input.threadId, "session/request_permission", params);
+                if (ctx?.stopped === true || ctx?.pendingTurnInterrupted === true) {
+                  return { outcome: { outcome: "cancelled" as const } };
+                }
                 const policyOutcome = resolveAcpPermissionPolicy({
                   runtimeMode: input.runtimeMode,
                   interactionMode: ctx?.activeInteractionMode,
@@ -747,6 +752,7 @@ export function makeOmpAdapter(
             );
             yield* acp.handleElicitation((params) =>
               Effect.gen(function* () {
+                const requestTurnId = ctx?.activeTurnId;
                 yield* logNative(input.threadId, "session/elicitation", params);
                 if (!isFormElicitationRequest(params)) {
                   return { action: "decline" as const };
@@ -764,7 +770,7 @@ export function makeOmpAdapter(
                   ...(yield* makeEventStamp()),
                   provider: PROVIDER,
                   threadId: input.threadId,
-                  turnId: ctx?.activeTurnId,
+                  turnId: requestTurnId,
                   requestId: runtimeRequestId,
                   payload: { questions },
                   raw: {
@@ -775,16 +781,41 @@ export function makeOmpAdapter(
                 });
                 const resolved = yield* Deferred.await(answers);
                 pendingUserInputs.delete(requestId);
+                const response = elicitationResponseFromAnswers(params, resolved);
+                const selectedPlanApproval = isOmpAcpPlanApproval(params, questions, response);
+                const approvalAnswer = resolved.value;
+                const ambiguousPlanApproval =
+                  selectedPlanApproval &&
+                  (Object.keys(resolved).length !== 1 ||
+                    (typeof approvalAnswer !== "string" && approvalAnswer?.length !== 1));
+                const cancelled =
+                  ctx?.stopped === true ||
+                  ctx?.pendingTurnInterrupted === true ||
+                  ctx?.activeTurnId !== requestTurnId ||
+                  ambiguousPlanApproval;
+                let planApproved = false;
+                if (
+                  !cancelled &&
+                  selectedPlanApproval &&
+                  requestTurnId !== undefined &&
+                  ctx?.activeInteractionMode === "plan"
+                ) {
+                  ctx.activeInteractionMode = "default";
+                  planApproved = true;
+                }
                 yield* offerRuntimeEvent(input.lifecycleGeneration, {
                   type: "user-input.resolved",
                   ...(yield* makeEventStamp()),
                   provider: PROVIDER,
                   threadId: input.threadId,
-                  turnId: ctx?.activeTurnId,
+                  turnId: requestTurnId,
                   requestId: runtimeRequestId,
-                  payload: { answers: resolved },
+                  payload: {
+                    answers: cancelled ? {} : resolved,
+                    ...(planApproved ? { planApproved: true } : {}),
+                  },
                 });
-                return elicitationResponseFromAnswers(params, resolved);
+                return cancelled ? { action: "cancel" as const } : response;
               }),
             );
             const startedOption = yield* acp
@@ -1559,9 +1590,7 @@ export function makeOmpAdapter(
         if (!ctx.turnStarting && ctx.activeTurnId === undefined) {
           return;
         }
-        if (ctx.turnStarting && ctx.activePromptFiber === undefined) {
-          ctx.pendingTurnInterrupted = true;
-        }
+        ctx.pendingTurnInterrupted = true;
         yield* settleAcpPendingApprovalsAsCancelled(ctx.pendingApprovals);
         yield* settleAcpPendingUserInputsAsEmptyAnswers(ctx.pendingUserInputs);
         const activePromptFiber = ctx.activePromptFiber;

@@ -516,6 +516,23 @@ it.effect("strips client-sent dispatchOrigin from thread.turn.start commands", (
   }),
 );
 
+it.effect("keeps the approved Plan turn ID internal to the server", () =>
+  Effect.gen(function* () {
+    const input = {
+      type: "thread.interaction-mode.set",
+      commandId: "cmd-interaction-mode-reason",
+      threadId: "thread-1",
+      interactionMode: "default",
+      planApprovalTurnId: "turn-1",
+      createdAt: "2026-01-01T00:00:00.000Z",
+    };
+    assert.deepStrictEqual(yield* decodeOrchestrationCommand(input), input);
+    const clientCommand = yield* decodeClientOrchestrationCommand(input);
+    assert.strictEqual(clientCommand.type, "thread.interaction-mode.set");
+    assert.strictEqual("planApprovalTurnId" in clientCommand, false);
+  }),
+);
+
 it.effect("rejects oversized thread notes payloads", () =>
   Effect.gen(function* () {
     const failed = yield* decodeThreadMetaUpdatedPayload({

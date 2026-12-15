@@ -1,9 +1,9 @@
-import { ThreadId, type ProviderRuntimeEvent } from "@synara/contracts";
+import { ApprovalRequestId, ThreadId, type ProviderRuntimeEvent } from "@synara/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as OfficialAcp from "@agentclientprotocol/sdk";
 import { Effect, Layer, Queue, Sink, Stream } from "effect";
 import { ChildProcessSpawner } from "effect/unstable/process";
-import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import nodePath from "node:path";
 import { describe, expect, it } from "vitest";
@@ -19,10 +19,13 @@ const LIVE = process.env.SYNARA_LIVE_OMP === "1";
 const BINARY = process.env.OMP_LIVE_BINARY ?? "omp";
 const FAST_MODEL = process.env.OMP_LIVE_MODEL ?? "deepseek/deepseek-v4-flash";
 
+const THINKING_LEVEL =
+  process.env.OMP_LIVE_THINKING === "low" ? ("low" as const) : ("off" as const);
+
 const modelSelection = {
   provider: "omp" as const,
   model: FAST_MODEL,
-  options: { thinkingLevel: "off" as const },
+  options: { thinkingLevel: THINKING_LEVEL },
 };
 
 const adapterLayer = (
@@ -187,6 +190,54 @@ describe.skipIf(!LIVE)("OmpAdapter live E2E against real `omp acp`", () => {
     );
   }, 300_000);
 
+  it("implements the plan in the same turn after the user approves it", async () => {
+    const cwd = mkdtempSync(nodePath.join(tmpdir(), "omp-plan-live-"));
+    const approvedFile = nodePath.join(cwd, "approved.txt");
+    await withAdapter({ binaryPath: BINARY }, (adapter, events) =>
+      Effect.gen(function* () {
+        const threadId = ThreadId.makeUnsafe(crypto.randomUUID());
+        yield* adapter.startSession({
+          threadId,
+          provider: "omp",
+          cwd,
+          runtimeMode: "full-access",
+          approvalPolicy: "never",
+          modelSelection,
+        });
+        const turn = yield* adapter.sendTurn({
+          threadId,
+          input:
+            "Use a shell command to create a file named approved.txt that contains the word done.",
+          modelSelection,
+          interactionMode: "plan",
+        });
+        const requested = yield* waitForEvent(
+          events,
+          (e) => e.type === "user-input.requested",
+          240_000,
+          "plan approval question",
+        );
+        expect(existsSync(approvedFile)).toBe(false);
+        yield* adapter.respondToUserInput(
+          threadId,
+          ApprovalRequestId.makeUnsafe(String(requested.requestId)),
+          { value: "Approve and execute" },
+        );
+        yield* waitForEvent(
+          events,
+          (e) => e.type === "turn.completed" && e.turnId === turn.turnId,
+          240_000,
+          "turn completion",
+        );
+        expect(resolvedPayloads(events)).toEqual([
+          { answers: { value: "Approve and execute" }, planApproved: true },
+        ]);
+        expect(readFileSync(approvedFile, "utf8")).toContain("done");
+        yield* adapter.stopAll();
+      }),
+    );
+  }, 600_000);
+
   it("surfaces a hard failure for a nonexistent binary", async () => {
     await withAdapter({ binaryPath: "/nonexistent-omp-live-bin" }, (adapter) =>
       Effect.gen(function* () {
@@ -248,11 +299,68 @@ describe.skipIf(!LIVE)("OmpAdapter live E2E against real `omp acp`", () => {
 
 const encode = (value: unknown) => new TextEncoder().encode(JSON.stringify(value) + "\n");
 
+const connectInMemoryOmp = (
+  agentApp: OfficialAcp.AgentApp,
+  agentToClient = Effect.runSync(Queue.unbounded<Uint8Array>()),
+) => {
+  const clientToAgent = Effect.runSync(Queue.unbounded<Uint8Array>());
+  let agentConnection: OfficialAcp.AgentConnection | undefined;
+  const spawnerLayer = Layer.succeed(
+    ChildProcessSpawner.ChildProcessSpawner,
+    ChildProcessSpawner.make(() =>
+      Effect.sync(() => {
+        const input = new ReadableStream<Uint8Array>({
+          pull: (controller) =>
+            Effect.runPromise(Queue.take(clientToAgent))
+              .then((chunk) => {
+                try {
+                  controller.enqueue(chunk);
+                } catch {
+                  // Stream already closed during teardown.
+                }
+              })
+              .catch(() => undefined),
+        });
+        const output = new WritableStream<Uint8Array>({
+          write: (chunk) =>
+            Effect.runPromise(Queue.offer(agentToClient, chunk)).then(() => undefined),
+        });
+        agentConnection = agentApp.connect(OfficialAcp.ndJsonStream(output, input));
+        return ChildProcessSpawner.makeHandle({
+          // Must be a pid no real process can have: stopAll runs the real
+          // process-tree teardown, which captures every descendant of this
+          // pid and signals it — a small pid like 1 (launchd) makes teardown
+          // SIGTERM the whole user session, killing the vitest worker.
+          pid: ChildProcessSpawner.ProcessId(0x7fff_fffe),
+          exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+          isRunning: Effect.succeed(true),
+          kill: () => Effect.void,
+          stdin: Sink.forEach((chunk: Uint8Array) => Queue.offer(clientToAgent, chunk)),
+          stdout: Stream.fromQueue(agentToClient),
+          stderr: Stream.never,
+          all: Stream.never,
+          getInputFd: () => Sink.drain,
+          getOutputFd: () => Stream.never,
+        });
+      }),
+    ),
+  );
+  const close = async () => {
+    agentConnection?.close();
+    await Effect.runPromise(Queue.shutdown(clientToAgent));
+    await Effect.runPromise(Queue.shutdown(agentToClient));
+  };
+  const client = () => {
+    if (agentConnection === undefined) throw new Error("In-memory OMP is not connected yet.");
+    return agentConnection.client;
+  };
+  return { spawnerLayer, close, client };
+};
+
 describe("OmpAdapter model selection and late updates (in-memory ACP)", () => {
   it.each(["late update", "stale role at startup", "stale role at send"] as const)(
     "handles %s without substituting a model or prompting after rejection",
     async (scenario) => {
-      const clientToAgent = Effect.runSync(Queue.unbounded<Uint8Array>());
       const agentToClient = Effect.runSync(Queue.unbounded<Uint8Array>());
       const sessionUpdate = (text: string) =>
         encode({
@@ -267,7 +375,6 @@ describe("OmpAdapter model selection and late updates (in-memory ACP)", () => {
           },
         });
 
-      let agentConnection: { close(error?: unknown): void } | undefined;
       let prompts = 0;
       const configWrites: unknown[] = [];
       const agentApp = OfficialAcp.agent({ name: "fake-omp" })
@@ -308,41 +415,7 @@ describe("OmpAdapter model selection and late updates (in-memory ACP)", () => {
           Effect.runPromise(Queue.offer(agentToClient, sessionUpdate("EARLY")));
           return { stopReason: "end_turn" };
         });
-      const spawnerLayer = Layer.succeed(
-        ChildProcessSpawner.ChildProcessSpawner,
-        ChildProcessSpawner.make(() =>
-          Effect.sync(() => {
-            const input = new ReadableStream<Uint8Array>({
-              pull: (controller) =>
-                Effect.runPromise(Queue.take(clientToAgent))
-                  .then((chunk) => {
-                    try {
-                      controller.enqueue(chunk);
-                    } catch {}
-                  })
-                  .catch(() => undefined),
-            });
-            const output = new WritableStream<Uint8Array>({
-              write: (chunk) =>
-                Effect.runPromise(Queue.offer(agentToClient, chunk)).then(() => undefined),
-            });
-            agentConnection = agentApp.connect(OfficialAcp.ndJsonStream(output, input));
-            return ChildProcessSpawner.makeHandle({
-              // Must be a pid no real process has: stopAll signals every descendant of it, and a small pid like 1 would SIGTERM the whole user session.
-              pid: ChildProcessSpawner.ProcessId(0x7fff_fffe),
-              exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
-              isRunning: Effect.succeed(true),
-              kill: () => Effect.void,
-              stdin: Sink.forEach((chunk: Uint8Array) => Queue.offer(clientToAgent, chunk)),
-              stdout: Stream.fromQueue(agentToClient),
-              stderr: Stream.never,
-              all: Stream.never,
-              getInputFd: () => Sink.drain,
-              getOutputFd: () => Stream.never,
-            });
-          }),
-        ),
-      );
+      const { spawnerLayer, close } = connectInMemoryOmp(agentApp, agentToClient);
 
       try {
         await withAdapter(
@@ -405,11 +478,447 @@ describe("OmpAdapter model selection and late updates (in-memory ACP)", () => {
           spawnerLayer,
         );
       } finally {
-        agentConnection?.close();
-        await Effect.runPromise(Queue.shutdown(clientToAgent));
-        await Effect.runPromise(Queue.shutdown(agentToClient));
+        await close();
       }
     },
     45_000,
   );
+});
+
+const resolvedPayloads = (events: ProviderRuntimeEvent[]) =>
+  events.filter((e) => e.type === "user-input.resolved").map((e) => e.payload);
+
+describe("OmpAdapter plan approval (in-memory ACP)", () => {
+  const sessionId = "fake-omp-session";
+  const approvalMessage = 'Approve plan "demo" and start implementation?\n\n# Demo plan';
+  const approvalForm = {
+    value: { type: "string" as const, enum: ["Approve and execute", "Refine plan"] },
+  };
+
+  const makeFakeOmp = (
+    script: {
+      readonly message?: string;
+      readonly properties?: Record<string, OfficialAcp.ElicitationPropertySchema>;
+      readonly answerArrivesAfterTurnEnds?: boolean;
+    } = {},
+  ) => {
+    let mode = "default";
+    let answer: Promise<OfficialAcp.CreateElicitationResponse> | undefined;
+    const prompts: string[] = [];
+    const elicitationResponses: OfficialAcp.CreateElicitationResponse[] = [];
+    const permissionOutcomes: Array<OfficialAcp.RequestPermissionResponse["outcome"]> = [];
+    const configOptions = (): OfficialAcp.SessionConfigOption[] => [
+      {
+        id: "model",
+        name: "Model",
+        type: "select",
+        category: "model",
+        currentValue: FAST_MODEL,
+        options: [{ value: FAST_MODEL, name: FAST_MODEL }],
+      },
+      {
+        id: "thinking",
+        name: "Thinking",
+        type: "select",
+        category: "thinking",
+        currentValue: THINKING_LEVEL,
+        options: [{ value: THINKING_LEVEL, name: THINKING_LEVEL }],
+      },
+      {
+        id: "mode",
+        name: "Mode",
+        type: "select",
+        category: "mode",
+        currentValue: mode,
+        options: [
+          { value: "default", name: "Default" },
+          { value: "plan", name: "Plan" },
+        ],
+      },
+    ];
+    const agentApp = OfficialAcp.agent({ name: "fake-omp" })
+      .onRequest(OfficialAcp.methods.agent.initialize, () => ({
+        protocolVersion: 1,
+        agentInfo: { name: "fake-omp", version: "0.0.0" },
+        agentCapabilities: {},
+        authMethods: [{ id: "agent", name: "Agent authentication" }],
+      }))
+      .onRequest(OfficialAcp.methods.agent.authenticate, () => ({}))
+      .onRequest(OfficialAcp.methods.agent.session.new, () => ({
+        sessionId,
+        configOptions: configOptions(),
+      }))
+      .onRequest(OfficialAcp.methods.agent.session.setConfigOption, ({ params }) => {
+        if (params.configId === "mode") mode = String(params.value);
+        return { configOptions: configOptions() };
+      })
+      .onNotification(OfficialAcp.methods.agent.session.cancel, () => undefined)
+      .onRequest(OfficialAcp.methods.agent.session.prompt, async ({ params }) => {
+        prompts.push(
+          params.prompt.map((block) => (block.type === "text" ? block.text : "")).join("\n"),
+        );
+        const client = connection.client();
+        const firstPrompt = answer === undefined;
+        answer ??= client.request(OfficialAcp.methods.client.elicitation.create, {
+          mode: "form",
+          sessionId,
+          message: script.message ?? approvalMessage,
+          requestedSchema: {
+            type: "object",
+            properties: script.properties ?? approvalForm,
+            required: ["value"],
+          },
+        });
+        if (firstPrompt && script.answerArrivesAfterTurnEnds) {
+          return { stopReason: "end_turn" as const };
+        }
+        const response = await answer;
+        elicitationResponses.push(response);
+        const content: unknown = response.action === "accept" ? response.content : undefined;
+        if (
+          typeof content === "object" &&
+          content !== null &&
+          "value" in content &&
+          content.value === "Approve and execute"
+        ) {
+          mode = "default";
+          await client.notify(OfficialAcp.methods.client.session.update, {
+            sessionId,
+            update: { sessionUpdate: "current_mode_update", currentModeId: mode },
+          });
+          await client.notify(OfficialAcp.methods.client.session.update, {
+            sessionId,
+            update: { sessionUpdate: "config_option_update", configOptions: configOptions() },
+          });
+        }
+        const permission = await client.request(
+          OfficialAcp.methods.client.session.requestPermission,
+          {
+            sessionId,
+            toolCall: {
+              toolCallId: `call-${prompts.length}`,
+              title: "bash",
+              kind: "execute",
+              status: "pending",
+              rawInput: { command: "touch approved.txt" },
+            },
+            options: [
+              { optionId: "allow", name: "Allow", kind: "allow_once" },
+              { optionId: "reject", name: "Reject", kind: "reject_once" },
+            ],
+          },
+        );
+        permissionOutcomes.push(permission.outcome);
+        return { stopReason: "end_turn" as const };
+      });
+    const connection = connectInMemoryOmp(agentApp);
+    return { ...connection, prompts, permissionOutcomes, elicitationResponses };
+  };
+
+  const sendPlanTurn = (adapter: OmpAdapterShape, threadId: ThreadId) =>
+    adapter.sendTurn({
+      threadId,
+      input: "Plan the change",
+      modelSelection,
+      interactionMode: "plan",
+    });
+
+  const waitForQuestion = (events: ProviderRuntimeEvent[]) =>
+    waitForEvent(events, (e) => e.type === "user-input.requested", 10_000, "plan question");
+
+  const waitForTurnEnd = (events: ProviderRuntimeEvent[], turnId: string) =>
+    waitForEvent(
+      events,
+      (e) => e.type === "turn.completed" && e.turnId === turnId,
+      20_000,
+      "turn completion",
+    );
+
+  it.each([
+    {
+      form: "OMP's approval form",
+      properties: approvalForm,
+      choice: "Approve and execute",
+      optionId: "allow",
+      resolved: { answers: { value: "Approve and execute" }, planApproved: true },
+    },
+    {
+      form: "OMP's approval form",
+      properties: approvalForm,
+      choice: ["Approve and execute"],
+      optionId: "allow",
+      resolved: { answers: { value: ["Approve and execute"] }, planApproved: true },
+    },
+    {
+      form: "OMP's approval form",
+      properties: approvalForm,
+      choice: ["Approve and execute", "Refine plan"],
+      optionId: "reject",
+      resolved: { answers: {} },
+    },
+    {
+      form: "OMP's approval form",
+      properties: approvalForm,
+      choice: "Refine plan",
+      optionId: "reject",
+      resolved: { answers: { value: "Refine plan" } },
+    },
+    {
+      form: "a form with a different second option",
+      properties: { value: { type: "string", enum: ["Approve and execute", "Skip"] } },
+      choice: "Approve and execute",
+      optionId: "reject",
+      resolved: { answers: { value: "Approve and execute" } },
+    },
+    {
+      form: "a form with an extra field",
+      properties: { ...approvalForm, note: { type: "string" } },
+      choice: "Approve and execute",
+      optionId: "reject",
+      resolved: { answers: { value: "Approve and execute" } },
+    },
+    {
+      form: "a form with reversed options",
+      properties: { value: { type: "string", enum: ["Refine plan", "Approve and execute"] } },
+      choice: "Approve and execute",
+      optionId: "reject",
+      resolved: { answers: { value: "Approve and execute" } },
+    },
+    {
+      form: "a form with a repeated option",
+      properties: {
+        value: { type: "string", enum: ["Approve and execute", "Refine plan", "Refine plan"] },
+      },
+      choice: "Approve and execute",
+      optionId: "reject",
+      resolved: { answers: { value: "Approve and execute" } },
+    },
+    {
+      form: "a form that shows reversed options",
+      properties: {
+        value: {
+          ...approvalForm.value,
+          oneOf: [
+            { const: "Refine plan", title: "Refine plan" },
+            { const: "Approve and execute", title: "Approve and execute" },
+          ],
+        },
+      },
+      choice: "Approve and execute",
+      optionId: "reject",
+      resolved: { answers: { value: "Approve and execute" } },
+    },
+    {
+      form: "a form that shows a different second option",
+      properties: {
+        value: {
+          ...approvalForm.value,
+          oneOf: [
+            { const: "Approve and execute", title: "Approve and execute" },
+            { const: "Skip", title: "Skip" },
+          ],
+        },
+      },
+      choice: "Approve and execute",
+      optionId: "reject",
+      resolved: { answers: { value: "Approve and execute" } },
+    },
+    {
+      form: "a form that shows a repeated option",
+      properties: {
+        value: {
+          ...approvalForm.value,
+          oneOf: [
+            { const: "Approve and execute", title: "Approve and execute" },
+            { const: "Refine plan", title: "Refine plan" },
+            { const: "Refine plan", title: "Refine plan" },
+          ],
+        },
+      },
+      choice: "Approve and execute",
+      optionId: "reject",
+      resolved: { answers: { value: "Approve and execute" } },
+    },
+    {
+      form: "a form that shows OMP's options over a different enum",
+      properties: {
+        value: {
+          type: "string",
+          enum: ["Approve and execute", "Skip"],
+          oneOf: [
+            { const: "Approve and execute", title: "Approve and execute" },
+            { const: "Refine plan", title: "Refine plan" },
+          ],
+        },
+      },
+      choice: "Approve and execute",
+      optionId: "reject",
+      resolved: { answers: { value: "Approve and execute" } },
+    },
+    {
+      form: "a form that shows another option under the approve name",
+      properties: {
+        value: {
+          ...approvalForm.value,
+          oneOf: [
+            { const: "Skip", title: "Approve and execute" },
+            { const: "Refine plan", title: "Refine plan" },
+          ],
+        },
+      },
+      choice: "Approve and execute",
+      optionId: "reject",
+      resolved: { answers: { value: "Approve and execute" } },
+    },
+    {
+      form: "a form that shows the approve option under another name",
+      properties: {
+        value: {
+          ...approvalForm.value,
+          oneOf: [
+            { const: "Approve and execute", title: "Keep planning" },
+            { const: "Refine plan", title: "Refine plan" },
+          ],
+        },
+      },
+      choice: "Approve and execute",
+      optionId: "reject",
+      resolved: { answers: { value: "Approve and execute" } },
+    },
+  ] as const)(
+    "answers the next shell request with $optionId after '$choice' on $form",
+    async ({ properties, choice, optionId, resolved }) => {
+      const fake = makeFakeOmp({ properties });
+      try {
+        await withAdapter(
+          {},
+          (adapter, events) =>
+            Effect.gen(function* () {
+              const threadId = ThreadId.makeUnsafe(crypto.randomUUID());
+              yield* startSession(adapter, threadId);
+              const turn = yield* sendPlanTurn(adapter, threadId);
+              const question = yield* waitForQuestion(events);
+              yield* adapter.respondToUserInput(
+                threadId,
+                ApprovalRequestId.makeUnsafe(String(question.requestId)),
+                { value: choice },
+              );
+              yield* waitForTurnEnd(events, turn.turnId);
+              expect(fake.permissionOutcomes).toEqual([{ outcome: "selected", optionId }]);
+              expect(resolvedPayloads(events)).toEqual([resolved]);
+              yield* adapter.stopAll();
+            }),
+          fake.spawnerLayer,
+        );
+      } finally {
+        await fake.close();
+      }
+    },
+    45_000,
+  );
+
+  it("keeps Plan when the approval answer arrives after its turn ended", async () => {
+    const fake = makeFakeOmp({ answerArrivesAfterTurnEnds: true });
+    try {
+      await withAdapter(
+        {},
+        (adapter, events) =>
+          Effect.gen(function* () {
+            const threadId = ThreadId.makeUnsafe(crypto.randomUUID());
+            yield* startSession(adapter, threadId);
+            const first = yield* sendPlanTurn(adapter, threadId);
+            const question = yield* waitForQuestion(events);
+            yield* waitForTurnEnd(events, first.turnId);
+            const second = yield* sendPlanTurn(adapter, threadId);
+            yield* adapter.respondToUserInput(
+              threadId,
+              ApprovalRequestId.makeUnsafe(String(question.requestId)),
+              { value: "Approve and execute" },
+            );
+            yield* waitForTurnEnd(events, second.turnId);
+            expect(fake.permissionOutcomes).toEqual([{ outcome: "selected", optionId: "reject" }]);
+            expect(fake.elicitationResponses).toEqual([{ action: "cancel" }]);
+            expect(events.filter((event) => event.type === "user-input.resolved")).toMatchObject([
+              { turnId: first.turnId, payload: { answers: {} } },
+            ]);
+            yield* adapter.stopAll();
+          }),
+        fake.spawnerLayer,
+      );
+    } finally {
+      await fake.close();
+    }
+  }, 45_000);
+
+  it("keeps Plan when the turn is stopped while the approval question is open", async () => {
+    const fake = makeFakeOmp();
+    try {
+      await withAdapter(
+        {},
+        (adapter, events) =>
+          Effect.gen(function* () {
+            const threadId = ThreadId.makeUnsafe(crypto.randomUUID());
+            yield* startSession(adapter, threadId);
+            const turn = yield* sendPlanTurn(adapter, threadId);
+            yield* waitForQuestion(events);
+            yield* adapter.interruptTurn(threadId, turn.turnId);
+            yield* waitForTurnEnd(events, turn.turnId);
+            expect(resolvedPayloads(events)).toEqual([{ answers: {} }]);
+            expect(fake.permissionOutcomes).not.toContainEqual({
+              outcome: "selected",
+              optionId: "allow",
+            });
+            yield* adapter.stopAll();
+          }),
+        fake.spawnerLayer,
+      );
+    } finally {
+      await fake.close();
+    }
+  }, 45_000);
+
+  it("keeps the approval question when the plan ends with a newline", async () => {
+    const fake = makeFakeOmp({ message: `${approvalMessage}\n` });
+    try {
+      await withAdapter(
+        {},
+        (adapter, events) =>
+          Effect.gen(function* () {
+            const threadId = ThreadId.makeUnsafe(crypto.randomUUID());
+            yield* startSession(adapter, threadId);
+            yield* sendPlanTurn(adapter, threadId);
+            const question = yield* waitForQuestion(events);
+            expect(question.payload).toMatchObject({ questions: [{ question: approvalMessage }] });
+            yield* adapter.stopAll();
+          }),
+        fake.spawnerLayer,
+      );
+    } finally {
+      await fake.close();
+    }
+  }, 45_000);
+
+  it("tells the agent to implement once the approval prompt returns an approval", async () => {
+    const fake = makeFakeOmp();
+    try {
+      await withAdapter(
+        {},
+        (adapter, events) =>
+          Effect.gen(function* () {
+            const threadId = ThreadId.makeUnsafe(crypto.randomUUID());
+            yield* startSession(adapter, threadId);
+            yield* sendPlanTurn(adapter, threadId);
+            yield* waitForQuestion(events);
+            expect(fake.prompts).toHaveLength(1);
+            expect(fake.prompts[0]).toContain("Synara OMP plan mode is active.");
+            expect(fake.prompts[0]).not.toContain("Do not implement or mutate files in this turn.");
+            expect(fake.prompts[0]).toContain("implement the plan at once");
+            yield* adapter.stopAll();
+          }),
+        fake.spawnerLayer,
+      );
+    } finally {
+      await fake.close();
+    }
+  }, 45_000);
 });

@@ -584,6 +584,23 @@ describe("composerDraftStore runtime and interaction settings", () => {
     );
   });
 
+  it("leaves Plan only when the draft itself selects Plan", () => {
+    const store = useComposerDraftStore.getState();
+    const draftMode = () =>
+      useComposerDraftStore.getState().draftsByThreadId[threadId]?.interactionMode;
+
+    store.leavePlanInteractionMode(threadId);
+    expect(useComposerDraftStore.getState().draftsByThreadId[threadId]).toBeUndefined();
+
+    store.setInteractionMode(threadId, "debug");
+    store.leavePlanInteractionMode(threadId);
+    expect(draftMode()).toBe("debug");
+
+    store.setInteractionMode(threadId, "plan");
+    store.leavePlanInteractionMode(threadId);
+    expect(draftMode()).toBe("default");
+  });
+
   it("removes empty settings-only drafts when overrides are cleared", () => {
     const store = useComposerDraftStore.getState();
 

@@ -101,6 +101,7 @@ import {
 import { resolveThreadWorkspaceCwd } from "../../checkpointing/Utils.ts";
 import { isGitRepository } from "../../git/isRepo.ts";
 import {
+  COMMAND_PRODUCED_NO_EVENTS,
   OrchestrationCommandIdentityCollisionError,
   OrchestrationCommandInternalError,
   OrchestrationCommandPreviouslyRejectedError,
@@ -3138,6 +3139,28 @@ const make = Effect.gen(function* () {
             runtimeMode: inferredRuntimeMode,
             createdAt: now,
           });
+        }
+        if (
+          event.provider === "omp" &&
+          event.payload.planApproved === true &&
+          thread.interactionMode === "plan" &&
+          activeTurnId !== null &&
+          rawEventTurnId === activeTurnId
+        ) {
+          yield* orchestrationEngine
+            .dispatch({
+              type: "thread.interaction-mode.set",
+              commandId: providerCommandId(event, "thread-interaction-mode-set", thread.id),
+              threadId: thread.id,
+              interactionMode: "default",
+              planApprovalTurnId: activeTurnId,
+              createdAt: now,
+            })
+            .pipe(
+              Effect.catchTag("OrchestrationCommandInvariantError", (error) =>
+                error.detail === COMMAND_PRODUCED_NO_EVENTS ? Effect.void : Effect.fail(error),
+              ),
+            );
         }
       }
 

@@ -1266,6 +1266,59 @@ describe("EventRouter scoped orchestration sync", () => {
     }
   });
 
+  it("moves the composer's Plan selection to Default only for an approved plan", async () => {
+    const mounted = await mountApp();
+
+    try {
+      const draftMode = () =>
+        useComposerDraftStore.getState().draftsByThreadId[THREAD_ID]?.interactionMode;
+      const modeSetToDefault = (sequence: number, reason?: "plan-approved") =>
+        ({
+          sequence,
+          eventId: EventId.makeUnsafe(`event-interaction-mode-${sequence}`),
+          aggregateKind: "thread",
+          aggregateId: THREAD_ID,
+          occurredAt: "2026-03-04T12:00:05.000Z",
+          commandId: null,
+          causationEventId: null,
+          correlationId: null,
+          metadata: {},
+          type: "thread.interaction-mode-set",
+          payload: {
+            threadId: THREAD_ID,
+            previousInteractionMode: "plan",
+            interactionMode: "default",
+            ...(reason ? { reason } : {}),
+            updatedAt: "2026-03-04T12:00:05.000Z",
+          },
+        }) satisfies Extract<OrchestrationEvent, { type: "thread.interaction-mode-set" }>;
+      useComposerDraftStore.getState().setInteractionMode(THREAD_ID, "plan");
+
+      const marker = { ...resumedThreadEvent(), sequence: 3 };
+      sendThreadEventPush(modeSetToDefault(2));
+      sendThreadEventPush(marker);
+      await vi.waitFor(
+        () => {
+          expect(
+            getThreadFromState(useStore.getState(), THREAD_ID)?.messages.some(
+              (message) => message.id === marker.payload.messageId,
+            ),
+          ).toBe(true);
+        },
+        { timeout: 8_000, interval: 16 },
+      );
+      expect(draftMode()).toBe("plan");
+
+      sendThreadEventPush(modeSetToDefault(4, "plan-approved"));
+      await vi.waitFor(() => expect(draftMode()).toBe("default"), {
+        timeout: 8_000,
+        interval: 16,
+      });
+    } finally {
+      await mounted.cleanup();
+    }
+  });
+
   it("replays missed thread detail events when a subscribed shell row advances", async () => {
     const mounted = await mountApp();
 
